@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // プレビューの書き込み・コメントの編集（モック preview-edit-objects）:
 // 消す（選んだ物のバー・Delete・欄のごみ箱・一覧）と「元に戻す」の知らせ、元に戻す・やり直し、矢印で動かす、Tab で選ぶ、一覧の目、キーの一覧
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { dismissPopup } from '../../web/dismiss-popup.mjs';
 import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
-import { commentsGet, commentsSet, type PvComment } from '../../web/ui/preview/comments';
-import { rebase } from '../../web/ui/preview/edits';
-import { inkGet, inkSet, type InkItem } from '../../web/ui/preview/ink';
+import { commentsGet, commentsSet, commentUpdate, type PvComment } from '../../web/ui/preview/comments';
+import { rebase, useEdits } from '../../web/ui/preview/edits';
+import { fileKey } from '../../web/ui/preview/kinds';
+import { inkClearSent, inkGet, inkRemoveItem, inkSet, inkSnapshot, type InkItem } from '../../web/ui/preview/ink';
 
 // 文言はキーのまま。差し込む値があれば後ろに付ける（どのコメント・どこかを確かめられるように）
 vi.mock('../../web/i18n.mjs', async importOriginal => ({
@@ -22,7 +23,15 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerId: number; pointerType: string; isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? '';
+      this.isPrimary = init.isPrimary ?? false;
+    }
+  });
   const has = (el: Element, name: string) => el.classList?.contains(name);
   for (const name of SIZED) saved.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable:true, get() { return has(this, 'pv-stage') ? STAGE.w : 0; } });
@@ -49,6 +58,38 @@ const rect: InkItem = { t:'rect', c:'blue', x:400, y:300, w:120, h:80 };
 const comment = (id: string, x = .5): PvComment => ({ id, file:image.id, path:'', name:image.name, fileKind:'image', view:'render',
   kind:'point', x, y:.5, w:0, h:0, text:'' });
 let n = 0;
+test('POSIX paths keep literal backslashes', () => {
+  expect(fileKey('/w/a\\b.png')).not.toBe(fileKey('/w/a/b.png'));
+});
+
+test('trash removes just the selected copy of a rectangle', () => {
+  const first = { ...rect }, second = { ...rect };
+  inkSet('copies', image.id, 'render', [first, second]);
+  inkRemoveItem('copies', image.id, 'render', second);
+  const kept = inkGet('copies', image.id, 'render');
+  expect(kept).toHaveLength(1);
+  expect(kept[0]).toBe(first);
+});
+
+test('redo restores the text typed after placing a pin', () => {
+  const { result } = renderHook(() => useEdits('redo', image.id, 'render', { current:null }));
+  const pin = comment('note');
+  act(() => { result.current.commit({ cm:[pin] }); });
+  commentsSet('redo', [{ ...pin, text:'修正' }]);
+  act(() => { result.current.undo(); });
+  expect(commentsGet('redo')).toEqual([]);
+  act(() => { result.current.redo(); });
+  expect(commentsGet('redo')[0].text).toBe('修正');
+});
+
+test('sending a rectangle does not clear an identical replacement', () => {
+  inkSet('replace', image.id, 'render', [rect]);
+  const sent = inkSnapshot('replace');
+  inkSet('replace', image.id, 'render', [{ ...rect }]);
+  inkClearSent('replace', sent);
+  expect(inkGet('replace', image.id, 'render')).toHaveLength(1);
+});
+
 /** 書き込みとコメントの保管は文書ごとに 1 つなので、試験ごとに会話を分ける */
 async function open(ink: InkItem[], comments: PvComment[] = [], host = {}) {
   const scope = `edit-${++n}`;
@@ -68,6 +109,31 @@ function pick(index: number) {
 const key = (init: KeyboardEventInit, target: Element = document.activeElement ?? document.body) => fireEvent.keyDown(target, init);
 const toast = () => document.querySelector('.file-toast');
 const z = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>('.pv-world')!.style.transform)?.[1]);
+const pan = () => {
+  const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(document.querySelector<HTMLElement>('.pv-world')!.style.transform);
+  return [Number(match?.[1]), Number(match?.[2])];
+};
+
+test('a one-finger touch on a text document pans it with the select tool, while a mouse drag inside stays selection', async () => {
+  const file: PreviewFile = { id:'note.md', name:'note.md', kind:'md', text:'# 見出し\n\n本文' };
+  render(<Preview file={file} where="panel" scope={`touch-${++n}`} host={{}} />);
+  await act(async () => {});
+  const stage = stageOf(), doc = document.querySelector<HTMLElement>('.pv-doc')!;
+  const before = pan();
+  fireEvent.pointerDown(doc, { button:0, pointerId:31, pointerType:'touch', clientX:400, clientY:300 });
+  fireEvent.pointerMove(stage, { button:0, pointerId:31, pointerType:'touch', clientX:340, clientY:220 });
+  fireEvent.pointerUp(stage, { button:0, pointerId:31, pointerType:'touch', clientX:340, clientY:220 });
+  const touched = pan();
+  expect(touched[0]).toBeLessThan(before[0] - 30);
+  expect(touched[1]).toBeLessThan(before[1] - 30);
+  // PC のマウスは、選択の道具では中身の文字を選ぶ操作のまま（ドラッグで移動しない）。
+  // jsdom はドラッグから document の選択を作らないので、選べることそのものは tests/browser/html-paper.mjs の実ブラウザーで確かめる
+  const reset = pan();
+  fireEvent.pointerDown(doc, { button:0, pointerId:32, pointerType:'mouse', clientX:400, clientY:300 });
+  fireEvent.pointerMove(stage, { button:0, pointerId:32, pointerType:'mouse', clientX:340, clientY:220 });
+  fireEvent.pointerUp(stage, { button:0, pointerId:32, pointerType:'mouse', clientX:340, clientY:220 });
+  expect(pan()).toEqual(reset);
+});
 
 test('the selected markup shows a delete bar with only a trash button; deleting shows the undo toast for 6 seconds', async () => {
   const scope = await open([line, rect]);
@@ -146,6 +212,18 @@ test('Delete on a focused pin removes that comment; typing in the note keeps Del
   expect(trash.querySelector('path')?.getAttribute('d')).toBe('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12');
   fireEvent.click(trash);
   expect(commentsGet(scope).map(c => c.id)).toEqual(['c2']);
+});
+
+test('the note sends each change and continues typing from the synchronized value', async () => {
+  const scope = await open([], [comment('c1')]);
+  fireEvent.click(screen.getByRole('button', { name:'preview.comment.label {"n":1}' }), { detail:0 });
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name:'preview.comment.text {"n":1}' });
+  fireEvent.change(input, { target:{ value:'修' } });
+  expect(commentsGet(scope)[0].text).toBe('修');
+  act(() => commentUpdate(scope, 'c1', { text:'訂' }));
+  expect(input.value).toBe('訂');
+  fireEvent.change(input, { target:{ value:input.value + '正' } });
+  expect(commentsGet(scope)[0].text).toBe('訂正');
 });
 
 test('Tab reaches markup with the select tool and focusing it selects it', async () => {

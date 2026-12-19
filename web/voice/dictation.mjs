@@ -1,4 +1,5 @@
 // 音声入力は画面ごとに一つ。録音中だけマイクを持ち、最後の確定まで送信を保留する。
+import { deferMenuSend } from '../send-menu.mjs';
 import { createLink } from './link.mjs';
 import { createCapture } from './capture.mjs';
 import { mountDictation } from '../generated/react.mjs';
@@ -54,6 +55,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
         run.link.close();
         if (run.locked) prompt.readOnly = false;
         CSS.highlights?.delete('dictation');
+        deferMenuSend(send, null);
         run = active = null;
       }
       note = '';
@@ -73,10 +75,11 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
         const pos = prompt.selectionStart;
         prompt.setSelectionRange(pos, pos);
       }
-      if (!discard && !error && r.submit && !send.disabled) form.requestSubmit();
+      if (!discard && !error && r.fixed.trim() && !r.pending.size && !send.disabled) r.submit?.();
     }
     function cancel() { if (run) finish('', true); }
-    function stop(submit = false) {
+    const submitForm = () => form.requestSubmit();
+    function stop(submit) {
       const r = run;
       if (!r) return;
       r.submit ||= submit;
@@ -126,6 +129,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       if (active || prompt.disabled || prompt.readOnly || editor.whenIdle(toggle)) return;
       const r = { target: target(), write: editor.beginDictation(), fixed: '', pending: new Map(), typed: '', phase: 'starting' };
       active = run = r;
+      deferMenuSend(send, stop);
       note = '';
       prompt.focus({ preventScroll: true });
       paint();
@@ -162,7 +166,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       } else if (e.target === prompt && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        stop(true);
+        stop(submitForm);
       } else if (e.target === prompt && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
         e.preventDefault();
         if (run.phase !== 'finishing') run.typed = e.key;
@@ -175,7 +179,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       if (!run) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      stop(true);
+      stop(submitForm);
     }, capture);
     // 変換の開始後はブラウザーに編集を任せ、遅れて届いた読みで変換範囲を上書きしない。
     prompt.addEventListener('compositionstart', () => { if (run) reset(); }, capture);

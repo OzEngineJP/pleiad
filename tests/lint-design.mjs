@@ -934,10 +934,9 @@ export function checkMotion(counts, baseline = motionBaseline()) {
 }
 export function motionBaselineText(counts) {
   const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  const total = Object.values(files).reduce((a, b) => a + b, 0);
   return JSON.stringify({
     about: 'transition / animation の宣言に直書きした長さと曲線の件数（tests/lint-design.mjs の motionCounts）。増やさない。減らしたら node tests/lint-design.mjs --update-motion-baseline で下げる。',
-    total, files,
+    files,
   }, null, 2) + '\n';
 }
 export function motionFiles(root = ROOT) {

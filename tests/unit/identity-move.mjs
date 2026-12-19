@@ -89,6 +89,15 @@ export default async function (t) {
       t.ok('新しい場所が完成済みなら両方をそのまま残す', r.action === 'use-new' && r.userData === c.newDir
         && read(c.newDir, 'Local State') === 'NEW-KEY' && read(c.oldDir, 'Local State') === 'OLD-KEY');
     }
+    {
+      const c = setup();
+      const link = path.join(c.appData, 'alias');
+      const middle = path.join(c.oldDir, 'redirect');
+      fs.symlinkSync(tmp, middle, 'junction');
+      fs.symlinkSync(middle, link, 'junction');
+      const r = windows(c, { PLEIAD_DATA: path.join(link, 'data') });
+      t.ok('リンクの途中にある旧設定を動かさない', r.action === 'skipped' && fs.existsSync(link));
+    }
     for (const broken of [false, true]) {
       const c = setup();
       const link = path.join(c.appData, 'alias');

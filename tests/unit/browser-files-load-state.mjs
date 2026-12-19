@@ -321,6 +321,30 @@ export default async function (t) {
     }
 
     {
+      const r = await rig();
+      const tab = await r.ui.openTab({ sessionId: 's1', kind: 'html', path: '/w/early.html' });
+      const frame = r.frameOf(tab);
+      r.ui.onEvent({ type: 'page:changed', sessionId: 's1', path: '/w/early.html', stamp: '10:10' });
+      await until(() => tab.reload, 1000, '初回表示中に更新');
+      frame.dispatchEvent({ type: 'load' });
+      r.say(frame, { type: 'pleiad:page-activity', input: true }, ISOLATED);
+      assert.equal(frame.posted.some(item => item.message?.command?.type === 'reload'), false);
+      assert.ok(tab.dirty && tab.pending);
+      t.ok('初回表示中に入力したら自動更新を保留する', true);
+    }
+    {
+      const r = await rig();
+      const tab = await r.ui.openTab({ sessionId: 's1', kind: 'html', path: '/w/idle.html' });
+      const frame = r.frameOf(tab);
+      r.ui.onEvent({ type: 'page:changed', sessionId: 's1', path: '/w/idle.html', stamp: '10:10' });
+      await until(() => tab.reload, 1000, '初回表示中に更新');
+      frame.dispatchEvent({ type: 'load' });
+      assert.ok(frame.posted.some(item => item.message?.type === 'pleiad:page-activity-init' && item.message.check));
+      r.say(frame, { type: 'pleiad:page-idle' }, ISOLATED);
+      assert.equal(frame.posted.filter(item => item.message?.command?.type === 'reload').length, 1);
+      t.ok('初回表示中に操作がなければ一度だけ更新する', true);
+    }
+    {
       // 読み直しの途中に次の読み直しが重なったとき: 同時に 2 本走らせない。届いてから続けて 1 本送り、最初の位置が保たれる
       const r = await rig();
       const tab = await r.ui.openTab({ sessionId: 's1', kind: 'html', path: '/w/burst.html' });

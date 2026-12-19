@@ -47,7 +47,7 @@ export const KINDS = ['instruction', 'skill', 'mcp'];
 export const ROOT_KINDS = [...KINDS, 'hooks'];
 export const VERSION = 4;
 // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
-export const SOURCES = ['common', 'claude', 'codex', 'opencode', 'devin', 'antigravity', 'grok'];
+export const SOURCES = ['common', 'claude', 'codex', 'opencode', 'devin', 'antigravity', 'copilot', 'grok'];
 // 対応を終えたエージェントの探索元。前の版で保存した設定を読めるように受け付け、読んだところで落とす
 const RETIRED_SOURCES = ['procway'];
 const storedSource = z.enum([...SOURCES, ...RETIRED_SOURCES]);

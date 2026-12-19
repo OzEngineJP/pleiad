@@ -10,6 +10,7 @@
     "agent:antigravity": "agents/antigravity",
     "agent:claude": "agents/claude",
     "agent:codex": "agents/codex",
+    "agent:copilot": "agents/copilot",
     "agent:devin": "agents/devin",
     "agent:grok": "agents/grok",
     "agent:opencode": "agents/opencode",

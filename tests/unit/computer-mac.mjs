@@ -134,6 +134,14 @@ export default async function(t) {
     t.ok('OS・古い macOS・ヘルパー不在の分岐と、main から core への permission の伝達', true);
   }
   {
+    const search = createMacApps({ helper: { call: async () => ({
+      running: [{ name: 'Brush Pro', bundleId: 'org.brushplus', pid: 5 }],
+      installed: [{ name: 'Brush', bundleId: 'org.editor', bundlePath: '/Applications/Editor.app', executable: '/Applications/Editor.app/Contents/MacOS/BrushTool' }],
+    }) } });
+    for (const query of ['Brush', 'Editor.app', 'BrushTool']) {
+      assert.equal((await search.findApp(query))[0]?.bundleId, 'org.editor');
+    }
+    t.ok('表示名・アプリ名・実行ファイル名の完全一致を優先する', true);
     const apps = createMacApps({ helper: {}, selfPid: 99, selfExe: '/Applications/Pleiad.app/Contents/MacOS/Pleiad' });
     const info = apps.toAppInfo({ pid: 5, bundleId: 'com.apple.TextEdit', bundlePath: '/System/Applications/TextEdit.app', name: 'テキストエディット' });
     assert.equal(info.id, 'bundle:com.apple.TextEdit'); assert.equal(info.self, false);

@@ -324,6 +324,10 @@ export default async function (t) {
     {
       const r = await fixtureRun(["./fx-data-take.mjs", "./fx-data-use.mjs"], ["--jobs", "1"]);
       t.ok("先の suite が自分の置き場を指して store を読み、消しても、後の suite の store はプロセスの置き場を使う（走らせる前に固める）", r.code === 0, r.stdout.slice(-600));
+      const deleted = await fixtureRun(["./fx-data-delete.mjs", "./fx-data-use.mjs"], ["--jobs", "1"]);
+      t.ok("共有の置き場を消した suite だけが落ち、次の suite は置き場を使える",
+        deleted.code === 1 && deleted.stdout.includes("[fx-data-delete]") && deleted.stdout.includes("共有データ置き場を削除した")
+        && deleted.stdout.includes("OK  store の置き場は、このプロセスの置き場"), deleted.stdout.slice(-600));
     }
 
     // ---- 絞り込みと worker の本数 -----------------------------------------------------------------------------------------

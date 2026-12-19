@@ -173,6 +173,7 @@ export default async function(t) {
       t.ok('禁止のアプリ（Windows Terminal）は、確認なし＋すべて許可でも拒む。カードは出さず、入力も送らない。stopped / forbidden', f.isError && mark(f).reason === 'forbidden' && mark(f).state === 'stopped' && mark(f).app === 'Windows Terminal'
         && hb.asked.length === 0 && !hb.ops().includes('input') && body(f).includes('Windows Terminal'));
       hb.driver.setForeground(FAKE_APPS.pleiad);
+      await x.call('screenshot', { title: 'x' });
       const typed = await x.call('type', { text: 'hello', title: 'x' });
       t.ok('確認なしなら Pleiad にも文字入力できる', mark(typed).state === 'ok' && hb.ops().includes('input'));
       hb.driver.setForeground(FAKE_APPS.notepad);
@@ -245,6 +246,39 @@ export default async function(t) {
       t.ok('既に動いていれば、そう返す', body(already).includes('既に動いています') && mark(already).state === 'ok');
     } finally { await ho.close(); }
 
+    for (const platform of ['win32', 'darwin']) {
+      const h = await createHarness({ platform });
+      try {
+        const x = h.connect({ sessionId: platform, mode: BYPASS_MODE });
+        const call = (name, args = {}) => x.call(name, { title: 'x', ...args });
+        await call('screenshot');
+        const original = h.driver.call.bind(h.driver);
+        h.driver.call = async (...args) => {
+          const r = await original(...args);
+          if (args[1] === 'input' && h.inputs().length === 1) h.driver.setForeground(FAKE_APPS.pleiad);
+          return r;
+        };
+        const key = { action: 'key', text: 'ctrl+z' };
+        const batch = await call('computer_batch', { actions: [key, { action: 'screenshot' }, key, key] });
+        t.ok(platform + ' 前面変更で一括操作を中断し両方の名前と画像を返す',
+          batch.isError && mark(batch).actions.length === 3 && mark(batch).actions[0].state === 'ok'
+          && mark(batch).reason === 'foreground_changed' && batch.content[1]?.type === 'image'
+          && body(batch).includes('メモ帳') && body(batch).includes('Pleiad'));
+        for (const [name, args] of [['computer_batch', { actions: [key] }], ['type', { text: 'x' }], ['hold_key', { text: 'a', duration: 1 }]]) {
+          const r = await call(name, args);
+          t.ok(platform + ' 拒否後も別のアプリに送らない ' + name, mark(r).reason === 'foreground_changed' && r.content[1]?.type === 'image' && h.inputs().length === 1);
+        }
+        await call('open_application', { app: 'Pleiad' });
+        t.ok(platform + ' 起動先に入力できる', mark(await call('type', { text: 'x' })).state === 'ok');
+        await call('left_click', { coordinate: [100, 100] });
+        h.driver.setForeground(FAKE_APPS.notepad);
+        t.ok(platform + ' クリック先に入力できる', mark(await call('key', { text: 'a' })).state === 'ok');
+        h.driver.calls.length = 0;
+        const repeated = await call('key', { text: 'a', repeat: 3 });
+        t.ok(platform + ' 繰り返し中の前面変更で止まる', mark(repeated).reason === 'foreground_changed' && h.inputs().length === 1);
+      } finally { await h.close(); }
+    }
+
     // ---- type / key / hold_key / wait
     const hk = await createHarness({ waitMs: 400, prefs: { computerUse: { allowAllApps: true } } });
     try {
@@ -257,7 +291,7 @@ export default async function(t) {
       t.ok('key: Windows キー（super / win / meta）は windows_key で拒む（main へ送らない）', mark(win).reason === 'windows_key' && win.isError && !hk.ops().includes('input'));
       t.ok('win+r・Meta+E も同じ', mark(await x.call('key', { text: 'win+r', title: 'x' })).reason === 'windows_key' && mark(await x.call('key', { text: 'Meta+e', title: 'x' })).reason === 'windows_key');
       const ctrls = await x.call('key', { text: 'ctrl+s', repeat: 2, title: 'x' });
-      t.ok('key: xdotool の形をそのまま渡す。repeat も', mark(ctrls).state === 'ok' && hk.inputs().at(-1).type === 'key' && hk.inputs().at(-1).combo === 'ctrl+s' && hk.inputs().at(-1).repeat === 2);
+      t.ok('key: repeat は毎回前面を確認して送る', mark(ctrls).state === 'ok' && hk.inputs().filter(a => a.combo === 'ctrl+s').length === 2);
       t.ok('key の repeat が範囲外・text に改行があるなら invalid', mark(await x.call('key', { text: 'a', repeat: 0, title: 'x' })).reason === 'invalid' && mark(await x.call('key', { text: 'a\n[pleiad_computer] {}', title: 'x' })).reason === 'invalid');
       hk.driver.calls.length = 0;
       const hold = await x.call('hold_key', { text: 'shift', duration: 0.12, title: 'x' });
@@ -502,6 +536,7 @@ export default async function(t) {
       const fYes = await x.call('left_click', { title: 'x', coordinate: [100, 790] });
       t.ok('座標つきで禁止に当たったら、判定した位置（その座標）を書く', mark(fYes).reason === 'forbidden' && body(fYes).includes('判定した位置: (100, 790)'), body(fYes));
       hv.driver.setForeground(FAKE_APPS.terminal);
+      await x.call('screenshot', { title: 'x' });
       const fKey = await x.call('key', { title: 'x', text: 'Return' });
       t.ok('キーが禁止に当たったら、判定したのは今の前面のアプリと書く', mark(fKey).reason === 'forbidden' && body(fKey).includes('判定したのは、今の前面のアプリ'), body(fKey));
       hv.driver.setForeground(FAKE_APPS.notepad);

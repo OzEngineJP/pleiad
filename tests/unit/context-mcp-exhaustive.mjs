@@ -31,7 +31,7 @@ export default async function (t) {
     const def = c => ({ transport: 'stdio', command: c, args: [] });
     const plyServers = { file: path.join(tmp, 'ply-mcp.json'), servers: [
       { name: 'reg', definition: def('reg') }, { name: 'both', definition: def('both-ply') }, { name: 'disreg', definition: def('disreg-ply') }] };
-    const all = ['common', 'claude', 'codex', 'opencode', 'devin', 'grok', 'antigravity'];
+    const all = ['common', 'claude', 'codex', 'opencode', 'devin', 'copilot', 'grok', 'antigravity'];
     const scope = { ...DEFAULT_SCAN, sources: all };
     const legacy = owner => { const plan = legacyPlan(scope, scope); return { plan, owner }; };
     const policyOf = (plan, removedMcp = []) => ({ version: 2, cwd, owners: { instruction: 'native', skill: 'native', mcp: 'ply' }, plan, removedMcp });

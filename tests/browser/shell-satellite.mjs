@@ -79,6 +79,8 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   await wait(() => evaluate(id => !!document.querySelector(`#groups .row[data-session="${id}"] .run.sat`), chatId), 'chat row satellite');
   assert.equal(evaluate(id => !!document.querySelector(`#groups .row[data-session="${id}"] .run:not(.sat)`), chatId), false);
+  // 一覧の描画後に起動時のチャットの URL が決まる。先にチャンネルへ移ると、その URL で上書きされる。
+  await wait(() => evaluate(() => location.hash.startsWith('#pleiad/chats/')), 'initial chat route');
   capture('chat-face');
 
   ab('open', `http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/channels/channel/${encodeURIComponent(channel.id)}`);

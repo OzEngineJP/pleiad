@@ -1,5 +1,6 @@
 // チャンネル・スレッドの入力欄の添付と下書きの、DOM を触らない決まり（web/channels/ch-attachments.mjs・ch-drafts.mjs が使う。
 // tests/unit/channels-composer-ui.mjs が直接確かめる）。添付の印・並べ方は Chats の入力欄（web/client.mjs の submit）と同じ。
+import { placeKey } from '../host-ref.mjs';
 import { normalizeEditingState } from '../md-editing-state.mjs';
 import { attachmentLine, normalizeAttachmentPath } from '../timeline.mjs';
 
@@ -70,6 +71,7 @@ export function pruneDrafts(drafts, limit = DRAFT_LIMIT) {
 
 export const serializeDrafts = (drafts) => JSON.stringify([...pruneDrafts(drafts)]);
 
-/** 下書きの key。流れはチャンネルごと、スレッドはスレッドごと */
-export const feedDraftKey = (channelId) => `ch:${channelId}`;
-export const threadDraftKey = (channelId, threadId) => `th:${channelId}:${threadId}`;
+/** 下書きの key。流れはチャンネルごと、スレッドはスレッドごと。hostId は手元なら null（別のホストの同じチャンネル ID と混ざらない） */
+const draftKey = (hostId, key) => hostId ? placeKey(hostId, key) : key;
+export const feedDraftKey = (channelId, hostId = null) => draftKey(hostId, `ch:${channelId}`);
+export const threadDraftKey = (channelId, threadId, hostId = null) => draftKey(hostId, `th:${channelId}:${threadId}`);

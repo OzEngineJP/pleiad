@@ -58,6 +58,14 @@ type Env = { theme: string; comments: boolean; commentScope?: string };
 function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
 }
+/** ページの <title> からタブの題。Pleiad のページは「名前 · Pleiad」なので、右パネルのタブ（web/browser-unify.mjs の tabLabel）と同じく名前だけにする。
+ *  読み込み直後の「Pleiad」（web/pages/index.html の初めの題。名前はページの JS が後から入れる）は題にしない */
+const PAGE_TITLE_SUFFIX = ' · Pleiad';
+function pageTitle(raw: unknown) {
+  const text = String(raw ?? '').trim();
+  if (!text || text === 'Pleiad') return '';
+  return text.endsWith(PAGE_TITLE_SUFFIX) ? text.slice(0, -PAGE_TITLE_SUFFIX.length).trim() : text;
+}
 const label = (tab: PreviewTab) => tab.title || (() => {
   try { return new URL(tab.url).pathname.split('/').filter(Boolean).pop() || new URL(tab.url).host; } catch { return tab.url; }
 })();
@@ -132,6 +140,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const reportQueued = useRef(false);
   const chromeListeners = useRef(new Map<string, (message: ChromeMessage) => void>());
+  /** タブごとの、枠の中のページの <title> の見張り（ページの JS が後から題を入れるので、読み込みの後も追う） */
+  const titleWatchers = useRef(new Map<string, MutationObserver>());
 
   // ---- AI のブラウザーのタブ（kind: 'chrome'）。頼みと知らせは橋 → main → 主の画面（web/chrome-window-relay.mjs） ----
   const chromePost = (message: { tabId: string; method: string; args?: Record<string, unknown>; reqId?: string }) => bridge?.chrome?.(message);
@@ -249,7 +259,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     const i = current.findIndex(x => x.id === id);
     if (i < 0) return;
     const next = current.filter(x => x.id !== id);
-    loaded.current.delete(id); pendingState.current.delete(id);
+    loaded.current.delete(id); pendingState.current.delete(id); unwatchTitle(id);
     commit(next, currentActive === id ? next[Math.min(i, next.length - 1)]?.id ?? null : currentActive, true);
   }
   function closeTab(id: string) {
@@ -278,21 +288,40 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   function followLink(id: string, url: string) {
     const tab = live.current.tabs.find(x => x.id === id);
     if (!tab || tab.url === url) return;
-    loaded.current.delete(id); pendingState.current.delete(id);
+    loaded.current.delete(id); pendingState.current.delete(id); unwatchTitle(id);
     commit(live.current.tabs.map(x => x.id === id ? { ...x, url } : x), live.current.activeId);
     if (desktop) bridge!.tabInfo({ id, url });
   }
+  /** タブの題を替える。同じ題なら何もしない（main への tabInfo を重ねて送らない） */
+  function setTitle(id: string, title: string) {
+    const tab = live.current.tabs.find(x => x.id === id);
+    if (!title || !tab || (tab.title ?? '') === title) return;
+    commit(live.current.tabs.map(x => x.id === id ? { ...x, title } : x), live.current.activeId);
+    if (desktop) bridge!.tabInfo({ id, title });
+  }
+  function unwatchTitle(id: string) {
+    titleWatchers.current.get(id)?.disconnect();
+    titleWatchers.current.delete(id);
+  }
+  /** 枠の中のページ（同じ origin）の題を今読み、その後の変化も追う。隔離の origin は読めないので、前の題のまま */
+  function watchTitle(id: string, frame: HTMLIFrameElement) {
+    unwatchTitle(id);
+    let doc: Document | null = null;
+    try { doc = frame.contentDocument; } catch { /* 隔離の origin は読めない */ }
+    if (!doc?.documentElement) return;
+    const read = () => setTitle(id, pageTitle(doc!.title));
+    read();
+    const View = doc.defaultView?.MutationObserver ?? MutationObserver;
+    const observer = new View(read);
+    // <title> の差し替え・中の文字の書き換えの両方を拾う（document.title = は <title> の子の文字を替える）
+    observer.observe(doc.head ?? doc.documentElement, { subtree: true, childList: true, characterData: true });
+    titleWatchers.current.set(id, observer);
+  }
   function onFrameLoad(tab: PreviewTab, frame: HTMLIFrameElement) {
-    if (loaded.current.has(tab.id)) return;   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない）
+    if (loaded.current.has(tab.id)) { unwatchTitle(tab.id); return; }   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない。前のページの見張りは外す）
     loaded.current.add(tab.id);
     settleState(tab.id);
-    try {
-      const title = frame.contentDocument?.title;
-      if (title) {
-        commit(live.current.tabs.map(x => x.id === tab.id ? { ...x, title } : x), live.current.activeId);
-        if (desktop) bridge!.tabInfo({ id: tab.id, title });
-      }
-    } catch { /* 隔離の origin は読めない */ }
+    watchTitle(tab.id, frame);
     postEnv(frame, envOf(tab, readTheme()));
     postWindow(frame, { max: maxRef.current });
     if (desktop) renderedSoon();
@@ -460,6 +489,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       removeEventListener('focus', front); removeEventListener('blur', front);
       window.removeEventListener('message', onMessage);
       detach();
+      for (const observer of titleWatchers.current.values()) observer.disconnect();
+      titleWatchers.current.clear();
     };
   }, []);
 

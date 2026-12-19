@@ -24,7 +24,7 @@ export function requestId() {
 
 /** 押されたことを 1 つの Action にして渡す */
 export function send<K extends Action['action']>(dispatch: Dispatch, action: K, value: ValueOf<Action, K>) {
-  void dispatch({ requestId: requestId(), action, value } as Action);
+  return dispatch({ requestId: requestId(), action, value } as Action);
 }
 
 const SECOND = 1000;

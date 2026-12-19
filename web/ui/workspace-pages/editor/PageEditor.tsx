@@ -7,7 +7,7 @@ import { Icon } from '../Icon';
 import { isComposingKey, isMac } from '../../../keyboard.mjs';
 import { wholeUrl } from '../../../url-detect.mjs';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
-  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages, withText } from '../model';
+  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages, textSplice, withText } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
@@ -196,6 +196,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   // Ctrl+Z / Ctrl+Shift+Z of the body (history.ts); `replaying` is true while an undo or redo writes its text into a field
   const history = useRef(createHistory());
   const replaying = useRef(false);
+  // blocks whose delete was sent: a second press before the save returns must not delete the same block twice
+  const leaving = useRef(new Set<string>());
   const [menu, setMenu] = useState<Menu>();
   const [selected, setSelected] = useState<TextSelection>();
   const [comment, setComment] = useState<CommentTarget>();
@@ -328,13 +330,23 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
   /** Notes how to take back the edits about to be made on `current` (Ctrl+Z). `before`: text changes made with them, undone together. Once per call, even if the edit is tried again. */
   function recorder(before: Op[] = [], key?: string) {
-    let recorded = false;
+    let entry: Entry | undefined;
+    // history folded this edit into the run before it: that run's undo (where it started) is not this attempt's to replace
+    let folded = false;
     return (current: PageDocument, edits: Edit[]) => {
-      if (recorded || !edits.length) return;
-      recorded = true;
+      if (!edits.length) return;
       const undo = invert(current.blocks, edits);
-      if (undo) history.current.edits([...before, { kind: 'edits', undo, redo: edits }], Date.now(), key);
-      else if (before.length) history.current.edits(before, Date.now());
+      const ops: Op[] = undo ? [...before, { kind: 'edits', undo, redo: edits }] : before;
+      if (!ops.length) return;
+      // when a save conflicted and was retried, keep the content of the attempt that actually succeeded (so undo does not put the old text back)
+      if (!entry) {
+        entry = history.current.edits(ops, Date.now(), key);
+        folded = entry.ops !== ops;
+      } else if (folded) {
+        // only the redo this attempt added: the run's first undo stays (it is where Ctrl+Z goes back to)
+        const tried = ops.at(-1);
+        if (entry.ops[0]?.kind === 'edits' && tried?.kind === 'edits') entry.ops = [{ ...entry.ops[0], redo: tried.redo }];
+      } else entry.ops = ops;
     };
   }
 
@@ -366,12 +378,27 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (anchor instanceof HTMLElement && !anchor.contains(document.activeElement)) anchor.focus({ preventScroll: true });
   }
 
+  // how many saves of this field's text are still out: keep the draft (the typed characters) until all of them return
+  const [writing, setWriting] = useState<Record<string, number>>({});
+  const fieldKey = (field: Segment) => `${field.blockId}:${field.path.join('.')}:${field.segment}`;
+  function write(field: TextField, value: string) {
+    const key = fieldKey(field);
+    setWriting(state => ({ ...state, [key]: (state[key] ?? 0) + 1 }));
+    return store.writeText(id, field, value).finally(() => setWriting(state => {
+      const count = (state[key] ?? 1) - 1;
+      const next = { ...state };
+      if (count > 0) next[key] = count;
+      else delete next[key];
+      return next;
+    }));
+  }
+
   function onText(field: TextField, value: string, base?: string, change?: InputChange) {
     if (change && !replaying.current) history.current.text(field, change.before, value, Date.now(), change.solo);
     const pasted = change?.pasted;
     // co-editing: the typing is merged with edits that arrived meanwhile, and the field shows the result
     const merged = store.typeText(id, field, value, base);
-    if (merged === undefined) void store.writeText(id, field, value);
+    if (merged === undefined) void write(field, value);
     // a Markdown mark typed is turned into the block / format it stands for (one step of Ctrl+Z); a replayed text is left as it is
     if (!replaying.current && !pasted && (markdownShortcut(field, value) || inlineMarkdown(field, value))) {
       setMenu(undefined);
@@ -379,7 +406,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     // the menus follow what is typed; a pasted text (an address with a `/` in it) never opens one
     if (pasted) setMenu(undefined);
-    else followCommand(field, value);
+    else followCommand(field, value, change && textSplice(change.before, value));
     return merged;
   }
 
@@ -399,7 +426,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const next = after?.attrs?.blockId;
     const redo: Edit[] = [{ type: 'delete', blockId }, { type: 'insert', block: replacement, at: index }, ...(after ? [{ type: 'insert' as const, block: after, at: index + 1 }] : [])];
     const undo: Edit[] = [...(next ? [{ type: 'delete' as const, blockId: next }] : []), { type: 'delete', blockId }, { type: 'insert', block: original, at: index }];
-    history.current.edits([{ kind: 'edits', undo, redo }], Date.now());
+    history.current.edits([{ kind: 'edits', undo, redo, ...(next ? { keepIfWritten: [next] } : {}) }], Date.now());
     setFocusBlock(next ?? blockId);
     void store.edit(id, () => redo);
   }
@@ -408,6 +435,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (field.path.length || field.element.closest('pre')) return false;
     const block = doc.blocks.find(item => item.attrs?.blockId === field.blockId);
     if (!block?.attrs?.blockId || !['paragraph', 'heading'].includes(block.type)) return false;
+    // the input is one line of a paragraph: converting a line of a multi-line paragraph loses the other lines' text
+    if (segments(block).length !== 1) return false;
     const text = value.replace(/\u00a0/g, ' ');
     const marker = /^(###|##|#|[-*+]|1\.|\[\]|"|>) $/u.exec(text)?.[1];
     let type = '';
@@ -448,12 +477,17 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     // the typed marks and the format are one step: Ctrl+Z gives back what was typed, Ctrl+Shift+Z turns it into the format again
     if (typed) history.current.edits([typed, { kind: 'edits', undo: [format(null)], redo: [format({})] }], Date.now());
     field.element.textContent = plain;
-    void store.writeText(id, field, plain).then(() => store.edit(id, () => [format({})]));
+    void write(field, plain).then(() => store.edit(id, () => [format({})]));
     requestAnimationFrame(() => restore(field.element, start + inner.length));
     return true;
   }
 
-  function followCommand(field: TextField, value: string) {
+  // Whether the typing went on at the end of the search text: judged by where the caret was just before the input, not
+  // by the position the whole-string diff gives (when the typed letter repeats what follows, the diff puts it after it).
+  const typedAtEnd = (typed: { remove: number; insert: string } | undefined, to: number, end: number | undefined) =>
+    !typed || (end !== undefined && to - typed.insert.length + typed.remove === end);
+
+  function followCommand(field: TextField, value: string, typed?: { at: number; remove: number; insert: string }) {
     const caret = window.getSelection();
     if (replaying.current || field.element.closest('pre') || !caret?.rangeCount || !field.element.contains(caret.focusNode) || !caret.isCollapsed) {
       setMenu(undefined);
@@ -464,9 +498,12 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const before = value.slice(0, to);
     // the page picker opened from "ページへのリンク": what is typed after where it opened narrows the list (Backspace past it, or a new line, closes it)
     if (menu?.trigger === 'page' && menu.from !== undefined && menu.field?.blockId === field.blockId) {
-      const typed = before.slice(menu.from);
-      if (to < menu.from || typed.includes('\n')) setMenu(undefined);
-      else setMenu({ ...menu, query: typed, to });
+      const query = before.slice(menu.from);
+      // the typing goes on at the end of the search text: an edit anywhere else (the caret moved into the text before it) closes the list,
+      // so that choosing a page replaces only what was typed for the search
+      const atEnd = typedAtEnd(typed, to, menu.to);
+      if (to < menu.from || !atEnd || query.includes('\n')) setMenu(undefined);
+      else setMenu({ ...menu, query, to });
       return;
     }
     const brackets = /\[\[([^\]\n]*)$/u.exec(before);
@@ -478,6 +515,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (!trigger || query === undefined || inWord || (trigger === '@' && !pages.length && !options.mentionNames?.length)) {
       setMenu(undefined);
       return;
+    }
+    // the same suggestion is open for the same field: extend the search only while the typed text follows its end, and close it if the cursor moved into the earlier text
+    if (menu?.trigger === trigger && menu.field?.blockId === field.blockId && menu.field.segment === field.segment
+      && menu.field.path.join('.') === field.path.join('.') && menu.to !== undefined) {
+      const atEnd = typedAtEnd(typed, to, menu.to);
+      if (!atEnd) {
+        setMenu(undefined);
+        return;
+      }
     }
     setSelected(undefined);
     setMenu({ anchor: field.element, field, trigger, query,
@@ -508,7 +554,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         && !['childPage', 'pageLink'].includes(choice)) replace = field.blockId;
       else {
         rewriteField(field.element, next);
-        void store.writeText(id, field, next);
+        void write(field, next);
         const change = textChange(field, value, next);
         if (change) removed.push(change);
       }
@@ -566,7 +612,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     rewriteField(field.element, next);
     const markEdit: Edit = { blockId: field.blockId, path: field.path, segment: field.segment,
       type: 'format', at, length: title.length, mark: 'page', attrs: { pageId } };
-    void store.writeText(id, field, next).then(() => store.edit(id, () => [markEdit]));
+    void write(field, next).then(() => store.edit(id, () => [markEdit]));
     const change = textChange(field, value, next);
     if (change) history.current.edits([...(menu.removed ?? []), change, { kind: 'edits', undo: [], redo: [markEdit] }], Date.now());
     closeMenu();
@@ -619,7 +665,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const next = value.slice(0, menu.from) + text + ' ' + value.slice(menu.to);
     const at = menu.from;
     rewriteField(field.element, next);
-    void store.writeText(id, field, next);
+    void write(field, next);
     const markEdit: Edit = { blockId: field.blockId, path: field.path, segment: field.segment,
       type: 'format', at, length: text.length, mark: 'mention', attrs: { name } };
     void store.edit(id, () => [markEdit]);
@@ -631,24 +677,30 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   function exitEmptyListItem(field: TextField, block: Block) {
+    if (leaving.current.has(field.blockId)) return true;
     const index = doc.blocks.findIndex(item => item.attrs?.blockId === field.blockId);
     if (index < 0) return false;
     const change = emptyListItemExit(block, field.path, index);
     if (!change) return false;
+    leaving.current.add(field.blockId);
     setFocusBlock(change.focusBlock);
-    void run(() => change.edits);
+    // the lock is for the save in flight only: once it returns the block may come back (Ctrl+Z) and be left again
+    void run(() => change.edits).finally(() => leaving.current.delete(field.blockId));
     return true;
   }
 
   function removeEmptyParagraph(field: TextField, block: Block) {
+    if (leaving.current.has(field.blockId)) return true;
     const index = doc.blocks.findIndex(item => item.attrs?.blockId === field.blockId);
-    if (block.type !== 'paragraph' || index < 0) return false;
+    // one empty line alone must not delete the whole paragraph (including the text of lines after the break): only when no line has text
+    if (block.type !== 'paragraph' || index < 0 || segments(block).some(parts => parts.some(part => part.text))) return false;
     const previous = doc.blocks.slice(0, index).reverse().find(item =>
       item.attrs?.blockId && focusableTextTypes.has(item.type) && !stale.has(item.attrs.blockId));
     const previousId = previous?.attrs?.blockId;
     if (!previousId) return false;
+    leaving.current.add(field.blockId);
     setFocusBlock(previousId);
-    void run(() => [{ type: 'delete', blockId: field.blockId }]);
+    void run(() => [{ type: 'delete', blockId: field.blockId }]).finally(() => leaving.current.delete(field.blockId));
     return true;
   }
 
@@ -685,7 +737,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const prefix = value.slice(0, position.from);
     const suffix = value.slice(position.to);
     rewriteField(field.element, prefix);
-    void store.writeText(id, field, prefix);
+    void write(field, prefix);
     const split = textChange(field, value, prefix);
     const next = type === 'checklistItem' ? { ...paragraph(suffix), type, attrs: { checked: false } }
       : (type === 'bulletList' || type === 'orderedList') && prefix
@@ -753,8 +805,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const text = field.element.textContent ?? '';
     let at = Math.min(op.at, text.length);
     if (expected && text.slice(op.at, op.at + expected.length) !== expected) {
-      // others' edits or later changes moved it: the nearest place the same text is
-      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0);
+      // others' edits or later changes moved it: the nearest place the same text is, with the same characters on both sides
+      const same = (index: number) => (index ? text[index - 1] : '') === op.left
+        && (index + expected.length < text.length ? text[index + expected.length] : '') === op.right;
+      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0 && same(index));
       if (!found.length) return false;
       at = found.reduce((best, index) => Math.abs(index - op.at) < Math.abs(best - op.at) ? index : best);
     }
@@ -785,7 +839,23 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const edits = direction === 'undo' ? op.undo : op.redo;
       if (!edits.length) continue;
       let fitted: Edit[] = [];
-      void store.edit(id, current => (fitted = fit(current.blocks, edits)));
+      void store.edit(id, current => {
+        // do not delete an empty paragraph a co-editor wrote into (undeleting a divider must not delete what another person added)
+        const kept = direction === 'undo' ? (op.keepIfWritten ?? []).filter(blockId => {
+          const block = current.blocks.find(item => item.attrs?.blockId === blockId);
+          return block && segments(block).some(segment => segment.some(part => part.text));
+        }) : [];
+        // a kept paragraph is not deleted (a co-editor wrote into it); the history itself is left as it is
+        const keptOut = kept.length ? edits.filter(edit => !(edit.type === 'delete' && kept.includes(edit.blockId))) : edits;
+        // redo: the paragraph kept last time is still there, so this round's insert of it would make a second one
+        // (the history is not rewritten: if the paragraph is gone by now, the insert is needed)
+        const use = direction === 'redo' && op.keepIfWritten?.length
+          ? keptOut.filter(edit => !(edit.type === 'insert' && op.keepIfWritten!.includes(edit.block.attrs?.blockId ?? '')
+            && current.blocks.some(block => block.attrs?.blockId === edit.block.attrs?.blockId)))
+          : keptOut;
+        fitted = fit(current.blocks, use);
+        return fitted;
+      });
       if (!fitted.length && access) continue; // a live page has run it already: nothing fits
       applied = true;
       const inserted = edits.find(edit => edit.type === 'insert');
@@ -909,7 +979,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={pending}
+            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={(writing[fieldKey({ blockId, path, segment })] ?? 0) > 0}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} onPage={pageId => open([pageId])} onLink={openLink} onUrl={linkText} />
@@ -1226,12 +1296,12 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         <Icon name="heading" /><span className="wp-menu-label">{t('workspacePages.editor.turnInto')}</span>
         <span className="wp-menu-current">{blockLabel(operatedBlock?.type ?? '', operatedBlock?.attrs?.level)}</span><Icon name="right" /></Button>}
       <Button type="button" autoFocus={!turnable} onPointerEnter={() => setTurnInto(undefined)} onClick={() => {
-        // the copy's id is given when the edit is made: it is found by what the page has that it did not (then Ctrl+Z deletes it)
-        const known = new Set(doc.blocks.map(block => block.attrs?.blockId));
-        void store.edit(id, current => [{ type: 'duplicate', blockId: operations.blockId,
-          at: current.blocks.findIndex(block => block.attrs?.blockId === operations.blockId) + 1 }]).then(() => {
+        // the copy's id is decided here: both the edit and Ctrl+Z use it, so a block another screen adds meanwhile is never taken for the copy
+        const copyId = newId();
+        void store.edit(id, current => current.blocks.some(block => block.attrs?.blockId === copyId) ? [] : [{ type: 'duplicate', blockId: operations.blockId,
+          at: current.blocks.findIndex(block => block.attrs?.blockId === operations.blockId) + 1, newBlockId: copyId }]).then(() => {
           const blocks = store.getState().docs[id]?.blocks ?? [];
-          const at = blocks.findIndex(block => block.attrs?.blockId && !known.has(block.attrs.blockId));
+          const at = blocks.findIndex(block => block.attrs?.blockId === copyId);
           const blockId = blocks[at]?.attrs?.blockId;
           if (!blockId) return;
           const copy = JSON.parse(JSON.stringify(blocks[at])) as Block;

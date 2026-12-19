@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Button } from '../components/Controls';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { Deletion, PagesStore } from './pages-store';
-import { purgeFailureText, type Notice } from './delete-page';
+import { purgeConfirmation, purgeFailureText, type Notice } from './delete-page';
 
 /** The strip under the breadcrumbs of a page that was moved to the trash while it was open: undo, or delete it for good. */
 export function TrashBanner({ store, deletion, open, notify }: {
@@ -18,7 +18,7 @@ export function TrashBanner({ store, deletion, open, notify }: {
         <Button type="button" className="btn wp-danger-link" onClick={() => setConfirming(true)}>{t('workspacePages.actions.deletePermanently')}</Button>
       </span>
     </div>
-    {confirming && <ConfirmDialog title={t('workspacePages.pages.confirmPermanentDelete')} danger
+    {confirming && <ConfirmDialog title={purgeConfirmation(deletion)} danger
       confirmLabel={t('workspacePages.actions.deletePermanently')} onClose={() => setConfirming(false)}
       onConfirm={() => {
         setConfirming(false);

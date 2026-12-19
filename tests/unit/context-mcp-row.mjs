@@ -20,7 +20,7 @@ export default async function (t) {
   try {
     setMcpOffLinker(() => {}); // リンクを作れる PC として数える
     const op = id => contextOps.find(o => o.id === id);
-    const ALL = ['claude', 'codex', 'antigravity', 'opencode', 'devin', 'grok'];
+    const ALL = ['claude', 'codex', 'antigravity', 'opencode', 'devin', 'copilot', 'grok'];
     const T = { state: 'on', mode: 'toggle' }, F = { state: 'off', mode: 'toggle' }, L = { state: 'on', mode: 'locked', reason: 'own' }, N = { state: 'off', mode: 'none' };
 
     // ---- 集計（mcpRowMeta）と押した結果（planMcpRowPress）。マスは { state, mode }
@@ -60,7 +60,7 @@ export default async function (t) {
 
     // ---- 一覧（buildMcpMatrix）の行に集計が付き、記録が戻し先に効く
     const kind = { owner: 'ply', agents: { off: {}, spread: {} } };
-    const native = { claude: [{ name: 'cl', transport: 'stdio' }], codex: [], antigravity: [{ name: 'ag', transport: 'stdio' }], opencode: [], devin: [], grok: [] };
+    const native = { claude: [{ name: 'cl', transport: 'stdio' }], codex: [], antigravity: [{ name: 'ag', transport: 'stdio' }], opencode: [], devin: [], copilot: [], grok: [] };
     const base = { kind, owners: { instruction: 'native', skill: 'native', mcp: 'ply' }, registered: [{ name: 'reg', transport: 'stdio' }], native };
     const mat = buildMcpMatrix(base);
     const reg = mat.rows.find(r => r.key === 'reg'), ag = mat.rows.find(r => r.key === 'ag');
@@ -166,7 +166,7 @@ export default async function (t) {
       claude: [{ name: 'cl', transport: 'stdio' }, { name: 'shared', transport: 'stdio' }],
       codex: [{ name: 'shared', transport: 'stdio' }],
       antigravity: [{ name: 'shared', transport: 'stdio' }], // 止める手が無い（鍵つきでオン）
-      opencode: [], devin: [], grok: [],
+      opencode: [], devin: [], copilot: [], grok: [],
     };
     const ctxOf = () => ({
       actor: { kind: 'human' },

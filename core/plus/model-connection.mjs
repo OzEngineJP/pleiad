@@ -222,7 +222,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
       if (wanted !== null && !UUID.test(wanted)) throw stop('workspace_unavailable', 'Invalid workspace');
       let rows = await tenantRows(options);
       const personal = ownPersonalTenant(rows)?.id;
-      if (!UUID.test(personal ?? '')) throw new Error('Missing Plus model workspace');
+      if (wanted === null && !UUID.test(personal ?? '')) throw new Error('Missing Plus model workspace');
       const tenantId = wanted ?? personal;
       const isPersonal = tenantId === personal;
       // 一覧に無い所（抜けた・外された組織）は、覚えを読み直してから確かめる。それでも無ければ止める（別の所へは付けない）

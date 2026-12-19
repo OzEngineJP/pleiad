@@ -79,8 +79,8 @@ export default async function (t) {
     cwd: repo,
     home,
   });
-  t.ok('未操作時は touched が false、agents は 6 エージェント',
-    !mNative.touched && mNative.agents.join(',') === 'claude,codex,antigravity,opencode,devin,grok');
+  t.ok('未操作時は touched が false、agents は 7 エージェント',
+    !mNative.touched && mNative.agents.join(',') === 'claude,codex,antigravity,opencode,devin,copilot,grok');
   t.ok('summaryRow(__workspace__): 指示は Grok が workspace・Devin が bundled のロック on（Devin の取り込みは止めない）',
     mNative.summaryRow.cells.grok.locked && mNative.summaryRow.cells.grok.reason === 'workspace' && !mNative.summaryRow.cells.codex.locked
     && mNative.summaryRow.cells.devin.locked && mNative.summaryRow.cells.devin.reason === 'bundled' && mNative.summaryRow.cells.devin.on);
@@ -249,8 +249,10 @@ export default async function (t) {
   pressRow(true);
   const backRow = ruleOf();
   const onAgents = (row) => Object.keys(row.cells).filter((a) => row.cells[a].on).sort().join(',');
+  const unlockedOnAgents = (row) => Object.keys(row.cells).filter((a) => !row.cells[a].locked && row.cells[a].on).sort().join(',');
   t.ok('右の欄の行を止めて戻すと、押す前のマスに戻る（全エージェントをオンにしない）',
-    !offRow.rowSwitchOn && onAgents(backRow) === onAgents(beforeRow) && onAgents(backRow) === 'antigravity,codex',
+    unlockedOnAgents(offRow) === '' && offRow.cells.copilot?.locked && offRow.cells.copilot?.on
+    && onAgents(backRow) === onAgents(beforeRow) && onAgents(backRow) === 'antigravity,codex,copilot',
     `${onAgents(beforeRow)} → ${onAgents(offRow)} → ${onAgents(backRow)}`);
 
   // ---- 行のスイッチの規則
@@ -294,12 +296,12 @@ export default async function (t) {
   const unlockedOnOf = (row) => Object.keys(row.cells).filter((a) => !row.cells[a].locked && row.cells[a].on).sort().join(',');
   t.ok('Claude のユーザーの物: Grok・Devin の鍵つきでオンが残っても、行のスイッチは押せる（鍵の無いオンがあるので、押す向きはオフ）',
     claudeBefore.rowLocked === false && claudeBefore.rowFixed === true && claudeBefore.rowChangeableOn === true
-    && claudeBefore.rowNextOn === false && lockedOnOf(claudeBefore) === 'devin,grok' && unlockedOnOf(claudeBefore) === 'claude',
+    && claudeBefore.rowNextOn === false && lockedOnOf(claudeBefore) === 'copilot,devin,grok' && unlockedOnOf(claudeBefore) === 'claude',
     JSON.stringify({ locked: claudeBefore.rowLocked, fixed: claudeBefore.rowFixed, next: claudeBefore.rowNextOn, lockedOn: lockedOnOf(claudeBefore), on: unlockedOnOf(claudeBefore) }));
   defPress(lockCfg, claudeKey, false);
   const claudeOff = defMatrix(lockCfg).byKey.get(claudeKey);
   t.ok('Claude のユーザーの物の行をオフ: 鍵の無いマスだけ全部オフ・Grok と Devin の鍵つきのオンは残り、「一部」＋鍵の形になる（外す前の記録つき）',
-    unlockedOnOf(claudeOff) === '' && lockedOnOf(claudeOff) === 'devin,grok' && claudeOff.rowSwitchOn === true && claudeOff.rowMixed === true
+    unlockedOnOf(claudeOff) === '' && lockedOnOf(claudeOff) === 'copilot,devin,grok' && claudeOff.rowSwitchOn === true && claudeOff.rowMixed === true
     && claudeOff.rowChangeableOn === false && claudeOff.rowFixed === true && claudeOff.rowRestore === 'was' && claudeOff.rowNextOn === true && claudeOff.rowLocked === false
     && lockCfg.defaults.instruction.agents[claudeKey].was !== undefined,
     JSON.stringify({ on: unlockedOnOf(claudeOff), locked: lockedOnOf(claudeOff), restore: claudeOff.rowRestore }));
@@ -310,7 +312,7 @@ export default async function (t) {
   defPress(lockCfg, claudeKey, true);
   const claudeBack = defMatrix(lockCfg).byKey.get(claudeKey);
   t.ok('もう一度押すと、外す前のマスに戻る（鍵つきのマスは触らず、記録は消える）',
-    unlockedOnOf(claudeBack) === 'claude' && lockedOnOf(claudeBack) === 'devin,grok' && claudeBack.rowRestore === null && claudeBack.rowChangeableOn === true
+    unlockedOnOf(claudeBack) === 'claude' && lockedOnOf(claudeBack) === 'copilot,devin,grok' && claudeBack.rowRestore === null && claudeBack.rowChangeableOn === true
     && lockCfg.defaults.instruction.agents[claudeKey].was === undefined,
     JSON.stringify({ on: unlockedOnOf(claudeBack), locked: lockedOnOf(claudeBack) }));
   // 外した後にマスを 1 つ押すと、外す前の記録は消える（古い記録で、あとから足したエージェントまで戻さない）
@@ -325,7 +327,7 @@ export default async function (t) {
   defPress(iconCfg, claudeKey, false, 'claude');
   const iconOff = defMatrix(iconCfg).byKey.get(claudeKey);
   t.ok('マスで最後のオンを外す: 鍵つきが残る行は「一部」＋鍵のまま、行のスイッチで戻せる（戻し先は外す前の規則）',
-    unlockedOnOf(iconOff) === '' && lockedOnOf(iconOff) === 'devin,grok' && iconOff.rowMixed === true && iconOff.rowRestore === 'was' && iconOff.rowLocked === false
+    unlockedOnOf(iconOff) === '' && lockedOnOf(iconOff) === 'copilot,devin,grok' && iconOff.rowMixed === true && iconOff.rowRestore === 'was' && iconOff.rowLocked === false
     && iconCfg.defaults.instruction.agents[claudeKey].was !== undefined,
     JSON.stringify({ on: unlockedOnOf(iconOff), restore: iconOff.rowRestore }));
   defPress(iconCfg, claudeKey, true);
@@ -379,7 +381,7 @@ export default async function (t) {
   applyDocTouch(rootCfg, { kind: 'instruction', entries: rootEntries, legacyConfig: nativeRaw, matrixCwd: null, home, place: null, placeKey: null, agent: null, keys: [rootKey], on: true });
   const rootRow = buildDocMatrix({ kind: 'instruction', entries: rootEntries, legacyConfig: nativeRaw, docAgentsConfig: rootCfg, cwd: null, home }).byKey.get(rootKey);
   t.ok('自分で読むエージェントが無い物（探す場所の物）のオンは、渡せる全エージェント',
-    onSet(rootRow) === 'antigravity,claude,codex,devin,grok,opencode', onSet(rootRow));
+    onSet(rootRow) === 'antigravity,claude,codex,copilot,devin,grok,opencode', onSet(rootRow));
 
   // まとまりのチップ・確認の後の広げは、複数の名前を 1 回で書く（レビュー S3）
   const bundleCfg = emptyDocAgentsConfig();
@@ -524,7 +526,7 @@ export default async function (t) {
   // ---- Pleiad の指示（Grok 解放・委譲と連動だけ別扱い・toggleAgent）
   const initList = normalizePleiadInstructions(null, 'ja');
   const st = screenState(initList, 'ja', { routing: true });
-  t.ok('Pleiad の指示 screenState は全 6 エージェントを含む',
+  t.ok('Pleiad の指示 screenState は全 7 エージェントを含む',
     st.agents.map((a) => a.id).join(',') === PLY_AGENTS.join(','));
   const addedList = changePleiadInstructions(initList, {
     action: 'save',

@@ -356,6 +356,21 @@ export default async function previewWindowBridge({ browser, check }) {
         p.frames().every(f => !f.url().includes('/_pleiad/s/s2/')) && src.includes('/_pleiad/s/s1/file') && src.includes('note.md')
         && urls.length === 1 && urls[0].includes('/_pleiad/s/s1/file') && urls[0].includes('note.md') && await titled() > titledBefore,
         JSON.stringify({ src, urls }));
+      // ページの <title> は読み込みの後にページの JS が入れる（初めは「Pleiad」）。タブの題は「名前 · Pleiad」の名前だけを追い、同じ題は main へ重ねて送らない
+      const titles = () => p.evaluate(() => globalThis.__infos.filter(info => info.id === 'd' && info.title).map(info => info.title));
+      const tabText = () => p.locator('.pw-tab[data-id="d"] .pw-label').textContent();
+      for (const end = Date.now() + 8000; Date.now() < end && await tabText() !== 'note.md';) await p.waitForTimeout(50);
+      check('the tab label becomes the file name, not "Pleiad", after the page sets its title',
+        await tabText() === 'note.md' && !(await titles()).includes('Pleiad') && (await titles()).at(-1) === 'note.md', JSON.stringify(await titles()));
+      const before = (await titles()).length;
+      await file.evaluate(() => setTimeout(() => { document.title = 'table.csv · Pleiad'; }, 150));
+      for (const end = Date.now() + 8000; Date.now() < end && await tabText() !== 'table.csv';) await p.waitForTimeout(50);
+      await file.evaluate(() => { document.title = 'table.csv · Pleiad'; document.title = 'Pleiad'; });
+      await p.waitForTimeout(200);
+      const after = (await titles()).slice(before);
+      check('a later title change in the page follows to the tab label and to main once; the bare "Pleiad" is ignored',
+        await tabText() === 'table.csv' && JSON.stringify(after) === '["table.csv"]'
+        && await p.locator('.pw-tab[data-id="d"]').getAttribute('title') === 'table.csv', JSON.stringify(after));
       await p.close();
     }
     // ---- Mac: 左上に OS の信号の 3 つが重なるので、帯の最初のタブはその右（左の 80px を空ける）。Windows の帯は左端から ----

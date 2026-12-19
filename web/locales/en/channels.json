@@ -240,6 +240,7 @@
   },
   "thread": {
     "log": "Thread posts",
+    "width": "Post list and thread width",
     "workLog": "Work log",
     "workLogTools": "Work log · tools: {{count}}",
     "close": "Close thread",
@@ -577,6 +578,8 @@
       "chat": {
         "thread": "Call thread",
         "openMain": "Open in the main window",
+        "tooLong": "Keep your reply within 20,000 characters.",
+        "failed": "Couldn’t send your reply. Check your connection and try again.",
         "empty": "No messages yet",
         "placeholder": "Reply in thread",
         "send": "Send"

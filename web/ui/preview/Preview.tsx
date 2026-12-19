@@ -419,7 +419,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
    * 送るときに添える PNG: そのファイルの表示に、書き込み（線・四角）とコメントの札を重ねる。
    * 画像・PDF・動画・図はその絵（PDF は今のページ）、HTML と文字の種類は見えている範囲
    */
-  const captureForSend = async (): Promise<{ blob: Blob; width: number; height: number } | null> => {
+  const captureForSend = async (sent: InkItem[]): Promise<{ blob: Blob; width: number; height: number } | null> => {
     const element = docRef.current;
     if (!element) return null;
     const allMarks: SnapMark[] = viewRows.flatMap(({ c, n }) => {
@@ -442,7 +442,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     }
     if (!shot) return null;
     const crop = shot.crop;
-    const inCrop = items.filter(item => {
+    const inCrop = sent.filter(item => {
       const box = inkBox(item);
       return box.x + box.w >= crop.x && box.x <= crop.x + crop.w && box.y + box.h >= crop.y && box.y <= crop.y + crop.h;
     });
@@ -458,7 +458,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   shotRef.current = { view, run: captureForSend };
   useEffect(() => {
     if (!commentable) return;
-    return registerShot(scope, fid, ask => shotRef.current.view === ask.view ? shotRef.current.run() : Promise.resolve(null));
+    return registerShot(scope, fid, ask => shotRef.current.view === ask.view ? shotRef.current.run(ask.items) : Promise.resolve(null));
   }, [commentable, scope, fid]);
   const flash = () => { setCopied(true); setTimeout(() => setCopied(false), COPIED_TIME); };
   const copyImage = async () => {
@@ -644,7 +644,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       const index = Number(mark.dataset.mark);
       setSel(index);
       drag.current = { mode:'move', id:event.pointerId, index, from:docPoint(event.clientX, event.clientY), item:items[index], moved:false };
-    } else if (event.button === 1 || space || tool === 'hand' || (tool === 'select' && (picture || !insideDoc))) {
+    } else if (event.button === 1 || space || tool === 'hand' || (tool === 'select' && (picture || !insideDoc || event.pointerType === 'touch'))) {
       if (tool === 'select') setSel(undefined);
       const g = geometry.current;
       // 動画を選択の道具で押して動かさずに離したら、再生と一時停止を切り替える
@@ -672,7 +672,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       setAct(undefined);
       return;
     }
-    node.setPointerCapture?.(event.pointerId);
+    try { node.setPointerCapture?.(event.pointerId); } catch {}
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, [event.clientX, event.clientY]);
@@ -982,7 +982,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       if (peek && peek.view !== view) { setView(peek.view); return; }
       const key = inkFocusTake(scope, fid, view);
       if (!key) return;
-      const index = items.findIndex(item => JSON.stringify(item) === key);
+      const index = items.findIndex(item => inkKey(item) === key);
       if (index < 0) return;
       if (tool !== 'select') setToolState('select');
       setAct(undefined);

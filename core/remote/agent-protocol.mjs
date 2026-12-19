@@ -18,6 +18,7 @@ export const AGENT_FEATURES = Object.freeze({
   instructionAnchor: true,   // 経過の読み出しが、追加の指示の受付位置（anchor・taskInstruction の印の行）を運ぶ
   instructionSteer: true,    // send が走っている子のターンへ即座に渡す（次のターン送りにならない）
   childHosts: true,          // 依頼元の requester.childHosts（会話ごとの「子にも許可」のホスト）を受けて、自分がそこに入っているか確かめる
+  difficulty: true,          // 指定された難しさを使い、依頼文を外部の判定へ送らない
   accounts: true,            // delegate の account（このホストの接続先）を手元と同じ規則で確かめ、usage の依頼でこのホストの接続先・使用枠を返す
 });
 /** 端末が受け取った features を正規化する（知っている印だけ・boolean に）。古いホスト（features 無し）は全部 false */

@@ -26,7 +26,7 @@ import { openHookSheet, agentLabel, rowName, eventLabel, order, codexState, scop
 import { unifySessionBox, unsupportedAgentText } from './hooks-unify-ui.mjs';
 
 const KEY = 'session-context';
-const SOURCE = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', devin: 'Devin', antigravity: 'Antigravity', grok: 'Grok', common: t('sessionContext.source.common'), ply: 'Pleiad' };
+const SOURCE = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', devin: 'Devin', antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok', common: t('sessionContext.source.common'), ply: 'Pleiad' };
 const GROUPS = ['user', 'dir', 'extra'];
 const SKILLS_SHOWN = 6;
 const HOOKS_SHOWN = 4;   // 右パネルに並べるユーザーの Hooks（残りは畳む）

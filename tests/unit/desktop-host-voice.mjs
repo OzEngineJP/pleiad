@@ -27,7 +27,7 @@ function fakeSockets() {
   return { FakeWebSocket, sockets };
 }
 
-async function rig(readyExtra) {
+async function rig(readyExtra, makeTransport = createTransport) {
   const { FakeWebSocket, sockets } = fakeSockets();
   const hostConnections = createHostConnections({
     localHostId: 'localrelayidzzzzzzzzzzzzzz',
@@ -35,7 +35,7 @@ async function rig(readyExtra) {
     desktop: {
       create: hostId => createDesktopHostConnection(hostId, {
         bridge: { async open(id) { return { ok: true, hostId: id, url: 'http://127.0.0.1:52010/?token=tok', status: { state: 'connected' } }; }, async http() { return { ok: false }; } },
-        createTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: FakeWebSocket,
+        createTransport: makeTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: FakeWebSocket,
       }),
     },
   });
@@ -47,6 +47,21 @@ async function rig(readyExtra) {
 }
 
 export default async function (t) {
+  {
+    let bulk;
+    const { conn } = await rig({}, options => {
+      bulk = options.fetchBulk;
+      return createTransport(options);
+    });
+    const original = globalThis.fetch;
+    try {
+      const body = JSON.stringify({ events: ['x'.repeat(100_000)] });
+      globalThis.fetch = async () => new Response(body);
+      let size;
+      const result = await bulk('/bulk/' + 'a'.repeat(32), n => { size = n; });
+      t.ok('直接取得した履歴の本文と長さを読み取る', result.events[0].length === 100_000 && size === body.length);
+    } finally { globalThis.fetch = original; conn.close(); }
+  }
   // 組織のクラウド（ready.cloudChatVoice）: 声の口が /voice-ws?mode=call を /ws と同じプロキシ・トークンで開く
   {
     const { conn, sockets } = await rig({ cloudChatVoice: 1, voice: 0 });

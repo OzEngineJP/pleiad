@@ -18,6 +18,11 @@ function streamed(text, step, { turnMaxChars } = {}) {
 
 export default async function (t) {
   const reply = '署名の鍵は、リポジトリの Secrets にある SIGNING_KEY です。新しい鍵に差し替えて、release ジョブをもう一度実行してください。';
+  const formatted = '# **Hi**. Next.\r\n- 🙂 **続き**。最後。';
+  const parts = streamed(formatted, 1);
+  t.ok('記法を外しても元の文章で次の文が始まる位置を保つ',
+    formatted.slice(parts[0].sourceEnd).startsWith('Next.')
+    && formatted.slice(parts[2].sourceEnd) === '最後。');
   const plain = sentencesOf(reply, PHRASES);
   t.ok('文の切れ目: 。で閉じる。1 文目の読点が 8 字に届かないうちは切らない（短い断片を頼まない）', JSON.stringify(texts(plain)) === JSON.stringify([
     '署名の鍵は、リポジトリの Secrets にある SIGNING_KEY です。', '新しい鍵に差し替えて、release ジョブをもう一度実行してください。']) && plain[0].first === true && plain[1].first === false, JSON.stringify(texts(plain)));

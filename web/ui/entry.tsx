@@ -19,9 +19,9 @@ import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { mountCommentTray as presentCommentTray } from './preview/CommentTray';
-import { commentsGet, commentsRemoveIds, commentsWatch } from './preview/comments';
+import { commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from './preview/comments';
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
-import { requestShot } from './preview/shot';
+import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
@@ -1129,17 +1129,17 @@ export const mountWorkspacePlace = (pop: HTMLElement, initial: Record<string, an
 export const mountCommentTray = (host: HTMLElement, ports: Parameters<typeof presentCommentTray>[2]) => presentCommentTray(createRoot, host, ports);
 /** 送る側（web/composer/chat-delivery.mjs）が読む、プレビューのコメントと書き込みの下書き。送信が成功したら、送った分だけコメントとえんぴつの書き込みを消す。
  *  inkMeta は書き込みのファイルの情報（位置の割合・名前）。pictures は送る文に添えた PNG のファイルの鍵 */
-export type PreviewSent = { ids: Set<string>; ink: InkSnapshot; inkMeta?: InkMetaSnapshot; pictures?: Set<string> };
+export type PreviewSent = { comments: ReturnType<typeof commentsSnapshot>; ink: InkSnapshot; inkMeta?: InkMetaSnapshot; pictures?: Set<string> };
 export const previewComments = {
   get: commentsGet,
   /** 送る直前の写し（送れなかったときは残す。送っている間に足した分も残す） */
-  snapshot: (scope: string): PreviewSent => ({ ids: new Set(commentsGet(scope).map(comment => comment.id)), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
-  clearSent: (scope: string, sent: PreviewSent) => { commentsRemoveIds(scope, sent.ids); inkClearSent(scope, sent.ink, sent.pictures); },
+  snapshot: (scope: string): PreviewSent => ({ comments: commentsSnapshot(scope), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
+  clearSent: (scope: string, sent: PreviewSent) => { commentsRemoveSent(scope, sent.comments); inkClearSent(scope, sent.ink, sent.pictures); },
   watch: (listener: () => void) => commentsWatch(listener),
   /** 書き込みだけでも送れるように、今の書き込みの組を返す（送る前の判定に使う） */
   inkEntries: (scope: string) => inkEntries(scope),
   /** パスのあるファイルの PNG を、開いているプレビューに頼んで作る */
-  capture: (ask: { scope: string; id: string; view: string }) => requestShot(ask.scope, ask.id, ask.view),
+  capture: (ask: ShotAsk & { scope: string; id: string }) => requestShot(ask.scope, ask.id, ask),
 };
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。

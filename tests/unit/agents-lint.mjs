@@ -15,7 +15,7 @@ const backendLabel = (id) => {
 
 export default async function (t) {
   const ids = lintIds();
-  t.ok('id-literal: core/backends/ の外のエージェントの id の直書きと backend-allow の印が基準（tests/backends-baseline.json）を超えず、減った分は基準を下げてあり、死んだ印が無い',
+  t.ok('id-literal: core/backends/ の外のエージェントの id の直書きと backend-allow の印が比較元より増えず、死んだ印が無い',
     ids.problems.length === 0, ids.problems.map((p) => p.message).join('\n'));
 
   const lists = lintLists();

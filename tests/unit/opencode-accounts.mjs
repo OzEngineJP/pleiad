@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { runCase, summarize } from '../lib/harness.mjs';
-import { prepareAccount, opencodeData, loginAccount, readAccountAuth, accountLoginCommand,prepareCredentialImport,importLegacyCredentials } from '../../core/backends/opencode-accounts.mjs';
+import { loadSqlite } from '../../core/db.mjs';
+import { prepareAccount, opencodeData, loginAccount, readAccountAuth, readAccountAuthWithRetry, accountLoginCommand,prepareCredentialImport,importLegacyCredentials } from '../../core/backends/opencode-accounts.mjs';
 import { t as translate } from '../../core/i18n.mjs';
 
 export const name = 'opencode-accounts';
@@ -23,6 +24,7 @@ export default async function testOpencodeAccounts(t) {
   const one = { id: 'acct-one', name: 'One', dir: path.join(scratch, 'accounts', 'acct-one'), credential: auth('one') };
   const two = { id: 'acct-two', name: 'Two', dir: path.join(scratch, 'accounts', 'acct-two'), credential: auth('two') };
   let backend, stop;
+  const { DatabaseSync } = loadSqlite();
   const resultText = events => events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
   try {
     await fs.mkdir(process.env.PLEIAD_OPENCODE_DATA, { recursive: true });
@@ -78,6 +80,35 @@ export default async function testOpencodeAccounts(t) {
     assert.equal(readAccountAuth(one).openai.access, 'refreshed-one');
     assert.equal(await fs.readFile(realAuth, 'utf8'), original);
     t.ok('account data/config/cache/state and auth isolate; refreshed CLI auth wins over saved snapshot', true);
+
+    const retryFile = path.join(process.env.PLEIAD_OPENCODE_DATA, 'opencode.db');
+    await fs.writeFile(retryFile, 'not a database');
+    let permanentSleeps = 0;
+    const permanent = await readAccountAuthWithRetry(null, { sleep: async () => { permanentSleeps++; } });
+    assert.equal(permanent.opencode, undefined);
+    assert.equal(permanentSleeps, 0);
+
+    await fs.rm(retryFile, { force: true });
+    const retryStore = new DatabaseSync(retryFile);
+    retryStore.exec('CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT)');
+    retryStore.prepare('INSERT INTO credential (id, integration_id, value) VALUES (?, ?, ?)')
+      .run('retry-credential', 'opencode', JSON.stringify({ type: 'key', key: 'sqlite-retry-key' }));
+    try {
+      retryStore.exec('BEGIN EXCLUSIVE');
+      let busy;
+      assert.equal(readAccountAuth(null, { onError: error => { busy = error; } }).opencode, undefined);
+      assert.equal(busy?.errcode, 5); // SQLITE_BUSY
+      let transientSleeps = 0;
+      const retried = await readAccountAuthWithRetry(null, { sleep: async () => {
+        transientSleeps++;
+        retryStore.exec('ROLLBACK');
+      } });
+      assert.equal(retried.opencode.key, 'sqlite-retry-key');
+      assert.equal(transientSleeps, 1);
+    } finally {
+      retryStore.close();
+    }
+    t.ok('credential reads retry a real locked SQLite store but not permanent database errors', true);
 
     // A private area that links into the CLI credential store fails closed
     // and never chmods, reads or overwrites the user's default CLI auth.
@@ -227,7 +258,20 @@ export default async function testOpencodeAccounts(t) {
     assert.equal(backend.capabilities.accounts, 'agent');
     assert.equal((await backend.accountStatus({ account: one })).hasCredential, true);
     assert.equal((await backend.accountStatus({ account: { id: 'none', dir: path.join(scratch, 'none') } })).hasCredential, false);
-    const { DatabaseSync } = (await import('../../core/db.mjs')).loadSqlite();
+    const loginStore = new DatabaseSync(retryFile);
+    try {
+      loginStore.exec('BEGIN EXCLUSIVE');
+      const prompts = [];
+      const pending = backend.auth.login({ emit: event => prompts.push(event) });
+      assert.equal(prompts[0].phase, 'url');
+      const result = await backend.auth.cancel();
+      loginStore.exec('ROLLBACK');
+      assert.equal(result.cancelled, true);
+      await assert.rejects(pending, { code: 'CANCELLED' });
+    } finally {
+      loginStore.close();
+    }
+    t.ok('login accepts cancellation during the initial credential retry', true);
     const offlineOne = `ses_offline_one_${path.basename(scratch)}`, offlineTwo = `ses_offline_two_${path.basename(scratch)}`;
     for (const [account, id] of [[one, offlineOne], [two, offlineTwo]]) {
       const db = new DatabaseSync(path.join(opencodeData(account), 'opencode.db'));

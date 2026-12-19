@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import { isComposingKey } from '../../../keyboard.mjs';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { reducedMotion } from '../../../motion.mjs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { Checkbox } from '../../components/Checkbox';
@@ -39,7 +39,7 @@ export type LayoutProps = {
   finishTitle: (row: ViewRow, title: string | null, end: TitleEnd) => void;
   openRow: RowAction;
   openCell: (row: ViewRow, property: Property, anchor: HTMLButtonElement) => void;
-  openProperty: (property: Property | undefined, anchor: HTMLButtonElement) => void;
+  openProperty: (property: Property | undefined, anchor: HTMLButtonElement, initialKind?: Property['kind']) => void;
   createRow: (beforeRowId?: string, cells?: Record<string, Value>) => void;
   updateRow: (row: ViewRow, patch: RowPatch) => Promise<unknown>;
   resizeColumn: (propertyId: string, width: number) => void;
@@ -53,7 +53,7 @@ export type LayoutProps = {
     insert: (property: Property, direction: 'left' | 'right') => Promise<string | undefined>;
     sort: (property: Property, direction: 'asc' | 'desc') => void; filter: (anchor: HTMLElement) => void;
     add: (kind: Property['kind']) => Promise<string | undefined>;
-    rename: (property: Property, name: string) => void; retype: (property: Property, kind: Property['kind']) => void;
+    rename: (property: Property, name: string) => void;
   };
   /** What the ⠿ menu of a table row does besides moving it */
   rowOps?: {
@@ -107,18 +107,25 @@ function useClosed() {
 /** Closed groups are remembered for each database view in this browser. */
 function useClosedGroups(data: ViewData) {
   const key = `pleiad-db-groups:${data.database.id}:${data.view.id}`;
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
-    try { return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); }
+  const [changes, setChanges] = useState(new Map<string, boolean>());
+  const legacy = useMemo(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(key) ?? '[]')); }
     catch { return new Set<string>(); }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify([...closed])); } catch { /* full or unavailable storage does not stop the view */ }
-  }, [key, closed]);
-  const toggle = (id: string) => setClosed(current => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  }, [key]);
+  const has = (id: string) => {
+    const stored = changes.get(key + ':' + id);
+    if (stored !== undefined) return stored;
+    try {
+      const value = localStorage.getItem(key + ':' + id);
+      return value === null ? legacy.has(id) : value === '1';
+    } catch { return legacy.has(id); }
+  };
+  const toggle = (id: string) => {
+    const next = !has(id);
+    try { localStorage.setItem(key + ':' + id, next ? '1' : '0'); } catch { /* storage unavailable */ }
+    setChanges(current => new Map(current).set(key + ':' + id, next));
+  };
+  const closed = { has };
   return { closed, toggle };
 }
 
@@ -508,7 +515,7 @@ function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, open
         onCommit: value => { const name = value.trim(); if (name && name !== columnMenu.property.name) columnOps.rename(columnMenu.property, name); } } },
       ...(columnMenu.property.id === 'title' || isComputed(columnMenu.property) || !changeAllowed(capabilities) ? [] : [{ label: t('workspacePages.properties.type'), icon: <Icon name="epic" />, hint: propertyNames[columnMenu.property.kind],
         sub: () => kindsOf([...quickKinds, ...setupKinds]).map(kind => ({ label: propertyNames[kind], disabled: kind === columnMenu.property.kind,
-          onClick: () => setupKinds.includes(kind) ? openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) : columnOps.retype(columnMenu.property, kind) })) }]),
+          onClick: () => openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement, kind) })) }]),
       // Only the kinds with settings the menu cannot hold keep this item (the other kinds have nothing but a name and a kind)
       ...(settingsKinds.includes(columnMenu.property.kind) && changeAllowed(capabilities) ? [{ label: t('workspacePages.properties.settings'), icon: <Icon name="properties" />,
         onClick: () => openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) }] : []),

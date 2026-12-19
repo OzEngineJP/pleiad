@@ -8,16 +8,16 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 3457 トークン）
-- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 2345 トークン）
-- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 4263 トークン）
-- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 4246 トークン）
+- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*
+- child: context → agents → agents.delivery* → browser → computer* → secrets*
+- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot
+- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### agents.delivery（約 734 トークン）
+### agents.delivery
 
 ```text
 To delegate through Pleiad in Antigravity, use pleiad_agents' pleiad_delegate instead of the native invoke_subagent. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool> (for example, mcp_pleiad_context_pleiad_delegate). Call it with the delegation arguments as they are. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to pleiad_delegate, and the delegation arguments in Arguments. Pleiad tasks appear in the parent conversation and the work list.
@@ -36,7 +36,7 @@ kind (type of task):
 - visual: advanced creative work where visual quality decides the result: 3D modeling, vectorizing generated images, illustrations, logos. Excludes diagrams, charts, and screen mockups.
 ```
 
-### computer（約 564 トークン）
+### computer
 
 ```text
 In this conversation you can see the Windows screen and operate PC apps with the mouse and keyboard through the pleiad_computer MCP tools.
@@ -52,13 +52,13 @@ If you cannot see a screenshot as an image, open the saved file named in the res
 How to call it in Antigravity: pleiad_computer tools appear as direct tools named mcp_<server>_pleiad_computer_<tool> (for example mcp_pleiad_context_pleiad_computer_screenshot, mcp_pleiad_context_pleiad_computer_left_click). Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with the server name in the heading as ServerName and the name with the pleiad_computer_ prefix (for example pleiad_computer_screenshot) as ToolName. In computer_batch, write the action names without the prefix (such as left_click). Open image files with view_file; the file in "Resource offloaded to file:///…" at the end of the result works too.
 ```
 
-### control.delivery（約 129 トークン）
+### control.delivery
 
 ```text
 To manage conversation ToDos in Antigravity, call pleiad_control's operations. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool>. For example, pass { "op": "todos.list" } to mcp_pleiad_context_pleiad_control_call_op. To discover operations, use mcp_<server>_pleiad_control_list_ops. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to pleiad_control_call_op, and the arguments in Arguments.
 ```
 
-### secrets（約 201 トークン）
+### secrets
 
 ```text
 Pleiad secrets and variables (entrusted by the user in Settings › Secrets and variables):
@@ -75,7 +75,7 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell: 渡さない
 
-道具の定義の合計 約 6497 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 
@@ -85,4 +85,4 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow "How to use pleiad_delegate" added before the message.
 ```
 
-入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","copilot","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`

@@ -288,7 +288,7 @@ export function render(data) {
     const { partIds, sharedPart, toolKey, toolKeys, sharedTool } = sharedOf(agents);
     const sharedLines = [HEADER('全エージェントに同じ文で渡る部品と道具'), `# 共通の部品と道具（${locale}）\n`,
       `このファイルには、渡る全エージェントで文が同じ部品と道具の定義を 1 回だけ書く。エージェントごとの並びと、そのエージェントだけの文は <エージェント>.txt にある。\n`, '## 指示の部品\n'];
-    for (const id of partIds.filter((i) => sharedPart[i] !== undefined)) sharedLines.push(`### ${id}（約 ${estimateTokens(sharedPart[id])} トークン）\n\n${fence(sharedPart[id])}\n`);
+    for (const id of partIds.filter((i) => sharedPart[i] !== undefined)) sharedLines.push(`### ${id}\n\n${fence(sharedPart[id])}\n`);
     sharedLines.push('## 道具の定義\n');
     for (const key of toolKeys.filter((k) => sharedTool[k])) sharedLines.push(toolBlock(sharedTool[key], '###'));
     files.set(`${locale}/shared.txt`, sharedLines.join('\n'));
@@ -302,13 +302,13 @@ export function render(data) {
         '## 種類ごとに渡る部品\n'];
       for (const kind of AGENT_KINDS) {
         const parts = a.kinds[kind];
-        lines.push(`- ${kind}: ${parts.map((p) => (sharedPart[p.id] !== undefined ? p.id : `${p.id}*`)).join(' → ')}（指示 約 ${tokensOf(parts)} トークン）`);
+        lines.push(`- ${kind}: ${parts.map((p) => (sharedPart[p.id] !== undefined ? p.id : `${p.id}*`)).join(' → ')}`);
       }
       lines.push('\n`*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。\n', '## このエージェントだけの文\n');
       const own = new Map();
       for (const kind of AGENT_KINDS) for (const p of a.kinds[kind]) if (sharedPart[p.id] === undefined && !own.has(p.id)) own.set(p.id, p.text);
       if (!own.size) lines.push('なし\n');
-      for (const [id, text] of own) lines.push(`### ${id}（約 ${estimateTokens(text)} トークン）\n\n${fence(text)}\n`);
+      for (const [id, text] of own) lines.push(`### ${id}\n\n${fence(text)}\n`);
       lines.push('## 渡る道具\n');
       const bySvr = new Map();
       for (const t of a.tools) bySvr.set(t.server, [...(bySvr.get(t.server) ?? []), t]);
@@ -316,7 +316,7 @@ export function render(data) {
         const list = bySvr.get(server);
         lines.push(list ? `- ${server}（${list.length} 個）: ${list.map((t) => (sharedTool[toolKey(t)] ? t.name : `${t.name}*`)).join(', ')}` : `- ${server}: 渡さない`);
       }
-      lines.push(`\n道具の定義の合計 約 ${a.tools.reduce((s, t) => s + toolTokens(t), 0)} トークン。\`*\` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。\n`, '## このエージェントだけの道具の定義\n');
+      lines.push(`\n\`*\` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。\n`, '## このエージェントだけの道具の定義\n');
       const ownTools = a.tools.filter((t) => !sharedTool[toolKey(t)]);
       if (!ownTools.length) lines.push('なし\n');
       for (const t of ownTools) lines.push(toolBlock(t, '###'));
@@ -325,7 +325,7 @@ export function render(data) {
 
     const commonLines = [HEADER('エージェントに依らない種類'), `# エージェントに依らない種類の文（${locale}）\n`];
     for (const kind of COMMON_KINDS) {
-      commonLines.push(`## ${kind}（約 ${tokensOf(common[kind])} トークン）\n`);
+      commonLines.push(`## ${kind}\n`);
       for (const p of common[kind]) commonLines.push(`### ${p.id}\n\n${fence(p.text)}\n`);
     }
     commonLines.push(`## computer（macOS）\n\n${fence(common.computerMac[0].text)}\n`);

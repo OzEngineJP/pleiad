@@ -248,6 +248,10 @@ async function journalTests(t, dir) {
     const failed = createCallJournal({ ...opts, db, writeNotice: async () => { throw new Error('failed'); } });
     await assert.rejects(failed.begin({ ...begin, callId: 'never' }), /failed/);
     t.ok('開始の書き込み失敗で状態を消す', !table.get('call.v2.session', '["never"]'));
+    await journal.begin({ ...begin, callId: 'temporary' });
+    await journal.appendFinal({ callId: 'temporary', row });
+    await createCallJournal({ ...opts, db, log() {}, policy: async () => { throw Object.assign(new Error(), { code: 'EACCES' }); } }).recover();
+    t.ok('保存の可否を読めないときは確定行を残す', table.get('call.v2.session', '["temporary"]')?.size === 1);
     await journal.begin({ ...begin, callId: 'gone' });
     await journal.appendFinal({ callId: 'gone', row });
     // 開始の投稿はあるが、投稿 ID を記録する前にプロセスが落ちた状態。
@@ -270,6 +274,7 @@ async function journalTests(t, dir) {
     } });
     await recovered.recover();
     const after = memoryStateTable(db);
+    t.ok('読み取り復旧後に同じ記録を確定する', after.get('call.v2.session', '["temporary"]')?.status === 'done');
     t.ok('復旧に失敗した通話は管理情報・本文・重複判定の情報をすべて消す',
       !after.get('call.v2.session', '["gone"]') && !Object.keys(after.ofKind('call.v2.row', '["gone"]:')).length &&
       !Object.keys(after.ofKind('call.v2.final', '["gone"]:')).length);

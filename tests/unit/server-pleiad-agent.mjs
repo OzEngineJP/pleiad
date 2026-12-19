@@ -24,7 +24,8 @@ export default async function (t) {
   const desktopDir = path.join(scratch, 'desktop');
   const clockFile = path.join(scratch, 'routine-clock');
   const minute = 60_000;
-  const routineStart = Math.floor(Date.now() / minute) * minute + 30_000;
+  // PC の再起動で実時計に戻すと、新しい依頼が bot の有効化より古くなる条件を作る。
+  const routineStart = Math.floor(Date.now() / minute) * minute + 2 * minute + 30_000;
   const setClock = now => fs.writeFile(clockFile, String(now));
   const packagedRoot = process.env.PLEIAD_TEST_PACKAGED_APP;
   const serverEntry = packagedRoot ? { entry: path.join(packagedRoot, 'core', 'server.mjs') } : {};
@@ -82,11 +83,14 @@ export default async function (t) {
     PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
     PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),
   } };
-  const workspaceOptions = { ...serverEntry, dataDir: desktopDir, env: {
-    ...options.env,
-    PLEIAD_WORKTREES: 'on', PLEIAD_COMPUTER_DRIVER: 'fake',
+  // bot の有効化時刻と受信箱の登録時刻にも使う。PC に切り替えた後も同じ時計を引き継ぐ。
+  const clockEnv = {
     TEST_ROUTINES_CLOCK: clockFile,
     NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
+  };
+  const workspaceOptions = { ...serverEntry, dataDir: desktopDir, env: {
+    ...options.env, ...clockEnv,
+    PLEIAD_WORKTREES: 'on', PLEIAD_COMPUTER_DRIVER: 'fake',
   } };
   let server, client, chrome;
   async function waitForCard(sessionId, kind, from) {
@@ -418,6 +422,8 @@ export default async function (t) {
     const suggestionMark = client.mark();
     await client.cmd('setPref', { key: 'composer.suggestions', value: true });
     await client.runTurn({ sessionId: releaseSession, prompt: 'old suggestion target' });
+    // 時間切れのときだけ出す状態の参照（bot・チャンネルは後で作るので、作った所で入れる）
+    const diag = {};
     const waitFor = async (predicate, ms = 20_000) => {
       const deadline = Date.now() + ms;
       while (Date.now() < deadline) {
@@ -425,7 +431,27 @@ export default async function (t) {
         if (value) return value;
         await sleep(50);
       }
-      throw new Error('The expected fixture operation did not finish');
+      // 時間切れのときだけ、その時点の状態を添える（CI で落ちたときに配達がどの分岐で止まったか分かるように）:
+      // inbox の項目と状態・チャンネルの投稿（bot の返事の有無）・サーバーの記録の末尾
+      const state = {};
+      try {
+        const inboxFile = path.join(desktopDir, 'channels', 'inbox.json');
+        state.inbox = JSON.parse(await fs.readFile(inboxFile, 'utf8')).items?.map(item => ({
+          sessionId: item.sessionId, botId: item.botId, postId: item.postId, status: item.status, at: item.at, updatedAt: item.updatedAt,
+        }));
+      } catch (e) { state.inbox = `読めない: ${e.message}`; }
+      try {
+        if (diag.readChannel) {
+          const mapPosts = (posts) => posts.map(post => ({
+            id: post.id, threadId: post.threadId, kind: post.author?.kind, botId: post.turn?.botId, state: post.state, text: post.text?.slice(0, 80),
+          }));
+          state.posts = mapPosts((await diag.readChannel()).posts);
+          // 知りたいのは返事のスレッドの中（返事が無いのか・作業中か・失敗か）なので、待っているスレッドも出す
+          if (diag.threadRoot) state.thread = mapPosts((await diag.readChannel(diag.threadRoot.id)).posts);
+        }
+      } catch (e) { state.posts = `読めない: ${e.message}`; }
+      try { state.serverLog = server?.tail?.(30); } catch (e) { state.serverLog = `読めない: ${e.message}`; }
+      throw new Error(`The expected fixture operation did not finish\n${JSON.stringify(state)}`);
     };
     await waitFor(() => fixture.model.calls.some(body => body.messages.at(-1)?.content?.startsWith?.('This is an app-generated request')));
     try {
@@ -555,8 +581,12 @@ export default async function (t) {
     const bot = await hostOp('bots.create', { name: 'Owl', backend: 'pleiad-agent' });
     const channel = await hostOp('channels.create', { name: 'release-check' });
     const readChannel = threadId => hostOp('channels.read', { channelId: channel.id, ...(threadId ? { threadId } : {}) });
-    const waitForReply = root => waitFor(async () => (await readChannel(root.id)).posts.find(post =>
-      post.turn?.botId === bot.id && post.state === 'done' && post.text));
+    Object.assign(diag, { bot, readChannel });
+    const waitForReply = root => {
+      diag.threadRoot = root;   // 時間切れの記録がスレッドの中を見られるように、待っている返事の場所を残す
+      return waitFor(async () => (await readChannel(root.id)).posts.find(post =>
+        post.turn?.botId === bot.id && post.state === 'done' && post.text));
+    };
     const post = await hostOp('channels.post', { channelId: channel.id, text: '@Owl Channel request' });
     const reply = await waitForReply(post);
     t.ok('Pleiad Agent のボットが呼びかけを受け取り、スレッドに返信する',
@@ -583,7 +613,7 @@ export default async function (t) {
     const oldBot = saved.bots.find(b => b.id === bot.id);
     oldBot.routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] } };
     await fs.writeFile(botsFile, JSON.stringify(saved));
-    server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
+    server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, ...clockEnv, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
     client = await open(server);
     const fallbackPost = await hostOp('channels.post', { channelId: channel.id, text: '@Owl PC fallback' });
     const fallbackReply = await waitForReply(fallbackPost);

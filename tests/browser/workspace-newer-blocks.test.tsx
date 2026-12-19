@@ -5,7 +5,7 @@ import { pagesCapabilities } from '../../core/plus/workspace-operations.mjs';
 import { knownBlockTypes as sharedKnownBlockTypes } from '../../core/workspace-data/document.mjs';
 import { restricted } from '../../web/ui/workspace-pages/database/capabilities';
 import { PageEditor, type EditorOptions } from '../../web/ui/workspace-pages/editor/PageEditor';
-import { hiddenReference, isKnownBlock, knownBlockTypes, type Block, type PageDocument, type References } from '../../web/ui/workspace-pages/model';
+import { staleChildPages, withText, hiddenReference, isKnownBlock, knownBlockTypes, type Block, type PageDocument, type References } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 
@@ -253,4 +253,24 @@ test('a host whose blocks do not list the notetaker, and the restricted set show
   const waiting = await openBlockMenu(mount([paragraph('a', 'first')], { capabilities: () => new Promise(() => {}) }));
   await waiting.findByText('workspacePages.editor.heading1');
   expect(waiting.queryByText(notetakerLabel)).toBeNull();
+});
+
+test('a Markdown link to a sibling stays visible', () => {
+  const link = { type: 'childPage', attrs: { blockId: 'b', pageId: 'sibling', title: 'B' } };
+  expect(staleChildPages({ id: 'p1', blocks: [link] }, [{ ...page, id: 'sibling', kind: 'page' }], { ready: true, pc: true }).size).toBe(0);
+});
+
+test('an older tree cannot delete a child from a newly loaded body', async () => {
+  const { store, writes, request } = mount([paragraph('a', 'first'), childPage('c', 'child')]);
+  request.mockResolvedValueOnce([page, { ...page, id: 'child', parentId: 'old' }]);
+  await store.loadTree();
+  await store.openPage('p1');
+  await store.edit('p1', () => [{ type: 'delete', blockId: 'a' }]);
+  expect(writes[0]).toEqual([{ type: 'delete', blockId: 'a' }]);
+});
+
+test('the paragraph kept for undo retains the linked part of the command', () => {
+  const linked = { ...text('デー'), marks: [{ type: 'link', attrs: { href: 'https://example.org' } }] };
+  expect(withText({ type: 'paragraph', content: [text('/'), linked] }, '/データベース').content)
+    .toEqual([text('/'), linked, text('タベース')]);
 });

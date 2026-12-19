@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { whamQuota, usageWindow } from '../usage.mjs';
-import { readAccountAuth } from './opencode-accounts.mjs';
+import { readAccountAuthWithRetry } from './opencode-accounts.mjs';
 import { t } from '../i18n.mjs';
 
 const nonnegative = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -54,7 +54,7 @@ async function getJson(fetcher, url, headers) {
 }
 
 export async function accountQuota(account = null, { fetcher = fetch } = {}) {
-  const auth = readAccountAuth(account);
+  const auth = await readAccountAuthWithRetry(account);
   const providers = ['opencode-go', 'openai', 'github-copilot'];
   const connections = await Promise.all(providers.filter(provider => provider === 'opencode-go'
     ? auth.opencode || auth['opencode-go'] || !Object.keys(auth).length : auth[provider]).map(async provider => {
@@ -101,7 +101,7 @@ export async function accountQuota(account = null, { fetcher = fetch } = {}) {
 
 export async function opencodeUsage({ accounts = [], account } = {}, options) {
   const rows = await Promise.all((account ? [account] : [null, ...accounts]).map(async account => {
-    const ready = account ? account.ready ?? Object.keys(readAccountAuth(account)).length > 0 : true;
+    const ready = account ? account.ready ?? Object.keys(await readAccountAuthWithRetry(account)).length > 0 : true;
     const quota = await accountQuota(ready ? account : { ...account, credential: { auth: {} } }, options);
     return { accountId: account?.id ?? null,
       label: account?.name || (account ? account.id : t('opencode.usage.cliLogin')), ready,

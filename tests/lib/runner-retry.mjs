@@ -7,7 +7,7 @@
 import fs from "node:fs";
 
 /** 走らせ直さない失敗の判定名（ランナー自身が足す整合の検査。suite の中身の揺れではない） */
-const INTEGRITY_LABELS = ["登録した名前と export const name が一致する", "worktree が増えていない"];
+const INTEGRITY_LABELS = ["登録した名前と export const name が一致する", "worktree が増えていない", "共有データ置き場を削除した"];
 
 const oneLine = (text, n = 200) => {
   const s = String(text ?? "").replace(/\s+/g, " ").trim();

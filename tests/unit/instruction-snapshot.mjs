@@ -8,6 +8,9 @@ const WRITE_LIMITS = 'node tests/instruction-snapshot.mjs --write-limits';
 export default async function (t) {
   const data = await collect();
   const files = render(data);
+  for (const [file, text] of files) {
+    t.ok(`${file} にトークンの見積もりを残さない`, !/約\s*\d+\s*トークン/.test(text));
+  }
 
   // 1. 写し（tests/instruction-snapshots/）と一致する。文や道具の定義を変えたら、写しを作り直して差分を PR に出す
   const d = await diffSnapshots(files);

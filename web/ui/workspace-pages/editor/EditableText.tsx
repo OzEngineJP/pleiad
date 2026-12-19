@@ -142,7 +142,7 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   /**
-   * Saves of the page are still on their way. An earlier save's answer can agree with the typing by chance (the same text typed
+   * Saves of this field are still on their way. An earlier save's answer can agree with the typing by chance (the same text typed
    * twice) and must not end the draft: the answers of the saves before it, still to come, would paint the older text back.
    */
   saving?: boolean;
@@ -175,9 +175,12 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
-    // (a field the editor itself rewrote, such as a pasted link, no longer shows the draft: it takes the page's text)
-    if (composing.current || (!live && draft.current !== null && draft.current !== text && element.textContent === draft.current)) return;
-    if (!(saving && !live && draft.current === text)) draft.current = null;
+    if (composing.current) return;
+    // while this field's saves have not come back, keep the typed draft (an older save's stale answer must not put the typed characters back)
+    if (draft.current !== null) {
+      if (!live && saving) return;
+      draft.current = null;
+    }
     shown.current = previous.current = text;
     if (painting.current === signature && element.textContent === text) return;
     repaint(element, parts, highlights);

@@ -5,6 +5,7 @@
 // 替わるときは「前にあった位置」から「今の位置」へ 2 枚を transform で滑らせるだけ（FLIP。約 200ms。動きを減らす設定では切り替えだけ）。
 // 中身は作り直さない（スクロール位置・下書き・入力欄の位置が保たれる）。隠れている板は visibility で隠すだけで、DOM も下書きも残す。
 import { el } from '../dom.mjs';
+import { mountDeckRatio } from './deck-ratio.mjs';
 
 /** メインの幅がこれ未満なら、流れを出さずスレッドだけを全幅で出す */
 export const SOLO_BELOW = 900;
@@ -37,14 +38,26 @@ const msOf = (node) => {
  * @param {HTMLElement} o.thread  #chThread
  * @param {HTMLElement} o.top  #channelsView > .top（流れの見出し。流れが出ている間は流れの板の頭に置く）
  * @param {(state: string) => void} [o.onState]
+ * @param {() => string} [o.resizeLabel]  境目（split の［流れ｜スレッド］の幅の配分）の読み上げ名
+ * @param {(listener: () => void) => void} [o.subscribe]  言語が替わったら読み上げ名を付け直す
  */
-export function createDeck({ view, body, feed, thread, top, onState = () => {} }) {
+export function createDeck({ view, body, feed, thread, top, onState = () => {}, resizeLabel = () => '', subscribe = () => {} }) {
   const deck = el('div', 'deck');
   deck.id = 'chDeck';
   deck.dataset.deck = 'feed';
   deck.hidden = feed.hidden;
   body.prepend(deck);
-  deck.append(feed, thread);
+  // 境目は split のときだけ出す（CSS）。見た目と属性は左サイドバーの幅の境目（#sideResize）と同じ
+  const handle = el('div', 'file-preview-resize deck-resize');
+  handle.id = 'chDeckResize';
+  Object.assign(handle, { tabIndex: 0 });
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-orientation', 'vertical');
+  handle.setAttribute('aria-controls', feed.id || 'chFeed');
+  const label = () => handle.setAttribute('aria-label', resizeLabel());
+  label();
+  subscribe(label);
+  deck.append(feed, thread, handle);
   thread.hidden = false;
 
   let hasThread = false;
@@ -118,6 +131,8 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {} }
   new MutationObserver(placeTop).observe(feed, { attributes: true, attributeFilter: ['hidden'] });
   settle('feed');
   placeTop();
+  // 境目を動かしたら、落ち着いている位置の控えを取り直す（次の滑りが古い位置から始まらないように）
+  const ratio = mountDeckRatio({ deck, handle, onChange: () => sync() });
 
   return {
     el: deck,
@@ -130,5 +145,7 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {} }
       sync();
     },
     sync,
+    /** 流れの割合（見せている値） */
+    ratio: () => ratio.ratio(),
   };
 }

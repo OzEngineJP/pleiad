@@ -21,7 +21,7 @@ export default async function (t) {
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await fs.mkdir(home, { recursive: true });
     const scope = sources => ({ ...DEFAULT_SCAN, sources });
-    const ALL = ['common', 'claude', 'codex', 'antigravity', 'opencode', 'devin', 'grok'];
+    const ALL = ['common', 'claude', 'codex', 'antigravity', 'opencode', 'devin', 'copilot', 'grok'];
     const mk = agents => { const plan = legacyPlan(scope(ALL), scope(ALL)); if (agents) plan.mcp.agents = agents; return plan; };
     const policy = (agents, extra = {}) => ({ version: 2, cwd, owners: { instruction: 'native', skill: 'native', mcp: 'ply' }, plan: mk(agents), ...extra });
     const names = r => r.servers.map(s => s.name).sort();

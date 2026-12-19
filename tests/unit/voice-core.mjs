@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEvenChunker, createLeadingSilenceTrimmer, durationMsOfS16, rmsOfS16, wavFromS16 } from '../../core/voice/pcm.mjs';
-import { createTranscriber, meaningful } from '../../core/voice/stt.mjs';
+import { CALL_CUT, createTranscriber, meaningful } from '../../core/voice/stt.mjs';
 import { DEFAULTS, languageOf, normalizeVoiceSettings, VoiceSettingsError } from '../../core/voice/settings.mjs';
 import { createVoiceUsage, KEEP_DAYS } from '../../core/voice/usage.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
@@ -102,6 +102,20 @@ export default async function (t) {
     release?.(`${revised}にお伝えする予定ですが、明日からです`);
     await stt.drain();
     t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === expected.at(-1)) && partials().length === 4);
+    stt.close();
+  }
+  for (const [voice, silence] of [[9960, 80], [7300, 160], [1000, 520]]) {
+    const finals = [];
+    const stt = createTranscriber({ cut: CALL_CUT,
+      client: { async transcribe() { return { text: '確認' }; } },
+      emit: e => { if (e.type === 'final') finals.push(e); },
+    });
+    for (const [on, ms] of [[true, voice], [false, silence], [true, 100]]) {
+      for (let i = 0; i < ms; i += 20) stt.push(toneFrame(on, 320));
+    }
+    stt.finish();
+    await stt.drain();
+    t.ok(`通話の ${voice}ms の声と ${silence}ms の間の後の短い語尾を残す`, finals.length === 2);
     stt.close();
   }
   for (const pause of [true, false]) {

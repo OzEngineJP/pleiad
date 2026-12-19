@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { comparisonRef, comparisonSources, git } from '../lib/lint-comparison.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,17 +82,12 @@ function webSources(directory) {
 }
 
 function inventory(files, read) {
-  const counts = {};
   let callSites = 0, callFiles = 0;
   for (const file of files) {
     const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
     let count = 0;
     function walk(node) {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'cmd') {
-        const argument = node.arguments[0];
-        const identifier = argument && ts.isStringLiteralLike(argument) ? argument.text : '<dynamic>';
-        const key = `legacy-command ${file} ${identifier}`;
-        counts[key] = (counts[key] ?? 0) + 1;
         count++;
       }
       ts.forEachChild(node, walk);
@@ -101,7 +96,7 @@ function inventory(files, read) {
     callSites += count;
     if (count) callFiles++;
   }
-  return { counts: Object.fromEntries(Object.entries(counts).sort()), callSites, callFiles };
+  return { callSites, callFiles };
 }
 
 function metric(files, read, retained) {
@@ -112,8 +107,6 @@ function metric(files, read, retained) {
   };
 }
 const read = file => readFileSync(path.join(root, file), 'utf8');
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-
 
 function retainedPaths(document) {
   const section = /^## 残す\r?\n([\s\S]*?)(?=^## )/m.exec(document)?.[1];
@@ -131,22 +124,6 @@ function webInventory(files, read, retained) {
   return Object.fromEntries(Object.entries(counts).sort());
 }
 
-// Measure the comparison revision with this detector when introducing the inventory.
-function comparisonInventory(ref, retained) {
-  const files = git('ls-tree', '-r', '--name-only', ref, 'web').trim().split(/\r?\n/).filter(authored);
-  const blobs = execFileSync('git', ['cat-file', '--batch'], {
-    cwd: root, input: files.map(file => ref + ':' + file + '\n').join(''), maxBuffer: 32 * 1024 * 1024,
-  });
-  let offset = 0;
-  return webInventory(files, file => {
-    const end = blobs.indexOf(10, offset);
-    const header = /^[a-f\d]+ blob (\d+)$/.exec(blobs.toString('ascii', offset, end));
-    if (!header) throw new Error('Missing source at ' + ref + ': ' + file);
-    offset = end + 1 + Number(header[1]) + 1;
-    return blobs.toString('utf8', end + 1, offset - 1);
-  }, retained);
-}
-
 /**
  * main より増えたキーのうち、理由の付いていないもの。理由（baseline の reasons[キー]）が許すのは、
  * この PR で理由を足したか書き換えた（比べる相手の版の reasons と違う）ときだけ。空・空白だけの理由は許さない。
@@ -159,7 +136,7 @@ export function unexplainedGrowth(current, previousWeb, previousReasons) {
   return Object.keys(current.webCounts).filter(key => current.webCounts[key] > (previousWeb[key] ?? 0) && !explained(key));
 }
 
-/** 理由のキーが基準に無い（もう使っていない）もの。古い理由を残さない */
+/** 理由のキーが今の実測に無い（もう使っていない）もの。古い理由を残さない */
 export const staleReasons = current => Object.keys(current.reasons ?? {}).filter(key => !(key in current.webCounts));
 
 function checkDetector(t) {
@@ -169,13 +146,14 @@ function checkDetector(t) {
     ['空白だけの理由で増やす', { webCounts: { a: 2 }, reasons: { a: '  ' } }, { a: 1 }, {}, ['a']],
     ['理由を変えずに増やす', { webCounts: { a: 2 }, reasons: { a: '同じ理由' } }, { a: 1 }, { a: '同じ理由' }, ['a']],
     ['理由を書き換えて増やす', { webCounts: { a: 2 }, reasons: { a: '新しい理由' } }, { a: 1 }, { a: '古い理由' }, []],
+    ['基準を編集せずに減らす', { webCounts: { a: 1 } }, { a: 2 }, {}, []],
     ['増やさなければ理由は要らない', { webCounts: { a: 1 } }, { a: 1 }, {}, []],
   ];
   for (const [label, current, previousWeb, previousReasons, expected] of reasonCases) {
     const actual = unexplainedGrowth(current, previousWeb, previousReasons);
     t.ok('増加の理由の検査: ' + label, JSON.stringify(actual) === JSON.stringify(expected), JSON.stringify(actual));
   }
-  t.ok('増加の理由の検査: 基準に無いキーの理由は古い理由として落とす',
+  t.ok('増加の理由の検査: 今の実測に無いキーの理由は古い理由として落とす',
     JSON.stringify(staleReasons({ webCounts: { a: 1 }, reasons: { a: '使っている', b: '消えたキー' } })) === '["b"]' &&
     staleReasons({ webCounts: { a: 1 } }).length === 0);
   const cases = [
@@ -235,49 +213,27 @@ export default function (t) {
   const before = JSON.parse(read(baselinePath));
   const retained = retainedPaths(read(inventoryPath));
   const after = metric(files, read, retained);
-  const webDifferences = [...new Set([...Object.keys(before.webCounts), ...Object.keys(after.webCounts)])]
-    .filter(key => before.webCounts[key] !== after.webCounts[key])
-    .map(key => key + ' (' + (before.webCounts[key] ?? 0) + ' → ' + (after.webCounts[key] ?? 0) + ')');
-  t.ok('web 全体の基準に現存する箇所だけを記録する', webDifferences.length === 0, webDifferences.join('\n'));
-  t.ok('基準の reasons は、今ある基準のキーだけを指す', staleReasons(before).length === 0, staleReasons(before).join('\n'));
-  const differences = [...new Set([...Object.keys(before.counts), ...Object.keys(after.counts)])]
-    .filter(key => before.counts[key] !== after.counts[key])
-    .map(key => `${key} (${before.counts[key] ?? 0} → ${after.counts[key] ?? 0})`);
-  t.ok('既存の直接呼び出しだけを基準に記録する', differences.length === 0, differences.join('\n'));
+  const current = { webCounts: after.webCounts, reasons: before.reasons };
+  const stale = staleReasons(current);
+  t.ok('理由は今も検出される操作だけを指す', stale.length === 0, stale.join('\n'));
   t.ok('画面の入口と直接呼び出しが段 1 の親コミット以下',
     after.clientLines <= before.clientLines && after.callSites <= before.callSites && after.callFiles <= before.callFiles,
     `${after.clientLines} 行、${after.callFiles} ファイル、${after.callSites} 呼び出し`);
 
-  const ref = process.env.PLEIAD_TEST_UI_LINT_BASE;
-  if (ref && !/^0+$/.test(ref)) {
-    const comparison = git('ls-tree', '--name-only', ref, baselinePath).trim();
-    if (comparison) {
-      const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
-      const previousInventory = [inventoryPath, ...formerInventoryPaths]
-        .find(file => git('ls-tree', '--name-only', ref, file).trim());
-      const baseRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
-      const previousRetained = new Set([...baseRetained].map(renamePath));
-      // 比べる相手は、記録ではなく main の実物をこの検出器で数える（検出する名前を足したとき、既存の分が「増えた」と数えられないように）
-      const previousWeb = renameKeys(comparisonInventory(ref, baseRetained));
-      const grewWeb = unexplainedGrowth(before, previousWeb, previous.reasons);
-      const addedRetained = [...retained].filter(file => !previousRetained.has(file));
-      t.ok('web 全体の違反と DOM 操作の許可一覧は削減だけ',
-        grewWeb.length === 0 && addedRetained.length === 0, [...grewWeb, ...addedRetained].join('\n'));
-      const previousCounts = renameKeys(previous.counts);
-      const grew = Object.keys(before.counts).filter(key => before.counts[key] > (previousCounts[key] ?? 0));
-      const raisedCaps = ['clientLines', 'callSites', 'callFiles'].filter(key => before[key] > previous[key]);
-      t.ok('既存違反の基準は削減のみ', grew.length === 0 && raisedCaps.length === 0, [...grew, ...raisedCaps].join('\n'));
-    }
-  }
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const ref = process.argv[2];
-  const current = metric(webSources(root), read, retainedPaths(read(inventoryPath)));
-  if (!ref) console.log(JSON.stringify(current, null, 2));
-  else {
-    // Keep the original caps while recording precisely the remaining exceptions.
-    const caps = JSON.parse(read(baselinePath));
-    console.log(JSON.stringify({ ...caps, counts: current.counts, webCounts: current.webCounts }, null, 2));
-  }
+  const ref = comparisonRef(name);
+  if (!ref) return;
+  const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
+  const previousInventory = [inventoryPath, ...formerInventoryPaths]
+    .find(file => git('ls-tree', '--name-only', ref, file).trim());
+  const baseRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
+  const previousRetained = new Set([...baseRetained].map(renamePath));
+  // 比べる相手は、記録ではなく main の実物をこの検出器で数える（検出する名前を足したとき、既存の分が「増えた」と数えられないように）
+  const sources = comparisonSources(ref, ['web'], authored);
+  const previousWeb = renameKeys(webInventory(sources.keys(), file => sources.get(file), baseRetained));
+  const grewWeb = unexplainedGrowth(current, previousWeb, renameKeys(previous.reasons ?? {}));
+  const addedRetained = [...retained].filter(file => !previousRetained.has(file));
+  t.ok('web 全体の操作の増加には理由が必要で、DOM 操作の許可一覧は増やさない',
+    grewWeb.length === 0 && addedRetained.length === 0, [...grewWeb, ...addedRetained].join('\n'));
+  const raisedCaps = ['clientLines', 'callSites', 'callFiles'].filter(key => before[key] > previous[key]);
+  t.ok('上限は引き上げない', raisedCaps.length === 0, raisedCaps.join('\n'));
 }

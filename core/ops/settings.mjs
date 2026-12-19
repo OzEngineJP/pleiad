@@ -1,4 +1,4 @@
-// settings.*: 設定の一覧（defineSetting）と、そこから作る 4 つの操作（list・get・schema・set）。
+// settings.*: 設定の一覧（defineSetting）と、そこから作る操作（list・get・schema・set）。
 // 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る。
 // 値は ctx から読む（サーバーが渡す。prefs.json と、自分のモジュールの持つ値）。秘密は持たない（返す前の伏せ字は registry が最後の網で掛ける）。
 //
@@ -397,7 +397,9 @@ export const settings = [
     write: async (ctx, value, { input, before }) => {
       const stored = (await prefs(ctx)).voice;
       const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
-      await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+      const saved = { ...Object.fromEntries(kept), ...value };
+      if (!Object.hasOwn(input, 'sttModel') && stored?.sttModel !== undefined) saved.sttModel = stored.sttModel;
+      await ctx.writes.pref('voice', saved);
       if ((input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) || (input?.sttModel === LOCAL_STT_2B && before.sttModel === LOCAL_STT_2B)) await ctx.voice?.retry?.();
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
