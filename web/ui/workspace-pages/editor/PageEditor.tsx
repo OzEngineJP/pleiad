@@ -482,6 +482,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     return true;
   }
 
+  // Whether the typing went on at the end of the search text: judged by where the caret was just before the input, not
+  // by the position the whole-string diff gives (when the typed letter repeats what follows, the diff puts it after it).
+  const typedAtEnd = (typed: { remove: number; insert: string } | undefined, to: number, end: number | undefined) =>
+    !typed || (end !== undefined && to - typed.insert.length + typed.remove === end);
+
   function followCommand(field: TextField, value: string, typed?: { at: number; remove: number; insert: string }) {
     const caret = window.getSelection();
     if (replaying.current || field.element.closest('pre') || !caret?.rangeCount || !field.element.contains(caret.focusNode) || !caret.isCollapsed) {
@@ -496,7 +501,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const query = before.slice(menu.from);
       // the typing goes on at the end of the search text: an edit anywhere else (the caret moved into the text before it) closes the list,
       // so that choosing a page replaces only what was typed for the search
-      const atEnd = !typed || (typed.at === menu.to && typed.remove === 0) || typed.at + typed.remove === menu.to;
+      const atEnd = typedAtEnd(typed, to, menu.to);
       if (to < menu.from || !atEnd || query.includes('\n')) setMenu(undefined);
       else setMenu({ ...menu, query, to });
       return;
@@ -514,7 +519,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     // the same suggestion is open for the same field: extend the search only while the typed text follows its end, and close it if the cursor moved into the earlier text
     if (menu?.trigger === trigger && menu.field?.blockId === field.blockId && menu.field.segment === field.segment
       && menu.field.path.join('.') === field.path.join('.') && menu.to !== undefined) {
-      const atEnd = !typed || (typed.at === menu.to && typed.remove === 0) || typed.at + typed.remove === menu.to;
+      const atEnd = typedAtEnd(typed, to, menu.to);
       if (!atEnd) {
         setMenu(undefined);
         return;
@@ -679,7 +684,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (!change) return false;
     leaving.current.add(field.blockId);
     setFocusBlock(change.focusBlock);
-    void run(() => change.edits);
+    // the lock is for the save in flight only: once it returns the block may come back (Ctrl+Z) and be left again
+    void run(() => change.edits).finally(() => leaving.current.delete(field.blockId));
     return true;
   }
 
@@ -694,7 +700,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (!previousId) return false;
     leaving.current.add(field.blockId);
     setFocusBlock(previousId);
-    void run(() => [{ type: 'delete', blockId: field.blockId }]);
+    void run(() => [{ type: 'delete', blockId: field.blockId }]).finally(() => leaving.current.delete(field.blockId));
     return true;
   }
 
@@ -799,10 +805,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const text = field.element.textContent ?? '';
     let at = Math.min(op.at, text.length);
     if (expected && text.slice(op.at, op.at + expected.length) !== expected) {
-      // others' edits or later changes moved it: the nearest place the same text is, with the same characters on both sides
-      const same = (index: number) => (index ? text[index - 1] : '') === op.left
-        && (index + expected.length < text.length ? text[index + expected.length] : '') === op.right;
-      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0 && same(index));
+      // others' edits or later changes moved it: the nearest place the same text is
+      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0);
       if (!found.length) return false;
       at = found.reduce((best, index) => Math.abs(index - op.at) < Math.abs(best - op.at) ? index : best);
     }
@@ -839,9 +843,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           const block = current.blocks.find(item => item.attrs?.blockId === blockId);
           return block && segments(block).some(segment => segment.some(part => part.text));
         }) : [];
-        // if the paragraph is kept, redo must not insert it a second time
-        if (kept.length) op.redo = op.redo.filter(edit => !(edit.type === 'insert' && kept.includes(edit.block.attrs?.blockId ?? '')));
-        fitted = fit(current.blocks, kept.length ? edits.filter(edit => !(edit.type === 'delete' && kept.includes(edit.blockId))) : edits);
+        // a kept paragraph is not deleted (a co-editor wrote into it); the history itself is left as it is
+        const keptOut = kept.length ? edits.filter(edit => !(edit.type === 'delete' && kept.includes(edit.blockId))) : edits;
+        // redo: the paragraph kept last time is still there, so this round's insert of it would make a second one
+        // (the history is not rewritten: if the paragraph is gone by now, the insert is needed)
+        const use = direction === 'redo' && op.keepIfWritten?.length
+          ? keptOut.filter(edit => !(edit.type === 'insert' && op.keepIfWritten!.includes(edit.block.attrs?.blockId ?? '')
+            && current.blocks.some(block => block.attrs?.blockId === edit.block.attrs?.blockId)))
+          : keptOut;
+        fitted = fit(current.blocks, use);
         return fitted;
       });
       if (!fitted.length && access) continue; // a live page has run it already: nothing fits

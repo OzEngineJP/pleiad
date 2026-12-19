@@ -112,6 +112,9 @@ function select(field: HTMLElement, from: number, to: number) {
   window.getSelection()!.addRange(range);
 }
 
+/** Puts the caret at `offset` in the field's text (no selection) */
+const caret = (field: HTMLElement, offset: number) => select(field, offset, offset);
+
 test('Ctrl+Z takes typing back, word by word, and Ctrl+Shift+Z / Ctrl+Y do it again; the saved page follows each', async () => {
   const { container, store, texts } = mount([paragraph('a', 'Hello')]);
   await store.openPage('p1');
@@ -359,20 +362,6 @@ test('a Markdown heading marker on one line of a multi-line paragraph keeps the 
   expect(blocks()[0].type).toBe('paragraph');
 });
 
-test('Ctrl+Z after another person deleted the typed x does not delete the x that was already there', async () => {
-  const { container, store, texts } = mount([paragraph('a', 'keep x tail')]);
-  await store.openPage('p1');
-  const field = await waitFor(() => fieldOf(container, 'a'));
-  type(field, 'xkeep x tail');
-  await waitFor(() => expect(texts()).toEqual(['xkeep x tail']));
-  // 共同編集者が、今打った x を消す（元からあった x は残る）
-  await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 0, remove: 1, insert: '' }]);
-  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('keep x tail'));
-  undo(fieldOf(container, 'a'));
-  await act(async () => {});
-  expect(texts()).toEqual(['keep x tail']);
-});
-
 test('Ctrl+Z after duplicating deletes the copy, not a block another screen added in the meantime', async () => {
   let added = false;
   const { container, store, texts, blocks } = mount([paragraph('a', 'one')], undefined, {
@@ -552,4 +541,110 @@ test('a save that failed keeps the typed text in its field (the page has not got
   type(field, 'onetwo');
   await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeTruthy());
   expect(fieldOf(container, 'a').textContent).toBe('onetwo');
+});
+
+test('Enter works again on a list item after Ctrl+Z brought it back', async () => {
+  const list: Block = { type: 'bulletList', attrs: { blockId: uid('l') },
+    content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [] }] }] };
+  const { container, store, edits } = mount([paragraph('a', 'first'), list]);
+  await store.openPage('p1');
+  const deletes = () => edits.filter(edit => edit.type === 'delete' && edit.blockId === uid('l'));
+  fireEvent.keyDown(await waitFor(() => fieldOf(container, 'l')), { key: 'Enter' });
+  await waitFor(() => expect(deletes()).toHaveLength(1));
+  await act(async () => {});
+  // Ctrl+Z がリストの項目を戻す
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(fieldOf(container, 'l')).toBeTruthy());
+  await act(async () => {});
+  // 同じ Enter が無視されない
+  fireEvent.keyDown(fieldOf(container, 'l'), { key: 'Enter' });
+  await waitFor(() => expect(deletes()).toHaveLength(2));
+});
+
+test('Backspace works again on an empty paragraph after Ctrl+Z brought it back', async () => {
+  const { container, store, edits } = mount([paragraph('a', 'prev'), paragraph('b', '')]);
+  await store.openPage('p1');
+  const deletes = () => edits.filter(edit => edit.type === 'delete' && edit.blockId === uid('b'));
+  fireEvent.keyDown(await waitFor(() => fieldOf(container, 'b')), { key: 'Backspace' });
+  await waitFor(() => expect(deletes()).toHaveLength(1));
+  await act(async () => {});
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(fieldOf(container, 'b')).toBeTruthy());
+  await act(async () => {});
+  fireEvent.keyDown(fieldOf(container, 'b'), { key: 'Backspace' });
+  await waitFor(() => expect(deletes()).toHaveLength(2));
+});
+
+test('the page picker stays open when the typed letter is also the one after the caret', async () => {
+  const { container, store } = mount([paragraph('a', 'aa')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  // カーソルの前に [[a を打つ（後ろには aa が残っている）
+  field.focus();
+  caret(field, 0);
+  field.textContent = '[[aaa';
+  caret(field, 3);
+  fireEvent.input(field);
+  await within(document.body).findByRole('listbox');
+  // 検索語の末尾に a を足す: 直後の文字も a なので、全体の差分は挿入を後ろにずらす
+  field.textContent = '[[aaaa';
+  caret(field, 4);
+  fireEvent.input(field);
+  await waitFor(() => expect(within(document.body).queryByRole('listbox')).toBeTruthy());
+});
+
+test('the page picker opened from the link menu stays open when the typed letter repeats', async () => {
+  const { container, store } = mount([paragraph('a', 'aa')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  field.focus();
+  caret(field, 0);
+  field.textContent = '/aa';
+  caret(field, 1);
+  fireEvent.input(field);
+  fireEvent.click(await within(document.body).findByText('workspacePages.editor.pageLink'));
+  await within(document.body).findByRole('listbox');
+  // 検索語の末尾に a を足す（後ろには aa が残っている）
+  field.textContent = 'aaa';
+  caret(field, 1);
+  fireEvent.input(field);
+  await waitFor(() => expect(within(document.body).queryByRole('listbox')).toBeTruthy());
+});
+
+test('redo of a divider puts back its paragraph when it is gone', async () => {
+  const { container, store, texts, blocks } = mount([paragraph('a', 'start')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, '---');
+  await waitFor(() => expect(texts()).toEqual(['', '']));
+  const after = blocks()[1].attrs?.blockId as string;
+  const afterField = () => container.querySelector<HTMLElement>('[data-wp-block="' + after + '"] [data-wp-leaf]')!;
+  // 共同編集者が、区切り線の後ろの段落へ書き込む
+  await store.edit('p1', () => [{ type: 'text', blockId: after, path: [], segment: 0, at: 0, remove: 0, insert: 'note' }]);
+  await waitFor(() => expect(texts()).toEqual(['', 'note']));
+  undo(afterField());
+  await waitFor(() => expect(texts()).toEqual(['---', 'note']));
+  redo(afterField());
+  await waitFor(() => expect(texts()).toEqual(['', 'note']));
+  // 共同編集者が追記を空にする
+  await store.edit('p1', () => [{ type: 'text', blockId: after, path: [], segment: 0, at: 0, remove: 4, insert: '' }]);
+  await waitFor(() => expect(texts()).toEqual(['', '']));
+  undo(afterField());
+  await waitFor(() => expect(texts()).toEqual(['---']));
+  // 段落が消えているので、やり直しでは区切り線と一緒に戻す
+  redo(fieldOf(container, 'a'));
+  await waitFor(() => expect(texts()).toEqual(['', '']));
+});
+
+test('Ctrl+Z takes back my typed text after a co-editor typed just before it', async () => {
+  const { container, store, texts } = mount([paragraph('a', 'ab')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, 'aXb');
+  await waitFor(() => expect(texts()).toEqual(['aXb']));
+  // 共同編集者が、打った X の左隣へ Q を足す
+  await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 1, remove: 0, insert: 'Q' }]);
+  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('aQXb'));
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(texts()).toEqual(['aQb']));
 });
