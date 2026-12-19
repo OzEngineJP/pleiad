@@ -142,7 +142,7 @@ export default async function (t) {
     t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
     const pw = pd.previewWindows ?? {};
     t.ok('リモートの窓: プレビューの窓の口は、タブの行き来・ページの頼み・AI のブラウザーの映像の中継（chrome*）だけ',
-      Object.keys(pw).sort().join() === 'chromeDrop,chromeHeld,chromeSend,chromeSync,onChromeRequest,onNotice,onPageRequest,onPanelHot,onReceive,open,pageReply,panelDrag,panelDrop,panelStrip'
+      Object.keys(pw).sort().join() === 'chromeDrop,chromeHeld,chromeSend,chromeSync,onChromeRequest,onNotice,onPageRequest,onPanelHot,onReceive,onSessions,open,pageReply,panelDrag,panelDrop,panelStrip,sessions'
       && Object.values(pw).every(v => typeof v === 'function'), Object.keys(pw).join());
     {
       // 映像の中継の口は、手元の窓と同じ IPC の名前（送り元と触れるタブは main が確かめる。desktop/preview-windows.cjs）

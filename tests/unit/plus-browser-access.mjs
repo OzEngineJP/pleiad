@@ -80,8 +80,9 @@ export default async function (t) {
       browserCommandTarget('gitStatus', { sessionId: 's4' }, 'remote') === 's4' &&
       browserCommandTarget('loadSession', { sessionId: 's5' }, 'remote') === 's5');
     t.ok('会話の命令は、会話だけの接続でも今まで通り', browserCommandTarget('sendMessage', { sessionId: 's1' }) === 's1');
-    t.ok('プレビューの窓の枠（watchSession の slot: windows）は、会話だけの接続でもリモートと同じ接続でも断る（主の枠は今まで通り）',
-      ['conversation', 'remote'].every(access => browserCommandTarget('watchSession', { slot: 'windows', sessionIds: ['s1'] }, access) === undefined) &&
+    t.ok('プレビューの窓の枠（watchSession の slot: windows）は、リモートと同じ接続では受け、会話だけの接続では断る（主の枠は今まで通り）',
+      browserCommandTarget('watchSession', { slot: 'windows', sessionIds: ['s1'] }, 'remote') === null &&
+      browserCommandTarget('watchSession', { slot: 'windows', sessionIds: ['s1'] }, 'conversation') === undefined &&
       browserCommandTarget('watchSession', { sessionId: 's1' }, 'remote') === 's1' && browserCommandTarget('watchSession', { sessionId: 's1' }) === 's1');
     // 第 2 段 B1-5: 会話の窓（メンバー・組織の窓）の invoke は、チャンネル・自分の通知・通話の合図の op だけ
     const allowed = [...CONVERSATION_INVOKE_OPS, ...CALL_SIGNAL_OPS];

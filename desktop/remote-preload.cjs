@@ -98,6 +98,9 @@ if (info) {
       chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
       chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
       chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
+      // この画面が開いた窓のタブの会話の一覧（サーバーの windows の枠へ宣言する。web/panel-windows.mjs の createWindowSessionWatch）
+      sessions: () => ipcRenderer.invoke('pleiad:preview-sessions'),
+      onSessions: listener => on('pleiad:preview-sessions', listener),
     },
   };
   contextBridge.exposeInMainWorld('pleiadDesktop', desktopBridge);
