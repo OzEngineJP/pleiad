@@ -46,6 +46,7 @@ const focus = new Map<string, string>();
 const listeners = new Set<() => void>();
 type Message =
   | { type: 'set'; scope: string; list: PvComment[] }
+  | { type: 'sent'; scope: string; versions: string[] }
   | { type: 'focus'; scope: string; id: string }
   | { type: 'hello' };
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('pleiad-preview-comments') : null;
@@ -53,6 +54,7 @@ const notify = () => { for (const listener of listeners) listener(); };
 function put(scope: string, list: PvComment[]) { if (list.length) store.set(scope, list); else store.delete(scope); }
 channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   if (data?.type === 'set' && typeof data.scope === 'string' && Array.isArray(data.list)) put(data.scope, data.list);
+  else if (data?.type === 'sent' && typeof data.scope === 'string' && Array.isArray(data.versions)) return removeSent(data.scope, new Set(data.versions));
   else if (data?.type === 'focus' && typeof data.scope === 'string' && typeof data.id === 'string') focus.set(data.scope, data.id);
   else if (data?.type === 'hello') {
     for (const [scope, list] of store) channel.postMessage({ type:'set', scope, list });
@@ -101,12 +103,18 @@ export function commentsSnapshot(scope: string) {
 /** 送信中に追加・編集したコメントは残す。 */
 export function commentsRemoveSent(scope: string, sent: ReadonlySet<string>) {
   if (!sent.size) return;
+  // 別の窓での編集がまだ届いていないことがある。送った版だけを通知し、各窓の一覧と照合する。
+  channel?.postMessage({ type: 'sent', scope, versions: [...sent] });
+  removeSent(scope, sent);
+}
+function removeSent(scope: string, sent: ReadonlySet<string>) {
   const list = commentsGet(scope);
   const next = list.filter(comment => !sent.has(commentVersion(comment)));
   if (next.length === list.length) return;
   const focused = focus.get(scope);
   if (focused && !next.some(comment => comment.id === focused)) focus.delete(scope);
-  commentsSet(scope, next);
+  put(scope, next);
+  notify();
 }
 export function commentFocus(scope: string, id: string) {
   focus.set(scope, id);

@@ -292,6 +292,47 @@ test('child: clear a sent comment when only its thumbnail arrives during deliver
   }
 });
 
+test('a delayed edit in the preview window survives the send notification from the composer', async () => {
+  // 2 つの窓の通知を手で届け、本文の編集だけが本体に届く前に送信を完了させる。
+  const windows: Port[] = [];
+  class Port extends EventTarget {
+    messages: unknown[] = [];
+    constructor() { super(); windows.push(this); }
+    postMessage(data: unknown) { this.messages.push(data); }
+    deliverTo(peer: Port) {
+      for (const data of this.messages.splice(0)) peer.dispatchEvent(new MessageEvent('message', { data }));
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', Port);
+  try {
+    vi.resetModules();
+    const main = await import('../../web/ui/preview/comments');
+    vi.resetModules();
+    const panel = await import('../../web/ui/preview/comments');
+    const [fromMain, fromPanel] = windows;
+    const scope = 'child-1';
+    fromMain.deliverTo(fromPanel);
+    fromPanel.deliverTo(fromMain);
+    panel.commentAdd(scope, comment({ id: 'point' }));
+    fromPanel.deliverTo(fromMain);
+    const sent = main.commentsSnapshot(scope);
+    panel.commentUpdate(scope, 'point', { thumb: 'data:image/png;base64,AA==' });
+    fromPanel.deliverTo(fromMain);
+    panel.commentUpdate(scope, 'point', { text: '右側を直す' });
+    main.commentsRemoveSent(scope, sent);
+    fromMain.deliverTo(fromPanel);
+    expect(panel.commentsGet(scope).map(c => c.text)).toEqual(['右側を直す']);
+    fromPanel.deliverTo(fromMain);
+    expect(main.commentsGet(scope)).toEqual(panel.commentsGet(scope));
+    main.commentsRemoveSent(scope, main.commentsSnapshot(scope));
+    fromMain.deliverTo(fromPanel);
+    expect(panel.commentsGet(scope)).toHaveLength(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
 test('child: comments alone can be sent, and stay when sending fails', async () => {
   const scope = 'child-1';
   commentsClear(scope);
