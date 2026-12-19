@@ -467,8 +467,22 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       if (!args.card?.held || !args.card?.copilot || typeof args.source?.write !== 'function') throw new Error('copilot: the turn was not on the holder');
       return this.runTurn(args, { source: args.source, card: args.card });
     },
+    /**
+     * 手動の圧縮。Copilot は /compact を発言として受け付け、圧縮の知らせ（ACP の session/update）は返さない
+     * （1.0.129 実測: usage_update と本文「Compacted conversation history …」だけ）。server の afterResult は完了の合図が無いと
+     * 圧縮の失敗として知らせるので、始まりと完了（失敗なら理由）はここで emit する
+     */
     async compact(args) {
-      return this.runTurn({ ...args, prompt: '/compact' });
+      const { emit, trigger = 'manual' } = args;
+      emit({ type: 'compaction', phase: 'start', trigger });
+      try {
+        const result = await this.runTurn({ ...args, prompt: '/compact' });
+        emit({ type: 'compaction', phase: 'complete', trigger });
+        return result;
+      } catch (error) {
+        emit({ type: 'compaction', phase: 'failed', trigger, reason: String(error?.message ?? t('copilot.errors.promptFailed')) });
+        throw error;
+      }
     },
     /**
      * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
@@ -489,8 +503,11 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
         graceTimer.unref?.();
       };
       signal?.addEventListener('abort', cancel, { once: true });
+      // 準備（sweepInternal・prepareCopilotInternalHome）の間に中断された。リスナーはその後に付けるので、もう一度確かめる
+      if (signal?.aborted) aborted = true;
       const done = (extra = {}) => ({ text, usage, nativeId: sessionId, ...extra });
       try {
+        if (aborted) return done({ aborted: true });
         const Client = Acp ?? (await import('./copilot-acp.mjs')).CopilotAcp;
         client = new Client({
           command: argv(), args: [...COPILOT_INTERNAL_ARGS], cwd: prepared.work, env: prepared.env,
@@ -658,10 +675,11 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
   /**
    * 'in' | 'out' | 'unknown'（CLI を起こせなかった・時間切れ。ログインしていないとは言えない）。
    * 使い捨ての COPILOT_HOME（ログインの config.json と providers.json だけを写す）で ACP を起こし、session/new が通るかで見る。
-   * 認証が無ければ session/new はすぐ -32000「Authentication required」で断る（1.0.129 実測）。利用者の ~/.copilot には何も残さない
+   * 認証が無ければ session/new はすぐ -32000「Authentication required」で断る（1.0.129 実測）。利用者の ~/.copilot には何も残さない。
+   * 環境変数のトークン（COPILOT_GITHUB_TOKEN・GH_TOKEN・GITHUB_TOKEN）も CLI がそのまま使う（写した置き場にも環境変数は渡る）ので、
+   * 変数の有無では決めず、実際に session/new が通るかで見る（拒否されたトークンをログイン済みにしない）
    */
   async function signedInState() {
-    if (process.env.COPILOT_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return 'in';
     if (!command()) return 'out';
     let client = null, prepared = null;
     try {

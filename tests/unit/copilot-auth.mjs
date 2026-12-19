@@ -31,6 +31,21 @@ export default async function (t) {
     process.env.FAKE_COPILOT_AUTH = '0';
     const signedOut = await backend.auth.status();
     t.ok('ログインしていなければ loggedIn: false と端末の案内（copilot login）', signedOut.loggedIn === false && signedOut.unconfirmed !== true && /copilot login/.test(signedOut.detail ?? ''), JSON.stringify(signedOut));
+
+    // 環境変数のトークンがあっても、変数の有無ではなく session/new が通るかで見る（拒否されたトークンをログイン済みにしない）
+    setEnv('COPILOT_GITHUB_TOKEN', 'rejected-token');
+    const rejected = await backend.auth.status();
+    t.ok('環境変数のトークンが拒否されていれば未ログイン（ログイン済みにしない）', rejected.loggedIn === false && rejected.unconfirmed !== true, JSON.stringify(rejected));
+    const cancel = new AbortController();
+    const rejectedLogin = [];
+    const loginRun = backend.auth.login({ emit: e => rejectedLogin.push(e), signal: cancel.signal }).catch(e => e);
+    for (let i = 0; i < 100 && !rejectedLogin.some(e => e.phase === 'url'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+    cancel.abort();
+    await loginRun;
+    t.ok('拒否されたトークンでは login は「すでにログイン済み」で終わらず、端末で login するコマンドを案内する',
+      rejectedLogin.some(e => e.type === 'auth' && e.phase === 'url' && /\slogin$/.test(e.url ?? '')) && !rejectedLogin.some(e => e.phase === 'done'),
+      JSON.stringify(rejectedLogin));
+    setEnv('COPILOT_GITHUB_TOKEN', undefined);
     delete process.env.FAKE_COPILOT_AUTH;
 
     const emitted = [];

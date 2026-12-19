@@ -179,10 +179,9 @@ export default async function (t) {
     holdPrompt = true;
     const steerEvents = [];
     const control = { touch() {}, persistSteer() {} };
-    let steerResult = null;
-    onSteer = (sessionId, text) => {
-      steerEvents.push({ type: 'userMessage.delivered', messageId: 'steer-1' });
-    };
+    let steerResult = null, steerCall = null;
+    // 偽の ACP は呼ばれたことだけを覚える（delivered の合図はバックエンドが出すものだけを確かめる）
+    onSteer = (sessionId, text) => { steerCall = { sessionId, text }; };
     const running = backend.runTurn({ cwd, prompt: 'long task', mode: 'bypass', emit: e => steerEvents.push(e), control });
     await new Promise(resolve => { const timer = setInterval(() => { if (releasePrompt) { clearInterval(timer); resolve(); } }, 5); });
     const runningSessionId = steerEvents.find(e => e.type === 'session')?.sessionId;
@@ -197,15 +196,25 @@ export default async function (t) {
     steerResult = await control.steer({ id: 'steer-1', args: { prompt: 'also do this' } });
     releasePrompt(); releasePrompt = null; holdPrompt = false;
     const done = await running;
-    t.ok('_session/steering で差し込め、control.steer は true を返し、delivered の合図が出る',
-      steerResult === true && steerEvents.some(e => e.type === 'userMessage.delivered' && e.messageId === 'steer-1'), JSON.stringify(steerEvents));
+    const delivered = steerEvents.find(e => e.type === 'userMessage.delivered');
+    t.ok('_session/steering で差し込み、injected の応答でバックエンドが userMessage.delivered（messageId と nativeId）を出す',
+      steerResult === true && steerCall?.text === 'also do this'
+      && delivered?.messageId === 'steer-1' && typeof delivered.nativeId === 'string' && delivered.nativeId.length > 0,
+      JSON.stringify({ steerResult, steerCall, steerEvents }));
     const steeredMessages = await backend.getMessages(done.sessionId);
-    t.ok('差し込んだ発言は user 行として履歴に残る', steeredMessages.some(m => m.role === 'user' && m.text === 'also do this'), JSON.stringify(steeredMessages.map(m => [m.role, m.text])));
+    const steeredRow = steeredMessages.find(m => m.role === 'user' && m.text === 'also do this');
+    t.ok('差し込んだ発言は user 行として履歴に残り、delivered の nativeId はその行を指す',
+      !!steeredRow && steeredRow.liveUuid === delivered?.nativeId, JSON.stringify({ steeredRow, delivered, rows: steeredMessages.map(m => [m.role, m.text]) }));
 
-    // 7. 圧縮は /compact を発言として送る
+    // 7. 圧縮は /compact を発言として送り、始まりと完了の合図を出す（Copilot は圧縮の通知を返さない）
     mark = calls.length;
-    const compacted = await backend.compact({ sessionId: done.sessionId, cwd, emit: () => {} });
+    const compactEvents = [];
+    const compacted = await backend.compact({ sessionId: done.sessionId, cwd, emit: e => compactEvents.push(e) });
     t.ok('compact は /compact を session/prompt で送る', of('session/prompt', mark).some(c => c.params.prompt[0].text === '/compact') && compacted.sessionId === done.sessionId);
+    const compactionPhases = compactEvents.filter(e => e.type === 'compaction').map(e => e.phase);
+    t.ok('compact は compaction の start と complete を出す（server は完了の合図が無いと失敗にする）',
+      compactionPhases.includes('start') && compactionPhases.indexOf('complete') > compactionPhases.indexOf('start') && !compactionPhases.includes('failed'),
+      JSON.stringify(compactEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
 
     // 8. 内部呼出し: 使い捨ての COPILOT_HOME（config.json・providers.json だけを写す）・全道具を除外・終わったら消す
     const sourceHome = path.join(root, 'source-home');
@@ -233,6 +242,20 @@ export default async function (t) {
       && ic.args.includes('--excluded-tools') && ic.args[ic.args.indexOf('--excluded-tools') + 1] === COPILOT_INTERNAL_EXCLUDED_TOOLS.join(',')
       && fs.readdirSync(internalRoot).length === 0, JSON.stringify({ args: ic?.args, env: ic?.env?.COPILOT_HOME, left: fs.readdirSync(internalRoot) }));
     t.ok('内部呼出しは本文と使用量を返す', internal.text.includes('fixture: internal question') && internal.usage?.inputTokens === 10, JSON.stringify(internal));
+
+    // 8b. 準備（使い捨てホームの作成）の間に中断された内部呼出しは、Copilot に依頼を送らない
+    mark = calls.length;
+    process.env.PLEIAD_COPILOT_INTERNAL_HOME = internalRoot;
+    const abortController = new AbortController();
+    const abortedCall = backend.internalTurn({ prompt: 'must not be sent', signal: abortController.signal });
+    abortController.abort();
+    const abortedInternal = await abortedCall.finally(() => {
+      if (savedInternal === undefined) delete process.env.PLEIAD_COPILOT_INTERNAL_HOME; else process.env.PLEIAD_COPILOT_INTERNAL_HOME = savedInternal;
+    });
+    t.ok('準備の間に中断された内部呼出しは aborted を返し、session/new も session/prompt も送らず、置き場を消す',
+      abortedInternal?.aborted === true && !calls.slice(mark).some(c => c.method === 'session/new' || c.method === 'session/prompt')
+      && fs.readdirSync(internalRoot).length === 0,
+      JSON.stringify({ abortedInternal, sent: calls.slice(mark).map(c => c.method), left: fs.readdirSync(internalRoot) }));
 
     // 9. 写し（mapper）: usage_update は文脈の量、道具は kind: execute で shell: true
     const mapEvents = [];

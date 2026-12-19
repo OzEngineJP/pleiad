@@ -488,6 +488,8 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       }
     }
     if (spec.kinds.includes('skill')) {
+      // どの読み込み元も configDir/skills を探す。Copilot の Skills は $COPILOT_HOME/skills（全体）と .github/skills（作業場所）がこれに当たる
+      // （.agents・.claude は common・claude が探す）
       await skills(path.join(configDir, 'skills'), ctx);
       if (source === 'codex' && !custom) await skills(path.join(user ? home : base, '.agents', 'skills'), ctx);
     // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
@@ -501,10 +503,8 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
           await skills(path.join(base, '.windsurf', 'skills'), ctx);
           await skills(path.join(base, '.github', 'skills'), ctx);
         }
-    // Copilot の Skills は $COPILOT_HOME/skills（全体）と .github/skills（作業場所。.agents・.claude は common・claude が探す）
-      } else if (isCopilotSource(source)) await skills(path.join(configDir, 'skills'), ctx);
     // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
-      else if (source === 'antigravity' && user && !custom) await skills(path.join(configDir, 'antigravity', 'global_skills'), ctx);
+      } else if (source === 'antigravity' && user && !custom) await skills(path.join(configDir, 'antigravity', 'global_skills'), ctx);
     }
     if (spec.kinds.includes('mcp')) {
       if (source === 'codex') await mcp(path.join(configDir, 'config.toml'), ctx, v => v.mcp_servers);
