@@ -14109,7 +14109,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         ctx.runArgs = {
           sessionId, cwd: ctx.cwd, mode: ctx.permissionMode, model: ctx.model || undefined, effort: ctx.effort,
           browserEnv, controlRuntime,
-          ...(backend.id === 'pleiad-agent' && !ctx.card.backendCard?.pleiadAgent?.billing
+          ...(backend.id === pleiadAgentBackend.id && !ctx.card.backendCard?.pleiadAgent?.billing
             ? { billing: await conversationBilling(conversationWorkspaceLookup, sessionId) } : {}),
           card: ctx.card.backendCard, source, ...(ctx.account ? { account: ctx.account } : {}), ...(ctx.connectors ? { connectors: ctx.connectors } : {}),
           restoredSteers: ctx.restoredSteers,
