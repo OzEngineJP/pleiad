@@ -1340,8 +1340,8 @@ export function createThread(host) {
   async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
     // 送り先は押した時のスレッド。途中の待ち（会話を作る・投稿の応答）の間に別のスレッドへ移っても、送り先と載せる先は変えない
-    const channelId = S.channelId, threadId = S.threadId;
-    const here = () => S.channelId === channelId && S.threadId === threadId;
+    const { hostId, channelId, threadId } = S;
+    const here = () => S.hostId === hostId && S.channelId === channelId && S.threadId === threadId;
     // 返信先（answerTo）: 選んでいる投稿が消えていなければ乗せる。送れたら返信先は外れる（下書きと同じく入力欄の持ち物）
     const clearAnswer = () => { if (here() && answerTo && answerTarget === answerTo) clearAnswerTarget({ focus: false }); };
     // 日時を指定した返信は予定として置く（時刻が来たら人の投稿として投稿される。channels.schedulePost）
@@ -1364,7 +1364,7 @@ export function createThread(host) {
     finally { stopSending(); }
     clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
-    if (made?.addedMembers?.length) {
+    if (S.hostId === hostId && made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);
       if (names.length) notify(t('channels:feed.mention.added', { names: names.join('、') }));
       if (S.channel?.id === channelId) S.channel.members = [...new Set([...(S.channel.members ?? []), ...made.addedMembers])];
