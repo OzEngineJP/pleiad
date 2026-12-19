@@ -223,6 +223,48 @@ export default async function(t) {
     t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
   }
 
+  // ---- 窓から右パネルへ戻している間は、戻す先の会話を windows の枠に残す（先に外すと、戻す開きがサーバーの関所で断られる） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const declared = [];
+    let onSessions = null, onReceive = null;
+    const bridge = {
+      open: async () => 'w1', panelStrip() {}, panelDrag() {}, panelDrop() {}, onPanelHot() {}, onPageRequest() {},
+      sessions: async () => ['a'], onSessions: fn => { onSessions = fn; return () => { onSessions = null; }; },
+      onReceive: fn => { onReceive = fn; return () => { onReceive = null; }; },
+    };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push([...ids]); } });
+    await tick();
+    assert.deepEqual(declared, [['a']], '前提: 窓にある会話 a を宣言している');
+    declared.length = 0;
+    let finish = null;
+    const restoring = new Promise(resolve => { finish = resolve; });
+    const savedDocument = globalThis.document;
+    const savedWindow = globalThis.window;
+    globalThis.document = { createElement: fakeEl, createElementNS: fakeEl };
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, pleiadDesktop: { previewWindows: bridge } };
+    let panel = null;
+    try {
+      panel = createPanelWindows({
+        strip: fakeEl(), tabs: () => [], current: () => null, label,
+        release: async () => {}, receive: async () => { await restoring; }, notify: () => {},
+        host: globalThis.window,
+      });
+      onReceive({ url: 'http://127.0.0.1:8787/_pleiad/s/a/file?path=%2Fw%2Fa.md', title: 'a', sessionId: 'a' });
+      onSessions([]);   // 窓を閉じた知らせ。右パネルへの開き直しはまだ終わっていない
+      await tick();
+      assert.deepEqual(declared, [], '開き直しが終わるまで、窓の一覧を空で宣言し直さない');
+      finish();
+      await tick(); await tick();
+      assert.deepEqual(declared, [[]], '開き直しが終わってから枠を外す');
+    } finally {
+      panel?.dispose(); watch.dispose();
+      globalThis.document = savedDocument;
+      globalThis.window = savedWindow;
+    }
+    t.ok('窓から右パネルへ戻す間は windows の枠へ残し、終わってから外す', true);
+  }
+
   // ---- 手元の口の ready のたびに windows の枠を宣言し直す。ワークスペースの切り替えで新しい接続になったとき（右パネルのつなぎ直しを飛ばす道）も ----
   {
     const { app } = await import('../../web/client-app.mjs');

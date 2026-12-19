@@ -371,7 +371,7 @@ export function createBrowserUnify(deps = {}) {
       const pending = beginLoad({ pending:true });
       const opened = await openInput(args.input, sessionId).catch(error => { if (loadTicket === pending) clearLoading(); throw error; });
       if (loadTicket === pending) clearLoading();   // pick が具体的な待ちへ替えていなければ下ろす
-      if (opened) { chrome()?.open?.(); return opened; }
+      if (opened) { if (here) chrome()?.open?.(); return opened; }
     }
     if (tab?.local) {
       if (action === 'close') {
@@ -668,11 +668,12 @@ export function createBrowserUnify(deps = {}) {
     },
     receive:async (url, title, sessionId, kind = null) => {
       if (kind === 'chrome') { if (sessionId) relay?.release(sessionId); return; }   // AI のブラウザーのタブが戻ってきた（右パネルで開き直す）
-      if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId });
+      const owner = typeof sessionId === 'string' && sessionId ? sessionId : session();
+      if (owner && owner !== session() && commentScopeOf(owner)) chrome()?.open?.(null, { target:owner });
       // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
-      const blank = tabs().length === 1 && current()?.page?.kind === 'new';
-      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
-      await navigate(blank ? 'navigate' : 'new', { input:url }).catch(failed);
+      const blank = owner && allTabs(owner).length === 1 && allTabs(owner)[0]?.page?.kind === 'new' ? allTabs(owner)[0] : null;
+      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { if (owner === session()) chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
+      await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) }).catch(failed);
     },
   });
   relay = createChromeWindowRelay({
@@ -703,10 +704,12 @@ export function createBrowserUnify(deps = {}) {
     const next = pages.list(sessionId)[0];
     if (next) void pick(next); else chrome()?.close();
   }
-  /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ */
+  /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ（別の会話を見ているときは欄を開かず、開いている欄の会話も替えない） */
   function reopenVideo(sessionId, live) {
     activeTabs.delete(sessionId);
-    if (!chrome()?.isOpen?.() || session() !== sessionId) chrome()?.open?.(null, sessionId === currentSession() ? {} : { target:sessionId });
+    const shown = chrome()?.isOpen?.() && session() === sessionId;
+    if (!shown && !commentScopeOf(sessionId)) return;
+    if (!shown) chrome()?.open?.(null, sessionId === currentSession() ? {} : { target:sessionId });
     if (session() !== sessionId) return;
     const list = allTabs(sessionId);
     const row = list.find(item => !item.local && item.targetId === live?.tabId) ?? list.find(item => !item.local);

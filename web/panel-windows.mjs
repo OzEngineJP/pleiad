@@ -43,6 +43,31 @@ export function createPreviewSessionRelay({ session, scopes = null }) {
   };
 }
 
+const windowSessionWatches = new WeakMap();
+const windowSessionHolds = new WeakMap();
+const syncWindowSessionWatches = bridge => { for (const send of windowSessionWatches.get(bridge) ?? []) send(); };
+function holdWindowSession(bridge, sessionId) {
+  if (!bridge || typeof sessionId !== 'string' || !sessionId) return () => {};
+  let holds = windowSessionHolds.get(bridge);
+  if (!holds) windowSessionHolds.set(bridge, holds = new Map());
+  holds.set(sessionId, (holds.get(sessionId) ?? 0) + 1);
+  syncWindowSessionWatches(bridge);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const rest = (holds.get(sessionId) ?? 1) - 1;
+    if (rest > 0) holds.set(sessionId, rest); else holds.delete(sessionId);
+    if (!holds.size) windowSessionHolds.delete(bridge);
+    syncWindowSessionWatches(bridge);
+  };
+}
+const windowSessionIds = (bridge, ids) => {
+  const merged = [...ids];
+  for (const id of windowSessionHolds.get(bridge)?.keys() ?? []) if (!merged.includes(id)) merged.push(id);
+  return merged;
+};
+
 /**
  * PC 版のプレビューの窓のタブの会話を、サーバーの windows の枠（watchSession の slot: 'windows'）へ宣言する。
  * 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は
@@ -58,18 +83,27 @@ export function createWindowSessionWatch({ bridge, declare }) {
   const NONE = '[]';   // つないだばかりの接続の枠（空）
   let ids = [], sent = NONE, disposed = false;
   const send = () => {
-    const key = JSON.stringify(ids);
+    const merged = windowSessionIds(bridge, ids);
+    const key = JSON.stringify(merged);
     if (disposed || key === sent) return;
     sent = key;
-    new Promise(resolve => resolve(declare(ids))).catch(() => { if (sent === key) sent = null; });   // 届かなければ、次の知らせで送り直す
+    new Promise(resolve => resolve(declare([...merged]))).catch(() => { if (sent === key) sent = null; });   // 届かなければ、次の知らせで送り直す
   };
+  let watches = windowSessionWatches.get(bridge);
+  if (!watches) windowSessionWatches.set(bridge, watches = new Set());
+  watches.add(send);
   const receive = list => { ids = Array.isArray(list) ? list.filter(id => typeof id === 'string' && id) : []; send(); };
   const off = bridge.onSessions(receive);
   const load = () => Promise.resolve(bridge.sessions()).then(receive, () => {});
   void load();
   return {
     reconnected() { sent = NONE; void load(); },
-    dispose() { disposed = true; off?.(); },
+    dispose() {
+      disposed = true; off?.();
+      const registered = windowSessionWatches.get(bridge);
+      registered?.delete(send);
+      if (registered && !registered.size) windowSessionWatches.delete(bridge);
+    },
   };
 }
 
@@ -210,7 +244,13 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const openCurrent = () => { const tab = current(); return tab ? openTabs([tab]) : Promise.resolve(false); };
 
   // ---- 窓から戻ってくる（右パネルに入れる） ----
-  const offReceive = bridge?.onReceive?.(({ url, title, sessionId, kind }) => { void receive(url, title ?? '', sessionId ?? null, kind === 'chrome' ? 'chrome' : null); });
+  const offReceive = bridge?.onReceive?.(({ url, title, sessionId, kind }) => {
+    const releaseHold = kind === 'chrome' ? null : holdWindowSession(bridge, sessionId);
+    let result;
+    try { result = receive(url, title ?? '', sessionId ?? null, kind === 'chrome' ? 'chrome' : null); }
+    catch (error) { releaseHold?.(); throw error; }
+    void Promise.resolve(result).finally(() => releaseHold?.());
+  });
   channel?.addEventListener('message', event => {
     const data = event.data;
     if (data?.type === 'to-panel' && typeof data.url === 'string') void receive(data.url, data.title ?? '', data.sessionId ?? null);
