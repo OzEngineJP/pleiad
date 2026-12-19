@@ -219,11 +219,22 @@ public final class DeviceStore {
     }
 
     @discardableResult
-    public func saveNotifySettings(_ s: NotifySettings) throws -> NotifySettings {
+    public func saveNotifySettings(_ s: NotifySettings, shareLockNames: (Bool) throws -> Void = { _ in }) throws -> NotifySettings {
         lock.lock(); defer { lock.unlock() }
-        var o = readNotify()
+        let previous = readNotify()
+        let changed = NotifySettings.from(.object(previous)).lockNames != s.lockNames
+        // 中断しても拡張だけが表示を許可しないよう、切るときは拡張から、入れるときは端末から書く。
+        if changed && !s.lockNames { try shareLockNames(false) }
+        var o = previous
         if let merged = s.json.object { for (k, v) in merged { o[k] = v } }
         try Data(JSON.object(o).data).write(to: notifyFile, options: .atomic)
+        if changed && s.lockNames {
+            do { try shareLockNames(true) }
+            catch {
+                try Data(JSON.object(previous).data).write(to: notifyFile, options: .atomic)
+                throw error
+            }
+        }
         return s
     }
 

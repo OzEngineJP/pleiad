@@ -48,13 +48,9 @@ public struct MobileCloudHost: Equatable {
 }
 
 public enum InitialHost {
-    /// Workspaces whose cloud host a phone may ask a ticket for. Plus refuses an organization's member/guest
-    /// (cloud_host_role), so listing them as openable would wake a host the phone cannot enter.
+    /// Shared cloud tickets are browser-only. An organization role does not prove host ownership.
     public static func cloudTicketTenants(_ rows: [PlusTenant]) -> [PlusTenant] {
-        let usable = rows.filter { row in
-            !row.tenantId.isEmpty && (row.own || (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
-        }
-        return usable.filter { $0.own } + usable.filter { !$0.own }
+        rows.filter { !$0.tenantId.isEmpty && $0.own }
     }
 
     /// The first usable PC in the account ledger's order. Offline ledger PCs do not keep the cloud host asleep.

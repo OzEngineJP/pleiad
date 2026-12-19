@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildPlan, companiesFromTable, composeIssue, currentVersion, diffFindings, dueReason, extractData, guardProblems, loadGuides, recordState, tableBackends } from '../../scripts/harness-audit.mjs';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { main, buildPlan, companiesFromTable, composeIssue, currentVersion, diffFindings, dueReason, extractData, guardProblems, loadGuides, recordState, tableBackends } from '../../scripts/harness-audit.mjs';
 
 export const name = 'harness-audit';
 export const title = '会社ごとの公式の指針の監査: 会社は振り分けの表から導く・版か期限で対象を決める・前回との差を Issue にする・出す前に検査する';
@@ -39,6 +41,33 @@ export default async function (t) {
   {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-audit-'));
     try {
+      const file = path.join(root, 'results.json');
+      fs.writeFileSync(file, JSON.stringify({ sample: { status: 'audited', findings: [] } }));
+      const original = childProcess.execFileSync;
+      let creates = 0, existing, offline = false;
+      try {
+        childProcess.execFileSync = (_, args) => {
+          if (args[1] === 'list') {
+            if (offline) throw Error('offline');
+            return JSON.stringify(existing ? [existing] : []);
+          }
+          creates++;
+          existing = { number: 7, title: args[args.indexOf('--title') + 1], body: fs.readFileSync(args.at(-1), 'utf8') };
+          return 'issue/7';
+        };
+        syncBuiltinESMExports();
+        const post = () => main(['issue', '--results', file, '--out', path.join(root, 'issue.md'), '--create']);
+        await post();
+        await post();
+        t.ok('同じ監査の再試行は投稿を増やさない', creates === 1);
+        offline = true;
+        const before = creates;
+        const failed = await post().then(code => code !== 0, () => true);
+        t.ok('検索できなければ投稿前に止まる', failed && creates === before);
+      } finally {
+        childProcess.execFileSync = original;
+        syncBuiltinESMExports();
+      }
       fs.mkdirSync(path.join(root, 'tests/instruction-snapshots/ja'), { recursive: true });
       for (const f of ['claude', 'shared', 'common']) fs.writeFileSync(path.join(root, `tests/instruction-snapshots/ja/${f}.txt`), 'x');
       const versions = { claude: '1', codex: '1', 'pleiad-agent': '1', antigravity: '1' };

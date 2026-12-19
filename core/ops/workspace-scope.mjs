@@ -303,6 +303,7 @@ export function narrowNotifications(inbox, visible) {
   }
   const countsOf = (rows) => ({ unread: rows.filter((r) => r.unread).length, waiting: rows.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length });
   return {
+    report: (problem) => inbox.report(problem),
     async list({ filter = 'all', before = null, limit = 50, unread = false, q = null } = {}) {
       const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), PAGE);
       const rows = await visibleRows();

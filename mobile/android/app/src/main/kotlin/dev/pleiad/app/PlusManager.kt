@@ -412,7 +412,6 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         return null
     }
 
-    /** Personal first, then organizations whose role can receive a cloud phone ticket. */
     fun cloudTenants(): List<PlusTenant> {
         val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return emptyList()
         val parsed = mutableListOf<PlusTenant>()

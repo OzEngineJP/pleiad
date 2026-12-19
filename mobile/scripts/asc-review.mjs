@@ -488,7 +488,7 @@ function inheritedWhatsNew(localization, previousByLocale) {
   return nonEmpty(text) && sameText(text, previousByLocale.get(localization?.attributes?.locale ?? ''));
 }
 
-/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの。前の公開版から写った文は空とみなす。override なら ja は既にあっても上書きする） */
+/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの。ja だけ前の公開版から写った文は空とみなす。override なら ja は既にあっても上書きする） */
 async function whatsNewTargets(ctx, versions, target, text, { override = false } = {}) {
   const localizations = await readLocalizations(ctx, target.id);
   const previousByLocale = await previousWhatsNewByLocale(ctx, versions, target);
@@ -499,7 +499,7 @@ async function whatsNewTargets(ctx, versions, target, text, { override = false }
   if (!ja.length) needed.push({ locale: 'ja', create: true });
   else if (override) needed.push(...ja.map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   else needed.push(...ja.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
-  needed.push(...english.filter(empty).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
+  needed.push(...english.filter((loc) => !nonEmpty(loc.attributes.whatsNew)).map((loc) => ({ locale: loc.attributes.locale, localization: loc })));
   if (needed.length && !text) {
     const names = [...new Set(needed.map((item) => item.locale))].join(', ');
     fail(`whatsNew is empty or missing for ${names}. Pass --whats-new-file with the release notes`);
