@@ -1603,7 +1603,7 @@ export function createFeed(host) {
       S.viewThread = view.threadId ?? null;
       if (!S.viewThread) calls?.placeStrip(top);
       viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
-      composer.setDraftKey(feedDraftKey(view.id));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
+      composer.setDraftKey(feedDraftKey(view.id, S.hostId));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;
       if (!same) {

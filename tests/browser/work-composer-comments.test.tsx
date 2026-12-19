@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commentMessage } from '../../web/comment-text.mjs';
 import { mountCommentTray } from '../../web/ui/preview/CommentTray';
-import { commentAdd, commentsClear, commentsGet, commentsRemoveIds, commentsWatch } from '../../web/ui/preview/comments';
+import { commentAdd, commentUpdate, commentsClear, commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from '../../web/ui/preview/comments';
 import { inkClear, inkClearSent, inkEntries, inkGet, inkMetaSet, inkMetaSnapshot, inkSet, inkSnapshot } from '../../web/ui/preview/ink';
 
 type Loose = Record<string, any>;
@@ -108,9 +108,9 @@ afterEach(() => {
 
 const previewComments = {
   get: (scope: string) => commentsGet(scope),
-  snapshot: (scope: string) => ({ ids: new Set(commentsGet(scope).map((c: Loose) => c.id)), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
-  clearSent: (scope: string, sent: { ids: Set<string>; ink: ReturnType<typeof inkSnapshot> }) => {
-    commentsRemoveIds(scope, sent.ids);
+  snapshot: (scope: string) => ({ comments: commentsSnapshot(scope), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
+  clearSent: (scope: string, sent: { comments: ReturnType<typeof commentsSnapshot>; ink: ReturnType<typeof inkSnapshot> }) => {
+    commentsRemoveSent(scope, sent.comments);
     inkClearSent(scope, sent.ink);
   },
   watch: (listener: () => void) => commentsWatch(listener),
@@ -260,6 +260,76 @@ test('child: sending appends the child comments to the end of the text and clear
     m.composer.destroy();
   } finally {
     for (const s of scopes) commentsClear(s);
+  }
+});
+
+test('child: keep a comment edited during delivery, clearing only the unchanged comment', async () => {
+  const scope = 'child-1';
+  const m = mountWorkComposer({ accept: async () => { commentUpdate(scope, 'edited', { text: '送信中の修正' }); } });
+  try {
+    m.show(scope);
+    commentAdd(scope, comment({ id: 'edited' }));
+    commentAdd(scope, comment({ id: 'unchanged' }));
+    await m.submit();
+    expect(commentsGet(scope).map(c => c.text)).toEqual(['送信中の修正']);
+  } finally {
+    m.composer.destroy();
+    commentsClear(scope);
+  }
+});
+
+test('child: clear a sent comment when only its thumbnail arrives during delivery', async () => {
+  const scope = 'child-1';
+  const m = mountWorkComposer({ accept: async () => { commentUpdate(scope, 'point', { thumb: 'data:image/png;base64,AA==' }); } });
+  try {
+    m.show(scope);
+    commentAdd(scope, comment({ id: 'point' }));
+    await m.submit();
+    expect(commentsGet(scope)).toHaveLength(0);
+  } finally {
+    m.composer.destroy();
+    commentsClear(scope);
+  }
+});
+
+test('a delayed edit in the preview window survives the send notification from the composer', async () => {
+  // 2 つの窓の通知を手で届け、本文の編集だけが本体に届く前に送信を完了させる。
+  const windows: Port[] = [];
+  class Port extends EventTarget {
+    messages: unknown[] = [];
+    constructor() { super(); windows.push(this); }
+    postMessage(data: unknown) { this.messages.push(data); }
+    deliverTo(peer: Port) {
+      for (const data of this.messages.splice(0)) peer.dispatchEvent(new MessageEvent('message', { data }));
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', Port);
+  try {
+    vi.resetModules();
+    const main = await import('../../web/ui/preview/comments');
+    vi.resetModules();
+    const panel = await import('../../web/ui/preview/comments');
+    const [fromMain, fromPanel] = windows;
+    const scope = 'child-1';
+    fromMain.deliverTo(fromPanel);
+    fromPanel.deliverTo(fromMain);
+    panel.commentAdd(scope, comment({ id: 'point' }));
+    fromPanel.deliverTo(fromMain);
+    const sent = main.commentsSnapshot(scope);
+    panel.commentUpdate(scope, 'point', { thumb: 'data:image/png;base64,AA==' });
+    fromPanel.deliverTo(fromMain);
+    panel.commentUpdate(scope, 'point', { text: '右側を直す' });
+    main.commentsRemoveSent(scope, sent);
+    fromMain.deliverTo(fromPanel);
+    expect(panel.commentsGet(scope).map(c => c.text)).toEqual(['右側を直す']);
+    fromPanel.deliverTo(fromMain);
+    expect(main.commentsGet(scope)).toEqual(panel.commentsGet(scope));
+    main.commentsRemoveSent(scope, main.commentsSnapshot(scope));
+    fromMain.deliverTo(fromPanel);
+    expect(panel.commentsGet(scope)).toHaveLength(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
   }
 });
 

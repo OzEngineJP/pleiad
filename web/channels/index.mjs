@@ -59,7 +59,7 @@ export const CHANNEL_EVENTS = new Set([
 
 import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOtherHost, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
 const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged']);
@@ -333,7 +333,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (foreign && (part === feed || part === thread)) continue;
         part.onEvent?.(ev, replay, sourceHost);
       }
-      if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed);
+      if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed, isOtherHost(ev.hostId) ? ev.hostId : null);
       return CHANNEL_EVENTS.has(ev?.type);
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {

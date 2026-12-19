@@ -89,7 +89,7 @@ channel?.postMessage({ type:'hello', sender });
 
 const NONE: PvComment[] = [];
 export function commentsGet(scope: string) { return store.get(scope) ?? NONE; }
-export function commentsSet(scope: string, list: PvComment[]) {
+export function commentsSet(scope: string, list: PvComment[], removal: 'delete' | 'sent' = 'delete') {
   // draftSync は参照の変化を送る。片方だけ変わったときは、もう片方の行を再利用する。
   const previous = new Map(notes.get(scope)?.map(c => [c.id, c]));
   const rows = list.map(({ thumb:_, ...row }) => {
@@ -101,8 +101,8 @@ export function commentsSet(scope: string, list: PvComment[]) {
     const old = previousImages.get(id);
     return old && old.thumb === thumb ? old : { id, thumb };
   });
-  const delta = sync.changes(scope, rows);
-  const images = imageSync.changes(scope, pics);
+  const delta = sync.changes(scope, rows, removal);
+  const images = imageSync.changes(scope, pics, removal);
   put(notes, scope, rows);
   put(thumbnails, scope, pics);
   put(store, scope, list);
@@ -133,15 +133,18 @@ export function commentsRemoveFile(scope: string, file: string) {
 }
 /** 送ったら呼ぶ */
 export function commentsClear(scope: string) { commentsSet(scope, []); focus.delete(scope); }
-/** 送ったコメントだけを外す（送っている間に足したコメントは残す） */
-export function commentsRemoveIds(scope: string, ids: ReadonlySet<string>) {
+/** 本文の行は縮み絵だけの変更では差し替わらない。送ったときの版を控える。 */
+export function commentsSnapshot(scope: string) {
+  return new Set(notes.get(scope));
+}
+export function commentsRemoveSent(scope: string, sent: ReadonlySet<Note>) {
+  const ids = new Set(notes.get(scope)?.filter(note => sent.has(note)).map(note => note.id));
   if (!ids.size) return;
   const list = commentsGet(scope);
   const next = list.filter(comment => !ids.has(comment.id));
-  if (next.length === list.length) return;
   const focused = focus.get(scope);
-  if (focused && ids.has(focused) && !next.some(comment => comment.id === focused)) focus.delete(scope);
-  commentsSet(scope, next);
+  if (focused && ids.has(focused)) focus.delete(scope);
+  commentsSet(scope, next, 'sent');
 }
 export function commentFocus(scope: string, id: string) {
   focus.set(scope, id);

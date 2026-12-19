@@ -53,6 +53,29 @@ test.each([1, -1])('a thumbnail crossing a keystroke preserves both updates (win
   } finally { vi.unstubAllGlobals(); vi.resetModules(); }
 });
 
+test.each([true, false])('only the edited comment survives a send crossing another window’s edit (send delivered first: %s)', async sendFirst => {
+  const { queue, flush } = connectWindows();
+  try {
+    const main = await openWindow(), panel = await openWindow();
+    flush();
+    panel.commentsSet('s', ['edited', 'unchanged'].map(id => ({ id, text:'元の文' } as PvComment)));
+    flush();
+    const sent = main.commentsSnapshot('s');
+    panel.commentUpdate('s', 'edited', { text:'書き直した文' });
+    main.commentsRemoveSent('s', sent);
+    if (sendFirst) queue.reverse();
+    flush();
+    const reader = await openWindow();
+    flush();
+    for (const win of [main, panel, reader]) {
+      expect.soft(win.commentsGet('s')).toEqual([{ id:'edited', text:'書き直した文' }]);
+    }
+    main.commentsRemoveSent('s', main.commentsSnapshot('s'));
+    flush();
+    for (const win of [main, panel, reader]) expect(win.commentsGet('s')).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+});
+
 test('preview windows keep independent edits when messages cross', async () => {
   const { flush } = connectWindows();
   try {
