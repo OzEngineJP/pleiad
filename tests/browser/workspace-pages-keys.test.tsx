@@ -664,3 +664,19 @@ test('Ctrl+Z after a co-editor typed next to my text leaves both texts in place'
   // 前後の文字が合わないので取り消さない: 自分の X も相手の Q も消えない（正しい直しは #1507 の相対位置）
   expect(texts()).toEqual(['aQXb']);
 });
+test('Ctrl+Z after a co-editor typed at the start takes back the run I typed among the same letters', async () => {
+  const { container, store, texts } = mount([paragraph('a', 'lab')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  // l の後ろに X と a を続けて打つ（同じ文字が続くので、全体の差分は挿入を後ろへずらす）
+  type(field, 'lXab');
+  await waitFor(() => expect(texts()).toEqual(['lXab']));
+  type(field, 'lXaab');
+  await waitFor(() => expect(texts()).toEqual(['lXaab']));
+  // 共同編集者が行頭に Q を足す
+  await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 0, remove: 0, insert: 'Q' }]);
+  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('QlXaab'));
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(texts()).toEqual(['Qlab']));
+});
+

@@ -32,18 +32,22 @@ function continued(head: TextOp, op: TextOp, before: string, after: string): Tex
     // pure typing: a new word (a letter after a space) starts a new step, so Ctrl+Z goes back to the word before
     const place = head.at + head.inserted.length;
     if (op.inserted.length === 0 || op.inserted.length > 2 || /\s$/u.test(head.inserted) && /^\S/u.test(op.inserted)) return;
-    return before.slice(0, place) + op.inserted + before.slice(place) === after ? { ...head, inserted: head.inserted + op.inserted, right: op.right } : undefined;
+    // the characters on both sides come from the joined range, not from the latest diff: when the same letter repeats,
+    // the whole-string diff puts the insert after it, so its right neighbour is not the run's
+    return before.slice(0, place) + op.inserted + before.slice(place) === after
+      ? { ...head, inserted: head.inserted + op.inserted, right: after.slice(place + op.inserted.length, place + op.inserted.length + 1) }
+      : undefined;
   }
   if (op.inserted === '' && head.inserted === '' && op.removed.length > 0 && op.removed.length <= 2) {
     const length = op.removed.length;
     // Delete: the next characters
     if (before.slice(0, head.at) + before.slice(head.at + length) === after && before.length >= head.at + length) {
-      return { ...head, removed: head.removed + before.slice(head.at, head.at + length), right: op.right };
+      return { ...head, removed: head.removed + before.slice(head.at, head.at + length), right: after.slice(head.at, head.at + 1) };
     }
     // Backspace: the ones before
     const start = head.at - length;
     if (start >= 0 && before.slice(0, start) + before.slice(head.at) === after) {
-      return { ...head, at: start, removed: before.slice(start, head.at) + head.removed, left: op.left };
+      return { ...head, at: start, removed: before.slice(start, head.at) + head.removed, left: start > 0 ? after.slice(start - 1, start) : '' };
     }
   }
   return undefined;
