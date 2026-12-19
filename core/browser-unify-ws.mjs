@@ -6,6 +6,20 @@ import { isHash } from './viz-bundle.mjs';
 import { fileMark, vizMark, LOCALHOST_MARK } from './isolated-origins.mjs';
 import { readSearchProvider, searchUrl } from './chrome/search-provider.mjs';
 
+// 接続ごとに窓のタブの一覧を置き換える。手元の画面では同期的に反映する。
+export function createWindowWatch(apply, canUse) {
+  let revision = 0;
+  return async ids => {
+    const current = ++revision;
+    if (canUse) {
+      const allowed = await Promise.all(ids.map(id => canUse(id).catch(() => false)));
+      if (current !== revision) return;
+      ids = ids.filter((_, i) => allowed[i]);
+    }
+    apply(ids);
+  };
+}
+
 // pageResult: 画面が確認と書き込みを終えた、ページからの頼み（worktree）の結果をページへ返す（core/page-requests.mjs の result）
 // pageEnv: 画面のテーマの変化をファイルのページへ知らせる（言語はサーバーの既定なので savePref が知らせる）
 // pageOpen: ページ・HTML・可視化の開く先をサーバーが決める（画面は port や URL を組み立てない）

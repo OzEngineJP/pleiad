@@ -9,4 +9,8 @@ const base = {
 const scope = process.env.TEST_BROWSER_SCOPE ? { ...base, ...JSON.parse(process.env.TEST_BROWSER_SCOPE) } : base;
 const { handle } = forwardBrowserScope(scope, '/ws');
 fs.writeFileSync(process.env.TEST_BROWSER_HANDLE, handle);
+if (process.env.TEST_INTERNAL_SESSION) {
+  const { setSessionData } = await import('../../core/store.mjs');
+  await setSessionData(process.env.TEST_INTERNAL_SESSION, 'bot', { kind:'learner' });
+}
 await import('../../core/server.mjs');

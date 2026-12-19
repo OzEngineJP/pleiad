@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createBrowserUnifyWs, BROWSER_UNIFY_COMMANDS } from '../../core/browser-unify-ws.mjs';
+import { createWindowWatch, createBrowserUnifyWs, BROWSER_UNIFY_COMMANDS } from '../../core/browser-unify-ws.mjs';
 import { COMMANDS } from '../../core/protocol.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
@@ -358,12 +358,9 @@ export default async function(t) {
       scanWs.close();
     }
     ws.close(); t.ok('relay subscription can be removed', emit === null);
+    const openAs = (client, id) => client.cmd('pageOpen', { sessionId:id, kind:'file', path:`${ROOT}/package.json` }).then(() => 'ok', e => e.code ?? String(e.message));
     {
-      const browserHandleFile = path.join(root, 'browser-handle');
-      const server = await startServer({dataDir:path.join(root, 'server'), env:{
-        PLEIAD_BACKENDS:'fake', PLEIAD_CLOUD_TENANT_ID:'11111111-1111-4111-8111-111111111111',
-        TEST_BROWSER_HANDLE:browserHandleFile, TEST_BROWSER_SCOPE:JSON.stringify({ workspaceKind:'personal' }),
-      }, entry:path.join(ROOT, 'tests/lib/cloud-browser-server.mjs')});
+      const server = await startServer({dataDir:path.join(root, 'server'), env:{PLEIAD_BACKENDS:'fake'}});
       let screen;
       try {
         screen = await open(server);
@@ -423,7 +420,6 @@ export default async function(t) {
         // プレビューの窓（PC 版）の頼みは主の窓の接続から届く。主の窓で別の会話（other）へ移った後、前の会話（parent）のタブを持つ窓から
         // 開くと INVALID（「この会話からは開けませんでした」）になっていた（再現）。windows の枠に窓のタブの会話を宣言すると開ける。
         // 主の枠は替わらない。宣言していない別の接続は開けない。枠を空にすれば元へ戻る
-        const openAs = (client, id) => client.cmd('pageOpen', { sessionId:id, kind:'file', path:`${ROOT}/package.json` }).then(() => 'ok', e => e.code ?? String(e.message));
         await screen.cmd('watchSession', { sessionId:other });
         const movedAway = await openAs(screen, parent);
         t.ok('再現: 主の窓が別の会話へ移ると、前の会話のタブ（プレビューの窓）からの pageOpen は INVALID', movedAway === 'INVALID', movedAway);
@@ -443,15 +439,47 @@ export default async function(t) {
         t.ok('実サーバー: windows の枠（プレビューの窓のタブの会話）は開ける。主の枠は替わらず、別の接続は開けず、枠を空にすれば戻る',
           declared === 'ok' && viaWindows === 'ok' && childViaWindows === 'ok' && mainStill === 'ok' && strangerOpen === 'INVALID' && cleared === 'INVALID' && mainAfterClear === 'ok',
           JSON.stringify({ declared, viaWindows, childViaWindows, mainStill, strangerOpen, cleared, mainAfterClear }));
+      } finally { screen?.close(); await server.stop(); }
+    }
+    {
+      // pageOpen 自体も権限を調べるため、宣言時に除外できたかは一覧で直接確かめる。
+      const slow = Promise.withResolvers();
+      let watched;
+      const declare = createWindowWatch(ids => { watched = ids; },
+        async id => id === 'old' ? slow.promise : id !== 'hidden');
+      await declare(['visible', 'hidden']);
+      t.ok('窓の一覧には使える会話だけが残る', watched.length === 1 && watched[0] === 'visible');
+      const first = declare(['old']);
+      await declare(['new']);
+      slow.resolve(true);
+      await first;
+      t.ok('先の宣言の確認が遅れても、後の窓の一覧を上書きしない', watched.length === 1 && watched[0] === 'new');
+    }
+    {
+      const browserHandleFile = path.join(root, 'browser-handle');
+      const server = await startServer({dataDir:path.join(root, 'remote-server'), env:{
+        PLEIAD_BACKENDS:'fake', PLEIAD_CLOUD_TENANT_ID:'11111111-1111-4111-8111-111111111111',
+        TEST_BROWSER_HANDLE:browserHandleFile, TEST_BROWSER_SCOPE:JSON.stringify({ workspaceKind:'personal' }),
+        TEST_INTERNAL_SESSION:'hidden',
+      }, entry:path.join(ROOT, 'tests/lib/cloud-browser-server.mjs')});
+      let screen;
+      try {
+        screen = await open(server);
+        const { sessionId:parent } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
+        const { sessionId:other } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
         // つなぎ先の画面と同じ、範囲の絞られていないブラウザー接続でも同じ再現を確かめる。windows の枠を宣言できれば、
         // その接続が別の会話へ移った後でも前の会話の窓のタブから開ける
         const remoteScreen = await open({ port:server.port, token:server.token,
           headers:{ [BROWSER_SCOPE_HEADER]: await fs.readFile(browserHandleFile, 'utf8') } });
         try {
+          await remoteScreen.cmd('watchSession', { sessionId:parent });
           await remoteScreen.cmd('watchSession', { sessionId:other });
           const remoteMoved = await openAs(remoteScreen, parent);
-          const remoteDeclared = await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[parent] }).then(value => value, e => e.code ?? String(e.message));
+          const remoteDeclared = await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[parent, 'hidden'] }).then(value => value, e => e.code ?? String(e.message));
           const remoteViaWindows = await openAs(remoteScreen, parent);
+          const hidden = await openAs(remoteScreen, 'hidden');
+          t.ok('範囲 remote で内部の会話を含む宣言を受けても、開けるのは使える会話だけ',
+            remoteDeclared === 'ok' && remoteViaWindows === 'ok' && ['INVALID', 'SESSION_NOT_FOUND'].includes(hidden), String(hidden));
           const remoteMainStill = await openAs(remoteScreen, other);
           await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[] }).catch(() => {});
           const remoteCleared = await openAs(remoteScreen, parent);
