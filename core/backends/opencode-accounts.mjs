@@ -94,8 +94,9 @@ function readAuthText(file) {
 // Newer OpenCode keeps credentials in opencode.db (SQLite `credential` table) instead of
 // auth.json. Read it directly rather than launching the CLI; a missing, unreadable or
 // differently shaped store simply contributes nothing.
-function credentialRows(file) {
-  if (!assertSafeAuth(file)) return [];
+function credentialRows(file, { onError } = {}) {
+  try { if (!assertSafeAuth(file)) return []; }
+  catch (error) { onError?.(error); throw error; }
   let db = null;
   try {
     db = new (loadSqlite().DatabaseSync)(file, { readOnly: true });
@@ -105,7 +106,7 @@ function credentialRows(file) {
     const selected=new Map();
     for(const row of rows)if(!selected.has(row.integration_id))selected.set(row.integration_id,row);
     return [...selected.values()];
-  } catch { return []; }
+  } catch (error) { onError?.(error); return []; }
   finally { try { db?.close(); } catch {} }
 }
 
@@ -122,9 +123,9 @@ function storedCredential(value) {
 
 // Credentials from opencode.db. For accounts the file must pass the same checks as
 // auth.json so a link cannot redirect the read to the shared CLI store.
-function readStoredAuth(account) {
+function readStoredAuth(account, options) {
   let rows;
-  try { rows = credentialRows(path.join(opencodeData(account), 'opencode.db')); }
+  try { rows = credentialRows(path.join(opencodeData(account), 'opencode.db'), options); }
   catch (err) { if (account) throw err; return {}; }
   return validAuth(Object.fromEntries(rows.map(row => [row.integration_id, storedCredential(row.value)]).filter(([, c]) => c)));
 }
@@ -164,16 +165,16 @@ export function validAuth(value) {
   )));
 }
 
-export function readAccountAuth(account = null) {
+export function readAccountAuth(account = null, options) {
   const file = path.join(opencodeData(account), 'auth.json');
   // The CLI's own store stays lenient: there is no saved seed to fall back to.
   if (!account) {
-    const stored = readStoredAuth(null);
+    const stored = readStoredAuth(null, options);
     try { return { ...validAuth(JSON.parse(fs.readFileSync(file, 'utf8'))), ...stored }; }
     catch { return stored; }
   }
   assertAccountTree(account, { requireExists: false });
-  const stored = readStoredAuth(account);
+  const stored = readStoredAuth(account, options);
   // Absent CLI copy: the encrypted snapshot is the only source, so use it.
   if (!statSafe(file)) return { ...validAuth(account.credential?.auth), ...stored };
   // Present CLI copy: never read it through a link or an unsafe directory tree,
@@ -183,6 +184,23 @@ export function readAccountAuth(account = null) {
   try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch { throw new Error(t('accounts.backend.credentialUnreadable', { agent: 'OpenCode' })); }
   return { ...validAuth(parsed), ...stored };
+}
+
+const CREDENTIAL_STORE_RETRY_DELAYS = [200, 500, 1000];
+const transientCredentialStoreError = (error) => {
+  const code = Number(error?.errcode);
+  // Windows folds a transient sharing/access failure while opening the DB into CANTOPEN (14).
+  return Number.isFinite(code) && [5, 6, 10, 14].includes(code & 0xff);
+};
+
+/** Read credentials, retrying only transient SQLite storage errors. Unreadable stores still contribute nothing. */
+export async function readAccountAuthWithRetry(account = null, { delays = CREDENTIAL_STORE_RETRY_DELAYS, sleep = delay, read = readAccountAuth } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    let storeError = null;
+    const auth = read(account, { onError: (error) => { storeError ??= error; } });
+    if (!storeError || !transientCredentialStoreError(storeError) || attempt >= delays.length) return auth;
+    await sleep(delays[attempt]);
+  }
 }
 
 const IMPORT_ATTEMPTS=5;
