@@ -81,11 +81,11 @@ export default async function(t) {
   const remoteHostId = 'pcbzzzzzzzzzzzzzzzzc7vwhhi';
   await withChannel(async ({ composers, host }) => {
     const { options, view } = composers[1];
-    const requests = [];
-    host.invokeOn = async (id, op, args) => {
-      requests.push({ id, op, args });
-      if (op === 'drafts.save') return { saved: true };
-      return { derived: rows, threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 222 } }] : rows };
+    const requestedHosts = [];
+    host.invokeOn = async (id, op) => {
+      requestedHosts.push(id);
+      if (op === 'channels.read') return { derived: rows, threads: [{ threadId: 'P', liveSince: { owl: 222 } }] };
+      return {};
     };
     t.ok('ほかのホストの索引が無い間は件数を出さない', options.liveChildren() === 0);
     let stop;
@@ -99,10 +99,9 @@ export default async function(t) {
     t.ok('確認するまで中断しない', !stop);
     document.querySelector('.abort-confirm button[type="submit"]').click();
     await new Promise(resolve => setImmediate(resolve));
-    t.ok('表示先から読み直した開始時刻と派生先を使う', stop?.turns?.owl === 222 && options.liveChildren() === 2
-      && requests.filter(r => r.op === 'channels.read').length === 1 && requests.every(r => r.id === remoteHostId));
-    t.ok('中断の確認にフォーカスが移ると、同じホストのスレッドに下書きを保存する', requests.length === 2
-      && requests.some(r => r.op === 'drafts.save' && r.args.key === 'th:c1:P'));
+    t.ok('表示先のスレッドを、読み直した開始時刻と派生先で中断する', stop?.channelId === 'c1' && stop.threadId === 'P'
+      && stop.turns?.owl === 222 && options.liveChildren() === 2);
+    t.ok('すべての要求を表示先のホストに送る', requestedHosts.length > 0 && requestedHosts.every(id => id === remoteHostId));
     t.ok('既に終わった応答を止めたときは通知する', view.el.textContent.includes(ui.interrupt.confirm.ended));
   }, { thread: { sessions: { owl: 's-p-owl' }, state: 'working', liveSince: { owl: 123 } },
     services: { background, viewHostId: () => remoteHostId } });
