@@ -805,8 +805,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const text = field.element.textContent ?? '';
     let at = Math.min(op.at, text.length);
     if (expected && text.slice(op.at, op.at + expected.length) !== expected) {
-      // others' edits or later changes moved it: the nearest place the same text is
-      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0);
+      // others' edits or later changes moved it: the nearest place the same text is, with the same characters on both sides
+      const same = (index: number) => (index ? text[index - 1] : '') === op.left
+        && (index + expected.length < text.length ? text[index + expected.length] : '') === op.right;
+      const found = [text.lastIndexOf(expected, op.at), text.indexOf(expected, op.at)].filter(index => index >= 0 && same(index));
       if (!found.length) return false;
       at = found.reduce((best, index) => Math.abs(index - op.at) < Math.abs(best - op.at) ? index : best);
     }

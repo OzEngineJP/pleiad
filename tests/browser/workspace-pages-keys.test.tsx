@@ -362,6 +362,20 @@ test('a Markdown heading marker on one line of a multi-line paragraph keeps the 
   expect(blocks()[0].type).toBe('paragraph');
 });
 
+test('Ctrl+Z after another person deleted the typed x does not delete the x that was already there', async () => {
+  const { container, store, texts } = mount([paragraph('a', 'keep x tail')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, 'xkeep x tail');
+  await waitFor(() => expect(texts()).toEqual(['xkeep x tail']));
+  // 共同編集者が、今打った x を消す（元からあった x は残る）
+  await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 0, remove: 1, insert: '' }]);
+  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('keep x tail'));
+  undo(fieldOf(container, 'a'));
+  await act(async () => {});
+  expect(texts()).toEqual(['keep x tail']);
+});
+
 test('Ctrl+Z after duplicating deletes the copy, not a block another screen added in the meantime', async () => {
   let added = false;
   const { container, store, texts, blocks } = mount([paragraph('a', 'one')], undefined, {
@@ -636,15 +650,17 @@ test('redo of a divider puts back its paragraph when it is gone', async () => {
   await waitFor(() => expect(texts()).toEqual(['', '']));
 });
 
-test('Ctrl+Z takes back my typed text after a co-editor typed just before it', async () => {
+test('Ctrl+Z after a co-editor typed next to my text leaves both texts in place', async () => {
   const { container, store, texts } = mount([paragraph('a', 'ab')]);
   await store.openPage('p1');
   const field = await waitFor(() => fieldOf(container, 'a'));
   type(field, 'aXb');
   await waitFor(() => expect(texts()).toEqual(['aXb']));
-  // 共同編集者が、打った X の左隣へ Q を足す
+  // 共同編集者が、打った X の左隣へ Q を足す（X の位置はずれる）
   await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 1, remove: 0, insert: 'Q' }]);
   await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('aQXb'));
   undo(fieldOf(container, 'a'));
-  await waitFor(() => expect(texts()).toEqual(['aQb']));
+  await act(async () => {});
+  // 前後の文字が合わないので取り消さない: 自分の X も相手の Q も消えない（正しい直しは #1507 の相対位置）
+  expect(texts()).toEqual(['aQXb']);
 });
