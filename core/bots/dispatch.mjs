@@ -181,6 +181,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const active = new Map();        // sessionId → ターンの記録（begin から onTurnEnd まで）
   let freed = 0;                   // 解けた出来事（onFree）の通し番号。配りを試している間に解けたものを取りこぼさない（hold）
   const updateDeferred = new Set(); // 更新のリースで開始を見送った会話
+  const savingIds = new Set(); // 配達の印を保存中の項目
   const starting = new Map();      // sessionId → 自分が始めたターンのうち、まだ turnExtras に届いていないもの
   const liveSteers = new Map();    // 途中送信の item id → 「渡った」合図を待っているもの
   const pumps = new Map();         // sessionId → 配る処理の直列化
@@ -1616,15 +1617,14 @@ ${text}`;
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
-      // 配達に入ったことは、印の書き込みを列に積むより先に登録する。起動の戻し（inbox.recover）は列で後ろに回っても、
-      // 戻しの対象を集める時点で配達中と分かるように（書き込みの後だと、戻しが delivering の項目を unknown に落とす）
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items), actor: payer, retry: retryOfItems(items) });
+      // 保存中の項目は起動時の戻しから守る。別のターンが受け取れる starting には保存後に載せる。
+      for (const id of ids) savingIds.add(id);
       try {
         await inbox.mark(ids, 'delivering');
-      } catch (e) {
-        starting.delete(sessionId);
-        throw e;
+      } finally {
+        for (const id of ids) savingIds.delete(id);
       }
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items), actor: payer, retry: retryOfItems(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける。
@@ -2848,6 +2848,7 @@ ${text}`;
     try {
       await inbox.load();
       const keptIds = [
+        ...savingIds,
         ...[...active.values()].flatMap(rec => rec.itemIds),
         ...[...liveSteers.values()].flatMap(steer => steer.ids),
         // 同じプロセスで配達に入った（starting）がターンの始まり（active）にまだ載っていない項目。unknown に落とすと二度と配られない

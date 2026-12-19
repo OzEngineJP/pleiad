@@ -307,7 +307,7 @@ export default async function (t) {
         w.d.stop();
       }
       // 起動の戻しと配達の保存が重なる順序: 配達の書き込み（delivering）が戻し（recover）より先に列へ入っても、
-      // starting の登録が書き込みの後だと、戻しは項目を配達中と知らず unknown に落とす。
+      // 保存中の項目を戻しの対象から外さないと、配達中の項目が unknown に落ちる。
       // 時間では作らず、配達側の await だけを止める仕掛けで順序を作る（書き込みそのものは止めない。recover との列の順序は本物のまま）。
       {
         const w = world('none', { modes: {} });
@@ -334,6 +334,47 @@ export default async function (t) {
         await posted;
         const after = (await w.d.inbox.list({})).find((i) => i.postId === 'p_overlap');
         t.ok('起動と配達の保存が重なっても、配達に入った項目は unknown に落とさず届く', after?.status === 'delivering' && turnCalls === 1, JSON.stringify({ after, turnCalls }));
+        w.d.stop();
+      }
+      // 配達の保存を待つ間に、同じ会話の別のターンが依頼を受け取ったことにしない。
+      {
+        const w = world('none', { realStart: true, modes: {} });
+        w.turns.delete('s1');
+        const written = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const mark = w.d.inbox.mark.bind(w.d.inbox);
+        w.d.inbox.mark = async (ids, status, extra) => {
+          const result = await mark(ids, status, extra);
+          if (status === 'delivering') {
+            written.resolve();
+            await resume.promise;
+          }
+          return result;
+        };
+        const post = { ...w.posts[1], id: 'p_steal', mentions: ['b_1'] };
+        w.posts.push(post);
+        const posted = w.d.onPosted(post, w.channel);
+        await written.promise;
+        const item = async () => (await w.d.inbox.list({})).find(i => i.postId === post.id);
+
+        // 終了処理の末尾は止めている配達を待つので、配達済みの記録を終えた時点の通知で確認する。
+        const finished = Promise.withResolvers();
+        w.host.callTaskState = (ids, state) => {
+          if (state === 'done' || state === 'failed') finished.resolve(ids);
+        };
+        const foreign = { ...w.turn, userInitiated: false };
+        await w.d.turnExtras(foreign);
+        const ending = w.d.onTurnEnd(foreign, { outcome: 'ok' });
+        const foreignIds = await finished.promise;
+        const during = await item();
+        t.ok('保存中の依頼は別のターンに渡らず配達中のまま残る', foreignIds.length === 0 && during?.status === 'delivering', JSON.stringify({ foreignIds, during }));
+
+        resume.resolve();
+        await Promise.all([posted, ending]);
+        await until(() => w.posts.some(p => p.turn && p.state === 'working'), { label: '本来の配達の投稿' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
+        const delivered = await item();
+        t.ok('本来の配達で同じ依頼が届く', w.started[0]?.args.sessionId === 's1' && delivered?.id === during?.id && delivered?.status === 'sent', JSON.stringify(delivered));
         w.d.stop();
       }
 
