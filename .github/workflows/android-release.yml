@@ -20,6 +20,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
+      pull-requests: read
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ github.sha }}

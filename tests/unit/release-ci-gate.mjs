@@ -29,6 +29,9 @@ export default async function (t) {
       testJobs.every(([, job]) => job.needs === 'decision-ledger' || job.needs?.includes('decision-ledger')),
     JSON.stringify(testJobs.map(([id, job]) => [id, job.needs])));
     const summary = testYml.jobs['test-summary'];
+    const review = summary.steps.find(step => step.run === 'node scripts/devin-review.mjs');
+    t.ok('Devin の検査は main 向けの PR だけで必須にする',
+      review?.if === "github.event_name == 'pull_request' && github.base_ref == 'main'" && !review['continue-on-error']);
     const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
     const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
     t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
@@ -166,7 +169,10 @@ export default async function (t) {
     t.ok('Plus への通知は起こせなくても公開を失敗にしない（警告だけ）', /::warning::PLUS_ACTIONS_TOKEN/.test(plusRelease?.steps?.[0]?.run ?? '') && !/exit 1/.test(plusRelease?.steps?.[0]?.run ?? ''));
     t.ok('mac は CPU ごとに 1 台で、片方が落ちたらもう片方も止める',
       JSON.stringify(mac.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && mac.strategy['fail-fast'] === true && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
-    t.ok('書く権限は publish だけ。統合試験はソースと実行履歴の読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && JSON.stringify(sourceJob.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && [windows, mac].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
+    t.ok('書く権限は publish だけ。統合試験はソース・実行履歴・ステータス・PRの読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) &&
+      JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read', statuses: 'read', 'pull-requests': 'read' }) &&
+      JSON.stringify(sourceJob.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) &&
+      [windows, mac].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
     t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・全統合試験は秘密を使わない（release の環境も持たない）', [sourceJob, integration].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
     t.ok('publish が使う秘密は、タグを作る App の鍵（PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY）だけ', [...JSON.stringify(publishJob).matchAll(/secrets\.[A-Z0-9_]+/g)].map(m => m[0]).every(n => n === 'secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY'));
     t.ok('publish は release の環境だけから新名の鍵（PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY）を読み、旧名（PLY_）の秘密は読まない', publishJob.environment === 'release' && !/secrets\.PLY_/.test(JSON.stringify(rel)) && JSON.stringify(publishJob).includes('secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY'));

@@ -583,10 +583,8 @@ jobs:
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-summary.mjs
-      - if: github.event_name == 'pull_request'
-        run: node --test scripts/devin-review.test.mjs
       - name: Devin のレビュー完了と未解決の重大な指摘を確認
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
