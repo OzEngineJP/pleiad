@@ -115,6 +115,22 @@ export default async function (t) {
     t.ok('上限を超えたファイルだけでも名前を退避して片付ける',
       skipped.action === 'removed' && skipped.ref && !(await exists(onlyBig.path))
       && sh(repo, 'log', '-1', '--format=%B', skipped.ref).includes('temporary/report.zip'), JSON.stringify(skipped));
+    const rotating = await made('rotating');
+    const folder = path.join(rotating.path, 'data');
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, 'note.md'), 'memo');
+    // 種類を返さないストレージで、退避と再照合の間だけログの入れ替わりが続き、リンク検査時には収まる。
+    let failures = 0;
+    io.readdir = async (dir, options) => {
+      if (dir === folder && options?.withFileTypes && failures++ < 2) {
+        throw Object.assign(new Error('log rotated'), { code: 'ENOENT', syscall: 'lstat' });
+      }
+      return fs.readdir(dir, options);
+    };
+    const held = await wts.settle(rotating.id);
+    io.readdir = fs.readdir;
+    t.ok('一覧の取得中にログが消えても同じ場所のメモを失わない',
+      held.action === 'kept' && await exists(path.join(folder, 'note.md')), JSON.stringify(held));
     const capture = await made('capture');
     const note = 'data/capture-debug.log/note.md';
     await fs.mkdir(path.dirname(path.join(capture.path, note)), { recursive: true });

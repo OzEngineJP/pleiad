@@ -979,8 +979,14 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if ((st.isDirectory() || st.isSymbolicLink()) && disposableIgnoredFile(rel + '/')) continue;
       walked++;
       if (st.isDirectory()) {
-        const entries = await io.readdir(path.join(dir, rel), { withFileTypes: true }).catch(() => null);
-        if (entries == null) { skipped.push(`${rel}/`); continue; }
+        let entries;
+        try { entries = await io.readdir(path.join(dir, rel), { withFileTypes: true }); }
+        catch (e) {
+          // 種類が不明な項目を Node が lstat する間にログが消えると、同じ階層の一覧まで失う。次回に回す。
+          if (e?.syscall === 'lstat' || e?.code === 'ENOENT') return null;
+          skipped.push(`${rel}/`);
+          continue;
+        }
         for (const entry of entries) {
           const child = `${rel}/${entry.name}`;
           // Git の一覧と同じくフォルダーには / を付け、ログ名のフォルダーを中身ごと除外しない。
