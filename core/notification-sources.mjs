@@ -153,11 +153,15 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
 
   /**
    * 文字の質問をした発言（askedIn。readMessageLink の key の形）。会話はそのターンの最後の AI の発言（lastUuid）、
-   * bot の会話はそのスレッド・DM の流れの中の、この会話の最後の投稿。引けなければ null（場所だけで答えを待つ）
+   * スレッド・DM では会話が替わっても同じ bot の最後の投稿。引けなければ null（場所だけで答えを待つ）
    */
   const askedInOf = async (sessionId, place) => {
     if (place.channelId) {
-      const postId = await failedPostOf(place.channelId, place.threadId, sessionId).catch(() => null);
+      const botId = place.sb?.botId ?? (await store.get(sessionId).catch(() => null))?.bot?.botId;
+      if (!botId) return null;
+      const { channelId, threadId } = place;
+      const page = await getChannels()?.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 }).catch(() => null);
+      const postId = page?.posts?.findLast((p) => !p.deletedAt && (p.author?.botId === botId || p.turn?.botId === botId))?.id;
       return postId ? `c/${place.channelId}/${place.threadId ?? ''}/${postId}` : null;
     }
     const uuid = lastUuid(sessionId);
