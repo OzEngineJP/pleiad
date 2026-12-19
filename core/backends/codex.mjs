@@ -2739,13 +2739,20 @@ async function runningExecutableRows() {
  * 動いている実行ファイルと、自動で選んだ版の比べ。info（inspectCliSelection の結果）と rows は、呼ぶ側が 1 回だけ取ったものを渡す。
  * 札に版の無い app-server（前の版の Pleiad が起こしたもの）は「更新あり」と読む。起こし直した後は版が分かるので、起こし直しは 1 回で済む
  */
+function goneOf(info, rows) {
+  const missing = rows.map((row) => row.executable?.path).filter((file) => file && !fs.existsSync(file));
+  if (!missing.length) return false;
+  // 起こし直し先は、実際に起動できるものだけ（環境変数の指定が消えている { missing: true }・ディスクに無いものは先にならない）
+  const target = info.effective ?? info.automatic ?? null;
+  const replacement = target && target.missing !== true && target.path && fs.existsSync(target.path) ? target.path : null;
+  return Boolean(replacement && missing.some((file) => !sameExecutablePath(replacement, file)));
+}
+
 function executableStateOf(info, rows) {
   const unknown = rows.some((row) => !row.executable);
   const running = rows.map((row) => row.executable).filter(Boolean);
   const automatic = info.automatic ?? null;
-  const missing = rows.map((row) => row.executable?.path).filter((file) => file && !fs.existsSync(file));
-  const replacement = info.effective?.path || info.automatic?.path || null;
-  const gone = Boolean(replacement && missing.some((file) => !sameExecutablePath(replacement, file)));
+  const gone = goneOf(info, rows);
   const versionUpdate = Boolean(automatic?.version && rows.length && rows.some((row) =>
     !row.executable || (row.executable.automatic === true && row.executable.version && compareCliVersions(automatic.version, row.executable.version) > 0)));
   return { running, unknown, updateAvailable: gone || versionUpdate, automatic, effective: info.effective ?? null, ...(gone ? { gone: true } : {}) };
@@ -2773,6 +2780,17 @@ async function codexExecutableUpdateCheck(options = {}) {
   return state;
 }
 
+/**
+ * 保留（upgrade: true）が残っている間の確かめ。動いている app-server の実行ファイルが消え、起こし直せる先がある、だけを返す。
+ * 版の比べ・preferFreshModels の副作用は持たない（ターンごとに呼ばれても、モデル一覧を取る app-server を増やさない）
+ */
+async function codexExecutableGoneCheck(options = {}) {
+  const rows = await runningExecutableRows();
+  if (!rows.some((row) => row.executable?.path && !fs.existsSync(row.executable.path))) return { updateAvailable: false };
+  const gone = goneOf(inspectCliSelection('codex', options), rows);
+  return gone ? { updateAvailable: true, gone: true } : { updateAvailable: false };
+}
+
 /** 動いている app-server に、裏の端末・走っている依頼があるか（切り替えで止めると切れるもの）。ターンの数は server が数える */
 async function codexExecutableBusy() {
   const instances = new Set([initial]);
@@ -2788,6 +2806,7 @@ backend.cliSelection = {
   probe: (file) => probeCliExecutable('codex', file),
   executableState: (options) => codexExecutableState(options),
   updateCheck: (options) => codexExecutableUpdateCheck(options),
+  goneCheck: (options) => codexExecutableGoneCheck(options),
   busy: () => codexExecutableBusy(),
   onExecutableStart(fn) {
     executableStartListeners.add(fn);

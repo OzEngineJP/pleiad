@@ -172,6 +172,16 @@ export default async function (t) {
     t.ok('Plus を使えない間は plus の記録に AI の線を張らない', noPlus.agent(hostId) === null);
     await noPlus.closeAll();
 
+    const signedOut = makeDevice({ plusAuth: () => ({ getIdToken: async () => {
+      throw Object.assign(new Error(), { code: 'not-signed-in' });
+    } }) });
+    signedOut.store.hosts = async () => [{ hostId, via: 'own' }, { hostId, via: 'plus', lastConnectedAt: new Date().toISOString() }];
+    let selected;
+    signedOut.store.credentials = async (_, via) => { selected = via; return null; };
+    await signedOut.agentSync();
+    await signedOut.closeAll();
+    t.ok('Plus の記録が新しくてもログアウト後は自前の中継を選ぶ', selected === 'own', selected);
+
     // ---- Plus を使える: plus の資格と鍵で AI の線が張られ、ready になる
     const dev = makeDevice({ plusAuth: () => ({ getIdToken: async () => plus.issueIdToken(UID) }) });
     await dev.agentSync();

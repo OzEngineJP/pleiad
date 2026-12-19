@@ -73,7 +73,10 @@ enum Apps {
             for name in names.sorted() where name.hasSuffix(".app") {
                 let path = folder + "/" + name
                 var entry: [String: Any] = ["bundlePath": path, "name": fm.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")]
-                if let id = Bundle(path: path)?.bundleIdentifier { entry["bundleId"] = id }
+                if let bundle = Bundle(path: path) {
+                    entry["bundleId"] = bundle.bundleIdentifier
+                    entry["executable"] = bundle.executableURL?.path
+                }
                 installed.append(entry)
             }
         }

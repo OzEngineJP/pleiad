@@ -44,6 +44,22 @@ export default async function (t) {
     }
   });
 
+  await withChannel(async ({ composers, host, pane }) => {
+    const { options } = composers[1];
+    const pending = Promise.withResolvers();
+    const invoke = host.invoke;
+    host.invoke = (op, args) => op === 'channels.post' ? pending.promise : invoke(op, args);
+    const sending = options.onSend({ text: '移動前の返信', answerTo: 'P' });
+    host.viewHostId = () => 'bbbbbbbbbbbbbbbbbbbbbbbbbb';
+    await pane.openThread('c1', 'P');
+    document.querySelector('#chThread [data-post-id="P"] .post-tool.reply').click();
+    t.ok('移動先で同じ ID の投稿を返信先に選べる', options.replyTo() === 'P');
+    pending.resolve({ id: 'p-old', channelId: 'c1', threadId: 'P', author: { kind: 'human' }, text: '移動前の返信', at: 2 });
+    await sending;
+    t.ok('前のホストの返信を移動先に表示しない', !document.querySelector('#chThread [data-post-id="p-old"]'));
+    t.ok('前のホストの返信が届いても移動先の返信先は外れない', options.replyTo() === 'P');
+  }, { posts: [{ id: 'P', channelId: 'c1', author: { kind: 'human' }, text: '親投稿', at: 1 }] });
+
   // 送信中の行は常駐の入力欄の直前に挿さる。応答を待つ間に別のスレッド・チャンネルへ移っても、
   // 前の送信の行が移った先の入力欄の前に残らないこと。同じ投稿（clientId）の知らせが届いたら外すこと。
   for (const leave of ['switch', 'close', 'post']) {

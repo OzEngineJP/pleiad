@@ -220,10 +220,9 @@ export function lintRepo({ root = ROOT, baselineFile = BASELINE_FILE } = {}) {
 
 export function baselineText(counts) {
   const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const total = Object.values(files).reduce((sum, n) => sum + n, 0);
   return JSON.stringify({
     about: 'tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間・トークンの上限の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる',
-    total, files,
+    files,
   }, null, 2) + '\n';
 }
 

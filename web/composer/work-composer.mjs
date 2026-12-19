@@ -11,9 +11,9 @@
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
 import { createSender, sendAttachments } from './sender.mjs';
 import { commentMessage, parseCommentBlock } from '../comment-text.mjs';
-import { annotatePictures, picturePlan } from '../chat-annotations.mjs';
+import { annotatePictures, attachmentPlans, keepUnattachedInk } from '../chat-annotations.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
-import { filePlans, inkEntries, sentInks } from '../preview-ink.mjs';
+import { inkEntries, sentInks } from '../preview-ink.mjs';
 import { mountContextStripMeter, mountContextStripStatus, renderOutbox } from '../generated/react.mjs';
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
@@ -421,9 +421,9 @@ export function createWorkComposer(h) {
     let sendOrdered = ordered;
     let attachedImages = null;
     const attachOps = h.attachHost?.operations;
-    if (!pending && !retry && !at && sentPreview && attachOps
-        && (picturePlan(notes, sentPreview.sent?.ink ?? null, id).length > 0
-          || (typeof h.previewComments?.capture === 'function' && filePlans(notes, sentEntries).length > 0))) {
+    const plans = !pending && !retry && !at && sentPreview && attachOps
+      ? attachmentPlans(sentPreview, notes, sentEntries, h.previewComments?.capture) : [];
+    if (plans.length) {
       h.submitting.add(id);
       sync();
       try {
@@ -452,6 +452,7 @@ export function createWorkComposer(h) {
         if (sentPics.length) sentPreview.sent.pictures = new Set(sentPics);
       } catch { /* PNG にできなくても文だけで送る */ }
       finally { h.submitting.delete(id); sync(); }
+      if (keepUnattachedInk(sentPreview, plans)) h.notify(t('chat.send.inkNotAttached'));
     }
     const input0 = { text: commentMessage(text, notes, agentLang, attachedImages, inksForMessage), ordered: sendOrdered, at, ...options, attachedKey: h.format.attachedKey, attachmentLine: h.format.attachmentLine,
       agentLang, inDoc: c.editor.attachmentKeys(), revision };

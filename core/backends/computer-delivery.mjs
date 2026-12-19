@@ -1,4 +1,4 @@
-// pleiad_computer（コンピューターの操作）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
+// pleiad_computer（コンピューターの操作）をエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
 // 値は 2026-10-01 の実測で決めた。
 import { computerDisplay, computerToolInput, COMPUTER_TOOL_PREFIX } from '../computer-use/display.mjs';
 import { agentT } from '../i18n.mjs';
@@ -23,7 +23,7 @@ const IMAGE_NOTES = [/^\[Resource offloaded to file:\/\/\/[^\n\]]*\]\s*$/, /^\[I
 export const isComputerTool = name => typeof name === 'string' && (name.startsWith(COMPUTER_TOOL_PREFIX) || name.startsWith(LEGACY_COMPUTER_TOOL_PREFIX));
 
 /**
- * エージェントに渡す指示文。3 つに共通の文（橋の instructions）に、そのエージェントでの呼び方を足す。
+ * エージェントに渡す指示文。共通の文（橋の instructions）に、そのエージェントでの呼び方を足す。
  * agent は codex / antigravity（Claude は足す文が無い）
  */
 export function computerPrompt(runtime, { locale, agent, compat = false } = {}) {

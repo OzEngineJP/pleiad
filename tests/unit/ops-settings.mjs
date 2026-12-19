@@ -172,6 +172,9 @@ export default async function (t) {
     const save = value => registry.invoke(human, 'settings.set', { key: 'voice', value }, f.deps);
     const sttModel = LOCAL_STT_2B;
     t.ok('聞き取り 2B: GPU が使えないと選べない（INVALID）', (await save({ sttModel })).code === 'INVALID' && f.prefs.voice.sttModel === undefined);
+    f.prefs.voice.sttModel = 'microsoft/mai-transcribe-2';
+    await save({ language: 'ja' });
+    t.ok('言語だけの変更は旧版の聞き取りモデルを上書きしない', f.prefs.voice.sttModel === 'microsoft/mai-transcribe-2');
     const standard = await save({ sttModel: LOCAL_STT_NANO });
     t.ok('聞き取り: GPU が無くても標準は選べて保存される', standard.ok && standard.result.value.sttModel === LOCAL_STT_NANO && f.prefs.voice.sttModel === LOCAL_STT_NANO);
     const kept = await save({ ttsVoice: 'F1' });

@@ -70,6 +70,32 @@ export function picturePlan(notes = [], ink = null, scope = '') {
   return [...pictures.values()];
 }
 
+/** 会話内の図と、開いているプレビューに画像を頼めるファイル。 */
+export function attachmentPlans({ scope, sent }, notes, entries, capture) {
+  const plans = picturePlan(notes, sent.ink, scope);
+  if (typeof capture === 'function') plans.push(...filePlans(notes, entries));
+  return plans;
+}
+
+/** 画像にする予定だった書き込みのうち、添付できなかった分を送信後の消去対象から外す。 */
+export function keepUnattachedInk({ scope, sent }, plans) {
+  if (!sent.ink?.size) return false;
+  const planned = new Map(plans.map(plan => [plan.id, plan.view]));
+  const delivered = new Map(sent.ink);
+  for (const key of sent.ink.keys()) {
+    const cut = key.lastIndexOf('|');
+    const file = key.slice(scope.length + 1, cut);
+    if (!planned.has(file)) continue;
+    const view = key.slice(cut + 1);
+    const capturedView = planned.get(file);
+    const included = capturedView ? view === capturedView : view !== 'source';
+    if (!included || !sent.pictures?.has(file)) delivered.delete(key);
+  }
+  if (delivered.size === sent.ink.size) return false;
+  sent.ink = delivered;
+  return true;
+}
+
 /** var(--tag-red) のような色を、el から見た実際の色へ（snapshot.ts と同じ） */
 function resolve(css, value) {
   const name = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
@@ -223,7 +249,7 @@ const uniqueName = (name, used) => {
  * @param {string} [o.locale] 会話の言語（'en' なら英語の名前）
  * @param {Document|object|null} [o.root] 絵を探す会話の DOM（既定は document）
  * @param {Function} [o.findItem] 絵を探す関数（試験で差し替える。既定は findChatItem）
- * @param {Function} [o.capture] パスのあるファイルの PNG を作る（{ scope, id, view } → { blob, width, height } | null）
+ * @param {Function} [o.capture] パスのあるファイルの PNG を作る（{ scope, id, view, items } → { blob, width, height } | null）
  * @returns {Promise<{ id: string, name: string, blob: Blob, width: number, height: number, commentIds: string[] }[]>}
  */
 export async function annotatePictures({
@@ -257,7 +283,8 @@ export async function annotatePictures({
     const entries = inkEntries(scope, ink, inkMeta);
     for (const plan of filePlans(notes, entries)) {
       try {
-        const shot = await capture({ scope, id: plan.id, view: plan.view });
+        const items = entries.find(entry => entry.file === plan.id && entry.view === plan.view)?.items ?? [];
+        const shot = await capture({ scope, id: plan.id, view: plan.view, items });
         if (!shot?.blob) continue;
         out.push({
           id: plan.id, name: uniqueName(filePictureName(plan, locale), used), blob: shot.blob,

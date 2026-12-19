@@ -227,7 +227,7 @@ export default async function (t) {
     // 受け取れるエージェント: plyInstructions の能力の印を持つものに、同じ口（contextRecord.added → pleiad_agents の instructions の後ろ）で渡る
     const ids = Object.keys(CAPABILITY_STATES);
     const receivers = ids.filter((id) => CAPABILITY_STATES[id].plyInstructions === true);
-    t.ok('渡せるエージェント: 本番の 7 つ（Claude・Codex・Antigravity・OpenCode・Devin・Grok・Pleiad Agent）が全部 plyInstructions を持つ', ids.length === 7 && receivers.length === 7, `${ids.join()} / ${receivers.join()}`);
+    t.ok('渡せるエージェント: 本番の 8 つ（Claude・Codex・Antigravity・OpenCode・Devin・Copilot CLI・Grok・Pleiad Agent）が全部 plyInstructions を持つ', ids.length === 8 && receivers.length === 8, `${ids.join()} / ${receivers.join()}`);
     t.ok('渡せないエージェントは無い（能力の印が無いエージェントには、指示と同じ判定で渡さない）', ids.every((id) => CAPABILITY_STATES[id].plyInstructions === true));
     const noCap = turnInstructions({ list: normalizePleiadInstructions(null), locale: 'ja', supported: false, child: false, cwd: null });
     t.ok('能力の印の無いエージェントは、指示も渡さない（子のコマンド指示だけ）', noCap === null);
@@ -255,6 +255,38 @@ export default async function (t) {
 
     // ---- 指示の層: アカウント → この PC
     const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
+    const editedTodos = { items: [{ id: 'todos', body: '独自の本文', on: false }] };
+    for (const read of [normalizePleiadInstructions, normalizeAccountInstructions]) {
+      const [item] = read(editedTodos);
+      t.ok(read.name + ' は編集した ToDo を再保存しても残す', item?.id === 'u-todos' && !item.on
+        && read({ items: [item] })[0]?.body === '独自の本文');
+    }
+    function roundTripTodos(local, shared) {
+      const readHost = items => normalizePleiadInstructions({ items }, 'ja', { keepStubs: true });
+      const host = readHost([{ id: 'todos', ...local }]);
+      const acc = normalizeAccountInstructions({ items: [{ id: 'todos', ...shared }] });
+      const order = { action: 'order', ids: ['u-todos'] };
+      const savedHost = changeHostInstructions(host, acc, order, 'ja');
+      const savedAccount = changeAccountInstructions(acc, order, 'ja');
+      return [[host, acc], [readHost(savedHost), normalizeAccountInstructions({ items: savedAccount })]];
+    }
+    for (const [local, shared] of roundTripTodos({ on: false }, { body: '共有の本文' })) {
+      const rows = layerInstructions(local, shared);
+      t.ok('共有の ToDo をこの PC だけ切ったまま保つ', rows.length === 1 && rows[0].body === '共有の本文' && rows[0].on === false);
+      t.ok('アカウントに ToDo の本文があれば戻せる', rows[0]?.layer.changed.host === true);
+    }
+    for (const [local, shared] of roundTripTodos({ body: 'この PC の本文' }, { target: 'parent', agents: ['codex'] })) {
+      const rows = layerInstructions(local, shared);
+      t.ok('この PC の ToDo の本文にはアカウントの対象を引き継ぐ', rows.length === 1 && rows[0].body === 'この PC の本文'
+        && rows[0].target === 'parent' && rows[0].agents.join() === 'codex');
+      t.ok('この PC にだけ ToDo の本文があれば「アカウントの値に戻す」を出さない', rows[0]?.layer.changed.host === false);
+      t.ok('共有元を消した後もこの PC の ToDo 本文を消す reset を断る',
+        Boolean(await fails(async () => changeHostInstructions(local, [], { action: 'reset', id: 'u-todos' }, 'ja'))));
+      for (const action of ['revert', 'reset']) {
+        t.ok('この PC にしかない ToDo の本文を消す ' + action + ' を断る',
+          Boolean(await fails(async () => changeHostInstructions(local, shared, { action, id: 'u-todos' }, 'ja'))));
+      }
+    }
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
     const oldHost = normalizePleiadInstructions(oldPrefs, 'ja', { keepStubs: true });
     t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目だけ はこの PC の層として読める',
@@ -299,6 +331,8 @@ export default async function (t) {
     t.ok('アカウントの項目は、この PC からは消せない（アカウントの層で消す）', Boolean(delAccountItem));
     const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');
     t.ok('札の reset は札を外す（アカウントの値に戻る）', !resetStub.some((i) => i.id === 'u-team'));
+    const resetOrphan = changeHostInstructions(stubbed, [], { action: 'reset', id: 'u-team' }, 'ja');
+    t.ok('共有元を消した後もこの PC だけ切った設定は reset で外せる', hostIds(resetOrphan) === hostIds(oldHost));
 
     // 自分で足した指示を、この PC の層とアカウントの層のあいだで移す（moveInstruction）
     const toAccount = moveInstruction(oldHost, account, { id: 'u-a1b2c3', to: 'account' });
@@ -369,8 +403,10 @@ export default async function (t) {
     t.ok('アカウントの層で場所を絞る', JSON.stringify(acc4[0].places) === JSON.stringify(inProj));
     const acc5 = changeAccountInstructions(acc4, { action: 'delete', id: acc4[0].id }, 'ja');
     t.ok('アカウントの層で足した項目を消す', acc5.length === 0);
-    const acc6 = changeAccountInstructions(account, { action: 'reset', id: 'u-report' }, 'ja');
-    t.ok('アカウントの層の reset は項目ごと外す', !acc6.some((i) => i.id === 'u-report') && acc6.some((i) => i.id === 'u-team'));
+    for (const action of ['reset', 'revert']) {
+      t.ok('独自の指示を消す操作を断る ' + action,
+        Boolean(await fails(async () => changeAccountInstructions(account, { action, id: 'u-report' }, 'ja'))));
+    }
     t.ok('渡す場所の形が違えば断る', Boolean(await fails(async () => changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [] } }, 'ja'))));
 
     // 戻す（revert）: その層の上書きを外して上の層を受け継ぐ。画面の ↺ を出すかは layer.changed（その層で上から変えたか）
@@ -387,8 +423,6 @@ export default async function (t) {
     const revStub = changeHostInstructions(stubbed, account, { action: 'revert', id: 'u-team' }, 'ja');
     t.ok('この PC の revert（アカウントの項目）: 札を外してアカウントの値を受け継ぐ', !revStub.some((i) => i.id === 'u-team') && effOf(revStub, account, 'u-team').on === true);
     t.ok('この PC の revert: 存在しない項目は断る', Boolean(await fails(async () => changeHostInstructions(oldHost, account, { action: 'revert', id: 'u-none01' }, 'ja'))));
-    const revAcc = changeAccountInstructions(account, { action: 'revert', id: 'u-report' }, 'ja');
-    t.ok('アカウントの revert: 指定した項目だけ外す（ほかの項目は残る）', !revAcc.some((i) => i.id === 'u-report') && revAcc.some((i) => i.id === 'u-team'));
 
     // ---- 同期: アカウントの層だけ運ぶ
     const syncData = path.join(tmp, 'sync');

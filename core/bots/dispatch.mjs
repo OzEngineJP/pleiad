@@ -181,6 +181,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const active = new Map();        // sessionId → ターンの記録（begin から onTurnEnd まで）
   let freed = 0;                   // 解けた出来事（onFree）の通し番号。配りを試している間に解けたものを取りこぼさない（hold）
   const updateDeferred = new Set(); // 更新のリースで開始を見送った会話
+  const savingIds = new Set(); // 配達の印を保存中の項目
   const starting = new Map();      // sessionId → 自分が始めたターンのうち、まだ turnExtras に届いていないもの
   const liveSteers = new Map();    // 途中送信の item id → 「渡った」合図を待っているもの
   const pumps = new Map();         // sessionId → 配る処理の直列化
@@ -1419,6 +1420,7 @@ ${text}`;
     if (closed) return;
     if (seen !== freed) { void pump(sessionId); return; }
     blocked.add(sessionId);
+    log('delivery waits for free:', sessionId);
   }
 
   function deferForUpdate(sessionId, seen) {
@@ -1433,8 +1435,8 @@ ${text}`;
   function onFree(sessionId) {
     if (closed) return;
     freed++;
-    if (sessionId === undefined) { for (const id of [...blocked]) { blocked.delete(id); void pump(id); } return; }
-    if (blocked.delete(sessionId)) void pump(sessionId);
+    if (sessionId === undefined) { const ids = [...blocked]; for (const id of ids) { blocked.delete(id); void pump(id); } if (ids.length) log('deliveries released:', ids.length); return; }
+    if (blocked.delete(sessionId)) { log('delivery released:', sessionId); void pump(sessionId); }
   }
 
   async function pumpOnce(sessionId) {
@@ -1496,6 +1498,8 @@ ${text}`;
       // 読まれる前に書かれた文も新しい投稿に入るよう、渡す前に区切る。前の投稿の @ は、確定したそのときに解く（返事の終わりを待たない）
       const manual = humanPostIn(group, built.triggers);
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
+        // 追加の返信も含むので、先頭の投稿だけを送り直すと後続が失われる。
+        rec.retry = { kind: 'continue' };
         const woke = await splitPost(rec).catch((e) => { log('could not split the turn post:', errText(e)); return null; });
         // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）。
         // 流した配りは rec に持ち、ターンの終わりの returnReply が、まだ空の explicitMentions で判断しないようにする（onTurnEnd）
@@ -1613,7 +1617,13 @@ ${text}`;
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
-      await inbox.mark(ids, 'delivering');
+      // 保存中の項目は起動時の戻しから守る。別のターンが受け取れる starting には保存後に載せる。
+      for (const id of ids) savingIds.add(id);
+      try {
+        await inbox.mark(ids, 'delivering');
+      } finally {
+        for (const id of ids) savingIds.delete(id);
+      }
       starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items), actor: payer, retry: retryOfItems(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
@@ -1646,7 +1656,7 @@ ${text}`;
     updateDeferred.delete(sessionId);
     try {
       if (result !== 'requeue') host.callTaskState?.(ids, 'failed');
-      if (result === 'requeue') { await inbox.mark(ids, 'pending'); hold(sessionId, pre.seen); }
+      if (result === 'requeue') { await inbox.mark(ids, 'pending'); log('turn did not start, delivery requeued:', sessionId); hold(sessionId, pre.seen); }
       else if (result === 'cancelled') await inbox.remove(ids);
       else {
         const reason = pre.error ?? (err ? errText(err) : agentT(locale(), 'ui:chat.sys.unknownReason'));
@@ -2838,8 +2848,11 @@ ${text}`;
     try {
       await inbox.load();
       const keptIds = [
+        ...savingIds,
         ...[...active.values()].flatMap(rec => rec.itemIds),
         ...[...liveSteers.values()].flatMap(steer => steer.ids),
+        // 同じプロセスで配達に入った（starting）がターンの始まり（active）にまだ載っていない項目。unknown に落とすと二度と配られない
+        ...[...starting.values()].flatMap(pre => pre.itemIds ?? []),
       ];
       const { sessions } = await inbox.recover(keptIds);
       await recoverStale();

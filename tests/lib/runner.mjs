@@ -23,6 +23,7 @@
 // global の戻し: suite の終わりに、suite が globalThis・試験用の document・process.env に残したものを、suite の前の状態へ戻す（--jobs 1 も worker も同じ。範囲と理由は tests/lib/global-restore.mjs）。
 //                     戻したことは suite の出力に `[global] …` と出る（判定には数えない）。PLEIAD_TEST_GLOBALS=diff で全部の変化を、off で戻さない昔の動きにできる。
 import fs from "node:fs";
+import { testDataDir, testDataOwned } from "./test-env.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fork, spawnSync } from "node:child_process";
@@ -80,6 +81,11 @@ export function createGuardedRunner({ root, parallel = false, globals = createGl
         const leaked = leakedWorktrees(seen, now);
         if (leaked.length) suite.ok("テストの後に本体の git の worktree が増えていない", false, leaked.join(", ") + (parallel ? "（並列実行中: 同時に走っている別の worker の suite のものかもしれない。単独で流して確かめる）" : ""));
         seen = now ?? seen;
+        // 消した suite に失敗を付け、次の suite が使う一時フォルダーを戻す。
+        if (testDataOwned && !fs.existsSync(testDataDir)) {
+          suite.ok("suite が試験の共有データ置き場を削除した", false, suite.name);
+          fs.mkdirSync(testDataDir);
+        }
         return suite;
       } finally {
         // 待ちの後（遅れて動く処理を、できるだけ拾う）の 1 回だけ。出力は suite の出力の末尾に付く（worker では suite の出力と一緒に親へ渡る）

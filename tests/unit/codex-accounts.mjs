@@ -1,3 +1,4 @@
+import { runStandalone } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import fs from 'node:fs/promises';
@@ -347,12 +348,8 @@ export default async function test(t) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const env = await import('../lib/test-env.mjs');
+await runStandalone(import.meta.url, async () => {
   const harness = { ok: (label, value, detail) => { assert.ok(value, `${label}${detail ? `: ${detail}` : ''}`); console.log(`ok ${label}`); } };
-  try {
-    await test(harness);
-    if (process.argv.includes('--baseline')) for (const name of ['codex-models', 'codex-held', 'codex-mode', 'codex-history']) await (await import(`./${name}.mjs`)).default(harness);
-  }
-  finally { await env.cleanupTestData(); }
-}
+  await test(harness);
+  if (process.argv.includes('--baseline')) for (const name of ['codex-models', 'codex-held', 'codex-mode', 'codex-history']) await (await import(`./${name}.mjs`)).default(harness);
+});

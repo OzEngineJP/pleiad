@@ -110,6 +110,12 @@ export default async function (t) {
     // 本物の Plus の 403 は code が forbidden・理由は message（PlusError と同じ形）。403 以外は code に入れる
     const status = (code, status = 403) => Object.assign(new Error(code), { status, code: status === 403 ? 'forbidden' : code });
 
+    const guest = make({ client: { request: (method, path, options) => path === '/v1/tenants'
+      ? { tenants: [{ id: OTHER }, { id: ORG }] } : client.request(method, path, options) } });
+    const ticket = await guest.authorization('fixture', signal(), { tenantId: ORG });
+    t.ok('自分の個人枠が一覧に無くても組織で使える', ticket.headers['x-pleiad-tenant'] === ORG);
+    reset();
+
     // 払う先: 何も付けない・個人 → 個人。新しい口で、PC の証明を付ける
     let conn = make();
     const personal = await conn.authorization('fixture', signal());

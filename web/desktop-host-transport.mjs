@@ -150,7 +150,7 @@ export function createDesktopHostConnection(hostId, {
       if (!BULK_PATH.test(path)) throw new Error('Invalid host bulk reply path');
       const reply = await http(path);
       if (reply.status !== 200) throw new Error(`bulk ${reply.status}`);
-      const text = reply.text();
+      const text = await reply.text();
       noteBytes?.(text.length);
       return JSON.parse(text);
     },

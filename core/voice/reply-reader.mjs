@@ -36,7 +36,7 @@ export function cleanSentence(raw) {
 
 /**
  * @param {object} o
- * @param {(sentence: string, info: { first: boolean, skip?: string }) => void} o.say  読む文（skip は「コードは画面に出しました」のような言い添えの種類）
+ * @param {(sentence: string, info: { first: boolean, skip?: string, sourceEnd: number }) => void} o.say  読む文（skip は「コードは画面に出しました」のような言い添えの種類）
  * @param {{ code: string, table: string, log: string }} o.phrases 言い添えの文（辞書から引いたもの）
  * @param {number} [o.turnMaxChars]
  */
@@ -53,7 +53,8 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
   let announced = new Set(); // このターンに言い添えた種類
   let spoken = 0;            // このターンに読んだ字数
 
-  const closeSentence = () => {
+  let offset = 0; // 元の返事での位置。記法を外す前の文字列を slice するために使う。
+  const closeSentence = (sourceEnd = offset) => {
     const text = cleanSentence(sent);
     sent = '';
     asciiEnd = false;
@@ -62,7 +63,7 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
     spoken += text.length;
     const wasFirst = first;
     first = false;
-    say(text, { first: wasFirst });
+    say(text, { first: wasFirst, sourceEnd });
   };
 
   const addProse = (ch) => {
@@ -75,10 +76,20 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
     else if (sent.length >= maxChars) {
       let at = -1;
       for (const mark of ['、', '，', ',', ' ']) at = Math.max(at, sent.lastIndexOf(mark));
-      if (at >= firstMinChars) { const rest = sent.slice(at + 1); sent = sent.slice(0, at + 1); closeSentence(); sent = rest; }
+      if (at >= firstMinChars) { const rest = sent.slice(at + 1); sent = sent.slice(0, at + 1); closeSentence(offset - rest.length); sent = rest; }
       else closeSentence();
     }
   };
+
+  // 行頭の判定待ちでためた分は、一文字ずつ元の位置をたどり直す。
+  function startProse(s) {
+    const body = s.replace(PROSE_PREFIX, '');
+    offset -= body.length;
+    for (const ch of body) {
+      offset += ch.length;
+      addProse(ch);
+    }
+  }
 
   /** 行頭の種類を決める。まだ決められなければ何もしない */
   const decide = (atNewline) => {
@@ -91,12 +102,12 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
     const indented = /^( {4,}|\t)/.test(line);
     if (indented && s.length >= 3 && !LIST_MARK.test(s)) { kind = 'skip'; skipKind = 'code'; return; }
     // 日本語の字で始まる行は本文（ログ・コードの行頭は英数字・記号）。すぐ読み始められる
-    if (/^[\u3040-\u30ff\u3400-\u9fff]/.test(s.replace(PROSE_PREFIX, ''))) { kind = 'prose'; for (const ch of s.replace(PROSE_PREFIX, '')) addProse(ch); return; }
+    if (/^[\u3040-\u30ff\u3400-\u9fff]/.test(s.replace(PROSE_PREFIX, ''))) { kind = 'prose'; startProse(s); return; }
     if (s.length < 12 && !atNewline) return;                          // ログの行頭を見分けるには少し要る
     if (/^at\s/.test(s) && !s.includes('(') && s.length < 40 && !atNewline) return;   // スタックのフレーム（at 関数名 (場所)）は括弧まで見ないと本文と見分けられない
     if (LOG_LINE.test(s)) { kind = 'skip'; skipKind = 'log'; return; }
     kind = 'prose';
-    for (const ch of s.replace(PROSE_PREFIX, '')) addProse(ch);
+    startProse(s);
   };
 
   const endLine = () => {
@@ -115,8 +126,9 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
     /** text.delta の差分を入れる */
     push(delta) {
       for (const ch of String(delta ?? '')) {
+        if (ch === '\n') { endLine(); offset++; continue; }
+        offset += ch.length;
         if (ch === '\r') continue;
-        if (ch === '\n') { endLine(); continue; }
         line += ch;
         if (kind === null) decide(false);
         else if (kind === 'prose') addProse(ch);
@@ -127,7 +139,7 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
       if (line) endLine();
       closeSentence();
       for (const k of ['code', 'table', 'log']) {
-        if (skipped.has(k) && !announced.has(k)) { announced.add(k); say(phrases[k], { first: false, skip: k }); }
+        if (skipped.has(k) && !announced.has(k)) { announced.add(k); say(phrases[k], { first: false, skip: k, sourceEnd: offset }); }
       }
       skipped = new Set();
       inFence = false;
@@ -137,7 +149,7 @@ export function createReplyReader({ say, phrases, turnMaxChars = TURN_MAX_CHARS,
     /** 新しいターン（ユーザーの発言）。言い添えと字数の数え直し、読みかけは捨てる */
     reset() {
       line = ''; kind = null; sent = ''; asciiEnd = false; inFence = false; fenceOpening = false;
-      first = true; skipped = new Set(); announced = new Set(); spoken = 0;
+      first = true; skipped = new Set(); announced = new Set(); spoken = 0; offset = 0;
     },
   };
 }

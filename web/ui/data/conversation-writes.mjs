@@ -227,8 +227,14 @@ export function createMainConversationSelection(ports) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
-    ports.saveDraft().catch(() => {});
     const source = state.current;
+    // 起動で新しい会話の欄を開くとき、端末に残した下書き（キー ''）を空欄で上書きしない。欄に字も添付も無ければ先に戻す
+    // （再起動の後に戻す道はここだけ。web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
+    if (!source && !$('prompt').value && !state.attached.length) {
+      const blank = ports.drafts.get('');
+      if (blank?.text || blank?.attached?.length) ports.loadDraft();
+    }
+    ports.saveDraft().catch(() => {});
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
     // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
@@ -933,18 +939,20 @@ function createConversationUpdateFlush({
   // i18n-dynamic: app.update.draftNotKept
   return async function flushBeforeUpdate() {
     // 下書きは端末が正。サーバーへの保存は短く試すだけで、間に合わない・失敗した分は端末に dirty のまま残り、再起動の後に送り直す。
-    // 設定・モードの保存も、走っている分が終わるのを待つだけ（失敗した書き込みは別の所で知らせ済みで、ここで止めない）。
     // 断るのは、端末に書けたことを確かめられないときだけ
     // 画面の下書きは先に端末へ書く。会話の作成中は、作り終わるのを（上の長さまで）待ってから、作った会話の分を送る。読み込み中は止める理由が無い
     const current = Promise.resolve().then(saveCurrentDraft).catch(() => {});
     const attempt = (async () => {
       await Promise.resolve(waitCreating()).catch(() => {});
       await current;
-      await Promise.all([...Array.from(pendingWrites(), write => write.catch(() => {})), flushDrafts()]);
+      await flushDrafts();
     })();
     let timer;
     await Promise.race([attempt, new Promise(resolve => { timer = setTimeout(resolve, limit); })]);
     clearTimeout(timer);
+    // 設定・モードの保存は上限を付けず、走っている分が終わるまで待つ。送られないまま再起動すると、選んだ設定は端末にも残らず消える。
+    // 失敗した書き込みは別の所で知らせ済みなので、ここでは止めない（デスクトップ版では応答がないと更新を中止する）
+    await Promise.all(Array.from(pendingWrites(), write => write.catch(() => {})));
     if (!keepDrafts()) throw new Error(translate('app.update.draftNotKept'));
   };
 }

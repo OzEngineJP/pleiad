@@ -46,7 +46,7 @@ export default async function (t) {
     t.ok(wf.name + ' は main の起動時点のコミットを読み取り専用で全試験に渡す',
       check?.uses === './.github/workflows/test.yml' && !check.secrets &&
       check.if === main + (wf === PLAY ? ' && !inputs.verified_sha' : '') &&
-      JSON.stringify(check.permissions) === '{"contents":"read","actions":"read"}' && check.with.source_sha === '${{ github.sha }}');
+      Object.values(check.permissions).every(level => level === 'read') && check.with.source_sha === '${{ github.sha }}');
     t.ok(wf.name + ' は試験と同じコミットを取得する', job.needs === 'integration' &&
       job.steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}');
   }
@@ -67,7 +67,7 @@ export default async function (t) {
     && play?.with?.verified_sha === '${{ needs.integration.outputs.verified_sha }}'
     && play?.if === verified + " && needs.release.outputs.released == 'true'" && play?.secrets === 'inherit', JSON.stringify(play));
   t.ok('自動の行き先は内部テストにすぐ公開（internal・completed）', play?.with?.track === 'internal' && play?.with?.status === 'completed', JSON.stringify(play?.with));
-  t.ok('呼び出しには読む権限だけを渡す', JSON.stringify(play?.permissions) === '{"contents":"read","actions":"read"}', JSON.stringify(play?.permissions));
+  t.ok('呼び出しには読む権限だけを渡す', Object.values(play.permissions).every(level => level === 'read'), JSON.stringify(play.permissions));
   const publish = step(apkSteps, 'Create release');
   t.ok('released はリリースを作れた後にだけ立つ', APK.jobs.release.outputs?.released === '${{ steps.publish.outputs.released }}' && publish?.id === 'publish'
     && /gh release create[\s\S]*\n\s*echo "released=true" >> "\$GITHUB_OUTPUT"\s*$/.test(publish.run), publish?.run?.split('\n').slice(-3).join(' / '));

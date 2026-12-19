@@ -752,7 +752,7 @@ export function updateBaseline({ root = ROOT, baselineFile = BASELINE_FILE, move
   const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(baselineFile, JSON.stringify({
     about: 'tests/lint-i18n.mjs の基準。ファイルごとの直書きの日本語の件数。下げるだけ（node tests/lint-i18n.mjs --update-baseline）',
-    total, files }, null, 2) + '\n');
+    files }, null, 2) + '\n');
   return { ok: true, message: `基準を書いた（合計 ${total} 件、${Object.keys(files).length} ファイル）` };
 }
 

@@ -84,7 +84,7 @@ export function createThread(host) {
   const pageBody = document.body;
 
   const S = {
-    channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
+    hostId: null, channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
     nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
     quotes: new Map(),   // 返信の引用の材料（元の投稿の id → 写し。読み込んだ範囲の外の元も描ける。channels.read の quotes・channelPost 出来事の quote）
@@ -374,7 +374,7 @@ export function createThread(host) {
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
-  const deck = createDeck({ view, body, feed: feedRoot, thread: root, top });
+  const deck = createDeck({ view, body, feed: feedRoot, thread: root, top, resizeLabel: () => t('channels:thread.width'), subscribe: onLanguageChange });
   const calls = host.conversationCalls;
   const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
   calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });
@@ -1340,8 +1340,8 @@ export function createThread(host) {
   async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
     // 送り先は押した時のスレッド。途中の待ち（会話を作る・投稿の応答）の間に別のスレッドへ移っても、送り先と載せる先は変えない
-    const channelId = S.channelId, threadId = S.threadId;
-    const here = () => S.channelId === channelId && S.threadId === threadId;
+    const { hostId, channelId, threadId } = S;
+    const here = () => S.hostId === hostId && S.channelId === channelId && S.threadId === threadId;
     // 返信先（answerTo）: 選んでいる投稿が消えていなければ乗せる。送れたら返信先は外れる（下書きと同じく入力欄の持ち物）
     const clearAnswer = () => { if (here() && answerTo && answerTarget === answerTo) clearAnswerTarget({ focus: false }); };
     // 日時を指定した返信は予定として置く（時刻が来たら人の投稿として投稿される。channels.schedulePost）
@@ -1364,7 +1364,7 @@ export function createThread(host) {
     finally { stopSending(); }
     clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
-    if (made?.addedMembers?.length) {
+    if (S.hostId === hostId && made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);
       if (names.length) notify(t('channels:feed.mention.added', { names: names.join('、') }));
       if (S.channel?.id === channelId) S.channel.members = [...new Set([...(S.channel.members ?? []), ...made.addedMembers])];
@@ -1645,7 +1645,7 @@ export function createThread(host) {
   let currentShellRows = [];
   function syncShellRows() {
     for (const { wrap, node } of currentShellRows) wrap.replaceWith(node);
-    currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId)) ?? [];
+    currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId, host.viewHostId?.() ?? null)) ?? [];
     for (const { wrap, node } of currentShellRows) {
       wrap.append(node);
       shells.append(wrap);
@@ -1659,7 +1659,7 @@ export function createThread(host) {
     if (!node) return;
     const wrap = el('div', 'th-shell');
     currentShellRows.push({ wrap, node });
-    shellRows.set(threadDraftKey(S.channelId, S.threadId), currentShellRows);
+    shellRows.set(threadDraftKey(S.channelId, S.threadId, host.viewHostId?.() ?? null), currentShellRows);
     if (bot) wrap.append(el('p', 'th-shell-where', t('channels:thread.shellWhere', { name: bot.name })));
     wrap.append(node);
     shells.append(wrap);
@@ -2011,7 +2011,9 @@ export function createThread(host) {
   function open(channelId, threadId, postId) {
     if (!channelId || !threadId) return;
     pendingReveal = null;
-    const same = S.channelId === channelId && S.threadId === threadId;
+    const hostId = host.viewHostId?.() ?? null;
+    const same = S.hostId === hostId && S.channelId === channelId && S.threadId === threadId;
+    S.hostId = hostId;
     S.channelId = channelId;
     S.threadId = threadId;
     deck.setThread(true);
@@ -2029,7 +2031,7 @@ export function createThread(host) {
     clearSendingRows();   // 前のスレッドへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
-    composer.setDraftKey(threadDraftKey(channelId, threadId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
+    composer.setDraftKey(threadDraftKey(channelId, threadId, hostId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });

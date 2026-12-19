@@ -102,6 +102,16 @@ export default async function (t) {
   const { window, calls } = await mobilePage();
   const doc = window.document;
   t.ok('起動画面に PC のホスト一覧や一覧操作を戻さない', !doc.querySelector('#hosts, #list, #add') && calls.length === 0);
+  const remote = window.Capacitor.Plugins.PleiadRemote;
+  remote.notifyState = async () => ({ permission: 'granted', settings: { enabled: true, lockNames: true } });
+  remote.notifyUpdate = async () => ({ ...await remote.notifyState(), saveFailed: true });
+  doc.getElementById('notifyOpen').click();
+  await new Promise(resolve => setImmediate(resolve));
+  const details = doc.querySelector('[data-opt="lockNames"]');
+  details.click();
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('通知の詳細を切れなかったときは入のままにし、保存失敗を知らせる',
+    details.getAttribute('aria-checked') === 'true' && /保存できません|could not save/i.test(doc.getElementById('toast').textContent));
   t.ok('ログイン・自前中継・ペアリングの要素を持つ',
     ['boot', 'bootStatus', 'bootRetry', 'bootCancel', 'bootSignIn', 'bootOwnRelay', 'pair', 'pairConfirm', 'scan', 'usePaste']
       .every(id => doc.getElementById(id)));

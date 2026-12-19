@@ -113,7 +113,9 @@ export default async function (t) {
     holder.exec('COMMIT'); holder.close();
     t.ok('ほかのプロセスが開いている間は縮めず、写しも残さない', busy.skipped === 'busy' && fs.statSync(shrinkDb).size === heldSize && !fs.existsSync(`${shrinkDb}.shrink-tmp`), JSON.stringify(busy));
 
+    const original = fs.statSync(shrinkDb, { bigint: true }).ino;
     const shrunk = await shrinkDevinDb({ dbFile: shrinkDb, minFreeBytes: 1, minFreeRatio: 0.1, statfs: roomy });
+    t.ok('排他解除後に会話のファイルを別の写しに置き換えない', fs.statSync(shrinkDb, { bigint: true }).ino === original);
     const after = fs.statSync(shrinkDb).size;
     t.ok('空きが溜まっていて他に開く者がいなければ、ファイルを縮める', shrunk.shrunk === true && after < bigBefore * 0.4, `${after} / ${bigBefore} ${JSON.stringify(shrunk)}`);
     t.ok('縮めた後も残した会話と行は同じで、写し・古い WAL は残らない',
@@ -128,6 +130,22 @@ export default async function (t) {
     // ---- 掃除から縮小までが 1 本でつながる（消した後に縮める。消すものが無い夜も、溜まった空きは縮める） ----
     fs.copyFileSync(path.join(dir, 'budget.db'), dbFile);
     for (const ext of ['-wal', '-shm']) fs.rmSync(`${dbFile}${ext}`, { force: true });
+    {
+      const other = path.join(dir, 'resume');
+      const file = devinSessionsDbFile(other);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      build(file, [['first', 60], ['recent', 50], ['active', 40]]);
+      const calls = [];
+      const protect = new Set();
+      await sweepDevinSessions({ dataDir: other, now: NOW_MS, protect, remove: async id => {
+        calls.push(id);
+        protect.add('active');
+        const db = new DatabaseSync(file);
+        try { db.prepare("update sessions set last_activity_at = ? where id = 'recent'").run(NOW); } finally { db.close(); }
+        return true;
+      } });
+      t.ok('整理中に再開した会話と使用中になった会話は消さない', calls.join() === 'first', calls.join());
+    }
     let shrinkCalls = 0;
     await sweepDevinSessions({ dataDir, now: NOW_MS, remove: fakeRemove([]), shrink: async () => { shrinkCalls++; return { shrunk: true }; } });
     t.ok('消した夜は縮小を試す', shrinkCalls === 1);

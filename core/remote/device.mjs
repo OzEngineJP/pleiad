@@ -538,7 +538,15 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     if (linkOpening.has(hostId)) return linkOpening.get(hostId);
     const run = (async () => {
       const rows = await store.hosts();
-      const rec = pickHostRecord(rows, hostId, { usable: linkUsable }) ?? (forWindow ? pickHostRecord(rows, hostId) : null);
+      let rec = pickHostRecord(rows, hostId, { usable: linkUsable }) ?? (forWindow ? pickHostRecord(rows, hostId) : null);
+      // ワーカーが動いていてもサインアウト中は Plus の券を取れない。自前の経路もあるときだけ確かめる。
+      if (rec?.via === 'plus') {
+        const own = rows.find(h => h.hostId === hostId && !h.revokedAt && (h.via ?? 'own') === 'own');
+        if (own) {
+          try { await plusAuthFor(hostId)?.getIdToken?.(); }
+          catch (error) { if (error?.code === 'not-signed-in') rec = own; }
+        }
+      }
       const via = rec?.via ?? 'own';
       const cur = links.get(hostId);
       if (cur && rec && cur.via === via) {

@@ -17,6 +17,7 @@ import {
   latestVerified,
   main,
   parseInterval,
+  releasedShaOf,
   verifySha,
 } from '../../scripts/verified-main.mjs';
 
@@ -79,12 +80,14 @@ const quickJobs = (r) => [
   job(r, 'windows-installers', { conclusion: 'skipped' }),
   job(r, 'test-summary'),
 ];
-const releaseRun = (over = {}) => ({
+// released は dispatch の入力の sha（実際に出した版）。run-name が display_title に載せる。head_sha は dispatch した時の main の先端で、released とは違うことがある
+const releaseRun = ({ released = sha('b'), ...over } = {}) => ({
   id: over.id ?? nextId++,
   path: RELEASE_WORKFLOW_PATH,
   event: 'workflow_dispatch',
   head_branch: 'main',
-  head_sha: sha('b'),
+  head_sha: sha('f'),
+  display_title: released ? `Evaluation release ${released}` : 'Evaluation release',
   actor: { login: 'github-actions[bot]' },
   status: 'completed',
   conclusion: 'success',
@@ -251,29 +254,73 @@ export default async function (t) {
     const none = await decideRelease({ api: fakeApi({ mainSha: sha('d'), queueRuns: [], jobs }).get, repo: REPO, now: T0 });
     t.ok('緑の版が無ければ起こさない', none.start === false && none.sha === '');
     t.ok('同じ版で既に自動の先行版を起こしていれば起こさない（同じ版で繰り返さない）',
-      (await decide({ releaseRuns: [releaseRun({ head_sha: sha('b'), created_at: iso(T0 - minutes(120)) })] })).start === false);
+      (await decide({ releaseRuns: [releaseRun({ released: sha('b'), created_at: iso(T0 - minutes(120)) })] })).start === false);
     t.ok('最後の自動の先行版より後に main に入った版でも、その run が既に起こした版なら起こさない',
-      (await decide({ releaseRuns: [releaseRun({ head_sha: sha('c'), created_at: iso(T0 - minutes(120)) })] })).start === false);
+      (await decide({ releaseRuns: [releaseRun({ released: sha('c'), created_at: iso(T0 - minutes(120)) })] })).start === false);
     t.ok('前の自動の先行版から間隔が経っていなければ起こさず、経っていれば起こす',
-      (await decide({ releaseRuns: [releaseRun({ head_sha: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(40) })).start === false
-      && (await decide({ releaseRuns: [releaseRun({ head_sha: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(50) })).start === true
-      && (await decide({ releaseRuns: [releaseRun({ head_sha: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(40), intervalMinutes: 0 })).start === true);
+      (await decide({ releaseRuns: [releaseRun({ released: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(40) })).start === false
+      && (await decide({ releaseRuns: [releaseRun({ released: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(50) })).start === true
+      && (await decide({ releaseRuns: [releaseRun({ released: sha('a'), created_at: iso(T0 + minutes(20)) })], now: T0 + minutes(40), intervalMinutes: 0 })).start === true);
     t.ok('自動の先行版が走っていれば起こさない',
-      (await decide({ releaseRuns: [releaseRun({ head_sha: sha('a'), status: 'in_progress', conclusion: null, created_at: iso(T0 - minutes(120)) })] })).start === false
-      && (await decide({ releaseRuns: [releaseRun({ head_sha: sha('a'), status: 'queued', conclusion: null, created_at: iso(T0 - minutes(120)) })] })).start === false);
+      (await decide({ releaseRuns: [releaseRun({ released: sha('a'), status: 'in_progress', conclusion: null, created_at: iso(T0 - minutes(120)) })] })).start === false
+      && (await decide({ releaseRuns: [releaseRun({ released: sha('a'), status: 'queued', conclusion: null, created_at: iso(T0 - minutes(120)) })] })).start === false);
     t.ok('人の手動実行・別の branch・別の workflow は自動の先行版に数えない',
       (await decide({ releaseRuns: [
-        releaseRun({ head_sha: sha('a'), actor: { login: 'someone' }, created_at: iso(T0 + minutes(50)) }),
-        releaseRun({ head_sha: sha('a'), head_branch: 'feature', created_at: iso(T0 + minutes(50)) }),
-        releaseRun({ head_sha: sha('a'), path: '.github/workflows/other.yml', created_at: iso(T0 + minutes(50)) }),
-        releaseRun({ head_sha: sha('a'), event: 'push', created_at: iso(T0 + minutes(50)) }),
+        releaseRun({ released: sha('a'), actor: { login: 'someone' }, created_at: iso(T0 + minutes(50)) }),
+        releaseRun({ released: sha('a'), head_branch: 'feature', created_at: iso(T0 + minutes(50)) }),
+        releaseRun({ released: sha('a'), path: '.github/workflows/other.yml', created_at: iso(T0 + minutes(50)) }),
+        releaseRun({ released: sha('a'), event: 'push', created_at: iso(T0 + minutes(50)) }),
       ] })).start === true);
-    const api = fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3100, head_sha: sha('a') })], jobs, compare });
+    const api = fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3100, released: sha('a') })], jobs, compare });
     const last = await lastAutoRelease({ api: api.get, repo: REPO });
     t.ok('最後の自動の先行版は、bot の main の workflow_dispatch の最新の run', last?.id === 3100);
 
+    // ---- 前の自動の先行版が実際に出した版（dispatch の入力の sha）で比べる。run の head_sha は dispatch した時の main の先端で、出した版とは違うことがある
+    {
+      // 2026-12-18 の取り残し: ゲートが d92c を出すと決めて待つ間に 0dd8 が main に入り、dispatch した時の先端（head_sha）は 0dd8 になった
+      const old = sha('b');
+      const tip = sha('e');
+      const eRun = qRun({ id: 3601, head_sha: tip, created_at: iso(T0 + minutes(30)) });
+      const oldRun = qRun({ id: 3600, head_sha: old, created_at: iso(T0) });
+      const raceJobs = new Map([[eRun.id, fullJobs(eRun)], [oldRun.id, fullJobs(oldRun)]]);
+      const raceCompare = { [`${old}...${tip}`]: 'ahead', [`${tip}...${tip}`]: 'identical' };
+      const race = async (run, { now = T0 + minutes(90), releaseRunsOver = [] } = {}) => decideRelease({
+        api: fakeApi({ mainSha: tip, queueRuns: [eRun, oldRun], releaseRuns: [run, ...releaseRunsOver], jobs: raceJobs, compare: raceCompare }).get,
+        repo: REPO,
+        now,
+        intervalMinutes: 30,
+      });
+      const staleTip = releaseRun({ id: 3610, released: old, head_sha: tip, created_at: iso(T0 + minutes(20)) });
+      const afterInterval = await race(staleTip);
+      const beforeInterval = await race(staleTip, { now: T0 + minutes(40) });
+      const running = await race({ ...staleTip, status: 'in_progress', conclusion: null }, { now: T0 + minutes(90) });
+      t.ok('前の自動の先行版の head_sha が新しい先端でも、出した版（display_title の sha）が古ければ「既に起こしている」と判定せず、間隔が明ければ起こす',
+        afterInterval.start === true && afterInterval.sha === tip, JSON.stringify(afterInterval));
+      t.ok('出した版が古いとき、間隔が未経過なら残り時間を返して待ち、走っていれば走っているで止める（同じ版・後の版の「既に」にしない）',
+        beforeInterval.start === false && beforeInterval.waitMs === minutes(10) && !beforeInterval.reason.includes('既に')
+        && running.start === false && running.reason.includes('走っている'),
+        JSON.stringify({ beforeInterval, running }));
+      const same = await race(releaseRun({ id: 3611, released: tip, head_sha: old, created_at: iso(T0 + minutes(20)) }));
+      t.ok('出した版が緑の最新と同じなら、head_sha が古くても「既に起こしている」と判定して起こさない', same.start === false && same.reason.includes('既に'), JSON.stringify(same));
+      // 切り替わりの最初の 1 回: display_title に版が無い前の run は、出した版が分からないので同じ版・後の版の判定をせず、走っている・間隔の判定だけにする
+      const legacy = releaseRun({ id: 3612, released: '', head_sha: tip, created_at: iso(T0 + minutes(20)) });
+      const legacyAfter = await race(legacy);
+      const legacyBefore = await race(legacy, { now: T0 + minutes(40) });
+      t.ok('display_title に版が無い前の run は、出した版が分からないので走っている・間隔の判定だけにする（落ちずに、間隔が明ければ起こす）',
+        legacyAfter.start === true && legacyAfter.sha === tip && legacyBefore.start === false && legacyBefore.waitMs === minutes(10),
+        JSON.stringify({ legacyAfter, legacyBefore }));
+      t.ok('出した版は display_title「Evaluation release <40 桁の sha>」から読む（タグ・main・別の形・大文字・余計な文字は読まない）',
+        releasedShaOf({ display_title: `Evaluation release ${old}` }) === old
+        && releasedShaOf({ display_title: 'Evaluation release v1.2.3' }) === null
+        && releasedShaOf({ display_title: 'Evaluation release main' }) === null
+        && releasedShaOf({ display_title: `Evaluation release ${old} x` }) === null
+        && releasedShaOf({ display_title: `evaluation release ${old}` }) === null
+        && releasedShaOf({ display_title: `Evaluation release ${old.toUpperCase()}` }) === null
+        && releasedShaOf({}) === null && releasedShaOf(null) === null);
+    }
+
     // ---- afterRunId（終わるところの先行版の rearm）と、間隔待ち後の再判定（decideWithWait）
-    const activeRun = releaseRun({ id: 3200, head_sha: sha('a'), status: 'in_progress', conclusion: null, run_attempt: 1, created_at: iso(T0) });
+    const activeRun = releaseRun({ id: 3200, released: sha('a'), status: 'in_progress', conclusion: null, run_attempt: 1, created_at: iso(T0) });
     const afterApi = fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [activeRun], jobs, compare });
     const blocked = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30 });
     const finishingAfterInterval = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30, afterRunId: 3200 });
@@ -301,7 +348,7 @@ export default async function (t) {
         [`${sha('a')}...${sha('e')}`]: 'ahead',
         [`${sha('b')}...${sha('e')}`]: 'ahead',
       };
-      const prevRelease = releaseRun({ id: 3300, head_sha: sha('a'), created_at: iso(T0) });
+      const prevRelease = releaseRun({ id: 3300, released: sha('a'), created_at: iso(T0) });
       const dynApi = (apiPath) => fakeApi({
         mainSha: state.mainSha,
         queueRuns: state.queueRuns,
@@ -337,7 +384,7 @@ export default async function (t) {
       const dynApi = (apiPath) => fakeApi({
         mainSha: sha('d'),
         queueRuns: [bFull],
-        releaseRuns: [releaseRun({ id: 3400, head_sha: sha('a'), status: 'in_progress', conclusion: null, run_attempt: currentAttempt, created_at: iso(T0) })],
+        releaseRuns: [releaseRun({ id: 3400, released: sha('a'), status: 'in_progress', conclusion: null, run_attempt: currentAttempt, created_at: iso(T0) })],
         jobs,
         compare,
       }).get(apiPath);
@@ -375,7 +422,7 @@ export default async function (t) {
         sleep: async (ms) => { sleeps.push(ms); },
       });
       const tooLongRes = await decideWithWait({
-        api: fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3500, head_sha: sha('a'), created_at: iso(T0) })], jobs, compare }).get,
+        api: fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3500, released: sha('a'), created_at: iso(T0) })], jobs, compare }).get,
         repo: REPO,
         intervalMinutes: 120,
         clock: () => T0 + minutes(10),
@@ -388,6 +435,21 @@ export default async function (t) {
         && sleeps.length === 0,
         JSON.stringify({ activeRes, tooLongRes, sleeps }));
     }
+  }
+
+  // ---- evaluation-release.yml の run-name が、判定の読む display_title の形（Evaluation release <入力の sha>）になる
+  {
+    const wf = fs.readFileSync(new URL('../../.github/workflows/evaluation-release.yml', import.meta.url), 'utf8');
+    const runName = /^run-name: (.+)$/m.exec(wf)?.[1] ?? '';
+    // tag（手動・タグの push）が先、無ければ sha、無ければ ref 名。GitHub の式は || で最初の空でない値になる
+    const render = ({ tag = '', sha: input = '', ref = 'main' }) => runName.replace(/\$\{\{ (.+?) \}\}/, (_, expr) => expr.split(' || ').map((x) => ({ 'inputs.tag': tag, 'inputs.sha': input, 'github.ref_name': ref })[x.trim()] ?? '').find(Boolean) ?? '');
+    t.ok('run-name が display_title に dispatch の入力の sha を載せ、手動（sha なし・タグ付き）とタグの push は別の形になる',
+      runName.startsWith('Evaluation release ')
+      && releasedShaOf({ display_title: render({ sha: sha('c') }) }) === sha('c')
+      && releasedShaOf({ display_title: render({}) }) === null
+      && render({ tag: 'v1.2.3' }) === 'Evaluation release v1.2.3'
+      && render({ ref: 'v1.2.3' }) === 'Evaluation release v1.2.3',
+      runName);
   }
 
   // ---- CLI（GITHUB_OUTPUT・GITHUB_STEP_SUMMARY への書き出し）

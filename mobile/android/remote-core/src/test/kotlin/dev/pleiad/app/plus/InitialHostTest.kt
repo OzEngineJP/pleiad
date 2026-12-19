@@ -55,7 +55,7 @@ class InitialHostTest {
         assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("unknown")))
     }
 
-    @Test fun organizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
+    @Test fun cloudRowsRequireOwnership() {
         val rows = listOf(
             PlusTenant("org-owner", "Oz Engine", "organization", "owner"),
             PlusTenant("shared-personal", "Shared Personal", "personal", "guest"),
@@ -64,7 +64,7 @@ class InitialHostTest {
             PlusTenant("org-member", "Member Org", "organization", "member"),
             PlusTenant("org-guest", "Guest Org", "organization", "guest"),
         )
-        assertEquals(listOf("personal", "org-owner", "org-admin"), InitialHost.cloudTicketTenants(rows).map { it.tenantId })
+        assertEquals(listOf("personal"), InitialHost.cloudTicketTenants(rows).map { it.tenantId })
     }
 
     @Test fun cloudErrorsMapPendingCapacityAndRetryAt() {

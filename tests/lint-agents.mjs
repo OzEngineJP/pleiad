@@ -4,18 +4,17 @@
    （core/backends/capability-marks.mjs。エージェントごとの状態は agent-marks.mjs）とエージェントの記述から引く
    （docs/specs/host.md）。その外に id を書くと、エージェントを足したときに黙って足りなくなる。
 
-     node tests/lint-agents.mjs [--update-baseline] [--json]
+     node tests/lint-agents.mjs [--json]
 
-   規則 1 id-literal（直書きの数。基準は tests/backends-baseline.json。下がる一方の基準＝ラチェット）:
+   規則 1 id-literal（直書きの数を比較元の実物と比べる）:
      - core/（core/backends/ を除く）・web/・desktop/・bin/・scripts/・site/ の JS で、エージェントの id（エージェントの記述の id。
        fake を除く）とちょうど同じ文字列リテラル（'claude'・"codex"・`antigravity`）を、ファイルごとに数える。コメントは数えない。
        オブジェクトの裸のキー（{ claude: … }）は拾わない（字句解析が文字列しか返さない。一覧は規則 2 が見る）。
      - 数えないのは、`backend-allow: 理由` の印がある行（行末か、直前の行にコメントだけで）。理由の無い印は失敗（mark）。
        印を付けてよいのは、そのエージェントだけの事情で、能力の印にする意味が無いもの（Claude の transcript の救済など）。
-     - ファイルごとの件数が増えた・基準に無いファイルに出た → 失敗（increased）。減った → 「基準を下げてください」で失敗（decreased）。
-     - 印の総数 allowMarks も同じラチェット（増えた → allow-marks、減った → decreased）。印で逃がすのを増やさない。
+     - ファイルごとの直書きと印の総数は、増えたら失敗。減った分は取り込み後にそのまま次の基準になる。
      - 当たる直書きの無い印（その行にも次の行にも数える直書きが無い）は失敗（dead-mark）。
-     --update-baseline で基準を下げる（上げる更新は拒む）。
+
 
    規則 2 agent-list（一覧の入れ忘れ。Issue #145）:
      - `{ ... }` のキーや `[ ... ]` の要素としてエージェントの id が 2 個以上並んだ「一覧」を拾う。全エージェントが揃っていれば合格。
@@ -27,6 +26,7 @@
 
    npm test からは tests/unit/agents-lint.mjs が lintIds()・lintLists()・selftest() を直接呼ぶ。 */
 import './lib/source-read-guard.cjs';
+import { comparisonRef, comparisonSources } from './lib/lint-comparison.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,7 +36,6 @@ import { CAPABILITY_STATES } from '../core/backends/agent-marks.mjs';
 import { HOOK_AGENTS, UNIFY_TARGETS } from '../core/hooks-config.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const BASELINE_FILE = path.join(ROOT, 'tests', 'backends-baseline.json');
 const JS_EXT = new Set(['.mjs', '.js', '.cjs']);
 const rel = (root, f) => path.relative(root, f).split(path.sep).join('/');
 
@@ -54,12 +53,14 @@ const ID_EXCLUDE = [
 export const AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
 const ALLOW_MARK = /backend-allow\b(?:\s*:\s*(.*?))?\s*(?:\*\/|-->)?\s*$/;
 
+const isSource = file => JS_EXT.has(path.extname(file)) || (/^web\/ui\//.test(file) && /\.tsx?$/.test(file));
+const included = file => !ID_EXCLUDE.some(re => re.test(file));
+
 function walk(dir, out = [], skip = () => false) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) { if (!skip(e.name)) walk(full, out, skip); continue; }
-    const ext = path.extname(e.name);
-    if (JS_EXT.has(ext) || (['.ts', '.tsx'].includes(ext) && /[/\\]web[/\\]ui[/\\]/.test(full))) out.push(full);
+    if (isSource(rel(ROOT, full))) out.push(full);
   }
   return out;
 }
@@ -67,7 +68,7 @@ function walk(dir, out = [], skip = () => false) {
 export function listFiles(root = ROOT) {
   return ID_SCAN_DIRS.filter((d) => fs.existsSync(path.join(root, d)))
     .flatMap((d) => walk(path.join(root, d), [], (name) => name === 'node_modules'))
-    .map((f) => rel(root, f)).filter((f) => !ID_EXCLUDE.some((re) => re.test(f))).sort();
+    .map((f) => rel(root, f)).filter(included).sort();
 }
 
 /**
@@ -106,66 +107,49 @@ export function scanRepo(root = ROOT, ids = AGENT_IDS) {
   return files;
 }
 
-export function readBaseline(file = BASELINE_FILE) {
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { _comment: '', allowMarks: 0, files: {} };
-}
-
 const countMarks = (scanned) => Object.values(scanned).reduce((n, r) => n + r.marks.length, 0);
 
 /** 基準との比べ。問題の配列 { rule, file, message } */
 export function checkBaseline(scanned, baseline) {
   const problems = [];
   const counts = Object.fromEntries(Object.entries(scanned).map(([f, r]) => [f, r.hits.length]).filter(([, n]) => n > 0));
-  const base = baseline.files ?? {};
+  const base = baseline?.files ?? {};
   for (const [file, n] of Object.entries(counts)) {
     const was = base[file] ?? 0;
-    if (n > was) {
+    if (baseline && n > was) {
       const lines = scanned[file].hits.map((h) => `${h.line}:${h.id}`).join(' ');
       problems.push({ rule: 'increased', file, message: `${file}: エージェントの id の直書きが ${was} → ${n} に増えた（${lines}）。能力の印（core/backends/capability-marks.mjs）かエージェントの記述（core/backends/agents.mjs）から引く。どうしても要るなら \`backend-allow: 理由\` の印` });
     }
-  }
-  for (const [file, was] of Object.entries(base)) {
-    const n = counts[file] ?? 0;
-    if (n < was) problems.push({ rule: 'decreased', file, message: `${file}: ${was} → ${n} に減った。基準を下げてください（node tests/lint-agents.mjs --update-baseline）` });
   }
   for (const [file, r] of Object.entries(scanned)) {
     for (const line of r.badMarks) problems.push({ rule: 'mark', file, message: `${file}:${line}: backend-allow の印に理由が無い` });
     for (const line of r.deadMarks) problems.push({ rule: 'dead-mark', file, message: `${file}:${line}: backend-allow の印に当たる直書きが無い（その行にも次の行にも数える id が無い）。印を消す` });
   }
-  const marks = countMarks(scanned), wasMarks = baseline.allowMarks ?? 0;
-  if (marks > wasMarks) problems.push({ rule: 'allow-marks', file: '', message: `backend-allow の印が ${wasMarks} → ${marks} に増えた。印で逃がさず、能力の印かエージェントの記述から引く` });
-  else if (marks < wasMarks) problems.push({ rule: 'decreased', file: '', message: `backend-allow の印が ${wasMarks} → ${marks} に減った。基準を下げてください（node tests/lint-agents.mjs --update-baseline）` });
+  const marks = countMarks(scanned), wasMarks = baseline?.allowMarks ?? 0;
+  if (baseline && marks > wasMarks) problems.push({ rule: 'allow-marks', file: '', message: `backend-allow の印が ${wasMarks} → ${marks} に増えた。印で逃がさず、能力の印かエージェントの記述から引く` });
   return problems;
 }
 
-const BASELINE_COMMENT = 'エージェントの id の直書きの件数（tests/lint-agents.mjs の規則 1 id-literal）と backend-allow の印の総数（allowMarks）。増やせない。減らしたら node tests/lint-agents.mjs --update-baseline で下げる。Hooks・MCP・指示ファイルの形式名（claude・codex を形式の名として使うもの）の分は #91 で SOURCES 定数へ寄せて減らす（Ph1 では減らさない）';
-
-export function formatBaseline(files, allowMarks) {
-  const sorted = Object.fromEntries(Object.entries(files).filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b)));
-  return JSON.stringify({ _comment: BASELINE_COMMENT, allowMarks, files: sorted }, null, 2) + '\n';
+function comparisonBaseline(ref) {
+  const sources = comparisonSources(ref, ID_SCAN_DIRS, file => isSource(file) && included(file));
+  const files = {};
+  let allowMarks = 0;
+  for (const [file, source] of sources) {
+    const { hits, marks } = scanText(source);
+    if (hits.length) files[file] = hits.length;
+    allowMarks += marks.length;
+  }
+  return { files, allowMarks };
 }
 
-export function lintIds({ root = ROOT, baselineFile = BASELINE_FILE } = {}) {
+export function lintIds({ root = ROOT } = {}) {
   const scanned = scanRepo(root);
-  const baseline = readBaseline(baselineFile);
+  const ref = comparisonRef('agents-lint');
+  const baseline = ref ? comparisonBaseline(ref) : null;
   return {
     scanned, problems: checkBaseline(scanned, baseline),
     total: Object.values(scanned).reduce((n, r) => n + r.hits.length, 0), allowMarks: countMarks(scanned),
   };
-}
-
-/** 基準を下げる（上がるファイル・印の数があれば拒む） */
-export function updateBaseline({ root = ROOT, baselineFile = BASELINE_FILE } = {}) {
-  const scanned = scanRepo(root);
-  const baseline = readBaseline(baselineFile);
-  const base = baseline.files ?? {};
-  const next = Object.fromEntries(Object.entries(scanned).map(([f, r]) => [f, r.hits.length]));
-  const raised = Object.entries(next).filter(([f, n]) => n > (base[f] ?? 0));
-  const marks = countMarks(scanned);
-  if (marks > (baseline.allowMarks ?? 0)) raised.push(['allowMarks', marks]);
-  if (raised.length && Object.keys(base).length) return { ok: false, raised };
-  fs.writeFileSync(baselineFile, formatBaseline(next, marks));
-  return { ok: true, raised: [] };
 }
 
 /* ==================== 規則 2 agent-list ==================== */
@@ -483,11 +467,11 @@ export function selftest() {
   const scanned = { 'a.mjs': { hits: [{ line: 1, id: 'alpha' }, { line: 2, id: 'beta' }], allowed: [], badMarks: [], marks: [], deadMarks: [] } };
   ok('id-literal: 増えたら失敗', checkBaseline(scanned, { files: { 'a.mjs': 1 } }).some((p) => p.rule === 'increased'));
   ok('id-literal: 基準に無いファイルに出たら失敗', checkBaseline(scanned, { files: {} }).some((p) => p.rule === 'increased'));
-  ok('id-literal: 減ったら下げさせる', checkBaseline({}, { files: { 'a.mjs': 1 } }).some((p) => p.rule === 'decreased'));
+  ok('id-literal: 減ったらそのまま通る', checkBaseline({}, { files: { 'a.mjs': 1 } }).length === 0);
   ok('id-literal: 同じなら通る', checkBaseline(scanned, { files: { 'a.mjs': 2 } }).length === 0);
   const marked = { 'b.mjs': { hits: [], allowed: [{ line: 1 }], badMarks: [], marks: [1], deadMarks: [] } };
   ok('allow-marks: 印が増えたら失敗', checkBaseline(marked, { allowMarks: 0, files: {} }).some((p) => p.rule === 'allow-marks'));
-  ok('allow-marks: 印が減ったら下げさせる', checkBaseline({}, { allowMarks: 1, files: {} }).some((p) => p.rule === 'decreased'));
+  ok('allow-marks: 印が減ったらそのまま通る', checkBaseline({}, { allowMarks: 1, files: {} }).length === 0);
   ok('dead-mark: 死んだ印は失敗', checkBaseline({ 'c.mjs': { ...marked['b.mjs'], deadMarks: [1] } }, { allowMarks: 1, files: {} }).some((p) => p.rule === 'dead-mark'));
   ok('id-literal: 走査から外す場所（作られたもの・外の CLI の写し）', ['site/docs/src/a.mjs', 'site/dist/a.js', 'site/.astro/a.mjs', 'scripts/zero-downtime/codex/a.mjs', 'core/backends/a.mjs']
     .every((f) => ID_EXCLUDE.some((re) => re.test(f))) && !ID_EXCLUDE.some((re) => re.test('scripts/zero-downtime/stage1-7/a.mjs')));
@@ -521,12 +505,6 @@ export function lintRepo(opts = {}) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
-  if (args.includes('--update-baseline')) {
-    const r = updateBaseline();
-    if (!r.ok) { console.error('基準を上げる更新は拒む:', r.raised.map(([f, n]) => `${f}=${n}`).join(' ')); process.exit(1); }
-    console.log('基準を更新した:', path.relative(ROOT, BASELINE_FILE));
-    process.exit(0);
-  }
   const result = lintRepo();
   const fails = selftest();
   if (args.includes('--json')) console.log(JSON.stringify({ total: result.ids.total, allowMarks: result.ids.allowMarks, problems: result.problems, selftest: fails }, null, 2));

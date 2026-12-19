@@ -757,6 +757,38 @@
       "loginFailed": "ログインに失敗した"
     }
   },
+  "copilot": {
+    "description": "ローカルの GitHub Copilot CLI と既存のログインを使う",
+    "modes": {
+      "askNote": "読む以外の操作を確認する。OS による隔離ではない",
+      "auto": "自動",
+      "autoNote": "Copilot が安全と判断する操作を自動で許可する。確認が必要な操作は Pleiad の承認カードで聞く",
+      "planNote": "変更前に計画する。OS の読み取り専用の隔離ではない",
+      "bypassNote": "確認しない（Allow All）"
+    },
+    "errors": {
+      "notInstalled": "GitHub Copilot CLI（copilot）が見つかりません。インストールしてから再確認してください",
+      "loginRequired": "GitHub Copilot CLI にログインしていません。`copilot login`（gh CLI のログインも使えます）を実行してからやり直してください",
+      "modeUnavailable": "選んだ承認モードを Copilot CLI の応答で確認できません",
+      "modelUnavailable": "選んだモデルは Copilot CLI で使えません（{{model}}）",
+      "effortUnavailable": "選んだ思考の強さを Copilot CLI が受け付けませんでした（{{effort}}）",
+      "selectionUnavailable": "Copilot CLI からモデルの設定を読めませんでした",
+      "modelsUnavailable": "Copilot CLI からモデルの一覧を読めませんでした",
+      "promptFailed": "Copilot CLI のターンが正常に完了しませんでした",
+      "notConnected": "Copilot CLI に接続していません",
+      "timeout": "Copilot CLI の応答がタイムアウトしました（{{method}}、{{ms}} ms）"
+    },
+    "auth": {
+      "account": "GitHub Copilot アカウント",
+      "notLoggedIn": "GitHub Copilot CLI にログインしていない（端末で copilot login を実行してログイン）",
+      "loginRunning": "ログインが既に走っている",
+      "alreadyLoggedIn": "すでにログイン済み",
+      "runCommand": "このコマンドを端末で実行し、画面の案内に沿って GitHub Copilot にログインしてください。（終わるとここが自動で切り替わります）",
+      "loggedIn": "ログインした",
+      "loginTimeout": "端末でのログインが終わらなかった（もう一度お試しください）",
+      "logoutExternal": "このログインは Copilot CLI の管理外（gh CLI や環境変数のトークン）なので、Pleiad からは外せません"
+    }
+  },
   "grok": {
     "usageUnknown": "Grok の残り使用枠を取得できないため不明です。",
     "usageFetchFailed": "Grok の使用量を取得できませんでした。しばらくしてから更新してください。",

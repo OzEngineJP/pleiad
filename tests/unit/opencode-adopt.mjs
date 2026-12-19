@@ -1,4 +1,4 @@
-import { cleanupTestData } from '../lib/test-env.mjs';
+import { runStandalone } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
@@ -158,14 +158,11 @@ export default async function testOpencodeAdopt(t) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    if (process.argv.includes('--acquire-only')) {
-      process.env.PLEIAD_OPENCODE_HOLDER = 'on';
-      process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'unused-runtime');
-      configureOpencodeHeld({ dataDir: () => { throw new Error('read-only acquisition reached holder discovery'); } });
-      assert.equal(await bounded(acquireHeldOpencode({ argv: [process.execPath], allowSpawn: false })), null);
-    } else process.exitCode = summarize([await runCase({ name, title, default: testOpencodeAdopt })]);
-  }
-  finally { await cleanupTestData(); }
-}
+await runStandalone(import.meta.url, async () => {
+  if (process.argv.includes('--acquire-only')) {
+    process.env.PLEIAD_OPENCODE_HOLDER = 'on';
+    process.env.PLEIAD_RUNTIME_ROOT = path.join(process.env.AGENT_HOST_DATA, 'unused-runtime');
+    configureOpencodeHeld({ dataDir: () => { throw new Error('read-only acquisition reached holder discovery'); } });
+    assert.equal(await bounded(acquireHeldOpencode({ argv: [process.execPath], allowSpawn: false })), null);
+  } else process.exitCode = summarize([await runCase({ name, title, default: testOpencodeAdopt })]);
+});

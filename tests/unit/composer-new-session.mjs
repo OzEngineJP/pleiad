@@ -807,6 +807,21 @@ export default withReactHistory(async function (t) {
   await settle();
   t.ok('× はこの会話の worktree 予定だけを外す', ui.patch?.worktreePending === false && !ui.state.sessions[0].worktreePending);
 
+  // ---------------------------------------------------------------- 再起動の後に残った新しい会話の下書きを、起動の欄の用意で空欄に上書きしない
+  {
+    await switchTo(a.id);
+    prompt.value = '';
+    await context.startNew({ keepDrawer: true, lazy: true });
+    t.ok('起動の欄の用意で新しい会話の欄に移る', state.current === null);
+    // 再起動の後: 端末には前の回の '' の下書きが残っていて、欄は空から始まる（web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
+    drafts.replace('', { text: '再起動をまたいだ書きかけ', attached: [] });
+    prompt.value = '';
+    await context.startNew({ keepDrawer: true, lazy: true });
+    await settle();
+    t.ok('起動で欄を整えても、残っていた下書きを空欄で上書きせず、欄に戻す',
+      prompt.value === '再起動をまたいだ書きかけ' && drafts.get('')?.text === '再起動をまたいだ書きかけ', prompt.value);
+  }
+
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
   await switchTo(a.id);
   calls.length = 0;
