@@ -46,8 +46,10 @@ function setup({ platform = 'win32' } = {}) {
       this.contentView = { children: [], addChildView: v => this.contentView.children.push(v), removeChildView: v => { this.contentView.children = this.contentView.children.filter(x => x !== v); } };
       wins.push(this);
     }
-    isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; } isFocused() { return false; }
-    show() { this.visible = true; } focus() { this.focused++; } restore() {} removeMenu() {}
+    isDestroyed() { return this.destroyed; } isMinimized() { return this.minimized === true; } isVisible() { return this.visible; } isFocused() { return false; }
+    show() { this.visible = true; this.emit('show'); } focus() { this.focused++; } removeMenu() {}
+    hide() { this.visible = false; this.emit('hide'); } showInactive() { this.visible = true; this.inactive = (this.inactive ?? 0) + 1; }
+    minimize() { this.minimized = true; this.emit('minimize'); } restore() { this.minimized = false; this.emit('restore'); }
     getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
     setParentWindow(parent) { this.parent = parent; } setOpacity() {} moveTop() { raised.push(this); }
     close() { if (this.destroyed) return; this.emit('close'); this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
@@ -681,6 +683,43 @@ export default async function(t) {
     wr.emit('focus'); w.manager.mainFocused();
     assert.equal(wEntry.win.parent, wr); assert.equal(w.raised.length, 0);
     t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す。ドロップ先の順も見た目と同じ（Windows は親子のまま）', true);
+  }
+
+  // ---- Mac: つなぎ先の窓を最小化・隠すと、その窓のピンの窓だけを隠し、戻すと出す。閉じたら、残る窓は主の窓に合わせる ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const r1 = s.addRemote('h1');
+    const remoteEntry = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    s.boot(remoteEntry);
+    const mainEntry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }], pinned: true }));
+    s.boot(mainEntry);
+    for (const e of [remoteEntry, mainEntry]) { e.shown = true; e.win.visible = true; }
+    r1.minimize();
+    assert.equal(remoteEntry.win.visible, false, 'つなぎ先の窓を最小化すると、その窓のピンの窓を隠す');
+    assert.equal(mainEntry.win.visible, true, '主の窓のピンの窓はそのまま');
+    s.raised.length = 0;
+    r1.restore();
+    assert.equal(remoteEntry.win.visible, true, '戻すと出す'); assert.equal(remoteEntry.win.focused, 0, 'フォーカスは取らない');
+    assert.deepEqual(s.raised, [remoteEntry.win], 'その窓の前へ戻す');
+    r1.visible = false; r1.emit('hide');
+    assert.equal(remoteEntry.win.visible, false, '隠しても同じ');
+    r1.show();
+    assert.equal(remoteEntry.win.visible, true);
+    // 主の窓のタブも入ったつなぎ先のピンの窓: つなぎ先の窓を隠したまま閉じると、残る窓は主の窓のピンになり、主の窓に合わせて出す
+    s.manager._internals.addTab(remoteEntry, { id: 'm2', kind: 'frame', url: `${ORIGIN}/_pleiad/s/m1/file?path=b.md`, title: 'b.md', sessionId: 'm1' });
+    r1.minimize();
+    assert.equal(remoteEntry.win.visible, false);
+    r1.close();
+    assert.equal(remoteEntry.win.destroyed, false); assert.equal(remoteEntry.parent, 'main');
+    assert.equal(remoteEntry.win.visible, true, '主の窓が出ていれば出す');
+    // Windows: つなぎ先の窓を最小化しても触らない（OS が親子で隠す）
+    const w = setup();
+    const wr = w.addRemote('h1');
+    const wEntry = w.manager.entries.get(await w.invoke(wr, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    w.boot(wEntry); wEntry.shown = true; wEntry.win.visible = true;
+    wr.minimize(); assert.equal(wEntry.win.visible, true);
+    wr.restore(); assert.equal(wEntry.win.inactive, undefined); assert.equal(w.raised.length, 0);
+    t.ok('Mac: つなぎ先の窓の最小化・隠すにその窓のピンの窓が連動し、閉じたら残る窓は主の窓に合わせる（Windows は変わらない）', true);
   }
 
   // ---- windows の枠の一覧は、主の画面が開いたタブの会話だけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡る） ----

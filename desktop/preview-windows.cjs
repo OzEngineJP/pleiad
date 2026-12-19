@@ -40,7 +40,8 @@ function createPreviewWindows(deps) {
   const pageUrl = () => origin() + PAGE;
   const bump = id => { const i = order.indexOf(id); if (i >= 0) order.splice(i, 1); order.unshift(id); };
   const send = (entry, channel, payload) => { if (alive(entry) && !entry.win.webContents.isDestroyed()) entry.win.webContents.send(channel, payload); };
-  const visible = entry => alive(entry) && entry.shown && !entry.win.isMinimized();
+  // hiddenWith: Mac で持ち主の窓と一緒に隠したピンの窓（ownerHidden）。隠れている間は drop 先にも、上へ戻す対象にもしない
+  const visible = entry => alive(entry) && entry.shown && !entry.hiddenWith && !entry.win.isMinimized();
 
   // ---- 画面の持ち主（タブを開いた画面）。'main' は手元の主の画面、'host:<hostId>' はそのホストのつなぎ先の画面 ----
   const hostKey = hostId => 'host:' + hostId;
@@ -92,6 +93,8 @@ function createPreviewWindows(deps) {
     const key = hostKey(hostId);
     if (w.isFocused?.()) bump(key); else if (!order.includes(key)) order.push(key);
     w.on('focus', () => ownerFocused(key));
+    for (const name of ['minimize', 'hide']) w.on(name, () => ownerHidden(key));
+    for (const name of ['restore', 'show']) w.on(name, () => ownerShown(key));
     w.once('close', () => forgetHost(key));
   }
   function forgetHost(key) {
@@ -104,7 +107,10 @@ function createPreviewWindows(deps) {
       entry.menuAsks?.delete(key);
       for (const tab of entry.tabs.filter(t => ownerOfTab(t) === key)) removeTab(entry, tab.id);
       if (!entry.tabs.length && !entry.spare) entry.win.close();
+      // 閉じた窓と一緒に隠していた、残るピンの窓は主の窓のピンになる。主の窓に合わせて出す（主の窓も隠れていれば、主の窓が戻るときに出す）
+      else if (entry.hiddenWith === key) entry.hiddenWith = MAIN;
     }
+    ownerShown(MAIN);
   }
 
   // ---- 画面の座標 ----
@@ -310,8 +316,7 @@ function createPreviewWindows(deps) {
     send(found.entry, 'pleiad:preview-activate', found.tab.id);
     layoutViews(found.entry);
     reveal(found.entry);
-    if (found.entry.win.isMinimized()) found.entry.win.restore();
-    found.entry.win.focus();
+    bringForward(found.entry);
     return true;
   }
 
@@ -583,7 +588,7 @@ function createPreviewWindows(deps) {
       if (same) { entry.active = same.id; send(entry, 'pleiad:preview-activate', same.id); continue; }
       addTab(entry, tab);
     }
-    if (entry.shown) { if (entry.win.isMinimized()) entry.win.restore(); entry.win.focus(); }
+    if (entry.shown) bringForward(entry);
     return entry.id;
   }
 
@@ -819,6 +824,12 @@ function createPreviewWindows(deps) {
   }
 
   function start() { ensureSpare(); }
+  /** 出ている窓を前に出す。持ち主の窓と一緒に隠していた窓も、ここで開くなら出す（持ち主の窓が戻るのを待たない） */
+  function bringForward(entry) {
+    if (entry.hiddenWith) { entry.hiddenWith = null; entry.win.show(); }
+    if (entry.win.isMinimized()) entry.win.restore();
+    entry.win.focus();
+  }
   /**
    * 持ち主の窓（主の窓か、つなぎ先の窓）が前に来た。drop 先の順（order）でその窓を前へ出す。
    * Mac はピンの窓を持ち主の窓の子にしない（setPinned）ので、その窓を親にするはずのピンの窓をその上へ戻す
@@ -835,6 +846,39 @@ function createPreviewWindows(deps) {
     for (const id of raised) bump(id); // 最後に戻した窓が先頭（見た目と同じ）
   }
   function mainFocused() { ownerFocused(MAIN); }
+  /**
+   * 持ち主の窓を最小化した・隠した（Mac だけ）。Mac はピンの窓を子にしない（setPinned）ので、OS は一緒に隠さない。
+   * その窓のピンの窓のうち出ているものを隠し、hiddenWith に印を付ける（戻すのは印のある窓だけ）。Windows・Linux は OS が親子で隠す
+   */
+  function ownerHidden(key) {
+    if (L.pinsAsChild(platform)) return;
+    for (const entry of entries.values()) {
+      if (!entry.pinned || entry.parent !== key || entry.spare || !visible(entry) || !entry.win.isVisible()) continue;
+      entry.hiddenWith = key;
+      entry.win.hide();
+    }
+  }
+  /**
+   * 持ち主の窓が戻った（restore・show）。持ち主の窓がまだ隠れていれば待つ。一緒に隠した窓のうち、今も出す窓（閉じていない・ピンのまま・
+   * 同じ持ち主・タブがある）だけを、フォーカスを取らずに奥から出し、ownerFocused で持ち主の窓の前と drop 先の順を合わせる
+   */
+  function ownerShown(key) {
+    if (L.pinsAsChild(platform)) return;
+    const w = ownerWindow(key);
+    if (!w || !w.isVisible() || w.isMinimized()) return;
+    const back = [...entries.values()].filter(entry => entry.hiddenWith === key);
+    if (!back.length) return;
+    const rank = entry => { const i = order.indexOf(entry.id); return i < 0 ? order.length : i; };
+    back.sort((a, b) => rank(b) - rank(a));   // 奥から出す（最後に出した窓がいちばん前）
+    for (const entry of back) {
+      entry.hiddenWith = null;
+      if (!alive(entry) || !entry.shown || entry.spare || !entry.pinned || entry.parent !== key || !entry.tabs.length) continue;
+      entry.win.showInactive();
+    }
+    ownerFocused(key);
+  }
+  function mainHidden() { ownerHidden(MAIN); }
+  function mainShown() { ownerShown(MAIN); }
   function reconnect() {
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;
@@ -849,7 +893,7 @@ function createPreviewWindows(deps) {
     for (const entry of [...entries.values()]) { if (alive(entry)) entry.win.destroy(); }
   }
 
-  return { attach, start, mainFocused, reconnect, closeAll, open, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
+  return { attach, start, mainFocused, mainHidden, mainShown, reconnect, closeAll, open, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
 }
 
 module.exports = { createPreviewWindows, PAGE };
