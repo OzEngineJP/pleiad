@@ -1328,11 +1328,12 @@ export const backend = {
       const argv = cliCommand('opencode');
       if (!argv) throw new Error(t('opencode.errors.notInstalled'));
       const command = terminalCommand(argv, 'login');
-      emit?.({ type: 'auth', phase: 'url', url: command, message: t('opencode.auth.runCommand') });
-      const until = Date.now() + LOGIN_TIMEOUT_MS;
-      let seen = await authStamp();
       const watch = loginWatch.begin();
       try {
+        emit?.({ type: 'auth', phase: 'url', url: command, message: t('opencode.auth.runCommand') });
+        const until = Date.now() + LOGIN_TIMEOUT_MS;
+        let seen = await authStamp();
+        watch.check();
         while (Date.now() < until) {
           await watch.pause(LOGIN_POLL_MS);
           // 資格情報は OpenCode が auth.json に書く。走っているサーバーは読み直さないので、ファイルが変わったときだけ起こし直して確かめる
