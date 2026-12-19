@@ -185,7 +185,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    * 名前から任せ先のホストを決める。childHosts は依頼元の会話に付いた「子にも許可」のホスト（hostId の配列。null は一覧の制限なし）。
    * 名指しされたホストが一覧に無ければ、つながりの状態を見る前に断る（オフラインでも許可の外なら許可の外と返す）
    */
-  async function findHost(name, lng, childHosts = null, { needs = null } = {}) {
+  async function findHost(name, lng, childHosts = null, { needs = null, difficulty = false } = {}) {
     const wanted = String(name ?? '').trim().toLowerCase();
     const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe(childHosts).map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
     if (!wanted) throw unknown();
@@ -211,9 +211,10 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (Array.isArray(childHosts) && host.features?.childHosts !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
     // ホストの接続先（account・usage）を使う依頼は、それを確かめられるホストにだけ送る。古いホストは account を黙って捨てる（別のアカウントで走る）・usage を知らないので、
     // 無視させず更新を求めて断る。機能の印をまだ読めない接続中のホストは、上と同じく古いホストと区別がつかないのでオフラインの断りに倒す
-    if (needs) {
+    if (needs || difficulty) {
       if (host.pending === true && host.features === null) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
-      if (host.features?.[needs] !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostAccountsUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
+      if (difficulty && host.features?.difficulty !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostDifficultyUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
+      if (needs && host.features?.[needs] !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostAccountsUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
     }
     return host;
   }
@@ -572,7 +573,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   async function delegate({ owner, turn, args, lng, signal, askPermission, permissionTitle }) {
     // 依頼元の会話（孫の委譲なら、根の会話）の「子にも許可」のホスト。読めなければ、制限なしとは見なさず断る
     const childHosts = await readChildHosts(owner, lng, args.host);
-    const host = await findHost(args.host, lng, childHosts, { needs: args.account !== undefined ? 'accounts' : null });
+    const host = await findHost(args.host, lng, childHosts, { needs: args.account !== undefined ? 'accounts' : null, difficulty: args.difficulty !== undefined });
     const clean = {};
     for (const k of DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
     // 移行中は新規委譲だけ、台帳と気がかりの両方で新番号を扱えると伝える。旧ホストは無視する。

@@ -79,7 +79,7 @@ export default async function (t) {
   const bridge = {
     hosts: [
       { hostId: 'h1', name: 'MSI', state: 'ready', allowed: true, features: { childHosts: true } },
-      { hostId: 'h2', name: 'desk', state: 'ready', allowed: true, features: { childHosts: true } },
+      { hostId: 'h2', name: 'desk', state: 'ready', allowed: true, features: AGENT_FEATURES },
       { hostId: 'h3', name: 'lab', state: 'ready', allowed: true, features: { childHosts: true } },
       { hostId: 'hOld', name: 'old', state: 'ready', allowed: true, features: {} },
       { hostId: 'hOff', name: 'off', state: 'offline', allowed: true, features: { childHosts: true } },
@@ -151,6 +151,11 @@ export default async function (t) {
     sent.length = 0;
     t.ok('一覧の制限がある依頼は、一覧を読めない古いホストへ送らない（HOST_UPDATE_REQUIRED）', await code(delegate('R', 'old')) === 'HOST_UPDATE_REQUIRED' && sent.length === 0);
     sessions.set('R', {});
+    const ranked = host => remote.delegate({ owner: 'R', args: { host, task: 'x', kind: 'mechanical', difficulty: 'low' }, lng: 'ja' });
+    t.ok('難しさの指定を無視するホストに依頼文を送らない', await code(ranked('old')) === 'HOST_UPDATE_REQUIRED' && sent.length === 0);
+    await ranked('desk');
+    t.ok('難しさに対応したホストには指定を渡す', sent.at(-1)?.args.difficulty === 'low');
+    sent.length = 0;
     const legacy = await delegate('R', 'old');
     t.ok('一覧の無い会話は従来どおり古いホストへも任せられ、依頼元に childHosts を載せない',
       Boolean(legacy.taskId) && sent.length === 1 && sent[0].hostId === 'hOld' && !('childHosts' in sent[0].requester), JSON.stringify(sent[0]?.requester));

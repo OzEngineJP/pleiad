@@ -153,6 +153,10 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     error = { code: 'locked' };
   }
 
+  function checkSession(expected) {
+    if (stored !== expected) throw new PlusError({ status: 401, code: 'unauthenticated', message: t('plus.signedOut') });
+  }
+
   async function saveStored(value) {
     await secrets.set(STORE_KEY, value);
     stored = value;
@@ -173,8 +177,9 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   // ---- ID トークンの取り直し -------------------------------------------------
 
-  async function refreshOnce() {
+  async function refreshOnce(session) {
     const cfg = cachedCfg ?? await loadConfig();
+    checkSession(session);
     const refreshUrl = cfg?.urls?.refresh;
     const apiKey = stored?.apiKey || cfg?.token?.apiKey;
     if (!refreshUrl || !apiKey || !stored?.refreshToken) throw new PlusError({ code: 'network', message: t('plus.unreachable') });
@@ -190,6 +195,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       throw new PlusError({ code: 'network', message: String(e?.message ?? e).slice(0, 200) });
     }
     const body = await res.json().catch(() => null);
+    checkSession(session);
     if (res.status === 400) {
       const message = String(body?.error?.message ?? '');
       if (GRANT_ERRORS.some(code => message.startsWith(code))) {
@@ -202,7 +208,10 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     if (typeof body?.id_token !== 'string' || !body.id_token) throw new PlusError({ code: 'network', message: 'bad refresh response' });
     // refresh_token が替わったら保管し直す
     if (typeof body.refresh_token === 'string' && body.refresh_token !== stored.refreshToken) {
-      await saveStored({ ...stored, refreshToken: body.refresh_token, savedAt: new Date(now()).toISOString() });
+      const next = { ...session, refreshToken: body.refresh_token, savedAt: new Date(now()).toISOString() };
+      await secrets.set(STORE_KEY, next);
+      checkSession(session);
+      stored = next;
     }
     idToken = body.id_token;
     idTokenExpiresAt = now() + (Number(body.expires_in) || 3600) * 1000;
@@ -211,9 +220,10 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   }
 
   async function doRefresh() {
+    const session = stored;
     let last = null;
     for (let attempt = 0; attempt < refreshRetries; attempt++) {
-      try { return await refreshOnce(); }
+      try { return await refreshOnce(session); }
       catch (e) {
         last = e;
         if (!(e instanceof PlusError) || e.code !== 'network') throw e;

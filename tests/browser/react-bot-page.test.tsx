@@ -174,15 +174,18 @@ test('saving the bot name advances the version used by the next routing change',
     version: '1', settings, defaults: settings, accounts: {}, endpoints: {}, conversationEfforts: {},
     candidates: models.map(candidate => ({ candidate, backend: 'fake', model: candidate.slice(5), usable: true })),
   };
-  const { page, host } = await opened(bot({ routing }));
+  const current = bot({ routing });
+  const { page, host } = await opened(current);
   try {
     const name = view.querySelector('#botName')!;
+    const efforts = { t1: { 'fake:b': 'high' } };
+    current.routing = { ...routing, version: '2', settings: { ...settings, efforts } };
     host.invoke.mockResolvedValueOnce(bot({ name: 'Owl', updatedAt: 2 }));
     fireEvent.change(name, { target: { value: 'Owl' } });
     fireEvent.blur(name);
     await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.update', expect.objectContaining({ name: 'Owl' })));
     fireEvent.click(body.querySelector('.rt-cand-actions .rt-move')!);
-    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.setRouting', expect.objectContaining({ version: '2' })));
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.setRouting', expect.objectContaining({ version: '2', settings: expect.objectContaining({ efforts }) })));
   } finally { page.dispose(); }
 });
 

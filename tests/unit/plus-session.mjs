@@ -180,6 +180,25 @@ export default async function (t) {
     await plus.close();
   }
 
+  {
+    const { plus, secrets, session } = await signedInSession();
+    plus.state.rotateRefresh = true;
+    const set = secrets.set;
+    const saving = Promise.withResolvers(), resume = Promise.withResolvers();
+    secrets.set = async (...args) => {
+      await set(...args);
+      saving.resolve();
+      await resume.promise;
+    };
+    const refreshing = session.getIdToken({ force: true }).catch(() => null);
+    await saving.promise;
+    await session.logout();
+    resume.resolve();
+    const token = await refreshing;
+    t.ok('更新の保存中にログアウトしたら認証を戻さない', !token && !(await session.status()).signedIn && !await secrets.get('plus:session'));
+    await plus.close();
+  }
+
   // ---- 4. 期限の 5 分前で取り直す・single-flight・refresh_token の保管 ------
   {
     const { plus, secrets, session, clock } = await signedInSession();
