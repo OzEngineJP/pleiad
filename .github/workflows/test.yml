@@ -564,10 +564,15 @@ jobs:
   # 必須検査名は維持し、配布時だけ全試験に合格したコミットを呼び元に返す。
   # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+      pull-requests: read
     needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-installers]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 11
     outputs:
       verified_sha: ${{ steps.verified.outputs.sha }}
     steps:
@@ -578,6 +583,15 @@ jobs:
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-summary.mjs
+      - if: github.event_name == 'pull_request'
+        run: node --test scripts/devin-review.test.mjs
+      - name: Devin のレビュー完了と未解決の重大な指摘を確認
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/devin-review.mjs
       - id: verified
         if: success() && inputs.source_sha && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
