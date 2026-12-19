@@ -444,8 +444,12 @@
         nstate = r.state ?? nstate;
       } else {
         nstate = await Remote.notifyUpdate({ [key]: !on });
+        if (nstate?.saveFailed) toast(t('notify.saveFailed'));
       }
-    } catch {}
+    } catch {
+      await loadNotify();
+      toast(t('notify.saveFailed'));
+    }
     paintNotify();
   }
 

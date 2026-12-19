@@ -261,6 +261,22 @@ export default async function (t) {
       t.ok(read.name + ' は編集した ToDo を再保存しても残す', item?.id === 'u-todos' && !item.on
         && read({ items: [item] })[0]?.body === '独自の本文');
     }
+    function roundTripTodos(local, shared) {
+      const readHost = items => normalizePleiadInstructions({ items }, 'ja', { keepStubs: true });
+      const host = readHost([{ id: 'todos', ...local }]);
+      const acc = normalizeAccountInstructions({ items: [{ id: 'todos', ...shared }] });
+      const order = { action: 'order', ids: ['u-todos'] };
+      const savedHost = changeHostInstructions(host, acc, order, 'ja');
+      const savedAccount = changeAccountInstructions(acc, order, 'ja');
+      return [layerInstructions(host, acc), layerInstructions(readHost(savedHost), normalizeAccountInstructions({ items: savedAccount }))];
+    }
+    for (const rows of roundTripTodos({ on: false }, { body: '共有の本文' })) {
+      t.ok('共有の ToDo をこの PC だけ切ったまま保つ', rows.length === 1 && rows[0].body === '共有の本文' && rows[0].on === false);
+    }
+    for (const rows of roundTripTodos({ body: 'この PC の本文' }, { target: 'parent', agents: ['codex'] })) {
+      t.ok('この PC の ToDo の本文にはアカウントの対象を引き継ぐ', rows.length === 1 && rows[0].body === 'この PC の本文'
+        && rows[0].target === 'parent' && rows[0].agents.join() === 'codex');
+    }
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
     const oldHost = normalizePleiadInstructions(oldPrefs, 'ja', { keepStubs: true });
     t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目だけ はこの PC の層として読める',

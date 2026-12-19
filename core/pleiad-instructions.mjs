@@ -52,10 +52,13 @@ const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== und
 /** 製品から外した前の版の既定。保存に残っていても読まない */
 export const RETIRED_DEFAULT_INSTRUCTION_IDS = Object.freeze(['child', 'codexPolicy', 'ask']);
 
-// 本文を編集した「会話の ToDo」だけを独自の指示として残す。対象を省いた旧版の既定は全員。
-function migrateTodos(item) {
-  if (item?.id !== 'todos' || !item.body) return item;
-  return { name: 'ToDo', target: 'all', agents: [...AGENTS], ...item, id: 'u-todos' };
+// 旧版の ToDo は両方の層で同じ ID にする。PC の省略欄はアカウントから継ぐ。
+const formerTodos = 'u-todos';
+function migrateTodos(item, partial = false) {
+  if (item?.id !== 'todos' && item?.id !== formerTodos) return item;
+  if (!hasOwnValue(item) && item.on !== false && !item.pin) return null;
+  const defaults = partial ? {} : { name: 'ToDo', target: 'all', agents: [...AGENTS] };
+  return { ...defaults, ...item, id: formerTodos };
 }
 // 前の版の既定の項目。本文を編集していたら、この id の自分で足した指示に変える
 const FORMER_DELEGATE = 'u-delegate';
@@ -83,7 +86,7 @@ export function normalizePleiadInstructions(raw, locale = 'ja', { keepStubs = fa
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
-    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : migrateTodos(stored);
+    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : migrateTodos(stored, keepStubs);
     if (!value) continue;
     const parsed = storedSchema.safeParse(value);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
@@ -260,7 +263,7 @@ export function normalizeAccountInstructions(raw) {
     const parsed = storedSchema.safeParse(migrateTodos(stored));
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     const v = parsed.data;
-    if (!v.name || !v.body || !v.target || !v.agents) continue;
+    if (isStub(v) && v.id !== formerTodos) continue;
     seen.add(v.id);
     const { pin: _pin, ...rest } = cleanStored(v);
     out.push(rest);
@@ -299,14 +302,16 @@ export function layerInstructions(host, account) {
     item.layer = { account: Boolean(a), host: Boolean(h), accountOn: a ? (a.on ?? true) : null, from, changed: { account: accountChanged(a), host: hostChanged(h, a) } };
     return item;
   };
-  const accountUser = account;
-  const out = [], pushAccountUser = () => { for (const a of accountUser) out.push(compose(hostById.get(a.id), a)); };
-  if (host.length === 0) pushAccountUser();
-  host.forEach((h, i) => {
-    // 札はアカウントの層の項目と一緒に出す（アカウントに無くなった札は項目にしない）
-    if (acc.has(h.id) || isStub(h)) { /* 出さない */ } else out.push(compose(h, acc.get(h.id)));
-    if (i === host.length - 1) pushAccountUser();
-  });
+  const out = [];
+  for (const h of host) {
+    if (acc.has(h.id)) continue;
+    const own = migrateTodos(h);
+    if (own && !isStub(own)) out.push(compose(own));
+  }
+  for (const a of account) {
+    const item = compose(hostById.get(a.id), a);
+    if (!isStub(item)) out.push(item);
+  }
   return out;
 }
 
