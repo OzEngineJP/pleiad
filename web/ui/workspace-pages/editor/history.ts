@@ -9,8 +9,8 @@ import { segments, textSplice, type Block, type Edit, type Segment } from '../mo
  * - an edits op: the page's own edits (insert / delete / move block, attributes, marks) to send to undo or redo it
  * One entry is one Ctrl+Z. Typing runs are folded into one entry (see `merge`), so Ctrl+Z goes back a word at a time, not a letter.
  */
-export type TextOp = { kind: 'text'; target: Segment; at: number; removed: string; inserted: string };
-export type EditsOp = { kind: 'edits'; undo: Edit[]; redo: Edit[] };
+export type TextOp = { kind: 'text'; target: Segment; at: number; removed: string; inserted: string; left: string; right: string };
+export type EditsOp = { kind: 'edits'; undo: Edit[]; redo: Edit[]; keepIfWritten?: string[] };
 export type Op = TextOp | EditsOp;
 export type Entry = { ops: Op[]; time: number; key?: string; solo?: boolean };
 export type Direction = 'undo' | 'redo';
@@ -32,18 +32,18 @@ function continued(head: TextOp, op: TextOp, before: string, after: string): Tex
     // pure typing: a new word (a letter after a space) starts a new step, so Ctrl+Z goes back to the word before
     const place = head.at + head.inserted.length;
     if (op.inserted.length === 0 || op.inserted.length > 2 || /\s$/u.test(head.inserted) && /^\S/u.test(op.inserted)) return;
-    return before.slice(0, place) + op.inserted + before.slice(place) === after ? { ...head, inserted: head.inserted + op.inserted } : undefined;
+    return before.slice(0, place) + op.inserted + before.slice(place) === after ? { ...head, inserted: head.inserted + op.inserted, right: op.right } : undefined;
   }
   if (op.inserted === '' && head.inserted === '' && op.removed.length > 0 && op.removed.length <= 2) {
     const length = op.removed.length;
     // Delete: the next characters
     if (before.slice(0, head.at) + before.slice(head.at + length) === after && before.length >= head.at + length) {
-      return { ...head, removed: head.removed + before.slice(head.at, head.at + length) };
+      return { ...head, removed: head.removed + before.slice(head.at, head.at + length), right: op.right };
     }
     // Backspace: the ones before
     const start = head.at - length;
     if (start >= 0 && before.slice(0, start) + before.slice(head.at) === after) {
-      return { ...head, at: start, removed: before.slice(start, head.at) + head.removed };
+      return { ...head, at: start, removed: before.slice(start, head.at) + head.removed, left: op.left };
     }
   }
   return undefined;
@@ -54,7 +54,9 @@ export function textChange(target: Segment, before: string, after: string): Text
   if (before === after) return;
   const { at, remove, insert } = textSplice(before, after);
   return { kind: 'text', target: { blockId: target.blockId, path: target.path, segment: target.segment },
-    at, removed: before.slice(at, at + remove), inserted: insert };
+    at, removed: before.slice(at, at + remove), inserted: insert,
+    // the characters on both sides of the change: where the same text is found again, it must have the same neighbours
+    left: before.slice(at - 1, at), right: before.slice(at + remove, at + remove + 1) };
 }
 
 export function createHistory() {
@@ -64,6 +66,7 @@ export function createHistory() {
     redos = [];
     undos.push(entry);
     if (undos.length > LIMIT) undos = undos.slice(-LIMIT);
+    return entry;
   };
   return {
     /** A person's change to a field's text: `before` → `after`. `solo`: never folded into the run before (paste, Enter, a menu's edit). */
@@ -89,10 +92,10 @@ export function createHistory() {
         && last.ops[0].kind === 'edits' && ops[0].kind === 'edits') {
         redos = [];
         last.time = now;
-        last.ops[0].redo = ops[0].redo;
-        return;
+        last.ops[0] = { ...last.ops[0], redo: ops[0].redo, ...(ops[0].keepIfWritten ? { keepIfWritten: ops[0].keepIfWritten } : {}) };
+        return last;
       }
-      add({ ops, time: now, key });
+      return add({ ops, time: now, key });
     },
     /** Takes the newest entry off the stack the direction reads from; `settle` puts it on the other one once it is applied. */
     pop(direction: Direction) {

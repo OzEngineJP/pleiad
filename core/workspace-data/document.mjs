@@ -222,10 +222,9 @@ export function moveBlock(doc, id, at) {
   });
 }
 
-export function duplicateBlock(doc, id, at) {
+export function duplicateBlock(doc, id, at, blockId = globalThis.crypto.randomUUID()) {
   const { index, element } = findBlock(doc, id);
   const block = readNode(element);
-  const blockId = globalThis.crypto.randomUUID();
   return insertBlock(doc, { ...block, attrs: { ...block.attrs, blockId } }, at ?? index + 1);
 }
 
@@ -316,7 +315,7 @@ export function applyBlockEdit(doc, edit) {
     case 'insert': return insertBlock(doc, edit.block, edit.at);
     case 'delete': return deleteBlock(doc, edit.blockId);
     case 'move': return moveBlock(doc, edit.blockId, edit.at);
-    case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
+    case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at, edit.newBlockId);
     case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
     case 'text': return editText(doc, edit.blockId, edit);
     case 'format': return formatText(doc, edit.blockId, edit);

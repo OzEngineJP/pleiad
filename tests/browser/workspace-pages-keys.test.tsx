@@ -26,11 +26,22 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const uid = (name: string) => '00000000-0000-4000-8000-' + name.charCodeAt(0).toString(16).padStart(12, '0');
 const paragraph = (blockId: string, value: string, marks?: { type: string }[]): Block =>
   ({ type: 'paragraph', attrs: { blockId: uid(blockId) }, content: [{ type: 'text', text: value, ...(marks && { marks }) }] });
+/** A paragraph of several lines (a hard break between them, as the editor keeps them) */
+const multiline = (blockId: string, lines: string[]): Block => ({
+  type: 'paragraph', attrs: { blockId: uid(blockId) },
+  content: lines.flatMap((line, index) => [
+    ...(index ? [{ type: 'hardBreak' as const }] : []),
+    ...(line ? [{ type: 'text' as const, text: line }] : []),
+  ]),
+});
 const page = { id: 'p1', parentId: null, position: 0, title: 'Page', kind: 'page', inline: false, generation: 1,
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
 
 /** The page's own editing logic behind the editor (the real Yjs document applies the edits), recording each edit the screen sends */
-function mount(blocks: Block[], notify?: (text: string) => void) {
+function mount(blocks: Block[], notify?: (text: string) => void,
+  options: { afterEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => void;
+    conflictEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => boolean;
+    holdEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => Promise<void> | undefined } = {}) {
   const ydoc = createPageDocument();
   blocks.forEach(block => insertBlock(ydoc, block));
   let revision = 1;
@@ -42,10 +53,15 @@ function mount(blocks: Block[], notify?: (text: string) => void) {
     if (operation === 'listPages') return [{ ...page, revision }];
     if (operation === 'listComments') return [];
     if (operation === 'editBlocks') {
+      if (options.conflictEditBlocks?.(ydoc, input.edits as Record<string, unknown>[])) {
+        throw Object.assign(new Error('Page changed'), { code: 'CONFLICT' });
+      }
+      await options.holdEditBlocks?.(ydoc, input.edits as Record<string, unknown>[]);
       for (const edit of input.edits as Record<string, unknown>[]) {
         edits.push(edit);
         applyBlockEdit(ydoc, edit);
       }
+      options.afterEditBlocks?.(ydoc, input.edits as Record<string, unknown>[]);
       revision++;
       return { page: current(), results: [] };
     }
@@ -317,4 +333,155 @@ test('Ctrl+Z in a read-only page does nothing', async () => {
   undo(fieldOf(container, 'a'));
   await act(async () => {});
   expect(texts()).toEqual(['abcd']);
+});
+
+test('Backspace on the empty line of a paragraph that has other lines keeps the paragraph', async () => {
+  const { container, store, texts, edits } = mount([paragraph('z', 'anchor'), multiline('a', ['abc', ''])]);
+  await store.openPage('p1');
+  const leaves = () => container.querySelectorAll<HTMLElement>('[data-wp-block="' + uid('a') + '"] [data-wp-leaf]');
+  await waitFor(() => expect(leaves()).toHaveLength(2));
+  fireEvent.keyDown(leaves()[1], { key: 'Backspace' });
+  await act(async () => {});
+  expect(edits.filter(edit => edit.type === 'delete')).toEqual([]);
+  expect(texts()).toEqual(['anchor', 'abc']);
+});
+
+test('a Markdown heading marker on one line of a multi-line paragraph keeps the other lines', async () => {
+  const { container, store, texts, blocks } = mount([multiline('a', ['', 'kept'])]);
+  await store.openPage('p1');
+  const first = await waitFor(() => fieldOf(container, 'a'));
+  type(first, '# ');
+  await waitFor(() => expect(texts()).toEqual(['# kept']));
+  expect(blocks()).toHaveLength(1);
+  expect(blocks()[0].type).toBe('paragraph');
+});
+
+test('Ctrl+Z after another person deleted the typed x does not delete the x that was already there', async () => {
+  const { container, store, texts } = mount([paragraph('a', 'keep x tail')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, 'xkeep x tail');
+  await waitFor(() => expect(texts()).toEqual(['xkeep x tail']));
+  // 共同編集者が、今打った x を消す（元からあった x は残る）
+  await store.edit('p1', () => [{ type: 'text', blockId: uid('a'), path: [], segment: 0, at: 0, remove: 1, insert: '' }]);
+  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('keep x tail'));
+  undo(fieldOf(container, 'a'));
+  await act(async () => {});
+  expect(texts()).toEqual(['keep x tail']);
+});
+
+test('Ctrl+Z after duplicating deletes the copy, not a block another screen added in the meantime', async () => {
+  let added = false;
+  const { container, store, texts, blocks } = mount([paragraph('a', 'one')], undefined, {
+    // 複製の保存と本文の読み直しの間に、別の画面が先頭へブロックを足す
+    afterEditBlocks: (doc, edits) => {
+      if (added || !edits.some(edit => edit.type === 'duplicate')) return;
+      added = true;
+      insertBlock(doc, paragraph('z', 'from another screen'), 0);
+    },
+  });
+  await store.openPage('p1');
+  fireEvent.click(container.querySelector<HTMLElement>('.wp-block-handle')!);
+  fireEvent.click(await within(document.body).findByText('workspacePages.actions.duplicate'));
+  await waitFor(() => expect(texts()).toEqual(['from another screen', 'one', 'one']));
+  await act(async () => {});
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(blocks().map(block => block.attrs?.blockId)).toEqual([uid('z'), uid('a')]));
+});
+
+test('Ctrl+Z after a delete that conflicted and was retried puts back the text that was deleted', async () => {
+  let conflicted = false;
+  const { container, store, texts } = mount([paragraph('a', 'first'), paragraph('b', 'second')], undefined, {
+    conflictEditBlocks: (doc, edits) => {
+      if (conflicted || !edits.some(edit => edit.type === 'delete')) return false;
+      conflicted = true;
+      // 別の画面が b を更新した後に、この保存が競合した
+      applyBlockEdit(doc, { type: 'text', blockId: uid('b'), path: [], segment: 0, at: 0, remove: 6, insert: 'second, updated' });
+      return true;
+    },
+  });
+  await store.openPage('p1');
+  fireEvent.click(container.querySelector<HTMLElement>('[data-wp-block="' + uid('b') + '"] .wp-block-handle')!);
+  fireEvent.click(await within(document.body).findByText('workspacePages.actions.delete'));
+  // 読み直した本文から削除を試し直す
+  fireEvent.click(await within(container).findByText('workspacePages.actions.retry'));
+  await waitFor(() => expect(texts()).toEqual(['first']));
+  await act(async () => {});
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(texts()).toEqual(['first', 'second, updated']));
+});
+
+test('Enter twice on an empty list item deletes it once (the page stays)', async () => {
+  const list: Block = { type: 'bulletList', attrs: { blockId: uid('l') },
+    content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [] }] }] };
+  const { container, store, edits } = mount([paragraph('a', 'first'), list]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'l'));
+  // 保存の応答を待たずに 2 回押す
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  await waitFor(() => expect(edits.filter(edit => edit.type === 'delete')).toHaveLength(1));
+  await act(async () => {});
+  expect(store.getState().docs.p1).toBeTruthy();
+});
+
+test('Ctrl+Z of a divider keeps what another person wrote in the paragraph after it', async () => {
+  const { container, store, texts, blocks } = mount([paragraph('a', 'start')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, '---');
+  await waitFor(() => expect(texts()).toEqual(['', '']));
+  const after = blocks()[1].attrs?.blockId as string;
+  // 共同編集者が、区切り線の後ろに置かれた空の段落へ書き込む
+  await store.edit('p1', () => [{ type: 'text', blockId: after, path: [], segment: 0, at: 0, remove: 0, insert: 'note' }]);
+  await waitFor(() => expect(texts()).toEqual(['', 'note']));
+  undo(container.querySelector<HTMLElement>('[data-wp-block="' + after + '"] [data-wp-leaf]')!);
+  await waitFor(() => expect(texts()).toEqual(['---', 'note']));
+});
+
+test('typing outside the page picker search closes it instead of widening the search', async () => {
+  const { container, store } = mount([paragraph('a', '予定 資料')]);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  const place = (offset: number) => {
+    const range = document.createRange();
+    range.setStart(field.firstChild!, offset);
+    range.collapse(true);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  };
+  // 「資料」の直前で [[ を打つ
+  field.focus();
+  field.textContent = '予定 [[資料';
+  place(5);
+  fireEvent.input(field);
+  await within(document.body).findByRole('listbox');
+  // End で既存の「資料」の後ろへ移ってから A を打つ: 検索語は増やさず、候補を閉じる
+  field.textContent = '予定 [[資料A';
+  place(8);
+  fireEvent.input(field);
+  await waitFor(() => expect(within(document.body).queryByRole('listbox')).toBeNull());
+});
+
+test('a body draft ends when its own field is saved, even while another field is saving', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let once = false;
+  const { container, store } = mount([paragraph('a', 'abcd'), paragraph('b', 'b')], undefined, {
+    holdEditBlocks: (doc, edits) => edits.some(edit => edit.type === 'text' && edit.blockId === uid('b')) ? gate : undefined,
+    afterEditBlocks: (doc, edits) => {
+      if (once || !edits.some(edit => edit.type === 'text' && edit.blockId === uid('a'))) return;
+      once = true;
+      // 別のウィンドウが同じ欄へ続きを保存した
+      applyBlockEdit(doc, { type: 'text', blockId: uid('a'), path: [], segment: 0, at: 5, remove: 0, insert: 'Y' });
+    },
+  });
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, 'abcdX');
+  // b の保存が返る前でも、a の欄は保存済みの本文を出す（下書きを保ち続けない）
+  type(fieldOf(container, 'b'), 'bZ');
+  await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('abcdXY'));
+  release();
+  await act(async () => {});
 });

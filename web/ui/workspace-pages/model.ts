@@ -81,7 +81,8 @@ export type Segment = { blockId: string; path: number[]; segment: number };
 
 export type Edit =
   | { type: 'insert'; block: Block; at?: number }
-  | { type: 'move' | 'duplicate'; blockId: string; at: number }
+  | { type: 'move'; blockId: string; at: number }
+  | { type: 'duplicate'; blockId: string; at: number; newBlockId?: string }
   | { type: 'attributes'; blockId: string; attributes: Block['attrs'] }
   | { type: 'delete'; blockId: string }
   | { type: 'ensureBlockIds' }
