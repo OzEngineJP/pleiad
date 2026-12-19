@@ -1,4 +1,4 @@
-// コンピューターの操作（pleiad_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
+// コンピューターの操作（pleiad_computer）をエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
 // LLM も本物の CLI も呼ばない:
 //   - Claude: SDK の query を身代わりにして、--mcp-config のファイル・timeout・指示文・ツールごとの承認を見る。正規化は純粋な関数で
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（pleiad_computer・同梱を切るキー・tool_timeout_sec）と mcpToolCall の正規化を見る
@@ -17,7 +17,7 @@ import { createDevinMapper } from "../../core/backends/devin-normalize.mjs";
 import { codexComputerConfig, agyComputerName, computerPrompt, withoutImageNotes } from "../../core/backends/computer-delivery.mjs";
 
 export const name = "computer-delivery";
-export const title = "pleiad_computer: 3 つのエージェントへの注入（MCP・上限時間・指示文・承認）と、印の行からの正規化";
+export const title = "pleiad_computer: エージェントへの注入（MCP・上限時間・指示文・承認）と、印の行からの正規化";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SHOT = "4f2a91c0d1e2f3a4b5c6d7e8f9a0b1c2";

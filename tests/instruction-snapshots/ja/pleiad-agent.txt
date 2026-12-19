@@ -8,16 +8,16 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → browser → computer* → control（指示 約 3464 トークン）
-- child: context → agents → browser → computer*（指示 約 1800 トークン）
-- bot: context → visualize → agents → browser → computer* → control → bot（指示 約 4611 トークン）
-- routine: context → visualize → agents → browser → computer* → control → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 4626 トークン）
+- normal: context → visualize → agents → browser → computer* → control
+- child: context → agents → browser → computer*
+- bot: context → visualize → agents → browser → computer* → control → bot
+- routine: context → visualize → agents → browser → computer* → control → bot.routine → routine.payloadNote → routine.dryRunNote
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### computer（約 540 トークン）
+### computer
 
 ```text
 この会話では、pleiad_computer の MCP ツールで Windows の画面を見て、マウスとキーボードで PC のアプリを操作できます。
@@ -40,7 +40,7 @@
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell（5 個）: run, start, output, stop, list
 
-道具の定義の合計 約 11330 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 

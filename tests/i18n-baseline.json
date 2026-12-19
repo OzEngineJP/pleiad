@@ -1,5 +1,4 @@
 {
   "about": "tests/lint-i18n.mjs の基準。ファイルごとの直書きの日本語の件数。下げるだけ（node tests/lint-i18n.mjs --update-baseline）",
-  "total": 0,
   "files": {}
 }

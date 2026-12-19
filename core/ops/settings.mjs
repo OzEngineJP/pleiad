@@ -1,4 +1,4 @@
-// settings.*: 設定の一覧（defineSetting）と、そこから作る 4 つの操作（list・get・schema・set）。
+// settings.*: 設定の一覧（defineSetting）と、そこから作る操作（list・get・schema・set）。
 // 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る。
 // 値は ctx から読む（サーバーが渡す。prefs.json と、自分のモジュールの持つ値）。秘密は持たない（返す前の伏せ字は registry が最後の網で掛ける）。
 //

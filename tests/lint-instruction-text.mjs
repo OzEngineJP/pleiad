@@ -79,10 +79,9 @@ export async function lintRepo({ baselineFile = BASELINE_FILE } = {}) {
 
 export function baselineText(counts) {
   const sorted = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const total = Object.values(sorted).reduce((sum, n) => sum + n, 0);
   return JSON.stringify({
     about: `tests/lint-instruction-text.mjs の基準。「言語/範囲/種類:語」ごとの件数。増やせない（増やすなら同じ PR でこの表を直して差分に出す）。減ったら ${UPDATE_COMMAND} で下げる`,
-    total, counts: sorted,
+    counts: sorted,
   }, null, 2) + '\n';
 }
 

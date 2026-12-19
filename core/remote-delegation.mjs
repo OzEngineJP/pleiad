@@ -101,7 +101,7 @@ export function parentPortRemoteAgent(port, { timeoutMs = 70_000 } = {}) {
       }
       return refreshing.get(ms);
     },
-    /** 委譲の 6 つの操作のどれか（ホストの答えの result で解決。失敗は code 付きの Error）。ms は main がホストの答えを待つ上限 */
+    /** 委譲の操作のどれか（ホストの答えの result で解決。失敗は code 付きの Error）。ms は main がホストの答えを待つ上限 */
     request: async (hostId, op, args, requester, { signal, timeoutMs: ms = 60_000 } = {}) =>
       (await call('request', { hostId, op, args, requester, timeoutMs: ms }, { signal, timeoutMs: ms + 10_000 })).result,
     /** 承認の中継への人の答え。{ ok, code? } */

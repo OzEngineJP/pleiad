@@ -8,16 +8,16 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 5251 トークン）
-- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 3402 トークン）
-- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 6398 トークン）
-- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 6413 トークン）
+- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*
+- child: context → agents → agents.delivery* → browser → computer* → secrets*
+- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot
+- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### agents.delivery（約 1043 トークン）
+### agents.delivery
 
 ```text
 この Antigravity で Pleiad に作業を任せるときは、ネイティブの invoke_subagent ではなく pleiad_agents の pleiad_delegate を使います。Pleiad の MCP ツールは mcp_<サーバー名>_<ツール名> の名前の直接のツールとして出ます（例: mcp_pleiad_context_pleiad_delegate）。委譲の引数をそのまま渡して呼びます。古い Antigravity で <mcp_servers> の Lazy の一覧に載っているときだけ、call_mcp_tool の ServerName に見出しのサーバー名、ToolName に pleiad_delegate、Arguments に委譲の引数を渡します。Pleiad の委譲は親会話と作業一覧から追えます。
@@ -36,7 +36,7 @@ kind（作業の種類）:
 - visual: 3D モデリング、生成画像のベクター化、イラスト・ロゴなど、見た目の出来栄えが成果を決める高度なクリエイティブ作業。図・グラフ・画面のモックは含まない。
 ```
 
-### computer（約 811 トークン）
+### computer
 
 ```text
 この会話では、pleiad_computer の MCP ツールで Windows の画面を見て、マウスとキーボードで PC のアプリを操作できます。
@@ -52,13 +52,13 @@ kind（作業の種類）:
 この Antigravity での呼び方: pleiad_computer のツールは mcp_<サーバー名>_pleiad_computer_<ツール> の名前の直接のツールとして出る（例: mcp_pleiad_context_pleiad_computer_screenshot、mcp_pleiad_context_pleiad_computer_left_click）。古い Antigravity で <mcp_servers> の Lazy の一覧に載っているときだけ、call_mcp_tool の ServerName に見出しのサーバー名を、ToolName に頭に pleiad_computer_ が付いた名前（例: pleiad_computer_screenshot）を渡す。computer_batch の actions の action には接頭辞の無い名前（left_click など）を書く。画像のファイルは view_file で開く。結果の末尾の「Resource offloaded to file:///…」のファイルでもよい。
 ```
 
-### control.delivery（約 185 トークン）
+### control.delivery
 
 ```text
 この Antigravity で会話の ToDo を扱うときは、pleiad_control の操作を呼びます。Pleiad の MCP ツールは mcp_<サーバー名>_<ツール名> の名前の直接のツールとして出ます。例: mcp_pleiad_context_pleiad_control_call_op に { "op": "todos.list" } を渡します。操作の一覧は mcp_<サーバー名>_pleiad_control_list_ops で確かめます。古い Antigravity で <mcp_servers> の Lazy の一覧に載っているときだけ、call_mcp_tool の ServerName に見出しのサーバー名、ToolName に pleiad_control_call_op、Arguments に引数を渡します。
 ```
 
-### secrets（約 288 トークン）
+### secrets
 
 ```text
 Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預けたもの）:
@@ -75,7 +75,7 @@ Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預�
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell: 渡さない
 
-道具の定義の合計 約 7779 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 

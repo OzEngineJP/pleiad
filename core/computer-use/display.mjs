@@ -1,5 +1,5 @@
 // ツールの結果の最後の行に入れる「印の行」の作成と読み取り（docs/specs/desktop.md）。
-// 橋が作り（computerMarker）、3 つのエージェントの正規化と履歴の読み直しが読む（computerDisplay・computerToolInput）。
+// 橋が作り（computerMarker）、エージェントの正規化と履歴の読み直しが読む（computerDisplay・computerToolInput）。
 import { redactSecrets } from '../redact.mjs';
 
 export const MARKER_PREFIX = '[pleiad_computer] ';
