@@ -16098,7 +16098,19 @@ wss.on("connection", (ws, req) => {
           //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い）
           // slot: 'windows' は PC 版のプレビューの窓のタブの会話の一覧（{ sessionIds }。一覧ごと置き換え、空なら外す。main は外れない）
           const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
-          if (slot === "windows") { setWatchWindows(ws, msg.args?.sessionIds); return reply(true, "ok"); }
+          if (slot === "windows") {
+            // ブラウザー範囲が remote の接続（つなぎ先の画面）では、一覧の会話 1 つずつに main の枠と同じ確かめを当て、通らない会話は落とす。
+            // 範囲の絞られた接続は入口の browserCommandTarget が断る。ブラウザーでない接続（ホストの画面・ペアリング済み端末）は今までどおり
+            let sessionIds = [...new Set((Array.isArray(msg.args?.sessionIds) ? msg.args.sessionIds : [])
+              .filter((id) => typeof id === "string" && id && id.length <= 200))].slice(0, WINDOW_SESSIONS_MAX);
+            if (browserScope) {
+              sessionIds = (await Promise.all(sessionIds.map(async id => {
+                try { return await browserCanUseSession(browserScope, id) ? id : null; } catch { return null; }
+              }))).filter(Boolean);
+            }
+            setWatchWindows(ws, sessionIds);
+            return reply(true, "ok");
+          }
           if (slot === "thread") {
             if (!setWatchThread(ws, channelId, threadId)) return reply(true, "ok");
             for (const id of botHost?.threadSessions?.(channelId, threadId) ?? []) browserUnifyWs.snapshot(ws, id);

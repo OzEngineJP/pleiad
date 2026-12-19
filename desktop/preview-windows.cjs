@@ -352,28 +352,37 @@ function createPreviewWindows(deps) {
     return { tab, view };
   }
 
-  // ---- 窓のタブの会話。主の画面がサーバーの windows の枠（watchSession の slot: 'windows'）に宣言する ----
-  // 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は開けるようにする。
-  // 数えるのは主の画面が開いたタブだけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡り、そのホストの会話なので）
-  let sessionsSent = '[]', sessionsQueued = false;
-  function tabSessions() {
+  // ---- 窓のタブの会話。タブを開いた画面ごとに、サーバーの windows の枠（watchSession の slot: 'windows'）へ宣言してもらう ----
+  // 窓の中のページの頼み（pageOpen など）は、そのタブを開いた画面の接続から届く。その画面が別の会話へ移っても、窓のタブの会話は開けるようにする。
+  // 一覧は持ち主ごとに分ける。主の画面や別のつなぎ先の画面が開いたタブの会話は、ほかの画面へ渡さない
+  const sessionsSent = new Map();   // 持ち主 -> 最後に知らせた一覧の JSON
+  let sessionsQueued = false;
+  function tabSessions(owner = MAIN) {
     const ids = new Set();
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;
-      for (const tab of entry.tabs) if (ownerOfTab(tab) === MAIN && typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
+      for (const tab of entry.tabs) if (ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
     }
     return [...ids].sort();
   }
-  /** タブの出し入れ・窓を閉じた後に、一覧が変わっていれば主の画面へ知らせる。窓から窓へ移す途中の出し入れは 1 回にまとめる */
+  /** タブの出し入れ・窓を閉じた後に、一覧が変わっていれば持ち主の画面へ知らせる。窓から窓へ移す途中の出し入れは 1 回にまとめる */
   function sessionsChanged() {
     if (sessionsQueued) return;
     sessionsQueued = true;
     queueMicrotask(() => {
       sessionsQueued = false;
-      const list = tabSessions(), key = JSON.stringify(list);
-      if (key === sessionsSent) return;
-      sessionsSent = key;
-      main()?.webContents.send('pleiad:preview-sessions', list);
+      const owners = new Set([...sessionsSent.keys(), MAIN]);
+      for (const entry of entries.values()) {
+        if (!alive(entry)) continue;
+        for (const tab of entry.tabs) owners.add(ownerOfTab(tab));
+      }
+      for (const owner of owners) {
+        if (!isOwnerKey(owner)) continue;
+        const list = tabSessions(owner), key = JSON.stringify(list);
+        if (sessionsSent.get(owner) === key || (!sessionsSent.has(owner) && key === '[]')) continue;
+        sessionsSent.set(owner, key);
+        sendOwner(owner, 'pleiad:preview-sessions', list);
+      }
     });
   }
   /** 画面（iframe）から、読み直しても戻したい状態を取る。応えなければ空 */
@@ -797,9 +806,12 @@ function createPreviewWindows(deps) {
       }
       return ids;
     });
-    // 主の画面が立ち上がった・つなぎ直した: 主の画面が開いた窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）。
-    // つなぎ先の画面には返さない
-    ipcMain.handle('pleiad:preview-sessions', event => ownerOf(event) === MAIN ? tabSessions() : []);
+    // 画面が立ち上がった・つなぎ直した: その画面が開いた窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）。
+    // 主の画面・ほかのつなぎ先の画面が開いたタブの会話は返さない
+    ipcMain.handle('pleiad:preview-sessions', event => {
+      const owner = ownerOf(event);
+      return owner ? tabSessions(owner) : [];
+    });
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);
       const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);

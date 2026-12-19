@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { createBrowserUnifyWs, BROWSER_UNIFY_COMMANDS } from '../../core/browser-unify-ws.mjs';
 import { COMMANDS } from '../../core/protocol.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { addressCrumbs } from '../../web/address-bar.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
@@ -358,7 +359,11 @@ export default async function(t) {
     }
     ws.close(); t.ok('relay subscription can be removed', emit === null);
     {
-      const server = await startServer({dataDir:path.join(root, 'server'), env:{PLEIAD_BACKENDS:'fake'}});
+      const browserHandleFile = path.join(root, 'browser-handle');
+      const server = await startServer({dataDir:path.join(root, 'server'), env:{
+        PLEIAD_BACKENDS:'fake', PLEIAD_CLOUD_TENANT_ID:'11111111-1111-4111-8111-111111111111',
+        TEST_BROWSER_HANDLE:browserHandleFile, TEST_BROWSER_SCOPE:JSON.stringify({ workspaceKind:'personal' }),
+      }, entry:path.join(ROOT, 'tests/lib/cloud-browser-server.mjs')});
       let screen;
       try {
         screen = await open(server);
@@ -438,6 +443,22 @@ export default async function(t) {
         t.ok('実サーバー: windows の枠（プレビューの窓のタブの会話）は開ける。主の枠は替わらず、別の接続は開けず、枠を空にすれば戻る',
           declared === 'ok' && viaWindows === 'ok' && childViaWindows === 'ok' && mainStill === 'ok' && strangerOpen === 'INVALID' && cleared === 'INVALID' && mainAfterClear === 'ok',
           JSON.stringify({ declared, viaWindows, childViaWindows, mainStill, strangerOpen, cleared, mainAfterClear }));
+        // つなぎ先の画面と同じ、範囲の絞られていないブラウザー接続でも同じ再現を確かめる。windows の枠を宣言できれば、
+        // その接続が別の会話へ移った後でも前の会話の窓のタブから開ける
+        const remoteScreen = await open({ port:server.port, token:server.token,
+          headers:{ [BROWSER_SCOPE_HEADER]: await fs.readFile(browserHandleFile, 'utf8') } });
+        try {
+          await remoteScreen.cmd('watchSession', { sessionId:other });
+          const remoteMoved = await openAs(remoteScreen, parent);
+          const remoteDeclared = await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[parent] }).then(value => value, e => e.code ?? String(e.message));
+          const remoteViaWindows = await openAs(remoteScreen, parent);
+          const remoteMainStill = await openAs(remoteScreen, other);
+          await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[] }).catch(() => {});
+          const remoteCleared = await openAs(remoteScreen, parent);
+          t.ok('実サーバー: 範囲 remote のブラウザー接続（つなぎ先の画面）も windows の枠を宣言でき、会話を移った後の窓のタブが開ける',
+            remoteScreen.ready.browserAccess === 'remote' && remoteMoved === 'INVALID' && remoteDeclared === 'ok' && remoteViaWindows === 'ok' && remoteMainStill === 'ok' && remoteCleared === 'INVALID',
+            JSON.stringify({ access:remoteScreen.ready.browserAccess, remoteMoved, remoteDeclared, remoteViaWindows, remoteMainStill, remoteCleared }));
+        } finally { remoteScreen.close(); }
       } finally { screen?.close(); await server.stop(); }
     }
   } finally { ws?.close(); await fs.rm(root, { recursive:true, force:true }); }

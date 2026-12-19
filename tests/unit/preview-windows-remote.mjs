@@ -683,16 +683,20 @@ export default async function(t) {
     t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す。ドロップ先の順も見た目と同じ（Windows は親子のまま）', true);
   }
 
-  // ---- windows の枠の一覧は、主の画面が開いたタブの会話だけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡る） ----
+  // ---- windows の枠の一覧は、タブを開いた画面ごと。ほかの画面が開いたタブの会話は渡さない ----
   {
     const s = setup();
-    const r1 = s.addRemote('h1');
+    const r1 = s.addRemote('h1'), r2 = s.addRemote('h2', { y: 700 });
     await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true });
+    await s.invoke(r2, 'pleiad:preview-open', { tabs: [{ url: page('h2', 'file', 's2'), title: 'b.md', sessionId: 's2' }], pinned: true });
     await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }] });
     await tick();
-    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-sessions'), ['m1'], '主の画面が開いたタブの会話だけを返す');
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-sessions'), ['m1'], '主の画面には主の画面が開いたタブの会話だけを返す');
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-sessions'), ['s1'], 'つなぎ先の画面にはその画面が開いたタブの会話だけを返す');
+    assert.deepEqual(await s.invoke(r2, 'pleiad:preview-sessions'), ['s2'], '別のつなぎ先の画面には別の一覧を返す');
     assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-sessions').at(-1), ['m1'], '主の画面への知らせにも、つなぎ先の画面が開いたタブの会話は入れない');
-    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-sessions'), [], 'つなぎ先の画面には返さない');
-    t.ok('windows の枠の一覧は主の画面が開いたタブの会話だけ。つなぎ先の画面には返さない', true);
+    assert.deepEqual(s.sentOf(r1, 'pleiad:preview-sessions').at(-1), ['s1'], 'つなぎ先の画面への知らせにも、ほかの画面のタブの会話は入れない');
+    assert.deepEqual(s.sentOf(r2, 'pleiad:preview-sessions').at(-1), ['s2'], '別のつなぎ先の画面への知らせも分ける');
+    t.ok('windows の枠の一覧はタブを開いた画面ごとに届き、主の画面・別のつなぎ先の画面の会話は届かない', true);
   }
 }
