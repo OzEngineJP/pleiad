@@ -17,6 +17,6 @@ Codex のネイティブの形式 `visualize{"path":"<absolute-path>/compa
 
 HTML の断片にはスタイルとスクリプトを含められる。JavaScript・SVG・canvas・スライダー・ボタン・その場のイベント処理は、隔離された iframe の中で動く。
 
-ホストは、Pleiad の設定のテーマ（ライト・ダーク）に合わせて切り替わる基本のスタイル、共通の `.card`・`.btn` とレイアウトのクラス、可視化用の CSS 変数（`--foreground`、`--background`、`--muted`、`--muted-foreground`、`--border`、`--card`、`--popover`、`--popover-foreground`、`--primary`、`--primary-foreground`、`--viz-series-1` から `--viz-series-6`）を用意している。表示の色はこの文書の配色に合わせる: 文字・背景・枠線・グラフの系列の色を決め打ち（白背景に暗い文字、明るいパステルなど）で書かず、必ずこれらの変数から取る。変数に無い色が要るときは `light-dark(<ライトの色>, <ダークの色>)` で両テーマの色を書き分け、どちらのテーマでも読める対比を保つ。
+ホストは、Pleiad の設定のテーマ（ライト・ダーク）に合わせて切り替わる基本のスタイル、共通の `.card`・`.btn` とレイアウトのクラス、可視化用の CSS 変数（`--foreground`、`--background`、`--muted`、`--muted-foreground`、`--border`、`--card`、`--popover`、`--popover-foreground`、`--primary`、`--primary-foreground`、`--viz-series-1` から `--viz-series-6`）を用意している。表示の色はこの文書の配色に合わせる: 文字・背景・枠線・グラフの系列の色を決め打ち（白背景に暗い文字、明るいパステルなど）で書かず、これらの変数から取る。変数に無い色が要るときは `light-dark(<ライトの色>, <ダークの色>)` で両テーマの色を書き分け、どちらのテーマでも読める対比を保つ。
 
 画像・スクリプト・スタイル・フォント・fetch/XHR・入れ子のフレーム・メディア・worker は HTTPS から読み込める。インラインのデータと data URI の画像も使える。フォームと親のアプリへのアクセスは使えず、相対パスの資源は意図したとおりに解決しないことがある。ストレージ、`window.openai`、注釈、Codex の `Tweak` は、Pleiad の可視化で利用できることが保証されていない。HTTP/HTTPS のリンクは表示の外で開き、`#` のリンクは表示内で動く。可視化から HTTPS のリクエストを送信できる。送信先によっては外部のデータを変更できる。表示が読み込む先とデータを送る先は、描画結果だけからは利用者に分からない。HTML か応答に書かれた先が、会話に残る説明になる。
