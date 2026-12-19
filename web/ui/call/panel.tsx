@@ -21,7 +21,7 @@ function TaskCard({ row, dispatch }: { row: TranscriptRow; dispatch: Dispatch })
   const target = task.target;
   return <div className="cv-task" data-status={task.status}>
     <span className="cv-task-ic"><TaskIcon status={task.status} /></span>
-    <span className="cv-task-b"><b>{task.title}</b><span>{taskStatus(task.status)}</span></span>
+    <span className="cv-task-b">{task.title && <b>{task.title}</b>}<span>{taskStatus(task.status)}</span></span>
     {target && <Button className="cv-pill cv-sm" onClick={() => send(dispatch, 'openTask', target)}>
       {t('channels:call.v2.task.openThread')}</Button>}
   </div>;

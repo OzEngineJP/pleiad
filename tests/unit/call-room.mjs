@@ -175,13 +175,16 @@ async function testRoomsV2(t) {
   const history = await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
   t.ok('ゲストの入室・再取得では過去の発言も作業の札も返さない',
     !('rows' in invited) && history.rows.length === 0);
-  rooms.publishRow({ callId: a.callId, row: { ...work, rev: 2, task: { ...task, status: 'working' } } });
+  rooms.publishRow({ callId: a.callId, row: { ...work, rev: 2, task: { ...task, status: 'done' } } });
   const guestEvent = conns.of(invited.self).at(-1);
   const memberEvent = conns.of(a.self).at(-1);
-  t.ok('同じ連番と版でゲストだけ投稿先を伏せる', memberEvent.row.task.target.postId === 'post'
+  t.ok('ゲスト入室前の依頼が入室後に終わると、ゲストには状態だけ伝える', memberEvent.row.task.target.postId === 'post'
     && guestEvent.seq === memberEvent.seq && guestEvent.row.rev === memberEvent.row.rev
-    && guestEvent.row.task.title === task.title && guestEvent.row.task.status === 'working'
+    && memberEvent.row.task.title === task.title && !guestEvent.row.task.title && guestEvent.row.task.status === 'done'
     && !('target' in guestEvent.row.task));
+  rooms.publishRow({ callId: a.callId, row: { ...work, id: 'shared' }, shareWithGuests: true });
+  const shared = conns.of(invited.self).at(-1).row.task;
+  t.ok('ゲスト同席中の依頼は題名も共有し投稿先は伏せる', shared.title === task.title && !('target' in shared));
   await run('call.leave', actor(9), guestRef);
   t.ok('ゲスト退出後は新しい返答だけにスレッドの共有を許す',
     access.aborted && rooms.threadAccess(a.callId)?.aborted === false);

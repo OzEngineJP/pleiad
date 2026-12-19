@@ -316,7 +316,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         ...(task.postId ? { target: { channelId: task.channelId, threadId: task.threadId ?? null, postId: task.postId } } : {}),
       },
     };
-    transcript.task({ callId: c.callId, row });
+    transcript.task({ callId: c.callId, row, shareWithGuests: task.shareWithGuests });
   }
 
   async function delegateTask(c, member, row, task, actorProofRef, guest) {
@@ -510,7 +510,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         const signal = AbortSignal.any([member.controller.signal, current.signal, access]);
         member.current = current;
         try {
-          await speak(c, member, ++c.turn, { text: summary, signal });
+          await speak(c, member, ++c.turn, { text: summary, signal, access });
           if (!signal.aborted) {
             member.view.status = 'listening';
             announce(c.callId);
@@ -538,7 +538,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     void drainTaskSummaries(c);
   }
 
-  async function speak(c, member, turnId, { text, stream, signal }) {
+  async function speak(c, member, turnId, { text, stream, signal, access }) {
     const { callId } = c;
     const { botId } = member.view;
     const id = createHash('sha256').update(JSON.stringify([callId, botId, turnId])).digest('hex');
@@ -547,13 +547,13 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     function played(sentence) {
       reply ??= { id, speaker, at: Math.max(0, now() - c.startedAt), text: '', rev: 0 };
       reply.text += (/[.!?]$/.test(reply.text) ? ' ' : '') + sentence;
-      transcript.botPartial({ callId, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
+      transcript.botPartial({ callId, shareWithGuests: !access, row: { ...reply, rev: ++reply.rev, phase: 'partial' } });
     }
     function finish() {
       if (!reply) return;
       const final = { ...reply, ...(signal.aborted ? { interrupted: true } : {}), rev: reply.rev + 1, phase: 'final' };
       reply = null;
-      if (transcript.botFinal({ callId, row: final })) {
+      if (transcript.botFinal({ callId, shareWithGuests: !access, row: final })) {
         for (const listener of c.members.values()) if (!listener.inactive) remember(listener, final);
       }
     }
@@ -628,7 +628,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       failure = 'tts';
       // 印の前の文はふつうに話す（印そのものは話さず、書き起こしにも残さない）。
       const spokeBeforeTask = !!prepared.stream;
-      if (prepared.stream) await speak(c, member, turnId, { stream: prepared.stream, signal });
+      if (prepared.stream) await speak(c, member, turnId, { stream: prepared.stream, signal, access });
       if (signal.aborted) return;
       const found = await prepared.task().catch(error => {
         if (!signal.aborted) replyFailed(member, route, error);
@@ -638,7 +638,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       if (found) {
         if (c.claimed.has(row.id)) return state('listening');
         c.claimed.add(row.id);
-        const task = { id: `call-task-${turnId}`, botId, member, title: found.title, status: 'accepted', rev: 0 };
+        const task = { id: `call-task-${turnId}`, botId, member, title: found.title, shareWithGuests: !access, status: 'accepted', rev: 0 };
         let failed = false;
         try {
           await delegateTask(c, member, row, task, actorProofRef, guest);
@@ -650,7 +650,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         if (signal.aborted) return;
         // 受け付けの一言は、印の前に話した文がなく、結果より先に読めたときだけ読む。
         const line = failed ? t('channels:call.v2.task.handoffFailed') : (task.finished || spokeBeforeTask ? '' : found.text || t('channels:call.v2.task.acceptedSpoken'));
-        if (line) await speak(c, member, prepared.stream ? ++c.turn : turnId, { text: line, signal });
+        if (line) await speak(c, member, prepared.stream ? ++c.turn : turnId, { text: line, signal, access });
       }
       state('listening');
     } catch { state('error', failure); }

@@ -125,7 +125,7 @@ export default async function (t) {
           }
         },
       },
-      transcript: { task: ({ row }) => rows.push(row), botPartial() {}, botFinal({ row }) { botRows.push(row); return true; } },
+      transcript: { task: ({ row, shareWithGuests }) => rows.push({ ...row, shareWithGuests }), botPartial() {}, botFinal({ row }) { botRows.push(row); return true; } },
     });
     const actor = { connId: 'a', workspaceId: null };
     await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
@@ -275,6 +275,12 @@ export default async function (t) {
       await say('Guest arrives');
       t.ok('ゲストが入ったら生成中の返事も止める', events.length === prior);
       access = null;
+      host.callTaskState(['item' + count], 'done', 'Private result.');
+      t.ok('ゲスト参加前の依頼は完了時も題名を共有しない',
+        rows.at(-1).task.status === 'done' && rows.at(-1).shareWithGuests === false);
+      await say('Shared Another');
+      t.ok('ゲスト同席中の依頼は題名を共有する',
+        rows.at(-1).task.title === 'Check logs' && rows.at(-1).shareWithGuests === true);
       await say('Ask Quiet');
       t.ok('同席者にゲストがいればメンバーの質問にもスレッドの内容を使わない',
         !/Friday deadline|Both finished|Quick\./.test(prompts.at(-1)));

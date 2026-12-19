@@ -41,7 +41,7 @@ export const VoiceHello = obj({ t: lit('hello'), target: z.union([
 const speaker = obj({ kind: z.enum(['person', 'bot']), id, ...face });
 export const TaskTarget = obj({ channelId: id, threadId: id.nullable(), postId: id });
 export const Task = obj({
-  title: z.string().min(1).max(500), status: z.enum(['accepted', 'working', 'done', 'failed']),
+  title: z.string().min(1).max(500).optional(), status: z.enum(['accepted', 'working', 'done', 'failed']),
   target: TaskTarget.optional(),
 });
 export const Row = obj({ id, rev: n, at: n, speaker, text: z.string(), interrupted: z.literal(true).optional(), phase: z.enum(['partial', 'final']), task: Task.optional() });
