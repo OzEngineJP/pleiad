@@ -90,15 +90,19 @@ export function commentsRemoveFile(scope: string, file: string) {
 }
 /** 送ったら呼ぶ */
 export function commentsClear(scope: string) { commentsSet(scope, []); focus.delete(scope); }
+/** 縮み絵は表示用で、送信中に届くことがある。コメントの編集には数えない。 */
+function commentVersion({ thumb: _thumb, ...content }: PvComment) {
+  return JSON.stringify(content);
+}
 /** 別の窓から届く同じ版も判別できるよう、識別子を含む中身を控える。 */
 export function commentsSnapshot(scope: string) {
-  return new Set(commentsGet(scope).map(comment => JSON.stringify(comment)));
+  return new Set(commentsGet(scope).map(commentVersion));
 }
 /** 送信中に追加・編集したコメントは残す。 */
 export function commentsRemoveSent(scope: string, sent: ReadonlySet<string>) {
   if (!sent.size) return;
   const list = commentsGet(scope);
-  const next = list.filter(comment => !sent.has(JSON.stringify(comment)));
+  const next = list.filter(comment => !sent.has(commentVersion(comment)));
   if (next.length === list.length) return;
   const focused = focus.get(scope);
   if (focused && !next.some(comment => comment.id === focused)) focus.delete(scope);

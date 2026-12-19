@@ -278,6 +278,20 @@ test('child: keep a comment edited during delivery, clearing only the unchanged 
   }
 });
 
+test('child: clear a sent comment when only its thumbnail arrives during delivery', async () => {
+  const scope = 'child-1';
+  const m = mountWorkComposer({ accept: async () => { commentUpdate(scope, 'point', { thumb: 'data:image/png;base64,AA==' }); } });
+  try {
+    m.show(scope);
+    commentAdd(scope, comment({ id: 'point' }));
+    await m.submit();
+    expect(commentsGet(scope)).toHaveLength(0);
+  } finally {
+    m.composer.destroy();
+    commentsClear(scope);
+  }
+});
+
 test('child: comments alone can be sent, and stay when sending fails', async () => {
   const scope = 'child-1';
   commentsClear(scope);
