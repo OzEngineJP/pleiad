@@ -380,9 +380,10 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   const dropChild = pageId => ({ when: doc => hasChildPageBlock(doc, pageId), change: doc => removeChildPageBlocks(doc, pageId) });
   const placeChild = (pageId, where) => ({ when: doc => !hasChildPageBlock(doc, pageId), change: doc => addChildPageBlock(doc, pageId, where) });
   const dropped = app.deletedLinks ?? new Map();
-  const linkKey = async deletionId => {
+  const linkKeys = async deletionId => {
     const { scope } = await app.loadScope();
-    return JSON.stringify([scope.tenantId, scope.workspaceId, deletionId]);
+    const prefix = [scope.tenantId, scope.workspaceId];
+    return { index: JSON.stringify(prefix), key: JSON.stringify([...prefix, deletionId]) };
   };
   // 本文のブロックで見せるのは、ふつうのページだけ（行・データベース・ページの中のデータベースは見せない）
   const shownAsBlock = page => page.kind === 'page' && !page.inline;
@@ -411,7 +412,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     const page = await context.pageOf(id).catch(() => undefined);
     const result = await context.send('deletePage', { id, ifRevision, ...(requestId && { requestId }) });
     if (page?.parentId && page.kind !== 'row' && result?.deletionId) {
-      const key = await linkKey(result.deletionId);
+      const { key } = await linkKeys(result.deletionId);
       await editBody(page.parentId, {
         when: doc => hasChildPageBlock(doc, id),
         change(doc) {
@@ -424,18 +425,52 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return result;
   }
 
+  // Index only restorations in progress. The server rejects links to pages still in the trash.
+  function forgetLink(index, key) {
+    const remaining = (dropped.get(index) ?? []).filter(item => item !== key);
+    if (remaining.length) dropped.set(index, remaining);
+    else dropped.delete(index);
+    dropped.delete(key);
+  }
+
+  const syncing = new Map();
+  async function finishLink(index, key, link, page, context) {
+    if (syncing.has(key)) return syncing.get(key);
+    if (page.parentId !== link.parentId) return forgetLink(index, key);
+    const place = placeChild(link.pageId, { at: link.index, blockId: link.blockId });
+    const sync = editBody(link.parentId, { ...place, required: true }, context)
+      .then(() => forgetLink(index, key)).finally(() => syncing.delete(key));
+    syncing.set(key, sync);
+    return sync;
+  }
+
+  async function listPages(input, context) {
+    const pages = await context.send('listPages', input);
+    if (!input.all) return pages;
+    const { index } = await linkKeys();
+    const pending = dropped.get(index);
+    if (!Array.isArray(pending)) return pages;
+    for (const key of pending) {
+      const link = dropped.get(key);
+      const page = link && pages.find(item => item.id === link.pageId);
+      if (!page) continue;
+      // Never block the tree on a failed sync. The next reload will retry it.
+      try { await finishLink(index, key, link, page, context); } catch { /* keep pending */ }
+    }
+    return pages;
+  }
+
   async function restorePage({ deletionId }, context) {
-    const key = await linkKey(deletionId);
+    const { index, key } = await linkKeys(deletionId);
     const link = dropped.get(key);
     if (!link) return context.send('restorePage', { deletionId });
+    const pending = dropped.get(index) ?? [];
+    if (!pending.includes(key)) dropped.set(index, [...pending, key]);
     // The server consumes the deletion on restore. After an interrupted sync, only the parent is left to repair.
     const existing = await context.pageOf(link.pageId).catch(() => undefined);
     const result = existing ? { restored: true, pageIds: link.pageIds, page: existing } : await context.send('restorePage', { deletionId });
     const restored = result.page ?? await context.pageOf(link.pageId);
-    if (restored.parentId === link.parentId) {
-      await editBody(link.parentId, { ...placeChild(link.pageId, { at: link.index, blockId: link.blockId }), required: true }, context);
-    }
-    dropped.delete(key);
+    await finishLink(index, key, link, restored, context);
     return result;
   }
 
@@ -601,14 +636,14 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     deletePage: bound(deletePage),
     restorePage: bound(restorePage),
     purgeTrash: bound(async ({ deletionId }, { send }) => {
-      const key = await linkKey(deletionId);
+      const { index, key } = await linkKeys(deletionId);
       const result = await send('purgeTrash', { deletionId });
-      dropped.delete(key);
+      forgetLink(index, key);
       return result;
     }),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
     // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）
-    listComments: bound(listComments), listDatabases: bound(listDatabases),
+    listPages: bound(listPages), listComments: bound(listComments), listDatabases: bound(listDatabases),
   };
 }
 

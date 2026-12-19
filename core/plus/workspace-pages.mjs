@@ -259,7 +259,7 @@ export function createPlusWorkspacePages({ session, dataDir, selection = createW
   const operations = {
     capabilities, workspaces, selectWorkspace, createWorkspace, pageSync, pageSyncScope,
     // 読む（ブラウザー版と同じ読み手）
-    listPages: input => read('listPages', input), getPage: input => read('getPage', input),
+    getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
     listPeople: input => read('listPeople', input), listTrash: input => read('listTrash', input),

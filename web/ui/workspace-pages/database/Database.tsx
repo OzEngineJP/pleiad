@@ -347,11 +347,11 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     await saveView({ ...view, settings: { ...view.settings, sorts: [{ propertyId: property.id, direction }] } });
   }
   const latestRestore = useRef(restoreColumn);
+  const restoringColumn = useRef(false);
   useEffect(() => { latestRestore.current = restoreColumn; });
   async function restoreColumn() {
     const deleted = deletedColumn.current;
-    if (!deleted) return;
-    deletedColumn.current = null;
+    if (!deleted || restoringColumn.current) return;
     if (database.properties.some(item => item.id === deleted.property.id)) return;
     const properties = [...database.properties];
     properties.splice(Math.min(deleted.propertyIndex, properties.length), 0, deleted.property);
@@ -360,8 +360,13 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       const before = byId.get(item.id);
       return before ? { ...item, settings: restoreColumnSettings(item.settings, before.settings, deleted.property.id) } : item;
     });
-    try { await saveDefinition(properties, views); }
-    catch (error) { setFailure(errorMessage(error)); }
+    restoringColumn.current = true;
+    setFailure('');
+    try {
+      await saveDefinition(properties, views);
+      if (deletedColumn.current === deleted) deletedColumn.current = null;
+    } catch (error) { setFailure(errorMessage(error)); }
+    finally { restoringColumn.current = false; }
   }
   async function removeColumn(property: Property) {
     const snapshot = { property, propertyIndex: database.properties.findIndex(item => item.id === property.id), views: database.views };

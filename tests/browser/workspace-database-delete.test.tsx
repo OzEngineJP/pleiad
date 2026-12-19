@@ -108,7 +108,7 @@ function table() {
   });
   const mount = () => render(<DatabasePage databaseId="db" client={{ request }} />);
   const header = async (name: string) => fireEvent.click((await screen.findByRole('columnheader', { name })).querySelector('.workspace-db-column')!);
-  return { mount, header, current: () => database };
+  return { mount, header, current: () => database, request };
 }
 
 test('separate tabs can collapse different groups', async () => {
@@ -134,6 +134,20 @@ test('undoing column deletion keeps a later sort on another column', async () =>
   fireEvent.keyDown(document, { ctrlKey: true, key: 'z' });
   await vi.waitFor(() => expect(current().revision).toBe(4));
   expect(current().views[0].settings.sorts).toEqual([{ propertyId: 'status', direction: 'asc' }]);
+});
+
+test('undo remains available after a failed column restore', async () => {
+  const { mount, header, current, request } = table();
+  mount();
+  await header('Memo');
+  fireEvent.click(await screen.findByText('workspacePages.actions.delete'));
+  await screen.findByRole('columnheader', { name: 'Status' });
+  await vi.waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Memo' })).toBeNull());
+  request.mockRejectedValueOnce(new Error('restore failed'));
+  fireEvent.keyDown(document, { ctrlKey: true, key: 'z' });
+  await screen.findByText('restore failed');
+  fireEvent.keyDown(document, { ctrlKey: true, key: 'z' });
+  await vi.waitFor(() => expect(current().properties.length).toBe(2));
 });
 
 test('changing kind from the header opens the editor before saving', async () => {

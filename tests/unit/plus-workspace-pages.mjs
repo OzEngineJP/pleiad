@@ -202,9 +202,14 @@ async function workspaceSwitchTests(t) {
     pages = relay();
     failing.add('/v1/workspace-page-sync/authorize');
     t.ok('親の同期失敗を成功扱いにしない', !!await code(pages.run('restorePage', { deletionId: trashed.deletionId })));
+    pages = relay();
+    const reloadTree = () => pages.run('listPages', { all: true, showInternal: true });
+    t.ok('親の同期が失敗し続けても子は一覧に戻り、ごみ箱には残らない',
+      (await reloadTree()).some(page => page.id === topChild.id)
+      && !(await pages.run('listTrash', {})).some(entry => entry.pageIds.includes(topChild.id)));
     failing.delete('/v1/workspace-page-sync/authorize');
     pages = relay();
-    await pages.run('restorePage', { deletionId: trashed.deletionId });
+    await reloadTree();
     t.ok('中継の再起動後でも親の同じ位置に同じブロックが戻る',
       (await pages.run('getPage', { id: orgPage.id })).blocks[0]?.attrs.blockId === afterBoth.blocks[0].attrs.blockId);
     const readBack = await invoke('get', { workspaceId: acme.tenantId, action: { operation: 'getPage', id: child.id } });

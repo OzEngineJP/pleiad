@@ -498,22 +498,21 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       ensurePropertyTrash();
       const trash = query('SELECT property FROM workspace_property_trash WHERE database_id = ? AND property_id = ?').get(id, property.id);
       const pair = trash && decode(trash.property).removedPair;
-      if (pair && pair.property.id === property.pairedPropertyId && pair.databaseId === property.databaseId) {
-        conflict(!other.properties.some(p => p.name === pair.property.name), 'Paired column name already used');
-        other.properties.splice(pair.index, 0, pair.property);
+      const restoring = pair && pair.property.id === property.pairedPropertyId && pair.databaseId === property.databaseId;
+      const { pairedName } = input.find(p => p.id === property.id);
+      requireValue(pairedName === undefined || (isText(pairedName) && pairedName.trim()), 'Invalid paired relation name');
+      const base = restoring ? pair.property.name : pairedName?.trim() || page(id).title.trim() || 'Related';
+      let name = base;
+      for (let n = 2; other.properties.some(p => p.name === name); n++) name = base + ' ' + n;
+      if (restoring) {
+        other.properties.splice(pair.index, 0, { ...pair.property, name });
         other.views = other.views.map(view => {
           const before = pair.views.find(item => item.id === view.id);
           return before ? { ...view, settings: restoreColumnSettings(view.settings, before.settings, pair.property.id) } : view;
         });
-        pairing.added.push({ databaseId: id, propertyId: property.id, targetDatabaseId: property.databaseId, targetPropertyId: property.pairedPropertyId });
-        continue;
+      } else {
+        other.properties.push({ id: property.pairedPropertyId, name, kind: 'relation', databaseId: id, multiple: true, pairedPropertyId: property.id });
       }
-      const { pairedName } = input.find(p => p.id === property.id);
-      requireValue(pairedName === undefined || (isText(pairedName) && pairedName.trim()), 'Invalid paired relation name');
-      const base = pairedName?.trim() || page(id).title.trim() || 'Related';
-      let name = base;
-      for (let n = 2; other.properties.some(p => p.name === name); n++) name = base + ' ' + n;
-      other.properties.push({ id: property.pairedPropertyId, name, kind: 'relation', databaseId: id, multiple: true, pairedPropertyId: property.id });
       pairing.added.push({ databaseId: id, propertyId: property.id, targetDatabaseId: property.databaseId, targetPropertyId: property.pairedPropertyId });
     }
     return { drafts, pairing };

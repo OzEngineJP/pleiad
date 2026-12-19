@@ -174,8 +174,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     read: (operation, input, options) => requestWorkspace(operation, input, options),
     identity,
   }) : {};
-  /** Operations whose assembly (and error names) the desktop relay shares: the writes, and the two reads the writes depend on. */
-  const shared = new Set([...writeOperations, 'listComments', 'listDatabases']);
+  /** Operations whose assembly and error names the desktop relay shares. */
+  const shared = new Set([...writeOperations, 'listPages', 'listComments', 'listDatabases']);
 
   /**
    * @param {string} operation

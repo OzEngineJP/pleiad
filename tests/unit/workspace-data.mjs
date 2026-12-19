@@ -779,6 +779,16 @@ function newKindTests(t, dir) {
     const recovered = s.getDatabase({ id: targetDb.id });
     t.ok('列の復元で相手側の名前と列幅も戻る', recovered.properties.find(p => p.id === reverse)?.name === '依頼元'
       && recovered.views[0].settings.columnWidths?.[reverse] === 234);
+    s.saveDatabase({ ...sourceDb, properties: [], ifRevision: s.getDatabase({ id: sourceDb.id }).revision });
+    const unpaired = s.getDatabase({ id: targetDb.id });
+    const taken = { id: uuid(), name: '依頼元', kind: 'text' };
+    s.saveDatabase({ ...unpaired, properties: [...unpaired.properties, taken], ifRevision: unpaired.revision });
+    s.saveDatabase({ ...sourceDb, ifRevision: s.getDatabase({ id: sourceDb.id }).revision });
+    const renamed = s.getDatabase({ id: targetDb.id });
+    t.ok('相手側で同名の列ができたら復元する列だけに番号を付ける',
+      renamed.properties.find(p => p.id === reverse)?.name === '依頼元 2'
+      && renamed.properties.find(p => p.id === taken.id)?.name === '依頼元'
+      && renamed.views[0].settings.columnWidths?.[reverse] === 234);
 
     // A two-way relation: Projects.Tasks ↔ Tasks.Project (made on the other side by naming pairedPropertyId).
     const link = uuid(), back = uuid();
