@@ -194,10 +194,10 @@ const transientCredentialStoreError = (error) => {
 };
 
 /** Read credentials, retrying only transient SQLite storage errors. Unreadable stores still contribute nothing. */
-export async function readAccountAuthWithRetry(account = null, { delays = CREDENTIAL_STORE_RETRY_DELAYS, sleep = delay, read = readAccountAuth } = {}) {
+export async function readAccountAuthWithRetry(account = null, { delays = CREDENTIAL_STORE_RETRY_DELAYS, sleep = delay } = {}) {
   for (let attempt = 0; ; attempt++) {
     let storeError = null;
-    const auth = read(account, { onError: (error) => { storeError ??= error; } });
+    const auth = readAccountAuth(account, { onError: (error) => { storeError ??= error; } });
     if (!storeError || !transientCredentialStoreError(storeError) || attempt >= delays.length) return auth;
     await sleep(delays[attempt]);
   }
