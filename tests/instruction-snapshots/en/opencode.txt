@@ -8,10 +8,10 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → browser → computer* → control → secrets* → shell（指示 約 2544 トークン）
+- normal: context → visualize → agents → browser → computer* → control → secrets* → shell（指示 約 2650 トークン）
 - child: context → agents → browser → computer* → secrets* → shell（指示 約 1561 トークン）
-- bot: context → visualize → agents → browser → computer* → control → secrets* → shell → bot（指示 約 3350 トークン）
-- routine: context → visualize → agents → browser → computer* → control → secrets* → shell → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 3333 トークン）
+- bot: context → visualize → agents → browser → computer* → control → secrets* → shell → bot（指示 約 3456 トークン）
+- routine: context → visualize → agents → browser → computer* → control → secrets* → shell → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 3439 トークン）
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
