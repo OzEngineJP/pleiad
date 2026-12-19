@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../lib/source-read-guard.cjs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createDictation } from '../../web/voice/dictation.mjs';
 import { setupSendMenu } from '../../web/send-menu.mjs';
