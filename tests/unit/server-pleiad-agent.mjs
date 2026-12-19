@@ -24,7 +24,8 @@ export default async function (t) {
   const desktopDir = path.join(scratch, 'desktop');
   const clockFile = path.join(scratch, 'routine-clock');
   const minute = 60_000;
-  const routineStart = Math.floor(Date.now() / minute) * minute + 30_000;
+  // PC の再起動で実時計に戻すと、新しい依頼が bot の有効化より古くなる条件を作る。
+  const routineStart = Math.floor(Date.now() / minute) * minute + 2 * minute + 30_000;
   const setClock = now => fs.writeFile(clockFile, String(now));
   const packagedRoot = process.env.PLEIAD_TEST_PACKAGED_APP;
   const serverEntry = packagedRoot ? { entry: path.join(packagedRoot, 'core', 'server.mjs') } : {};
@@ -82,11 +83,14 @@ export default async function (t) {
     PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
     PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),
   } };
-  const workspaceOptions = { ...serverEntry, dataDir: desktopDir, env: {
-    ...options.env,
-    PLEIAD_WORKTREES: 'on', PLEIAD_COMPUTER_DRIVER: 'fake',
+  // bot の有効化時刻と受信箱の登録時刻にも使う。PC に切り替えた後も同じ時計を引き継ぐ。
+  const clockEnv = {
     TEST_ROUTINES_CLOCK: clockFile,
     NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
+  };
+  const workspaceOptions = { ...serverEntry, dataDir: desktopDir, env: {
+    ...options.env, ...clockEnv,
+    PLEIAD_WORKTREES: 'on', PLEIAD_COMPUTER_DRIVER: 'fake',
   } };
   let server, client, chrome;
   async function waitForCard(sessionId, kind, from) {
@@ -609,7 +613,7 @@ export default async function (t) {
     const oldBot = saved.bots.find(b => b.id === bot.id);
     oldBot.routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] } };
     await fs.writeFile(botsFile, JSON.stringify(saved));
-    server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
+    server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, ...clockEnv, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
     client = await open(server);
     const fallbackPost = await hostOp('channels.post', { channelId: channel.id, text: '@Owl PC fallback' });
     const fallbackReply = await waitForReply(fallbackPost);
