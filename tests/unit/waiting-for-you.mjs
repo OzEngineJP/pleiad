@@ -44,13 +44,19 @@ export default async function (t) {
       bot: { bot: { botId: 'b_kit', kind: 'thread', channelId: 'c_dev', threadId: 'p_root' } },
       dmBot: { bot: { botId: 'b_kit', kind: 'thread', channelId: 'd_kit', threadId: null } },
     };
+    sessions.oldBot = sessions.bot;
     const busy = new Set();
     const cleared = [];
     let linked = true;
     const channels = {
       get: async ({ channelId }) => (channelId === 'd_kit' ? { id: channelId, kind: 'dm' } : { id: channelId, kind: 'channel', name: 'dev' }),
       getPost: async ({ postId }) => ({ id: postId, text: '根' }),
-      read: async ({ channelId }) => ({ posts: linked && channelId === 'c_dev' ? [{ id: 'p_ask', turn: { sessionId: 'bot' } }] : [] }),
+      read: async ({ channelId }) => ({ posts: linked && channelId === 'c_dev' ? [
+        { id: 'p_first', author: { botId: 'b_kit' } },
+        { id: 'p_ask', turn: { sessionId: 'bot', botId: 'b_kit' } },
+        { id: 'p_deleted', author: { botId: 'b_kit' }, deletedAt: 1 },
+        { id: 'p_other', author: { botId: 'b_other' } },
+      ] : [] }),
     };
     const sources = createNotificationSources({
       inbox, store: { get: async (id) => sessions[id] ?? {} }, channels: () => channels, bots: () => ({ get: async () => ({ name: 'Kit' }) }),
@@ -125,7 +131,20 @@ export default async function (t) {
     t.ok('後の項目が始まると cancelled（◇ 取り消し）。行の無い項目の返事待ちも外す', released === 1 && inbox.settled([textC.id])[0]?.wait.outcome === 'cancelled'
       && cleared.includes('todo_c') && cleared.includes('todo_none'));
 
-    // bot のスレッドの文字の質問: askedIn は流れの中のその会話の最後の投稿。人の投稿（足しただけ）で答えた
+    // スレッドの先頭の会話には投稿がなく、次の会話で同じ bot が質問した
+    const threadWait = (id) => w(id, 'oldBot', { scope: { kind: 'thread', id: 'b_kit:p_root' }, sessionIds: ['oldBot', 'bot'] });
+    const existing = threadWait('todo_existing');
+    linked = false;
+    await sources.todoWaits([existing]);
+    const pending = rowOf((r) => r.wait.source.todo?.id === existing.id);
+    t.ok('投稿を取得できない間は質問のリンクがない', pending && !pending.wait.askedIn);
+    linked = true;
+    const fresh = threadWait('todo_fresh');
+    await sources.todoWaits([existing, fresh]);
+    t.ok('会話が替わっても新しい行は同じ bot の最後の投稿を指す', rowOf((r) => r.wait.source.todo?.id === fresh.id)?.wait.askedIn === 'c/c_dev/p_root/p_ask');
+    t.ok('集め直すと既存の行にも同じ bot の最後の投稿が入る', rowOf((r) => r.id === pending.id)?.wait.askedIn === 'c/c_dev/p_root/p_ask');
+
+    // bot のスレッドの文字の質問は人の投稿（足しただけ）で答えた
     await sources.todoWaits([w('todo_t', 'bot', { scope: { kind: 'bot', id: 'b_kit' } })]);
     const textT = rowOf((r) => r.wait.source.todo?.id === 'todo_t');
     t.ok('bot のスレッドの文字の質問の askedIn は返事の投稿（c/<チャンネル>/<スレッド>/<投稿>）', textT?.wait.askedIn === 'c/c_dev/p_root/p_ask' && textT.wait.place.id === 'c/c_dev/p_root', JSON.stringify(textT?.wait));
