@@ -675,7 +675,7 @@ import { internalConversationOwner, isInternalSessionId } from './internal-conve
 import { conversationBackend, nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
-import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
+import { createWindowWatch, createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
 import { createPagesRoutes } from './pages-routes.mjs';
 import { createPageRequests } from './page-requests.mjs';
 import { createPageTickets } from './page-tickets.mjs';
@@ -5165,8 +5165,7 @@ function setWatchThread(ws, channelId, threadId) {
   return false;
 }
 /** windows の枠: 窓のタブの会話の一覧で置き換える（文字の id だけ・重ねない・上限まで）。空なら外す */
-function setWatchWindows(ws, sessionIds) {
-  const ids = [...new Set((Array.isArray(sessionIds) ? sessionIds : []).filter((id) => typeof id === "string" && id && id.length <= 200))].slice(0, WINDOW_SESSIONS_MAX);
+function setWatchWindows(ws, ids) {
   if (ids.length) watchingWindows.set(ws, ids); else watchingWindows.delete(ws);
 }
 function wanted(ws, event) {
@@ -15222,6 +15221,8 @@ wss.on("connection", (ws, req) => {
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
   if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
+  const watchWindows = createWindowWatch(ids => setWatchWindows(ws, ids),
+    browserScope ? id => browserCanUseSession(browserScope, id) : null);
   // 切替後の画面だけが要求する。ブラウザーの券や別ホストの接続には適用しない。
   const switched = !browserScope && new URL(req.url, 'http://localhost').searchParams.has('workspaceEvents');
   const selection = latestWorkspaceSwitch;
@@ -16098,7 +16099,14 @@ wss.on("connection", (ws, req) => {
           //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い）
           // slot: 'windows' は PC 版のプレビューの窓のタブの会話の一覧（{ sessionIds }。一覧ごと置き換え、空なら外す。main は外れない）
           const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
-          if (slot === "windows") { setWatchWindows(ws, msg.args?.sessionIds); return reply(true, "ok"); }
+          if (slot === "windows") {
+            // ブラウザー範囲が remote の接続（つなぎ先の画面）では、一覧の会話 1 つずつに main の枠と同じ確かめを当て、通らない会話は落とす。
+            // 範囲の絞られた接続は入口の browserCommandTarget が断る。ブラウザーでない接続（ホストの画面・ペアリング済み端末）は今までどおり
+            const sessionIds = [...new Set((Array.isArray(msg.args?.sessionIds) ? msg.args.sessionIds : [])
+              .filter((id) => typeof id === "string" && id && id.length <= 200))].slice(0, WINDOW_SESSIONS_MAX);
+            await watchWindows(sessionIds);
+            return reply(true, "ok");
+          }
           if (slot === "thread") {
             if (!setWatchThread(ws, channelId, threadId)) return reply(true, "ok");
             for (const id of botHost?.threadSessions?.(channelId, threadId) ?? []) browserUnifyWs.snapshot(ws, id);

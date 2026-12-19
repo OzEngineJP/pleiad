@@ -164,9 +164,10 @@ export function browserCommandTarget(command, args, access = 'conversation', sco
     if (access !== 'remote') return args?.args?.sessionId ?? null;
   }
   if (WORKSPACE_COMMANDS.has(command)) return args?.sourceSessionId ?? args?.sessionId ?? null;
-  // watchSession の windows の枠（PC 版のプレビューの窓のタブの会話の一覧）は、ホストの PC の画面だけのもの。ブラウザーには窓が無く、
-  // 一覧の会話は会話を名指す確かめ（ワークスペースの仕切り）を通らないので、どの範囲でも受けない
-  if (command === 'watchSession' && args?.slot === 'windows') return undefined;
+  // watchSession の windows の枠（PC 版のプレビューの窓のタブの会話の一覧）は、つなぎ先の画面を開いた持ち主の端末から届く。
+  // 範囲が remote の接続はホストの PC の画面と同じ判断を受けるので、命令そのものは対象を持たない（null）として通し、
+  // 一覧の会話 1 つずつは受け側（core/server.mjs）が main の枠と同じ確かめに掛ける。会話の範囲に絞られた接続からは今までどおり断る
+  if (command === 'watchSession' && args?.slot === 'windows') return access === 'remote' ? null : undefined;
   if (access === 'remote') {
     const inner = command === 'invoke' ? args?.args : args;
     const id = inner?.sessionId ?? inner?.sourceSessionId;

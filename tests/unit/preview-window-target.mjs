@@ -214,8 +214,8 @@ export default async function (t) {
     await tick();
     preview.sessionChanged('s2');
     release(); await pending; await tick();
-    t.ok('開く途中に別の会話へ移ったら、前の会話のファイルを開かない（右パネルにも出さない）',
-      paneElement.hidden === true && calls.tab.length === 0, JSON.stringify({ hidden: paneElement.hidden, calls }));
+    t.ok('開く途中に別の会話へ移ったら、前の会話のファイルを開かない（右パネルにも窓にも出さない）',
+      paneElement.hidden === true && calls.tab.length === 0 && calls.window.length === 0, JSON.stringify({ hidden: paneElement.hidden, calls }));
     reset(); paneElement.hidden = true;
     release = slowPages();
     pending = open({ path: 'D:/work/a.md' });
