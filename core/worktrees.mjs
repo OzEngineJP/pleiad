@@ -973,17 +973,21 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const stack = blockedIgnoredFiles(ignored).map((p) => p.replace(/\/+$/, ''));
     while (stack.length) {
       const rel = stack.pop();
-      // git は無視されたものだけを含む未追跡のフォルダー（mobile/ → mobile/android/ → …）を親ごと並べるので、中の作り直せるものはここで外す
-      if (disposableIgnoredFile(rel)) continue;
       if (walked >= IGNORED_WALK_MAX) { overflow++; continue; }
       const st = await io.lstat(path.join(dir, rel)).catch(() => null);
       if (!st) continue;
       if ((st.isDirectory() || st.isSymbolicLink()) && disposableIgnoredFile(rel + '/')) continue;
       walked++;
       if (st.isDirectory()) {
-        const names = await io.readdir(path.join(dir, rel)).catch(() => null);
-        if (names == null) { skipped.push(`${rel}/`); continue; }
-        for (const name of names) stack.push(`${rel}/${name}`);
+        const entries = await io.readdir(path.join(dir, rel), { withFileTypes: true }).catch(() => null);
+        if (entries == null) { skipped.push(`${rel}/`); continue; }
+        for (const entry of entries) {
+          const child = `${rel}/${entry.name}`;
+          // Git の一覧と同じくフォルダーには / を付け、ログ名のフォルダーを中身ごと除外しない。
+          if (entry.isFile() && disposableIgnoredFile(child)) continue;
+          if ((entry.isDirectory() || entry.isSymbolicLink()) && disposableIgnoredFile(child + '/')) continue;
+          stack.push(child);
+        }
       } else take(rel, st.isSymbolicLink() ? 0 : st.size);
     }
     // 数え切れなかった分は名前を残せないので、含めなかったものとして印だけ付ける
