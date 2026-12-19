@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 
 export const name = 'panel-windows';
 export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
@@ -190,5 +190,79 @@ export default async function(t) {
     relay.dispose();
     listener.close();
     t.ok('窓へ束の見えている会話とその scope（スレッドは thread:…）を知らせる', true);
+  }
+
+  // ---- 窓のタブの会話を、サーバーの windows の枠へ宣言する（主の画面が別の会話へ移っても、窓のタブの会話を開ける） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let held = ['a'], listener = null, fail = false;
+    const declared = [];
+    const bridge = { sessions: async () => held, onSessions: fn => { listener = fn; return () => { listener = null; }; } };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push(ids); if (fail) throw new Error('NO_HOST'); } });
+    await tick();
+    assert.deepEqual(declared, [['a']], '立ち上がりに、窓に残っているタブの会話を宣言する');
+    listener(['a', 'b']); listener(['a', 'b']);
+    assert.deepEqual(declared.at(-1), ['a', 'b'], 'タブが増えたら一覧ごと宣言し直す');
+    assert.equal(declared.length, 2, '同じ一覧は送り直さない');
+    listener([]);
+    assert.deepEqual(declared.at(-1), [], '窓を閉じた・タブを外したら空で宣言し、枠を外す');
+    held = ['c'];
+    watch.reconnected(); await tick();
+    assert.deepEqual(declared.at(-1), ['c'], 'つなぎ直した接続へ、今の一覧を送り直す');
+    const before = declared.length;
+    held = [];
+    watch.reconnected(); await tick();
+    assert.equal(declared.length, before, 'つなぎ直した接続の枠は空なので、空の一覧は送らない');
+    fail = true; listener(['d']); await tick();
+    fail = false; listener(['d']);
+    assert.deepEqual(declared.slice(-2), [['d'], ['d']], '届かなかった宣言は、次の知らせで送り直す');
+    watch.dispose();
+    assert.equal(listener, null, 'dispose で知らせの購読を外す');
+    const none = createWindowSessionWatch({ bridge: { open() {} }, declare: () => { throw new Error('called'); } });
+    none.reconnected(); none.dispose();
+    t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
+  }
+
+  // ---- 手元の口の ready のたびに windows の枠を宣言し直す。ワークスペースの切り替えで新しい接続になったとき（右パネルのつなぎ直しを飛ばす道）も ----
+  {
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    try {
+      const requests = [];
+      let onFrame = null;
+      const previewWindows = { sessions: async () => ['w1'], onSessions: () => () => {} };
+      globalThis.window = { pleiadDesktop: { previewWindows } };
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      const transport = { helloHostId: 'local', subscribe: fn => { onFrame = fn; return () => {}; },
+        request: async (command, args) => { requests.push([command, args]); return {}; } };
+      Object.assign(app, { transport, requestHost: async () => ({}), taskIndex: { reconnect() {} }, state: { current: 's1', work: {} } });
+      wireHosts({ protocolVersion: 4 });
+      const windows = () => requests.filter(([command, args]) => command === 'watchSession' && args?.slot === 'windows').map(([, args]) => args.sessionIds);
+      await tick();
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4 });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'つないだ接続へ、窓のタブの会話を宣言する');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-b' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'ワークスペースを切り替えて新しくつないだ接続へも、宣言し直す');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-a' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], '元のワークスペースへ戻ったときも、宣言し直す');
+      t.ok('手元の口の ready のたびに（ワークスペースの切り替えを含め）windows の枠を宣言し直す', true);
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+    }
   }
 }

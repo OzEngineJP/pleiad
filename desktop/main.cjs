@@ -819,6 +819,9 @@ async function boot() {
   window.once('closed', () => previewWindows?.closeAll());
   window.webContents.once('did-finish-load', () => previewWindows?.start());
   window.on('focus', () => previewWindows?.mainFocused());
+  // Mac のピンの窓は主の窓の子にしないので、最小化・隠す（閉じても常駐する）ときは一緒に隠し、戻したら戻す（Windows・Linux は何もしない）
+  for (const name of ['minimize', 'hide']) window.on(name, () => previewWindows?.mainHidden());
+  for (const name of ['restore', 'show']) window.on(name, () => previewWindows?.mainShown());
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) { event.preventDefault(); external(url); }
   });

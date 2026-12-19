@@ -40,7 +40,8 @@ function createPreviewWindows(deps) {
   const pageUrl = () => origin() + PAGE;
   const bump = id => { const i = order.indexOf(id); if (i >= 0) order.splice(i, 1); order.unshift(id); };
   const send = (entry, channel, payload) => { if (alive(entry) && !entry.win.webContents.isDestroyed()) entry.win.webContents.send(channel, payload); };
-  const visible = entry => alive(entry) && entry.shown && !entry.win.isMinimized();
+  // hiddenWith: Mac で持ち主の窓と一緒に隠したピンの窓（ownerHidden）。隠れている間は drop 先にも、上へ戻す対象にもしない
+  const visible = entry => alive(entry) && entry.shown && !entry.hiddenWith && !entry.win.isMinimized();
 
   // ---- 画面の持ち主（タブを開いた画面）。'main' は手元の主の画面、'host:<hostId>' はそのホストのつなぎ先の画面 ----
   const hostKey = hostId => 'host:' + hostId;
@@ -91,7 +92,9 @@ function createPreviewWindows(deps) {
     watched.add(w);
     const key = hostKey(hostId);
     if (w.isFocused?.()) bump(key); else if (!order.includes(key)) order.push(key);
-    w.on('focus', () => bump(key));
+    w.on('focus', () => ownerFocused(key));
+    for (const name of ['minimize', 'hide']) w.on(name, () => ownerHidden(key));
+    for (const name of ['restore', 'show']) w.on(name, () => ownerShown(key));
     w.once('close', () => forgetHost(key));
   }
   function forgetHost(key) {
@@ -104,7 +107,10 @@ function createPreviewWindows(deps) {
       entry.menuAsks?.delete(key);
       for (const tab of entry.tabs.filter(t => ownerOfTab(t) === key)) removeTab(entry, tab.id);
       if (!entry.tabs.length && !entry.spare) entry.win.close();
+      // 閉じた窓と一緒に隠していた、残るピンの窓は主の窓のピンになる。主の窓に合わせて出す（主の窓も隠れていれば、主の窓が戻るときに出す）
+      else if (entry.hiddenWith === key) entry.hiddenWith = MAIN;
     }
+    ownerShown(MAIN);
   }
 
   // ---- 画面の座標 ----
@@ -181,6 +187,7 @@ function createPreviewWindows(deps) {
       const i = order.indexOf(id); if (i >= 0) order.splice(i, 1);
       if (spare === entry) spare = null;
       if (drag?.src === entry) drag = null;
+      sessionsChanged();
     });
     if (pinned) setPinned(entry, true);
     bump(id);
@@ -190,17 +197,19 @@ function createPreviewWindows(deps) {
 
   /**
    * ピン = 持ち主の窓（主の窓か、開いたつなぎ先の窓）の親にする。Windows は owned window になり、その窓の前だけに出て他のアプリの前には出ない。
-   * ピン無しは親なし（持ち主の窓を押せば後ろへ回る）
+   * ピン無しは親なし（持ち主の窓を押せば後ろへ回る）。
+   * Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。持ち主の窓の前に保つのは ownerFocused（持ち主の窓の focus）
    */
   function setPinned(entry, pinned) {
     if (!alive(entry)) return;
+    const child = L.pinsAsChild(platform);
     if (pinned) {
       const w = ownerWindow(entry.parent) ?? main();
-      try { entry.win.setParentWindow(w); } catch (error) { log('preview setParentWindow: ' + error?.message); }
+      if (child) try { entry.win.setParentWindow(w); } catch (error) { log('preview setParentWindow: ' + error?.message); }
     } else {
       // ピン無しの窓は 1 枚だけ。今ピン無しの別の窓はピンにする
       for (const other of entries.values()) if (other !== entry && !other.pinned && other.shown) setPinned(other, true);
-      try { entry.win.setParentWindow(null); } catch (error) { log('preview setParentWindow: ' + error?.message); }
+      if (child) try { entry.win.setParentWindow(null); } catch (error) { log('preview setParentWindow: ' + error?.message); }
     }
     entry.pinned = pinned;
     send(entry, 'pleiad:preview-pinned', pinned);
@@ -307,8 +316,7 @@ function createPreviewWindows(deps) {
     send(found.entry, 'pleiad:preview-activate', found.tab.id);
     layoutViews(found.entry);
     reveal(found.entry);
-    if (found.entry.win.isMinimized()) found.entry.win.restore();
-    found.entry.win.focus();
+    bringForward(found.entry);
     return true;
   }
 
@@ -325,6 +333,7 @@ function createPreviewWindows(deps) {
     if (entry.ready) send(entry, 'pleiad:preview-add-tab', { tab: full, state, index, activate });
     layoutViews(entry);
     showWhenPainted(entry);
+    sessionsChanged();
     return true;
   }
   /**
@@ -344,7 +353,33 @@ function createPreviewWindows(deps) {
     if (entry.active === id) entry.active = entry.tabs[Math.min(i, entry.tabs.length - 1)]?.id ?? null;
     if (notify && entry.ready) send(entry, 'pleiad:preview-remove-tab', id);
     layoutViews(entry);
+    sessionsChanged();
     return { tab, view };
+  }
+
+  // ---- 窓のタブの会話。主の画面がサーバーの windows の枠（watchSession の slot: 'windows'）に宣言する ----
+  // 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は開けるようにする。
+  // 数えるのは主の画面が開いたタブだけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡り、そのホストの会話なので）
+  let sessionsSent = '[]', sessionsQueued = false;
+  function tabSessions() {
+    const ids = new Set();
+    for (const entry of entries.values()) {
+      if (!alive(entry)) continue;
+      for (const tab of entry.tabs) if (ownerOfTab(tab) === MAIN && typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
+    }
+    return [...ids].sort();
+  }
+  /** タブの出し入れ・窓を閉じた後に、一覧が変わっていれば主の画面へ知らせる。窓から窓へ移す途中の出し入れは 1 回にまとめる */
+  function sessionsChanged() {
+    if (sessionsQueued) return;
+    sessionsQueued = true;
+    queueMicrotask(() => {
+      sessionsQueued = false;
+      const list = tabSessions(), key = JSON.stringify(list);
+      if (key === sessionsSent) return;
+      sessionsSent = key;
+      main()?.webContents.send('pleiad:preview-sessions', list);
+    });
   }
   /** 画面（iframe）から、読み直しても戻したい状態を取る。応えなければ空 */
   function capture(entry, ids) {
@@ -553,7 +588,7 @@ function createPreviewWindows(deps) {
       if (same) { entry.active = same.id; send(entry, 'pleiad:preview-activate', same.id); continue; }
       addTab(entry, tab);
     }
-    if (entry.shown) { if (entry.win.isMinimized()) entry.win.restore(); entry.win.focus(); }
+    if (entry.shown) bringForward(entry);
     return entry.id;
   }
 
@@ -767,6 +802,9 @@ function createPreviewWindows(deps) {
       }
       return ids;
     });
+    // 主の画面が立ち上がった・つなぎ直した: 主の画面が開いた窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）。
+    // つなぎ先の画面には返さない
+    ipcMain.handle('pleiad:preview-sessions', event => ownerOf(event) === MAIN ? tabSessions() : []);
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);
       const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -786,7 +824,61 @@ function createPreviewWindows(deps) {
   }
 
   function start() { ensureSpare(); }
-  function mainFocused() { bump('main'); }
+  /** 出ている窓を前に出す。持ち主の窓と一緒に隠していた窓も、ここで開くなら出す（持ち主の窓が戻るのを待たない） */
+  function bringForward(entry) {
+    if (entry.hiddenWith) { entry.hiddenWith = null; entry.win.show(); }
+    if (entry.win.isMinimized()) entry.win.restore();
+    entry.win.focus();
+  }
+  /**
+   * 持ち主の窓（主の窓か、つなぎ先の窓）が前に来た。drop 先の順（order）でその窓を前へ出す。
+   * Mac はピンの窓を持ち主の窓の子にしない（setPinned）ので、その窓を親にするはずのピンの窓をその上へ戻す
+   * （前に出した順を保つ。フォーカスは持ち主の窓のまま）。戻した窓は order でも同じ順で持ち主の窓の前に置く
+   * （drop 先の判定と窓ごとの結合が、見た目で手前の窓を選ぶように）。Windows は OS が親子で前に出す
+   */
+  function ownerFocused(key) {
+    const raised = [];
+    if (!L.pinsAsChild(platform)) for (const id of [...order].reverse()) {
+      const entry = entries.get(id);
+      if (entry?.pinned && entry.parent === key && visible(entry)) { entry.win.moveTop?.(); raised.push(id); }
+    }
+    bump(key);
+    for (const id of raised) bump(id); // 最後に戻した窓が先頭（見た目と同じ）
+  }
+  function mainFocused() { ownerFocused(MAIN); }
+  /**
+   * 持ち主の窓を最小化した・隠した（Mac だけ）。Mac はピンの窓を子にしない（setPinned）ので、OS は一緒に隠さない。
+   * その窓のピンの窓のうち出ているものを隠し、hiddenWith に印を付ける（戻すのは印のある窓だけ）。Windows・Linux は OS が親子で隠す
+   */
+  function ownerHidden(key) {
+    if (L.pinsAsChild(platform)) return;
+    for (const entry of entries.values()) {
+      if (!entry.pinned || entry.parent !== key || entry.spare || !visible(entry) || !entry.win.isVisible()) continue;
+      entry.hiddenWith = key;
+      entry.win.hide();
+    }
+  }
+  /**
+   * 持ち主の窓が戻った（restore・show）。持ち主の窓がまだ隠れていれば待つ。一緒に隠した窓のうち、今も出す窓（閉じていない・ピンのまま・
+   * 同じ持ち主・タブがある）だけを、フォーカスを取らずに奥から出し、ownerFocused で持ち主の窓の前と drop 先の順を合わせる
+   */
+  function ownerShown(key) {
+    if (L.pinsAsChild(platform)) return;
+    const w = ownerWindow(key);
+    if (!w || !w.isVisible() || w.isMinimized()) return;
+    const back = [...entries.values()].filter(entry => entry.hiddenWith === key);
+    if (!back.length) return;
+    const rank = entry => { const i = order.indexOf(entry.id); return i < 0 ? order.length : i; };
+    back.sort((a, b) => rank(b) - rank(a));   // 奥から出す（最後に出した窓がいちばん前）
+    for (const entry of back) {
+      entry.hiddenWith = null;
+      if (!alive(entry) || !entry.shown || entry.spare || !entry.pinned || entry.parent !== key || !entry.tabs.length) continue;
+      entry.win.showInactive();
+    }
+    ownerFocused(key);
+  }
+  function mainHidden() { ownerHidden(MAIN); }
+  function mainShown() { ownerShown(MAIN); }
   function reconnect() {
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;
@@ -801,7 +893,7 @@ function createPreviewWindows(deps) {
     for (const entry of [...entries.values()]) { if (alive(entry)) entry.win.destroy(); }
   }
 
-  return { attach, start, mainFocused, reconnect, closeAll, open, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
+  return { attach, start, mainFocused, mainHidden, mainShown, reconnect, closeAll, open, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
 }
 
 module.exports = { createPreviewWindows, PAGE };

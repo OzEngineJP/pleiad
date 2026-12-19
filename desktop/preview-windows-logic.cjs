@@ -206,6 +206,11 @@ function spawnBounds(point, size, area) {
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
+/** ピンの窓を主の窓の子（setParentWindow）にするか。Mac は子にしない: 子の窓（NSWindow の child window）は、
+ *  「ディスプレイごとに個別の操作スペース」（Mac の既定で入）のとき、別の画面へ動かすと消える（JavaFX の JDK-8252373 と同じ）。
+ *  Mac では代わりに、主の窓が前に来たらピンの窓をその上へ戻す（preview-windows.cjs の mainFocused） */
+const pinsAsChild = platform => platform !== 'darwin';
+
 /** 窓を動かしている間の判定。Windows は `moved` が離した合図、Mac は一定時間止まったら離した */
 function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
   let moving = false, last = 0;
@@ -230,6 +235,6 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
-  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab, pageMessage, pageReply,
+  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
   chromeRequest, chromeMessage, remoteTab, pageSessionOf, viewPageRequest, viewResult,
 };

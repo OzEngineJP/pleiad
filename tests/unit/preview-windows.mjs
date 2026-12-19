@@ -12,6 +12,7 @@ const AREA = { x: 0, y: 0, width: 1920, height: 1040 };
 function setup({ platform = 'win32' } = {}) {
   let clock = 0;
   const wins = [];
+  const raised = [];   // moveTop の順
   const timers = [];
   const ipc = { on: new Map(), handle: new Map() };
   const ipcMain = { on: (ch, fn) => ipc.on.set(ch, fn), handle: (ch, fn) => ipc.handle.set(ch, fn) };
@@ -28,10 +29,12 @@ function setup({ platform = 'win32' } = {}) {
       this.parent = undefined; this.opacity = 1; this.visible = false; this.destroyed = false; this.focused = 0; this.contentView = { children: [], addChildView: v => this.contentView.children.push(v), removeChildView: v => { this.contentView.children = this.contentView.children.filter(x => x !== v); } };
       wins.push(this);
     }
-    isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; }
+    isDestroyed() { return this.destroyed; } isMinimized() { return this.minimized === true; } isVisible() { return this.visible; }
     show() { this.visible = true; } focus() { this.focused++; } removeMenu() {}
+    hide() { this.visible = false; this.emit('hide'); } showInactive() { this.visible = true; this.inactive = (this.inactive ?? 0) + 1; }
+    minimize() { this.minimized = true; this.emit('minimize'); } restore() { this.minimized = false; this.emit('restore'); }
     getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
-    setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; }
+    setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; } moveTop() { raised.push(this); }
     close() { if (this.destroyed) return; this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
     destroy() { this.close(); }
     isMaximized() { return this.maximized === true; }
@@ -75,7 +78,7 @@ function setup({ platform = 'win32' } = {}) {
     fire(win, 'pleiad:preview-strip', { rect: stripRect, tabs: tabRects });
   };
   const sentOf = (win, channel) => win.webContents.sent.filter(x => x.channel === channel).map(x => x.payload);
-  return { manager, wins, mainWin, advance, fire, boot, sentOf, ipc, cursor, from, now: () => clock, setClock: v => { clock = v; } };
+  return { manager, wins, raised, mainWin, advance, fire, boot, sentOf, ipc, cursor, from, now: () => clock, setClock: v => { clock = v; } };
 }
 
 const tab = (n, extra = {}) => ({ url: `${ORIGIN}/p${n}.html`, title: `T${n}`, ...extra });
@@ -322,6 +325,34 @@ export default async function(t) {
     t.ok('読み直した主の画面へ、窓に残っている AI のブラウザーのタブの会話を返す', true);
   }
 
+  // ---- 窓のタブの会話の一覧: 主の画面がサーバーの windows の枠へ宣言する。タブの出し入れ・窓を閉じると知らせ直す ----
+  {
+    const s = setup();
+    s.manager.start();
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const told = () => s.sentOf(s.mainWin, 'pleiad:preview-sessions');
+    const list = win => s.ipc.handle.get('pleiad:preview-sessions')(s.from(win));
+    const page = (n, sessionId) => ({ url: `${ORIGIN}/p${n}.html`, title: `P${n}`, sessionId });
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's3', target: 't1' };
+    const a = s.manager.open({ tabs: [page(1, 's1'), page(2, 's1'), page(3, null)], pinned: true });
+    const b = s.manager.open({ tabs: [page(4, 's2'), chrome], pinned: true });
+    await settle();
+    assert.deepEqual(told(), [['s1', 's2', 's3']], '窓を開いたら、タブの会話の一覧を 1 回にまとめて知らせる（会話の無いタブは数えない）');
+    assert.deepEqual(await list(s.mainWin), ['s1', 's2', 's3'], '主の画面が聞けば今の一覧を返す');
+    assert.deepEqual(await list(s.manager.entries.get(a).win), [], '主の画面以外には返さない');
+    const ea = s.manager.entries.get(a);
+    s.fire(ea.win, 'pleiad:preview-tab-closed', ea.tabs[0].id);
+    await settle();
+    assert.equal(told().length, 1, '同じ会話のタブがまだあれば知らせない');
+    s.fire(ea.win, 'pleiad:preview-tab-closed', ea.tabs[0].id);
+    await settle();
+    assert.deepEqual(told().at(-1), ['s2', 's3'], 'その会話の最後のタブを閉じたら外す');
+    s.manager.entries.get(b).win.close();
+    await settle();
+    assert.deepEqual(told().at(-1), [], '窓を閉じたら、その窓のタブの会話を外す');
+    t.ok('窓のタブの会話の一覧を主の画面へ知らせる（開く・タブを閉じる・窓を閉じる）', true);
+  }
+
   // ---- タブを窓から窓へ ----
   {
     const s = setup();
@@ -473,6 +504,101 @@ export default async function(t) {
     await new Promise(r => setTimeout(r, 5));
     assert.equal(eb.tabs.length, 2, '止まって一定時間たつとタブが入る'); assert.equal(ea.win.destroyed, true);
     t.ok('Mac: moved が続く間は動かしている・止まれば離した', true);
+  }
+
+  // ---- Mac: ピンの窓を主の窓の子にしない（子の窓は別の画面へ動かすと消える）。主の窓が前に来たら、ピンの窓をその上へ戻す ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const a = s.manager.open({ tabs: [tab(1)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(2)], pinned: true });
+    const c = s.manager.open({ tabs: [tab(3)], pinned: false });
+    const [ea, eb, ec] = [a, b, c].map(id => s.manager.entries.get(id));
+    for (const e of [ea, eb, ec]) { e.shown = true; e.win.visible = true; }
+    assert.ok([ea, eb, ec].every(e => (e.win.parent ?? null) === null), 'Mac はピンの窓も親なし');
+    ea.win.emit('focus'); eb.win.emit('focus');
+    s.manager.mainFocused();
+    assert.deepEqual(s.raised.map(w => w === ea.win ? 'a' : w === eb.win ? 'b' : 'c'), ['a', 'b'], 'ピンの窓だけを、前に出した順を保って主の窓の上へ戻す');
+    s.fire(eb.win, 'pleiad:preview-pin', false);
+    assert.equal(ec.pinned, true, '前のピン無しはピンになる');
+    assert.ok([ea, eb, ec].every(e => (e.win.parent ?? null) === null), 'ピンを付け替えても親は付けない');
+    const w = setup();
+    const p = w.manager.open({ tabs: [tab(1)], pinned: true });
+    const ep = w.manager.entries.get(p); ep.shown = true; ep.win.visible = true;
+    w.manager.mainFocused();
+    assert.equal(ep.win.parent, w.mainWin); assert.equal(w.raised.length, 0, 'Windows は親子で前に保つので戻さない');
+    t.ok('Mac: ピンの窓は子にせず、主の窓が前に来たらその上へ戻す（Windows は今までどおり親子）', true);
+  }
+
+  // ---- Mac: 主の窓を最小化・隠すと、出ているピンの窓も隠し、戻すと一緒に隠した窓だけを出す（Windows は OS が親子で隠すので何もしない） ----
+  {
+    const s = setup({ platform: 'darwin' });
+    s.manager.start();
+    const a = s.manager.open({ tabs: [tab(1)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(2)], pinned: true });
+    const c = s.manager.open({ tabs: [tab(3)], pinned: false });
+    const hiddenBefore = s.manager.open({ tabs: [tab(4)], pinned: true });
+    const [ea, eb, ec, ed] = [a, b, c, hiddenBefore].map(id => s.manager.entries.get(id));
+    for (const e of [ea, eb, ec]) { e.shown = true; e.win.visible = true; }
+    ed.shown = true; ed.win.visible = true; ed.win.minimized = true;   // 自分で最小化したピンの窓は触らない
+    s.advance(500);
+    const spare = [...s.wins].find(w => ![ea, eb, ec, ed].some(e => e.win === w));
+    ea.win.emit('focus'); eb.win.emit('focus');
+    const names = list => list.map(w => w === ea.win ? 'a' : w === eb.win ? 'b' : w === ec.win ? 'c' : 'd');
+    s.mainWin.minimize(); s.manager.mainHidden();
+    assert.equal(ea.win.visible, false); assert.equal(eb.win.visible, false, '出ているピンの窓は主の窓と一緒に隠す');
+    assert.equal(ec.win.visible, true, 'ピン無しの窓は主の窓と一緒に隠さない');
+    assert.equal(ed.win.visible, true, '最小化してあるピンの窓は隠さない');
+    assert.equal(spare.visible, false, '先に作った隠した窓はそのまま');
+    assert.ok(!s.manager._internals.targets().some(x => x.entry === ea || x.entry === eb), '隠した窓は drop 先にしない');
+    s.raised.length = 0;
+    s.manager.mainFocused();
+    assert.deepEqual(s.raised, [], '隠れている間は上へ戻さない');
+    s.mainWin.restore(); s.manager.mainShown();
+    assert.equal(ea.win.visible, true); assert.equal(eb.win.visible, true, '戻すと一緒に隠した窓を出す');
+    assert.equal(ea.win.inactive, 1); assert.equal(ea.win.focused, 0, 'フォーカスは取らない');
+    assert.deepEqual(names(s.raised), ['a', 'b'], '主の窓の前へ、前に出していた順のまま戻す');
+    assert.equal(ed.win.inactive, undefined, '一緒に隠していない窓は出さない');
+    assert.equal(spare.visible, false, '先に作った隠した窓は出さない');
+    // 二度目の restore（show）では何もしない
+    s.raised.length = 0; s.manager.mainShown();
+    assert.equal(ea.win.inactive, 1); assert.deepEqual(s.raised, []);
+    // 隠す（閉じて常駐する）→ 隠れている間に閉じた窓・タブの無くなった窓・ピンを外した窓は出さない
+    s.mainWin.visible = false; s.manager.mainHidden();
+    assert.equal(ea.win.visible, false); assert.equal(eb.win.visible, false);
+    eb.win.close();
+    ea.pinned = false;
+    s.mainWin.visible = true; s.manager.mainShown();
+    assert.equal(ea.win.visible, false, 'ピンを外した窓は出さない');
+    assert.equal(ea.hiddenWith ?? null, null, '印は外す');
+    assert.equal(s.manager.entries.has(b), false);
+    // 主の窓がまだ最小化のまま show が来ても出さない
+    ea.pinned = true; ea.win.visible = true;
+    s.mainWin.minimize(); s.manager.mainHidden();
+    s.manager.mainShown();
+    assert.equal(ea.win.visible, false, '主の窓がまだ隠れていれば待つ');
+    s.mainWin.restore(); s.manager.mainShown();
+    assert.equal(ea.win.visible, true);
+    // 隠れている間に、その窓を開く操作をした（会話の AI のブラウザーのタブを開き直す）: その場で出す。ほかの窓を開いても隠したまま
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's1', target: 't1' };
+    const ef = s.manager.entries.get(s.manager.open({ tabs: [chrome], pinned: true }));
+    ef.shown = true; ef.win.visible = true;
+    s.mainWin.minimize(); s.manager.mainHidden();
+    assert.equal(ea.win.visible, false); assert.equal(ef.win.visible, false);
+    assert.equal(s.manager.open({ tabs: [tab(6)], pinned: false }), c, 'ピン無しの窓（c）に入る');
+    assert.equal(ea.win.visible, false, 'ほかの窓を開いても隠したまま');
+    assert.equal(s.manager.open({ tabs: [chrome], pinned: true }), ef.id);
+    assert.equal(ef.win.visible, true, 'その窓を開くときはその場で出す'); assert.equal(ef.hiddenWith ?? null, null);
+    s.mainWin.restore(); s.manager.mainShown();
+    assert.equal(ea.win.visible, true);
+    // Windows: 主の窓を最小化しても窓には触らない（OS が親子で隠す）
+    const w = setup();
+    const p = w.manager.open({ tabs: [tab(1)], pinned: true });
+    const ep = w.manager.entries.get(p); ep.shown = true; ep.win.visible = true;
+    w.mainWin.minimize(); w.manager.mainHidden();
+    assert.equal(ep.win.visible, true); assert.equal(ep.hiddenWith ?? null, null);
+    w.mainWin.restore(); w.manager.mainShown();
+    assert.equal(ep.win.inactive, undefined); assert.equal(w.raised.length, 0);
+    t.ok('Mac: 主の窓の最小化・隠すにピンの窓が連動し、戻すと一緒に隠した窓だけをフォーカスを取らずに前へ出す（Windows は変わらない）', true);
   }
 
   // ---- 先に作った窓は動かしても重ねの対象にならない・閉じる処理 ----
