@@ -90,7 +90,7 @@ if(!window.receiveReturn)await openFile('D:/work/docs/plan.md'); window.ready=tr
   const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const shot=async name=>{if(screenshots){await fs.mkdir(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`${name}.png`),animations:'allow'})}};
   try{
-    await require('./return-panel.cjs')({browser,check,origin:'http://localhost:'+server.address().port,setRoute:fn=>{returning=fn}});
+    await require('../lib/return-panel.cjs')({browser,check,origin:'http://localhost:'+server.address().port,setRoute:fn=>{returning=fn}});
     await page.goto(`http://localhost:${server.address().port}/fixture`);
     try{await page.waitForFunction(()=>window.ready,null,{timeout:12000})}catch(e){throw Error(errors.join(';')||e.message)}
     await page.frameLocator('.bu-local-page:not([hidden])').locator('h1').waitFor();
