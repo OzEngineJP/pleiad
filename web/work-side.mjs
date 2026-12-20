@@ -178,13 +178,15 @@ export function createClientWorkSupport(dependencies) {
    * scope なしは今の Chats の会話の分。scope 付き（Channels のスレッド）は、scope の会話（bot の会話）と、そこから委譲した子の会話の分。
    * scope 付きの行には owner（根の会話 = bot）を付け、一覧はその bot の見出しの下に出す。
    */
+  const activityOf = scope => dependencies.activityForHost?.(scope?.hostId) ?? dependencies.state;
   function backgroundHere(scope = null) {
+    const work = activityOf(scope).work ?? {};
     const ownerOf = scope ? sessionOwners(scope) : null;
     const mine = scope ? (x) => ownerOf.has(x.sessionId) : dependencies.belongsHere;
     const ownerFor = (sessionId) => (scope ? { owner: ownerOf.get(sessionId) } : {});
-    const rows = (dependencies.state.work.background ?? []).filter(mine)
+    const rows = (work.background ?? []).filter(mine)
       .flatMap((entry) => (entry.tasks ?? []).map((task) => ({ task, entry, ...ownerFor(entry.sessionId) })));
-    for (const turn of (dependencies.state.work.turns ?? []).filter(mine)) {
+    for (const turn of (work.turns ?? []).filter(mine)) {
       for (const task of turn.background ?? []) {
         if (task.kind === "agent") continue;
         rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend }, ...ownerFor(turn.sessionId) });
@@ -292,7 +294,7 @@ export function createClientWorkSupport(dependencies) {
       roots,
       // 全部の行をまだ読んでいない子（stub）は、骨組みの行で数える（閉じている間の入口の数・パネルの行の数）
       tasks: dependencies.allTasks({ outline: true }, scope?.hostId),
-      subagents: (dependencies.state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
+      subagents: (activityOf(scope).work?.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
       past: [...bg.history.values()],
       commands: backgroundHere(scope).map(({ task, entry, owner }) => ({ task, entry, owner, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
       extra: bg.extra.values(),
@@ -628,13 +630,14 @@ export function createClientWorkSupport(dependencies) {
     if (!dependencies.workComposer) return;
     const item = dependencies.workComposer.item;
     const id = item?.childId ?? null;
+    const activity = activityOf(bg.scope);
     const live = (task) => dependencies.TASK_LIVE.has(task.status);
     dependencies.workComposer.setStop(workStop({
       item,
-      running: Boolean(id) && dependencies.state.runningIds.has(id),
+      running: Boolean(id) && activity.runningIds.has(id),
       approval: Boolean(id) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id),
       grandchild: Boolean(id) && dependencies.allTasks(undefined, bg.scope?.hostId).some((task) => task.parentSessionId === id && live(task)),
-      stopping: Boolean(id) && dependencies.state.stopping.has(id),
+      stopping: Boolean(id) && activity.stopping.has(id),
     }));
     dependencies.syncWorkContext();
     dependencies.syncWorkResume();
@@ -742,7 +745,7 @@ export function createClientWorkSupport(dependencies) {
       host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: dependencies.$('todoEntry'), narrow: dependencies.navNarrow,
       moreButton: dependencies.$('sessionMore'), invoke: dependencies.conversationSupport.invoke, invokeFor: dependencies.conversationSupport.invokeFor, login: dependencies.conversationSupport.plusLogin, notify, labelOf: dependencies.labelOf, logo: (backend) => backendLogo(backend, ''),
       presentEntry: patch => dependencies.updateHeaderEntry('todo', patch),
-      waitMark: sessionId => todoWaitShown(dependencies.state, sessionId),
+      waitMark: sessionId => todoWaitShown(activityOf(null), sessionId),
       openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },
       // ◆ 会話で答える: 項目に開いた文字の質問（あなた待ち）があれば、入力欄の上の一覧の行と同じに、質問した発言のリンクをその場所の入力欄へ入れる
       // （web/ui/composer/waits-hub.mjs の answerTodo）。無ければ項目を作った会話（無ければ今の会話）の入力欄へ

@@ -1,6 +1,7 @@
 // 別のホスト（組織のクラウド・ほかの PC）から届く出来事の扱い（web/client-wire/remote-events.mjs）。
 // ホストが画面へ送る種類のうち、扱い（通す・捨てる）を決めていないものがあれば落ちる。
 // 捨てるのが既定のままだと、別のホストでだけ画面に出ない出来事が気づかれずに生まれる（チャンネルの bot の返事が開き直すまで出なかった不具合）。
+import { createHostActivity } from '../../web/host-activity.mjs';
 import { EVENTS } from '../../core/protocol.mjs';
 import { BACKEND_EVENTS } from '../../core/backends/contract.mjs';
 import { REMOTE_EVENT_POLICY, remoteEventPolicy } from '../../web/client-wire/remote-events.mjs';
@@ -36,6 +37,7 @@ export default async function (t) {
   const seen = [], settings = [], todos = [];
   const prevApp = { ...app };
   Object.assign(app, {
+    hostActivity: createHostActivity(),
     onEvent: (ev, replay, host) => { seen.push({ type: ev.type, hostId: ev.hostId, host }); },
     hostRouter: { recordEvent: () => {}, currentHostId: 'local', matchesCurrent: host => host === 'local' },
     cards: { receiveTaskSettings: (ev, host) => settings.push([ev.taskId, host]) },
@@ -47,6 +49,14 @@ export default async function (t) {
   try {
     const sendOf = (type, extra) => { seen.length = 0; onRemoteHostMessage('cloudorgzzzzzzzzzzzhrk7qn5', { kind: 'event', event: { type, ...extra } }); return seen.slice(); };
     const remote = 'cloudorgzzzzzzzzzzzhrk7qn5';
+    sendOf('read', { reads: [['s1', 42]] });
+    sendOf('schedules', { entries: [{ kind: 'send', sessionId: 's1', at: 80 }] });
+    sendOf('todoWaits', { items: [{ itemId: 'item', sessionIds: ['s1'] }] });
+    const activity = app.hostActivity.forHost(remote);
+    t.ok('既読・送信予定・回答待ちは通知元のホストにだけ残す',
+      ['read', 'schedules', 'todoWaits'].every(type => remoteEventPolicy(type) === 'special')
+      && activity.reads.get('s1') === 42 && activity.schedules.get('s1').next === 80
+      && activity.todoWaits.length === 1 && !app.hostActivity.forHost('local').reads.size);
     const withoutId = sendOf('agentTaskChanged', { taskId: 'one' });
     const withId = sendOf('agentTaskChanged', { taskId: 'two', sessionId: 's1' });
     t.ok('委譲の設定変更は会話番号の有無によらず送信元を添えてカードだけに渡す',

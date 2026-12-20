@@ -118,6 +118,10 @@ export function createHistoryApprovals({ onChange, canPrune = () => true, ownHos
       return how;
     },
     isReady: (hostId = null) => Boolean(hosts.get(slotKey(hostId))?.ready),
+    /** 1 ホスト分のカード（hostId は自分なら null/''。見るだけで、無いホストの枠は作らない） */
+    cardsOf(hostId = null) {
+      return hosts.get(slotKey(hostId))?.cards ?? new Map();
+    },
     /** その id を持っているホストすべて（通常は 1 つ）。(hostId, id) の組で数える */
     hostsOf,
     /** 持ち主が 1 つに決まるときだけ返す。複数のホストが同じ id を持つとき・無いときは null（最初に見つけたホストを選ばない） */

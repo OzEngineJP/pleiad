@@ -1,3 +1,4 @@
+import { sidebarSchedules } from '../../work-status.mjs';
 import { screenCount } from '../../history-page.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { randomId } from '../../dom.mjs';
@@ -183,15 +184,7 @@ export function createConversationSchedules({ invoke, generation, changed = () =
       return entries.filter(item => item.kind === 'send' && item.sessionId === id).sort((a, b) => a.at - b.at);
     },
     sidebar() {
-      const projected = new Map();
-      for (const item of entries) {
-        if (item.kind !== 'send') continue;
-        const status = projected.get(item.sessionId) ?? { next: null, missed: false };
-        if (item.held) status.missed = true;
-        else status.next = Math.min(status.next ?? Infinity, item.at);
-        projected.set(item.sessionId, status);
-      }
-      return projected;
+      return sidebarSchedules(entries);
     },
     arm: (id, at) => armed.set(id ?? '', at),
     armed: id => armed.get(id ?? ''),
@@ -598,7 +591,7 @@ export function createMainConversationSelection(ports) {
     // 開いてから最新が見えるまでの印（1 秒以上か、最新より先に古い行が見えたときだけ slow-commands.log へ）
     const probe = wait ? startHistoryOpen({
       record: ports.recordHistoryOpen, pane: 'main', sessionId: id, from, at: wait.startedAt,
-      running: state.runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
+      running: (ports.currentActivity?.() ?? state).runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
       alive: () => state.displayLoad === load,
     }) : null;
     let data, empty = false, draft, historyRequestId;

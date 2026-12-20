@@ -213,7 +213,7 @@ export function mountMainSessionSettings(ports) {
     const next = s?.nextSettings;
     const pendingWorktree = Boolean(s?.unsent && s.worktreePending);
     // main が返答を終えて裏だけを待っている間（ターンの phase が waiting）は、送信が予約より先に今のターンへ届く（途中送信）。
-    const behind = Boolean(next) && (state.work.turns ?? []).find(ports.belongsHere)?.phase === "waiting";
+    const behind = Boolean(next) && ((ports.currentActivity?.() ?? state).work?.turns ?? []).find(ports.belongsHere)?.phase === "waiting";
     // 走っているターンが無いときは、次に送るメッセージがそのまま新しい設定で動き、チップも新しい値を出している。
     // 帯は「今のターンには効かない」ことを伝えるためのものなので、走っているターン（と裏の作業待ち）があるときだけ出す
     const show = pendingWorktree || Boolean(next) && (ports.isRunningHere() || behind);

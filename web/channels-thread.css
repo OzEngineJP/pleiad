@@ -50,6 +50,7 @@
 .th-chan:hover{background:var(--surface-2);color:var(--ink)}
 .th-hash{margin-right:2px}
 .th-sep{flex:none;color:var(--ink-weak);font-weight:400}
+.th-marks:empty{display:none}
 /* 左に流れが見えている間（split）は「› 題」だけ、スレッドだけのとき（solo）は「# チャンネル名 › 題」 */
 .deck[data-deck=solo] .th-chan{display:inline-block}
 .th-entries{display:flex;align-items:center;gap:2px;flex:none}

@@ -218,9 +218,8 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     stopping: new Set(), submitting: false, attached: [],
     // サーバーの running のターン行（startedAt はターンごとに違う）
     work: { turns: turnStartedAt ? [{ sessionId: 's1', startedAt: turnStartedAt }] : [] },
-    // 手元以外のホストの会話の印（そのホストの running から。web/client-wire/hosts.mjs）。手元の稼働（work.turns）には載らない
-    remoteTurnMarks: new Map(remoteMark ? [['s1', { hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', startedAt: remoteMark }]] : []),
   };
+  const remote = { runningIds: new Set(['s1']), stopping: new Set(), work: { turns: [{ sessionId: 's1', startedAt: remoteMark }] } };
   const aborted: (string | null)[] = [];
   const marks: (string | null | undefined)[] = [];
   const request = vi.fn(async (id: string | null, turn?: string | null) => { aborted.push(id); marks.push(turn); if (error) throw error; return result; });
@@ -248,7 +247,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     }).activity;
   }
   const interrupt = createClientInterrupt({
-    $: (id: string) => els[id], state, belongsHere: () => true,
+    $: (id: string) => els[id], state, belongsHere: () => true, currentActivity: () => remoteMark ? remote : state,
     activity, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
     retiredHere: () => null, freshSessionId: null, submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
     controls: { fit: vi.fn() }, promptPlaceholder: () => '', conversationRequests: { abort: request },
@@ -261,7 +260,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   interrupt.syncStopAndResume();
   const notify = () => [...listeners].forEach((listener) => listener());
   const note = () => els.settingsError;
-  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground, note, activity, thread };
+  return { interrupt, state, remote, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground, note, activity, thread };
 }
 
 test('chat: pressing 中断 shows the dialog and does not stop yet', () => {
@@ -460,7 +459,7 @@ test('chat on another host: the dialog closes without stopping when that host\'s
   const m = mountChat({ remoteMark: 'R1' });
   fireEvent.click(m.abort);
   expect(dialog()).toBeTruthy();
-  m.state.remoteTurnMarks.set('s1', { hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', startedAt: 'R2' });
+  m.remote.work.turns[0].startedAt = 'R2';
   m.interrupt.syncStopAndResume();
   expect(m.abort.hidden).toBe(false);
   expect(dialog()).toBeNull();
@@ -505,7 +504,6 @@ test('chat on another host: after a stale answer the old mark is dropped, so pre
   fireEvent.click(m.abort);
   fireEvent.click(confirmButton());
   await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.stale')));
-  expect(m.state.remoteTurnMarks.has('s1')).toBe(false);
   fireEvent.click(m.abort);
   fireEvent.click(confirmButton());
   expect(m.marks).toEqual(['R1', null]);

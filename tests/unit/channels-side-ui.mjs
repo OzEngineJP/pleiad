@@ -769,7 +769,9 @@ export default async function (t) {
       await app.readRunning('away');
       t.ok('本体の会話のモード変更と中断後の再確認は会話のホストへ送り、手元の稼働を残す',
         !local.length && JSON.stringify(sent) === JSON.stringify([['hostbzzzzzzzzzzzzzzq4kuqxt', 'setTurnSettings', 'away'], ['hostbzzzzzzzzzzzzzzq4kuqxt', 'running', undefined]])
-        && app.state.runningIds.has('here') && app.state.runningIds.has('away') && app.state.stopping.has('away'), JSON.stringify(sent));
+        && app.state.runningIds.has('here') && !app.state.runningIds.has('away') && !app.state.stopping.has('away')
+        && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').runningIds.has('away')
+        && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').stopping.has('away'), JSON.stringify(sent));
     } finally {
       app.remoteSessionLists?.dispose();
       app.side?.dispose();

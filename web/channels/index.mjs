@@ -60,6 +60,8 @@ export const CHANNEL_EVENTS = new Set([
 import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
 import { hostOrOwnOrNull, isOtherHost, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
+import { todoWaitShown } from '../work-status.mjs';
+import { activityForHost } from '../host-activity.mjs';
 
 /** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
 const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged']);
@@ -96,6 +98,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.invoke = (op, args = {}, options) => host.invokeOn(viewHostId, op, args, {}, options);
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
+  // そのホストの稼働状況（hostId を省くと今見ている面）。印の決め方は手元と同じで、渡す材料だけをホストごとに替える
+  host.activityForHost = (hostId = viewHostId) => activityForHost(hostId, host.state, host.hostActivity, ownHostIdOrNull());
   // 「bot を使う」の確認は、その操作が書くホストの設定で行う（ほかのホストに作る bot・ルーティン、ほかのホストのチャンネルへの投稿）
   host.botEnablementOn = createHostBotEnablements(host.botEnablement, (hostId, op, args) => host.invokeOn(hostId, op, args),
     { ownHostId: () => (typeof host.ownHostId === 'function' ? host.ownHostId() : host.ownHostId) });
@@ -551,7 +555,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend,
+    hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend, hostActivity,
   } = ports;
 
   let chatsRepainted = false;
@@ -591,7 +595,7 @@ export function mountClientChannels(ports) {
     voice: voiceUi,
     ...channelActions,
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
-    state, filePreview, side, t, callOptions: ports.callOptions,
+    state, hostActivity, filePreview, side, t, callOptions: ports.callOptions,
     mountCommentTray: ports.mountCommentTray, previewComments: ports.previewComments,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
@@ -709,6 +713,7 @@ export function mountClientChannels(ports) {
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
+        waitMark: sessionId => todoWaitShown(activityForHost(remoteHost(), state, hostActivity, ownHostIdOrNull()), sessionId),
         sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
         ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
         ...o,

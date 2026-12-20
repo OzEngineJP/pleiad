@@ -18,13 +18,13 @@ function answerWaitOnly(th, state) {
 /**
  * スレッド 1 つの印の状態（web/sidebar-marks.mjs の rowMarkState の形と answerWait）。脇のチャンネルの行と、チャンネルの画面の
  * スレッドの行（投稿の足元・ボード）が同じ決め方を使う。th は channels.threads の行か ThreadState（sessions・state・live・stopped・unread）、
- * state は client の state（runningIds・waitingIds・bgWaiting・answerWaitIds）。本文は読まない。
- * remote: ほかのホストのスレッド。中の会話はこの PC の走り・待ちの一覧に無いので、スレッドの状態（state・live）で決める
+ * state はそのスレッドがあるホストの稼働状況（runningIds・waitingIds・bgWaiting・answerWaitIds）。本文は読まない。
+ * remote のときも state にそのホストの写しを渡す
  */
 export function threadMarkState(th, state = {}, { remote = false } = {}) {
   const id = 'thread';
-  const activity = threadActivity(th, remote ? { runningIds: NO_IDS, waitingIds: NO_IDS, bgWaiting: NO_WAITS }
-    : { runningIds: state.runningIds ?? NO_IDS, waitingIds: state.waitingIds ?? NO_IDS, bgWaiting: state.bgWaiting ?? NO_WAITS });
+  const activity = threadActivity(th, { runningIds: state.runningIds ?? NO_IDS, waitingIds: state.waitingIds ?? NO_IDS, bgWaiting: state.bgWaiting ?? NO_WAITS });
+  // 古いホストでカードが届かないときも、スレッドの索引に載った待ちは残す。
   const waiting = activity.waiting || (remote && (th.state === 'waiting' || Object.values(th.live ?? {}).includes('waiting')));
   const marks = rowMarkState({ id, stopped: threadStopped(th) }, {
     runningIds: activity.running ? new Set([id]) : NO_IDS,
@@ -32,7 +32,7 @@ export function threadMarkState(th, state = {}, { remote = false } = {}) {
     bgWaiting: activity.behind ? new Map([[id, activity.behind]]) : NO_WAITS,
     unreadIds: th.unread ? new Set([id]) : NO_IDS,
   });
-  return { ...marks, answerWait: waiting && !remote && answerWaitOnly(th, state) };
+  return { ...marks, answerWait: waiting && answerWaitOnly(th, state) };
 }
 
 // チャンネルのスレッドにいる bot の会話（人が立てたスレッドも、ルーティンが立てたスレッドも）。core/channels/types.mjs の
@@ -97,7 +97,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
 export function paintSidebar({
   side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded, stopped = false, stoppedRetry = null, draft = null, freshCloud = false,
   currentId, currentHostId, route, address, work, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
-  backendLabels, pendingRows, pendingStatuses, schedules, external = null,
+  backendLabels, pendingRows, pendingStatuses, schedules, external = null, activityForHost = null,
 }) {
   const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, answerWaitIds, bgWaiting }, rows, row => reads.hasUnread(row));
   const { listed, unreadIds, threadRows } = projection;
@@ -114,21 +114,32 @@ export function paintSidebar({
     side.skeleton();
     return;
   }
-  // ターンと裏の作業が重なっても、同じ会話の印は一度だけ数える。
-  const channelWork = new Map();
-  function addWork(row, id) {
-    if (row.workChannelId) channelWork.set(id, { id, thread: { channelId: row.workChannelId, threadId: row.workThreadId } });
-  }
-  for (const row of work?.turns ?? []) addWork(row, row.sessionId);
-  for (const row of work?.background ?? []) addWork(row, row.sessionId);
-  for (const row of work?.tasks ?? []) addWork(row, row.parentSessionId);
   side.render(listed, {
-    channelWork: [...channelWork.values()],
+    channelWork: channelWorkRows(work),
     stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
     chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,
+    activityForHost,
     unreadCount: external?.unread ?? 0, moreRows: external?.moreRows ?? false, externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
   });
+}
+
+export function channelWorkRows(work, hostId = null, waits = []) {
+  // ターンと裏の作業が重なっても、同じ会話の印は一度だけ数える。
+  const channelWork = new Map();
+  function addWork(row, id) {
+    if (row.workChannelId) channelWork.set(id, { id, hostId, thread: { channelId: row.workChannelId, threadId: row.workThreadId } });
+  }
+  for (const row of work?.turns ?? []) addWork(row, row.sessionId);
+  for (const row of work?.background ?? []) addWork(row, row.sessionId);
+  for (const row of work?.tasks ?? []) addWork(row, row.parentSessionId);
+  // 回答待ちはターンの外にも残る。通知の行が持つ所属を使い、同じ会話の実行と重ねない。
+  for (const { target } of waits) {
+    if (target?.channelId && target.threadId && target.sessionId && !channelWork.has(target.sessionId)) {
+      addWork({ workChannelId: target.channelId, workThreadId: target.threadId }, target.sessionId);
+    }
+  }
+  return [...channelWork.values()];
 }

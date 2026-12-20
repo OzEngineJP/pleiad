@@ -88,7 +88,7 @@ export function createConversationPanels(dependencies) {
       session: () => state.sessions.find(s => s.id === state.current) ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
-      isRunning: () => Boolean(state.current && state.runningIds.has(state.current)),
+      isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
       remoteHost: remoteContextHost, openRemote: openRemoteSettings,
     },

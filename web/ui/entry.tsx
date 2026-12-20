@@ -599,7 +599,7 @@ export function mountThreadHeader(translations: ThreadHeaderTranslations, action
   const entries = parts.entries as HTMLDivElement;
   const button = (id: string) => entries.children.namedItem(id) as HTMLButtonElement;
   return {
-    el, store, entries,
+    el, store, entries, marks: parts.marks,
     top: entries.parentElement as HTMLElement,
     side: parts.side as HTMLButtonElement,
     todoButton: button(THREAD_IDS.header.todo),

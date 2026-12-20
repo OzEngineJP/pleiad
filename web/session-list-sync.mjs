@@ -8,6 +8,7 @@ import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
 import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
+import { activityForHost } from './host-activity.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -512,6 +513,7 @@ export function mountSessionSidebar(ports) {
   });
   const { setThreadStatusOf, threadMenu } = threads;
 
+  const activityOf = hostId => activityForHost(hostId, state, ports.hostActivity, ownHostIdOrNull());
   function renderSessions() {
     ports.workComposer?.paintControls();
     const cloud = ports.cloudStatus;
@@ -528,6 +530,7 @@ export function mountSessionSidebar(ports) {
       work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
+      activityForHost: activityOf,
       external: ports.externalState?.() ?? null,
     });
     // チャンネルの画面（投稿の足元・ボード）の印も、脇の行と同じ集合から同時に描き直す（起動の途中は channelsUi がまだ無い）

@@ -95,7 +95,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
   if (app.notificationEvents.completion(ev, replay)) return;
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);
-  app.sessionRouting.turnEnd(ev, replay);
+  app.sessionRouting.turnEnd(ev, replay, sourceHost);
   if (app.notificationEvents.permission(ev, replay)) return;
   // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて）
   if (!replay) app.followDetail(ev);

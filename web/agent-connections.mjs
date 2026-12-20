@@ -311,7 +311,7 @@ export function createAgentAuthentication(dependencies) {
     if (!data || state.current !== sessionId || !m.isConnected) return false;
     const index = data.messages.findIndex((x) => x.uuid === m.dataset.uuid);
     if (index < 0) return confirm();
-    const tail = tailInfo(data.messages, index, { running: state.runningIds.has(sessionId), forkOnly: Boolean(state.sessions.find((x) => x.id === sessionId)?.delegation) });
+    const tail = tailInfo(data.messages, index, { running: (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId), forkOnly: Boolean(state.sessions.find((x) => x.id === sessionId)?.delegation) });
     if (tail.users > 0 || tail.running || tail.forkOnly || tail.files) return confirm();
     return rewindSend({ m, source: sessionId, tail, text: data.messages[index].text ?? '', attached: messageAttachments(data, index),
       after: auto ? () => placeResentNote(auth, agent) : null });

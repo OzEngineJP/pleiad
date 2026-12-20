@@ -17,6 +17,7 @@ import { app } from '../client-app.mjs';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-read.mjs';
 import { currentWorkspaceId } from '../current-workspace.mjs';
 import { createWindowSessionWatch } from '../panel-windows.mjs';
+import { createHostActivity, activityForHost } from '../host-activity.mjs';
 
 // 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
 const RUNNING_REREAD_TIMEOUT_MS = 10_000;
@@ -33,6 +34,25 @@ function declareMainWatch(hostId, send) {
 }
 
 export function wireHosts({ protocolVersion }) {
+  // ほかのホストの稼働状況は hostId × 会話で持つ（手元の state に混ぜない）。行の印は描き直しの際にこの写しを渡す
+  app.hostActivity = createHostActivity();
+  app.currentActivity = (id = app.hostRouter?.currentHostId) => activityForHost(id, app.state, app.hostActivity, ownHostId());
+  app.hostActivity.subscribe((hostId, change) => {
+    if (change !== 'panel') app.side?.remoteActivityChanged?.(hostId);
+    if (app.channelsUi?.currentHostId?.() === hostId) app.channelsUi.workChanged();
+    if (app.hostRouter?.currentHostId === hostId) {
+      app.syncWorkEntry?.();
+      app.sessionTodo?.paintMark?.();
+      app.syncRunState?.();
+      app.activity?.sync?.();
+    }
+    if (app.$?.('workDialog')?.open) app.renderBackground?.();
+  });
+  let workspace = 0;
+  document.addEventListener?.('pleiad:workspace-switched', () => {
+    workspace++;
+    app.hostActivity.clear();
+  });
   // 画面が最初につないだホスト（この画面を配ったホスト）の実 ID。接続の hello（ready フレームの hostId）で分かる。
   // Plus のブラウザーは土台のクラウドのホストの ID。分からない間は空（宛先を手元へ倒さず NO_HOST で失敗する）
   function ownHostId() {
@@ -115,9 +135,25 @@ export function wireHosts({ protocolVersion }) {
     onOpen(hostId, connection) {
       if (connection.kind === 'own' || connection.kind === 'base') return;
       let prevState = null;
+      // 接続済みの口だけを使う。切断前の返事や、より新しい通知に追い越された返事は捨てる。
+      let epoch = 0, waits = 0, schedules = 0, running = 0;
+      const refreshWaits = () => {
+        const ticket = ++waits, opened = epoch, scope = workspace;
+        connection.request('notifications.waits').then(result => {
+          if (scope === workspace && epoch === opened && waits === ticket) app.hostActivity.setOpenWaits(hostId, result.items);
+        }).catch(() => {});
+      };
       connection.onState(state => {
         if (state === 'ready' && noticeHost === hostId) clearNotice();
         if (state === 'ready' && prevState !== 'ready') {
+          const scope = workspace, opened = ++epoch, scheduleTicket = ++schedules, runningTicket = ++running;
+          refreshWaits();
+          connection.request('sessions.schedules').then(entries => {
+            if (scope === workspace && epoch === opened && scheduleTicket === schedules) app.hostActivity.setSchedules(hostId, entries);
+          }).catch(() => {});
+          connection.command('running').then(work => {
+            if (scope === workspace && epoch === opened && runningTicket === running) onRemoteHostMessage(hostId, { kind: 'event', event: { ...work, type: 'running' } });
+          }).catch(() => {});
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
@@ -129,12 +165,20 @@ export function wireHosts({ protocolVersion }) {
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
+          epoch++;
           app.approvals?.disconnectHost?.(hostId);
+          // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
+          app.hostActivity?.drop(hostId);
         }
         prevState = state;
         app.controls?.paint?.();
       });
-      connection.subscribe(frame => onRemoteHostMessage(hostId, frame));
+      connection.subscribe(frame => {
+        if (frame.event?.type === 'notificationsChanged' && connection.state === 'ready') refreshWaits();
+        if (frame.event?.type === 'schedules') schedules++;
+        if (frame.event?.type === 'running') running++;
+        onRemoteHostMessage(hostId, frame);
+      });
     },
   });
 
@@ -205,15 +249,10 @@ export function wireHosts({ protocolVersion }) {
     const target = app.hostRouter.knownHostOfSession(sessionId) ?? own;
     const work = await app.hostRouter.requestHost('running', { hostId: target }, { timeoutMs: RUNNING_REREAD_TIMEOUT_MS });
     if (target === own) {
-      const remoteRunning = [...app.state.runningIds].filter((id) => (app.hostRouter.knownHostOfSession(id) ?? own) !== own);
       app.applyRunning?.(work);
-      for (const id of remoteRunning) app.state.runningIds.add(id);
       return work;
     }
-    recordRemoteTurnMarks(target, work?.turns);
-    const turn = (work?.turns ?? []).find((x) => x?.sessionId === sessionId) ?? null;
-    if (turn) app.state.runningIds.add(sessionId); else app.state.runningIds.delete(sessionId);
-    if (turn?.stopping) app.state.stopping.add(sessionId); else app.state.stopping.delete(sessionId);
+    app.hostActivity.setRunning(target, work);
     app.syncRunState?.();
     app.activity?.sync?.();
     return work;
@@ -226,25 +265,6 @@ export function wireHosts({ protocolVersion }) {
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
-}
-
-/**
- * そのホストの running から、会話ごとの走っているターンの印（開始時刻）を覚える。ほかのホストの会話は手元の稼働（state.work.turns）へ入れないので、
- * 中断の確かめが「開いた時の応答」を覚えるにはここから取る（web/interrupt.mjs の turnMarkHere）。印の形はホストの running のターン行の startedAt のまま。
- * 今の running に無い会話の印は消す（終わった応答の印を残さない）。印の無い行は覚えない（印なし = 今までどおり今の応答を止める）
- */
-function recordRemoteTurnMarks(hostId, turns) {
-  const marks = app.state.remoteTurnMarks;
-  if (!marks) return;
-  const seen = new Set();
-  for (const turn of Array.isArray(turns) ? turns : []) {
-    const id = turn?.sessionId;
-    if (typeof id !== 'string' || !id || seen.has(id)) continue;
-    seen.add(id);
-    if (typeof turn.startedAt === 'string' && turn.startedAt) marks.set(id, { hostId, startedAt: turn.startedAt });
-    else marks.delete(id);
-  }
-  for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
 /** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
@@ -265,21 +285,20 @@ export function onRemoteHostMessage(hostId, m) {
     if (ev.type === 'turnEnd') app.remoteSessionLists?.onTurnEnd(hostId);   // 脇のほかのホストの会話の並びが古くなる（U-5-1。取り直しは 60 秒の下限の後）
     if (ev.type === 'waitingCards') {
       if (app.approvals.apply(ev, hostId)) app.paintWaitingCards?.(ev);
+      app.hostActivity?.setWaitingCards(hostId, app.approvals.cardsOf?.(hostId));
       return;
     }
-    // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
+    // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'running') {
       app.taskIndex.update(ev.tasks, hostId);
-      recordRemoteTurnMarks(hostId, ev.turns);
-      if (app.hostRouter.currentHostId === hostId && app.state.current) {
-        const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);
-        if (active) app.state.runningIds.add(app.state.current);
-        else app.state.runningIds.delete(app.state.current);
-        app.syncRunState?.();
-      }
+      app.hostActivity?.setRunning(hostId, ev);
       return;
     }
+    // 回答待ち・送信予定・既読位置も手元の state へ混ぜず、そのホストの稼働状況に入れる
+    if (ev.type === 'todoWaits') return void app.hostActivity?.setTodoWaits(hostId, ev.items);
+    if (ev.type === 'schedules') return void app.hostActivity?.setSchedules(hostId, ev.entries);
+    if (ev.type === 'read') return void app.hostActivity?.setReads(hostId, ev.reads);
     // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
     // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
     // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる

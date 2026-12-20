@@ -400,7 +400,7 @@ export function renderSummary(post, ctx) {
   const running = mark ? mark.running : th?.state === 'working';
   const waiting = mark ? mark.waiting : th?.state === 'waiting';
   // 動いている bot は会話の集合から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
-  const live = liveBotIds(th, ctx.host?.state ?? {}, waiting ? 'waiting' : 'working')
+  const live = liveBotIds(th, ctx.host?.activityForHost?.() ?? ctx.host?.state ?? {}, waiting ? 'waiting' : 'working')
     .map((id) => ctx.bots.get(id) ?? (th?.deletedBot?.id === id ? { id, name: th.deletedBot.name, icon: '' } : null)).filter(Boolean);
   const names = liveNamesText(live.map((b) => b.name));
   const fallbackName = th?.deletedBot?.name || t('channels:feed.unknownBot');
