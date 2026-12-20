@@ -30,7 +30,7 @@ export interface ThreadHeaderActions extends TitleActions, HeaderActions {
 }
 
 /** 組んだ後に素の側（thread.mjs）が使う要素。描画のたびに入れ替わらない */
-export type ThreadHeaderParts = { side?: HTMLButtonElement | null; entries?: HTMLDivElement | null };
+export type ThreadHeaderParts = { marks?: HTMLSpanElement | null; side?: HTMLButtonElement | null; entries?: HTMLDivElement | null };
 
 export function ThreadHeader({ store, crumb, translations, actions, parts }: {
   store: ReturnType<typeof createUiStore>;
@@ -57,6 +57,7 @@ export function ThreadHeader({ store, crumb, translations, actions, parts }: {
         {!crumb.home && <span className="th-hash">#</span>}{crumb.channel}
       </Button>
       <span className="th-sep" aria-hidden="true">›</span>
+      <span ref={node => { parts.marks = node; }} hidden />
       <ConversationTitle store={store} translations={translations} actions={actions} ids={THREAD_IDS} />
     </div>
     <CallEntry entry={crumb.call} />

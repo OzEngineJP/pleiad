@@ -1,0 +1,97 @@
+// npm run build:web && node tests/browser/remote-satellite.mjs
+import '../lib/source-read-guard.cjs';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
+import { open } from '../lib/ws-client.mjs';
+import { scrubInheritedEnv } from '../lib/inherited-env.mjs';
+
+scrubInheritedEnv();
+const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
+const shell = params => 'shell:' + JSON.stringify(params);
+const forever = { name: 'start', arguments: { command: `${node} -e "setInterval(() => {}, 1000)"` } };
+
+const fixture = await startMultiHostScreenFixture();
+const { server, cwd: work, hostId } = fixture.remote;
+let client, browser;
+try {
+  client = await open({ ...server, autoAllow: true });
+  const invoke = (op, args) => client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const jobs = async sessionId => (await client.cmd('running')).background.filter(x => x.sessionId === sessionId).flatMap(x => x.tasks);
+  const until = async (fn, label) => {
+    const end = Date.now() + 30_000;
+    while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise(r => setTimeout(r, 200)); }
+    throw new Error(`timeout: ${label}`);
+  };
+
+  // (b) チャットの会話: pleiad_shell の裏のジョブだけが残る
+  const chat = await client.runTurn({ backend: 'fake', cwd: work, prompt: shell(forever) });
+  const chatId = chat.sessionId;
+  const chatJob = await until(async () => (await jobs(chatId))[0], 'chat shell job listed');
+  assert.equal(chatJob.kind, 'shell');
+  assert.equal(chatJob.waitable, true, 'pleiad_shell のジョブは waitable で出る');
+
+  // (a) bot のスレッド: 同じく pleiad_shell の裏のジョブだけが残る
+  const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
+  const channel = await invoke('channels.create', { name: 'sat', cwd: work, members: [bot.id] });
+  const post = await invoke('channels.post', { channelId: channel.id, text: shell(forever), to: bot.id });
+  const threadSession = await until(async () => (await client.cmd('listSessions')).find(r => r.bot?.threadId === post.id), 'bot thread session');
+  const botJob = await until(async () => (await jobs(threadSession.id))[0], 'bot shell job listed');
+  assert.equal(botJob.waitable, true);
+
+  // (c) bot の DM: 同じく pleiad_shell の裏のジョブだけが残る（Bots の bot の行に出る）
+  await invoke('channels.post', { channelId: bot.dmChannelId, text: shell(forever), to: bot.id });
+  const dmSession = await until(async () => (await client.cmd('listSessions')).find(r => r.bot?.botId === bot.id && r.bot.channelId === bot.dmChannelId), 'bot DM session');
+  const dmJob = await until(async () => (await jobs(dmSession.id))[0], 'bot DM shell job listed');
+  assert.equal(dmJob.waitable, true);
+
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+  const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  const errors = [];
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+  await page.addInitScript(multiHostInitScript(fixture));
+  // 接続に失敗しても試験用の認証情報をログへ出さない。
+  await page.goto(fixture.url).catch(error => {
+    throw new Error(error.message.split(fixture.url).join(fixture.proxy.origin));
+  });
+  await page.locator('html[data-agent-gate="off"]').waitFor();
+  const later = page.getByRole('button', { name: 'あとで', exact: true });
+  if (await later.isVisible()) await later.click();
+  const satellite = async selector => {
+    await page.locator(selector + ' .run.sat').first().waitFor({ timeout: 15000 });
+    console.log('PASS', selector);
+  };
+  await satellite(`[data-remote-session="${chatId}"][data-host="${hostId}"]`);
+  await page.locator('#faceChannels').click();
+  const channelRow = `[data-key^="c:${hostId}"][data-key$="${channel.id}"]`;
+  await satellite(channelRow);
+  await satellite(`[data-key^="b:${hostId}"][data-key$="${bot.id}"]`);
+  await page.locator(channelRow).click();
+  const summary = `#chFeed .post[data-post-id="${post.id}"] .thread-summary`;
+  await satellite(summary);
+  await page.locator('#channelsView .top .ch-view-seg [data-view=board]').click();
+  await satellite(`.bd-host .bd-card[data-thread="${post.id}"]`);
+  await page.locator('#channelsView .top .ch-view-seg [data-view=posts]').click();
+  await page.locator(summary).click();
+  await satellite('#chThread .th-top');
+  await page.locator('#thWorkEntryButton').click();
+  await page.locator('#workDialog[open] #workList .bg-row').first().waitFor();
+  await page.keyboard.press('Escape');
+  await client.cmd('stopBackground', { sessionId: threadSession.id, taskId: botJob.id });
+  for (const selector of [channelRow, summary, '#chThread .th-top']) {
+    await page.locator(selector + ' .run.sat').waitFor({ state: 'detached' });
+  }
+  await satellite(`[data-key^="b:${hostId}"][data-key$="${bot.id}"]`);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  try {
+    for (const row of (await client?.cmd('running'))?.background ?? []) {
+      for (const task of row.tasks) await client.cmd('stopBackground', { sessionId: row.sessionId, taskId: task.id });
+    }
+  } finally {
+    client?.close();
+    await fixture.close();
+  }
+}

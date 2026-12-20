@@ -1,3 +1,5 @@
+import { isUnreadCompletion } from './unread.mjs';
+import { channelWorkRows } from './sidebar-rows.mjs';
 import { desktopBridge } from './shell-bridge.mjs';
 import { hostAccessLost } from "./host-connection.mjs";
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
@@ -26,13 +28,13 @@ import { setShownOnChange } from "./ui/shown-state.mjs";
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く。
 import { runMark, satMark } from "./arc.mjs";
-import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
+import { rowMarkState, groupMarkState, combineMarkStates } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
 import { fmt, lang, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
-import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
+import { interruptUnread, isInterrupted, warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
@@ -147,6 +149,10 @@ function markNode(state, { waiting = "approval", waitingLabel, runningLabel, sto
   if (state.kind === "scheduled") return scheduleMark(t("schedule.sideSend", { time: timeText(state.sendAt) }));
   if (state.kind === "unread") return unreadMark();
   return null;
+}
+
+export function paintMarks(container, nodes) {
+  container.replaceChildren(...nodes);
 }
 
 /** 行に出す動きの印（あなた待ちの有無とは別）。 */
@@ -554,10 +560,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   // チャンネルの印だけに作業中の会話を足す。検索や一時チャットの一覧には混ぜない。
+  function remoteChannelRows(hostId) {
+    const rows = new Map();
+    const activity = last.activityForHost?.(hostId);
+    for (const row of channelWorkRows(activity?.work, hostId, activity?.openWaits)) {
+      if (!matchesFilter(row)) continue;
+      const id = row.thread.channelId;
+      if (!rows.has(id)) rows.set(id, []);
+      rows.get(id).push(row);
+    }
+    return rows;
+  }
   function channelMarkRows() {
     if (!last.channelWork?.length) return last.threads;
     // 索引の行はスレッド内の会話を集計済み。作業の行の id は会話の ID なので、所属で照合する。
-    const key = ({ thread }) => `${thread.channelId}:${thread.threadId}`;
+    const key = (row) => `${row.hostId ?? ''}:${row.thread.channelId}:${row.thread.threadId}`;
     const known = new Set(last.threads.map(key));
     return last.threads.concat(last.channelWork.filter(row => !known.has(key(row))));
   }
@@ -632,7 +649,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ほかのホストの会話の行（U-5-1）-----------------------------------------
   // この PC の一覧（last.sessions）には混ぜず、ホスト別の入れ物に持つ。取るのは web/remote-session-lists.mjs。
-  // β では印（未読・実行中・待ち）・書き込みのメニュー・ドラッグは付けない。会話の id はホストをまたいで一意でないので、鍵は dirKey（ホスト付き）
+  // 書き込みのメニュー・ドラッグは付けない。会話の id はホストをまたいで一意でないので、鍵は dirKey（ホスト付き）
   const isRemoteRow = (s) => isRemoteHost(s?.hostId);
   const remoteHasRow = (hostId, id) => (remoteStore.get(hostId) ?? []).some((r) => r.id === id);
   /** 今開いている会話が、ほかのホストの行か。その行が一覧にあるときだけ（currentHostId が古いままでも、この PC の行の選択を奪わない） */
@@ -716,7 +733,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (shownPending) { shownPending = false; onShown?.(); }
   }
 
+  // チャットと bot は表示範囲の行を署名で再利用する。チャンネルは見出しの印だけを差し替える。
+  const channelMarks = new Map();
   function buildPlan() {
+    channelMarks.clear();
     wait = null;
     plan = createSidebarTree();
     if (last.stoppedRetry) {
@@ -733,7 +753,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     showPlan();
   }
 
-  /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
+  /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグの対象にしない） */
   function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
     if (last.stoppedRetry && !last.draft && !homeRows.length && !remoteRows.length) return;
     if (last.freshCloud && !last.draft && !homeRows.length && !remoteRows.length && !filtering()) {
@@ -779,7 +799,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       sec.setAttribute("role", "none");
       const isCollapsed = collapsed.has(st ?? "");
       // 動いている行（main が作業中）と、main は返答済みで裏だけを待っている行を分ける
-      const groupState = groupMarkState(remoteRows.length ? rows.filter((s) => !isRemoteRow(s)) : rows, last,
+      // 状態フォルダーにはほかのホストの行も入れる。稼働状況がホストごとに分かれているので、各行へ渡す材料だけを
+      // markSnapshotFor で差し替え、強さの順は手元と同じ rowMarkState → combineMarkStates（groupMarkState の本体）を使う
+      const groupState = combineMarkStates(rows, markStateOf,
         { directUnread: !filtering() && unreadByStatus.get(st ?? '') });
       if (isCollapsed) sec.classList.add("collapsed");
 
@@ -869,10 +891,26 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** ◆ の字。待っているものが Chrome の操作だけなら、承認ではないのでそう言う */
   // 質問への回答だけを待っている会話は「回答待ち」（Issue #231。通知の一覧の「あなた待ち」の質問と同じ見分け）
-  const waitingLabel = (id) => last.chromeWaitIds.has(id) ? t("sidebar.waitingChrome") : last.answerWaitIds.has(id) ? t("sidebar.waitingAnswer") : t("sidebar.waiting");
+  const waitingLabel = (id, state = last) => state.chromeWaitIds?.has(id) ? t("sidebar.waitingChrome") : state.answerWaitIds?.has(id) ? t("sidebar.waitingAnswer") : t("sidebar.waiting");
+
+  /**
+   * 行の印へ渡す 1 ホスト分の材料。ほかのホストの行は、そのホストの稼働状況の写しに差し替える。
+   * 決め方は手元と同じ rowMarkState / groupMarkState（web/sidebar-marks.mjs）で、リモート専用の強弱は付けない
+   */
+  function markSnapshotFor(row) {
+    if (!isRemoteRow(row)) return last;
+    const activity = last.activityForHost?.(row.hostId) ?? {};
+    const readAt = Math.max(row.readAt ?? 0, activity.reads?.get(row.id) ?? 0);
+    return {
+      ...activity,
+      unreadIds: isUnreadCompletion(row.completedAt, readAt) ? new Set([row.id]) : null,
+      interrupted: isInterrupted(row) ? new Map([[row.id, { ...row.interrupted, unread: interruptUnread(row, readAt) }]]) : null,
+    };
+  }
+  const markStateOf = row => rowMarkState(row, markSnapshotFor(row));
 
   function threadGroupMark(rows, directUnread) {
-    return markNode(groupMarkState(rows, last, { directUnread }), { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: interruptLabel(null) });
+    return markNode(combineMarkStates(rows, markStateOf, { directUnread }), { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: interruptLabel(null) });
   }
 
   function threadFolderIcon(archive) {
@@ -930,12 +968,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     // 中のスレッドの印をまとめる。あなた待ちの ◆ と、動きの印（弧・衛星など）を並べる（待ちが走っている印を隠さない）
     const mark = el('span', 'channel-thread-mark');
-    if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
+    if (!channel.archivedAt) mark.append(...groupMarkNodes(combineMarkStates(rows, markStateOf, { directUnread: channel.unread })));
     node.append(direct ? directory.personFace({ uid: channel.peerUid, name, className: 'ch-av you' }) : el('span', 'chsec-ic', '#'), title, mark);
     // 通話の印（電話と人数。右端・⋮ の手前。web/call/index.mjs が setCalls で渡す）
     const call = channelCallMark(channel);
     if (call) node.append(call);
     node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
+    if (!local && !channel.archivedAt) channelMarks.set(ck, next => {
+      paintMarks(mark, groupMarkNodes(combineMarkStates(next, markStateOf, { directUnread: channel.unread })));
+      node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
+    });
     if (menu) {
       node.append(menuButton('row-more', t('session.rowMore', { title: name }), menu));
       node.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY); };
@@ -988,7 +1030,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const selected = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id
       && hostOrOwnOrNull(directory.selected.hostId) === hostOrOwnOrNull(hostId);
     const state = directory.stateOf(b);
-    const groupState = groupMarkState(rows, last, {
+    const groupState = combineMarkStates(rows, markStateOf, {
       directUnread: dmUnread(b),
       waiting: state === "waiting", running: state === "working",
     });
@@ -1061,11 +1103,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const channels = allChannels.filter(c => !c.archivedAt);
     const byChannel = new Map();
     for (const s of channelMarkRows().filter(matchesFilter)) {
-      if (!byChannel.has(s.thread.channelId)) byChannel.set(s.thread.channelId, []);
-      byChannel.get(s.thread.channelId).push(s);
+      const key = s.thread.channelId;
+      if (!byChannel.has(key)) byChannel.set(key, []);
+      byChannel.get(key).push(s);
     }
-    // スレッドはこの PC の索引にしか無い（ほかのホストのチャンネルは見出しだけ）
-    const rowsOfChannel = (c) => (isRemoteHost(c.hostId) ? [] : byChannel.get(c.id) ?? []);
+    // ほかのホストのスレッドは索引に無いが、running の所属から作った行が入る（web/sidebar-rows.mjs）
+    const remoteChannels = new Map();
+    const rowsOfChannel = c => {
+      if (!isRemoteHost(c.hostId)) return byChannel.get(c.id) ?? [];
+      if (!remoteChannels.has(c.hostId)) remoteChannels.set(c.hostId, remoteChannelRows(c.hostId));
+      return remoteChannels.get(c.hostId).get(c.id) ?? [];
+    };
     const channelForm = channelExtras().find(n => n?.dataset.sec === "channels");
     const createChannel = (anchor) => channelForm?.startCreate?.(anchor, () => channelGroup.setOpen(true));
     const chatIcon = (lines = "") => icon("M4 5h16v11H9l-5 4V5z" + lines);
@@ -1126,12 +1174,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     // bot の行がまとめるのは、DM のスレッドと DM の会話の裏の作業（last.dmRows）。
     const dmRowsOf = b => {
+      if (isRemoteHost(b.hostId)) return b.dmSessionId ? [{ id: b.dmSessionId, hostId: b.hostId }] : [];
       const rows = last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
       // 会話一覧に DM の行がなくても、bot の持つ会話 ID から裏の作業の印を引ける。
-      if (!rows.length && !isRemoteHost(b.hostId) && b.dmSessionId && last.bgWaiting.has(b.dmSessionId)) return [{ id: b.dmSessionId }];
+      if (!rows.length && b.dmSessionId && last.bgWaiting.has(b.dmSessionId)) return [{ id: b.dmSessionId }];
       return rows;
     };
-    const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]]);
+    const matches = bots.map(b => [b, [...(isRemoteHost(b.hostId) ? [] : allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -1142,7 +1191,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       mark: () => {
         const states = matches.map(([b]) => directory.stateOf(b));
         const rows = matches.flatMap(([, threads]) => threads);
-        return markNode(groupMarkState(rows, last, {
+        return markNode(combineMarkStates(rows, markStateOf, {
           directUnread: matches.some(([b]) => dmUnread(b) > 0),
           waiting: states.includes("waiting"), running: states.includes("working"),
         }), { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
@@ -1601,7 +1650,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   /**
-   * ほかのホストの会話の行（U-5-1 β）。印（未読・実行中・待ち）・書き込みのメニュー・ドラッグは付けない。
+   * ほかのホストの会話の行（U-5-1 β）。印は手元と同じ決め方を、そのホストの稼働状況で描く。ドラッグは付けない。
    * 開くのは検索の結果と同じ道（onOpen → openFromSearch の hostId）。data-session は付けない（この PC の行を引く DOM の検索に混ざらないように）。
    * ホスト名の接尾辞は hostSuffix（2 つ以上のホストで、絞っていないとき）
    */
@@ -1609,12 +1658,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const key = `session:${level}:${dirKey(s.hostId, s.id)}`;
     const open = isCurrentRow(s);
     const suffix = hostSuffix(s.hostId);
+    const snapshot = markSnapshotFor(s);
+    const markState = rowMarkState(s, snapshot);
     // 描く字（相対時刻・言語で変わる文言）を鍵に含める。時間や言語が変われば描き直す
     const when = relTime(s.lastModified);
     const dir = shortDir(s.worktree?.origin ?? s.cwd);
     const agent = last.backendLabels && s.backend ? agentTitle(s.backend) : "";
     const label = titleOf(s) || t("session.untitled");
-    const signature = JSON.stringify([s, level, open, suffix, agent, when, dir, label, t("session.rowMore", { title: label })]);
+    const signature = JSON.stringify([s, level, open, suffix, agent, when, dir, label, t("session.rowMore", { title: label }),
+      markState, waitingLabel(s.id, snapshot)]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
       nextRows.set(key, cached);
@@ -1633,10 +1685,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: label }), menu));
     const meta = [];
     if (suffix) meta.push(rowPart("span", "row-src", suffix));
+    const activityMark = activityMarkNode(markState);
+    if (activityMark) meta.push(activityMark);
+    if (markState.stopped && !markState.running && !markState.behind && showsReasonInMeta(markState.stopped)) meta.push(rowPart("span", "row-why", interruptLabel(markState.stopped)));
+    if (markState.missed) meta.push(rowPart("span", "row-why", t("schedule.sideMissed")));
+    if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id, snapshot) }));
     meta.push(rowPart("span", "row-when", when));
     if (agent) meta.push(backendLogo(s.backend, agent));
     meta.push(rowPart("span", "row-cwd", dir));
-    r.setAttribute("aria-label", [label, suffix, when, agent, dir].filter(Boolean).join(", "));
+    r.setAttribute("aria-label", [label, suffix, activityMark && spoken([activityMark]), markState.waiting && waitingLabel(s.id, snapshot), when, agent, dir].filter(Boolean).join(", "));
     rowContents(r, [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)]);
     r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
     r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
@@ -2004,7 +2061,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     setShownOnChange($("resHead"), true);
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
     $("resCount").textContent = countText;
-    $("resArc").replaceChildren(...(partial ? [runMark(t("sidebar.search.searching"))] : []));
+    paintMarks($("resArc"), partial ? [runMark(t("sidebar.search.searching"))] : []);
     const sort = $("resSort");
     sort.setAttribute("aria-pressed", String(sortMode === "recent"));
     sort.querySelector("span").textContent = sortMode === "recent" ? t("sidebar.search.sort.recent") : t("sidebar.search.sort.relevance");
@@ -2029,7 +2086,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     root.tabIndex = on ? -1 : 0;
     if (on) root.removeAttribute("aria-activedescendant");
     setShownOnChange($("resHead"), on);
-    if (!on) { $("resArc").replaceChildren(); $("resLive").textContent = ""; searchBox.removeAttribute("aria-activedescendant"); syncSearchHint(); }
+    if (!on) { paintMarks($("resArc"), []); $("resLive").textContent = ""; searchBox.removeAttribute("aria-activedescendant"); syncSearchHint(); }
   }
 
   /** 検索欄まわり（消すボタン・展開の状態）を語に合わせる */
@@ -2326,6 +2383,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
         unreadCount: o.unreadCount ?? 0, moreRows: o.moreRows ?? false, externalMore: o.externalMore ?? false,
         externalLoading: o.externalLoading ?? false,
+        activityForHost: o.activityForHost ?? null,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
       for (const k of made) if (sessions.some((s) => statusKey(s) === k)) made.delete(k);
@@ -2359,7 +2417,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         const channel = directory.channels.get(s.thread.channelId);
         return channel && !channel.archivedAt && !channel.home && hostPass(channel.hostId);
       });
-      const channelState = groupMarkState(channelThreads, last);
+      const channelState = combineMarkStates(channelThreads, markStateOf);
       return {
         waiting: mine.some((s) => last.waitingIds.has(s.id)),
         unread: mine.some(unread) || (hostPass(null) && last.unreadCount > 0) || Boolean(hasUnread('home')),
@@ -2443,6 +2501,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     get face() { return face; },
     channelHeight() { return face === 'channels' && !searchBox.value.trim() && isVisible() ? root.clientHeight : 0; },
     onMoreChannels(fn) { moreChannels = fn; return () => { moreChannels = null; }; },
+    remoteActivityChanged(hostId) {
+      if (!last.activityForHost || !hostPass(hostId) || skeletal || !painted) return;
+      if (!isVisible() || frame?.active === false || $("q")?.value.trim()) { dirty = true; return; }
+      // 畳んだ見出しは複数のホストを集計する。絞り込み中は行が増減することもある。
+      if (face === 'channels' ? filtering() || chCollapsed.has('section:channels') || chCollapsed.has('section:bots') : remoteStore.get(hostId)?.some(row => collapsed.has(statusKey(row) ?? ''))) {
+        render();
+        return;
+      }
+      if (face === 'channels') {
+        const rows = remoteChannelRows(hostId);
+        for (const c of directory.channels.values()) {
+          if (c.hostId === hostId) channelMarks.get(dirKey(hostId, c.id))?.(rows.get(c.id) ?? []);
+        }
+      }
+      paintPlan();
+    },
     /**
      * ほかのホストの会話の行を、ホスト別に差し替える（null・空で消す。web/remote-session-lists.mjs が渡す）。
      * この PC の行（render の sessions）とは別の入れ物。自分のホストの hostId は受けない

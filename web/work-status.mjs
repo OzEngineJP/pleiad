@@ -8,11 +8,10 @@ import { t } from './i18n.mjs';
 
 export function threadActivity(thread, { runningIds, waitingIds, bgWaiting }) {
   const ids = [...new Set(Object.values(thread.sessions ?? {}).filter(Boolean))];
-  const live = Object.values(thread.live ?? {});
   const behind = ids.reduce((count, id) => count + (bgWaiting.get(id) ?? 0), 0);
   return {
     running: ids.some(id => runningIds.has(id) && !bgWaiting.has(id))
-      || (!behind && (thread.state === 'working' || live.includes('working'))),
+      || (!behind && (thread.state === 'working' || Object.values(thread.live ?? {}).includes('working'))),
     waiting: ids.some(id => waitingIds.has(id)),
     behind,
   };
@@ -39,6 +38,68 @@ export function liveTasksOf(tasks, parentSessionId) {
   if (!parentSessionId) return [];
   return (tasks ?? []).filter(x => x.parentSessionId === parentSessionId && LIVE_TASK.has(x.status))
     .map(x => ({ kind: 'task', waitable: true, taskId: x.taskId }));
+}
+
+/** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null。委譲した Pleiad タスクもこの会話の裏で動いている子として数える */
+export function behindOfTurn(turn, tasks) {
+  return turn?.phase === 'waiting'
+    ? behindOfTasks([...(turn.background ?? []), ...liveTasksOf(tasks, turn.sessionId)], { waiting: true }) : null;
+}
+
+/**
+ * running イベント / running コマンドの戻りから、行の印に使う集合を組み立てる（ホストに依らない）。
+ * 手元の applyRunning と、ほかのホストの稼働状況の写しが同じ決め方を使う。返す集合は呼ぶたびに新しい
+ */
+export function runningProjection(work) {
+  const turns = work?.turns ?? [];
+  const running = new Set(turns.map((t) => t.sessionId).filter(Boolean));
+  const behind = new Map();
+  const stopping = new Set(turns.filter((t) => t.stopping && t.sessionId).map((t) => t.sessionId));
+  for (const t of turns) {
+    const b = behindOfTurn(t, work?.tasks);
+    if (b && t.sessionId) behind.set(t.sessionId, b.n);
+  }
+  // ターンの外で裏に残っている作業（Codex の端末）。ターンが走っていればそちらが優先（弧）
+  // 委譲したタスクが終わっていない依頼元の会話も衛星（ターンが走っていれば behindOfTurn が数える）
+  const idle = new Set([...(work?.background ?? []).map((x) => x.sessionId), ...(work?.tasks ?? []).map((x) => x.parentSessionId)]);
+  for (const id of idle) {
+    if (!id || running.has(id)) continue;
+    const tasks = [...((work?.background ?? []).find((x) => x.sessionId === id)?.tasks ?? []), ...liveTasksOf(work?.tasks, id)];
+    const b = behindOfTasks(tasks);
+    if (b) behind.set(id, b.n);
+  }
+  return { running, behind, stopping };
+}
+
+/**
+ * 承認・質問のカードと、開いた待ち（notifications.waits）・ToDo の返事待ちから、行の印に使う集合を組み立てる。
+ * 手元とほかのホストで同じ決め方を使う。cards はそのホストのカードだけを渡す（会話の id はホストをまたいで重なりうる）
+ */
+export function waitingProjection(cards, openWaits = [], todoWaits = []) {
+  const waiting = new Set();
+  const chromeOnly = new Set(), answerOnly = new Set();
+  const list = cards instanceof Map ? cards.values() : cards ?? [];
+  for (const card of list) {
+    const id = card.sessionId;
+    if (!id) continue;
+    const chrome = Boolean(card.browserHandoff || card.chromeWait);
+    const question = card.kind === 'question';
+    if (!waiting.has(id)) {
+      waiting.add(id);
+      if (chrome) chromeOnly.add(id);
+      if (question) answerOnly.add(id);
+    } else {
+      if (!chrome) chromeOnly.delete(id);
+      if (!question) answerOnly.delete(id);
+    }
+  }
+  // 文字の質問（開いた待ちの ask 'text'）。承認などの待ちがある会話はそちらの字を出す（承認が先）
+  for (const id of textWaitSessions(openWaits, todoWaits)) {
+    if (waiting.has(id)) continue;
+    waiting.add(id);
+    answerOnly.add(id);
+  }
+  return { waiting, chromeOnly, answerOnly };
 }
 
 /**
@@ -79,49 +140,31 @@ export function createClientWorkStatus(dependencies) {
   // その間に来る show()（subagent 側のツール名など）は text に覚えるだけで、見出しは変えない。
 
   /** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null */
-  // 委譲した Pleiad タスク（pleiad_delegate の子の会話）も、この会話の裏で動いている子として数える
-  const behindOf = (t) => (t?.phase === "waiting"
-    ? behindOfTasks([...(t.background ?? []), ...liveTasksOf(dependencies.state.work.tasks, t.sessionId)], { waiting: true }) : null);
+  const currentWork = () => (dependencies.currentActivity?.() ?? dependencies.state).work ?? {};
+  const behindOf = (t) => behindOfTurn(t, currentWork().tasks);
 
   /**
    * この画面の会話が裏を待っているか。ターンが走っていればターン行（Claude の phase: waiting）、
    * 走っていなければ running の background（Codex: ターンは終わったがバックグラウンド端末が残っている）
    */
   function behindHere() {
-    const t = (dependencies.state.work.turns ?? []).find(dependencies.belongsHere);
+    const t = (currentWork().turns ?? []).find(dependencies.belongsHere);
     if (t) return behindOf(t);
-    const b = (dependencies.state.work.background ?? []).find(dependencies.belongsHere);
-    const all = [...(b?.tasks ?? []), ...liveTasksOf(dependencies.state.work.tasks, dependencies.state.current)];
+    const b = (currentWork().background ?? []).find(dependencies.belongsHere);
+    const all = [...(b?.tasks ?? []), ...liveTasksOf(currentWork().tasks, dependencies.state.current)];
     return all.length ? behindOfTasks(all) : null;
   }
 
   /** この会話で走っているターンが始まった時刻（この画面の時計の ms）。分からなければ null */
-  const turnStartHere = () => localTime((dependencies.state.work.turns ?? []).find(dependencies.belongsHere)?.startedAt);
+  const turnStartHere = () => localTime((currentWork().turns ?? []).find(dependencies.belongsHere)?.startedAt);
 
   /** running イベント / running コマンドの戻り。走っているもの・待っているものを一覧と稼働表示へ */
   function syncWaitingStatus() {
-    const waiting = new Set();
-    const chromeOnly = new Set(), answerOnly = new Set();
-    for (const card of dependencies.state.waitingCards.values()) {
-      const id = card.sessionId;
-      if (!id) continue;
-      const chrome = Boolean(card.browserHandoff || card.chromeWait);
-      const question = card.kind === 'question';
-      if (!waiting.has(id)) {
-        waiting.add(id);
-        if (chrome) chromeOnly.add(id);
-        if (question) answerOnly.add(id);
-      } else {
-        if (!chrome) chromeOnly.delete(id);
-        if (!question) answerOnly.delete(id);
-      }
-    }
-    // 文字の質問（開いた待ちの ask 'text'）。承認などの待ちがある会話はそちらの字を出す（承認が先）
-    for (const id of textWaitSessions(dependencies.state.openWaits ?? [], dependencies.state.todoWaits ?? [])) {
-      if (waiting.has(id)) continue;
-      waiting.add(id);
-      answerOnly.add(id);
-    }
+    // ほかのホストのカード・開いた待ちは手元の集合へ混ぜない（会話の id はホストをまたいで重なりうる）。
+    // 手元のカードは approvals の自分の枠（無ければ従来どおり一覧全部）、開いた待ちは hostId の無い行だけ
+    const cards = dependencies.localWaitingCards?.() ?? dependencies.state.waitingCards.values();
+    const openWaits = dependencies.state.openWaits ?? [];
+    const { waiting, chromeOnly, answerOnly } = waitingProjection(cards, openWaits, dependencies.state.todoWaits ?? []);
     const changed = !sameSet(waiting, dependencies.state.waitingIds) || !sameSet(chromeOnly, dependencies.state.chromeWaitIds) || !sameSet(answerOnly, dependencies.state.answerWaitIds);
     dependencies.state.waitingIds = waiting;
     dependencies.state.chromeWaitIds = chromeOnly;
@@ -135,21 +178,7 @@ export function createClientWorkStatus(dependencies) {
     dependencies.hostsChanged?.();
     dependencies.worktreeTurnsChanged(previous, dependencies.state.work.turns ?? []);
     dependencies.taskIndex.update(dependencies.state.work.tasks);
-    const running = new Set((dependencies.state.work.turns ?? []).map((t) => t.sessionId).filter(Boolean));
-    const behind = new Map();
-    for (const t of dependencies.state.work.turns ?? []) {
-      const b = behindOf(t);
-      if (b && t.sessionId) behind.set(t.sessionId, b.n);
-    }
-    // ターンの外で裏に残っている作業（Codex の端末）。ターンが走っていればそちらが優先（弧）
-    // 委譲したタスクが終わっていない依頼元の会話も衛星（ターンが走っていれば behindOf が数える）
-    const idle = new Set([...(dependencies.state.work.background ?? []).map((x) => x.sessionId), ...(dependencies.state.work.tasks ?? []).map((x) => x.parentSessionId)]);
-    for (const id of idle) {
-      if (!id || running.has(id)) continue;
-      const tasks = [...((dependencies.state.work.background ?? []).find((x) => x.sessionId === id)?.tasks ?? []), ...liveTasksOf(dependencies.state.work.tasks, id)];
-      const b = behindOfTasks(tasks);
-      if (b) behind.set(id, b.n);
-    }
+    const { running, behind, stopping } = runningProjection(dependencies.state.work);
     // ターンが始まった会話は中断ではなくなる（サーバーも次の一覧で null を返す）
     let resumed = false;
     for (const s of dependencies.state.sessions) if (s.interrupted && running.has(s.id)) { s.interrupted = null; resumed = true; }
@@ -159,9 +188,8 @@ export function createClientWorkStatus(dependencies) {
     const changed = resumed || runningChanged
       || behind.size !== dependencies.state.bgWaiting.size || [...behind].some(([id, n]) => dependencies.state.bgWaiting.get(id) !== n);
     dependencies.state.runningIds = running;
-    // 中断中の印はサーバの turn.info.stopping が正。走り終えた会話の分は外す
-    for (const t of dependencies.state.work.turns ?? []) if (t.stopping && t.sessionId) dependencies.state.stopping.add(t.sessionId);
-    for (const id of [...dependencies.state.stopping]) if (!running.has(id)) dependencies.state.stopping.delete(id);
+    // 中断中の印はサーバーの turn.info.stopping が正。投影の写しでそろえる（走り終えた会話の分は外れる）
+    dependencies.state.stopping = stopping;
     dependencies.state.bgWaiting = behind;
     if (dependencies.state.current && dependencies.state.runningIds.has(dependencies.state.current)) dependencies.state.submitting = false;
     dependencies.syncRunState();
@@ -196,7 +224,7 @@ export function createClientWorkStatus(dependencies) {
 
   /** 開いた待ちの一覧（notifications.waits）が変わった。同じく脇の「回答待ち」と ToDo の ◆ を描き直す */
   function applyOpenWaits(items) {
-    dependencies.state.openWaits = Array.isArray(items) ? items : [];
+    dependencies.state.openWaits = Array.isArray(items) ? items.filter(row => !row.hostId) : [];
     if (syncWaitingStatus()) dependencies.renderSessions();
     dependencies.sessionTodo?.paintMark?.();
   }
@@ -208,4 +236,16 @@ export function createClientWorkStatus(dependencies) {
     get runningIds() { return dependencies.state.runningIds; },
     get waitingIds() { return dependencies.state.waitingIds; },
   };
+}
+
+export function sidebarSchedules(entries) {
+  const projected = new Map();
+  for (const item of entries) {
+    if (item.kind !== 'send') continue;
+    const status = projected.get(item.sessionId) ?? { next: null, missed: false };
+    if (item.held) status.missed = true;
+    else status.next = Math.min(status.next ?? Infinity, item.at);
+    projected.set(item.sessionId, status);
+  }
+  return projected;
 }

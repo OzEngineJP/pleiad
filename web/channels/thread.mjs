@@ -1,3 +1,5 @@
+import { threadMarkState } from '../sidebar-rows.mjs';
+import { paintMarks, threadMarkNodes } from '../side.mjs';
 // スレッド（W3）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
@@ -859,7 +861,19 @@ export function createThread(host) {
   };
   host.background?.mount(log, scope);
   subsButton.onclick = () => host.background?.open(scope);
+  let lastMark;
+  function paintThreadMark() {
+    if (!head.marks) return;
+    const mark = S.threadId && S.thread && threadMarkState(S.thread, host.activityForHost?.() ?? host.state);
+    const key = JSON.stringify(mark);
+    if (key === lastMark) return;
+    lastMark = key;
+    const nodes = mark ? threadMarkNodes(mark, { unread: false }) : [];
+    head.marks.hidden = !nodes.length;
+    paintMarks(head.marks, nodes);
+  }
   function paintSubs() {
+    paintThreadMark();
     const items = S.threadId && host.background ? host.background.items(scope) : [];
     subsChip.update(items, S.threadId);
     subsWrap.hidden = !items.length;
@@ -2066,6 +2080,11 @@ export function createThread(host) {
 
   return {
     unwatchRemovals,
+    workChanged() {
+      if (!S.ready || !S.threadId) return;
+      paintSubs();
+      todo?.paintMark?.();
+    },
     foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()

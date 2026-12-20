@@ -22,6 +22,7 @@ export function wireWork() {
   // 詳細はメインパネルと同じ部品（筋・節・発言者と時刻・考えた内容・ツールカード・画像）で描く。
 
   app.cards = createClientTaskCards({
+    currentActivity: () => app.currentActivity(),
     noteSessionHost: (id, host) => app.hostRouter.noteSessionHost(id, host),
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     get $() { return app.$; },

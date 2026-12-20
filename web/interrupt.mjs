@@ -399,7 +399,7 @@ export function createClientInterrupt(dependencies) {
 
   /** いま表示しているセッションが走っているか。並行実行するので画面ごとに違う。 */
   function isRunningHere() {
-    return dependencies.state.current ? dependencies.state.runningIds.has(dependencies.state.current) : dependencies.state.submitting;
+    return dependencies.state.current ? (dependencies.currentActivity?.() ?? dependencies.state).runningIds.has(dependencies.state.current) : dependencies.state.submitting;
   }
 
   // 設定の変更の承認（detached）はターンを止めていない。中断しても残るので、中断・再開の判断には数えない
@@ -407,7 +407,7 @@ export function createClientInterrupt(dependencies) {
 
   /** いま表示している会話の中断を受け付けて、止まり終えるのを待っているか */
   function stoppingHere() {
-    return Boolean(dependencies.state.current) && dependencies.state.stopping.has(dependencies.state.current);
+    return Boolean(dependencies.state.current) && (dependencies.currentActivity?.() ?? dependencies.state).stopping.has(dependencies.state.current);
   }
 
   // 中断の確かめ（bindStop で作る）。開いた時の会話と、そのとき走っていた応答の印を覚える。
@@ -418,6 +418,7 @@ export function createClientInterrupt(dependencies) {
 
   /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
   const turnMarkHere = () => {
+    if (dependencies.currentActivity) return dependencies.currentActivity().work?.turns?.find(dependencies.belongsHere)?.startedAt ?? null;
     const here = (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt;
     // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う（web/client-wire/hosts.mjs）。
     // 無ければ印なし（今までどおり今の応答を止める）
@@ -477,12 +478,12 @@ export function createClientInterrupt(dependencies) {
     // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
     const running = isRunningHere();
     if (sessionId && running) {
-      dependencies.state.stopping.add(sessionId);
+      (dependencies.currentActivity?.() ?? dependencies.state).stopping.add(sessionId);
       dependencies.syncRunState();
       dependencies.activity.show(ACTIVITY_LABEL.stopping);
     }
     const release = ({ restoreRunning = true } = {}) => {
-      if (sessionId) dependencies.state.stopping.delete(sessionId);
+      if (sessionId) (dependencies.currentActivity?.() ?? dependencies.state).stopping.delete(sessionId);
       dependencies.syncRunState();
       // 何も止まらなかった（入れ替わり・頼みの失敗）。出した「中断している」を、読み直して走っていると分かったときだけ走っている表示に戻す
       if (restoreRunning && running && dependencies.state.current === sessionId && isRunningHere()) dependencies.activity.show(ACTIVITY_LABEL.running);

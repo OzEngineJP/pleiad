@@ -841,7 +841,7 @@ export function createFeed(host) {
 
   // ---------------------------------------------------------------- スレッドの実行の印（投稿の足元・ボード）
   // 脇のスレッドの行と同じ状態（web/sidebar-rows.mjs の threadMarkState）と同じ部品（web/side.mjs の threadMarkNodes）。
-  // 走っている・待っているは会話の集合（host.state）から読み、本文は読まない。ほかのホストの行は行の state・live から読む。
+  // 走っている・待っているは表示中のホストの稼働状況と索引から読み、本文は読まない。
   // 同じ状態の間は同じ節を返す（描き直すたびに弧の動きを始め直さない）。投稿とボードは別の節を持つ（1 つの節は 1 か所にしか置けない）
   const markCache = { post: new Map(), board: new Map(), group: new Map() };
   const markSig = (m) => (m ? [m.kind, m.activityKind, m.waiting, m.answerWait, m.waitingCount, m.behind, m.stopped?.failed, m.stopped?.unread, m.unread].join('|') : '');
@@ -851,7 +851,7 @@ export function createFeed(host) {
     if (!row && !th) return null;
     // 動いていないスレッドの写しは live を持たない。出来事の写し（th）が新しいので、欠けた live は行の古い値で埋めない
     const live = th ? { live: th.live, liveSince: th.liveSince } : {};
-    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
+    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.activityForHost?.(S.hostId) ?? host.state ?? {}, { remote: Boolean(S.hostId) });
   }
   function cachedNodes(scope, id, state, make) {
     const sig = markSig(state);
@@ -873,6 +873,7 @@ export function createFeed(host) {
   /** 走っている・待っている会話の集合が動いた（web/session-list-sync.mjs の renderSessions）: 印の変わった投稿とボードだけ描き直す */
   function workChanged() {
     if (!S.ready || root.hidden) return;
+    todo?.paintMark?.();
     for (const id of postEls.keys()) {
       const hit = markCache.post.get(id);
       if (hit && hit.sig !== markSig(markStateOf(id))) repaint(id);

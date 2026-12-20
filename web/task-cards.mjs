@@ -365,7 +365,7 @@ export function createClientTaskCards(dependencies) {
   }
 
   /** 稼働表示のボタンの数と一覧に出す分。同じ規則で数える（tests/unit/work-attribution.mjs） */
-  const subagentsHere = () => (dependencies.state.work.subagents ?? []).filter(belongsHere);
+  const subagentsHere = () => ((dependencies.currentActivity?.() ?? dependencies.state).work?.subagents ?? []).filter(belongsHere);
 
   /** 走っている子か。状態を返せないバックエンドの子（status: null）も走っている側に置く（server の count と同じ） */
   const subagentLive = (a) => a.status === "running" || a.status == null;
