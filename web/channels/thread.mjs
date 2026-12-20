@@ -869,7 +869,6 @@ export function createThread(host) {
     if (key === lastMark) return;
     lastMark = key;
     const nodes = mark ? threadMarkNodes(mark, { unread: false }) : [];
-    head.marks.hidden = !nodes.length;
     paintMarks(head.marks, nodes);
   }
   function paintSubs() {

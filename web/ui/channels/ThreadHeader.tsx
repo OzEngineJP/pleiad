@@ -57,7 +57,7 @@ export function ThreadHeader({ store, crumb, translations, actions, parts }: {
         {!crumb.home && <span className="th-hash">#</span>}{crumb.channel}
       </Button>
       <span className="th-sep" aria-hidden="true">›</span>
-      <span ref={node => { parts.marks = node; }} hidden />
+      <span className="th-marks" ref={node => { parts.marks = node; }} />
       <ConversationTitle store={store} translations={translations} actions={actions} ids={THREAD_IDS} />
     </div>
     <CallEntry entry={crumb.call} />
