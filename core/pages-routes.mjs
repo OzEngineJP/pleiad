@@ -48,9 +48,15 @@ export function createPagesRoutes(deps = {}) {
   }
   const json = (req, res, via, value) => send(req, res, via, 200, JSON.stringify(value));
 
-  async function asset(url) {
-    const prefix = '/_pleiad/assets/';
-    if (url.pathname === '/_pleiad/vendor/i18next.mjs') return { body:await fs.readFile(fileURLToPath(import.meta.resolve('i18next'))), type:types['.mjs'] };
+  // 配布版の画面と同じビルドの印を使う。相対 import と辞書もこの版の下で解決する。
+  const assetRoot = '/_pleiad/assets/';
+  const buildRoot = deps.staticBuild ? assetRoot + deps.staticBuild + '/' : null;
+  const vendor = '/_pleiad/vendor/i18next.mjs';
+  const builtVendor = deps.staticBuild ? '/_pleiad/vendor/' + deps.staticBuild + '/i18next.mjs' : null;
+
+  async function asset(url, built) {
+    const prefix = built ? buildRoot : assetRoot;
+    if (url.pathname === vendor || (built && url.pathname === builtVendor)) return { body:await fs.readFile(fileURLToPath(import.meta.resolve('i18next'))), type:types['.mjs'] };
     let base, name;
     if (url.pathname.startsWith(prefix)) { base = web; name = decodeURIComponent(url.pathname.slice(prefix.length)); }
     else if (url.pathname.startsWith('/_pleiad/vendor/pdfjs/')) { base = pdf; name = decodeURIComponent(url.pathname.slice('/_pleiad/vendor/pdfjs/'.length)); }
@@ -62,7 +68,7 @@ export function createPagesRoutes(deps = {}) {
     if (base === pdf && !/^(build|cmaps|standard_fonts|wasm)\//.test(name)) throw fault('not-found', 404);
     let body = await fs.readFile(path.join(base, name));
     // Keep script-src 'self' without an inline import map on either listener.
-    if (base === web && name === 'i18n.mjs') body = Buffer.from(body.toString('utf8').replace("from 'i18next'", "from '/_pleiad/vendor/i18next.mjs'"));
+    if (base === web && name === 'i18n.mjs') body = Buffer.from(body.toString('utf8').replace("from 'i18next'", "from '" + (built ? builtVendor : vendor) + "'"));
     return { body, type };
   }
 
@@ -71,11 +77,12 @@ export function createPagesRoutes(deps = {}) {
    * ページの枠は別のオリジンでも /_pleiad/assets/ の口から読むので、/generated/ をその口に付け替える。
    * CSS が無いと Preview の面が overflow:hidden・中身が absolute にならず、100% で開く文書が画面の幅からはみ出す。
    */
-  async function pageHtml() {
+  async function pageHtml(via) {
     const html = await fs.readFile(path.join(web, 'pages/index.html'), 'utf8');
     const styles = await fs.readFile(path.join(web, 'generated/styles.links'), 'utf8').catch(() => '');
     const links = styles.replaceAll('href="/generated/', 'href="/_pleiad/assets/generated/');
-    return html.replace('<!-- pleiad-react-styles -->', () => links);
+    const document = html.replace('<!-- pleiad-react-styles -->', () => links);
+    return via === 'main' && buildRoot ? document.replaceAll(assetRoot, buildRoot) : document;
   }
 
   async function handle(req, res, { url = new URL(req.url, 'http://localhost'), via = 'pages' } = {}) {
@@ -83,14 +90,18 @@ export function createPagesRoutes(deps = {}) {
       if (!['GET', 'HEAD'].includes(req.method)) {
         send(req, res, via, 405, JSON.stringify({ error:{ code:'method-not-allowed' } }), { allow:'GET, HEAD' }); return;
       }
-      const staticFile = await asset(url);
-      if (staticFile) { send(req, res, via, 200, staticFile.body, { 'content-type':staticFile.type }); return; }
+      const built = via === 'main' && buildRoot && (url.pathname.startsWith(buildRoot) || url.pathname === builtVendor);
+      const staticFile = await asset(url, built);
+      if (staticFile) { send(req, res, via, 200, staticFile.body, {
+        'content-type':staticFile.type,
+        ...(built ? { 'cache-control':'private, max-age=31536000, immutable' } : {}),
+      }); return; }
       const match = /^\/_pleiad\/s\/([^/]+)\/(file|dir|git|plugins|new|attachment|api\/[a-z-]+)$/.exec(url.pathname);
       if (!match) throw fault('not-found', 404);
       const sessionId = decodeURIComponent(match[1]), route = match[2];
       const sessions = await deps.store.getAll();
       if (pages.has(route)) {
-        send(req, res, via, 200, await pageHtml(), { 'content-type':'text/html; charset=utf-8' }); return;
+        send(req, res, via, 200, await pageHtml(via), { 'content-type':'text/html; charset=utf-8' }); return;
       }
       if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
       const meta = sessions[sessionId];

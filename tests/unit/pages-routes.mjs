@@ -27,7 +27,7 @@ function pdfFile() {
 }
 
 /** A disposable host with real file policy and fake read-only git/context operations. */
-export async function createFixture() {
+export async function createFixture(staticBuild = null) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-pages-')));
   const cwd = path.join(scratch, 'work'), dataDir = path.join(scratch, 'data'), uploadDir = path.join(dataDir, 'uploads');
   await fs.mkdir(cwd); await fs.mkdir(uploadDir, { recursive:true }); await fs.mkdir(path.join(cwd, 'notes'));
@@ -50,6 +50,7 @@ export async function createFixture() {
   const pageWatch = createPageWatch({ watch:() => ({ close() {} }) });
   const env = { lang:'ja', theme:'light' };
   const deps = {
+    staticBuild,
     store:{ getAll:async () => sessions, getPrefs:async () => ({ theme:env.theme }) },
     fileRoots:() => [cwd],
     fileAccessFor:id => ({ dataDir, uploadDir, ...(id === 'review' ? { confine:cwd } : {}), guard:file => {
@@ -224,6 +225,33 @@ export default async function (t) {
   // 「TypeError: fetch failed」（cause は ECONNRESET など）になる。61 本が並列に走った CI で一度だけ出た。毎回 connection: close で張る
   const realFetch = globalThis.fetch;
   const fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...init.headers, connection: 'close' } });
+  const build = '0123456789ab';
+  const packaged = await createFixture(build);
+  try {
+    const read = async url => {
+      const response = await fetch(url, { headers:{ 'x-test-via':'main' } });
+      return { status:response.status, cache:response.headers.get('cache-control'), body:await response.text() };
+    };
+    const document = await read(packaged.url('file', { path:'README.md' }));
+    const html = document.body;
+    const app = new URL(html.match(/src="([^"]+app\.mjs)"/)[1], packaged.origin);
+    const style = new URL(html.match(/href="([^"]+tokens\.css)"/)[1], packaged.origin);
+    assert.equal(app.pathname, '/_pleiad/assets/' + build + '/pages/app.mjs');
+    const i18n = await read(new URL('../i18n.mjs', app));
+    const vendor = new URL(i18n.body.match(/from '([^']+i18next\.mjs)'/)[1], packaged.origin);
+    for (const url of [app, style, new URL('../locales/ja/pages.json', app), vendor]) {
+      const response = await read(url);
+      assert.equal(response.status, 200);
+      assert.equal(response.cache, 'private, max-age=31536000, immutable');
+      assert.equal((await read(url.href.replace(build, 'abcdef012345'))).status, 404);
+    }
+    for (const response of [document, await read(packaged.url('api/preview', { path:'README.md' })),
+      await read(packaged.url('api/raw', { path:'README.md' })), await read(packaged.origin + '/_pleiad/assets/pages/app.mjs')]) {
+      assert.equal(response.status, 200);
+      assert.equal(response.cache, 'private, no-store');
+    }
+    t.ok('本体のページは現行版の静的ファイルだけを保存し、HTML と会話の内容は毎回読む', true);
+  } finally { await packaged.close(); }
   const f = await createFixture();
   const get = async (route, params, id, headers) => { const r = await fetch(f.url(route, params, id), { headers }); return { status:r.status, body:await r.json(), headers:r.headers }; };
   try {
