@@ -1,0 +1,7 @@
+{
+  "section": "不具合の修正",
+  "items": [
+    "PC 版で、手元の画面からプレビューの窓に開いたファイルや可視化のタブも、窓を閉じたときに元の会話の右パネルへ戻るようにしました。タブの ✕ で閉じたときは今までどおり戻しません。",
+    "On desktop, closing a preview window now returns file and visualization tabs opened from the local main screen to their owning conversation's right panel. Closing an individual tab with × still discards it."
+  ]
+}

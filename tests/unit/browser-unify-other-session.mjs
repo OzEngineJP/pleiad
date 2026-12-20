@@ -17,6 +17,7 @@ const HASH = 'a'.repeat(64);
 function browserEnv() {
   const doc = globalThis.document;
   const restore = [];
+  const iframes = [];
   const put = (obj, key, value) => { restore.push([obj, key, Object.getOwnPropertyDescriptor(obj, key)]); obj[key] = value; };
   put(doc, 'head', new N('head'));
   put(doc, 'body', new N('body'));
@@ -30,14 +31,17 @@ function browserEnv() {
   const make = doc.createElement;
   put(doc, 'createElement', tag => {
     const node = make(tag);
-    if (String(tag).toLowerCase() === 'iframe') node.contentWindow = { postMessage() {}, location: { get href() { return node.src; } }, document: new N('document') };
+    if (String(tag).toLowerCase() === 'iframe') {
+      node.contentWindow = { postMessage() {}, location: { get href() { return node.src; } }, document: new N('document') };
+      iframes.push(node);
+    }
     return node;
   });
   put(globalThis, 'window', { addEventListener() {}, removeEventListener() {} });
   put(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   put(globalThis, 'CustomEvent', class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init?.detail ?? null; } });
   put(globalThis, 'matchMedia', query => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
-  return () => { for (const [obj, key, descriptor] of restore.reverse()) { if (descriptor) Object.defineProperty(obj, key, descriptor); else delete obj[key]; } };
+  return { iframes, undo:() => { for (const [obj, key, descriptor] of restore.reverse()) { if (descriptor) Object.defineProperty(obj, key, descriptor); else delete obj[key]; } } };
 }
 
 /**
@@ -54,13 +58,14 @@ function pane(sessionId) {
 }
 
 export default async function (t) {
-  const undo = browserEnv();
+  const env = browserEnv();
+  const undo = env.undo;
   const uis = [];
   try {
-    const rig = ({ openPage, current = 'chat', commentScope } = {}) => {
+    const rig = ({ openPage, current = 'chat', commentScope, notify } = {}) => {
       const box = pane(current);   // 欄は Chats で最後に開いた会話を映している
       const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge,
-        state: { current, cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {}, ...(commentScope ? { commentScope } : {}),
+        state: { current, cwd: '/w' }, chrome: () => box, notify: notify ?? (() => {}), showMenu: () => {}, ...(commentScope ? { commentScope } : {}),
         operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: openPage ?? (async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` })) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
@@ -132,13 +137,30 @@ export default async function (t) {
           requests.push(request);
           return { kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` };
         } });
-        receive({ url: `${ISOLATED}/viz/${HASH}/index.html`, title: '集計', sessionId: 'bot' });
+        const restoreUrl = `${ISOLATED}/viz/${HASH}/index.html`;
+        const frameCount = env.iframes.length;
+        receive({ url: restoreUrl, title: '集計', sessionId: 'bot' });
         for (let i = 0; i < 20 && !requests.length; i++) await new Promise(resolve => setTimeout(resolve, 0));
         t.ok('戻すタブの開きは、そのタブの会話へ向ける（pageOpen の会話）', requests[0]?.sessionId === 'bot', JSON.stringify(requests));
         for (let i = 0; i < 20 && !r.ui.tabsOf('bot').length; i++) await new Promise(resolve => setTimeout(resolve, 0));
         t.ok('戻ったタブは、その会話の右パネルの列へ入る', r.ui.tabsOf('bot').length === 1, JSON.stringify(r.ui.tabsOf('bot').map(tab => tab.targetId)));
+        t.ok('別の会話を見ている間に戻したタブは、欄へ出す前に裏の枠で読み始める',
+          env.iframes.length === frameCount + 1 && env.iframes.at(-1)?.src === restoreUrl && env.iframes.at(-1)?.hidden === true,
+          JSON.stringify({ frames: env.iframes.length - frameCount, src: env.iframes.at(-1)?.src, hidden: env.iframes.at(-1)?.hidden }));
         t.ok('別の会話を見ているときは、右の欄を開かない・向け直さない',
           !r.box.opened && r.box.sessionId === 'chat' && r.box.opens.length === 0, JSON.stringify({ opened: r.box.opened, sessionId: r.box.sessionId, opens: r.box.opens }));
+        const foregroundPage = rig({ current: 'bot' });
+        receive({ url: restoreUrl, title: '集計', sessionId: 'bot' });
+        for (let i = 0; i < 20 && !foregroundPage.box.opened; i++) await new Promise(resolve => setTimeout(resolve, 0));
+        const foregroundTab = foregroundPage.ui.tabsOf('bot')[0];
+        t.ok('持ち主の会話を見ているときは、右の欄を開いて戻したタブを出す',
+          foregroundPage.box.opened && foregroundTab && foregroundPage.selected() === foregroundTab.targetId,
+          JSON.stringify({ opened: foregroundPage.box.opened, selected: foregroundPage.selected(), tab: foregroundTab?.targetId }));
+        const notes = [];
+        rig({ current: 'chat', notify: text => notes.push(text), openPage: async () => { throw Object.assign(new Error('SESSION_NOT_FOUND'), { code: 'SESSION_NOT_FOUND' }); } });
+        receive({ url: restoreUrl, title: '集計', sessionId: 'bot' });
+        for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+        t.ok('持ち主の会話が無ければ、壊れたタブや断る文を出さない', notes.length === 0, JSON.stringify(notes));
         const relay = r.ui.chromeRelay;
         t.ok('前提: PC 版では映像のタブを窓へ中継する口がある', Boolean(relay));
         relay?.hold('bot');
@@ -156,10 +178,19 @@ export default async function (t) {
         t.ok('その会話のスレッドを見ているときも、映像のタブは右の欄を開いて戻す',
           thread.box.opened && thread.box.sessionId === 'bot', JSON.stringify({ opened: thread.box.opened, sessionId: thread.box.sessionId, opens: thread.box.opens }));
         const threadPage = rig({ current: 'chat', commentScope: id => id === 'bot' ? 'thread:c/t' : null });
+        const visibleFrameCount = env.iframes.length;
+        const frameBeforeOpen = [];
+        const openOriginal = threadPage.box.open.bind(threadPage.box);
+        threadPage.box.open = (element, options) => { frameBeforeOpen.push(env.iframes.length > visibleFrameCount); return openOriginal(element, options); };
         receive({ url: `${ISOLATED}/viz/${HASH}/index.html`, title: '集計', sessionId: 'bot' });
         for (let i = 0; i < 20 && !threadPage.box.opened; i++) await new Promise(resolve => setTimeout(resolve, 0));
         t.ok('その会話のスレッドを見ているときは、ページのタブも右の欄へ向けて戻す',
           threadPage.box.opened && threadPage.box.sessionId === 'bot', JSON.stringify({ opened: threadPage.box.opened, sessionId: threadPage.box.sessionId, opens: threadPage.box.opens }));
+        t.ok('ページのタブを戻すときは、右の欄を開く前にタブの枠を作る（空の面を先に出さない）',
+          frameBeforeOpen[0] === true, JSON.stringify(frameBeforeOpen));
+        const restored = threadPage.ui.tabsOf('bot')[0];
+        t.ok('開いた欄では、戻したタブを選ぶ', restored && threadPage.selected() === restored.targetId,
+          JSON.stringify({ selected: threadPage.selected(), restored: restored?.targetId }));
       } finally {
         if (savedDesktop === undefined) delete globalThis.pleiadDesktop; else globalThis.pleiadDesktop = savedDesktop;
         if (savedAdd === undefined) delete globalThis.addEventListener; else globalThis.addEventListener = savedAdd;

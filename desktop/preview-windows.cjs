@@ -180,7 +180,7 @@ function createPreviewWindows(deps) {
       // つなぎ先の画面のタブも、開いたつなぎ先の画面の右パネルへ戻す（その画面の前には出さない）
       if (!closing) for (const tab of entry.tabs) {
         if (tab.kind === 'chrome') returnChrome(tab);
-        else if (ownerOfTab(tab) !== MAIN) sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', receiveOf(entry, tab));
+        else sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', receiveOf(entry, tab));
       }
       for (const v of entry.views.values()) closeView(v);
       entries.delete(id);
