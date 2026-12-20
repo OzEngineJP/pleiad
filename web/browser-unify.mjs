@@ -802,14 +802,18 @@ export function createBrowserUnify(deps = {}) {
   const pageStatus = deps.mountBrowserPageStatus({ bar: updateBar, page: pageHost, reload: reloadPage });
   /** 題（?title）は表示だけで文書の違いではない */
   const sameDoc = (a, b) => { if (a === b) return true; try { const x = new URL(a), y = new URL(b); x.searchParams.delete('title'); y.searchParams.delete('title'); return x.href === y.href; } catch { return false; } };
+  /** 枠の見せ・隠しを今の選択に合わせる。枠を作ったときも同じ決まりで合わせる（選ばれるまで出さない） */
+  function paintFrameVisibility() {
+    const tab = current();
+    for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
+  }
   function ensureLocalFrame(tab, fallbackSessionId = session()) {
     const existing = frames.get(tab.targetId);
     if (existing) return existing;
     const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
-    frame.hidden = true;
     frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
     const entry = { frame, sessionId:tab.sessionId ?? fallbackSessionId, targetId:tab.targetId, url:tab.url, reload:tab.reload, tab, loaded:false, ready:false, done:false, shown:false, failed:false };
-    frames.set(tab.targetId, entry); pageHost.append(frame);
+    frames.set(tab.targetId, entry); pageHost.append(frame); paintFrameVisibility();
     frame.addEventListener('load', () => {
       const back = entry.rereading ? entry.scrollSaved : null; entry.scrollSaved = null;   // 読み直す前に中の文書が知らせた位置（読み直し以外では戻さない）
       // 初回の load より前の入力は、活動の通知を頼んだ後に届く。
@@ -837,7 +841,7 @@ export function createBrowserUnify(deps = {}) {
     const updateShown = Boolean(tab?.local && tab.pending && !(tab.mode === 'chrome' && tab.page?.kind !== 'html'));
     setShownOnChange(updateBar, updateShown, { kind: 'fast' });
     pageStatus.updatePending(updateShown);
-    for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
+    paintFrameVisibility();
     // 映像を窓へ移した会話で、出す端末内のページが無くなった（最後のページを閉じた）: 映像を映し直すと窓から奪うので、パネルを閉じる
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab && !pagesFor(sessionId) && !windowsTbl?.has?.(sessionId)) {
