@@ -177,12 +177,17 @@ export function date(value) { const d = new Date(value); return Number.isNaN(+d)
 
 const media = matchMedia('(prefers-color-scheme: dark)');
 let theme = 'auto';
+export const pageTheme = () => theme === 'auto' ? media.matches ? 'dark' : 'light' : theme;
 async function applyEnv(env) {
   if (env.lang && ['ja', 'en'].includes(env.lang)) { await setLanguage(env.lang); document.documentElement.lang = env.lang; }
   if (env.theme != null) theme = ['light', 'dark'].includes(env.theme) ? env.theme : 'auto';
-  document.documentElement.dataset.theme = theme === 'auto' ? media.matches ? 'dark' : 'light' : theme;
+  document.documentElement.dataset.theme = pageTheme();
 }
-media.addEventListener('change', () => { if (theme === 'auto') document.documentElement.dataset.theme = media.matches ? 'dark' : 'light'; });
+media.addEventListener('change', () => {
+  if (theme !== 'auto') return;
+  document.documentElement.dataset.theme = pageTheme();
+  window.dispatchEvent(new Event('pleiad:theme'));
+});
 /** @param {AbortSignal} [signal] */
 export async function initializeEnv(signal) {
   const env = await api('env', {}, signal); await applyEnv(env);

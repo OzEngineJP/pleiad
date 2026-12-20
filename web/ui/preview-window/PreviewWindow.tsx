@@ -374,7 +374,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null, readScopes(e.data.scopes));
     };
     const dark = matchMedia('(prefers-color-scheme: dark)');
-    const onScheme = () => { if (readTheme() === 'auto') applyTheme('auto'); };
+    // 自動配色は各ページが追随する。設定を再送すると操作中のページが読み直される。
+    const onScheme = () => { if (readTheme() === 'auto') paintBar(); };
     window.addEventListener('storage', onStorage);
     channel?.addEventListener('message', onChannel);
     channel?.postMessage({ type: 'session-wanted' });

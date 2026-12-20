@@ -168,7 +168,7 @@ async function routeChecks(t, scratch) {
     const htmlRange = await request({ port, pathname: `/f/${rangeKey}/page2.html`, headers: { range: 'bytes=0-2' } });
     const vizHtmlRange = await request({ port, pathname: viz('chart.html'), headers: { range: 'bytes=0-2', 'sec-fetch-dest': 'document' } });
     t.ok('中身を書き換えて返す HTML は範囲の対象にしない（200 で全体・Accept-Ranges なし）',
-      htmlRange.status === 200 && htmlRange.body.endsWith('<p>two</p>') && !htmlRange.headers['accept-ranges']
+      htmlRange.status === 200 && htmlRange.body.endsWith('<p>two</p></body></html>') && !htmlRange.headers['accept-ranges']
       && vizHtmlRange.status === 200 && vizHtmlRange.body === html && !vizHtmlRange.headers['accept-ranges']);
     const hugeRange = await request({ port, pathname: `/f/${bigKey}/huge.mp4`, headers: { range: `bytes=${32 * 1024 * 1024 + 10}-${32 * 1024 * 1024 + 19}` } });
     const hugeTail = await request({ port, pathname: `/f/${bigKey}/huge.mp4`, headers: { range: 'bytes=-5' } });
@@ -236,6 +236,18 @@ async function routeChecks(t, scratch) {
     t.ok('/f/ の ?embed=preview（共通のプレビューの紙）は、枠の中でだけ高さとホイールの橋も差し込む。ふだんの枠には入れない',
       filePaper.status === 200 && filePaper.body.includes('pleiad-preview-size') && filePaper.body.includes('pleiad-preview-blocked') && filePaper.body.endsWith('</html>')
       && !file.body.includes('pleiad-preview-size') && filePaperTab.body === html);
+    const fragment = '<!-- <body> に貼る --><style>p::before{content:"<html>"}</style><script>const tag = "<body>"</script><header class="card">A</header>';
+    await fs.writeFile(path.join(work, 'fragment.html'), fragment);
+    const readFragment = query => request({ port, pathname: `/f/${key}/fragment.html?${query}`, headers: { 'sec-fetch-dest': 'iframe' } });
+    const tabFragment = await readFragment('theme=dark');
+    const paperFragment = await readFragment('embed=preview&theme=light');
+    const sourceFragment = await readFragment('view=source');
+    t.ok('コメント・style・script に文書タグがある断片も可視化の配色で包み、タブとプレビューの操作の知らせを保つ',
+      !filePaper.body.includes('--viz-series-1') && tabFragment.body.includes('--viz-series-1') && tabFragment.body.includes('color-scheme:dark')
+      && tabFragment.body.includes(fragment) && !tabFragment.body.includes('pleiad-visualize-height') && !tabFragment.body.includes('pleiad-preview-size')
+      && paperFragment.body.includes('color-scheme:light}') && paperFragment.body.includes('pleiad-preview-size')
+      && ['pleiad-preview-blocked', 'pleiad-preview-open-link', 'pleiad:page-activity'].every(type => paperFragment.body.includes(type) && tabFragment.body.includes(type)));
+    t.ok('HTML 断片の原文には配色も橋も付けない', sourceFragment.body === fragment && sourceFragment.headers['content-type'].startsWith('text/plain'));
     const fileSource = await request({ port, pathname: `/f/${key}/?view=source`, headers: { 'sec-fetch-dest': 'iframe' } });
     const sjisSource = await request({ port, pathname: `/f/${key}/sjis.html?view=source` });
     t.ok('?view=source は橋を差し込まず原文を text/plain で返す（アドレスバーの「原文」の表示。charset は文書のもの）',

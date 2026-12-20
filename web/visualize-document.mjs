@@ -50,6 +50,8 @@ export const PREVIEW_BRIDGE = `<script>(()=>{if(parent===window)return;const roo
 // resize: false for a document opened on its own (a browser tab): nobody listens
 // for its height, so it gets no reporting script at all.
 // title: the tab's name when opened on its own. Escaped; it comes from the model.
+// プレビューで配色が変わっても、文書を読み直さず操作中の状態を保つ。
+const THEME_BRIDGE = `<script>addEventListener('message',e=>{if(e.source!==parent||e.data?.type!=='pleiad:env')return;const theme=e.data.env?.theme;if(['light','dark','auto'].includes(theme))document.documentElement.style.colorScheme=theme==='auto'?'light dark':theme})</script>`;
 const escapeText = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // meta: false when the response header already carries the policy (the isolated origin). A meta CSP is
 // intersected with the header and would block the bundle's own files.
@@ -59,6 +61,6 @@ export function visualizationDocument(content, { theme = '', resize: frame = tru
   const scheme = ['light', 'dark'].includes(theme) ? `:root{color-scheme:${theme}}` : '';
   // Place policy before ALL model content, even full documents with an existing
   // head, scripts or meta refresh. Nothing from the model enters the parent DOM.
-  return `<!doctype html><html><head><meta charset="utf-8">${meta ? `<meta http-equiv="Content-Security-Policy" content="${previewCsp(policy)}">` : ''}${bridged ? VIOLATION_BRIDGE : ''}<meta name="viewport" content="width=device-width,initial-scale=1">${title ? `<title>${escapeText(title)}</title>` : ''}<style>${BASE}${scheme}${conversation && resize ? CONVERSATION_STYLE : ''}</style>${bridged ? LINK_BRIDGE : ''}${paper ? PREVIEW_BRIDGE : ''}${activity ? ACTIVITY_BRIDGE : ''}</head><body>${String(content)}${resize ? RESIZE : ''}${conversation && resize ? CONVERSATION_FADE : ''}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${meta ? `<meta http-equiv="Content-Security-Policy" content="${previewCsp(policy)}">` : ''}${bridged ? VIOLATION_BRIDGE : ''}<meta name="viewport" content="width=device-width,initial-scale=1">${title ? `<title>${escapeText(title)}</title>` : ''}<style>${BASE}${scheme}${conversation && resize ? CONVERSATION_STYLE : ''}</style>${bridged ? LINK_BRIDGE : ''}${paper ? PREVIEW_BRIDGE : ''}${activity ? ACTIVITY_BRIDGE + THEME_BRIDGE : ''}</head><body>${String(content)}${resize ? RESIZE : ''}${conversation && resize ? CONVERSATION_FADE : ''}</body></html>`;
 }
 
