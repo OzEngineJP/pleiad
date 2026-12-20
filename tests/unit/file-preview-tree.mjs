@@ -3,6 +3,7 @@
 // 除外名（temporary など）のフォルダーも全部出す・1 フォルダーの件数の枠と枠の外の経路の足し込み・続きの読み込み・roots の外は読めない
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { mock } from 'node:test';
 import os from 'node:os';
 import path from 'node:path';
 import { readPreview, listTreeFolder, TREE_PAGE } from '../../core/file-preview.mjs';
@@ -49,6 +50,21 @@ export default async function (t) {
   try {
     // ---- 経路の段・深さ ----
     const deep = await open(path.join(deepDir, 'deep.md'));
+    // 完全一致だけを省き、同じ場所を指し得る別表記はそれぞれ確認する。
+    // 一覧の作成で確認する ws と区別するため、候補には末尾の区切りを付ける。
+    const rootWithSep = ws + path.sep;
+    const upper = path.join(scratch, 'WS') + path.sep;
+    const candidates = [scratch, rootWithSep, scratch + path.sep, upper];
+    const realpath = mock.method(fs, 'realpath');
+    try {
+      const repeated = await readPreview(path.join(deepDir, 'deep.md'),
+        [scratch, rootWithSep, scratch, scratch + path.sep, rootWithSep, upper, rootWithSep], { access });
+      const checked = realpath.mock.calls.map(call => call.arguments[0]).filter(file => candidates.includes(file));
+      assert.deepEqual(checked, candidates);
+      assert.deepEqual({ ...repeated, fetchedAt: null }, { ...deep, fetchedAt: null });
+    } finally {
+      realpath.mock.restore();
+    }
     const [root] = deep.tree;
     t.ok('根は作業場所で開いている', root.id === ws && root.open === true);
     t.ok('深さ 7 のファイルもツリーに入る', !!find(deep.tree, path.join(deepDir, 'deep.md')));
