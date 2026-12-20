@@ -35,6 +35,9 @@ function pageMessage(message, entry) {
 
 /** 主の画面 → 窓へ渡してよい形（無ければ null） */
 function pageReply(message, entry) {
+  if (message?.kind === 'menu-error' && typeof message.text === 'string') {
+    return { kind: 'menu-error', text: message.text.slice(0, TEXT_MAX) };
+  }
   if (message?.kind === 'reply') {
     if (!(entry?.tabs ?? []).some(t => t.id === message.tabId) || !text(message.requestId)) return null;
     const out = { kind: 'reply', tabId: message.tabId, requestId: message.requestId, ok: message.ok === true };

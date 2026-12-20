@@ -80,7 +80,7 @@ export function createSideToolOperations({ request, deviceOperating }) {
 export function createPageRequestHandler({
   operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
 }) {
-  return async (request, { sessionId } = {}) => {
+  return async (request, { sessionId, menu, menuError } = {}) => {
     if (!request || typeof sessionId !== 'string' || !sessionId) return false;
     const revision = currentRevision();
     const here = () => currentSession() === sessionId && currentRevision() === revision;
@@ -89,6 +89,7 @@ export function createPageRequestHandler({
       case 'file-menu':
         if ((!path && !request.viz?.hash) || !Number.isFinite(request.x) || !Number.isFinite(request.y)) return false;
         await fileMenu(request.x, request.y, {
+          ...(menu ? { windowMenu: menu, menuError } : {}),
           path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',
           ...(request.viz ? { viz: request.viz } : {}), missing: request.missing === true,
           ...(typeof request.base === 'string' ? { base: request.base } : {}),

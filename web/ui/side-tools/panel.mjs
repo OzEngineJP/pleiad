@@ -21,7 +21,7 @@ import { createPreviewSessionRelay } from '../../panel-windows.mjs';
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
+  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
   commentScopes = null,
 }) {
@@ -65,9 +65,6 @@ export function mountConversationSideTools({
     while (panelMemory.size > PANEL_MEMORY_SESSIONS) panelMemory.delete(panelMemory.keys().next().value);
   };
   const createTreeViews = () => createFileTreePresentation(createRoot);
-  // プレビューの窓の中のページの頼みは、メニューを窓の中に出す（主の窓に出すとピンの窓の裏に隠れる）。頼みの処理の間だけ向き先を変える
-  let menuSink = null;
-  const showMenu = (x, y, items, title) => (menuSink ?? openMenu)(x, y, items, title);
   const previewOptions = {
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
     canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
@@ -95,17 +92,7 @@ export function mountConversationSideTools({
     knownSession, useFile, useText, jump, worktrees: worktreeActions,
     fileMenu: preview.menu, openVisualization, mermaid: renderMermaidSource,
   });
-  // 右パネルの iframe からの頼みは、これまでどおり同期の値（閉じた後の false など）を返す。窓からの頼み（scope.menu あり）だけ、メニューの向き先を戻すために待つ
-  const handlePageRequest = (message, scope) => {
-    if (signal.aborted) return false;
-    if (typeof scope?.menu !== 'function') return dispatchPageRequest(message, scope);
-    menuSink = scope.menu;
-    const restore = () => { menuSink = null; };
-    let result;
-    try { result = dispatchPageRequest(message, scope); } catch (error) { restore(); throw error; }
-    if (typeof result?.then !== 'function') { restore(); return result; }
-    return Promise.resolve(result).finally(restore);
-  };
+  const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));

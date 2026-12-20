@@ -121,6 +121,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const [hot, setHot] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
   const [markLeft, setMarkLeft] = useState<number | null>(null);
+  const [menuError, setMenuError] = useState('');
   const [menu, setMenu] = useState<MenuState>(null);
   const [moreRect, setMoreRect] = useState<DOMRect | null>(null);
 
@@ -345,7 +346,9 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     try { window.opener?.postMessage({ type: PAGE_MESSAGE, message }, location.origin); } catch { /* 開いた画面が無ければ届かない */ }
   }
   function onPageMessage(message: any) {
+    if (message?.kind === 'menu-error') { setMenuError(String(message.text ?? '').slice(0, MENU_LABEL_MAX)); return; }
     if (message?.kind === 'menu') {
+      setMenuError('');
       const { menuId, x, y, items } = message;
       const rows = (Array.isArray(items) ? items : []).slice(0, MENU_ITEMS_MAX);
       if (!rows.length || !Number.isFinite(x) || !Number.isFinite(y)) { setMenu(null); return; }
@@ -500,6 +503,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const pinLabel = pinned ? t('tabs:address.unpinWindow') : t('tabs:address.pinWindow');
   return <>
     <div className="pw-edge" />
+    {menuError && <div className="pw-menu-error" role="alert">
+      {menuError}
+      <Button className="pw-btn" aria-label={t('files.toastClose')} onClick={() => setMenuError('')}><Icon name="close" /></Button>
+    </div>}
     {!desktop && <header className="pw-head">
       <span className="pw-title">{t('tabs:address.windowTitle')}</span>
       <Input readOnly aria-label={t('tabs:address.windowAddress')} value={current?.url ?? ''} />
@@ -539,7 +546,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       {menu.page.items.map((row, index) => (row as { sep?: boolean })?.sep
         ? <hr key={index} className="pw-sep" />
         : <MenuAction key={index} autoFocus={menu.page.items.findIndex(r => !(r as { sep?: boolean })?.sep) === index}
-            onClick={() => { setMenu(null); relay({ kind: 'menu-pick', menuId: menu.page.menuId, index }); }}>
+            onClick={event => {
+              if (!event.isTrusted || !navigator.userActivation.isActive) return;
+              setMenu(null);
+              relay({ kind: 'menu-pick', menuId: menu.page.menuId, index });
+            }}>
             {String((row as { label?: unknown })?.label ?? '').slice(0, MENU_LABEL_MAX)}</MenuAction>)}
     </MenuView>}
     {menu?.kind === 'local' && <MenuView clamp onClose={() => setMenu(null)}

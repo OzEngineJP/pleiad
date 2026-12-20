@@ -147,6 +147,7 @@ export default async function(t) {
   assert.equal(L.pageReply({ kind: 'reply', tabId: 'zz', requestId: 'r', ok: true }, entry), null, 'この窓に無いタブへは返さない');
   assert.equal(L.pageReply({ kind: 'reply', tabId: 'a', ok: true }, entry), null);
   assert.deepEqual(L.pageReply({ kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [{ label: 'a', onClick: 1 }, { sep: true }] }, entry), { kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [{ label: 'a' }, { sep: true }] });
+  assert.deepEqual(L.pageReply({ kind: 'menu-error', text: 'x'.repeat(300) }, entry), { kind: 'menu-error', text: 'x'.repeat(200) });
   assert.equal(L.pageReply({ kind: 'menu', menuId: 'm1', x: 'a', y: 2, items: [{ label: 'a' }] }, entry), null);
   assert.equal(L.pageReply({ kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [] }, entry), null);
   assert.equal(L.pageReply({ kind: 'x' }, entry), null);

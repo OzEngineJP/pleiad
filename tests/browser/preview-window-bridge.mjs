@@ -50,6 +50,16 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.goto(`${origin}/preview-window.html?token=${server.token}`);
     await page.waitForFunction(() => globalThis.__calls?.some(c => c[0] === 'ready'), null, { timeout: 8000 });
     check('the window tells main it is ready and starts empty', await page.locator('.pw-tab').count() === 0);
+    await page.evaluate(() => globalThis.__handlers.page({ kind: 'menu', menuId: 'm1', x: 20, y: 80, items: [{ label: '表示' }] }));
+    const reveal = page.getByRole('menuitem', { name: '表示' });
+    await reveal.evaluate(button => button.click());
+    check('a synthetic click cannot pick a file action', await reveal.isVisible());
+    await reveal.click();
+    check('a user click relays the selected item', await page.evaluate(() => globalThis.__calls.some(([name, msg]) =>
+      name === 'page' && msg.kind === 'menu-pick' && msg.menuId === 'm1' && msg.index === 0)));
+    await page.evaluate(() => globalThis.__handlers.page({ kind: 'menu-error', text: '操作を拒否しました' }));
+    check('the preview window shows the failure', await page.getByRole('alert').innerText() === '操作を拒否しました');
+    await page.getByRole('alert').getByRole('button').click();
     const add = (id, p) => page.evaluate(([i, u]) => globalThis.__handlers.addTab({ tab: { id: i, kind: 'frame', url: u, title: i }, state: null, index: null, activate: true }), [id, `${origin}${p}`]);
     await add('a', '/preview-window.html'); await add('b', '/preview-window.html'); await add('c', '/preview-window.html');
     await page.waitForFunction(() => document.querySelectorAll('.pw-tab').length === 3);
