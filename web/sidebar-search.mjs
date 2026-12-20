@@ -7,8 +7,10 @@ export const SIDEBAR_SEARCH_LIMIT = 50;
 const ASKABLE = new Set(['ready', 'connecting']);
 
 /** Plus のホストの一覧の 1 件 → 口の状態の 8 分類（または ready / connecting） */
-export function plusHostState(host) {
+export function plusHostState(host, remote = null) {
   if (host.updateRequired) return 'update-required';
+  // 起動時の Plus 一覧が古くても、同じ PC への委譲の接続が復旧したら一覧を問い合わせられる。
+  if (host.kind === 'pc' && host.status === 'offline' && remote?.online === true) return 'ready';
   if (host.status === 'offline') return 'offline';
   if (host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online') return 'cloud-stopped';
   if (['approval-required', 'sign-in-required', 'no-access'].includes(host.status)) return host.status;
@@ -35,7 +37,7 @@ export function searchHostList({ local, ownHostId = '', plusHosts = [], remoteHo
   add(local.id, local.name, local.state);
   for (const host of plusHosts ?? []) {
     if (!host?.id || host.id === ownHostId) continue;
-    add(host.id, host.name, stateOf(host.id) ?? plusHostState(host), Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {});
+    add(host.id, host.name, stateOf(host.id) ?? plusHostState(host, remoteHosts?.[host.id]), Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {});
   }
   for (const [id, host] of Object.entries(remoteHosts ?? {})) {
     if (id === ownHostId) continue;

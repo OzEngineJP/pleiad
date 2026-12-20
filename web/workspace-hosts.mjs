@@ -120,7 +120,7 @@ export function workspaceHosts(options, purpose = 'place') {
   if (purpose === 'place') return rows;
   return rows.map(({ id, name }) => {
     const source = workspace.hosts?.find(h => h.id === id);
-    const state = id === local.id ? local.state ?? 'ready' : stateOf?.(id) ?? plusHostState(source);
+    const state = id === local.id ? local.state ?? 'ready' : stateOf?.(id) ?? plusHostState(source, options.remoteHosts?.[id]);
     return {
       id, name, state,
       askable: !id.startsWith('cloud:') && (state === 'ready' || state === 'connecting' || (purpose === 'create' && state === 'cloud-stopped')),
