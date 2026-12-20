@@ -15451,7 +15451,7 @@ wss.on("connection", (ws, req) => {
       // 操作が投げても必ず返事をする。返事が無いと画面の cmd は待ち続け、一覧の取り直し（refresh）が後の分まで止まる
       try {
         const scope = await uiOpsScope(id);
-        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, id, input, { ...withDeps(opsDeps(locale.lang, scope)), scanLock: wsScanLock, chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
+        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, id, input, { ...withDeps(opsDeps(locale.lang, scope)), scanLock: wsScanLock, chromeNavigate });
         return r.ok ? reply(true, await then(r.result, scope)) : reply(false, r.error, r.code === FAILED ? undefined : r.code, r.issues ? { issues: r.issues } : undefined);
       } catch (err) {
         console.error(`  [command ${msg.command}]`, String(err?.stack ?? err));
@@ -15459,7 +15459,17 @@ wss.on("connection", (ws, req) => {
       }
     };
 
-    let releaseUpdateGate;
+    let releaseUpdateGate, gateOptions;
+    const chromeNavigate = args => browserUnifyWs.navigate(args, {
+      by: browserUnifyWs.clientId(ws), client: ws,
+      // 接続許可には期限がない。待つ間だけ更新を通し、更新が始まっていたらタブを開く前に止める。
+      async waitForChrome(pending) {
+        releaseUpdateGate();
+        const connection = await pending;
+        releaseUpdateGate = updateGate.enter(gateOptions);
+        return connection;
+      },
+    });
     let browserTarget = null;
     try {
       if (browserScope) {
@@ -15497,7 +15507,8 @@ wss.on("connection", (ws, req) => {
       // shutdown. Dynamic risks and unknown commands keep protecting writes.
       const readOnly = operation?.risk === 'read' && !operation.riskOf;
       // runTurn holds its own lease, classified by whether it can be resumed.
-      releaseUpdateGate = updateGate.enter({ blocking: !readOnly && msg.command !== 'runTurn', label: operation?.id ?? msg.command, sessionId: browserTarget ?? msg.args?.sessionId ?? null });
+      gateOptions = { blocking: !readOnly && msg.command !== 'runTurn', label: operation?.id ?? msg.command, sessionId: browserTarget ?? msg.args?.sessionId ?? null };
+      releaseUpdateGate = updateGate.enter(gateOptions);
       // ブラウザーの一本化の WS のコマンド（core/browser-unify-ws.mjs）
       if (isBrowserUnifyCommand(msg.command)) {
         try {
@@ -16372,7 +16383,7 @@ wss.on("connection", (ws, req) => {
         // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる）
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
-          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }),
+          const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate,
             call: { v2: calls, actor: screenActor, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
           if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);

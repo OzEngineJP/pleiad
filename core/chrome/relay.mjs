@@ -1646,7 +1646,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
      * 会話の記録が無ければ作る（ターンは始めない）。接続が無ければ Chrome の許可を待つ（接続の案内のカードは出さない。signal で待ちをやめる）。
      * 人が開くので、サイトの利用の確認は通さない。開いたタブを今のタブにする（右パネルの映像が追う）
      */
-    async openForConversation(sessionId, url, { signal } = {}) {
+    async openForConversation(sessionId, url, { signal, waitForChrome = pending => pending } = {}) {
       if (closed) throw new Error('relay closed');
       if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) throw new Error('invalid session');
       if (typeof url !== 'string' || !/^https?:/i.test(url) || !allowUrl(url, { sessionId, via: 'open' })) throw denied('navigation');
@@ -1654,7 +1654,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       let entry = entries.get(sessionId);
       if (!entry) { entry = { id: sessionId, key: random(), stopped: false, clients: new Set(), windows: new Set(), turn: false, current: null, ai: [], human: new Set(), operating: false, lastUsedAt: now() }; entries.set(sessionId, entry); byKey.set(entry.key, entry); }
       noteUsed(entry);
-      const state = up && !up.cdp.closed ? up : await bind(await connection.demand({ signal }));
+      const state = up && !up.cdp.closed ? up : await bind(await waitForChrome(connection.demand({ signal })));
       await prepareOpen(state, entry.id, url);
       // ファイルのページは、空のタブで開いてタブのセッションで Cookie を入れてから移す（既定の context でないプロフィールの窓）
       const cookieFirst = wantsCookie(url);
