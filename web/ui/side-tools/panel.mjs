@@ -9,7 +9,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
-import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
@@ -108,6 +108,8 @@ export function mountConversationSideTools({
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
   const unifyCapsFor = id => {
     const caps = getCapabilities(id);
+    // 機能の読み込み前でも、ほかの PC の会話ではページを開けないものとして扱う（手元の origin へ空のタブを作らない）
+    if (isOtherHost(hostOfSession(id))) return { ...(caps ?? {}), browserUnify: { ...(caps?.browserUnify ?? {}), pages:false } };
     return caps?.browserUnify ? { ...caps, browserUnify: browserCapsFor(id) } : caps;
   };
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
