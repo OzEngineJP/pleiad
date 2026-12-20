@@ -109,6 +109,7 @@ export function mountConversationSideTools({
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
+  const pagesFor = id => !isOtherHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
@@ -160,7 +161,7 @@ export function mountConversationSideTools({
         ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
-        pagesFor: id => !isOtherHost(hostOfSession(id)),
+        pagesFor,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === currentSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
@@ -265,7 +266,8 @@ export function mountConversationSideTools({
     const loaded = await loadBrowserUnify();
     if (!loaded || generation !== revision || !active(sessionId)) return;
     mountFor(sessionId, anchor);
-    if (windows.has(sessionId) || loaded.unify.tabsOf(sessionId).length) {
+    // openTab はページを開けないと Chrome に新規タブを頼む。ほかの PC では空でも案内を出す入口を通す。
+    if (!pagesFor(sessionId) || windows.has(sessionId) || loaded.unify.tabsOf(sessionId).length) {
       await loaded.unify.openEntry(sessionId, anchor, () => generation === revision);
     } else {
       await loaded.unify.openTab({ sessionId }, () => generation === revision, anchor);

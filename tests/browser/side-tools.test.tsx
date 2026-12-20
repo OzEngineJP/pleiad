@@ -61,7 +61,7 @@ test('computer captures advance by keyboard and replace a failed image', () => {
   }
 });
 
-vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key, lang: 'ja', has: () => false }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn(), renderMermaidSource: vi.fn() }));
 afterEach(cleanup);
 
@@ -294,6 +294,57 @@ test('a page asks the host to draw Mermaid, and gets unavailable when the host c
     .resolves.toBe(drawn);
   expect(mermaid).toHaveBeenCalledWith('graph TD; A-->B');
   await expect(createPageRequestHandler(base)({ type: 'mermaid', source: 'graph' }, { sessionId: 'first' })).rejects.toThrow('unavailable');
+});
+
+test('opening an empty remote panel after a local file does not launch Chrome', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  const main = document.createElement('main');
+  const sidebar = document.createElement('aside');
+  sidebar.id = 'sidebar';
+  document.body.append(main, sidebar);
+  let id = 'local';
+  const { setOwnHostSource, ownHostIdOrNull } = await import('../../web/host-ref.mjs');
+  const previous = ownHostIdOrNull();
+  setOwnHostSource(() => 'a'.repeat(26));
+  const request = vi.fn(async (command: string, args?: Record<string, unknown>) =>
+    command === 'pageOpen' ? { ...args, url: location.origin + '/_pleiad/s/local/file' } : {});
+  const noop = () => {};
+  let panel!: ReturnType<typeof mountConversationSideTools>;
+  try {
+    await act(async () => {
+      panel = mountConversationSideTools({
+        createRoot, mountLinkStatus: host => mountLinkStatus(createRoot(document.createDocumentFragment()), host),
+        request, currentSession: () => id, workingDirectory: () => '/work',
+        getContext: () => ({ sessionId: id }), hostOfSession: (sid: string) => (sid === 'remote' ? 'b' : 'a').repeat(26),
+        knownSession: () => true, useFile: vi.fn(), useText: vi.fn(), jump: vi.fn(),
+        showMenu: noop, notify: noop, getCapabilities: () => ({ browserUnify: { pages: 8080 } }), onLayout: noop,
+        onMotion: noop, osActions: () => false, canUse: () => true, worktrees: {},
+        browserOptions: { chrome: {}, unify: {} }, gitOptions: {},
+      });
+      panel.reconnected();
+      await panel.openFile({ path: '/work/note.md' }, main);
+    });
+    expect(panel.tabsOf(id)).toHaveLength(1);
+    request.mockClear();
+    await act(async () => {
+      id = 'remote';
+      panel.sessionChanged(id);
+      await panel.openBrowser(id, main);
+    });
+    const commands = request.mock.calls.map(([command]) => command);
+    expect(commands).not.toContain('chromeNavigate');
+    expect(commands).not.toContain('pageOpen');
+    expect(panel.isBrowserOpen(id)).toBe(true);
+    expect(panel.tabsOf(id)).toHaveLength(0);
+    expect(screen.getByText('tabs:strip.remotePagesUnavailable')).toBeTruthy();
+  } finally {
+    setOwnHostSource(() => previous ?? '');
+    act(() => panel?.dispose());
+    main.remove();
+    sidebar.remove();
+    vi.unstubAllGlobals();
+  }
 });
 
 test('the shared panel targets the selected child and releases its mount', async () => {
