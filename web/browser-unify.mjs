@@ -671,11 +671,16 @@ export function createBrowserUnify(deps = {}) {
     receive:async (url, title, sessionId, kind = null) => {
       if (kind === 'chrome') { if (sessionId) relay?.release(sessionId); return; }   // AI のブラウザーのタブが戻ってきた（右パネルで開き直す）
       const owner = typeof sessionId === 'string' && sessionId ? sessionId : session();
-      if (owner && owner !== session() && commentScopeOf(owner)) chrome()?.open?.(null, { target:owner });
+      const openForOwner = () => Boolean(owner && owner !== session() && commentScopeOf(owner));
       // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
       const blank = owner && allTabs(owner).length === 1 && allTabs(owner)[0]?.page?.kind === 'new' ? allTabs(owner)[0] : null;
       if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { if (owner === session()) chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
-      await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) }).catch(failed);
+      const opened = await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) })
+        .catch(error => { if ((error?.code ?? error?.message) !== 'SESSION_NOT_FOUND') failed(error); });
+      if (opened?.local && opened.mode !== 'chrome') ensureLocalFrame(opened);
+      if (!openForOwner() || !opened) return;
+      chrome()?.open?.(null, { target:owner });
+      if (opened.local && session() === owner) await pick(opened);
     },
   });
   relay = createChromeWindowRelay({
@@ -797,6 +802,32 @@ export function createBrowserUnify(deps = {}) {
   const pageStatus = deps.mountBrowserPageStatus({ bar: updateBar, page: pageHost, reload: reloadPage });
   /** 題（?title）は表示だけで文書の違いではない */
   const sameDoc = (a, b) => { if (a === b) return true; try { const x = new URL(a), y = new URL(b); x.searchParams.delete('title'); y.searchParams.delete('title'); return x.href === y.href; } catch { return false; } };
+  /** 枠の見せ・隠しを今の選択に合わせる。枠を作ったときも同じ決まりで合わせる（選ばれるまで出さない） */
+  function paintFrameVisibility() {
+    const tab = current();
+    for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
+  }
+  function ensureLocalFrame(tab, fallbackSessionId = session()) {
+    const existing = frames.get(tab.targetId);
+    if (existing) return existing;
+    const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
+    frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
+    const entry = { frame, sessionId:tab.sessionId ?? fallbackSessionId, targetId:tab.targetId, url:tab.url, reload:tab.reload, tab, loaded:false, ready:false, done:false, shown:false, failed:false };
+    frames.set(tab.targetId, entry); pageHost.append(frame); paintFrameVisibility();
+    frame.addEventListener('load', () => {
+      const back = entry.rereading ? entry.scrollSaved : null; entry.scrollSaved = null;   // 読み直す前に中の文書が知らせた位置（読み直し以外では戻さない）
+      // 初回の load より前の入力は、活動の通知を頼んだ後に届く。
+      entry.checkActivity = !entry.loaded && entry.rereadQueued;
+      entry.loaded = true; entry.rereading = false; followLocal(entry);
+      if (back) pageCommand(entry, { type:'scroll-restore', x:back.x, y:back.y });   // 読み込み直した文書の中で、位置を戻す（橋が少しの間追う）
+      // 読み直しの途中に重なった頼みはここで 1 本だけ送る（橋は追っている間、目的地を返す。同時に 2 本走らせて位置を取り違えない）
+      if (entry.rereadQueued && !entry.checkActivity) reloadQueued(entry);
+      if (entry.failed && isolated(entry)) { entry.failed = false; if (entry === local) paintPlane(entry); }   // 打ち切りの後に遅れて届いた
+      // 端末内のページ（ファイル・フォルダー・変更・プラグイン・新しいタブ）は、中身を描き終えたと知らせるまで待つ。隔離の HTML・可視化は文書が届いたとき
+      if (isolated(entry) && !entry.checkActivity && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
+    });
+    return entry;
+  }
   function paintLocal() {
     const tab = current(), sessionId = session();
     if (!enabled) return;
@@ -810,7 +841,7 @@ export function createBrowserUnify(deps = {}) {
     const updateShown = Boolean(tab?.local && tab.pending && !(tab.mode === 'chrome' && tab.page?.kind !== 'html'));
     setShownOnChange(updateBar, updateShown, { kind: 'fast' });
     pageStatus.updatePending(updateShown);
-    for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
+    paintFrameVisibility();
     // 映像を窓へ移した会話で、出す端末内のページが無くなった（最後のページを閉じた）: 映像を映し直すと窓から奪うので、パネルを閉じる
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab && !pagesFor(sessionId) && !windowsTbl?.has?.(sessionId)) {
@@ -822,23 +853,8 @@ export function createBrowserUnify(deps = {}) {
     // メインの会話が替わる・スレッドや子の会話を開く・閉じると、同じ枠でもコメントの束が替わる（変わったときだけ知らせる）
     if (entry && entry.sentScope !== commentScopeOf(entry.sessionId)) sendEnv(entry);
     if (!entry) {
-      const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
-      frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
-      entry = { frame, sessionId, targetId:tab.targetId, url:tab.url, reload:tab.reload, tab, loaded:false, ready:false, done:false, shown:false, failed:false };
-      frames.set(tab.targetId, entry); pageHost.append(frame);
+      entry = ensureLocalFrame(tab, sessionId);
       if (!(loadTicket?.local && loadTicket.targetId === tab.targetId)) beginLoad({ targetId:tab.targetId, local:true });
-      frame.addEventListener('load', () => {
-        const back = entry.rereading ? entry.scrollSaved : null; entry.scrollSaved = null;   // 読み直す前に中の文書が知らせた位置（読み直し以外では戻さない）
-        // 初回の load より前の入力は、活動の通知を頼んだ後に届く。
-        entry.checkActivity = !entry.loaded && entry.rereadQueued;
-        entry.loaded = true; entry.rereading = false; followLocal(entry);
-        if (back) pageCommand(entry, { type:'scroll-restore', x:back.x, y:back.y });   // 読み込み直した文書の中で、位置を戻す（橋が少しの間追う）
-        // 読み直しの途中に重なった頼みはここで 1 本だけ送る（橋は追っている間、目的地を返す。同時に 2 本走らせて位置を取り違えない）
-        if (entry.rereadQueued && !entry.checkActivity) reloadQueued(entry);
-        if (entry.failed && isolated(entry)) { entry.failed = false; if (entry === local) paintPlane(entry); }   // 打ち切りの後に遅れて届いた
-        // 端末内のページ（ファイル・フォルダー・変更・プラグイン・新しいタブ）は、中身を描き終えたと知らせるまで待つ。隔離の HTML・可視化は文書が届いたとき
-        if (isolated(entry) && !entry.checkActivity && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
-      });
     } else if ((!tab.pending && !sameDoc(entry.url, tab.url)) || entry.reload !== tab.reload) {
       const same = sameDoc(entry.url, tab.url);   // 題（?title）だけの違いは同じ文書（読み直しで位置を保つ）
       entry.url = tab.url; entry.reload = tab.reload; entry.failed = false; began = true;

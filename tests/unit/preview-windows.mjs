@@ -282,6 +282,25 @@ export default async function(t) {
     t.ok('AI のブラウザーのタブ: 窓を閉じる・右パネルに入れるで戻し、右パネルが開き直したら外す', true);
   }
 
+  // ---- 主の画面のページのタブ: 窓を閉じたら右パネルへ戻す。タブの ✕ とアプリの終了では戻さない ----
+  {
+    const s = setup();
+    const page = (n, sessionId) => ({ url: `${ORIGIN}/p${n}.html`, title: `P${n}`, sessionId });
+    const received = () => s.sentOf(s.mainWin, 'pleiad:preview-receive');
+    const a = s.manager.open({ tabs: [page(1, 's1')], pinned: true });
+    s.manager.entries.get(a).win.close();
+    assert.deepEqual(received(), [{ url: `${ORIGIN}/p1.html`, title: 'P1', sessionId: 's1', kind: 'frame' }], '窓を閉じたらページのタブを持ち主の会話へ戻す');
+    const b = s.manager.open({ tabs: [page(2, 's2')], pinned: true });
+    const eb = s.manager.entries.get(b);
+    s.fire(eb.win, 'pleiad:preview-tab-closed', eb.tabs[0].id);
+    assert.equal(received().some(r => r.sessionId === 's2'), false, 'タブの ✕ は閉じるだけで右パネルへ戻さない');
+    const c = s.manager.open({ tabs: [page(3, 's3')], pinned: true });
+    assert.ok(c);
+    s.manager.closeAll();
+    assert.equal(received().some(r => r.sessionId === 's3'), false, 'アプリを閉じるときは戻さない');
+    t.ok('主の画面のページのタブ: 窓を閉じたら右パネルへ戻し、✕とアプリの終了では戻さない', true);
+  }
+
   // ---- 同じ URL でも種類の違うタブは別のタブ・既にある Chrome のタブはそちらの窓を前に出す ----
   {
     const s = setup();
