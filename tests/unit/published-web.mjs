@@ -75,7 +75,15 @@ export default async function (t) {
   // 残ると画面は /core/… などを取りに行って 404 になり、その画面ごと止まる（配るのは web/ だけ）。束ねる前の元ファイルを読む試験（right-panel-motion-cost）も同じ
   const danglingImports = [];
   const assets = path.join(WEB, 'generated', 'assets');
-  const chunks = fs.existsSync(assets) ? fs.readdirSync(assets).filter(f => f.endsWith('.mjs')) : [];
+  const outputs = fs.existsSync(assets) ? fs.readdirSync(assets) : [];
+  const chunks = outputs.filter(f => f.endsWith('.mjs'));
+  const pageFiles = outputs.filter(file => file.startsWith('file-page'));
+  t.ok('配布物とホストがページの入口・分割したファイル・スタイルをすべて配る',
+    pageFiles.includes('file-page.mjs') && pageFiles.includes('file-page.css') && pageFiles.every(file => {
+      const rel = 'generated/assets/' + file;
+      const rule = files.findLast(pattern => path.posix.matchesGlob('web/' + rel, pattern.replace(/^!/, '')));
+      return publishedWebFile(rel) && rule && !rule.startsWith('!');
+    }));
   for (const file of chunks) {
     const source = fs.readFileSync(path.join(assets, file), 'utf8');
     for (const m of source.matchAll(/\bfrom\s*['"](\.{1,2}\/[^'"]*)['"]|\bimport\s*\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|\bimport\s*['"](\.{1,2}\/[^'"]*)['"]/g)) {
