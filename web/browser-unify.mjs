@@ -677,7 +677,12 @@ export function createBrowserUnify(deps = {}) {
       if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { if (owner === session()) chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
       const opened = await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) })
         .catch(error => { if ((error?.code ?? error?.message) !== 'SESSION_NOT_FOUND') failed(error); });
-      if (opened?.local && opened.mode !== 'chrome') ensureLocalFrame(opened);
+      if (opened?.local && opened.mode !== 'chrome') {
+        if (!pageHost.isConnected) chrome()?.preparePage?.(pageHost);
+        ensureLocalFrame(opened);
+      }
+      // 空のタブを使い回す navigate は、new と違って自分では欄を開かない。
+      if (blank && opened && owner === session() && !chrome()?.isOpen?.()) chrome()?.open?.();
       if (!openForOwner() || !opened) return;
       chrome()?.open?.(null, { target:owner });
       if (opened.local && session() === owner) await pick(opened);

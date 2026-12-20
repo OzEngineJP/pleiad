@@ -1062,7 +1062,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   addEventListener('resize', layout, { signal });
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
-  return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+  return { element: panel,
+    // 開くときの applySlots と同じ場所へ置く。開いたときに枠を移すと中のページが読み直される。
+    prepareBrowser(body) { if (browserContent.firstChild !== body) browserContent.replaceChildren(body); },
+    moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
     coversMain: () => !host && !detached() && !panel.hidden && (narrow() || hostNode().classList.contains('file-preview-wide')),
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom

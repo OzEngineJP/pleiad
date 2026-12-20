@@ -394,6 +394,46 @@ export default async function previewWindowBridge({ browser, check }) {
     const macLeft = await tabLeft('darwin'), winLeft = await tabLeft('win32');
     check('on a Mac the first tab starts right of the traffic lights; on Windows it starts at the left edge',
       macLeft >= 80 && winLeft < 20, JSON.stringify({ macLeft, winLeft }));
+    // 右パネルを一度も出していない画面で、別の会話へ戻ったページを先に読む。
+    const owner = await ctx.newPage();
+    owner.on('pageerror', e => errors.push(e.message));
+    await owner.addInitScript(() => {
+      globalThis.pleiadDesktop = { previewWindows: {
+        sessions: async () => ['s1'], onSessions() {},
+        // 窓が残った状態で画面を読み直したときと同じく、受け取り側を先に組み立てる。
+        chromeHeld: async () => ['other'],
+        onReceive(fn) { globalThis.receiveTab = fn; },
+        open: async ({ tabs }) => { globalThis.sentTab = tabs[0]; return 'w1'; },
+        panelStrip() {}, panelDrag() {}, panelDrop() {}, onPanelHot() {},
+      } };
+    });
+    await owner.goto(`${origin}/?token=${server.token}`);
+    await owner.locator('html[data-agent-gate="off"]').waitFor();
+    const select = async id => {
+      const row = owner.locator(`.row[data-session="${id}"]`);
+      await row.click();
+      await owner.locator(`.row[data-session="${id}"][aria-current="page"]`).waitFor();
+    };
+    await select('s2');
+    await owner.waitForFunction(() => !!globalThis.receiveTab);
+    await owner.evaluate(() => globalThis.receiveTab({ sessionId: 's1', url: location.origin + '/_pleiad/s/s1/file?path=note.md' }));
+    const file = owner.frameLocator('.bu-local-page').getByText('本文', { exact: true });
+    await file.waitFor({ state: 'attached' });
+    const panel = owner.locator('#filePreview[data-panel="chrome-window"]');
+    check('別の会話を見ている間にパネルを開かず本文まで読む', !await panel.isVisible());
+    const before = await file.evaluate(() => performance.timeOrigin);
+    await select('s1');
+    await owner.evaluate(() => document.body.dispatchEvent(new CustomEvent('pleiad-browser-toggle', { bubbles: true, detail: { sessionId: 's1' } })));
+    await file.waitFor();
+    check('パネルを開いたときに先読みした文書を使い続ける', await file.evaluate(() => performance.timeOrigin) === before);
+
+    // 最後のタブを窓へ移すと、閉じたパネルには「新しいタブ」が残る。
+    await owner.locator('.bu-open-window').click();
+    await panel.waitFor({ state: 'detached' });
+    await owner.evaluate(() => globalThis.receiveTab(globalThis.sentTab));
+    await file.waitFor();
+    check('窓から戻したタブで空のタブを置き換えてパネルを開く', await panel.isVisible() && await owner.locator('.bu-tab-pick').count() === 1);
+    await owner.close();
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {
