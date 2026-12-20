@@ -117,7 +117,7 @@ export function createConversationRepository(dependencies) {
       return {
         sessionId, session, cwd: state.cwd, mode: state.mode,
         backend: state.shownBackend ?? session?.backend ?? state.backendId ?? null,
-        running: Boolean(sessionId && state.runningIds.has(sessionId)),
+        running: Boolean(sessionId && (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId)),
       };
     },
     gitChanged({ reset } = {}) {

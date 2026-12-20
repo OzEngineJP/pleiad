@@ -739,17 +739,19 @@ export default async function (t) {
         t.ok('sessionsChanged は会話 ID があっても渡さない（手元の一覧を上書きしない）', seen.length === 1);
 
         // ほかのホストの running のターン行から、会話ごとの印（開始時刻）を覚える（中断の確かめが開いた時の応答を覚えるのに使う）
-        app.state.remoteTurnMarks = new Map();
-        const marks = () => JSON.stringify([...app.state.remoteTurnMarks]);
-        onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r1', startedAt: '2026-01-01T00:00:00.000Z' }, { sessionId: 'r2', startedAt: '2026-01-01T00:00:05.000Z' }] } });
-        t.ok('ほかのホストの running から、会話ごとの印とその持ち主のホストを覚える', marks() === JSON.stringify([['r1', { hostId: HOST_PC_B, startedAt: '2026-01-01T00:00:00.000Z' }], ['r2', { hostId: HOST_PC_B, startedAt: '2026-01-01T00:00:05.000Z' }]]), marks());
-        onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r1', startedAt: '2026-01-01T00:01:00.000Z' }] } });
-        t.ok('次の応答が始まれば印は新しい値になり、running から消えた会話の印は消える', marks() === JSON.stringify([['r1', { hostId: HOST_PC_B, startedAt: '2026-01-01T00:01:00.000Z' }]]), marks());
-        app.state.remoteTurnMarks.set('r9', { hostId: HOST_PC_C, startedAt: 'X' });
-        onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: [] } });
-        t.ok('別のホストの会話の印は、このホストの running では消さない', app.state.remoteTurnMarks.has('r9') && !app.state.remoteTurnMarks.has('r1'), marks());
-        onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r3' }] } });
-        t.ok('印の無い行は覚えない（印なし = 今までどおり今の応答を止める）', !app.state.remoteTurnMarks.has('r3'), marks());
+        const { createHostActivity } = await import('../../web/host-activity.mjs');
+        app.hostActivity = createHostActivity();
+        const turns = (host = HOST_PC_B) => app.hostActivity.forHost(host).work.turns;
+        const receive = rows => onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: rows } });
+        receive([{ sessionId: 'r1', startedAt: 'T1' }, { sessionId: 'r2', startedAt: 'T2' }]);
+        t.ok('応答の開始時刻は通知元のホストに残る', turns().length === 2 && turns()[1].startedAt === 'T2');
+        receive([{ sessionId: 'r1', startedAt: 'T3' }]);
+        t.ok('次の応答に替わり、終わった会話は消える', turns().length === 1 && turns()[0].startedAt === 'T3');
+        app.hostActivity.setRunning(HOST_PC_C, { turns: [{ sessionId: 'r1', startedAt: 'X' }] });
+        receive([]);
+        t.ok('別のホストの同じ会話番号の印は消さない', turns(HOST_PC_C)[0].startedAt === 'X' && !turns().length);
+        receive([{ sessionId: 'r3' }]);
+        t.ok('開始時刻が届かなければ印なし', !turns()[0].startedAt);
         onRemoteHostMessage(HOST_CLOUD_ORG, { kind: 'event', event: { type: 'agentTaskChanged', taskId: 'same' } });
         t.ok('実行中の配信と委譲の変更通知は送信元の索引へ渡す', taskHosts.length === 5
           && taskHosts.slice(0, 4).every(host => host === HOST_PC_B) && taskHosts[4] === HOST_CLOUD_ORG);

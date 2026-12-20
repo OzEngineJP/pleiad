@@ -50,6 +50,23 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
   const errors = [];
   page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+  // コンテキストの更新ボタンを出すため、変更の有無だけを試験用に固定する。
+  await page.routeWebSocket(/[/]ws/, socket => {
+    const upstream = socket.connectToServer();
+    const requests = new Set();
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw));
+      if (frame.command === 'sessionContext') requests.add(frame.id);
+      upstream.send(raw);
+    });
+    upstream.onMessage(raw => {
+      const frame = JSON.parse(String(raw));
+      if (frame.kind === 'response' && requests.delete(frame.id) && frame.result?.report) {
+        frame.result.changed = { differs: true, paths: ['AGENTS.md'] };
+        socket.send(JSON.stringify(frame));
+      } else socket.send(raw);
+    });
+  });
   await page.addInitScript(multiHostInitScript(fixture));
   // 接続に失敗しても試験用の認証情報をログへ出さない。
   await page.goto(fixture.url).catch(error => {
@@ -62,7 +79,11 @@ try {
     await page.locator(selector + ' .run.sat').first().waitFor({ timeout: 15000 });
     console.log('PASS', selector);
   };
-  await satellite(`[data-remote-session="${chatId}"][data-host="${hostId}"]`);
+  const chatRow = `[data-remote-session="${chatId}"][data-host="${hostId}"]`;
+  await satellite(chatRow);
+  await client.cmd('stopBackground', { sessionId: chatId, taskId: chatJob.id });
+  await page.locator(chatRow + ' .run.sat').waitFor({ state: 'detached', timeout: 10000 });
+  assert.ok(await page.locator(chatRow).isVisible());
   await page.locator('#faceChannels').click();
   const channelRow = `[data-key^="c:${hostId}"][data-key$="${channel.id}"]`;
   await satellite(channelRow);
@@ -83,6 +104,17 @@ try {
     await page.locator(selector + ' .run.sat').waitFor({ state: 'detached' });
   }
   await satellite(`[data-key^="b:${hostId}"][data-key$="${bot.id}"]`);
+  // 開く前から走っていたターン。手元に同じ会話の開始イベントがなくても中断とコンテキストの判定は一致する。
+  await client.cmd('runTurn', { sessionId: chatId, prompt: 'slow' });
+  await page.locator('#faceChats').click();
+  await page.locator(chatRow + ' .run:not(.sat)').waitFor();
+  await page.locator(chatRow).click();
+  await page.locator('#abort:enabled').waitFor({ timeout: 10000 });
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.locator('#sessionMore').click();
+  await page.getByRole('menuitem', { name: /プラグイン/ }).click();
+  await page.locator('.scx-notice .btn-primary:disabled[title]').waitFor({ timeout: 10000 });
+  await client.cmd('abort', { sessionId: chatId });
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

@@ -17,7 +17,7 @@ const sameSet = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
 const sameCountMap = (a, b) => a.size === b.size && [...a].every(([id, n]) => b.get(id) === n);
 
 function copyProjection(host, work) {
-  const projection = runningProjection(work);
+  const projection = runningProjection(work, host.stopping);
   const changed = !sameSet(projection.running, host.runningIds) || !sameCountMap(projection.behind, host.bgWaiting) || !sameSet(projection.stopping, host.stopping);
   host.runningIds = projection.running;
   host.bgWaiting = projection.behind;
@@ -45,7 +45,8 @@ export function createHostActivity() {
     for (const fn of listeners) fn(hostId, what);
   };
   return {
-    forHost: hostId => hosts.get(hostId) ?? EMPTY_HOST_ACTIVITY,
+    // 最初の running より先に会話開始・中断が届くことがある。書き込み先もホスト別にする。
+    forHost: ensure,
     /** running コマンド / イベントの写し。tasks・background・subagents もホストごとに残す（委譲パネルの材料） */
     setRunning(hostId, work) {
       const host = ensure(hostId);

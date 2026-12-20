@@ -1,5 +1,6 @@
 // ほかのホストごとの稼働状況（web/host-activity.mjs）。会話の id がホストをまたいで重なっても、印の材料が混ざらないこと。
 import { createHostActivity, activityForHost } from '../../web/host-activity.mjs';
+import { runningProjection } from '../../web/work-status.mjs';
 import { threadMarkState } from '../../web/sidebar-rows.mjs';
 
 export const name = 'host-activity';
@@ -24,6 +25,15 @@ export default function (t) {
     && !b.runningIds.has('same') && b.bgWaiting.get('same') === 1,
     JSON.stringify({ a: [...a.runningIds], ab: [...a.bgWaiting], b: [...b.runningIds], bb: [...b.bgWaiting] }));
 
+  a.stopping.add('same');
+  store.setRunning('host-a', work('same'));
+  t.ok('相手から中断受付前の通知が来ても中断中を維持する', a.stopping.has('same') && !b.stopping.has('same'));
+  const pending = runningProjection({ turns: [{ sessionId: 'same' }, { sessionId: 'other', stopping: true }] }, ['same', 'ended']);
+  t.ok('手元で押した中断とサーバーの中断を合わせ、終了した会話を除く',
+    pending.stopping.size === 2 && pending.stopping.has('same') && pending.stopping.has('other'));
+  store.setRunning('host-a', { turns: [] });
+  t.ok('終了したら中断中が消える', !a.stopping.size);
+  store.setRunning('host-a', work('same'));
   store.setWaitingCards('host-b', new Map([['card-b', { id: 'card-b', sessionId: 'same', kind: 'question' }]]));
   t.ok('待ちもホストごと（B の質問は A の回答待ちに出ない）', !store.forHost('host-a').waitingIds.has('same')
     && store.forHost('host-b').waitingIds.has('same') && store.forHost('host-b').answerWaitIds.has('same'));

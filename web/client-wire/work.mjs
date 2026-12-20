@@ -54,6 +54,7 @@ export function wireWork() {
   ({ taskChromeRows: app.taskChromeRows, closingChildWindows: app.closingChildWindows, handoffWaiting: app.handoffWaiting } = app.conversationBrowserWindows);
   ({ channelTaskListeners: app.channelTaskListeners, channelRoots: app.channelRoots, cardCtx: app.cardCtx, allTasks: app.allTasks, taskById: app.taskById } = app.cards.taskSubscriptions());
   app.detail = createClientWorkDetail({
+    currentActivity: id => app.currentActivity(id),
     get $() { return app.$; },
     get TASK_LIVE() { return app.TASK_LIVE; },
     get activeBackendId() { return app.activeBackendId; },

@@ -1,12 +1,3 @@
-import { isUnreadCompletion } from './unread.mjs';
-import { channelWorkRows } from './sidebar-rows.mjs';
-import { desktopBridge } from './shell-bridge.mjs';
-import { hostAccessLost } from "./host-connection.mjs";
-import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
-import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
-import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
-import { hide as hideEl, show as showEl } from "./motion.mjs";
-import { setShownOnChange } from "./ui/shown-state.mjs";
 // 脇のパネル（セッション一覧）。
 //
 // 別画面にすると「今どれが自分の番か」を見るのに会話から離れることになる（設計メモ §2.1）。
@@ -27,6 +18,15 @@ import { setShownOnChange } from "./ui/shown-state.mjs";
 // 一覧は置き場所の木（role=tree、フォーカスは #groups 1 つ）。置き場所・状態・グループの器・行が treeitem で、
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く。
+import { isUnreadCompletion } from './unread.mjs';
+import { channelWorkRows } from './sidebar-rows.mjs';
+import { desktopBridge } from './shell-bridge.mjs';
+import { hostAccessLost } from "./host-connection.mjs";
+import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
+import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
+import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
+import { hide as hideEl, show as showEl } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 import { runMark, satMark } from "./arc.mjs";
 import { rowMarkState, groupMarkState, combineMarkStates } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
@@ -152,7 +152,7 @@ function markNode(state, { waiting = "approval", waitingLabel, runningLabel, sto
 }
 
 export function paintMarks(container, nodes) {
-  container.replaceChildren(...nodes);
+  placeSidebarChildren(container, nodes);
 }
 
 /** 行に出す動きの印（あなた待ちの有無とは別）。 */
@@ -2061,7 +2061,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     setShownOnChange($("resHead"), true);
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
     $("resCount").textContent = countText;
-    paintMarks($("resArc"), partial ? [runMark(t("sidebar.search.searching"))] : []);
+    $("resArc").replaceChildren(...(partial ? [runMark(t("sidebar.search.searching"))] : []));
     const sort = $("resSort");
     sort.setAttribute("aria-pressed", String(sortMode === "recent"));
     sort.querySelector("span").textContent = sortMode === "recent" ? t("sidebar.search.sort.recent") : t("sidebar.search.sort.relevance");
@@ -2086,7 +2086,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     root.tabIndex = on ? -1 : 0;
     if (on) root.removeAttribute("aria-activedescendant");
     setShownOnChange($("resHead"), on);
-    if (!on) { paintMarks($("resArc"), []); $("resLive").textContent = ""; searchBox.removeAttribute("aria-activedescendant"); syncSearchHint(); }
+    if (!on) { $("resArc").replaceChildren(); $("resLive").textContent = ""; searchBox.removeAttribute("aria-activedescendant"); syncSearchHint(); }
   }
 
   /** 検索欄まわり（消すボタン・展開の状態）を語に合わせる */

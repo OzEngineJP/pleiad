@@ -630,13 +630,14 @@ export function createClientWorkSupport(dependencies) {
     if (!dependencies.workComposer) return;
     const item = dependencies.workComposer.item;
     const id = item?.childId ?? null;
+    const activity = activityOf(bg.scope);
     const live = (task) => dependencies.TASK_LIVE.has(task.status);
     dependencies.workComposer.setStop(workStop({
       item,
-      running: Boolean(id) && dependencies.state.runningIds.has(id),
+      running: Boolean(id) && activity.runningIds.has(id),
       approval: Boolean(id) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id),
       grandchild: Boolean(id) && dependencies.allTasks(undefined, bg.scope?.hostId).some((task) => task.parentSessionId === id && live(task)),
-      stopping: Boolean(id) && dependencies.state.stopping.has(id),
+      stopping: Boolean(id) && activity.stopping.has(id),
     }));
     dependencies.syncWorkContext();
     dependencies.syncWorkResume();

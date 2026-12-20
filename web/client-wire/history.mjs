@@ -115,6 +115,7 @@ export function wireHistory() {
   // ---------------------------------------------------------------- イベント
 
   app.sessionRouting = createMainSessionRouting({
+    currentActivity: id => app.currentActivity(id),
     state: app.state,
     get syncWorkEntry() { return app.syncWorkEntry; }, get syncTopbar() { return app.syncTopbar; },
     get mainView() { return app.mainView; }, displayed: app.displayed, get headerUsage() { return app.headerUsage; },
@@ -129,6 +130,7 @@ export function wireHistory() {
     turnFailedRow: app.turnFailedRow, onStopping: app.onStopping, onTurnOk: app.onTurnOk, onReplyArrived: app.onReplyArrived, onTurnSettled: app.onTurnSettled, messageRow: app.messageRow, markDelivery: app.markDelivery,
     ensureMessageRow: app.ensureMessageRow,
   } = createTurnPresentation({
+    currentActivity: id => app.currentActivity(id),
     authFailureRow: app.authFailureRow, connectorsFailure: app.connectorsFailure, isRunningHere: app.isRunningHere, mainView: app.mainView, nav: app.nav, refreshAuth: app.refreshAuth,
     get resumeSettled() { return app.resumeSettled; }, state: app.state, syncRunState: app.syncRunState, sys: app.sys, get toc() { return app.toc; },
   }));

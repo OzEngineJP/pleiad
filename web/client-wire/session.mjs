@@ -82,6 +82,7 @@ export function wireSession() {
 
   app.noAgent = null;
   app.agentAuthentication = createAgentAuthentication({
+    currentActivity: id => app.currentActivity(id),
     openSettings: app.openSettings,
     get claudeAccounts() { return app.claudeAccounts; }, forgetVocab: app.forgetVocab,
     get channelsUi() { return app.channelsUi; },
@@ -107,6 +108,7 @@ export function wireSession() {
   // 人間が入力する箇所は同時に候補も出す。
 
   app.mainSessionSettings = mountMainSessionSettings({
+    currentActivity: id => app.currentActivity(id),
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
     get syncTopbar() { return app.syncTopbar; }, get syncWorkResume() { return app.syncWorkResume; },
@@ -253,6 +255,7 @@ export function wireSession() {
   app.creatingSession = null;
   app.historyWaitId = 0;
   app.mainConversationSelection = createMainConversationSelection({
+    currentActivity: id => app.currentActivity(id),
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
     mainHostId: () => app.mainHostId?.() ?? ownHostIdOrNull(),
     // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）

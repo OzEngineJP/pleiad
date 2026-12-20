@@ -94,7 +94,6 @@ export function wireConversation() {
     work: { count: 0, turns: [], subagents: [], background: [] },
     runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
     stopping: new Set(),     // 中断を頼んだが、まだ止まり終えていないセッション（押した瞬間と、サーバの running の stopping）
-    remoteTurnMarks: new Map(),   // 手元以外のホストで走っているターンの印（会話 id -> { hostId, startedAt }。そのホストの running から。中断の確かめが、開いた時の応答を覚えるのに使う）
     bgWaiting: new Map(),    // 裏を待っているセッション -> 待っている本数（running のターン行の phase と background が正）
     waitingIds: new Set(),   // 承認・回答を待っているセッション
     chromeWaitIds: new Set(),
@@ -122,6 +121,7 @@ export function wireConversation() {
     rebuildPhase: null,      // 組み立て中（contextRebuild phase start）の帯の印
   };
   app.conversationRepository = createConversationRepository({
+    currentActivity: id => app.currentActivity(id),
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
     conversationOnly: () => app.runtime.conversationOnly,
@@ -132,6 +132,7 @@ export function wireConversation() {
 
   // 中断と再開・作業の状態（web/interrupt.mjs・web/work-status.mjs）。下の履歴・承認の部品が値で受けるので、その前に作る
   app.interrupt = createClientInterrupt({
+    get bg() { return app.bg; },
     get $() { return app.$; },
     accountLabel: app.accountLabel,
     get activity() { return app.activity; },
@@ -152,7 +153,7 @@ export function wireConversation() {
     mountResumeStrip,
     get outboxes() { return app.outboxes; },
     get promptPlaceholder() { return app.promptPlaceholder; },
-    currentActivity: () => app.currentActivity(),
+    currentActivity: id => app.currentActivity(id),
     readRunning: (sessionId) => app.readRunning(sessionId),
     renderSessions: app.renderSessions,
     get retiredHere() { return app.retiredHere; },
@@ -187,7 +188,7 @@ export function wireConversation() {
     get scheduleRefresh() { return app.scheduleRefresh; },
     get sessionTodo() { return app.sessionTodo; },
     get state() { return app.state; },
-    currentActivity: () => app.currentActivity(),
+    currentActivity: id => app.currentActivity(id),
     localWaitingCards: () => app.approvals?.cardsOf?.(null)?.values() ?? app.state.waitingCards.values(),
     hostsChanged: () => app.channelsUi?.hostsChanged?.(),
     syncRunState: app.syncRunState,

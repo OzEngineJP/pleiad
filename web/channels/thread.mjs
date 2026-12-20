@@ -1,5 +1,3 @@
-import { threadMarkState } from '../sidebar-rows.mjs';
-import { paintMarks, threadMarkNodes } from '../side.mjs';
 // スレッド（W3）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
@@ -7,6 +5,8 @@ import { paintMarks, threadMarkNodes } from '../side.mjs';
 //   作業中は返事の場所に「考えている · 12 秒」の 1 行、止めるのは入力欄の送信の横の ■（channels.stopThread。Chats と同じ形）。承認待ちはスレッドの中に承認のカード（Chats と同じ部品。どちらで押しても同じ resolvePermission）。
 // 板の並べ方・滑らせ方は deck.mjs（流れとの 2 枚）。この部品は #chThread の中身だけを持つ。
 // 部品の口（web/channels/index.mjs）: openThread(channelId, threadId)・show(view)・hide()・onEvent(ev)・contextForPanel(anchor)。
+import { threadMarkState } from '../sidebar-rows.mjs';
+import { paintMarks, threadMarkNodes } from '../side.mjs';
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
@@ -925,9 +925,10 @@ export function createThread(host) {
   function isWorking() {
     const th = S.thread;
     const sessions = sessionIds();
-    const waiting = Array.from(host.state?.waitingCards?.values() ?? []).some(card => card.blocking && sessions.has(card.sessionId));
+    const activity = host.activityForHost?.() ?? host.state;
+    const waiting = Array.from(activity?.waitingCards?.values() ?? []).some(card => card.blocking && sessions.has(card.sessionId));
     return waiting || th?.state === 'working'
-      || [...sessions].some(id => host.state?.runningIds?.has(id))
+      || [...sessions].some(id => activity?.runningIds?.has(id))
       || S.posts.some(post => post.turn?.botId && post.state === 'working' && !post.deletedAt);
   }
   function paintStop() {
@@ -2083,6 +2084,7 @@ export function createThread(host) {
     workChanged() {
       if (!S.ready || !S.threadId) return;
       paintSubs();
+      paintStop();
       todo?.paintMark?.();
     },
     foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },

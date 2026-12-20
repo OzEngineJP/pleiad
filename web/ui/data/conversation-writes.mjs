@@ -591,7 +591,7 @@ export function createMainConversationSelection(ports) {
     // 開いてから最新が見えるまでの印（1 秒以上か、最新より先に古い行が見えたときだけ slow-commands.log へ）
     const probe = wait ? startHistoryOpen({
       record: ports.recordHistoryOpen, pane: 'main', sessionId: id, from, at: wait.startedAt,
-      running: state.runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
+      running: (ports.currentActivity?.() ?? state).runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
       alive: () => state.displayLoad === load,
     }) : null;
     let data, empty = false, draft, historyRequestId;

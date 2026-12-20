@@ -24,7 +24,7 @@ export function createTurnPresentation(dependencies) {
 
   function onStopping(ev) {
     // 別のタブで押した中断・開き直した会話でも、止まり終えるまで中断ボタンを押せなくする
-    if (ev.sessionId && isRunningHere()) { state.stopping.add(ev.sessionId); syncRunState(); }
+    if (ev.sessionId && isRunningHere()) { (dependencies.currentActivity?.() ?? state).stopping.add(ev.sessionId); syncRunState(); }
   }
 
   // 通ったターンでは、設定の行に期限切れを出しているなら、消えたかを読み直す（server が印を消す）
@@ -38,7 +38,12 @@ export function createTurnPresentation(dependencies) {
   function onTurnSettled(ev) {
     state.awaitingSession = false;
     state.submitting = false;
-    if (ev.sessionId) { state.runningIds.delete(ev.sessionId); state.stopping.delete(ev.sessionId); dependencies.resumeSettled(ev.sessionId); }
+    if (ev.sessionId) {
+      const activity = dependencies.currentActivity?.() ?? state;
+      activity.runningIds.delete(ev.sessionId);
+      activity.stopping.delete(ev.sessionId);
+      dependencies.resumeSettled(ev.sessionId);
+    }
     syncRunState();
   }
 

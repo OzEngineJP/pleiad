@@ -54,6 +54,7 @@ export function wirePanels() {
   // 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
   app.dialogPanelId = null;
   app.conversationPanels = createConversationPanels({
+    isRunningHere: () => app.isRunningHere(),
     sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
     get channelsUi() { return app.channelsUi; }, $: app.$,
     get dialogPanelId() { return app.dialogPanelId; }, set dialogPanelId(value) { app.dialogPanelId = value; },

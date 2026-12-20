@@ -52,7 +52,6 @@ export function wireHosts({ protocolVersion }) {
   document.addEventListener?.('pleiad:workspace-switched', () => {
     workspace++;
     app.hostActivity.clear();
-    app.state.remoteTurnMarks?.clear();
   });
   // 画面が最初につないだホスト（この画面を配ったホスト）の実 ID。接続の hello（ready フレームの hostId）で分かる。
   // Plus のブラウザーは土台のクラウドのホストの ID。分からない間は空（宛先を手元へ倒さず NO_HOST で失敗する）
@@ -170,7 +169,6 @@ export function wireHosts({ protocolVersion }) {
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
-          recordRemoteTurnMarks(hostId, []);
         }
         prevState = state;
         app.controls?.paint?.();
@@ -254,7 +252,6 @@ export function wireHosts({ protocolVersion }) {
       app.applyRunning?.(work);
       return work;
     }
-    recordRemoteTurnMarks(target, work?.turns);
     app.hostActivity.setRunning(target, work);
     app.syncRunState?.();
     app.activity?.sync?.();
@@ -268,25 +265,6 @@ export function wireHosts({ protocolVersion }) {
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
-}
-
-/**
- * そのホストの running から、会話ごとの走っているターンの印（開始時刻）を覚える。ほかのホストの会話は手元の稼働（state.work.turns）へ入れないので、
- * 中断の確かめが「開いた時の応答」を覚えるにはここから取る（web/interrupt.mjs の turnMarkHere）。印の形はホストの running のターン行の startedAt のまま。
- * 今の running に無い会話の印は消す（終わった応答の印を残さない）。印の無い行は覚えない（印なし = 今までどおり今の応答を止める）
- */
-function recordRemoteTurnMarks(hostId, turns) {
-  const marks = app.state.remoteTurnMarks;
-  if (!marks) return;
-  const seen = new Set();
-  for (const turn of Array.isArray(turns) ? turns : []) {
-    const id = turn?.sessionId;
-    if (typeof id !== 'string' || !id || seen.has(id)) continue;
-    seen.add(id);
-    if (typeof turn.startedAt === 'string' && turn.startedAt) marks.set(id, { hostId, startedAt: turn.startedAt });
-    else marks.delete(id);
-  }
-  for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
 /** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
@@ -315,7 +293,6 @@ export function onRemoteHostMessage(hostId, m) {
     if (ev.type === 'running') {
       app.taskIndex.update(ev.tasks, hostId);
       app.hostActivity?.setRunning(hostId, ev);
-      recordRemoteTurnMarks(hostId, ev.turns);
       return;
     }
     // 回答待ち・送信予定・既読位置も手元の state へ混ぜず、そのホストの稼働状況に入れる

@@ -114,6 +114,7 @@
   "refresh-batch.cjs": {"seconds": 10, "seed": "tests/lib/search-seed.mjs"},
   "remote-noise.mjs": 1,
   "remote-other-plus.cjs": {"seconds": 8, "node": true},
+  "remote-satellite.mjs": 18,
   "remote-voice.mjs": 36,
   "remote-workspace-pages.mjs": 5,
   "rich-paste.cjs": {"seconds": 47, "settings": {"botEnabled": true}},

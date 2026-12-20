@@ -50,11 +50,13 @@ export function behindOfTurn(turn, tasks) {
  * running イベント / running コマンドの戻りから、行の印に使う集合を組み立てる（ホストに依らない）。
  * 手元の applyRunning と、ほかのホストの稼働状況の写しが同じ決め方を使う。返す集合は呼ぶたびに新しい
  */
-export function runningProjection(work) {
+export function runningProjection(work, pending = []) {
   const turns = work?.turns ?? [];
   const running = new Set(turns.map((t) => t.sessionId).filter(Boolean));
   const behind = new Map();
   const stopping = new Set(turns.filter((t) => t.stopping && t.sessionId).map((t) => t.sessionId));
+  // 中断を押してからサーバーが受け付けるまでの通知でも、走っている間は印を残す。
+  for (const id of pending) if (running.has(id)) stopping.add(id);
   for (const t of turns) {
     const b = behindOfTurn(t, work?.tasks);
     if (b && t.sessionId) behind.set(t.sessionId, b.n);
@@ -178,7 +180,7 @@ export function createClientWorkStatus(dependencies) {
     dependencies.hostsChanged?.();
     dependencies.worktreeTurnsChanged(previous, dependencies.state.work.turns ?? []);
     dependencies.taskIndex.update(dependencies.state.work.tasks);
-    const { running, behind, stopping } = runningProjection(dependencies.state.work);
+    const { running, behind, stopping } = runningProjection(dependencies.state.work, dependencies.state.stopping);
     // ターンが始まった会話は中断ではなくなる（サーバーも次の一覧で null を返す）
     let resumed = false;
     for (const s of dependencies.state.sessions) if (s.interrupted && running.has(s.id)) { s.interrupted = null; resumed = true; }
@@ -188,10 +190,9 @@ export function createClientWorkStatus(dependencies) {
     const changed = resumed || runningChanged
       || behind.size !== dependencies.state.bgWaiting.size || [...behind].some(([id, n]) => dependencies.state.bgWaiting.get(id) !== n);
     dependencies.state.runningIds = running;
-    // 中断中の印はサーバーの turn.info.stopping が正。投影の写しでそろえる（走り終えた会話の分は外れる）
     dependencies.state.stopping = stopping;
     dependencies.state.bgWaiting = behind;
-    if (dependencies.state.current && dependencies.state.runningIds.has(dependencies.state.current)) dependencies.state.submitting = false;
+    if (dependencies.state.current && (dependencies.currentActivity?.() ?? dependencies.state).runningIds.has(dependencies.state.current)) dependencies.state.submitting = false;
     dependencies.syncRunState();
     dependencies.activity.sync();
     dependencies.paintSettingsNotice();
@@ -233,7 +234,7 @@ export function createClientWorkStatus(dependencies) {
 
   return {
     behindHere, turnStartHere, syncWaitingStatus, applyRunning, applyTodoWaits, applyOpenWaits,
-    get runningIds() { return dependencies.state.runningIds; },
+    get runningIds() { return (dependencies.currentActivity?.() ?? dependencies.state).runningIds; },
     get waitingIds() { return dependencies.state.waitingIds; },
   };
 }

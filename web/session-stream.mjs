@@ -97,7 +97,7 @@ export function createMainSessionRouting(ports) {
       state.awaitingSession = false;
       // 自分が走らせたターン。サーバの running が id を載せて来るまでの間も「走っている」扱いにする
       // （ここで止まっていると見なすと、追記中の発言が途中で閉じられる）
-      state.runningIds.add(id);
+      (ports.currentActivity?.() ?? state).runningIds.add(id);
       state.submitting = false;
       ports.syncTopbar();
       return true;
@@ -105,7 +105,7 @@ export function createMainSessionRouting(ports) {
     return false;
   }
 
-  function turnEnd(ev, replay) {
+  function turnEnd(ev, replay, sourceHost) {
     if (ev.type !== 'turnEnd' || !ev.sessionId) return;
     if (ev.sessionId === state.current && !ev.requeued) ports.mainView.settleSending();
     const session = state.sessions.find(row => row.id === ev.sessionId);
@@ -117,7 +117,7 @@ export function createMainSessionRouting(ports) {
     if (ev.sessionId === state.current && !state.loadingSession && !ev.requeued) {
       ports.displayed.acknowledge(ev.sessionId, ev.completedAt);
     }
-    state.runningIds.delete(ev.sessionId);
+    (ports.currentActivity?.(sourceHost) ?? state).runningIds.delete(ev.sessionId);
     if (!replay && !ev.requeued) ports.headerUsage.turnEnded(session?.backend);
     ports.renderSessions();
     if (ev.sessionId !== state.current) ports.scheduleRefresh().catch(() => {});

@@ -268,7 +268,7 @@ export function wireComposer() {
     get models() { return app.state.models; }, set models(value) { app.state.models = value; },
     get modes() { return app.state.modes; }, set modes(value) { app.state.modes = value; },
     get prefs() { return app.state.prefs; },
-    get runningIds() { return app.state.runningIds; },
+    get runningIds() { return app.currentActivity().runningIds; },
     get sessions() { return app.sessionAccess.sessions(); },
     get shownBackend() { return app.state.shownBackend; }, set shownBackend(value) { app.state.shownBackend = value; },
     get switched() { return app.state.switched; }, set switched(value) { app.state.switched = value; },

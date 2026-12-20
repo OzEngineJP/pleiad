@@ -401,10 +401,12 @@ export function createClientWorkDetail(dependencies) {
     if (ev.sessionId === dependencies.workComposer?.childId) syncWorkContext();
   }
 
+  const childActivity = () => dependencies.currentActivity?.(dependencies.bg.scope?.hostId) ?? dependencies.state;
   function stopFromDialog(item) {
+    const activity = childActivity();
     const plan = workStop({
       item,
-      running: Boolean(item.childId) && dependencies.state.runningIds.has(item.childId),
+      running: Boolean(item.childId) && activity.runningIds.has(item.childId),
       approval: Boolean(item.childId) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === item.childId),
       grandchild: Boolean(item.childId) && dependencies.allTasks(undefined, dependencies.bg.scope?.hostId).some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
     });
@@ -415,9 +417,9 @@ export function createClientWorkDetail(dependencies) {
     }
     const id = item.childId;
     // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（メインの中断ボタンと同じ）。ターンの外（順番待ち・承認待ち・孫の待ち）は止まり終える待ちが無い
-    if (dependencies.state.runningIds.has(id)) { dependencies.state.stopping.add(id); dependencies.syncRunState(); }
+    if (activity.runningIds.has(id)) { activity.stopping.add(id); dependencies.syncRunState(); }
     dependencies.conversationSupport.abort(id).catch((e) => {
-      dependencies.state.stopping.delete(id);
+      activity.stopping.delete(id);
       dependencies.syncRunState();
       detailNote(e.message);
     });
@@ -1003,7 +1005,7 @@ export function createClientWorkDetail(dependencies) {
         historyBodies: dependencies.historyBodies,
         present: dependencies.historyPresent,
         isRunning: () => view.childState.live,
-        stopping: () => dependencies.state.stopping.has(childId),
+        stopping: () => childActivity().stopping.has(childId),
         behind: () => null,
         backgroundCounts: () => ({ live: 0 }),
         turnStart: () => null,

@@ -362,7 +362,7 @@ export function createClientInterrupt(dependencies) {
     const s = id ? dependencies.state.sessions.find(x => x.id === id) : null;
     const interrupted = Boolean(s) && isInterrupted(s) && !s.deletedBot && !s.retired;
     if (!interrupted) { dependencies.workComposer.setResume({}); return; }
-    const running = dependencies.state.runningIds.has(id) || dependencies.submittingMessages.has(id);
+    const running = (dependencies.currentActivity?.(dependencies.bg?.scope?.hostId) ?? dependencies.state).runningIds.has(id) || dependencies.submittingMessages.has(id);
     const waiting = [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id);
     dependencies.workComposer.setResume(resume.model({
       id, interrupted, running, waiting, attached: dependencies.workComposer.hasDraft(), paused: pausedCount(dependencies.outboxes.get(id)),
@@ -417,12 +417,11 @@ export function createClientInterrupt(dependencies) {
   let askedTurn = null;
 
   /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
+  let staleTurn;
   const turnMarkHere = () => {
-    if (dependencies.currentActivity) return dependencies.currentActivity().work?.turns?.find(dependencies.belongsHere)?.startedAt ?? null;
-    const here = (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt;
-    // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う（web/client-wire/hosts.mjs）。
-    // 無ければ印なし（今までどおり今の応答を止める）
-    return here ?? dependencies.state.remoteTurnMarks?.get(dependencies.state.current)?.startedAt ?? null;
+    const activity = dependencies.currentActivity?.() ?? dependencies.state;
+    const mark = activity.work?.turns?.find(dependencies.belongsHere)?.startedAt ?? null;
+    return staleTurn?.activity === activity && staleTurn.sessionId === dependencies.state.current && staleTurn.mark === mark ? null : mark;
   };
 
   function noteFor(sessionId, text) {
@@ -477,13 +476,14 @@ export function createClientInterrupt(dependencies) {
     // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
     // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
     const running = isRunningHere();
+    const activity = dependencies.currentActivity?.() ?? dependencies.state;
     if (sessionId && running) {
-      (dependencies.currentActivity?.() ?? dependencies.state).stopping.add(sessionId);
+      activity.stopping.add(sessionId);
       dependencies.syncRunState();
       dependencies.activity.show(ACTIVITY_LABEL.stopping);
     }
     const release = ({ restoreRunning = true } = {}) => {
-      if (sessionId) (dependencies.currentActivity?.() ?? dependencies.state).stopping.delete(sessionId);
+      if (sessionId) activity.stopping.delete(sessionId);
       dependencies.syncRunState();
       // 何も止まらなかった（入れ替わり・頼みの失敗）。出した「中断している」を、読み直して走っていると分かったときだけ走っている表示に戻す
       if (restoreRunning && running && dependencies.state.current === sessionId && isRunningHere()) dependencies.activity.show(ACTIVITY_LABEL.running);
@@ -512,8 +512,7 @@ export function createClientInterrupt(dependencies) {
       }
       // 画面が知るより先に入れ替わっていた（サーバーは何も止めなかった）。受け付けた見た目を戻し、黙って終えず知らせる。
       // ほかのホストの会話に覚えた古い印は捨てる（次の押しは印なし = 今の応答を止める。印のせいで何度押しても止まらない、にしない）
-      const marks = dependencies.state.remoteTurnMarks;
-      if (turn && marks?.get(sessionId)?.startedAt === turn) marks.delete(sessionId);
+      if (turn && activity !== dependencies.state) staleTurn = { activity, sessionId, mark: turn };
       release();
       noteNothingStopped(sessionId);
     }).catch(() => { settleAfterReread({ failed: true }).catch(() => {}); });
