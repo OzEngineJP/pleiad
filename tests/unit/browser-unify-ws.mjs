@@ -167,7 +167,7 @@ export default async function(t) {
     const watches = [];
     const hash = 'b'.repeat(64);
     const removed = [], removedClients = [];
-    const openWs = createBrowserUnifyWs({ clients:() => authenticated, watching:client => watching.get(client),
+    const openWs = createBrowserUnifyWs({ pageRequests:{ envOf:() => ({ theme:'dark' }) }, clients:() => authenticated, watching:client => watching.get(client),
       ports:() => ({ pages:12345, isolated:23456 }), cwd:() => work, access:() => ({ dataDir }),
       htmlKeys, secret, pageWatch:{ add:(...args) => watches.push(args), remove:(...args) => removed.push(args), removeClient:(id) => removedClients.push(id) },
       // 可視化の元のファイルは会話の記録（束の持ち主の行）から決める。クライアントの送った path は使わない（指摘 6）
@@ -194,12 +194,12 @@ export default async function(t) {
     const htmlUrl = html?.url ? new URL(html.url) : null;
     // 鍵は base64url の 40 字以上（画面は、この形の URL だけを映像へ渡す。web/browser-unify.mjs の isolatedHtmlUrl・tests/lib/page-open.mjs の偽物も同じ形）
     t.ok('HTML はフォルダーの印の出どころの /f/<鍵>/（鍵は引け、フォルダーは印と同じ）',
-      htmlUrl && /^f[0-9a-f]{16}\.localhost$/.test(htmlUrl.hostname) && htmlUrl.port === '23456'
+      htmlUrl?.searchParams.get('theme') === 'dark' && /^f[0-9a-f]{16}\.localhost$/.test(htmlUrl.hostname) && htmlUrl.port === '23456'
       && /^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(htmlUrl.pathname) && htmlUrl.pathname.endsWith('/page.html')
       && htmlKeys.resolve(decodeURIComponent(htmlUrl.pathname.split('/')[2]))?.root === work);
     const viz = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'viz', hash }, client:clients[0] });
     t.ok('可視化は束の印の出どころの /viz/<ハッシュ>/<入口>（入口は目録で確かめる）',
-      viz.url === `http://v${hash.slice(0, 24)}.localhost:23456/viz/${hash}/index.html?embed=tab`);
+      viz.url === `http://v${hash.slice(0, 24)}.localhost:23456/viz/${hash}/index.html?theme=dark&embed=tab`);
     const badViz = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'viz', hash:'0'.repeat(64) }, client:clients[0] }).then(() => null, e => e.code);
     const badKind = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'exec' }, client:clients[0] }).then(() => null, e => e.code);
     const stranger = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'file', path:file }, client:clients[2] }).then(() => null, e => e.code);

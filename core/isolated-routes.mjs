@@ -243,8 +243,16 @@ export function createIsolatedRoutes(deps = {}) {
       if (url.searchParams.get('view') === 'source')
         return send(req, res, { headers: { ...security, 'content-type': `text/plain; charset=${charset ?? 'utf-8'}`, 'cache-control': 'no-store' }, body: raw });
       // ?embed=preview は共通のプレビューの紙（web/ui/read-only-pages/Media.tsx の HtmlFrame）。高さとホイールの橋も足す
+      const preview = url.searchParams.get('embed') === 'preview';
+      const frame = framed(req);
+      // 会話用の HTML 断片だけに共通の配色を付ける。文書と UTF-8 以外のファイルは元のバイト列を保つ。
+      const content = charset === 'utf-8' ? raw.toString('utf8') : null;
+      const body = content !== null && !/<(?:!doctype|html|head|body)(?=[\s/>])/i.test(content)
+        ? Buffer.from(visualizationDocument(content, { theme: url.searchParams.get('theme'), meta: false,
+          resize: frame && preview, preview, activity: frame }))
+        : withHead(raw, frame, preview);
       return send(req, res, { headers: { ...security, 'content-type': charset ? `text/html; charset=${charset}` : 'text/html', 'cache-control': 'no-store' },
-        body: withHead(raw, framed(req), url.searchParams.get('embed') === 'preview') });
+        body });
     }
     return serveRanged(req, res, { file: checked.file, size: checked.stat.size,
       headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, 'cache-control': 'no-store' } });

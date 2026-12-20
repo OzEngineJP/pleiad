@@ -118,6 +118,10 @@ export function createBrowserUnifyWs(deps = {}) {
     if (!ports.pages || !ports.isolated) fail('UNSUPPORTED');
     const kind = typeof input?.kind === 'string' ? input.kind : '';
     const title = typeof input?.title === 'string' ? input.title.slice(0, 200) : '';
+    const theme = deps.pageRequests?.envOf?.().theme;
+    const params = new URLSearchParams();
+    if (title) params.set('title', title);
+    if (theme === 'light' || theme === 'dark') params.set('theme', theme);
     if (PAGE_KINDS.has(kind) || kind === 'html') {
       let file = null, page = kind, cwd = null;
       if (kind === 'html' || ['file', 'dir', 'attachment'].includes(kind)) {
@@ -136,7 +140,7 @@ export function createBrowserUnifyWs(deps = {}) {
         const key = deps.htmlKeys?.issue({ sessionId, path: checked.file, once: Array.isArray(input?.once) ? input.once.slice(0, 50) : [] });
         if (!key || !deps.secret) fail('UNAVAILABLE');
         deps.pageWatch?.add(sessionId, checked.file, 'file', owner);
-        const suffix = title ? `?title=${encodeURIComponent(title)}` : '';
+        const suffix = params.size ? `?${params}` : '';
         return { kind: 'html', path: checked.file, key, cwd: cwd ?? undefined, stamp: stampOfStat(checked.stat),
           url: `http://${fileMark(deps.secret, path.dirname(checked.file))}.localhost:${ports.isolated}/f/${encodeURIComponent(key)}/${encodeURIComponent(path.basename(checked.file))}${suffix}` };
       }
@@ -153,7 +157,7 @@ export function createBrowserUnifyWs(deps = {}) {
       if (!rel) fail('NOT_FOUND');
       // 元のファイルはクライアントの送った値でなく、会話の記録にある束の持ち主の行から決める（指摘 6）
       const source = await deps.vizSource?.(sessionId, hash, rel).catch(() => null);
-      const params = new URLSearchParams({ embed: 'tab', ...(title ? { title } : {}) });
+      params.set('embed', 'tab');
       return { kind: 'viz', hash, entry: rel, title: title || rel, path: source?.path ?? undefined,
         url: `http://${vizMark(hash)}.localhost:${ports.isolated}/viz/${hash}/${rel.split('/').map(encodeURIComponent).join('/')}?${params}` };
     }
