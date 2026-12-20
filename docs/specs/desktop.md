@@ -40,6 +40,10 @@ Windows の着信通知から参加・拒否すると、発信元ホストに対
 - 窓に入れてよい行き先は、主の画面の origin と隔離の origin だけ（`web/preview-tab-rule.mjs` の 1 か所。PC の `sanitizeTab` もブラウザー版の `?tabs=` もこれを使う。PC だけ、リモートの partition の view を足せる）。
 - 窓の中のページの頼み（`pleiad:page-request`。ファイルのメニュー・使う・行へ飛ぶ・commit・worktree・可視化を開く）は、右パネルの iframe と同じ処理に入る。窓の画面 → main → 主の画面の順に渡し、窓・main・主の画面のそれぞれで同じ `pageRequestOf` で検査する（会話の印は main が持つそのタブの記録を使う）。`requestId` のある頼みの返事は、その窓のその iframe へ戻す。ファイルのメニューは窓の中に出す（主の窓に出すとピンの窓の裏に隠れる）。ブラウザー版は `window.opener` への `postMessage`（同じ origin で、開いた popup からだけ）で同じ道を通す。
 
+### 右パネルのページ
+
+端末内のページ（file・dir・git・plugins・new・attachment）の iframe は、画面を配ったホストの origin でだけ開く。ほかの PC の会話を主の画面で見ているときは、その PC の端末内プロキシを iframe の行き先にしない（プロキシはページの入口と同じく Sec-Fetch-Site が same-origin・none 以外を断つ）。この会話ではページのタブを作らず、Chrome の映像で見られるタブだけを映し、ページが無いときは開けない旨をパネルへ出す。ページ本体の route は、会話が無くても HTML の殻を返し、殻の中の API が 404 を返したときはページ側が『会話が見つかりません。』を出す。
+
 ### ピン
 
 - ピン無しの窓は 1 枚だけ（時系列のサムネイルから開く窓）。主の窓を押すと、その窓は後ろへ回る。

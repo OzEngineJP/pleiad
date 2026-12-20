@@ -24,6 +24,7 @@
     "all": "All tabs",
     "search": "Search tabs",
     "noMatch": "No matching tabs",
+    "remotePagesUnavailable": "Pages from conversations on other PCs cannot open in this PC's panel.",
     "open_one": "Open browser ({{count}} tab)",
     "open_other": "Open browser ({{count}} tabs)"
   },

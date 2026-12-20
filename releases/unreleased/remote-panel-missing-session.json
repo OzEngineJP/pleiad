@@ -1,0 +1,5 @@
+{
+  "visible": true,
+  "ja": "ほかの PC の会話を見ているとき、右パネルに生の JSON が出ることがある問題を直しました。開けないページには案内を出します。",
+  "en": "Fixed the right panel sometimes showing raw JSON when viewing a conversation on another PC. Pages that cannot open now show a message."
+}

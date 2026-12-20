@@ -106,6 +106,10 @@ export function mountConversationSideTools({
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
+  const unifyCapsFor = id => {
+    const caps = getCapabilities(id);
+    return caps?.browserUnify ? { ...caps, browserUnify: browserCapsFor(id) } : caps;
+  };
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
@@ -216,7 +220,7 @@ export function mountConversationSideTools({
         control.dispose();
       } };
       paintControl();
-      unify.capsChanged(getCapabilities(currentSession()));
+      unify.capsChanged(unifyCapsFor(currentSession()));
       if (environment) unify.envChanged(environment);
       for (const event of early.values()) deliver(event);
       early.clear();
@@ -442,6 +446,7 @@ export function mountConversationSideTools({
     try {
       if (!plan.open || !target) browser.chrome.close();
       else {
+        browser.unify.capsChanged(unifyCapsFor(target));
         browser.unify.sessionChanged(target);
         browser.chrome.open(null, { target });
       }
@@ -500,7 +505,7 @@ export function mountConversationSideTools({
       const caps = getCapabilities(currentSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
         ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
-      browser?.unify.capsChanged(caps);
+      browser?.unify.capsChanged(unifyCapsFor(currentSession()));
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
     reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
@@ -527,6 +532,7 @@ export function mountConversationSideTools({
         git?.reset();
         browser?.chrome.reset();
       } finally { memoryQuiet--; }
+      browser?.unify.capsChanged(unifyCapsFor(id));
       browser?.unify.sessionChanged(id);
       void restorePanel(id).catch(fail);
     },

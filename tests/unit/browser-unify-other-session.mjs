@@ -100,6 +100,14 @@ export default async function (t) {
       t.ok('同じ会話の focusTab も target を付けない', r.box.opens.length === 1 && r.box.opens[0].target === null && r.box.sessionId === 'chat', JSON.stringify(r.box.opens));
     }
 
+    // 3b. ページを開けないホストでは、欄を開いても空の「新しいタブ」を作らない
+    {
+      const r = rig();
+      r.ui.capsChanged({ browserUnify: { pages:false } });
+      await r.ui.openEntry('remote');
+      t.ok('ページを開けないホストでは空の新しいタブを作らない', r.ui.root.querySelectorAll('.bu-tab-pick').length === 0);
+    }
+
     // 4. 会話ごとの選択: bot で 2 枚目を選んだあと Chats のタブを開き、bot の欄を開き直すと 2 枚目へ戻る
     {
       const r = rig();

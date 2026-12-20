@@ -24,6 +24,7 @@
     "all": "すべてのタブ",
     "search": "タブを検索",
     "noMatch": "一致するタブはありません",
+    "remotePagesUnavailable": "ほかの PC の会話のページは、この PC の右パネルでは開けません。",
     "open_other": "ブラウザーを開く（{{count}} 個のタブ）"
   },
   "downloads": {

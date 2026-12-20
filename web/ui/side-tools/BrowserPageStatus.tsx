@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { useShownMotion } from '../components/useShownMotion';
 import type { CreateRoot } from './mountContent';
 
-export type BrowserPageState = { loading: boolean; failed: boolean };
+export type BrowserPageState = { loading: boolean; failed: boolean; message?: string };
 type Options = { bar: HTMLElement; page: HTMLElement; reload: () => void };
 
 function PagePlane({ plane }: { plane: BrowserPageState }) {
@@ -12,7 +12,7 @@ function PagePlane({ plane }: { plane: BrowserPageState }) {
   const failed = useShownMotion<HTMLParagraphElement>(plane.failed);
   return <>
     <div className="bu-page-sk" ref={loading} aria-hidden="true"><span className="history-line" /></div>
-    <p className="bu-page-failed" ref={failed} role="alert">{plane.failed && t('pages:errors.read-failed')}</p>
+    <p className="bu-page-failed" ref={failed} role="alert">{plane.failed && (plane.message ?? t('pages:errors.read-failed'))}</p>
   </>;
 }
 
@@ -40,7 +40,7 @@ export function mountBrowserPageStatus(createRoot: CreateRoot, { bar, page, relo
       render();
     },
     updatePlane(next: BrowserPageState) {
-      if (plane.loading === next.loading && plane.failed === next.failed) return;
+      if (plane.loading === next.loading && plane.failed === next.failed && plane.message === next.message) return;
       plane = next;
       render();
     },

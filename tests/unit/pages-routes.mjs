@@ -281,6 +281,10 @@ export default async function (t) {
     const missing = await get('api/env', {}, 'missing');
     const mismatch = await get('api/env', { sessionId:'beta' });
     t.ok('存在しない会話と URL と異なる会話の指定を断る', missing.status === 404 && mismatch.status === 403);
+    for (const route of ['file', 'dir', 'git', 'plugins', 'new', 'attachment']) {
+      const shell = await fetch(f.url(route, {}, 'missing'));
+      t.ok(`存在しない会話の ${route} は API でなくページの殻を返す`, shell.status === 200 && (shell.headers.get('content-type') ?? '').startsWith('text/html') && !(await shell.text()).startsWith('{'));
+    }
     const method = await fetch(f.url('api/git'), { method:'POST' });
     t.ok('書き込みの HTTP メソッドを受けない', method.status === 405 && method.headers.get('allow') === 'GET, HEAD');
     const main = await fetch(f.url('file', { path:'README.md' }), { headers:{ 'x-test-via':'main' } });
