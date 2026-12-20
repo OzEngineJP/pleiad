@@ -91,7 +91,8 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
     };
     const reply = (ok, value) => { if (request.requestId) respond({ kind: 'reply', tabId: message.tabId, requestId: request.requestId, ok,
       ...(ok ? { result: value ?? null } : { error: String(value?.message ?? value ?? 'unavailable').slice(0, 200) }) }); };
-    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, targetId: message.tabId, menu })); }
+    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, targetId: message.tabId, menu,
+      menuError: text => respond({ kind: 'menu-error', text }) })); }
     catch (error) { reply(false, error); }
   };
 }
