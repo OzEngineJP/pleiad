@@ -64,14 +64,15 @@ export default async function (t) {
   try {
     const rig = ({ pagesFor = () => true, openPage, current = 'chat', commentScope, notify } = {}) => {
       const box = pane(current);   // 欄は Chats で最後に開いた会話を映している
+      const commands = [];
       const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge,
         state: { current, cwd: '/w' }, chrome: () => box, notify: notify ?? (() => {}), showMenu: () => {}, pagesFor, ...(commentScope ? { commentScope } : {}),
-        operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: openPage ?? (async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` })) } });
+        operations: { ...createSideToolOperations({ request: async (command, args) => { commands.push({ command, args }); return {}; } }).browser, openPage: openPage ?? (async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` })) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
       // 選ばれているタブ（タブの列の aria-selected）の id
       const selected = () => ui.root.querySelectorAll('.bu-tab-pick').find(node => node.getAttribute('aria-selected') === 'true')?.parent?.dataset?.target ?? null;
-      return { ui, box, selected };
+      return { ui, box, selected, commands };
     };
     const viz = (sessionId, mark = '') => ({ sessionId, kind: 'viz', vizHash: mark ? `${HASH.slice(0, 63)}${mark}` : HASH, entry: 'index.html', title: '集計' });
 
@@ -128,6 +129,24 @@ export default async function (t) {
       r.ui.sessionChanged('chat');
       t.ok('手元の会話へ戻っても local のタブを閉じない',
         r.ui.tabsOf('chat').some(item => item.targetId === tab.targetId && item.local === true));
+    }
+
+    // 3d. 欄が手元の会話を映している（開く会話と別）ときも、ページを開けないホストでは Chrome の窓を開かせない。
+    // つなぎ先の会話を開いただけで向こうの PC に Chrome が立つのは、この分岐（chromeNavigate action:'new'）からだった
+    {
+      const r = rig({ pagesFor: id => id !== 'remote' });   // 欄は chat（手元の会話）を映したまま
+      await r.ui.openEntry('remote');
+      t.ok('ページを開けないホストでは、欄が別の会話を映していても chromeNavigate を送らない',
+        !r.commands.some(c => c.command === 'chromeNavigate'), JSON.stringify(r.commands));
+      t.ok('タブも作らない', r.ui.root.querySelectorAll('.bu-tab-pick').length === 0);
+    }
+
+    // 3e. 対照: ページを開ける会話では、欄が別の会話を映しているとき新しいタブを頼む（今までどおり）
+    {
+      const r = rig();
+      await r.ui.openEntry('other');
+      t.ok('ページを開ける会話では chromeNavigate action:new を送る',
+        r.commands.some(c => c.command === 'chromeNavigate' && c.args?.action === 'new' && c.args?.sessionId === 'other'), JSON.stringify(r.commands));
     }
 
     // 4. 会話ごとの選択: bot で 2 枚目を選んだあと Chats のタブを開き、bot の欄を開き直すと 2 枚目へ戻る
