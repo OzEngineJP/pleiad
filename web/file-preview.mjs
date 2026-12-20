@@ -11,7 +11,7 @@ import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
-import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
+import { applySlots, setPanelBody, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
 import { createTree } from './tree.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
@@ -646,7 +646,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const target = key === 'chrome-window' ? browserContent : content;
     const top = target.scrollTop;
     mountedPane.updateText({ title, subtitle, status:statusText, reloadTitle });
-    if (body && target.firstChild !== body) target.replaceChildren(body);
+    setPanelBody(target, body);
     target.scrollTop = top;
     return true;
   }
@@ -1062,7 +1062,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   addEventListener('resize', layout, { signal });
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
-  return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+  return { element: panel,
+    prepareBrowser(body) { setPanelBody(browserContent, body); },
+    moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
     coversMain: () => !host && !detached() && !panel.hidden && (narrow() || hostNode().classList.contains('file-preview-wide')),
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom

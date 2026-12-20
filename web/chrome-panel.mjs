@@ -458,6 +458,16 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
      * 置いている間は下の映像（見えない）を止めて通信と電池を使わない。外したら映し直す
      */
     get workspace() { if (!parts) { parts = build(); root = parts.node; } return root; },
+    // 窓から戻したページを裏で読み始める。パネルを開いたり、今の映像を止めたりしない。
+    preparePage(node) {
+      if (!parts) { parts = build(); root = parts.node; }
+      preview.prepareBrowser(root);
+      if (node.parentElement !== parts.screen) {
+        node.dataset.slot = 'page';
+        setShownOnChange(node, false, { kind: 'fast' });
+        parts.screen.append(node);
+      }
+    },
     mountPage(node) {
       if (!parts) { parts = build(); root = parts.node; }
       const mounted = parts.screen.querySelector('[data-slot="page"]');

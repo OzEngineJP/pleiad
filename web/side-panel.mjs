@@ -60,6 +60,11 @@ export function subtitleFor(path, cwd, fallback = '') {
   return inside ? normalized.slice(base.length + 1) : normalized;
 }
 
+/** 同じ本文は置き直さない。先読みした iframe を移すと、中のページが読み直される。 */
+export function setPanelBody(target, body) {
+  if (body && target.firstChild !== body) target.replaceChildren(body);
+}
+
 /**
  * 設定を枠に当てる。parts は枠の要素と、id ごとのボタン（parts.buttons）。
  * config = 上の *Slots の結果 + { body }
@@ -75,7 +80,7 @@ export function applySlots(parts, config) {
   // パスの行は「パス」を押したときだけ開く。「パス」が無いモードでは必ず閉じる
   if (!config.toolbar?.includes('path')) parts.location.hidden = true;
   parts.footActions.replaceChildren(...pick(config.footer));
-  if (config.body && parts.content.firstChild !== config.body) parts.content.replaceChildren(config.body);
+  setPanelBody(parts.content, config.body);
   return {
     kind: config.kind ?? '', views: Boolean(config.views),
     toolbarVisible: Boolean(config.views || config.toolbar?.length),
