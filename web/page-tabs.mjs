@@ -43,7 +43,9 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
       const request = kind === 'viz'
         ? { sessionId, kind: 'viz', hash: String(vizHash ?? hash ?? ''), tab: targetId, ...(entry ? { entry } : {}), ...(input.title ? { title: input.title } : {}), ...(input.path ? { path: input.path } : {}) }
         : { sessionId, kind, path, tab: targetId, ...(input.title ? { title: input.title } : {}) };
+      if (input.timing) request.panelReturn = input.timing.id;
       const opened = await pageOpen(request);
+      if (input.timing) input.timing.opened = performance.now();
       const url = new URL(opened?.suffix || opened?.url || '', origin);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid-url');
       if (!['viz', 'html', 'file', 'dir', 'git', 'plugins', 'new', 'attachment'].includes(opened?.kind)) throw new Error('invalid-url');
@@ -79,6 +81,8 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     tab.canGoBack = tab.position > 0; tab.canGoForward = false;
     if (replace) { tab.histTrail = [page.url]; tab.histPos = 0; }   // 別の文書に替わる: 文書の中の履歴は張り直す（前の文書の場所を残さない）
     if (!replace) sessions.set(sessionId, [...list(sessionId), tab]);
+    if (input.timing && page.kind === 'file') tab.timing = input.timing;
+    else delete tab.timing;
     changed(tab); return tab;
   }
   function activity(tab, input = false) { tab.touched = true; if (input) tab.dirty = true; }

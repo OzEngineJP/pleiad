@@ -4233,6 +4233,7 @@ async function servePresentOriginal(req, res, url) {
 
 // 要求の本体（待ち受けは起動の早い段から始まる。上の「早い待ち受け」の server が、門を通した後にここへ渡す）
 handleRequest = async (req, res) => {
+  const requestAt = performance.now();
   const url = new URL(req.url, `http://${req.headers.host}`);
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
@@ -4264,7 +4265,13 @@ handleRequest = async (req, res) => {
     for (const [key, value] of Object.entries(COMMON_HEADERS)) res.setHeader(key, value);
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('allow', 'GET, HEAD'); return sendStatus(req, res, 405, 'method not allowed'); }
     if (!pageRequestOk({ via: 'main', cookie: req.headers.cookie, token: TOKEN, site: req.headers['sec-fetch-site'] })) return sendStatus(req, res, 401, 'unauthorized');
-    try { return await pagesRoutes.handle(req, res, { url, via: 'main' }); }
+    const returnId = url.searchParams.get('panelReturn');
+    if (returnId && !browserScope) {
+      const step = /\/(file|env|preview|raw)$/.exec(url.pathname)?.[1];
+      const started = performance.now();
+      if (step) res.once('finish', () => slowLog.recordPanelReturn(returnId, step, requestAt, started));
+    }
+    try { return await pagesRoutes.handle(req, res, { url, via: 'main', browserScope:!!browserScope }); }
     catch (error) { pagesLog(`request failed: ${String(error?.message ?? error)}`); return sendStatus(req, res, 500, 'internal error'); }
   }
 
@@ -15353,6 +15360,7 @@ wss.on("connection", (ws, req) => {
     }
 
     const cmdStart = performance.now();
+    let returnStarted;
     // 接続ごとに重複する msg.id の代わりに、画面が読み出しごとに振った UUID だけを記録する。
     const historyId = msg.command === 'loadSession' && msg.args?.historyRequestId;
     const traceHistory = typeof historyId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(historyId);
@@ -15401,6 +15409,7 @@ wss.on("connection", (ws, req) => {
       const bulk = !changed && ok && msg.bulk === true && !local
         ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
       ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
+      if (returnStarted != null) slowLog.recordPanelReturn(msg.args.panelReturn, "pageOpen", cmdStart, returnStarted);
       if (changed) ws.close(1000);
       if (traceHistory) console.log('[history-request]', historyId, ok ? 'replied' : 'replied-error');
     };
@@ -15493,6 +15502,7 @@ wss.on("connection", (ws, req) => {
       if (isBrowserUnifyCommand(msg.command)) {
         try {
           // client は接続そのもの（pageResult が「この会話を見ている接続か」を確かめる）
+          if (msg.command === "pageOpen" && msg.args?.panelReturn) returnStarted = performance.now();
           return reply(true, await browserUnifyWs.handle({ command: msg.command, args: msg.args ?? {}, local, client: ws }));
         } catch (err) {
           return reply(false, String(err?.message ?? err), typeof err?.code === 'string' ? err.code : undefined);

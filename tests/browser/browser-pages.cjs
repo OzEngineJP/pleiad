@@ -19,7 +19,7 @@ import {setupGitPanel} from '/web/git-panel.mjs';
 import {pageOpenFixture} from '/tests/lib/page-open.mjs';
 localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
-const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
+const cmd=async(command,args)=>{if(command==='resolvePath')await window.waitReturn?.(command);sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
 window.preview=setupFilePreview({createFileTreePresentation,mountPane:mountFilePreviewPane,mountPreviewState:mountFilePreviewState,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
 window.cp=setupChromePanel({mountSurface: mountChromeSurface, mountPhoneInputSheet, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
 window.gitReads=[];window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
@@ -43,11 +43,11 @@ window.gitReads=[];window.gitPanel=setupGitPanel({preview,session:()=>({id:curre
   }
 });
 window.opened=[];
-window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: async input => { const opened = await pageOpenFixture(location.origin.replace('127.0.0.1','localhost'))(input); window.opened.push({ input, opened }); return opened; } },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
+window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: async input => { await window.waitReturn?.('pageOpen');const opened = await pageOpenFixture(location.origin.replace('127.0.0.1','localhost'))(input); window.opened.push({ input, opened }); return opened; } },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
-await openFile('D:/work/docs/plan.md'); window.ready=true;
+if(!window.receiveReturn)await openFile('D:/work/docs/plan.md'); window.ready=true;
 </script>`;
   const pageContent = `<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="stylesheet" href="/web/tokens.css"><style>body{margin:0;padding:32px 40px;color:var(--ink);background:var(--surface-paper);font:14px/1.8 system-ui}h1{font-size:24px}input{font:inherit;color:inherit;background:var(--surface-paper);border:1px solid var(--line);padding:8px}main{max-width:680px}li{padding:5px}html{height:100%}body{min-height:1300px} @media(max-width:600px){body{padding:20px}}</style><main><h1>ブラウザーをひとつに</h1><p>ファイル・フォルダー・可視化を、会話の右側で確認できます。</p><h2>ファイルを開く</h2><ul><li>左のツリーから資料を選ぶ</li><li>タブを切り替えて見比べる</li><li>変更が届いたら内容を確認する</li></ul><label>メモ <input aria-label="メモ"></label><p id="count"></p></main><script>
   const pageState = state => parent.postMessage({ type:'pleiad:page-state', state }, location.origin);
@@ -66,8 +66,10 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
 </script>${ACTIVITY_BRIDGE}`;
   const tree = [{id:'D:/work',name:'work',kind:'directory',children:[{id:'D:/work/docs',name:'docs',kind:'directory',open:true,children:[{id:'D:/work/docs/plan.md',name:'plan.md',kind:'file'},{id:'D:/work/docs/report.html',name:'report.html',kind:'file'},{id:'D:/work/docs/notes.md',name:'notes.md',kind:'file'}]},{id:'D:/work/src',name:'src',kind:'directory'}]}];
   const previewOwners=[];
+  let returning;
   const server=http.createServer(async(req,res)=>{try{
     const url=new URL(req.url,'http://localhost'); let p=url.pathname;
+    if(returning && p.startsWith('/_pleiad/'))return await returning(req,res,url);
     if(p.endsWith('/api/preview'))previewOwners.push(url.searchParams.get('watchOwner'));
     if(p.startsWith('/_pleiad/assets/'))p=p.replace('/_pleiad/assets/','/web/');
     if(p.endsWith('/api/env')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({theme:'dark',lang:'ja'}))}
@@ -88,6 +90,7 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
   const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const shot=async name=>{if(screenshots){await fs.mkdir(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`${name}.png`),animations:'allow'})}};
   try{
+    await require('../lib/return-panel.cjs')({browser,check,origin:'http://localhost:'+server.address().port,setRoute:fn=>{returning=fn}});
     await page.goto(`http://localhost:${server.address().port}/fixture`);
     try{await page.waitForFunction(()=>window.ready,null,{timeout:12000})}catch(e){throw Error(errors.join(';')||e.message)}
     await page.frameLocator('.bu-local-page:not([hidden])').locator('h1').waitFor();
