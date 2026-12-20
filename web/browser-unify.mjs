@@ -263,7 +263,8 @@ export function createBrowserUnify(deps = {}) {
   };
   /** 欄が別の会話を映していれば、その会話に向けて開く（chrome-panel の open の target。閉じていれば開き、開いていれば映す会話だけ替える）。向いたら true */
   const aim = sessionId => { if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId }); return sessionId === session(); };
-  const pages = createPageTabs({ pageOpen:input => operations.openPage(input), origin:location.origin, changed:() => { if (enabled) paint(); },
+  const pageOpen = input => operations.openPage({ ...input, theme:pageEnv?.theme });
+  const pages = createPageTabs({ pageOpen, origin:location.origin, changed:() => { if (enabled) paint(); },
     // 「触った」はページが送る活動だけでなく、映像側の持ち手も数える（Chrome の映像のタブを人が操作中なら、戻ったときの上書きも「触った」）
     touched:tab => holderOf(tab.sessionId, tab.chromeId ?? tab.targetId).holder === 'human',
     release:tab => { if (['file', 'dir', 'html'].includes(tab.page?.kind) && tab.page.path) operations.watchPage({ sessionId:tab.sessionId, path:tab.page.path, kind:tab.page.kind === 'dir' ? 'dir' : 'file', tab:tab.targetId }).catch(() => {}); },
@@ -540,7 +541,7 @@ export function createBrowserUnify(deps = {}) {
     // HTML のファイルは、ページではファイルのページ（共通のプレビュー）、映像では元の HTML を鍵の URL で出す（映像を動かすときだけ鍵を取る）
     const moves = !tab.chromeId || (tab.chromeUrl && tab.chromeUrl !== tab.url);
     if (moves && tab.page?.kind === 'file' && htmlFile(tab.page.path)) {
-      const opened = await operations.openPage({ sessionId:session(), kind:'html', path:tab.page.path, tab:tab.targetId });
+      const opened = await pageOpen({ sessionId:session(), kind:'html', path:tab.page.path, tab:tab.targetId });
       input = isolatedHtmlUrl(opened?.url);
       if (!input) throw new Error('invalid-url');
     }

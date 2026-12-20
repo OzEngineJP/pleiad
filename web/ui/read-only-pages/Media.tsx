@@ -79,6 +79,7 @@ export function HtmlFrame({ file, onReady, onBar, picture }: {
     const origin = new URL(url).origin;
     const sendTheme = () => node.contentWindow?.postMessage({ type:'pleiad:env', env:{ theme:pageTheme() } }, origin);
     window.addEventListener('pleiad:refresh', sendTheme);
+    window.addEventListener('pleiad:theme', sendTheme);
     const loaded = () => {
       sendTheme();
       const target = node.contentWindow;
@@ -89,7 +90,11 @@ export function HtmlFrame({ file, onReady, onBar, picture }: {
       if (at && (at.x || at.y)) target?.postMessage({ type:'pleiad:page-command', command:{ type:'scroll-restore', x:at.x, y:at.y } }, origin);
     };
     node.addEventListener('load', loaded);
-    return () => { window.removeEventListener('pleiad:refresh', sendTheme); node.removeEventListener('load', loaded); };
+    return () => {
+      window.removeEventListener('pleiad:refresh', sendTheme);
+      window.removeEventListener('pleiad:theme', sendTheme);
+      node.removeEventListener('load', loaded);
+    };
   }, [url]);
   useEffect(() => {
     function receive(event: MessageEvent) {

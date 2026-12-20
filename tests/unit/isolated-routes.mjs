@@ -236,13 +236,13 @@ async function routeChecks(t, scratch) {
     t.ok('/f/ の ?embed=preview（共通のプレビューの紙）は、枠の中でだけ高さとホイールの橋も差し込む。ふだんの枠には入れない',
       filePaper.status === 200 && filePaper.body.includes('pleiad-preview-size') && filePaper.body.includes('pleiad-preview-blocked') && filePaper.body.endsWith('</html>')
       && !file.body.includes('pleiad-preview-size') && filePaperTab.body === html);
-    const fragment = '<header class="card">A</header>';
+    const fragment = '<!-- <body> に貼る --><style>p::before{content:"<html>"}</style><script>const tag = "<body>"</script><header class="card">A</header>';
     await fs.writeFile(path.join(work, 'fragment.html'), fragment);
     const readFragment = query => request({ port, pathname: `/f/${key}/fragment.html?${query}`, headers: { 'sec-fetch-dest': 'iframe' } });
     const tabFragment = await readFragment('theme=dark');
     const paperFragment = await readFragment('embed=preview&theme=light');
     const sourceFragment = await readFragment('view=source');
-    t.ok('HTML 断片だけに可視化の配色を付け、タブとプレビューの操作の知らせを保つ',
+    t.ok('コメント・style・script に文書タグがある断片も可視化の配色で包み、タブとプレビューの操作の知らせを保つ',
       !filePaper.body.includes('--viz-series-1') && tabFragment.body.includes('--viz-series-1') && tabFragment.body.includes('color-scheme:dark')
       && tabFragment.body.includes(fragment) && !tabFragment.body.includes('pleiad-visualize-height') && !tabFragment.body.includes('pleiad-preview-size')
       && paperFragment.body.includes('color-scheme:light}') && paperFragment.body.includes('pleiad-preview-size')

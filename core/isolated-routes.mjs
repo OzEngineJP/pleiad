@@ -247,7 +247,9 @@ export function createIsolatedRoutes(deps = {}) {
       const frame = framed(req);
       // 会話用の HTML 断片だけに共通の配色を付ける。文書と UTF-8 以外のファイルは元のバイト列を保つ。
       const content = charset === 'utf-8' ? raw.toString('utf8') : null;
-      const body = content !== null && !/<(?:!doctype|html|head|body)(?=[\s/>])/i.test(content)
+      // コメントやスクリプト、スタイル内のタグの例は文書の構造に数えない。
+      const markup = content?.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+      const body = content !== null && !/<(?:!doctype|html|head|body)(?=[\s/>])/i.test(markup)
         ? Buffer.from(visualizationDocument(content, { theme: url.searchParams.get('theme'), meta: false,
           resize: frame && preview, preview, activity: frame }))
         : withHead(raw, frame, preview);

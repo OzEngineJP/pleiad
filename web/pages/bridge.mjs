@@ -183,7 +183,11 @@ async function applyEnv(env) {
   if (env.theme != null) theme = ['light', 'dark'].includes(env.theme) ? env.theme : 'auto';
   document.documentElement.dataset.theme = pageTheme();
 }
-media.addEventListener('change', () => { if (theme === 'auto') { document.documentElement.dataset.theme = pageTheme(); window.dispatchEvent(new Event('pleiad:refresh')); } });
+media.addEventListener('change', () => {
+  if (theme !== 'auto') return;
+  document.documentElement.dataset.theme = pageTheme();
+  window.dispatchEvent(new Event('pleiad:theme'));
+});
 /** @param {AbortSignal} [signal] */
 export async function initializeEnv(signal) {
   const env = await api('env', {}, signal); await applyEnv(env);

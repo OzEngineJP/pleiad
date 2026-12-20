@@ -118,7 +118,7 @@ export function createBrowserUnifyWs(deps = {}) {
     if (!ports.pages || !ports.isolated) fail('UNSUPPORTED');
     const kind = typeof input?.kind === 'string' ? input.kind : '';
     const title = typeof input?.title === 'string' ? input.title.slice(0, 200) : '';
-    const theme = deps.pageRequests?.envOf?.().theme;
+    const theme = input?.theme;
     const params = new URLSearchParams();
     if (title) params.set('title', title);
     if (theme === 'light' || theme === 'dark') params.set('theme', theme);
