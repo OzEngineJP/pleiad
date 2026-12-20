@@ -5,9 +5,10 @@
 本体とページ専用リスナーは同じ内容を配り、認証・Host の検査と旗の判定は呼び出す側が行う。
 ページ本文にブラウザーの見出しや操作列は含めない。
 
-`app.mjs` は既存の Vite エントリーから `mountReadOnlyPage` を呼ぶ。
+`app.mjs` はページ専用の `generated/assets/file-page.mjs` から `mountReadOnlyPage` を呼ぶ。
+`scripts/build-file-page.mjs` が主画面とは別に束ねる。HTML から直接読む翻訳とその依存先は束の外で共有し、重複するとビルドが失敗する。
 画面は `web/ui/read-only-pages/` にあり、ページの通信は `bridge.mjs` が受け持つ。
-ページの JavaScript と CSS は、ハッシュ付きの Vite 出力を `/_pleiad/assets/generated/` から読む。
+ページの JavaScript と CSS は、Vite 出力を `/_pleiad/assets/generated/` から読む。
 `index.html` の `<!-- pleiad-react-styles -->` は、サーバーが `web/generated/styles.links` の link（メインの画面と同じ束ねた React の CSS。`preview.css` を含む）へ差し替える。
 
 ## サーバーから渡す情報

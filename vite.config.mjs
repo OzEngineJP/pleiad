@@ -4,6 +4,7 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { copiedToStandalone, SHARED_BROWSER_MODULES } from './core/published-web.mjs';
+import { buildFilePage } from './scripts/build-file-page.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
@@ -67,6 +68,7 @@ export default defineConfig(({ mode }) => {
         }
       },
       async writeBundle(_options, bundle) {
+        await buildFilePage(source, outDir, file => this.addWatchFile(file));
         // 束ねた web/ の元ファイルの一覧。Plus へ配る束（core/static-bundle-omit.mjs）が、画面が元のファイルとして読まないものを外す根拠にする。
         // web/generated/ の直下に置く（web/generated/.vite は配布物に入らない）。ui/ の元ソースも含む（配らないので外す対象にならないだけ）
         const bundled = new Set();

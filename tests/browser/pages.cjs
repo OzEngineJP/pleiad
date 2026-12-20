@@ -123,6 +123,15 @@ module.exports = async (page, { shots = '' } = {}) => {
   check(await page.locator('html').getAttribute('lang') === 'en' && await page.locator('html').getAttribute('data-theme') === 'dark', 'Host language and dark theme are applied');
   check((await page.locator('main h2').allTextContents()).includes('Recent files'), 'English pages use the pages namespace');
   await shot('new-dark-1280');
+  const language = await page.evaluate(async () => {
+    const i18n = await import('/_pleiad/assets/i18n.mjs');
+    const initial = i18n.lang;
+    await i18n.setLanguage('ja');
+    window.dispatchEvent(new Event('pleiad:refresh'));
+    return initial;
+  });
+  await page.getByRole('heading', { name:'最近のファイル' }).waitFor();
+  check(language === 'en', 'The bundle and the raw translation module see the same language changes');
   await open('file', 'README.md'); await shot('file-dark-1280');
   await page.setViewportSize({ width:360, height:800 }); await shot('file-dark-360');
   check(errors.length === 0, `No browser exceptions: ${errors.join(', ')}`);

@@ -27,7 +27,7 @@ function pdfFile() {
 }
 
 /** A disposable host with real file policy and fake read-only git/context operations. */
-export async function createFixture(staticBuild = null) {
+export async function createFixture(staticBuild = null, isolated = null) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-pages-')));
   const cwd = path.join(scratch, 'work'), dataDir = path.join(scratch, 'data'), uploadDir = path.join(dataDir, 'uploads');
   await fs.mkdir(cwd); await fs.mkdir(uploadDir, { recursive:true }); await fs.mkdir(path.join(cwd, 'notes'));
@@ -57,11 +57,11 @@ export async function createFixture(staticBuild = null) {
       if (path.basename(file) === 'beta.txt' && id !== 'beta') throw new PreviewError('access-denied', 'owner');
     } }),
     resolveSessionFile:async ({ path:raw, sessionId, base }) => ({ ...resolveReference(raw, base ? path.dirname(base) : sessions[sessionId].cwd), cwd:sessions[sessionId].cwd }),
-    ports:() => ({ main:0, pages:0, isolated:49199 }), env:() => env,
+    ports:() => ({ main:0, pages:0, isolated:isolated?.port ?? 49199 }), env:() => env,
     recentFiles:id => id === 'alpha' ? [{ path:path.join(cwd, 'README.md'), source:'edited' }, { path:path.join(dataDir, 'secret.json'), source:'read' }, { path:path.join(uploadDir, 'beta.txt'), source:'attached' }] : [],
-    htmlKeys:{ issue:async args => { issued.push(args); return 'fixture-key'; } },
+    htmlKeys:isolated?.htmlKeys ?? { issue:async args => { issued.push(args); return 'fixture-key'; } },
     watch:{ add:(...args) => { watched.push(args); pageWatch.add(...args); } },
-    secret:crypto.randomBytes(32),
+    secret:isolated?.secret ?? crypto.randomBytes(32),
     visualizations:id => id === 'alpha' ? [
       { title:'図', url:'http://localhost:49199/viz/abc/index.html?embed=tab', hash:'a'.repeat(64), entry:'index.html', path:path.join(cwd, 'index.html'), at:'2026-11-06T00:10:00Z' },
       { title:'消えた', url:'http://localhost:49199/viz/def/index.html?embed=tab', hash:'b'.repeat(64), entry:'index.html', path:path.join(cwd, 'gone.html'), at:'2026-11-06T00:11:00Z' },
@@ -459,7 +459,7 @@ export default async function (t) {
     }
     const module = await fetch(`${f.origin}/_pleiad/assets/i18n.mjs`);
     const bootstrap = await fetch(`${f.origin}/_pleiad/assets/pages/app.mjs`);
-    t.ok('ページの入口は既存の Vite エントリーから React をマウントする', (await bootstrap.text()).includes('mountReadOnlyPage'));
+    t.ok('ページの入口は専用の束を読む', (await bootstrap.text()).includes('../generated/assets/file-page.mjs'));
     t.ok('共通の i18n は自己 origin のモジュールとして配る', (await module.text()).includes("from '/_pleiad/vendor/i18next.mjs'"));
     for (const suffix of ['%2e%2e%2fcore%2fserver.mjs', 'pages/index.html', 'locales/ja/../../index.html']) {
       const r = await fetch(`${f.origin}/_pleiad/assets/${suffix}`); assert.notEqual(r.status, 200);
@@ -480,6 +480,8 @@ export default async function (t) {
         await page.goto(f.origin);
         for (const result of await require('../browser/pages.cjs')(page)) t.ok(result, true);
         await checkPageFrames(t, browser, f);
+        const { checkFilePage } = await import('../lib/file-page.mjs');
+        await checkFilePage(t, browser, createFixture);
       } finally { await browser.close(); }
     }
   } finally { await f.close(); }
