@@ -21,6 +21,8 @@ export default async function (t) {
   t.ok('Plus のホストの状態: 更新が要る・オフライン・止まったクラウド・承認待ち・つながっている・まだ',
     plusHostState({ updateRequired: true }) === 'update-required'
     && plusHostState({ status: 'offline' }) === 'offline'
+    && plusHostState({ kind: 'pc', status: 'offline', updateRequired: true }, { online: true }) === 'update-required'
+    && plusHostState({ kind: 'cloud', status: 'stopped' }, { online: true }) === 'cloud-stopped'
     && plusHostState({ kind: 'cloud', status: 'stopped' }) === 'cloud-stopped'
     && plusHostState({ status: 'approval-required' }) === 'approval-required'
     && plusHostState({ status: 'online' }) === 'ready'
