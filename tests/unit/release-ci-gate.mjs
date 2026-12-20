@@ -102,6 +102,10 @@ export default async function (t) {
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
       && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+    const lintBase = testYml.env.PLEIAD_TEST_UI_LINT_BASE;
+    t.ok('PR の lint はマージ結果の第 1 親と比べ、before は push だけで使う',
+      !lintBase.includes('pull_request.base.sha') && lintBase.includes("github.event_name == 'push' && github.event.before")
+      && lintBase.endsWith("|| 'HEAD^1' }}"), lintBase);
     const prSteps = testYml.jobs['test-pr'].steps.map(step => step.run).filter(Boolean);
     const web = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).scripts['test:web'];
     t.ok('PR と Linux の Node.js 22 だけが、比較元を渡した画面検査に 2 本を任せる',

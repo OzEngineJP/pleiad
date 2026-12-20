@@ -35,7 +35,8 @@ concurrency:
 
 # 手動実行・新規ブランチ・タグでは直前の版と比べる。
 env:
-  PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^1' }}
+  # PR はマージ結果の第 1 親と比べる。イベントの base.sha は取り込み先が進む前の値を指すことがある。
+  PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^1' }}
 
 jobs:
   decision-ledger:
