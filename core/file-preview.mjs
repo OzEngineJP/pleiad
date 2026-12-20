@@ -182,7 +182,7 @@ export async function listTreeFolder(requested, { access, offset = 0 } = {}) {
 export async function readPreview(requested, roots, { access, resource = false, originals = false } = {}) {
   const { file, stat } = await inspectFile(requested, access);
   // Roots select the tree shown beside the preview; they never grant access.
-  const resolvedRoots = resource ? [] : await Promise.all(roots.filter(Boolean).map(async root => {
+  const resolvedRoots = resource ? [] : await Promise.all([...new Set(roots.filter(Boolean))].map(async root => {
     try { return (await inspectFile(root, access)).file; } catch { return null; }
   }));
   const matchingRoots = (resolvedRoots || []).filter(root => {
