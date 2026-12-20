@@ -50,7 +50,7 @@ export function isHostWideWriteOp(op) {
 }
 
 // bot を使うだけの操作。ほかの書き込みは管理操作とし、作成時だけ一般メンバーにも許す。
-const BOT_USE_OPS = new Set(['bots.wake', 'bots.routing']);
+const BOT_USE_OPS = new Set(['bots.routing']);
 
 export function isBotManageOp(op) {
   if (!op || typeof op.id !== 'string' || !op.id.startsWith('bots.')) return false;
@@ -303,6 +303,7 @@ export function narrowNotifications(inbox, visible) {
   }
   const countsOf = (rows) => ({ unread: rows.filter((r) => r.unread).length, waiting: rows.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length });
   return {
+    report: (problem) => inbox.report(problem),
     async list({ filter = 'all', before = null, limit = 50, unread = false, q = null } = {}) {
       const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), PAGE);
       const rows = await visibleRows();

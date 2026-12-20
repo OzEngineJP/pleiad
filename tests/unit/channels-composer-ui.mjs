@@ -112,13 +112,19 @@ export default async function (t) {
 
   dom.window.close();
 
-  await withChannel(async ({ composers, calls, feed, pane }) => {
+  await withChannel(async ({ composers, calls, feed, pane, host }) => {
     for (const [index, { view }] of composers.entries()) {
       const text = index ? '返信' : '投稿';
       view.input.value = text;
       view.attach.restore([file]);
       view.saveDraft();
       if (index) {
+        host.viewHostId = () => 'bbbbbbbbbbbbbbbbbbbbbbbbbb';
+        await pane.openThread('c1', 'P');
+        t.ok('同じ ID のスレッドでも別のホストには返信の下書きと添付を出さない', !view.input.value && !view.attach.items.length);
+        host.viewHostId = () => null;
+        await pane.openThread('c1', 'P');
+        t.ok('元のホストに戻ると返信の下書きと添付が戻る', view.input.value.includes(text) && view.attach.items[0]?.path === file.path);
         await pane.openThread('c1', 'other');
         t.ok(text + 'の下書きと添付を別の場所に出さない', !view.input.value && !view.attach.items.length);
         await pane.openThread('c1', 'P');

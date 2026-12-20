@@ -17,7 +17,7 @@
 //   - いま見ている会話で起きたものは、最初から既読で載せる（viewing。その会話を描き終えて見ている画面があるときだけ。core/notify/presence.mjs の showing）
 //   - 会話を見た既読（viewSession）は、画面が実際に表示した位置（upTo）までにする。読み込み中・読み込みに失敗した画面の報告では進めない
 //   - 既読は通知ごと（readAt）。会話の既読（readAt・markRead）とチャンネルの既読（channels.markRead）が進むと、対応する通知も既読になる（markSession・markChannel）
-//   - 上限: 未解決の待ちを除き NOTIFICATION_MAX 件・NOTIFICATION_KEEP_MS（古い方から捨てる。既読を先に）。会話を消す・チャンネルをアーカイブすると、その行も消す
+//   - 上限: 未解決の待ちを除き NOTIFICATION_MAX 件・NOTIFICATION_KEEP_MS（古い方から捨てる）。会話を消す・チャンネルをアーカイブすると、その行も消す
 //   - あなた待ちの承認はメモリにしか無く、再起動で消える。起動時に、決着していないあなた待ちを 'cancelled' で決着させる（settleAllWaiting）
 //   - 続いている状態のあなた待ち（standing。同期の鍵を待つ PC・始め直しの知らせ）は 1 つの名前に 1 行だけ。dedupeKey は `standing:<名前>:<版>`。
 //     版（いちばん新しく届いた時刻）が進めば前の行を消して未読で載せ直し、件数だけ変われば同じ行の件数を直す。0 件になれば消す。起動時の決着から外す
@@ -61,7 +61,7 @@ const DAY = 86_400_000;
 export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention', 'call', 'report']);
 /** 無人の実行が出会った環境・ハーネスの問題の種類（kind 'report' の data.problem）。認証・環境・道具・権限・その他 */
 export const REPORT_CATEGORIES = Object.freeze(['auth', 'env', 'tool', 'permission', 'other']);
-/** 未解決の待ちを除く、残す件数の上限（超えたら古い方から。既読を先に捨てる） */
+/** 未解決の待ちを除く、残す件数の上限（超えたら古い方から捨てる） */
 export const NOTIFICATION_MAX = 200;
 /** 残す期間（これより古い行は捨てる） */
 export const NOTIFICATION_KEEP_MS = 30 * DAY;
@@ -86,9 +86,9 @@ const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0,
 // recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
 // askedIn・answeredIn・placeKind は入力欄の上の「あなた待ち」の形（waitInfo）
 const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy',
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy', 'reply', 'excerpt',
   ...MISSED_KEYS,
-  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId'];
+  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId', 'login'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
 /** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
@@ -146,9 +146,12 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     },
     ...(r.data.actor ? { actor: r.data.actor } : {}), ...(r.data.ask ? { ask: r.data.ask } : {}), ...(Number.isFinite(r.data.count) ? { count: r.data.count } : {}),
     ...(r.data.title ? { title: r.data.title } : {}), ...(r.data.channelName ? { channelName: r.data.channelName } : {}), ...(r.data.home ? { home: true } : {}), ...(r.data.threadTitle ? { threadTitle: r.data.threadTitle } : {}),
+    ...(r.data.reply === true ? { reply: true } : {}), ...(r.data.excerpt !== undefined ? { excerpt: r.data.excerpt } : {}),
     ...(r.data.todo ? { todo: { id: r.data.todo, ...(r.data.todoScope ? { scope: r.data.todoScope } : {}) } } : {}), ...(r.data.todoTitle ? { todoTitle: r.data.todoTitle } : {}),
     ...(r.kind === 'wait' ? { wait: waitInfo(r) } : {}),
     ...(r.kind === 'report' ? { problem: REPORT_CATEGORIES.includes(r.data.problem) ? r.data.problem : 'other', ...(r.data.routineId ? { routineId: r.data.routineId } : {}), ...(r.data.runId ? { runId: r.data.runId } : {}) } : {}),
+    // 接続先のログイン切れの行（kind 'failed'）。1 接続先 1 行に、止まった返事の数・切り替えた先・ログインし直したかをまとめる
+    ...(r.kind === 'failed' && r.data.login ? { login: r.data.login } : {}),
   });
 
   const keptData = (data) => {
@@ -157,6 +160,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     for (const key of ['title', 'channelName', 'threadTitle']) if (kept[key]) kept[key] = clip(kept[key], 120);
     // ToDo の題は字数の上限が無い。通知の行に写すのは 1 行に出す分だけ（項目の題は変えない）
     if (kept.todoTitle) kept.todoTitle = clip(kept.todoTitle, 200);
+    if (kept.excerpt) kept.excerpt = clip(kept.excerpt, 120);
+    if (kept.reply !== undefined && kept.reply !== true) delete kept.reply;
     if (kept.todo) kept.todo = clip(kept.todo, 80);
     for (const key of ['askedIn', 'answeredIn']) if (kept[key] !== undefined) { if (typeof kept[key] === 'string' && kept[key].length <= 400) continue; delete kept[key]; }
     if (kept.placeKind !== undefined && !WAIT_PLACE_KINDS.includes(kept.placeKind)) delete kept.placeKind;
@@ -165,6 +170,14 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     for (const key of UID_KEYS) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
     for (const key of ['routineId', 'runId']) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
     if (kept.problem !== undefined && !REPORT_CATEGORIES.includes(kept.problem)) delete kept.problem;
+    if (kept.login !== undefined) {
+      const l = kept.login;
+      if (!l || typeof l !== 'object' || typeof l.backend !== 'string' || !l.backend) delete kept.login;
+      else kept.login = { backend: clip(l.backend, 40), account: clip(typeof l.account === 'string' ? l.account : '', 200), name: clip(typeof l.name === 'string' ? l.name : '', 120),
+        ...(Number.isFinite(l.stopped) && l.stopped > 0 ? { stopped: Math.trunc(l.stopped) } : {}),
+        ...(typeof l.switchedTo === 'string' && l.switchedTo ? { switchedTo: clip(l.switchedTo, 120) } : {}),
+        ...(l.reloggedIn === true ? { reloggedIn: true } : {}), ...(Number.isFinite(l.at) ? { at: l.at } : {}) };
+    }
     return kept;
   };
 
@@ -175,6 +188,19 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       const when = Number.isFinite(at) ? at : t;
       if (when < t - NOTIFICATION_KEEP_MS) return null;
       const kept = keptData(data);
+      if (kept.reply === true && channelId) {
+        const rows = open().unreadReplies(channelId, kept.threadId ?? null);
+        if (rows.some((row) => row.dedupeKey === dedupeKey)) return null;
+        const row = rows[0];
+        if (row) {
+          const readAt = viewing ? t : row.readAt;
+          for (const extra of rows.slice(1)) open().removeId(extra.id);
+          open().refresh(row.id, { dedupeKey, at: when, sessionId, channelId, readAt, data: kept });
+          open().prune(t - NOTIFICATION_KEEP_MS, NOTIFICATION_MAX);
+          changed();
+          return publicRow(open().get(row.id));
+        }
+      }
       const row = { id: `n_${crypto.randomBytes(6).toString('hex')}`, dedupeKey, kind, at: when, sessionId, channelId, readAt: viewing ? t : null, data: kept };
       const added = open().insert(row);
       if (!added) return null;
@@ -236,6 +262,10 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     },
     /** id の行（内部の形）。無ければ null */
     row(id) { return typeof id === 'string' && id ? open().get(id) : null; },
+    /** dedupeKey の行（内部の形）。無ければ null */
+    rowByKey(dedupeKey) { return typeof dedupeKey === 'string' && dedupeKey ? open().byDedupeKey(dedupeKey) : null; },
+    /** dedupeKey が prefix で始まる行（内部の形。古い順） */
+    rowsByKeyPrefix(prefix) { return typeof prefix === 'string' && prefix ? open().byKeyPrefix(prefix) : []; },
 
     markRead({ ids = null, all = false, recipientUid = null } = {}) {
       const t = now();

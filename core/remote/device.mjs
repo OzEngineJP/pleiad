@@ -400,14 +400,29 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
   /** 窓が開いている間は、ホストが居ない間の待ちの上限を窓の線の前の上限（maxMs）にする。閉じたら AI の線の 5 分に戻す */
   const fitBackoff = entry => { entry.link.backoff.offlineMaxMs = proxies.has(entry.hostId) ? entry.link.backoff.maxMs : entry.offlineMaxMs; };
 
-  /** 窓の口を今のホストの線へ移す（開いている間に ensureLink が線を張り替えたとき） */
-  const adopt = px => { const cur = links.get(px.hostId); if (cur && !px.workspaceId && !px.closed && px.link !== cur.link) px.useLink(cur.link); };
+  /** 窓の口を今のホストの線へ移す（開いている間に ensureLink が線を張り替えたとき。ワークスペースの券で張った口も、記録ができたあとは共有の線へ寄せる） */
+  const adopt = px => {
+    const cur = links.get(px.hostId);
+    if (!cur || px.closed || px.link === cur.link) return;
+    const migrating = Boolean(px.workspaceId);
+    px.useLink(cur.link);
+    px.leaveWorkspace?.();
+    if (migrating) events.emit('status', { hostId: px.hostId, ...cur.link.status, migrated: true });
+  };
+
+  /** ワークスペースの券で張った口を、保存した記録の共有の線へ寄せる（記録が無ければそのまま） */
+  const adoptWorkspaceProxy = async px => {
+    if (!px.workspaceId || px.closed) return;
+    await ensureLink(px.hostId, { forWindow: true });
+    adopt(px);
+  };
 
   /** 窓の口を開く。線は ensureLink の 1 本を借り、張り直しを待っていれば待たずにつなぐ。経路は pickHostRecord だけが決める */
   async function open(hostId, scope = null) {
     if (proxies.has(hostId)) {
       const proxy = await proxies.get(hostId);
-      if (scope && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
+      await adoptWorkspaceProxy(proxy);
+      if (scope && proxy.workspaceId && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
       return proxy;
     }
     const run = (async () => {
@@ -416,13 +431,27 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
         if (hostPublicKey.length !== 32 || hostIdFor(hostPublicKey) !== hostId) throw pairError('bad-host', t('remote.pair.keyMismatch'));
         const link = new DeviceLink({ creds: { hostId, hostPublicKey, relayUrl: scope.relayUrl, workspaceTicket: scope.ticket },
           keyPair: await store.identity(), via: 'plus', shell: 'browser', name, app, log });
-        link.on('status', status => events.emit('status', { hostId, ...status }));
+        const forward = status => events.emit('status', { hostId, ...status });
+        link.on('status', forward);
         const px = new DeviceProxy({ link, log });
         px.hostId = hostId;
         px.workspaceId = scope.tenantId;
+        px.leaveWorkspace = () => {
+          link.off('status', forward);
+          link.stop();
+          delete px.workspaceId;
+          delete px.leaveWorkspace;
+        };
         await px.start();
-        if (proxies.get(hostId) !== run) { await px.close(); throw new Error('window closed'); }
-        link.start();
+        if (proxies.get(hostId) !== run) { px.leaveWorkspace?.(); await px.close(); throw new Error('window closed'); }
+        try {
+          await adoptWorkspaceProxy(px);
+          if (px.workspaceId) link.start();
+        } catch (error) {
+          px.leaveWorkspace?.();
+          await px.close();
+          throw error;
+        }
         return px;
       }
       // 取り消された PC も窓は開き、取り消しの案内を出す（線に使える記録が無ければ、窓のためだけに選び直す）
@@ -509,7 +538,15 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     if (linkOpening.has(hostId)) return linkOpening.get(hostId);
     const run = (async () => {
       const rows = await store.hosts();
-      const rec = pickHostRecord(rows, hostId, { usable: linkUsable }) ?? (forWindow ? pickHostRecord(rows, hostId) : null);
+      let rec = pickHostRecord(rows, hostId, { usable: linkUsable }) ?? (forWindow ? pickHostRecord(rows, hostId) : null);
+      // ワーカーが動いていてもサインアウト中は Plus の券を取れない。自前の経路もあるときだけ確かめる。
+      if (rec?.via === 'plus') {
+        const own = rows.find(h => h.hostId === hostId && !h.revokedAt && (h.via ?? 'own') === 'own');
+        if (own) {
+          try { await plusAuthFor(hostId)?.getIdToken?.(); }
+          catch (error) { if (error?.code === 'not-signed-in') rec = own; }
+        }
+      }
       const via = rec?.via ?? 'own';
       const cur = links.get(hostId);
       if (cur && rec && cur.via === via) {
@@ -625,7 +662,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     if (!run) return;
     proxies.delete(hostId);
     const px = await run.catch(() => null);
-    if (px?.workspaceId) px.link.stop();
+    px?.leaveWorkspace?.();
     await px?.close();
     const entry = links.get(hostId);
     if (entry) fitBackoff(entry);

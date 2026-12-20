@@ -32,6 +32,14 @@ const repositorySpecification = [
 ].join('\n');
 
 export default function (t) {
+  for (const file of [
+    'tests/motion-baseline.json', 'docs/magic-number-limits.json', 'tests/design-motion-baseline.json',
+    'tests/instruction-text-baseline.json', 'tests/i18n-baseline.json',
+  ]) {
+    const baseline = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    t.ok(`${file} に明細の集計を残さない`, !('total' in baseline) && !('byKind' in baseline));
+  }
+
   const temporary = join(root, 'temporary');
   mkdirSync(temporary, { recursive: true });
   const cwd = mkdtempSync(join(temporary, 'decision-ledger-'));

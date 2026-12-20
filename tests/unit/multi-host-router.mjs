@@ -183,6 +183,38 @@ export default async function (t) {
       t.ok('close で bridge.close(hostId) を呼ぶ', closeCalls.includes(HOST_B));
     }
 
+    // ワークスペースの券の線が reapprove で止まったあと共有の線へ移ったときは、埋め込みの口を開き直す
+    {
+      const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
+      const statusListeners = new Set();
+      let opens = 0;
+      const bridge = {
+        async open(hostId) {
+          opens++;
+          return { ok: true, hostId, url: `http://127.0.0.1:52003/?token=t-${opens}`, status: { state: 'connected' } };
+        },
+        async http() { return { ok: false }; },
+        onStatus(fn) { statusListeners.add(fn); return () => statusListeners.delete(fn); },
+      };
+      const conn = createDesktopHostConnection(HOST_PC1, {
+        bridge, createTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: WS,
+      });
+      await settle();
+      sockets[0].open();
+      sockets[0].receive({ kind: 'ready', protocolVersion: 4 });
+      for (const fn of statusListeners) fn({ hostId: HOST_PC1, status: { state: 'reapprove' } });
+      t.ok('reapprove で埋め込みの口は no-access で止まる', conn.state === 'no-access' && conn.reason === 'reapprove' && !conn.connected);
+      const before = opens;
+      for (const fn of statusListeners) fn({ hostId: HOST_PC1, status: { state: 'connecting', migrated: true } });
+      await settle();
+      t.ok('共有の線への移行で埋め込みの口を開き直す', opens === before + 1 && sockets.length === 2 && conn.state === 'connecting',
+        JSON.stringify({ opens, sockets: sockets.length, state: conn.state }));
+      sockets.at(-1).open();
+      sockets.at(-1).receive({ kind: 'ready', protocolVersion: 4 });
+      t.ok('開き直した口は共有の線で ready に戻る', conn.state === 'ready' && conn.connected);
+      conn.close();
+    }
+
     // GET/HEAD は端末内プロキシから直接 stream で読み（base64・36 MiB の橋を通らない）、Range・500,000,000 バイトの長さを保つ
     {
       const { default: nodeHttp } = await import('node:http');

@@ -91,7 +91,7 @@ export default async function (t) {
         ...(lynxGate ? { withActivity: async (botId, fn) => { if (botId === 'b_2' && ++lynxWakes === 1) await lynxGate; return fn(); } } : {}) };
       const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
       const d = createDispatcher({ channels, bots, memory, host });
-      return { d, posts, threads, sessions, steers, started, aborted, removed, turn, turns, channel, human: posts[1] };
+      return { d, host, posts, threads, sessions, steers, started, aborted, removed, turn, turns, channel, human: posts[1] };
     };
     // このターンの投稿（問いかけの投稿 p_q は別のターンのものなので数えない）
     const turnPosts = (w) => w.posts.filter((p) => p.turn && p.turn.sessionId === 's1' && p.id !== 'p_q');
@@ -219,6 +219,22 @@ export default async function (t) {
         turnPosts(w).length === 1 && first.state === 'done' && w.posts.some((p) => p.author.kind === 'system' && p.state === 'stopped'), JSON.stringify(w.posts));
     }
 
+    {
+      const w = world();
+      w.turns.clear();
+      w.host.runTurn = async () => {
+        w.turns.set('s1', w.turn);
+        await w.d.turnExtras(w.turn);
+        return 'ok';
+      };
+      await w.d.onPosted(w.human, w.channel);
+      await until(() => turnPosts(w).length, { label: '最初の返信で起動' });
+      await w.d.onPosted(w.posts[2], w.channel);
+      await finish(w, 'error');
+      const failed = turnPosts(w).at(-1);
+      t.ok('本文を書く前の追加返信もやり直しで巻き戻さない',
+        failed.state === 'failed' && failed.turn.retry.kind === 'continue', JSON.stringify(failed));
+    }
     // ---- 失敗: 失敗と［やり直す］は最後の投稿に出す。確定した投稿は done のまま
     {
       const w = world();

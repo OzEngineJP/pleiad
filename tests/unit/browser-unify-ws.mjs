@@ -2,9 +2,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createBrowserUnifyWs, BROWSER_UNIFY_COMMANDS } from '../../core/browser-unify-ws.mjs';
+import { createWindowWatch, createBrowserUnifyWs, BROWSER_UNIFY_COMMANDS } from '../../core/browser-unify-ws.mjs';
 import { COMMANDS } from '../../core/protocol.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { addressCrumbs } from '../../web/address-bar.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
@@ -191,9 +192,10 @@ export default async function(t) {
     const refusedOpen = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'file', path:secretFile }, client:clients[0] }).then(value => ({ value }), error => ({ code:error.code }));
     t.ok('データ置き場の中のファイルは pageOpen が断る（印も返さない）', refusedOpen.value === undefined && typeof refusedOpen.code === 'string', JSON.stringify(refusedOpen));
     const htmlUrl = html?.url ? new URL(html.url) : null;
+    // 鍵は base64url の 40 字以上（画面は、この形の URL だけを映像へ渡す。web/browser-unify.mjs の isolatedHtmlUrl・tests/lib/page-open.mjs の偽物も同じ形）
     t.ok('HTML はフォルダーの印の出どころの /f/<鍵>/（鍵は引け、フォルダーは印と同じ）',
       htmlUrl && /^f[0-9a-f]{16}\.localhost$/.test(htmlUrl.hostname) && htmlUrl.port === '23456'
-      && htmlUrl.pathname.startsWith('/f/') && htmlUrl.pathname.endsWith('/page.html')
+      && /^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(htmlUrl.pathname) && htmlUrl.pathname.endsWith('/page.html')
       && htmlKeys.resolve(decodeURIComponent(htmlUrl.pathname.split('/')[2]))?.root === work);
     const viz = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'viz', hash }, client:clients[0] });
     t.ok('可視化は束の印の出どころの /viz/<ハッシュ>/<入口>（入口は目録で確かめる）',
@@ -338,7 +340,25 @@ export default async function(t) {
     const closedOpen = await threadWs.handle({ command:'pageOpen', args:{ sessionId:'bot-a', kind:'file', path:file }, client:threadClient }).then(value => ({ value }), error => ({ code:error.code }));
     t.ok('スレッドを閉じた後は同じ会話も断る', closedOpen.value === undefined && closedOpen.code === 'INVALID', JSON.stringify(closedOpen));
     threadWs.close();
+    // 子孫（agent-tasks の全件の走査）は、枠の会話そのものに当たれば引かない。子の照合が要るときだけ枠ごとに引く。届け先は変わらない
+    {
+      let scans = 0, scanEmit = null;
+      const got = [];
+      const scanClient = { readyState:1, OPEN:1, send:message => got.push(JSON.parse(message).event) };
+      const scanWs = createBrowserUnifyWs({ relay:{ onTabEvent(fn) { scanEmit = fn; return () => { scanEmit = null; }; }, unify:{ tabInfo:{ list:() => [] } } },
+        clients:() => new Set([scanClient]), watching:() => 'main', watchingModal:() => 'modal', watchingThread:() => ['bot-a'], watchingWindows:() => ['w1', 'w2', 'w3'],
+        descendants:id => { scans++; return id === 'w3' ? ['w3/child'] : []; } });
+      for (const id of ['main', 'modal', 'bot-a', 'w1', 'w2', 'w3']) scanEmit('tab:info', { sessionId:id, targetId:'t', windowId:1, url:'https://x/', title:id });
+      t.ok('枠の会話そのもののタブの知らせは、子孫を引かずに届く', scans === 0 && got.length === 6, `scans=${scans} got=${got.length}`);
+      scanEmit('tab:info', { sessionId:'w3/child', targetId:'t', windowId:1, url:'https://x/', title:'child' });
+      t.ok('子の会話は子孫を引いて照合し、当たった枠で止める', got.at(-1)?.sessionId === 'w3/child' && scans === 6, `scans=${scans}`);
+      scans = 0; got.length = 0;
+      scanEmit('tab:info', { sessionId:'other', targetId:'t', windowId:1, url:'https://x/', title:'other' });
+      t.ok('どの枠にも無い会話は今までどおり届かない', got.length === 0 && scans === 6, `scans=${scans}`);
+      scanWs.close();
+    }
     ws.close(); t.ok('relay subscription can be removed', emit === null);
+    const openAs = (client, id) => client.cmd('pageOpen', { sessionId:id, kind:'file', path:`${ROOT}/package.json` }).then(() => 'ok', e => e.code ?? String(e.message));
     {
       const server = await startServer({dataDir:path.join(root, 'server'), env:{PLEIAD_BACKENDS:'fake'}});
       let screen;
@@ -397,6 +417,76 @@ export default async function(t) {
         t.ok('実サーバー: モーダルの窓口が映す会話は、親の子孫でなくても開ける（窓口を空にすれば戻る）',
           before !== 'ok' && viaModal === 'ok' && parentStill === 'ok' && otherViaModal !== 'ok' && after !== 'ok' && modalResets.includes(grandchild.sessionId),
           JSON.stringify({ before, viaModal, parentStill, otherViaModal, after, modalResets }));
+        // プレビューの窓（PC 版）の頼みは主の窓の接続から届く。主の窓で別の会話（other）へ移った後、前の会話（parent）のタブを持つ窓から
+        // 開くと INVALID（「この会話からは開けませんでした」）になっていた（再現）。windows の枠に窓のタブの会話を宣言すると開ける。
+        // 主の枠は替わらない。宣言していない別の接続は開けない。枠を空にすれば元へ戻る
+        await screen.cmd('watchSession', { sessionId:other });
+        const movedAway = await openAs(screen, parent);
+        t.ok('再現: 主の窓が別の会話へ移ると、前の会話のタブ（プレビューの窓）からの pageOpen は INVALID', movedAway === 'INVALID', movedAway);
+        const declared = await screen.cmd('watchSession', { slot:'windows', sessionIds:[parent] }).then(value => value, e => e.code ?? String(e.message));
+        const viaWindows = await openAs(screen, parent);
+        const childViaWindows = await openAs(screen, child.sessionId);
+        const mainStill = await openAs(screen, other);
+        const stranger = await open(server);
+        let strangerOpen;
+        try {
+          await stranger.cmd('watchSession', { sessionId:other });
+          strangerOpen = await openAs(stranger, parent);
+        } finally { stranger.close(); }
+        await screen.cmd('watchSession', { slot:'windows', sessionIds:[] });
+        const cleared = await openAs(screen, parent);
+        const mainAfterClear = await openAs(screen, other);
+        t.ok('実サーバー: windows の枠（プレビューの窓のタブの会話）は開ける。主の枠は替わらず、別の接続は開けず、枠を空にすれば戻る',
+          declared === 'ok' && viaWindows === 'ok' && childViaWindows === 'ok' && mainStill === 'ok' && strangerOpen === 'INVALID' && cleared === 'INVALID' && mainAfterClear === 'ok',
+          JSON.stringify({ declared, viaWindows, childViaWindows, mainStill, strangerOpen, cleared, mainAfterClear }));
+      } finally { screen?.close(); await server.stop(); }
+    }
+    {
+      // pageOpen 自体も権限を調べるため、宣言時に除外できたかは一覧で直接確かめる。
+      const slow = Promise.withResolvers();
+      let watched;
+      const declare = createWindowWatch(ids => { watched = ids; },
+        async id => id === 'old' ? slow.promise : id !== 'hidden');
+      await declare(['visible', 'hidden']);
+      t.ok('窓の一覧には使える会話だけが残る', watched.length === 1 && watched[0] === 'visible');
+      const first = declare(['old']);
+      await declare(['new']);
+      slow.resolve(true);
+      await first;
+      t.ok('先の宣言の確認が遅れても、後の窓の一覧を上書きしない', watched.length === 1 && watched[0] === 'new');
+    }
+    {
+      const browserHandleFile = path.join(root, 'browser-handle');
+      const server = await startServer({dataDir:path.join(root, 'remote-server'), env:{
+        PLEIAD_BACKENDS:'fake', PLEIAD_CLOUD_TENANT_ID:'11111111-1111-4111-8111-111111111111',
+        TEST_BROWSER_HANDLE:browserHandleFile, TEST_BROWSER_SCOPE:JSON.stringify({ workspaceKind:'personal' }),
+        TEST_INTERNAL_SESSION:'hidden',
+      }, entry:path.join(ROOT, 'tests/lib/cloud-browser-server.mjs')});
+      let screen;
+      try {
+        screen = await open(server);
+        const { sessionId:parent } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
+        const { sessionId:other } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
+        // つなぎ先の画面と同じ、範囲の絞られていないブラウザー接続でも同じ再現を確かめる。windows の枠を宣言できれば、
+        // その接続が別の会話へ移った後でも前の会話の窓のタブから開ける
+        const remoteScreen = await open({ port:server.port, token:server.token,
+          headers:{ [BROWSER_SCOPE_HEADER]: await fs.readFile(browserHandleFile, 'utf8') } });
+        try {
+          await remoteScreen.cmd('watchSession', { sessionId:parent });
+          await remoteScreen.cmd('watchSession', { sessionId:other });
+          const remoteMoved = await openAs(remoteScreen, parent);
+          const remoteDeclared = await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[parent, 'hidden'] }).then(value => value, e => e.code ?? String(e.message));
+          const remoteViaWindows = await openAs(remoteScreen, parent);
+          const hidden = await openAs(remoteScreen, 'hidden');
+          t.ok('範囲 remote で内部の会話を含む宣言を受けても、開けるのは使える会話だけ',
+            remoteDeclared === 'ok' && remoteViaWindows === 'ok' && ['INVALID', 'SESSION_NOT_FOUND'].includes(hidden), String(hidden));
+          const remoteMainStill = await openAs(remoteScreen, other);
+          await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[] }).catch(() => {});
+          const remoteCleared = await openAs(remoteScreen, parent);
+          t.ok('実サーバー: 範囲 remote のブラウザー接続（つなぎ先の画面）も windows の枠を宣言でき、会話を移った後の窓のタブが開ける',
+            remoteScreen.ready.browserAccess === 'remote' && remoteMoved === 'INVALID' && remoteDeclared === 'ok' && remoteViaWindows === 'ok' && remoteMainStill === 'ok' && remoteCleared === 'INVALID',
+            JSON.stringify({ access:remoteScreen.ready.browserAccess, remoteMoved, remoteDeclared, remoteViaWindows, remoteMainStill, remoteCleared }));
+        } finally { remoteScreen.close(); }
       } finally { screen?.close(); await server.stop(); }
     }
   } finally { ws?.close(); await fs.rm(root, { recursive:true, force:true }); }

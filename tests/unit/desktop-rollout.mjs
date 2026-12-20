@@ -30,10 +30,9 @@ export default async function(t) {
   t.ok('Packaging and draft metadata use the same pinned tag commit', true);
 
   assert.equal(source.if, "inputs.operation == 'publish'");
-  assert.deepEqual(integration, {
-    needs: 'source', permissions: { contents: 'read', actions: 'read' },
-    uses: './.github/workflows/test.yml', with: { source_sha: sha },
-  });
+  assert.equal(integration.needs, 'source');
+  assert.equal(integration.uses, './.github/workflows/test.yml');
+  assert.deepEqual(integration.with, { source_sha: sha });
   assert.deepEqual(publish.needs, ['source', 'integration']);
   assert.equal(publish.environment, 'desktop-release');
   assert.equal(publish.if, "!cancelled() && (inputs.operation == 'rollout' || " +

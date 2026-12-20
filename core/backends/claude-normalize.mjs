@@ -75,7 +75,7 @@ export function createClaudeCompactDiagnostic() {
  * （`Claude Code returned an error result: Failed to authenticate. API Error: 401 OAuth access token has expired. …`）。
  */
 export function isClaudeAuthError(message) {
-  return /authentication_failed|access token has expired|failed to authenticate|\bAPI Error:? 401\b/i.test(String(message ?? ''));
+  return /authentication_failed|access token has expired|failed to authenticate|\bAPI Error:? 401\b|login (?:has )?reached its time limit/i.test(String(message ?? ''));
 }
 
 /**

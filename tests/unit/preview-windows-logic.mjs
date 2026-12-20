@@ -69,6 +69,11 @@ export default async function(t) {
   assert.equal(m2.tick(L.MAC_QUIET_MS - 1), null); assert.equal(m2.tick(L.MAC_QUIET_MS), 'release', '既定の停止時間');
   t.ok('Windows は moved で離し、Mac は動きが止まって一定時間で離したとみなす', true);
 
+  // ---- ピンの窓を主の窓の子にするか: Mac の子の窓は別の画面へ動かすと消えるので、Mac だけ子にしない ----
+  assert.equal(L.pinsAsChild('win32'), true); assert.equal(L.pinsAsChild('linux'), true);
+  assert.equal(L.pinsAsChild('darwin'), false, 'Mac は子にしない');
+  t.ok('ピンの窓を主の窓の子にするのは Windows・Linux だけ（Mac は子にしない）', true);
+
   // ---- タブの検査 ----
   const origin = 'http://127.0.0.1:7499';
   const frame = L.sanitizeTab({ id: 'x-1', url: origin + '/a.html', title: 'T', sessionId: 's' }, { origin });

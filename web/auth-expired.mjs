@@ -18,7 +18,9 @@ export function authFailureMessage(auth, { agent = '', accountName = '' } = {}) 
     const name = auth.name || accountName;
     return name ? t('chat.authExpired.token', { name }) : t('chat.authExpired.tokenUnnamed');
   }
-  return auth?.email ? t('chat.authExpired.login', { agent, email: auth.email }) : t('chat.authExpired.loginNoEmail', { agent });
+  // 登録した接続先のログイン切れ（connectorsLogin）は、アカウントの名前を括弧に出す（cli はメールアドレス）
+  const who = auth?.email || (auth?.mode === 'connectorsLogin' ? auth.name || accountName : '');
+  return who ? t('chat.authExpired.login', { agent, email: who }) : t('chat.authExpired.loginNoEmail', { agent });
 }
 
 /**

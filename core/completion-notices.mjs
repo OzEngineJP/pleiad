@@ -48,6 +48,7 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
       completedAt: entry.completedAt, outcome: entry.outcome,
       ...(entry.channelPost ? { channelPost: entry.channelPost } : {}),
       ...(entry.quiet ? { quiet: true } : {}),
+      ...(entry.loginExpired ? { loginExpired: entry.loginExpired } : {}),
     };
     if (!entry.pushed) {
       entry.pushed = true;
@@ -63,7 +64,8 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
       if ((outcome === 'ok' || outcome === 'error') && Number.isFinite(completedAt)) {
         const previous = pending.get(sessionId);
         pending.set(sessionId, { completedAt, outcome, startedAt: previous?.channelPost && !previous.pushed && info.channelPost
-          ? previous.startedAt ?? info.startedAt : info.startedAt, bot: info.bot, uuid: info.uuid ?? null, channelPost: info.channelPost, pushed: false });
+          ? previous.startedAt ?? info.startedAt : info.startedAt, bot: info.bot, uuid: info.uuid ?? null, channelPost: info.channelPost, pushed: false,
+          ...(info.loginExpired ? { loginExpired: info.loginExpired } : {}) });
       }
       flush(sessionId);
     },

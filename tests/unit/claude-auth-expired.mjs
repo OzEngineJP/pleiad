@@ -9,7 +9,9 @@ import path from 'node:path';
 import { normalizeSdkMessage, isClaudeAuthError } from '../../core/backends/claude-normalize.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
-import { open } from '../lib/ws-client.mjs';
+import { open, sleep } from '../lib/ws-client.mjs';
+import { installFakeClaude } from '../lib/fake-claude.mjs';
+import { VERIFIED_VERSIONS } from '../../core/claude-connectors-auth.mjs';
 import { readSessions, writeSessions } from '../lib/data-store.mjs';
 import { claudeAccountServerEnv, seedClaudeAccount } from '../lib/claude-account-seed.mjs';
 import { EventEmitter } from 'node:events';
@@ -32,14 +34,15 @@ const delta = (text) => ({ type: 'stream_event', parent_tool_use_id: null, sessi
 const toolUse = (id) => ({ type: 'assistant', parent_tool_use_id: null, session_id: SESSION, uuid: crypto.randomUUID(), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: {} }] } });
 const toolResult = (id) => ({ type: 'user', parent_tool_use_id: null, session_id: SESSION, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
 
-/** 決まった並びを流してから、throws があればその例外で終わる SDK の query の身代わり */
-function scriptedSdk(messages, throws = null) {
-  const query = ({ prompt }) => {
+/** 決まった並びを流してから、throws があればその例外で終わる SDK の query の身代わり。stderr は終わる直前に CLI の stderr として渡す */
+function scriptedSdk(messages, throws = null, { stderr = null } = {}) {
+  const query = ({ prompt, options }) => {
     (async () => { for await (const _ of prompt) { /* 最初のプロンプト */ } })();
     return {
       interrupt: () => Promise.resolve({}), close() {},
       async *[Symbol.asyncIterator]() {
         for (const m of messages) yield m;
+        if (stderr != null) options?.stderr?.(stderr);
         if (throws) throw new Error(throws);
       },
     };
@@ -47,8 +50,8 @@ function scriptedSdk(messages, throws = null) {
   return setClaudeSdkForTest({ query, executable: () => 'claude-fake', resumeGraceMs: 30 });
 }
 
-async function runClaude(messages, throws) {
-  const restore = scriptedSdk(messages, throws);
+async function runClaude(messages, throws, { stderr = null } = {}) {
+  const restore = scriptedSdk(messages, throws, { stderr });
   const events = [];
   try {
     await claude.runTurn({
@@ -72,7 +75,9 @@ export default async function (t) {
     t.ok('ふつうの成功の result には印を付けない', !normalizeSdkMessage({ type: 'result', subtype: 'success', num_turns: 1 }).some((e) => e.type === 'authFailed'));
     t.ok('ほかの失敗（rate_limit）には印を付けない', !normalizeSdkMessage({ type: 'assistant', error: 'rate_limit', message: { content: [] } }).some((e) => e.type === 'authFailed'));
     t.ok('文面の控え: SDK の例外の文を 401 と見分ける', isClaudeAuthError(THROWN));
-    t.ok('文面の控え: ほかの失敗は見分けない', !isClaudeAuthError('Claude Code process exited with code 1') && !isClaudeAuthError('ENOENT: line 401 of file') && !isClaudeAuthError(''));
+    t.ok('文面の控え: login reached its time limit の文を見分ける',
+      isClaudeAuthError('This login reached its time limit and cannot be renewed.') && isClaudeAuthError('Failed to authenticate: this login reached its time limit'));
+    t.ok('文面の控え: ほかの失敗は見分けない', !isClaudeAuthError('Claude Code process exited with code 1') && !isClaudeAuthError('ENOENT: line 401 of file') && !isClaudeAuthError('') && !isClaudeAuthError('the command reached its time limit'));
   }
 
   // ---- 1b. 失敗の行の一文と、自動でもう一度送る条件（web/auth-expired.mjs）
@@ -161,6 +166,26 @@ export default async function (t) {
     const events = await runClaude([init()], 'Claude Code process exited with code 1');
     const [res] = resultOf(events);
     t.ok('ほかの失敗には kind を付けない（今のまま）', res?.outcome === 'error' && !('kind' in res) && !('pristine' in res), JSON.stringify(res));
+  }
+  {
+    // 専用フォルダのログインが切れたときの CLI: stderr にログイン切れの文を出して終了コード 1 で終わる（例外の文面は終了コードだけ）
+    const stderr = 'Failed to authenticate: this login reached its time limit and cannot be renewed\n';
+    const events = await runClaude([init()], 'Claude Code process exited with code 1', { stderr });
+    const [res] = resultOf(events);
+    t.ok('終了コード 1 でも、stderr にログイン切れの文があれば kind: auth と pristine: true を付ける',
+      res?.outcome === 'error' && res.kind === 'auth' && res.pristine === true, JSON.stringify(resultOf(events)));
+    t.ok('失敗の文は今までどおり終了コードの文で、生の stderr は出さない',
+      res?.error === 'Claude Code process exited with code 1' && !String(res?.error ?? '').includes('time limit'), JSON.stringify(res));
+  }
+  {
+    const events = await runClaude([init()], 'Claude Code process exited with code 1', { stderr: 'This login reached its time limit.\n' });
+    const [res] = resultOf(events);
+    t.ok('stderr が「This login reached its time limit.」だけでも kind: auth にする', res?.kind === 'auth' && res.pristine === true, JSON.stringify(res));
+  }
+  {
+    const events = await runClaude([init()], 'Claude Code process exited with code 1', { stderr: 'some unrelated warning\n' });
+    const [res] = resultOf(events);
+    t.ok('stderr にログイン切れの文が無ければ kind を付けない', res?.outcome === 'error' && !('kind' in res), JSON.stringify(res));
   }
 
   // ---- 3. server（fake の台本 fail-auth）
@@ -304,6 +329,60 @@ export default async function (t) {
       other.close?.();
       await srv.stop();
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // ---- 6. サーバー通し: 登録したアカウントのログイン切れ（CLI は stderr に文を出して終了コード 1）。
+  // server が turn.authFailure を立て、bot は次の候補へ切り替えて続ける（PR #1428 の経路）
+  {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-auth-stderr-'));
+    const dataDir = path.join(dir, 'data');
+    const cliDir = path.join(dir, 'cli-config');
+    await fs.mkdir(cliDir, { recursive: true });
+    const expiredId = await seedClaudeAccount(dataDir, '切れた private', { access: 'fake-access-expired' });
+    const workId = await seedClaudeAccount(dataDir, '仕事用', { access: 'fake-access-work' });
+    const models = [{ value: 'default', displayName: 'Default' }, { value: 'opus', displayName: 'Opus' }, { value: 'sonnet', displayName: 'Sonnet' }];
+    const modelsFile = path.join(dir, 'models.json');
+    await fs.writeFile(modelsFile, JSON.stringify({ login: models, default: models,
+      tokens: { 'cred:fake-access-expired': models, 'cred:fake-access-work': models },
+      labels: { 'cred:fake-access-expired': 'expired', 'cred:fake-access-work': 'work' } }));
+    const fake = await installFakeClaude(path.join(dir, 'cli'));
+    const srv = await startServer({ dataDir, env: { ...fake.env, PLEIAD_BACKENDS: 'claude', CLAUDE_CONFIG_DIR: cliDir,
+      FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, PLEIAD_FAKE_OWN_DIR_LOGIN: 'file',
+      FAKE_CLAUDE_AUTH_EXPIRED: expiredId, FAKE_CLAUDE_MODELS_FILE: modelsFile } });
+    const w = await open({ port: srv.port, token: srv.token, autoAllow: true });
+    const call = (op, args) => w.cmd('invoke', { op, args });
+    const wait = async (check, ms = 30_000) => {
+      const end = Date.now() + ms; let last;
+      while (Date.now() < end) { last = await check(); if (last) return last; await sleep(50); }
+      throw new Error('timed out: ' + JSON.stringify(last ?? null)?.slice(0, 500));
+    };
+    try {
+      await call('settings.set', { key: 'botEnabled', value: true });
+      const bot = await call('bots.create', { name: 'Owl', backend: 'claude' });
+      const view = await call('bots.routing', { botId: bot.id });
+      const first = `claude@${expiredId}:opus`;
+      const second = `claude@${workId}:sonnet`;
+      const settings = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: [first, second] }, efforts: { level_1: {} } };
+      await call('bots.setRouting', { botId: bot.id, settings, version: view.version });
+      await call('channels.post', { channelId: bot.dmChannelId, text: 'hello' });
+      const done = await wait(async () => {
+        const posts = (await call('channels.read', { channelId: bot.dmChannelId })).posts;
+        const notice = posts.find(p => p.author?.kind === 'system' && p.notice?.reason === 'login_expired');
+        const reply = posts.find(p => p.author?.kind === 'bot' && p.state === 'done');
+        const fresh = await call('bots.get', { botId: bot.id });
+        return notice && reply && fresh.dmSessionId ? { notice, reply, fresh } : null;
+      });
+      t.ok('CLI が stderr にログイン切れの文を出して終了コード 1 で終わったら、bot は次の接続先に切り替えて続ける（切り替えの知らせ）',
+        done.notice.notice.kind === 'limitSwitched' && done.notice.notice.from?.account === expiredId && done.notice.notice.to?.account === workId,
+        JSON.stringify(done.notice));
+      const rows = await w.cmd('listSessions');
+      const row = rows.find(r => r.id === done.fresh.dmSessionId);
+      t.ok('bot の会話は次の候補（仕事用のアカウント）で作られて応答する', row?.claudeAccount === workId, JSON.stringify({ account: row?.claudeAccount, dm: done.fresh.dmSessionId }));
+      t.ok('ログインが切れたアカウントには期限切れの印が付く（次から選ばない）',
+        await fs.readFile(path.join(dataDir, 'claude-usage', expiredId, 'pleiad-usage-expired.json'), 'utf8').then(() => true, () => false));
+    } finally {
+      w.close(); await srv.stop(); await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
 }

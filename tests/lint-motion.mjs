@@ -179,7 +179,7 @@ export function baselineText(counts) {
     .map(([file, kinds]) => [file, Object.fromEntries(Object.entries(kinds).sort(([a], [b]) => KINDS.indexOf(a) - KINDS.indexOf(b)))]));
   return JSON.stringify({
     about: 'tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）',
-    total: totalOf(counts), byKind: totalByKind(counts), files,
+    files,
   }, null, 2) + '\n';
 }
 

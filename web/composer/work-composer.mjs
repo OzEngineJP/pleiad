@@ -11,6 +11,9 @@
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
 import { createSender, sendAttachments } from './sender.mjs';
 import { commentMessage, parseCommentBlock } from '../comment-text.mjs';
+import { annotatePictures, attachmentPlans, keepUnattachedInk } from '../chat-annotations.mjs';
+import { sendAttachment } from '../attach-upload.mjs';
+import { inkEntries, sentInks } from '../preview-ink.mjs';
 import { mountContextStripMeter, mountContextStripStatus, renderOutbox } from '../generated/react.mjs';
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
@@ -391,29 +394,71 @@ export function createWorkComposer(h) {
     // 応答を待つ間に別の子へ移っても、送り先と片付ける下書きはこの子のまま
     const text = retry ? '' : input.value;
     const ordered = retry ? [] : att.ordered();
-    // プレビューで付けたコメント（CommentTray の束）。送る文の末尾に [コメント N 件] として足す。コメントだけでも送れる
+    // プレビューで付けたコメントと書き込み（CommentTray の束）。送る文の末尾に [コメント N 件] として足す。コメント・書き込みだけでも送れる
     const notes = retry ? [] : notesOf(id);
+    const inkNow = retry ? [] : h.previewComments?.inkEntries?.(id) ?? [];
+    const inksNow = sentInks(notes, inkNow);
     const pending = at ? null : h.send.receipts.get(id);
-    if (!pending && !text.trim() && !ordered.length && !notes.length) return;
+    if (!pending && !text.trim() && !ordered.length && !notes.length && !inksNow.length) return;
     if (retry && !pending) return;
     if (!retry) saveDraft();
     // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
     if (!retry && pending) {
-      if (text.trim() || ordered.length || notes.length) { paintOutbox(); h.notify(t('chat.send.unknownPrevious')); }
+      if (text.trim() || ordered.length || notes.length || inksNow.length) { paintOutbox(); h.notify(t('chat.send.unknownPrevious')); }
       return;
     }
     const revision = h.drafts.get(id)?.revision ?? h.send.randomId();
     const sent = sendAttachments(ordered);   // 片付けるときに比べる添付（送った分）
     const options = h.sendOptions(id);
     const agentLang = h.agentLang(id);
-    const input0 = { text: commentMessage(text, notes, agentLang), ordered, at, ...options, attachedKey: h.format.attachedKey, attachmentLine: h.format.attachmentLine,
+    // 送る前のコメントと書き込みを写しておく。送信が成功した後で、写した分だけを消す（送れなかったときは残す）
+    const sentPreview = retry ? sentPreviews.get(pending?.messageId)
+      : h.previewComments?.snapshot ? { scope: id, sent: h.previewComments.snapshot(id) } : null;
+    const sentEntries = inkEntries(id, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null);
+    const inksForMessage = sentInks(notes, sentEntries);
+    // 絵（パスの無い画像・Mermaid の図と、書き込み・札のあるパスのあるファイル）にコメントや書き込みが付いていれば、
+    // 印を描き込んだ PNG を作って添付に足す（メインの入力欄と同じ）。作れない・送れない絵は付けず、文だけを送る
+    let sendOrdered = ordered;
+    let attachedImages = null;
+    const attachOps = h.attachHost?.operations;
+    const plans = !pending && !retry && !at && sentPreview && attachOps
+      ? attachmentPlans(sentPreview, notes, sentEntries, h.previewComments?.capture) : [];
+    if (plans.length) {
+      h.submitting.add(id);
+      sync();
+      try {
+        const pictures = await annotatePictures({ scope: id, notes, ink: sentPreview.sent?.ink ?? null,
+          inkMeta: sentPreview.sent?.inkMeta ?? null, locale: agentLang, capture: h.previewComments?.capture });
+        const extra = [];
+        const attached = new Map();
+        const sentPics = [];
+        let images = ordered.filter(a => a.kind === 'image').length;
+        for (const pic of pictures) {
+          try {
+            const file = typeof File === 'function'
+              ? new File([pic.blob], pic.name, { type: 'image/png' })
+              : { name: pic.name, type: 'image/png', size: pic.blob.size, slice: (a, b) => pic.blob.slice(a, b) };
+            const r = await sendAttachment({ operations: attachOps, file, sessionId: id, hostId: null });
+            if (!r?.path) continue;
+            extra.push({ name: pic.name, path: r.path, kind: r.kind ?? 'image', mime: 'image/png', from: 'device', size: file.size, width: pic.width, height: pic.height });
+            sentPics.push(pic.id);
+            images += 1;
+            for (const cid of pic.commentIds ?? []) attached.set(cid, images);
+            attached.set('file:' + pic.id, images);
+          } catch { /* 送れなかった絵は付けない */ }
+        }
+        if (extra.length) sendOrdered = [...ordered, ...extra];
+        attachedImages = attached.size ? attached : null;
+        if (sentPics.length) sentPreview.sent.pictures = new Set(sentPics);
+      } catch { /* PNG にできなくても文だけで送る */ }
+      finally { h.submitting.delete(id); sync(); }
+      if (keepUnattachedInk(sentPreview, plans)) h.notify(t('chat.send.inkNotAttached'));
+    }
+    const input0 = { text: commentMessage(text, notes, agentLang, attachedImages, inksForMessage), ordered: sendOrdered, at, ...options, attachedKey: h.format.attachedKey, attachmentLine: h.format.attachmentLine,
       agentLang, inDoc: c.editor.attachmentKeys(), revision };
     const settings = at ? undefined : pending?.settings ?? h.captureSettings(id);
     // 設定を決められない子（行がまだ無い）は、これまでどおり保存を待ってから送る
     const captured = at ? null : pending ?? (settings ? sender.capture({ ...input0, sessionId: id, settings }) : null);
-    // 送る前のコメントと書き込みを写しておく。送信が成功した後で、写した分だけを消す（送れなかったときは残す）
-    const sentPreview = retry ? sentPreviews.get(pending?.messageId)
-      : h.previewComments?.snapshot ? { scope: id, sent: h.previewComments.snapshot(id) } : null;
     if (captured && sentPreview) sentPreviews.set(captured.messageId, sentPreview);
     const bubble = Boolean(captured) && h.send.shown(id);
     if (bubble && !retry) clearSent(id, text, sent, revision);

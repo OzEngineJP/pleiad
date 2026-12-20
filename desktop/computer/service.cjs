@@ -139,6 +139,7 @@ function createComputerService({ post, win32: rawWin32 = null, backend: injected
     let target;
     if (KEYBOARD.has(action.type)) {
       target = await apps.inspectForeground();
+      if (expect && !sameApp(target, expect)) throw new ComputerError('target_changed', 'foreground changed before input');
     } else {
       const point = action.type === 'drag' ? action.from : action.x !== undefined ? action : backend.cursor();
       target = await apps.inspectAt(point.x, point.y);

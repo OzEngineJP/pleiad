@@ -150,7 +150,7 @@ export function createDesktopHostConnection(hostId, {
       if (!BULK_PATH.test(path)) throw new Error('Invalid host bulk reply path');
       const reply = await http(path);
       if (reply.status !== 200) throw new Error(`bulk ${reply.status}`);
-      const text = reply.text();
+      const text = await reply.text();
       noteBytes?.(text.length);
       return JSON.parse(text);
     },
@@ -171,6 +171,10 @@ export function createDesktopHostConnection(hostId, {
 
   const unsubscribeStatus = bridge.onStatus?.(payload => {
     if (closed || payload?.hostId !== hostId) return;
+    if (payload?.status?.migrated === true && terminal && reason === 'reapprove') {
+      void start({ reset: true });
+      return;
+    }
     const mapped = mapDeviceState(payload?.status?.state);
     if (!mapped) return;
     if (mapped === 'no-access' || mapped === 'update-required') {

@@ -324,6 +324,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     if (!adopt.card?.held || !resumed?.turnId || typeof adopt.source?.write !== 'function') throw new Error('pleiad-agent: the turn was not on the holder');
     hostSessionId = resumed.hostSessionId ?? undefined;
     trigger = resumed.trigger ?? undefined;
+    billing = resumed.billing ?? billing ?? { unavailable: true };
     model = resumed.model;
   }
   const conversation = hostSessionId ?? sessionId ?? messageId;
@@ -399,9 +400,9 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
   let nativeId = resumed?.nativeId ?? sessionId;
   const normalize = liveEvents(emit, trigger, () => state.replay);
   // 保持役に載せたターンの札の欄（server の takeCard が control.backendCard から読み、付け直す側の adoptTurn の card になる）。
-  // 付け直しに要る、再生では作れないもの: 子の session の id・今のモード・billing の外のもの
+  // 付け直しに要る、再生では作れないもの: 子の session の id・今のモード・課金先
   const backendCard = () => ({ held: true, pleiadAgent: { turnId: id, nativeId, model: modelName,
-    hostSessionId: hostSessionId ?? null, trigger: trigger ?? null, agentMode, supportsTools } });
+    hostSessionId: hostSessionId ?? null, trigger: trigger ?? null, agentMode, supportsTools, billing } });
   let modelName = model;
   const bindHolder = () => {
     if (!control || !held) return;

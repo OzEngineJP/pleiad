@@ -57,11 +57,11 @@ export default async function (t) {
   const undo = browserEnv();
   const uis = [];
   try {
-    const rig = ({ pagesFor = () => true } = {}) => {
-      const box = pane('chat');   // 欄は Chats で最後に開いた会話を映している
+    const rig = ({ pagesFor = () => true, openPage, current = 'chat', commentScope } = {}) => {
+      const box = pane(current);   // 欄は Chats で最後に開いた会話を映している
       const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge,
-        state: { current: 'chat', cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {}, pagesFor,
-        operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` }) } });
+        state: { current, cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {}, pagesFor, ...(commentScope ? { commentScope } : {}),
+        operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: openPage ?? (async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` })) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
       // 選ばれているタブ（タブの列の aria-selected）の id
@@ -136,6 +136,60 @@ export default async function (t) {
       await r.ui.openEntry('bot');
       t.ok('bot の欄を開き直すと、Chats の選択ではなく bot で選んでいたタブへ戻る',
         r.box.sessionId === 'bot' && r.selected() === second?.targetId, JSON.stringify({ sessionId: r.box.sessionId, selected: r.selected(), second: second?.targetId }));
+    }
+
+    // 5. 窓から戻ってくるタブは、タブの会話へ入れる。画面が別の会話を見ていても、右の欄を開いたり向け直したりしない
+    {
+      const savedDesktop = globalThis.pleiadDesktop;
+      const savedAdd = globalThis.addEventListener, savedRemove = globalThis.removeEventListener;
+      let receive = null;
+      const requests = [];
+      const bridge = {
+        open: async () => 'w1', panelStrip() {}, panelDrag() {}, panelDrop() {}, onPanelHot() {}, onPageRequest() {},
+        onReceive: fn => { receive = fn; return () => { receive = null; }; },
+        onChromeRequest: () => () => {}, chromeSend() {}, chromeDrop() {}, chromeSync() {}, chromeHeld: async () => [],
+      };
+      globalThis.pleiadDesktop = { previewWindows: bridge };
+      globalThis.addEventListener = () => {};
+      globalThis.removeEventListener = () => {};
+      try {
+        const r = rig({ openPage: async request => {
+          requests.push(request);
+          return { kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` };
+        } });
+        receive({ url: `${ISOLATED}/viz/${HASH}/index.html`, title: '集計', sessionId: 'bot' });
+        for (let i = 0; i < 20 && !requests.length; i++) await new Promise(resolve => setTimeout(resolve, 0));
+        t.ok('戻すタブの開きは、そのタブの会話へ向ける（pageOpen の会話）', requests[0]?.sessionId === 'bot', JSON.stringify(requests));
+        for (let i = 0; i < 20 && !r.ui.tabsOf('bot').length; i++) await new Promise(resolve => setTimeout(resolve, 0));
+        t.ok('戻ったタブは、その会話の右パネルの列へ入る', r.ui.tabsOf('bot').length === 1, JSON.stringify(r.ui.tabsOf('bot').map(tab => tab.targetId)));
+        t.ok('別の会話を見ているときは、右の欄を開かない・向け直さない',
+          !r.box.opened && r.box.sessionId === 'chat' && r.box.opens.length === 0, JSON.stringify({ opened: r.box.opened, sessionId: r.box.sessionId, opens: r.box.opens }));
+        const relay = r.ui.chromeRelay;
+        t.ok('前提: PC 版では映像のタブを窓へ中継する口がある', Boolean(relay));
+        relay?.hold('bot');
+        receive({ url: 'https://example.com/', title: 'v', sessionId: 'bot', kind: 'chrome' });
+        t.ok('映像のタブが戻ってきても、別の会話を見ているときは右の欄を開かない・向け直さない',
+          !r.box.opened && r.box.sessionId === 'chat' && r.box.opens.length === 0, JSON.stringify({ opened: r.box.opened, sessionId: r.box.sessionId, opens: r.box.opens }));
+        const foreground = rig({ current: 'bot' });
+        foreground.ui.chromeRelay?.hold('bot');
+        receive({ url: 'https://example.com/', title: 'v', sessionId: 'bot', kind: 'chrome' });
+        t.ok('その会話を見ているときは、映像のタブは今までどおり右の欄を開いて戻す',
+          foreground.box.opened && foreground.box.sessionId === 'bot', JSON.stringify({ opened: foreground.box.opened, sessionId: foreground.box.sessionId, opens: foreground.box.opens }));
+        const thread = rig({ current: 'chat', commentScope: id => id === 'bot' ? 'thread:c/t' : null });
+        thread.ui.chromeRelay?.hold('bot');
+        receive({ url: 'https://example.com/', title: 'v', sessionId: 'bot', kind: 'chrome' });
+        t.ok('その会話のスレッドを見ているときも、映像のタブは右の欄を開いて戻す',
+          thread.box.opened && thread.box.sessionId === 'bot', JSON.stringify({ opened: thread.box.opened, sessionId: thread.box.sessionId, opens: thread.box.opens }));
+        const threadPage = rig({ current: 'chat', commentScope: id => id === 'bot' ? 'thread:c/t' : null });
+        receive({ url: `${ISOLATED}/viz/${HASH}/index.html`, title: '集計', sessionId: 'bot' });
+        for (let i = 0; i < 20 && !threadPage.box.opened; i++) await new Promise(resolve => setTimeout(resolve, 0));
+        t.ok('その会話のスレッドを見ているときは、ページのタブも右の欄へ向けて戻す',
+          threadPage.box.opened && threadPage.box.sessionId === 'bot', JSON.stringify({ opened: threadPage.box.opened, sessionId: threadPage.box.sessionId, opens: threadPage.box.opens }));
+      } finally {
+        if (savedDesktop === undefined) delete globalThis.pleiadDesktop; else globalThis.pleiadDesktop = savedDesktop;
+        if (savedAdd === undefined) delete globalThis.addEventListener; else globalThis.addEventListener = savedAdd;
+        if (savedRemove === undefined) delete globalThis.removeEventListener; else globalThis.removeEventListener = savedRemove;
+      }
     }
   } finally {
     for (const ui of uis) ui.dispose?.();

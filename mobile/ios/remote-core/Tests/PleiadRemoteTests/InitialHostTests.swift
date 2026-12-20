@@ -52,7 +52,7 @@ final class InitialHostTests: XCTestCase {
         XCTAssertEqual(InitialHost.cloudRow(tenant, MobileCloudHost(state: "unknown", reason: "capacity"))["reason"] as? String, "capacity")
     }
 
-    func testOrganizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
+    func testCloudRowsRequireOwnership() {
         let rows = [
             PlusTenant(tenantId: "org-owner", name: "Oz Engine", kind: "organization", role: "owner"),
             PlusTenant(tenantId: "shared-personal", name: "Shared Personal", kind: "personal", role: "guest"),
@@ -61,7 +61,7 @@ final class InitialHostTests: XCTestCase {
             PlusTenant(tenantId: "org-member", name: "Member Org", kind: "organization", role: "member"),
             PlusTenant(tenantId: "org-guest", name: "Guest Org", kind: "organization", role: "guest"),
         ]
-        XCTAssertEqual(InitialHost.cloudTicketTenants(rows).map { $0.tenantId }, ["personal", "org-owner", "org-admin"])
+        XCTAssertEqual(InitialHost.cloudTicketTenants(rows).map { $0.tenantId }, ["personal"])
     }
 
     func testCloudErrorsAndPhoneConfig() {

@@ -8,7 +8,8 @@ import { createBotEnablement } from '../../web/bot-enablement.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
 import { mountCommentTray } from '../../web/ui/preview/CommentTray';
-import { commentAdd, commentsClear, commentsGet, commentsRemoveIds, commentsWatch } from '../../web/ui/preview/comments';
+import { threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
+import { commentAdd, commentsClear, commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from '../../web/ui/preview/comments';
 
 // jsdom でも投稿エラーに理由が差し込まれるところまで確かめる。
 vi.mock('../../web/i18n.mjs', async importOriginal => {
@@ -646,6 +647,21 @@ function fakeDraftServer(seed: Record<string, string> = {}) {
 
 const saves = (invoke: ReturnType<typeof vi.fn>) => invoke.mock.calls.filter(([op]) => op === 'drafts.save').map(([, args]) => args);
 
+test('draft: switching hosts saves to the original host with its existing server key', async () => {
+  const invokeOn = vi.fn(async () => null);
+  const m = mountThreadComposer({ hostExtra: { invokeOn } });
+  const remote = 'bbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const key = threadDraftKey('c1', 'p1', remote);
+  m.composer.setDraftKey(key);
+  await vi.waitFor(() => expect(invokeOn).toHaveBeenCalledWith(remote, 'drafts.load', { key: 'th:c1:p1' }));
+  m.prompt.value = '別のホストの下書き';
+  m.composer.saveDraft();
+  m.composer.setDraftKey(threadDraftKey('c1', 'p1'));
+  expect(invokeOn).toHaveBeenCalledWith(remote, 'drafts.save', expect.objectContaining({ key: 'th:c1:p1', text: '別のホストの下書き' }));
+  expect(m.prompt.value).toBe('');
+  m.composer.destroy();
+});
+
 test('draft: typed text is written to the server after a pause, not on every key', async () => {
   vi.useFakeTimers();
   try {
@@ -766,8 +782,8 @@ const mountTray = (host: HTMLElement, ports: any) => mountCommentTray(createRoot
 
 const previewComments = {
   get: (scope: string) => commentsGet(scope),
-  snapshot: (scope: string) => ({ ids: new Set(commentsGet(scope).map((c: Loose) => c.id)), ink: null }),
-  clearSent: (scope: string, sent: { ids: Set<string> }) => commentsRemoveIds(scope, sent.ids),
+  snapshot: (scope: string) => ({ comments: commentsSnapshot(scope), ink: null }),
+  clearSent: (scope: string, sent: { comments: ReturnType<typeof commentsSnapshot> }) => commentsRemoveSent(scope, sent.comments),
   watch: (listener: () => void) => commentsWatch(listener),
 };
 
@@ -794,9 +810,9 @@ test('thread: the comment tray shows only this thread scope, not the main conver
     await vi.waitFor(() => expect(tray.textContent).toContain('スレッドの指摘その一'));
     expect(tray.textContent).not.toContain('メインの指摘');
 
-    // 行を押すと、パスのあるものはファイルのプレビューで開く
+    // 行を押すと、パスのあるものはファイルのプレビューで開く。右パネルの基準はスレッドの中の束（メインの会話の右パネルへ開かない）
     fireEvent.click(tray.querySelector('.pv-c-row')!);
-    expect(fileOpen).toHaveBeenCalledWith({ path: '/w/thread.png', line: null }, null);
+    expect(fileOpen).toHaveBeenCalledWith({ path: '/w/thread.png', line: null }, tray);
 
     // 別のスレッドへ移ると、そのスレッドの束に替わる
     commentAdd('thread:c1/p2', comment({ id: 'c-p2', file: '/w/p2.png', path: '/w/p2.png', name: 'p2.png', text: '別スレッドの指摘' }));
@@ -857,6 +873,30 @@ test('thread: sending appends the thread comments to the end of the text and cle
   } finally {
     commentsClear(scope);
     commentsClear('main-scope');
+  }
+});
+
+test('thread: retries reuse the post id only while the final text including comments is unchanged', async () => {
+  const scope = 'thread:retry';
+  const posts: Loose[] = [];
+  const m = mountThreadComposer({
+    commentScope: () => scope,
+    hostExtra: { mountCommentTray: mountTray, previewComments },
+    onSend: async (post: Loose) => { posts.push(post); if (posts.length < 3) throw new Error('lost reply'); },
+  });
+  try {
+    m.prompt.value = '同じ本文';
+    await m.submit();
+    await m.submit();
+    commentAdd(scope, comment({ text: '追記' }));
+    await m.submit();
+    expect(posts).toHaveLength(3);
+    expect(posts[1].clientId).toBe(posts[0].clientId);
+    expect(posts[2].text).toContain('追記');
+    expect(posts[2].clientId).not.toBe(posts[0].clientId);
+  } finally {
+    m.composer.destroy();
+    commentsClear(scope);
   }
 });
 

@@ -85,9 +85,6 @@ export const DATA_WRITES = [
     { name: '(環境変数 PLEIAD_FAKE_MODELS が指すファイル + .calls。試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の models() 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、モデル一覧の取り直し（{ refresh }）が走ったかを確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
     { name: '(環境変数 PLEIAD_FAKE_STATE_DIR が指すフォルダーの sessions.json。試験の一時フォルダー。未設定なら書かない)', limit: '設定した試験の fake の会話の控え 1 ファイル（会話数に比例するが、試験の数件）。環境変数が無ければ書かない', reason: '試験専用の身代わりが、サーバーの再起動をまたいで会話を引き継げること（共通の試験 backend-common の「再起動後の続き」）を確認するための控え。製品のデータ置き場には書かない' },
   ] },
-  { file: 'core/backends/devin-retention.mjs', sites: 1, targets: [
-    { name: 'devin/sessions/cli/sessions.db（Devin CLI の会話の DB。Pleiad のデータではない）。作り直しの写しは同じ場所の sessions.db.shrink-tmp', limit: '残す会話の大きさ（消した分の空きを返すので、整理のたびに小さくなる）。写しは 1 つだけで、置き換えるか失敗で消す', reason: 'Devin は保持も縮小もしないので、古い会話を消した後に VACUUM INTO の写しへ入れ替えて空きをファイルから返す（rename 1 回）。写しの件数と整合性を確かめてから置き換え、ほかのプロセスが開いている間・容量が足りないときは何もしない' },
-  ] },
   { file: 'core/backends/devin-config.mjs', sites: 3, targets: [
     { name: 'devin/metadata-config/devin/config.json', limit: '固定 1 ファイル。METADATA_CONFIG の 7 個の import 無効化と hooks/auto_update/notify だけ（1 KiB 未満）', reason: 'モデル一覧の取得を専用 cwd と固定設定で行う。利用者の設定・認証情報をコピーせず、会話数によって増えない' },
     { name: 'devin/turn-configs/<uuid>.json', limit: '最大 1 MiB・会話ごとに 1 ファイル', reason: 'Hooks / nativeShellOff を会話単位で適用し、Devin のプロセスが終わったら削除する（Devin は session/new のときに読む。閉じずに残ったものは 1 日で消す）。Devin の --config は利用者の config.json を置き換えるので、中身は利用者の config.json に Pleiad の分を重ねたもの（利用者のファイルには書かない。所有者だけが読める 0600）' },
@@ -117,6 +114,9 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/backends/grok-internal.mjs', sites: 3, targets: [
     { name: '(置き場の外) os.tmpdir()/pleiad-grok-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（profile.md・config.toml・auth.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'grok に履歴を残さない内部呼出しの使い捨てホーム。refresh_token を写さず、道具・memory・MCP を閉じる' },
+  ] },
+  { file: 'core/backends/copilot-internal.mjs', sites: 1, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-copilot-internal/<pid>-<乱数>/{config.json,providers.json}', limit: '内部呼出し 1 回につき最大 2 ファイル（利用者の config.json・providers.json の写し。数 KB）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'Copilot に履歴を残さない内部呼出しの使い捨て COPILOT_HOME。鍵束を使えない PC のログイン（config.json）と BYOK の定義（providers.json）だけを写し、利用者の ~/.copilot は変更しない' },
   ] },
   { file: 'core/backends/mcp-off-home.mjs', sites: 9, targets: [
     { name: 'devin/mcp-off/<組み合わせ>/devin/{mcp_config.json,config.json}（とリンク）',
@@ -431,10 +431,6 @@ export const DATA_WRITES = [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
     { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
     { name: 'bots.workspaces.json（bots.json の隣の控え）', limit: '組織の bot 1 件につき 1 行（bot の id と tenant の id）。組織の bot が無ければファイルごと消す', reason: 'bot のワークスペースの控え。旧版が bots.json を書き直して欄が消えても、読むときに戻す。bots.json と同じく利用者の操作に比例する' },
-  ] },
-  { file: 'core/bots/resting.mjs', sites: 2, targets: [
-    { name: 'channels/resting.json', limit: '休んでいる bot（bot ごとに 1 件・知らせた場所）と送信待ち（KEEP_WAITING=200 件まで）', reason: '休憩中と、休みの間に届いた @ の送信待ちを、開き直しても残すための記録。変更のたびに丸ごと書くが、大きさは bot の数と 200 件に収まる' },
-    { name: 'channels/resting.json.unreadable', limit: '1 つ（読めない resting.json を名前を変えて残す。次の分は上書き）', reason: '読めない・知らない版の resting.json を、次の保存で上書きする前に残すため。中身は書き足さない（rename だけ）' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },

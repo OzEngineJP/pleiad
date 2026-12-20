@@ -205,9 +205,32 @@ export function createActions({ driver, shots, access, askPermission, translate,
     const { grant } = await authorize(ctx, app, L(ctx, cursor ? 'whereCursor' : 'wherePoint', { place: placeText(ctx, p) }));
     return { app, grant };
   }
-  async function authorizeForeground(ctx) {
+  // 拒否時の画像や batch 途中の画像だけで、次の入力先を切り替えない。
+  async function changedForeground(ctx, expected, app) {
+    const error = new ToolFail(expected ? 'foreground_changed' : 'foreground_unknown', { from: nameOf(expected), app: nameOf(app) || '?' });
+    try { error.partial = await ACTIONS.screenshot(ctx, {}); }
+    catch { /* 撮影できなくても拒否の理由を残す */ }
+    throw error;
+  }
+
+  async function keyboard(ctx, action, count = 1) {
     const { app } = await call(ctx, 'foreground', {});
+    const expected = ctx.binding.keyboardTarget;
+    if (!app?.id || (expected && app.id !== expected.id)) return changedForeground(ctx, expected, app);
     const { grant } = await authorize(ctx, app, L(ctx, 'whereForeground'));
+    ctx.binding.keyboardTarget = app;
+    // 承認待ちの間や、繰り返しの途中でも前面が変わり得る。
+    for (let i = 0; i < count; i++) {
+      const current = (await call(ctx, 'foreground', {})).app;
+      if (current?.id !== app.id) return changedForeground(ctx, app, current);
+      try {
+        const r = await call(ctx, 'input', { actions: [action], expect: expectOf(current) });
+        activity(ctx, { cursor: r.cursor });
+      } catch (e) {
+        if (!(e instanceof ToolFail) || e.reason !== 'target_changed') throw e;
+        return changedForeground(ctx, app, (await call(ctx, 'foreground', {})).app);
+      }
+    }
     return { app, grant };
   }
 
@@ -339,6 +362,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       ctx.binding.pressed = false;
       activity(ctx, { cursor: r.cursor });
       checkLanding(ctx, { target: to, cursor: r.cursor });
+      ctx.binding.keyboardTarget = app;
       const route = { from: placeText(ctx, from), to: placeText(ctx, to) };
       return { text: done(ctx, 'dragged', app) + L(ctx, given ? 'pointAtDrag' : 'pointAtDragCursor', route), app: nameOf(app) || undefined, grant };
     },
@@ -354,9 +378,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
 
     async type(ctx, args) {
       if (typeof args.text !== 'string' || !args.text.length || args.text.length > 20_000) fail('invalid');
-      const { app, grant } = await authorizeForeground(ctx);
-      const r = await call(ctx, 'input', { actions: [{ type: 'text', text: args.text }] });
-      activity(ctx, { cursor: r.cursor });
+      const { app, grant } = await keyboard(ctx, { type: 'text', text: args.text });
       return { text: done(ctx, 'typed', app, { count: [...args.text].length }), app: nameOf(app) || undefined, grant };
     },
 
@@ -364,9 +386,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       const combo = keyCombo(args.text);
       const repeat = args.repeat === undefined ? undefined : args.repeat;
       if (repeat !== undefined && (!Number.isInteger(repeat) || repeat < 1 || repeat > 100)) fail('invalid');
-      const { app, grant } = await authorizeForeground(ctx);
-      const r = await call(ctx, 'input', { actions: [{ type: 'key', combo, ...(repeat ? { repeat } : {}) }] });
-      activity(ctx, { cursor: r.cursor });
+      const { app, grant } = await keyboard(ctx, { type: 'key', combo }, repeat);
       return { text: done(ctx, 'keyPressed', app, { combo }), app: nameOf(app) || undefined, grant };
     },
 
@@ -374,8 +394,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       const combo = keyCombo(args.text);
       if (!num(args.duration) || args.duration <= 0) fail('invalid');
       const seconds = Math.min(args.duration, MAX_SECONDS);
-      const { app, grant } = await authorizeForeground(ctx);
-      await call(ctx, 'input', { actions: [{ type: 'keyDown', combo }] });
+      const { app, grant } = await keyboard(ctx, { type: 'keyDown', combo });
       let held = true;
       try {
         await waitInterruptibly(ctx, seconds * 1000);
@@ -442,6 +461,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       let r;
       try { r = await call(ctx, 'launch', { app }); }
       catch (e) { if (e instanceof ToolFail && e.reason === 'not_found') fail('not_found', { app: nameOf(app) }); throw e; }
+      ctx.binding.keyboardTarget = r.app ?? app;
       activity(ctx);
       return { text: L(ctx, r.alreadyRunning ? 'alreadyRunning' : 'launched', { app: nameOf(r.app ?? app) }), app: nameOf(r.app ?? app) || undefined, grant };
     },
@@ -457,7 +477,9 @@ export function createActions({ driver, shots, access, askPermission, translate,
         try {
           if (!BATCHABLE.includes(name)) fail('invalid');
           checkStopped(ctx);
-          const r = await ACTIONS[name](ctx, item);
+          // 途中の画像はまだ相手に見えていない。既にある入力先を更新するのは最後の撮影だけ。
+          const observe = !ctx.binding.keyboardTarget || i === list.length - 1;
+          const r = observe ? await perform(ctx, name, item) : await ACTIONS[name](ctx, item);
           if (r.app) one.app = r.app;
           if (r.image) { image = r.image; last = r; }
           grant ??= r.grant;
@@ -473,7 +495,13 @@ export function createActions({ driver, shots, access, askPermission, translate,
         if (failure) break;
       }
       const out = { text: lines.join('\n'), actions, grant, ...(image ? { image, display: last.display, w: last.w, h: last.h } : {}) };
-      if (failure) { failure.partial = out; throw failure; }
+      if (failure) {
+        if (failure.reason === 'foreground_changed' || failure.reason === 'foreground_unknown') {
+          failure.text = out.text;
+          failure.partial = { actions, grant, ...failure.partial };
+        } else failure.partial = out;
+        throw failure;
+      }
       return out;
     },
   };
@@ -490,6 +518,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
     else if (action.type === 'up' || action.type === 'click') ctx.binding.pressed = false;
     activity(ctx, { cursor: r.cursor });
     checkLanding(ctx, { target: p, cursor: r.cursor });
+    if (action.type === 'click' || action.type === 'down') ctx.binding.keyboardTarget = app;
     return { text: done(ctx, doneKey, app) + L(ctx, p ? 'pointAt' : 'pointAtCursor', { place: placeText(ctx, at) }), app: nameOf(app) || undefined, grant };
   }
 
@@ -604,7 +633,14 @@ export function createActions({ driver, shots, access, askPermission, translate,
   // i18n-dynamic: agent:computer.errors.
   const failText = (ctx, e) => e.text ?? agentT(ctx.locale, `computer.errors.${e.reason === 'outside' && e.params?.w === undefined ? 'outsideScreen' : e.reason}`, e.params) + (e.reason === 'forbidden' && e.params?.where ? ' ' + e.params.where : '');
 
-  return { perform: (ctx, name, args) => ACTIONS[name](ctx, args), validate, failText, has: name => Object.hasOwn(ACTIONS, name) };
+  async function perform(ctx, name, args) {
+    if (name !== 'screenshot' && name !== 'zoom') return ACTIONS[name](ctx, args);
+    const { app } = await call(ctx, 'foreground', {});
+    const result = await ACTIONS[name](ctx, args);
+    if (app) ctx.binding.keyboardTarget = app;
+    return result;
+  }
+  return { perform, validate, failText, has: name => Object.hasOwn(ACTIONS, name) };
 }
 
 /** id から作る名前（exe のファイル名・AUMID）。名前が分からないとき（list_granted_applications）のため */

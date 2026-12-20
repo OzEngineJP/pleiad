@@ -129,15 +129,20 @@ function npmGlobalBinDirs({ env, platform, home }) {
 }
 
 function dedupeExecutables(rows, platform) {
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const row of rows) {
     const key = normalizePath(realPath(row.path), platform);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) { keepAppSource(out, seen.get(key), row); continue; }
+    seen.set(key, out.length);
     out.push(row);
   }
   return out;
+}
+
+/** 同じ実体が別の source でも見つかったとき、残す行がアプリ同梱の印（codex-app）を落とさないようにする（安定版の側で比べる印のため） */
+function keepAppSource(out, index, dropped) {
+  if (dropped.source === 'codex-app' && out[index].source !== 'codex-app') out[index] = { ...out[index], source: 'codex-app' };
 }
 
 function parseCodexStoreRoot(output) {
@@ -406,13 +411,13 @@ function probeStamp(file) {
 
 /** 版とサイズが同じ実行ファイルは同じ中身の写しとみなし、一覧では先に見つかった 1 行にまとめる */
 function dedupeProbed(rows, platform) {
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const row of rows) {
     if (!row.version) { out.push(row); continue; }
     const key = `${row.version}:${row.size ?? 0}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) { keepAppSource(out, seen.get(key), row); continue; }
+    seen.set(key, out.length);
     out.push(row);
   }
   return out;
@@ -424,6 +429,11 @@ function compareCandidateRows(a, b) {
   if (diff) return diff;
   if (a.version && b.version) return compareCliVersions(b.version, a.version);
   return String(a.path).localeCompare(String(b.path));
+}
+
+/** Codex のデスクトップアプリに同梱の実行ファイルは、アプリが製品として使っている版なので、前リリースの印が付いていても安定版の側で比べる */
+function countsAsStable(row) {
+  return !row.prerelease || row.source === 'codex-app';
 }
 
 export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
@@ -481,7 +491,7 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
   if (cacheChanged) writeCliCache(cacheFile, entries, env);
   const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
   const usable = stamped.filter((row) => row.version);
-  const stable = usable.filter((row) => !row.prerelease);
+  const stable = usable.filter(countsAsStable);
   const pool = stable.length ? stable : usable;
   const selected = pool.reduce((best, row) => (!best || compareCliVersions(row.version, best.version) > 0 ? row : best), null);
   const result = {
@@ -566,8 +576,9 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
       effective = automatic;
     }
   }
-  const stableNewest = candidates.filter((row) => row.version && !row.prerelease).sort(compareCandidateRows)[0]?.version ?? null;
-  const newerVersion = effective?.version && !effective.prerelease && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
+  const stableNewest = candidates.filter((row) => row.version && countsAsStable(row))
+    .reduce((best, row) => (!best || compareCliVersions(row.version, best) > 0 ? row.version : best), null);
+  const newerVersion = effective?.version && countsAsStable(effective) && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 

@@ -10,8 +10,7 @@ const SELF_BUNDLE_ID = 'jp.ply.desktop'; // legacy-name-ok
 const SELF_BUNDLE_IDS = [SELF_BUNDLE_ID, 'dev.pleiad.desktop'];
 const LAUNCH_TIMEOUT_MS = 12_000;
 
-const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().trim();
-const appBase = p => (p ? path.posix.basename(p).replace(/\.app$/i, '').toLowerCase() : '');
+const { rankApps } = require('./app-search.cjs');
 
 /** 実行ファイルのパス（…/Pleiad.app/Contents/MacOS/Pleiad）→ .app のパス。.app の外なら null */
 function bundleOf(executable) {
@@ -52,6 +51,7 @@ function createMacApps({ helper, selfPid = process.pid, selfExe = process.execPa
       kind,
       name: raw.name || (bundlePath ? path.posix.basename(bundlePath, '.app') : appPath ? path.posix.basename(appPath) : raw.bundleId),
       ...(appPath ? { path: appPath } : {}),
+      ...(raw.executable ? { executable: path.posix.basename(raw.executable) } : {}),
       ...(raw.bundleId ? { bundleId: raw.bundleId } : {}),
       ...(Number.isInteger(raw.pid) ? { pid: raw.pid } : {}),
       elevated: false,
@@ -65,39 +65,13 @@ function createMacApps({ helper, selfPid = process.pid, selfExe = process.execPa
   async function listApps() {
     const data = await helper.call('apps', {});
     const running = (data.running ?? []).map(toAppInfo).filter(Boolean);
-    const known = new Set(running.map(a => a.id));
-    const installed = [];
-    for (const entry of data.installed ?? []) {
-      const app = toAppInfo(entry);
-      if (app && !known.has(app.id)) { known.add(app.id); installed.push(app); }
-    }
+    const installed = (data.installed ?? []).map(toAppInfo).filter(Boolean);
     return { running, installed };
   }
 
-  function score(app, query) {
-    const name = norm(app.name), base = appBase(app.path), bundleId = norm(app.bundleId);
-    const q = query.replace(/\.app$/i, '');
-    if (q === name || q === base || q === bundleId || query === norm(app.id)) return 100;
-    if (name.startsWith(q)) return 80;
-    if (base && base.startsWith(q)) return 75;
-    if (name.includes(q)) return 60;
-    if (base && base.includes(q)) return 55;
-    if (bundleId && bundleId.includes(q)) return 40;
-    return 0;
-  }
-
-  /** 動いているものと決まったフォルダーの .app から、名前（表示名・.app の名前・バンドル ID）に当たるものを強い順に */
   async function findApp(name) {
-    const query = norm(name);
-    if (!query) return [];
     const { running, installed } = await listApps();
-    const candidates = [...running.map(app => ({ app, bonus: 5 })), ...installed.map(app => ({ app, bonus: 0 }))];
-    return candidates
-      .map(({ app, bonus }) => ({ app, score: score(app, query) + (score(app, query) ? bonus : 0) }))
-      .filter(c => c.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 10)
-      .map(c => c.app);
+    return rankApps(name, running, installed, path.posix.basename, /\.app$/);
   }
 
   function launchPath(app) {

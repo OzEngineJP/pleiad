@@ -23,16 +23,9 @@ data class MobileCloudHost(
 )
 
 object InitialHost {
-    /**
-     * Workspaces whose cloud host a phone may ask a ticket for. Plus refuses an organization's member/guest
-     * (cloud_host_role), so listing them as openable would wake a host the phone cannot enter.
-     */
-    fun cloudTicketTenants(rows: List<PlusTenant>): List<PlusTenant> {
-        val usable = rows.filter { row ->
-            row.tenantId.isNotEmpty() && (row.own || (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
-        }
-        return usable.sortedWith(compareBy { if (it.own) 0 else 1 })
-    }
+    /** Shared cloud tickets are browser-only. An organization role does not prove host ownership. */
+    fun cloudTicketTenants(rows: List<PlusTenant>): List<PlusTenant> =
+        rows.filter { it.tenantId.isNotEmpty() && it.own }
 
     /**
      * The first usable PC in the account ledger's order. A Plus-online PC is usable without measuring it first;

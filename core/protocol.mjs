@@ -200,7 +200,7 @@ export const COMMANDS = new Set([
   "resume",          // { sessionId } -> { sent: "outbox"|"text", count }。中断した会話を続ける（保留・送れなかった未送信を送り直す。無ければ理由ごとの文を送る）。実行中（SESSION_RUNNING）・中断していない（NOT_INTERRUPTED）・結果不明の未送信がある（OUTBOX_UNKNOWN）会話は断る
   "listSessions",
   "loadSession",     // 履歴（本文 + present）を読み直す。outline: true は系譜の照合用に骨だけ返す（本文・ツール名つき）。outline: { digest: true } は本文を運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す。watch: true はこの接続が開いた会話として登録する（下の watchSession）。from・check・presentFrom・presentCheck を付けると、持っている先頭が合うときだけ続きを返す
-  "watchSession",    // { sessionId, slot? } 開いている会話を登録し直す。登録した接続には、流れの出来事をその会話の分だけ送る（turnEnd は全部）。slot は main（既定）か modal（作業のダイアログが映す子の会話）。窓口ごとに 1 つ、sessionId が null なら空にする（main の枠の null は宣言の取り下げで、全部届く形に戻る。'' は「どの会話も見ていない」の宣言で、流れの出来事は届かない）。slot: 'thread' は { channelId, threadId }（スレッドの画面が開いているスレッド。どちらかが空なら外す）で、そのスレッドの bot の書きかけ（text.delta・text.end・tool.start）をこの接続へ足して送り、いま書いている途中の分は返事の threadStream に載せる
+  "watchSession",    // { sessionId, slot? } 開いている会話を登録し直す。登録した接続には、流れの出来事をその会話の分だけ送る（turnEnd は全部）。slot は main（既定）か modal（作業のダイアログが映す子の会話）。窓口ごとに 1 つ、sessionId が null なら空にする（main の枠の null は宣言の取り下げで、全部届く形に戻る。'' は「どの会話も見ていない」の宣言で、流れの出来事は届かない）。slot: 'thread' は { channelId, threadId }（スレッドの画面が開いているスレッド。どちらかが空なら外す）で、そのスレッドの bot の書きかけ（text.delta・text.end・tool.start）をこの接続へ足して送り、いま書いている途中の分は返事の threadStream に載せる。slot: 'windows' は { sessionIds }（PC 版のプレビューの窓のタブの会話の一覧。一覧ごと置き換え、空なら外す）で、ページ・タブの頼みの関所（core/browser-unify-ws.mjs）だけに数え、流れの出来事は増やさない
   "newSession",      // 空の会話を作り sessionId を返す。includeSession: true なら一覧と同じ会話の行も返す。draft は送らず下書きとして保存する
   "saveDraft",
   "deleteUnsentSession",
@@ -377,6 +377,7 @@ export const EVENTS = new Set([
   // 脇の「◆ 回答待ち」と会話の頭の ToDo の入口の ◆ が使う。会話だけの範囲のブラウザー版の窓には、見てよい会話の分だけ
   "todoWaits",
   "notificationsChanged", // { unread, waiting } 通知の一覧（ベルのボタン）の件数が変わった（sessionId は null。リモートの端末にも届く）。中身は notifications.list で取り直す
+  "loginExpired", // { login: { backend, account, name, stopped?, switchedTo?, reloggedIn?, at } } 接続先のログインが切れて返事が止まった（sessionId は null）。OS の通知は止まったものがあるときだけ、接続先ごとに 1 回
   "agentAccountsChanged", // 登録アカウントの変更。backend を付けて一覧を取り直す
   "claudeAccountsChanged", // Claude のアカウント一覧が変わった（sessionId は null）。中身は claudeAccounts コマンドで取り直す。アカウントごとのモデルの一覧が手元に入った・変わったときも送る（画面は固定の一覧を持ち続けず models も取り直す）
   "compatEndpointsChanged", // 互換の接続先の一覧・既定が変わった（sessionId は null）。中身は compatEndpoints コマンドで取り直す

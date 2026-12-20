@@ -118,7 +118,7 @@ export function agentChip({
   return b;
 }
 
-/** 6 つのエージェントアイコンを並べる枠。ボタンが無ければ狭い画面用に .empty を付ける */
+/** エージェントアイコンを並べる枠。ボタンが無ければ狭い画面用に .empty を付ける */
 export function agentStrip({ agents, labelText, solo = false, renderCell }) {
   const ags = el('div', 'cx-ags');
   ags.setAttribute('role', 'group');

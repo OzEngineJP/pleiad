@@ -19,7 +19,7 @@ import { Existing, StatusIcon } from './ThreadFoot';
  * 呼ぶ側が作って渡す（あなた待ちの ◆・弧・衛星・注意の三角・青い丸）。同じ状態の間は同じ節を渡す（弧の動きを描き直しで始め直さない）
  */
 export type BoardCard = { threadId: string; title: string; cwd: string; count: number; unread: boolean; marks: Element[]; at: number };
-export type BoardGroup = { id: string; name: string; icon?: string; kind: 'none' | 'status' | 'archive'; cards: BoardCard[]; marks: Element[] };
+export type BoardGroup = { id: string; name: string; icon?: string; kind: 'none' | 'status' | 'archive'; total: number; hasMore?: boolean; page?: number; cards: BoardCard[]; marks: Element[] };
 export type ChannelBoardProps = {
   groups: BoardGroup[];
   layout: 'cols' | 'list';
@@ -40,6 +40,8 @@ export type ChannelBoardProps = {
   onFold: (name: string, folded: boolean) => void;
   /** 頭の ＋: その状態に新しいスレッドを書く（入力欄はボードの下。呼ぶ側が開く） */
   onNew: (group: BoardGroup, button: HTMLElement) => void;
+  /** 列・節の末尾が見えた。続きがあれば呼ぶ側がその状態の次の頁を読む */
+  onNeedMore?: (group: BoardGroup) => void;
   /** 書いている行き先（列・節の id）と、入力欄の 1 行目。送るたびに seq が進む。送った後の空の置き場は出さず、書き始めると開く。閉じていれば null */
   draft: BoardDraft | null;
   /** 送ってまだ行が届いていないスレッド。行き先の先頭に、時刻の代わりに回る印を付けて出す */
@@ -355,7 +357,27 @@ export function ChannelBoard(props: ChannelBoardProps) {
       aria-controls="chFeedComposer" aria-expanded={draft?.group === group.id ? 'true' : 'false'}
       onClick={(e) => { e.stopPropagation(); latest.current.onNew(group, e.currentTarget); }}><Glyph markup={plusIcon} /></Button>
     : null;
-  const countOf = (group: BoardGroup) => group.cards.length + pending.filter((p) => p.group === group.id).length;
+  const countOf = (group: BoardGroup) => (group.total ?? group.cards.length) + pending.filter((p) => p.group === group.id).length;
+  /** 末尾が見えている列・節の続きを読む。描き直しのたびに見るので、短くてスクロールできない列でも続きへ進む */
+  function checkMore() {
+    const current = latest.current;
+    const box = pane.current;
+    if (!box || !current.onNeedMore) return;
+    const pr = box.getBoundingClientRect();
+    for (const group of current.groups) {
+      if (!group.hasMore) continue;
+      const folded = current.layout === 'list'
+        ? (group.kind === 'archive' ? !archiveOpen : current.fold.includes(group.name))
+        : group.kind === 'archive' && !archiveOpen;
+      if (folded) continue;
+      const body = bodyEls.current.get(group.id);
+      if (!body) continue;
+      if (current.layout === 'list') {
+        if (body.getBoundingClientRect().bottom <= pr.bottom + 80) current.onNeedMore(group);
+      } else if (body.scrollHeight - body.scrollTop - body.clientHeight < 80) current.onNeedMore(group);
+    }
+  }
+  useLayoutEffect(checkMore);
   const acts = (group: BoardGroup) => writable && group.kind !== 'archive'
     ? <span className="bd-acts">{menuButton(group)}{newButton(group)}</span> : null;
 
@@ -373,12 +395,12 @@ export function ChannelBoard(props: ChannelBoardProps) {
     return <section key={group.id || 'none'} ref={(n) => keep(groupEls.current, group.id, n)} className={cls} data-board-group={group.id} aria-label={name}>
       {group.kind === 'archive'
         ? <Button className="bd-col-head" aria-expanded={!folded} onClick={() => setArchiveOpen(!archiveOpen)}>
-          <GroupIcon group={group} /><span className="bd-nm">{name}</span><span className="bd-count">{group.cards.length}</span></Button>
+          <GroupIcon group={group} /><span className="bd-nm">{name}</span><span className="bd-count">{countOf(group)}</span></Button>
         : <div className="bd-col-head">
           {iconOf(group)}<span className={group.kind === 'none' ? 'bd-nm none' : 'bd-nm'}>{name}</span>
           <span className="bd-count">{countOf(group)}</span><span className="bd-grow" />{acts(group)}
         </div>}
-      {!folded && <div className="bd-col-body" ref={(n) => keep(bodyEls.current, group.id, n)}>{cards(group)}</div>}
+      {!folded && <div className="bd-col-body" ref={(n) => keep(bodyEls.current, group.id, n)} onScroll={checkMore}>{cards(group)}</div>}
     </section>;
   }
 
@@ -397,13 +419,13 @@ export function ChannelBoard(props: ChannelBoardProps) {
         </Button>
         {acts(group)}
       </div>
-      {!folded && <div className="bd-sec-body">{cards(group)}</div>}
+      {!folded && <div className="bd-sec-body" ref={(n) => keep(bodyEls.current, group.id, n)}>{cards(group)}</div>}
     </section>;
   }
 
   const addLabel = t('channels:board.addStatus');
   return <div ref={wrap} className={['bd-wrap', drag ? 'dragging' : ''].filter(Boolean).join(' ')}>
-    <div ref={pane} className={layout === 'list' ? 'bd-list' : 'bd-cols'} data-narrow={narrow ? 'true' : undefined} aria-label={t('channels:board.label')} role="region">
+    <div ref={pane} className={layout === 'list' ? 'bd-list' : 'bd-cols'} data-narrow={narrow ? 'true' : undefined} aria-label={t('channels:board.label')} role="region" onScroll={checkMore}>
       {groups.map((g) => layout === 'list' ? section(g) : column(g))}
       {writable && (layout === 'list'
         ? <Button className="bd-add" onClick={(e) => latest.current.onAdd(e.currentTarget)}><Glyph markup={plusIcon} />{addLabel}</Button>

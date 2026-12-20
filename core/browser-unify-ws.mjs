@@ -6,6 +6,20 @@ import { isHash } from './viz-bundle.mjs';
 import { fileMark, vizMark, LOCALHOST_MARK } from './isolated-origins.mjs';
 import { readSearchProvider, searchUrl } from './chrome/search-provider.mjs';
 
+// 接続ごとに窓のタブの一覧を置き換える。手元の画面では同期的に反映する。
+export function createWindowWatch(apply, canUse) {
+  let revision = 0;
+  return async ids => {
+    const current = ++revision;
+    if (canUse) {
+      const allowed = await Promise.all(ids.map(id => canUse(id).catch(() => false)));
+      if (current !== revision) return;
+      ids = ids.filter((_, i) => allowed[i]);
+    }
+    apply(ids);
+  };
+}
+
 // pageResult: 画面が確認と書き込みを終えた、ページからの頼み（worktree）の結果をページへ返す（core/page-requests.mjs の result）
 // pageEnv: 画面のテーマの変化をファイルのページへ知らせる（言語はサーバーの既定なので savePref が知らせる）
 // pageOpen: ページ・HTML・可視化の開く先をサーバーが決める（画面は port や URL を組み立てない）
@@ -28,17 +42,25 @@ export function createBrowserUnifyWs(deps = {}) {
     client.send(deps.mask ? deps.mask(message) : message);
   };
   // タブ情報の届け先は「見ている会話とその子孫」（docs/specs/web.md。親が子の Chrome を会話を移らずに見る）
-  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和
-  const scopeOf = id => {
-    if (typeof id !== 'string' || !id) return [];
-    return [id, ...(deps.descendants?.(id) ?? []).filter(value => typeof value === 'string' && value && value !== id)];
+  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）・
+  // windows（PC 版のプレビューの窓のタブの会話。窓の頼みは主の画面の接続から届く）の 4 枠。届け先はその和
+  const isId = id => typeof id === 'string' && id !== '';
+  // 子孫は agent-tasks の全件の走査なので、要るときだけ引く
+  const childrenOf = id => (deps.descendants?.(id) ?? []).filter(value => isId(value) && value !== id);
+  const scopeOf = id => isId(id) ? [id, ...childrenOf(id)] : [];
+  // 4 枠の会話そのもの（子孫を含まない）
+  const roots = client => [...new Set([
+    deps.watching?.(client),
+    deps.watchingModal?.(client),
+    ...(deps.watchingThread?.(client) ?? []),
+    ...(deps.watchingWindows?.(client) ?? []),
+  ].filter(isId))];
+  // 枠の会話そのものなら子孫を引かずに通す。そうでなければ枠ごとに子孫を引き、当たった所で止める
+  const allowed = (client, id) => {
+    if (!id || !deps.clients?.().has(client)) return false;
+    const list = roots(client);
+    return list.includes(id) || list.some(root => childrenOf(root).includes(id));
   };
-  const scope = client => [...new Set([
-    ...scopeOf(deps.watching?.(client)),
-    ...scopeOf(deps.watchingModal?.(client)),
-    ...(deps.watchingThread?.(client) ?? []).flatMap(scopeOf),
-  ])];
-  const allowed = (client, id) => Boolean(id && deps.clients?.().has(client) && scope(client).includes(id));
   const unsubscribe = relay?.onTabEvent((type, payload) => {
     if (!['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads'].includes(type)) return;
     for (const client of deps.clients?.() ?? []) {
@@ -302,7 +324,7 @@ export function createBrowserUnifyWs(deps = {}) {
         catch (error) { deps.log?.(`page tabs: migrate failed: ${String(error?.message ?? error)}`); }
       }
       for (const client of deps.clients?.() ?? []) {
-        if (!scope(client).length) continue;
+        if (!roots(client).length) continue;
         send(client, { type: 'page:moved', ports: { pages: ports.pages ?? null, isolated: ports.isolated ?? null },
           previous: { pages: previous.pages ?? [], isolated: previous.isolated ?? [] } });
       }

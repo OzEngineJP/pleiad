@@ -388,7 +388,9 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
 
   // 時刻・曜日・式などを直したら、入れた時刻はこの端末の時刻帯で読む（直さない限り、ルーティンの今の時刻帯のまま）
   function updateTrigger(fields) {
-    Object.assign(D.trigger, fields, { timeZone: M.deviceZone() });
+    if (Object.entries(fields).some(([key, value]) => D.trigger[key] !== value)) {
+      Object.assign(D.trigger, fields, { timeZone: M.deviceZone() });
+    }
     paintTrigger();
   }
 

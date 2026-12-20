@@ -140,6 +140,19 @@ export default async function (t) {
     t.ok('リモートの窓: 通話の画面共有の口（callShare）を出さない（ホストが配るコードに、この PC の画面の一覧と取り込みを渡さない）',
       !('callShare' in pd) && !('callShare' in pr));
     t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
+    const pw = pd.previewWindows ?? {};
+    t.ok('リモートの窓: プレビューの窓の口は、タブの行き来・ページの頼み・AI のブラウザーの映像の中継（chrome*）だけ',
+      Object.keys(pw).sort().join() === 'chromeDrop,chromeHeld,chromeSend,chromeSync,onChromeRequest,onNotice,onPageRequest,onPanelHot,onReceive,onSessions,open,pageReply,panelDrag,panelDrop,panelStrip,sessions'
+      && Object.values(pw).every(v => typeof v === 'function'), Object.keys(pw).join());
+    {
+      // 映像の中継の口は、手元の窓と同じ IPC の名前（送り元と触れるタブは main が確かめる。desktop/preview-windows.cjs）
+      const sentBefore = remote.sent.length, invokedBefore = remote.invoked.length;
+      pw.chromeSend({ sessionId: 's1', message: { type: 'frame' } }); pw.chromeDrop({ sessionId: 's1' }); pw.chromeSync(); pw.chromeHeld();
+      t.ok('リモートの窓: 映像の中継の口は preview-chrome-* の IPC だけを使う',
+        remote.sent.slice(sentBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-send,pleiad:preview-chrome-drop,pleiad:preview-chrome-sync'
+        && remote.invoked.slice(invokedBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-held');
+      remote.sent.length = sentBefore; remote.invoked.length = invokedBefore;
+    }
     pd.setTitleBar({ color: '#3a499e', symbolColor: '#f4f5ff' });
     pd.notifyCompletion({ sessionId: 's' });
     pr.closeWindow(); pr.retry(); pr.status();
@@ -509,10 +522,13 @@ export default async function (t) {
         }
         t.ok('Web だけを外部に送る', outside.join() === 'https://example.org/');
 
-        const ask = (permission, mediaTypes, contents = win.webContents) => new Promise(resolve => handler(contents, permission, resolve, {
-          isMainFrame: true, requestingUrl: win.webContents.mainFrame.url, mediaTypes,
+        const ask = (permission, mediaTypes, contents = win.webContents, requestingUrl = win.webContents.mainFrame.url) => new Promise(resolve => handler(contents, permission, resolve, {
+          isMainFrame: true, requestingUrl, mediaTypes,
         }));
-        t.ok('クリップボードは本人の窓だけ', await ask('clipboard-sanitized-write') && !(await ask('clipboard-sanitized-write', [], h.localWin.webContents)));
+        t.ok('クリップボードは同じホストの origin の窓の view にも通す', await ask('clipboard-sanitized-write') && await ask('clipboard-sanitized-write', [], h.localWin.webContents));
+        t.ok('クリップボードは別の origin・メインフレーム以外には通さない', !(await ask('clipboard-sanitized-write', [], win.webContents, 'https://example.org/'))
+          && !(await new Promise(resolve => handler(win.webContents, 'clipboard-sanitized-write', resolve, { isMainFrame: false, requestingUrl: win.webContents.mainFrame.url, mediaTypes: [] }))));
+        t.ok('マイクは本人の窓だけ（プレビューの view には通さない）', await ask('media', ['audio']) && !(await ask('media', ['audio'], h.localWin.webContents)));
         t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
         t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
         t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
@@ -1056,10 +1072,10 @@ export default async function (t) {
         // 状態変化は embeddedOwners のローカル窓へ publicStatus だけ送る（URL・トークンなし）
         const sentStatus = [];
         h.localWin.webContents.send = (ch, payload) => { if (ch === 'pleiad:host-connection-status') sentStatus.push(payload); };
-        h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked', port: stubPort, url: 'secret' });
-        t.ok('端末の線の状態変化をローカル窓へ通知し、秘密・port・url を載せない',
+        h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked', port: stubPort, url: 'secret', migrated: true });
+        t.ok('端末の線の状態変化をローカル窓へ通知し、秘密・port・url を載せず、移行の印だけ伝える',
           sentStatus.length === 1 && sentStatus[0].hostId === hostId1 && sentStatus[0].status.state === 'revoked'
-          && !('port' in sentStatus[0].status) && !('url' in sentStatus[0].status),
+          && sentStatus[0].status.migrated === true && !('port' in sentStatus[0].status) && !('url' in sentStatus[0].status),
           JSON.stringify(sentStatus));
 
         // 参照共有: リモートの窓が開いている間に host-connection-close してもプロキシを閉じず、両方閉じて初めて閉じる

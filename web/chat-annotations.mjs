@@ -10,6 +10,7 @@
 // 読み込み時にブラウザーのグローバル（document・OffscreenCanvas など）を触らない（Node の試験から import される）。
 import { findChatItem } from './chat-ref.mjs';
 import { ATTACH_MAX_BYTES } from './attach-upload.mjs';
+import { filePlans, filePictureName, inkEntries } from './preview-ink.mjs';
 
 /** パスの無い絵として PNG にする種類（doc・code・html は絵として見えない・可視化は iframe の中なので対象外） */
 const PICTURE_WHAT = new Set(['image', 'mermaid']);
@@ -67,6 +68,32 @@ export function picturePlan(notes = [], ink = null, scope = '') {
     entry(fileKey(id), null).ink.push(...items);
   }
   return [...pictures.values()];
+}
+
+/** 会話内の図と、開いているプレビューに画像を頼めるファイル。 */
+export function attachmentPlans({ scope, sent }, notes, entries, capture) {
+  const plans = picturePlan(notes, sent.ink, scope);
+  if (typeof capture === 'function') plans.push(...filePlans(notes, entries));
+  return plans;
+}
+
+/** 画像にする予定だった書き込みのうち、添付できなかった分を送信後の消去対象から外す。 */
+export function keepUnattachedInk({ scope, sent }, plans) {
+  if (!sent.ink?.size) return false;
+  const planned = new Map(plans.map(plan => [plan.id, plan.view]));
+  const delivered = new Map(sent.ink);
+  for (const key of sent.ink.keys()) {
+    const cut = key.lastIndexOf('|');
+    const file = key.slice(scope.length + 1, cut);
+    if (!planned.has(file)) continue;
+    const view = key.slice(cut + 1);
+    const capturedView = planned.get(file);
+    const included = capturedView ? view === capturedView : view !== 'source';
+    if (!included || !sent.pictures?.has(file)) delivered.delete(key);
+  }
+  if (delivered.size === sent.ink.size) return false;
+  sent.ink = delivered;
+  return true;
 }
 
 /** var(--tag-red) のような色を、el から見た実際の色へ（snapshot.ts と同じ） */
@@ -210,41 +237,62 @@ const uniqueName = (name, used) => {
 };
 
 /**
- * 送るコメントと書き込みのうち、パスの無い絵に付いたものを、印を描き込んだ PNG にする。
+ * 送るコメントと書き込みのうち、絵にするものを PNG にする（1 ファイル・1 枚）。
+ * パスの無い絵（画像・Mermaid の図）は会話の DOM から描き、パスのあるファイル（書き込みかコメントの札があるもの）は
+ * 開いているプレビューに頼んで、書き込みと札を重ねた表示の絵を作ってもらう（capture）。
  * 作れた絵だけを返す（作れない絵は入れない）。commentIds はその絵の印として描いたコメントの id。
  * @param {object} o
  * @param {string} o.scope 会話の id（書き込みの鍵の頭）
  * @param {object[]} [o.notes] 送るコメント（web/ui/preview/comments.ts の PvComment）
  * @param {Map<string, object[]>|null} [o.ink] 書き込みの写し（inkSnapshot の Map）
+ * @param {Map<string, object>|null} [o.inkMeta] 書き込みのファイルの情報の写し（inkMetaSnapshot の Map）
  * @param {string} [o.locale] 会話の言語（'en' なら英語の名前）
  * @param {Document|object|null} [o.root] 絵を探す会話の DOM（既定は document）
  * @param {Function} [o.findItem] 絵を探す関数（試験で差し替える。既定は findChatItem）
+ * @param {Function} [o.capture] パスのあるファイルの PNG を作る（{ scope, id, view, items } → { blob, width, height } | null）
  * @returns {Promise<{ id: string, name: string, blob: Blob, width: number, height: number, commentIds: string[] }[]>}
  */
 export async function annotatePictures({
-  scope, notes = [], ink = null, locale = 'ja', root = typeof document !== 'undefined' ? document : null,
-  findItem = findChatItem,
+  scope, notes = [], ink = null, inkMeta = null, locale = 'ja', root = typeof document !== 'undefined' ? document : null,
+  findItem = findChatItem, capture = null,
 } = {}) {
-  if (!root) return [];
-  const plans = picturePlan(notes, ink, scope);
-  if (!plans.length) return [];
   const out = [];
   const used = new Set();
-  for (const plan of plans) {
-    try {
-      const item = findItem(plan.id, root);
-      const pic = pictureOf(item, plan.ref?.what ?? plan.what);
-      if (!pic) continue;
-      // コメントの印は中身の割合 → doc の px（web/ui/preview/CommentLayer.tsx の commentBox と同じ）
-      const marks = plan.marks.map(m => ({ n: m.n, kind: m.kind, x: m.x * pic.dw, y: m.y * pic.dh, w: m.w * pic.dw, h: m.h * pic.dh }));
-      const shot = await renderPicture({ source: pic.source, dw: pic.dw, dh: pic.dh, ink: plan.ink, marks, element: pic.element });
-      if (!shot?.blob) continue;
-      out.push({
-        id: plan.id, name: uniqueName(pictureName(plan, locale), used), blob: shot.blob, width: shot.width, height: shot.height,
-        commentIds: plan.marks.map(m => m.id),
-      });
-    } catch {
-      // 作れない絵（読み込めない・外の origin で canvas が汚れる）は入れない。送る側は文だけを送る
+  const plans = picturePlan(notes, ink, scope);
+  if (root && plans.length) {
+    for (const plan of plans) {
+      try {
+        const item = findItem(plan.id, root);
+        const pic = pictureOf(item, plan.ref?.what ?? plan.what);
+        if (!pic) continue;
+        // コメントの印は中身の割合 → doc の px（web/ui/preview/CommentLayer.tsx の commentBox と同じ）
+        const marks = plan.marks.map(m => ({ n: m.n, kind: m.kind, x: m.x * pic.dw, y: m.y * pic.dh, w: m.w * pic.dw, h: m.h * pic.dh }));
+        const shot = await renderPicture({ source: pic.source, dw: pic.dw, dh: pic.dh, ink: plan.ink, marks, element: pic.element });
+        if (!shot?.blob) continue;
+        out.push({
+          id: plan.id, name: uniqueName(pictureName(plan, locale), used), blob: shot.blob, width: shot.width, height: shot.height,
+          commentIds: plan.marks.map(m => m.id),
+        });
+      } catch {
+        // 作れない絵（読み込めない・外の origin で canvas が汚れる）は入れない。送る側は文だけを送る
+      }
+    }
+  }
+  // パスのあるファイル（書き込み・コメントの札）。開いているプレビューが作れなければ入れない
+  if (typeof capture === 'function') {
+    const entries = inkEntries(scope, ink, inkMeta);
+    for (const plan of filePlans(notes, entries)) {
+      try {
+        const items = entries.find(entry => entry.file === plan.id && entry.view === plan.view)?.items ?? [];
+        const shot = await capture({ scope, id: plan.id, view: plan.view, items });
+        if (!shot?.blob) continue;
+        out.push({
+          id: plan.id, name: uniqueName(filePictureName(plan, locale), used), blob: shot.blob,
+          width: shot.width ?? 0, height: shot.height ?? 0, commentIds: plan.commentIds ?? [],
+        });
+      } catch {
+        // 作れないファイルは入れない。送る側は文だけを送る
+      }
     }
   }
   return out;

@@ -517,6 +517,23 @@ function childLinkTests(t, dir) {
     const linkIds = id => s.getPage({ id }).blocks.filter(block => block.type === 'childPage').map(block => block.attrs.pageId);
     const link = (parent, child) => s.editBlocks({ id: parent.id, ifRevision: s.getPage({ id: parent.id }).revision, edits: [
       { type: 'insert', block: { type: 'childPage', attrs: { pageId: child.id } } }] });
+    const { files: imported } = s.importMarkdown({ files: { 'A.md': '[B](B.md)', 'B.md': '# B' } });
+    const a = s.getPage({ id: imported['A.md'] });
+    const sibling = s.getPage({ id: imported['B.md'] });
+    link(a, sibling);
+    s.editBlocks({ id: a.id, ifRevision: s.getPage({ id: a.id }).revision, edits: [{ type: 'insert', at: 2, block: { type: 'paragraph' } }] });
+    assert.deepEqual(linkIds(a.id), [sibling.id]);
+    assert.equal(s.getPage({ id: a.id }).blocks[0].attrs.title, 'B');
+    t.ok('同じ階層への Markdown リンクを残し、木とずれた子ページだけを保存時に外す', true);
+    const actualChild = s.createPage({ title: 'child', parentId: a.id });
+    for (const attributes of [{ title: '別ページ' }, { pageId: actualChild.id }]) {
+      const { page, results: [blockId] } = link(a, sibling);
+      s.editBlocks({ id: a.id, ifRevision: page.revision, edits: [{ type: 'attributes', blockId, attributes }] });
+      const saved = s.getPage({ id: a.id }).blocks.find(block => block.attrs?.blockId === blockId);
+      assert.equal(saved?.attrs.pageId, attributes.pageId ?? sibling.id);
+      assert.equal(saved.attrs.title, attributes.title);
+    }
+    t.ok('保存時にラベルを付けたリンクと実際の子に向け直したリンクを残す', true);
     const b = s.createPage({ title: 'B' });
     const d = s.createPage({ title: 'D' });
     const c = s.createPage({ title: 'C', parentId: b.id });
@@ -757,6 +774,30 @@ function newKindTests(t, dir) {
     s.restorePage({ deletionId: gone.deletionId });
     assert.deepEqual([s.getRow({ id: t3.id }).createdBy, s.getRow({ id: t3.id }).updatedBy], ['梅', '本文の人']);
     t.ok('メール・電話・ファイル・作成者・更新者の列を作り、入力を確かめ、絞り込みと並べ替えに使える（ファイルはその行の添付だけ）', true);
+
+    const targetDb = s.createDatabase({ title: 'Target', views: [{ id: uuid(), name: 'Table', kind: 'table', settings: {} }] }).database;
+    const forward = uuid(), reverse = uuid();
+    const sourceDb = s.createDatabase({ title: 'Source', properties: [
+      { id: forward, name: 'Target', kind: 'relation', databaseId: targetDb.id, multiple: true, pairedPropertyId: reverse, pairedName: '依頼元' },
+    ] }).database;
+    const pairedDb = s.getDatabase({ id: targetDb.id });
+    s.saveDatabase({ ...pairedDb, ifRevision: pairedDb.revision, views: pairedDb.views.map(view => ({ ...view,
+      settings: { columns: ['title', reverse], columnWidths: { [reverse]: 234 } } })) });
+    s.saveDatabase({ ...sourceDb, properties: [], ifRevision: sourceDb.revision });
+    s.saveDatabase({ ...sourceDb, ifRevision: s.getDatabase({ id: sourceDb.id }).revision });
+    const recovered = s.getDatabase({ id: targetDb.id });
+    t.ok('列の復元で相手側の名前と列幅も戻る', recovered.properties.find(p => p.id === reverse)?.name === '依頼元'
+      && recovered.views[0].settings.columnWidths?.[reverse] === 234);
+    s.saveDatabase({ ...sourceDb, properties: [], ifRevision: s.getDatabase({ id: sourceDb.id }).revision });
+    const unpaired = s.getDatabase({ id: targetDb.id });
+    const taken = { id: uuid(), name: '依頼元', kind: 'text' };
+    s.saveDatabase({ ...unpaired, properties: [...unpaired.properties, taken], ifRevision: unpaired.revision });
+    s.saveDatabase({ ...sourceDb, ifRevision: s.getDatabase({ id: sourceDb.id }).revision });
+    const renamed = s.getDatabase({ id: targetDb.id });
+    t.ok('相手側で同名の列ができたら復元する列だけに番号を付ける',
+      renamed.properties.find(p => p.id === reverse)?.name === '依頼元 2'
+      && renamed.properties.find(p => p.id === taken.id)?.name === '依頼元'
+      && renamed.views[0].settings.columnWidths?.[reverse] === 234);
 
     // A two-way relation: Projects.Tasks ↔ Tasks.Project (made on the other side by naming pairedPropertyId).
     const link = uuid(), back = uuid();

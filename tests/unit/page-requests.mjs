@@ -99,6 +99,48 @@ export default async function (t) {
       else delete globalThis[key];
     });
   }
+  // プレビューの OS の窓の view（つなぎ先の画面から開いたタブ）: 親の枠が無いので、開いた画面の中継（pleiad.preview）から
+  // コメントの道具の条件を受ける。決まりは窓の iframe と同じ（そのタブの会話が、その画面で今開いている会話か、束の見えている会話）
+  {
+    const viewKeys = ['window', 'parent', 'location', 'matchMedia', 'pleiadPreviewView', 'BroadcastChannel'];
+    const viewSaved = viewKeys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+    const channels = [];
+    class FakeChannel {
+      constructor(name) { this.name = name; this.posted = []; this.listeners = []; channels.push(this); }
+      addEventListener(type, listener) { if (type === 'message') this.listeners.push(listener); }
+      postMessage(data) { this.posted.push(data); }
+      close() {}
+      emit(data) { for (const listener of this.listeners) listener({ data }); }
+    }
+    try {
+      const win = { addEventListener() {} };
+      Object.assign(globalThis, { window: win, parent: win, location: new URL(pageUrl('one')), matchMedia: () => win, BroadcastChannel: FakeChannel });
+      const plain = await import('../../web/pages/bridge.mjs?view-none');
+      t.ok('view の印が無い単体のタブ・AI のブラウザーのタブは、画面の中継を聞かずコメントの道具を出さない', channels.length === 0 && plain.previewComments() === false);
+      globalThis.pleiadPreviewView = true;
+      const view = await import('../../web/pages/bridge.mjs?view');
+      const [channel] = channels;
+      t.ok('view は pleiad.preview で、開いた画面に今の会話を頼む', channel?.name === 'pleiad.preview' && channel.posted[0]?.type === 'session-wanted');
+      let changes = 0;
+      view.watchComments(() => { changes++; });
+      channel.emit({ type: 'session', sessionId: 'other' });
+      t.ok('その画面が別の会話を開いていればコメントの道具を出さない', view.previewComments() === false && changes === 0);
+      channel.emit({ type: 'session', sessionId: 'one' });
+      t.ok('その画面で今開いている会話と同じならコメントの道具を出す（置き場はその会話）', view.previewComments() === true && view.previewCommentScope() === 'one' && changes === 1);
+      channel.emit({ type: 'session', sessionId: 'other', scopes: { one: 'thread:c1/t1' } });
+      t.ok('束の見えている会話なら、束の置き場で出す', view.previewComments() === true && view.previewCommentScope() === 'thread:c1/t1');
+      channel.emit({ type: 'session', sessionId: 'one', scopes: {} });
+      t.ok('束の表があって、その会話が無ければ出さない', view.previewComments() === false);
+      const before = changes;
+      channel.emit({ type: 'pleiad:env', env: { comments: true } }); channel.emit(null);
+      t.ok('会話の知らせでないものは見ない', view.previewComments() === false && changes === before);
+    } finally {
+      viewKeys.forEach((key, i) => {
+        if (viewSaved[i]) Object.defineProperty(globalThis, key, viewSaved[i]);
+        else delete globalThis[key];
+      });
+    }
+  }
   // ===== 1. 形の検査 =====
   {
     const ok = raw => checkShape(raw, { sessionId: 'one' });

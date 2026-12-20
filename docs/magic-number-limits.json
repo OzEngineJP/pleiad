@@ -1,6 +1,5 @@
 {
   "about": "tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間・トークンの上限の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる",
-  "total": 182,
   "files": {
     "core/agent-browser.mjs": 3,
     "core/agent-tasks.mjs": 1,
@@ -27,7 +26,7 @@
     "core/bots/call-reply.mjs": 1,
     "core/bots/other-threads.mjs": 1,
     "core/brain/inner.mjs": 1,
-    "core/chrome/link.mjs": 5,
+    "core/chrome/link.mjs": 4,
     "core/chrome/relay.mjs": 2,
     "core/claude-accounts.mjs": 1,
     "core/claude-connectors-auth.mjs": 4,

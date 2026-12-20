@@ -6,6 +6,8 @@ const on = (channel, listener) => { ipcRenderer.on(channel, (_, payload) => list
 const send = (channel, payload) => ipcRenderer.send(channel, payload);
 
 contextBridge.exposeInMainWorld('previewWindow', {
+  // Mac は左上に信号の 3 つ（閉じる・しまう・広げる）が重なるので、画面が帯の左にその分の空きを取る（web/preview-window.css）
+  platform: process.platform,
   // 画面 → main
   ready: () => send('pleiad:preview-ready'),
   rendered: () => send('pleiad:preview-rendered'),
@@ -23,6 +25,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   page: message => send('pleiad:preview-page', message),
   titleBar: colors => send('pleiad:preview-title-bar', colors),
   chrome: message => send('pleiad:preview-chrome', message),   // AI のブラウザーのタブの頼み（主の画面が中継する）
+  overlay: on => send('pleiad:preview-overlay', on === true),  // メニューを出している間（view のタブを隠す。view は画面の上に重なるので）
   // main → 画面
   onAddTab: listener => on('pleiad:preview-add-tab', listener),
   onRemoveTab: listener => on('pleiad:preview-remove-tab', listener),

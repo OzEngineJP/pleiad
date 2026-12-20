@@ -39,6 +39,16 @@ export default async function (t) {
     const options = (n) => ({ env: { PATH: bin, HOME: home, USERPROFILE: home, PLEIAD_DATA: path.join(root, 'data') }, home, cacheDir: path.join(root, `cache-${n}`), log: () => {},
       probeVersion: () => { probes++; return { ok: true, output: 'codex-cli 0.177.3\n' }; } });
 
+    const replacement = path.join(bin, exeName);
+    const gonePath = path.join(root, 'gone', exeName);
+    const goneInfo = { automatic: { path: replacement, version: '0.177.3' }, effective: { path: replacement, version: '0.177.3' } };
+    let goneState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: gonePath, automatic: true, version: '0.177.3' } }] });
+    t.ok('実行ファイルが消えた app-server: 版が同じでも起こし直す', goneState.updateAvailable === true && goneState.gone === true, JSON.stringify(goneState));
+    goneState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: gonePath, automatic: false, version: '0.177.3' } }] });
+    t.ok('実行ファイルが消えた app-server: 手で選んだ実行ファイルでも起こし直す', goneState.updateAvailable === true && goneState.gone === true, JSON.stringify(goneState));
+    const presentState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: replacement, automatic: true, version: '0.177.3' } }] });
+    t.ok('実行ファイルがある: 今までどおり同じ版なら起こし直さない', presentState.updateAvailable === false && presentState.gone !== true, JSON.stringify(presentState));
+
     rpc.proc = null;
     let check = await sel.updateCheck(options(1));
     t.ok('動いている app-server が無いとき: 候補を探索しない（版を読みに行かない）', check.updateAvailable === false && probes === 0, `probes=${probes}`);
@@ -55,6 +65,54 @@ export default async function (t) {
     rpc.executableInfo = () => ({ automatic: true, version: '0.177.3' });
     check = await sel.updateCheck(options(3));
     t.ok('同じ版で動いている: 更新なし（版の読み取りは覚えていて、もう走らせない）', check.updateAvailable === false && probes === 1, `probes=${probes}`);
+
+    rpc.executableInfo = () => ({ automatic: false, version: '0.170.0', path: gonePath });
+    const beforeGoneProbe = probes;
+    check = await sel.updateCheck(options(4));
+    t.ok('手で選んだ実行ファイルでもパスが消えていれば: 探索して起こし直す', check.updateAvailable === true && check.gone === true && probes === beforeGoneProbe + 1, `probes=${probes} ${JSON.stringify(check)}`);
+
+    // 起こし直し先が起動できないとき（環境変数の指定の実体が消えている・パスがディスクに無い）は、動いている app-server を止めない
+    const missingEnvInfo = { automatic: goneInfo.automatic, effective: { path: 'codex', version: null, prerelease: false, missing: true } };
+    const absentInfo = { automatic: goneInfo.automatic, effective: { path: path.join(root, 'absent', exeName), version: null, prerelease: false } };
+    const goneRows = [{ executable: { path: gonePath, automatic: true, version: '0.177.3' } }];
+    const missingEnvState = await sel.executableState({ info: missingEnvInfo, rows: goneRows });
+    const absentState = await sel.executableState({ info: absentInfo, rows: goneRows });
+    const absentAutomaticState = await sel.executableState({ info: { automatic: absentInfo.effective, effective: null }, rows: goneRows });
+    t.ok('起こし直し先が missing: true（環境変数の指定が消えている）: gone にしない', missingEnvState.gone !== true && missingEnvState.updateAvailable === false, JSON.stringify(missingEnvState));
+    t.ok('起こし直し先のパスがディスクに無い: gone にしない（自動の側も同じ）', absentState.gone !== true && absentAutomaticState.gone !== true, JSON.stringify({ absentState, absentAutomaticState }));
+    const envMissing = { ...options(4), env: { ...options(4).env, PLEIAD_CODEX_BIN: 'no-such-codex-for-test' } };
+    t.ok('環境変数の指定の実体が消えているとき: updateCheck も goneCheck も起こし直しを求めない',
+      (await sel.updateCheck(envMissing)).updateAvailable === false && (await sel.goneCheck(envMissing)).updateAvailable === false);
+
+    // 保留（upgrade: true）が残っている間の確かめ（goneCheck）: 消えたか、だけ。版の探索もモデル一覧の取り直しの印も持たない
+    const probesBeforeGoneCheck = probes;
+    const savedRequest = rpc.request;
+    let modelReads = 0;
+    const modelRow = { id: 'm1', model: 'm1', displayName: 'm1', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }], defaultReasoningEffort: 'low' };
+    rpc.request = async (method) => {
+      if (method === 'config/read') return { config: {} };
+      if (method === 'model/list') { modelReads++; return { data: [modelRow] }; }
+      throw new Error(`unexpected RPC: ${method}`);
+    };
+    const savedStopForGone = rpc.stop;
+    try {
+      rpc.stop = async () => {};
+      await backend.restartExecutable(); // 覚えたモデル一覧を捨てて、数え直す
+      await backend.models(process.cwd());
+      const cachedReads = modelReads;
+      t.ok('goneCheck の前: モデル一覧を共有の app-server から 1 回読んで覚える', cachedReads === 1, String(cachedReads));
+      check = await sel.goneCheck(options(4));
+      t.ok('goneCheck: 消えていて起こし直し先があれば gone', check.updateAvailable === true && check.gone === true, JSON.stringify(check));
+      // preferFreshModels が呼ばれていれば、一覧は捨てられ、専用の app-server（この試験には無い）から取り直す
+      const afterGone = await backend.models(process.cwd());
+      t.ok('goneCheck: 覚えたモデル一覧を捨てない（preferFreshModels を呼ばない）', modelReads === cachedReads && Boolean(afterGone.m1), `${cachedReads} -> ${modelReads} ${Object.keys(afterGone)}`);
+      t.ok('goneCheck: 覚えた版を使い、版の読み取りを走らせない', probes === probesBeforeGoneCheck, `${probesBeforeGoneCheck} -> ${probes}`);
+      rpc.executableInfo = () => ({ automatic: true, version: '0.170.0', path: replacement });
+      t.ok('goneCheck: 実行ファイルがあれば何も求めない（版が古いだけでは求めない）', (await sel.goneCheck(options(4))).updateAvailable === false);
+    } finally {
+      rpc.request = savedRequest;
+      rpc.stop = savedStopForGone;
+    }
 
     // ---- 3. モデルを断られた後のやり直し: 切り替えは server の頼み（switchExecutable）に任せ、済んだときだけ同じスレッドで 1 回だけやり直す
     const refusal = "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";

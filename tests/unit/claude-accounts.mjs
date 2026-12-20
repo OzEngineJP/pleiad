@@ -159,6 +159,14 @@ export default async function (t) {
     t.ok('identities: ログインの済んだアカウントは設定フォルダの .claude.json から本人を読む', ids.login === null
       && JSON.stringify(ids.accounts.find(x => x.id === work).identity) === JSON.stringify({ org: ORG_WORK, email: 'work@example.com' })
       && ids.accounts.find(x => x.id === home).identity === null && ids.accounts.find(x => x.id === home).usageLogin === false);
+    t.ok('identities: 期限切れの印が無ければ usageExpired は false', ids.accounts.every(x => x.usageExpired === false), JSON.stringify(ids.accounts));
+    await accounts.markUsageExpired(work, 'no-login');
+    const expiredIds = await accounts.identities();
+    t.ok('identities: 期限切れの印の付いたアカウントは usageExpired: true（振り分けが選ばない）',
+      expiredIds.accounts.find(x => x.id === work)?.usageExpired === true && expiredIds.accounts.find(x => x.id === home)?.usageExpired === false,
+      JSON.stringify(expiredIds.accounts));
+    await accounts.clearUsageExpired(work);
+    t.ok('identities: 印を外すと usageExpired は false に戻る', (await accounts.identities()).accounts.find(x => x.id === work)?.usageExpired === false);
 
     // ---- 削除
     await accounts.remove(work);

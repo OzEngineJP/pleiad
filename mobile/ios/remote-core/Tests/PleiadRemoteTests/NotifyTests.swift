@@ -93,6 +93,20 @@ final class NotifyStoreTests: XCTestCase {
         return d
     }
 
+    func testFailedSharedUpdateKeepsPreviousLockNamesSetting() throws {
+        let store = try DeviceStore(dir: dir())
+        for previous in [true, false] {
+            try store.saveNotifySettings(NotifySettings(enabled: true, lockNames: previous))
+            var settings = store.notifySettings()
+            settings.lockNames = !previous
+            XCTAssertThrowsError(try store.saveNotifySettings(settings) { allowed in
+                XCTAssertEqual(allowed, !previous)
+                throw VaultError("shared group unavailable")
+            })
+            XCTAssertEqual(store.notifySettings().lockNames, previous)
+        }
+    }
+
     func testNotifyJson() throws {
         let store = try DeviceStore(dir: dir())
         XCTAssertEqual(store.notifySettings(), NotifySettings())          // defaults, no file
@@ -198,6 +212,21 @@ final class NotifyPlannerTests: XCTestCase {
         seq += 1
         let seen2 = p.onNotice(notice(NoticeKind.CANCEL, "s1", ["cancel": "seen"]), on)
         XCTAssertEqual(seen2, [.cancel(.init(key: "h1|s1")), .cancel(.init(key: "h1|bundle"))])
+    }
+
+    func testRepliesInOneThreadReplaceAndStillOpenTheirPost() {
+        seq = 0; let p = NotifyPlanner()
+        let first = notice(NoticeKind.DONE, "post-1", ["collapse": "thread-1", "excerpt": "調べました", "actor": "Owl"])
+        let shown = p.onNotice(first, on)
+        XCTAssertEqual(shown, [.post(.init(key: "h1|thread-1", kind: NoticeKind.DONE, hostId: "h1", host: "main-pc",
+                                          session: "post-1", title: "t-post-1", at: 1, attention: false,
+                                          excerpt: "調べました", actor: "Owl"))])
+        let second = notice(NoticeKind.DONE, "post-2", ["collapse": "thread-1", "excerpt": "直しました", "actor": "Owl"])
+        let replaced = p.onNotice(second, on)
+        XCTAssertEqual(replaced, [.post(.init(key: "h1|thread-1", kind: NoticeKind.DONE, hostId: "h1", host: "main-pc",
+                                             session: "post-2", title: "t-post-2", at: 2, attention: false,
+                                             excerpt: "直しました", actor: "Owl"))])
+        XCTAssertEqual(p.opened("h1", "post-2", false), [.cancel(.init(key: "h1|thread-1"))])
     }
 
     func testOpened() {

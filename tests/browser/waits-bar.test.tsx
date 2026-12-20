@@ -203,6 +203,23 @@ test('札の数と一覧は今の会話の待ちだけ。ほかの場所の行�
   bar.destroy();
 });
 
+test('件数が増えても ◆ は共通の浮く面の class を持たない', async () => {
+  const first = row('a1', 's/here', 2, 'here-1');
+  const second = row('a2', 's/here', 1, 'here-2');
+  const store = fakeStore({ current: 'here', openWaits: { items: [first], loaded: true } });
+  const { strip, bar } = mount(store, () => 's/here');
+  await settle();
+  flushSync(() => store.set({ openWaits: { items: [first, second], loaded: true } }));
+  await settle();
+  const mark = strip.querySelector<HTMLElement>('.wbar .mk');
+  expect(mark).not.toBeNull();
+  expect(mark!.classList.contains('mk-pop')).toBe(true);
+  expect(mark!.classList.contains('pop')).toBe(false);
+  expect(getComputedStyle(mark!).position).not.toBe('absolute');
+  expect(getComputedStyle(mark!).position).not.toBe('fixed');
+  bar.destroy();
+});
+
 test('今の会話に待ちが無ければ、ほかの場所に待ちがあっても札ごと出さない', async () => {
   const store = fakeStore({ current: 'quiet', openWaits: { items, waiting: items.length, loaded: true } });
   const { strip, bar } = mount(store, () => 's/quiet');

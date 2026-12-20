@@ -144,8 +144,6 @@ export default async function (t) {
   const threadWaits = [{ id: 'm1', bot: { botId: 'b_mgr', channelId: 'c_2', threadId: 'p_2', kind: 'thread' } }, ...sessions];
   t.ok('空の DM の bot が並んでも、ほかのスレッドの待ちで左のアイコン列の点を bot から立てない（スレッドの待ちは channelThreadsWaiting が立てる）',
     tabDots({ botStates: emptyDmBots.map((b) => botState(b, { sessions: threadWaits, waitingIds: new Set(['s1', 'm1']) })) }).channels === null);
-  t.ok('使用量の上限で休んでいれば休憩中。作業中・あなた待ちが先、解除の時刻を過ぎたら待機', botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 1000 }) === 'resting'
-    && botState({ ...owl, restingUntil: 2000 }, { sessions, runningIds: new Set(['s1']), now: 1000 }) === 'working' && botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 3000 }) === 'idle');
 
   const worktree = { origin: '/projects/repo' };
   const workSessions = [
@@ -1044,27 +1042,31 @@ export default async function (t) {
       settings.close();
       // 止まっている組織のクラウドの設定: 押した瞬間（人の操作）に起こし、ダイアログはすぐ開く。起きる前は読まず、起きたら最新を読む。
       // 起こさなくてよいホスト（ready）は今までどおり読んでから開く
-      for (const wakes of [true, false]) {
+      for (const target of [OWN, 'cloudazzzzzzzzzzzzzbdepnjm']) for (const wakes of [true, false]) {
         const seen = [];
         let woke = 0;
         const stoppedConnection = {
-          hostId: 'cloudazzzzzzzzzzzzzbdepnjm', kind: 'cloud', cloud: true, state: 'cloud-stopped', onState() {},
+          hostId: target, kind: 'cloud', cloud: true, state: 'cloud-stopped', onState() {},
           async wake() { woke++; if (wakes) stoppedConnection.state = 'ready'; return wakes; },
         };
         const readyConnection = { hostId: 'cloudbzzzzzzzzzzzzzjuja3bg', kind: 'cloud', cloud: true, state: 'ready', onState() {}, async wake() { woke++; return true; } };
+        const readSettings = async (hostId, op) => {
+          seen.push({ hostId, op, state: stoppedConnection.state });
+          return op === 'bots.list' ? { bots: [] } : { id: 'c-s', kind: 'channel', name: 'fresh', members: [] };
+        };
         const ui2 = setupChannels({
-          invoke: async () => ({}),
-          invokeOn: async (hostId, op) => { seen.push({ hostId, op, state: stoppedConnection.state }); return op === 'bots.list' ? { bots: [] } : { id: 'c-s', kind: 'channel', name: 'fresh', members: [] }; },
-          hostConnections: { hostConnection: id => (id === 'cloudazzzzzzzzzzzzzbdepnjm' ? stoppedConnection : id === 'cloudbzzzzzzzzzzzzzjuja3bg' ? readyConnection : null) },
+          invoke: (op, args, { hostId } = {}) => readSettings(hostId, op),
+          invokeOn: readSettings,
+          hostConnections: { hostConnection: id => (id === target ? stoppedConnection : id === 'cloudbzzzzzzzzzzzzzjuja3bg' ? readyConnection : null) },
           createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {}, navigate() {},
           side: {}, state: { sessions: [], backends: [] },
         }, { legacyEvents: false });
-        const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: 'cloudazzzzzzzzzzzzzbdepnjm' });
-        t.ok(`止まったクラウド（起こせる=${wakes}）: 設定はホストの応答を待たずに開き、起こすのは 1 回`, woke === 1 && Boolean(document.querySelector('dialog.ch-settings')));
+        const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: target });
+        t.ok(`止まったクラウド（手元=${target === OWN}、起こせる=${wakes}）: 設定はホストの応答を待たずに開き、起こすのは 1 回`, woke === 1 && Boolean(document.querySelector('dialog.ch-settings')));
         await new Promise(resolve => setTimeout(resolve, 20));
         const readAfterWake = seen.filter(call => call.op === 'channels.get' || call.op === 'bots.list');
-        t.ok(`止まったクラウド（起こせる=${wakes}）: ${wakes ? '起きてから最新のチャンネルと bot を読む（その前は読まない）' : '起きなければ読まない'}`,
-          wakes ? readAfterWake.length === 2 && readAfterWake.every(call => call.hostId === 'cloudazzzzzzzzzzzzzbdepnjm' && call.state === 'ready') : readAfterWake.length === 0,
+        t.ok(`止まったクラウド（手元=${target === OWN}、起こせる=${wakes}）: ${wakes ? '起きてから最新のチャンネルと bot を読む（その前は読まない）' : '起きなければ読まない'}`,
+          wakes ? readAfterWake.length === 2 && readAfterWake.every(call => call.hostId === target && call.state === 'ready') : readAfterWake.length === 0,
           JSON.stringify(seen));
         opened.close();
         woke = 0;

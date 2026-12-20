@@ -10,19 +10,21 @@ export type VisualizationFrameProps = {
   title?: string;
   fill?: boolean;
   conversation?: boolean;
+  /** 共通のプレビューの紙（高さとホイールの橋。web/ui/preview/html-paper.ts） */
+  preview?: boolean;
   bundle?: { hash?: string; entry?: string } | null;
 };
 
-export function VisualizationFrame({ content, title, fill, conversation, bundle, frameRef: providedRef }: VisualizationFrameProps) {
+export function VisualizationFrame({ content, title, fill, conversation, preview, bundle, frameRef: providedRef }: VisualizationFrameProps) {
   const localRef = useRef<HTMLIFrameElement>(null);
   const frameRef = providedRef ?? localRef;
   const { hash, entry } = bundle ?? {};
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    loadVisualizationFrame(frame, content, { conversation, bundle: { hash, entry } });
+    loadVisualizationFrame(frame, content, { conversation, preview, bundle: { hash, entry } });
     return () => releaseConfirmedPreview(frame);
-  }, [content, conversation, hash, entry, frameRef]);
+  }, [content, conversation, preview, hash, entry, frameRef]);
   const unavailable = visualizationUnavailableNotice();
   if (unavailable !== null) return <p>{unavailable}</p>;
   return <iframe ref={frameRef} className={fill ? 'visualize-frame visualize-fill' : 'visualize-frame'}

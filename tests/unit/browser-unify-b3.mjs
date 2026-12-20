@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createFilePageRouter, pageRequestOf, framePoint, MERMAID_SOURCE_MAX } from '../../web/page-frame.mjs';
+import { pageLinkOf } from '../../web/page-request.mjs';
 import { fileMenuItems } from '../../web/file-actions.mjs';
 import { linkMenuItems, statusParts } from '../../web/link-menu.mjs';
 import { configureIsolatedOrigin, isolatedVisualizationUrl, configureVisualizationTabs, openVisualizationTab, visualizationBundleNotice } from '../../web/visualize-frame.mjs';
@@ -21,6 +22,21 @@ export default async function(t) {
   assert.equal(of({ ...mermaid, source:{ text:'graph' } }), null);
   assert.equal(of({ ...mermaid, requestId:undefined }), null);
   t.ok('Mermaid の頼みは、上限までの文字の原文と結果の返し先があるものだけ通す', true);
+  // プレビューの窓の中のページのリンク（pleiad:page-open）: 同じ origin で、そのタブの会話のページだけへ移る
+  const origin = 'http://localhost:8123';
+  const link = (url, sessionId = 's1') => pageLinkOf({ type:'pleiad:page-open', sessionId, url, newTab:false }, 's1', origin);
+  assert.equal(link(`${origin}/_pleiad/s/s1/file?path=%2FUsers%2Fa%2Fnote.md`), `${origin}/_pleiad/s/s1/file?path=%2FUsers%2Fa%2Fnote.md`);
+  assert.equal(link('/_pleiad/s/s1/dir?path=D%3A%5Cwork'), `${origin}/_pleiad/s/s1/dir?path=D%3A%5Cwork`);
+  assert.equal(link(`${origin}/_pleiad/s/s2/file?path=x`), null);              // ほかの会話のページ
+  assert.equal(link(`${origin}/_pleiad/s/s1/file?path=x`, 's2'), null);        // 言い分の会話がタブの会話と違う
+  assert.equal(link(`${origin}/_pleiad/s/s1/../s2/file?path=x`), null);        // 登って別の会話へ
+  assert.equal(link('http://localhost:9999/_pleiad/s/s1/file?path=x'), null);   // 別の origin
+  assert.equal(link(`http://u:p@localhost:8123/_pleiad/s/s1/file?path=x`), null);
+  assert.equal(link(`${origin}/api/sessions`), null);
+  assert.equal(link(42), null);
+  assert.equal(pageLinkOf({ type:'pleiad:page-request', sessionId:'s1', url:`${origin}/_pleiad/s/s1/file` }, 's1', origin), null);
+  assert.equal(pageLinkOf({ type:'pleiad:page-open', sessionId:'', url:`${origin}/_pleiad/s//file` }, '', origin), null);
+  t.ok('窓の中のページのリンクは、同じ origin のそのタブの会話のページだけ通す', true);
   let connected = false;
   const opened = [], focused = [], flashed = [], iframe = [];
   let existing = [];

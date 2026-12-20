@@ -540,6 +540,8 @@ function fiveHour(windows, now) {
 }
 
 const SOFT_REASONS = new Set(['quota_high', 'pace_high', 'pace_unknown', 'usage_unknown', 'usage_stale']);
+/** 上限で断られた枠の記録（後回しにだけ使う）。ログイン切れ・モデルの断りなどほかの理由は候補から外す */
+const LIMIT_HELD = new Set(['recently_limited', 'retry_waiting']);
 const selectable = verdict => SOFT_REASONS.has(verdict.reason)
   ? { ...verdict, ok: true, deferred: true } : verdict;
 const maxUsage = (windows, now) => Math.max(...(windows ?? []).filter(w => w.minutes !== 300).map(w => usedNow(w, now)).filter(v => v != null), 0);
@@ -568,7 +570,8 @@ export function sameIdentity(a, b) {
  * 候補はアカウント 1 つの単位。アカウントを登録したエージェントでは、候補のアカウント（`@` が無ければログイン中）の行だけを見て、
  * 使えなくてもほかのアカウントへは落とさない（route が次の候補へ進む）
  * blocked(backend, model, account) は、上限で再試行を待っている・上限で止まったばかりの枠。
- *   { reason: 'retry_waiting' | 'recently_limited', until? }（until は戻る見込みの時刻 ms）を返せば、その枠は使えない
+ *   { reason: 'retry_waiting' | 'recently_limited', until? }（until は戻る見込みの時刻 ms）を返せば、その枠は後回し（ok: true, deferred: true, held: true）。
+ *   候補からは外さない（記録の無い候補を先に試し、全部に記録があれば最初の候補へ送る）
  */
 export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false }) {
   const parsed = parseCandidate(candidate, { allowDefault: true });
@@ -576,18 +579,21 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
   // 使用率の窓だけ既定のモデル名を解決する。上限の記録・解除は実行時の指定（既定なら空）で行う。
   const modelForUsage = parsed ? usageModel(entry, parsed) : null;
   if (limitsOnly && parsed && !parsed.endpoint) {
+    // 使用量のメーターでは候補を外さない（100% でも送って、実際に断られたら失敗にする）
     const account = parsed.account ?? (entry?.accountable || Array.isArray(entry?.accounts) ? '' : null);
     const row = Array.isArray(entry?.accounts) ? entry.accounts.find(a => a.account === account) : entry;
-    const held = blocked(parsed.backend, parsed.model, account);
-    if (held) return { ok: false, ...held, account };
     const checkedAt = row && Object.hasOwn(row, 'checkedAt') ? row.checkedAt : entry?.checkedAt;
     const accountLabel = row?.label ?? null;
+    // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（上限で断られた記録とは違い、後回しにもせず候補から外す）
+    if (row?.loginExpired) return { ok: false, reason: 'login_expired', account, accountLabel, checkedAt };
     const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, modelForUsage, row ? row.windows : entry?.windows);
-    const limited = checkedAt != null && now - checkedAt <= STALE_MS && windows.find(w => usedNow(w, now) >= 100);
-    if (limited) return { ok: false, reason: 'quota_high', window: brief(limited, usedNow(limited, now)), account, accountLabel, checkedAt };
+    const briefWindows = windows.map(w => brief(w, usedNow(w, now)));
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
       return { ok: false, reason: 'unavailable', detail: entry?.available === false ? 'not_installed' : row ? 'no_token' : 'no_account', account, accountLabel, checkedAt };
-    return { ok: true, account, accountLabel, checkedAt, windows: windows.map(w => brief(w, usedNow(w, now))) };
+    const held = blocked(parsed.backend, parsed.model, account);
+    if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account, accountLabel, checkedAt, windows: briefWindows };
+    if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account, accountLabel, checkedAt };
+    return { ok: true, account, accountLabel, checkedAt, windows: briefWindows };
   }
   // 互換の接続先の候補は公式の使用量を使わない。使用量をまだ一度も取っていない（取り置きが空）ときも接続先の状態で決める。
   // 止めるのは、エージェントが入っていない・無効と分かっているときだけ
@@ -607,15 +613,17 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
   // 登録が無い（または持てない）エージェントに、アカウントを書いた候補
   if (parsed.account) return { ok: false, reason: 'unavailable', detail: 'no_account', account: parsed.account, accountLabel: null, checkedAt };
   const staleReason = checkedAt == null ? 'usage_unknown' : now - checkedAt > STALE_MS ? 'usage_stale' : null;
-  const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
-  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
   const free = isFree(entry, parsed.model);
   const windows = free ? [] : windowsFor(parsed.backend, modelForUsage, entry.windows);
+  const briefWindows = windows.map(w => brief(w, usedNow(w, now)));
+  const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}), windows: briefWindows };
+  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
   const check = free ? { ok: true } : selectable(staleReason ? { ok: false, reason: staleReason } : judgeWindows(windows, policy));
   // アカウントを持てるエージェントは、登録が無ければログイン中のアカウント（''）。持てないエージェントは null
   return { ...check, account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}),
     ...(check.deferred ? { avoidPercent: settings.avoidPercent, maxUsed: maxUsage(windows, now), weeklyRate: weeklyPace(windows, now) } : {}),
-    ...(check.ok ? { windows: windows.map(w => brief(w, usedNow(w, now))) } : {}) };
+    ...(check.ok ? { windows: briefWindows } : {}) };
 }
 
 /**
@@ -628,8 +636,8 @@ function endpointOf(parsed, endpoints) {
 }
 /**
  * 互換の接続先の候補。使用量は読めないので、使用量では後回しにしない（使える）。
- * 飛ばすのは、登録に無い・別のエージェントの接続先（no_endpoint）、確認に失敗した（check_failed）、キーを読めない（key_unreadable）、
- * 直近に 429 を返した（blocked の枠のアカウントは endpoint:<id>）ときだけ
+ * 外すのは、登録に無い・別のエージェントの接続先（no_endpoint）、確認に失敗した（check_failed）、キーを読めない（key_unreadable）ときだけ。
+ * 直近に 429 を返した（blocked の枠のアカウントは endpoint:<id>）ときは後回し（deferred・held）で、候補からは外さない
  */
 function checkEndpoint(parsed, { endpoints, blocked }) {
   const base = { ...endpointOf(parsed, endpoints), checkedAt: null };
@@ -637,6 +645,7 @@ function checkEndpoint(parsed, { endpoints, blocked }) {
   if (!row) return { ok: false, reason: 'unavailable', detail: 'no_endpoint', ...base };
   if (row.state === 'check_failed' || row.state === 'key_unreadable') return { ok: false, reason: 'unavailable', detail: row.state, ...base };
   const held = blocked(parsed.backend, parsed.model, endpointSlot(parsed.endpoint));
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), ...base };
   if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), ...base };
   return { ok: true, ...base };
 }
@@ -645,13 +654,18 @@ export const endpointSlot = id => `endpoint:${id}`;
 
 /** 登録したアカウントの 1 行を見る（checkCandidate・pickAccount）。行ごとの取得時刻が古ければ、枠より先にそれで後回しにする */
 function assessRow(backend, model, row, { modelForUsage, checkedAt, policy, settings, now, blocked, free = false }) {
+  // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない
+  if (row.loginExpired) return { ok: false, reason: 'login_expired', checkedAt };
   if (!row.runnable) return { ok: false, reason: 'unavailable', detail: 'no_token', checkedAt };
-  const held = blocked(backend, model, row.account);
-  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt };
-  if (free) return { ok: true, free: true, checkedAt: Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt, maxUsed: 0, weeklyRate: 0, windows: [] };
-  const windows = windowsFor(backend, modelForUsage, row.windows);
-  const verdict = judgeWindows(windows, policy);
   const rowAt = Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt;
+  const windows = free ? [] : windowsFor(backend, modelForUsage, row.windows);
+  const held = blocked(backend, model, row.account);
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt: rowAt,
+    ...(free ? { free: true } : {}), maxUsed: free ? 0 : maxUsage(windows, now), weeklyRate: free ? 0 : weeklyPace(windows, now),
+    windows: windows.map(w => brief(w, usedNow(w, now))) };
+  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt: rowAt };
+  if (free) return { ok: true, free: true, checkedAt: rowAt, maxUsed: 0, weeklyRate: 0, windows: [] };
+  const verdict = judgeWindows(windows, policy);
   const rowStale = rowAt == null ? 'usage_unknown' : now - rowAt > STALE_MS ? 'usage_stale' : null;
   const check = selectable(rowStale ? { ok: false, reason: rowStale } : verdict);
   // 比べる値（pressure）は元の枠から出しておく（返す windows はリセット時刻を落とした短い形）
@@ -671,13 +685,20 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   const entry = usage?.[backend];
   if (!entry?.available || !Array.isArray(entry.accounts)) return list[0];
   const policy = { now, avoidPercent: settings.avoidPercent, paceLimit: settings.paceLimit };
+  // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（どれも使えなくても、そちらへは落とさない）
+  const expired = account => Boolean(entry.accounts.find(a => a.account === account)?.loginExpired);
   const rows = list.map((account, i) => {
     const row = entry.accounts.find(a => a.account === account);
     const rowModel = model ?? entry.defaultModels?.[account] ?? null;
     return { account, i, check: row ? assessRow(backend, model, row, { modelForUsage: rowModel, checkedAt: entry.checkedAt ?? null, policy, settings, now, blocked, free: isFree(entry, model) }) : { ok: false } };
   }).filter(r => r.check.ok);
-  rows.sort((a, b) => Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i);
-  return rows[0]?.account ?? list[0];
+  rows.sort((a, b) => {
+    const held = Number(Boolean(a.check.held)) - Number(Boolean(b.check.held));
+    if (held) return held;
+    if (a.check.held) return a.i - b.i;   // 全部に記録があれば元の順の先頭
+    return Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i;
+  });
+  return rows[0]?.account ?? list.find(account => !expired(account)) ?? null;
 }
 
 /** 振り分けの記録（pleiad_delegate の返り値の routing。タスクと子会話のメタデータにも同じ形で残す） */
@@ -798,7 +819,8 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, di
       const parsed = parseCandidate(candidate, { allowDefault: true });
       const assessed = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly });
       const check = Object.hasOwn(rejected, candidate) ? { ok: false, reason: rejected[candidate], checkedAt: assessed.checkedAt,
-        account: assessed.account, accountLabel: assessed.accountLabel ?? null, ...endpointFields(assessed) } : assessed;
+        account: assessed.account, accountLabel: assessed.accountLabel ?? null, ...endpointFields(assessed),
+        ...(assessed.until ? { until: assessed.until } : {}) } : assessed;
       if (check.checkedAt != null) seen.push(check.checkedAt);
       if (check.ok && !check.deferred) return { tier, backend: parsed.backend, model: parsed.model, ...check };
       if (check.deferred) localSoft.push({ tier, candidate, check });
@@ -816,22 +838,36 @@ export function routeFromLevel({ kind = null, judged = {}, difficulty = null, di
     return null;
   };
   const pickSoft = rows => {
-    rows.sort((a, b) => pressure(a.check, b.check, now));
-    const { tier, candidate, check } = rows[0];
+    // 断られた枠の記録がある候補（held）は後回し。記録の無い候補を先に試し、全部に記録があれば渡された順（段の順の先頭）に送る
+    const open = rows.filter(r => !r.check.held);
+    const pool = open.length ? open : rows;
+    if (open.length) pool.sort((a, b) => pressure(a.check, b.check, now));
+    const { tier, candidate, check } = pool[0];
     const at = skipped.findIndex(s => s.tier === tier && s.candidate === candidate);
     if (at >= 0) skipped.splice(at, 1);
     const { backend, model } = parseCandidate(candidate, { allowDefault: true });
     return { tier, backend, model, ...check };
   };
+  const pickOpenSoft = () => {
+    const open = soft.filter(s => !s.check.held);
+    if (!open.length) return null;
+    return pickSoft(open.filter(s => s.tier === open[0].tier));
+  };
   for (const tier of order.slice(index)) {
     const target = inspect(tier, false);
     if (target) return { ok: true, routing: routing(target) };
   }
-  if (soft.length) return { ok: true, routing: routing(pickSoft(soft.filter(s => s.tier === soft[0].tier))) };
+  const openSoft = pickOpenSoft();
+  if (openSoft) return { ok: true, routing: routing(openSoft) };
+  // 上の段に断られた記録のある候補しか無い: 下の段に記録の無い候補があれば先に試す。
+  // 下の段の後回しの候補（quota_high など）は、今までどおりその段で選ぶ（さらに下の段へは降りない）
   for (const tier of order.slice(0, index).reverse()) {
-    const target = inspect(tier, true);
+    const before = soft.length;
+    const target = inspect(tier, false);
     if (target) return { ok: true, routing: routing(target) };
+    if (soft.slice(before).some(s => !s.check.held)) return { ok: true, routing: routing(pickOpenSoft()) };
   }
+  if (soft.length) return { ok: true, routing: routing(pickSoft(soft.filter(s => s.tier === soft[0].tier))) };
   return { ok: false, routing: routing(null) };
 }
 
@@ -857,7 +893,7 @@ export function candidateStates({ settings, usage, now = Date.now(), blocked, en
     if (parsed?.endpoint) {
       return { candidate, backend: parsed.backend, model: parsed.model, account: null, endpoint: parsed.endpoint, endpointLabel: check.endpointLabel ?? null,
         tiers: order.filter(level => (settings.tiers[level] ?? []).includes(candidate)),
-        usable: check.ok, deferred: false, reason: check.reason ?? null, ...(check.detail ? { detail: check.detail } : {}),
+        usable: check.ok, deferred: Boolean(check.deferred), reason: check.reason ?? null, ...(check.detail ? { detail: check.detail } : {}),
         ...(check.until ? { until: new Date(check.until).toISOString() } : {}), checkedAt: null, windows: [] };
     }
     const entry = parsed ? usage?.[parsed.backend] : null;

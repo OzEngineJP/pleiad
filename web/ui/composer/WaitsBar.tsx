@@ -125,7 +125,7 @@ function Chip({ count, open, listId, onToggle, onOpenFirst, chipRef }: {
   return <Button ref={chipRef} className="strip-chip wbar" aria-haspopup="dialog" aria-expanded={open} aria-controls={listId}
     onClick={onToggle}
     onKeyDown={(e) => { if (e.key === 'ArrowUp' && !open) { e.preventDefault(); onOpenFirst(); } }}>
-    <span key={rolling && roll.grew ? `p${roll.n}` : 'mk'} className={`mk${rolling && roll.grew ? ' pop' : ''}`} aria-hidden="true">◆</span>
+    <span key={rolling && roll.grew ? `p${roll.n}` : 'mk'} className={`mk${rolling && roll.grew ? ' mk-pop' : ''}`} aria-hidden="true">◆</span>
     <span className="wbar-t">{before}{at >= 0 ? <span className="wn">{rolling
       ? <><span key={`o${roll.n}`} className="old" aria-hidden="true">{roll.from}</span><span key={`n${roll.n}`} className="new">{count}</span></>
       : <span>{count}</span>}</span> : null}{after}</span>

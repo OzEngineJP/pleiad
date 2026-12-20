@@ -15,7 +15,7 @@ const rule = require('../web/preview-tab-rule.mjs');
 const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
-const { pageRequestOf } = require('../web/page-request.mjs');
+const { pageRequestOf, framePoint } = require('../web/page-request.mjs');
 const MENU_ITEMS_MAX = 24, TEXT_MAX = 200, REPLY_MAX = 65536;
 const text = value => typeof value === 'string' && value.length <= TEXT_MAX;
 
@@ -53,7 +53,79 @@ function pageReply(message, entry) {
   return null;
 }
 
-// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は主の画面が中継する（主の画面だけがサーバーにつながっている） ----
+// ---- つなぎ先の画面（リモートの窓）から窓へ入れるタブ ----
+// つなぎ先の画面の HTML・JS はそのホストが配るもの。乗っ取られても、手元で開けるのは「そのホストの画面で見られるもの」だけにする
+const MARK_HOST = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
+const PAGE_PATH = /^\/_pleiad\/s\/([^/]+)\/[^/]+$/;
+const URL_MAX = 4096;
+const validPort = p => Number.isInteger(p) && p > 0 && p <= 65535;
+
+/** 読み取り専用ページ（/_pleiad/s/<会話>/<ページ>）の会話の印。ページの URL でなければ null */
+function pageSessionOf(url) {
+  try {
+    const match = PAGE_PATH.exec(new URL(url).pathname);
+    const sessionId = match ? decodeURIComponent(match[1]) : null;
+    return sessionId && rule.SESSION_ID.test(sessionId) ? sessionId : null;
+  } catch { return null; }
+}
+
+/**
+ * つなぎ先の画面から窓へ入れてよいタブ（通さないものは null）。WebContentsView（kind: 'view'）にして、そのホストの partition で読む。
+ * 行き先は、そのホストのリモートのプロキシの origin（ファイルのページ）と、そのホストの隔離のポート（HTML・可視化。localhost と <印>.localhost）だけ。
+ * hostId・origin・隔離のポート・partition は main が持つその窓の登録の値（ctx）で、画面が言う hostId・partition・ports・会話は使わない。
+ * 画面が組んだ view は通さない。AI のブラウザーのタブ（chrome）は映像のタブとして通す。URL は見出しに出すだけで読み込まず、
+ * 映像と入力はそのタブを開いたつなぎ先の画面が中継する（preview-windows.cjs が持ち主の印を付け、その画面とだけやり取りする）。
+ * タブの印（id）は main が付ける（画面の言う id は使わない）
+ * @param {any} raw
+ * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string }} ctx
+ */
+function remoteTab(raw, ctx) {
+  if (!raw || typeof raw !== 'object' || (raw.kind != null && raw.kind !== 'frame' && raw.kind !== 'chrome')) return null;
+  const { hostId, origin, isolatedPort = null, partition } = ctx ?? {};
+  if (typeof hostId !== 'string' || !hostId || typeof origin !== 'string' || !origin || !rule.PARTITION.test(String(partition))) return null;
+  if (raw.kind === 'chrome') {
+    const tab = rule.sanitizeTab(raw, { allowView: false, allowChrome: true });
+    return tab ? { ...tab, id: null } : null;
+  }
+  const url = typeof raw.url === 'string' ? raw.url : '';
+  if (!/^https?:\/\//i.test(url) || url.length > URL_MAX) return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.username || u.password) return null;
+  const own = u.origin === origin;
+  const isolated = !own && validPort(isolatedPort) && u.protocol === 'http:'
+    && (u.hostname === 'localhost' || MARK_HOST.test(u.hostname)) && Number(u.port || 80) === isolatedPort;
+  if (!own && !isolated) return null;
+  const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
+  // sessionId（ページの頼みを渡す会話）は URL から main が取る。panelSession は右パネルへ戻すときに同じ画面へ返すだけの印（行き先の判断には使わない）
+  const panelSession = typeof raw.sessionId === 'string' && rule.SESSION_ID.test(raw.sessionId) ? raw.sessionId : null;
+  return { id: null, kind: 'view', url: u.href, title, partition, hostId, sessionId: own ? pageSessionOf(u.href) : null, panelSession };
+}
+
+/**
+ * 窓の view（つなぎ先のファイルのページ）からの頼み。ページの bridge（web/pages/bridge.mjs の pleiadPage）が送る JSON の文字。
+ * 会話はページの今の URL（main が見る送り元のフレーム）から取り、右パネルと同じ pageRequestOf で検査する。
+ * file-menu の点は、窓の中の view の位置（pane）を足して窓の座標へ直す
+ * @returns {{ kind: 'request', tabId: string, sessionId: string, request: object } | null}
+ */
+function viewPageRequest(raw, { tabId, url, pane }) {
+  const sessionId = pageSessionOf(url);
+  if (!sessionId || typeof raw !== 'string' || raw.length > REPLY_MAX) return null;
+  let message;
+  try { message = JSON.parse(raw); } catch { return null; }
+  const request = pageRequestOf({ type: 'pleiad:page-request', request: message }, sessionId);
+  if (!request) return null;
+  const box = pane && [pane.x, pane.y, pane.width, pane.height].every(Number.isFinite)
+    ? { left: pane.x, top: pane.y, width: pane.width, height: pane.height } : { left: 0, top: 0, width: 0, height: 0 };
+  return { kind: 'request', tabId, sessionId, request: framePoint(request, box) };
+}
+
+/** つなぎ先の画面の返事を、view のページの bridge が待つ形（pleiad:page-result の detail）へ */
+function viewResult(reply) {
+  return reply.ok ? { requestId: reply.requestId, ok: true, result: reply.result ?? null } : { requestId: reply.requestId, ok: false, error: reply.error };
+}
+
+// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、そのタブを開いた画面（主の画面か、つなぎ先の画面）が中継する（その画面がそのサーバーにつながっている） ----
 const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
@@ -66,7 +138,7 @@ const sizeOf = value => {
 // 映像の 1 枚（data が数 MB の文字列）は毎コマ届く。data を除いた形を JSON にして長さを足し、data 本体は写さない
 const messageSize = message => typeof message.data === 'string' ? sizeOf({ ...message, data: '' }) + message.data.length : sizeOf(message);
 
-/** 窓 → 主の画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+/** 窓 → タブを開いた画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
 function chromeRequest(message, entry) {
   const tab = (entry?.tabs ?? []).find(t => t.id === message?.tabId);
   if (!tab || tab.kind !== 'chrome' || !CHROME_METHODS.has(message?.method)) return null;
@@ -76,7 +148,7 @@ function chromeRequest(message, entry) {
   return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
 }
 
-/** 主の画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
+/** タブを開いた画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
 function chromeMessage(message) {
   if (!plain(message) || !CHROME_MESSAGES.has(message.type) || messageSize(message) > CHROME_MESSAGE_MAX) return null;
   return message;
@@ -134,6 +206,11 @@ function spawnBounds(point, size, area) {
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
+/** ピンの窓を主の窓の子（setParentWindow）にするか。Mac は子にしない: 子の窓（NSWindow の child window）は、
+ *  「ディスプレイごとに個別の操作スペース」（Mac の既定で入）のとき、別の画面へ動かすと消える（JavaFX の JDK-8252373 と同じ）。
+ *  Mac では代わりに、主の窓が前に来たらピンの窓をその上へ戻す（preview-windows.cjs の mainFocused） */
+const pinsAsChild = platform => platform !== 'darwin';
+
 /** 窓を動かしている間の判定。Windows は `moved` が離した合図、Mac は一定時間止まったら離した */
 function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
   let moving = false, last = 0;
@@ -158,6 +235,6 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
-  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab, pageMessage, pageReply,
-  chromeRequest, chromeMessage,
+  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
+  chromeRequest, chromeMessage, remoteTab, pageSessionOf, viewPageRequest, viewResult,
 };

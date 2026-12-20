@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
-  MAIN_INTEGRATION_PATH,
   MAX_RUN_ATTEMPTS,
   RUNNER_ACQUISITION_MESSAGE,
   WORKFLOW_PATH,
@@ -14,6 +13,7 @@ import {
   isRunnerCapacityJob,
   loadDispatchedRun,
   retryRunnerCapacityFailures,
+  shouldRearmGate,
   summaryMarkdown,
 } from '../../scripts/retry-runner-capacity.mjs';
 
@@ -117,30 +117,41 @@ export default async function (t) {
       JSON.stringify({ result, posts: api.posts }));
   }
 
-  // ---- main に入った後の全統合試験（Main integration）も対象。ほかの workflow は対象外
+  // ---- 対象は Evaluation release だけ。ほかの workflow は対象外
   {
-    const arm = job({ name: 'test (linux)' });
-    const mainRun = run({ path: MAIN_INTEGRATION_PATH });
-    const api = fakeApi({ currentRun: mainRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
-    const result = await invoke(api, mainRun);
-    t.ok('Main integration の実行機不足だけの失敗もやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
+    const arm = job({ name: 'windows' });
+    const releaseRun = run();
+    const api = fakeApi({ currentRun: releaseRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const result = await invoke(api, releaseRun);
+    t.ok('Evaluation release の実行機不足だけの失敗はやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
     const other = await invoke(fakeApi(), run({ path: '.github/workflows/test.yml' }));
     t.ok('ほかの workflow の run はやり直さない', other.outcome === 'skipped' && other.reason === 'workflow-path', JSON.stringify(other));
   }
 
-  // ---- 実行機不足だけ: やり直す
+  // ---- 実行機不足だけ: やり直す（実際の mac arm64 待ち切れ + windows / mac x64 / retry 成功 + notice 併記の形を含む）
   {
     const arm = job();
     const api = fakeApi({
       jobs: [
         job({ id: 1, name: 'plan', conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{ name: 'x' }] }),
+        job({ id: 2, name: 'source', conclusion: 'success', runner_name: 'GitHub Actions 2', steps: [{ name: 'x' }] }),
+        job({ id: 3, name: 'windows', conclusion: 'success', runner_name: 'GitHub Actions 3', steps: [{ name: 'x' }] }),
+        job({ id: 4, name: 'mac (x64)', conclusion: 'success', runner_name: 'GitHub Actions 4', steps: [{ name: 'x' }] }),
         arm,
-        job({ id: 3, name: 'publish', conclusion: 'skipped', runner_name: null }),
+        job({ id: 5, name: 'integration', conclusion: 'skipped', runner_name: null }),
+        job({ id: 6, name: 'publish', conclusion: 'skipped', runner_name: null }),
+        job({ id: 7, name: 'plus-app-release', conclusion: 'skipped', runner_name: null }),
+        job({ id: 8, name: 'site-rebuild', conclusion: 'skipped', runner_name: null }),
+        job({ id: 9, name: 'rearm', conclusion: 'skipped', runner_name: null }),
+        job({ id: 10, name: 'retry', conclusion: 'success', runner_name: 'GitHub Actions 10', steps: [{ name: 'Ask evaluation-release-retry to inspect this run' }] }),
       ],
-      annotations: new Map([[arm.id, [capacityAnnotation()]]]),
+      annotations: new Map([[arm.id, [
+        capacityAnnotation(),
+        annotation('Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.', 'notice'),
+      ]]]),
     });
     const result = await invoke(api);
-    t.ok('実行機不足だけの run は rerun-failed-jobs を呼ぶ',
+    t.ok('実行機不足だけの run は rerun-failed-jobs を呼ぶ（notice 併記・windows/mac x64/retry 成功・他 skipped の実形でも拾う）',
       result.outcome === 'rerun'
       && result.capacityJobs.length === 1
       && api.posts.length === 1
@@ -150,6 +161,19 @@ export default async function (t) {
     t.ok('まとめに、なぜどの job をやり直したかを残す',
       summary.includes('mac (arm64)') && summary.includes('hosted runner') && summary.includes('やり直し'),
       summary);
+  }
+
+  // ---- bot 自動先行版をやり直さずに終えるときだけ gate を起こし直す
+  {
+    const botRun = run({ actor: { login: 'github-actions[bot]' } });
+    const humanRun = run({ actor: { login: 'tekalu1' } });
+    t.ok('bot の自動先行版がやり直し無しで完了したときだけ shouldRearmGate が true（やり直し開始・人の実行・未完了は false）',
+      shouldRearmGate({ triggerRun: botRun, result: { outcome: 'skipped' } }) === true
+      && shouldRearmGate({ triggerRun: botRun, result: { outcome: 'rerun' } }) === false
+      && shouldRearmGate({ triggerRun: humanRun, result: { outcome: 'skipped' } }) === false
+      && shouldRearmGate({ triggerRun: { ...botRun, status: 'in_progress' }, result: { outcome: 'skipped' } }) === false
+      && shouldRearmGate({ triggerRun: { ...botRun, head_branch: 'other' }, result: { outcome: 'skipped' } }) === false
+      && shouldRearmGate({ triggerRun: null, result: { outcome: 'skipped' } }) === false);
   }
 
   // ---- run conclusion が cancelled でも、job annotations が実行機不足だけなら対象にする
@@ -295,11 +319,11 @@ export default async function (t) {
   {
     const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release-retry.yml'), 'utf8');
     const wf = parse(text);
-    t.ok('Evaluation release と Main integration の completed を受ける（branch で絞らずタグの run も対象）。bot の dispatch の run 向けに workflow_dispatch（run_id・run_attempt）も受ける',
+    t.ok('Evaluation release の completed を受ける（branch で絞らずタグの run も対象）。bot の dispatch の run 向けに workflow_dispatch（run_id・run_attempt）も受ける',
       Object.keys(wf.on).sort().join(',') === 'workflow_dispatch,workflow_run'
       && wf.on.workflow_dispatch.inputs?.run_id?.required === true
       && wf.on.workflow_dispatch.inputs?.run_attempt?.required === true
-      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release', 'Main integration'])
+      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release'])
       && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
       && wf.on.workflow_run.branches === undefined,
       JSON.stringify(wf.on));
@@ -321,30 +345,40 @@ export default async function (t) {
       checkout?.with?.ref === '${{ github.event.repository.default_branch }}' && checkout?.with?.['persist-credentials'] === false,
       JSON.stringify(checkout));
     const step = wf.jobs[jobId].steps.find((s) => s.run === 'node scripts/retry-runner-capacity.mjs');
+    const rearmStep = wf.jobs[jobId].steps.find((s) => typeof s.run === 'string' && s.run.includes('evaluation-release-gate.yml'));
     t.ok('起こした run の payload（または dispatch の run_id・run_attempt）と github.token だけを渡す',
-      step?.env?.WORKFLOW_RUN_JSON === "${{ github.event_name == 'workflow_run' && toJSON(github.event.workflow_run) || '' }}"
+      step?.id === 'retry'
+      && step?.env?.WORKFLOW_RUN_JSON === "${{ github.event_name == 'workflow_run' && toJSON(github.event.workflow_run) || '' }}"
       && step?.env?.RETRY_RUN_ID === '${{ inputs.run_id }}'
       && step?.env?.RETRY_RUN_ATTEMPT === '${{ inputs.run_attempt }}'
       && step?.env?.GH_TOKEN === '${{ github.token }}' && !('secrets' in (wf.jobs[jobId] ?? {})),
       JSON.stringify(step?.env));
+    t.ok('bot の自動先行版をやり直さずに終えるときは、PLEIAD_AUTO_BETA が off でなければ Evaluation release gate を起こし直す',
+      rearmStep?.if === "steps.retry.outputs.rearm_gate == 'true' && vars.PLEIAD_AUTO_BETA != 'off'"
+      && rearmStep?.env?.GH_TOKEN === '${{ github.token }}'
+      && rearmStep?.run === 'gh workflow run evaluation-release-gate.yml --repo "$GITHUB_REPOSITORY" --ref main',
+      JSON.stringify(rearmStep));
     t.ok('workflow_dispatch でも job が走る（workflow_run の conclusion の条件は workflow_run のときだけ）',
       String(wf.jobs[jobId].if).includes("github.event_name == 'workflow_dispatch'")
       && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'failure'")
       && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'cancelled'"),
       String(wf.jobs[jobId].if));
-    // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。両 workflow の最後の job が、代わりに retry を dispatch で起こす。
-    for (const file of ['evaluation-release.yml', 'main-integration.yml']) {
+    // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。Evaluation release の最後の job が、代わりに retry を dispatch で起こす。
+    // mac の片方の取り消しが一覧に現れなくても、公開が見送られれば検査する。
+    for (const file of ['evaluation-release.yml']) {
       const source = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
       const retry = source.jobs?.retry;
       const others = Object.keys(source.jobs).filter((id) => id !== 'retry' && id !== 'rearm');
       const step = retry?.steps?.find((s) => typeof s.run === 'string' && s.run.includes('evaluation-release-retry.yml'));
-      t.ok(`${file}: 最後の retry job が、全 job を待ち、失敗・取り消しがあるときだけ retry を run_id・run_attempt 付きで dispatch する`,
+      t.ok(`${file}: 最後の retry job が、全本編 job を待ち、cancelled の job だけのときも always() で起動して retry を run_id・run_attempt 付きで dispatch する`,
         retry
         && others.every((id) => retry.needs.includes(id))
         && retry.needs.length === others.length
-        && String(retry.if).includes('!cancelled()')
+        && String(retry.if).includes('always()')
+        && !String(retry.if).includes('!cancelled()')
+        && String(retry.if).includes("github.event_name == 'workflow_dispatch'")
         && String(retry.if).includes("github.actor == 'github-actions[bot]'")
-        && String(retry.if).includes("contains(needs.*.result, 'failure')")
+        && String(retry.if).includes("&& (needs.publish.result != 'success' || contains(needs.*.result, 'failure')")
         && String(retry.if).includes("contains(needs.*.result, 'cancelled')")
         && step?.run.includes('gh workflow run evaluation-release-retry.yml')
         && step.run.includes('--ref main')

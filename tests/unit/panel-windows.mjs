@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 
 export const name = 'panel-windows';
 export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
@@ -82,7 +82,7 @@ export default async function(t) {
   assert.ok(calls.includes('picked'), '選ぶと元の処理が走る');
   t.ok('窓の中のページの頼み: 検査・返事・メニューの経路', true);
 
-  // ---- つなぎ先の画面（リモート）: 窓は開けない。押しても何も起きないことは無く、理由が出る ----
+  // ---- つなぎ先の画面（リモート）: 窓の口が無ければ窓は開けず、押すと理由が出る。窓の口があれば［窓で開く］で開ける ----
   const fakeEl = () => ({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {}, dataset: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: v }; }, append() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 }) });
   const savedDocument = globalThis.document;
   const savedWindow = globalThis.window;
@@ -94,15 +94,49 @@ export default async function(t) {
       release: async () => {}, receive: async () => {}, notify: text => notes.push(text),
       host: { screenX: 0, screenY: 0, addEventListener() {}, removeEventListener() {}, open: () => { throw new Error('remote screens must not call window.open'); }, ...hostExtra }, ...extra,
     });
-    for (const hostExtra of [{ plyRemote: {} }, { pleiadRemote: {} }]) {
+    // 窓の口（previewWindows）を渡さない古い PC 版のつなぎ先の画面
+    for (const hostExtra of [{ plyRemote: {} }, { pleiadRemote: {} }, { pleiadRemote: {}, pleiadDesktop: {} }]) {
       const notes = [];
       const panel = make(hostExtra, notes);
       assert.equal(panel.available(), false, '窓は開けない');
+      assert.equal(panel.desktop(), false);
       assert.equal(panel.button.attrs['aria-disabled'], 'true'); assert.match(panel.button.title, /openWindowRemote|開けません|can't be opened/);
       assert.equal(await panel.openCurrent(), false);
       assert.equal(notes.length, 1, '押すと理由が出る（何も起きない押下は無い）');
       assert.match(notes[0], /openWindowRemote|開けません|can't be opened/);
       panel.dispose();
+    }
+    // PC 版のつなぎ先の画面（窓の口あり）: ［窓で開く］・drag・クリックで開く道のどれも、手元と同じに窓で開く。
+    // 映像のタブは、中継の口（chromeSend）があれば窓へ出す。落としたタブを受けなかった理由（ほかの画面のタブ）を出す
+    {
+      const notes = [], opened = [];
+      let onNotice = null;
+      const remoteBridgeOf = { open: async request => { opened.push(request); return 'w1'; }, onReceive() {}, onPanelHot() {}, onPageRequest() {}, panelStrip() {}, panelDrag() {}, panelDrop() {},
+        onNotice: listener => { onNotice = listener; return () => {}; },
+        chromeSend() {}, onChromeRequest: () => () => {} };
+      const panel = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: remoteBridgeOf } }, notes);
+      assert.equal(panel.available(), true);
+      assert.equal(panel.desktop(), true, 'クリックで開く道（unify.openWindow）も手元と同じに窓を使う（決まりは previewWindowAvailable の 1 か所）');
+      assert.equal(panel.button.attrs['aria-disabled'], undefined, '押せる');
+      assert.equal(await panel.openCurrent(), true);
+      assert.deepEqual(opened[0].tabs, [{ url: '/files/a.html', title: 'a', sessionId: null }]); assert.equal(opened[0].pinned, true);
+      assert.equal(notes.length, 0);
+      const videoTab = () => ({ local: false, targetId: 't9', url: 'https://example.com/', title: 'v', sessionId: 's1' });
+      const video = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: remoteBridgeOf } }, notes, { current: videoTab });
+      assert.equal(await video.openCurrent(), true);
+      assert.deepEqual(opened[1].tabs, [{ kind: 'chrome', url: 'https://example.com/', title: 'v', sessionId: 's1', target: 't9' }], 'AI のブラウザーのタブも窓へ出す（映像はこの画面から main を通って窓へ）');
+      // 中継の口を渡さない PC 版（窓の口だけある）のつなぎ先の画面では、映像のタブは今と同じ案内
+      const noRelay = { ...remoteBridgeOf };
+      delete noRelay.chromeSend; delete noRelay.onChromeRequest;
+      const oldVideo = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: noRelay } }, notes, { current: videoTab });
+      assert.equal(await oldVideo.openCurrent(), false); assert.equal(opened.length, 2, '中継の口が無ければ映像のタブは窓へ渡さない');
+      assert.match(notes.at(-1), /openWindowVideo|窓に出せません|can't be moved/, '今と同じ案内を出す');
+      onNotice({ reason: 'foreign' });
+      assert.match(notes.at(-1), /dropForeign|入れられません|another screen/);
+      const count = notes.length;
+      onNotice({ reason: 'drag-back' }); onNotice({ reason: 'bogus' }); onNotice(null);
+      assert.equal(notes.length, count, '知らない理由（もう出さない drag-back を含む）は出さない');
+      panel.dispose(); video.dispose(); oldVideo.dispose();
     }
     // ふつうのブラウザー版: 映像のタブは窓へ出せないが、押せば理由が出る。popup が許可されなければ案内が出る
     const notes = [];
@@ -126,6 +160,10 @@ export default async function(t) {
     assert.equal(await withBridge.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true);
     assert.equal(calls[0].pinned, false, '「窓で開く」はピンの無い窓（1 枚の使い回し）として開く');
     assert.equal(await withBridge.openCurrent(), true); assert.equal(calls[1].pinned, true, '右パネルのボタンはピン付きの窓');
+    // 窓は開いたが、パネルからの後始末（release）が失敗しても「開けなかった」にしない（呼び手がモーダル・右パネルへ戻さない）
+    const releaseFailed = make({ pleiadDesktop: { previewWindows: bridge } }, [], { release: async () => { throw Object.assign(new Error('NO_WINDOW'), { code: 'NO_WINDOW' }); } });
+    assert.equal(await releaseFailed.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true, 'release の失敗で窓を開けなかったことにしない');
+    releaseFailed.dispose();
     assert.equal(panel.desktop(), false, 'ブラウザー版は OS の窓が無い');
     withBridge.dispose();
     panel.dispose(); video.dispose(); desktop.dispose();
@@ -133,26 +171,140 @@ export default async function(t) {
   t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);
 
   // ---- 主の画面の会話を窓へ届ける中継: 窓からの session-wanted に答え、会話が替わったら知らせる ----
+  // ---- 束の見えている会話（スレッド・子の会話）も窓へ届ける: 窓のページはその束の scope へコメントを入れる ----
   {
-    let current = 's1';
+    let scopes = { s1: 's1' };
     const listener = new BroadcastChannel(PREVIEW_CHANNEL);
     const got = [];
     listener.addEventListener('message', event => got.push(event.data));
-    const relay = createPreviewSessionRelay({ session: () => current });
+    const relay = createPreviewSessionRelay({ session: () => 's1', scopes: () => scopes });
     const waitFor = async predicate => {
       for (const end = Date.now() + 2000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (predicate()) return;
       throw new Error(`timed out waiting for ${JSON.stringify(got)}`);
     };
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.s1 === 's1'));
+    // スレッドを開いた（bot の会話 → thread:…）・子の会話のダイアログを開いた後に、窓が聞き直す
+    scopes = { s1: 's1', bot1: 'thread:c1/p1', child1: 'child1' };
     listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's1'));
-    current = 's2';
-    relay.sessionChanged();
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's2'));
-    const before = got.filter(m => m.type === 'session' && m.sessionId === 's2').length;
-    listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.filter(m => m.type === 'session' && m.sessionId === 's2').length > before);
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.bot1 === 'thread:c1/p1' && m.scopes?.child1 === 'child1'));
     relay.dispose();
     listener.close();
-    t.ok('窓へ今の会話を知らせ、窓からの session-wanted にも答える', true);
+    t.ok('窓へ束の見えている会話とその scope（スレッドは thread:…）を知らせる', true);
+  }
+
+  // ---- 窓のタブの会話を、サーバーの windows の枠へ宣言する（主の画面が別の会話へ移っても、窓のタブの会話を開ける） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let held = ['a'], listener = null, fail = false;
+    const declared = [];
+    const bridge = { sessions: async () => held, onSessions: fn => { listener = fn; return () => { listener = null; }; } };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push(ids); if (fail) throw new Error('NO_HOST'); } });
+    await tick();
+    assert.deepEqual(declared, [['a']], '立ち上がりに、窓に残っているタブの会話を宣言する');
+    listener(['a', 'b']); listener(['a', 'b']);
+    assert.deepEqual(declared.at(-1), ['a', 'b'], 'タブが増えたら一覧ごと宣言し直す');
+    assert.equal(declared.length, 2, '同じ一覧は送り直さない');
+    listener([]);
+    assert.deepEqual(declared.at(-1), [], '窓を閉じた・タブを外したら空で宣言し、枠を外す');
+    held = ['c'];
+    watch.reconnected(); await tick();
+    assert.deepEqual(declared.at(-1), ['c'], 'つなぎ直した接続へ、今の一覧を送り直す');
+    const before = declared.length;
+    held = [];
+    watch.reconnected(); await tick();
+    assert.equal(declared.length, before, 'つなぎ直した接続の枠は空なので、空の一覧は送らない');
+    fail = true; listener(['d']); await tick();
+    fail = false; listener(['d']);
+    assert.deepEqual(declared.slice(-2), [['d'], ['d']], '届かなかった宣言は、次の知らせで送り直す');
+    watch.dispose();
+    assert.equal(listener, null, 'dispose で知らせの購読を外す');
+    const none = createWindowSessionWatch({ bridge: { open() {} }, declare: () => { throw new Error('called'); } });
+    none.reconnected(); none.dispose();
+    t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
+  }
+
+  // ---- 窓から右パネルへ戻している間は、戻す先の会話を windows の枠に残す（先に外すと、戻す開きがサーバーの関所で断られる） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const declared = [];
+    let onSessions = null, onReceive = null;
+    const bridge = {
+      open: async () => 'w1', panelStrip() {}, panelDrag() {}, panelDrop() {}, onPanelHot() {}, onPageRequest() {},
+      sessions: async () => ['a'], onSessions: fn => { onSessions = fn; return () => { onSessions = null; }; },
+      onReceive: fn => { onReceive = fn; return () => { onReceive = null; }; },
+    };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push([...ids]); } });
+    await tick();
+    assert.deepEqual(declared, [['a']], '前提: 窓にある会話 a を宣言している');
+    declared.length = 0;
+    let finish = null;
+    const restoring = new Promise(resolve => { finish = resolve; });
+    const savedDocument = globalThis.document;
+    const savedWindow = globalThis.window;
+    globalThis.document = { createElement: fakeEl, createElementNS: fakeEl };
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, pleiadDesktop: { previewWindows: bridge } };
+    let panel = null;
+    try {
+      panel = createPanelWindows({
+        strip: fakeEl(), tabs: () => [], current: () => null, label,
+        release: async () => {}, receive: async () => { await restoring; }, notify: () => {},
+        host: globalThis.window,
+      });
+      onReceive({ url: 'http://127.0.0.1:8787/_pleiad/s/a/file?path=%2Fw%2Fa.md', title: 'a', sessionId: 'a' });
+      onSessions([]);   // 窓を閉じた知らせ。右パネルへの開き直しはまだ終わっていない
+      await tick();
+      assert.deepEqual(declared, [], '開き直しが終わるまで、窓の一覧を空で宣言し直さない');
+      finish();
+      await tick(); await tick();
+      assert.deepEqual(declared, [[]], '開き直しが終わってから枠を外す');
+    } finally {
+      panel?.dispose(); watch.dispose();
+      globalThis.document = savedDocument;
+      globalThis.window = savedWindow;
+    }
+    t.ok('窓から右パネルへ戻す間は windows の枠へ残し、終わってから外す', true);
+  }
+
+  // ---- 手元の口の ready のたびに windows の枠を宣言し直す。ワークスペースの切り替えで新しい接続になったとき（右パネルのつなぎ直しを飛ばす道）も ----
+  {
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    try {
+      const requests = [];
+      let onFrame = null;
+      const previewWindows = { sessions: async () => ['w1'], onSessions: () => () => {} };
+      globalThis.window = { pleiadDesktop: { previewWindows } };
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      const transport = { helloHostId: 'local', subscribe: fn => { onFrame = fn; return () => {}; },
+        request: async (command, args) => { requests.push([command, args]); return {}; } };
+      Object.assign(app, { transport, requestHost: async () => ({}), taskIndex: { reconnect() {} }, state: { current: 's1', work: {} } });
+      wireHosts({ protocolVersion: 4 });
+      const windows = () => requests.filter(([command, args]) => command === 'watchSession' && args?.slot === 'windows').map(([, args]) => args.sessionIds);
+      await tick();
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4 });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'つないだ接続へ、窓のタブの会話を宣言する');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-b' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'ワークスペースを切り替えて新しくつないだ接続へも、宣言し直す');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-a' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], '元のワークスペースへ戻ったときも、宣言し直す');
+      t.ok('手元の口の ready のたびに（ワークスペースの切り替えを含め）windows の枠を宣言し直す', true);
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+    }
   }
 }

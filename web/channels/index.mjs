@@ -59,7 +59,7 @@ export const CHANNEL_EVENTS = new Set([
 
 import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOtherHost, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
 const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged']);
@@ -126,10 +126,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // ダイアログはすぐ開き、起きて最新のチャンネルと bot を読み終えるまで骨組み（pending）。起きなければ「ホストが使えない」を出す
   host.openChannelSettings = async (channel, returnTo) => {
     if (channel?.kind === 'dm') return;   // DM には設定（メモ・通知）が無い。サーバーも DM のメモ・通知は使わない（core/channels/types.mjs の channelMemoOf・channelMuted）
-    const at = channel?.hostId && !isOwnHost(channel.hostId) ? channel.hostId : null;
+    const at = channel?.hostId ?? ownHostIdOrNull();
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
     const waking = connection ? settleForSend(connection) : null;
-    const botsOf = () => host.invokeOn(at ?? channel?.hostId, 'bots.list', {});
+    const botsOf = () => host.invokeOn(at, 'bots.list', {});
     if (waking) {
       const pending = Promise.resolve(waking).then(async () => {
         if (connection.state !== HOST_READY) throw new Error(t('channels:bot.hostUnavailable'));
@@ -333,7 +333,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (foreign && (part === feed || part === thread)) continue;
         part.onEvent?.(ev, replay, sourceHost);
       }
-      if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed);
+      if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed, isOtherHost(ev.hostId) ? ev.hostId : null);
       return CHANNEL_EVENTS.has(ev?.type);
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {
@@ -634,6 +634,30 @@ export function mountClientChannels(ports) {
     scheduleEnvironment: (hostZone = runtime.hostTimeZone, hostId = null) => channelActions.scheduleEnvironment(hostZone, hostId),
     // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
     conn: connChoices,
+    // ログイン切れで止まった返事の行（web/channels/login-expired.mjs）: その接続先のログインが切れているか・ログインし直しを開く・やめる
+    accountExpired: (backend, account) => {
+      try {
+        const kind = capsOf(backend)?.accounts;
+        if (kind === 'token' && account) return Boolean(claudeAccounts.list().find((a) => a.id === account)?.usageExpired);
+        if (!account) return Boolean(state.auth?.get?.(backend)?.expired);
+      } catch { /* 分からなければ切れていない扱い（［やり直す］を出す） */ }
+      return false;
+    },
+    accountLogin: (backend, account) => {
+      const kind = capsOf(backend)?.accounts;
+      // 登録したアカウントは 設定 › 接続先 のカードの今の手順（claude.ai にログインし直す）を開く
+      if (kind === 'token' && account) return claudeAccounts.open({ usageLogin: account });
+      // CLI のログインは、設定の CLI のログインのカードの［ログインし直す］と同じ authLogin を回す
+      return ports.authLogin?.({ id: backend }, { fromRow: true });
+    },
+    accountLoginCancel: (backend, account) => {
+      const kind = capsOf(backend)?.accounts;
+      if (kind === 'token' && account) {
+        if (claudeAccounts.state?.flow?.id === account) claudeAccounts.cancelFlow?.();
+        return;
+      }
+      ports.cancelAuthLogin?.(backend);
+    },
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),

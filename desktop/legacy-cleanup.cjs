@@ -13,15 +13,16 @@ const LEGACY_UPDATER_CACHE = 'agent-host-updater'; // legacy-name-ok
  * @param options.env           環境変数（LOCALAPPDATA を読む）
  * @param options.packageName   今の package.json の name（今の更新の置き場は <name>-updater）
  * @param options.dataDir       起動時に決めたデータの保存先
+ * @param options.userData      Electron が現在使っている設定の保存先
  * @param options.migrationAction Windows の保存先の移行結果。再試行する間は旧い更新の置き場を残す
  * @param options.fs            試験では偽物
  */
-function removeLegacyUpdaterCache({ platform = process.platform, env = process.env, packageName = '', dataDir, migrationAction, fs = nodeFs } = {}) {
+function removeLegacyUpdaterCache({ platform = process.platform, env = process.env, packageName = '', dataDir, userData, migrationAction, fs = nodeFs } = {}) {
   if (platform !== 'win32' || !env?.LOCALAPPDATA || migrationAction === 'retry-later') return false;
   if (`${packageName}-updater`.toLowerCase() === LEGACY_UPDATER_CACHE) return false;
   const dir = nodePath.win32.join(env.LOCALAPPDATA, LEGACY_UPDATER_CACHE);
   try {
-    if (!dataDir || !fs.existsSync(dir) || overlapsData(fs, dir, dataDir)) return false;
+    if (!dataDir || !userData || !fs.existsSync(dir) || overlapsData(fs, dir, dataDir) || overlapsData(fs, dir, userData)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     return true;
   } catch { return false; }

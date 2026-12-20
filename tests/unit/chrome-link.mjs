@@ -1,4 +1,5 @@
 import net from 'node:net';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { startHolder, waitFor, sleep } from '../lib/holder-harness.mjs';
@@ -7,6 +8,7 @@ import { openChromeLink, shutdownHolderIfIdle, chromeLinkEnabled, readLinkCard, 
 import { LineReader, peekLine, parseControl, controlLine, linkPipeName, CARRY_MAX_BYTES } from '../../core/chrome/link-wire.mjs';
 
 const OLD_CHILD = fileURLToPath(new URL('../lib/link-old-child.mjs', import.meta.url));
+const FLUSH_CHILD = fileURLToPath(new URL('../lib/link-flush-child.mjs', import.meta.url));
 
 export const name = 'chrome-link';
 export const title = '接続の子（Chrome への ws を保持役の子が持つ）: パイプ・通常停止後の再接続・つなぎ手が居ない間・許可待ちの続き・版の不一致（偽の Chrome・本物の保持役と子）';
@@ -255,6 +257,34 @@ export default async function (t) {
       const e = await attach();
       t.ok('その後に有効な carry が届けば、無効の印は消える', e.welcome.carry?.port === 7004 && e.welcome.carryInvalid !== true, JSON.stringify(e.welcome));
       await e.quit();
+    }
+
+    // ===== 12b. flush は、接続の子が carry を読むまで待つ（書いただけでは次のサーバーの welcome に間に合わない）=====
+    {
+      const gate = `${holder.dir}/flush-gate`;
+      const card = { kind: LINK_CARD_KIND, v: LINK_VERSION, pipe: linkPipeName(`flush-${process.pid}`), secret: 'flush-secret' };
+      const parentSpawn = await holder.connect();
+      parentSpawn.client.spawn({ id: 'chrome-link-flush-test', command: process.execPath, args: [FLUSH_CHILD, card.pipe, card.secret, gate], env: process.env, policy: 'none', label: card });
+      await waitFor(() => new Promise(resolve => {
+        const probe = net.connect(card.pipe);
+        probe.once('connect', () => { probe.destroy(); resolve(true); });
+        probe.once('error', () => { probe.destroy(); resolve(false); });
+      }), 8000, 'flush の試験の子がパイプを開く');
+      const parentF = await holder.connect();
+      const linkF = await openChromeLink({ holder: parentF.client, runtimeRoot: root, runtimeKey: 'k1' });
+      t.ok('前提: flush の試験の子につながる', linkF?.welcome.v === LINK_VERSION, JSON.stringify(linkF?.welcome));
+      linkF.setCarry({ v: 1, port: 7101, entries: [] });
+      let flushed = false;
+      const flushing = linkF.flush().then(() => { flushed = true; });
+      const seen = await waitFor(() => fs.existsSync(`${gate}.seen`), 3000, 'flush barrier seen').catch(() => false);
+      t.ok('flush は読み切りの答えが来るまで終わらない', seen === true && flushed === false, JSON.stringify({ seen, flushed }));
+      fs.writeFileSync(`${gate}.release`, '');
+      await flushing;
+      t.ok('読み切りの答えで flush は終わる', flushed === true);
+      const parentF2 = await holder.connect();
+      const linkF2 = await openChromeLink({ holder: parentF2.client, runtimeRoot: root, runtimeKey: 'k1' });
+      t.ok('flush の後、次のサーバーの welcome に carry が載る', linkF2.welcome.carry?.port === 7101, JSON.stringify(linkF2.welcome.carry));
+      await linkF2.quit();
     }
 
     // ===== 13. パイプが途中で切れる（handOff・quit を経ない）: 接続の子を終わらせ、ws を持ったまま残さない =====

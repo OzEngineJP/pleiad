@@ -7,7 +7,7 @@
 // 項目は、利用者が自分で足したもの（u-…）だけ。名前・本文・入れる会話（すべて／依頼元だけ／委譲された会話だけ）・エージェント。
 // 前の版の既定（todos: 会話の ToDo）と委譲と連動した項目（route: 委譲先の自動選択の使い方）は持たない。
 // 保存の形 { items: [{ id, on, name, body, target, agents, places?, pin? }] }（並びが入る順）。
-// 前の版の既定（todos・child・codexPolicy・ask）は廃止した。保存に残っていても読まず、次の保存で消える。
+// 前の版の既定（child・codexPolicy・ask）は廃止した。保存に残っていても読まず、次の保存で消える。
 // 保存に残った delegate は、本文を編集していなければ捨て、編集していれば自分で足した指示（u-delegate）に変えて残す。
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -51,6 +51,15 @@ const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== und
 
 /** 製品から外した前の版の既定。保存に残っていても読まない */
 export const RETIRED_DEFAULT_INSTRUCTION_IDS = Object.freeze(['child', 'codexPolicy', 'ask']);
+
+// 旧版の ToDo は両方の層で同じ ID にする。PC の省略欄はアカウントから継ぐ。
+const formerTodos = 'u-todos';
+function migrateTodos(item, partial = false) {
+  if (item?.id !== 'todos' && item?.id !== formerTodos) return item;
+  if (!hasOwnValue(item) && item.on !== false && !item.pin) return null;
+  const defaults = partial ? {} : { name: 'ToDo', target: 'all', agents: [...AGENTS] };
+  return { ...defaults, ...item, id: formerTodos };
+}
 // 前の版の既定の項目。本文を編集していたら、この id の自分で足した指示に変える
 const FORMER_DELEGATE = 'u-delegate';
 const formerDelegateSchema = storedSchema.extend({ id: z.literal('delegate') });
@@ -77,7 +86,7 @@ export function normalizePleiadInstructions(raw, locale = 'ja', { keepStubs = fa
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
-    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : stored;
+    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : migrateTodos(stored, keepStubs);
     if (!value) continue;
     const parsed = storedSchema.safeParse(value);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
@@ -251,10 +260,10 @@ export function normalizeAccountInstructions(raw) {
   if (!Array.isArray(raw?.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
-    const parsed = storedSchema.safeParse(stored);
+    const parsed = storedSchema.safeParse(migrateTodos(stored));
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     const v = parsed.data;
-    if (!v.name || !v.body || !v.target || !v.agents) continue;
+    if (isStub(v) && v.id !== formerTodos) continue;
     seen.add(v.id);
     const { pin: _pin, ...rest } = cleanStored(v);
     out.push(rest);
@@ -265,13 +274,10 @@ export function normalizeAccountInstructions(raw) {
 const hasOwnValue = item => CONTENT_FIELDS.some(f => item[f] !== undefined) || item.places !== undefined;
 /** アカウントの層が既定の項目を既定から変えているか（自分で足した項目は項目そのものなので変えたことにしない） */
 const accountChanged = () => false;
-/**
- * この PC の層が、上の値（アカウントの層、無ければ既定）から変えているか。この PC だけの自分で足した項目は項目そのものなので変えたことにしない。
- * 既定の項目の入り切りは、選んだ印（pin）があるか、上と違う切のとき。アカウントの項目の札は、欄を持つか入り切りが違うとき
- */
+// 旧版の ToDo はこの PC にしか本文がないことがある。アカウントだけで指示が成り立つときに限り、上書きを外せる。
+const canRevertToAccount = item => Boolean(item) && !isStub(item);
 const hostChanged = (h, a) => {
-  if (!h) return false;
-  if (!a) return false;
+  if (!h || !canRevertToAccount(a)) return false;
   return hasOwnValue(h) || (h.on ?? true) !== (a.on ?? true);
 };
 
@@ -293,14 +299,16 @@ export function layerInstructions(host, account) {
     item.layer = { account: Boolean(a), host: Boolean(h), accountOn: a ? (a.on ?? true) : null, from, changed: { account: accountChanged(a), host: hostChanged(h, a) } };
     return item;
   };
-  const accountUser = account;
-  const out = [], pushAccountUser = () => { for (const a of accountUser) out.push(compose(hostById.get(a.id), a)); };
-  if (host.length === 0) pushAccountUser();
-  host.forEach((h, i) => {
-    // 札はアカウントの層の項目と一緒に出す（アカウントに無くなった札は項目にしない）
-    if (acc.has(h.id) || isStub(h)) { /* 出さない */ } else out.push(compose(h, acc.get(h.id)));
-    if (i === host.length - 1) pushAccountUser();
-  });
+  const out = [];
+  for (const h of host) {
+    if (acc.has(h.id)) continue;
+    const own = migrateTodos(h);
+    if (own && !isStub(own)) out.push(compose(own));
+  }
+  for (const a of account) {
+    const item = compose(hostById.get(a.id), a);
+    if (!isStub(item)) out.push(item);
+  }
   return out;
 }
 
@@ -368,18 +376,15 @@ export function changeHostInstructions(host, account, args, locale) {
   if (id && accItem && (args.action === 'save' || args.action === 'toggleAgent')) {
     return overrideFields(list, account, args, locale, accItem);
   }
-  if (args?.action === 'reset' && id) {
-    // 札だけの項目は、戻すとは札を外すこと
-    const at = list.findIndex(i => i.id === id);
-    if (at >= 0 && isStub(list[at])) { list.splice(at, 1); return list; }
-  }
-  if (args?.action === 'revert') {
-    // この PC の上書きを外して、アカウントの層（無ければ既定）を受け継ぐ。既定の項目は何も選んでいない形に、アカウントの項目は札を外す
+  if (args?.action === 'revert' || args?.action === 'reset') {
     if (!actionSchema.safeParse(args).success) throw new Error(t('plyInstructions.invalid'));
-    const at = list.findIndex(i => i.id === id);
-    if (!accItem) throw new Error(t('plyInstructions.notFound'));
-    if (at >= 0) list.splice(at, 1);
-    return list;
+    const local = list.find(i => i.id === id);
+    const reset = args.action === 'reset';
+    if (reset && (!local || !isStub(local))) throw new Error(t('plyInstructions.notFound'));
+    // 共有元を削除した後も、本文のない上書きだけなら取り除ける。
+    const clearOrphan = reset && !accItem && !local.body;
+    if (!clearOrphan && !canRevertToAccount(accItem)) throw new Error(t('plyInstructions.notFound'));
+    return list.filter(i => i.id !== id);
   }
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
@@ -394,13 +399,10 @@ export function changeHostInstructions(host, account, args, locale) {
   return next;
 }
 
-/** アカウントの層の 1 つの変更。変えた項目だけを持つ（既定の項目で何も変わらないものは落とす）。reset は項目ごと外す（既定を継ぐ） */
+/** アカウントの指示には上書きを外して戻れる既定がない。 */
 export function changeAccountInstructions(account, args, locale) {
-  const prev = new Set(account.map(i => i.id));
   const list = account.map(item => ({ ...item, on: item.on !== false }));
   const id = typeof args?.id === 'string' ? args.id : null;
-  // アカウントの層の上は既定。revert も reset と同じく項目ごと外す
-  if ((args?.action === 'reset' || args?.action === 'revert') && id) return account.filter(i => i.id !== id);
   let a = args;
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));

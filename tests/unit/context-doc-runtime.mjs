@@ -369,8 +369,10 @@ export default async function (t) {
     const afterPlaceEdit = await client.cmd('docMatrix', { kind: 'instruction', cwd: repo, place: repo });
     const geminiAfter = afterPlaceEdit.rows.find((r) => r.name === 'GEMINI.md');
     const agentsAfter = afterPlaceEdit.rows.find((r) => r.name === 'AGENTS.md');
-    t.ok('WS setDocRow(place): 鍵の無い行（GEMINI.md）は鍵の無いマスが全部 off になる',
-      Object.values(geminiAfter.cells).every((c) => c.locked || !c.on) && geminiAfter.rowSwitchOn === false,
+    t.ok('WS setDocRow(place): 鍵の無い行（GEMINI.md）は鍵の無いマスが全部 off になる（Copilot の鍵つきでオンのマスは残る）',
+      Object.values(geminiAfter.cells).every((c) => c.locked || !c.on)
+      && geminiAfter.cells.copilot?.locked && geminiAfter.cells.copilot?.on
+      && geminiAfter.rowSwitchOn === true && geminiAfter.rowMixed === true && geminiAfter.rowFixed === true,
       JSON.stringify({ gemini: geminiAfter.cells }));
 
     // 右パネルの「この場所で外しています / 全体の設定で外しています」は行ごとの inheritedOn で決める（レビュー S8）。
@@ -392,9 +394,10 @@ export default async function (t) {
     await client.cmd('setDocRow', { kind: 'instruction', key: userOcKey, on: true, place: 'default', cwd: repo });
     const ugBack = findUserOc(await client.cmd('docMatrix', { kind: 'instruction', cwd: repo, place: repo }));
     const geminiStill = (await client.cmd('docMatrix', { kind: 'instruction', cwd: repo, place: repo })).rows.find((r) => r.name === 'GEMINI.md' && docItemKey(r) !== userOcKey);
+    const geminiStillUnlockedOff = Object.values(geminiStill?.cells ?? {}).every((c) => c.locked || !c.on);
     t.ok('全体の設定を戻すとその行はオン、この場所だけで外した行は外したまま inheritedOn=true（ほかの行の注記は変わらない）',
-      ugBack?.rowSwitchOn === true && ugBack?.inheritedOn === true && geminiStill?.rowSwitchOn === false && geminiStill?.inheritedOn === true,
-      JSON.stringify({ ugBack: [ugBack?.rowSwitchOn, ugBack?.inheritedOn], gemini: [geminiStill?.rowSwitchOn, geminiStill?.inheritedOn] }));
+      ugBack?.rowSwitchOn === true && ugBack?.inheritedOn === true && geminiStillUnlockedOff && geminiStill?.inheritedOn === true,
+      JSON.stringify({ ugBack: [ugBack?.rowSwitchOn, ugBack?.inheritedOn], gemini: [geminiStill?.rowSwitchOn, geminiStill?.inheritedOn, geminiStillUnlockedOff] }));
 
     // prepareTurn の resolveRuntime も HOME/USERPROFILE ではなく PLEIAD_SCAN_HOME(SCAN_OPTIONS) で解決する
     // Devin は自分で取り込む物を止めないので、Devin が読まないユーザーの Codex の指示を Devin へ広げて、Pleiad が渡す物を作る

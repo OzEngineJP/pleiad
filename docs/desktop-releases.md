@@ -6,13 +6,13 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 
 ## 版を選ぶ
 
-先行版（β）は、main の全統合試験（`Main integration`）が緑になり、前の β から出荷物に変更があれば自動で出る（緑の版だけ。止めるのは変数 `PLEIAD_AUTO_BETA=off`）。手で出すときは `PLEIAD_RELEASE_ACTORS` に登録した担当者が `Evaluation release` を `main` で `tag` を空にして実行する（`gh workflow run evaluation-release.yml --ref main`。`sha` を空にすると main の最新の緑の版を使う）。
+先行版（β）は、merge queue の全統合試験が緑になって main に入った版で、前の β から出荷物に変更があれば自動で出る（緑の版だけ。最短 30 分おき。止めるのは変数 `PLEIAD_AUTO_BETA=off`）。手で出すときは `PLEIAD_RELEASE_ACTORS` に登録した担当者が `Evaluation release` を `main` で `tag` を空にして実行する（`gh workflow run evaluation-release.yml --ref main`。`sha` を空にすると main の最新の緑の版を使う）。
 変更ごとに `releases/unreleased/` に原稿の断片を置く。依存の欄だけの変更（`package.json` の `dependencies` などと `package-lock.json`）では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 
 公開には[配布対象の全統合試験の合格](release-ci-reuse.md)が必要。公開前に下の「リリース判定」で実機に残る確認を行う。
-GitHub の hosted runner を取得できず job が始まらなかった失敗は、evaluation-release-retry が attempt 3 まで自動でやり直す。試験・署名・公証などの失敗では自動でやり直さない。判断は evaluation-release-retry の run のまとめに残る。Main integration の start-beta や gate が GITHUB_TOKEN（github-actions[bot]）で起こした run は、終わっても workflow_run を起こさないため、Evaluation release と Main integration の最後の job `retry` が、失敗・取り消しがあるときだけ evaluation-release-retry を run_id・run_attempt 付きで dispatch する（run の完了を待ってから判定する）。
+GitHub の hosted runner を取得できず job が始まらなかった失敗は、evaluation-release-retry が attempt 3 まで自動でやり直す。試験・署名・公証などの失敗では自動でやり直さない。判断は evaluation-release-retry の run のまとめに残る。Evaluation release gate が GITHUB_TOKEN（github-actions[bot]）で起こした run は、終わっても workflow_run を起こさないため、Evaluation release の最後の job `retry` が、公開ジョブが成功しなかったときや公開後に失敗・取り消しがあるときに `always()` で evaluation-release-retry を run_id・run_attempt 付きで dispatch する（run の完了を待ってから判定し、やり直さずに終わるときは gate を起こし直す）。公開ジョブが成功し、失敗・取り消しが無いときは `rearm` が gate を起こし直す。
 
 ### 正式版を切る手順
 
@@ -137,7 +137,8 @@ AzureにはCertificate Profile Signerの権限とPublic Trustプロファイル�
 現実の資格情報をコード・CLI引数・成果物・アプリに埋め込まない。CI用の書き込みトークンを利用者へ配らない。
 証明書が未設定の場合に、未署名で公開へ進むフォールバックはない。無署名は `PLEIAD_WINDOWS_SIGNING=none` を明示したときだけ。
 
-1. 「正式版を切る手順」で版とタグを準備する。同じタグを別の公開処理で二重に配布しない。
+1. 正式版では、先に GitHub Actions で `Evaluation release` を無効にし、無効になったことを確認する。有効なままタグを送ると、下書きの確認前に評価版が自動公開される。無効にできなければタグを送らずに止める。
+   「正式版を切る手順」で版とタグを送信し、評価版の実行が起動していないことを確認してから、今回無効にしたワークフローを再び有効にする。
 2. `Desktop signed release` をそのタグ・対象OS・初期配信率で実行する。
    既定の `platforms=windows` はWindows x64/ARM64のみ。`all` はmacOS Intel/Apple Siliconも含める。
 3. ダウンロードした署名済みインストーラーで、下表の旧版からの更新確認を行う。

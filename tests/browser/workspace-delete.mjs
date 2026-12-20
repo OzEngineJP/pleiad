@@ -255,7 +255,7 @@ try {
       await parentTrash.getByRole('button', { name: '「公開準備」を完全に削除' }).click();
       // 確認は同じ小窓の中（別のダイアログは開かない）
       assert.equal(await page.getByRole('dialog').count(), 1);
-      await trashList.getByText('「公開準備」を完全に削除しますか。元に戻せません。').waitFor();
+      await trashList.getByText('「公開準備」を含む計1ページを完全に削除しますか。元に戻せません。').waitFor();
       await shot('delete-trash-confirm');
       await trashList.getByRole('button', { name: '完全に削除', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent
@@ -535,7 +535,7 @@ try {
       // 4. 開いているページを消すと帯が出る。「完全に削除」は確認の後で消し、次のページへ（最後なら一つ前へ）
       const purge = async () => {
         await banner.getByRole('button', { name: '完全に削除' }).click();
-        await page.getByRole('dialog', { name: 'このページを削除しますか。元に戻せません' }).getByRole('button', { name: '完全に削除' }).click();
+        await page.getByRole('dialog', { name: /を含む計\d+ページを完全に削除しますか/ }).getByRole('button', { name: '完全に削除' }).click();
       };
       await hideList();
       await goto(`#pleiad/pages/${fixture.weekly}`);

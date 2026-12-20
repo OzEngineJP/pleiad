@@ -177,10 +177,10 @@ export default async function (t) {
       && handoffs[0].actSeq === act.seq && handoffs[0].text.includes('定期確認から起動しました。理由: 議題の候補を出して聞く') && !handoffs[0].text.includes('議題を聞きたい') && act.text === '' && !act.meta.taintOnly);
     t.ok('引き継ぎには本文が空なら投稿が残らないことを明記する', handoffs[0].text.includes('本文が空の場合は投稿が残りません。'));
     clock += 11 * MIN;
-    handoffResult = { ok: false, reason: 'resting' };
+    handoffResult = { ok: false, reason: 'closed' };
     answer = { do: 'act', summary: 'もう一度', handoff: { why: 'もう一度頼む' } };
     await pulse.beat(bot.id, { force: true });
-    t.ok('頼めなかったとき（休憩中など）は、結果の行に理由を残す', last().kind === 'result' && last().text.includes('頼めなかった') && last().text.includes('resting'));
+    t.ok('頼めなかったときは、結果の行に理由を残す', last().kind === 'result' && last().text.includes('頼めなかった') && last().text.includes('closed'));
     handoffResult = { ok: true };
 
     // ---- 外から来た文
@@ -468,8 +468,11 @@ export default async function (t) {
     const heldOf = (slot) => limits.get(slot.backend, slot.model || null, slot.account);
     const botSlots = {
       next: async (_bot, { rejected = {} } = {}) => {
-        const target = candidates.find((c) => !rejected[c.candidate] && !heldOf(c));
-        if (target) return { target };
+        // 記録の無い候補を先に試す。全部に記録があれば先頭（rejected でないもの）へ送る
+        const open = candidates.find((c) => !rejected[c.candidate] && !heldOf(c));
+        if (open) return { target: open };
+        const first = candidates.find((c) => !rejected[c.candidate]);
+        if (first) return { target: first };
         const untils = candidates.map((c) => heldOf(c)?.until).filter(Number.isFinite);
         return { target: null, until: untils.length ? Math.min(...untils) : null };
       },
@@ -514,23 +517,24 @@ export default async function (t) {
     await slotPulse.beat(bot.id);
     t.ok('B: 次の心拍は、止まっている候補 1 を呼ばずに候補 2 だけを呼ぶ', calledAccounts.join(',') === 'acct-2', JSON.stringify(calledAccounts));
 
-    // C: 全部止まっていれば、失敗の待ち（error・指数）にせず、一番早い解除の時刻を次の心拍にして、理由を流れに残す
+    // C: 全部の候補に記録があっても、候補から外さずに先頭へ送る（記録は後回しにだけ使う）
     reset();
     limits.record({ backend: 'fake', model: 'neon', account: '', resetsAt: clock + 73 * H });
     limits.record({ backend: 'fake', model: 'neon', account: 'acct-2', resetsAt: clock + 5 * H });
     const allHeld = await slotPulse.beat(bot.id);
-    const heldState = brain.state(bot.id);
-    t.ok('C: 全部の候補が止まっていれば、呼ばずに次の心拍を一番早い解除の時刻にする（失敗の待ちにしない）',
-      calledAccounts.length === 0 && allHeld.did === 'limited' && heldState.nextAt === clock + 5 * H && !heldState.failures
-      && last().kind === 'quiet' && last().meta.reason === 'limited' && last().meta.until === clock + 5 * H && last().meta.error === undefined,
-      JSON.stringify({ calledAccounts, allHeld, nextAt: heldState.nextAt - clock }));
-    // C': 呼んで全部が上限を返したときも、返った解除の時刻のうち一番早いものにする
+    t.ok('C: 全部の候補に記録があっても、先頭の候補へそのまま送る（送って通ればそのまま動く）',
+      calledAccounts.join(',') === '' && allHeld.did === 'none' && last().meta.reason === 'beat' && brain.state(bot.id).failures === 0,
+      JSON.stringify({ calledAccounts, allHeld }));
+    // C': 全部に記録があり、送った先も全部が上限を返したら、同じ心拍で全部試して、返った解除の時刻の一番早いものにする
     reset();
+    limits.record({ backend: 'fake', model: 'neon', account: '', resetsAt: clock + 73 * H });
+    limits.record({ backend: 'fake', model: 'neon', account: 'acct-2', resetsAt: clock + 5 * H });
     limitOf[''] = clock + 73 * H;
     limitOf['acct-2'] = clock + 4 * H;
     const bothLimited = await slotPulse.beat(bot.id);
-    t.ok('C: 呼んだ候補が全部上限を返したら、同じ心拍で全部試して、返った解除の時刻の一番早いものを次の心拍にする',
-      calledAccounts.join(',') === ',acct-2' && bothLimited.did === 'limited' && brain.state(bot.id).nextAt === clock + 4 * H && last().meta.reason === 'limited',
+    t.ok('C: 記録があっても全部試し、返った解除の時刻の一番早いものを次の心拍にする（失敗の待ちにせず、理由 limited）',
+      calledAccounts.join(',') === ',acct-2' && bothLimited.did === 'limited' && brain.state(bot.id).nextAt === clock + 5 * H && last().meta.reason === 'limited'
+      && !brain.state(bot.id).failures && last().meta.error === undefined,
       JSON.stringify({ calledAccounts, bothLimited, nextAt: brain.state(bot.id).nextAt - clock }));
 
     // 設定で呼ぶ枠を決めている（Bot.pulse.backend）ときは、候補を切り替えず今までどおりその枠だけを呼ぶ

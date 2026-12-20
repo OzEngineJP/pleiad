@@ -1,0 +1,46 @@
+# merge queue の全統合試験が落ちたとき、その PR に落ちた job・suite・run の URL をコメントする。
+# 書き込みが要るのはこの小さなワークフローだけにし、PR のコードを実行する test.yml には pull-requests: write を置かない。
+# workflow_run は既定ブランチ側のワークフローとして動く。起こした run の枝ではなく既定ブランチの信頼したコードを実行する。
+name: merge-group-failure-comment
+
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+    branches: ['gh-readonly-queue/main/**']
+
+permissions:
+  contents: read
+
+# 同じ test run の通知が重なって起きても、コメントの確認と書き込みを順番にする。
+concurrency:
+  group: merge-group-failure-comment-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  comment-failed-merge-group:
+    name: Comment on failed merge group PR
+    if: github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # 既定ブランチの信頼したコメントスクリプトを読む
+      actions: read # 落ちた run・job・ログの読み取りだけに使う
+      pull-requests: write # PR へのコメントとキュー状態の読み取りに使う
+    steps:
+      # 起こした run の枝（merge queue の仮ブランチ）ではなく、既定ブランチの信頼したコードを取る。PR のコードは実行しない。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.16.0'
+      - name: Comment on the pull request whose merge group failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_RUN_ID: ${{ github.event.workflow_run.id }}
+          TARGET_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MERGE_GROUP_REF: ${{ github.event.workflow_run.head_branch }}
+        run: node scripts/comment-merge-group-failure.mjs

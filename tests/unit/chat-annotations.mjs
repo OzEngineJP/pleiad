@@ -8,6 +8,7 @@
 import { createChatDelivery } from "../../web/composer/chat-delivery.mjs";
 import { createConversationRequests, createConversationWrites, createConversationDelivery } from "../../web/ui/data/conversation-writes.mjs";
 import { picturePlan, pictureName, parseChatId, renderPicture, annotatePictures } from "../../web/chat-annotations.mjs";
+import { filePlans, filePictureName, inkEntries } from "../../web/preview-ink.mjs";
 
 export const name = "chat-annotations";
 export const title = "パスの無い絵のコメント: 印を描き込んだ PNG を送る発言に添付する";
@@ -78,17 +79,29 @@ const strokes = (calls, style) => calls.filter(c => c.name === "stroke" && c.str
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- 送る流れ（createChatDelivery）の試験用の道具立て
-const picturesOf = args => picturePlan(args.notes, args.ink, args.scope).map(p => ({
-  id: p.id, name: pictureName(p, args.locale),
-  blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1200, height: 700,
-  commentIds: p.marks.map(m => m.id),
-}));
+const picturesOf = async args => {
+  const out = picturePlan(args.notes, args.ink, args.scope).map(p => ({
+    id: p.id, name: pictureName(p, args.locale),
+    blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1200, height: 700,
+    commentIds: p.marks.map(m => m.id),
+  }));
+  // パスのあるファイルは、開いているプレビューに頼める（capture がある）ときだけ PNG にする
+  if (args.capture) {
+    for (const plan of filePlans(args.notes, inkEntries(args.scope, args.ink, args.inkMeta))) {
+      const shot = await args.capture({ scope: args.scope, id: plan.id, view: plan.view });
+      if (!shot?.blob) continue;
+      out.push({ id: plan.id, name: filePictureName(plan, args.locale), blob: shot.blob,
+        width: shot.width, height: shot.height, commentIds: plan.commentIds });
+    }
+  }
+  return out;
+};
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 };
-function makeDelivery({ current = "chat", comments = [], ink = new Map(), ordered = [], annotate = null, failAttach = false } = {}) {
+function makeDelivery({ current = "chat", comments = [], ink = new Map(), inkMeta = new Map(), ordered = [], annotate = null, failAttach = false, capture = null } = {}) {
   const calls = [];
   const sent = [];
   const cleared = [];
@@ -132,8 +145,10 @@ function makeDelivery({ current = "chat", comments = [], ink = new Map(), ordere
   const transport = { generation: 1, request };
   const previewComments = {
     get: scope => (scope === current ? comments : []),
-    snapshot: scope => ({ ids: new Set(comments.map(c => c.id)), ink }),
+    snapshot: scope => ({ comments: new Set(comments.map(c => JSON.stringify(c))), ink, inkMeta }),
     clearSent: (scope, snapshot) => cleared.push({ scope, snapshot }),
+    inkEntries: scope => scope === current ? inkEntries(scope, ink, inkMeta) : [],
+    ...(capture ? { capture } : {}),
   };
   // 実際の annotatePictures は document から絵を探すので、Node の試験では picturePlan の結果から PNG を返す
   const annotatePicturesPort = async (args) => {
@@ -376,6 +391,27 @@ export default async function (t) {
     t.ok("パスのあるコメント・ソースのコメントは絵を探さず、何も作らない", out.length === 0 && stub.created.length === 0);
   });
   t.ok("会話の DOM が無い（document の無い Node）では何も作らず空を返す", (await annotatePictures({ scope: "chat", notes: [chatImage] })).length === 0);
+  // パスのあるファイル（書き込み・コメントの札）は、開いているプレビューに頼んで PNG にする
+  {
+    const asks = [];
+    const meta = { path: "D:/work/figure.png", name: "figure.png", fileKind: "image", dw: 1000, dh: 500 };
+    const out = await annotatePictures({
+      scope: "chat", notes: [area], ink: new Map([[`chat|D:/work/figure.png|render`, [inkRect]]]),
+      inkMeta: new Map([[`chat|D:/work/figure.png|render`, meta]]), locale: "ja", root: null,
+      capture: async ask => { asks.push(ask); return { blob: new Blob([new Uint8Array(10)], { type: "image/png" }), width: 640, height: 320 }; },
+    });
+    t.ok("パスのあるファイルは capture で PNG を作り、ファイル名と commentIds を付ける",
+      out.length === 1 && out[0].id === "D:/work/figure.png" && out[0].name === "figure-コメント.png"
+        && out[0].width === 640 && out[0].commentIds.join(",") === "a"
+        && asks.length === 1 && same(asks[0], { scope: "chat", id: "D:/work/figure.png", view: "render", items: [inkRect] }),
+      JSON.stringify({ out: out.map(p => ({ id: p.id, name: p.name, commentIds: p.commentIds })), asks }));
+    const none = await annotatePictures({
+      scope: "chat", notes: [area], ink: new Map([[`chat|D:/work/figure.png|render`, [inkRect]]]),
+      inkMeta: new Map([[`chat|D:/work/figure.png|render`, meta]]), locale: "en", root: null,
+      capture: async () => null,
+    });
+    t.ok("プレビューが PNG を作れなければ入れない（送る側は文だけ）", none.length === 0, JSON.stringify(none));
+  }
 
   // ================ 4. 送るときに PNG を添付する（createChatDelivery）
   const savedFileReader = globalThis.FileReader;
@@ -415,8 +451,61 @@ export default async function (t) {
         h.annotateCalls.length === 1 && h.annotateCalls[0].scope === "chat" && h.annotateCalls[0].locale === "ja" &&
           h.annotateCalls[0].notes.length === 1 && h.annotateCalls[0].ink === inkMap, JSON.stringify(h.annotateCalls.map(a => ({ ...a, notes: a.notes.length, ink: a.ink?.size }))));
       t.ok("送ったコメントと書き込みは消し、入力欄を空にする",
-        h.cleared.length === 1 && h.cleared[0].scope === "chat" && h.cleared[0].snapshot.ids.has("p") && h.cleared[0].snapshot.ink === inkMap && h.prompt.value === "",
+        h.cleared.length === 1 && h.cleared[0].scope === "chat" && h.cleared[0].snapshot.comments.has(JSON.stringify(chatImage)) && h.cleared[0].snapshot.ink === inkMap && h.prompt.value === "",
         JSON.stringify({ cleared: h.cleared.length, prompt: h.prompt.value }));
+      t.ok("消す書き込みは添付の PNG にした絵の分だけ（pictures に添付けた絵の鍵が入る）",
+        h.cleared[0].snapshot.pictures instanceof Set && h.cleared[0].snapshot.pictures.size === 1 && h.cleared[0].snapshot.pictures.has(IMG_FILE),
+        JSON.stringify([...(h.cleared[0].snapshot.pictures ?? [])]));
+    }
+
+    // ---- パスのあるファイルに書き込み（線・四角）があると、書き込みも送る文に入り、プレビューに頼んで PNG を 1 枚付ける
+    {
+      const inkMap = new Map([[`chat|D:/work/figure.png|render`, [inkRect]]]);
+      const inkMeta = new Map([[`chat|D:/work/figure.png|render`, { path: "D:/work/figure.png", name: "figure.png", fileKind: "image", dw: 1000, dh: 500 }]]);
+      const captureCalls = [];
+      const capture = async (ask) => { captureCalls.push(ask); return { blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1000, height: 500 }; };
+      const h = makeDelivery({ comments: [area], ink: inkMap, inkMeta, capture });
+      await h.submit();
+      const expected = [
+        "直して",
+        "",
+        "[コメント 1 件・書き込み 1 件]",
+        "- コメント 1（D:/work/figure.png・添付の画像 1・画像の範囲・左上（x 5%・y 5%・幅 20%・高さ 10%））: 「ここの色を薄く」",
+        "- 書き込み 1（D:/work/figure.png・添付の画像 1・四角・左上（x 1%・y 1%・幅 1%・高さ 2%））",
+        "",
+        "[添付] C:/uploads/figure-コメント.png",
+      ].join("\n");
+      t.ok("パスのあるファイルの書き込みも送る文に入り、PNG の番号が付く（添付の画像 1）", h.sent.length === 1 && h.sent[0].prompt === expected, JSON.stringify(h.sent[0]?.prompt));
+      t.ok("パスのあるファイルの PNG を 1 枚添付する（プレビューに capture を頼み、ファイル名は -コメント）",
+        same(h.sent[0]?.attachments, [{ path: "C:/uploads/figure-コメント.png", name: "figure-コメント.png", mime: "image/png" }])
+          && captureCalls.length === 1 && same(captureCalls[0], { scope: "chat", id: "D:/work/figure.png", view: "render" }),
+        JSON.stringify({ attachments: h.sent[0]?.attachments, captureCalls }));
+      t.ok("annotatePictures に書き込みのファイルの情報（inkMeta）と capture を渡す",
+        h.annotateCalls.length === 1 && h.annotateCalls[0].inkMeta === inkMeta && typeof h.annotateCalls[0].capture === "function",
+        JSON.stringify(h.annotateCalls.map(a => ({ inkMeta: a.inkMeta?.size, capture: typeof a.capture }))));
+      t.ok("送ったコメントと書き込みは写しのとおり消す",
+        h.cleared.length === 1 && h.cleared[0].snapshot.ink === inkMap && h.cleared[0].snapshot.inkMeta === inkMeta
+          && h.cleared[0].snapshot.pictures?.has("D:/work/figure.png"),
+        JSON.stringify({ cleared: h.cleared.length, pictures: [...(h.cleared[0]?.snapshot.pictures ?? [])] }));
+    }
+
+    // ---- パスのあるファイルの書き込みだけ（コメント無し）でも送れる
+    {
+      const inkMap = new Map([[`chat|D:/work/figure.png|render`, [inkLine]]]);
+      const inkMeta = new Map([[`chat|D:/work/figure.png|render`, { path: "D:/work/figure.png", name: "figure.png", fileKind: "image", dw: 1000, dh: 500 }]]);
+      const capture = async () => ({ blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1000, height: 500 });
+      const h = makeDelivery({ comments: [], ink: inkMap, inkMeta, capture });
+      await h.submit();
+      const expected = [
+        "直して",
+        "",
+        "[書き込み 1 件]",
+        "- 書き込み 1（D:/work/figure.png・添付の画像 1・線・左上（x 1%・y 4%・幅 2%・高さ 4%））",
+        "",
+        "[添付] C:/uploads/figure-コメント.png",
+      ].join("\n");
+      t.ok("コメントが無く書き込みだけでも送れる（文に書き込みの行、PNG を 1 枚）",
+        h.sent.length === 1 && h.sent[0].prompt === expected, JSON.stringify(h.sent[0]?.prompt));
     }
 
     // ---- パスのあるものには付かない
@@ -528,6 +617,26 @@ export default async function (t) {
       ].join("\n");
       t.ok("添付を上げられなくても送れる（文だけ・添付の番号なし・例外にしない）", !threw && h.sent.length === 1 && h.sent[0].prompt === expected && h.sent[0].attachments === undefined && same(h.attachCommands(), ["attachStart"]),
         JSON.stringify({ threw, prompt: h.sent[0]?.prompt, attachments: h.sent[0]?.attachments, commands: h.attachCommands() }));
+    }
+
+    for (const at of [null, Date.now() + 60000]) {
+      const key = `chat|${MERMAID_FILE}|render`;
+      const h = makeDelivery({ ink: new Map([[key, [inkLine]]]), failAttach: true });
+      const notices = [];
+      h.ports.notify = text => notices.push(text);
+      await h.submit({ at });
+      t.ok(`${at ? "予約" : "通常"}送信で図の添付に失敗したら、書き込みを消さずに知らせる`,
+        h.cleared.length === 1 && h.cleared[0].snapshot.ink.size === 0 && notices.length === 1,
+        JSON.stringify([h.cleared.length, h.cleared[0]?.snapshot.ink.size, notices]));
+    }
+
+    {
+      const ok = `chat|${IMG_FILE}|render`, failed = `chat|${MERMAID_FILE}|render`;
+      const h = makeDelivery({ ink: new Map([[ok, [inkLine]], [failed, [inkLine]]]),
+        annotate: async args => (await picturesOf(args)).filter(pic => pic.id === IMG_FILE) });
+      await h.submit();
+      t.ok("画像の一部しか作れなかったら、添付できた画像の書き込みだけを消す",
+        same([...h.cleared[0].snapshot.ink.keys()], [ok]));
     }
 
     // ---- 既に画像の添付があるときは、その次から数える

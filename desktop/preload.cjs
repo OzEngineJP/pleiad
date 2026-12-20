@@ -53,10 +53,23 @@ const desktopBridge = {
     chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
     chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
     chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
+    // 窓のタブの会話の一覧（サーバーの windows の枠へ宣言する。web/panel-windows.mjs の createWindowSessionWatch）
+    sessions: () => ipcRenderer.invoke('pleiad:preview-sessions'),
+    onSessions: listener => {
+      const handler = (_event, ids) => listener(ids);
+      ipcRenderer.on('pleiad:preview-sessions', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-sessions', handler);
+    },
     onPanelHot: listener => {
       const handler = (_event, state) => listener(state);
       ipcRenderer.on('pleiad:preview-panel-hot', handler);
       return () => ipcRenderer.removeListener('pleiad:preview-panel-hot', handler);
+    },
+    // 落としたタブを右パネルが受けなかった理由（{ reason: 'foreign' }。ほかの画面で開いたタブ）。画面が案内を出す
+    onNotice: listener => {
+      const handler = (_event, notice) => listener(notice);
+      ipcRenderer.on('pleiad:preview-panel-notice', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-panel-notice', handler);
     },
   },
   windowFront: {

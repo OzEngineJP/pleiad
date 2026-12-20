@@ -9,7 +9,8 @@ import { browserIconPaths } from '../../browser-icon-paths.mjs';
 import { attachTabDrag } from '../../tab-drag.mjs';
 import { captureFrameState, restoreFrameState } from '../../preview-tab-state.mjs';
 import { sanitizeTab } from '../../preview-tab-rule.mjs';
-import { pageRequestOf, framePoint } from '../../page-request.mjs';
+import { pageRequestOf, pageLinkOf, framePoint } from '../../page-request.mjs';
+import { commentScopeFor, readScopes } from '../../preview-comment-scope.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MenuAction, MenuSurface } from '../components/PlainMenu';
@@ -53,9 +54,17 @@ function postWindow(frame: HTMLIFrameElement, window: { max: boolean | null }) {
 const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
 
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
-type Env = { theme: string; comments: boolean };
+type Env = { theme: string; comments: boolean; commentScope?: string };
 function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
+}
+/** ページの <title> からタブの題。Pleiad のページは「名前 · Pleiad」なので、右パネルのタブ（web/browser-unify.mjs の tabLabel）と同じく名前だけにする。
+ *  読み込み直後の「Pleiad」（web/pages/index.html の初めの題。名前はページの JS が後から入れる）は題にしない */
+const PAGE_TITLE_SUFFIX = ' · Pleiad';
+function pageTitle(raw: unknown) {
+  const text = String(raw ?? '').trim();
+  if (!text || text === 'Pleiad') return '';
+  return text.endsWith(PAGE_TITLE_SUFFIX) ? text.slice(0, -PAGE_TITLE_SUFFIX.length).trim() : text;
 }
 const label = (tab: PreviewTab) => tab.title || (() => {
   try { return new URL(tab.url).pathname.split('/').filter(Boolean).pop() || new URL(tab.url).host; } catch { return tab.url; }
@@ -118,6 +127,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const live = useRef({ tabs: initial.current, activeId: initial.current.at(-1)?.id ?? null });
   /** 主の画面で今開いている会話（pleiad.preview で届く）。タブの会話が同じときだけコメントの道具を使える */
   const mainSession = useRef<string | null>(null);
+  /** 主の画面でコメントの束が見えている会話 → その束の scope（スレッド・子の会話も。届かない古い主の画面ではメインの会話だけ） */
+  const commentScopes = useRef<Record<string, string> | null>(null);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const loaded = useRef(new Set<string>());
   const pendingState = useRef(new Map<string, unknown>());
@@ -129,6 +140,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const reportQueued = useRef(false);
   const chromeListeners = useRef(new Map<string, (message: ChromeMessage) => void>());
+  /** タブごとの、枠の中のページの <title> の見張り（ページの JS が後から題を入れるので、読み込みの後も追う） */
+  const titleWatchers = useRef(new Map<string, MutationObserver>());
 
   // ---- AI のブラウザーのタブ（kind: 'chrome'）。頼みと知らせは橋 → main → 主の画面（web/chrome-window-relay.mjs） ----
   const chromePost = (message: { tabId: string; method: string; args?: Record<string, unknown>; reqId?: string }) => bridge?.chrome?.(message);
@@ -166,9 +179,12 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (color && symbolColor) bridge!.titleBar({ color, symbolColor });
     });
   }
-  const envOf = (tab: PreviewTab | undefined, theme: string): Env => ({
-    theme, comments: Boolean(tab?.sessionId && tab.sessionId === mainSession.current),
-  });
+  /** タブの会話のコメントの束の scope。束が見えていなければ null（コメントの道具を出さない。web/preview-comment-scope.mjs） */
+  const scopeOf = (tab: PreviewTab | undefined) => commentScopeFor(tab?.sessionId, mainSession.current, commentScopes.current);
+  const envOf = (tab: PreviewTab | undefined, theme: string): Env => {
+    const scope = scopeOf(tab);
+    return { theme, comments: Boolean(scope), ...(scope ? { commentScope: scope } : {}) };
+  };
   function postEnvAll(theme: string) {
     for (const [id, frame] of frames.current) postEnv(frame, envOf(live.current.tabs.find(x => x.id === id), theme));
   }
@@ -178,10 +194,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     paintBar();
     postEnvAll(mode);
   }
-  /** 主の画面の会話が替わった: タブごとにコメントの道具を出したり消したりする */
-  function applyMainSession(sessionId: string | null) {
-    if (sessionId === mainSession.current) return;
+  /** 主の画面の会話・束の見えている会話が替わった: タブごとにコメントの道具を出したり消したりする */
+  function applyMainSession(sessionId: string | null, scopes: Record<string, string> | null) {
+    if (sessionId === mainSession.current && JSON.stringify(scopes) === JSON.stringify(commentScopes.current)) return;
     mainSession.current = sessionId;
+    commentScopes.current = scopes;
     postEnvAll(readTheme());
   }
 
@@ -242,7 +259,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     const i = current.findIndex(x => x.id === id);
     if (i < 0) return;
     const next = current.filter(x => x.id !== id);
-    loaded.current.delete(id); pendingState.current.delete(id);
+    loaded.current.delete(id); pendingState.current.delete(id); unwatchTitle(id);
     commit(next, currentActive === id ? next[Math.min(i, next.length - 1)]?.id ?? null : currentActive, true);
   }
   function closeTab(id: string) {
@@ -264,17 +281,47 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     if (desktop) bridge!.toPanel(id);
     else { channel?.postMessage({ type: 'to-panel', url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null }); closeTab(tab.id); }
   }
+  /**
+   * ページの中のリンクで、そのタブを別のページへ移す（右パネルと同じく今のタブで開く）。
+   * 新しい URL は移すと決めたときに main へ知らせる（読み込みの途中で［右パネルに入れる］を押しても新しいページを渡す。隔離の origin は読み込み後に URL を読めない）。題は読み込みが終わってから（onFrameLoad）
+   */
+  function followLink(id: string, url: string) {
+    const tab = live.current.tabs.find(x => x.id === id);
+    if (!tab || tab.url === url) return;
+    loaded.current.delete(id); pendingState.current.delete(id); unwatchTitle(id);
+    commit(live.current.tabs.map(x => x.id === id ? { ...x, url } : x), live.current.activeId);
+    if (desktop) bridge!.tabInfo({ id, url });
+  }
+  /** タブの題を替える。同じ題なら何もしない（main への tabInfo を重ねて送らない） */
+  function setTitle(id: string, title: string) {
+    const tab = live.current.tabs.find(x => x.id === id);
+    if (!title || !tab || (tab.title ?? '') === title) return;
+    commit(live.current.tabs.map(x => x.id === id ? { ...x, title } : x), live.current.activeId);
+    if (desktop) bridge!.tabInfo({ id, title });
+  }
+  function unwatchTitle(id: string) {
+    titleWatchers.current.get(id)?.disconnect();
+    titleWatchers.current.delete(id);
+  }
+  /** 枠の中のページ（同じ origin）の題を今読み、その後の変化も追う。隔離の origin は読めないので、前の題のまま */
+  function watchTitle(id: string, frame: HTMLIFrameElement) {
+    unwatchTitle(id);
+    let doc: Document | null = null;
+    try { doc = frame.contentDocument; } catch { /* 隔離の origin は読めない */ }
+    if (!doc?.documentElement) return;
+    const read = () => setTitle(id, pageTitle(doc!.title));
+    read();
+    const View = doc.defaultView?.MutationObserver ?? MutationObserver;
+    const observer = new View(read);
+    // <title> の差し替え・中の文字の書き換えの両方を拾う（document.title = は <title> の子の文字を替える）
+    observer.observe(doc.head ?? doc.documentElement, { subtree: true, childList: true, characterData: true });
+    titleWatchers.current.set(id, observer);
+  }
   function onFrameLoad(tab: PreviewTab, frame: HTMLIFrameElement) {
-    if (loaded.current.has(tab.id)) return;   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない）
+    if (loaded.current.has(tab.id)) { unwatchTitle(tab.id); return; }   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない。前のページの見張りは外す）
     loaded.current.add(tab.id);
     settleState(tab.id);
-    try {
-      const title = frame.contentDocument?.title;
-      if (title) {
-        commit(live.current.tabs.map(x => x.id === tab.id ? { ...x, title } : x), live.current.activeId);
-        if (desktop) bridge!.tabInfo({ id: tab.id, title, url: frame.contentWindow!.location.href });
-      }
-    } catch { /* 隔離の origin は読めない */ }
+    watchTitle(tab.id, frame);
     postEnv(frame, envOf(tab, readTheme()));
     postWindow(frame, { max: maxRef.current });
     if (desktop) renderedSoon();
@@ -310,15 +357,21 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       ...(message.ok === true ? { result: message.result ?? null } : { error: String(message.error ?? 'unavailable').slice(0, 200) }) }, location.origin);
   }
 
+  // view のタブ（つなぎ先の画面から開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
+  const menuOpen = menu != null;
+  useEffect(() => { if (desktop) bridge!.overlay?.(menuOpen); }, [menuOpen]);
+
   // ---- 一度だけつなぐもの ----
   useEffect(() => {
     host.closest(':root')?.classList.toggle('desktop', desktop);
+    // Mac の窓は左上に OS の信号の 3 つが重なる（主の窓の :root.mac と同じ印）
+    host.closest(':root')?.classList.toggle('mac', desktop && (bridge as { platform?: unknown }).platform === 'darwin');
     document.title = t('tabs:address.windowTitle');
     applyTheme(readTheme());
     const onStorage = (e: StorageEvent) => { if (e.key === 'pleiad-theme') applyTheme(readTheme()); };
     const onChannel = (e: MessageEvent) => {
       if (e.data?.type === 'env' && e.data.env?.theme) applyTheme(e.data.env.theme);
-      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null);
+      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null, readScopes(e.data.scopes));
     };
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const onScheme = () => { if (readTheme() === 'auto') applyTheme('auto'); };
@@ -343,7 +396,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       const type = event.data?.type;
       if (found && tab && type === 'pleiad:env-wanted') {
         postEnv(found[1], envOf(tab, readTheme()));
-        if (mainSession.current == null) channel?.postMessage({ type: 'session-wanted' });
+        // 主の画面の会話が分からない・このタブの会話の束が分からない（スレッド・子の会話から開いた直後）ときは、主の画面に聞き直す
+        if (mainSession.current == null || (tab.sessionId && !scopeOf(tab))) channel?.postMessage({ type: 'session-wanted' });
         return;
       }
       if (found && tab && type === 'pleiad:preview-window-hello') { postWindow(found[1], { max: maxRef.current }); return; }
@@ -356,6 +410,12 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
         return;
       }
       if (!found || !tab?.sessionId) return;   // 会話の分からないタブの頼みは受けない
+      // ページの中のリンク（最近のファイル・フォルダーの一覧・git など）。ページは親に任せて自分では移らないので、窓がタブを移す
+      if (type === 'pleiad:page-open') {
+        const href = pageLinkOf(event.data, tab.sessionId, location.origin);
+        if (href) followLink(tab.id, href);
+        return;
+      }
       const request = pageRequestOf(event.data, tab.sessionId);
       if (request) relay({ kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request: framePoint(request, found[1].getBoundingClientRect()) });
     };
@@ -429,6 +489,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       removeEventListener('focus', front); removeEventListener('blur', front);
       window.removeEventListener('message', onMessage);
       detach();
+      for (const observer of titleWatchers.current.values()) observer.disconnect();
+      titleWatchers.current.clear();
     };
   }, []);
 

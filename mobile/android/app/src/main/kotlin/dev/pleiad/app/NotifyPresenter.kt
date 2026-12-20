@@ -17,9 +17,10 @@ import dev.pleiad.app.remote.NotifySink
 /**
  * Turns the planner's [NotifyAction]s into Android notifications.
  *
- * Texts are built here in the app's language from what the host sent (kind, host name, conversation name): the title
- * is the conversation name, the body says what happened (never message text), the sub-text is the host name — so a
- * collapsed row still names the conversation. On the lock screen the conversation name is hidden unless the user
+ * Texts are built here in the app's language from what the host sent (kind, host name, conversation name, and for a
+ * bot reply completion the bot's name and the opening line of its post): the title is the conversation name, the body
+ * says what happened, the sub-text is the host name — so a collapsed row still names the conversation. A bot reply
+ * completion inverts title and body. On the lock screen the conversation name and the post opening are hidden unless the user
  * allowed it (VISIBILITY_PRIVATE and a generic public version). Two channels: "needs attention" (high) for approvals,
  * questions and failures, and "finished" (default). All notifications of one host form one group; the bundle is the
  * group's summary. Tapping opens the conversation: pleiad://open?h=<hostId>&s=<sessionId> (a bundle opens the newest
@@ -135,8 +136,9 @@ class NotifyPresenter(private val ctx: Context) : NotifySink {
         val device = a.kind == NoticeKind.DEVICE
         // The title is the conversation name and the body is what happened; a device notice has no conversation, so it
         // keeps the old shape (title = the event, body = "device x is waiting to be allowed")
-        val heading = if (device) title(a) else a.title.ifBlank { ctx.getString(R.string.notify_untitled) }
-        val body = if (device) ctx.getString(R.string.notify_device_body, a.title.ifBlank { "?" }) else title(a)
+        val reply = a.kind == NoticeKind.DONE && a.excerpt != null && a.actor.isNotBlank()
+        val heading = if (device) title(a) else if (reply) ctx.getString(R.string.notify_reply, a.actor, a.excerpt) else a.title.ifBlank { ctx.getString(R.string.notify_untitled) }
+        val body = if (device) ctx.getString(R.string.notify_device_body, a.title.ifBlank { "?" }) else if (reply) a.title.ifBlank { ctx.getString(R.string.notify_untitled) } else title(a)
         val b = base(if (a.attention) CH_ATTENTION else CH_DONE, a.hostId, a.host, a.at, settings, publicText(a.kind))
             .setContentTitle(heading).setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

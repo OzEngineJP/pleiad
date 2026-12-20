@@ -283,6 +283,17 @@ export default async function (t) {
     const unarchived = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, includeArchived: false });
     t.ok('includeArchived: false は未アーカイブだけを返し、件数と totals も除いた後で数える', ids(unarchived) === [...kept].sort().join()
       && unarchived.totals[sorted] === 2 && unarchived.threads.every((row) => row.statusId !== 'archive'));
+
+    // 状態ごとの頁: 件数は頁で切る前の数、並びは画面と同じ activeAt（ここではアーカイブした時刻が返信より新しい）
+    const archiveFirst = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, statusId: 'archive' });
+    t.ok('状態を指定するとその状態だけを activeAt の新しい順に返す', archiveFirst.threads.map((row) => row.threadId).join() === [archived[2], archived[1]].join()
+      && archiveFirst.totals[sorted] === 3 && archiveFirst.nextOffset === 2);
+    t.ok('状態ごとの本当の件数を返す（アーカイブを除く読みでも変わらない）', archiveFirst.statusTotals[sorted][''] === 2 && archiveFirst.statusTotals[sorted].archive === 3
+      && unarchived.statusTotals[sorted].archive === 3);
+    const archiveLast = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, statusId: 'archive', offset: 2 });
+    t.ok('状態ごとの続きの頁を返す', archiveLast.threads.map((row) => row.threadId).join() === String(archived[0]) && archiveLast.nextOffset === null);
+    const noStatus = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, statusId: '' });
+    t.ok('状態なしだけを読める', noStatus.totals[sorted] === 2 && noStatus.threads.every((row) => !row.statusId) && ids(noStatus) === [...kept].sort().join());
     const firstPage = await service.threadIndex({ channelId: sorted, perChannel: 1, everyRoot: true, includeArchived: false });
     const secondPage = await service.threadIndex({ channelId: sorted, offset: firstPage.nextOffset, perChannel: 1, everyRoot: true, includeArchived: false });
     t.ok('アーカイブを除いた順で次の 1 件へ進む', firstPage.nextOffset === 1 && secondPage.nextOffset === null

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createNotifications, REPORT_CATEGORIES } from '../../core/notifications.mjs';
 import { notificationOps } from '../../core/ops/notifications.mjs';
+import { narrowNotifications } from '../../core/ops/workspace-scope.mjs';
 import { botInstructions } from '../../core/bots/sessions.mjs';
 import { describeNotification, notificationTarget } from '../../web/notification-inbox.mjs';
 import { t as tr, setLanguage } from '../../web/i18n.mjs';
@@ -40,7 +41,7 @@ export default async function (t) {
     // ---- op
     const op = notificationOps.find((o) => o.id === 'notifications.report');
     t.ok('op は書く操作で、画面には出さず AI・CLI から呼べる（道具は増やさない）', op.risk === 'write' && op.surfaces.ui === false && op.surfaces.mcp === 'catalog' && op.surfaces.cli.path.join(' ') === 'notifications report');
-    const ctxFor = (by, sessionId, run) => ({ notifications: inbox, principal: { by }, actor: { sessionId }, routines: { runOf: (id) => (id === 's-run' ? run : null) } });
+    const ctxFor = (by, sessionId, run) => ({ notifications: narrowNotifications(inbox, async row => row.target?.sessionId === sessionId), principal: { by }, actor: { sessionId }, routines: { runOf: (id) => (id === 's-run' ? run : null) } });
     const run = { routineId: 'r_2', runId: 'run_42', channelId: 'c2', postId: 'p2' };
     const first = await op.handler(ctxFor('agent', 's-run', run), { category: 'permission', summary: 'push が拒否された' });
     const second = await op.handler(ctxFor('agent', 's-run', run), { category: 'permission', summary: 'push が拒否された' });

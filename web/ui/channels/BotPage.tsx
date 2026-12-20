@@ -41,7 +41,6 @@ const CARET = ['M7 10l5 5 5-5'];
 const FOLDER_ADD = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M12 11v5M9.5 13.5h5'];
 const REPLY = ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 6 6v3'];
 const PENCIL = ['m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z'];
-const PLAY = ['M8 5l11 7-11 7z'];
 const DEFAULT_TAG = () => t('chat.model.default');
 const REFETCH_MS = 200;
 
@@ -139,7 +138,6 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [gone, setGone] = useState(false);
   const [noticeText, setNoticeText] = useState('');
   const [errorText, setErrorText] = useState('');
-  const [wakeBusy, setWakeBusy] = useState(false);
   const [vocab, setVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
   const [routingData, setRoutingData] = useState<Loose | null>(null);
   const [routingStatus, setRoutingStatus] = useState('');
@@ -182,6 +180,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     connDone: new Set<string>(),
     seq: 0,
     routingSerial: 0,
+    routingBase: { version: '', settings: null as Loose | null },
     activitySeq: 0,
     chain: Promise.resolve(),
     refetchTimer: null as ReturnType<typeof setTimeout> | null,
@@ -301,14 +300,23 @@ function BotPageInner({ host, mountPoints, bind }: {
     return (await vocabOf(backend, '', botCwd(stateRef.current.bot), account, '', { refresh })).models;
   }, [vocabOf]);
 
-  const refreshRouting = useCallback(async () => {
+  const refreshRouting = useCallback(async (afterUpdate = false) => {
     const S = stateRef.current;
     const id = S.id;
-    const serial = ++S.routingSerial;
+    const base = S.routingBase;
+    const editing = afterUpdate && S.routingData && S.routingData.settings !== base.settings;
+    const serial = editing ? S.routingSerial : ++S.routingSerial;
     if (!id || S.draft || S.gone || S.bot?.plain) return;
     try {
       const latest = await host.invoke('bots.routing', { botId: id });
-      if (serial !== S.routingSerial || id !== S.id) return;
+      if (id !== S.id || base !== S.routingBase) return;
+      // 名前などの保存で版だけ進んだら、待っているモデル編集の内容を残して版を引き継ぐ。
+      if (afterUpdate && JSON.stringify(base.settings) === JSON.stringify(latest.settings)) {
+        base.version = latest.version;
+        if (editing) return;
+      }
+      if (serial !== S.routingSerial) return;
+      S.routingBase = { version: latest.version, settings: latest.settings };
       S.routingData = latest;
       setRoutingData(latest);
       setRoutingStatus('');
@@ -334,35 +342,6 @@ function BotPageInner({ host, mountPoints, bind }: {
     void loadActivity(merged);
   }, [loadActivity, loadVocab]);
 
-  const wakeBot = useCallback(async () => {
-    const S = stateRef.current;
-    if (!S.bot || !S.id) return;
-    const botId = S.id;
-    const name = S.bot.name ?? '';
-    setWakeBusy(true);
-    setErrorText('');
-    try {
-      const r = await host.invoke('bots.wake', { botId });
-      if (S.id !== botId) return;
-      const bot = await host.invoke('bots.get', { botId });
-      if (S.id === botId) applyBot(bot);
-      // 起こせたか、まだ全部が上限かをその場に出す（この画面にトーストは無い）
-      if (r?.woke) setErrorText(t('channels:bot.woke', { bot: bot?.name ?? name }));
-      else setErrorText(t('channels:bot.wakeFailed'));
-    } catch (e) {
-      if (S.id === botId) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
-    } finally {
-      setWakeBusy(false);
-    }
-  }, [applyBot, host]);
-
-  const applyRoutingVersion = useCallback((version: string) => {
-    const S = stateRef.current;
-    if (!S.routingData) return;
-    S.routingData = { ...S.routingData, version };
-    setRoutingData(S.routingData);
-  }, []);
-
   const update = useCallback(async (patch: Loose) => {
     const S = stateRef.current;
     if (S.draft || !S.id) return;
@@ -373,8 +352,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const updated = await host.invoke('bots.update', { botId: id, ...patch });
         if (S.id !== id) return;
         applyBot(updated);
-        if (updated.updatedAt != null) applyRoutingVersion(String(updated.updatedAt));
-        else await refreshRouting();
+        await refreshRouting(true);
       } catch (e) {
         if (S.id === id) {
           setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -386,7 +364,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         }
       }
     });
-  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
+  }, [applyBot, host, queue, refreshRouting]);
 
   const setMode = useCallback(async (mode: string) => {
     const S = stateRef.current;
@@ -408,6 +386,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     const id = S.id;
     const current = S.routingData;
     if (!id || !current) return;
+    // 同じ取得結果に続けた編集だけ、直前の保存で進んだ版を使う。
+    const base = S.routingBase;
     const next = applyPatch(current.settings, patch, current.defaults);
     const updatedData = { ...current, settings: next };
     S.routingData = updatedData;
@@ -416,10 +396,13 @@ function BotPageInner({ host, mountPoints, bind }: {
     void queue(async () => {
       try {
         const { levels, tiers, efforts, contexts } = next;
-        const version = S.routingData?.version;
+        const { version } = base;
         const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
-        if (routingVersion && S.id === id) applyRoutingVersion(routingVersion);
+        if (routingVersion) {
+          base.version = routingVersion;
+          base.settings = next;
+        }
         if (S.id === id) applyBot(updatedBot);
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
@@ -434,7 +417,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
     });
-  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
+  }, [applyBot, host, queue, refreshRouting]);
 
   const loadChannels = useCallback(async () => {
     const repaint = () => stateRef.current.memory?.repaint();
@@ -897,8 +880,6 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
     : undefined;
 
-  const restingUntilText = Number(bot?.restingUntil) > Date.now() ? M.restTime(bot!.restingUntil) : '';
-
   return <>
     {topControls}
     <section ref={rootRef} id="botView"
@@ -930,17 +911,11 @@ function BotPageInner({ host, mountPoints, bind }: {
                 ? <><RunningMark title={t('channels:bot.state.working')} /><span>{t('channels:bot.state.working')}</span></>
                 : bot.state === 'waiting'
                   ? <span className="wait">{t('channels:bot.state.waiting')}</span>
-                  : restingUntilText
-                    ? <span>{t('channels:bot.state.restingShort', { time: restingUntilText })}</span>
-                    : <span>{t('channels:bot.state.idle')}</span>}
+                  : <span>{t('channels:bot.state.idle')}</span>}
             </>}
           </div>
         </div>
         <span className="bp-spacer" />
-        {!draft && Number(bot?.restingUntil) > Date.now() && <Button type="button" className="btn btn-quiet bp-wake" disabled={wakeBusy}
-          onClick={() => { void wakeBot(); }}>
-          <Glyph paths={PLAY} />{t('channels:bot.wake')}
-        </Button>}
         <Button type="button" className="btn bp-dm" disabled={!bot?.dmChannelId}
           onClick={() => { if (bot?.dmChannelId) (host.navigateHere ?? host.navigate)({ kind: 'channel', id: bot.dmChannelId }); }}>
           <Glyph paths={REPLY} />{t('channels:bot.openDm')}

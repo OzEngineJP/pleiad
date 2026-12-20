@@ -13,7 +13,7 @@ const idleThread = () => ({ type: 'channelThread', channelId: 'c1', threadId: 'P
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default async function (t) {
-  for (const hostId of [undefined, 'cloud-1']) {
+  for (const hostId of [undefined, 'pcbzzzzzzzzzzzzzzzzc7vwhhi']) {
     const label = hostId ? 'ほかのホスト' : '手元';
     await withPage(async (ui) => {
       // 目次（channels.threads）の読み。最初は bot が動いていて返信 1 件、あとで終わって 6 件になる

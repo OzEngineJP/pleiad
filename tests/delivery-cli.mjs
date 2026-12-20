@@ -44,7 +44,8 @@ const REAL_OVERRIDES = definePerAgentMap('REAL_OVERRIDES', {
   devin: { env: {}, model: null },
   // Grok のログイン（~/.grok/auth.json）は本物の置き場を読む（tests/lib/server.mjs は試験用の空の GROK_HOME を渡す）
   grok: { env: { GROK_HOME: home('.grok'), PLEIAD_GROK_HOME: home('.grok') }, model: null },
-});
+  copilot: { env: { COPILOT_HOME: home('.copilot') }, model: null },
+}, { ids: DEFAULT_AGENT_IDS });
 
 // tests/lib/server.mjs は実物の CLI を起こさないよう、一部の差し替えの環境変数（cli.binEnv）を身代わりへ向ける。
 // 実物で確かめるここでは、記述の既定の名前（cli.exe。core/cli-installation.mjs の cliCommand が PATH から探す）へ戻す

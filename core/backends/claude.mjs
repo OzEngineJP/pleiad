@@ -1366,6 +1366,9 @@ export const backend = {
     // ログインの期限切れ（401）の印（normalize の authFailed）と、このターンにツールの実行か返答の本文がもう出たか。
     // 失敗の turnResult に kind: 'auth' と pristine（何も出ていない = 最初の API 呼び出しで断られた）を付ける
     let authFailed = null;
+    // CLI の stderr の末尾（数 KB）。ログイン切れのとき CLI は stderr に文を出して終了コード 1 で終わり、SDK の例外の文面には載らないことがある。
+    // 失敗の判定（isClaudeAuthError）に渡すためだけに持ち、画面や失敗の文には出さない
+    let stderrTail = '';
     // 選んだモデルを API が断った（404）印（normalize の modelRejected）。失敗の turnResult に kind: 'model' と pristine を付ける
     let modelRejected = null;
     let produced = false;
@@ -1507,8 +1510,15 @@ export const backend = {
               : { ...process.env, ...claudeExtraEnv, ...browserEnv, ...controlRuntime?.env }),
               // 秘密情報と変数は Bash ツールのシェルにだけ（上の envFile）。値そのものは CLI 本体の env に入れない
               ...(envFile ? { CLAUDE_ENV_FILE: envFile.file } : {}) },
-            // CLI の stderr は今まで捨てていた（上限で subagent を殺したことも分からなかった）。トークン・接続先のキーが紛れても伏せる
-            stderr: createStderrLog({ secrets: [endpoint?.key].filter(Boolean) }),
+            // CLI の stderr は今まで捨てていた（上限で subagent を殺したことも分からなかった）。トークン・接続先のキーが紛れても伏せる。
+            // 同じ内容の末尾を、ログイン切れの判定の入力にも残す（生のままは出さない）
+            stderr: (() => {
+              const logStderr = createStderrLog({ secrets: [endpoint?.key].filter(Boolean) });
+              return (chunk) => {
+                logStderr(chunk);
+                stderrTail = (stderrTail + String(chunk ?? '')).slice(-4096);
+              };
+            })(),
             resume: resumeTarget ?? undefined,
         // 同じ会話の中で巻き戻して送り直す（core/conversations.mjs の rewind）。at は残す最後の発言、drops は捨てる発言（ユーザーの発言）の uuid。
         // 同じ session id・同じ JSONL のまま、at から枝を伸ばす。捨てる範囲が drops のターンだけでなければ CLI が拒否する（下の catch）
@@ -1674,7 +1684,7 @@ export const backend = {
       }
       const errOut = err;
       let message = authFailed?.message ? hide(authFailed.message) : hide(errOut?.message ?? errOut);
-      const auth = authFailed || isClaudeAuthError(errOut?.message ?? errOut);
+      const auth = authFailed || isClaudeAuthError(errOut?.message ?? errOut) || isClaudeAuthError(stderrTail);
       let connectorsError = authFailed?.connectorsError ?? errOut?.connectorsError ?? null;
       let ownDirKeychain = false;
       if (auth && !connectorsError) {

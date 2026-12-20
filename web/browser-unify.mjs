@@ -21,6 +21,15 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
 /** 待ちを見せ始めるまで（これより短い待ちは何も出さない）と、失敗とみなす上限（ms）。 */
 const LOAD_DELAY = 150, LOAD_LIMIT = 60000;
+const htmlFile = path => /\.html?$/i.test(path ?? '');
+/** サーバーが返した元の HTML の鍵の URL（印の出どころ f<印>.localhost の /f/<鍵>/…）だけを通す */
+const isolatedHtmlUrl = raw => {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'http:' && !url.username && !url.password && /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/.test(url.hostname)
+      && /^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(url.pathname) ? url.href : null;
+  } catch { return null; }
+};
 
 // Right-pane browser styles; injected once when the host reports browserUnify (always, since stage C1).
 const css = `
@@ -85,10 +94,10 @@ const css = `
 .bu-alltabs li[aria-current=true] .t{font-weight:700;color:var(--ink-blue)}.bu-alltabs li .bu-favicon{color:var(--ink-weak)}
 .bu-alltabs li.none{color:var(--ink-weak);cursor:default}.bu-alltabs li.none:hover{background:none}
 .bu-toolbar{position:relative;display:flex;align-items:center;gap:2px;height:46px;padding:0 6px;background:var(--bu-bar);min-width:0}
-.bu-omni{position:relative;display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:text}
+.bu-omni{position:relative;display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:var(--text-cursor,text)}
 .bu-omni.bu-file{padding-left:4px;gap:4px}.bu-tree{width:28px;height:26px;border-radius:13px}.bu-tree svg{width:17px;height:17px}
-.bu-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:13.5px;cursor:text}
-.bu-crumb{flex:none;min-width:0;padding:3px 5px;border-radius:6px;line-height:18px}.bu-current{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:text!important}
+.bu-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:13.5px;cursor:var(--text-cursor,text)}
+.bu-crumb{flex:none;min-width:0;padding:3px 5px;border-radius:6px;line-height:18px}.bu-current{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:var(--text-cursor,text)!important}
 .bu-crumb:first-child{color:var(--ink-weak)}.bu-separator{flex:none;width:14px;margin:0 -1px;color:var(--ink-weak);text-align:center;opacity:.7}.bu-ellipsis{flex:none}
 .bu-measure .bu-crumb{flex:none}.bu-views{display:inline-flex;flex:none;padding:2px;border-radius:999px;background:var(--surface-3)}
 .bu-views .bu-icon{width:auto;height:24px;padding:0 10px;gap:4px;font-size:12px;border-radius:999px}.bu-views svg{display:none;width:15px;height:15px}
@@ -350,14 +359,21 @@ export function createBrowserUnify(deps = {}) {
   /** 開いた・開き直したファイルを「最近のファイル」へ載せるため、その会話の新しいタブを読み直す（見えていなければ選んだときに読む） */
   function refreshNewTabs(sessionId, except = null) { for (const tab of pages.list(sessionId)) if (tab !== except && tab.local && tab.page?.kind === 'new') pages.refresh(tab); }
   async function navigate(action, args = {}) {
-    const sessionId = session(); if (!sessionId) return;
-    const tab = tabs().find(item => item.targetId === args.targetId) ?? current();
+    // 窓へ移したタブを閉じるなど、いま映している会話ではない会話のタブへの操作は args.sessionId でその会話を指す
+    const owner = typeof args.sessionId === 'string' && args.sessionId ? args.sessionId : null;
+    const sessionId = owner ?? session(); if (!sessionId) return;
+    const here = sessionId === session();
+    const list = () => here ? tabs() : allTabs(sessionId);
+    const tab = list().find(item => item.targetId === args.targetId) ?? (args.targetId == null && here ? current() : null);
+    const { sessionId: _owner, ...forward } = args;
     if (action === 'tree') { explorer?.toggle(); return {}; }
+    // 対象のタブがもう無い（閉じた・別の会話へ移った）: 今のタブを代わりに閉じたり、サーバーへ送ったりしない
+    if (!tab && args.targetId != null) return {};
     if (action === 'new' || action === 'home') {
       const pending = beginLoad({ pending:true });
       const opened = await openInput(args.input, sessionId).catch(error => { if (loadTicket === pending) clearLoading(); throw error; });
       if (loadTicket === pending) clearLoading();   // pick が具体的な待ちへ替えていなければ下ろす
-      if (opened) { chrome()?.open?.(); return opened; }
+      if (opened) { if (here) chrome()?.open?.(); return opened; }
     }
     if (tab?.local) {
       if (action === 'close') {
@@ -367,7 +383,12 @@ export function createBrowserUnify(deps = {}) {
         if (tab.chromeId && !viewOnlyTab(sessionId, tab.chromeId)) { const closed = await chromeNavigate({ sessionId, targetId:tab.chromeId, action:'close' }); if (closed?.blocked) return closed; }
         if (loadTicket?.targetId === tab.targetId) clearLoading();
         frames.get(tab.targetId)?.frame.remove(); frames.delete(tab.targetId); pages.close(tab);
-        if (activeOf(sessionId)?.targetId === tab.targetId) { activeTabs.delete(sessionId); if (tabs().length) await pick(tabs()[0]); else await openInput(null, sessionId); }
+        if (activeOf(sessionId)?.targetId === tab.targetId) {
+          activeTabs.delete(sessionId);
+          const rest = list();
+          if (rest.length) { if (here) await pick(rest[0]); else activeTabs.set(sessionId, { sessionId, targetId: rest[0].targetId }); }
+          else if (here) await openInput(null, sessionId);
+        }
         return {};
       }
       if (action === 'navigate') {
@@ -382,7 +403,8 @@ export function createBrowserUnify(deps = {}) {
         const remote = (rows.get(sessionId) ?? []).find(item => item.targetId === targetId) ?? { sessionId, targetId, url:args.input, title:args.input };
         rows.set(sessionId, [...(rows.get(sessionId) ?? []).filter(item => item.targetId !== remote.targetId), remote]);
         frames.get(tab.targetId)?.frame.remove(); frames.delete(tab.targetId); pages.close(tab);
-        await pick(remote); return remote;
+        if (here) await pick(remote); else activeTabs.set(sessionId, { sessionId, targetId: remote.targetId });
+        return remote;
       }
       if (action === 'view' && tab.page?.kind === 'html') {
         // 隔離の HTML のプレビュー/原文は ?view= の張り直し（映像の中のタブは同じ URL へ移す）
@@ -430,9 +452,12 @@ export function createBrowserUnify(deps = {}) {
       if (moved?.targetId) await pick(tabs().find(item => item.targetId === moved.targetId) ?? { targetId:moved.targetId });
       return moved;
     }
-    const result = await chromeNavigate({ sessionId, targetId:tab?.chromeId ?? (tab?.local ? undefined : tab?.targetId), action, ...args,
-      ...(tab?.local && args.targetId ? { targetId:tab.chromeId } : {}) });
-    if (result?.targetId) await pick(tabs().find(item => item.targetId === result.targetId) ?? { targetId:result.targetId });
+    const result = await chromeNavigate({ sessionId, targetId:tab?.chromeId ?? (tab?.local ? undefined : tab?.targetId), action, ...forward,
+      ...(tab?.local && forward.targetId ? { targetId:tab.chromeId } : {}) });
+    if (result?.targetId) {
+      const found = list().find(item => item.targetId === result.targetId) ?? { targetId:result.targetId };
+      if (here) await pick(found); else activeTabs.set(sessionId, { sessionId, targetId: result.targetId });
+    }
     return result;
   }
   // ---- 読み込み線・タブの印・骨組み（PC もスマホも。待ちが 150ms を超えたら出し、中身が届くか失敗するまで続ける。古い応答では下ろさない） ----
@@ -457,7 +482,7 @@ export function createBrowserUnify(deps = {}) {
   function giveUp(ticket) {
     const entry = ticket.local ? frames.get(ticket.targetId) : null;
     if (entry && (isolated(entry) ? entry.loaded !== true : entry.shown !== true)) entry.failed = true;
-    if (entry) { entry.rereading = false; entry.rereadQueued = false; entry.scrollSaved = null; }   // 返事の無い橋・来ない load で、読み直し中のまま残さない
+    if (entry) { entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.scrollSaved = null; }   // 返事の無い橋・来ない load で、読み直し中のまま残さない
     clearLoading(ticket);
     if (entry) paintLocal();
   }
@@ -497,15 +522,23 @@ export function createBrowserUnify(deps = {}) {
           const seg = /^\/viz\/[0-9a-f]{64}\/(.+)$/.exec(new URL(tab.url).pathname);
           if (seg) request.entry = decodeURIComponent(seg[1]);
         }
-        if (tab.page.kind === 'html') request.url = tab.url;
+        // 元の HTML は、ファイルが分かればほかのファイルと同じファイルのページ（共通のプレビュー）で開く。分からなければ鍵の URL のまま
+        if (tab.page.kind === 'html') { if (tab.page.path) request.kind = 'file'; else request.url = tab.url; }
         tab = await pages.open(request); tab.chromeId = original.targetId; tab.chromeUrl = tab.url;
       }
       tab.mode = 'page'; await pick(tab); return;
     }
     if (!tab.local) return;
     // 隔離の origin のページ（可視化・HTML のファイル）は鍵・束の印の URL のまま映像へ開く（P9）
-    const isolated = ['viz', 'html'].includes(tab.page?.kind) || /\.html?$/i.test(tab.page?.path ?? '');
+    const isolated = ['viz', 'html'].includes(tab.page?.kind);
     let input = isolated ? tab.url : tab.page?.path;
+    // HTML のファイルは、ページではファイルのページ（共通のプレビュー）、映像では元の HTML を鍵の URL で出す（映像を動かすときだけ鍵を取る）
+    const moves = !tab.chromeId || (tab.chromeUrl && tab.chromeUrl !== tab.url);
+    if (moves && tab.page?.kind === 'file' && htmlFile(tab.page.path)) {
+      const opened = await operations.openPage({ sessionId:session(), kind:'html', path:tab.page.path, tab:tab.targetId });
+      input = isolatedHtmlUrl(opened?.url);
+      if (!input) throw new Error('invalid-url');
+    }
     if (!input && tab.page?.kind !== 'new') {
       if (!pagePort) throw new Error('NO_WINDOW');
       const url = new URL(tab.url); url.hostname = 'localhost'; url.port = String(pagePort); input = url.href;
@@ -559,7 +592,8 @@ export function createBrowserUnify(deps = {}) {
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phone(), notify });
   const address = createAddressBar({ mobile: phone, mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
-    externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
+    externalFor:tab => (tab?.page?.kind === 'html' || (tab?.page?.kind === 'file' && htmlFile(tab.page.path))) && tab.page.path && osActions()
+      ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [
       { label:t('tabs:display.page'), checked:tab?.local && tab.mode !== 'chrome', disabled:!tab?.page || tab.page.kind === 'web', onClick:() => display('page').catch(failed) },
       { label:t('tabs:display.chrome'), checked:!tab?.local || tab.mode === 'chrome', onClick:() => display('chrome').catch(failed) },
@@ -628,17 +662,20 @@ export function createBrowserUnify(deps = {}) {
     release:async tab => {
       // AI のブラウザーのタブ: 会話の Chrome のタブは閉じず、映像を窓へ移す（右パネルの列から外れる）
       if ((!tab.local || tab.mode === 'chrome') && relay) { relay.hold(tab.sessionId ?? session()); return; }
-      const only = tabs().length === 1;
-      await navigate('close', { targetId:tab.targetId });
-      if (only) chrome()?.close();   // 最後の 1 枚が窓へ出たら、空のパネルは残さない
+      // タブを持っている会話（子の会話のタブなら子）へ閉じる操作を送る。いま映している会話ではない
+      const owner = typeof tab.sessionId === 'string' && tab.sessionId ? tab.sessionId : session();
+      const only = allTabs(owner).length === 1;
+      await navigate('close', { targetId:tab.targetId, sessionId:owner });
+      if (only && owner === session()) chrome()?.close();   // 最後の 1 枚が窓へ出たら、空のパネルは残さない
     },
     receive:async (url, title, sessionId, kind = null) => {
       if (kind === 'chrome') { if (sessionId) relay?.release(sessionId); return; }   // AI のブラウザーのタブが戻ってきた（右パネルで開き直す）
-      if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId });
+      const owner = typeof sessionId === 'string' && sessionId ? sessionId : session();
+      if (owner && owner !== session() && commentScopeOf(owner)) chrome()?.open?.(null, { target:owner });
       // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
-      const blank = tabs().length === 1 && current()?.page?.kind === 'new';
-      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
-      await navigate(blank ? 'navigate' : 'new', { input:url }).catch(failed);
+      const blank = owner && allTabs(owner).length === 1 && allTabs(owner)[0]?.page?.kind === 'new' ? allTabs(owner)[0] : null;
+      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { if (owner === session()) chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
+      await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) }).catch(failed);
     },
   });
   relay = createChromeWindowRelay({
@@ -669,10 +706,12 @@ export function createBrowserUnify(deps = {}) {
     const next = pages.list(sessionId)[0];
     if (next) void pick(next); else chrome()?.close();
   }
-  /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ */
+  /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ（別の会話を見ているときは欄を開かず、開いている欄の会話も替えない） */
   function reopenVideo(sessionId, live) {
     activeTabs.delete(sessionId);
-    if (!chrome()?.isOpen?.() || session() !== sessionId) chrome()?.open?.(null, sessionId === currentSession() ? {} : { target:sessionId });
+    const shown = chrome()?.isOpen?.() && session() === sessionId;
+    if (!shown && !commentScopeOf(sessionId)) return;
+    if (!shown) chrome()?.open?.(null, sessionId === currentSession() ? {} : { target:sessionId });
     if (session() !== sessionId) return;
     const list = allTabs(sessionId);
     const row = list.find(item => !item.local && item.targetId === live?.tabId) ?? list.find(item => !item.local);
@@ -780,8 +819,8 @@ export function createBrowserUnify(deps = {}) {
     }
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); pageStatus.updatePlane({ loading:false, failed:false }); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
-    // メインの会話が替わると、同じ枠でもコメントの道具を出してよいかが変わる（変わったときだけ知らせる）
-    if (entry && entry.sentComments !== (entry.sessionId === currentSession())) sendEnv(entry);
+    // メインの会話が替わる・スレッドや子の会話を開く・閉じると、同じ枠でもコメントの束が替わる（変わったときだけ知らせる）
+    if (entry && entry.sentScope !== commentScopeOf(entry.sessionId)) sendEnv(entry);
     if (!entry) {
       const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
       frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
@@ -790,13 +829,15 @@ export function createBrowserUnify(deps = {}) {
       if (!(loadTicket?.local && loadTicket.targetId === tab.targetId)) beginLoad({ targetId:tab.targetId, local:true });
       frame.addEventListener('load', () => {
         const back = entry.rereading ? entry.scrollSaved : null; entry.scrollSaved = null;   // 読み直す前に中の文書が知らせた位置（読み直し以外では戻さない）
+        // 初回の load より前の入力は、活動の通知を頼んだ後に届く。
+        entry.checkActivity = !entry.loaded && entry.rereadQueued;
         entry.loaded = true; entry.rereading = false; followLocal(entry);
         if (back) pageCommand(entry, { type:'scroll-restore', x:back.x, y:back.y });   // 読み込み直した文書の中で、位置を戻す（橋が少しの間追う）
         // 読み直しの途中に重なった頼みはここで 1 本だけ送る（橋は追っている間、目的地を返す。同時に 2 本走らせて位置を取り違えない）
-        if (entry.rereadQueued) { entry.rereadQueued = false; entry.rereading = true; entry.rereadAt = Date.now(); pageCommand(entry, { type:'reload' }); }
+        if (entry.rereadQueued && !entry.checkActivity) reloadQueued(entry);
         if (entry.failed && isolated(entry)) { entry.failed = false; if (entry === local) paintPlane(entry); }   // 打ち切りの後に遅れて届いた
         // 端末内のページ（ファイル・フォルダー・変更・プラグイン・新しいタブ）は、中身を描き終えたと知らせるまで待つ。隔離の HTML・可視化は文書が届いたとき
-        if (isolated(entry) && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
+        if (isolated(entry) && !entry.checkActivity && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
       });
     } else if ((!tab.pending && !sameDoc(entry.url, tab.url)) || entry.reload !== tab.reload) {
       const same = sameDoc(entry.url, tab.url);   // 題（?title）だけの違いは同じ文書（読み直しで位置を保つ）
@@ -805,8 +846,9 @@ export function createBrowserUnify(deps = {}) {
       // 橋の無い出し方（?view=source の text/plain）は枠を直接読み直す
       const bridged = (() => { try { return new URL(entry.url).searchParams.get('view') !== 'source'; } catch { return false; } })();
       if (same && bridged && isolated(entry)) {
-        if (entry.rereading && Date.now() - entry.rereadAt < 10_000) entry.rereadQueued = true;   // 読み直しの途中: 届いてから続けて 1 本送る（load の側）。10 秒たっても届かなければ失われたとみて送り直す
-        else { entry.rereading = true; entry.rereadAt = Date.now(); entry.rereadQueued = false; entry.scrollSaved = null; pageCommand(entry, { type:'reload' }); }
+        if (entry.loaded !== true || entry.checkActivity) entry.rereadQueued = true;
+        else if (entry.rereading && Date.now() - entry.rereadAt < 10_000) entry.rereadQueued = true;   // 読み直しの途中: 届いてから続けて 1 本送る（load の側）。10 秒たっても届かなければ失われたとみて送り直す
+        else { entry.scrollSaved = null; reloadQueued(entry); }
         beginLoad({ targetId:tab.targetId, local:true });
       }
       // 端末内のページは枠を空にせず、中の文書が前の中身のまま読み直す（ページを描き終えるまでは次の描き直しで届く）
@@ -814,7 +856,7 @@ export function createBrowserUnify(deps = {}) {
         beginLoad({ targetId:tab.targetId, local:true });
         if (entry.ready) { entry.done = false; pageCommand(entry, { type:'reread' }); } else entry.rereadWanted = true;   // 描き終えの知らせが来るまで待ち続ける（途中の描き直しで線を下ろさない）
       }
-      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = tab.url; beginLoad({ targetId:tab.targetId, local:true }); }
+      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = tab.url; beginLoad({ targetId:tab.targetId, local:true }); }
     }
     if (!began && loadTicket?.local && loadTicket.targetId === tab.targetId && settled(entry)) clearLoading();
     entry.frame.title = tabLabel(tab);
@@ -826,7 +868,7 @@ export function createBrowserUnify(deps = {}) {
   /** 隔離の origin のページ（HTML・可視化）。中に Pleiad のページアプリが無く、描き終えの知らせは来ない */
   const isolated = entry => ['html', 'viz'].includes(entry.tab.page?.kind);
   /** 待ちが終わっているか（隔離のページは文書が届いたとき、Pleiad のページは描き終え・失敗の知らせが来たとき） */
-  const settled = entry => !!entry && (isolated(entry) ? entry.loaded === true && entry.rereading !== true : entry.done === true);
+  const settled = entry => !!entry && (isolated(entry) ? entry.loaded === true && !entry.checkActivity && entry.rereading !== true : entry.done === true);
   /** 最初の読み込みの間の面（隔離のページは中を描けないので、枠の上へ 1 枚。読み直しは前の中身を残す）と、失敗の文 */
   function paintPlane(entry) {
     const waiting = loadShown && loadTicket?.local && loadTicket.targetId === entry.targetId;
@@ -835,16 +877,27 @@ export function createBrowserUnify(deps = {}) {
       failed: entry.failed === true && entry.tab.mode !== 'chrome' });
   }
   let pageEnv = null;
-  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか（束のあるメインの会話のページだけ）を渡す */
+  /**
+   * そのタブの会話のコメントの束の scope。束が見えている会話（メイン・作業のダイアログの子・開いているスレッドの bot の会話）だけ。
+   * 呼び手が教えない（試験など）ときは、メインの会話だけ（scope は会話の ID）
+   */
+  const commentScopeOf = id => (deps.commentScope ? deps.commentScope(id) ?? null : id && id === currentSession() ? id : null);
+  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか・コメントの束（束の見えている会話のページだけ）を渡す */
   function sendEnv(entry) {
-    const comments = entry.sessionId === currentSession();
-    entry.sentComments = comments;
-    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments } }, new URL(entry.url).origin);
+    const scope = commentScopeOf(entry.sessionId);
+    entry.sentScope = scope;
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments:Boolean(scope), ...(scope ? { commentScope:scope } : {}) } }, new URL(entry.url).origin);
+  }
+  function reloadQueued(entry) {
+    entry.rereadQueued = false;
+    entry.rereading = true;
+    entry.rereadAt = Date.now();
+    pageCommand(entry, { type:'reload' });
   }
   function followLocal(entry) {
     const tab = entry.tab;
     sendEnv(entry);
-    entry.frame.contentWindow?.postMessage({ type:'pleiad:page-activity-init' }, new URL(entry.url).origin);
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:page-activity-init', check:entry.checkActivity }, new URL(entry.url).origin);
     try {
       const win = entry.frame.contentWindow, at = new URL(win.location.href);
       if (at.origin !== location.origin) return;
@@ -924,7 +977,19 @@ export function createBrowserUnify(deps = {}) {
       if (entry.rereading === true && Number.isFinite(x) && Number.isFinite(y)) entry.scrollSaved = { x:Math.max(0, x), y:Math.max(0, y) };
       return;
     }
-    if (event.data?.type === 'pleiad:page-activity') { pages.activity(entry.tab, event.data.input === true); explorer?.dismiss(); return; }
+    if (event.data?.type === 'pleiad:page-activity' || event.data?.type === 'pleiad:page-idle') {
+      if (event.data.type === 'pleiad:page-activity') { pages.activity(entry.tab, event.data.input === true); explorer?.dismiss(); }
+      if (entry.checkActivity) {
+        entry.checkActivity = false;
+        if (entry.tab.touched) {
+          entry.rereadQueued = false;
+          entry.tab.pending = true;
+          if (loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
+          if (entry === local) paintLocal();
+        } else reloadQueued(entry);
+      }
+      return;
+    }
     if (event.data?.type === 'pleiad-preview-location' && typeof event.data.href === 'string') {
       // ページの中の移動の報告（LINK_BRIDGE）。アドレス・履歴・見張りを出している文書に追い直す（P3）
       let at;
@@ -1055,7 +1120,7 @@ export function createBrowserUnify(deps = {}) {
     },
     /**
      * 利用者のページを、右パネルを開かずにプレビューの窓（OS の窓。PC 版）で開く（タイムラインの縮み絵・パスのリンク）。
-     * 窓の中身は右パネルと同じ読み取り専用ページ（共通の Preview）。開けない（ブラウザー版・リモート・電話の幅・窓が断った）ときは false を返し、
+     * 窓の中身は右パネルと同じ読み取り専用ページ（共通の Preview）。開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅・窓が断った）ときは false を返し、
      * 呼び手が今までの開き方へ戻す。pinned: false はピンの無い窓（1 枚だけ使い回す）、true はピン付き
      */
     async openWindow(input, { pinned = true } = {}) {
@@ -1065,7 +1130,7 @@ export function createBrowserUnify(deps = {}) {
       const tab = await pages.open({ sessionId, ...request, kind:request.kind === 'directory' ? 'dir' : request.kind ?? 'file' });
       if (!tab) return false;
       const opened = await panelWindows.openTabs([tab], null, { pinned }).catch(() => false);
-      if (!opened) await navigate('close', { targetId:tab.targetId }).catch(() => {});
+      if (!opened) await navigate('close', { targetId:tab.targetId, sessionId:tab.sessionId }).catch(() => {});
       return opened;
     },
     display,

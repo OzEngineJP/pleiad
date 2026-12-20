@@ -74,7 +74,7 @@ On your PC, open Settings > Remote > Add device in Pleiad and scan the QR code w
 
 Security and privacy
 - Traffic between your phone and your PC is encrypted with keys exchanged at pairing. The relay cannot read it.
-- Your PC encrypts each notification with a key for your device. Notifications never contain message text.
+- Your PC encrypts each notification with a key for your device. Notifications carry conversation names and, when a bot replies, the opening line of that reply.
 - There are no ads and no usage analytics.
 
 About notifications

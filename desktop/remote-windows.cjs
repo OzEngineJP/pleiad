@@ -176,12 +176,17 @@ function createRemoteWindows(deps) {
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
-    // 権限は断るのが基本。コピーのボタン（clipboard-sanitized-write）と通話のマイク（media で audio だけ。映像は断る）に限り、このホストの画面の本体にだけ通す（main.cjs と同じ）
+    // 権限は断るのが基本。コピーのボタン（clipboard-sanitized-write）は、このホストの origin をメインフレームに読んだものに通す
+    // （つなぎ先の画面から開いたプレビューの窓の view は別の webContents。同じ partition・origin のホストの画面なので、窓の本体と同じ扱い）。
+    // 通話のマイク（media で audio だけ。映像は断る）は、ホストの画面の本体にだけ通す（main.cjs と同じ）
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-      let own = false;
-      try { own = details.isMainFrame && contents === windows.get(hostId)?.win.webContents && originOf(details.requestingUrl) === windows.get(hostId)?.origin; } catch {}
+      let own = false, screen = false;
+      try {
+        own = details.isMainFrame && originOf(details.requestingUrl) === windows.get(hostId)?.origin;
+        screen = own && contents === windows.get(hostId)?.win.webContents;
+      } catch {}
       const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
-      callback(own && (permission === 'clipboard-sanitized-write' || audioOnly));
+      callback((own && permission === 'clipboard-sanitized-write') || (screen && audioOnly));
     });
     const win = new BrowserWindow({
       width: 1200, height: 850, minWidth: 640, minHeight: 480, title: t('remote.windowTitle', { host: name }), icon, show: false,
@@ -194,7 +199,8 @@ function createRemoteWindows(deps) {
     });
     win.removeMenu();
     trust.register(win, { kind: 'remote', origin, hostId });
-    const entry = { win, name, origin, state: proxy.status?.state, closing: false,
+    // proxy: この窓のプロキシ（隔離のポート isolatedPort を、プレビューの窓へ開ける行き先の検査に使う。desktop/preview-windows.cjs）
+    const entry = { win, name, origin, proxy, state: proxy.status?.state, closing: false,
       notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }), via,
       front: watchWindowFront(win, { foreground }) };
     windows.set(hostId, entry);
@@ -207,6 +213,7 @@ function createRemoteWindows(deps) {
       reload: async () => {
         const px = await (await hosts.device()).proxy(hostId);
         if (!px?.url || win.isDestroyed?.() || !windows.has(hostId)) return;
+        entry.proxy = px;
         const nextOrigin = originOf(px.url);
         if (nextOrigin) {
           entry.origin = nextOrigin;
