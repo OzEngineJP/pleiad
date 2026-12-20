@@ -57,10 +57,10 @@ export default async function (t) {
   const undo = browserEnv();
   const uis = [];
   try {
-    const rig = () => {
+    const rig = ({ pagesFor = () => true } = {}) => {
       const box = pane('chat');   // 欄は Chats で最後に開いた会話を映している
       const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge,
-        state: { current: 'chat', cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {},
+        state: { current: 'chat', cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {}, pagesFor,
         operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` }) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
@@ -102,10 +102,27 @@ export default async function (t) {
 
     // 3b. ページを開けないホストでは、欄を開いても空の「新しいタブ」を作らない
     {
-      const r = rig();
-      r.ui.capsChanged({ browserUnify: { pages:false } });
+      const r = rig({ pagesFor: id => id !== 'remote' });
+      r.box.sessionId = 'remote';
       await r.ui.openEntry('remote');
       t.ok('ページを開けないホストでは空の新しいタブを作らない', r.ui.root.querySelectorAll('.bu-tab-pick').length === 0);
+    }
+
+    // 3c. ページを開けない会話を映している間も、手元の会話を持ち主とするタブは作る。戻ったときも閉じない
+    {
+      const r = rig({ pagesFor: id => id !== 'remote' });
+      r.box.sessionId = 'remote';   // 欄はほかの PC の会話を映している
+      const localNew = new URL('/_pleiad/s/chat/new', globalThis.location.href).href;
+      const tab = await r.ui.openTab({ sessionId:'chat', url:localNew });
+      t.ok('ほかの PC の会話を映している間も、手元の会話を持ち主とするタブを作る',
+        tab?.sessionId === 'chat' && tab.local === true && r.ui.tabsOf('chat').some(item => item.targetId === tab.targetId), JSON.stringify(tab));
+      r.ui.sessionChanged('remote');
+      t.ok('ほかの PC の会話へ移っても手元の会話のタブは閉じない',
+        r.ui.tabsOf('chat').some(item => item.targetId === tab.targetId && item.local === true));
+      r.ui.capsChanged(null);   // 手元の機能がまだ無い（読み込み前）の形でも、開けるかの判定を変えない
+      r.ui.sessionChanged('chat');
+      t.ok('手元の会話へ戻っても local のタブを閉じない',
+        r.ui.tabsOf('chat').some(item => item.targetId === tab.targetId && item.local === true));
     }
 
     // 4. 会話ごとの選択: bot で 2 枚目を選んだあと Chats のタブを開き、bot の欄を開き直すと 2 枚目へ戻る

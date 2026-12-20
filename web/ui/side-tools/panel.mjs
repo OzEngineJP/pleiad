@@ -106,12 +106,6 @@ export function mountConversationSideTools({
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
-  const unifyCapsFor = id => {
-    const caps = getCapabilities(id);
-    // 機能の読み込み前でも、ほかの PC の会話ではページを開けないものとして扱う（手元の origin へ空のタブを作らない）
-    if (isOtherHost(hostOfSession(id))) return { ...(caps ?? {}), browserUnify: { ...(caps?.browserUnify ?? {}), pages:false } };
-    return caps?.browserUnify ? { ...caps, browserUnify: browserCapsFor(id) } : caps;
-  };
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {
@@ -163,6 +157,7 @@ export function mountConversationSideTools({
         ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
+        pagesFor: id => !isOtherHost(hostOfSession(id)),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === currentSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
@@ -222,7 +217,7 @@ export function mountConversationSideTools({
         control.dispose();
       } };
       paintControl();
-      unify.capsChanged(unifyCapsFor(currentSession()));
+      unify.capsChanged(getCapabilities(currentSession()));
       if (environment) unify.envChanged(environment);
       for (const event of early.values()) deliver(event);
       early.clear();
@@ -448,7 +443,6 @@ export function mountConversationSideTools({
     try {
       if (!plan.open || !target) browser.chrome.close();
       else {
-        browser.unify.capsChanged(unifyCapsFor(target));
         browser.unify.sessionChanged(target);
         browser.chrome.open(null, { target });
       }
@@ -507,7 +501,7 @@ export function mountConversationSideTools({
       const caps = getCapabilities(currentSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
         ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
-      browser?.unify.capsChanged(unifyCapsFor(currentSession()));
+      browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
     reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
@@ -534,7 +528,6 @@ export function mountConversationSideTools({
         git?.reset();
         browser?.chrome.reset();
       } finally { memoryQuiet--; }
-      browser?.unify.capsChanged(unifyCapsFor(id));
       browser?.unify.sessionChanged(id);
       void restorePanel(id).catch(fail);
     },
