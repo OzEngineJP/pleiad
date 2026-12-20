@@ -3924,7 +3924,7 @@ async function savedVizSource(sessionId, hash, entry) {
 }
 pageRequests = createPageRequests({ relay: chromeRelay ?? null, store, fileAccessFor, fileRoots, resolveSessionFile, log: pagesLog });
 void pageRequests.env({ lang: locale.lang });
-const pagesRoutes = createPagesRoutes({ ops: (caller, id, input) => opsRegistry.invoke(caller, id, input, opsDeps()),
+const pagesRoutes = createPagesRoutes({ staticBuild, ops: (caller, id, input) => opsRegistry.invoke(caller, id, input, opsDeps()),
   store, fileRoots, fileAccessFor, resolveSessionFile, htmlKeys, secret: pageSecrets.key, watch: pageWatch, ports: () => pagePorts, log: pagesLog, env: () => pageRequests.envOf(),
   recentFiles: async sessionId => recentFilesOf(await pageTranscript(sessionId)),
   visualizations: async sessionId => visualizationLinksOf((await pageTranscript(sessionId)).presents, pagePorts?.isolated),
