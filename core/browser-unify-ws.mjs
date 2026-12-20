@@ -226,7 +226,7 @@ export function createBrowserUnifyWs(deps = {}) {
     const rel = parts.slice(2).filter(part => part && part !== '.' && part !== '..');
     return path.join(held.root, ...(rel.length ? rel : [held.entry]));
   }
-  async function navigate(args, { by = null, client = null } = {}) {
+  async function navigate(args, { by = null, client = null, waitForChrome } = {}) {
     const { sessionId, targetId, action = 'navigate', input } = args;
     if (!relay) fail('UNSUPPORTED');
     if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) fail('INVALID');
@@ -234,7 +234,7 @@ export function createBrowserUnifyWs(deps = {}) {
     if (!allowed(client, sessionId)) fail('INVALID');
     const url = action === 'new' && input == null ? pageUrl(sessionId, 'new') : ['new', 'navigate'].includes(action) ? await destination(sessionId, input) : null;
     if (action === 'new' || (!targetId && action === 'navigate')) {
-      const opened = await relay.openForConversation(sessionId, url === 'about:blank' ? pageUrl(sessionId, 'new') : url);
+      const opened = await relay.openForConversation(sessionId, url === 'about:blank' ? pageUrl(sessionId, 'new') : url, { waitForChrome });
       const id = opened?.targetId ?? opened?.tabId;
       if (id) relay.unify.tabHolder.touch({ sessionId, targetId: id, by });
       if (id && url === 'about:blank') {

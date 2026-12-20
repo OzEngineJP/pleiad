@@ -29,7 +29,10 @@ export async function start() {
   main.postMessage = message => {
     if (message.type === 'secret') queueMicrotask(() => main.emit('message', { data: { type: 'secret',
       id: message.id, ok: true, value: message.op === 'status' ? { available: false, backend: 'test' } : message.value } }));
-    if (message.type === 'chrome-os-ready-request') queueMicrotask(() => main.emit('message', { data: { type: 'chrome-os-ready', supported: false, reason: 'platform' } }));
+    if (message.type === 'chrome-os-ready-request') {
+      const supported = Boolean(process.env.PLEIAD_CHROME_USER_DATA);
+      queueMicrotask(() => main.emit('message', { data: { type: 'chrome-os-ready', supported, reason: supported ? null : 'platform' } }));
+    }
     main.emit(message.type, message);
   };
   ports.lock = () => new Promise(resolve => {

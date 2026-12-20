@@ -4,6 +4,7 @@
 //   3. 登録した接続先の Codex の保持役に載った裏の端末（保持役は接続先ごとに見る。ほかの接続先の端末は引き継げない）
 // 2026-12-15 00:04 JST、ホストのカードが見えないまま更新を 3 回止めた
 import { withServer } from '../lib/server-harness/server.mjs';
+import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { sleep } from '../lib/ws-client.mjs';
 
 export const name = 'update-lock-relay';
@@ -20,6 +21,22 @@ async function until(check, ms, label) {
 }
 
 export default async function (t) {
+  const chrome = await startFakeChrome({ permission: 'hold' });
+  try {
+    await withServer(async (client, run) => {
+      const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
+      await client.cmd('watchSession', { sessionId });
+      const input = 'https://a.example/';
+      const opening = client.cmd('chromeNavigate', { sessionId, action: 'navigate', input });
+      await until(() => chrome.pending() > 0, 8000, 'Chrome の接続許可待ち');
+      const lock = await run('lockInfo');
+      t.ok('住所欄からの Chrome の接続許可待ちは更新を止めない', lock.ok === true, JSON.stringify(lock));
+      chrome.approve();
+      const { targetId } = await opening;
+      t.ok('更新のロックを解いた後に許可すると入力したページが開く', chrome.browser.targets().some(tab => tab.targetId === targetId && tab.url === input));
+    }, { env: { PLEIAD_CHROME_USER_DATA: chrome.userDataDir } });
+  } finally { await chrome.stop(); }
+
   await withServer(async (client, run) => {
     const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() });
     const id = await run('remoteCard', sessionId);
