@@ -9,7 +9,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
-import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
@@ -160,6 +160,7 @@ export function mountConversationSideTools({
         ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
+        pagesFor: id => !isOtherHost(hostOfSession(id)),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === currentSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,

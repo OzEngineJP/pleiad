@@ -89,11 +89,11 @@ export function createPagesRoutes(deps = {}) {
       if (!match) throw fault('not-found', 404);
       const sessionId = decodeURIComponent(match[1]), route = match[2];
       const sessions = await deps.store.getAll();
-      if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
-      const meta = sessions[sessionId];
       if (pages.has(route)) {
         send(req, res, via, 200, await pageHtml(), { 'content-type':'text/html; charset=utf-8' }); return;
       }
+      if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
+      const meta = sessions[sessionId];
       const q = url.searchParams;
       // A query cannot choose a different session from the URL.
       if (q.has('sessionId') && q.get('sessionId') !== sessionId) throw fault('access-denied', 403);

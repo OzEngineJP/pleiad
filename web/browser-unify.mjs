@@ -242,6 +242,7 @@ export function createBrowserUnify(deps = {}) {
   // active は端末内のページ、または切り替えの応答待ちの選択だけ。確定した映像の対象は chrome().tabId が持つ。
   // 選んだタブは会話ごとに持つ（会話を行き来しても、戻った会話の選択を残す）
   // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る）
+  const pagesFor = deps.pagesFor ?? (() => true);
   const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, isolatedPort = null, order = 0;
   const activeTabs = new Map(), recentSessions = new Map();
   const orders = new Map();
@@ -320,6 +321,7 @@ export function createBrowserUnify(deps = {}) {
   const discard = tab => !tab?.dirty || (deps.confirm ?? globalThis.confirm)(t('tabs:display.discard'));
   async function openInput(input, sessionId, replace = null) {
     touchSession(sessionId);
+    if (!pagesFor(sessionId)) return null;
     let kind, path, vizHash, entry, title, line, url;
     if (input) {
       let parsed; try { parsed = new URL(input, location.origin); } catch {}
@@ -811,7 +813,11 @@ export function createBrowserUnify(deps = {}) {
     for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
     // 映像を窓へ移した会話で、出す端末内のページが無くなった（最後のページを閉じた）: 映像を映し直すと窓から奪うので、パネルを閉じる
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
-    if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
+    if (!tab && !pagesFor(sessionId) && !windowsTbl?.has?.(sessionId)) {
+      local = null; chrome()?.mountPage?.(pageHost); pageHost.setAttribute('aria-busy', 'false');
+      pageStatus.updatePlane({ loading:false, failed:true, message:t('tabs:strip.remotePagesUnavailable') }); return;
+    }
+    if (!tab?.local) { local = null; chrome()?.mountPage?.(null); pageStatus.updatePlane({ loading:false, failed:false }); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
     // メインの会話が替わる・スレッドや子の会話を開く・閉じると、同じ枠でもコメントの束が替わる（変わったときだけ知らせる）
     if (entry && entry.sentScope !== commentScopeOf(entry.sessionId)) sendEnv(entry);
@@ -1187,7 +1193,8 @@ export function createBrowserUnify(deps = {}) {
       if (!enabled || typeof id !== 'string' || !id) return;
       touchSession(id);
       void reissueSession(id);
-      const needTab = () => chrome()?.isOpen?.() === true && !allTabs(id).length && !windowsTbl?.has?.(id);
+      if (!pagesFor(id)) for (const tab of [...pages.list(id)]) if (tab.local) pages.close(tab);
+      const needTab = () => pagesFor(id) && chrome()?.isOpen?.() === true && !allTabs(id).length && !windowsTbl?.has?.(id);
       // watchSession の返事を待ってからもう一度確かめる（先に tab:info の棚が届くことがある）
       const follow = needTab();
       // 別の会話を見ている間・つなぎが切れている間に変わったファイルは、戻って見たときに追いつく（入力のあるタブは「更新を表示」）
