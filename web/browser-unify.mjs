@@ -1204,8 +1204,12 @@ export function createBrowserUnify(deps = {}) {
         }
         open(); return;
       }
-      if (same) await openInput(null, sessionId);
-      else await operations.navigate({ sessionId, action:'new' }).catch(failed);
+      // ページを開けないホストの会話では、欄を開くだけでは Chrome の窓を作らない（案内は paintLocal が出す）。
+      // 窓のある会話は上の分岐（人のタブ・操作中・既存のタブ）で映すので、ここへ来るのは窓の無い会話だけ
+      if (pagesFor(sessionId)) {
+        if (same) await openInput(null, sessionId);
+        else await operations.navigate({ sessionId, action:'new' }).catch(failed);
+      }
       open();
     },
     /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md） */
