@@ -82,6 +82,15 @@ export default async function (t) {
       firstLines.length === 1 && firstLines[0].kind === 'server-cmd' && firstLines[0].command === 'sendMessage' && firstLines[0].inFlight === 2,
       JSON.stringify(firstLines));
 
+    const started = performance.now();
+    logger.recordPanelReturn('unexpected.md', 'file', started, started);
+    logger.recordPanelReturn('0123456789abcdef', 'file', started - 10, started);
+    await logger.flush();
+    const rows = fs.readFileSync(logger.logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    t.ok('右パネルの計測番号を検査し、待ちと処理を分ける', rows.length === 3 &&
+      rows[1].command === 'panel.0123456789abcdef.file.wait' && rows[1].ms === 10 &&
+      rows[2].command === 'panel.0123456789abcdef.file.run');
+
     // 上限超過で新しい半分に詰める
     const batch = [];
     for (let i = 0; i < 30; i += 1) {

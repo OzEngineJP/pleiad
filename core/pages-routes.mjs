@@ -85,7 +85,7 @@ export function createPagesRoutes(deps = {}) {
     return via === 'main' && buildRoot ? document.replaceAll(assetRoot, buildRoot) : document;
   }
 
-  async function handle(req, res, { url = new URL(req.url, 'http://localhost'), via = 'pages' } = {}) {
+  async function handle(req, res, { url = new URL(req.url, 'http://localhost'), via = 'pages', browserScope = false } = {}) {
     try {
       if (!['GET', 'HEAD'].includes(req.method)) {
         send(req, res, via, 405, JSON.stringify({ error:{ code:'method-not-allowed' } }), { allow:'GET, HEAD' }); return;
@@ -100,7 +100,10 @@ export function createPagesRoutes(deps = {}) {
       if (!match) throw fault('not-found', 404);
       const sessionId = decodeURIComponent(match[1]), route = match[2];
       const sessions = await deps.store.getAll();
-      if (pages.has(route)) {
+      const returning = route === 'file' && via === 'main' && !browserScope && req.method === 'GET' &&
+        !url.searchParams.has('resource') &&
+        /^[a-f0-9]{16}$/.test(url.searchParams.get('panelReturn')) && /\.(md|markdown)$/i.test(url.searchParams.get('path'));
+      if (pages.has(route) && !returning) {
         send(req, res, via, 200, await pageHtml(via), { 'content-type':'text/html; charset=utf-8' }); return;
       }
       if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
@@ -123,31 +126,46 @@ export function createPagesRoutes(deps = {}) {
         if (!result?.ok) throw fault('read-failed', 502);
         return result.result;
       }
-      switch (route) {
-        case 'api/env': {
-          const prefs = await deps.store.getPrefs?.() ?? {};
-          const env = await deps.env?.(sessionId) ?? {};
-          json(req, res, via, { lang:env.lang ?? currentLocale(), theme:env.theme ?? prefs.theme ?? 'auto', sessionId, isolatedPort:view.isolated ?? null }); break;
-        }
-        case 'api/preview': {
-          const ref = await resolve();
-          if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
-          const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1' });
-          // API errors and unsupported content use codes; translations belong to the page.
-          if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? 8 * 1024 * 1024 : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
-          // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
-          // Send page content separately so JSON escaping/base64 cannot inflate it.
-          if (q.get('content') === 'raw' && q.get('resource') !== '1' && (typeof result.text === 'string' || result.data)) {
+      async function environment() {
+        const prefs = await deps.store.getPrefs?.() ?? {};
+        const env = await deps.env?.(sessionId) ?? {};
+        return { lang:env.lang ?? currentLocale(), theme:env.theme ?? prefs.theme ?? 'auto', sessionId, isolatedPort:view.isolated ?? null };
+      }
+      async function preview(inline = false) {
+        const ref = await resolve();
+        if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
+        const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1' });
+        // API errors and unsupported content use codes; translations belong to the page.
+        if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? 8 * 1024 * 1024 : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
+        // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
+        // Inline only small Markdown. Larger files still use the bounded raw response.
+        if ((inline || q.get('content') === 'raw') && q.get('resource') !== '1' && (typeof result.text === 'string' || result.data)) {
+          if (!inline || result.kind !== 'markdown' || result.size > 256 * 1024) {
             result.content = { binary:!!result.data, text:typeof result.text === 'string' };
             delete result.data; delete result.text;
           }
-          if (q.get('resource') !== '1') {
-            const list = visited.get(sessionId) ?? [];
-            visited.delete(sessionId); visited.set(sessionId, [{ path:result.path, source:'opened', at:result.fetchedAt }, ...list.filter(f => f.path !== result.path)].slice(0, 30));
-            if (visited.size > 100) visited.delete(visited.keys().next().value);
-          }
-          json(req, res, via, { ...result, line:ref.line, cwd:ref.cwd }); break;
         }
+        if (q.get('resource') !== '1') {
+          const list = visited.get(sessionId) ?? [];
+          visited.delete(sessionId); visited.set(sessionId, [{ path:result.path, source:'opened', at:result.fetchedAt }, ...list.filter(f => f.path !== result.path)].slice(0, 30));
+          if (visited.size > 100) visited.delete(visited.keys().next().value);
+        }
+        return { ...result, line:ref.line, cwd:ref.cwd };
+      }
+      if (returning) {
+        // Same file checks and watch ownership as api/preview. Never interpret file text as HTML.
+        const html = await pageHtml(via);
+        let document = html;
+        try {
+          const [env, file] = await Promise.all([environment(), preview(true)]);
+          const data = JSON.stringify({ env, file }).replaceAll('<', '\\u003c');
+          if (Buffer.byteLength(data) < 4 * 1024 * 1024) document = html.replace('</head>', () => '<script type="application/json" id="panel-return">' + data + '</script></head>');
+        } catch { /* Let the normal page show the localized error. */ }
+        send(req, res, via, 200, document, { 'content-type':'text/html; charset=utf-8' }); return;
+      }
+      switch (route) {
+        case 'api/env': json(req, res, via, await environment()); break;
+        case 'api/preview': json(req, res, via, await preview()); break;
         case 'api/raw': {
           const ref = await resolve();
           const raw = await readLocalFile(ref.file, access, { download:q.get('download') === '1' });

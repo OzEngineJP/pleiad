@@ -351,6 +351,16 @@ export function createSlowLog({
       ], 'server');
     },
 
+    recordPanelReturn(id, step, received, started) {
+      if (typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id)) return;
+      const command = 'panel.' + id + '.' + step;
+      const row = (suffix, from, to) => ({
+        kind:'server-cmd', command:command + suffix,
+        at:new Date(performance.timeOrigin + from).toISOString(), ms:Math.round(to - from),
+      });
+      enqueueLines([row('.wait', received, started), row('.run', started, performance.now())], 'server');
+    },
+
     recordClientBatch(entries) {
       return { recorded: enqueueLines(entries, 'client') };
     },

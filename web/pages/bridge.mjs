@@ -6,6 +6,14 @@ export const sessionId = match ? decodeURIComponent(match[1]) : '';
 export const page = match?.[2] ?? 'new';
 export const prefix = `/_pleiad/s/${encodeURIComponent(sessionId)}/`;
 export const query = new URLSearchParams(location.search);
+let panelReturn = page === 'file' && /^[a-f0-9]{16}$/.test(query.get('panelReturn') ?? '') ? query.get('panelReturn') : null;
+const initial = panelReturn && document.getElementById('panel-return');
+const returned = initial ? JSON.parse(initial.textContent || 'null') : null;
+initial?.remove();
+if (panelReturn) {
+  query.delete('panelReturn');
+  history.replaceState(null, '', location.pathname + '?' + query + location.hash);
+}
 export const text = (key, options) => String(t(`pages:${key}`, options));
 /** @param {string} kind @param {string | null} [path] @param {Record<string,string>} [extra] */
 export const pageUrl = (kind, path = null, extra = {}) => {
@@ -95,6 +103,7 @@ export function followPageLink(event, href) {
     newTab:event.ctrlKey || event.metaKey || event.button === 1 }, location.origin);
 }
 export const reportPageState = state => {
+  if (state === 'ready' || state === 'failed') panelReturn = null;
   if (parent !== window) parent.postMessage({ type:'pleiad:page-state', state }, location.origin);
 };
 
@@ -108,7 +117,12 @@ export const reportPageView = view => {
 
 /** @param {string} name @param {Record<string,string> | string[][]} [params] @param {AbortSignal} [signal] */
 export async function api(name, params = {}, signal) {
+  if (returned?.env && name === 'env') { const env = returned.env; delete returned.env; return env; }
   const q = new URLSearchParams(params);
+  if (returned?.file && name === 'preview' && q.get('content') === 'raw' && q.get('path') === query.get('path')) {
+    const file = returned.file; delete returned.file; return file;
+  }
+  if (panelReturn && (name === 'env' || name === 'preview')) q.set('panelReturn', panelReturn);
   // Each page API read belongs to the tab that opened this page. The server
   // uses this owner to release file watches when the tab closes.
   if (query.has('watchOwner') && !q.has('watchOwner')) q.set('watchOwner', query.get('watchOwner'));
@@ -120,7 +134,7 @@ export async function api(name, params = {}, signal) {
 /** @param {any} file @param {AbortSignal} [signal] */
 export async function loadContent(file, signal) {
   if (!file.content) return file;
-  const response = await fetch(pageUrl('api/raw', file.path), { credentials:'same-origin', cache:'no-store', signal });
+  const response = await fetch(pageUrl('api/raw', file.path, panelReturn ? { panelReturn } : {}), { credentials:'same-origin', cache:'no-store', signal });
   if (!response.ok) throw Object.assign(new Error('read-failed'), { code:'read-failed' });
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > (file.content.binary ? 32 : 8) * 1024 * 1024) throw Object.assign(new Error('over-limit'), { code:'over-limit' });

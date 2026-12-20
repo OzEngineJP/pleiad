@@ -11,6 +11,7 @@ export function createSideToolOperations({ request, deviceOperating }) {
   };
   const browser = {
     openPage: call('pageOpen'),
+    reportReturn: invoke('app.reportSlow'),
     watchPage: call('pageWatch'),
     resolvePage: call('pageResolve'),
     pageResult: call('pageResult'),

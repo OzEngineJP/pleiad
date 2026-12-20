@@ -2,7 +2,8 @@ import { t, has } from './i18n.mjs';
 import { createTabStrip, browserIcon } from './tab-strip.mjs';
 import { createPanelWindows } from './panel-windows.mjs';
 import { createChromeWindowRelay } from './chrome-window-relay.mjs';
-import { desktopBridge } from './shell-bridge.mjs';
+import { reportReturn } from './return-timing.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -319,10 +320,10 @@ export function createBrowserUnify(deps = {}) {
     return [{ label:t('browser.openExternal'), icon:menuIcon('web'), onClick:() => openExternalLink(tab.url) }];
   };
   const discard = tab => !tab?.dirty || (deps.confirm ?? globalThis.confirm)(t('tabs:display.discard'));
-  async function openInput(input, sessionId, replace = null) {
+  async function openInput(input, sessionId, replace = null, returning = false) {
     touchSession(sessionId);
     if (!pagesFor(sessionId)) return null;
-    let kind, path, vizHash, entry, title, line, url;
+    let kind, path, vizHash, entry, title, line, url, timing;
     if (input) {
       let parsed; try { parsed = new URL(input, location.origin); } catch {}
       // 隔離の origin の名前（localhost と <印>.localhost。core/isolated-origins.mjs）
@@ -331,7 +332,11 @@ export function createBrowserUnify(deps = {}) {
       const viz = isolatedHost && /^\/viz\/([0-9a-f]{64})\/(.+)$/.exec(parsed.pathname);
       if (page && decodeURIComponent(page[1]) === sessionId) {
         kind = page[2]; path = parsed.searchParams.get('path'); line = parsed.searchParams.get('line');
-        if (path && ['file', 'dir'].includes(kind)) {
+        // A returned absolute Markdown path is inspected by pageOpen itself.
+        if (returning && kind === 'file' && parsed.origin === location.origin && !parsed.searchParams.has('base') &&
+            /^(?:[a-z]:[\\/]|\/).+\.(md|markdown)$/i.test(path)) {
+          timing = { id:crypto.randomUUID().replaceAll('-', '').slice(0,16), start:performance.now() };
+        } else if (path && ['file', 'dir'].includes(kind)) {
           const resolved = await operations.resolvePath({ sessionId, path, base:parsed.searchParams.get('base') || undefined });
           path = resolved.path; kind = resolved.kind === 'directory' ? 'dir' : 'file';
         }
@@ -352,7 +357,7 @@ export function createBrowserUnify(deps = {}) {
     // 開いているファイルをもう一度開く操作は、前面へ出して読み直す（入力のあるタブだけ「更新を表示」）。新しいタブの「最近のファイル」も増やす
     if (existing) { if (sessionId === session()) await pick(existing); pages.refresh(existing); refreshNewTabs(sessionId); return existing; }
     if (replace && !discard(replace)) return replace;
-    const tab = await pages.open({ sessionId, kind:kind ?? 'new', path, vizHash, entry, title, line, url }, replace);
+    const tab = await pages.open({ sessionId, kind:kind ?? 'new', path, vizHash, entry, title, line, url, timing }, replace);
     tab.mode = 'page'; if (sessionId === session()) await pick(tab);
     if (path) refreshNewTabs(sessionId, tab); return tab;
   }
@@ -371,7 +376,7 @@ export function createBrowserUnify(deps = {}) {
     if (!tab && args.targetId != null) return {};
     if (action === 'new' || action === 'home') {
       const pending = beginLoad({ pending:true });
-      const opened = await openInput(args.input, sessionId).catch(error => { if (loadTicket === pending) clearLoading(); throw error; });
+      const opened = await openInput(args.input, sessionId, null, args.returning).catch(error => { if (loadTicket === pending) clearLoading(); throw error; });
       if (loadTicket === pending) clearLoading();   // pick が具体的な待ちへ替えていなければ下ろす
       if (opened) { if (here) chrome()?.open?.(); return opened; }
     }
@@ -392,7 +397,7 @@ export function createBrowserUnify(deps = {}) {
         return {};
       }
       if (action === 'navigate') {
-        const opened = await openInput(args.input, sessionId, tab); if (opened) return opened;
+        const opened = await openInput(args.input, sessionId, tab, args.returning); if (opened) return opened;
         if (!discard(tab)) return tab;
         // AI のタブ（見るだけ）は動かさず、新しい人のタブで開く
         const result = await chromeNavigate({ sessionId, targetId:tab.chromeId, action:tab.chromeId && !viewOnlyTab(sessionId, tab.chromeId) ? 'navigate' : 'new', input:args.input });
@@ -675,7 +680,7 @@ export function createBrowserUnify(deps = {}) {
       // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
       const blank = owner && allTabs(owner).length === 1 && allTabs(owner)[0]?.page?.kind === 'new' ? allTabs(owner)[0] : null;
       if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { if (owner === session()) chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
-      const opened = await navigate(blank ? 'navigate' : 'new', { input:url, ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) })
+      const opened = await navigate(blank ? 'navigate' : 'new', { input:url, ...(remoteBridge(globalThis) ? { returning:true } : {}), ...(owner ? { sessionId:owner } : {}), ...(blank ? { targetId:blank.targetId } : {}) })
         .catch(error => { if ((error?.code ?? error?.message) !== 'SESSION_NOT_FOUND') failed(error); });
       if (opened?.local && opened.mode !== 'chrome') {
         if (!pageHost.isConnected) chrome()?.preparePage?.(pageHost);
@@ -812,11 +817,17 @@ export function createBrowserUnify(deps = {}) {
     const tab = current();
     for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
   }
+  function frameSource(tab) {
+    if (!tab.timing || tab.page?.kind !== 'file') return tab.url;
+    const at = new URL(tab.url);
+    at.searchParams.set('panelReturn', tab.timing.id);
+    return at.href;
+  }
   function ensureLocalFrame(tab, fallbackSessionId = session()) {
     const existing = frames.get(tab.targetId);
     if (existing) return existing;
     const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
-    frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
+    frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = frameSource(tab);
     const entry = { frame, sessionId:tab.sessionId ?? fallbackSessionId, targetId:tab.targetId, url:tab.url, reload:tab.reload, tab, loaded:false, ready:false, done:false, shown:false, failed:false };
     frames.set(tab.targetId, entry); pageHost.append(frame); paintFrameVisibility();
     frame.addEventListener('load', () => {
@@ -877,7 +888,7 @@ export function createBrowserUnify(deps = {}) {
         beginLoad({ targetId:tab.targetId, local:true });
         if (entry.ready) { entry.done = false; pageCommand(entry, { type:'reread' }); } else entry.rereadWanted = true;   // 描き終えの知らせが来るまで待ち続ける（途中の描き直しで線を下ろさない）
       }
-      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = tab.url; beginLoad({ targetId:tab.targetId, local:true }); }
+      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = frameSource(tab); beginLoad({ targetId:tab.targetId, local:true }); }
     }
     if (!began && loadTicket?.local && loadTicket.targetId === tab.targetId && settled(entry)) clearLoading();
     entry.frame.title = tabLabel(tab);
@@ -979,6 +990,12 @@ export function createBrowserUnify(deps = {}) {
       const state = event.data.state;
       if (state === 'loading') { entry.ready = false; entry.done = false; if (entry === local && !(loadTicket?.local && loadTicket.targetId === entry.targetId)) beginLoad({ targetId:entry.targetId, local:true }); }
       else if (state === 'ready' || state === 'failed') {
+        if (entry.tab.timing && entry.frame.contentWindow) {
+          const timing = entry.tab.timing;
+          delete entry.tab.timing;
+          try { reportReturn(timing, entry.frame.contentWindow.performance, operations, state); }
+          catch { /* A navigation can replace the document before the timing read. */ }
+        }
         entry.ready = state === 'ready'; entry.done = true; entry.failed = false; entry.loaded = true; if (entry.ready) entry.shown = true;
         if (loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
         if (entry.ready && entry.rereadWanted) { entry.rereadWanted = false; entry.done = false; pageCommand(entry, { type:'reread' }); beginLoad({ targetId:entry.targetId, local:true }); }
