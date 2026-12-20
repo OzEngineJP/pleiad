@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { blockedOrigin, externalOrigin } from '../../browser-confirm-policy.mjs';
-import { api, text } from '../../pages/bridge.mjs';
+import { api, pageTheme, text } from '../../pages/bridge.mjs';
 import { browserEmbedded, unavailablePreview } from '../../pages/media.mjs';
 import { Shown, ShownButton } from '../components/Shown';
 import { useHtmlPaper } from '../preview/html-paper';
@@ -22,6 +22,8 @@ function paperUrl(raw: string) {
   try {
     const url = new URL(raw);
     url.searchParams.set('embed', 'preview');
+    const theme = pageTheme();
+    if (theme) url.searchParams.set('theme', theme);
     return url.href;
   } catch { return raw; }
 }
@@ -75,7 +77,11 @@ export function HtmlFrame({ file, onReady, onBar, picture }: {
     const node = frame.current;
     if (!node || !url) return;
     const origin = new URL(url).origin;
+    const sendTheme = () => node.contentWindow?.postMessage({ type:'pleiad:env', env:{ theme:pageTheme() } }, origin);
+    window.addEventListener('pleiad:refresh', sendTheme);
+    window.addEventListener('pleiad:theme', sendTheme);
     const loaded = () => {
+      sendTheme();
       const target = node.contentWindow;
       // 中で触れた・入力した（ACTIVITY_BRIDGE）を受け取る。触れたページは、ファイルが変わっても読み直さず「更新を表示」を出す（entry.tsx）
       target?.postMessage({ type:'pleiad:page-activity-init' }, origin);
@@ -84,7 +90,11 @@ export function HtmlFrame({ file, onReady, onBar, picture }: {
       if (at && (at.x || at.y)) target?.postMessage({ type:'pleiad:page-command', command:{ type:'scroll-restore', x:at.x, y:at.y } }, origin);
     };
     node.addEventListener('load', loaded);
-    return () => node.removeEventListener('load', loaded);
+    return () => {
+      window.removeEventListener('pleiad:refresh', sendTheme);
+      window.removeEventListener('pleiad:theme', sendTheme);
+      node.removeEventListener('load', loaded);
+    };
   }, [url]);
   useEffect(() => {
     function receive(event: MessageEvent) {
