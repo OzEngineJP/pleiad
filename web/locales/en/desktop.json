@@ -149,6 +149,11 @@
       "unknown": "This host is not paired"
     }
   },
+  "wsl": {
+    "windowTitle": "Pleiad — WSL: {{distro}}",
+    "unknownDistro": "This WSL distribution was not found",
+    "notifyBody": "[WSL: {{distro}}] {{body}}"
+  },
   "chromePill": { "resume": "You are in control · Return to AI" },
   "renderer": {
     "crashedTitle": "Window display stopped",

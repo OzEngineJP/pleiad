@@ -147,6 +147,11 @@
       "unknown": "このホストはペアリングされていません"
     }
   },
+  "wsl": {
+    "windowTitle": "Pleiad — WSL: {{distro}}",
+    "unknownDistro": "この WSL のディストロはありません",
+    "notifyBody": "【WSL: {{distro}}】{{body}}"
+  },
   "chromePill": { "resume": "あなたが操作中 · AI に戻す" },
   "renderer": {
     "crashedTitle": "画面の表示が止まりました",

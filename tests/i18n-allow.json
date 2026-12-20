@@ -113,6 +113,7 @@
     "ui:context.skill.title",
     "ui:context.tabs.skill",
     "ui:context.tabs.hooks",
-    "ui:settings.remote.groups.plus"
+    "ui:settings.remote.groups.plus",
+    "desktop:wsl.windowTitle"
   ]
 }

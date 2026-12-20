@@ -63,6 +63,9 @@ function WaitLine({ children }: { children: ReactNode }) {
 
 const dateText = (when: string) => fmt.dateTime(when, { year: 'numeric', month: 'long', day: 'numeric' });
 
+/** WSL の区画の一覧を読み直す間隔（開いている間、実行中・停止に追いつく） */
+const WSL_POLL_MS = 30_000;
+
 /** 項目と値の表。値が空の行は出さない */
 function Details({ pairs }: { pairs: [string, string][] }) {
   return <dl className="hs-detail">
@@ -81,6 +84,51 @@ function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate })
     </div>
     <p className="hs-empty">{t('settings.remote.relays.otherHint')}</p>
     <div ref={body} className="hs-other" />
+  </div>;
+}
+
+/** WSL のディストロの 1 行（desktop/wsl-windows.cjs の pleiad:wsl-list） */
+type WslDistro = { name: string; nodeOk?: boolean; running?: boolean; installed?: boolean; windowOpen?: boolean };
+
+/** WSL のディストロの行の添え書き（Node の判定・実行中・準備済み） */
+function wslStateText(d: WslDistro, t: Translate) {
+  if (d.nodeOk === false) return t('settings.remote.wsl.needNode');
+  if (d.running) return t('settings.remote.wsl.running');
+  if (d.installed) return t('settings.remote.wsl.installed');
+  return t('settings.remote.wsl.notInstalled');
+}
+
+/** WSL ホスト（この PC の WSL の中の Pleiad。Windows の配布版だけ） */
+function WslHosts({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
+  const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const wsl = state.wsl;
+  const busyFor = wsl.opening;
+  useEffect(() => {
+    void source.refreshWsl();
+    const timer = setInterval(() => void source.refreshWsl(), WSL_POLL_MS); // wait: 開いている間、実行中・停止に追いつくための読み直し
+    return () => clearInterval(timer);
+  }, [source]);
+  if (wsl.phase === 'unavailable') return null;
+  const opening = busyFor !== '';
+  return <div className="hs-sub" id="hs-wsl">
+    <div className="hs-sub-head">
+      <h4>{t('settings.remote.wsl.title')}</h4>
+    </div>
+    <p className="hs-empty">{t('settings.remote.wsl.hint')}</p>
+    {wsl.phase === 'loading' && <p className="rm-wait" role="status"><Spinner /></p>}
+    {wsl.phase === 'error' && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
+    {wsl.phase === 'ready' && wsl.distros.length === 0 && <p className="hs-empty">{t('settings.remote.wsl.empty')}</p>}
+    {wsl.phase === 'ready' && wsl.distros.map((d: WslDistro) => {
+      const busy = busyFor === d.name;
+      return <SettingRow key={d.name} icon={<Icon name="server" />} label={d.name} description={wslStateText(d, t)}>
+        {busy
+          ? <Spinner />
+          : <Button className="btn" disabled={opening || d.nodeOk === false} onClick={() => void source.openWsl(d.name)}>
+              {t('settings.remote.wsl.open')}
+            </Button>}
+      </SettingRow>;
+    })}
+    {wsl.phase !== 'error' && wsl.message && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
   </div>;
 }
 
@@ -277,6 +325,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
       </>}
     </div>}
     {source.hasOtherPcs && <OtherPcs source={source} t={t} />}
+    {source.hasWsl && <WslHosts source={source} t={t} />}
     {inMobileShell() && typeof remoteBridge(window)?.openPair === 'function' && (
       <div className="hs-sub" id="hs-other-pcs">
         <div className="hs-sub-head">

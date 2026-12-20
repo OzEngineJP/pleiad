@@ -806,6 +806,12 @@ async function boot() {
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
+  // WSL ホスト: WSL の中にサーバーを写して起こし、窓で開く（docs/specs/desktop.md。Windows だけ。desktop/wsl-windows.cjs）
+  if (process.platform === 'win32') {
+    require('./wsl-windows.cjs').attachWslHosts({ app, BrowserWindow, session, ipcMain, nativeTheme, Notification, trust, safeStorage: secretStorage,
+      icon: path.join(__dirname, 'icon.png'), external, foreground: foregroundWindow, dialog, desktopLog, onLoopPrompt, log,
+      onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
+  }
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
   // プレビューの OS の窓（desktop/preview-windows.cjs）。window.open は親を止めるので使わず、主の窓からの window.open は外のブラウザーへ
   window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });

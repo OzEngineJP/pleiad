@@ -913,7 +913,20 @@
         "titleAgain": "Allow \"{{name}}\" again?",
         "addedOn": "Added {{date}}"
       },
-      "fullAccess": "A connected device can do everything this PC can"
+      "fullAccess": "A connected device can do everything this PC can",
+      "wsl": {
+        "title": "WSL hosts",
+        "hint": "Run Pleiad inside WSL and work there as you are. Requires Node.js 22.16 or newer in WSL.",
+        "open": "Open",
+        "running": "Running",
+        "installed": "Ready",
+        "notInstalled": "Not installed yet (copies into WSL when opened)",
+        "needNode": "Node.js 22.16 or newer was not found in WSL",
+        "unavailable": "WSL was not found (available on Windows with WSL installed and a distribution)",
+        "startTimeout": "The WSL Pleiad server did not start",
+        "failed": "Could not open: {{message}}",
+        "empty": "No WSL distributions"
+      }
     },
     "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
     "operationAccess": {

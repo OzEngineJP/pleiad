@@ -910,7 +910,20 @@
         "titleAgain": "「{{name}}」をもう一度許可しますか？",
         "addedOn": "{{date}}に追加"
       },
-      "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
+      "fullAccess": "つないだ端末は、この PC でできることがすべてできます",
+      "wsl": {
+        "title": "WSL ホスト",
+        "hint": "WSL の中に Pleiad を入れて、そのまま作業できます。WSL に Node.js 22.16 以上が要ります。",
+        "open": "開く",
+        "running": "実行中",
+        "installed": "準備済み",
+        "notInstalled": "未準備（開くと WSL に写します）",
+        "needNode": "WSL に Node.js 22.16 以上が見つかりません",
+        "unavailable": "WSL が見つかりません（Windows の WSL が入っていて、ディストロがあるときだけ使えます）",
+        "startTimeout": "WSL の Pleiad が起動しませんでした",
+        "failed": "開けませんでした: {{message}}",
+        "empty": "WSL のディストロがありません"
+      }
     },
     "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
     "operationAccess": {

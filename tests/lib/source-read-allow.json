@@ -91,5 +91,6 @@
   ["tests/unit/remote-links.mjs","mobile/ios/App/App/HostViewController.swift","負債（移す先が決まっているもの） https://github.com/OzEngineJP/pleiad/issues/992"],
   ["tests/unit/remote-links.mjs","mobile/ios/App/App/ShellTexts.swift","負債（移す先が決まっているもの） https://github.com/OzEngineJP/pleiad/issues/992"],
   ["tests/unit/voice-ui.mjs","mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt","負債（移す先が決まっているもの） https://github.com/OzEngineJP/pleiad/issues/992"],
-  ["tests/unit/voice-ui.mjs","mobile/ios/App/App/HostViewController.swift","負債（移す先が決まっているもの） https://github.com/OzEngineJP/pleiad/issues/992"]
+  ["tests/unit/voice-ui.mjs","mobile/ios/App/App/HostViewController.swift","負債（移す先が決まっているもの） https://github.com/OzEngineJP/pleiad/issues/992"],
+  ["tests/unit/desktop-wsl.mjs","desktop/wsl-preload.cjs","preload を vm で走らせて晒す口を確かめる"]
 ]

@@ -1360,6 +1360,10 @@
     "ui:workspacePages.notetaker.error.daily-limit.title": {
       "kind": "refusal",
       "reason": "今日の録音の上限に達して録れない理由（失敗・拒否の理由なので残す）"
+    },
+    "ui:settings.remote.wsl.running": {
+      "kind": "state",
+      "reason": "待ちではなく、WSL の中のサーバーが今動いているという今の状態（ディストロの行の添え書き）"
     }
   },
   "hardcoded": []

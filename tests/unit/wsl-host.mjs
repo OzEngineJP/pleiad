@@ -1,0 +1,320 @@
+// WSL ホスト（desktop/wsl.cjs。docs/specs/desktop.md）。
+// wsl.exe も WSL も要らない。runner（run・spawnDetached）は身代わりで、tar だけは本物（macOS・Linux・Windows どれにもある）で展開して確かめる。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const wsl = require('../../desktop/wsl.cjs');
+const { buildManifest } = require('../../desktop/runtime-manifest.cjs');
+
+export const name = 'wsl-host';
+export const title = 'WSL ホスト: ディストロの一覧・Node の版・写すファイル・tar の形・起こし直し・トークンの保存';
+
+const utf16 = text => Buffer.from(`\ufeff${text}`, 'utf16le');
+
+/** 試験用の resources\app の木。desktop/ と native の依存と、100 バイトを超える長い名前を混ぜる */
+function makeAppRoot(dir) {
+  const files = {
+    'core/server.mjs': 'print("hi")\n'.repeat(30),
+    'web/index.html': '<html></html>\n',
+    'web/assets/app-abc123.js': 'console.log(1)\n',
+    'bin/pleiad.mjs': '#!/usr/bin/env node\n',
+    'node_modules/ws/index.js': 'module.exports = 1;\n',
+    'node_modules/zod/index.js': 'module.exports = 2;\n',
+    'node_modules/@modelcontextprotocol/sdk/dist/esm/index.js': 'export const x = 1;\n',
+    'node_modules/pdfjs-dist/build/pdf.mjs': 'export const pdf = 1;\n',
+    'desktop/main.cjs': 'require("electron")\n',
+    'desktop/computer/overlay.cjs': 'x\n',
+    'node_modules/koffi/index.js': 'native\n',
+    'node_modules/@koromix/kyougou/index.js': 'native\n',
+    'node_modules/sherpa-onnx-node/index.js': 'native\n',
+    'node_modules/sherpa-onnx-win-x64/package.json': '{}\n',
+    'node_modules/electron-updater/index.js': 'updater\n',
+    'node_modules/agent-browser/bin/agent-browser-win-x64.exe': 'MZfake\n',
+    // 100 バイトを超える相対パス（tar の prefix へ割る確認用）
+    'node_modules/@modelcontextprotocol/sdk/node_modules/some-long-package-name-for-tar-prefix-split-test/deeply/nested/folder/with/very/long/path/leaf.js': 'long\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const target = path.join(dir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, body);
+  }
+  return dir;
+}
+
+export default async function (t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-wsl-host-'));
+  try {
+    const appRoot = makeAppRoot(path.join(tmp, 'app'));
+    const manifest = await buildManifest(appRoot, { appVersion: '1.2.3-test' });
+
+    // ---- ディストロの一覧（wsl -l -v は UTF-16LE）
+    {
+      const rows = wsl.parseDistroList(utf16('  NAME            STATE     VERSION\r\n* Ubuntu-22.04    Running   2\r\n  Debian GNU      Stopped   1\r\n'));
+      t.ok('既定のディストロ・状態・版を読む（見出しの行は要らない）', rows.length === 2 && rows[0].isDefault === true && rows[0].name === 'Ubuntu-22.04'
+        && rows[0].state === 'Running' && rows[0].version === 2 && rows[1].name === 'Debian GNU' && rows[1].isDefault === false);
+      t.ok('文字列を渡しても読める（BOM を外す）', wsl.parseDistroList('\ufeff* Ubuntu-22.04    Running   2\r\n').length === 1);
+      t.ok('読めない行は捨てる', wsl.parseDistroList('garbage\r\n\r\n').length === 0);
+    }
+
+    // ---- Node の版
+    {
+      t.ok('v22.16.0 は下限以上', wsl.nodeVersionOk(wsl.parseNodeVersion('v22.16.0\n')));
+      t.ok('v23.1.0 も下限以上', wsl.nodeVersionOk(wsl.parseNodeVersion('v23.1.0')));
+      t.ok('v22.15.9 は下限未満', !wsl.nodeVersionOk(wsl.parseNodeVersion('v22.15.9')));
+      t.ok('v22.16.0-beta.1 は下限以上（先行版も番号だけで比べる）', wsl.nodeVersionOk(wsl.parseNodeVersion('v22.16.0-beta.1')));
+      t.ok('無い・読めない Node は下限未満', !wsl.nodeVersionOk(null) && !wsl.nodeVersionOk(wsl.parseNodeVersion('command not found')));
+    }
+
+    // ---- 写すファイルの選び
+    {
+      const files = wsl.wslServerFiles(manifest);
+      const has = rel => files.includes(rel);
+      t.ok('core・web・bin と pure JS の依存は写す', has('core/server.mjs') && has('web/index.html') && has('bin/pleiad.mjs')
+        && has('node_modules/ws/index.js') && has('node_modules/pdfjs-dist/build/pdf.mjs'));
+      t.ok('desktop/ は写さない', !files.some(f => f.startsWith('desktop/')));
+      t.ok('Windows 専用・native の依存は写さない', !files.some(f => /^node_modules\/(koffi|@koromix|sherpa-onnx-node|sherpa-onnx-[^/]+|electron-updater|agent-browser)\//.test(f)));
+      t.ok('長い名前も写す対象に入る', has('node_modules/@modelcontextprotocol/sdk/node_modules/some-long-package-name-for-tar-prefix-split-test/deeply/nested/folder/with/very/long/path/leaf.js'));
+      t.ok('並べ替え済みで出す', files.every((f, i) => i === 0 || files[i - 1] < f));
+      t.ok('manifest が無ければ投げる', (() => { try { wsl.wslServerFiles({}); return false; } catch { return true; } })());
+    }
+
+    // ---- 版の名前
+    {
+      const key = wsl.versionKeyOf(manifest);
+      t.ok('版の名前は <版>-<ビルドの短いハッシュ>', /^1\.2\.3-test-[0-9a-f]{12}$/.test(key));
+      t.ok('版の名前に使えない字は置き換える', wsl.versionKeyOf({ appVersion: 'a b/c', buildHash: '' }).startsWith('a_b_c-'));
+    }
+
+    // ---- tar（本物の tar で展開して確かめる）
+    {
+      const files = wsl.wslServerFiles(manifest);
+      const key = wsl.versionKeyOf(manifest);
+      const entries = [
+        ...files.map(rel => ({ data: path.join(appRoot, ...rel.split('/')), path: `${key}/${rel}` })),
+        { data: Buffer.from('marker\n', 'utf8'), path: `${key}/${wsl.MARKER_FILE}` },
+      ];
+      const chunks = [];
+      for await (const chunk of wsl.tarChunks(entries)) chunks.push(chunk);
+      const tarFile = path.join(tmp, 'server.tar');
+      fs.writeFileSync(tarFile, Buffer.concat(chunks));
+      const out = path.join(tmp, 'extract');
+      fs.mkdirSync(out, { recursive: true });
+      const r = spawnSync('tar', ['-xf', tarFile, '-C', out], { encoding: 'utf8' });
+      t.ok('本物の tar で展開できる', r.status === 0, r.stderr);
+      let all = true;
+      for (const rel of files) {
+        const got = fs.readFileSync(path.join(out, key, ...rel.split('/')));
+        const want = fs.readFileSync(path.join(appRoot, ...rel.split('/')));
+        if (!got.equals(want)) all = false;
+      }
+      t.ok('中身が元の木と一致する（長い名前の prefix 割りも通る）', all
+        && fs.readFileSync(path.join(out, key, wsl.MARKER_FILE), 'utf8') === 'marker\n');
+      const size = fs.statSync(tarFile).size;
+      t.ok('tar は 512 の倍数で、終わりの印の 2 ブロックで終わる', size % 512 === 0 && fs.readFileSync(tarFile).subarray(size - 1024).every(b => b === 0));
+      t.ok('1 バイトのファイルも詰め物を付ける', await (async () => {
+        const out2 = [];
+        for await (const c of wsl.tarChunks([{ path: 'k/a', data: Buffer.from('x') }])) out2.push(c);
+        return Buffer.concat(out2).length === 512 + 512 + 1024;
+      })());
+    }
+
+    // ---- ディストロの中の状態の読み方
+    {
+      const control = { version: 1, pid: 4242, origin: 'http://127.0.0.1:7531', cliToken: 'abc', startedAt: '2026-12-21T00:00:00.000Z', appVersion: '1.2.3-test', kind: 'server' };
+      const text = [
+        '@@node', 'v22.16.0', '@@marker', JSON.stringify({ schema: 1, appVersion: '1.2.3-test', buildHash: manifest.buildHash }), '',
+        '@@control', JSON.stringify(control, null, 2), '@@alive', '4242', '',
+      ].join('\n');
+      const info = wsl.parseInspect(text);
+      t.ok('Node・印・control.json・生きている pid を読む', info.node?.major === 22 && info.installed?.buildHash === manifest.buildHash
+        && info.control?.origin === 'http://127.0.0.1:7531' && info.alivePid === 4242);
+      const dead = wsl.parseInspect(['@@node', '', '@@marker', '', '@@control', '', '@@alive', 'none'].join('\n'));
+      t.ok('何も無ければ null・null', dead.node === null && dead.installed === null && dead.control === null && dead.alivePid === null);
+    }
+
+    // ---- ホストの操作（runner は身代わり）
+    {
+      const cipher = { encrypt: async v => `enc:${Buffer.from(String(v)).toString('base64')}`, decrypt: async v => Buffer.from(String(v).slice(4), 'base64').toString() };
+      const makeHost = (state, calls = []) => {
+        const run = async (args, opts = {}) => {
+          calls.push({ args, opts });
+          if (args[0] === '-l') return { code: 0, stdout: utf16('  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n'), stderr: Buffer.alloc(0) };
+          if (args[0] === '-d' && args[3] === 'bash') {
+            const script = args[5];
+            if (script.includes('@@node')) {
+              return { code: 0, stdout: Buffer.from([
+                '@@node', state.node ?? '', '@@marker', state.marker ?? '', '',
+                '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', '',
+              ].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            if (script.includes('tar -xf')) {
+              const chunks = [];
+              for await (const c of opts.input) chunks.push(c);
+              state.tar = Buffer.concat(chunks);
+              state.marker = JSON.stringify({ schema: 1, appVersion: manifest.appVersion, buildHash: manifest.buildHash });
+              return { code: state.tarExit ?? 0, stdout: Buffer.alloc(0), stderr: Buffer.from(state.tarStderr ?? '') };
+            }
+            if (script.includes('kill ')) { state.alive = false; state.control = ''; return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }; }
+            if (script.includes('for d in')) return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+            if (script.includes('rm -rf')) { state.marker = ''; return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }; }
+            return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          }
+          return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+        };
+        const spawnDetached = args => { calls.push({ args, detached: true }); state.spawns = (state.spawns ?? 0) + 1; return { pid: 5000 + state.spawns }; };
+        return wsl.createWslHosts({
+          run, spawnDetached, appRoot, manifest, stateDir: state.stateDir,
+          cipher, log: () => {}, now: () => state.now ?? 0, wait: async () => {},
+        });
+      };
+
+      // 一覧
+      {
+        const state = { stateDir: path.join(tmp, 's1'), node: 'v22.16.0', marker: JSON.stringify({ schema: 1, buildHash: manifest.buildHash }), alive: true, pid: 11, control: JSON.stringify({ origin: 'http://127.0.0.1:7000' }) };
+        const rows = await makeHost(state).listDistros();
+        t.ok('一覧に Node の判定・インストール済み・稼働を付ける', rows.length === 1 && rows[0].name === 'Ubuntu-22.04'
+          && rows[0].nodeOk === true && rows[0].installed === true && rows[0].running === true);
+      }
+
+      // 写す
+      {
+        const state = { stateDir: path.join(tmp, 's2'), node: 'v22.16.0' };
+        const calls = [];
+        const host = makeHost(state, calls);
+        const first = await host.install('Ubuntu-22.04');
+        t.ok('初回は木を写す', first.installed === true && first.alreadyInstalled === false && state.tar?.length > 0);
+        const tarCalls = () => calls.filter(c => c.args?.[5]?.includes('tar -xf')).length;
+        const before = tarCalls();
+        const second = await host.install('Ubuntu-22.04');
+        t.ok('同じ版の印があれば写し直さない', second.alreadyInstalled === true && tarCalls() === before);
+        t.ok('写した tar の中に印が末尾にある', (() => {
+          const tar = state.tar;
+          const last = findEntry(tar, `${wsl.versionKeyOf(manifest)}/${wsl.MARKER_FILE}`);
+          return last != null;
+        })());
+        const out = path.join(tmp, 's2-out');
+        fs.mkdirSync(out, { recursive: true });
+        fs.writeFileSync(path.join(tmp, 's2.tar'), state.tar);
+        const r = spawnSync('tar', ['-xf', path.join(tmp, 's2.tar'), '-C', out], { encoding: 'utf8' });
+        t.ok('写した tar は本物の tar で展開できて中身が合う', r.status === 0
+          && fs.readFileSync(path.join(out, wsl.versionKeyOf(manifest), 'core', 'server.mjs')).equals(fs.readFileSync(path.join(appRoot, 'core', 'server.mjs'))));
+        state.tarExit = 1; state.marker = '';
+        try { await host.install('Ubuntu-22.04'); t.ok('写しが失敗したら投げる', false); }
+        catch (e) { t.ok('写しが失敗したら投げる', e.code === 'install-failed'); }
+      }
+
+      // 起こす（新規）
+      {
+        const state = { stateDir: path.join(tmp, 's3'), node: 'v22.16.0' };
+        const calls = [];
+        const patched = wsl.createWslHosts({
+          run: async (args) => {
+            if (args[0] === '-d' && args[3] === 'bash' && args[5].includes('@@node')) {
+              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', '', '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          },
+          spawnDetached: () => { calls.push('spawn'); state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
+          appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
+        });
+        const started = await patched.start('Ubuntu-22.04');
+        t.ok('起こしたら control.json の origin と渡したトークンで URL を返す', started.reused === false
+          && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token) && calls.length === 1);
+        const saved = JSON.parse(fs.readFileSync(path.join(state.stateDir, 'wsl-hosts.json'), 'utf8'));
+        t.ok('トークンは暗号化して保存する（平文で置かない）', saved.distros['Ubuntu-22.04'].token.startsWith('enc:')
+          && !JSON.stringify(saved).includes(started.token));
+        const again = await patched.start('Ubuntu-22.04');
+        t.ok('動いているトークンの分かるサーバーは付け直す（起こさない）', again.reused === true && again.url === started.url && calls.length === 1);
+      }
+
+      // 起こす（古いトークンの分からないサーバーが残っている）
+      {
+        const calls = [];
+        const state = { alive: true, pid: 123, control: JSON.stringify({ origin: 'http://127.0.0.1:7000', pid: 123 }) };
+        const host = wsl.createWslHosts({
+          run: async (args) => {
+            if (args[0] === '-d' && args[3] === 'bash' && args[5].includes('@@node')) {
+              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', '', '@@control', state.control, '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            if (args[5].includes('kill ')) { calls.push('kill'); state.alive = false; state.control = ''; }
+            return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          },
+          spawnDetached: () => { calls.push('spawn'); state.alive = true; state.pid = 999; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7532', pid: 999 }); return { pid: 901 }; },
+          appRoot, manifest, stateDir: path.join(tmp, 's4'), cipher, log: () => {}, now: () => 0, wait: async () => {},
+        });
+        const started = await host.start('Ubuntu-22.04');
+        t.ok('トークンの分からない古いサーバーは止めてから起こし直す', started.reused === false && started.pid === 999
+          && calls.includes('kill') && calls.includes('spawn'));
+      }
+
+      // 止める・消す
+      {
+        const calls = [];
+        const state = { alive: true, pid: 321, control: JSON.stringify({ pid: 321 }) };
+        const host = wsl.createWslHosts({
+          run: async (args) => {
+            if (args[0] === '-d' && args[3] === 'bash' && args[5].includes('@@node')) {
+              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', '', '@@control', state.control, '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            if (args[5].includes('kill ')) { calls.push('kill'); state.alive = false; }
+            if (args[5].includes('rm -rf')) calls.push('rm');
+            return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          },
+          spawnDetached: () => { throw new Error('should not spawn'); },
+          appRoot, manifest, stateDir: path.join(tmp, 's5'), cipher, log: () => {}, now: () => 0, wait: async () => {},
+        });
+        const stopped = await host.stop('Ubuntu-22.04');
+        t.ok('止めるのは control.json の pid だけ（データ置き場には触れない）', stopped.wasRunning === true && calls.includes('kill') && !calls.includes('rm'));
+        await host.stop('Ubuntu-22.04');
+        const removed = await host.remove('Ubuntu-22.04');
+        t.ok('消すのは写した木だけ', removed.removed === true && calls.includes('rm'));
+      }
+
+      // Node が無いディストロでは起こさない
+      {
+        const host = wsl.createWslHosts({
+          run: async () => ({ code: 0, stdout: Buffer.from(['@@node', '', '@@marker', '', '@@control', '', '@@alive', 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) }),
+          spawnDetached: () => { throw new Error('should not spawn'); },
+          appRoot, manifest, stateDir: path.join(tmp, 's7'), cipher, log: () => {}, now: () => 0, wait: async () => {},
+        });
+        try { await host.start('Ubuntu-22.04'); t.ok('Node が無ければ no-node で断る', false); }
+        catch (e) { t.ok('Node が無ければ no-node で断る', e.code === 'no-node'); }
+      }
+
+      // 起動の待ちの時間切れ
+      {
+        let clock = 0;
+        const host = wsl.createWslHosts({
+          run: async () => ({ code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', '', '@@control', '', '@@alive', 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) }),
+          spawnDetached: () => ({ pid: 1 }),
+          appRoot, manifest, stateDir: path.join(tmp, 's6'), cipher, log: () => {},
+          now: () => (clock += 60_000), wait: async () => {},
+        });
+        try { await host.start('Ubuntu-22.04'); t.ok('control.json が現れなければ時間切れで投げる', false); }
+        catch (e) { t.ok('control.json が現れなければ時間切れで投げる', e.code === 'start-timeout'); }
+      }
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/** tar の中から 1 件の名前を探して、そのデータの末尾を返す（見つからなければ null） */
+function findEntry(tar, name) {
+  let offset = 0;
+  while (offset + 512 <= tar.length) {
+    const block = tar.subarray(offset, offset + 512);
+    if (block.every(b => b === 0)) return null;
+    const text = (from, len) => { const s = block.subarray(from, from + len); const z = s.indexOf(0); return (z < 0 ? s : s.subarray(0, z)).toString('utf8'); };
+    const prefix = text(345, 155);
+    const entryName = (text(257, 6).startsWith('ustar') && prefix ? `${prefix}/${text(0, 100)}` : text(0, 100));
+    const size = parseInt(text(124, 12).trim() || '0', 8);
+    const start = offset + 512;
+    if (entryName === name) return tar.subarray(start, start + size);
+    offset = start + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}

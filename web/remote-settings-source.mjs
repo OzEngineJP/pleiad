@@ -54,12 +54,46 @@ export function createRemoteSettings(options) {
     pcWorkspaces: /** @type {Record<string, { account?: string | null, rows: any[], busy?: boolean, error?: boolean }>} */ ({}),
     /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
     pendingShare: /** @type {{ hostId: string, workspace: { id: string, name: string, kind: string } } | null} */ (null),
+    /** WSL ホストの区画の状態（desktop/preload.cjs の wsl の口。Windows の配布版の本体の窓だけ） */
+    wsl: /** @type {{ phase: 'loading' | 'ready' | 'unavailable' | 'error', distros: { name: string, nodeOk?: boolean, running?: boolean, installed?: boolean, windowOpen?: boolean }[], opening: string, message: string }} */
+      ({ phase: 'loading', distros: [], opening: '', message: '' }),
   }));
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
   // ほかの PC へ（手元のアプリのペアリング済みホストの一覧。web/remote-hosts.mjs）
   const hostsBridge = typeof window !== 'undefined' && !remoteBridge(window) ? desktopBridge(window)?.hosts : null;
   let otherLoading;
+  // WSL ホスト（Windows のデスクトップ版の本体の窓だけ。desktop/wsl-windows.cjs）
+  const wslBridge = typeof window !== 'undefined' && !remoteBridge(window) ? desktopBridge(window)?.wsl : null;
+  function wslMessageOf(reply) {
+    const code = reply?.code ?? 'error';
+    if (code === 'no-node') return t('settings.remote.wsl.needNode');
+    if (code === 'wsl-unavailable') return t('settings.remote.wsl.unavailable');
+    if (code === 'start-timeout') return t('settings.remote.wsl.startTimeout');
+    return t('settings.remote.wsl.failed', { message: String(reply?.message ?? '') });
+  }
+  /** WSL のディストロの一覧を読み直す。WSL が使えなければ区画を出さない形にする */
+  async function refreshWsl() {
+    if (disposed || !wslBridge) return;
+    let reply;
+    try { reply = await wslBridge.list(); }
+    catch (error) { reply = { ok: false, message: String(error?.message ?? error) }; }
+    if (disposed) return;
+    if (reply?.ok === true) set({ wsl: { phase: 'ready', distros: Array.isArray(reply.distros) ? reply.distros : [], opening: '', message: '' } });
+    else if (reply?.code === 'wsl-unavailable') set({ wsl: { phase: 'unavailable', distros: [], opening: '', message: '' } });
+    else set(({ wsl }) => ({ wsl: { ...wsl, phase: 'error', opening: '', message: wslMessageOf(reply) } }));
+  }
+  /** WSL のディストロを開く（未準備なら写して起こして窓で開く）。最初は 100 MB 台の写しがあるので長く掛かる */
+  async function openWsl(distro) {
+    if (disposed || !wslBridge || store.getState().wsl.opening) return;
+    set(({ wsl }) => ({ wsl: { ...wsl, opening: String(distro ?? ''), message: '' } }));
+    let reply;
+    try { reply = await wslBridge.open(String(distro ?? '')); }
+    catch (error) { reply = { ok: false, message: String(error?.message ?? error) }; }
+    if (disposed) return;
+    set(({ wsl }) => ({ wsl: { ...wsl, opening: '', message: reply?.ok === true ? '' : wslMessageOf(reply) } }));
+    void refreshWsl();
+  }
 
   /** 操作を 1 つずつ。失敗の理由は画面の一行に出す */
   async function run(fn) {
@@ -208,6 +242,12 @@ export function createRemoteSettings(options) {
     openPage: open,
     /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */
     hasOtherPcs: Boolean(hostsBridge),
+    /** WSL ホスト（Windows のデスクトップ版の本体の窓だけ） */
+    hasWsl: Boolean(wslBridge),
+    /** WSL のディストロの一覧を読み直す（区画の表示のたびに呼ぶ） */
+    refreshWsl,
+    /** WSL のディストロを開く */
+    openWsl,
     /** ほかの PC への一覧を、設定の本体の枠へ付ける。付けている間だけ 30 秒ごとに読み直す */
     attachOtherPcs(/** @type {HTMLElement} */ panel) {
       let active = true, unsubscribe, hostsApi;

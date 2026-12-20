@@ -1,0 +1,403 @@
+// WSL ホスト（docs/specs/desktop.md）。Windows の main で動く。
+//
+// WSL のディストロを一覧し、その中に Pleiad のサーバー（配布物の resources\app のうち core・web・bin・pure JS の依存）を
+// tar で写して起こし、localhost の転送（WSL 2 の NAT 既定・mirrored 両方で 127.0.0.1 が届く）で画面を開く。
+// 中継・ペアリングは使わない。同じ PC の同じ利用者が両側にいるので、画面のトークンを渡すだけで済む（VS Code の Remote-WSL と同じ形）。
+//
+//   WSL 側の置き場（$HOME の下）:
+//     ~/.pleiad/wsl-host/<アプリの版>-<ビルドの短いハッシュ>/   サーバーの木（.wsl-host.json は写した印）
+//     ~/.pleiad/                                                 サーバーのデータ置き場（既定。control.json・logs/）
+//   Windows 側の置き場（userData の下）:
+//     wsl-hosts.json    ディストロごとの画面トークン（safeStorage で暗号化。復号できなければもう一度起こし直す）
+//
+// Node の組み込みだけ。main と試験が読む。実行は createWslHosts に runner（run・spawnDetached）を渡す。
+const fs = require('node:fs');
+const fsp = fs.promises;
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
+const { shortBuildHash } = require('./runtime-manifest.cjs');
+const { DATA_DIR_NAME } = require('../core/paths.cjs');
+const { spawnRaw, spawnDetached: spawnDetachedProcess } = require('./process.cjs');
+
+/** サーバーが要る Node の下限（AGENTS.md と同じ） */
+const MIN_NODE = Object.freeze({ major: 22, minor: 16 });
+/** WSL 内の、版ごとのサーバーの木を置く所（$HOME からの相対。データ置き場の名前は core/paths.cjs から取る） */
+const WSL_HOST_DIR = `${DATA_DIR_NAME}/wsl-host`;
+/** 写した印のファイル名（木の中の相対）。tar の末尾に足して一緒に届ける */
+const MARKER_FILE = '.wsl-host.json';
+const MARKER_SCHEMA = 1;
+/** サーバーの入口（木の中の相対） */
+const SERVER_ENTRY = 'core/server.mjs';
+/** サーバーのデータ置き場（既定）と control.json の場所 */
+const DATA_DIR_REL = DATA_DIR_NAME;
+const CONTROL_REL = `${DATA_DIR_REL}/control.json`;
+/** 画面の既定のポート（使い始めたポートを Windows 側に覚える） */
+const DEFAULT_PORT = 7420;
+/** 版の名前（desktop/runtime.cjs の versionKey と同じ決め方）。スクリプトに埋め込むので形を限る */
+const KEY_RE = /^[\w.+-]+$/;
+
+/**
+ * WSL に写すファイルか。resources\app（manifest.json の鍵）から:
+ * - desktop/（Electron の main 側。WSL では動かさない）
+ * - manifest.json（resources\app 全体の目録。WSL 側には自分の印を書く）
+ * - node_modules のうち Windows 専用・native の包み（koffi・@koromix・sherpa-onnx・electron-updater・agent-browser の実行ファイル）
+ * を除く全部。core・web・bin・pure JS の依存（ws・zod・yaml・smol-toml・yjs・i18next・@modelcontextprotocol/sdk・pdfjs-dist・pleiad-agent・@tanstack/query-core）が残る。
+ */
+const EXCLUDED = Object.freeze([
+  /^desktop\//,
+  /^manifest\.json$/,
+  /^node_modules\/koffi\//,
+  /^node_modules\/@koromix\//,
+  /^node_modules\/sherpa-onnx-node\//,
+  /^node_modules\/sherpa-onnx-[^/]+\//,
+  /^node_modules\/electron-updater\//,
+  /^node_modules\/agent-browser\//,
+]);
+
+const isWslServerFile = rel => {
+  const s = String(rel ?? '');
+  if (!s || s.includes('\\') || s.startsWith('/') || s.split('/').some(p => !p || p === '.' || p === '..')) return false;
+  return !EXCLUDED.some(re => re.test(s));
+};
+
+/** manifest（desktop/runtime-manifest.cjs）から、WSL に写すファイルの一覧（並べ替え済み） */
+function wslServerFiles(manifest) {
+  const files = manifest?.files;
+  if (!files || typeof files !== 'object' || Array.isArray(files)) throw Object.assign(new Error('manifest is missing'), { code: 'manifest-missing' });
+  return Object.keys(files).filter(isWslServerFile).sort();
+}
+
+/** 版の名前。main が読んだ manifest から作る */
+const versionKeyOf = manifest => {
+  const key = `${String(manifest?.appVersion ?? '').replace(/[^\w.+-]/g, '_')}-${shortBuildHash(manifest?.buildHash ?? '')}`;
+  if (!KEY_RE.test(key)) throw Object.assign(new Error(`invalid version key: ${key}`), { code: 'key-invalid' });
+  return key;
+};
+
+// ── wsl.exe の出力の読み方 ────────────────────────────────────
+
+/** `wsl -l -v` は UTF-16LE で出す（Windows のコンソール API 互換）。文字列ならそのまま */
+function decodeWslText(input) {
+  const text = typeof input === 'string' ? input : Buffer.isBuffer(input) ? input.toString('utf16le') : String(input ?? '');
+  return text.replace(/^\ufeff/, '');
+}
+
+/** `wsl -l -v` の一覧を行へ。戻り値 [{ name, state, version, isDefault }]（古い wsl.exe で状態が読めなければ state: null） */
+function parseDistroList(input) {
+  const rows = [];
+  for (const line of decodeWslText(input).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = line.match(/^\s*(\*)?\s*(.+?)\s+(\S+)\s+(\d+)\s*$/);
+    if (!m) continue;   // 見出し（NAME STATE VERSION）や壊れた行
+    rows.push({ isDefault: m[1] === '*', name: m[2].trim(), state: m[3], version: Number(m[4]) });
+  }
+  return rows;
+}
+
+/** `node --version` の出力（v22.16.0）を番号へ。読めなければ null */
+function parseNodeVersion(text) {
+  const m = String(text ?? '').match(/v?(\d+)\.(\d+)\.(\d+)/);
+  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) } : null;
+}
+
+/** Node の版が下限以上か */
+function nodeVersionOk(version) {
+  if (!version) return false;
+  return version.major > MIN_NODE.major
+    || (version.major === MIN_NODE.major && version.minor >= MIN_NODE.minor);
+}
+
+// ── tar（ustar）を書く ────────────────────────────────────────
+// core/claude-sdk-install.mjs の readTar と対になる書き手。読み手と同じ規則（普通のファイルだけ・パスは / 区切り）で書く。
+
+const OCTAL = (n, len) => `${n.toString(8)}\0`.padStart(len, '0');
+
+/** ustar のへッダー。名前が 100 バイトを超えるときは prefix へ割る（割れなければ Error） */
+function tarHeader(name, size, { mtime = 0, mode = 0o644 } = {}) {
+  const raw = Buffer.from(String(name), 'utf8');
+  let file = raw, prefix = Buffer.alloc(0);
+  if (raw.length > 100) {
+    // / の位置で割って、prefix ≤ 155・名前 ≤ 100 にする
+    let split = -1;
+    for (let i = raw.length - 101; i <= 155; i++) {
+      if (i >= 0 && i < raw.length && raw[i] === 0x2f && i <= 155 && raw.length - i - 1 <= 100) { split = i; break; }
+    }
+    if (split < 0) throw Object.assign(new Error(`a tar entry name cannot be split: ${name.slice(0, 200)}`), { code: 'tar-name' });
+    prefix = raw.subarray(0, split);
+    file = raw.subarray(split + 1);
+  }
+  const block = Buffer.alloc(512);
+  file.copy(block, 0);
+  block.write(OCTAL(mode, 8), 100);
+  block.write(OCTAL(0, 8), 108);          // uid
+  block.write(OCTAL(0, 8), 116);          // gid
+  block.write(OCTAL(size, 12), 124);
+  block.write(OCTAL(Math.floor(mtime / 1000), 12), 136);
+  block.write('        ', 148);           // chksum（下で埋める）
+  block.write('0', 156);                  // typeflag: 普通のファイル
+  block.write('ustar\0', 257);
+  block.write('00', 263);
+  prefix.copy(block, 345);
+  let sum = 0;
+  for (const b of block) sum += b;
+  block.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+  return block;
+}
+
+/** entries（{ path, data }。data は Buffer）の tar を、512 ごとの Buffer として順に返す */
+async function* tarChunks(entries, { readFile = fsp.readFile } = {}) {
+  const pad = size => Buffer.alloc((512 - (size % 512)) % 512);
+  for (const entry of entries) {
+    const data = Buffer.isBuffer(entry.data) ? entry.data : await readFile(String(entry.data));
+    yield tarHeader(entry.path, data.length, entry.mtime ? { mtime: entry.mtime } : {});
+    yield data;
+    if (data.length % 512) yield pad(data.length);
+  }
+  yield Buffer.alloc(1024);   // 終わりの印
+}
+
+// ── ホストの操作 ──────────────────────────────────────────────
+
+/** ディストロの中の状態を 1 回の wsl.exe で読むスクリプト。@@ の行で区切る */
+function inspectScript(key) {
+  const dir = `$HOME/${WSL_HOST_DIR}/${key}`;
+  return [
+    'echo "@@node"',
+    'node --version 2>/dev/null || true',
+    'echo "@@marker"',
+    `cat "${dir}/${MARKER_FILE}" 2>/dev/null || true`,
+    'echo "@@control"',
+    `cat "$HOME/${CONTROL_REL}" 2>/dev/null || true`,
+    'echo "@@alive"',
+    `pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$HOME/${CONTROL_REL}" 2>/dev/null)`,
+    'if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; else echo none; fi',
+  ].join('\n');
+}
+
+/** inspectScript の出力を { node, installed, control, alivePid } へ。読めない所は null */
+function parseInspect(text) {
+  const sections = new Map();
+  let current = null;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (line.startsWith('@@')) { current = line.slice(2); sections.set(current, []); continue; }
+    if (current != null) sections.get(current).push(line);
+  }
+  const pick = name => (sections.get(name) ?? []).join('\n').trim();
+  let control = null;
+  try { control = JSON.parse(pick('control')) ?? null; } catch { control = null; }
+  let installed = null;
+  try { installed = JSON.parse(pick('marker')) ?? null; } catch { installed = null; }
+  const alive = pick('alive');
+  return {
+    node: parseNodeVersion(pick('node')),
+    installed: installed && installed.schema === MARKER_SCHEMA ? installed : null,
+    control: control && typeof control === 'object' ? control : null,
+    alivePid: /^\d+$/.test(alive) ? Number(alive) : null,
+  };
+}
+
+const tokenText = () => crypto.randomBytes(16).toString('hex');
+
+/**
+ * WSL ホストの口。deps:
+ *   run(args, { input?, timeoutMs? })  wsl.exe を引数で走らせて終わるのを待つ。input は stdin へ（Buffer か Readable）
+ *   spawnDetached(args)                main の子でない形で起こす（start 専用）。戻り値 { pid }
+ *   appRoot                            resources\app（npm start の作業ツリーではリポジトリの根）
+ *   manifest                           resources\app の manifest（desktop/runtime-manifest.cjs）。無ければ buildManifest で作る
+ *   stateDir                           Windows 側の wsl-hosts.json を置く所（userData）
+ *   cipher                             safeStorageCipher 互換（encrypt・decrypt）。無ければ平文
+ *   log                                1 行の文字列を受け取る
+ */
+function createWslHosts(deps) {
+  const { run, spawnDetached, appRoot, manifest, stateDir,
+    cipher = null, log = () => {}, readFile = fsp.readFile, now = Date.now, wait = delay } = deps;
+
+  const key = versionKeyOf(manifest);
+  const dirRel = `${WSL_HOST_DIR}/${key}`;
+  const stateFile = path.join(stateDir, 'wsl-hosts.json');
+  let stateChain = Promise.resolve();
+
+  // ── Windows 側の状態（ディストロごとのトークンとポート） ──
+  async function readState() {
+    try {
+      const raw = JSON.parse(await fsp.readFile(stateFile, 'utf8'));
+      const distros = raw?.distros && typeof raw.distros === 'object' ? raw.distros : {};
+      const out = {};
+      for (const [name, rec] of Object.entries(distros)) {
+        let token = null;
+        if (typeof rec?.token === 'string' && rec.token) {
+          try { token = cipher ? await cipher.decrypt(rec.token) : rec.token; } catch { token = null; }
+        }
+        out[name] = { token, port: Number.isInteger(rec?.port) ? rec.port : null };
+      }
+      return out;
+    } catch { return {}; }
+  }
+  async function writeState(next) {
+    await fsp.mkdir(stateDir, { recursive: true });
+    const distros = {};
+    for (const [name, rec] of Object.entries(next)) {
+      distros[name] = { ...(rec.token ? { token: cipher ? await cipher.encrypt(rec.token) : rec.token } : {}),
+        ...(rec.port ? { port: rec.port } : {}) };
+    }
+    await fsp.writeFile(stateFile, `${JSON.stringify({ schema: 1, distros }, null, 2)}\n`, { mode: 0o600 });
+  }
+  const updateState = mutate => { stateChain = stateChain.then(async () => { const s = await readState(); const next = mutate(s) ?? s; await writeState(next); return next; }); return stateChain; };
+
+  // ── 読む ──
+  async function inspect(distro) {
+    const r = await run(['-d', distro, '-e', 'bash', '-lc', inspectScript(key)]);
+    if (r.code !== 0) throw Object.assign(new Error(`wsl.exe exited with ${r.code}`), { code: 'wsl-failed', stderr: r.stderr?.toString?.() ?? '' });
+    return parseInspect(r.stdout);
+  }
+
+  /** 一覧。戻り値 [{ name, isDefault, state, version, node, nodeOk, installed, running }] */
+  async function listDistros() {
+    const list = await run(['-l', '-v']);
+    if (list.code !== 0) throw Object.assign(new Error('wsl.exe -l -v failed'), { code: 'wsl-failed' });
+    const rows = parseDistroList(list.stdout);
+    return Promise.all(rows.map(async row => {
+      let info = null;
+      try { info = await inspect(row.name); } catch { info = null; }
+      return {
+        ...row,
+        node: info?.node ?? null,
+        nodeOk: nodeVersionOk(info?.node),
+        installed: info?.installed?.buildHash === manifest.buildHash,
+        running: Boolean(info?.alivePid),
+      };
+    }));
+  }
+
+  // ── 写す ──
+  /** サーバーの木を tar で写す。版が同じ印があれば何もしない。戻り値 { installed: boolean, alreadyInstalled: boolean } */
+  async function install(distro) {
+    const info = await inspect(distro);
+    if (info.installed?.buildHash === manifest.buildHash) return { installed: true, alreadyInstalled: true };
+    const files = wslServerFiles(manifest);
+    if (!files.length) throw Object.assign(new Error('no server files in the manifest'), { code: 'manifest-missing' });
+    const marker = `${JSON.stringify({ schema: MARKER_SCHEMA, appVersion: manifest.appVersion, buildHash: manifest.buildHash, installedAt: new Date(now()).toISOString() })}\n`;
+    // tar は 1 つの先頭フォルダー（版の名前）の中に全部を届ける。印はその末尾に足す（写しの途中で止まれば印が無いので、次はもう一度写す）
+    const entries = [
+      ...files.map(rel => ({ data: path.join(appRoot, ...rel.split('/')), path: `${key}/${rel}` })),
+      { data: Buffer.from(marker, 'utf8'), path: `${key}/${MARKER_FILE}` },
+    ];
+    const script = `mkdir -p "$HOME/${WSL_HOST_DIR}" && tar -xf - -C "$HOME/${WSL_HOST_DIR}"`;
+    const r = await run(['-d', distro, '-e', 'bash', '-lc', script], { input: Readable.from(tarChunks(entries, { readFile })), timeoutMs: INSTALL_TIMEOUT_MS });
+    if (r.code !== 0) throw Object.assign(new Error(`copying the server into ${distro} failed (exit ${r.code})`), { code: 'install-failed', stderr: r.stderr?.toString?.() ?? '' });
+    // 使っていない古い版の木を消す（今の版だけ残す。データ置き場には触れない）
+    const prune = `for d in "$HOME/${WSL_HOST_DIR}"/*; do [ "$d" = "$HOME/${dirRel}" ] || rm -rf "$d"; done`;
+    await run(['-d', distro, '-e', 'bash', '-lc', prune], { timeoutMs: PRUNE_TIMEOUT_MS }).catch(e => log(`wsl prune failed: ${e.message}`));
+    return { installed: true, alreadyInstalled: false };
+  }
+
+  // ── 起こす・止める ──
+  /** 止まっているか、動いていても古い（トークンが分からない）ときは止めて、起こし直す。戻り値 { url, origin, token, pid, reused } */
+  async function start(distro) {
+    const state = await readState();
+    const saved = state[distro] ?? {};
+    const before = await inspect(distro).catch(() => null);
+    if (!nodeVersionOk(before?.node)) {
+      throw Object.assign(new Error(`Node.js ${MIN_NODE.major}.${MIN_NODE.minor} or newer is required inside ${distro}`), { code: 'no-node' });
+    }
+    const oldPid = before?.alivePid ?? null;
+    if (oldPid && /^[0-9a-f]{32}$/.test(String(saved.token)) && before?.control?.origin) {
+      return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, pid: oldPid, reused: true };
+    }
+    if (oldPid) await stopDistro(distro);
+    // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（スクリプトに埋め込むので形を限る）
+    const token = /^[0-9a-f]{32}$/.test(String(saved.token)) ? saved.token : tokenText();
+    const port = saved.port ?? DEFAULT_PORT;
+    const script = `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} node "$HOME/${dirRel}/${SERVER_ENTRY}"`;
+    const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script]);
+    log(`wsl host ${distro}: starting (wsl pid ${child.pid})`);
+    // 起動の待ち: control.json が新しい pid・origin を書くまで。起動の速さは拾うもの（ターン・MCP）で変わるので長めに待つ
+    const deadline = now() + START_TIMEOUT_MS;
+    for (;;) {
+      const info = await inspect(distro).catch(() => null);
+      if (info?.control?.origin && info.alivePid && info.alivePid !== oldPid) {
+        await updateState(s => ({ ...s, [distro]: { token, port } }));
+        return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, pid: info.alivePid, reused: false };
+      }
+      if (now() >= deadline) throw Object.assign(new Error(`wsl host ${distro} did not start within ${START_TIMEOUT_MS / 1000}s`), { code: 'start-timeout' });
+      await wait(POLL_MS);   // wait: control.json の書き換えを、ポーリングで拾う待ち
+    }
+  }
+
+  async function stopDistro(distro) {
+    const info = await inspect(distro).catch(() => null);
+    if (!info?.alivePid) return { stopped: true, wasRunning: false };
+    await run(['-d', distro, '-e', 'bash', '-lc', `kill ${info.alivePid}`]).catch(e => log(`wsl stop failed: ${e.message}`));
+    const deadline = now() + STOP_TIMEOUT_MS;
+    while (now() < deadline) {
+      const next = await inspect(distro).catch(() => null);
+      if (!next?.alivePid) break;
+      await wait(POLL_MS);   // wait: プロセスの終わりを、ポーリングで拾う待ち
+    }
+    return { stopped: true, wasRunning: true };
+  }
+
+  /** 写した木を消す（データ置き場には触れない） */
+  async function remove(distro) {
+    await stopDistro(distro);
+    await run(['-d', distro, '-e', 'bash', '-lc', `rm -rf "$HOME/${dirRel}"`]);
+    await updateState(s => { const next = { ...s }; delete next[distro]; return next; });
+    return { removed: true };
+  }
+
+  return { listDistros, install, start, stop: stopDistro, remove, inspect, versionKey: key };
+}
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** 写しの期限。100 MB 台の木を 9P とディスクの速さで書くので長めに待つ */
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
+const PRUNE_TIMEOUT_MS = 30_000;
+/** 起こしの待ちの上限。desktop/server-boot.cjs と同じ値 */
+const START_TIMEOUT_MS = 10 * 60_000;
+/** 止めの待ちの上限 */
+const STOP_TIMEOUT_MS = 15_000;
+const POLL_MS = 250;
+/** wsl.exe 1 回の待ちの上限（一覧・状態の読み取り） */
+const RUN_TIMEOUT_MS = 30_000;
+
+/**
+ * wsl.exe の実行（main が使う本物の runner）。試験は run・spawnDetached を差し替える。
+ *   run(args, { input?, timeoutMs? })  stdout・stderr は Buffer（`wsl -l -v` は UTF-16LE なので Buffer のまま返す）
+ *   spawnDetached(args)                サーバーを起こす。main の子でない形（detached・stdio なし）で、待たない
+ */
+function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: spawnDetachedFn = spawnDetachedProcess, timeoutMs = RUN_TIMEOUT_MS } = {}) {
+  function run(args, { input = null, timeoutMs: limit = timeoutMs } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(wslExe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const out = [], err = [];
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        reject(Object.assign(new Error('wsl.exe timed out'), { code: 'wsl-timeout' }));
+      }, limit); // wait: wsl.exe が応答しないまま待ち続けないこと
+      child.stdout?.on('data', d => out.push(d));
+      child.stderr?.on('data', d => err.push(d));
+      child.once('error', e => { clearTimeout(timer); reject(e); });
+      child.once('close', code => { clearTimeout(timer); resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }); });
+      if (input == null) child.stdin?.end();
+      else if (Buffer.isBuffer(input)) child.stdin?.end(input);
+      else {
+        input.on('error', e => { try { child.stdin?.destroy(e); } catch {} });
+        input.pipe(child.stdin);
+      }
+    });
+  }
+  function spawnDetached(args) {
+    const child = spawnDetachedFn(wslExe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    return { pid: child.pid };
+  }
+  return { run, spawnDetached };
+}
+
+module.exports = {
+  MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT,
+  isWslServerFile, wslServerFiles, versionKeyOf,
+  decodeWslText, parseDistroList, parseNodeVersion, nodeVersionOk,
+  tarHeader, tarChunks, inspectScript, parseInspect, createWslHosts, createWslRunner,
+};
