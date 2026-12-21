@@ -6001,7 +6001,7 @@ function makeEmit(turn) {
     // bot の投稿と途中送信の状態も記録の再生から戻す。確定済みの配達印は冪等に直し、画面への二重通知は出さない
     botHost?.onTurnEvent(turn, event, { replay });
     if (event?.type === 'contextWindow' && Number.isFinite(event.usedTokens) && Number.isFinite(event.windowTokens)) {
-      turn.contextWindow = { usedTokens: event.usedTokens, windowTokens: event.windowTokens };
+      turn.contextWindow = { usedTokens: event.usedTokens, windowTokens: event.windowTokens, ...(event.model ? { model: event.model } : {}) };
     }
     if (event?.type === 'compaction') {
       const phase = event.phase;
@@ -14370,7 +14370,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     await turn.compactionWrite;
     if (turn.contextWindow) {
       // model・endpoint は、測った窓がどのモデル・接続先のものか（再開直後の圧縮の閾値の換算に、同じモデル・接続先のときだけ使う）
-      await store.setSessionData(turn.info.sessionId, 'contextWindow', { ...turn.contextWindow, model: turn.info.model ?? '', endpoint: turn.info.endpoint ?? '' }).catch(() => {});
+      await store.setSessionData(turn.info.sessionId, 'contextWindow', { ...turn.contextWindow, model: turn.contextWindow.model ?? turn.info.model ?? '', endpoint: turn.info.endpoint ?? '' }).catch(() => {});
       // 区切りの記録で見積もり（0.70 トークン/字）にしていた afterTokens を、このターンの実際の使用量で置き換える（区切りの札の数を本物に）
       if (Number.isFinite(turn.contextWindow.usedTokens)) {
         const rebuilds = (await store.get(turn.info.sessionId).catch(() => null))?.rebuilds;

@@ -375,7 +375,15 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
         if (hostSignal?.aborted) local.abort();
         const check = () => { if (fatal) throw fatal; if (local.signal.aborted) throw abortError(); };
         // 付け直しの再生（印から ack まで）は画面へ流さない（server の makeEmit が状態だけ作る）
-        const mapEmit = event => emit(event, replaying ? { replay: true } : undefined);
+        let resolvedModel = '';
+        const windowKey = () => args.endpoint ? `endpoint:${args.endpoint.id ?? ''}:${resolvedModel}` : `model:${resolvedModel}`;
+        const mapEmit = event => {
+          if (event.type === 'contextWindow' && resolvedModel) {
+            contextWindows.set(windowKey(), event.windowTokens);
+            event = { ...event, model: resolvedModel };
+          }
+          emit(event, replaying ? { replay: true } : undefined);
+        };
         const backendCard = () => ({ held: true, copilot: { promptId, sessionId,
           sent: Buffer.byteLength(sentText) <= CARD_TEXT_MAX ? sentText : null,
           shown: Buffer.byteLength(shownText) <= CARD_TEXT_MAX ? shownText : null,
@@ -397,18 +405,27 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
           if (args.endpoint) extraEnv = { ...extraEnv, ...endpointEnv(args.endpoint, model) };
           // 委譲の子の自動圧縮の閾値（トークン数）→ 窓に対する割合。窓が分からない（初回で、接続先も宣言していない）ターンは何も渡さない
           // 再起動の直後は contextWindows が空なので、会話に保存した窓（前のターンの終わりに測ったもの）を、同じモデル・接続先のときだけ使う
-          const windowKey = args.endpoint ? `endpoint:${args.endpoint.id ?? ''}:${model}` : `model:${model}`;
           const saved = args.savedContextWindow;
-          const savedTokens = saved && (saved.model ?? '') === model && (saved.endpoint ?? '') === (args.endpoint?.id ?? '') && Number.isFinite(saved.windowTokens) && saved.windowTokens > 0 ? saved.windowTokens : undefined;
-          const windowTokens = args.endpoint?.options?.contextTokens ?? contextWindows.get(windowKey) ?? savedTokens;
+          resolvedModel = args.endpoint ? extraEnv.COPILOT_MODEL : model;
+          // 圧縮率は起動時に必要。公式でモデル未指定の再開時だけ、保存値を使う前に ACP で今のモデルを確かめる。
+          if (!adopt && !args.endpoint && !model && sessionId && args.autoCompactThreshold && saved?.model && !saved.endpoint) {
+            await historyCloses.wait(sessionId);
+            const probe = await openClient(cwd, [], { onUpdate: () => {} }).catch(() => null);
+            if (probe) try {
+              const state = await probe.call('session/load', { sessionId, cwd, mcpServers: [] });
+              resolvedModel = currentModel(state);
+            } catch { /* 確認できなければ CLI の既定に任せる */ }
+            finally { await probe.close().catch(() => {}); }
+            check();
+          }
+          const savedTokens = resolvedModel && saved?.model === resolvedModel && (saved.endpoint ?? '') === (args.endpoint?.id ?? '') && Number.isFinite(saved.windowTokens) && saved.windowTokens > 0 ? saved.windowTokens : undefined;
+          const windowTokens = args.endpoint?.options?.contextTokens ?? (resolvedModel ? contextWindows.get(windowKey()) : undefined) ?? savedTokens;
           extraEnv = { ...extraEnv, ...compactEnv(args.autoCompactThreshold, windowTokens) };
           const handlers = {
             onGone: e => { if (!closing) { fatal = e; local.abort(); forceReject(e); } },
             onUpdate: (params, opts) => {
               if (sessionId && params.sessionId !== sessionId) return;
               if (fatal) return;
-              // usage_update の size はそのモデルの窓。次のターンの閾値の換算に使う
-              if (params.update?.sessionUpdate === 'usage_update' && Number.isFinite(params.update.size) && params.update.size > 0) contextWindows.set(windowKey, params.update.size);
               replaying = Boolean(opts?.replay);
               try { mapper?.accept(params.update); } finally { replaying = false; }
             },
@@ -504,6 +521,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
             remember(sessionId, mapper); active.set(sessionId, client);
             check();
             state = await applySelection(client, sessionId, state, model, effort);
+            if (!args.endpoint) resolvedModel = currentModel(state) || model;
             await applyMode(client, sessionId, state, args.mode || 'ask');
             check();
             const browserInstructions = args.browserEnv && modes()[args.mode || 'ask']?.scope === 'readonly'
@@ -516,7 +534,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
             // ACP には指示の欄が無いので、指示は本文の前に足して送る。記録の発言には人が書いた分だけを残す（#97）
             initialNativeId = mapper.beginTurn(prompt, shownText);
             rows.set(sessionId, { sessionId, cwd, title: rows.get(sessionId)?.title ?? String(args.prompt ?? '').slice(0, 80), createdAt: rows.get(sessionId)?.createdAt ?? new Date().toISOString(), lastModified: Date.now() });
-            emit({ type: 'session', sessionId, model: model || currentModel(state) || undefined, ...(args.sessionId ? {} : { first: true }) });
+            emit({ type: 'session', sessionId, model: resolvedModel || undefined, ...(args.sessionId ? {} : { first: true }) });
             steered = makeSteer();
             if (control) { control.handle = { sessionId }; control.steer = item => steered.steer(item); control.steerConfirms = true; }
             check();
@@ -710,8 +728,11 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
         if (entry.ready === false) return signedOut();
         try {
           // 設定が無ければ会話と同じ手順で台帳から復元する。本人の環境変数や gh は使わない。
-          if (!accountScope) await prepareCopilotAccount(entry, dataPath(), { allowUnauthenticated: true });
-          const credential = await readCopilotCredential(entry, dataPath());
+          let credential = await readCopilotCredential(entry, dataPath());
+          if (!credential && entry.credential != null) {
+            await prepareCopilotAccount(entry, dataPath(), { allowUnauthenticated: true });
+            credential = await readCopilotCredential(entry, dataPath());
+          }
           return credential ? await readCopilotAccountUsage(credential.config) : signedOut();
         } catch {
           return { windows: [], checkedAt: null, reason: 'error', message: t('copilot.usageFetchFailed') };

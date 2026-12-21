@@ -391,6 +391,29 @@ export default async function (t) {
     t.ok('別のモデル・別の接続先で保存した窓は使わない（閾値を渡さない）',
       of('session/new', mark).length === 2 && of('session/new', mark).every(c => !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in c.env)));
 
+    const measured = [];
+    const observeWindow = e => { if (e.type === 'contextWindow') measured.push(e); };
+    const gateway = { ...endpoint, options: {} };
+    usageSize = 128000;
+    await turn({ cwd, endpoint: gateway, emit: observeWindow });
+    const official = await turn({ cwd, emit: observeWindow });
+    usageSize = 0;
+    t.ok('指定が空でも接続先の既定と公式の現在のモデルをそれぞれ窓に記録する',
+      measured[0]?.model === gateway.roles.main && measured[1]?.model === MODELS[0].id);
+    const savedGateway = { ...measured[0], endpoint: gateway.id };
+    const changed = { ...gateway, roles: { main: 'new-default' } };
+    mark = calls.length;
+    await restartedTurn({ endpoint: gateway, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await restartedTurn({ endpoint: changed, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await turn({ cwd, endpoint: changed, autoCompactThreshold: 32000 });
+    const thresholds = of('session/new', mark).map(c => c.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    t.ok('同じ接続先でも既定モデルが替われば保存した窓もメモリの窓も使わない',
+      thresholds.length === 3 && thresholds[0] === '0.25' && thresholds.slice(1).every(v => v === undefined));
+    mark = calls.length;
+    await restartedTurn({ sessionId: official.sessionId, savedContextWindow: measured[1], autoCompactThreshold: 32000 });
+    t.ok('公式のモデル未指定の再開では ACP が返すモデルと保存した窓を照合する',
+      of('session/prompt', mark).at(-1)?.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25');
+
     // 8e. 子エージェント: ACP は子を公開しないので、CLI が書く events.jsonl の subagent.* から読む
     const parentId = 'copilot-fixture-subagents';
     const childId = '2c756980-aa92-48fc-9507-e363bc81b220', otherChild = 'aaaaaaaa-0000-4000-8000-000000000001';

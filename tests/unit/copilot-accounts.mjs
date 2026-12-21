@@ -130,10 +130,25 @@ export default async function (t) {
         && !/fixture-token|own-token/.test(JSON.stringify(quota)), JSON.stringify(asked.length));
       // アカウントを 1 つだけ指す形（account）と、追加のアカウントの会話のバックエンド自身の usage()
       asked.length = 0;
-      const single = await backend.usage({ account: rows[1] });
+      const { chmod, readFile } = fs.promises;
+      let single, protections = 0, reads = 0;
+      try {
+        fs.promises.chmod = async (file, ...args) => {
+          if (file === a2.dir) protections++;
+          return chmod(file, ...args);
+        };
+        fs.promises.readFile = async (file, ...args) => {
+          if (file === path.join(a2.dir, 'config.json')) reads++;
+          return readFile(file, ...args);
+        };
+        single = await backend.usage({ account: rows[1] });
+      } finally { Object.assign(fs.promises, { chmod, readFile }); }
+      t.ok('ログイン済みなら置き場を保護し直さず設定を1回だけ読む', protections === 0 && reads === 1, JSON.stringify({ protections, reads }));
       const viaScope = await (await backend.forAccount(account)).usage();
       t.ok('account だけを渡すとそのアカウントの枠だけ、アカウントの会話のバックエンドは自分の置き場のトークンで読む',
         used(single) === 70 && used(viaScope) === 40 && !('accounts' in single) && asked.length === 2 && !asked.includes('own-token'), JSON.stringify(asked.length));
+      fs.rmSync(path.join(a2.dir, 'config.json'));
+      t.ok('設定が消えた場合は台帳から復元して使用枠を読む', used(await backend.usage({ account: rows[1] })) === 70 && fs.existsSync(path.join(a2.dir, 'config.json')));
     } finally { globalThis.fetch = realFetch; setEnv('GH_TOKEN', undefined); }
 
     // 6c. 置き場が無い登録済みアカウントで、設定の一覧（accountStatus）と会話の準備（forAccount）が同時に来ても、両方成功する
