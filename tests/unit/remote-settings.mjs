@@ -221,31 +221,39 @@ export default async function (t) {
     }
   }
 
-  // ---- WSL ホストの区画（web/remote-settings-source.mjs）: 一覧の読み直しは、開いている途中と開くの失敗の案内を消さない
+  // ---- WSL の区画（web/remote-settings-source.mjs）: 止める・消すだけ。一覧の読み直しは、操作の途中と失敗の案内を消さない
   {
     const savedWindow = globalThis.window;
-    let finishOpen;
+    let finishStop;
     const listReplies = [];
+    const removed = [];
     globalThis.window = { plyDesktop: { wsl: {
-      list: async () => listReplies.shift() ?? { ok: true, distros: [{ name: 'Ubuntu', awake: true }] },
-      open: () => new Promise(resolve => { finishOpen = resolve; }),
+      list: async () => listReplies.shift() ?? { ok: true, hosts: [{ hostId: 'a'.repeat(26), name: 'Ubuntu', state: 'running', awake: true }] },
+      stop: () => new Promise(resolve => { finishStop = resolve; }),
+      remove: async distro => { removed.push(distro); return { ok: true, removed: true }; },
     } } };
     try {
       const settings = createRemoteSettings({ request: async () => ({}) });
       const wsl = () => settings.getSnapshot().wsl;
-      const opening = settings.openWsl('Ubuntu');
+      t.ok('開く口は無く、止める・消すだけを持つ（使うのは作業場所のホストから）', typeof settings.openWsl === 'undefined' && typeof settings.stopWsl === 'function' && typeof settings.removeWsl === 'function');
+      const stopping = settings.stopWsl('Ubuntu');
       await settings.refreshWsl();
-      t.ok('開いている途中に一覧を読み直しても、開いている途中の印は消えない（「開く」を押せる形に戻さない）', wsl().opening === 'Ubuntu' && wsl().phase === 'ready');
-      listReplies.push({ ok: true, distros: [{ name: 'Ubuntu', awake: true }] });
-      finishOpen({ ok: false, code: 'start-timeout' });
-      await opening;
+      t.ok('止めている途中に一覧を読み直しても、途中の印は消えない', wsl().busy === 'Ubuntu' && wsl().phase === 'ready' && wsl().distros[0]?.state === 'running');
+      listReplies.push({ ok: true, hosts: [{ hostId: 'a'.repeat(26), name: 'Ubuntu', state: 'running', awake: true }] });
+      finishStop({ ok: false, code: 'error', message: 'kill failed' });
+      await stopping;
       await settings.refreshWsl();
-      t.ok('開くの失敗の案内は、直後の一覧の読み直しが成功しても残る', wsl().opening === '' && wsl().message !== '' && wsl().phase === 'ready');
+      t.ok('止めるの失敗の案内は、直後の一覧の読み直しが成功しても残る', wsl().busy === '' && wsl().message.includes('kill failed') && wsl().phase === 'ready');
       listReplies.push({ ok: false, code: 'error', message: 'boom' });
       await settings.refreshWsl();
-      t.ok('一覧の失敗は開くの案内と別に持つ', wsl().phase === 'error' && wsl().listError.includes('boom') && wsl().message !== '');
+      t.ok('一覧の失敗は操作の案内と別に持つ', wsl().phase === 'error' && wsl().listError.includes('boom') && wsl().message !== '');
       await settings.refreshWsl();
       t.ok('一覧が読めたら一覧の失敗だけを消す', wsl().phase === 'ready' && wsl().listError === '' && wsl().message !== '');
+      await settings.removeWsl('Ubuntu');
+      t.ok('写したファイルを消すは、そのディストロの名前で頼み、成功なら案内を消す', removed.join() === 'Ubuntu' && wsl().message === '' && wsl().busy === '');
+      listReplies.push({ ok: false, code: 'wsl-unavailable' });
+      await settings.refreshWsl();
+      t.ok('WSL が無い PC は区画を出さない形にする', wsl().phase === 'unavailable' && wsl().distros.length === 0);
       settings.dispose();
     } finally {
       globalThis.window = savedWindow;

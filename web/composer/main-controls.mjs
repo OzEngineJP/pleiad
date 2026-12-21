@@ -512,9 +512,10 @@ export function createMainControls(ports) {
         // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
         // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
         const hostConn = host ? connections.hostConnection(host) : null;
-        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
+        // WSL のディストロも同じ（止まっていれば送るときに起こす）。文言だけ WSL にする
+        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && (hostConn.wakeable ?? hostConn.cloud) === true;
         return {
-          ...(cloudStopped ? { cloudStopped: true } : {}),
+          ...(cloudStopped ? { cloudStopped: true, ...(hostConn.wsl === true ? { stoppedWsl: true } : {}) } : {}),
           cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,

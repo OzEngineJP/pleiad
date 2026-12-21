@@ -41,7 +41,8 @@ export function searchHostList({ local, ownHostId = '', plusHosts = [], remoteHo
   }
   for (const [id, host] of Object.entries(remoteHosts ?? {})) {
     if (id === ownHostId) continue;
-    add(id, host?.name, stateOf(id) ?? (host?.online === false ? 'offline' : 'ready'));
+    // 止まった WSL のディストロは、止まったクラウドと同じに問い合わせない（起こさない）
+    add(id, host?.name, stateOf(id) ?? (host?.online === false ? (host?.wsl === true ? 'cloud-stopped' : 'offline') : 'ready'));
   }
   return out;
 }

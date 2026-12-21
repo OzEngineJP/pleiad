@@ -114,6 +114,7 @@
     "ui:context.tabs.skill",
     "ui:context.tabs.hooks",
     "ui:settings.remote.groups.plus",
-    "desktop:wsl.windowTitle"
+    "ui:settings.remote.wsl.title",
+    "ui:composer.place.wslStatus"
   ]
 }

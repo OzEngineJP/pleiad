@@ -82,6 +82,8 @@ function createRemoteHosts(deps) {
     maxHttpBytes = 36 * 1024 * 1024, httpTimeoutMs = 60_000,
     hasHostHold = () => false, onStatusChange = () => {}, onRenameHost = () => {},
     onBeforeRemoveHost = () => {}, onDisablePlus = () => {},
+    // WSL のホスト（desktop/wsl-connections.cjs の createWslProvider）。そのホスト ID の口は中継でなく、WSL のサーバーへ直接張る
+    wsl = null,
     // クラウドの起動待ちの時計（試験で差し替える）
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   const platform = deps.platform ?? process.platform;
@@ -602,6 +604,7 @@ function createRemoteHosts(deps) {
       trust.check(event, ['local']);
       try {
         if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        if (wsl?.owns(hostId)) return await wsl.open(hostId, { wake: opts?.wake === true });
         const scope = await ensureCloudHost(hostId, { wake: opts?.wake === true });
         const px = await (await device()).open(hostId, scope?.tenantId ? scope : null);
         if (!trackEmbeddedOwner(hostId, event.sender)) {
@@ -614,7 +617,7 @@ function createRemoteHosts(deps) {
     ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
       trust.check(event, ['local']);
       try {
-        if (HOST_ID.test(String(hostId))) await releaseEmbeddedOwner(hostId, event.sender);
+        if (HOST_ID.test(String(hostId)) && !wsl?.owns(hostId)) await releaseEmbeddedOwner(hostId, event.sender);
         return { ok: true };
       } catch (e) { return connectionFail(e); }
     });
@@ -626,16 +629,24 @@ function createRemoteHosts(deps) {
         if (!['GET', 'HEAD', 'POST'].includes(method)) throw Object.assign(new Error('method not allowed'), { code: 'method' });
         const reqPath = String(input?.path ?? '');
         if (!/^\/(?!\/)[^\r\n\0]*$/.test(reqPath)) throw Object.assign(new Error('invalid path'), { code: 'path' });
-        const d = await device();
-        const px = (await d.proxy?.(hostId)) ?? (await d.open(hostId));
-        if (!trackEmbeddedOwner(hostId, event.sender)) {
-          await closeIfUnheld(hostId);
-          throw Object.assign(new Error('window closed'), { code: 'closed' });
+        // 宛先: WSL のホストは WSL のサーバー（画面のトークンのクッキー）、それ以外は端末内プロキシ（端末の札のクッキー）
+        let target = null;
+        if (wsl?.owns(hostId)) {
+          target = wsl.httpTarget(hostId);
+          if (!target) throw Object.assign(new Error('the WSL host is not running'), { code: 'cloud-stopped' });
+        } else {
+          const d = await device();
+          const px = (await d.proxy?.(hostId)) ?? (await d.open(hostId));
+          if (!trackEmbeddedOwner(hostId, event.sender)) {
+            await closeIfUnheld(hostId);
+            throw Object.assign(new Error('window closed'), { code: 'closed' });
+          }
+          target = { origin: `http://127.0.0.1:${px.port}`, cookie: `pleiad_remote_token=${encodeURIComponent(px.token)}` };
         }
         const headers = {
-          cookie: `pleiad_remote_token=${encodeURIComponent(px.token)}`,
+          cookie: target.cookie,
           'sec-fetch-site': 'same-origin',
-          ...(method === 'POST' ? { origin: `http://127.0.0.1:${px.port}` } : {}),
+          ...(method === 'POST' ? { origin: target.origin } : {}),
         };
         for (const key of ['accept', 'content-type', 'range']) {
           const value = input?.headers?.[key];
@@ -648,7 +659,7 @@ function createRemoteHosts(deps) {
         let response;
         let bytes;
         try {
-          response = await fetch(`http://127.0.0.1:${px.port}${reqPath}`, {
+          response = await fetch(`${target.origin}${reqPath}`, {
             method, headers, redirect: 'manual', signal: abort.signal,
             ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
           });

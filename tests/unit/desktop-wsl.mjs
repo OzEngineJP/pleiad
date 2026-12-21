@@ -1,228 +1,147 @@
-// WSL ホストの窓（desktop/wsl-windows.cjs・desktop/wsl-preload.cjs。docs/specs/desktop.md）。
-// Electron も WSL も要らない。BrowserWindow・hosts（desktop/wsl.cjs の口）・trust は身代わりで、preload は読み込み器で読み、electron を差し替える。
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { EventEmitter } from 'node:events';
-import Module, { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+// WSL のホストの口（desktop/wsl-connections.cjs）: 一覧・止まっていれば起こさない・wake で起こす・失敗の理由・HTTP の宛先・止める・消す。
+// WSL も Electron も要らない。desktop/wsl.cjs の createWslHosts は身代わり。
+import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const { createWindowTrust } = require('../../desktop/window-trust.cjs');
-const ww = require('../../desktop/wsl-windows.cjs');
+const { createWslConnections, createWslProvider, attachWslIpc } = require('../../desktop/wsl-connections.cjs');
 
 export const name = 'desktop-wsl';
-export const title = 'WSL ホストの窓: 引数の往復・セッションの分離・preload の出し分け・窓の信任・一覧と開くの口';
+export const title = 'WSL のホストの口: 一覧・起こす・失敗・HTTP の宛先・止める・消す';
 
-/** preload を偽の electron で走らせ、exposeInMainWorld に渡ったものと送った口を集める。
- * 読み込み器で読み、electron と process の argv・platform だけを差し替える（製品コードを文字列で読まない） */
-function runPreload(file, argv = [], platform = 'win32') {
-  const exposed = {}, sent = [], invoked = [];
-  const listeners = {};
-  const electron = {
-    contextBridge: { exposeInMainWorld: (key, api) => { exposed[key] = api; } },
-    ipcRenderer: {
-      send: (ch, ...a) => sent.push([ch, ...a]),
-      invoke: (ch, ...a) => { invoked.push([ch, ...a]); return Promise.resolve(null); },
-      sendSync: () => true,
-      on: (ch, fn) => { (listeners[ch] ??= []).push(fn); }, removeListener: () => {},
+const ID_A = 'a'.repeat(26);
+const ID_B = 'b'.repeat(26);
+const ID_C = 'c'.repeat(26);
+
+function fakeHosts(rows) {
+  const calls = [];
+  const state = { rows, startResult: null, startError: null, gate: null };
+  return {
+    state, calls,
+    async listDistros(opts = {}) { calls.push(['list', opts.withNode]); return state.rows.map(r => ({ ...r, nodeOk: opts.withNode ? r.nodeOk : null })); },
+    async start(distro, { onPhase = () => {} } = {}) {
+      calls.push(['start', distro]);
+      onPhase('copying');
+      if (state.gate) await state.gate;
+      onPhase('starting');
+      if (state.startError) throw state.startError;
+      return state.startResult ?? { hostId: state.rows.find(r => r.name === distro).hostId, origin: 'http://127.0.0.1:7531', token: 'f'.repeat(32), url: '', installed: true };
     },
+    async stop(distro) { calls.push(['stop', distro]); return { stopped: true, wasRunning: true }; },
+    async remove(distro) { calls.push(['remove', distro]); return { removed: true }; },
   };
-  const target = require.resolve(path.join(ROOT, 'desktop', file));
-  const load = Module._load;
-  const savedArgv = process.argv;
-  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-  Module._load = function (id, ...rest) {
-    if (id === 'electron') return electron;
-    if (rest[0]?.filename === target) throw new Error(`preload は ${id} を読めない（sandbox）`);
-    return load.call(this, id, ...rest);
-  };
-  process.argv = argv;
-  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-  try {
-    delete require.cache[target];
-    require(target);
-  } finally {
-    Module._load = load;
-    process.argv = savedArgv;
-    Object.defineProperty(process, 'platform', savedPlatform);
-    delete require.cache[target];
-  }
-  return { exposed, sent, invoked, listeners };
 }
 
 export default async function (t) {
-  // ---- 引数の往復とセッションの名前
+  // 一覧と起こさない口
   {
-    const arg = ww.encodeWslArg({ distro: 'Ubuntu 22.04', hostName: 'Ubuntu 22.04' });
-    const back = ww.decodeWslArg(['electron', arg]);
-    t.ok('引数はディストロの名前を往復する（空白も保つ）', back?.distro === 'Ubuntu 22.04' && back?.hostName === 'Ubuntu 22.04');
-    t.ok('壊れた引数・無い引数は null', ww.decodeWslArg(['electron']) === null && ww.decodeWslArg(['--pleiad-wsl=%7Bbad']) === null && ww.decodeWslArg(['--pleiad-wsl=' + encodeURIComponent('{"distro":""}')]) === null);
-    const a = ww.partitionForWsl('Ubuntu-22.04'), b = ww.partitionForWsl('Ubuntu-22.04'), c = ww.partitionForWsl('Debian');
-    t.ok('セッションの名前はディストロごとに決まった形で、別のディストロと混ざらない', /^persist:wsl-[0-9a-f]{16}$/.test(a) && a === b && a !== c);
+    const hosts = fakeHosts([
+      { name: 'Ubuntu', hostId: ID_A, isDefault: true, awake: true, nodeOk: true, installed: true, running: true },
+      { name: 'Debian', hostId: ID_B, awake: false, nodeOk: null, installed: null, running: false },
+      { name: 'Old', hostId: ID_C, awake: true, nodeOk: false, installed: false, running: false },
+    ]);
+    let notified = 0;
+    const c = createWslConnections({ hosts, notify: () => { notified++; } });
+    const rows = await c.list();
+    const by = id => rows.find(r => r.hostId === id);
+    t.ok('一覧の行は ホスト ID・名前・状態（running / stopped / needNode）', by(ID_A)?.state === 'running' && by(ID_B)?.state === 'stopped' && by(ID_C)?.state === 'needNode'
+      && by(ID_A)?.name === 'Ubuntu' && by(ID_A)?.isDefault === true, JSON.stringify(rows));
+    t.ok('最初の一覧だけ Node を探す', hosts.calls[0][0] === 'list' && hosts.calls[0][1] === true);
+    await c.list();
+    t.ok('2 回目からは Node を探さず、覚えた判定を使う（対話のシェルを毎回起こさない）', hosts.calls[1][1] === false
+      && c.rows().find(r => r.hostId === ID_C)?.state === 'needNode');
+    t.ok('WSL のホスト ID だけを自分のものとする', c.owns(ID_A) && c.owns(ID_B) && !c.owns('z'.repeat(26)));
+    const stopped = await c.open(ID_B);
+    t.ok('止まっているディストロは、wake が無ければ起こさず cloud-stopped', stopped.ok === false && stopped.code === 'cloud-stopped'
+      && !hosts.calls.some(([k]) => k === 'start'));
+    t.ok('知らないホスト ID は unknown-host', (await c.open('z'.repeat(26))).code === 'unknown-host');
+    t.ok('動いていないと HTTP の宛先は無い', c.httpTarget(ID_B) === null);
+
+    const running = await c.open(ID_A);
+    t.ok('中のサーバーが動いていれば、wake が無くても付け直す（トークンと URL を返す）', running.ok === true && running.hostId === ID_A
+      && running.url === `http://127.0.0.1:7531/?token=${'f'.repeat(32)}` && running.token === 'f'.repeat(32));
+    t.ok('付けたあとの HTTP の宛先は WSL のサーバーと画面のトークンのクッキー', c.httpTarget(ID_A)?.origin === 'http://127.0.0.1:7531'
+      && c.httpTarget(ID_A)?.cookie === `pleiad_token=${'f'.repeat(32)}`);
+    t.ok('起こしている間・終わりを知らせる', notified >= 2);
   }
 
-  // ---- preload の出し分け
+  // wake で起こす・段階を出す・同じディストロは 1 本・失敗の理由
   {
-    const arg = ww.encodeWslArg({ distro: 'Ubuntu-22.04', hostName: 'Ubuntu-22.04' });
-    const { exposed, listeners } = runPreload('wsl-preload.cjs', ['electron', arg]);
-    const desk = exposed.pleiadDesktop ?? exposed.plyDesktop;
-    const wsl = exposed.pleiadWsl ?? exposed.plyWsl;
-    t.ok('WSL の窓には plyWsl と plyDesktop（縮小版）を渡す', wsl?.distro === 'Ubuntu-22.04' && wsl?.shell === 'desktop' && desk?.platform === 'win32');
-    t.ok('窓の枠・前面・完了通知の口はある', typeof desk?.setTitleBar === 'function' && typeof desk?.notifyCompletion === 'function'
-      && typeof desk?.windowFront?.get === 'function' && typeof desk?.onNotificationClick === 'function');
-    t.ok('手元の PC のブリッジ（chooseFolder・update・hosts・hostConnections・loginItem・systemAudio・callShare）は渡さない',
-      !desk?.chooseFolder && !desk?.update && !desk?.hosts && !desk?.hostConnections && !desk?.loginItem && !desk?.systemAudio && !desk?.callShare);
-    t.ok('プレビューの窓と通話の窓の口も渡さない', !desk?.previewWindows && !desk?.callNotification && !desk?.callWindow);
-    desk.onNotificationClick(() => {});
-    t.ok('通知のクリックは pleiad:notification-click を聞く', typeof listeners['pleiad:notification-click']?.[0] === 'function');
-    const bad = runPreload('wsl-preload.cjs', ['electron']);
-    t.ok('引数が無ければ何も晒さない', Object.keys(bad.exposed).length === 0);
+    const hosts = fakeHosts([{ name: 'Debian', hostId: ID_B, awake: false, running: false }]);
+    let release;
+    hosts.state.gate = new Promise(resolve => { release = resolve; });
+    const c = createWslConnections({ hosts });
+    await c.list();
+    const a = c.open(ID_B, { wake: true });
+    const b = c.open(ID_B, { wake: true });
+    await new Promise(resolve => setImmediate(resolve));
+    const mid = c.rows().find(r => r.hostId === ID_B);
+    t.ok('起こしている間は starting と段階（copying）を出す', mid?.state === 'starting' && mid.phase === 'copying', JSON.stringify(mid));
+    const c2 = c.open(ID_B);
+    release();
+    const [ra, rb, rc] = await Promise.all([a, b, c2]);
+    t.ok('同じディストロを同時に起こしても 1 回だけ起こす（wake の無い口も起こし終わりを待つ）', hosts.calls.filter(([k]) => k === 'start').length === 1
+      && ra.ok && rb.ok && rc.ok);
+    t.ok('起きたら running', c.rows().find(r => r.hostId === ID_B)?.state === 'running');
+
+    const failing = fakeHosts([{ name: 'X', hostId: ID_C, awake: true, nodeOk: true, running: false }]);
+    failing.state.startError = Object.assign(new Error('no node'), { code: 'no-node' });
+    const f = createWslConnections({ hosts: failing });
+    await f.list();
+    const nn = await f.open(ID_C, { wake: true });
+    t.ok('Node が無くて起こせなければ、止まったまま（cloud-stopped）で理由 wsl-no-node を返し、行は needNode', nn.ok === false && nn.code === 'cloud-stopped'
+      && nn.reason === 'wsl-no-node' && f.rows()[0].state === 'needNode' && f.rows()[0].failure === 'no-node');
+    failing.state.startError = Object.assign(new Error('late'), { code: 'start-timeout' });
+    const late = await f.open(ID_C, { wake: true });
+    t.ok('ほかの失敗は wsl-start-failed', late.reason === 'wsl-start-failed');
   }
 
-  // ---- 窓の作成・信任・一覧と開くの口
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-desktop-wsl-'));
-  try {
-    const createdWindows = [];
-    /** 次の loadURL の失敗の code（Electron の形。ERR_CONNECTION_REFUSED・ERR_ABORTED など）を順に */
-    const loadFailures = [];
-    const ipcHandles = new Map();
-    const ipcListeners = new Map();
-    class FakeWindow extends EventEmitter {
-      constructor(opts = {}) {
-        super();
-        this.opts = opts;
-        this._destroyed = false;
-        this.webContents = new EventEmitter();
-        this.webContents.mainFrame = { url: 'about:blank' };
-        this.webContents.setWindowOpenHandler = handler => { this.openLink = handler; };
-        this.webContents.send = () => {};
-        this.webContents.reload = () => {};
-        this.webContents.isDestroyed = () => this._destroyed;
-        if (!opts._local) createdWindows.push(this);
-      }
-      isDestroyed() { return this._destroyed; }
-      isMinimized() { return false; }
-      isVisible() { return true; }
-      isFocused() { return false; }
-      removeMenu() {}
-      show() {}
-      focus() {}
-      setTitle() {}
-      setTitleBarOverlay() {}
-      loadURL(u) {
-        this.loaded = u; this.webContents.mainFrame.url = u; this.loads = (this.loads ?? 0) + 1;
-        const fail = loadFailures.shift();
-        return fail ? Promise.reject(Object.assign(new Error(`${fail} loading '${u}'`), { code: fail })) : Promise.resolve();
-      }
-      close() { if (this._destroyed) return; this._destroyed = true; this.emit('closed'); }
-    }
-    const trust = createWindowTrust();
-    const localWin = new FakeWindow({ _local: true });
-    localWin.webContents.mainFrame.url = 'http://127.0.0.1:7420/';
-    trust.register(localWin, { kind: 'local', origin: 'http://127.0.0.1:7420' });
+  // 中のサーバーが前から別のホスト ID を持っていた
+  {
+    const hosts = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: false, running: false }]);
+    hosts.state.startResult = { hostId: ID_B, origin: 'http://127.0.0.1:7532', token: 'e'.repeat(32), installed: false };
+    const c = createWslConnections({ hosts });
+    await c.list();
+    const r = await c.open(ID_A, { wake: true });
+    t.ok('起こしたら中の ID が違った: 古い ID の口は unknown-host、一覧は中の ID で出し直す', r.ok === false && r.code === 'unknown-host'
+      && c.rows()[0].hostId === ID_B && c.owns(ID_B) && c.httpTarget(ID_B)?.origin === 'http://127.0.0.1:7532');
+  }
 
-    const started = [];
-    let distros = [
-      { name: 'Ubuntu-22.04', isDefault: true, state: 'Running', version: 2, node: { major: 22, minor: 16, patch: 0 }, nodeOk: true, installed: true, running: false },
-      { name: 'Debian', isDefault: false, state: 'Stopped', version: 2, node: null, nodeOk: false, installed: false, running: false },
-    ];
-    let startError = null;
-    const hosts = {
-      async listDistros() { return distros; },
-      async start(distro) {
-        started.push(distro);
-        if (startError) throw startError;
-        return { url: 'http://127.0.0.1:7531/?token=tok-1', origin: 'http://127.0.0.1:7531', token: 'tok-1', pid: 99, reused: false };
-      },
-      async stop() { return { stopped: true, wasRunning: true }; },
-      async remove() { return { removed: true }; },
-    };
-    const instance = ww.createWslWindows({
-      platform: 'win32', BrowserWindow: FakeWindow, session: { fromPartition: () => ({ setPermissionRequestHandler: () => {} }) },
-      ipcMain: { handle: (ch, fn) => ipcHandles.set(ch, fn), on: (ch, fn) => ipcListeners.set(ch, fn) },
-      nativeTheme: { shouldUseDarkColors: false }, Notification: class { static isSupported() { return false; } },
-      trust, hosts, icon: 'icon.png', external: () => {}, onLoopPrompt: async () => 'restart', onRestart: async () => {},
-    });
-    instance.attach();
+  // 止める・消す
+  {
+    const hosts = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: true, installed: true, running: true }]);
+    const c = createWslConnections({ hosts });
+    await c.list();
+    await c.open(ID_A);
+    await c.stop('Ubuntu');
+    t.ok('止めたら口を捨て、行は stopped', c.httpTarget(ID_A) === null && c.rows()[0].state === 'stopped' && hosts.calls.some(([k, d]) => k === 'stop' && d === 'Ubuntu'));
+    await c.remove('Ubuntu');
+    t.ok('写したファイルを消したら installed: false', c.rows()[0].installed === false && hosts.calls.some(([k]) => k === 'remove'));
+  }
 
-    const senderOf = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
-    const invokeIpc = (ch, win, ...args) => ipcHandles.get(ch)(senderOf(win), ...args);
-    const sendIpc = (ch, win, ...args) => ipcListeners.get(ch)(senderOf(win), ...args);
+  // 入れ物（desktop/remote-hosts.cjs へ渡す）と IPC
+  {
+    const provider = createWslProvider();
+    t.ok('差し込む前は、どのホスト ID も WSL のものではない', provider.owns(ID_A) === false && provider.httpTarget(ID_A) === null
+      && (await provider.open(ID_A)).code === 'unknown-host');
+    const hosts = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: true, running: false }]);
+    const c = createWslConnections({ hosts });
+    provider.use(c);
+    await c.list();
+    t.ok('差し込んだあとは WSL の口へ回す', provider.owns(ID_A) === true && (await provider.open(ID_A)).code === 'cloud-stopped');
 
-    // 一覧
-    {
-      const r = await invokeIpc('pleiad:wsl-list', localWin);
-      t.ok('一覧はディストロの状態と窓の有無を返す', r.ok === true && r.distros.length === 2 && r.distros[0].name === 'Ubuntu-22.04'
-        && r.distros[0].windowOpen === false && r.distros[1].nodeOk === false);
-      let rejected = false;
-      try { await invokeIpc('pleiad:wsl-list', new FakeWindow({ _local: true })); } catch { rejected = true; }
-      t.ok('本体の窓以外（local でない送り元）から一覧は取れない', rejected);
-    }
-
-    // 開く
-    {
-      const r = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      t.ok('開くと WSL のサーバーを起こし、その画面を窓で読み込む', r.ok === true && started[0] === 'Ubuntu-22.04'
-        && createdWindows.length === 1 && createdWindows[0].loaded === 'http://127.0.0.1:7531/?token=tok-1');
-      const win = createdWindows[0];
-      const opts = win.opts;
-      t.ok('窓の preload は wsl-preload.cjs で、sandbox と contextIsolation で開く', opts.webPreferences.preload === path.join(ROOT, 'desktop', 'wsl-preload.cjs')
-        && opts.webPreferences.sandbox === true && opts.webPreferences.contextIsolation === true && opts.webPreferences.nodeIntegration === false);
-      t.ok('引数にディストロの名前を渡す', ww.decodeWslArg(opts.webPreferences.additionalArguments)?.distro === 'Ubuntu-22.04');
-      t.ok('窓の信任は wsl の種類で、WSL のサーバーの origin に結び付ける', trust.find(senderOf(win), ['wsl'])?.distro === 'Ubuntu-22.04'
-        && trust.find(senderOf(win), ['local']) === null && trust.find(senderOf(win), ['remote']) === null);
-      t.ok('開いた後は一覧の windowOpen が立つ', (await invokeIpc('pleiad:wsl-list', localWin)).distros[0].windowOpen === true);
-      const again = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      t.ok('もう一度開いても新しい窓は増やさず、サーバーも起こし直さない', again.ok === true && createdWindows.length === 1 && started.length === 1);
-      const frontEvent = senderOf(win);
-      ipcListeners.get('pleiad:wsl-window-front-get')(frontEvent);
-      const localEvent = senderOf(localWin);
-      ipcListeners.get('pleiad:wsl-window-front-get')(localEvent);
-      t.ok('窓の前面の問いは wsl の窓には真偽を返し、本体の窓には既定の true を返す', typeof frontEvent.returnValue === 'boolean' && localEvent.returnValue === true);
-      t.ok('完了通知は WSL の窓から受け付ける（通知が使えない環境では false）', (await invokeIpc('pleiad:wsl-notify-completion', win, { sessionId: 's1', body: 'done', completedAt: 1 })) === false);
-      const closed = [];
-      win.on('closed', () => closed.push(1));
-      win.close();
-      t.ok('閉じたら一覧から消える', (await invokeIpc('pleiad:wsl-list', localWin)).distros[0].windowOpen === false && closed.length === 1);
-    }
-
-    // 失敗の返し方
-    {
-      startError = Object.assign(new Error('no node'), { code: 'no-node' });
-      const r = await invokeIpc('pleiad:wsl-open', localWin, 'Debian');
-      t.ok('起こせなかったら ok: false と理由の code を返す', r.ok === false && r.code === 'no-node');
-      startError = null;
-      const r2 = await invokeIpc('pleiad:wsl-open', localWin, '');
-      t.ok('名前の無いディストロは断る', r2.ok === false && r2.code === 'unknown-distro');
-    }
-    // 窓の読み込みの失敗: 成功と言わず、もう一度「開く」でサーバーを確かめ直して読み込み直す
-    {
-      loadFailures.push('ERR_CONNECTION_REFUSED');
-      const before = started.length;
-      const r = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      const win = createdWindows.at(-1);
-      t.ok('初めの読み込みが失敗したら ok: false（load-failed）を返し、窓は残す', r.ok === false && r.code === 'load-failed' && !win.isDestroyed()
-        && (await invokeIpc('pleiad:wsl-list', localWin)).distros[0].windowOpen === true);
-      const again = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      t.ok('読み込みに失敗した窓は、もう一度開くとサーバーを確かめて読み込み直す（窓は増やさない）', again.ok === true && win.loads === 2
-        && started.length === before + 2 && createdWindows.at(-1) === win);
-      const third = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      t.ok('読み込めた後は前に出すだけ', third.ok === true && win.loads === 2 && started.length === before + 2);
-      win.close();
-      loadFailures.push('ERR_ABORTED');
-      const aborted = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
-      t.ok('ほかの移動に取って代わられた読み込み（ERR_ABORTED）は失敗としない', aborted.ok === true);
-      createdWindows.at(-1).close();
-    }
-    // 入口: 開発版（manifest の無い木）では一覧の口だけを付けて「使えない」を返す（区画を出さない）
-    {
-      const handles = new Map();
-      const r = await ww.attachWslHosts({ app: { isPackaged: false }, ipcMain: { handle: (ch, fn) => handles.set(ch, fn), on() {} } });
-      const reply = await handles.get('pleiad:wsl-list')?.();
-      t.ok('開発版では WSL の一覧は wsl-unavailable を返し、ほかの口は付けない', r === null && reply?.ok === false && reply.code === 'wsl-unavailable'
-        && handles.size === 1);
-    }
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    const handles = new Map();
+    const checked = [];
+    attachWslIpc({ ipcMain: { handle: (ch, fn) => handles.set(ch, fn) }, trust: { check: (_e, kinds) => { checked.push(kinds.join()); } }, connections: c });
+    const listed = await handles.get('pleiad:wsl-hosts')({});
+    t.ok('一覧の IPC は本体の窓（local）だけに答え、hosts を返す', listed.ok === true && listed.hosts.length === 1 && checked.every(k => k === 'local'));
+    const brokenHosts = { ...fakeHosts([]), listDistros: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); } };
+    const handles2 = new Map();
+    attachWslIpc({ ipcMain: { handle: (ch, fn) => handles2.set(ch, fn) }, trust: { check() {} }, connections: createWslConnections({ hosts: brokenHosts }) });
+    t.ok('wsl.exe が無ければ wsl-unavailable（ホストに出さない）', (await handles2.get('pleiad:wsl-hosts')({})).code === 'wsl-unavailable');
+    t.ok('別の窓種からは断る（trust.check が投げる）', await (async () => {
+      const h3 = new Map();
+      attachWslIpc({ ipcMain: { handle: (ch, fn) => h3.set(ch, fn) }, trust: { check() { throw new Error('untrusted'); } }, connections: c });
+      try { await h3.get('pleiad:wsl-stop')({}, 'Ubuntu'); return false; } catch { return true; }
+    })());
+  }
 }

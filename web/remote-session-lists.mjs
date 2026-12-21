@@ -140,7 +140,9 @@ export function createRemoteSessionLists({
     const slot = slotOf(host.id);
     const connection = connectionOf(host.id);
     if (!slot.off) slot.off = connection.onState((next) => onState(host.id, next));
-    if (connection.state !== READY && connection.state !== 'cloud-stopped') {
+    // 止まったまま読めない口（止まった WSL のディストロ。web/wsl-hosts.mjs）にも送らない。起こさない
+    const unreadableStop = connection.state === 'cloud-stopped' && connection.canReadStopped === false;
+    if ((connection.state !== READY && connection.state !== 'cloud-stopped') || unreadableStop) {
       slot.ready = false;
       return Promise.resolve();   // 止まっている・つながっていないホストには送らない。起こさない
     }

@@ -102,9 +102,32 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     const ownerName = hostOwnerName(host);
     add(host.id, host.name, derivedOf(host), ownerName ? { ownerName } : {});
   }
-  for (const [id, host] of Object.entries(remoteHosts ?? {})) add(id, host?.name,
-    host?.online === false ? (host?.cloud === true ? 'cloud-stopped' : 'offline') : 'ready');
+  for (const [id, host] of Object.entries(remoteHosts ?? {})) {
+    if (host?.wsl === true) { addWsl(id, host); continue; }
+    add(id, host?.name, host?.online === false ? (host?.cloud === true ? 'cloud-stopped' : 'offline') : 'ready');
+  }
   return items;
+
+  /**
+   * WSL のディストロ（web/wsl-hosts.mjs）。止まっていれば止まったクラウドと同じに選べて、送るときに起こす。
+   * 行の下は「WSL · 」を前に付けて、ほかの PC と見分ける。Node が足りないディストロは選べない
+   */
+  function addWsl(id, host) {
+    const needNode = host.wslState === 'needNode';
+    add(id, host.name, needNode ? 'error' : host.online === false ? 'cloud-stopped' : 'ready', { kind: 'wsl' });
+    const item = items.at(-1);
+    if (item?.id !== id) return;
+    const state = stateOf(id) ?? (needNode ? 'error' : host.online === false ? 'cloud-stopped' : 'ready');
+    if (needNode && state !== 'ready' && state !== 'connecting') {
+      item.status = t('composer.place.wslNeedNode');
+      item.state = 'error';
+      item.available = false;
+      item.tip = item.status;
+      return;
+    }
+    item.status = state === 'cloud-stopped' ? t('composer.place.wslWake') : t('composer.place.wslStatus', { status: item.status });
+    if (item.tip) item.tip = item.status;
+  }
 }
 
 // 組織の回答待ちに個人の一覧を見せない。
@@ -137,7 +160,7 @@ export function workspaceHosts(options, purpose = 'place') {
  */
 export function creationGate(connections, status, at) {
   const connection = at ? connections?.hostConnection(at) : null;
-  if (connection?.cloud !== true || !['starting', 'stopped'].includes(hostStateOf(connection.state))) return null;
+  if ((connection?.wakeable ?? connection?.cloud) !== true || !['starting', 'stopped'].includes(hostStateOf(connection.state))) return null;
   const guarded = isOwnHost(at) && status && !status.freshCloud;
   return guarded && (status.readOnly || noticeOf(status)) ? 'blocked' : 'wait';
 }

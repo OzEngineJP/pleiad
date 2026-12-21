@@ -1130,6 +1130,52 @@ export default async function (t) {
       }
     }
 
+    // 7b. WSL のホスト（desktop/wsl-connections.cjs）: 同じ口の IPC で、中継でなく WSL のサーバーへ直接張る
+    {
+      const seen = [];
+      const wslServer = http.createServer((req, res) => {
+        seen.push({ url: req.url, headers: req.headers });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+      await new Promise(resolve => wslServer.listen(0, '127.0.0.1', resolve));
+      const origin = `http://127.0.0.1:${wslServer.address().port}`;
+      const wslId = 'w'.repeat(26);
+      const { createWslProvider } = require('../../desktop/wsl-connections.cjs');
+      const provider = createWslProvider();
+      const opens = [];
+      let running = false;
+      const h = setupHarness({ extraDeps: { wsl: provider } });
+      try {
+        const before = await h.invokeIpc('pleiad:host-connection-open', h.localWin, wslId);
+        t.ok('WSL の口を差し込む前は、WSL のホスト ID も中継の側で扱う（差し込みは manifest を読んだ後）', before?.ok === true && before.url.includes(`tok-${wslId}`));
+        provider.use({
+          owns: id => id === wslId,
+          async open(id, opts) { opens.push({ id, ...opts }); return running || opts.wake ? (running = true, { ok: true, hostId: id, url: `${origin}/?token=wtok`, token: 'wtok', status: { state: 'connected' } }) : { ok: false, code: 'cloud-stopped' }; },
+          httpTarget: id => id === wslId && running ? { origin, cookie: 'pleiad_token=wtok' } : null,
+        });
+        const httpStopped = await h.invokeIpc('pleiad:host-connection-http', h.localWin, wslId, { path: '/x' });
+        const stopped = await h.invokeIpc('pleiad:host-connection-open', h.localWin, wslId);
+        const woken = await h.invokeIpc('pleiad:host-connection-open', h.localWin, wslId, { wake: true });
+        t.ok('止まった WSL は起こさずに cloud-stopped を返し、wake で起こして WSL のサーバーの URL を返す',
+          stopped.ok === false && stopped.code === 'cloud-stopped' && woken.ok === true && woken.url === `${origin}/?token=wtok`
+          && opens.map(o => o.wake).join() === 'false,true' && httpStopped.ok === false && httpStopped.code === 'cloud-stopped');
+        const res = await h.invokeIpc('pleiad:host-connection-http', h.localWin, wslId, { path: '/file-preview?path=a', method: 'POST', bodyBase64: Buffer.from('{}').toString('base64') });
+        t.ok('WSL の HTTP は WSL のサーバーへ、画面のトークンのクッキー・同じオリジンの印で取る（端末の札は送らない）',
+          res.ok === true && seen.at(-1)?.url === '/file-preview?path=a' && seen.at(-1)?.headers.cookie === 'pleiad_token=wtok'
+          && seen.at(-1)?.headers.origin === origin && seen.at(-1)?.headers['sec-fetch-site'] === 'same-origin', JSON.stringify(seen.at(-1)?.headers));
+        const closed = await h.invokeIpc('pleiad:host-connection-close', h.localWin, wslId);
+        t.ok('WSL の口を閉じても、中継の線は触らない', closed.ok === true && !h.closedHosts.includes(wslId));
+        const iframe = { sender: h.localWin.webContents, senderFrame: { url: 'http://127.0.0.1:7420/iframe' } };
+        let blocked = false;
+        try { await h.ipcHandles.get('pleiad:host-connection-open')(iframe, wslId, { wake: true }); } catch { blocked = true; }
+        t.ok('WSL の口も、本体の窓の本体フレームからしか開けない', blocked);
+      } finally {
+        await new Promise(resolve => wslServer.close(resolve));
+        h.cleanup();
+      }
+    }
+
     // 8. 開いている途中のリモートの窓のプロキシは、画面の口を閉じても閉じない
     {
       const h = setupHarness();

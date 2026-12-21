@@ -178,3 +178,15 @@ test('a host with a note shows it as a status under its name, and the radio stil
   fireEvent.click(screen.getByRole('radio', { name: 'MacBook をメインのホストにする' }));
   expect(onSelectMain).toHaveBeenCalledWith('mac');
 });
+
+test('a WSL distribution shows the terminal mark in its row and in the closed summary when it is the main host', () => {
+  const wsl = [...hosts, { id: 'ubuntu', name: 'Ubuntu', status: 'WSL · 停止中 · 送ると起動します', kind: 'wsl' as const }];
+  const { container, unmount } = render(<HostPickerList hosts={wsl} mainHostId="ubuntu" childHostIds={[]} />);
+  expect(container.querySelector('.host-picker-summary .ic svg path')?.getAttribute('d')).toContain('M4.5 6.5');
+  unmount();
+  render(<HostPickerList hosts={wsl} mainHostId="ubuntu" childHostIds={[]} defaultOpen />);
+  const marks = document.querySelectorAll('.host-picker-kind');
+  expect(marks).toHaveLength(1);
+  expect(marks[0].closest('label')?.textContent).toContain('Ubuntu');
+  expect(screen.getByText('WSL · 停止中 · 送ると起動します')).toBeTruthy();
+});

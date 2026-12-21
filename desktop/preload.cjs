@@ -110,13 +110,18 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('pleiad:hosts-changed', handler);
     },
   },
-  // WSL ホスト（設定 › ホストと端末 の WSL の区画。main は desktop/wsl-windows.cjs）。Windows のデスクトップ版の本体の窓だけが持つ。一覧と「開く」
+  // WSL ホスト（main は desktop/wsl-connections.cjs）。Windows のデスクトップ版の本体の窓だけが持つ。
+  // 一覧は作業場所のホストに出し（web/wsl-hosts.mjs）、口は hostConnections で張る。止める・消すは設定 › ホストと端末 › WSL
   ...(process.platform === 'win32' ? {
     wsl: {
-      list: () => ipcRenderer.invoke('pleiad:wsl-list'),
-      open: distro => ipcRenderer.invoke('pleiad:wsl-open', distro),
+      list: () => ipcRenderer.invoke('pleiad:wsl-hosts'),
       stop: distro => ipcRenderer.invoke('pleiad:wsl-stop', distro),
       remove: distro => ipcRenderer.invoke('pleiad:wsl-remove', distro),
+      onChange: listener => {
+        const handler = () => listener();
+        ipcRenderer.on('pleiad:wsl-hosts-changed', handler);
+        return () => ipcRenderer.removeListener('pleiad:wsl-hosts-changed', handler);
+      },
     },
   } : {}),
   // 1 つの画面からホストごとの口へつなぐ（U-1-0）。URL とトークンはこの信頼済みの窓にだけ返る。HTTP はオリジンが違うので main 経由で取る

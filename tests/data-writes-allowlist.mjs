@@ -417,7 +417,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData の logs/desktop.log と、1 世代前の desktop.log.old', limit: 'MAX_BYTES=1MB を超えたら .old へ回し、rename 失敗時は先頭から書き直して約 2MB までに収める', reason: 'renderer の終了・読み込み失敗・無応答・子プロセスの終了の記録。1 行ずつ同期追記し、回すときは名前を替える（失敗時のみ先頭書き換え）', appendOnly: true },
   ] },
   { file: 'desktop/wsl.cjs', sites: 1, targets: [
-    { name: '(置き場の外) Electron の userData の wsl-hosts.json', limit: 'ディストロごとに 1 行（画面トークンの暗号文と使い始めたポート）。ディストロの数だけ', reason: 'WSL ホストの画面のトークンとポートの覚え。開くたびに丸ごと書く' },
+    { name: '(置き場の外) Electron の userData の wsl-hosts.json', limit: 'ディストロごとに 1 行（ホスト ID・画面トークンの暗号文・使い始めたポート）。ディストロの数だけ', reason: 'WSL ホストのホスト ID・画面のトークン・ポートの覚え。新しいディストロを見つけたとき・起こすたびに丸ごと書く' },
   ] },
   { file: 'desktop/remote-hosts.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use } } などリモート設定のみ）', reason: '端末のリモート設定（公式の中継を使うか等）。変更時に丸ごと書く' },

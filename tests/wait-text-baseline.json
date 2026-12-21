@@ -1364,6 +1364,22 @@
     "ui:settings.remote.wsl.running": {
       "kind": "state",
       "reason": "待ちではなく、WSL の中のサーバーが今動いているという今の状態（ディストロの行の添え書き）"
+    },
+    "ui:settings.remote.wsl.starting": {
+      "kind": "state",
+      "reason": "設定の WSL の行の今の状態（作業場所から送って、そのディストロを起こしている途中）。止める・消すを押せない理由"
+    },
+    "ui:settings.remote.wsl.stopped": {
+      "kind": "state",
+      "reason": "待ちではなく、ディストロ（または中の Pleiad）が止まっているという今の状態"
+    },
+    "ui:settings.remote.wsl.installed": {
+      "kind": "state",
+      "reason": "待ちではなく、写してあって止まっているという今の状態"
+    },
+    "ui:app.hostNotice.wslStarting.title": {
+      "kind": "state",
+      "reason": "WSL を起こす間（数秒〜数十秒）、送ったメッセージは起動の後に届く。何を待っているか（どのディストロか）を入力欄の上に出す。承認済みの形（2026-12-21）"
     }
   },
   "hardcoded": []

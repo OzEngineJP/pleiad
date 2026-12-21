@@ -5,6 +5,8 @@ import { createHistoryBoundaries } from '../history/boundaries.mjs';
 import { createHistoryNavigation } from '../history/navigation.mjs';
 import { createAbortConfirmation, mountResumeStrip } from '../generated/react.mjs';
 import { createClientWorkStatus } from '../work-status.mjs';
+import { createWslHostList } from '../wsl-hosts.mjs';
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
 import { createSessionAccess, createSessionStore } from '../session-store.mjs';
 import { createClientAgents } from '../client-agents.mjs';
@@ -173,7 +175,11 @@ export function wireConversation() {
     paintInterruptLine: app.paintInterruptLine, syncResume: app.syncResume, resumeSession: app.resumeSession, syncWorkResume: app.syncWorkResume,
     syncResumeStrip: app.syncResumeStrip, isRunningHere: app.isRunningHere, stoppingHere: app.stoppingHere, syncStopAndResume: app.syncStopAndResume,
   } = app.interrupt);
+  // WSL のディストロ（Windows のデスクトップ版の本体の窓だけ）。running のホストの一覧に足す（web/wsl-hosts.mjs）
+  app.wslHosts = createWslHostList({ bridge: remoteBridge(window) ? null : desktopBridge(window)?.wsl ?? null,
+    onChange: () => { app.status?.refreshExtraHosts?.(); app.syncWslNotice?.(); } });
   app.status = createClientWorkStatus({
+    extraHosts: () => app.wslHosts.hosts(),
     get $() { return app.$; },
     get activity() { return app.activity; },
     get belongsHere() { return app.belongsHere; },

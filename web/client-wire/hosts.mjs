@@ -72,9 +72,35 @@ export function wireHosts({ protocolVersion }) {
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
   let noticeHost = null;
+  // 出している案内が WSL の起動の待ち（準備しています・起動しています）か。終われば消す（失敗の案内は残す）
+  let wslWaitShown = false;
   function clearNotice() {
     if (noticeHost) app.connStatus?.setHostNotice(null);
     noticeHost = null;
+    wslWaitShown = false;
+  }
+  /** WSL のディストロを起こしている間は、入力欄の上に「準備しています」「起動しています」を回す（web/wsl-hosts.mjs の一覧が変わるたび） */
+  app.syncWslNotice = () => {
+    const hosts = app.wslHosts?.hosts() ?? {};
+    const busy = Object.entries(hosts).find(([, host]) => host.wslState === 'starting');
+    if (busy) {
+      const [id, host] = busy;
+      noticeHost = id;
+      wslWaitShown = true;
+      app.connStatus?.setHostNotice({ id: host.phase === 'copying' ? 'wslCopying' : 'wslStarting', wait: true, sendable: true, params: { host: host.name } });
+      return;
+    }
+    if (wslWaitShown) clearNotice();
+  };
+  /** WSL を起こせなかった案内（もう一度起こすボタンつき） */
+  function wslFailureNotice(hostId, reason) {
+    const name = app.wslHosts?.hosts()?.[hostId]?.name ?? '';
+    noticeHost = hostId;
+    wslWaitShown = false;
+    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', params: { host: name }, run: () => {
+      clearNotice();
+      void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+    } });
   }
   if (desktopBridge(window)?.hostConnections) app.resetDesktopHosts = () => {
     clearNotice();
@@ -84,7 +110,10 @@ export function wireHosts({ protocolVersion }) {
   };
   const desktopHostBridge = desktopBridge(window)?.hostConnections ? {
     create: hostId => createDesktopHostConnection(hostId, {
+      // WSL のホストは 127.0.0.1 のポートへ直接つなぐので、ready の hostId で別のサーバーに当たっていないかを確かめる
+      expectHostId: Boolean(app.wslHosts?.has(hostId)),
       onWakeFailure(reason) {
+        if (String(reason).startsWith('wsl-')) { wslFailureNotice(hostId, reason); return; }
         const notice = noticeOf({ state: 'cloud-unavailable', reason });
         if (notice?.action !== 'start') return;
         noticeHost = hostId;
@@ -131,6 +160,7 @@ export function wireHosts({ protocolVersion }) {
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
     isCloudHost,
+    isWslHost: hostId => Boolean(app.wslHosts?.has(hostId)),
     stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'own' || connection.kind === 'base') return;
@@ -216,6 +246,8 @@ export function wireHosts({ protocolVersion }) {
   /** リモートホストへの口を開き、connecting が落ち着くまで待つ（解決・復元時に呼ぶ）。止まったクラウドは待たない（起こさない） */
   const HOST_POLL_MS = 50;
   const HOST_DIRECTORY_WAIT_MS = 3000;
+  /** 止まった WSL の会話を開くときに、起きるのを待つ上限（過ぎたら開いて、読み込みの失敗を出す） */
+  const WSL_OPEN_WAIT_MS = 120_000;
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
     if (!hostId || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
     const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
@@ -229,6 +261,12 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
+    // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
+    // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
+    if (connection.state === 'cloud-stopped' && connection.wsl === true) {
+      void connection.wake().catch(() => {});
+      waitMs = Math.max(waitMs, WSL_OPEN_WAIT_MS);
+    }
     if (connection.state !== 'connecting') return;
     await new Promise(resolve => {
       let timer = 0;

@@ -8,7 +8,10 @@
 //     ~/.pleiad/wsl-host/<アプリの版>-<ビルドの短いハッシュ>/   サーバーの木（.wsl-host.json は写した印）
 //     ~/.pleiad/                                                 サーバーのデータ置き場（既定。control.json・logs/）
 //   Windows 側の置き場（userData の下）:
-//     wsl-hosts.json    ディストロごとの画面トークン（safeStorage で暗号化。復号できなければもう一度起こし直す）
+//     wsl-hosts.json    ディストロごとのホスト ID・画面トークン（safeStorage で暗号化。復号できなければもう一度起こし直す）・ポート
+//
+// ホスト ID は WSL のサーバーの own-host-id（データ置き場の中。core/server.mjs）と同じ値にする。本体の窓はこの ID で
+// ほかのホストと同じ口（desktop/remote-hosts.cjs の hostConnections）を張り、ready の hostId と突き合わせる。
 //
 // Node の組み込みだけ。main と試験が読む。実行は createWslHosts に runner（run・spawnDetached）を渡す。
 const fs = require('node:fs');
@@ -32,8 +35,16 @@ const SERVER_ENTRY = 'core/server.mjs';
 /** サーバーのデータ置き場（既定）と control.json の場所 */
 const DATA_DIR_REL = DATA_DIR_NAME;
 const CONTROL_REL = `${DATA_DIR_REL}/control.json`;
-/** 画面の既定のポート（使い始めたポートを Windows 側に覚える） */
-const DEFAULT_PORT = 7420;
+const HOST_ID_REL = `${DATA_DIR_REL}/own-host-id`;
+/**
+ * 画面の既定のポート（使い始めたポートを Windows 側に覚える）。Windows の Pleiad の既定（7420）とずらす:
+ * WSL 2 の NAT では WSL の中の 7420 が空いていても、Windows の 127.0.0.1:7420 は Windows の Pleiad に届くため
+ */
+const DEFAULT_PORT = 7460;
+/** ホスト ID の形（core/server.mjs の own-host-id・desktop/remote-hosts.cjs の HOST_ID と同じ） */
+const HOST_ID_RE = /^[a-z2-7]{26}$/;
+const HOST_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+const newHostId = () => Array.from(crypto.randomBytes(26), byte => HOST_ID_ALPHABET[byte % 32]).join('');
 /** 版の名前（desktop/runtime.cjs の versionKey と同じ決め方）。スクリプトに埋め込むので形を限る */
 const KEY_RE = /^[\w.+-]+$/;
 
@@ -198,13 +209,15 @@ function inspectScript(key, { withNode = true } = {}) {
     `cat "${dir}/${MARKER_FILE}" 2>/dev/null || true`,
     'echo "@@control"',
     `cat "$HOME/${CONTROL_REL}" 2>/dev/null || true`,
+    'echo "@@hostid"',
+    `cat "$HOME/${HOST_ID_REL}" 2>/dev/null || true`,
     'echo "@@alive"',
     `pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$HOME/${CONTROL_REL}" 2>/dev/null)`,
     'if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; else echo none; fi',
   ].join('\n');
 }
 
-/** inspectScript の出力を { node, installed, control, alivePid } へ。読めない所は null */
+/** inspectScript の出力を { node, installed, control, hostId, alivePid } へ。読めない所は null */
 function parseInspect(text) {
   const sections = new Map();
   let current = null;
@@ -218,7 +231,9 @@ function parseInspect(text) {
   let installed = null;
   try { installed = JSON.parse(pick('marker')) ?? null; } catch { installed = null; }
   const alive = pick('alive');
+  const hostId = pick('hostid');
   return {
+    hostId: HOST_ID_RE.test(hostId) ? hostId : null,
     node: parseNodeVersion(pick('node')),
     installed: installed && installed.schema === MARKER_SCHEMA ? installed : null,
     control: control && typeof control === 'object' ? control : null,
@@ -237,10 +252,11 @@ const tokenText = () => crypto.randomBytes(16).toString('hex');
  *   stateDir                           Windows 側の wsl-hosts.json を置く所（userData）
  *   cipher                             safeStorageCipher 互換（encrypt・decrypt）。無ければ平文
  *   log                                1 行の文字列を受け取る
+ *   pickPort(preferred)                Windows の 127.0.0.1 で空いているポート（preferred が空いていればそれ）。無ければ preferred のまま
  */
 function createWslHosts(deps) {
   const { run, spawnDetached, appRoot, manifest, stateDir,
-    cipher = null, log = () => {}, readFile = fsp.readFile, now = Date.now, wait = delay } = deps;
+    cipher = null, log = () => {}, readFile = fsp.readFile, now = Date.now, wait = delay, pickPort = async port => port } = deps;
 
   const key = versionKeyOf(manifest);
   const dirRel = `${WSL_HOST_DIR}/${key}`;
@@ -258,7 +274,7 @@ function createWslHosts(deps) {
         if (typeof rec?.token === 'string' && rec.token) {
           try { token = cipher ? await cipher.decrypt(rec.token) : rec.token; } catch { token = null; }
         }
-        out[name] = { token, port: Number.isInteger(rec?.port) ? rec.port : null };
+        out[name] = { token, port: Number.isInteger(rec?.port) ? rec.port : null, hostId: HOST_ID_RE.test(String(rec?.hostId)) ? rec.hostId : null };
       }
       return out;
     } catch { return {}; }
@@ -267,7 +283,8 @@ function createWslHosts(deps) {
     await fsp.mkdir(stateDir, { recursive: true });
     const distros = {};
     for (const [name, rec] of Object.entries(next)) {
-      distros[name] = { ...(rec.token ? { token: cipher ? await cipher.encrypt(rec.token) : rec.token } : {}),
+      distros[name] = { ...(rec.hostId ? { hostId: rec.hostId } : {}),
+        ...(rec.token ? { token: cipher ? await cipher.encrypt(rec.token) : rec.token } : {}),
         ...(rec.port ? { port: rec.port } : {}) };
     }
     await fsp.writeFile(stateFile, `${JSON.stringify({ schema: 1, distros }, null, 2)}\n`, { mode: 0o600 });
@@ -287,12 +304,14 @@ function createWslHosts(deps) {
   }
 
   /**
-   * 一覧。戻り値 [{ name, isDefault, state, version, awake, node, nodeOk, installed, running }]
+   * 一覧。戻り値 [{ name, hostId, isDefault, state, version, awake, node, nodeOk, installed, running }]
+   * hostId はディストロごとに 1 度だけ決めて覚える（中のサーバーが own-host-id を持っていれば、それに合わせる）。
    * 中を読む（inspect）のは、いま動いているディストロだけ。止まっているディストロに wsl.exe -d を打つと、それだけで起動してしまうため、
    * 一覧を見ただけでは起こさない。止まっている行は awake: false で、node・nodeOk・installed は分からない（null）。
+   * withNode が偽なら Node を探さない（node・nodeOk は null。対話のシェルを毎回起こさない）。
    * 動いているかを読めなかった（wsl.exe が応答しない・起こせない）ときは、止まっていると言わず awake: null にする
    */
-  async function listDistros() {
+  async function listDistros({ withNode = true } = {}) {
     const list = await run(['-l', '-v']);
     if (list.code !== 0) throw Object.assign(new Error('wsl.exe -l -v failed'), { code: 'wsl-failed' });
     const rows = parseDistroList(list.stdout);
@@ -301,20 +320,44 @@ function createWslHosts(deps) {
     // 時間切れ・起こせないなど、答えが返らなかったときは分からない（null）として、止まっている扱いにしない
     const awakeList = await run(['-l', '--running', '-q']).catch(e => { log(`wsl -l --running failed: ${e?.code ?? e?.message}`); return null; });
     const awake = awakeList == null ? null : new Set(awakeList.code === 0 ? parseNameList(awakeList.stdout) : []);
-    return Promise.all(rows.map(async row => {
-      if (awake == null) return { ...row, awake: null, node: null, nodeOk: null, installed: null, running: false };
-      if (!awake.has(row.name)) return { ...row, awake: false, node: null, nodeOk: null, installed: null, running: false };
+    const ids = await hostIdsFor(rows.map(row => row.name));
+    const out = await Promise.all(rows.map(async row => {
+      const base = { ...row, hostId: ids[row.name] };
+      if (awake == null) return { ...base, awake: null, node: null, nodeOk: null, installed: null, running: false };
+      if (!awake.has(row.name)) return { ...base, awake: false, node: null, nodeOk: null, installed: null, running: false };
       let info = null;
-      try { info = await inspect(row.name); } catch { info = null; }
+      try { info = await inspect(row.name, { withNode }); } catch { info = null; }
       return {
-        ...row,
+        ...base,
+        ...(info?.hostId ? { hostId: info.hostId } : {}),
         awake: true,
-        node: info?.node ?? null,
-        nodeOk: nodeVersionOk(info?.node),
+        node: withNode ? info?.node ?? null : null,
+        nodeOk: withNode ? nodeVersionOk(info?.node) : null,
         installed: info?.installed?.buildHash === manifest.buildHash,
         running: Boolean(info?.alivePid),
       };
     }));
+    // 中のサーバーの own-host-id が覚えた ID と違えば（前から WSL で Pleiad を使っていた）、中の ID に合わせて覚え直す
+    const moved = out.filter(row => row.hostId !== ids[row.name]);
+    if (moved.length) await updateState(s => { const next = { ...s }; for (const row of moved) next[row.name] = { ...(next[row.name] ?? {}), hostId: row.hostId }; return next; }).catch(e => log(`wsl hosts: saving host ids failed: ${e.message}`));
+    return out;
+  }
+
+  /** ディストロごとのホスト ID。まだ無いものは作って覚える（覚えられなくても、この一覧ではその値を使う） */
+  async function hostIdsFor(names) {
+    const known = await readState();
+    const ids = {};
+    for (const name of names) ids[name] = known[name]?.hostId ?? null;
+    const missing = names.filter(name => !ids[name]);
+    if (!missing.length) return ids;
+    for (const name of missing) ids[name] = newHostId();
+    const saved = await updateState(s => {
+      const next = { ...s };
+      for (const name of missing) next[name] = { ...(next[name] ?? {}), hostId: next[name]?.hostId ?? ids[name] };
+      return next;
+    }).catch(e => { log(`wsl hosts: saving host ids failed: ${e.message}`); return null; });
+    for (const name of missing) ids[name] = saved?.[name]?.hostId ?? ids[name];
+    return ids;
   }
 
   // ── 写す ──
@@ -343,11 +386,14 @@ function createWslHosts(deps) {
   /**
    * 開くための起動。今の版の木が写してあり、トークンの分かるサーバーが動いていれば付け直す。
    * そうでなければ、動いているサーバー（古い版・トークンの分からないもの）を止め、今の版の木が無ければ写してから起こす。
-   * 戻り値 { url, origin, token, pid, reused, installed }（installed は今回写したか）
+   * 戻り値 { url, origin, token, hostId, pid, reused, installed }（installed は今回写したか）
+   * onPhase('copying' | 'starting') で、写し始め・起こし始めを知らせる（本体の窓の「準備しています」「起動しています」）。
+   * hostId は中のサーバーの own-host-id。まだ無ければ、覚えた ID（無ければ新しく作る）を起こす前に書いておく
    */
-  async function start(distro) {
+  async function start(distro, { onPhase = () => {} } = {}) {
     const state = await readState();
     const saved = state[distro] ?? {};
+    const rememberedId = saved.hostId ?? (await hostIdsFor([distro]))[distro];
     const before = await inspect(distro).catch(() => null);
     if (!nodeVersionOk(before?.node)) {
       throw Object.assign(new Error(`Node.js ${MIN_NODE.major}.${MIN_NODE.minor} or newer is required inside ${distro}`), { code: 'no-node' });
@@ -355,18 +401,26 @@ function createWslHosts(deps) {
     const oldPid = before?.alivePid ?? null;
     const current = before?.installed?.buildHash === manifest.buildHash;
     if (oldPid && current && /^[0-9a-f]{32}$/.test(String(saved.token)) && before?.control?.origin) {
-      return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, pid: oldPid, reused: true, installed: false };
+      const hostId = before.hostId ?? rememberedId;
+      if (hostId !== saved.hostId) await updateState(s => ({ ...s, [distro]: { ...(s[distro] ?? {}), hostId } })).catch(e => log(`wsl host ${distro}: saving the host id failed: ${e.message}`));
+      return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, hostId, pid: oldPid, reused: true, installed: false };
     }
     // 写しの後の片付けは今の版以外の木を消すので、古い版で動いているサーバーは先に止める
     if (oldPid) await stopDistro(distro);
+    if (!current) onPhase('copying');
     const copied = current ? false : !(await install(distro)).alreadyInstalled;
+    onPhase('starting');
     // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（スクリプトに埋め込むので形を限る）
     const token = /^[0-9a-f]{32}$/.test(String(saved.token)) ? saved.token : tokenText();
-    const port = saved.port ?? DEFAULT_PORT;
+    // Windows の 127.0.0.1 で空いているポート（ほかの Pleiad・別のディストロと重ねない）
+    const port = await pickPort(saved.port ?? DEFAULT_PORT);
+    const hostId = before?.hostId ?? rememberedId;
     // Node と PATH は利用者のターミナルと同じものにする（エージェントの CLI も、その PATH で探す）
     const script = [
       nodeResolveScript(),
       '[ -n "$PLEIAD_NODE" ] || exit 127',
+      // 中のサーバーのホスト ID（own-host-id）が無ければ、覚えた ID を書いておく（あれば触らない）
+      `[ -s "$HOME/${HOST_ID_REL}" ] || { mkdir -p "$HOME/${DATA_DIR_REL}" && printf '%s\\n' ${hostId} > "$HOME/${HOST_ID_REL}"; }`,
       `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
     ].join('\n');
     const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script]);
@@ -377,8 +431,9 @@ function createWslHosts(deps) {
       const info = await inspect(distro, { withNode: false }).catch(() => null);
       if (info?.control?.origin && info.alivePid && info.alivePid !== oldPid) {
         // 保存に失敗しても、起きたサーバーの窓は開く（次に開くときはトークンが分からないので、止めて起こし直す）
-        await updateState(s => ({ ...s, [distro]: { token, port } })).catch(e => log(`wsl host ${distro}: saving the token failed: ${e.message}`));
-        return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, pid: info.alivePid, reused: false, installed: copied };
+        const startedId = info.hostId ?? hostId;
+        await updateState(s => ({ ...s, [distro]: { ...(s[distro] ?? {}), token, port, hostId: startedId } })).catch(e => log(`wsl host ${distro}: saving the token failed: ${e.message}`));
+        return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, hostId: startedId, pid: info.alivePid, reused: false, installed: copied };
       }
       if (now() >= deadline) throw Object.assign(new Error(`wsl host ${distro} did not start within ${START_TIMEOUT_MS / 1000}s`), { code: 'start-timeout' });
       await wait(POLL_MS);   // wait: control.json の書き換えを、ポーリングで拾う待ち
@@ -398,11 +453,11 @@ function createWslHosts(deps) {
     return { stopped: true, wasRunning: true };
   }
 
-  /** 写した木を消す（データ置き場には触れない） */
+  /** 写した木を消す（データ置き場には触れない。ホスト ID は中の own-host-id と同じなので覚えたまま） */
   async function remove(distro) {
     await stopDistro(distro);
     await run(['-d', distro, '-e', 'bash', '-lc', `rm -rf "$HOME/${dirRel}"`]);
-    await updateState(s => { const next = { ...s }; delete next[distro]; return next; });
+    await updateState(s => ({ ...s, [distro]: { hostId: s[distro]?.hostId ?? null } }));
     return { removed: true };
   }
 
@@ -455,9 +510,22 @@ function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: 
   return { run, spawnDetached };
 }
 
+/** Windows の 127.0.0.1 で空いているポート。preferred が空いていればそれ、無ければ OS に選ばせる。どちらも駄目なら preferred */
+function pickLoopbackPort(preferred, { net = require('node:net') } = {}) {
+  const tryListen = port => new Promise(resolve => {
+    const server = net.createServer();
+    server.once('error', () => resolve(null));
+    server.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
+      const got = server.address()?.port ?? null;
+      server.close(() => resolve(got));
+    });
+  });
+  return tryListen(preferred).then(port => port ?? tryListen(0)).then(port => port ?? preferred);
+}
+
 module.exports = {
-  MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT,
+  MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT, HOST_ID_RE,
   isWslServerFile, wslServerFiles, versionKeyOf,
   decodeWslText, parseDistroList, parseNameList, parseNodeVersion, nodeVersionOk,
-  tarHeader, tarChunks, nodeResolveScript, inspectScript, parseInspect, createWslHosts, createWslRunner,
+  tarHeader, tarChunks, nodeResolveScript, inspectScript, parseInspect, createWslHosts, createWslRunner, pickLoopbackPort,
 };

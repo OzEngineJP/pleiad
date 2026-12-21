@@ -131,6 +131,20 @@ export default async function (t) {
     await h.flush();
     t.ok('止まっているクラウドの一覧を読み、起こさない', commandsOf(cloudConn).length === 1 && cloudConn.wakes === 0 && h.published.get('cloud')?.length === 2);
   }
+  // ---- 止まったまま読めない口（止まった WSL のディストロ）には送らず、起こさない。動き出したら取る
+  {
+    const wslConn = fakeConnection('cloud-stopped', [rowsOf(2, 'cloud')]);
+    wslConn.canReadStopped = false;
+    const h = harness({ hosts: [LOCAL, CLOUD], connections: { cloud: wslConn } });
+    h.lists.onShown();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok('止まったまま読めない口へは listSessions を送らない（失敗の知らせを出さない）・起こさない', wslConn.calls.length === 0 && wslConn.wakes === 0 && h.published.size === 0);
+    wslConn.canReadStopped = undefined;
+    wslConn.set('ready');
+    await h.flush();
+    t.ok('動き出して ready になったら取りに行く', commandsOf(wslConn).length === 1 && h.published.get('cloud')?.length === 2);
+  }
   // 止まっていない口でも ready でなければ送らず・起こさない（つながり直しを待つ）
   {
     const conn = fakeConnection('offline', [rowsOf(2)]);

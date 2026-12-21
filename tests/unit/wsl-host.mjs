@@ -390,6 +390,74 @@ export default async function (t) {
         try { await host.start('Ubuntu-22.04'); t.ok('control.json が現れなければ時間切れで投げる', false); }
         catch (e) { t.ok('control.json が現れなければ時間切れで投げる', e.code === 'start-timeout'); }
       }
+
+      // ホスト ID（本体の窓のホストの一覧で使う。中のサーバーの own-host-id と同じ値）・ポート
+      {
+        const state = { stateDir: path.join(tmp, 's7'), awake: ['Ubuntu-22.04'], hostIdFile: '' };
+        const phases = [];
+        const inspectOut = () => Buffer.from(['@@node', 'v22.16.0', '@@marker', state.marker ?? '', '', '@@control', state.control ?? '',
+          '@@hostid', state.hostIdFile, '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8');
+        const run = async (args, opts = {}) => {
+          if (args[0] === '-l' && args[1] === '--running') return { code: 0, stdout: utf16(state.awake.join('\r\n') + '\r\n'), stderr: Buffer.alloc(0) };
+          if (args[0] === '-l') return { code: 0, stdout: utf16('  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n  Debian    Stopped   2\n'), stderr: Buffer.alloc(0) };
+          if (args[5]?.includes('@@node')) return { code: 0, stdout: inspectOut(), stderr: Buffer.alloc(0) };
+          if (args[5]?.includes('tar -xf')) { for await (const _ of opts.input) { /* 読み切る */ } state.marker = JSON.stringify({ schema: 1, buildHash: manifest.buildHash }); }
+          if (args[5]?.startsWith('kill ')) { state.alive = false; state.control = ''; }
+          return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+        };
+        const picked = [];
+        const host = wsl.createWslHosts({
+          run, appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
+          pickPort: async port => { picked.push(port); return 7531; },
+          spawnDetached: args => {
+            state.spawnScript = args.at(-1);
+            // 起こしたサーバーは own-host-id が無ければ書かれたものを読む（スクリプトの printf の値）
+            const m = state.spawnScript.match(/printf '%s\\n' ([a-z2-7]{26})/);
+            if (!state.hostIdFile && m) state.hostIdFile = m[1];
+            state.alive = true; state.pid = 4242; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 4242 });
+            return { pid: 1 };
+          },
+        });
+        const first = await host.listDistros();
+        const second = await host.listDistros({ withNode: false });
+        const idOf = (rows, name) => rows.find(r => r.name === name)?.hostId;
+        t.ok('ディストロごとにホスト ID を決め、止まっているディストロにも付ける', first.length === 2 && first.every(r => wsl.HOST_ID_RE.test(r.hostId))
+          && idOf(first, 'Ubuntu-22.04') !== idOf(first, 'Debian'));
+        t.ok('ホスト ID は覚えて、次の一覧でも同じ', idOf(second, 'Ubuntu-22.04') === idOf(first, 'Ubuntu-22.04') && idOf(second, 'Debian') === idOf(first, 'Debian'));
+        t.ok('Node を探さない一覧は、Node の判定を null で返す', second.find(r => r.name === 'Ubuntu-22.04')?.nodeOk === null);
+        const started = await host.start('Ubuntu-22.04', { onPhase: p => phases.push(p) });
+        t.ok('起こす前に、中のサーバーの own-host-id が無ければ覚えた ID を書く（あれば触らない）', state.spawnScript.includes(`printf '%s\\n' ${idOf(first, 'Ubuntu-22.04')}`)
+          && state.spawnScript.includes('[ -s "$HOME/.pleiad/own-host-id" ] ||') && started.hostId === idOf(first, 'Ubuntu-22.04'));
+        t.ok('ポートは Windows の 127.0.0.1 で空いているものを選び、Windows の Pleiad の既定（7420）を避ける', picked[0] === wsl.DEFAULT_PORT && wsl.DEFAULT_PORT !== 7420
+          && state.spawnScript.includes('PLEIAD_PORT=7531 '));
+        t.ok('写し始め・起こし始めを知らせる', phases.join(',') === 'copying,starting');
+
+        // 前から WSL で Pleiad を使っていた: 中の own-host-id に合わせる
+        const other = 'b'.repeat(26);
+        state.hostIdFile = other;
+        const adopted = await host.listDistros();
+        t.ok('動いているディストロの中に別の own-host-id があれば、その ID に合わせて覚え直す', idOf(adopted, 'Ubuntu-22.04') === other
+          && idOf(await host.listDistros({ withNode: false }), 'Ubuntu-22.04') === other);
+        const reused = await host.start('Ubuntu-22.04');
+        t.ok('付け直したサーバーのホスト ID も中の own-host-id', reused.reused === true && reused.hostId === other);
+        await host.remove('Ubuntu-22.04');
+        const afterRemove = JSON.parse(fs.readFileSync(path.join(state.stateDir, 'wsl-hosts.json'), 'utf8')).distros['Ubuntu-22.04'];
+        t.ok('写した木を消しても、ホスト ID は覚えたまま（トークンは捨てる）', afterRemove.hostId === other && !afterRemove.token);
+      }
+    }
+
+    // ---- 空いているポートを選ぶ（本物の 127.0.0.1）
+    {
+      const net = await import('node:net');
+      const busy = net.createServer();
+      await new Promise(resolve => busy.listen({ host: '127.0.0.1', port: 0 }, resolve));
+      const taken = busy.address().port;
+      try {
+        const moved = await wsl.pickLoopbackPort(taken);
+        t.ok('使われているポートは避けて、空いているポートを返す', Number.isInteger(moved) && moved !== taken && moved > 0);
+        const same = await wsl.pickLoopbackPort(moved);
+        t.ok('空いていれば、望んだポートをそのまま返す', same === moved);
+      } finally { busy.close(); }
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
