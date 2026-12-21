@@ -85,6 +85,8 @@ export default async function (t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-desktop-wsl-'));
   try {
     const createdWindows = [];
+    /** 次の loadURL の失敗の code（Electron の形。ERR_CONNECTION_REFUSED・ERR_ABORTED など）を順に */
+    const loadFailures = [];
     const ipcHandles = new Map();
     const ipcListeners = new Map();
     class FakeWindow extends EventEmitter {
@@ -109,7 +111,11 @@ export default async function (t) {
       focus() {}
       setTitle() {}
       setTitleBarOverlay() {}
-      loadURL(u) { this.loaded = u; this.webContents.mainFrame.url = u; return Promise.resolve(); }
+      loadURL(u) {
+        this.loaded = u; this.webContents.mainFrame.url = u; this.loads = (this.loads ?? 0) + 1;
+        const fail = loadFailures.shift();
+        return fail ? Promise.reject(Object.assign(new Error(`${fail} loading '${u}'`), { code: fail })) : Promise.resolve();
+      }
       close() { if (this._destroyed) return; this._destroyed = true; this.emit('closed'); }
     }
     const trust = createWindowTrust();
@@ -190,6 +196,25 @@ export default async function (t) {
       startError = null;
       const r2 = await invokeIpc('pleiad:wsl-open', localWin, '');
       t.ok('名前の無いディストロは断る', r2.ok === false && r2.code === 'unknown-distro');
+    }
+    // 窓の読み込みの失敗: 成功と言わず、もう一度「開く」でサーバーを確かめ直して読み込み直す
+    {
+      loadFailures.push('ERR_CONNECTION_REFUSED');
+      const before = started.length;
+      const r = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
+      const win = createdWindows.at(-1);
+      t.ok('初めの読み込みが失敗したら ok: false（load-failed）を返し、窓は残す', r.ok === false && r.code === 'load-failed' && !win.isDestroyed()
+        && (await invokeIpc('pleiad:wsl-list', localWin)).distros[0].windowOpen === true);
+      const again = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
+      t.ok('読み込みに失敗した窓は、もう一度開くとサーバーを確かめて読み込み直す（窓は増やさない）', again.ok === true && win.loads === 2
+        && started.length === before + 2 && createdWindows.at(-1) === win);
+      const third = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
+      t.ok('読み込めた後は前に出すだけ', third.ok === true && win.loads === 2 && started.length === before + 2);
+      win.close();
+      loadFailures.push('ERR_ABORTED');
+      const aborted = await invokeIpc('pleiad:wsl-open', localWin, 'Ubuntu-22.04');
+      t.ok('ほかの移動に取って代わられた読み込み（ERR_ABORTED）は失敗としない', aborted.ok === true);
+      createdWindows.at(-1).close();
     }
     // 入口: 開発版（manifest の無い木）では一覧の口だけを付けて「使えない」を返す（区画を出さない）
     {

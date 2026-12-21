@@ -88,10 +88,12 @@ function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate })
 }
 
 /** WSL のディストロの 1 行（desktop/wsl-windows.cjs の pleiad:wsl-list） */
-type WslDistro = { name: string; nodeOk?: boolean; running?: boolean; installed?: boolean; windowOpen?: boolean };
+type WslDistro = { name: string; awake?: boolean; nodeOk?: boolean | null; running?: boolean; installed?: boolean | null; windowOpen?: boolean };
 
 /** WSL のディストロの行の添え書き（Node の判定・実行中・準備済み） */
 function wslStateText(d: WslDistro, t: Translate) {
+  // 止まっているディストロは中を読まない（一覧を見ただけで WSL を起こさない）ので、Node と写しの状態は分からない
+  if (d.awake === false) return t('settings.remote.wsl.stopped');
   if (d.nodeOk === false) return t('settings.remote.wsl.needNode');
   if (d.running) return t('settings.remote.wsl.running');
   if (d.installed) return t('settings.remote.wsl.installed');
@@ -116,7 +118,7 @@ function WslHosts({ source, t }: { source: RemoteSettingsSource; t: Translate })
     </div>
     <p className="hs-empty">{t('settings.remote.wsl.hint')}</p>
     {wsl.phase === 'loading' && <p className="rm-wait" role="status"><Spinner /></p>}
-    {wsl.phase === 'error' && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
+    {wsl.phase === 'error' && <p className="hs-empty hs-warn" role="alert">{wsl.listError}</p>}
     {wsl.phase === 'ready' && wsl.distros.length === 0 && <p className="hs-empty">{t('settings.remote.wsl.empty')}</p>}
     {wsl.phase === 'ready' && wsl.distros.map((d: WslDistro) => {
       const busy = busyFor === d.name;
@@ -128,7 +130,7 @@ function WslHosts({ source, t }: { source: RemoteSettingsSource; t: Translate })
             </Button>}
       </SettingRow>;
     })}
-    {wsl.phase !== 'error' && wsl.message && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
+    {wsl.message && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
   </div>;
 }
 

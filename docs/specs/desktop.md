@@ -112,11 +112,11 @@ Windows の着信通知から参加・拒否すると、発信元ホストに対
 
 Windows の配布版は、WSL のディストロを 設定 › ホストと端末 の WSL の区画から、ホストごと WSL の中で使える（VS Code の Remote-WSL と同じ形: 画面は Windows、実行は WSL）。中継もペアリングも使わない。WSL の中のサーバーの画面は localhost の転送で窓が直接読み込み、画面のトークンを渡すだけで済む（同じ PC の同じ利用者が両側にいるため）。
 
-- 開く（`desktop/wsl-windows.cjs`）: 未準備なら配布物（resources\app）から core・web・bin と pure JS の依存を tar で WSL の `~/.pleiad/wsl-host/<版>-<ビルドの短いハッシュ>/` へ写し（`desktop/wsl.cjs`。desktop/ と Windows 専用・native の依存は写さない）、`PLEIAD_PORT`・`PLEIAD_TOKEN` を渡して WSL の Node で `core/server.mjs` を起こし、control.json が新しい pid と origin を書くのを待って、その URL（`/?token=…`）を窓で開く。
+- 開く（`desktop/wsl-windows.cjs`）: 未準備なら配布物（resources\app）から core・web・bin と pure JS の依存を tar で WSL の `~/.pleiad/wsl-host/<版>-<ビルドの短いハッシュ>/` へ写し（`desktop/wsl.cjs`。desktop/ と Windows 専用・native の依存は写さない）、`PLEIAD_PORT`・`PLEIAD_TOKEN` を渡して WSL の Node で `core/server.mjs` を起こし、control.json が新しい pid と origin を書くのを待って、その URL（`/?token=…`）を窓で開く。初めの読み込みに失敗したら、窓は残して区画に理由を出し、もう一度開くとサーバーを確かめ直して読み込み直す。
 - サーバーのデータ置き場は WSL の既定（`~/.pleiad`）。エージェントの CLI・シェル・作業場所・git はすべて WSL の中のものを使う。Windows のアプリは写した木だけを開き、データ置き場には触れない。
 - 窓はディストロごとのセッションで分け、信任の種類は `wsl`（origin は WSL のサーバー）。窓の枠・前面の状態・完了通知は本体の窓と同じ形で渡す。手元の PC のブリッジ（フォルダーの選択・更新・ほかのホストの一覧）とプレビューの窓・通話の窓は渡さない。ファイルのプレビューはブラウザー版と同じ扱いになる。
-- 起こしたサーバーは main の子でない形で走らせ、アプリを終了しても残す（サーバーはいつ落ちてもよい作り）。もう一度開けば、動いているサーバーを覚えていたトークンで付け直し、トークンの分からない古いサーバーは止めてから起こし直す。トークンは Windows 側に safeStorage で暗号化して置く。
-- WSL に Node.js 22.16 以上が無ければ起こさない（`no-node`）。WSL が無い・ディストロが無いときは区画を出さない。開発版（manifest の無い木）では出さない。
+- 起こしたサーバーは main の子でない形で走らせ、アプリを終了しても残す（サーバーはいつ落ちてもよい作り）。もう一度開けば、動いているサーバーを覚えていたトークンで付け直し、トークンの分からないサーバーと古い版で動くサーバーは止めてから（今の版の木が無ければ写してから）起こし直す。トークンを保存できなくても窓は開く。トークンは Windows 側に safeStorage で暗号化して置く。
+- WSL に Node.js 22.16 以上が無ければ起こさない（`no-node`）。WSL が無い・ディストロが無いときは区画を出さない。開発版（manifest の無い木）では出さない。一覧は止まっているディストロの中を読まない（`wsl -d` だけで起動するため）。止まっている行は「停止中」とし、Node と写しの状態は開くときに確かめる。
 - 使っていない古い版の木は写しの後に消す。データ置き場（`~/.pleiad`）は消さない。
 
 ## コンピューター操作

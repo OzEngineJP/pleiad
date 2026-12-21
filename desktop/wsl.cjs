@@ -95,6 +95,11 @@ function parseDistroList(input) {
   return rows;
 }
 
+/** `wsl -l -q` の形（1 行 1 つの名前。UTF-16LE のこともある）を名前の配列へ */
+function parseNameList(input) {
+  return decodeWslText(input).replace(/\0/g, "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
 /** `node --version` の出力（v22.16.0）を番号へ。読めなければ null */
 function parseNodeVersion(text) {
   const m = String(text ?? '').match(/v?(\d+)\.(\d+)\.(\d+)/);
@@ -243,7 +248,12 @@ function createWslHosts(deps) {
     }
     await fsp.writeFile(stateFile, `${JSON.stringify({ schema: 1, distros }, null, 2)}\n`, { mode: 0o600 });
   }
-  const updateState = mutate => { stateChain = stateChain.then(async () => { const s = await readState(); const next = mutate(s) ?? s; await writeState(next); return next; }); return stateChain; };
+  // 書き込みは 1 本ずつ。1 回の失敗（容量不足など）で後の書き込みが止まらないよう、鎖には失敗を握った形を残す
+  const updateState = mutate => {
+    const next = stateChain.then(async () => { const s = await readState(); const value = mutate(s) ?? s; await writeState(value); return value; });
+    stateChain = next.catch(() => {});
+    return next;
+  };
 
   // ── 読む ──
   async function inspect(distro) {
@@ -252,16 +262,26 @@ function createWslHosts(deps) {
     return parseInspect(r.stdout);
   }
 
-  /** 一覧。戻り値 [{ name, isDefault, state, version, node, nodeOk, installed, running }] */
+  /**
+   * 一覧。戻り値 [{ name, isDefault, state, version, awake, node, nodeOk, installed, running }]
+   * 中を読む（inspect）のは、いま動いているディストロだけ。止まっているディストロに wsl.exe -d を打つと、それだけで起動してしまうため、
+   * 一覧を見ただけでは起こさない。止まっている行は awake: false で、node・nodeOk・installed は分からない（null）
+   */
   async function listDistros() {
     const list = await run(['-l', '-v']);
     if (list.code !== 0) throw Object.assign(new Error('wsl.exe -l -v failed'), { code: 'wsl-failed' });
     const rows = parseDistroList(list.stdout);
+    // 動いているものの名前（`-l -v` の STATE の文言は OS の言語で変わり得るので、名前だけを返す口で見る）。
+    // 動いているディストロが無いと wsl.exe は 0 以外で終わるので、そのときは空とみなす
+    const awakeList = await run(['-l', '--running', '-q']).catch(() => null);
+    const awake = new Set(awakeList?.code === 0 ? parseNameList(awakeList.stdout) : []);
     return Promise.all(rows.map(async row => {
+      if (!awake.has(row.name)) return { ...row, awake: false, node: null, nodeOk: null, installed: null, running: false };
       let info = null;
       try { info = await inspect(row.name); } catch { info = null; }
       return {
         ...row,
+        awake: true,
         node: info?.node ?? null,
         nodeOk: nodeVersionOk(info?.node),
         installed: info?.installed?.buildHash === manifest.buildHash,
@@ -293,7 +313,11 @@ function createWslHosts(deps) {
   }
 
   // ── 起こす・止める ──
-  /** 止まっているか、動いていても古い（トークンが分からない）ときは止めて、起こし直す。戻り値 { url, origin, token, pid, reused } */
+  /**
+   * 開くための起動。今の版の木が写してあり、トークンの分かるサーバーが動いていれば付け直す。
+   * そうでなければ、動いているサーバー（古い版・トークンの分からないもの）を止め、今の版の木が無ければ写してから起こす。
+   * 戻り値 { url, origin, token, pid, reused, installed }（installed は今回写したか）
+   */
   async function start(distro) {
     const state = await readState();
     const saved = state[distro] ?? {};
@@ -302,10 +326,13 @@ function createWslHosts(deps) {
       throw Object.assign(new Error(`Node.js ${MIN_NODE.major}.${MIN_NODE.minor} or newer is required inside ${distro}`), { code: 'no-node' });
     }
     const oldPid = before?.alivePid ?? null;
-    if (oldPid && /^[0-9a-f]{32}$/.test(String(saved.token)) && before?.control?.origin) {
-      return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, pid: oldPid, reused: true };
+    const current = before?.installed?.buildHash === manifest.buildHash;
+    if (oldPid && current && /^[0-9a-f]{32}$/.test(String(saved.token)) && before?.control?.origin) {
+      return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, pid: oldPid, reused: true, installed: false };
     }
+    // 写しの後の片付けは今の版以外の木を消すので、古い版で動いているサーバーは先に止める
     if (oldPid) await stopDistro(distro);
+    const copied = current ? false : !(await install(distro)).alreadyInstalled;
     // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（スクリプトに埋め込むので形を限る）
     const token = /^[0-9a-f]{32}$/.test(String(saved.token)) ? saved.token : tokenText();
     const port = saved.port ?? DEFAULT_PORT;
@@ -317,8 +344,9 @@ function createWslHosts(deps) {
     for (;;) {
       const info = await inspect(distro).catch(() => null);
       if (info?.control?.origin && info.alivePid && info.alivePid !== oldPid) {
-        await updateState(s => ({ ...s, [distro]: { token, port } }));
-        return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, pid: info.alivePid, reused: false };
+        // 保存に失敗しても、起きたサーバーの窓は開く（次に開くときはトークンが分からないので、止めて起こし直す）
+        await updateState(s => ({ ...s, [distro]: { token, port } })).catch(e => log(`wsl host ${distro}: saving the token failed: ${e.message}`));
+        return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, pid: info.alivePid, reused: false, installed: copied };
       }
       if (now() >= deadline) throw Object.assign(new Error(`wsl host ${distro} did not start within ${START_TIMEOUT_MS / 1000}s`), { code: 'start-timeout' });
       await wait(POLL_MS);   // wait: control.json の書き換えを、ポーリングで拾う待ち
@@ -398,6 +426,6 @@ function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: 
 module.exports = {
   MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT,
   isWslServerFile, wslServerFiles, versionKeyOf,
-  decodeWslText, parseDistroList, parseNodeVersion, nodeVersionOk,
+  decodeWslText, parseDistroList, parseNameList, parseNodeVersion, nodeVersionOk,
   tarHeader, tarChunks, inspectScript, parseInspect, createWslHosts, createWslRunner,
 };

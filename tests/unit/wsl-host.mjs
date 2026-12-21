@@ -143,7 +143,11 @@ export default async function (t) {
       const makeHost = (state, calls = []) => {
         const run = async (args, opts = {}) => {
           calls.push({ args, opts });
-          if (args[0] === '-l') return { code: 0, stdout: utf16('  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n'), stderr: Buffer.alloc(0) };
+          if (args[0] === '-l' && args[1] === '--running') {
+            const names = state.awake ?? ['Ubuntu-22.04'];
+            return names.length ? { code: 0, stdout: utf16(names.join('\r\n') + '\r\n'), stderr: Buffer.alloc(0) } : { code: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          }
+          if (args[0] === '-l') return { code: 0, stdout: utf16(state.listText ?? '  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n'), stderr: Buffer.alloc(0) };
           if (args[0] === '-d' && args[3] === 'bash') {
             const script = args[5];
             if (script.includes('@@node')) {
@@ -178,7 +182,22 @@ export default async function (t) {
         const state = { stateDir: path.join(tmp, 's1'), node: 'v22.16.0', marker: JSON.stringify({ schema: 1, buildHash: manifest.buildHash }), alive: true, pid: 11, control: JSON.stringify({ origin: 'http://127.0.0.1:7000' }) };
         const rows = await makeHost(state).listDistros();
         t.ok('一覧に Node の判定・インストール済み・稼働を付ける', rows.length === 1 && rows[0].name === 'Ubuntu-22.04'
-          && rows[0].nodeOk === true && rows[0].installed === true && rows[0].running === true);
+          && rows[0].awake === true && rows[0].nodeOk === true && rows[0].installed === true && rows[0].running === true);
+      }
+      {
+        // 止まっているディストロに wsl.exe -d を打つとそれだけで起動するので、一覧では中を読まない
+        const calls = [];
+        const state = { stateDir: path.join(tmp, 's1b'), node: 'v22.16.0', awake: ['Ubuntu-22.04'],
+          listText: '  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n  Debian    Stopped   2\n' };
+        const rows = await makeHost(state, calls).listDistros();
+        const debian = rows.find(r => r.name === 'Debian');
+        const touched = calls.filter(c => c.args?.[0] === '-d').map(c => c.args[1]);
+        t.ok('止まっているディストロは一覧で起こさない（中を読まず、分からない値は null）', debian?.awake === false && debian.nodeOk === null
+          && debian.installed === null && debian.running === false && !touched.includes('Debian') && touched.includes('Ubuntu-22.04'));
+        state.awake = [];
+        const none = await makeHost(state, []).listDistros();
+        t.ok('動いているディストロが無い（wsl.exe が 0 以外で終わる）ときは全部止まっている扱い', none.length === 2 && none.every(r => r.awake === false));
+        t.ok('名前だけの一覧は UTF-16LE と NUL・BOM を除いて読む', JSON.stringify(wsl.parseNameList(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('Ubuntu\r\nDebian\0\r\n')]))) === '["Ubuntu","Debian"]');
       }
 
       // 写す
@@ -212,24 +231,46 @@ export default async function (t) {
       {
         const state = { stateDir: path.join(tmp, 's3'), node: 'v22.16.0' };
         const calls = [];
-        const patched = wsl.createWslHosts({
-          run: async (args) => {
+        const patchedRun = async (args, opts = {}) => {
             if (args[0] === '-d' && args[3] === 'bash' && args[5].includes('@@node')) {
-              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', '', '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', state.marker ?? '', '', '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            if (args[5]?.includes('tar -xf')) {
+              calls.push('install');
+              for await (const _ of opts.input) { /* 写しを最後まで読む */ }
+              state.marker = JSON.stringify({ schema: 1, buildHash: manifest.buildHash });
             }
             return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
-          },
+          };
+        const patched = wsl.createWslHosts({
+          run: patchedRun,
           spawnDetached: () => { calls.push('spawn'); state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
           appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
         });
         const started = await patched.start('Ubuntu-22.04');
+        t.ok('未準備のディストロは、先に今の版の木を写してから起こす', started.installed === true && calls.join(',') === 'install,spawn');
         t.ok('起こしたら control.json の origin と渡したトークンで URL を返す', started.reused === false
-          && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token) && calls.length === 1);
+          && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token));
         const saved = JSON.parse(fs.readFileSync(path.join(state.stateDir, 'wsl-hosts.json'), 'utf8'));
         t.ok('トークンは暗号化して保存する（平文で置かない）', saved.distros['Ubuntu-22.04'].token.startsWith('enc:')
           && !JSON.stringify(saved).includes(started.token));
         const again = await patched.start('Ubuntu-22.04');
-        t.ok('動いているトークンの分かるサーバーは付け直す（起こさない）', again.reused === true && again.url === started.url && calls.length === 1);
+        t.ok('動いているトークンの分かるサーバーは付け直す（写さず起こさない）', again.reused === true && again.url === started.url && calls.join(',') === 'install,spawn');
+        // アプリの更新で版が変わった: トークンは分かっても、古い版で動くサーバーは止めて、写してから起こし直す
+        state.marker = JSON.stringify({ schema: 1, buildHash: 'old-build' });
+        state.kill = () => { calls.push('kill'); state.alive = false; state.control = ''; };
+        const upgraded = await wsl.createWslHosts({
+          run: async (args, opts = {}) => {
+            if (!args[5]?.includes('@@node') && args[5]?.includes('kill ')) { state.kill(); return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }; }
+            if (args[5]?.includes('tar -xf') && state.alive) calls.push('install-while-running');
+            if (args[5]?.includes('for d in') && state.alive) calls.push('prune-while-running');
+            return patchedRun(args, opts);
+          },
+          spawnDetached: () => { calls.push('spawn'); state.alive = true; state.pid = 778; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 778 }); return { pid: 902 }; },
+          appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
+        }).start('Ubuntu-22.04');
+        t.ok('古い版で動くサーバーは止めてから写し、起こし直す（動いている木を片付けで消さない）', upgraded.reused === false && upgraded.installed === true
+          && calls.slice(2).join(',') === 'kill,install,spawn' && upgraded.token === started.token);
       }
 
       // 起こす（古いトークンの分からないサーバーが残っている）
@@ -250,6 +291,31 @@ export default async function (t) {
         const started = await host.start('Ubuntu-22.04');
         t.ok('トークンの分からない古いサーバーは止めてから起こし直す', started.reused === false && started.pid === 999
           && calls.includes('kill') && calls.includes('spawn'));
+      }
+
+      // トークンの保存に失敗しても窓は開き、後の保存は止まらない
+      {
+        const blocked = path.join(tmp, 's8');
+        fs.writeFileSync(blocked, 'not a folder');
+        const state = { marker: JSON.stringify({ schema: 1, buildHash: manifest.buildHash }) };
+        const logs = [];
+        const host = wsl.createWslHosts({
+          run: async (args) => {
+            if (args[5]?.includes('@@node')) {
+              return { code: 0, stdout: Buffer.from(['@@node', 'v22.16.0', '@@marker', state.marker, '', '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', ''].join('\n'), 'utf8'), stderr: Buffer.alloc(0) };
+            }
+            if (args[5]?.includes('kill ')) { state.alive = false; state.control = ''; }
+            return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+          },
+          spawnDetached: () => { state.alive = true; state.pid = (state.pid ?? 600) + 1; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7540', pid: state.pid }); return { pid: 1 }; },
+          appRoot, manifest, stateDir: blocked, cipher, log: line => logs.push(line), now: () => 0, wait: async () => {},
+        });
+        const first = await host.start('Ubuntu-22.04');
+        t.ok('トークンを保存できなくても、起きたサーバーの URL を返す（理由はログへ）', first.reused === false && /saving the token failed/.test(logs.join('\n')));
+        fs.rmSync(blocked);
+        const second = await host.start('Ubuntu-22.04');
+        const saved = JSON.parse(fs.readFileSync(path.join(blocked, 'wsl-hosts.json'), 'utf8'));
+        t.ok('1 回の保存の失敗で、後の保存が止まらない', second.reused === false && typeof saved.distros?.['Ubuntu-22.04']?.token === 'string');
       }
 
       // 止める・消す

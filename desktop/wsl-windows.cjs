@@ -57,12 +57,42 @@ function createWslWindows(deps) {
   async function open(distro) {
     const name = String(distro ?? '');
     if (!name) throw Object.assign(new Error(t('wsl.unknownDistro')), { code: 'unknown-distro' });
-    const existing = windows.get(name);
-    if (existing && !existing.win.isDestroyed()) { focus(existing.win); return { ok: true }; }
     if (opening.has(name)) return opening.get(name);
+    const existing = windows.get(name);
+    if (existing && !existing.win.isDestroyed()) {
+      focus(existing.win);
+      if (!existing.loadFailed) return { ok: true };
+      // 前の読み込みが失敗した窓は、前に出すだけでなく、サーバーを確かめ直して読み込み直す
+      const again = reconnect(existing).then(() => ({ ok: true })).finally(() => opening.delete(name));
+      opening.set(name, again);
+      return again;
+    }
     const run = createWindow(name).finally(() => opening.delete(name));
     opening.set(name, run);
     return run;
+  }
+
+  /** 読み込む。ほかの移動に取って代わられた（ERR_ABORTED）ものは失敗としない。失敗は entry.loadFailed に残して投げる */
+  async function load(entry, url) {
+    try {
+      await entry.win.loadURL(url);
+      entry.loadFailed = false;
+    } catch (e) {
+      if (e?.code === 'ERR_ABORTED') return;
+      entry.loadFailed = true;
+      throw Object.assign(new Error(String(e?.message ?? e)), { code: 'load-failed' });
+    }
+  }
+
+  /** サーバーを確かめ（止まっていれば hosts.start が起こし直す）、読み込み直す。ポートが変われば信任も差し替える */
+  async function reconnect(entry) {
+    const next = await hosts.start(entry.name);
+    const nextOrigin = originOf(next.url);
+    if (nextOrigin && nextOrigin !== entry.origin) {
+      entry.origin = nextOrigin;
+      trust.update(entry.win, { origin: nextOrigin });
+    }
+    if (!entry.win.isDestroyed?.() && windows.has(entry.name)) await load(entry, next.url);
   }
 
   async function createWindow(distro) {
@@ -89,7 +119,7 @@ function createWslWindows(deps) {
     });
     win.removeMenu();
     trust.register(win, { kind: 'wsl', origin, distro });
-    const entry = { win, name: distro, origin, closing: false,
+    const entry = { win, name: distro, origin, closing: false, loadFailed: false,
       notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }),
       front: watchWindowFront(win, { foreground }) };
     windows.set(distro, entry);
@@ -99,16 +129,7 @@ function createWslWindows(deps) {
       logger: desktopLog,
       startedAt,
       isQuitting: () => Boolean(isQuitting?.() || entry.closing || !windows.has(distro)),
-      reload: async () => {
-        // サーバーが止まっていれば hosts.start が起こし直す（desktop/wsl.cjs）。ポートが変われば信任も差し替える
-        const next = await hosts.start(distro);
-        const nextOrigin = originOf(next.url);
-        if (nextOrigin && nextOrigin !== entry.origin) {
-          entry.origin = nextOrigin;
-          trust.update(win, { origin: nextOrigin });
-        }
-        if (!win.isDestroyed?.() && windows.has(distro)) await win.loadURL(next.url);
-      },
+      reload: () => reconnect(entry),
       onLoopPrompt: loopPrompt,
       onRestart,
       onCrashDumped,
@@ -129,8 +150,10 @@ function createWslWindows(deps) {
     });
     win.on('close', () => { entry.closing = true; });
     win.on('closed', () => { windows.delete(distro); });
-    try { await win.loadURL(started.url); } catch {}
+    // 初めの読み込みが失敗したら、窓は残したまま失敗を返す（設定の区画に理由を出す。もう一度「開く」で読み込み直す）
+    const failed = await load(entry, started.url).then(() => null, e => e);
     if (!win.isDestroyed() && !entry.closing) focus(win);
+    if (failed) { desktopLog?.warn?.(`wsl window ${distro}: the first load failed: ${failed.message}`); throw failed; }
     return { ok: true };
   }
 
@@ -164,10 +187,7 @@ function createWslWindows(deps) {
       const { distro } = trust.check(event, ['wsl']);
       const entry = windows.get(distro);
       if (!entry || entry.win.isDestroyed?.()) return { ok: false, code: 'closed' };
-      const next = await hosts.start(distro).catch(e => { throw e; });
-      const nextOrigin = originOf(next.url);
-      if (nextOrigin && nextOrigin !== entry.origin) { entry.origin = nextOrigin; trust.update(entry.win, { origin: nextOrigin }); }
-      await entry.win.loadURL(next.url);
+      await reconnect(entry);
       return { ok: true };
     });
 

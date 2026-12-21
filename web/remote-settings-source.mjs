@@ -55,8 +55,8 @@ export function createRemoteSettings(options) {
     /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
     pendingShare: /** @type {{ hostId: string, workspace: { id: string, name: string, kind: string } } | null} */ (null),
     /** WSL ホストの区画の状態（desktop/preload.cjs の wsl の口。Windows の配布版の本体の窓だけ） */
-    wsl: /** @type {{ phase: 'loading' | 'ready' | 'unavailable' | 'error', distros: { name: string, nodeOk?: boolean, running?: boolean, installed?: boolean, windowOpen?: boolean }[], opening: string, message: string }} */
-      ({ phase: 'loading', distros: [], opening: '', message: '' }),
+    wsl: /** @type {{ phase: 'loading' | 'ready' | 'unavailable' | 'error', distros: { name: string, awake?: boolean, nodeOk?: boolean | null, running?: boolean, installed?: boolean | null, windowOpen?: boolean }[], opening: string, message: string, listError: string }} */
+      ({ phase: 'loading', distros: [], opening: '', message: '', listError: '' }),
   }));
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
@@ -79,9 +79,10 @@ export function createRemoteSettings(options) {
     try { reply = await wslBridge.list(); }
     catch (error) { reply = { ok: false, message: String(error?.message ?? error) }; }
     if (disposed) return;
-    if (reply?.ok === true) set({ wsl: { phase: 'ready', distros: Array.isArray(reply.distros) ? reply.distros : [], opening: '', message: '' } });
-    else if (reply?.code === 'wsl-unavailable') set({ wsl: { phase: 'unavailable', distros: [], opening: '', message: '' } });
-    else set(({ wsl }) => ({ wsl: { ...wsl, phase: 'error', opening: '', message: wslMessageOf(reply) } }));
+    // 一覧の読み直しは一覧の状態だけを変える。開いている途中（opening）と、開くの失敗の案内（message）はそのまま残す
+    if (reply?.ok === true) set(({ wsl }) => ({ wsl: { ...wsl, phase: 'ready', distros: Array.isArray(reply.distros) ? reply.distros : [], listError: '' } }));
+    else if (reply?.code === 'wsl-unavailable') set(({ wsl }) => ({ wsl: { ...wsl, phase: 'unavailable', distros: [], listError: '' } }));
+    else set(({ wsl }) => ({ wsl: { ...wsl, phase: 'error', listError: wslMessageOf(reply) } }));
   }
   /** WSL のディストロを開く（未準備なら写して起こして窓で開く）。最初は 100 MB 台の写しがあるので長く掛かる */
   async function openWsl(distro) {

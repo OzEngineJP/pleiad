@@ -221,6 +221,37 @@ export default async function (t) {
     }
   }
 
+  // ---- WSL ホストの区画（web/remote-settings-source.mjs）: 一覧の読み直しは、開いている途中と開くの失敗の案内を消さない
+  {
+    const savedWindow = globalThis.window;
+    let finishOpen;
+    const listReplies = [];
+    globalThis.window = { plyDesktop: { wsl: {
+      list: async () => listReplies.shift() ?? { ok: true, distros: [{ name: 'Ubuntu', awake: true }] },
+      open: () => new Promise(resolve => { finishOpen = resolve; }),
+    } } };
+    try {
+      const settings = createRemoteSettings({ request: async () => ({}) });
+      const wsl = () => settings.getSnapshot().wsl;
+      const opening = settings.openWsl('Ubuntu');
+      await settings.refreshWsl();
+      t.ok('開いている途中に一覧を読み直しても、開いている途中の印は消えない（「開く」を押せる形に戻さない）', wsl().opening === 'Ubuntu' && wsl().phase === 'ready');
+      listReplies.push({ ok: true, distros: [{ name: 'Ubuntu', awake: true }] });
+      finishOpen({ ok: false, code: 'start-timeout' });
+      await opening;
+      await settings.refreshWsl();
+      t.ok('開くの失敗の案内は、直後の一覧の読み直しが成功しても残る', wsl().opening === '' && wsl().message !== '' && wsl().phase === 'ready');
+      listReplies.push({ ok: false, code: 'error', message: 'boom' });
+      await settings.refreshWsl();
+      t.ok('一覧の失敗は開くの案内と別に持つ', wsl().phase === 'error' && wsl().listError.includes('boom') && wsl().message !== '');
+      await settings.refreshWsl();
+      t.ok('一覧が読めたら一覧の失敗だけを消す', wsl().phase === 'ready' && wsl().listError === '' && wsl().message !== '');
+      settings.dispose();
+    } finally {
+      globalThis.window = savedWindow;
+    }
+  }
+
   // ---- クラウドのまとまり・openCloud は U-5-1 で撤去済み
   {
     const savedWindow = globalThis.window, savedBody = document.body;
