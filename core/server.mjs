@@ -8045,7 +8045,7 @@ const opsAgents = {
   // 認証はエージェントごとに持ち方が違う。持たないものは supported:false を返す（web はボタンごと隠す）
   authStatus: async (id, probe = false) => {
     const backend = await pickBackend(null, id);
-    const installed = installation(backend.id);
+    const installed = installation(backend.id, { forceProbe: probe });
     // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない）。CLI の有無・ログインと別に出す
     const sdk = backend.sdk ? { sdk: backend.sdk.status() } : {};
     if (!installed.installed) return { backend: backend.id, status: { supported: true, ...installed, ...sdk } };

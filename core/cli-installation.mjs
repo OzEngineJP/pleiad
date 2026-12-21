@@ -471,7 +471,7 @@ function probeFailureState(raw, ok, output, error) {
   return missingExit || missingText ? 'invalid' : 'unverified';
 }
 
-function probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now }) {
+function probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe = false, stopAfterReadable = false }) {
   const cacheFile = path.join(cacheDir, `${id}-cli-versions.json`);
   const entries = [...readCliCache(cacheFile)];
   let cacheChanged = false;
@@ -482,22 +482,23 @@ function probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, pr
     const cached = key ? entries.find((row) => row.key === key) : null;
     if (cached) {
       probed.push({ ...candidate, version: cached.version, prerelease: cached.version.includes('-'), error: null, cached: true, probeState: 'readable' });
+      if (stopAfterReadable) break;
       continue;
     }
     // 何度やっても変わらない失敗（版の字が無い・本体が無いことを告げる）は、このプロセスの間だけ覚える
     const stuckKey = key ? `${cacheFile}\n${key}` : null;
-    const stuck = stuckKey ? cliUnreadable.get(stuckKey) : null;
+    const stuck = !forceProbe && stuckKey ? cliUnreadable.get(stuckKey) : null;
     if (stuck) {
       probed.push({ ...candidate, version: null, prerelease: false, error: stuck.error ?? stuck, cached: true, probeState: 'invalid' });
       continue;
     }
-    const backedOff = stuckKey ? cliProbeBackoff.get(stuckKey) : null;
+    const backedOff = !forceProbe && stuckKey ? cliProbeBackoff.get(stuckKey) : null;
     if (backedOff && now() - backedOff.at < PROBE_RETRY_MS) {
       probed.push({ ...candidate, version: null, prerelease: false, error: backedOff.error, cached: true, probeState: 'unverified' });
       continue;
     }
     let row;
-    if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved', probeState: 'invalid' };
+    if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved', probeState: 'unverified' };
     else {
       const raw = probeVersion(argv[0], argv.slice(1));
       const output = typeof raw === 'string' ? raw : raw?.output;
@@ -519,6 +520,7 @@ function probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, pr
       }
     }
     probed.push(row);
+    if (stopAfterReadable && row.version) break;
   }
   if (cacheChanged) writeCliCache(cacheFile, entries, env);
   return probed;
@@ -529,12 +531,12 @@ function logAutomaticCliSelection(id, result, candidates, log) {
   logCliOnce(id, 'auto', line, log);
 }
 
-export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
+export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now, forceProbe = false } = {}) {
   const pick = pickAgentOf(id);
   if (!pick) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
   const { agent } = pick;
   const candidates = candidateRowsFor(id, { env, platform, home, storeQuery });
-  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now });
+  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe });
   const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
   const usable = stamped.filter((row) => row.version);
   const stable = usable.filter(countsAsStable);
@@ -555,11 +557,11 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
   return result;
 }
 
-function selectFirstCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
+function selectFirstCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now, forceProbe = false } = {}) {
   const agent = agentOf(id);
   if (!agent?.cli) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
   const candidates = candidateRowsFor(id, { env, platform, home, storeQuery });
-  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now });
+  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe, stopAfterReadable: true });
   const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
   const readable = stamped.find((row) => row.version) ?? null;
   const fallback = readable ? null : stamped.find((row) => row.probeState !== 'invalid') ?? null;
@@ -644,7 +646,7 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
-export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, forceProbe = false } = {}) {
   // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
   const cli = agentOf(id)?.cli ?? null;
   const pick = pickAgentOf(id);
@@ -663,15 +665,15 @@ export function cliCommand(id, { env = process.env, platform = process.platform,
   let automaticSelection = null;
   if (!override) {
     automaticSelection = pick
-      ? selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery })
-      : selectFirstCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+      ? selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe })
+      : selectFirstCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe });
     exe = automaticSelection.path;
   } else {
     exe = argv[0] && findExecutable(argv[0], env, platform);
     // 設定で選んだ実行ファイルが無くなったときは止めず、一番新しい安定版（自動）へ戻す。
     // 環境変数の指定は今までどおり null（起動の都合で書いた値を黙って別のものに替えない）
     if (!exe && pick && override === `setting ${prefKey}`) {
-      automaticSelection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+      automaticSelection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe });
       exe = automaticSelection.path;
       logCliOverride(id, `${override} missing; fallback auto`, exe, argv, log);
     } else if (pick && override) logCliOverride(id, override, exe, argv, log);
