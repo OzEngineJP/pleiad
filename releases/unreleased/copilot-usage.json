@@ -1,0 +1,6 @@
+{
+  "section": "エージェント",
+  "items": [
+    "GitHub Copilot の使用枠（Premium requests・チャットの残りとリセット時刻）を使用量の画面に出し、委譲の振り分けも使用枠を見て選べるようになりました。GitHub のログイン（gh auth login）か、環境変数 COPILOT_GITHUB_TOKEN・GH_TOKEN・GITHUB_TOKEN のトークンで読みます。"
+  ]
+}

@@ -47,6 +47,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     handover: true,          // CLI を保持役に載せ、新しいサーバーが付け直す（pleiad-agent-held.mjs。接続先の turn は載せない）
   },
   claude: {
+    usage: true,   // 使用枠: claude-usage.mjs（アカウントごと）
     // server の compactConversation が /compact を発言として送る（compact() は持たない）
     compact: 'prompt',
     // 委譲の子だけ自動圧縮の閾値を下げる窓（runArgs.autoCompactWindow → CLAUDE_CODE_AUTO_COMPACT_WINDOW）を受ける
@@ -94,6 +95,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
   codex: {
+    usage: true,   // 使用枠: app-server の account/rateLimits/read
     compact: true,
     title: true,        // thread/name/set。公式クライアントとタイトルを共有できる
     tag: covered,       // 状態タグは持てない -> sidecar が正本
@@ -140,6 +142,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
   antigravity: {
+    usage: true,   // 使用枠: antigravity.mjs の usage（agy のクォータ）
     title: covered,       // タイトルの口が無い -> sidecar が正本
     tag: covered,         // 状態タグも無い -> sidecar が正本
     fork: covered,        // 分岐の口が無い -> Pleiad の写しで分ける
@@ -193,6 +196,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
   opencode: {
+    usage: true,   // 使用枠: opencode-usage.mjs（Go・ChatGPT・GitHub Copilot の各接続）
     title: true,            // PATCH /session/{id} { title }。OpenCode の TUI と共有する
     tag: covered,           // 状態タグは無い -> Pleiad の控えが正本
     fork: true,             // POST /session/{id}/fork { messageID }（その発言の手前まで写す。発言の id は振り直される）
@@ -232,6 +236,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
   devin: {
+    usage: true,   // 使用枠: GetUserStatus（devin-usage.mjs）
     // ACP の標準にはタイトル・状態タグ・分岐・巻き戻し・子の一覧の口が無い。Pleiad の控えと写しで補う
     title: covered,
     tag: covered,
@@ -278,6 +283,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     hooks: true,                      // 会話限定 --config の hooks。read_config_from で他形式の Hooks を読まない
   },
   copilot: {
+    usage: true,   // 使用枠: GitHub の copilot_internal/user を CLI と同じトークンで読む（copilot-usage.mjs）
     // ACP の標準にはタイトル・状態タグ・分岐・巻き戻し・子の一覧の口が無い。Pleiad の控えと写しで補う
     title: covered,
     tag: covered,
@@ -318,6 +324,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     hooks: impossible('Copilot CLI 1.0.129 の ACP サーバーは会話ごとに Hooks を渡す口を持たず、COPILOT_HOME を差し替えると利用者の設定も分かれる', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
   },
   grok: {
+    usage: true,   // 使用枠: ACP 拡張の _x.ai/billing
     // Grok の ACP 拡張でネイティブ題名と全履歴の分岐を使う。状態タグ・巻き戻しは Pleiad の控えで補う
     title: true,
     tag: covered,

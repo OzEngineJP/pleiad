@@ -592,6 +592,9 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       cache.delete(id);
     },
 
+    /** 口座の使用枠。ACP には流れないので、CLI と同じトークンで GitHub の copilot_internal/user を読む（copilot-usage.mjs） */
+    async usage() { return (await import('./copilot-usage.mjs')).readCopilotUsage(); },
+
     // ---- 認証 ---------------------------------------------------------------
     //
     // ログインは `copilot login`（ブラウザー）。資格情報は Copilot の鍵束か ~/.copilot/config.json、または gh CLI のログイン・

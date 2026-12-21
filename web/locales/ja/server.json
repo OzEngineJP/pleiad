@@ -758,6 +758,9 @@
     }
   },
   "copilot": {
+    "usageNoCredentials": "使用量の取得には、GitHub へのログイン（gh auth login）か、環境変数 COPILOT_GITHUB_TOKEN・GH_TOKEN・GITHUB_TOKEN のトークンが必要です。",
+    "usageFetchFailed": "GitHub Copilot の使用量を取得できませんでした。しばらくしてから更新してください。",
+    "usageUnavailable": "GitHub Copilot の有限の使用枠は返されませんでした。無制限の契約か、従量課金で枠が無い状態です。",
     "description": "ローカルの GitHub Copilot CLI と既存のログインを使う",
     "modes": {
       "askNote": "読む以外の操作を確認する。OS による隔離ではない",
