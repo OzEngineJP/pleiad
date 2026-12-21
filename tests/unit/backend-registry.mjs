@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AGENTS, DEFAULT_AGENT_IDS, agentPresentation } from '../../core/backends/agents.mjs';
-import { cliCommand, installation, INSTALL_URLS, findExecutable } from '../../core/cli-installation.mjs';
+import { cliCommand, installation, INSTALL_URLS, findExecutable, sameExecutablePath } from '../../core/cli-installation.mjs';
 import { ROOT } from '../lib/server.mjs';
 
 export const name = 'backend-registry';
@@ -28,6 +28,42 @@ export default async function (t) {
   }
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-registry-'));
   try {
+    const writeCli = async (dir, name) => {
+      await fs.mkdir(dir, { recursive: true });
+      const file = path.join(dir, process.platform === 'win32' ? `${name}.exe` : name);
+      await fs.writeFile(file, 'x');
+      if (process.platform !== 'win32') await fs.chmod(file, 0o755);
+      return file;
+    };
+    for (const [id, agent] of Object.entries(AGENTS)) {
+      if (!agent.cli) continue;
+      const home = path.join(scratch, `home-${id}`);
+      const shimDir = path.join(scratch, `shim-${id}`);
+      const realDir = path.join(scratch, `real-${id}`);
+      const emptyDir = path.join(scratch, `empty-${id}`);
+      await fs.mkdir(emptyDir, { recursive: true });
+      const shim = await writeCli(shimDir, agent.cli.exe);
+      const real = await writeCli(realDir, agent.cli.exe);
+      const probeVersion = (command) => {
+        if (sameExecutablePath(command, shim)) return { ok: false, exitCode: 127, output: `The ${agent.cli.exe} CLI was not found. Run ${agent.cli.exe} in a terminal to install it.`, error: 'exit 127' };
+        if (sameExecutablePath(command, real)) return { ok: true, output: `${agent.cli.exe} 1.2.3.` };
+        return { ok: false, exitCode: 127, output: 'command not found', error: 'exit 127' };
+      };
+      const envFor = (dirs) => ({
+        PATH: dirs.join(path.delimiter), HOME: home, USERPROFILE: home,
+        LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'appdata'), PLEIAD_DATA: path.join(home, 'data'),
+      });
+      const optionsFor = (dirs, cache) => ({
+        env: envFor(dirs), home, cacheDir: path.join(scratch, `cache-${id}-${cache}`), probeVersion, log: () => {},
+      });
+      const shimOnly = optionsFor([shimDir], 'shim');
+      t.ok(`${id}: 本体が無いことを告げる候補だけなら未インストールとして案内する`,
+        cliCommand(id, shimOnly) === null && installation(id, shimOnly).installed === false);
+      const both = cliCommand(id, optionsFor([shimDir, realDir], 'both'));
+      t.ok(`${id}: 本体が無い候補が PATH の先でも、あとにある本物を選ぶ`, Boolean(both) && sameExecutablePath(both[0], real), JSON.stringify(both));
+      const nothing = optionsFor([emptyDir], 'none');
+      t.ok(`${id}: 候補が無ければ未インストールとして案内する`, cliCommand(id, nothing) === null && installation(id, nothing).installed === false);
+    }
     const winBin = path.join(scratch, 'devin', 'cli', 'bin');
     await fs.mkdir(winBin, { recursive: true });
     await fs.writeFile(path.join(winBin, 'devin.exe'), '');

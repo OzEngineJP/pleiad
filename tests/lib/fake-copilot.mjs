@@ -5,11 +5,13 @@ import readline from 'node:readline';
 
 // Copilot CLI の身代わり。`copilot --acp --stdio`（ACP over stdio）と、認証・版の小さなコマンドだけを真似る（LLM は呼ばない）。
 const argv = process.argv.slice(2);
+const authFile = process.env.FAKE_COPILOT_AUTH_FILE || '';
+const loggedOut = () => process.env.FAKE_COPILOT_AUTH === '0' || process.env.FAKE_COPILOT_LOGGED_OUT === '1' || (authFile && !fs.existsSync(authFile));
 const version = argv.find(v => ['version', '--version'].includes(v));
 if (version) { console.log('GitHub Copilot CLI 1.0.129 (fixture).'); process.exit(0); }
-// ログイン状態の確認（sessions list --remote --json）。FAKE_COPILOT_LOGGED_OUT=1 で未ログイン
+// ログイン状態の確認（sessions list --remote --json）。FAKE_COPILOT_LOGGED_OUT=1、FAKE_COPILOT_AUTH=0、FAKE_COPILOT_AUTH_FILE のファイルが無いときは未ログイン
 if (argv[0] === 'sessions' && argv.includes('--remote')) {
-  if (process.env.FAKE_COPILOT_LOGGED_OUT === '1') {
+  if (loggedOut()) {
     process.stderr.write('copilot: failed to list remote sessions: Not authenticated. Please authenticate first. Run `copilot login` to authenticate.\n');
     process.exit(1);
   }
@@ -144,7 +146,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         result = {}; break;
       case 'authenticate': result = {}; break;
       case 'session/new': {
-        if (process.env.FAKE_COPILOT_AUTH === '0') throw Object.assign(new Error('Authentication required'), { code: -32000 });
+        if (loggedOut()) throw Object.assign(new Error('Authentication required'), { code: -32000 });
         const session = newSession(p);
         sessions.set(session.sessionId, session);
         rememberContext(session.sessionId, p);
