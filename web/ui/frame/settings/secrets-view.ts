@@ -244,7 +244,7 @@ export const nothingToSave = (args: Record<string, unknown>) => Object.keys(args
 
 /** 使い道の使い先を出すときのエージェント名（互換エンドポイントを立てられるエージェント） */
 // backend-allow: 秘密情報の使用先に表示するエージェント名
-export const AGENT_NAME: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', 'pleiad-agent': 'Pleiad Agent' };
+export const AGENT_NAME: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', copilot: 'Copilot CLI', 'pleiad-agent': 'Pleiad Agent' };
 
 export function useLabel(use: ApiUse, t: Translate): string {
   if (use.kind === 'endpoint') return t('apiKeys.uses.endpoint', { agent: AGENT_NAME[use.agent ?? ''] ?? use.agent ?? '', name: use.name ?? '' });

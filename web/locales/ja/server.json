@@ -788,6 +788,7 @@
       "loginRunning": "ログインが既に走っている",
       "alreadyLoggedIn": "すでにログイン済み",
       "runCommand": "このコマンドを端末で実行し、画面の案内に沿って GitHub Copilot にログインしてください。（終わるとここが自動で切り替わります）",
+      "deviceCode": "ブラウザーで {{url}} を開き、コード {{code}} を入力して GitHub Copilot にログインしてください。（終わるとここが自動で切り替わります）",
       "loggedIn": "ログインした",
       "loginTimeout": "端末でのログインが終わらなかった（もう一度お試しください）",
       "logoutExternal": "このログインは Copilot CLI の管理外（gh CLI や環境変数のトークン）なので、Pleiad からは外せません"

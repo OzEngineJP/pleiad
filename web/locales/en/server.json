@@ -789,6 +789,7 @@
     "auth": {
       "account": "GitHub Copilot account",
       "notLoggedIn": "Not signed in to GitHub Copilot CLI (run copilot login in a terminal to sign in)",
+      "deviceCode": "Open {{url}} in a browser and enter the code {{code}} to sign in to GitHub Copilot. (This switches automatically when it finishes)",
       "loginRunning": "Sign-in is already running",
       "alreadyLoggedIn": "Already signed in",
       "runCommand": "Run this command in a terminal and follow its prompts to sign in to GitHub Copilot. (This screen updates automatically when it finishes.)",

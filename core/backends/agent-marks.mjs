@@ -290,7 +290,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     fork: covered,
     forkMessage: covered,
     rewind: covered,
-    subagents: impossible('Copilot CLI 1.0.129 の ACP は子エージェントの会話を一覧・取得する口を公開しない', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    subagents: true,        // ACP は公開しないが、CLI が書く session-state/<id>/events.jsonl の subagent.* から読む（copilot-subagents.mjs）
     liveModel: true,        // session/set_config_option（model）
     liveMode: true,         // session/set_config_option（mode と allow_all）
     liveEffort: true,       // session/set_config_option（reasoning_effort。そのモデルが段を持つとき）
@@ -300,10 +300,10 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     mcpApproval: 'agent',
     login: true,            // 端末で copilot login を案内して待つ
     logout: true,           // ACP の logout（Copilot が管理するログインだけ。gh CLI などのログインは外せないと断られる）
-    accounts: impossible('Copilot CLI 1.0.129 は COPILOT_HOME を分けても gh CLI のログインと OS の鍵束を共有するため、会話ごとにログインを分けられない', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
-    compatEndpoints: impossible('Copilot CLI は公式の GitHub のログインと BYOK の providers.json で接続先を選ぶため、Pleiad の互換の接続先の画面には載せない', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    accounts: 'agent',      // アカウントごとの COPILOT_HOME（storeTokenPlaintext で config.json にトークンを置く）と copilot login --device-code（copilot-accounts.mjs）
+    compatEndpoints: true,  // BYOK の環境変数 COPILOT_PROVIDER_*・COPILOT_MODEL で OpenAI Chat Completions 互換へ接続（endpointEnv）
     compact: true,          // compact() から /compact を送る
-    autoCompactWindow: impossible('Copilot CLI 1.0.129 の ACP configOptions と設定に自動圧縮の閾値が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    autoCompactWindow: 'percent', // COPILOT_BACKGROUND_COMPACTION_THRESHOLD（窓に対する割合）に換算（compactEnv）
     promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨てホームの 1 回）で作る
     // 内部呼出し（Issue #180。core/backends/copilot-internal.mjs）: 呼出しごとの使い捨て COPILOT_HOME と空の作業場所、
     // 全内蔵ツール除外（--excluded-tools）・内蔵 MCP 停止・指示なしで 1 回だけ回す
@@ -321,7 +321,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // ACP の session/new・session/load の mcpServers（type: 'http'）にブラウザー・操作一覧・コンピューター・コンテキスト・シェル・委譲を、
     // CLI の env と指示にブラウザー・秘密情報・可視化を渡す。Pleiad の指示は発言の前に足す（ACP に指示の欄が無い）
     browser: true, plyControl: true, secrets: true, visualize: true,
-    hooks: impossible('Copilot CLI 1.0.129 の ACP サーバーは会話ごとに Hooks を渡す口を持たず、COPILOT_HOME を差し替えると利用者の設定も分かれる', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    hooks: todo('#1547'),   // --plugin-dir の hooks/hooks.json が ACP の会話で動くことは実機で確認済み（1.0.129）。変換と二重実行の扱いが大きいので別 Issue
   },
   grok: {
     usage: true,   // 使用枠: ACP 拡張の _x.ai/billing
