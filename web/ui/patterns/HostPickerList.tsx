@@ -222,6 +222,8 @@ export function HostPickerList({
                   onChange={() => {
                     onSelectMain?.(item.id);
                     if (childSet.has(item.id)) onToggleChildHost?.(item.id, false);
+                    // WSL のディストロは選ぶと起動する。一覧を閉じて 1 行（フォーカスもそこ）へ戻し、下のフォルダーの欄で起動の待ちとフォルダーを見せる
+                    if (item.kind === 'wsl') setOpen(false, true);
                   }} />
                 {caption}
               </label>

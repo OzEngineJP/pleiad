@@ -200,6 +200,8 @@ test('choosing a WSL distro as the main host closes the host list and goes back 
   expect(mainHost).toHaveBeenCalledWith('ubuntu');
   expect(screen.queryByRole('button', { name: 'ホストの一覧を閉じる' })).toBeNull();
   expect(pop.querySelector('.host-picker')).toBeTruthy();
+  // フォーカスは面の外へ落とさず、ホストの 1 行へ戻す（Esc が面に届く）
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: /ホスト.*この PC/ }));
 });
 
 test('choosing a non-WSL main host keeps the host list open', () => {

@@ -276,7 +276,8 @@ export function wireHosts({ protocolVersion }) {
     await settled(waitMs);
     // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
     // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
-    if (connection.state === 'cloud-stopped' && connection.wsl === true) {
+    // 起こして失敗したばかり（一覧に失敗が残っている）なら、開くたびに起こし直さない。やり直しは人が［もう一度］で選ぶ
+    if (connection.state === 'cloud-stopped' && connection.wsl === true && !app.wslHosts?.hosts()?.[hostId]?.failure) {
       void connection.wake().catch(() => {});
       await settled(Math.max(waitMs, WSL_OPEN_WAIT_MS));
     }
