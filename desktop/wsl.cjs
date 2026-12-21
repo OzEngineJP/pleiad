@@ -164,12 +164,36 @@ async function* tarChunks(entries, { readFile = fsp.readFile } = {}) {
 
 // ── ホストの操作 ──────────────────────────────────────────────
 
-/** ディストロの中の状態を 1 回の wsl.exe で読むスクリプト。@@ の行で区切る */
-function inspectScript(key) {
+/**
+ * 利用者のターミナルと同じ PATH と Node を探すシェルの断片。PATH を差し替え、Node の絶対パスを PLEIAD_NODE に置く（無ければ空）。
+ * wsl.exe から走らせる `bash -lc` は対話でないので、nvm・fnm・volta などを ~/.bashrc（Ubuntu の既定では対話でなければ冒頭で抜ける）や
+ * ~/.zshrc で読み込む人の Node が見えない。VS Code の Remote-WSL と同じく、利用者のログインシェルを対話で 1 回起こして PATH を写す。
+ *   - ログインシェルが bash・zsh 以外（fish など）なら bash で読む
+ *   - Windows の PATH（/mnt/c/…）の node は使わない（Windows の Node を WSL のサーバーにしない）
+ *   - それでも無ければ nvm の既定の置き場の一番新しい版
+ */
+function nodeResolveScript() {
+  return [
+    'pleiad_sh=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)',
+    'case "$pleiad_sh" in */bash|*/zsh) ;; *) pleiad_sh=bash;; esac',
+    `pleiad_path=$("$pleiad_sh" -lic 'printf "\n@@path=%s\n" "$PATH"' 2>/dev/null </dev/null | sed -n 's/^@@path=//p' | tail -n 1)`,
+    '[ -n "$pleiad_path" ] && PATH="$pleiad_path" && export PATH',
+    'PLEIAD_NODE=$(command -v node 2>/dev/null)',
+    'case "$PLEIAD_NODE" in /mnt/*|"") PLEIAD_NODE=$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -V | tail -n 1);; esac',
+    'if [ -n "$PLEIAD_NODE" ]; then PATH="$(dirname "$PLEIAD_NODE"):$PATH"; export PATH; fi',
+  ].join('\n');
+}
+
+/**
+ * ディストロの中の状態を 1 回の wsl.exe で読むスクリプト。@@ の行で区切る。
+ * withNode が偽なら Node を探さない（起動・停止の待ちで繰り返し読むときは、対話のシェルを毎回起こさない）
+ */
+function inspectScript(key, { withNode = true } = {}) {
   const dir = `$HOME/${WSL_HOST_DIR}/${key}`;
   return [
+    ...(withNode ? [nodeResolveScript()] : []),
     'echo "@@node"',
-    'node --version 2>/dev/null || true',
+    ...(withNode ? ['[ -n "$PLEIAD_NODE" ] && "$PLEIAD_NODE" --version 2>/dev/null || true'] : []),
     'echo "@@marker"',
     `cat "${dir}/${MARKER_FILE}" 2>/dev/null || true`,
     'echo "@@control"',
@@ -256,8 +280,8 @@ function createWslHosts(deps) {
   };
 
   // ── 読む ──
-  async function inspect(distro) {
-    const r = await run(['-d', distro, '-e', 'bash', '-lc', inspectScript(key)]);
+  async function inspect(distro, { withNode = true } = {}) {
+    const r = await run(['-d', distro, '-e', 'bash', '-lc', inspectScript(key, { withNode })]);
     if (r.code !== 0) throw Object.assign(new Error(`wsl.exe exited with ${r.code}`), { code: 'wsl-failed', stderr: r.stderr?.toString?.() ?? '' });
     return parseInspect(r.stdout);
   }
@@ -339,13 +363,18 @@ function createWslHosts(deps) {
     // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（スクリプトに埋め込むので形を限る）
     const token = /^[0-9a-f]{32}$/.test(String(saved.token)) ? saved.token : tokenText();
     const port = saved.port ?? DEFAULT_PORT;
-    const script = `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} node "$HOME/${dirRel}/${SERVER_ENTRY}"`;
+    // Node と PATH は利用者のターミナルと同じものにする（エージェントの CLI も、その PATH で探す）
+    const script = [
+      nodeResolveScript(),
+      '[ -n "$PLEIAD_NODE" ] || exit 127',
+      `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
+    ].join('\n');
     const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script]);
     log(`wsl host ${distro}: starting (wsl pid ${child.pid})`);
     // 起動の待ち: control.json が新しい pid・origin を書くまで。起動の速さは拾うもの（ターン・MCP）で変わるので長めに待つ
     const deadline = now() + START_TIMEOUT_MS;
     for (;;) {
-      const info = await inspect(distro).catch(() => null);
+      const info = await inspect(distro, { withNode: false }).catch(() => null);
       if (info?.control?.origin && info.alivePid && info.alivePid !== oldPid) {
         // 保存に失敗しても、起きたサーバーの窓は開く（次に開くときはトークンが分からないので、止めて起こし直す）
         await updateState(s => ({ ...s, [distro]: { token, port } })).catch(e => log(`wsl host ${distro}: saving the token failed: ${e.message}`));
@@ -357,12 +386,12 @@ function createWslHosts(deps) {
   }
 
   async function stopDistro(distro) {
-    const info = await inspect(distro).catch(() => null);
+    const info = await inspect(distro, { withNode: false }).catch(() => null);
     if (!info?.alivePid) return { stopped: true, wasRunning: false };
     await run(['-d', distro, '-e', 'bash', '-lc', `kill ${info.alivePid}`]).catch(e => log(`wsl stop failed: ${e.message}`));
     const deadline = now() + STOP_TIMEOUT_MS;
     while (now() < deadline) {
-      const next = await inspect(distro).catch(() => null);
+      const next = await inspect(distro, { withNode: false }).catch(() => null);
       if (!next?.alivePid) break;
       await wait(POLL_MS);   // wait: プロセスの終わりを、ポーリングで拾う待ち
     }
@@ -430,5 +459,5 @@ module.exports = {
   MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT,
   isWslServerFile, wslServerFiles, versionKeyOf,
   decodeWslText, parseDistroList, parseNameList, parseNodeVersion, nodeVersionOk,
-  tarHeader, tarChunks, inspectScript, parseInspect, createWslHosts, createWslRunner,
+  tarHeader, tarChunks, nodeResolveScript, inspectScript, parseInspect, createWslHosts, createWslRunner,
 };

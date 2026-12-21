@@ -137,6 +137,24 @@ export default async function (t) {
       t.ok('何も無ければ null・null', dead.node === null && dead.installed === null && dead.control === null && dead.alivePid === null);
     }
 
+    // ---- Node の探し方: wsl.exe の `bash -lc` は対話でないので、~/.bashrc の後半（nvm など）で足す PATH を、対話のログインシェルから写す
+    //      本物の bash で走らせる（Windows の Git Bash は WSL と別物なので省く）
+    if (process.platform !== 'win32') {
+      const home = path.join(tmp, 'home');
+      const custom = path.join(home, 'custom', 'bin');
+      fs.mkdirSync(custom, { recursive: true });
+      fs.writeFileSync(path.join(custom, 'node'), '#!/bin/sh\necho v24.22.0\n', { mode: 0o755 });
+      // Ubuntu の既定の ~/.bashrc と同じく、対話でなければ冒頭で抜ける。挨拶の出力も混ぜる
+      fs.writeFileSync(path.join(home, '.bashrc'), `case $- in *i*) ;; *) return;; esac\necho "welcome"\nexport PATH="${custom}:$PATH"\n`);
+      fs.writeFileSync(path.join(home, '.bash_profile'), '[ -f ~/.bashrc ] && . ~/.bashrc\n');
+      const r = spawnSync('bash', ['-lc', wsl.inspectScript('k')], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' }, timeout: 30_000 });
+      const info = wsl.parseInspect(r.stdout);
+      t.ok('~/.bashrc の後半で PATH に足す Node（nvm など）を、対話でない bash -lc からも見つける', info.node?.major === 24 && info.node?.minor === 22, r.stdout + r.stderr);
+      const plain = spawnSync('bash', ['-lc', wsl.inspectScript('k', { withNode: false })], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' }, timeout: 30_000 });
+      t.ok('起動・停止の待ちの読み取りは Node を探さない（対話のシェルを毎回起こさない）', wsl.parseInspect(plain.stdout).node === null && !wsl.inspectScript('k', { withNode: false }).includes('-lic'));
+    }
+    t.ok('Windows の PATH（/mnt/…）の node は使わない', wsl.nodeResolveScript().includes('/mnt/*|""'));
+
     // ---- ホストの操作（runner は身代わり）
     {
       const cipher = { encrypt: async v => `enc:${Buffer.from(String(v)).toString('base64')}`, decrypt: async v => Buffer.from(String(v).slice(4), 'base64').toString() };
@@ -250,10 +268,12 @@ export default async function (t) {
           };
         const patched = wsl.createWslHosts({
           run: patchedRun,
-          spawnDetached: () => { calls.push('spawn'); state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
+          spawnDetached: args => { calls.push('spawn'); state.spawnScript = args.at(-1); state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
           appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
         });
         const started = await patched.start('Ubuntu-22.04');
+        t.ok('サーバーは利用者のターミナルと同じ PATH で探した Node で起こす（見つからなければ起こさない）', state.spawnScript.includes(wsl.nodeResolveScript())
+          && state.spawnScript.includes('[ -n "$PLEIAD_NODE" ] || exit 127') && /exec env PLEIAD_PORT=\d+ PLEIAD_TOKEN=[0-9a-f]{32} "\$PLEIAD_NODE" /.test(state.spawnScript));
         t.ok('未準備のディストロは、先に今の版の木を写してから起こす', started.installed === true && calls.join(',') === 'install,spawn');
         t.ok('起こしたら control.json の origin と渡したトークンで URL を返す', started.reused === false
           && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token));
