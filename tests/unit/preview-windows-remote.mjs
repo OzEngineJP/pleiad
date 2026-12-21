@@ -280,14 +280,14 @@ export default async function(t) {
     t.ok('view のページの頼みはそのタブを開いたつなぎ先の画面へ。返事は view、メニューは窓、選択はその画面へ', true);
   }
 
-  // ---- 右パネルへ戻す: ⋮ と窓を閉じたとき、そのタブを開いたつなぎ先の画面へ ----
+  // ---- 右パネルへ戻す: ⋮ はそのタブを開いたつなぎ先の画面へ。窓を閉じたときは戻さない ----
   {
     const s = setup();
     const r1 = s.addRemote('h1');
     const id = await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }, { url: `http://abc.localhost:${HOSTS.h1.isolated}/f/${KEY}/x.html`, title: 'x', sessionId: 's1' }], pinned: true });
     const entry = s.manager.entries.get(id);
     s.boot(entry);
-    const [fileTab, htmlTab] = entry.tabs;
+    const [fileTab] = entry.tabs;
     // view の中で同じ origin の別のファイルへ移っていたら、今の所を戻す
     entry.views.get(fileTab.id).webContents.url = page('h1', 'file', 's1', 'b.md');
     s.fire(entry.win, 'pleiad:preview-to-panel', fileTab.id);
@@ -296,14 +296,14 @@ export default async function(t) {
     assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').length, 0, '手元の主の画面へは戻さない');
     assert.ok(r1.focused > 0, '戻した画面を前に出す');
     entry.win.close();
-    assert.deepEqual(s.sentOf(r1, 'pleiad:preview-receive').at(-1), { url: htmlTab.url, title: 'x', sessionId: 's1', kind: null }, '窓を閉じたら残りのタブも戻す');
+    assert.equal(s.sentOf(r1, 'pleiad:preview-receive').length, 1, '窓を閉じても残りのタブは右パネルへ戻さない');
     assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').length, 0);
     // アプリを終えるときは戻さない
     const other = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1', 'file', 's1', 'c.md') }], pinned: true }));
     const n = s.sentOf(r1, 'pleiad:preview-receive').length;
     s.manager.closeAll();
     assert.equal(other.win.destroyed, true); assert.equal(s.sentOf(r1, 'pleiad:preview-receive').length, n, 'アプリを終えるときは戻さない');
-    t.ok('⋮ と窓を閉じたときは、そのタブを開いたつなぎ先の画面の右パネルへ戻す', true);
+    t.ok('⋮「右パネルに入れる」はそのタブを開いたつなぎ先の画面へ戻し、窓を閉じたときは戻さない', true);
   }
 
   // ---- drag: つなぎ先の右パネルから外へ・窓どうし・右パネルへ落としたとき ----
