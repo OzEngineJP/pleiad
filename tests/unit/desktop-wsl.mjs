@@ -144,4 +144,30 @@ export default async function (t) {
       try { await h3.get('pleiad:wsl-stop')({}, 'Ubuntu'); return false; } catch { return true; }
     })());
   }
+
+  // Node の判定を探し直す条件（止まったディストロの古い判定では探し直さない・読めなかったのは「Node が無い」にしない）
+  {
+    const hosts = fakeHosts([
+      { name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: true, installed: true, running: false },
+      { name: 'Debian', hostId: ID_B, awake: true, nodeOk: true, installed: true, running: false },
+    ]);
+    let clock = 0;
+    const c = createWslConnections({ hosts, now: () => clock });
+    await c.list();
+    // Debian を止めて 11 分たつ: Ubuntu の判定も古いので 1 回は探し直すが、その後は止まった Debian の古い判定では探し直さない
+    hosts.state.rows = hosts.state.rows.map(r => r.name === 'Debian' ? { ...r, awake: false, nodeOk: null } : r);
+    clock = 11 * 60_000;
+    await c.list();
+    const before = hosts.calls.filter(([k, withNode]) => k === 'list' && withNode === true).length;
+    await c.list();
+    await c.list();
+    const after = hosts.calls.filter(([k, withNode]) => k === 'list' && withNode === true).length;
+    t.ok('止まったディストロの古い判定だけでは、動いているディストロの Node を探し直さない', before === 2 && after === 2, JSON.stringify(hosts.calls));
+
+    // 中を読めなかった（nodeOk: null）: 「Node が足りない」にせず、選べる停止中のままにする
+    const unread = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: null, installed: null, running: false }]);
+    const u = createWslConnections({ hosts: unread });
+    const rows = await u.list();
+    t.ok('中を読めなかったディストロは needNode にしない（停止中で選べる）', rows[0].state === 'stopped' && rows[0].nodeOk === null);
+  }
 }

@@ -48,8 +48,8 @@ function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = 
   function list() {
     if (listing) return listing;
     listing = (async () => {
-      const stale = rows.length === 0 || [...nodeChecks.values()].some(c => now() - c.at > NODE_CHECK_TTL_MS)
-        || rows.some(row => row.awake && !nodeChecks.has(row.name));
+      // 探し直すのは、動いているディストロの判定が無い・古いときだけ（止まったディストロの古い判定では、ほかを探し直さない）
+      const stale = rows.length === 0 || rows.some(row => row.awake && (!nodeChecks.has(row.name) || now() - nodeChecks.get(row.name).at > NODE_CHECK_TTL_MS));
       const next = await hosts.listDistros({ withNode: stale });
       for (const row of next) {
         if (stale && row.awake) nodeChecks.set(row.name, { at: now(), node: row.node, nodeOk: row.nodeOk });

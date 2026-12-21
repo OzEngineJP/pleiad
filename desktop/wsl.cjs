@@ -339,8 +339,9 @@ function createWslHosts(deps) {
         ...base,
         ...(hostId ? { hostId } : {}),
         awake: true,
-        node: withNode ? info?.node ?? null : null,
-        nodeOk: withNode ? nodeVersionOk(info?.node) : null,
+        // 中を読めなかった（時間切れなど）ときは、Node が無いと言わず分からない（null）にする
+        node: withNode && info ? info.node ?? null : null,
+        nodeOk: withNode && info ? nodeVersionOk(info.node) : null,
         installed: info?.installed?.buildHash === manifest.buildHash,
         running: Boolean(info?.alivePid),
       };
@@ -371,7 +372,8 @@ function createWslHosts(deps) {
   // ── 写す ──
   /** サーバーの木を tar で写す。版が同じ印があれば何もしない。戻り値 { installed: boolean, alreadyInstalled: boolean } */
   async function install(distro) {
-    const info = await inspect(distro);
+    // 写したかは印だけで分かる。Node の判定は start が済ませている（対話のシェルをもう一度起こさない）
+    const info = await inspect(distro, { withNode: false });
     if (info.installed?.buildHash === manifest.buildHash) return { installed: true, alreadyInstalled: true };
     const files = wslServerFiles(manifest);
     if (!files.length) throw Object.assign(new Error('no server files in the manifest'), { code: 'manifest-missing' });

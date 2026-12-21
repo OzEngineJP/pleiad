@@ -408,7 +408,10 @@ export default async function (t) {
         const run = async (args, opts = {}) => {
           if (args[0] === '-l' && args[1] === '--running') return { code: 0, stdout: utf16(state.awake.join('\r\n') + '\r\n'), stderr: Buffer.alloc(0) };
           if (args[0] === '-l') return { code: 0, stdout: utf16('  NAME      STATE     VERSION\n* Ubuntu-22.04    Running   2\n  Debian    Stopped   2\n'), stderr: Buffer.alloc(0) };
-          if (args[5]?.includes('@@node')) return { code: 0, stdout: inspectOut(), stderr: Buffer.alloc(0) };
+          if (args[5]?.includes('@@node')) {
+            if (args[5].includes('-lic') && state.counting) state.nodeProbes = (state.nodeProbes ?? 0) + 1;
+            return { code: 0, stdout: inspectOut(), stderr: Buffer.alloc(0) };
+          }
           if (args[5]?.includes('tar -xf')) { for await (const _ of opts.input) { /* 読み切る */ } state.marker = JSON.stringify({ schema: 1, buildHash: manifest.buildHash }); }
           if (args[5]?.startsWith('kill ')) { state.alive = false; state.control = ''; }
           return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
@@ -434,12 +437,15 @@ export default async function (t) {
           && idOf(first, 'Ubuntu-22.04') !== idOf(first, 'Debian'));
         t.ok('ホスト ID は覚えて、次の一覧でも同じ', idOf(second, 'Ubuntu-22.04') === idOf(first, 'Ubuntu-22.04') && idOf(second, 'Debian') === idOf(first, 'Debian'));
         t.ok('Node を探さない一覧は、Node の判定を null で返す', second.find(r => r.name === 'Ubuntu-22.04')?.nodeOk === null);
+        state.counting = true;
         const started = await host.start('Ubuntu-22.04', { onPhase: p => phases.push(p) });
+        state.counting = false;
         t.ok('起こす前に、中のサーバーの own-host-id が無ければ覚えた ID を書く（あれば触らない）', state.spawnScript.includes(`printf '%s\\n' ${idOf(first, 'Ubuntu-22.04')}`)
           && state.spawnScript.includes('[ -s "$HOME/.pleiad/own-host-id" ] ||') && started.hostId === idOf(first, 'Ubuntu-22.04'));
         t.ok('ポートは Windows の 127.0.0.1 で空いているものを選び、Windows の Pleiad の既定（7420）を避ける', picked[0] === wsl.DEFAULT_PORT && wsl.DEFAULT_PORT !== 7420
           && state.spawnScript.includes('PLEIAD_PORT=7531 '));
         t.ok('写し始め・起こし始めを知らせる', phases.join(',') === 'copying,starting');
+        t.ok('写す前の確かめでは Node を探さない（対話のシェルを起こすのは start の最初の 1 回だけ）', state.nodeProbes === 1, String(state.nodeProbes));
 
         // 前から WSL で Pleiad を使っていた: 中の own-host-id に合わせる
         const other = 'b'.repeat(26);

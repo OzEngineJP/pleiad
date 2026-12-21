@@ -261,14 +261,8 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
-    // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
-    // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
-    if (connection.state === 'cloud-stopped' && connection.wsl === true) {
-      void connection.wake().catch(() => {});
-      waitMs = Math.max(waitMs, WSL_OPEN_WAIT_MS);
-    }
-    if (connection.state !== 'connecting') return;
-    await new Promise(resolve => {
+    const settled = limitMs => new Promise(resolve => {
+      if (connection.state !== 'connecting') { resolve(); return; }
       let timer = 0;
       const off = connection.onState(next => {
         if (next === 'connecting') return;
@@ -276,8 +270,16 @@ export function wireHosts({ protocolVersion }) {
         off();
         resolve();
       });
-      timer = setTimeout(() => { off(); resolve(); }, waitMs); // wait: timeout while connecting to remote host
+      timer = setTimeout(() => { off(); resolve(); }, limitMs); // wait: timeout while connecting to remote host
     });
+    // 初めて張る口は connecting から始まり、止まっていれば後から cloud-stopped に落ち着く。先にそこまで待つ
+    await settled(waitMs);
+    // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
+    // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
+    if (connection.state === 'cloud-stopped' && connection.wsl === true) {
+      void connection.wake().catch(() => {});
+      await settled(Math.max(waitMs, WSL_OPEN_WAIT_MS));
+    }
   };
   app.requestHost = app.hostRouter.requestHost;
   // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
