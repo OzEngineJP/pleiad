@@ -177,11 +177,8 @@ function createPreviewWindows(deps) {
       stopMerge(entry);
       cancel(entry.showTimer);
       // AI のブラウザーのタブは会話に 1 つ。窓を閉じたら、開いた画面の右パネルへ戻す（閉じると見られなくなるので。アプリを終えるときは戻さない）
-      // つなぎ先の画面のタブも、開いたつなぎ先の画面の右パネルへ戻す（その画面の前には出さない）
-      if (!closing) for (const tab of entry.tabs) {
-        if (tab.kind === 'chrome') returnChrome(tab);
-        else sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', receiveOf(entry, tab));
-      }
+      // ファイル・HTML・可視化のタブは、窓を閉じたら右パネルへ戻さない（戻すのは ⋮「右パネルに入れる」と drag だけ）
+      if (!closing) for (const tab of entry.tabs) if (tab.kind === 'chrome') returnChrome(tab);
       for (const v of entry.views.values()) closeView(v);
       entries.delete(id);
       const i = order.indexOf(id); if (i >= 0) order.splice(i, 1);
