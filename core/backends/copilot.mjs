@@ -119,6 +119,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
   const scopedBackends = new Map();
   const cache = new Map(), rows = new Map(), active = new Map(), queues = new Map();
   const contextWindows = new Map();   // モデル（と接続先）ごとに、直近のターンで見えた窓（usage_update の size）
+  const sessionModels = new Map();   // 公式の会話ごとに ACP が返した直近のモデル
   const historyCloses = createAcpCloseTracker({ label: 'copilot' });
   const metadataQueue = Symbol('metadata');
   function remember(id, mapper) {
@@ -406,17 +407,10 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
           // 委譲の子の自動圧縮の閾値（トークン数）→ 窓に対する割合。窓が分からない（初回で、接続先も宣言していない）ターンは何も渡さない
           // 再起動の直後は contextWindows が空なので、会話に保存した窓（前のターンの終わりに測ったもの）を、同じモデル・接続先のときだけ使う
           const saved = args.savedContextWindow;
+          // 公式の既定が再起動中に変わっていても、保存したモデルを頼るのは最初の再開だけ。
           resolvedModel = args.endpoint ? extraEnv.COPILOT_MODEL : model;
-          // 圧縮率は起動時に必要。公式でモデル未指定の再開時だけ、保存値を使う前に ACP で今のモデルを確かめる。
-          if (!adopt && !args.endpoint && !model && sessionId && args.autoCompactThreshold && saved?.model && !saved.endpoint) {
-            await historyCloses.wait(sessionId);
-            const probe = await openClient(cwd, [], { onUpdate: () => {} }).catch(() => null);
-            if (probe) try {
-              const state = await probe.call('session/load', { sessionId, cwd, mcpServers: [] });
-              resolvedModel = currentModel(state);
-            } catch { /* 確認できなければ CLI の既定に任せる */ }
-            finally { await probe.close().catch(() => {}); }
-            check();
+          if (!args.endpoint && !model && sessionId) {
+            resolvedModel = sessionModels.get(sessionId) ?? (saved?.endpoint ? '' : saved?.model ?? '');
           }
           const savedTokens = resolvedModel && saved?.model === resolvedModel && (saved.endpoint ?? '') === (args.endpoint?.id ?? '') && Number.isFinite(saved.windowTokens) && saved.windowTokens > 0 ? saved.windowTokens : undefined;
           const windowTokens = args.endpoint?.options?.contextTokens ?? (resolvedModel ? contextWindows.get(windowKey()) : undefined) ?? savedTokens;
@@ -521,7 +515,10 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
             remember(sessionId, mapper); active.set(sessionId, client);
             check();
             state = await applySelection(client, sessionId, state, model, effort);
-            if (!args.endpoint) resolvedModel = currentModel(state) || model;
+            if (!args.endpoint) {
+              resolvedModel = currentModel(state) || model;
+              if (resolvedModel) sessionModels.set(sessionId, resolvedModel);
+            }
             await applyMode(client, sessionId, state, args.mode || 'ask');
             check();
             const browserInstructions = args.browserEnv && modes()[args.mode || 'ask']?.scope === 'readonly'

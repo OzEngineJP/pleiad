@@ -409,10 +409,22 @@ export default async function (t) {
     const thresholds = of('session/new', mark).map(c => c.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
     t.ok('同じ接続先でも既定モデルが替われば保存した窓もメモリの窓も使わない',
       thresholds.length === 3 && thresholds[0] === '0.25' && thresholds.slice(1).every(v => v === undefined));
-    mark = calls.length;
-    await restartedTurn({ sessionId: official.sessionId, savedContextWindow: measured[1], autoCompactThreshold: 32000 });
-    t.ok('公式のモデル未指定の再開では ACP が返すモデルと保存した窓を照合する',
-      of('session/prompt', mark).at(-1)?.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25');
+    // 再起動中に公式の既定が変わった場合。保存値を同じままにして、次から実測を優先することを確かめる。
+    sessions.get(official.sessionId).model = MODELS[1].id;
+    const resumeOfficial = async () => {
+      const start = calls.length;
+      await restartedTurn({ sessionId: official.sessionId, savedContextWindow: measured[1], autoCompactThreshold: 32000 });
+      return { created: of('session/new', start).length, loaded: of('session/load', start).length,
+        threshold: of('session/prompt', start).at(-1)?.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD };
+    };
+    usageSize = 256000;
+    const initial = await resumeOfficial();
+    usageSize = 0;
+    t.ok('公式のモデル未指定の再開で確認用の CLI を起動せず、保存した窓で閾値を渡す',
+      initial.created === 0 && initial.loaded === 1 && initial.threshold === '0.25', JSON.stringify(initial));
+    const following = await resumeOfficial();
+    t.ok('次のターンも読み込みは1回で、この会話で実際に使ったモデルの窓を優先する',
+      following.created === 0 && following.loaded === 1 && following.threshold === '0.125', JSON.stringify(following));
 
     // 8e. 子エージェント: ACP は子を公開しないので、CLI が書く events.jsonl の subagent.* から読む
     const parentId = 'copilot-fixture-subagents';
