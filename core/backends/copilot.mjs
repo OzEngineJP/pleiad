@@ -88,6 +88,18 @@ export function endpointEnv(endpoint, model = '') {
 }
 
 /**
+ * 接続先の環境変数を、起動する環境へ重ねる。接続先を使う起動では、引き継いだ COPILOT_PROVIDER_*・COPILOT_MODEL を先にすべて外す
+ * （別のサービスの COPILOT_PROVIDER_API_KEY が、鍵の無い接続先へ送られないように）。接続先が無ければ重ねるだけ
+ */
+export function mergeEndpointEnv(env, extra) {
+  const merged = { ...env };
+  if (extra && Object.hasOwn(extra, 'COPILOT_PROVIDER_BASE_URL')) {
+    for (const key of Object.keys(merged)) if (key.startsWith('COPILOT_PROVIDER_') || key === 'COPILOT_MODEL') delete merged[key];
+  }
+  return Object.assign(merged, extra ?? {});
+}
+
+/**
  * 自動圧縮の閾値（トークン数）を窓に対する割合にして渡す（COPILOT_BACKGROUND_COMPACTION_THRESHOLD。割合・既定 0.8。1.0.129）。
  * 窓が分からない・閾値が窓以上（0.95 の COPILOT_BUFFER_EXHAUSTION_THRESHOLD と並ぶ）なら何も渡さず、CLI の既定に任せる
  */
@@ -131,7 +143,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
   };
   async function openClient(cwd, args = [], handlers = {}, extraEnv = null, { held = null, adopt = null } = {}) {
     const Client = Acp ?? (await import('./copilot-acp.mjs')).CopilotAcp;
-    const client = new Client({ command: argv(), args, cwd: path.resolve(cwd), env: { ...envForScope(), ...(extraEnv ?? {}) }, ...handlers, held, adopt,
+    const client = new Client({ command: argv(), args, cwd: path.resolve(cwd), env: mergeEndpointEnv(envForScope(), extraEnv), ...handlers, held, adopt,
       onRequest: handlers.onRequest ?? denyPermission });
     try { await client.start(); return client; } catch (error) { await client.close().catch(() => {}); throw error; }
   }
@@ -574,12 +586,16 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
      * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。
      * 呼出しごとの使い捨ての COPILOT_HOME と空の作業場所で、全内蔵ツールを --excluded-tools で外して回す（copilot-internal.mjs）。
      */
-    async internalTurn({ prompt, model, effort, signal } = {}) {
+    async internalTurn({ prompt, model, effort, signal, endpoint = null } = {}) {
       if (signal?.aborted) return null;
+      // 互換の接続先の会話の内部呼出しは、接続先の環境変数で回す。使えない接続先は、何も起動・送信せずに止める（公式へ落とさない）。
+      // モデルは接続先の main（COPILOT_MODEL）で決まるので、公式のモデル・思考の深さは選ばない
+      const viaEndpoint = endpoint ? endpointEnv(endpoint) : null;
       await sweepInternal();
-      const targetModel = typeof model === 'string' && model ? model : '';
-      const targetEffort = typeof effort === 'string' && effort ? effort : '';
+      const targetModel = !viaEndpoint && typeof model === 'string' && model ? model : '';
+      const targetEffort = !viaEndpoint && typeof effort === 'string' && effort ? effort : '';
       const prepared = await prepareCopilotInternalHome({ sourceHome: homeDir(), baseEnv: baseEnv() });
+      if (viaEndpoint) prepared.env = mergeEndpointEnv(prepared.env, viaEndpoint);
       let client = null, sessionId = null, text = '', usage = null, fatal = null, aborted = false, graceTimer = null;
       const cancel = () => {
         aborted = true;
@@ -634,8 +650,8 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
         await removeHome(prepared.home);
       }
     },
-    async suggestNext({ prompt, signal } = {}) {
-      const out = await api.internalTurn({ prompt, signal });
+    async suggestNext({ prompt, endpoint = null, signal } = {}) {
+      const out = await api.internalTurn({ prompt, endpoint, signal });
       return out?.aborted ? null : (out?.text ?? null);
     },
     async setModelLive(handle, model) {

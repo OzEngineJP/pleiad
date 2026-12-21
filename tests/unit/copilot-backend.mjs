@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createCopilotBackend, compactEnv } from '../../core/backends/copilot.mjs';
+import { createCopilotBackend, compactEnv, mergeEndpointEnv } from '../../core/backends/copilot.mjs';
 import { createCopilotMapper } from '../../core/backends/copilot-normalize.mjs';
 import { COPILOT_INTERNAL_EXCLUDED_TOOLS, prepareCopilotInternalHome, removeHome } from '../../core/backends/copilot-internal.mjs';
 
@@ -302,6 +302,59 @@ export default async function (t) {
     mark = calls.length;
     await turn({ cwd, prompt: 'official', mode: 'ask' });
     t.ok('endpoint の無い会話には BYOK の変数を渡さない', !Object.keys(of('session/new', mark)[0].env).some(k => k.startsWith('COPILOT_PROVIDER_')) && of('session/new', mark)[0].env.COPILOT_MODEL === process.env.COPILOT_MODEL);
+
+    // 8c-2. 内部呼出し（題・次の発言の候補）も、会話で選んだ接続先へ送る。使えない接続先は何も起動せず止める（公式の Copilot へ落とさない）
+    const savedInternalHome = process.env.PLEIAD_COPILOT_INTERNAL_HOME, savedProviderKey = process.env.COPILOT_PROVIDER_API_KEY;
+    const savedProviderUrl = process.env.COPILOT_PROVIDER_BASE_URL, savedCopilotModel = process.env.COPILOT_MODEL;
+    const restoreEnv = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+    process.env.PLEIAD_COPILOT_INTERNAL_HOME = internalRoot;
+    try {
+      mark = calls.length;
+      const viaEndpoint = await backend.internalTurn({ prompt: 'endpoint question', model: 'claude-haiku-4.5', effort: 'high', endpoint });
+      const ie = calls.slice(mark).find(c => c.method === 'session/new');
+      t.ok('接続先を選んだ会話の内部呼出しは、接続先の環境変数（COPILOT_PROVIDER_*・COPILOT_MODEL）で回し、公式のモデル・思考の深さは選ばない',
+        ie?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && ie.env.COPILOT_PROVIDER_API_KEY === 'sk-fixture' && ie.env.COPILOT_MODEL === 'gateway-model'
+        && ie.env.COPILOT_HOME?.startsWith(internalRoot) && !calls.slice(mark).some(c => c.method === 'session/set_config_option') && viaEndpoint.text.includes('endpoint question'),
+        JSON.stringify({ env: Object.keys(ie?.env ?? {}).filter(k => k.startsWith('COPILOT_')), methods: calls.slice(mark).map(c => c.method) }));
+      mark = calls.length;
+      const suggested = await backend.suggestNext({ prompt: 'suggest question', endpoint });
+      const se = calls.slice(mark).find(c => c.method === 'session/new');
+      t.ok('次の発言の候補も接続先の環境変数で回す', se?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && se.env.COPILOT_MODEL === 'gateway-model' && suggested.includes('suggest question'), JSON.stringify(suggested));
+      mark = calls.length;
+      let badInternal = null;
+      try { await backend.internalTurn({ prompt: 'must not reach official', endpoint: { ...endpoint, kind: 'anthropic-messages' } }); } catch (e) { badInternal = e; }
+      t.ok('使えない接続先の内部呼出しは、CLI を起こさず依頼も送らずに断る（置き場も残さない）',
+        badInternal instanceof Error && calls.length === mark && fs.readdirSync(internalRoot).length === 0, String(badInternal?.message));
+      mark = calls.length;
+      await backend.internalTurn({ prompt: 'official internal' });
+      t.ok('接続先の無い内部呼出しには BYOK の変数を渡さない', !Object.keys(calls.slice(mark).find(c => c.method === 'session/new').env).some(k => k.startsWith('COPILOT_PROVIDER_')));
+
+      // 8c-3. 利用者の環境にほかのサービスの COPILOT_PROVIDER_*・COPILOT_MODEL があっても、接続先の起動へは引き継がない
+      process.env.COPILOT_PROVIDER_API_KEY = 'sk-other-service'; process.env.COPILOT_PROVIDER_BASE_URL = 'http://other.invalid/v1'; process.env.COPILOT_MODEL = 'other-model';
+      mark = calls.length;
+      await turn({ cwd, prompt: 'inherit-nokey', mode: 'ask', endpoint: { ...endpoint, auth: 'none', key: '', options: {} } });
+      const inheritedTurn = of('session/new', mark)[0].env;
+      t.ok('鍵の無い接続先の会話へ、引き継いだ COPILOT_PROVIDER_API_KEY は届かず、接続先の値だけになる',
+        !('COPILOT_PROVIDER_API_KEY' in inheritedTurn) && inheritedTurn.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && inheritedTurn.COPILOT_MODEL === 'gateway-model',
+        JSON.stringify(Object.keys(inheritedTurn).filter(k => k.startsWith('COPILOT_'))));
+      mark = calls.length;
+      await backend.internalTurn({ prompt: 'inherit-internal', endpoint: { ...endpoint, auth: 'none', key: '', options: {} } });
+      const inheritedInternal = calls.slice(mark).find(c => c.method === 'session/new').env;
+      t.ok('鍵の無い接続先の内部呼出しへも、引き継いだ鍵・URL・モデルは届かない',
+        !('COPILOT_PROVIDER_API_KEY' in inheritedInternal) && inheritedInternal.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && inheritedInternal.COPILOT_MODEL === 'gateway-model',
+        JSON.stringify(Object.keys(inheritedInternal).filter(k => k.startsWith('COPILOT_'))));
+      mark = calls.length;
+      await turn({ cwd, prompt: 'inherit-official', mode: 'ask' });
+      t.ok('接続先を選んでいない会話は、利用者自身の環境変数をそのまま引き継ぐ（接続先の有無でだけ変える）',
+        of('session/new', mark)[0].env.COPILOT_PROVIDER_API_KEY === 'sk-other-service');
+      const merged = mergeEndpointEnv({ A: '1', COPILOT_PROVIDER_API_KEY: 'x', COPILOT_PROVIDER_BASE_URL: 'u', COPILOT_MODEL: 'm' }, { COPILOT_PROVIDER_BASE_URL: 'new', COPILOT_MODEL: 'n' });
+      t.ok('mergeEndpointEnv は接続先があるときだけ引き継ぎを外し、無ければ重ねるだけ',
+        merged.A === '1' && !('COPILOT_PROVIDER_API_KEY' in merged) && merged.COPILOT_PROVIDER_BASE_URL === 'new'
+        && mergeEndpointEnv({ COPILOT_PROVIDER_API_KEY: 'x' }, { COPILOT_BACKGROUND_COMPACTION_THRESHOLD: '0.5' }).COPILOT_PROVIDER_API_KEY === 'x');
+    } finally {
+      restoreEnv('PLEIAD_COPILOT_INTERNAL_HOME', savedInternalHome); restoreEnv('COPILOT_PROVIDER_API_KEY', savedProviderKey);
+      restoreEnv('COPILOT_PROVIDER_BASE_URL', savedProviderUrl); restoreEnv('COPILOT_MODEL', savedCopilotModel);
+    }
 
     // 8d. 委譲の子の自動圧縮: トークン数の閾値を窓に対する割合に直して COPILOT_BACKGROUND_COMPACTION_THRESHOLD で渡す
     t.ok('percent の印: 閾値 ÷ 窓（1000 分の 1 まで）。窓が分からない・閾値が窓に近い・不正な値は何も渡さない',
