@@ -312,8 +312,8 @@ export default async function (t) {
       mark = calls.length;
       const viaEndpoint = await backend.internalTurn({ prompt: 'endpoint question', model: 'claude-haiku-4.5', effort: 'high', endpoint });
       const ie = calls.slice(mark).find(c => c.method === 'session/new');
-      t.ok('接続先を選んだ会話の内部呼出しは、接続先の環境変数（COPILOT_PROVIDER_*・COPILOT_MODEL）で回し、公式のモデル・思考の深さは選ばない',
-        ie?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && ie.env.COPILOT_PROVIDER_API_KEY === 'sk-fixture' && ie.env.COPILOT_MODEL === 'gateway-model'
+      t.ok('接続先を選んだ会話の内部呼出しは、接続先の環境変数（COPILOT_PROVIDER_*）で回し、呼び出し側が指定したモデルを COPILOT_MODEL にする（公式のモデル・思考の深さは選ばない）',
+        ie?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && ie.env.COPILOT_PROVIDER_API_KEY === 'sk-fixture' && ie.env.COPILOT_MODEL === 'claude-haiku-4.5'
         && ie.env.COPILOT_HOME?.startsWith(internalRoot) && !calls.slice(mark).some(c => c.method === 'session/set_config_option') && viaEndpoint.text.includes('endpoint question'),
         JSON.stringify({ env: Object.keys(ie?.env ?? {}).filter(k => k.startsWith('COPILOT_')), methods: calls.slice(mark).map(c => c.method) }));
       mark = calls.length;
@@ -375,6 +375,57 @@ export default async function (t) {
     t.ok('前のターンの usage_update の size を、そのモデルの窓として次のターンの換算に使う', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
     t.ok('自動圧縮は percent（トークン数の閾値を受ける）', backend.capabilities.autoCompactWindow === 'percent');
 
+    // 8d-2. 再起動の直後（窓の記憶が空）でも、保存しておいた同じモデル・接続先の窓で最初のターンから閾値を換算する
+    const restarted = createCopilotBackend({ Acp: FakeAcp, command: () => ['copilot-fixture'], dataDir });
+    const restartedTurn = args => restarted.runTurn({ prompt: 'hello', mode: 'ask', emit: () => {}, cwd, ...args });
+    mark = calls.length;
+    await restartedTurn({ prompt: 'resume-nosaved', model: 'gpt-6.2-sol', autoCompactThreshold: 32000 });
+    t.ok('保存した窓が無く記憶も空なら、閾値は渡さない', !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in of('session/new', mark)[0].env));
+    mark = calls.length;
+    await restartedTurn({ sessionId: first.sessionId, prompt: 'resume-saved', model: 'gpt-6.2-sol', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: '' } });
+    t.ok('再起動の直後でも、保存した窓（同じモデル・接続先）で閾値を換算して最初のターンから渡す',
+      of('session/load', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25', of('session/load', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    mark = calls.length;
+    await restartedTurn({ prompt: 'resume-other-model', model: 'claude-haiku-4.5', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: '' } });
+    await restartedTurn({ prompt: 'resume-other-endpoint', model: 'gpt-6.2-sol', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: 'ep-other' } });
+    t.ok('別のモデル・別の接続先で保存した窓は使わない（閾値を渡さない）',
+      of('session/new', mark).length === 2 && of('session/new', mark).every(c => !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in c.env)));
+
+    const measured = [];
+    const observeWindow = e => { if (e.type === 'contextWindow') measured.push(e); };
+    const gateway = { ...endpoint, options: {} };
+    usageSize = 128000;
+    await turn({ cwd, endpoint: gateway, emit: observeWindow });
+    const official = await turn({ cwd, emit: observeWindow });
+    usageSize = 0;
+    t.ok('指定が空でも接続先の既定と公式の現在のモデルをそれぞれ窓に記録する',
+      measured[0]?.model === gateway.roles.main && measured[1]?.model === MODELS[0].id);
+    const savedGateway = { ...measured[0], endpoint: gateway.id };
+    const changed = { ...gateway, roles: { main: 'new-default' } };
+    mark = calls.length;
+    await restartedTurn({ endpoint: gateway, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await restartedTurn({ endpoint: changed, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await turn({ cwd, endpoint: changed, autoCompactThreshold: 32000 });
+    const thresholds = of('session/new', mark).map(c => c.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    t.ok('同じ接続先でも既定モデルが替われば保存した窓もメモリの窓も使わない',
+      thresholds.length === 3 && thresholds[0] === '0.25' && thresholds.slice(1).every(v => v === undefined));
+    // 再起動中に公式の既定が変わった場合。保存値を同じままにして、次から実測を優先することを確かめる。
+    sessions.get(official.sessionId).model = MODELS[1].id;
+    const resumeOfficial = async () => {
+      const start = calls.length;
+      await restartedTurn({ sessionId: official.sessionId, savedContextWindow: measured[1], autoCompactThreshold: 32000 });
+      return { created: of('session/new', start).length, loaded: of('session/load', start).length,
+        threshold: of('session/prompt', start).at(-1)?.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD };
+    };
+    usageSize = 256000;
+    const initial = await resumeOfficial();
+    usageSize = 0;
+    t.ok('公式のモデル未指定の再開で確認用の CLI を起動せず、保存した窓で閾値を渡す',
+      initial.created === 0 && initial.loaded === 1 && initial.threshold === '0.25', JSON.stringify(initial));
+    const following = await resumeOfficial();
+    t.ok('次のターンも読み込みは1回で、この会話で実際に使ったモデルの窓を優先する',
+      following.created === 0 && following.loaded === 1 && following.threshold === '0.125', JSON.stringify(following));
+
     // 8e. 子エージェント: ACP は子を公開しないので、CLI が書く events.jsonl の subagent.* から読む
     const parentId = 'copilot-fixture-subagents';
     const childId = '2c756980-aa92-48fc-9507-e363bc81b220', otherChild = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -412,6 +463,27 @@ export default async function (t) {
     const summary = await backend.getSubagentSummary(parentId, childId);
     t.ok('getSubagentSummary は件数・最初の発言・最後の時刻・モデルを返す', summary?.messages === 3 && summary.said === 'say hi from child' && summary.lastAt === '2026-12-21T06:00:06.000Z' && summary.model === 'fixture-model', JSON.stringify(summary));
     t.ok('子を作るツール名は申告しない（子は events.jsonl から読む）', typeof backend.subagentToolsAbsent === 'string' && backend.capabilities.subagents === true);
+
+    // 8e-2. 一覧は親の events.jsonl を 1 回だけ読み、子ごとの問い合わせで読み直さない。ファイルが変われば読み直す
+    const thirdChild = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const eventsFile = path.join(home, 'session-state', parentId, 'events.jsonl');
+    fs.appendFileSync(eventsFile, `\n${ev('subagent.started', thirdChild, { toolCallId: 'call_30', agentDisplayName: 'third' }, '2026-12-21T06:00:12.000Z')}\n`);
+    const realReadFile = fs.promises.readFile;
+    let eventReads = 0;
+    fs.promises.readFile = function (file, ...rest) {
+      if (path.resolve(String(file)) === path.resolve(eventsFile)) eventReads++;
+      return realReadFile.call(this, file, ...rest);
+    };
+    let listed, perChild = [];
+    try {
+      listed = await backend.listSubagents(parentId);
+      for (const id of listed) {
+        perChild.push([await backend.getSubagentState(parentId, id), await backend.getSubagentOrigin(parentId, id), (await backend.getSubagentMessages(parentId, id)).length, await backend.getSubagentSummary(parentId, id)]);
+      }
+    } finally { fs.promises.readFile = realReadFile; }
+    t.ok('子の一覧と、子ごとの状態・起点・発言・要約の問い合わせで、親の events.jsonl は 1 回しか読まない',
+      listed.length === 3 && listed[0] === thirdChild && perChild.length === 3 && eventReads === 1, JSON.stringify({ listed, eventReads }));
+    t.ok('ファイルが変わるまでの間に共有した索引が、子ごとに正しい値を返す', perChild[2][0]?.status === 'completed' && perChild[2][1] === 'call_10' && perChild[0][1] === 'call_30', JSON.stringify(perChild.map(p => [p[0]?.status, p[1]])));
 
     // 9. 写し（mapper）: usage_update は文脈の量、道具は kind: execute で shell: true
     const mapEvents = [];

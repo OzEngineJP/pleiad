@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCase, summarize } from '../lib/harness.mjs';
-import { copilotQuota, copilotToken, readCopilotUsage, storedCopilotLogin, COPILOT_TOKEN_ENV } from '../../core/backends/copilot-usage.mjs';
+import { copilotQuota, copilotToken, readCopilotUsage, readCopilotAccountUsage, storedCopilotLogin, COPILOT_TOKEN_ENV } from '../../core/backends/copilot-usage.mjs';
 import { t as translate } from '../../core/i18n.mjs';
 
 export const name = 'copilot-usage';
@@ -111,6 +111,37 @@ export default async function testCopilotUsage(t) {
   const read = await storedCopilotLogin({ readConfig: async () => `// header\n${await loginConfig('octo')()}` });
   assert.deepEqual(read, { present: true, login: 'octo' });
   t.ok('保存したログインが gh のユーザーと一致なら読み、不一致・確かめられない・名前が取れないときは枠を出さず、保存したログインが無ければ従来どおり gh で読む', true);
+
+  // 追加した会話アカウント: 置き場の config.json のトークンだけで読む（環境変数・gh・本人のログインは見ない）
+  const cfg = (login, token = `tok-${login}`) => ({ authTokens: { [`https://github.com:${login}`]: { token } }, lastLoggedInUser: { host: 'https://github.com', login }, loggedInUsers: [{ host: 'https://github.com', login }] });
+  const two = { ...cfg('octo'), authTokens: { 'https://github.com:old': { token: 'tok-old' }, ...cfg('octo').authTokens } };
+  let calls = 0;
+  const fetcher = async (token, signal) => {
+    calls++;
+    assert.ok(token === 'tok-octo' && !signal.aborted);
+    return user({ chat: snapshot({ percent_remaining: 70 }) });
+  };
+  for (const config of [null, { authTokens: two.authTokens }, cfg('octo', ' '),
+    { ...cfg('octo'), authTokens: cfg('old').authTokens },
+    { ...cfg('octo'), lastLoggedInUser: { host: 'example.com', login: 'octo' } },
+    { ...cfg('octo'), lastLoggedInUser: undefined, loggedInUsers: cfg('old').loggedInUsers }]) {
+    assert.equal((await readCopilotAccountUsage(config, { fetcher })).reason, 'no-login');
+  }
+  assert.equal(calls, 0);
+  const accountOk = await readCopilotAccountUsage(two, { fetcher });
+  assert.equal(accountOk.windows[0].usedPercent, 30);
+  assert.equal(accountOk.reason, undefined);
+  const accountNone = await readCopilotAccountUsage({ authTokens: {} }, { fetcher: async () => { throw new Error('unexpected'); } });
+  assert.equal(accountNone.reason, 'no-login');
+  assert.deepEqual(accountNone.windows, []);
+  assert.equal(accountNone.message, translate('copilot.usageAccountNoCredentials'));
+  const accountDenied = await readCopilotAccountUsage(cfg('octo'), { fetcher: async () => { throw Object.assign(new Error('HTTP 401'), { status: 401 }); } });
+  assert.equal(accountDenied.reason, 'no-login');
+  assert.equal(accountDenied.message, translate('copilot.usageAccountNoCredentials'));
+  const accountLimited = await readCopilotAccountUsage(cfg('octo'), { fetcher: async () => { throw Object.assign(new Error('HTTP 429'), { status: 429 }); } });
+  assert.equal(accountLimited.reason, 'rate-limited');
+  assert.ok(![accountOk, accountNone, accountDenied, accountLimited].some(r => JSON.stringify(r).includes('tok-')));
+  t.ok('追加アカウントはそのアカウントの config.json のトークン（今のユーザー → 1 件だけならそれ）で読み、決められない・拒否は「読めない」、トークンは返さない', true);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))

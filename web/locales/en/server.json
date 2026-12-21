@@ -765,6 +765,7 @@
     "usageNoCredentials": "Sign in to GitHub (gh auth login) or set COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN to retrieve usage.",
     "usageFetchFailed": "GitHub Copilot usage could not be retrieved. Please refresh later.",
     "usageAccountMismatch": "Usage can't be read because the Copilot login and the gh account are different (or can't be confirmed to match).",
+    "usageAccountNoCredentials": "This account is not signed in to Copilot CLI, so its usage can't be read. Sign in again from the account settings.",
     "usageUnavailable": "GitHub Copilot returned no finite usage limit. The plan is unlimited or has no allowance.",
     "description": "Uses the local GitHub Copilot CLI and its existing sign-in",
     "modes": {

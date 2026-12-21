@@ -100,6 +100,64 @@ export default async function (t) {
       second.credential.config.lastLoggedInUser.login === 'second-user' && a1.dir !== a2.dir
       && !JSON.stringify(parseCopilotConfig(fs.readFileSync(path.join(a1.dir, 'config.json'), 'utf8'))).includes('second-user'));
 
+    // 6b. 使用枠: 本人のログインの行と、追加したアカウントごとの行（そのアカウントの置き場のトークンで読む）
+    const realFetch = globalThis.fetch, asked = [];
+    globalThis.fetch = async (url, init) => {
+      const token = String(init?.headers?.authorization ?? '').replace(/^token /, '');
+      asked.push(token);
+      const remaining = token === 'own-token' ? 90 : token === 'fixture-token-second-user' ? 30 : 60;
+      return new Response(JSON.stringify({ copilot_plan: 'individual', quota_snapshots: { chat: { entitlement: 100, remaining, percent_remaining: remaining, unlimited: false, has_quota: true } } }), { status: 200 });
+    };
+    try {
+      setEnv('GH_TOKEN', 'own-token');
+      const lost = accountOf(11, { credential: null });   // 置き場にも台帳にもログインが無い
+      const rows = [
+        { id: account.id, name: a1.name, ready: true, dir: a1.dir, credential: login.credential },
+        { id: a2.id, name: a2.name, ready: true, dir: a2.dir, credential: second.credential },
+        { id: lost.id, name: lost.name, ready: true, dir: lost.dir, credential: null },
+        { id: 'acct-000000000012', name: 'Pending', ready: false, dir: null, credential: null },
+      ];
+      const quota = await backend.usage({ accounts: rows, skip: [] });
+      const used = row => row.windows?.[0]?.usedPercent;
+      t.ok('本人のログインの行は今までどおり環境変数のトークンで読む（アカウントの行とは別）', used(quota) === 10 && quota.accounts[0].accountId === null);
+      t.ok('追加したアカウントは、そのアカウントの置き場のトークンで読み、アカウントごとの行（accountId・名前つき）で出す',
+        used(quota.accounts[1]) === 40 && quota.accounts[1].accountId === account.id && quota.accounts[1].label === a1.name
+        && used(quota.accounts[2]) === 70 && quota.accounts[2].accountId === a2.id, JSON.stringify(quota.accounts.map(r => [r.accountId, used(r)])));
+      t.ok('ログインの無いアカウントは、本人や別のアカウントの枠で埋めずに「読めない」行（no-login・ready: false・理由つき）にする',
+        quota.accounts.slice(3).every(r => r.reason === 'no-login' && r.ready === false && r.windows.length === 0 && typeof r.message === 'string' && r.message) && quota.accounts.length === 5);
+      t.ok('読んだのは本人 1 回・アカウントごとに自分のトークン 1 回だけで、トークンの値は返り値に出ない',
+        JSON.stringify(asked.sort()) === JSON.stringify(['fixture-token-fixture-user', 'fixture-token-second-user', 'own-token'])
+        && !/fixture-token|own-token/.test(JSON.stringify(quota)), JSON.stringify(asked.length));
+      // アカウントを 1 つだけ指す形（account）と、追加のアカウントの会話のバックエンド自身の usage()
+      asked.length = 0;
+      const { chmod, readFile } = fs.promises;
+      let single, protections = 0, reads = 0;
+      try {
+        fs.promises.chmod = async (file, ...args) => {
+          if (file === a2.dir) protections++;
+          return chmod(file, ...args);
+        };
+        fs.promises.readFile = async (file, ...args) => {
+          if (file === path.join(a2.dir, 'config.json')) reads++;
+          return readFile(file, ...args);
+        };
+        single = await backend.usage({ account: rows[1] });
+      } finally { Object.assign(fs.promises, { chmod, readFile }); }
+      t.ok('ログイン済みなら置き場を保護し直さず設定を1回だけ読む', protections === 0 && reads === 1, JSON.stringify({ protections, reads }));
+      const viaScope = await (await backend.forAccount(account)).usage();
+      t.ok('account だけを渡すとそのアカウントの枠だけ、アカウントの会話のバックエンドは自分の置き場のトークンで読む',
+        used(single) === 70 && used(viaScope) === 40 && !('accounts' in single) && asked.length === 2 && !asked.includes('own-token'), JSON.stringify(asked.length));
+      fs.rmSync(path.join(a2.dir, 'config.json'));
+      t.ok('設定が消えた場合は台帳から復元して使用枠を読む', used(await backend.usage({ account: rows[1] })) === 70 && fs.existsSync(path.join(a2.dir, 'config.json')));
+    } finally { globalThis.fetch = realFetch; setEnv('GH_TOKEN', undefined); }
+
+    // 6c. 置き場が無い登録済みアカウントで、設定の一覧（accountStatus）と会話の準備（forAccount）が同時に来ても、両方成功する
+    const racing = accountOf(13, { credential: login.credential });
+    const results = await Promise.allSettled([backend.accountStatus({ account: racing }), backend.forAccount(racing), backend.accountStatus({ account: racing }), backend.forAccount(racing)]);
+    t.ok('config.json・settings.json の初期化と復元が同時に走っても、どれも EEXIST で止まらず、ログインが書き戻される',
+      results.every(r => r.status === 'fulfilled') && fs.existsSync(path.join(racing.dir, 'config.json')) && fs.existsSync(path.join(racing.dir, 'settings.json')),
+      results.filter(r => r.status === 'rejected').map(r => String(r.reason?.message)).join('; '));
+
     // 7. 失敗・中断・鍵束に書かれて config.json にログインが残らなかった場合
     setEnv('FAKE_COPILOT_LOGIN_FAIL', '1');
     let failed = null;
@@ -136,6 +194,8 @@ export default async function (t) {
     const broken = accountOf(9);
     fs.mkdirSync(broken.dir, { recursive: true });
     fs.writeFileSync(path.join(broken.dir, 'config.json'), '{not json');
+    const unavailable = await backend.usage({ account: broken });
+    t.ok('設定が壊れていても別の枠を返さず、取得失敗の理由を返す', unavailable.reason === 'error' && unavailable.message && unavailable.windows.length === 0);
     let unreadable = null;
     try { await backend.accountStatus({ account: broken }); } catch (e) { unreadable = e; }
     t.ok('config.json が壊れているアカウントは、読めないと断る（空のログインにしない）', unreadable instanceof Error, String(unreadable?.message));

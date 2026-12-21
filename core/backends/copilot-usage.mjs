@@ -3,6 +3,7 @@
 // ACP には口座の枠が流れない（/usage はそのセッションの分だけ。session.quota.get は未公開）ので、ここが唯一の読み口。
 // トークンは返さず、ログにも残さない。`copilot login` の保存したログイン（鍵束・config.json）のトークンは読まない:
 // ユーザー名だけ config.json から見て、gh CLI のユーザーと同じときだけ gh のトークンで読み、違う・確かめられないときは枠を出さない。
+// 追加した会話アカウント（copilot-accounts.mjs）は別で、Pleiad 自身が置き場の config.json にトークンを置かせているので、そのトークンで読む（readCopilotAccountUsage）。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { runGh } from '../git-prs.mjs';
@@ -104,15 +105,9 @@ async function getUser(token, signal) {
   return res.json();
 }
 
-/**
- * Copilot の使用枠を読む。トークンが無い・拒否された（401）は reason: 'no-login'。そのほかの失敗は reason と文だけ（枠は空）。
- * fetcher(token, signal) と token の読み手は試験で差し替える
- */
-export async function readCopilotUsage({ env = process.env, fetcher = getUser, gh = runGh, timeoutMs = TIMEOUT_MS, readConfig } = {}) {
-  const signedOut = () => ({ windows: [], checkedAt: null, reason: 'no-login', message: t('copilot.usageNoCredentials') });
-  const { token, mismatch } = await resolveCopilotToken({ env, gh, readConfig });
-  if (mismatch) return { windows: [], checkedAt: null, reason: 'error', message: t('copilot.usageAccountMismatch') };
-  if (!token) return signedOut();
+/** トークンで枠を読んで使用枠の行にする。拒否された（401）は reason: 'no-login'。そのほかの失敗は reason と文だけ（枠は空） */
+async function quotaOf(token, { fetcher, timeoutMs, noLoginMessage }) {
+  const signedOut = () => ({ windows: [], checkedAt: null, reason: 'no-login', message: noLoginMessage });
   let data;
   try { data = await fetcher(token, AbortSignal.timeout(timeoutMs)); }
   catch (error) {
@@ -122,4 +117,46 @@ export async function readCopilotUsage({ env = process.env, fetcher = getUser, g
   }
   const quota = copilotQuota(data, { keys: CLI_KEYS, provider: null });
   return { ...quota, message: quota.windows.length ? null : t('copilot.usageUnavailable'), checkedAt: quota.windows.length ? Date.now() : null };
+}
+
+/**
+ * Copilot の使用枠を読む。トークンが無い・拒否された（401）は reason: 'no-login'。そのほかの失敗は reason と文だけ（枠は空）。
+ * fetcher(token, signal) と token の読み手は試験で差し替える
+ */
+export async function readCopilotUsage({ env = process.env, fetcher = getUser, gh = runGh, timeoutMs = TIMEOUT_MS, readConfig } = {}) {
+  const noLoginMessage = t('copilot.usageNoCredentials');
+  const { token, mismatch } = await resolveCopilotToken({ env, gh, readConfig });
+  if (mismatch) return { windows: [], checkedAt: null, reason: 'error', message: t('copilot.usageAccountMismatch') };
+  if (!token) return { windows: [], checkedAt: null, reason: 'no-login', message: noLoginMessage };
+  return quotaOf(token, { fetcher, timeoutMs, noLoginMessage });
+}
+
+/**
+ * 追加した会話アカウントのトークン。アカウントの置き場の config.json（copilot-accounts.mjs の credentialOf が取り出した形）の
+ * authTokens（キーは `<host>:<login>`）から、github.com の分を選ぶ: ログインの記録がない場合だけ、唯一の候補を使う。
+ * 決められなければ null（別のユーザーのトークンで代わりに読まない）
+ */
+function accountCopilotToken(config) {
+  const tokens = config?.authTokens;
+  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) return null;
+  const rows = Object.entries(tokens).filter(([key, v]) => typeof v?.token === 'string' && v.token.trim() && hostOf(key.replace(/:[^:/]*$/, '')) === GITHUB_HOST)
+    .map(([key, v]) => ({ login: key.slice(key.lastIndexOf(':') + 1), token: v.token.trim() }));
+  const users = Array.isArray(config.loggedInUsers) ? config.loggedInUsers : [];
+  const last = config.lastLoggedInUser ?? users[0];
+  if (config.lastLoggedInUser == null && users.length > 1) return null;
+  if (last == null && !users.length) return rows.length === 1 ? rows[0].token : null;
+  if (!last?.login || typeof last.login !== 'string' || (last.host && hostOf(last.host) !== GITHUB_HOST)) return null;
+  const matches = rows.filter(r => r.login.toLowerCase() === last.login.toLowerCase());
+  return matches.length === 1 ? matches[0].token : null;
+}
+
+/**
+ * 追加した会話アカウントの使用枠を、そのアカウントの置き場（COPILOT_HOME）のトークンで読む。環境変数・gh・本人のログインは使わない
+ * （どのトークンも決められないときは「読めない」を理由つきで返し、別の人の枠で埋めない）。config は readCopilotCredential の config
+ */
+export async function readCopilotAccountUsage(config, { fetcher = getUser, timeoutMs = TIMEOUT_MS } = {}) {
+  const noLoginMessage = t('copilot.usageAccountNoCredentials');
+  const token = accountCopilotToken(config);
+  if (!token) return { windows: [], checkedAt: null, reason: 'no-login', message: noLoginMessage };
+  return quotaOf(token, { fetcher, timeoutMs, noLoginMessage });
 }

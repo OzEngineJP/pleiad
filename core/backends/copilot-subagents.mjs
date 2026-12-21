@@ -5,7 +5,8 @@
 //   subagent.started   { toolCallId, agentDisplayName, model, ... }   envelope.agentId が子の id、toolCallId が親の task ツールの呼び出し
 //   subagent.completed { toolCallId, durationMs, totalToolCalls, ... }
 //   user.message / assistant.message / tool.execution_complete   子の発言・ツールも同じ envelope.agentId で並ぶ
-// 書き込み中でも読めるよう、毎回ファイルを読み直す（読み取りだけ。CLI の置き場へは書かない）。
+// 書き込み中でも読めるよう、ファイルの大きさ・更新時刻が変わっていれば読み直す（読み取りだけ。CLI の置き場へは書かない）。
+// 一覧・実行中の一覧・カード検索は子の数だけ呼ぶので、親の記録は 1 回だけ読んで子の id で引ける索引にし、同じ版の間は共有する。
 import fs from 'node:fs';
 import path from 'node:path';
 import { copilotHome } from './copilot-internal.mjs';
@@ -15,29 +16,60 @@ const homeOf = (home) => home || copilotHome();
 
 const eventsFile = (home, sessionId) => path.join(homeOf(home), 'session-state', String(sessionId ?? ''), 'events.jsonl');
 
-/** 会話の記録を行ごとの出来事にする。読めない行・無いファイルは飛ばす */
-async function readEvents(home, sessionId) {
-  const sid = String(sessionId ?? '').trim();
-  if (!sid || /[\\/]/.test(sid) || sid === '.' || sid === '..') return [];
-  let raw;
-  try { raw = await fs.promises.readFile(eventsFile(home, sid), 'utf8'); } catch { return []; }
-  const out = [];
+const agentOf = (event) => (typeof event?.agentId === 'string' && event.agentId ? event.agentId : null);
+
+const EMPTY = Object.freeze({ order: [], byAgent: new Map(), toolDone: new Map() });
+
+/**
+ * 会話の記録（出来事の行。読めない行・無いファイルは飛ばす）と、子の id で引ける索引:
+ *   order … subagent.started の子の id（起きた順）/ byAgent … 子ごとの出来事 /
+ *   toolDone … toolCallId ごとの最初の tool.execution_complete
+ */
+function buildIndex(raw) {
+  const order = new Set(), byAgent = new Map(), toolDone = new Map();
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    try { const event = JSON.parse(line); if (event && typeof event === 'object') out.push(event); } catch { /* 書きかけの最終行 */ }
+    let event;
+    try { event = JSON.parse(line); } catch { continue; /* 書きかけの最終行 */ }
+    if (!event || typeof event !== 'object') continue;
+    const aid = agentOf(event);
+    if (aid) {
+      if (!byAgent.has(aid)) byAgent.set(aid, []);
+      byAgent.get(aid).push(event);
+      if (event.type === 'subagent.started') order.add(aid);
+    }
+    if (event.type === 'tool.execution_complete' && typeof event.data?.toolCallId === 'string' && !toolDone.has(event.data.toolCallId)) toolDone.set(event.data.toolCallId, event);
   }
-  return out;
+  return { order, byAgent, toolDone };
 }
 
-const agentOf = (event) => (typeof event?.agentId === 'string' && event.agentId ? event.agentId : null);
+const CACHE_MAX = 8;
+/** ファイル → { size, mtimeMs, index: Promise }。同じ版の間は、同時の呼び出しも含めて 1 回の読み込みを共有する */
+const indexes = new Map();
+
+async function readIndex(home, sessionId) {
+  const sid = String(sessionId ?? '').trim();
+  if (!sid || /[\\/]/.test(sid) || sid === '.' || sid === '..') return EMPTY;
+  const file = eventsFile(home, sid);
+  let stat;
+  try { stat = await fs.promises.stat(file); } catch { indexes.delete(file); return EMPTY; }
+  const hit = indexes.get(file);
+  if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+    indexes.delete(file); indexes.set(file, hit);   // 最近使った順
+    return hit.index;
+  }
+  const entry = { size: stat.size, mtimeMs: stat.mtimeMs, index: null };
+  // 読めなかった版は残さない（次の呼び出しで読み直す）
+  entry.index = fs.promises.readFile(file, 'utf8').then(buildIndex, () => { if (indexes.get(file) === entry) indexes.delete(file); return EMPTY; });
+  indexes.delete(file);
+  indexes.set(file, entry);
+  while (indexes.size > CACHE_MAX) indexes.delete(indexes.keys().next().value);
+  return entry.index;
+}
 
 /** 子の id（新しく起きた順） */
 export async function listCopilotSubagents({ home, sessionId } = {}) {
-  const seen = new Set();
-  for (const event of await readEvents(home, sessionId)) {
-    if (event.type === 'subagent.started' && agentOf(event)) seen.add(agentOf(event));
-  }
-  return [...seen].reverse();
+  return [...(await readIndex(home, sessionId)).order].reverse();
 }
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
@@ -54,14 +86,13 @@ const resultOf = (event) => {
 export async function getCopilotSubagentMessages({ home, sessionId, agentId, limit } = {}) {
   const aid = String(agentId ?? '').trim();
   if (!aid) return [];
-  const events = await readEvents(home, sessionId);
+  const events = (await readIndex(home, sessionId)).byAgent.get(aid) ?? [];
   const results = new Map();
   for (const event of events) {
-    if (event.type === 'tool.execution_complete' && agentOf(event) === aid && typeof event.data?.toolCallId === 'string') results.set(event.data.toolCallId, resultOf(event));
+    if (event.type === 'tool.execution_complete' && typeof event.data?.toolCallId === 'string') results.set(event.data.toolCallId, resultOf(event));
   }
   const out = [];
   for (const event of events) {
-    if (agentOf(event) !== aid) continue;
     const uuid = `${sessionId}:${aid}:${event.id ?? out.length}`;
     const at = typeof event.timestamp === 'string' ? event.timestamp : undefined;
     if (event.type === 'user.message') {
@@ -84,8 +115,8 @@ export async function getCopilotSubagentMessages({ home, sessionId, agentId, lim
 export async function getCopilotSubagentOrigin({ home, sessionId, agentId } = {}) {
   const aid = String(agentId ?? '').trim();
   if (!aid) return null;
-  for (const event of await readEvents(home, sessionId)) {
-    if (event.type === 'subagent.started' && agentOf(event) === aid && typeof event.data?.toolCallId === 'string') return event.data.toolCallId;
+  for (const event of (await readIndex(home, sessionId)).byAgent.get(aid) ?? []) {
+    if (event.type === 'subagent.started' && typeof event.data?.toolCallId === 'string') return event.data.toolCallId;
   }
   return null;
 }
@@ -98,15 +129,14 @@ export async function getCopilotSubagentState({ home, sessionId, agentId } = {})
   const aid = String(agentId ?? '').trim();
   if (!aid) return null;
   let started = null, ended = null, endedAt = null, toolCallId = null, failed = false;
-  const events = await readEvents(home, sessionId);
-  for (const event of events) {
-    if (agentOf(event) !== aid) continue;
+  const index = await readIndex(home, sessionId);
+  for (const event of index.byAgent.get(aid) ?? []) {
     if (event.type === 'subagent.started') { started = event.timestamp ?? null; toolCallId = event.data?.toolCallId ?? null; }
     else if (event.type === 'subagent.completed') { ended = 'completed'; endedAt = event.timestamp ?? null; }
   }
   if (!started) return null;
   if (!ended && toolCallId) {
-    const done = events.find(event => event.type === 'tool.execution_complete' && event.data?.toolCallId === toolCallId);
+    const done = index.toolDone.get(toolCallId);
     if (done) { failed = done.data?.success === false; ended = failed ? 'failed' : 'completed'; endedAt = done.timestamp ?? null; }
   }
   return { status: ended ?? 'running', startedAt: started, endedAt: ended ? endedAt : null };

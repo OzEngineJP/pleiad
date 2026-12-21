@@ -241,6 +241,8 @@ export const RUN_ARG_PLUMBING = Object.freeze(new Set([
   'prompt', 'sessionId', 'messageId', 'cwd', 'mode', 'model', 'effort', 'emit', 'onPromptDelivered', 'askPermission', 'hostInvoke', 'restoredSteers',
   'signal', 'control', 'locale', 'delegatedChild', 'notes', 'shellAppends', 'botInstructions', 'botFolders',
   'compact', 'account', 'endpoint', 'autoCompactWindow', 'autoCompactThreshold', 'promptSuggestions',
+  // savedContextWindow: 前のターンで測った窓 { windowTokens, model, endpoint }。自動圧縮の閾値を窓に対する割合へ換算するバックエンド（Copilot）だけが読む
+  'savedContextWindow',
   // billing: AI の料金を払うワークスペースと使った人（core/plus/turn-billing.mjs）。Pleiad Plus に繋ぐバックエンド（pleiad-agent）だけが読む
   'billing',
   // connectors: 登録した Claude のアカウントの専用フォルダの起動の直前の準備（prepare）と認証失敗の判定（core/claude-connectors-auth.mjs）。ターンが 401 に当たったときに使う

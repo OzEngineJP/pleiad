@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { cliCommand, spawnCli } from '../cli-installation.mjs';
 import { t, agentT } from '../i18n.mjs';
+import { readAccountQuotas } from '../usage.mjs';
 import { createLoginWatch, loginTimeoutError } from '../auth/login-watch.mjs';
 import { BROWSER_SERVER } from '../browser-bridge.mjs';
 import { CONTROL_SERVER } from '../ops/surfaces/mcp.mjs';
@@ -118,6 +119,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
   const scopedBackends = new Map();
   const cache = new Map(), rows = new Map(), active = new Map(), queues = new Map();
   const contextWindows = new Map();   // モデル（と接続先）ごとに、直近のターンで見えた窓（usage_update の size）
+  const sessionModels = new Map();   // 公式の会話ごとに ACP が返した直近のモデル
   const historyCloses = createAcpCloseTracker({ label: 'copilot' });
   const metadataQueue = Symbol('metadata');
   function remember(id, mapper) {
@@ -374,7 +376,15 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
         if (hostSignal?.aborted) local.abort();
         const check = () => { if (fatal) throw fatal; if (local.signal.aborted) throw abortError(); };
         // 付け直しの再生（印から ack まで）は画面へ流さない（server の makeEmit が状態だけ作る）
-        const mapEmit = event => emit(event, replaying ? { replay: true } : undefined);
+        let resolvedModel = '';
+        const windowKey = () => args.endpoint ? `endpoint:${args.endpoint.id ?? ''}:${resolvedModel}` : `model:${resolvedModel}`;
+        const mapEmit = event => {
+          if (event.type === 'contextWindow' && resolvedModel) {
+            contextWindows.set(windowKey(), event.windowTokens);
+            event = { ...event, model: resolvedModel };
+          }
+          emit(event, replaying ? { replay: true } : undefined);
+        };
         const backendCard = () => ({ held: true, copilot: { promptId, sessionId,
           sent: Buffer.byteLength(sentText) <= CARD_TEXT_MAX ? sentText : null,
           shown: Buffer.byteLength(shownText) <= CARD_TEXT_MAX ? shownText : null,
@@ -395,16 +405,21 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
           let extraEnv = { ...(args.browserEnv ?? {}), ...(args.controlRuntime?.env ?? {}), ...(args.secretsRuntime?.env ?? {}) };
           if (args.endpoint) extraEnv = { ...extraEnv, ...endpointEnv(args.endpoint, model) };
           // 委譲の子の自動圧縮の閾値（トークン数）→ 窓に対する割合。窓が分からない（初回で、接続先も宣言していない）ターンは何も渡さない
-          const windowKey = args.endpoint ? `endpoint:${args.endpoint.id ?? ''}:${model}` : `model:${model}`;
-          const windowTokens = args.endpoint?.options?.contextTokens ?? contextWindows.get(windowKey);
+          // 再起動の直後は contextWindows が空なので、会話に保存した窓（前のターンの終わりに測ったもの）を、同じモデル・接続先のときだけ使う
+          const saved = args.savedContextWindow;
+          // 公式の既定が再起動中に変わっていても、保存したモデルを頼るのは最初の再開だけ。
+          resolvedModel = args.endpoint ? extraEnv.COPILOT_MODEL : model;
+          if (!args.endpoint && !model && sessionId) {
+            resolvedModel = sessionModels.get(sessionId) ?? (saved?.endpoint ? '' : saved?.model ?? '');
+          }
+          const savedTokens = resolvedModel && saved?.model === resolvedModel && (saved.endpoint ?? '') === (args.endpoint?.id ?? '') && Number.isFinite(saved.windowTokens) && saved.windowTokens > 0 ? saved.windowTokens : undefined;
+          const windowTokens = args.endpoint?.options?.contextTokens ?? (resolvedModel ? contextWindows.get(windowKey()) : undefined) ?? savedTokens;
           extraEnv = { ...extraEnv, ...compactEnv(args.autoCompactThreshold, windowTokens) };
           const handlers = {
             onGone: e => { if (!closing) { fatal = e; local.abort(); forceReject(e); } },
             onUpdate: (params, opts) => {
               if (sessionId && params.sessionId !== sessionId) return;
               if (fatal) return;
-              // usage_update の size はそのモデルの窓。次のターンの閾値の換算に使う
-              if (params.update?.sessionUpdate === 'usage_update' && Number.isFinite(params.update.size) && params.update.size > 0) contextWindows.set(windowKey, params.update.size);
               replaying = Boolean(opts?.replay);
               try { mapper?.accept(params.update); } finally { replaying = false; }
             },
@@ -500,6 +515,10 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
             remember(sessionId, mapper); active.set(sessionId, client);
             check();
             state = await applySelection(client, sessionId, state, model, effort);
+            if (!args.endpoint) {
+              resolvedModel = currentModel(state) || model;
+              if (resolvedModel) sessionModels.set(sessionId, resolvedModel);
+            }
             await applyMode(client, sessionId, state, args.mode || 'ask');
             check();
             const browserInstructions = args.browserEnv && modes()[args.mode || 'ask']?.scope === 'readonly'
@@ -512,7 +531,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
             // ACP には指示の欄が無いので、指示は本文の前に足して送る。記録の発言には人が書いた分だけを残す（#97）
             initialNativeId = mapper.beginTurn(prompt, shownText);
             rows.set(sessionId, { sessionId, cwd, title: rows.get(sessionId)?.title ?? String(args.prompt ?? '').slice(0, 80), createdAt: rows.get(sessionId)?.createdAt ?? new Date().toISOString(), lastModified: Date.now() });
-            emit({ type: 'session', sessionId, model: model || currentModel(state) || undefined, ...(args.sessionId ? {} : { first: true }) });
+            emit({ type: 'session', sessionId, model: resolvedModel || undefined, ...(args.sessionId ? {} : { first: true }) });
             steered = makeSteer();
             if (control) { control.handle = { sessionId }; control.steer = item => steered.steer(item); control.steerConfirms = true; }
             check();
@@ -589,8 +608,9 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     async internalTurn({ prompt, model, effort, signal, endpoint = null } = {}) {
       if (signal?.aborted) return null;
       // 互換の接続先の会話の内部呼出しは、接続先の環境変数で回す。使えない接続先は、何も起動・送信せずに止める（公式へ落とさない）。
-      // モデルは接続先の main（COPILOT_MODEL）で決まるので、公式のモデル・思考の深さは選ばない
-      const viaEndpoint = endpoint ? endpointEnv(endpoint) : null;
+      // 呼び出し側がモデルを指定したら（議事録の要約・心拍・記憶の整理など。使用量の記録もそのモデルで付く）それで回し、無いときだけ接続先の main（COPILOT_MODEL）。
+      // 接続先ではモデルを COPILOT_MODEL で決めるので、公式のモデル選択・思考の深さは使わない
+      const viaEndpoint = endpoint ? endpointEnv(endpoint, typeof model === 'string' ? model : '') : null;
       await sweepInternal();
       const targetModel = !viaEndpoint && typeof model === 'string' && model ? model : '';
       const targetEffort = !viaEndpoint && typeof effort === 'string' && effort ? effort : '';
@@ -692,8 +712,33 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       cache.delete(id);
     },
 
-    /** 口座の使用枠。ACP には流れないので、CLI と同じトークンで GitHub の copilot_internal/user を読む（copilot-usage.mjs） */
-    async usage() { return (await import('./copilot-usage.mjs')).readCopilotUsage(); },
+    /**
+     * 口座の使用枠。ACP には流れないので、GitHub の copilot_internal/user を読む（copilot-usage.mjs）。
+     * 本人のログインは CLI と同じトークン、追加した会話アカウントはそのアカウントの置き場のトークン。
+     * 形は Grok・Antigravity と同じ（accounts があれば本人 + アカウントごとの行。readAccountQuotas）
+     */
+    async usage({ account = null, accounts = [], skip = [] } = {}) {
+      const { readCopilotUsage, readCopilotAccountUsage } = await import('./copilot-usage.mjs');
+      const signedOut = () => ({ windows: [], checkedAt: null, reason: 'no-login', message: t('copilot.usageAccountNoCredentials') });
+      const read = async entry => {
+        if (!entry) return readCopilotUsage();
+        if (entry.ready === false) return signedOut();
+        try {
+          // 設定が無ければ会話と同じ手順で台帳から復元する。本人の環境変数や gh は使わない。
+          let credential = await readCopilotCredential(entry, dataPath());
+          if (!credential && entry.credential != null) {
+            await prepareCopilotAccount(entry, dataPath(), { allowUnauthenticated: true });
+            credential = await readCopilotCredential(entry, dataPath());
+          }
+          return credential ? await readCopilotAccountUsage(credential.config) : signedOut();
+        } catch {
+          return { windows: [], checkedAt: null, reason: 'error', message: t('copilot.usageFetchFailed') };
+        }
+      };
+      if (accountScope || account) return read(accountScope ?? account);
+      if (accounts.length) return readAccountQuotas(accounts, skip, read);
+      return readCopilotUsage();
+    },
 
     // ---- 認証 ---------------------------------------------------------------
     //
