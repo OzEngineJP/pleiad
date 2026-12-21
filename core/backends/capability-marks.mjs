@@ -144,6 +144,8 @@ export const CAPABILITIES = {
   visualize: { valid: yes, absent: false, probe: true, hint: 'true' },
   // Pleiad がそろえる Hooks（runArgs.hooksRuntime）を受け取る
   hooks: { valid: yes, absent: false, probe: true, hint: 'true' },
+  // アカウントの使用枠（残りの割合・リセット時刻）を読める。使用量の画面と委譲の振り分けが使う（usage() が要る）
+  usage: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['usage'] : []) },
 };
 
 export const CAPABILITY_KEYS = Object.freeze(Object.keys(CAPABILITIES));
@@ -218,4 +220,5 @@ export const CAPABILITY_DOCS = {
   secrets: { label: { ja: '秘密情報と変数', en: 'Secrets and variables' }, summary: { ja: '会話に預けた秘密情報と変数を環境変数として渡します。', en: 'Pass secrets and variables as environment variables.' }, unavailable: { ja: 'このエージェントには秘密情報を渡せません。', en: 'Secrets cannot be passed to this agent.' } }, // i18n-ignore: 公開文書（site/docs）の生成に使う利用者向けの文。アプリの辞書の外
   visualize: { label: { ja: '可視化', en: 'Visualizations' }, summary: { ja: 'HTML の可視化を作って会話に表示するよう指示します。', en: 'Ask the agent to build HTML visualizations in the conversation.' }, unavailable: { ja: 'このエージェントには可視化の指示を渡せません。', en: 'Visualization instructions cannot be passed to this agent.' } }, // i18n-ignore: 公開文書（site/docs）の生成に使う利用者向けの文。アプリの辞書の外
   hooks: { label: { ja: 'Hooks', en: 'Hooks' }, summary: { ja: 'Hook ごと・エージェントごとに選んだものを、そのエージェントのターンで実行します。', en: "Run the hooks selected for each agent during that agent's turn." }, unavailable: { ja: 'このエージェントは Pleiad の Hooks を受け取れません。', en: "This agent cannot receive Pleiad's hooks." } }, // i18n-ignore: 公開文書（site/docs）の生成に使う利用者向けの文。アプリの辞書の外
+  usage: { label: { ja: '使用枠', en: 'Usage limits' }, summary: { ja: 'アカウントの残りの使用枠とリセット時刻を、使用量の画面と委譲の振り分けに出します。', en: 'Show the remaining usage allowance and reset time of the account in the usage screen and delegation routing.' }, unavailable: { ja: 'このエージェントの使用枠は読めません。', en: 'The usage limits of this agent cannot be read.' } }, // i18n-ignore: 公開文書（site/docs）の生成に使う利用者向けの文。アプリの辞書の外
 };

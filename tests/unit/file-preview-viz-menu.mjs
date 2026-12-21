@@ -1,5 +1,7 @@
 // 可視化のメニュー（web/file-preview.mjs の vizMenuItems）: 3 つの出し方（会話のカードの ⋯・新しいタブの行の ⋯・保存版のタブの ⋮）が
 // 例外を出さずに項目を組み立てること。import の漏れ（copyIcon is not defined）で ⋯ を押すと「開けません」の通知になったのを止める
+import { createWindowPage } from '../../web/panel-windows.mjs';
+import { createPageRequestHandler } from '../../web/ui/data/side-tools.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { setupFilePreview } from '../../web/file-preview.mjs';
 import { visualizationOsAllowed } from '../../web/visualize-frame.mjs';
@@ -25,6 +27,7 @@ function previewEnv() {
   const doc = globalThis.document;
   const restore = [];
   const put = (obj, key, value) => { restore.push([obj, key, Object.getOwnPropertyDescriptor(obj, key)]); obj[key] = value; };
+  put(globalThis.navigator, 'userActivation', { isActive: false });
   put(doc, 'body', new N('body'));
   put(doc, 'documentElement', new Part('html'));
   const main = new Part('main'), sidebar = new Part('aside');
@@ -56,6 +59,7 @@ export default async function (t) {
   const changes = [];
   let currentSession = 'dup';
   let osOpen = true;
+  let openError = null;
   let ensured = 0;
   const preview = setupFilePreview({
     onPanelState(state) {
@@ -67,7 +71,7 @@ export default async function (t) {
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
       resolve: async where => ({ path: where.path, kind: 'file' }),
-      open: async (command, target) => { opened.push({ command, target }); },
+      open: async (command, target) => { if (openError) throw openError; opened.push({ command, target }); },
     },
     mountPreviewState: () => ({ update() {}, dispose() {} }),
     createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }),
@@ -162,6 +166,36 @@ export default async function (t) {
     t.ok('remote: 開閉ともにホストと会話の組でパネルの状態を通知する',
       changes[0]?.[0] === key && changes[0][1] === 'file'
       && changes[1]?.[0] === key && changes[1][1] === 'closed', JSON.stringify(changes));
+    preview.configureBrowserUnify({ caps: () => ({ pages: true }) });
+    opened.length = 0;
+    const request = { type: 'file-menu', sessionId: 's1', path: 'D:/work/a.pdf', kind: 'file', x: 1, y: 2 };
+    const pageRequest = createPageRequestHandler({ fileMenu: preview.menu });
+    const scope = { sessionId: 's1' };
+    await pageRequest(request, scope);
+    await shown.at(-1)[0].onClick();
+    t.ok('主画面でユーザー操作がないときは実行しない', opened.length === 0);
+    const sent = [], respond = message => sent.push(message);
+    globalThis.navigator.userActivation.isActive = true;
+    await shown.at(-1)[0].onClick();
+    t.ok('主画面のクリックで表示する', opened.length === 1);
+    globalThis.navigator.userActivation.isActive = false;
+    opened.length = 0;
+    const windowPage = createWindowPage({ pageRequest });
+    await windowPage({ kind: 'request', ...scope, request }, 'win', respond);
+    await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win', respond);
+    t.ok('別窓で選んだファイルを主画面の操作状態によらず表示する',
+      opened.length === 1 && opened[0].command === 'revealPath' && opened[0].target.path === request.path, JSON.stringify(opened));
+    await windowPage({ kind: 'request', ...scope, request }, 'win', respond);
+    openError = new Error('ファイルが見つかりません');
+    await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win', respond);
+    t.ok('サーバーが断った理由を選択した窓へ返す',
+      sent.at(-1).kind === 'menu-error' && sent.at(-1).text === openError.message);
+    openError = null;
+    await windowPage({ kind: 'request', ...scope, request }, 'win', respond);
+    osOpen = false;
+    await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win', respond);
+    t.ok('選択前に端末操作が禁止されたら実行せず別窓へ理由を返す',
+      opened.length === 1 && sent.at(-1).kind === 'menu-error' && sent.at(-1).text === tr('server:files.remoteOnly'));
     preview.configureBrowserUnify(null);
   } finally { preview.dispose(); restoreEnv(); }
 }

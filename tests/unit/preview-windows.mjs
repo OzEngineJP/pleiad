@@ -282,14 +282,21 @@ export default async function(t) {
     t.ok('AI のブラウザーのタブ: 窓を閉じる・右パネルに入れるで戻し、右パネルが開き直したら外す', true);
   }
 
-  // ---- 主の画面のページのタブ: 窓を閉じたら右パネルへ戻す。タブの ✕ とアプリの終了では戻さない ----
+  // ---- 主の画面のページのタブ: 窓を閉じても右パネルへ戻さない。タブの ✕ とアプリの終了でも戻さない ----
   {
     const s = setup();
     const page = (n, sessionId) => ({ url: `${ORIGIN}/p${n}.html`, title: `P${n}`, sessionId });
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's9', target: 't9' };
     const received = () => s.sentOf(s.mainWin, 'pleiad:preview-receive');
-    const a = s.manager.open({ tabs: [page(1, 's1')], pinned: true });
-    s.manager.entries.get(a).win.close();
-    assert.deepEqual(received(), [{ url: `${ORIGIN}/p1.html`, title: 'P1', sessionId: 's1', kind: 'frame' }], '窓を閉じたらページのタブを持ち主の会話へ戻す');
+    const a = s.manager.open({ tabs: [page(1, 's1'), page(4, 's4'), chrome], pinned: true });
+    const ea = s.manager.entries.get(a);
+    s.fire(ea.win, 'pleiad:preview-to-panel', ea.tabs[0].id);
+    assert.deepEqual(received(), [{ url: `${ORIGIN}/p1.html`, title: 'P1', sessionId: 's1', kind: 'frame' }], '⋮「右パネルに入れる」はページのタブを持ち主の会話へ戻す');
+    ea.win.close();
+    assert.deepEqual(received(), [
+      { url: `${ORIGIN}/p1.html`, title: 'P1', sessionId: 's1', kind: 'frame' },
+      { url: 'https://example.com/', title: 'Example', sessionId: 's9', kind: 'chrome' },
+    ], '窓を閉じたら残ったページのタブは戻さず、AI のブラウザーのタブだけを戻す');
     const b = s.manager.open({ tabs: [page(2, 's2')], pinned: true });
     const eb = s.manager.entries.get(b);
     s.fire(eb.win, 'pleiad:preview-tab-closed', eb.tabs[0].id);
@@ -298,7 +305,7 @@ export default async function(t) {
     assert.ok(c);
     s.manager.closeAll();
     assert.equal(received().some(r => r.sessionId === 's3'), false, 'アプリを閉じるときは戻さない');
-    t.ok('主の画面のページのタブ: 窓を閉じたら右パネルへ戻し、✕とアプリの終了では戻さない', true);
+    t.ok('主の画面のページのタブ: 窓を閉じても右パネルへ戻さない（AI のブラウザーのタブは戻す）', true);
   }
 
   // ---- 同じ URL でも種類の違うタブは別のタブ・既にある Chrome のタブはそちらの窓を前に出す ----

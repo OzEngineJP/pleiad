@@ -4,12 +4,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createCopilotBackend } from '../../core/backends/copilot.mjs';
+import { createCopilotBackend, compactEnv, mergeEndpointEnv } from '../../core/backends/copilot.mjs';
 import { createCopilotMapper } from '../../core/backends/copilot-normalize.mjs';
 import { COPILOT_INTERNAL_EXCLUDED_TOOLS, prepareCopilotInternalHome, removeHome } from '../../core/backends/copilot-internal.mjs';
 
 export const name = 'copilot-backend';
-export const title = 'Copilot CLI: モデルと段の探索・モードの適用・途中送信・承認・サーバーのオプション・内部呼出しの隔離';
+export const title = 'Copilot CLI: モデルと段の探索・モードの適用・途中送信・承認・サーバーのオプション・内部呼出しの隔離・互換の接続先・自動圧縮の閾値・子エージェントの読み出し';
 
 const MODE_URL = {
   agent: 'https://agentclientprotocol.com/protocol/session-modes#agent',
@@ -38,7 +38,7 @@ export default async function (t) {
   const dataDir = path.join(root, 'data'), cwd = path.join(root, 'project'), home = path.join(root, 'copilot-home');
   fs.mkdirSync(cwd, { recursive: true }); fs.mkdirSync(home, { recursive: true });
   const calls = [];
-  let nextId = 0, holdPrompt = false, releasePrompt = null, permissionRequest = null, permissionResponse = null, onSteer = null, compactStopReason = null;
+  let nextId = 0, holdPrompt = false, releasePrompt = null, permissionRequest = null, permissionResponse = null, onSteer = null, compactStopReason = null, usageSize = 0;
   const sessions = new Map();
   class FakeAcp {
     constructor(options) { this.options = options; this.init = null; }
@@ -95,6 +95,7 @@ export default async function (t) {
         if (holdPrompt) await new Promise(resolve => { releasePrompt = resolve; });
         if (permissionRequest) permissionResponse = await this.options.onRequest('session/request_permission', { ...permissionRequest, sessionId: params.sessionId });
         const reply = text.includes('/compact') ? 'compacted' : `fixture: ${text}`;
+        if (usageSize) this.options.onUpdate({ sessionId: session.sessionId, update: { sessionUpdate: 'usage_update', used: 1000, size: usageSize } });
         this.options.onUpdate({ sessionId: session.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
         session.messages.push({ role: 'assistant', text: reply });
         return { stopReason: (text.includes('/compact') && compactStopReason) || 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, thoughtTokens: 2, cachedReadTokens: 4 } };
@@ -280,6 +281,209 @@ export default async function (t) {
       abortedInternal?.aborted === true && !calls.slice(mark).some(c => c.method === 'session/new' || c.method === 'session/prompt')
       && fs.readdirSync(internalRoot).length === 0,
       JSON.stringify({ abortedInternal, sent: calls.slice(mark).map(c => c.method), left: fs.readdirSync(internalRoot) }));
+
+    // 8c. 互換の接続先（BYOK）: 環境変数で OpenAI Chat Completions 互換へつなぐ。鍵は環境変数だけ、鍵の要らない接続先には鍵を渡さない
+    const endpoint = { id: 'ep-0123456789ab', agent: 'copilot', kind: 'openai-chat-completions', baseUrl: 'http://127.0.0.1:9/v1', auth: 'bearer', key: 'sk-fixture', roles: { main: 'gateway-model' }, options: { contextTokens: 64000 } };
+    mark = calls.length;
+    await turn({ cwd, prompt: 'byok', mode: 'ask', endpoint });
+    const byokEnv = of('session/new', mark)[0].env;
+    t.ok('endpoint の会話は BYOK の環境変数（COPILOT_PROVIDER_*・COPILOT_MODEL）で OpenAI Chat Completions 互換へつなぐ',
+      byokEnv.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && byokEnv.COPILOT_PROVIDER_TYPE === 'openai' && byokEnv.COPILOT_PROVIDER_WIRE_API === 'completions'
+      && byokEnv.COPILOT_MODEL === 'gateway-model' && byokEnv.COPILOT_PROVIDER_API_KEY === 'sk-fixture' && byokEnv.COPILOT_PROVIDER_MAX_PROMPT_TOKENS === '64000',
+      JSON.stringify(Object.keys(byokEnv).filter(k => k.startsWith('COPILOT_'))));
+    mark = calls.length;
+    await turn({ cwd, prompt: 'byok-nokey', mode: 'ask', endpoint: { ...endpoint, auth: 'none', key: '', options: {} }, model: 'claude-haiku-4.5' });
+    const noKeyEnv = of('session/new', mark)[0].env;
+    t.ok('鍵の要らない接続先は鍵を渡さず、選んだモデルを COPILOT_MODEL にする（窓を宣言していなければ最大入力も渡さない）',
+      !('COPILOT_PROVIDER_API_KEY' in noKeyEnv) && noKeyEnv.COPILOT_MODEL === 'claude-haiku-4.5' && !('COPILOT_PROVIDER_MAX_PROMPT_TOKENS' in noKeyEnv), JSON.stringify(Object.keys(noKeyEnv).filter(k => k.startsWith('COPILOT_'))));
+    let badKind = null;
+    try { await turn({ cwd, prompt: 'bad', mode: 'ask', endpoint: { ...endpoint, kind: 'anthropic-messages' } }); } catch (e) { badKind = e; }
+    t.ok('OpenAI Chat Completions 互換でない接続先は、CLI を起こす前に断る', badKind instanceof Error && !calls.slice(mark).some(c => c.params?.prompt?.[0]?.text === 'bad'), String(badKind?.message));
+    mark = calls.length;
+    await turn({ cwd, prompt: 'official', mode: 'ask' });
+    t.ok('endpoint の無い会話には BYOK の変数を渡さない', !Object.keys(of('session/new', mark)[0].env).some(k => k.startsWith('COPILOT_PROVIDER_')) && of('session/new', mark)[0].env.COPILOT_MODEL === process.env.COPILOT_MODEL);
+
+    // 8c-2. 内部呼出し（題・次の発言の候補）も、会話で選んだ接続先へ送る。使えない接続先は何も起動せず止める（公式の Copilot へ落とさない）
+    const savedInternalHome = process.env.PLEIAD_COPILOT_INTERNAL_HOME, savedProviderKey = process.env.COPILOT_PROVIDER_API_KEY;
+    const savedProviderUrl = process.env.COPILOT_PROVIDER_BASE_URL, savedCopilotModel = process.env.COPILOT_MODEL;
+    const restoreEnv = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+    process.env.PLEIAD_COPILOT_INTERNAL_HOME = internalRoot;
+    try {
+      mark = calls.length;
+      const viaEndpoint = await backend.internalTurn({ prompt: 'endpoint question', model: 'claude-haiku-4.5', effort: 'high', endpoint });
+      const ie = calls.slice(mark).find(c => c.method === 'session/new');
+      t.ok('接続先を選んだ会話の内部呼出しは、接続先の環境変数（COPILOT_PROVIDER_*）で回し、呼び出し側が指定したモデルを COPILOT_MODEL にする（公式のモデル・思考の深さは選ばない）',
+        ie?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && ie.env.COPILOT_PROVIDER_API_KEY === 'sk-fixture' && ie.env.COPILOT_MODEL === 'claude-haiku-4.5'
+        && ie.env.COPILOT_HOME?.startsWith(internalRoot) && !calls.slice(mark).some(c => c.method === 'session/set_config_option') && viaEndpoint.text.includes('endpoint question'),
+        JSON.stringify({ env: Object.keys(ie?.env ?? {}).filter(k => k.startsWith('COPILOT_')), methods: calls.slice(mark).map(c => c.method) }));
+      mark = calls.length;
+      const suggested = await backend.suggestNext({ prompt: 'suggest question', endpoint });
+      const se = calls.slice(mark).find(c => c.method === 'session/new');
+      t.ok('次の発言の候補も接続先の環境変数で回す', se?.env.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && se.env.COPILOT_MODEL === 'gateway-model' && suggested.includes('suggest question'), JSON.stringify(suggested));
+      mark = calls.length;
+      let badInternal = null;
+      try { await backend.internalTurn({ prompt: 'must not reach official', endpoint: { ...endpoint, kind: 'anthropic-messages' } }); } catch (e) { badInternal = e; }
+      t.ok('使えない接続先の内部呼出しは、CLI を起こさず依頼も送らずに断る（置き場も残さない）',
+        badInternal instanceof Error && calls.length === mark && fs.readdirSync(internalRoot).length === 0, String(badInternal?.message));
+      mark = calls.length;
+      await backend.internalTurn({ prompt: 'official internal' });
+      t.ok('接続先の無い内部呼出しには BYOK の変数を渡さない', !Object.keys(calls.slice(mark).find(c => c.method === 'session/new').env).some(k => k.startsWith('COPILOT_PROVIDER_')));
+
+      // 8c-3. 利用者の環境にほかのサービスの COPILOT_PROVIDER_*・COPILOT_MODEL があっても、接続先の起動へは引き継がない
+      process.env.COPILOT_PROVIDER_API_KEY = 'sk-other-service'; process.env.COPILOT_PROVIDER_BASE_URL = 'http://other.invalid/v1'; process.env.COPILOT_MODEL = 'other-model';
+      mark = calls.length;
+      await turn({ cwd, prompt: 'inherit-nokey', mode: 'ask', endpoint: { ...endpoint, auth: 'none', key: '', options: {} } });
+      const inheritedTurn = of('session/new', mark)[0].env;
+      t.ok('鍵の無い接続先の会話へ、引き継いだ COPILOT_PROVIDER_API_KEY は届かず、接続先の値だけになる',
+        !('COPILOT_PROVIDER_API_KEY' in inheritedTurn) && inheritedTurn.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && inheritedTurn.COPILOT_MODEL === 'gateway-model',
+        JSON.stringify(Object.keys(inheritedTurn).filter(k => k.startsWith('COPILOT_'))));
+      mark = calls.length;
+      await backend.internalTurn({ prompt: 'inherit-internal', endpoint: { ...endpoint, auth: 'none', key: '', options: {} } });
+      const inheritedInternal = calls.slice(mark).find(c => c.method === 'session/new').env;
+      t.ok('鍵の無い接続先の内部呼出しへも、引き継いだ鍵・URL・モデルは届かない',
+        !('COPILOT_PROVIDER_API_KEY' in inheritedInternal) && inheritedInternal.COPILOT_PROVIDER_BASE_URL === endpoint.baseUrl && inheritedInternal.COPILOT_MODEL === 'gateway-model',
+        JSON.stringify(Object.keys(inheritedInternal).filter(k => k.startsWith('COPILOT_'))));
+      mark = calls.length;
+      await turn({ cwd, prompt: 'inherit-official', mode: 'ask' });
+      t.ok('接続先を選んでいない会話は、利用者自身の環境変数をそのまま引き継ぐ（接続先の有無でだけ変える）',
+        of('session/new', mark)[0].env.COPILOT_PROVIDER_API_KEY === 'sk-other-service');
+      const merged = mergeEndpointEnv({ A: '1', COPILOT_PROVIDER_API_KEY: 'x', COPILOT_PROVIDER_BASE_URL: 'u', COPILOT_MODEL: 'm' }, { COPILOT_PROVIDER_BASE_URL: 'new', COPILOT_MODEL: 'n' });
+      t.ok('mergeEndpointEnv は接続先があるときだけ引き継ぎを外し、無ければ重ねるだけ',
+        merged.A === '1' && !('COPILOT_PROVIDER_API_KEY' in merged) && merged.COPILOT_PROVIDER_BASE_URL === 'new'
+        && mergeEndpointEnv({ COPILOT_PROVIDER_API_KEY: 'x' }, { COPILOT_BACKGROUND_COMPACTION_THRESHOLD: '0.5' }).COPILOT_PROVIDER_API_KEY === 'x');
+    } finally {
+      restoreEnv('PLEIAD_COPILOT_INTERNAL_HOME', savedInternalHome); restoreEnv('COPILOT_PROVIDER_API_KEY', savedProviderKey);
+      restoreEnv('COPILOT_PROVIDER_BASE_URL', savedProviderUrl); restoreEnv('COPILOT_MODEL', savedCopilotModel);
+    }
+
+    // 8d. 委譲の子の自動圧縮: トークン数の閾値を窓に対する割合に直して COPILOT_BACKGROUND_COMPACTION_THRESHOLD で渡す
+    t.ok('percent の印: 閾値 ÷ 窓（1000 分の 1 まで）。窓が分からない・閾値が窓に近い・不正な値は何も渡さない',
+      compactEnv(32000, 128000).COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25' && compactEnv(100000, 128000).COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.781'
+      && Object.keys(compactEnv(32000, undefined)).length === 0 && Object.keys(compactEnv(127000, 128000)).length === 0
+      && Object.keys(compactEnv(0, 128000)).length === 0 && Object.keys(compactEnv(NaN, 128000)).length === 0 && Object.keys(compactEnv(10, 128000)).length === 0);
+    mark = calls.length;
+    await turn({ cwd, prompt: 'compact-byok', mode: 'ask', endpoint, autoCompactThreshold: 16000 });
+    t.ok('接続先が窓（contextTokens）を宣言していれば、最初のターンから閾値を渡す', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    mark = calls.length;
+    await turn({ cwd, prompt: 'compact-unknown', mode: 'ask', model: 'gpt-6.2-sol', autoCompactThreshold: 30000 });
+    t.ok('窓が分からない最初のターンは閾値を渡さず CLI の既定に任せる', !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in of('session/new', mark)[0].env));
+    usageSize = 128000;
+    await turn({ cwd, prompt: 'observe', mode: 'ask', model: 'gpt-6.2-sol' });
+    mark = calls.length;
+    await turn({ cwd, prompt: 'compact-known', mode: 'ask', model: 'gpt-6.2-sol', autoCompactThreshold: 32000 });
+    usageSize = 0;
+    t.ok('前のターンの usage_update の size を、そのモデルの窓として次のターンの換算に使う', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25', of('session/new', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    t.ok('自動圧縮は percent（トークン数の閾値を受ける）', backend.capabilities.autoCompactWindow === 'percent');
+
+    // 8d-2. 再起動の直後（窓の記憶が空）でも、保存しておいた同じモデル・接続先の窓で最初のターンから閾値を換算する
+    const restarted = createCopilotBackend({ Acp: FakeAcp, command: () => ['copilot-fixture'], dataDir });
+    const restartedTurn = args => restarted.runTurn({ prompt: 'hello', mode: 'ask', emit: () => {}, cwd, ...args });
+    mark = calls.length;
+    await restartedTurn({ prompt: 'resume-nosaved', model: 'gpt-6.2-sol', autoCompactThreshold: 32000 });
+    t.ok('保存した窓が無く記憶も空なら、閾値は渡さない', !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in of('session/new', mark)[0].env));
+    mark = calls.length;
+    await restartedTurn({ sessionId: first.sessionId, prompt: 'resume-saved', model: 'gpt-6.2-sol', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: '' } });
+    t.ok('再起動の直後でも、保存した窓（同じモデル・接続先）で閾値を換算して最初のターンから渡す',
+      of('session/load', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD === '0.25', of('session/load', mark)[0].env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    mark = calls.length;
+    await restartedTurn({ prompt: 'resume-other-model', model: 'claude-haiku-4.5', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: '' } });
+    await restartedTurn({ prompt: 'resume-other-endpoint', model: 'gpt-6.2-sol', autoCompactThreshold: 32000, savedContextWindow: { usedTokens: 1000, windowTokens: 128000, model: 'gpt-6.2-sol', endpoint: 'ep-other' } });
+    t.ok('別のモデル・別の接続先で保存した窓は使わない（閾値を渡さない）',
+      of('session/new', mark).length === 2 && of('session/new', mark).every(c => !('COPILOT_BACKGROUND_COMPACTION_THRESHOLD' in c.env)));
+
+    const measured = [];
+    const observeWindow = e => { if (e.type === 'contextWindow') measured.push(e); };
+    const gateway = { ...endpoint, options: {} };
+    usageSize = 128000;
+    await turn({ cwd, endpoint: gateway, emit: observeWindow });
+    const official = await turn({ cwd, emit: observeWindow });
+    usageSize = 0;
+    t.ok('指定が空でも接続先の既定と公式の現在のモデルをそれぞれ窓に記録する',
+      measured[0]?.model === gateway.roles.main && measured[1]?.model === MODELS[0].id);
+    const savedGateway = { ...measured[0], endpoint: gateway.id };
+    const changed = { ...gateway, roles: { main: 'new-default' } };
+    mark = calls.length;
+    await restartedTurn({ endpoint: gateway, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await restartedTurn({ endpoint: changed, savedContextWindow: savedGateway, autoCompactThreshold: 32000 });
+    await turn({ cwd, endpoint: changed, autoCompactThreshold: 32000 });
+    const thresholds = of('session/new', mark).map(c => c.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD);
+    t.ok('同じ接続先でも既定モデルが替われば保存した窓もメモリの窓も使わない',
+      thresholds.length === 3 && thresholds[0] === '0.25' && thresholds.slice(1).every(v => v === undefined));
+    // 再起動中に公式の既定が変わった場合。保存値を同じままにして、次から実測を優先することを確かめる。
+    sessions.get(official.sessionId).model = MODELS[1].id;
+    const resumeOfficial = async () => {
+      const start = calls.length;
+      await restartedTurn({ sessionId: official.sessionId, savedContextWindow: measured[1], autoCompactThreshold: 32000 });
+      return { created: of('session/new', start).length, loaded: of('session/load', start).length,
+        threshold: of('session/prompt', start).at(-1)?.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD };
+    };
+    usageSize = 256000;
+    const initial = await resumeOfficial();
+    usageSize = 0;
+    t.ok('公式のモデル未指定の再開で確認用の CLI を起動せず、保存した窓で閾値を渡す',
+      initial.created === 0 && initial.loaded === 1 && initial.threshold === '0.25', JSON.stringify(initial));
+    const following = await resumeOfficial();
+    t.ok('次のターンも読み込みは1回で、この会話で実際に使ったモデルの窓を優先する',
+      following.created === 0 && following.loaded === 1 && following.threshold === '0.125', JSON.stringify(following));
+
+    // 8e. 子エージェント: ACP は子を公開しないので、CLI が書く events.jsonl の subagent.* から読む
+    const parentId = 'copilot-fixture-subagents';
+    const childId = '2c756980-aa92-48fc-9507-e363bc81b220', otherChild = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const ev = (type, agentId, data, timestamp) => JSON.stringify({ type, id: `id-${Math.random().toString(16).slice(2, 10)}`, timestamp, ...(agentId ? { agentId } : {}), data });
+    fs.mkdirSync(path.join(home, 'session-state', parentId), { recursive: true });
+    fs.writeFileSync(path.join(home, 'session-state', parentId, 'events.jsonl'), [
+      ev('user.message', null, { content: 'SPAWN please' }, '2026-12-21T06:00:00.000Z'),
+      ev('assistant.message', null, { content: '', toolRequests: [{ toolCallId: 'call_10', name: 'task', arguments: { prompt: 'say hi from child' } }] }, '2026-12-21T06:00:01.000Z'),
+      ev('subagent.started', childId, { toolCallId: 'call_10', agentDisplayName: 'kid', model: 'fixture-model' }, '2026-12-21T06:00:02.000Z'),
+      ev('user.message', childId, { content: 'say hi from child' }, '2026-12-21T06:00:03.000Z'),
+      ev('assistant.message', childId, { content: '', model: 'fixture-model', toolRequests: [{ toolCallId: 'call_c1', name: 'view', arguments: { path: 'a.txt' } }] }, '2026-12-21T06:00:04.000Z'),
+      ev('tool.execution_complete', childId, { toolCallId: 'call_c1', success: true, result: { content: 'file body' } }, '2026-12-21T06:00:05.000Z'),
+      ev('assistant.message', childId, { content: 'hi from child', model: 'fixture-model', toolRequests: [] }, '2026-12-21T06:00:06.000Z'),
+      ev('subagent.completed', childId, { toolCallId: 'call_10', durationMs: 4000 }, '2026-12-21T06:00:07.000Z'),
+      ev('tool.execution_complete', null, { toolCallId: 'call_10', success: true, result: { content: 'Agent response' } }, '2026-12-21T06:00:08.000Z'),
+      ev('subagent.started', otherChild, { toolCallId: 'call_20', agentDisplayName: 'second' }, '2026-12-21T06:00:09.000Z'),
+      ev('assistant.message', otherChild, { content: 'working', toolRequests: [] }, '2026-12-21T06:00:10.000Z'),
+      '{"type":"assistant.message","data":{"content":"書きかけ',   // 書き込み中の最終行は飛ばす
+    ].join('\n'));
+    t.ok('listSubagents: subagent.started の agentId を新しい順に返す（親の発言は含めない）',
+      JSON.stringify(await backend.listSubagents(parentId)) === JSON.stringify([otherChild, childId]) && (await backend.listSubagents('no-such-session')).length === 0);
+    const childMessages = await backend.getSubagentMessages(parentId, childId);
+    t.ok('getSubagentMessages: 子の発言とツール（結果つき）だけを古い順に返し、親の行・書きかけの行は混ざらない',
+      childMessages.length === 3 && childMessages[0].role === 'user' && childMessages[0].text === 'say hi from child'
+      && childMessages[1].toolCalls?.[0]?.id === 'call_c1' && childMessages[1].toolCalls[0].name === 'view' && childMessages[1].toolCalls[0].input.path === 'a.txt' && childMessages[1].toolCalls[0].result === 'file body'
+      && childMessages[2].text === 'hi from child' && childMessages[2].model === 'fixture-model' && new Set(childMessages.map(m => m.uuid)).size === 3,
+      JSON.stringify(childMessages));
+    t.ok('getSubagentMessages は limit で後ろから切る', (await backend.getSubagentMessages(parentId, childId, { limit: 1 })).map(m => m.text).join() === 'hi from child');
+    t.ok('getSubagentOrigin: 子を起こした親の task ツールの呼び出し id（ACP の toolCallId と同じ）',
+      await backend.getSubagentOrigin(parentId, childId) === 'call_10' && await backend.getSubagentOrigin(parentId, 'unknown') === null);
+    const doneState = await backend.getSubagentState(parentId, childId), runningState = await backend.getSubagentState(parentId, otherChild);
+    t.ok('getSubagentState: completed の出来事があれば completed、無ければ running、知らない子は null',
+      doneState?.status === 'completed' && doneState.startedAt === '2026-12-21T06:00:02.000Z' && doneState.endedAt === '2026-12-21T06:00:07.000Z'
+      && runningState?.status === 'running' && runningState.endedAt === null && await backend.getSubagentState(parentId, 'unknown') === null, JSON.stringify({ doneState, runningState }));
+    const summary = await backend.getSubagentSummary(parentId, childId);
+    t.ok('getSubagentSummary は件数・最初の発言・最後の時刻・モデルを返す', summary?.messages === 3 && summary.said === 'say hi from child' && summary.lastAt === '2026-12-21T06:00:06.000Z' && summary.model === 'fixture-model', JSON.stringify(summary));
+    t.ok('子を作るツール名は申告しない（子は events.jsonl から読む）', typeof backend.subagentToolsAbsent === 'string' && backend.capabilities.subagents === true);
+
+    // 8e-2. 一覧は親の events.jsonl を 1 回だけ読み、子ごとの問い合わせで読み直さない。ファイルが変われば読み直す
+    const thirdChild = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const eventsFile = path.join(home, 'session-state', parentId, 'events.jsonl');
+    fs.appendFileSync(eventsFile, `\n${ev('subagent.started', thirdChild, { toolCallId: 'call_30', agentDisplayName: 'third' }, '2026-12-21T06:00:12.000Z')}\n`);
+    const realReadFile = fs.promises.readFile;
+    let eventReads = 0;
+    fs.promises.readFile = function (file, ...rest) {
+      if (path.resolve(String(file)) === path.resolve(eventsFile)) eventReads++;
+      return realReadFile.call(this, file, ...rest);
+    };
+    let listed, perChild = [];
+    try {
+      listed = await backend.listSubagents(parentId);
+      for (const id of listed) {
+        perChild.push([await backend.getSubagentState(parentId, id), await backend.getSubagentOrigin(parentId, id), (await backend.getSubagentMessages(parentId, id)).length, await backend.getSubagentSummary(parentId, id)]);
+      }
+    } finally { fs.promises.readFile = realReadFile; }
+    t.ok('子の一覧と、子ごとの状態・起点・発言・要約の問い合わせで、親の events.jsonl は 1 回しか読まない',
+      listed.length === 3 && listed[0] === thirdChild && perChild.length === 3 && eventReads === 1, JSON.stringify({ listed, eventReads }));
+    t.ok('ファイルが変わるまでの間に共有した索引が、子ごとに正しい値を返す', perChild[2][0]?.status === 'completed' && perChild[2][1] === 'call_10' && perChild[0][1] === 'call_30', JSON.stringify(perChild.map(p => [p[0]?.status, p[1]])));
 
     // 9. 写し（mapper）: usage_update は文脈の量、道具は kind: execute で shell: true
     const mapEvents = [];

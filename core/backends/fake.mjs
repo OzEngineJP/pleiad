@@ -461,9 +461,13 @@ export const backend = {
   id: "fake",
   label: "Fake (test)",
   description: "テスト用のダミー。LLM は呼ばない",
-  ...(process.env.PLEIAD_FAKE_QUOTA ? { async usage() {
-    try { return JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_QUOTA, 'utf8')); } catch { return { windows: [], message: 'no quota file' }; }
-  } } : {}),
+  // 使用枠は PLEIAD_FAKE_QUOTA の JSON を返す（環境変数が無ければ口ごと無い。印 usage も同じ条件で切り替わる）
+  get usage() {
+    if (!process.env.PLEIAD_FAKE_QUOTA) return undefined;
+    return async () => {
+      try { return JSON.parse(fs.readFileSync(process.env.PLEIAD_FAKE_QUOTA, 'utf8')); } catch { return { windows: [], message: 'no quota file' }; }
+    };
+  },
 
   // 出し分けの経路を全部通せるように、hostTools 以外は持てることにする。
   // hostTools だけ false なのは、AI 側から present / set_status を呼ぶ口が無い
@@ -514,6 +518,8 @@ export const backend = {
     },
     // runArgs の配達物は台本で全部確かめられるよう、全部受け取ることにする
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
+    // 使用枠の口は PLEIAD_FAKE_QUOTA を渡したときだけ持つ（上の usage）
+    get usage() { return process.env.PLEIAD_FAKE_QUOTA ? true : impossible('試験用の身代わりは、使用枠のファイルを渡されたときだけ使用枠を持つ', 'design'); }, // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
   },
   // 性質（能力ではない）。fake は「渡った」合図を出せることにする（出さない backend の形は silent: の台本で踏む）
   traits: AGENT_TRAITS.fake,

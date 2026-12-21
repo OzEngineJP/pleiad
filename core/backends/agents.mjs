@@ -15,8 +15,9 @@ import path from 'node:path';
  *             installCommand は公式が 1 行で案内している入れ方（確かめたものだけ。画面の行に「コピー」付きで出す。無ければ null か書かない）。
  *             文字列か、サーバーの OS（process.platform）を受けて文字列か null を返す関数（OS ごとに公式のコマンドが違うため。null は「コマンドを出さない」）、
  *             installUrl は「インストール」の案内、searchDirs は PATH のほかに見る置き場（起動済みの Pleiad が PATH の変更を拾えないため）。
+ *             自動で見つけた候補は `--version` で確かめ、本体が無いことを告げるものは選ばない（core/cli-installation.mjs）。
  *             candidateDirs は PATH のほかに候補として探す置き場（{ source, dir } の一覧）、excludeCandidate は候補から外すパスの判定、
- *             fallback は読める候補が無いときの戻り先（'find-executable' は findExecutable、'first-candidate' は候補の最初のもの）。
+ *             fallback は読める候補が無いときの候補の並べ方（'find-executable' は findExecutable と同じ順、'first-candidate' は記述の候補を先）。
  *             null は CLI を使わない（fake）
  * idleCompaction  会話を離れた後の自動の圧縮の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
  *             （エージェントが自分で決める）。文字列なら、その id の設定の行を借りる（fake は claude の行で試験する）
@@ -79,6 +80,16 @@ const codexCandidateDirs = ({ env, platform, home, storeQuery, npmGlobalBinDirs,
     { source: 'app-server-daemon', dir: path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin') },
   ];
   for (const dir of codexAppBinDirs({ env, platform, home, storeQuery })) dirs.push({ source: 'codex-app', dir });
+  for (const dir of npmGlobalBinDirs({ env, platform, home })) dirs.push({ source: 'npm-global', dir });
+  return dirs;
+};
+
+const copilotCandidateDirs = ({ env, platform, home, npmGlobalBinDirs }) => {
+  const dirs = [];
+  if (platform === 'win32') {
+    if (env.LOCALAPPDATA) dirs.push({ source: 'winget', dir: path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links') });
+    if (env.USERPROFILE) dirs.push({ source: 'winget', dir: path.join(env.USERPROFILE, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links') });
+  }
   for (const dir of npmGlobalBinDirs({ env, platform, home })) dirs.push({ source: 'npm-global', dir });
   return dirs;
 };
@@ -199,8 +210,8 @@ export const AGENTS = {
     cli: {
       exe: 'copilot', binEnv: 'PLEIAD_COPILOT_BIN', npmPackage: '@github/copilot',
       installCommand: COPILOT_INSTALL_COMMAND, installUrl: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
-      // 公式のインストールスクリプトは ~/.local/bin に置く（findExecutable が既定で見る）。npm・Homebrew・WinGet は PATH で見つかる
-      searchDirs: null,
+      // 公式のインストールスクリプトは ~/.local/bin に置く（既定の置き場で見る）。WinGet・npm の置き場は、起動済みの Pleiad が PATH の変更を拾えなくても見る
+      searchDirs: null, candidateDirs: copilotCandidateDirs,
     },
     // 会話を離れた後の自動の圧縮（/compact を発言として送る）。既定は切る（Copilot 自身も文脈があふれる前に圧縮する）
     idleCompaction: { enabled: false, delayMinutes: 25 },

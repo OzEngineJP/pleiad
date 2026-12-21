@@ -117,7 +117,7 @@ export function createClientSettings(dependencies) {
     present: createNoAgentPresentation($('noAgent'), { agents: () => onboarding.agents(), kit: agentRows }),
     suppressed: () => Boolean(onboarding.gated()),
     wanted: () => !onboarding.gated() && !state.messages.length && !hasFailedOutbox() && listKind(usableNow()),
-    recheck: () => refreshAuth(), onChange: () => syncRunState(),
+    recheck: () => refreshAuth({ probe: true }), onChange: () => syncRunState(),
   });
   createRecheck({
     // 見ているのは 4 つ: 初回・出し直しの窓、会話の中の一覧、設定の「エージェント設定」のページ（ほかの設定のページでは走らない）
@@ -330,7 +330,7 @@ export function createClientSettings(dependencies) {
       openConns: openAgentConns,
     };
     const setupSettings = {
-      recheck: refreshAuth,
+      recheck: () => refreshAuth({ probe: true }),
       shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
       connections: {
         read: () => state,

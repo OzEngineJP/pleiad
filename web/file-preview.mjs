@@ -743,10 +743,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
     return items;
   }
+  const menuFailed = (target, error) => (target.menuError ?? notify)(fileActionErrorMessage(error));
   async function osAction(command, target) {
-    if (!fileOperations || (unifiedEnabled(target?.sessionId) && !osActions())) return;
+    if (!fileOperations) return;
+    if (unifiedEnabled(target?.sessionId) && !osActions()) return target.menuError?.(t('server:files.remoteOnly'));
     try { await fileOperations.open(command, whereFrom(target)); }
-    catch (error) { failed(error); }
+    catch (error) { menuFailed(target, error); }
   }
   /** 完全なパスと作業ディレクトリ。分かっていればそのまま、相対なら発言の時点の作業ディレクトリでサーバーが解く */
   async function resolve(target) {
@@ -756,8 +758,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const copy = copyPathText;
   async function run(action, target) {
     try {
-      if (unifiedEnabled(target?.sessionId) && ['reveal', 'external', 'default'].includes(action) &&
-          (!osActions() || globalThis.navigator?.userActivation?.isActive !== true)) return;
+      // 別窓の選択は PreviewWindow がクリックを確認し、createWindowPage が窓と項目を照合済み。
+      if (typeof target.windowMenu !== 'function' && unifiedEnabled(target?.sessionId) && ['reveal', 'external', 'default'].includes(action) &&
+          globalThis.navigator?.userActivation?.isActive !== true) return;
       if (action === 'external') return osAction('openPath', target);
       if (action === 'default') return osAction('openDefault', target);
       if (action === 'panel') return open({ path:target.path, line:target.line ?? null }, target.element, target.base);
@@ -910,7 +913,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * viz のある対象は可視化のメニュー（元のパスが無くても開ける。パスが消えていても保存版の操作は出す。消失以外の失敗は通常の知らせ）
    */
   async function menu(x, y, target) {
-    if (!showMenu || !fileOperations || (!target?.path && !target?.viz)) return;
+    const present = target?.windowMenu ?? showMenu;
+    if (!present || !fileOperations || (!target?.path && !target?.viz)) return;
     try {
       const generation = sessionGeneration;
       const where = target.path ? await fileOperations.resolve(whereFrom(target)).catch(error => {
@@ -923,12 +927,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (generation !== sessionGeneration) return;
       if (where.path) { rememberFile(where); target = { ...target, ...where }; }
       if (target.viz) {
-        showMenu(x, y, vizMenuItems(target, { variant:target.variant ?? 'row' }), target.path ?? target.viz.title);
+        present(x, y, vizMenuItems(target, { variant:target.variant ?? 'row' }), target.path ?? target.viz.title);
         return;
       }
-      showMenu(x, y, fileMenuItems(target, { osActions:osActions(),
+      present(x, y, fileMenuItems(target, { osActions:osActions(),
         defaultAppAllowed:where.defaultAppAllowed === true, canUse:canUseHere(target.element), run:action => run(action, target) }), target.path);
-    } catch (error) { failed(error); }
+    } catch (error) { menuFailed(target, error); }
   }
   /** マウスなら押した位置、キーボード（ContextMenu キー・Shift+F10）なら要素の左下 */
   function pointAt(event, element) {

@@ -6001,7 +6001,7 @@ function makeEmit(turn) {
     // bot の投稿と途中送信の状態も記録の再生から戻す。確定済みの配達印は冪等に直し、画面への二重通知は出さない
     botHost?.onTurnEvent(turn, event, { replay });
     if (event?.type === 'contextWindow' && Number.isFinite(event.usedTokens) && Number.isFinite(event.windowTokens)) {
-      turn.contextWindow = { usedTokens: event.usedTokens, windowTokens: event.windowTokens };
+      turn.contextWindow = { usedTokens: event.usedTokens, windowTokens: event.windowTokens, ...(event.model ? { model: event.model } : {}) };
     }
     if (event?.type === 'compaction') {
       const phase = event.phase;
@@ -8045,7 +8045,7 @@ const opsAgents = {
   // 認証はエージェントごとに持ち方が違う。持たないものは supported:false を返す（web はボタンごと隠す）
   authStatus: async (id, probe = false) => {
     const backend = await pickBackend(null, id);
-    const installed = installation(backend.id);
+    const installed = installation(backend.id, { forceProbe: probe });
     // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない）。CLI の有無・ログインと別に出す
     const sdk = backend.sdk ? { sdk: backend.sdk.status() } : {};
     if (!installed.installed) return { backend: backend.id, status: { supported: true, ...installed, ...sdk } };
@@ -13321,6 +13321,8 @@ async function beginTurn(ctx) {
     // 互換の接続先（キーを含む。backend の中でだけ使い、ログ・イベントには出さない。core/compat-endpoints.mjs）
     ...(endpoint ? { endpoint } : {}),
     ...(compactLimit ? (usesTokenThreshold(backend) ? { autoCompactThreshold: compactLimit } : { autoCompactWindow: compactLimit }) : {}),
+    // トークン数の閾値を窓に対する割合へ換算するバックエンドに、前のターンで測った窓（再起動の直後に、バックエンドの控えが空でも換算できるように）
+    ...(compactLimit && usesTokenThreshold(backend) && sessionMeta?.contextWindow?.windowTokens > 0 ? { savedContextWindow: sessionMeta.contextWindow } : {}),
     ...(wantsSuggestion ? { promptSuggestions: true } : {}),
   };
   if (runArgs.browserEnv) {
@@ -14367,7 +14369,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
     await turn.setup?.catch(() => {});
     await turn.compactionWrite;
     if (turn.contextWindow) {
-      await store.setSessionData(turn.info.sessionId, 'contextWindow', turn.contextWindow).catch(() => {});
+      // model・endpoint は、測った窓がどのモデル・接続先のものか（再開直後の圧縮の閾値の換算に、同じモデル・接続先のときだけ使う）
+      await store.setSessionData(turn.info.sessionId, 'contextWindow', { ...turn.contextWindow, model: turn.contextWindow.model ?? turn.info.model ?? '', endpoint: turn.info.endpoint ?? '' }).catch(() => {});
       // 区切りの記録で見積もり（0.70 トークン/字）にしていた afterTokens を、このターンの実際の使用量で置き換える（区切りの札の数を本物に）
       if (Number.isFinite(turn.contextWindow.usedTokens)) {
         const rebuilds = (await store.get(turn.info.sessionId).catch(() => null))?.rebuilds;

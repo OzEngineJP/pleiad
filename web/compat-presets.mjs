@@ -4,6 +4,7 @@
 //   claude → Anthropic Messages 互換（Claude Code が {URL}/v1/messages に送る）
 //   codex  → OpenAI Responses 互換（Codex が {URL}/responses に送る。Chat Completions だけの先は使えない）
 //   grok   → OpenAI Chat Completions 互換（Grok が {URL}/chat/completions に送る）
+//   copilot → OpenAI Chat Completions 互換（Copilot が BYOK の COPILOT_PROVIDER_BASE_URL の {URL}/chat/completions に送る。1.0.129）
 // Codex 側には Responses に対応していない先（DeepSeek・Kimi・Together AI など）を出さない（research §3.2）。
 // プリセットのモデル ID は 2026-09 時点の各社の案内に合わせた初期値で、利用者が確認の後に変えられる。
 // 表示の文言は読み込みの時点の言語で t() から作る（core も読むが、core が使うのは KIND・ROLE_KEYS・COMPAT_AGENTS だけ）。
@@ -66,6 +67,12 @@ const CONNECTIONS = {
     ],
   },
   grok: {
+    kind: 'openai-chat-completions', lost: CODE_ASSISTANT_LOST,
+    presets: [
+      { id: 'custom', name: t('compat.preset.custom'), hint: t('compat.preset.custom'), urls: [], auth: 'bearer', roles: {} },
+    ],
+  },
+  copilot: {
     kind: 'openai-chat-completions', lost: CODE_ASSISTANT_LOST,
     presets: [
       { id: 'custom', name: t('compat.preset.custom'), hint: t('compat.preset.custom'), urls: [], auth: 'bearer', roles: {} },

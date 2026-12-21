@@ -51,9 +51,14 @@ const realPath = (file) => {
   try { return (fs.realpathSync.native ?? fs.realpathSync)(file); } catch { return file; }
 };
 
-export function findExecutable(command, env = process.env, platform = process.platform) {
-  const dirs = [path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+function standardExecutableDirs(env, home) {
+  const dirs = [path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   if (env.APPDATA) dirs.push(path.join(env.APPDATA, 'npm'));
+  return dirs;
+}
+
+export function findExecutable(command, env = process.env, platform = process.platform) {
+  const dirs = standardExecutableDirs(env, homeOf(env, platform));
   // エージェントの独自の置き場（エージェントの記述の cli.searchDirs。agy の `%LOCALAPPDATA%\agy\bin` など）。
   // **PATH だけを見ていると見つからない**: 起動済みの Pleiad は PATH の変更を拾えないので、入れた直後に「再確認」を押しても
   // 未インストールのままになる。置き場を直接見て、再起動を要らなくする
@@ -191,12 +196,23 @@ function codexAppBinDirs({ env, platform, home, storeQuery = undefined }) {
 }
 
 function candidateRowsFor(id, { env, platform, home, storeQuery = undefined }) {
-  const pick = pickAgentOf(id);
-  if (!pick) return [];
-  const cli = pick.agent.cli;
+  const cli = AGENTS[id]?.cli;
+  if (!cli) return [];
   const rows = executableFilesOnPath(cli.exe, env, platform).map((file) => ({ path: file, source: 'path' }));
-  const dirs = cli.candidateDirs?.({ env, platform, home, storeQuery, npmGlobalBinDirs, codexAppBinDirs }) ?? [];
-  for (const { source, dir } of dirs) if (dir) for (const file of executableFilesIn(dir, cli.exe, platform)) rows.push({ path: file, source });
+  // PATH のあとは、エージェントの記述の置き場と、インストーラが使う定番の置き場を見る。
+  // fallback: 'first-candidate'（Claude）は記述の候補を先に、'find-executable'（Codex）と版を選ばないエージェントは findExecutable と同じ順を先に並べる
+  const declared = cli.candidateDirs?.({ env, platform, home, storeQuery, npmGlobalBinDirs, codexAppBinDirs }) ?? [];
+  const fallbackDirs = [...standardExecutableDirs(env, home), ...(cli.searchDirs?.(env) ?? [])]
+    .map((dir) => ({ source: 'install-dir', dir }));
+  const dirs = cli.fallback === 'first-candidate' ? [...declared, ...fallbackDirs] : [...fallbackDirs, ...declared];
+  const seenDirs = new Set();
+  for (const { source, dir } of dirs) {
+    if (!dir) continue;
+    const key = normalizePath(dir, platform);
+    if (seenDirs.has(key)) continue;
+    seenDirs.add(key);
+    for (const file of executableFilesIn(dir, cli.exe, platform)) rows.push({ path: file, source });
+  }
   return dedupeExecutables(cli.excludeCandidate ? rows.filter((row) => !cli.excludeCandidate(row.path)) : rows, platform);
 }
 
@@ -217,8 +233,16 @@ export function unwrapCommandShim(file, { readFile = fs.readFileSync, platform =
   // %dp0% は包みのフォルダー（末尾に \）。JS のスクリプトを先に、無ければ node.exe 以外の実行ファイルを取る
   const candidates = [...text.matchAll(/%dp0%[\\/]+([^"\r\n]+?\.(?:js|mjs|cjs|exe))(?=["\s])/gi)]
     .map(m => path.resolve(dir, m[1].replace(/[\\/]+/g, path.sep)));
-  const target = candidates.find(p => /\.[cm]?js$/i.test(p))
+  let target = candidates.find(p => /\.[cm]?js$/i.test(p))
     ?? candidates.find(p => /\.exe$/i.test(p) && !/^node\.exe$/i.test(path.basename(p)));
+  if (!target) {
+    const simple = /(?:^|[\r\n])\s*node(?:\.exe)?\s+(?:"([^"\r\n]+\.[cm]?js)"|([^\s]+\.[cm]?js))(?:\s|$)/im.exec(text);
+    const raw = simple?.[1] ?? simple?.[2] ?? null;
+    if (raw) {
+      const expanded = /^%dp0%/i.test(raw) ? path.join(dir, raw.slice(5).replace(/^[\\/]+/, '')) : raw;
+      target = path.isAbsolute(expanded) ? expanded : path.resolve(dir, expanded);
+    }
+  }
   if (!target) return null;
   try { if (!fs.statSync(target).isFile()) return null; } catch { return null; }
   return { kind: /\.exe$/i.test(target) ? 'exe' : 'node', script: target };
@@ -261,7 +285,7 @@ function resolveCliArgv(exe, args, { id, packageName, platform = process.platfor
 }
 
 export function parseCliVersion(text) {
-  const match = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?=\s|$)/.exec(String(text ?? ''));
+  const match = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?=\s|$|[,;:!?)\]]|\.(?:\s|$))/.exec(String(text ?? ''));
   if (!match) return null;
   return { version: match[1], prerelease: match[1].includes('-') };
 }
@@ -356,6 +380,7 @@ function defaultVersionProbe(command, args) {
     ok: result.exitCode === 0,
     output: `${result.stdout}\n${result.stderr}`,
     error: result.startError ?? (result.timedOut ? 'timeout' : (result.exitCode === 0 ? null : `exit ${result.exitCode ?? 'unknown'}`)),
+    exitCode: result.exitCode,
   };
 }
 
@@ -436,11 +461,17 @@ function countsAsStable(row) {
   return !row.prerelease || row.source === 'codex-app';
 }
 
-export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
-  const pick = pickAgentOf(id);
-  if (!pick) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
-  const { agent } = pick;
-  const candidates = candidateRowsFor(id, { env, platform, home, storeQuery });
+function probeFailureState(raw, ok, output, error) {
+  if (ok) return 'invalid';
+  const object = typeof raw === 'object' && raw ? raw : {};
+  const exitCode = Number.isInteger(object.exitCode) ? object.exitCode : null;
+  const errorText = String(error ?? '');
+  const missingExit = exitCode === 127 || exitCode === 9009 || /^exit\s+(127|9009)\b/i.test(errorText);
+  const missingText = /command not found|was not found|not installed|could not find|cannot find|no such file or directory/i.test(String(output ?? ''));
+  return missingExit || missingText ? 'invalid' : 'unverified';
+}
+
+function probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe = false, stopAfterReadable = false }) {
   const cacheFile = path.join(cacheDir, `${id}-cli-versions.json`);
   const entries = [...readCliCache(cacheFile)];
   let cacheChanged = false;
@@ -450,45 +481,62 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
     const key = argv ? probeIdentity(candidate.path, argv, platform, node) : null;
     const cached = key ? entries.find((row) => row.key === key) : null;
     if (cached) {
-      probed.push({ ...candidate, version: cached.version, prerelease: cached.version.includes('-'), error: null, cached: true });
+      probed.push({ ...candidate, version: cached.version, prerelease: cached.version.includes('-'), error: null, cached: true, probeState: 'readable' });
+      if (stopAfterReadable) break;
       continue;
     }
-    // 何度やっても変わらない失敗（版の字が無い）は、このプロセスの間だけ覚える
+    // 何度やっても変わらない失敗（版の字が無い・本体が無いことを告げる）は、このプロセスの間だけ覚える
     const stuckKey = key ? `${cacheFile}\n${key}` : null;
-    const stuck = stuckKey ? cliUnreadable.get(stuckKey) : null;
+    const stuck = !forceProbe && stuckKey ? cliUnreadable.get(stuckKey) : null;
     if (stuck) {
-      probed.push({ ...candidate, version: null, prerelease: false, error: stuck, cached: true });
+      probed.push({ ...candidate, version: null, prerelease: false, error: stuck.error ?? stuck, cached: true, probeState: 'invalid' });
       continue;
     }
-    const backedOff = stuckKey ? cliProbeBackoff.get(stuckKey) : null;
+    const backedOff = !forceProbe && stuckKey ? cliProbeBackoff.get(stuckKey) : null;
     if (backedOff && now() - backedOff.at < PROBE_RETRY_MS) {
-      probed.push({ ...candidate, version: null, prerelease: false, error: backedOff.error, cached: true });
+      probed.push({ ...candidate, version: null, prerelease: false, error: backedOff.error, cached: true, probeState: 'unverified' });
       continue;
     }
     let row;
-    if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved' };
+    if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved', probeState: 'unverified' };
     else {
       const raw = probeVersion(argv[0], argv.slice(1));
       const output = typeof raw === 'string' ? raw : raw?.output;
       const ok = typeof raw === 'string' ? true : raw?.ok !== false;
       const parsed = ok ? parseCliVersion(output) : null;
       if (parsed) {
-        row = { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null };
+        row = { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null, probeState: 'readable' };
         // 版を読めたものだけを、ファイルにもメモリにも覚える
         entries.push({ key, path: candidate.path, version: parsed.version, checkedAt: new Date().toISOString() });
         cacheChanged = true;
       } else {
         const error = (typeof raw === 'object' && raw?.error) || 'version unreadable';
-        row = { ...candidate, version: null, prerelease: false, error };
-        // 起動できて exit 0 なのに版の字が無い、は変わらない失敗。timeout・起動の失敗・exit が 0 でないものは一時的かもしれないので、
+        const probeState = probeFailureState(raw, ok, output, error);
+        row = { ...candidate, version: null, prerelease: false, error, probeState };
+        // 起動できて exit 0 なのに版の字が無い・本体が無いことを告げる、は変わらない失敗。timeout・起動の失敗・その他の exit は一時的かもしれないので、
         // 版もファイルも覚えず、一定の間（PROBE_RETRY_MS）だけ読み直さない
-        if (ok) cliUnreadable.set(stuckKey, 'version unreadable');
+        if (probeState === 'invalid' && stuckKey) cliUnreadable.set(stuckKey, { error });
         else if (stuckKey) cliProbeBackoff.set(stuckKey, { at: now(), error });
       }
     }
     probed.push(row);
+    if (stopAfterReadable && row.version) break;
   }
   if (cacheChanged) writeCliCache(cacheFile, entries, env);
+  return probed;
+}
+
+function logAutomaticCliSelection(id, result, candidates, log) {
+  const line = `  ${id} CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${candidates.map(describeProbe).join(', ') || 'none'}`;
+  logCliOnce(id, 'auto', line, log);
+}
+
+export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now, forceProbe = false } = {}) {
+  const pick = pickAgentOf(id);
+  if (!pick) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
+  const { agent } = pick;
+  const candidates = candidateRowsFor(id, { env, platform, home, storeQuery });
+  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe });
   const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
   const usable = stamped.filter((row) => row.version);
   const stable = usable.filter(countsAsStable);
@@ -501,14 +549,30 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
     candidates: stamped,
   };
   if (!selected) {
-    // 読める候補が 1 つも無いときは、エージェントの記述の fallback に戻す
-    const fallback = agent.cli.fallback === 'first-candidate'
-      ? (candidates[0]?.path ?? findExecutable(agent.cli.exe, env, platform))
-      : findExecutable(agent.cli.exe, env, platform);
+    // 本体が無いことを告げた候補には戻らない。読めなかっただけの候補（timeout など）が残るときだけ、前の見つけ方に戻す
+    const fallback = stamped.find((row) => row.probeState !== 'invalid')?.path ?? null;
     if (fallback) { result.path = fallback; result.reason = 'fallback-first-found'; }
   }
-  const line = `  ${id} CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${stamped.map(describeProbe).join(', ') || 'none'}`;
-  logCliOnce(id, 'auto', line, log);
+  logAutomaticCliSelection(id, result, stamped, log);
+  return result;
+}
+
+function selectFirstCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now, forceProbe = false } = {}) {
+  const agent = agentOf(id);
+  if (!agent?.cli) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
+  const candidates = candidateRowsFor(id, { env, platform, home, storeQuery });
+  const probed = probeCliCandidates(id, agent, candidates, { env, platform, cacheDir, probeVersion, node, now, forceProbe, stopAfterReadable: true });
+  const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
+  const readable = stamped.find((row) => row.version) ?? null;
+  const fallback = readable ? null : stamped.find((row) => row.probeState !== 'invalid') ?? null;
+  const selected = readable ?? fallback;
+  const result = {
+    path: selected?.path ?? null,
+    version: selected?.version ?? null,
+    reason: readable ? 'first-readable' : fallback ? 'fallback-first-found' : 'no-readable-candidate',
+    candidates: stamped,
+  };
+  logAutomaticCliSelection(id, result, stamped, log);
   return result;
 }
 
@@ -582,7 +646,7 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
-export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, forceProbe = false } = {}) {
   // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
   const cli = agentOf(id)?.cli ?? null;
   const pick = pickAgentOf(id);
@@ -599,15 +663,17 @@ export function cliCommand(id, { env = process.env, platform = process.platform,
   }
   let exe = null;
   let automaticSelection = null;
-  if (!override && pick) {
-    automaticSelection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+  if (!override) {
+    automaticSelection = pick
+      ? selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe })
+      : selectFirstCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe });
     exe = automaticSelection.path;
   } else {
     exe = argv[0] && findExecutable(argv[0], env, platform);
     // 設定で選んだ実行ファイルが無くなったときは止めず、一番新しい安定版（自動）へ戻す。
     // 環境変数の指定は今までどおり null（起動の都合で書いた値を黙って別のものに替えない）
     if (!exe && pick && override === `setting ${prefKey}`) {
-      automaticSelection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+      automaticSelection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe });
       exe = automaticSelection.path;
       logCliOverride(id, `${override} missing; fallback auto`, exe, argv, log);
     } else if (pick && override) logCliOverride(id, override, exe, argv, log);
@@ -629,8 +695,8 @@ export function claudeExecutable() {
   return argv[0] === process.execPath && argv[1] ? argv[1] : argv[0];
 }
 
-export function installation(id) {
-  return { installed: !INSTALL_URLS[id] || Boolean(cliCommand(id)), installUrl: INSTALL_URLS[id], ...(installCommandOf(id) ? { installCommand: installCommandOf(id) } : {}) };
+export function installation(id, options = {}) {
+  return { installed: !INSTALL_URLS[id] || Boolean(cliCommand(id, options)), installUrl: INSTALL_URLS[id], ...(installCommandOf(id) ? { installCommand: installCommandOf(id) } : {}) };
 }
 
 export function spawnCli(argv, args, options = {}) {
