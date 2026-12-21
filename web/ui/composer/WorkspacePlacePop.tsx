@@ -298,7 +298,11 @@ function PlacePop({ state, render }: { state: PlaceState; render: () => void }) 
   const host = <HostPickerList key="hosts" hosts={place.hosts} mainHostId={place.mainHostId} childHostIds={place.childHostIds}
     mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation ?? (place.mainLocked ? t('composer.place.mainLocked') : place.mainFixed ? t('composer.place.mainFixed') : undefined)} summaryNote={place.summaryNote}
     open={state.pickerOpen} onOpenChange={open => { state.pickerOpen = open; render(); }}
-    onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)}
+    onSelectMain={id => {
+      state.on.mainHost?.(id);
+      // WSL のディストロを選んだら一覧を閉じ、フォルダーの欄（起動の待ち → ホームのフォルダー）へ戻す。次にすることはフォルダーを決めること
+      if ((place.hosts as Loose[]).find(item => item.id === id)?.kind === 'wsl') { state.pickerOpen = false; render(); }
+    }} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)}
     onConnect={state.on.connectHost ? id => { state.hide(); state.on.connectHost(id); } : undefined} />;
   // 一覧を開いている間は、面の全部が一覧（戻る・Esc で 1 行に戻る）
   if (state.pickerOpen) return host;

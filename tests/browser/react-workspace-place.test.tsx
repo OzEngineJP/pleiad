@@ -191,6 +191,24 @@ test('a running WSL host with no folder lists the folders in its home right away
   await waitFor(() => expect(listFolders).toHaveBeenCalledWith(''));
 });
 
+test('choosing a WSL distro as the main host closes the host list and goes back to the folder section', () => {
+  const mainHost = vi.fn();
+  const hosts = [...hostRows, { id: 'ubuntu', name: 'Ubuntu', status: 'WSL · 停止中', available: true, permitted: true, kind: 'wsl' }];
+  const { pop } = mount({ cwd: '', place: place({ hosts }) }, { mainHost });
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Ubuntu をメインのホストにする' }));
+  expect(mainHost).toHaveBeenCalledWith('ubuntu');
+  expect(screen.queryByRole('button', { name: 'ホストの一覧を閉じる' })).toBeNull();
+  expect(pop.querySelector('.host-picker')).toBeTruthy();
+});
+
+test('choosing a non-WSL main host keeps the host list open', () => {
+  mount({}, { mainHost: vi.fn() });
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  fireEvent.click(screen.getByRole('radio', { name: 'MacBook をメインのホストにする' }));
+  expect(screen.getByRole('button', { name: 'ホストの一覧を閉じる' })).toBeTruthy();
+});
+
 test('a pop without a host connection (thread and work composers) is only the folder section', () => {
   const { pop } = mount({ place: undefined });
   expect(pop.querySelector('.host-picker')).toBeNull();
