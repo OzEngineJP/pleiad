@@ -1,11 +1,10 @@
 // WSL ホストの窓（desktop/wsl-windows.cjs・desktop/wsl-preload.cjs。docs/specs/desktop.md）。
-// Electron も WSL も要らない。BrowserWindow・hosts（desktop/wsl.cjs の口）・trust は身代わりで、preload は vm で走らせる。
+// Electron も WSL も要らない。BrowserWindow・hosts（desktop/wsl.cjs の口）・trust は身代わりで、preload は読み込み器で読み、electron を差し替える。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { EventEmitter } from 'node:events';
-import { createRequire } from 'node:module';
+import Module, { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -16,7 +15,8 @@ const ww = require('../../desktop/wsl-windows.cjs');
 export const name = 'desktop-wsl';
 export const title = 'WSL ホストの窓: 引数の往復・セッションの分離・preload の出し分け・窓の信任・一覧と開くの口';
 
-/** preload を偽の electron で走らせ、exposeInMainWorld に渡ったものと送った口を集める */
+/** preload を偽の electron で走らせ、exposeInMainWorld に渡ったものと送った口を集める。
+ * 読み込み器で読み、electron と process の argv・platform だけを差し替える（製品コードを文字列で読まない） */
 function runPreload(file, argv = [], platform = 'win32') {
   const exposed = {}, sent = [], invoked = [];
   const listeners = {};
@@ -29,11 +29,26 @@ function runPreload(file, argv = [], platform = 'win32') {
       on: (ch, fn) => { (listeners[ch] ??= []).push(fn); }, removeListener: () => {},
     },
   };
-  const code = fs.readFileSync(path.join(ROOT, 'desktop', file), 'utf8');
-  vm.runInNewContext(code, {
-    require: m => { if (m === 'electron') return electron; throw new Error(`preload は ${m} を読めない（sandbox）`); },
-    process: { argv, platform }, decodeURIComponent, JSON,
-  }, { filename: file });
+  const target = require.resolve(path.join(ROOT, 'desktop', file));
+  const load = Module._load;
+  const savedArgv = process.argv;
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Module._load = function (id, ...rest) {
+    if (id === 'electron') return electron;
+    if (rest[0]?.filename === target) throw new Error(`preload は ${id} を読めない（sandbox）`);
+    return load.call(this, id, ...rest);
+  };
+  process.argv = argv;
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  try {
+    delete require.cache[target];
+    require(target);
+  } finally {
+    Module._load = load;
+    process.argv = savedArgv;
+    Object.defineProperty(process, 'platform', savedPlatform);
+    delete require.cache[target];
+  }
   return { exposed, sent, invoked, listeners };
 }
 
