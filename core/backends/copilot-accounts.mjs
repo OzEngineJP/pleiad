@@ -89,18 +89,32 @@ export async function readCopilotCredential(account, dataDir) {
 /** ログインしたユーザー名（表示用。無ければ null） */
 export const loginNameOf = credential => credential?.config?.lastLoggedInUser?.login ?? credential?.config?.loggedInUsers?.[0]?.login ?? null;
 
+/** 置き場ごとに、初期化・復元（無いファイルを作る）を 1 つずつにする。設定の一覧と会話の準備が同時に来ても、後の処理は先の処理が作ったファイルを確かめて使う */
+const homeQueues = new Map();
+function serialHome(key, job) {
+  const next = (homeQueues.get(key) ?? Promise.resolve()).then(job);
+  const tail = next.catch(() => {});
+  homeQueues.set(key, tail);
+  void tail.then(() => { if (homeQueues.get(key) === tail) homeQueues.delete(key); });
+  return next;
+}
+/** 無ければ作る。別の経路が先に作っていた（EEXIST）なら、それを使う */
+const writeIfAbsent = (file, text) => fs.writeFile(file, text, { flag: 'wx', mode: 0o600 }).catch(error => { if (error?.code !== 'EEXIST') throw error; });
+
 export async function prepareCopilotAccount(account, dataDir, { login = false, allowUnauthenticated = false } = {}) {
   const dir = await accountHome(account, dataDir, { create: login });
-  await protect(dir);
-  // トークンを鍵束ではなく config.json に書かせる（置き場ごとに分けるため）
-  const settings = path.join(dir, 'settings.json');
-  if (!(await stat(settings))) await fs.writeFile(settings, JSON.stringify({ storeTokenPlaintext: true }), { flag: 'wx', mode: 0o600 });
-  const current = await readCopilotCredential(account, dataDir);
-  if (!current && account.credential != null) {
-    const config = account.credential?.config;
-    if (!credentialOf(config)) throw new Error('Invalid stored Copilot credential');
-    await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config), { flag: 'wx', mode: 0o600 });
-  }
+  await serialHome(dir, async () => {
+    await protect(dir);
+    // トークンを鍵束ではなく config.json に書かせる（置き場ごとに分けるため）
+    const settings = path.join(dir, 'settings.json');
+    if (!(await stat(settings))) await writeIfAbsent(settings, JSON.stringify({ storeTokenPlaintext: true }));
+    const current = await readCopilotCredential(account, dataDir);
+    if (!current && account.credential != null) {
+      const config = account.credential?.config;
+      if (!credentialOf(config)) throw new Error('Invalid stored Copilot credential');
+      await writeIfAbsent(path.join(dir, 'config.json'), JSON.stringify(config));
+    }
+  });
   if (!login && !allowUnauthenticated && !(await readCopilotCredential(account, dataDir))) {
     throw Object.assign(new Error(t('accounts.backend.notLoggedIn', { agent: AGENT })), { reason: 'no-login' });
   }

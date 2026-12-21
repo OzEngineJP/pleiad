@@ -13321,6 +13321,8 @@ async function beginTurn(ctx) {
     // 互換の接続先（キーを含む。backend の中でだけ使い、ログ・イベントには出さない。core/compat-endpoints.mjs）
     ...(endpoint ? { endpoint } : {}),
     ...(compactLimit ? (usesTokenThreshold(backend) ? { autoCompactThreshold: compactLimit } : { autoCompactWindow: compactLimit }) : {}),
+    // トークン数の閾値を窓に対する割合へ換算するバックエンドに、前のターンで測った窓（再起動の直後に、バックエンドの控えが空でも換算できるように）
+    ...(compactLimit && usesTokenThreshold(backend) && sessionMeta?.contextWindow?.windowTokens > 0 ? { savedContextWindow: sessionMeta.contextWindow } : {}),
     ...(wantsSuggestion ? { promptSuggestions: true } : {}),
   };
   if (runArgs.browserEnv) {
@@ -14367,7 +14369,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
     await turn.setup?.catch(() => {});
     await turn.compactionWrite;
     if (turn.contextWindow) {
-      await store.setSessionData(turn.info.sessionId, 'contextWindow', turn.contextWindow).catch(() => {});
+      // model・endpoint は、測った窓がどのモデル・接続先のものか（再開直後の圧縮の閾値の換算に、同じモデル・接続先のときだけ使う）
+      await store.setSessionData(turn.info.sessionId, 'contextWindow', { ...turn.contextWindow, model: turn.info.model ?? '', endpoint: turn.info.endpoint ?? '' }).catch(() => {});
       // 区切りの記録で見積もり（0.70 トークン/字）にしていた afterTokens を、このターンの実際の使用量で置き換える（区切りの札の数を本物に）
       if (Number.isFinite(turn.contextWindow.usedTokens)) {
         const rebuilds = (await store.get(turn.info.sessionId).catch(() => null))?.rebuilds;
