@@ -1,8 +1,12 @@
 // GitHub Copilot の使用枠。Copilot CLI 自身が読むアカウントの口（GET api.github.com/copilot_internal/user の
 // quota_snapshots）を、CLI と同じ場所のトークンで読む（COPILOT_GITHUB_TOKEN → GH_TOKEN → GITHUB_TOKEN → gh CLI のログイン）。
 // ACP には口座の枠が流れない（/usage はそのセッションの分だけ。session.quota.get は未公開）ので、ここが唯一の読み口。
-// トークンは返さず、ログにも残さない。`copilot login` だけ（鍵束・config.json）のログインは、保管形式を確かめられていないので読まない。
+// トークンは返さず、ログにも残さない。`copilot login` の保存したログイン（鍵束・config.json）のトークンは読まない:
+// ユーザー名だけ config.json から見て、gh CLI のユーザーと同じときだけ gh のトークンで読み、違う・確かめられないときは枠を出さない。
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { runGh } from '../git-prs.mjs';
+import { copilotHome } from './copilot-internal.mjs';
 import { usageWindow } from '../usage.mjs';
 import { t } from '../i18n.mjs';
 
@@ -47,6 +51,50 @@ export async function copilotToken({ env = process.env, gh = runGh } = {}) {
   } catch { return null; }
 }
 
+const GITHUB_HOST = 'github.com';
+const hostOf = v => String(v ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+
+/**
+ * `copilot login` が config.json に残したログインのユーザー名だけを読む（トークンの値は読まない・返さない）。
+ * 形は CLI 1.0.129 の設定キー（lastLoggedInUser・loggedInUsers: {host, login}、鍵束を使わないときの copilotTokens・authTokens）に合わせ、
+ * 実機で保存形式を確かめられた訳ではないので、user 名が取れない形でも「保存したログインがある」ことだけは取りこぼさない。
+ * @returns {Promise<{ present: boolean, login: string|null }>} login は CLI が今使うユーザー（確かめられなければ null）
+ */
+export async function storedCopilotLogin({ env = process.env, readConfig = defaultReadConfig } = {}) {
+  let text = null;
+  try { text = await readConfig(env); } catch { return { present: false, login: null }; }
+  if (typeof text !== 'string' || !text.trim()) return { present: false, login: null };
+  let data;
+  try { data = JSON.parse(text.replace(/^\s*\/\/.*$/gm, '')); } catch { return { present: false, login: null }; }
+  if (!data || typeof data !== 'object') return { present: false, login: null };
+  const onGithub = u => u && typeof u === 'object' && typeof u.login === 'string' && u.login && (!u.host || hostOf(u.host) === GITHUB_HOST);
+  const users = (Array.isArray(data.loggedInUsers) ? data.loggedInUsers : []).filter(onGithub);
+  const last = onGithub(data.lastLoggedInUser) ? data.lastLoggedInUser : null;
+  const keyed = ['copilotTokens', 'authTokens'].some(k => data[k] && typeof data[k] === 'object' && Object.keys(data[k]).length > 0);
+  const present = Boolean(last) || (Array.isArray(data.loggedInUsers) && data.loggedInUsers.length > 0) || (data.lastLoggedInUser != null && data.lastLoggedInUser !== false) || keyed;
+  const login = last ? last.login : users.length === 1 ? users[0].login : null;
+  return { present, login };
+}
+
+const defaultReadConfig = env => fs.readFile(path.join(copilotHome(env), 'config.json'), 'utf8');
+
+/**
+ * CLI と同じ順で、使うトークンを決める: 環境変数 → `copilot login` の保存したログイン → gh CLI。
+ * 保存したログインは鍵束や config.json の中なので読まず、あるときは gh CLI のユーザーと同じ人のときだけ gh のトークンで読む
+ * （違う人の枠を Copilot の枠として出さない）。同じと確かめられなければ { mismatch: true }。
+ * @returns {Promise<{ token: string|null, mismatch?: boolean }>}
+ */
+export async function resolveCopilotToken({ env = process.env, gh = runGh, readConfig } = {}) {
+  for (const name of COPILOT_TOKEN_ENV) { if (typeof env[name] === 'string' && env[name].trim()) return { token: env[name].trim() }; }
+  const stored = await storedCopilotLogin({ env, readConfig });
+  if (stored.present) {
+    let ghUser = null;
+    try { ghUser = String(await gh(['api', 'user', '--jq', '.login'], { env })).trim(); } catch {}
+    if (!stored.login || !ghUser || stored.login.toLowerCase() !== ghUser.toLowerCase()) return { token: null, mismatch: true };
+  }
+  return { token: await copilotToken({ env, gh }) };
+}
+
 async function getUser(token, signal) {
   const res = await fetch(COPILOT_USER_URL, {
     signal, redirect: 'error',
@@ -60,9 +108,10 @@ async function getUser(token, signal) {
  * Copilot の使用枠を読む。トークンが無い・拒否された（401）は reason: 'no-login'。そのほかの失敗は reason と文だけ（枠は空）。
  * fetcher(token, signal) と token の読み手は試験で差し替える
  */
-export async function readCopilotUsage({ env = process.env, fetcher = getUser, gh = runGh, timeoutMs = TIMEOUT_MS } = {}) {
+export async function readCopilotUsage({ env = process.env, fetcher = getUser, gh = runGh, timeoutMs = TIMEOUT_MS, readConfig } = {}) {
   const signedOut = () => ({ windows: [], checkedAt: null, reason: 'no-login', message: t('copilot.usageNoCredentials') });
-  const token = await copilotToken({ env, gh });
+  const { token, mismatch } = await resolveCopilotToken({ env, gh, readConfig });
+  if (mismatch) return { windows: [], checkedAt: null, reason: 'error', message: t('copilot.usageAccountMismatch') };
   if (!token) return signedOut();
   let data;
   try { data = await fetcher(token, AbortSignal.timeout(timeoutMs)); }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCase, summarize } from '../lib/harness.mjs';
-import { copilotQuota, copilotToken, readCopilotUsage, COPILOT_TOKEN_ENV } from '../../core/backends/copilot-usage.mjs';
+import { copilotQuota, copilotToken, readCopilotUsage, storedCopilotLogin, COPILOT_TOKEN_ENV } from '../../core/backends/copilot-usage.mjs';
 import { t as translate } from '../../core/i18n.mjs';
 
 export const name = 'copilot-usage';
@@ -11,6 +11,7 @@ export const title = 'Copilot の使用枠: トークンの探し方・copilot_i
 const snapshot = (over = {}) => ({ entitlement: 300, remaining: 150, percent_remaining: 50, unlimited: false, has_quota: true, ...over });
 const user = (snapshots, over = {}) => ({ copilot_plan: 'individual', quota_reset_date_utc: '2027-01-01T00:00:00.000Z', quota_snapshots: snapshots, ...over });
 const noGh = async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
+const noConfig = async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
 
 export default async function testCopilotUsage(t) {
   // 枠の変換: 残率 → 使用率。CLI で使う premium_interactions と chat だけ。委譲の振り分けを狂わせる provider は付けない
@@ -51,7 +52,7 @@ export default async function testCopilotUsage(t) {
   t.ok('環境変数の優先順のあと gh のログインから取り、無ければ null', true);
 
   // 読む: トークンなし・拒否（401）はログインの要る行、そのほかの失敗は理由つき。トークンは fetcher にだけ渡る
-  const signedOut = await readCopilotUsage({ env: {}, gh: noGh, fetcher: async () => { throw new Error('unexpected'); } });
+  const signedOut = await readCopilotUsage({ env: {}, gh: noGh, readConfig: noConfig, fetcher: async () => { throw new Error('unexpected'); } });
   assert.equal(signedOut.reason, 'no-login');
   assert.deepEqual(signedOut.windows, []);
   assert.equal(signedOut.message, translate('copilot.usageNoCredentials'));
@@ -83,6 +84,33 @@ export default async function testCopilotUsage(t) {
   assert.equal(empty.checkedAt, null);
   assert.equal(empty.message, translate('copilot.usageUnavailable'));
   t.ok('取れた枠は使用率・プラン・時刻つき、枠の無い契約は失敗にしない', true);
+
+  // `copilot login` の保存したログインと gh のユーザー: 一致のときだけ gh のトークンで読む。違う・確かめられないときは枠を出さない
+  const loginConfig = login => async () => JSON.stringify({ firstLaunchAt: 'x', lastLoggedInUser: { host: 'https://github.com', login }, loggedInUsers: [{ host: 'https://github.com', login }] });
+  const ghFor = user => async args => (args[0] === 'api' ? `${user}\n` : 'gho_secret\n');
+  const quotaFetcher = async () => user({ chat: snapshot({ percent_remaining: 60 }) });
+  const matched = await readCopilotUsage({ env: {}, gh: ghFor('Octo'), readConfig: loginConfig('octo'), fetcher: quotaFetcher });
+  assert.equal(matched.windows.length, 1);
+  assert.equal(matched.windows[0].usedPercent, 40);
+  const different = await readCopilotUsage({ env: {}, gh: ghFor('other'), readConfig: loginConfig('octo'), fetcher: async () => { throw new Error('unexpected'); } });
+  assert.deepEqual(different.windows, []);
+  assert.equal(different.message, translate('copilot.usageAccountMismatch'));
+  assert.equal(different.reason, 'error');
+  const noGhUser = await readCopilotUsage({ env: {}, gh: noGh, readConfig: loginConfig('octo'), fetcher: async () => { throw new Error('unexpected'); } });
+  assert.equal(noGhUser.message, translate('copilot.usageAccountMismatch'));
+  const noName = await readCopilotUsage({ env: {}, gh: ghFor('octo'), readConfig: async () => JSON.stringify({ copilotTokens: { 'https://github.com:octo': 'x' } }), fetcher: async () => { throw new Error('unexpected'); } });
+  assert.equal(noName.message, translate('copilot.usageAccountMismatch'));
+  const none2 = await readCopilotUsage({ env: {}, gh: ghFor('octo'), readConfig: async () => JSON.stringify({ firstLaunchAt: 'x' }), fetcher: quotaFetcher });
+  assert.equal(none2.windows.length, 1);
+  const missing = await readCopilotUsage({ env: {}, gh: ghFor('octo'), readConfig: noConfig, fetcher: quotaFetcher });
+  assert.equal(missing.windows.length, 1);
+  // 環境変数のトークンは保存したログインより先（CLI と同じ順）で、config.json は見ない
+  const envFirst = await readCopilotUsage({ env: { GH_TOKEN: 'e' }, gh: noGh, readConfig: async () => { throw new Error('unexpected'); }, fetcher: quotaFetcher });
+  assert.equal(envFirst.windows.length, 1);
+  assert.ok(![matched, different, noGhUser, noName].some(r => JSON.stringify(r).includes('gho_secret')));
+  const read = await storedCopilotLogin({ readConfig: async () => `// header\n${await loginConfig('octo')()}` });
+  assert.deepEqual(read, { present: true, login: 'octo' });
+  t.ok('保存したログインが gh のユーザーと一致なら読み、不一致・確かめられない・名前が取れないときは枠を出さず、保存したログインが無ければ従来どおり gh で読む', true);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
