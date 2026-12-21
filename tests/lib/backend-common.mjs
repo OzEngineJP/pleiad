@@ -200,7 +200,7 @@ export const EXTRA_PROBES = Object.freeze({
   codex: ['autoCompactWindow'],
   devin: ['nativeShellOff'],
   grok: ['compatEndpoints'],
-  copilot: ['nativeShellOff'],
+  copilot: ['nativeShellOff', 'compatEndpoints', 'autoCompactWindow'],
   antigravity: ['shell', 'conversationIsolation', 'instructionsStayOutOfHistory'],
 });
 
@@ -612,12 +612,14 @@ async function probeCopilot({ scratch, caps }) {
   await fs.mkdir(home, { recursive: true });
   try {
     await withEnv({ PLEIAD_COPILOT_BIN: node('fake-copilot.mjs'), COPILOT_HOME: home, FAKE_COPILOT_STATE_DIR: path.join(scratch, 'copilot-state') }, async () => {
-      await copilot.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'ask', prompt: '[env]', emit: (e) => events.push(e) }));
+      await copilot.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'ask', prompt: '[env]', emit: (e) => events.push(e),
+        endpoint: { id: 'ep-0123456789ab', kind: 'openai-chat-completions', baseUrl: 'http://127.0.0.1:43123/v1', auth: 'bearer', key: 'delivery-key', roles: { main: 'delivery-model' }, options: { contextTokens: 100_000 } },
+        autoCompactThreshold: 50_000 }));
     });
   } finally { /* runTurn が ACP を閉じる */ }
   const observed = jsonOf(textOf(events)) ?? {};
   const prompt = String(observed.prompt ?? '');
-  const seen = { servers: observed.mcpServers ?? [], env: observed.seenEnv ?? [], excludedTools: observed.excludedTools ?? [], disabledMcpServers: observed.disabledMcpServers ?? [], prompt: prompt.slice(0, 300) };
+  const seen = { servers: observed.mcpServers ?? [], env: observed.seenEnv ?? [], excludedTools: observed.excludedTools ?? [], disabledMcpServers: observed.disabledMcpServers ?? [], byok: observed.byok ?? null, prompt: prompt.slice(0, 300) };
   return {
     seen,
     evidence: {
@@ -630,6 +632,9 @@ async function probeCopilot({ scratch, caps }) {
       plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('pleiad_shell'), prompt)
         && (!deliveryRequired(caps?.nativeShellOff) || observed.nativeShellOff === true),
       nativeShellOff: observed.nativeShellOff === true,
+      compatEndpoints: observed.byok?.baseUrl === 'http://127.0.0.1:43123/v1' && observed.byok.model === 'delivery-model' && observed.byok.keyed === true,
+      // 閾値 50000 ÷ 窓 100000（接続先が宣言した contextTokens）= 割合 0.5
+      autoCompactWindow: observed.byok?.compactThreshold === '0.5',
       plyContext: (observed.mcpServers ?? []).includes('pleiad_context') && has(prompt, instr('context')),
       computerUse: (observed.mcpServers ?? []).includes('pleiad_computer') && has(prompt, instr('computer')),
     },
@@ -712,8 +717,8 @@ export const DELIVERY_HINTS = Object.freeze({
   plyShell: 'pleiad_shell の MCP・使い方の指示（nativeOff ならエージェントのシェルを切る）',
   plyContext: 'pleiad_context の MCP と、コンテキストの指示',
   computerUse: 'pleiad_computer の MCP と、使い方の指示',
-  compatEndpoints: 'GROK_MODELS_BASE_URL・XAI_API_KEY の会話限定の起動環境',
-  autoCompactWindow: '委譲の子の自動圧縮の閾値（thread/start・thread/resume の config の model_auto_compact_token_limit）',
+  compatEndpoints: '会話限定の起動環境（Grok は GROK_MODELS_BASE_URL・XAI_API_KEY、Copilot は COPILOT_PROVIDER_*・COPILOT_MODEL）',
+  autoCompactWindow: '委譲の子の自動圧縮の閾値（Codex は thread/start・thread/resume の config の model_auto_compact_token_limit、Copilot は COPILOT_BACKGROUND_COMPACTION_THRESHOLD）',
   nativeShellOff: 'エージェント自身のシェルのツールを切る（ACP の disabled_tools）',
   shell: '入力欄の ! の結果を発言に足して渡す（shellAppends。再開でも届く）',
   conversationIsolation: '会話ごとの足し物（可視化・シェルの結果）が、別の会話に漏れない',

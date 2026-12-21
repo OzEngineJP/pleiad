@@ -135,6 +135,10 @@ export const DATA_WRITES = [
       limit: 'Devin が写しの中で書いた中身そのまま（1 ファイルずつ。Devin が自分で書く大きさ）。一時ファイルらしい名前・SQLite の DB・ロック・Pleiad が書くファイルは運ばない',
       reason: '写しの中で Devin が rename で置き換えた認証情報・設定を本物へ運ぶ（写しを使わないターンなら Devin が本物に書く中身）。運ばないと、写しを消すときに失われる' },
   ] },
+  { file: 'core/backends/copilot-accounts.mjs', sites: 2, targets: [
+    { name: 'accounts/copilot/<account-id>/settings.json', limit: '登録した Copilot アカウントごとに 1 ファイル（storeTokenPlaintext だけ。数十バイト）', reason: 'トークンを OS の鍵束でなく置き場の config.json に置かせる設定。鍵束はアカウントで分けられないので、アカウントごとの COPILOT_HOME で分ける' },
+    { name: 'accounts/copilot/<account-id>/config.json', limit: '登録した Copilot アカウントごとに 1 ファイル（ログインの 3 項目。数 KB）。置き場から消えたときだけ、台帳の資格情報から書き戻す', reason: 'Copilot CLI が読むアカウント別ホームの認証情報。Pleiad の保護されたデータ置き場に保存し、既定の ~/.copilot は変更しない' },
+  ] },
   { file: 'core/backends/grok-accounts.mjs', sites: 1, targets: [
     { name: 'accounts/grok/<account-id>/auth.json', limit: '登録した Grok アカウントごとに 1 ファイル', reason: 'Grok CLI が読むアカウント別ホームの認証情報。Pleiad の保護されたデータ置き場に保存し、既定の ~/.grok は変更しない' },
   ] },

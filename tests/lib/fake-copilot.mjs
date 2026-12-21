@@ -16,6 +16,28 @@ if (argv[0] === 'sessions' && argv.includes('--remote')) {
   console.log(JSON.stringify({ sessions: [] }));
   process.exit(0);
 }
+// `copilot login --device-code`（1.0.129 の出力の形）。承認を待つふりをして、COPILOT_HOME の settings.json が storeTokenPlaintext のときだけ
+// config.json にトークンを書いて終わる（実物は鍵束に書くので、その場合 config.json にはログインが残らない）。
+// FAKE_COPILOT_LOGIN_MS: 承認までの時間、FAKE_COPILOT_LOGIN_FAIL=1: 失敗、FAKE_COPILOT_LOGIN_USER: ログインするユーザー名
+if (argv[0] === 'login') {
+  if (process.env.FAKE_COPILOT_LOGIN_FAIL === '1') { process.stderr.write('login failed\n'); process.exit(1); }
+  console.log('To authenticate, visit https://github.com/login/device and enter code ABCD-1234');
+  console.log('Waiting for authorization...');
+  setTimeout(() => {
+    const home = process.env.COPILOT_HOME;
+    let plaintext = false;
+    try { plaintext = JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).storeTokenPlaintext === true; } catch {}
+    if (plaintext) {
+      const login = process.env.FAKE_COPILOT_LOGIN_USER || 'fixture-user';
+      fs.writeFileSync(path.join(home, 'config.json'), `// User settings belong in settings.json.\n// This file is managed automatically.\n${JSON.stringify({
+        authTokens: { [`https://github.com:${login}`]: { token: `fixture-token-${login}` } },
+        loggedInUsers: [{ host: 'https://github.com', login, kind: 'githubDotCom' }], lastLoggedInUser: { host: 'https://github.com', login },
+      }, null, 2)}\n`);
+    }
+    process.exit(0);
+  }, Number(process.env.FAKE_COPILOT_LOGIN_MS || 100));
+  await new Promise(() => {});
+}
 if (!argv.includes('--acp')) process.exit(2);
 
 const flag = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
@@ -75,6 +97,13 @@ const seen = (p = {}) => ({
   mcpTypes: (p.mcpServers ?? []).map(s => s?.type ?? null),
   seenEnv: Object.keys(process.env).filter(k => /^(AGENT_BROWSER_|PLEIAD_|DELIVERY_|COPILOT_)/.test(k)),
   excludedTools, nativeShellOff, disabledMcpServers,
+  copilotHome: process.env.COPILOT_HOME ?? null,
+  // 互換の接続先（BYOK）と自動圧縮の閾値の環境変数（値。鍵は有無だけ）
+  byok: {
+    baseUrl: process.env.COPILOT_PROVIDER_BASE_URL ?? null, model: process.env.COPILOT_MODEL ?? null, keyed: Boolean(process.env.COPILOT_PROVIDER_API_KEY),
+    maxPromptTokens: process.env.COPILOT_PROVIDER_MAX_PROMPT_TOKENS ?? null, compactThreshold: process.env.COPILOT_BACKGROUND_COMPACTION_THRESHOLD ?? null,
+  },
+  tokenEnv: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'].filter(k => process.env[k]),
 });
 const persist = session => {
   sessions.set(session.sessionId, session);
@@ -227,6 +256,17 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         update(session.sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 136000 });
         update(session.sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'fixture thought' } });
         const delivery = session.delivery ?? {};
+        // [subagent]: 実物の CLI が <COPILOT_HOME>/session-state/<id>/events.jsonl に書く子の出来事（agentId 付き）を書く
+        if (text.includes('[subagent]') && process.env.COPILOT_HOME) {
+          const dir = path.join(process.env.COPILOT_HOME, 'session-state', session.sessionId);
+          fs.mkdirSync(dir, { recursive: true });
+          const event = (type, agentId, data) => JSON.stringify({ type, id: crypto.randomUUID(), timestamp: new Date().toISOString(), ...(agentId ? { agentId } : {}), data });
+          fs.writeFileSync(path.join(dir, 'events.jsonl'), [
+            event('subagent.started', 'fixture-child', { toolCallId: 'fixture-task', agentDisplayName: 'kid' }),
+            event('assistant.message', 'fixture-child', { content: 'child says hi', toolRequests: [] }),
+            event('subagent.completed', 'fixture-child', { toolCallId: 'fixture-task' }),
+          ].join('\n') + '\n');
+        }
         let reply;
         if (text.includes('[env]')) reply = JSON.stringify({ ...delivery, prompt: text, excludedTools, nativeShellOff, disabledMcpServers });
         else if (text.includes('[context-tools]')) reply = JSON.stringify((await callContext(session.sessionId, 'tools/list'))?.tools ?? []);

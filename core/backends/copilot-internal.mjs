@@ -6,6 +6,7 @@
 //
 // 認証: gh CLI のログインや環境変数のトークンはそのまま使える（COPILOT_HOME を分けても有効）。鍵束を使えない PC で
 // config.json に保存したログインと BYOK の providers.json だけを写して引き継ぐ（MCP・hooks・skills・指示は写さない）。
+// 会話アカウント（copilot-accounts.mjs）の内部呼出しは、写す元がそのアカウントの置き場で、環境変数のトークンは渡さない。
 // 道具・MCP・指示は `--excluded-tools`（全内蔵ツール）・`--disable-builtin-mcps`・`--no-custom-instructions` で止め、
 // 確認要求（session/request_permission）もすべて拒否する。
 import fs from 'node:fs/promises';

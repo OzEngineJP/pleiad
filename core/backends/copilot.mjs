@@ -17,6 +17,8 @@ import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
 import { createAcpCloseTracker } from './acp-close-tracker.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { WIRE_DETAIL } from './acp-error.mjs';
+import { prepareCopilotAccount, readCopilotCredential } from './copilot-accounts.mjs';
+import { listCopilotSubagents, getCopilotSubagentMessages, getCopilotSubagentOrigin, getCopilotSubagentState, getCopilotSubagentSummary } from './copilot-subagents.mjs';
 import { copilotHome, COPILOT_INTERNAL_ARGS, prepareCopilotInternalHome, promptUsage, removeHome, sweepInternal } from './copilot-internal.mjs';
 
 /** 札（backendCard）に入れる発言の本文の上限（バイト）。超えたら人に書いた分だけにして、写しは人に書いた分で組み立てる */
@@ -69,8 +71,41 @@ function settingOf(options, id, category) {
   return found[0];
 }
 
-export function createCopilotBackend({ Acp = null, command = () => cliCommand('copilot'), dataDir = store.dataDir, cancelGraceMs = 2000 } = {}) {
+/**
+ * 互換の接続先（BYOK）につなぐ環境変数（Copilot CLI 1.0.129: COPILOT_PROVIDER_*・COPILOT_MODEL）。
+ * OpenAI Chat Completions 互換だけ（{baseUrl}/chat/completions へ送る）。鍵は値を環境変数でだけ渡し、ファイルには書かない。
+ * 鍵を要らない接続先は鍵を渡さない（Authorization を付けずに送る）。BYOK の会話は保存済みの providers.json を使わない
+ */
+export function endpointEnv(endpoint, model = '') {
+  if (endpoint?.kind !== 'openai-chat-completions' || !endpoint.baseUrl || !endpoint.roles?.main) throw new Error(t('accounts.badBackend'));
+  const tokens = Number(endpoint.options?.contextTokens);
+  return {
+    COPILOT_PROVIDER_BASE_URL: endpoint.baseUrl, COPILOT_PROVIDER_TYPE: 'openai', COPILOT_PROVIDER_WIRE_API: 'completions',
+    COPILOT_MODEL: model || endpoint.roles.main,
+    ...(endpoint.key && endpoint.auth !== 'none' ? { COPILOT_PROVIDER_API_KEY: endpoint.key } : {}),
+    ...(Number.isInteger(tokens) && tokens > 0 ? { COPILOT_PROVIDER_MAX_PROMPT_TOKENS: String(tokens) } : {}),
+  };
+}
+
+/**
+ * 自動圧縮の閾値（トークン数）を窓に対する割合にして渡す（COPILOT_BACKGROUND_COMPACTION_THRESHOLD。割合・既定 0.8。1.0.129）。
+ * 窓が分からない・閾値が窓以上（0.95 の COPILOT_BUFFER_EXHAUSTION_THRESHOLD と並ぶ）なら何も渡さず、CLI の既定に任せる
+ */
+export function compactEnv(threshold, windowTokens) {
+  if (!Number.isFinite(threshold) || threshold <= 0 || !Number.isFinite(windowTokens) || windowTokens <= 0) return {};
+  const ratio = Math.round(threshold / windowTokens * 1000) / 1000;
+  if (ratio < 0.01 || ratio >= 0.95) return {};
+  return { COPILOT_BACKGROUND_COMPACTION_THRESHOLD: String(ratio) };
+}
+
+/** accountScope は会話アカウント（core/agent-accounts.mjs）の置き場と環境（copilot-accounts.mjs）。無ければ本人の ~/.copilot と今の環境 */
+export function createCopilotBackend({ Acp = null, command = () => cliCommand('copilot'), dataDir = store.dataDir, cancelGraceMs = 2000, accountScope = null } = {}) {
+  const dataPath = () => path.resolve(typeof dataDir === 'function' ? dataDir() : dataDir);
+  const homeDir = () => accountScope?.dir ?? copilotHome();
+  const baseEnv = () => accountScope?.env ?? process.env;
+  const scopedBackends = new Map();
   const cache = new Map(), rows = new Map(), active = new Map(), queues = new Map();
+  const contextWindows = new Map();   // モデル（と接続先）ごとに、直近のターンで見えた窓（usage_update の size）
   const historyCloses = createAcpCloseTracker({ label: 'copilot' });
   const metadataQueue = Symbol('metadata');
   function remember(id, mapper) {
@@ -88,7 +123,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     if (!value) throw Object.assign(new Error(t('copilot.errors.notInstalled')), { code: 'NOT_INSTALLED' });
     return value;
   }
-  const envForScope = () => ({ ...process.env, COPILOT_AUTO_UPDATE: 'false' });
+  const envForScope = () => ({ ...baseEnv(), COPILOT_AUTO_UPDATE: 'false' });
   const denyPermission = async (method, params) => {
     if (method !== 'session/request_permission') throw Object.assign(new Error('Unsupported ACP client request'), { code: -32601 });
     const deny = params?.options?.find(o => o.kind === 'reject_once') ?? params?.options?.find(o => o.kind === 'reject_always');
@@ -197,7 +232,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       } finally {
         if (client) await client.close().catch(() => {});
         // 一覧を読むためだけに作ったセッションの置き場を消す（利用者の ~/.copilot に残さない）
-        if (sessionId) await fs.promises.rm(path.join(copilotHome(), 'session-state', sessionId), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}); // wait: CLI の子が閉じた直後の EBUSY をやり直す
+        if (sessionId) await fs.promises.rm(path.join(homeDir(), 'session-state', sessionId), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}); // wait: CLI の子が閉じた直後の EBUSY をやり直す
       }
     });
   }
@@ -209,11 +244,53 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     id: 'copilot', label: 'Copilot CLI', get description() { return t('copilot.description'); },
     capabilities: CAPABILITY_STATES.copilot,
     traits: AGENT_TRAITS.copilot,
+    // 子は <COPILOT_HOME>/session-state/<id>/events.jsonl の subagent.* の出来事から読むので、委譲を呼ぶツール名は申告しない（契約: contract.mjs の checkBackendShape）
+    subagentToolsAbsent: 'events.jsonl の subagent.started・completed から子を読むので、ツール名では見分けない', // i18n-ignore: 契約の申告の理由（開発者向け）
     modes,
     get activeCount() { return active.size; },
     async shutdown() {
       await historyCloses.shutdown();
+      await Promise.allSettled([...scopedBackends.values()].map(backend => backend.shutdown?.()));
     },
+    // ---- 会話アカウント（置き場ごとの COPILOT_HOME。copilot-accounts.mjs）----
+    async forAccount(account) {
+      const { dir, env } = await prepareCopilotAccount(account, dataPath());
+      const key = path.resolve(dir);
+      if (!scopedBackends.has(key)) scopedBackends.set(key, createCopilotBackend({ Acp, command, dataDir, cancelGraceMs, accountScope: { ...account, dir, env } }));
+      return scopedBackends.get(key);
+    },
+    async accountStatus({ account }) {
+      await prepareCopilotAccount(account, dataPath(), { allowUnauthenticated: true });
+      const credential = await readCopilotCredential(account, dataPath());
+      return { hasCredential: Boolean(credential), ...(credential ? { label: account.name || t('copilot.auth.account') } : {}) };
+    },
+    /**
+     * `copilot login --device-code` をこの置き場の COPILOT_HOME で走らせ、画面の案内（URL とコード）を auth イベントで出して、
+     * 終わるのを待つ。ブラウザーでの承認は利用者が行う。終わったら config.json のログインを台帳へ返す
+     */
+    async accountLogin({ account, emit, signal }) {
+      const scope = await prepareCopilotAccount(account, dataPath(), { login: true, allowUnauthenticated: true });
+      await runDeviceLogin(scope.env, { emit, signal });
+      const credential = await readCopilotCredential(account, dataPath());
+      if (!credential) throw new Error(t('accounts.backend.loginNoCredential', { agent: 'Copilot CLI' }));
+      emit?.({ type: 'auth', phase: 'done', message: t('copilot.auth.loggedIn') });
+      return { credential, label: account.name || t('copilot.auth.account') };
+    },
+    async accountRemove({ account }) {
+      const key = path.resolve(account.dir);
+      const scoped = scopedBackends.get(key);
+      if (scoped) {
+        if (scoped.activeCount) throw new Error(t('accounts.backend.inUse', { agent: 'Copilot CLI' }));
+        await scoped.shutdown?.();
+        scopedBackends.delete(key);
+      }
+    },
+    // ---- 子エージェント（ACP は公開しない。CLI が書く events.jsonl から読む。copilot-subagents.mjs）----
+    async listSubagents(sessionId) { return listCopilotSubagents({ home: homeDir(), sessionId }); },
+    async getSubagentMessages(sessionId, agentId, { limit = 200 } = {}) { return getCopilotSubagentMessages({ home: homeDir(), sessionId, agentId, limit }); },
+    async getSubagentOrigin(sessionId, agentId) { return getCopilotSubagentOrigin({ home: homeDir(), sessionId, agentId }); },
+    async getSubagentState(sessionId, agentId) { return getCopilotSubagentState({ home: homeDir(), sessionId, agentId }); },
+    async getSubagentSummary(sessionId, agentId) { return getCopilotSubagentSummary({ home: homeDir(), sessionId, agentId }); },
     async models(cwd = process.cwd(), { refresh = false } = {}) {
       const key = path.resolve(cwd);
       const hit = modelsCache.get(key);
@@ -303,12 +380,19 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
           const cwd = path.resolve(args.cwd ?? (sessionId && await cwdFor(sessionId)) ?? process.cwd());
           const model = typeof args.model === 'string' && args.model ? args.model : '';
           const effort = typeof args.effort === 'string' && args.effort ? args.effort : '';
-          const extraEnv = { ...(args.browserEnv ?? {}), ...(args.controlRuntime?.env ?? {}), ...(args.secretsRuntime?.env ?? {}) };
+          let extraEnv = { ...(args.browserEnv ?? {}), ...(args.controlRuntime?.env ?? {}), ...(args.secretsRuntime?.env ?? {}) };
+          if (args.endpoint) extraEnv = { ...extraEnv, ...endpointEnv(args.endpoint, model) };
+          // 委譲の子の自動圧縮の閾値（トークン数）→ 窓に対する割合。窓が分からない（初回で、接続先も宣言していない）ターンは何も渡さない
+          const windowKey = args.endpoint ? `endpoint:${args.endpoint.id ?? ''}:${model}` : `model:${model}`;
+          const windowTokens = args.endpoint?.options?.contextTokens ?? contextWindows.get(windowKey);
+          extraEnv = { ...extraEnv, ...compactEnv(args.autoCompactThreshold, windowTokens) };
           const handlers = {
             onGone: e => { if (!closing) { fatal = e; local.abort(); forceReject(e); } },
             onUpdate: (params, opts) => {
               if (sessionId && params.sessionId !== sessionId) return;
               if (fatal) return;
+              // usage_update の size はそのモデルの窓。次のターンの閾値の換算に使う
+              if (params.update?.sessionUpdate === 'usage_update' && Number.isFinite(params.update.size) && params.update.size > 0) contextWindows.set(windowKey, params.update.size);
               replaying = Boolean(opts?.replay);
               try { mapper?.accept(params.update); } finally { replaying = false; }
             },
@@ -495,7 +579,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       await sweepInternal();
       const targetModel = typeof model === 'string' && model ? model : '';
       const targetEffort = typeof effort === 'string' && effort ? effort : '';
-      const prepared = await prepareCopilotInternalHome({ sourceHome: copilotHome(), baseEnv: process.env });
+      const prepared = await prepareCopilotInternalHome({ sourceHome: homeDir(), baseEnv: baseEnv() });
       let client = null, sessionId = null, text = '', usage = null, fatal = null, aborted = false, graceTimer = null;
       const cancel = () => {
         aborted = true;
@@ -658,6 +742,47 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
   };
   return api;
 
+  /**
+   * `copilot login --device-code`（1.0.129）。標準出力に「To authenticate, visit <URL> and enter code <CODE>」と出て、承認されるまで待つ。
+   * 案内は 1 回だけ emit する。中断・時間切れでは子を止める。終了コード 0 で完了（ログインの中身は呼び出し側が置き場から読む）
+   */
+  function runDeviceLogin(env, { emit, signal } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = spawnCli(argv(), ['login', '--device-code'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      let out = '', announced = false, settled = false;
+      const finish = (error) => {
+        if (settled) return; settled = true;
+        clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
+        try { child.kill(); } catch {}
+        error ? reject(error) : resolve();
+      };
+      const onAbort = () => finish(Object.assign(new Error(t('accounts.backend.loginCancelled', { agent: 'Copilot CLI' })), { name: 'AbortError', aborted: true }));
+      const timer = setTimeout(() => {
+        const message = t('copilot.auth.loginTimeout');
+        emit?.({ type: 'auth', phase: 'error', code: 'TIMEOUT', message });
+        finish(loginTimeoutError(message));
+      }, LOGIN_TIMEOUT_MS);
+      timer.unref?.();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) return onAbort();
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', chunk => {
+        out += chunk;
+        if (announced) return;
+        const found = /(https:\/\/\S+)\s+and enter (?:the )?code\s+([A-Z0-9]{4}(?:-[A-Z0-9]{4})+)/i.exec(out);
+        if (!found) return;
+        announced = true;
+        emit?.({ type: 'auth', phase: 'url', url: found[1], message: t('copilot.auth.deviceCode', { url: found[1], code: found[2] }) });
+      });
+      child.stderr.on('data', () => {});
+      child.once('error', finish);
+      child.once('close', code => {
+        if (settled) return;
+        if (code === 0) { settled = true; clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(); }
+        else finish(new Error(t('accounts.backend.loginFailed', { agent: 'Copilot CLI' })));
+      });
+    });
+  }
   /** 認証まわりの小さな起動（status・--version）。ターンの ACP とは別経路 */
   function runAuth(args, { timeoutMs = 15000 } = {}) {
     return new Promise((resolve, reject) => {
@@ -686,7 +811,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     let client = null, prepared = null;
     try {
       await sweepInternal();
-      prepared = await prepareCopilotInternalHome({ sourceHome: copilotHome(), baseEnv: process.env });
+      prepared = await prepareCopilotInternalHome({ sourceHome: homeDir(), baseEnv: baseEnv() });
       const Client = Acp ?? (await import('./copilot-acp.mjs')).CopilotAcp;
       client = new Client({ command: argv(), args: ['--no-auto-update'], cwd: prepared.work, env: prepared.env, timeoutMs: 15000 });
       await client.start();
