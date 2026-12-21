@@ -265,17 +265,20 @@ function createWslHosts(deps) {
   /**
    * 一覧。戻り値 [{ name, isDefault, state, version, awake, node, nodeOk, installed, running }]
    * 中を読む（inspect）のは、いま動いているディストロだけ。止まっているディストロに wsl.exe -d を打つと、それだけで起動してしまうため、
-   * 一覧を見ただけでは起こさない。止まっている行は awake: false で、node・nodeOk・installed は分からない（null）
+   * 一覧を見ただけでは起こさない。止まっている行は awake: false で、node・nodeOk・installed は分からない（null）。
+   * 動いているかを読めなかった（wsl.exe が応答しない・起こせない）ときは、止まっていると言わず awake: null にする
    */
   async function listDistros() {
     const list = await run(['-l', '-v']);
     if (list.code !== 0) throw Object.assign(new Error('wsl.exe -l -v failed'), { code: 'wsl-failed' });
     const rows = parseDistroList(list.stdout);
     // 動いているものの名前（`-l -v` の STATE の文言は OS の言語で変わり得るので、名前だけを返す口で見る）。
-    // 動いているディストロが無いと wsl.exe は 0 以外で終わるので、そのときは空とみなす
-    const awakeList = await run(['-l', '--running', '-q']).catch(() => null);
-    const awake = new Set(awakeList?.code === 0 ? parseNameList(awakeList.stdout) : []);
+    // 動いているディストロが無いと wsl.exe は 0 以外で終わるので、そのときは空とみなす。
+    // 時間切れ・起こせないなど、答えが返らなかったときは分からない（null）として、止まっている扱いにしない
+    const awakeList = await run(['-l', '--running', '-q']).catch(e => { log(`wsl -l --running failed: ${e?.code ?? e?.message}`); return null; });
+    const awake = awakeList == null ? null : new Set(awakeList.code === 0 ? parseNameList(awakeList.stdout) : []);
     return Promise.all(rows.map(async row => {
+      if (awake == null) return { ...row, awake: null, node: null, nodeOk: null, installed: null, running: false };
       if (!awake.has(row.name)) return { ...row, awake: false, node: null, nodeOk: null, installed: null, running: false };
       let info = null;
       try { info = await inspect(row.name); } catch { info = null; }

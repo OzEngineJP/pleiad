@@ -919,6 +919,7 @@
         "installed": "準備済み",
         "notInstalled": "未準備（開くと WSL に写します）",
         "stopped": "停止中（開くと WSL を起動します）",
+        "unknown": "状態を読めませんでした（開くときに確かめます）",
         "needNode": "WSL に Node.js 22.16 以上が見つかりません",
         "unavailable": "WSL が見つかりません（Windows の WSL が入っていて、ディストロがあるときだけ使えます）",
         "startTimeout": "WSL の Pleiad が起動しませんでした",

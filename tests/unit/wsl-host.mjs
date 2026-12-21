@@ -144,6 +144,7 @@ export default async function (t) {
         const run = async (args, opts = {}) => {
           calls.push({ args, opts });
           if (args[0] === '-l' && args[1] === '--running') {
+            if (state.runningTimeout) throw Object.assign(new Error('wsl.exe timed out'), { code: 'wsl-timeout' });
             const names = state.awake ?? ['Ubuntu-22.04'];
             return names.length ? { code: 0, stdout: utf16(names.join('\r\n') + '\r\n'), stderr: Buffer.alloc(0) } : { code: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
           }
@@ -197,6 +198,11 @@ export default async function (t) {
         state.awake = [];
         const none = await makeHost(state, []).listDistros();
         t.ok('動いているディストロが無い（wsl.exe が 0 以外で終わる）ときは全部止まっている扱い', none.length === 2 && none.every(r => r.awake === false));
+        state.runningTimeout = true;
+        const unknownCalls = [];
+        const unknown = await makeHost(state, unknownCalls).listDistros();
+        t.ok('動いているかを読めなかった（時間切れ）ときは止まっていると言わず awake: null にし、どれも起こさない', unknown.length === 2
+          && unknown.every(r => r.awake === null && r.nodeOk === null) && !unknownCalls.some(c => c.args?.[0] === '-d'));
         t.ok('名前だけの一覧は UTF-16LE と NUL・BOM を除いて読む', JSON.stringify(wsl.parseNameList(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('Ubuntu\r\nDebian\0\r\n')]))) === '["Ubuntu","Debian"]');
       }
 

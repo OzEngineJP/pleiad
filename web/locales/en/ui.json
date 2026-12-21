@@ -922,6 +922,7 @@
         "installed": "Ready",
         "notInstalled": "Not installed yet (copies into WSL when opened)",
         "stopped": "Stopped (opening starts WSL)",
+        "unknown": "Couldn't read the status (checked when you open it)",
         "needNode": "Node.js 22.16 or newer was not found in WSL",
         "unavailable": "WSL was not found (available on Windows with WSL installed and a distribution)",
         "startTimeout": "The WSL Pleiad server did not start",

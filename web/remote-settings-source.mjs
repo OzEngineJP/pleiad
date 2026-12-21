@@ -55,7 +55,7 @@ export function createRemoteSettings(options) {
     /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
     pendingShare: /** @type {{ hostId: string, workspace: { id: string, name: string, kind: string } } | null} */ (null),
     /** WSL ホストの区画の状態（desktop/preload.cjs の wsl の口。Windows の配布版の本体の窓だけ） */
-    wsl: /** @type {{ phase: 'loading' | 'ready' | 'unavailable' | 'error', distros: { name: string, awake?: boolean, nodeOk?: boolean | null, running?: boolean, installed?: boolean | null, windowOpen?: boolean }[], opening: string, message: string, listError: string }} */
+    wsl: /** @type {{ phase: 'loading' | 'ready' | 'unavailable' | 'error', distros: { name: string, awake?: boolean | null, nodeOk?: boolean | null, running?: boolean, installed?: boolean | null, windowOpen?: boolean }[], opening: string, message: string, listError: string }} */
       ({ phase: 'loading', distros: [], opening: '', message: '', listError: '' }),
   }));
   const set = store.setState;
