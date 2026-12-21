@@ -153,7 +153,15 @@ export default async function (t) {
       const plain = spawnSync('bash', ['-lc', wsl.inspectScript('k', { withNode: false })], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' }, timeout: 30_000 });
       t.ok('起動・停止の待ちの読み取りは Node を探さない（対話のシェルを毎回起こさない）', wsl.parseInspect(plain.stdout).node === null && !wsl.inspectScript('k', { withNode: false }).includes('-lic'));
     }
-    t.ok('Windows の PATH（/mnt/…）の node は使わない', wsl.nodeResolveScript().includes('/mnt/*|""'));
+    {
+      // Windows のドライブ（/mnt/c/…）の node は使わず、/mnt/wsl など Linux の置き場の node は使う
+      const caseLine = wsl.nodeResolveScript().split('\n').find(line => line.startsWith('case "$PLEIAD_NODE"'));
+      const kept = node => spawnSync('bash', ['-c', `PLEIAD_NODE='${node}'\n${caseLine}\nprintf %s "$PLEIAD_NODE"`],
+        { encoding: 'utf8', env: { HOME: '/nonexistent', PATH: '/usr/bin:/bin' }, timeout: 10_000 }).stdout;
+      t.ok('Windows のドライブ（/mnt/c/…）の node は使わない', kept('/mnt/c/Program Files/nodejs/node') === '');
+      t.ok('/mnt/wsl の Linux の node は使う', kept('/mnt/wsl/tools/node/bin/node') === '/mnt/wsl/tools/node/bin/node');
+      t.ok('ふつうの Linux の node は使う', kept('/usr/local/bin/node') === '/usr/local/bin/node');
+    }
 
     // ---- ホストの操作（runner は身代わり）
     {
@@ -409,6 +417,7 @@ export default async function (t) {
         const host = wsl.createWslHosts({
           run, appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
           pickPort: async port => { picked.push(port); return 7531; },
+          probeHostId: async (origin, token) => { state.probed = { origin, token }; return state.named ?? null; },
           spawnDetached: args => {
             state.spawnScript = args.at(-1);
             // 起こしたサーバーは own-host-id が無ければ書かれたものを読む（スクリプトの printf の値）
@@ -440,10 +449,42 @@ export default async function (t) {
           && idOf(await host.listDistros({ withNode: false }), 'Ubuntu-22.04') === other);
         const reused = await host.start('Ubuntu-22.04');
         t.ok('付け直したサーバーのホスト ID も中の own-host-id', reused.reused === true && reused.hostId === other);
+        // 中継を有効にしたサーバーは own-host-id でなく中継の ID を名乗る: 名乗り（ready の hostId）を正本にする
+        const relay = 'c'.repeat(26);
+        state.named = relay;
+        const named = await host.listDistros();
+        t.ok('動いているサーバーの名乗る ID が own-host-id と違えば、名乗りに合わせて覚え直す', idOf(named, 'Ubuntu-22.04') === relay
+          && state.probed?.origin === 'http://127.0.0.1:7531' && /^[0-9a-f]{32}$/.test(state.probed?.token));
+        const reusedNamed = await host.start('Ubuntu-22.04');
+        t.ok('付け直したサーバーのホスト ID も名乗りの ID', reusedNamed.reused === true && reusedNamed.hostId === relay);
+        state.named = null;
         await host.remove('Ubuntu-22.04');
         const afterRemove = JSON.parse(fs.readFileSync(path.join(state.stateDir, 'wsl-hosts.json'), 'utf8')).distros['Ubuntu-22.04'];
-        t.ok('写した木を消しても、ホスト ID は覚えたまま（トークンは捨てる）', afterRemove.hostId === other && !afterRemove.token);
+        t.ok('写した木を消しても、ホスト ID は覚えたまま（トークンは捨てる）', afterRemove.hostId === relay && !afterRemove.token);
       }
+    }
+
+    // ---- 動いているサーバーの名乗り（本物の WebSocket）
+    {
+      const { WebSocketServer } = await import('ws');
+      const relay = 'd'.repeat(26);
+      const seen = [];
+      const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      await new Promise(resolve => server.once('listening', resolve));
+      server.on('connection', (socket, req) => {
+        seen.push(req.url);
+        const token = new URL(req.url, 'http://x').searchParams.get('token');
+        if (token === 'silent') return;
+        socket.send(JSON.stringify({ kind: 'hello-extra' }));
+        socket.send(JSON.stringify({ kind: 'ready', hostId: token === 'bad' ? 'NOT-AN-ID' : relay }));
+      });
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      try {
+        t.ok('ready の hostId を読む（/ws にトークンを付けてつなぐ）', await wsl.probeServerHostId(origin, 'a'.repeat(32)) === relay && seen[0] === `/ws?token=${'a'.repeat(32)}`);
+        t.ok('形の違う hostId は使わない', await wsl.probeServerHostId(origin, 'bad') === null);
+        t.ok('ready が来なければ時間切れで null', await wsl.probeServerHostId(origin, 'silent', { timeoutMs: 200 }) === null);
+        t.ok('つながらなければ null', await wsl.probeServerHostId('http://127.0.0.1:1', 'x', { timeoutMs: 2000 }) === null);
+      } finally { for (const c of server.clients) c.terminate(); server.close(); }
     }
 
     // ---- 空いているポートを選ぶ（本物の 127.0.0.1）

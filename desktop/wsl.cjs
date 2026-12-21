@@ -180,7 +180,7 @@ async function* tarChunks(entries, { readFile = fsp.readFile } = {}) {
  * wsl.exe から走らせる `bash -lc` は対話でないので、nvm・fnm・volta などを ~/.bashrc（Ubuntu の既定では対話でなければ冒頭で抜ける）や
  * ~/.zshrc で読み込む人の Node が見えない。VS Code の Remote-WSL と同じく、利用者のログインシェルを対話で 1 回起こして PATH を写す。
  *   - ログインシェルが bash・zsh 以外（fish など）なら bash で読む
- *   - Windows の PATH（/mnt/c/…）の node は使わない（Windows の Node を WSL のサーバーにしない）
+ *   - Windows のドライブ（/mnt/c/…）の node は使わない（Windows の Node を WSL のサーバーにしない）。/mnt/wsl など Linux の置き場は使う
  *   - それでも無ければ nvm の既定の置き場の一番新しい版
  */
 function nodeResolveScript() {
@@ -190,7 +190,7 @@ function nodeResolveScript() {
     `pleiad_path=$("$pleiad_sh" -lic 'printf "\n@@path=%s\n" "$PATH"' 2>/dev/null </dev/null | sed -n 's/^@@path=//p' | tail -n 1)`,
     '[ -n "$pleiad_path" ] && PATH="$pleiad_path" && export PATH',
     'PLEIAD_NODE=$(command -v node 2>/dev/null)',
-    'case "$PLEIAD_NODE" in /mnt/*|"") PLEIAD_NODE=$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -V | tail -n 1);; esac',
+    'case "$PLEIAD_NODE" in /mnt/[A-Za-z]/*|"") PLEIAD_NODE=$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -V | tail -n 1);; esac',
     'if [ -n "$PLEIAD_NODE" ]; then PATH="$(dirname "$PLEIAD_NODE"):$PATH"; export PATH; fi',
   ].join('\n');
 }
@@ -253,10 +253,12 @@ const tokenText = () => crypto.randomBytes(16).toString('hex');
  *   cipher                             safeStorageCipher 互換（encrypt・decrypt）。無ければ平文
  *   log                                1 行の文字列を受け取る
  *   pickPort(preferred)                Windows の 127.0.0.1 で空いているポート（preferred が空いていればそれ）。無ければ preferred のまま
+ *   probeHostId(origin, token)         動いているサーバーが ready で名乗るホスト ID（読めなければ null）。中継を有効にしたサーバーは
+ *                                      own-host-id でなく中継の ID を名乗る（core/server.mjs の ownHostIdNow）ので、名乗りを正本にする
  */
 function createWslHosts(deps) {
   const { run, spawnDetached, appRoot, manifest, stateDir,
-    cipher = null, log = () => {}, readFile = fsp.readFile, now = Date.now, wait = delay, pickPort = async port => port } = deps;
+    cipher = null, log = () => {}, readFile = fsp.readFile, now = Date.now, wait = delay, pickPort = async port => port, probeHostId = async () => null } = deps;
 
   const key = versionKeyOf(manifest);
   const dirRel = `${WSL_HOST_DIR}/${key}`;
@@ -321,15 +323,21 @@ function createWslHosts(deps) {
     const awakeList = await run(['-l', '--running', '-q']).catch(e => { log(`wsl -l --running failed: ${e?.code ?? e?.message}`); return null; });
     const awake = awakeList == null ? null : new Set(awakeList.code === 0 ? parseNameList(awakeList.stdout) : []);
     const ids = await hostIdsFor(rows.map(row => row.name));
+    const state = await readState().catch(() => ({}));
     const out = await Promise.all(rows.map(async row => {
       const base = { ...row, hostId: ids[row.name] };
       if (awake == null) return { ...base, awake: null, node: null, nodeOk: null, installed: null, running: false };
       if (!awake.has(row.name)) return { ...base, awake: false, node: null, nodeOk: null, installed: null, running: false };
       let info = null;
       try { info = await inspect(row.name, { withNode }); } catch { info = null; }
+      // 動いているサーバーは名乗りを正本にする（中継を有効にしたサーバーは own-host-id と違う ID を名乗る）
+      const token = state[row.name]?.token;
+      const named = info?.alivePid && info?.control?.origin && /^[0-9a-f]{32}$/.test(String(token))
+        ? await probeHostId(info.control.origin, token).catch(() => null) : null;
+      const hostId = named ?? info?.hostId ?? null;
       return {
         ...base,
-        ...(info?.hostId ? { hostId: info.hostId } : {}),
+        ...(hostId ? { hostId } : {}),
         awake: true,
         node: withNode ? info?.node ?? null : null,
         nodeOk: withNode ? nodeVersionOk(info?.node) : null,
@@ -337,7 +345,7 @@ function createWslHosts(deps) {
         running: Boolean(info?.alivePid),
       };
     }));
-    // 中のサーバーの own-host-id が覚えた ID と違えば（前から WSL で Pleiad を使っていた）、中の ID に合わせて覚え直す
+    // 中のサーバーの ID（名乗り・own-host-id）が覚えた ID と違えば（前から WSL で Pleiad を使っていた・中継を有効にした）、中の ID に合わせて覚え直す
     const moved = out.filter(row => row.hostId !== ids[row.name]);
     if (moved.length) await updateState(s => { const next = { ...s }; for (const row of moved) next[row.name] = { ...(next[row.name] ?? {}), hostId: row.hostId }; return next; }).catch(e => log(`wsl hosts: saving host ids failed: ${e.message}`));
     return out;
@@ -401,7 +409,7 @@ function createWslHosts(deps) {
     const oldPid = before?.alivePid ?? null;
     const current = before?.installed?.buildHash === manifest.buildHash;
     if (oldPid && current && /^[0-9a-f]{32}$/.test(String(saved.token)) && before?.control?.origin) {
-      const hostId = before.hostId ?? rememberedId;
+      const hostId = (await probeHostId(before.control.origin, saved.token)) ?? before.hostId ?? rememberedId;
       if (hostId !== saved.hostId) await updateState(s => ({ ...s, [distro]: { ...(s[distro] ?? {}), hostId } })).catch(e => log(`wsl host ${distro}: saving the host id failed: ${e.message}`));
       return { url: `${before.control.origin}/?token=${encodeURIComponent(saved.token)}`, origin: before.control.origin, token: saved.token, hostId, pid: oldPid, reused: true, installed: false };
     }
@@ -431,7 +439,7 @@ function createWslHosts(deps) {
       const info = await inspect(distro, { withNode: false }).catch(() => null);
       if (info?.control?.origin && info.alivePid && info.alivePid !== oldPid) {
         // 保存に失敗しても、起きたサーバーの窓は開く（次に開くときはトークンが分からないので、止めて起こし直す）
-        const startedId = info.hostId ?? hostId;
+        const startedId = (await probeHostId(info.control.origin, token)) ?? info.hostId ?? hostId;
         await updateState(s => ({ ...s, [distro]: { ...(s[distro] ?? {}), token, port, hostId: startedId } })).catch(e => log(`wsl host ${distro}: saving the token failed: ${e.message}`));
         return { url: `${info.control.origin}/?token=${encodeURIComponent(token)}`, origin: info.control.origin, token, hostId: startedId, pid: info.alivePid, reused: false, installed: copied };
       }
@@ -523,9 +531,47 @@ function pickLoopbackPort(preferred, { net = require('node:net') } = {}) {
   return tryListen(preferred).then(port => port ?? tryListen(0)).then(port => port ?? preferred);
 }
 
+/** probeHostId の待ちの上限。ready はつないですぐ届く */
+const PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * 動いているサーバーへ画面と同じ WebSocket をつなぎ、最初の ready の hostId を読んで閉じる。読めなければ null。
+ * origin は control.json の http://127.0.0.1:<port>、token は起こすときに渡した画面のトークン
+ */
+function probeServerHostId(origin, token, { WebSocketImpl = globalThis.WebSocket, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+  if (typeof WebSocketImpl !== 'function') return Promise.resolve(null);
+  return new Promise(resolve => {
+    let socket = null;
+    let done = false;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket?.close(); } catch { /* 閉じ済み */ }
+      resolve(value);
+    };
+    // wait: ready が届かないサーバー（起動の途中・別物）を待ち続けない
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      const url = new URL('/ws', origin);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      url.searchParams.set('token', token);
+      socket = new WebSocketImpl(url.toString());
+    } catch { finish(null); return; }
+    socket.addEventListener('message', event => {
+      let frame = null;
+      try { frame = JSON.parse(String(event.data)); } catch { frame = null; }
+      if (frame?.kind !== 'ready') return;
+      finish(HOST_ID_RE.test(String(frame.hostId)) ? frame.hostId : null);
+    });
+    socket.addEventListener('error', () => finish(null));
+    socket.addEventListener('close', () => finish(null));
+  });
+}
+
 module.exports = {
   MIN_NODE, WSL_HOST_DIR, MARKER_FILE, DATA_DIR_REL, DEFAULT_PORT, HOST_ID_RE,
   isWslServerFile, wslServerFiles, versionKeyOf,
   decodeWslText, parseDistroList, parseNameList, parseNodeVersion, nodeVersionOk,
-  tarHeader, tarChunks, nodeResolveScript, inspectScript, parseInspect, createWslHosts, createWslRunner, pickLoopbackPort,
+  tarHeader, tarChunks, nodeResolveScript, inspectScript, parseInspect, createWslHosts, createWslRunner, pickLoopbackPort, probeServerHostId,
 };

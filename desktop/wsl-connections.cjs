@@ -172,13 +172,14 @@ function attachWslHosts({ app, ipcMain, trust, safeStorage, provider, notify = (
   const unavailable = () => { ipcMain.handle('pleiad:wsl-hosts', () => ({ ok: false, code: 'wsl-unavailable' })); };
   if (!app.isPackaged) { unavailable(); return Promise.resolve(null); }
   const path = require('node:path');
-  const { createWslHosts, createWslRunner, pickLoopbackPort } = require('./wsl.cjs');
+  const { createWslHosts, createWslRunner, pickLoopbackPort, probeServerHostId } = require('./wsl.cjs');
   const { readManifest } = require('./runtime-manifest.cjs');
   const appRoot = path.join(process.resourcesPath, 'app');
   return readManifest(appRoot).then(manifest => {
     const { run, spawnDetached } = createWslRunner();
     const hosts = createWslHosts({
       run, spawnDetached, appRoot, manifest, stateDir: app.getPath('userData'), pickPort: port => pickLoopbackPort(port),
+      probeHostId: (origin, token) => probeServerHostId(origin, token),
       cipher: safeStorageCipher({ safeStorage, platform: process.platform }),
       log: line => desktopLog?.info(line),
     });
