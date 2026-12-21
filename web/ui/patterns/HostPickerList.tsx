@@ -195,7 +195,10 @@ export function HostPickerList({
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
                 {item.ownerName
                   ? (!permitted || !available) && item.status ? `${item.ownerName} · ${item.status}` : item.ownerName
-                  : item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
+                  : item.state === 'connecting'
+                    // WSL は起こしている段階（起動中・準備中）を印と並べて出す。ほかの接続中は印だけ
+                    ? item.kind === 'wsl' ? <span className="host-picker-waking"><RunningMark />{item.status}</span> : <RunningMark title={item.status} />
+                    : item.status}
               </span>
               {item.note && <span className="sub host-picker-pending" role="status">{item.note}</span>}
             </span>

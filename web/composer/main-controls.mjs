@@ -566,13 +566,16 @@ export function createMainControls(ports) {
       on: {
         cwd: ports.applyCwd,
         // hello の前（自分のホストが分からない間）は NO_HOST で何もしない
-        openPlace: () => { void place.refresh().catch(() => {}); },
+        openPlace: () => { place.wakeMain(); void place.refresh().catch(() => {}); },
+        wakeMain: () => place.wakeMain(),
         mainHost: (id) => {
           const draft = savedDraft();
           if (!draft) return place.selectMain(id);
           if (id === place.mainHostId || place.blockedHost(id)) return;
           // 旧版で既に保存した未送信の行は元のホストに残し、本文と添付を新しい欄に引き継ぐ。
           resetHostSettings();
+          // 止まった WSL のディストロは、新しい欄でもその場で起こす（selectMain を通らないので、ここで起こす）
+          place.wakeMain(id);
           return ports.startNew({ hostId: id, lazy: true, keepInput: true, changes: [], status: draft.status });
         },
         childHost: (id, allowed) => place.toggleChild(id, allowed),

@@ -1067,6 +1067,8 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   hide(gitBranch); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   // worktree のとき: アイコンを枝分かれにし、名前の後ろに「· worktree」（狭いと最初に畳む）
   const folderGlyph = glyph(FOLDER), splitGlyph = branchGlyph(), terminalGlyph = glyph(TERMINAL);
+  // WSL のディストロを起こしている間の頭（回る印）。起きればターミナルに戻す
+  const wslWaitGlyph = runMark();
   const splitSuffix = el("span", "wt-sfx");
   hide(splitSuffix);
   // 別の会話も書き込み中なのは、チップには出さず作業ディレクトリの面の中だけで知らせる（title と読み上げには足す）
@@ -1135,7 +1137,8 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // 確認中（'checking'）・取得失敗（'failed'）は、確定した「書き込み中」とも「なし」とも別に出す
     const check = busy ? "confirmed" : d.worktreeCheck ?? "confirmed";
     // WSL のディストロで作業するときは、頭をターミナルにして「どこで動くか」を見分ける（VS Code の WSL: の印と同じ役）
-    const lead = split ? splitGlyph : d.place?.hostKind === 'wsl' ? terminalGlyph : folderGlyph;
+    const wslStarting = d.place?.wslWait?.kind === 'starting' || d.place?.wslWait?.kind === 'copying';
+    const lead = split ? splitGlyph : d.place?.hostKind === 'wsl' ? (wslStarting ? wslWaitGlyph : terminalGlyph) : folderGlyph;
     if (chips.cwd.firstChild !== lead) chips.cwd.firstChild.replaceWith(lead);
     chips.cwd.setAttribute("aria-label", d.place ? t("composer.place.chipAria", { place: placeName })
       : t("composer.cwd.chipAria", { cwd: cwd || t("composer.cwd.unset") }));

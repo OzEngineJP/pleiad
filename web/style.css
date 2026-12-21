@@ -1903,6 +1903,10 @@ button.prow:disabled:hover{background:transparent}
 .cbrowse .go .btn{font-size:var(--fs-s);padding:4px 12px}
 .cnote{margin:4px 8px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
 .cnote b{color:var(--ink);font-weight:600}
+/* WSL のディストロを起こしている間・起こせなかったときのフォルダーの欄（WorkspacePlacePop の WslWait） */
+.cnote.cwait{display:flex;align-items:center;gap:8px;margin:10px 8px;font-size:var(--fs-s);color:var(--ink)}
+.cwait-go{display:flex;padding:8px 8px 4px}
+.cwait-go .btn{font-size:var(--fs-s);padding:4px 12px}
 /* モデルの一覧を取っている間の骨組み（前のエージェントの一覧を出さない）。行の高さに合わせた細い帯 3 本 */
 .cskel{display:flex;flex-direction:column;gap:6px;padding:4px 8px 2px}
 .cskel-row{display:block;height:11px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}

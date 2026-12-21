@@ -109,7 +109,7 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
   return items;
 
   /**
-   * WSL のディストロ（web/wsl-hosts.mjs）。止まっていれば止まったクラウドと同じに選べて、送るときに起こす。
+   * WSL のディストロ（web/wsl-hosts.mjs）。止まっていても選べて、選んだときに起こす（web/workspace-place.mjs の wakeMain）。
    * 行の下は「WSL · 」を前に付けて、ほかの PC と見分ける。Node が足りないディストロは選べない
    */
   function addWsl(id, host) {
@@ -125,7 +125,12 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
       item.tip = item.status;
       return;
     }
-    item.status = state === 'cloud-stopped' ? t('composer.place.wslWake') : t('composer.place.wslStatus', { status: item.status });
+    // 起こしている間は「起動中」（初回の写しの間は「準備中」）。口の「つないでいます」「ここからはまだ使えません」は出さない
+    const waking = host.wslState === 'starting' || (state === 'connecting' && host.online === false);
+    const status = waking ? (host.phase === 'copying' ? t('composer.place.status.wslCopying') : t('composer.place.status.wslStarting'))
+      : state === 'cloud-stopped' ? t('composer.place.status.cloudStopped') : item.status;
+    item.status = t('composer.place.wslStatus', { status });
+    if (waking) item.state = 'connecting';
     if (item.tip) item.tip = item.status;
   }
 }

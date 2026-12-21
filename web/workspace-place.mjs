@@ -380,6 +380,7 @@ export function createWorkspacePlace({
       explanation = t('composer.place.childLoading');
     }
 
+    const wslWait = wslWaitOf(main, connection);
     const unset = unsetFor(sid);
     // 前の会話・選んだホストが組織につないでいない
     const outside = Boolean(workspace()) && !list.some(item => item.id === main);
@@ -394,6 +395,9 @@ export function createWorkspacePlace({
       folderUnavailable: !main || !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       host: nameOf(main, list),
       ...(list.find(item => item.id === main)?.kind === 'wsl' ? { hostKind: 'wsl' } : {}),
+      ...(wslWait ? { wslWait } : {}),
+      // WSL のディストロのホーム（フォルダーの欄が、ホームのままならその中のフォルダーを先に並べる）
+      ...(connection?.wsl === true && typeof connection.ready?.homeDir === 'string' ? { homeDir: connection.ready.homeDir } : {}),
       ...(browserCloud ? { defaultFolder: 'workspace' } : {}),
       localHostId: local,
     };
@@ -412,6 +416,34 @@ export function createWorkspacePlace({
 
   function outsideWorkspace(id) {
     return Boolean(workspace()) && !hosts(localHost().id).some(item => item.id === (isLocalId(id) ? localHost().id : id));
+  }
+
+  /**
+   * メインの WSL のディストロが動いていないときのフォルダーの欄の中身（web/ui/composer/WorkspacePlacePop.tsx）。動いていれば null。
+   *   { kind: 'starting' | 'copying' | 'noNode' | 'failed' | 'stopped', host }
+   * 一覧の行（web/wsl-hosts.mjs）の段階・失敗と、口の状態から決める
+   */
+  function wslWaitOf(main, connection) {
+    if (!main || connection?.wsl !== true) return null;
+    const row = remoteHosts()?.[main];
+    const host = row?.name ?? nameOf(main);
+    if (connection.state === 'ready') return null;
+    if (row?.wslState === 'starting' || connection.state === 'connecting') return { kind: row?.phase === 'copying' ? 'copying' : 'starting', host };
+    if (row?.wslState === 'needNode' || row?.failure === 'no-node') return { kind: 'noNode', host };
+    if (row?.failure) return { kind: 'failed', host };
+    return connection.state === 'cloud-stopped' ? { kind: 'stopped', host } : null;
+  }
+
+  /**
+   * メインが止まった WSL のディストロなら起こす（選んだとき・作業場所の面を開いたとき）。
+   * WSL は手元で費用がかからないので、送るまで待たずにその場で起こし、フォルダーを選べるようにする（クラウドは送るときに起こす）
+   */
+  function wakeMain(id = mainId()) {
+    if (!id || isLocalId(id) || !hasTransport(id)) return;
+    const connection = connections.hostConnection(id);
+    if (connection.wsl !== true || connection.state !== 'cloud-stopped') return;
+    void connection.wake?.()?.catch?.(() => {});
+    repaint();
   }
 
   /** 待ちを実らず終える。理由は一覧の行に残す（黙って消さない） */
@@ -486,6 +518,7 @@ export function createWorkspacePlace({
     const from = mainId(sid);
     if (getCwd()) lastFolder.set(from, getCwd());
     watchHost(nextMainId);
+    wakeMain(nextMainId);
     const currentChildren = !sid ? readDraftChildren()
       : Array.isArray(entries.get(sid)?.hosts) ? entries.get(sid).hosts : [];
     const next = changeMain({ mainHostId: from, childHostIds: currentChildren, cwd: getCwd(), nextMainId, firstFolder });
@@ -668,7 +701,7 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
+    place, chipText, selectMain, wakeMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
     /** 新しい会話の既定のホスト（人が選ぶ前）。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();

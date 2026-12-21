@@ -1,11 +1,13 @@
 // WSL のディストロを本体の窓のホストとして出す画面の側（docs/specs/desktop.md）。DOM も Electron も要らない。
 //   - web/wsl-hosts.mjs: main の一覧 → remoteHosts の行・running の一覧へ足す・読み直し
-//   - web/workspace-hosts.mjs: 作業場所のホストの行（WSL の印・止まっていれば「送ると起動します」・Node が足りなければ選べない）
+//   - web/workspace-hosts.mjs: 作業場所のホストの行（WSL の印・止まっていれば「停止中」・Node が足りなければ選べない）
+//   - web/workspace-place.mjs: 止まった WSL は選んだとき・面を開いたときに起こし、フォルダーの欄に待ち・失敗を出す（wslWait）
 //   - web/sidebar-search.mjs: 止まった WSL は検索で問い合わせない
 //   - web/host-connection.mjs・web/host-router.mjs: 止まった WSL は送るときに起こす（クラウドの止まったまま読む口は使わない）
 //   - web/desktop-host-transport.mjs: ready の hostId が違うサーバーには付けない
 import { wslHostRows, mergeWslHosts, createWslHostList } from '../../web/wsl-hosts.mjs';
 import { pickerHosts } from '../../web/workspace-hosts.mjs';
+import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { searchHostList } from '../../web/sidebar-search.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { settleForSend, WSL_WAKE_READY_LIMIT_MS, WAKE_READY_LIMIT_MS } from '../../web/host-router.mjs';
@@ -76,11 +78,14 @@ export default async function (t) {
     const rows = pickerHosts({ local: { id: 'local' }, remoteHosts });
     const row = id => rows.find(r => r.id === id);
     t.ok('WSL の行には印（kind: wsl）を付ける', [ID_A, ID_B, ID_C].every(id => row(id)?.kind === 'wsl'));
-    t.ok('止まった WSL は選べて「WSL · 停止中 · 送ると起動します」', row(ID_A).available && row(ID_A).status === t_('composer.place.wslWake'));
+    t.ok('止まった WSL は選べて「WSL · 停止中」（選ぶと起こす）', row(ID_A).available && row(ID_A).status === t_('composer.place.wslStatus', { status: t_('composer.place.status.cloudStopped') }));
     t.ok('Node が足りない WSL は選べず、理由を tip に出す', !row(ID_B).available && row(ID_B).status === t_('composer.place.wslNeedNode') && row(ID_B).tip === row(ID_B).status);
     t.ok('動いている WSL は「WSL · オンライン」', row(ID_C).available && row(ID_C).status === t_('composer.place.wslStatus', { status: t_('composer.place.status.ready') }));
     const connecting = pickerHosts({ local: { id: 'local' }, remoteHosts, stateOf: id => id === ID_A ? 'connecting' : undefined });
-    t.ok('起こしている間は口の状態（つないでいます）に WSL を前置きする', connecting.find(r => r.id === ID_A).status === t_('composer.place.wslStatus', { status: t_('composer.place.status.connecting') }));
+    t.ok('起こしている間は「WSL · 起動中」（口の「つないでいます」は出さない）', connecting.find(r => r.id === ID_A).status === t_('composer.place.wslStatus', { status: t_('composer.place.status.wslStarting') })
+      && connecting.find(r => r.id === ID_A).state === 'connecting');
+    const copying = pickerHosts({ local: { id: 'local' }, remoteHosts: { ...remoteHosts, [ID_A]: { ...remoteHosts[ID_A], wslState: 'starting', phase: 'copying' } }, stateOf: id => id === ID_A ? 'connecting' : undefined });
+    t.ok('初回の写しの間は「WSL · 準備中」', copying.find(r => r.id === ID_A).status === t_('composer.place.wslStatus', { status: t_('composer.place.status.wslCopying') }));
     const search = searchHostList({ local: { id: 'local', name: '', state: 'ready' }, remoteHosts });
     t.ok('止まった WSL は検索で問い合わせない（起こさない）', search.find(h => h.id === ID_A)?.askable === false && search.find(h => h.id === ID_C)?.askable === true);
   }
@@ -137,5 +142,53 @@ export default async function (t) {
     t.ok('起こせなければ止まったままで、理由（wsl-start-failed）を案内へ渡す', failing.state === 'cloud-stopped' && failures.includes('wsl-start-failed'));
     failing.close();
     connections.closeAll();
+  }
+
+  // ---- 作業場所: 選んだらその場で起こし、フォルダーの欄に待ち・失敗を出す
+  {
+    const OWN = 'o'.repeat(26);
+    let state = 'cloud-stopped';
+    let wakes = 0;
+    let row = { name: 'Ubuntu', online: false, wsl: true, wslState: 'stopped', features: {} };
+    const listeners = [];
+    const wslConnection = {
+      get state() { return state; }, wsl: true, wakeable: true, capabilities: null, ready: null,
+      onState(fn) { listeners.push(fn); return () => {}; },
+      async wake() { wakes++; state = 'connecting'; },
+      request: async () => ({}),
+    };
+    const connections = {
+      hasTransport: () => true,
+      hostStateIfOpen: id => (id === OWN ? 'ready' : state),
+      hostConnection: id => (id === OWN ? { state: 'ready', capabilities: {}, request: async () => ({}), onState: () => () => {} } : wslConnection),
+    };
+    let cwd = '';
+    let repaints = 0;
+    const place = createWorkspacePlace({
+      connections, localHost: () => ({ id: OWN, name: 'PC' }), remoteHosts: () => ({ [ID_A]: row }),
+      getCwd: () => cwd, setCwd: next => { cwd = next; }, repaint: () => { repaints++; },
+    });
+    await place.refresh();
+    t.ok('止まった WSL の行は選べる', place.place().hosts.find(h => h.id === ID_A)?.available === true);
+    t.ok('一覧を見ただけでは起こさない', wakes === 0);
+    place.selectMain(ID_A);
+    t.ok('選んだらその場で起こす（送るまで待たない）', wakes === 1 && place.mainHostId === ID_A);
+    t.ok('起こしている間、フォルダーの欄は「起動中」', place.place().wslWait?.kind === 'starting' && place.place().wslWait?.host === 'Ubuntu' && place.place().hostKind === 'wsl');
+    row = { ...row, wslState: 'starting', phase: 'copying' };
+    t.ok('初回の写しの間は「準備中」', place.place().wslWait?.kind === 'copying');
+    place.wakeMain();
+    t.ok('起こしている間に面を開き直しても、もう一度は起こさない', wakes === 1);
+    state = 'ready';
+    row = { name: 'Ubuntu', online: true, wsl: true, wslState: 'running', features: {} };
+    t.ok('動き出せば待ちの欄は消え、フォルダーを選べる', !place.place().wslWait && place.place().folderUnavailable === false);
+    state = 'cloud-stopped';
+    row = { ...row, online: false, wslState: 'stopped', failure: 'start-timeout' };
+    t.ok('起こせなければ、フォルダーの欄に失敗（もう一度）を出す', place.place().wslWait?.kind === 'failed');
+    row = { ...row, failure: 'no-node' };
+    t.ok('Node が無くて起こせなければ、その理由を出す', place.place().wslWait?.kind === 'noNode');
+    row = { ...row, failure: undefined };
+    t.ok('失敗の記録が無く止まっていれば「停止中」と起動のボタン', place.place().wslWait?.kind === 'stopped');
+    place.wakeMain();
+    t.ok('面を開いたとき（wakeMain）も、止まっていれば起こす', wakes === 2 && state === 'connecting');
   }
 }
