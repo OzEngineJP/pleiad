@@ -92,12 +92,15 @@ export function wireHosts({ protocolVersion }) {
     }
     if (wslWaitShown) clearNotice();
   };
-  /** WSL を起こせなかった案内（もう一度起こすボタンつき） */
+  /**
+   * WSL を起こせなかった案内（もう一度起こすボタンつき）。送信は止めない（sendable）: 送れば WSL をもう一度起こし（web/host-router.mjs の settleForSend）、
+   * ほかのホスト（この PC など）の会話へ移っても、この案内のせいで送れなくならない
+   */
   function wslFailureNotice(hostId, reason) {
     const name = app.wslHosts?.hosts()?.[hostId]?.name ?? '';
     noticeHost = hostId;
     wslWaitShown = false;
-    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', params: { host: name }, run: () => {
+    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', sendable: true, params: { host: name }, run: () => {
       clearNotice();
       void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
     } });
