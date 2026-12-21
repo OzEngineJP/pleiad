@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { whamQuota, usageWindow } from '../usage.mjs';
 import { readAccountAuthWithRetry } from './opencode-accounts.mjs';
 import { t } from '../i18n.mjs';
+import { copilotQuota } from './copilot-usage.mjs';
 
 const nonnegative = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 // Stable credential generation allows persisted quotas to survive a restart.
@@ -19,21 +20,8 @@ export function goQuota(data) {
   return { plan: null, windows, message: null };
 }
 
-export function copilotQuota(data) {
-  const labels = {
-    premium_interactions: t('opencode.usage.copilotPremiumRequests'), premium_models: t('opencode.usage.copilotPremiumModels'),
-    chat: t('opencode.usage.copilotChat'), completions: t('opencode.usage.copilotCompletions'),
-  };
-  const windows = ['premium_interactions', 'premium_models', 'chat', 'completions'].flatMap(key => {
-    const s = data?.quota_snapshots?.[key];
-    if (!s || s.unlimited === true || s.entitlement === -1) return [];
-    const remaining = nonnegative(s.percent_remaining) && s.percent_remaining <= 100 ? s.percent_remaining
-      : nonnegative(s.remaining) && nonnegative(s.entitlement) && s.entitlement > 0 ? Math.min(100, s.remaining / s.entitlement * 100) : null;
-    if (remaining == null) return [];
-    return [{ ...usageWindow(labels[key], 100 - remaining, s.reset_date ?? data.quota_reset_date_utc ?? data.quota_reset_date, null), provider: 'github-copilot' }];
-  });
-  return { plan: typeof data?.copilot_plan === 'string' ? data.copilot_plan : null, windows, message: windows.length ? null : t('opencode.usage.copilotUnavailable') };
-}
+// Copilot の枠の読み替えは Copilot 自身の使用量と共通（copilot-usage.mjs）。
+export { copilotQuota };
 
 async function getJson(fetcher, url, headers) {
   const res = await fetcher(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15_000) });

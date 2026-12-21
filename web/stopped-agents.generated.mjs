@@ -57,6 +57,7 @@ export const STOPPED_CLOUD_AGENTS = [
       "secrets": false,
       "visualize": true,
       "hooks": true,
+      "usage": false,
       "suggestTitle": false,
       "stopBackground": false,
       "cliSelection": false,

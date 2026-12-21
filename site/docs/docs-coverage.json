@@ -55,6 +55,7 @@
     "cap:suggestTitle": "agents",
     "cap:tag": "agents",
     "cap:title": "agents",
+    "cap:usage": "agents",
     "cap:visualize": "agents",
     "ops:accounts": "reference/ops",
     "ops:agents": "reference/ops",
