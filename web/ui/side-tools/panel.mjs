@@ -9,7 +9,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
-import { isOtherHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull, parsePlaceKey } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
@@ -20,10 +20,10 @@ import { createPreviewSessionRelay } from '../../panel-windows.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
-  commentScopes = null,
+  onBrowserDestination = () => {}, commentScopes = null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -51,9 +51,9 @@ export function mountConversationSideTools({
   let environment;
   const early = new Map();
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
-  const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
+  const panelMemory = new Map();     // placeKey(hostId, sessionId) -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
-  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(currentSession()));
+  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(visibleSession()));
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;
@@ -98,6 +98,7 @@ export function mountConversationSideTools({
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
   const pagesFor = id => !isOtherHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
+  const browserActive = id => !signal.aborted && (child?.sessionId ?? visibleSession()) === id;
 
   function asyncBrowserFor(element) {
     const sessionId = getContext(element)?.sessionId;
@@ -114,7 +115,7 @@ export function mountConversationSideTools({
     if (child && sessionId === child.sessionId) {
       if (anchor && child.dialog.contains(anchor)) child.opener = anchor;
       if (mountedChild === child) return;
-      const owner = currentSession();
+      const owner = visibleSession();
       if (browser?.chrome.isOpen() && browser.chrome.sessionId === owner) parentBrowser = owner;
       mountedChild = child;
       preview.mount(child.dialog, child.slot);
@@ -138,19 +139,19 @@ export function mountConversationSideTools({
       const views = createBrowserViews(createRoot);
       let unify = null;
       const chrome = setupChromePanel({
-        ...browserOptions.chrome, session: currentSession, preview, windows, notify,
+        ...browserOptions.chrome, session: visibleSession, preview, windows, notify,
         // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
         operations: guardChromeOperations(operations.browser, () => unify?.chromeRelay ?? null),
         mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
-        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions, commentScope,
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession: visibleSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
-        canReissueSession: id => id === currentSession() || id === child?.sessionId,
+        canReissueSession: id => id === visibleSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
         mountBrowserTreeFrame: views.mountBrowserTreeFrame,
         mountAddressSuggestions: views.mountAddressSuggestions,
@@ -160,7 +161,7 @@ export function mountConversationSideTools({
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,
       });
-      const target = () => chrome.sessionId ?? currentSession();
+      const target = () => chrome.sessionId ?? visibleSession();
       const control = createChromeControlView({
         mountBanner: views.mountChromeControlBanner, mountRings: views.mountChromeTapRings,
         getName: () => browserOptions.unify?.agentName?.(target()) ?? '',
@@ -181,7 +182,7 @@ export function mountConversationSideTools({
       };
       const unsubscribe = [
         controlStore.onChange(id => {
-          if (id === currentSession() || id === chrome.sessionId) {
+          if (id === target() || id === chrome.sessionId) {
             paintControl();
             chrome.refresh();
             profile?.onStateChange();
@@ -251,7 +252,7 @@ export function mountConversationSideTools({
   async function openBrowser(sessionId, anchor) {
     const generation = revision;
     const loaded = await loadBrowserUnify();
-    if (!loaded || generation !== revision || !active(sessionId)) return;
+    if (!loaded || generation !== revision || !browserActive(sessionId)) return;
     mountFor(sessionId, anchor);
     // openTab はページを開けないと Chrome に新規タブを頼む。ほかの PC では空でも案内を出す入口を通す。
     if (!pagesFor(sessionId) || windows.has(sessionId) || loaded.unify.tabsOf(sessionId).length) {
@@ -390,7 +391,7 @@ export function mountConversationSideTools({
   function restoreParentBrowser() {
     const owner = parentBrowser;
     parentBrowser = null;
-    if (owner && active(owner)) void openBrowser(owner).catch(fail);
+    if (owner && browserActive(owner)) void openBrowser(owner).catch(fail);
   }
 
   async function openContextPanel(anchor) {
@@ -431,8 +432,11 @@ export function mountConversationSideTools({
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
-    if (!browser) return;
-    const target = plan.target?.includes('\n') ? plan.target.slice(plan.target.indexOf('\n') + 1) : null;
+    if (!browser) {
+      onBrowserDestination(id);
+      return;
+    }
+    const target = parsePlaceKey(plan.target)?.id ?? null;
     browserRouteNoise++;
     try {
       if (!plan.open || !target) browser.chrome.close();
@@ -443,6 +447,8 @@ export function mountConversationSideTools({
     } finally {
       queueMicrotask(() => { browserRouteNoise = Math.max(0, browserRouteNoise - 1); });
     }
+    browser.paintControl();
+    onBrowserDestination(id);
   }
 
   // 主の画面が読み直された: 窓に残っている AI のブラウザーのタブ（kind: 'chrome'）の会話を、新しい中継が持ち直す。
