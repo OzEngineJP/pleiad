@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { createConversationBrowserWindows } from '../../web/ui/side-tools/browser-windows.mjs';
+import { chromeControlStore } from '../../web/chrome-control.mjs';
 
 export const name = 'thread-browser-visible-wiring';
 export const title = 'スレッドの右パネルの配線: 閉じたパネルからページ・入口・窓から戻す、のどれでも bot の会話を開く（Chats を開かない）';
@@ -86,6 +88,11 @@ export default async function (t) {
     globalThis.plyDesktop = { previewWindows: bridge };
     const requests = [];
     const rows = [{ sessionId: 'thread-child', taskId: 'thread-task', windows: 1, title: 'thread child' }];
+    let chromeWindowRows = visibleNow === 'bot' ? [...rows] : [];
+    const chromeCalls = [], delegatePaints = [], entryPaints = [];
+    const workDialog = document.createElement('dialog');
+    const bannerHost = document.createElement('div');
+    let browserWindows = null;
     const panels = mountConversationSideTools({
       createRoot, mountLinkStatus: linkStatus,
       request: async (command, args) => {
@@ -107,23 +114,44 @@ export default async function (t) {
       onLayout: () => {}, onMotion: () => {}, osActions: () => false,
       fetchForSession: async () => new Response('', { status: 404 }),
       hostOfSession: () => HOST,
+      onBrowserDestination: () => { void browserWindows?.refreshTaskChromeWindows(); },
       browserOptions: {
-        banner: document.createElement('div'),
+        banner: bannerHost,
         unify: {
-          conversations: () => rows,
+          conversations: () => chromeWindowRows,
           waiting: () => false,
           agentName: () => 'bot',
         },
       },
       commentScopes: () => ({ bot: 'thread:channel/thread' }),
     });
+    browserWindows = createConversationBrowserWindows({
+      state: { current, waitingCards: new Map() }, runtime: {}, visibleSession: () => visibleNow,
+      get chromeWindowRows() { return chromeWindowRows; }, set chromeWindowRows(value) { chromeWindowRows = value; },
+      panels,
+      $: () => workDialog,
+      openConversation: async () => {}, modalPaneTarget: () => null,
+      paintDelegateCards: () => { delegatePaints.push(chromeWindowRows.length); },
+      conversationSupport: {
+        chromeWindows: async sessionId => { chromeCalls.push(sessionId); return sessionId === 'bot' ? rows : []; },
+        closeChrome: async () => ({}),
+      },
+      showMenu: () => {},
+      reportPanelError: () => {},
+      rightPane: { isOpen: () => panels.isBrowserOpen() },
+      browserEntry: { paint() { entryPaints.push(chromeWindowRows.length); } },
+      modalRightPane: { open() {} },
+    });
     return {
-      panels, requests, rows, bridge, env,
+      panels, requests, rows, bridge, env, browserWindows, chromeCalls, delegatePaints, entryPaints,
       setVisible(value) { visibleNow = value; },
       input: () => document.querySelector('.bu-conv input'),
+      banner: () => bannerHost.querySelector('.cc-banner'),
+      chromeRows: () => chromeWindowRows,
       async dispose() {
         panels.dispose();
         await flush();
+        chromeControlStore.clear();
         delete globalThis.plyDesktop;
         setOwnHostSource(null);
         undoGlobals();
@@ -230,6 +258,88 @@ export default async function (t) {
       await until(() => r.panels.isBrowserOpen(parent));
       t.ok(`${label}の作業を閉じると親のブラウザーへ戻す`, r.panels.isBrowserOpen(parent),
         `parent=${r.panels.isBrowserOpen(parent)} child=${r.panels.isBrowserOpen('child')}`);
+    } finally { await r.dispose(); }
+  }
+
+  {
+    const r = rig({ current: 'chat', visible: 'chat' });
+    try {
+      for (const id of ['chat', 'bot']) r.panels.onEvent({ type: 'chromeWindow', sessionId: id, windows: 1, windowIds: [7], currentWindowId: 7 });
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      await flush();
+      await r.panels.openBrowser('bot');
+      await flush();
+      r.setVisible('chat');
+      r.panels.browserDestinationChanged('chat');
+      await flush();
+      t.ok('チャットではパネルが閉じている', !r.panels.isBrowserOpen());
+
+      r.chromeCalls.length = 0;
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      await until(() => r.chromeRows().length === 1);
+      await flush();
+      t.ok('開いていたスレッドへ戻るとパネルが開く', r.panels.isBrowserOpen('bot'));
+      t.ok('スレッドの子の一覧を 1 回だけ取る', r.chromeCalls.join(',') === 'bot', r.chromeCalls.join(','));
+      t.ok('取った子が右パネルの一覧に並ぶ', r.chromeRows()[0]?.sessionId === 'thread-child', JSON.stringify(r.chromeRows()));
+      const input = r.input();
+      input?.focus();
+      const labels = [...document.querySelectorAll('.bu-conv .clist li .txt')].map(node => node.textContent);
+      input?.blur();
+      t.ok('切替にもスレッドの子が並ぶ', labels.includes('thread child'), JSON.stringify(labels));
+      const beforeRepeat = r.chromeCalls.length;
+      r.panels.browserDestinationChanged('bot');
+      await flush();
+      t.ok('同じ行き先の通知では取り直さない', r.chromeCalls.length === beforeRepeat,
+        `before=${beforeRepeat} after=${r.chromeCalls.length}`);
+    } finally { await r.dispose(); }
+  }
+
+  {
+    const r = rig({ current: 'chat', visible: 'chat' });
+    try {
+      r.panels.onEvent({ type: 'chromeWindow', sessionId: 'chat', windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panels.openBrowser('chat');
+      r.panels.closeBrowser();
+      await flush();
+      r.panels.onEvent({ type: 'chromeControl', sessionId: 'chat', state: 'paused', since: 1, by: 'pc' });
+      await until(() => r.banner() && !r.banner().hidden);
+      t.ok('前提: チャットでは一時停止の帯が出ている', Boolean(r.banner() && !r.banner().hidden));
+
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      r.panels.onEvent({ type: 'chromeControl', sessionId: 'bot', state: 'paused', since: 1, by: 'pc' });
+      await flush();
+      r.setVisible('chat');
+      r.panels.browserDestinationChanged('chat');
+      await flush();
+      t.ok('チャットが一時停止のままなら、戻ったとき帯が出ている', Boolean(r.banner() && !r.banner().hidden),
+        `hidden=${r.banner()?.hidden}`);
+    } finally { await r.dispose(); }
+  }
+
+  {
+    const r = rig({ current: 'chat', visible: 'chat' });
+    try {
+      r.panels.onEvent({ type: 'chromeWindow', sessionId: 'chat', windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panels.openBrowser('chat');
+      r.panels.closeBrowser();
+      await flush();
+      r.panels.onEvent({ type: 'chromeControl', sessionId: 'chat', state: 'paused', since: 1, by: 'pc' });
+      await until(() => r.banner() && !r.banner().hidden);
+      t.ok('前提: 2 つ目もチャットでは帯が出ている', Boolean(r.banner() && !r.banner().hidden));
+
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      await flush();
+      r.panels.onEvent({ type: 'chromeControl', sessionId: 'chat', state: 'idle' });
+      await flush();
+      r.setVisible('chat');
+      r.panels.browserDestinationChanged('chat');
+      await flush();
+      t.ok('スレッドにいる間にチャットが idle なら、戻ったとき帯は消えている', Boolean(r.banner()?.hidden),
+        `hidden=${r.banner()?.hidden}`);
     } finally { await r.dispose(); }
   }
 }

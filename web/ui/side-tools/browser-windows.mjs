@@ -31,6 +31,7 @@ export function createConversationBrowserWindows(dependencies) {
   function changeTaskChromeOwner(sessionId) {
     if (taskChromeOwner === sessionId) return;
     taskChromeOwner = sessionId;
+    if (!taskChromeRows.size && dependencies.chromeWindowRows.length === 0) return;
     taskChromeRows.clear();
     dependencies.chromeWindowRows = [];
     dependencies.panels.conversationsChanged();

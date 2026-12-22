@@ -8,7 +8,7 @@ function harness({ rows = {}, chromeWindows = null, current = 'chat', visible = 
   const state = { current, waitingCards: new Map() };
   const workDialog = { open: false };
   const calls = [], opened = [], screens = [], closed = [];
-  let paints = 0;
+  let paints = 0, conversationPaints = 0, entryPaints = 0;
   const deps = {
     state, runtime: {}, visibleSession: () => visible,
     $: () => workDialog,
@@ -21,18 +21,20 @@ function harness({ rows = {}, chromeWindows = null, current = 'chat', visible = 
     },
     showMenu: () => {},
     panels: {
-      conversationsChanged: () => {},
+      conversationsChanged: () => { conversationPaints++; },
       openBrowserScreen: async id => { screens.push(id); },
     },
     reportPanelError: () => {},
     rightPane: { isOpen: () => true },
-    browserEntry: { paint() {} },
+    browserEntry: { paint() { entryPaints++; } },
     modalRightPane: { open() {} },
     chromeWindowRows: [],
   };
   const api = createConversationBrowserWindows(deps);
   return { api, deps, state, calls, opened, screens, closed, rows,
     get paints() { return paints; },
+    get conversationPaints() { return conversationPaints; },
+    get entryPaints() { return entryPaints; },
     get visible() { return visible; },
     set visible(value) { visible = value; },
   };
@@ -57,6 +59,15 @@ export default async function (t) {
     t.ok('チャットではチャットの会話の一覧を取る', h.calls.join(',') === 'chat', h.calls.join(','));
     t.ok('チャットの子が委譲カードの行に並ぶ', h.deps.chromeWindowRows.length === 1 && h.deps.chromeWindowRows[0].sessionId === 'chat-child'
       && h.api.taskChromeRows.get('chat-task')?.sessionId === 'chat-child', JSON.stringify(h.deps.chromeWindowRows));
+  }
+
+  {
+    const h = harness({ rows: { chat: [{ sessionId: 'chat-child', taskId: 'chat-task', windows: 1 }] } });
+    h.deps.rightPane.isOpen = () => false;
+    await h.api.refreshTaskChromeWindows();
+    t.ok('消す行の無い持ち主替えでは描き直さない', h.paints === 0 && h.conversationPaints === 0 && h.entryPaints === 0,
+      JSON.stringify({ paints: h.paints, conversations: h.conversationPaints, entry: h.entryPaints }));
+    t.ok('パネルが閉じていれば一覧も取らない', h.calls.length === 0, h.calls.join(','));
   }
 
   // 2. チャットを開いたあとスレッドを開く: スレッドの bot の会話の一覧へ替わり、チャットの子は残らない

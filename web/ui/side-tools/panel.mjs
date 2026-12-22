@@ -209,7 +209,7 @@ export function mountConversationSideTools({
         control.dispose();
       } };
       paintControl();
-      unify.capsChanged(getCapabilities(visibleSession()));
+      unify.capsChanged(getCapabilities(currentSession()));
       if (environment) unify.envChanged(environment);
       for (const event of early.values()) deliver(event);
       early.clear();
@@ -429,11 +429,13 @@ export function mountConversationSideTools({
 
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
-    onBrowserDestination(id);
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
-    if (!browser) return;
+    if (!browser) {
+      onBrowserDestination(id);
+      return;
+    }
     const target = parsePlaceKey(plan.target)?.id ?? null;
     browserRouteNoise++;
     try {
@@ -445,6 +447,8 @@ export function mountConversationSideTools({
     } finally {
       queueMicrotask(() => { browserRouteNoise = Math.max(0, browserRouteNoise - 1); });
     }
+    browser.paintControl();
+    onBrowserDestination(id);
   }
 
   // 主の画面が読み直された: 窓に残っている AI のブラウザーのタブ（kind: 'chrome'）の会話を、新しい中継が持ち直す。
@@ -494,7 +498,7 @@ export function mountConversationSideTools({
     close: (...args) => preview.close(...args),
     layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
-      const caps = getCapabilities(visibleSession());
+      const caps = getCapabilities(currentSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
         ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
       browser?.unify.capsChanged(caps);
