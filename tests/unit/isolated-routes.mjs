@@ -15,7 +15,8 @@ import { APP_SANDBOX } from '../../core/preview-policy.mjs';
 import { fileMark, vizMark } from '../../core/isolated-origins.mjs';
 import crypto from 'node:crypto';
 import { collectBundle } from '../../core/viz-bundle.mjs';
-import { storeOriginal } from '../../core/present-file.mjs';
+import { storeOriginal, PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
+import { TEXT_LIMIT } from '../../core/file-preview.mjs';
 import { waitFor } from '../lib/holder-harness.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -67,6 +68,10 @@ async function routeChecks(t, scratch) {
   for (const name of ['huge.mp4', 'huge.bin']) {
     await fs.writeFile(path.join(big, name), '');
     await fs.truncate(path.join(big, name), 33 * 1024 * 1024);
+  }
+  for (const [name, size] of [['large.html', TEXT_LIMIT + 1], ['edge.html', PRESENT_MAX_BYTES], ['over.html', PRESENT_MAX_BYTES + 1]]) {
+    await fs.writeFile(path.join(big, name), '<!doctype html><html><body>boundary</body></html>');
+    await fs.truncate(path.join(big, name), size);
   }
   await fs.writeFile(path.join(work, 'page2.html'), '<p>two</p>');
   await fs.writeFile(path.join(work, '.env'), 'SECRET=1');
@@ -176,6 +181,20 @@ async function routeChecks(t, scratch) {
     t.ok('32 MiB を超える動画は範囲の応答なら返せる（動画・音声の上限は外す）。動画・音声以外は今まで通り 413',
       hugeRange.status === 206 && hugeRange.raw.length === 10 && hugeRange.headers['content-range'] === `bytes ${32 * 1024 * 1024 + 10}-${32 * 1024 * 1024 + 19}/${33 * 1024 * 1024}`
       && hugeTail.status === 206 && hugeTail.raw.length === 5 && hugeBin.status === 413);
+    const entryKey = name => htmlKeys.issue({ sessionId:'s1', path:path.join(big, name) });
+    const neighbor = await request({ port, pathname: `/f/${bigKey}/large.html`, method:'HEAD' });
+    t.ok('隣の HTML は文字の上限を維持する', neighbor.status === 413);
+    const largeHtml = await request({ port, pathname: `/f/${entryKey('large.html')}/large.html?embed=preview`, headers: { 'sec-fetch-dest': 'iframe' } });
+    const edgeHead = await request({ port, pathname: `/f/${entryKey('edge.html')}/edge.html?embed=preview`, method: 'HEAD', headers: { 'sec-fetch-dest': 'iframe' } });
+    const edgeSource = await request({ port, pathname: `/f/${entryKey('edge.html')}/edge.html?view=source` });
+    const overHtml = await request({ port, pathname: `/f/${entryKey('over.html')}/over.html` });
+    const edgeLength = Number(edgeHead.headers['content-length'] ?? 0);
+    t.ok('HTML は 8 MiB+1・500,000,000 では橋を頭に足して原本を流し、500,000,001 は 413。大きい原文は案内だけを返す',
+      largeHtml.status === 200 && largeHtml.raw.length > TEXT_LIMIT + 1 && largeHtml.body.startsWith('<!doctype html><script>') && largeHtml.body.includes('pleiad-preview-size')
+      && edgeHead.status === 200 && edgeHead.raw.length === 0 && edgeLength > PRESENT_MAX_BYTES && edgeLength < PRESENT_MAX_BYTES + 50_000
+      && edgeSource.status === 200 && edgeSource.headers['content-type'].startsWith('text/plain') && edgeSource.raw.length < 200
+      && overHtml.status === 413,
+      JSON.stringify({ large:largeHtml.status, largeLength:largeHtml.raw.length, edge:edgeHead.status, edgeLength, source:edgeSource.raw.length, over:overHtml.status }));
     const rangeDenied = await Promise.all([`/f/${rangeKey}/.env`, `/f/${rangeKey}/out-link/o.txt`, `/f/${rangeKey}/%2e%2e/outside/o.txt`]
       .map(pathname => request({ port, pathname, headers: { range: 'bytes=0-2' } })));
     t.ok('Range を付けても、ドットの名前・フォルダーの外は 404 のまま', rangeDenied.every(res => res.status === 404), rangeDenied.map(res => res.status).join(','));

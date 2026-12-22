@@ -20,7 +20,9 @@ export type PreviewFile = {
   /** 見出しの名前の右（大きさ・読んだ時刻） */
   meta?: string;
   text?: string;
-  /** 画像・svg の絵（blob: か data:）・動画の元のファイルの URL */
+  /** 原文は大きすぎて返せない（表示は原本を流して行う） */
+  sourceLimited?: boolean;
+  /** 画像・svg の絵（blob: か data:）・動画・PDF の元のファイルの URL */
   src?: string;
   bytes?: Uint8Array<ArrayBuffer>;
   line?: number;
@@ -41,7 +43,7 @@ export type PreviewHost = {
   /** HTML の中身（読み手ごとに作り方が違う: 右パネルのページは html-key の iframe）。picture は送る PNG の下地を作るのに使う */
   html?: (props: { onReady: (error?: unknown) => void; onBar: (bar: ReactNode) => void;
     picture: { current?: (page: number, crop?: Box) => Promise<Picture | undefined> } }) => ReactNode;
-  readPdf?: (bytes: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<PDFDocumentProxy | undefined>;
+  readPdf?: (source: Uint8Array<ArrayBuffer> | string, signal: AbortSignal) => Promise<PDFDocumentProxy | undefined>;
   /** Mermaid の図にする（描けない読み手は渡さない: ソースへ戻る） */
   mermaid?: (source: string) => Promise<MermaidResult>;
   /** 元のファイルを落とす先（保存・見せられない種類のリンク） */
@@ -139,9 +141,12 @@ function ImageBody({ file, onReady, picture }: BodyProps) {
 /** md・コード・表・ソース。今の読み物の表示（FilePreviewContent）をそのまま doc に置く */
 function TextBody({ file, view, host, onReady, onNote }: BodyProps) {
   const coarse = view === 'source' ? 'text' : file.kind === 'md' ? 'markdown' : file.kind === 'csv' ? 'table' : 'text';
+  const limited = view === 'source' && file.sourceLimited === true;
   const preview = useMemo(() => ({ kind:coarse, name:file.name, path:file.path ?? file.name, text:file.text ?? '',
     line:file.line, delimiter:file.delimiter }), [coarse, file]);
   const content = host.content;
+  useEffect(() => { if (limited) onReady(); }, [limited, onReady]);
+  if (limited) return <p className="pv-fail" role="alert">{t('sessionContext.diff.tooLarge')}</p>;
   return <FilePreviewContent file={preview} pageLayout source={view === 'source'} renderMarkdown={content?.renderMarkdown}
     loadAsset={content?.loadAsset} parseTable={content?.parseTable} translate={content?.translate} onNote={onNote}
     onDocumentRead={onReady} />;
@@ -159,9 +164,9 @@ function PdfBody({ file, host, visible, onReady, onPdf, picture }: BodyProps) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const bytes = file.bytes?.slice();
-    if (!bytes || !host.readPdf) { onReady(new Error('unavailable')); return; }
-    void host.readPdf(bytes, signal).then(async result => {
+    const source = file.bytes?.slice() ?? file.src;
+    if (!source || !host.readPdf) { onReady(new Error('unavailable')); return; }
+    void host.readPdf(source, signal).then(async result => {
       if (signal.aborted || !result) return;
       const first = await result.getPage(1);
       if (signal.aborted) return;

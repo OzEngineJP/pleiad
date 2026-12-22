@@ -45,7 +45,7 @@ const file = z.object({
   items: z.array(folder.extend({ kind:z.string(), size:z.number(), modifiedAt:timestamp.optional() })).optional(),
   text: z.string().optional(), line: z.number().nullish(), delimiter: z.string().optional(),
   mime: z.string().optional(), data: z.string().optional(), reasonCode: z.string().optional(),
-  downloadable: z.boolean().optional(),
+  downloadable: z.boolean().optional(), sourceLimited: z.boolean().optional(),
   /** 元のファイルを範囲（Range）で読んで再生できる（動画） */
   streamable: z.boolean().optional(),
   bytes: z.instanceof(Uint8Array<ArrayBuffer>).optional(),

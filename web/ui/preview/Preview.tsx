@@ -121,8 +121,8 @@ export function usePhone() {
 }
 
 export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
-  /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
-  const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
+  /** 原文の無いもの（バイナリ）はソースの表示を持たない。大きい HTML は案内だけのソースを持つ */
+  const views = typeof file.text === 'string' || file.sourceLimited ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
   const view = viewProp && views.includes(viewProp) ? viewProp : views.length ? localView : 'render';
   const setView = (next: string) => { if (onView) onView(next); else setLocalView(next); };
@@ -544,7 +544,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     } catch { say(t('preview.toast.failed')); }
   };
 
-  const copyTitle = textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page')
+  const copyTitle = file.sourceLimited ? '' : textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page')
     : video ? t('preview.copy.frame') : t('preview.copy.image');
   const more = (fold: number): MenuItem[] => {
     const rows: MenuItem[] = [];
@@ -557,7 +557,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       { label:t('filePreview.pdf.next'), disabled:page >= pdf.count, onClick:() => goPage(page + 1) }, { sep:true });
     if (fold >= 2 && views.length > 1) rows.push(...views.map(value => ({ label:viewLabel(file.kind, value), checked:value === view,
       radio:true, onClick:() => setView(value) })), { sep:true });
-    if (fold >= 2 && !none) rows.push({ label:copyTitle, onClick:copy });
+    if (fold >= 2 && !none && copyTitle) rows.push({ label:copyTitle, onClick:copy });
     if (fold >= 3 && where === 'modal') {
       if (win?.toPanel) rows.push({ label:t('preview.win.panel'), onClick:win.toPanel });
       if (win?.max && !phone) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
@@ -1086,7 +1086,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       aria-label={copied ? t('preview.copied') : copyTitle} onClick={copy}>
       <PvIcon name="copy" /><PvIcon name="check" className="ok" />
     </Button>
-    <Button className="btn btn-icon pv-share" title={t('preview.share')} aria-label={t('preview.share')} onClick={share}>
+    <Button hidden={file.sourceLimited} className="btn btn-icon pv-share" title={t('preview.share')} aria-label={t('preview.share')} onClick={share}>
       <PvIcon name="share" />
     </Button>
   </div> : null;

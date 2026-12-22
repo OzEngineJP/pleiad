@@ -181,6 +181,23 @@ test('a PDF page puts its text in the page so it can be selected, copied and fou
   expect(screen.queryByText('Quarterly report page 2')).toBeNull();
 });
 
+test('an oversized HTML source shows the guidance instead of falling back to the rendered view', async () => {
+  const file: PreviewFile = { id:'large.html', name:'large.html', kind:'html', sourceLimited:true };
+  render(<Preview file={file} where="panel" scope="s1" view="source" host={{}} />);
+  await act(async () => {});
+  expect(screen.getByRole('alert').textContent).toBe('sessionContext.diff.tooLarge');
+});
+
+test('a PDF without bytes loads through the file URL instead of the JSON body', async () => {
+  const { readPdf } = fakePdf();
+  const file: PreviewFile = { id:'large.pdf', name:'large.pdf', kind:'pdf', src:'/api/file?path=large.pdf' };
+  render(<Preview file={file} where="panel" scope="s1" host={{ readPdf }} />);
+  await act(async () => {});
+  await act(async () => {});
+  expect(readPdf).toHaveBeenCalledWith('/api/file?path=large.pdf', expect.anything());
+  expect(await screen.findByText('Quarterly report page 1')).toBeTruthy();
+});
+
 test('?view=source on a file without its text falls back to the normal view', async () => {
   const { readPdf } = fakePdf();
   render(<Preview file={pdf} where="panel" scope="s1" view="source" host={{ readPdf }} />);

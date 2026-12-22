@@ -5,7 +5,7 @@ import { fileReference } from '../web/file-reference.mjs';
 import { t } from './i18n.mjs';
 import { PRESENT_MAX_BYTES, imagePixels } from './present-file.mjs';
 
-const TEXT_LIMIT = 8 * 1024 * 1024;
+export const TEXT_LIMIT = 8 * 1024 * 1024;
 export const FILE_LIMIT = 32 * 1024 * 1024;
 const IMAGES = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif', '.ico':'image/x-icon', '.svg':'image/svg+xml' };
 // 動画は中身を JSON に載せず、ファイルのページの api/file（core/local-files.mjs の serveLocalFile）から範囲（Range）で読む
@@ -177,9 +177,9 @@ export async function listTreeFolder(requested, { access, offset = 0 } = {}) {
 /**
  * originals: 本体の画面（/file-preview）。画像（SVG 以外）と PDF は中身を Base64 で JSON に入れず、情報だけ返す。
  * 画面は /local-file から範囲で読む（core/local-files.mjs の serveLocalFile）。表示の上限は 500MB、保存は大きさによらずできる。
- * ページ（core/pages-routes.mjs）は今までどおり中身を入れて返す（originals を渡さない）
+ * page: ファイルのページは画像と PDF を api/file から読む。大きい HTML は隔離した枠で読み、原文を返さない。
  */
-export async function readPreview(requested, roots, { access, resource = false, originals = false } = {}) {
+export async function readPreview(requested, roots, { access, resource = false, originals = false, page = false } = {}) {
   const { file, stat } = await inspectFile(requested, access);
   // Roots select the tree shown beside the preview; they never grant access.
   const resolvedRoots = resource ? [] : await Promise.all([...new Set(roots.filter(Boolean))].map(async root => {
@@ -237,8 +237,11 @@ export async function readPreview(requested, roots, { access, resource = false, 
   // 動画は大きさに関わらず、範囲（Range）で流して再生できる（中身は返さない）
   if (!originals && !resource && VIDEO_EXT.has(ext)) return { ...result, kind:'unsupported', streamable:true };
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
-  if (originals && !resource && mime && ext !== '.svg') {
+  const html = ['.html', '.htm'].includes(ext);
+  if ((page || originals) && !resource && ((mime && ext !== '.svg') || (html && stat.size > TEXT_LIMIT))) {
+    result.downloadable = true;
     if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
+    if (html) return { ...result, kind:'html', sourceLimited:true };
     const pixels = ext === '.pdf' ? null : await imagePixels(file);
     return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, ...(pixels ? { pixels } : {}) };
   }
@@ -253,7 +256,7 @@ export async function readPreview(requested, roots, { access, resource = false, 
   catch { return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedEncoding') }; }
   if (text.includes('\0') || (!textLike && /[\u0001-\u0008\u000e-\u001f]/.test(text))) return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedType') };
   if (['.docx','.xlsx','.pptx','.zip','.exe','.dll','.7z','.mp4','.mp3'].includes(ext)) return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedType') };
-  const kind = ['.md','.markdown'].includes(ext) ? 'markdown' : ['.html','.htm'].includes(ext) ? 'html' : ['.csv','.tsv'].includes(ext) ? 'table' : 'text';
+  const kind = ['.md','.markdown'].includes(ext) ? 'markdown' : html ? 'html' : ['.csv','.tsv'].includes(ext) ? 'table' : 'text';
   return { ...result, kind, text, ...(kind === 'table' ? { delimiter:ext === '.tsv' ? '\t' : ',' } : {}) };
 }
 

@@ -9,16 +9,15 @@ import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { sendStatus } from './page-listener.mjs';
-import { inspectFile, readBounded } from './file-preview.mjs';
+import { inspectFile, readBounded, TEXT_LIMIT, FILE_LIMIT } from './file-preview.mjs';
 import { serveRanged } from './ranged-file.mjs';
+import { PRESENT_MAX_BYTES } from './present-file.mjs';
+import { t } from './i18n.mjs';
 import { blobPath, readManifest, sweepVizBlobs, isHash, SWEEP_INTERVAL_MS } from './viz-bundle.mjs';
 import { HTML_SANDBOX, VIZ_SANDBOX, createOnceTokens, isolatedHeaders, previewPolicy } from './preview-policy.mjs';
 import { fileMark, vizMark } from './isolated-origins.mjs';
 import { ACTIVITY_BRIDGE, LINK_BRIDGE, PREVIEW_BRIDGE, VIOLATION_BRIDGE, visualizationDocument } from '../web/visualize-document.mjs';
 
-// 上限は Pleiad のページと同じ: 文字は 8 MiB、ほかは 32 MiB
-const TEXT_LIMIT = 8 * 1024 * 1024;
-const FILE_LIMIT = 32 * 1024 * 1024;
 const MANIFEST_CACHE = 64;
 
 const TYPES = {
@@ -48,12 +47,27 @@ export function relativeSegments(rest) {
   return parts;
 }
 
+/** 文書の先頭（latin1 で 1 バイトを 1 文字に読んだもの）から meta charset を拾う */
+function charsetInHead(head) {
+  const match = /<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})/i.exec(head.subarray(0, 4096).toString('latin1'));
+  return match ? match[1] : null;
+}
+
 /** HTML の文字コードを決める。UTF-8 として読めれば utf-8、そうでなければ文書の meta charset（あれば）。差し込む橋で 1024 バイトの先読みから外れても化けないように */
 function htmlCharset(body) {
   try { new TextDecoder('utf-8', { fatal: true }).decode(body); return 'utf-8'; } catch {}
-  const head = body.subarray(0, 4096).toString('latin1');
-  const match = /<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})/i.exec(head);
-  return match ? match[1] : null;
+  return charsetInHead(body);
+}
+
+/** 大きい HTML の先頭だけを読む。読めなければ null */
+async function readHead(file, size) {
+  const handle = await fs.open(file, 'r').catch(() => null);
+  if (!handle) return null;
+  const head = Buffer.alloc(Math.min(4096, size));
+  try {
+    await handle.read(head, 0, head.length, 0);
+    return head;
+  } catch { return null; } finally { await handle.close().catch(() => {}); }
 }
 
 /**
@@ -181,14 +195,12 @@ export function createIsolatedRoutes(deps = {}) {
     // 大きい入口（文字の上限 8 MiB を超えるもの。可視化の入口は 500 MB まで置ける）は全体を読まない。
     // 包みの前半と後半の間に原本を流す（可視化の入口は保存のときに UTF-8 を確かめてある）
     if (stat.size > TEXT_LIMIT) {
-      const handle = await fs.open(file, 'r').catch(() => null);
-      if (!handle) return sendStatus(req, res, 404, 'not found');
-      const head = Buffer.alloc(Math.min(4096, stat.size));
-      try { await handle.read(head, 0, head.length, 0); } finally { await handle.close(); }
+      const head = await readHead(file, stat.size);
+      if (!head) return sendStatus(req, res, 404, 'not found');
       const mark = '\u0000pleiad-entry\u0000';
       const [before, after] = embedded ? wrap(mark).split(mark) : [null, ''];
       const split = embedded ? { before: Buffer.from(before, 'utf8'), from: 0 } : framed(req) ? headSplit(head) : { before: Buffer.alloc(0), from: 0 };
-      const charset = embedded ? 'utf-8' : /<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})/i.exec(head.toString('latin1'))?.[1] ?? 'utf-8';
+      const charset = embedded ? 'utf-8' : charsetInHead(head) ?? 'utf-8';
       return streamBetween(req, res, { file, size: stat.size, ...split, after: Buffer.from(after, 'utf8'),
         headers: { ...security, 'content-type': `text/html; charset=${charset}`, 'cache-control': 'no-store' } });
     }
@@ -226,25 +238,37 @@ export function createIsolatedRoutes(deps = {}) {
     const rel = path.relative(process.platform === 'win32' ? root.toLowerCase() : root, process.platform === 'win32' ? checked.file.toLowerCase() : checked.file);
     if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || !checked.stat.isFile()) return sendStatus(req, res, 404, 'not found');
     const type = typeOf(checked.file);
-    // 動画・音声は範囲で流す（Chromium は Range で少しずつ取る）ので上限を外す。ほかは今までの上限
-    const limit = TEXT_TYPES.test(type) ? TEXT_LIMIT : FILE_LIMIT;
+    const html = isHtml(checked.file);
+    // 動画・音声は範囲で流す（Chromium は Range で少しずつ取る）ので上限を外す。HTML は原本の上限まで流し、ほかは今までの上限
+    const limit = html && parts.length === 1 && parts[0] === held.entry ? PRESENT_MAX_BYTES : TEXT_TYPES.test(type) ? TEXT_LIMIT : FILE_LIMIT;
     if (checked.stat.size > limit && !isMedia(type)) return sendStatus(req, res, 413, 'too large');
-    // HTML は橋を差し込むので全体を読む。それ以外は流す（全体をメモリに読まない）
+    // 小さい HTML は断片か文書かを見て包むので全体を読む。大きい HTML と HTML 以外は流す（全体をメモリに読まない）
     let raw = null;
-    if (isHtml(checked.file)) {
-      try { raw = await readBounded(checked.file, limit); } catch { return sendStatus(req, res, 413, 'too large'); }
+    if (html && checked.stat.size <= TEXT_LIMIT) {
+      try { raw = await readBounded(checked.file, TEXT_LIMIT); } catch { return sendStatus(req, res, 413, 'too large'); }
     }
     const policy = previewPolicy(await prefs(), [...held.once, ...onceFrom(url)]);
     const security = isolatedHeaders({ policy, sandbox: HTML_SANDBOX,
       self: [`http://localhost:*/f/${key}/`, `http://*.localhost:*/f/${key}/`] });
-    if (isHtml(checked.file)) {
+    if (html) {
+      // ?embed=preview は共通のプレビューの紙（web/ui/read-only-pages/Media.tsx の HtmlFrame）。高さとホイールの橋も足す
+      const preview = url.searchParams.get('embed') === 'preview';
+      const frame = framed(req);
+      if (checked.stat.size > TEXT_LIMIT) {
+        // 原文は全文を返すと画面へ大きい文字列を載せるので、既存の案内だけを返す。表示は原本を流す
+        if (url.searchParams.get('view') === 'source')
+          return send(req, res, { headers: { ...security, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(t('filePreview.tooLarge'), 'utf8') });
+        const head = await readHead(checked.file, checked.stat.size);
+        if (!head) return sendStatus(req, res, 404, 'not found');
+        const split = frame ? headSplit(head, preview) : { before: Buffer.alloc(0), from: 0 };
+        const charset = charsetInHead(head) ?? 'utf-8';
+        return streamBetween(req, res, { file: checked.file, size: checked.stat.size, ...split, after: Buffer.alloc(0),
+          headers: { ...security, 'content-type': `text/html; charset=${charset}`, 'cache-control': 'no-store' } });
+      }
       const charset = htmlCharset(raw);
       // ?view=source は原文を text/plain で返す（アドレスバーの「原文」の表示。橋は差し込まない）
       if (url.searchParams.get('view') === 'source')
         return send(req, res, { headers: { ...security, 'content-type': `text/plain; charset=${charset ?? 'utf-8'}`, 'cache-control': 'no-store' }, body: raw });
-      // ?embed=preview は共通のプレビューの紙（web/ui/read-only-pages/Media.tsx の HtmlFrame）。高さとホイールの橋も足す
-      const preview = url.searchParams.get('embed') === 'preview';
-      const frame = framed(req);
       // 会話用の HTML 断片だけに共通の配色を付ける。文書と UTF-8 以外のファイルは元のバイト列を保つ。
       const content = charset === 'utf-8' ? raw.toString('utf8') : null;
       // コメントやスクリプト、スタイル内のタグの例は文書の構造に数えない。
