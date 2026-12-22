@@ -7,7 +7,7 @@ import { createClientTaskCards } from '../task-cards.mjs';
 import { createClientWorkDetail } from '../work-detail.mjs';
 import { createRoot } from '../generated/react.mjs';
 import { mountHistoryView } from '../conversation-presentation.mjs';
-import { createConversationBrowserWindows } from '../ui/side-tools/browser-windows.mjs';
+import { createConversationBrowserWindows, visiblePanelSession } from '../ui/side-tools/browser-windows.mjs';
 import { ownHostIdOrNull } from '../host-ref.mjs';
 import { app } from '../client-app.mjs';
 
@@ -44,6 +44,7 @@ export function wireWork() {
   app.chromeWindowRows = [];
   app.conversationBrowserWindows = createConversationBrowserWindows({
     state: app.state, runtime: app.runtime,
+    visibleSession: () => visiblePanelSession(app.state, app.channelsUi),
     get chromeWindowRows() { return app.chromeWindowRows; }, set chromeWindowRows(value) { app.chromeWindowRows = value; },
     get panels() { return app.panels; }, $: app.$,
     get reportPanelError() { return app.reportPanelError; }, openConversation: app.openConversation, modalPaneTarget: (...args) => app.modalPaneTarget(...args),

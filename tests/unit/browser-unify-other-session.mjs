@@ -6,6 +6,7 @@ import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
 import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
+import { lang, setLanguage } from '../../web/i18n.mjs';
 
 export const name = 'browser-unify-other-session';
 export const title = '別の会話のタブ: openTab・focusTab は欄をその会話に向けて開いてからタブを選ぶ（スレッドの可視化の「ページで開く」）・同じ会話は今までどおり';
@@ -57,22 +58,27 @@ function pane(sessionId) {
     onOpenChange() {}, onTargetChange() {}, onTabChange() {} };
 }
 
-export default async function (t) {
+async function cases(t) {
   const env = browserEnv();
   const undo = env.undo;
   const uis = [];
   try {
-    const rig = ({ pagesFor = () => true, openPage, current = 'chat', commentScope, notify } = {}) => {
-      const box = pane(current);   // 欄は Chats で最後に開いた会話を映している
+    const rig = ({ pagesFor = () => true, openPage, current = 'chat', commentScope, notify, conversations } = {}) => {
+      const currentOf = typeof current === 'function' ? current : () => current;
+      const conversationsOf = typeof conversations === 'function' ? conversations : () => conversations ?? [];
+      const box = pane(currentOf());   // 欄は Chats で最後に開いた会話を映している
       const commands = [];
       const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge,
-        state: { current, cwd: '/w' }, chrome: () => box, notify: notify ?? (() => {}), showMenu: () => {}, pagesFor, ...(commentScope ? { commentScope } : {}),
+        state: { current: currentOf(), cwd: '/w' }, currentSession: currentOf, chrome: () => box, notify: notify ?? (() => {}), showMenu: () => {}, pagesFor, conversations: conversationsOf,
+        ...(commentScope ? { commentScope } : {}),
         operations: { ...createSideToolOperations({ request: async (command, args) => { commands.push({ command, args }); return {}; } }).browser, openPage: openPage ?? (async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` })) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
       // 選ばれているタブ（タブの列の aria-selected）の id
       const selected = () => ui.root.querySelectorAll('.bu-tab-pick').find(node => node.getAttribute('aria-selected') === 'true')?.parent?.dataset?.target ?? null;
-      return { ui, box, selected, commands };
+      const convInput = () => ui.root.querySelector('.bu-conv')?.querySelector('input') ?? null;
+      const convRows = () => [...(ui.root.querySelector('.bu-conv')?.querySelector('.clist')?.children ?? [])].map(row => row.textContent);
+      return { ui, box, selected, commands, convInput, convRows };
     };
     const viz = (sessionId, mark = '') => ({ sessionId, kind: 'viz', vizHash: mark ? `${HASH.slice(0, 63)}${mark}` : HASH, entry: 'index.html', title: '集計' });
 
@@ -241,8 +247,31 @@ export default async function (t) {
         if (savedRemove === undefined) delete globalThis.removeEventListener; else globalThis.removeEventListener = savedRemove;
       }
     }
+
+    // 切り替えの一覧: 見ているスレッドの bot の会話を「この会話」にし、その子だけを「子の会話」に並べる
+    {
+      const thread = rig({ current: 'bot', conversations: [{ sessionId: 'thread-child', taskId: 'thread-task', windows: 1, title: 'スレッドの子' }] });
+      const input = thread.convInput();
+      t.ok('スレッドでは切り替えの先頭（この会話）が bot の会話を指す', input?.value === 'この会話' && input?.getAttribute('title') === 'bot',
+        JSON.stringify({ value: input?.value, title: input?.getAttribute('title') }));
+      input.dispatchEvent({ type: 'focus' });
+      const rows = thread.convRows();
+      t.ok('切り替えに並ぶのは「この会話」とスレッドの子だけ（bot 自身や無関係な子は出ない）',
+        rows.length === 2 && rows[0].includes('この会話') && rows[1].includes('スレッドの子'), JSON.stringify(rows));
+      const alone = rig({ current: 'bot' });
+      t.ok('子が無ければ切り替え自体は出さない', alone.ui.root.querySelector('.bu-conv')?.hidden === true,
+        JSON.stringify({ hidden: alone.ui.root.querySelector('.bu-conv')?.hidden }));
+    }
   } finally {
     for (const ui of uis) ui.dispose?.();
     undo();
   }
+}
+
+export default async function (t) {
+  const previousLanguage = lang;
+  try {
+    await setLanguage('ja');
+    await cases(t);
+  } finally { await setLanguage(previousLanguage); }
 }
