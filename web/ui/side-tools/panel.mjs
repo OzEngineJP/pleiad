@@ -20,10 +20,10 @@ import { createPreviewSessionRelay } from '../../panel-windows.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
-  commentScopes = null,
+  onBrowserDestination = () => {}, commentScopes = null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -98,6 +98,7 @@ export function mountConversationSideTools({
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
   const pagesFor = id => !isOtherHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
+  const browserActive = id => !signal.aborted && (child?.sessionId ?? visibleSession()) === id;
 
   function asyncBrowserFor(element) {
     const sessionId = getContext(element)?.sessionId;
@@ -145,7 +146,7 @@ export function mountConversationSideTools({
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
-        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions, commentScope,
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession: visibleSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
@@ -251,7 +252,7 @@ export function mountConversationSideTools({
   async function openBrowser(sessionId, anchor) {
     const generation = revision;
     const loaded = await loadBrowserUnify();
-    if (!loaded || generation !== revision || !active(sessionId)) return;
+    if (!loaded || generation !== revision || !browserActive(sessionId)) return;
     mountFor(sessionId, anchor);
     // openTab はページを開けないと Chrome に新規タブを頼む。ほかの PC では空でも案内を出す入口を通す。
     if (!pagesFor(sessionId) || windows.has(sessionId) || loaded.unify.tabsOf(sessionId).length) {
@@ -428,6 +429,7 @@ export function mountConversationSideTools({
 
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
+    onBrowserDestination(id);
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;

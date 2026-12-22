@@ -17,6 +17,7 @@ import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
+import { visiblePanelSession } from './visible-session.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
@@ -41,6 +42,7 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
   const hostOfSession = id => {
     const channels = dependencies.channelsUi;
@@ -50,6 +52,7 @@ export function createConversationPanels(dependencies) {
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
+    visibleSession,
     workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
@@ -119,6 +122,7 @@ export function createConversationPanels(dependencies) {
       if (['chromeControl', 'chromeWindow', 'chromeProfile'].includes(event.type)) refreshTaskChromeWindows();
     },
     onPanelChange: paintBrowserEntries,
+    onBrowserDestination: () => { void refreshTaskChromeWindows(); },
     commentScopes,
   });
   const sideTools = panels.operations;
@@ -166,7 +170,7 @@ export function createConversationPanels(dependencies) {
     isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,
     open(anchor) {
       refreshTaskChromeWindows({ opening: true });
-      void panels.openBrowser(state.current, anchor).catch(reportPanelError);
+      void panels.openBrowser(visibleSession(), anchor).catch(reportPanelError);
     },
   };
   let disposeDialogPanels;
@@ -602,6 +606,7 @@ export function createConversationPanels(dependencies) {
 
   function bindBrowserToggle() {
     document.addEventListener('pleiad-browser-toggle', event => {
+      refreshTaskChromeWindows({ opening: true });
       void panels.toggleBrowser(event.detail?.sessionId, event.target).catch(reportPanelError);
     });
   }

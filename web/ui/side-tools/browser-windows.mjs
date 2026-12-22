@@ -17,7 +17,7 @@ export function chromeAgentName(id, { currentId, sessions, backends, activeBacke
 export function createConversationBrowserWindows(dependencies) {
   const {
     state, $, runtime, openConversation, modalPaneTarget, paintDelegateCards, conversationSupport,
-    showMenu
+    showMenu, visibleSession = () => state.current
   } = dependencies;
   let taskChromeRequest = 0;
   // 子の Chrome を閉じている間は、委譲カードの閉じるボタンを押せないようにする。
@@ -31,7 +31,7 @@ export function createConversationBrowserWindows(dependencies) {
    * 今の会話の子でなければ（Channels のスレッドのカードなど）、子の会話へ移ってから開く（会話が替わる時に閉じるので、移った後に開く）
    */
   async function openChildChromeWindow(sessionId) {
-    if (state.current && dependencies.chromeWindowRows.some(row => row.sessionId === sessionId && row.taskId)) {
+    if (visibleSession() && dependencies.chromeWindowRows.some(row => row.sessionId === sessionId && row.taskId)) {
       void dependencies.panels.openBrowserScreen(sessionId, { anchor: $('browserEntry') }).catch(dependencies.reportPanelError);
       return;
     }
@@ -60,11 +60,11 @@ export function createConversationBrowserWindows(dependencies) {
   }
 
   async function refreshTaskChromeWindows({ opening = false } = {}) {
-    const sessionId = state.current;
+    const sessionId = visibleSession();
     const request = ++taskChromeRequest;
     if (!sessionId || runtime?.conversationOnly || (!opening && !dependencies.rightPane.isOpen() && !$('workDialog').open)) return;
     const rows = await conversationSupport.chromeWindows(sessionId).catch(() => []);
-    if (request !== taskChromeRequest || state.current !== sessionId) return;
+    if (request !== taskChromeRequest || visibleSession() !== sessionId) return;
     taskChromeRows.clear();
     dependencies.chromeWindowRows = Array.isArray(rows) ? rows : [];
     for (const row of dependencies.chromeWindowRows) if (row.taskId) taskChromeRows.set(row.taskId, row);
