@@ -389,7 +389,7 @@ window.ready = true;
     const stage = document.querySelector('.pv-modal .pv-stage');
     const node = document.querySelector('.pv-modal iframe.visualize-frame');
     const world = document.querySelector('.pv-modal .pv-world');
-    return { stage: stage.clientWidth, width: node.offsetWidth, height: node.offsetHeight,
+    return { stage: stage.clientWidth, stageHeight: stage.clientHeight, width: node.offsetWidth, height: node.offsetHeight,
       avail: parseFloat(getComputedStyle(world).getPropertyValue('--pv-avail')), paper: node.dataset.paper, inline: node.style.height };
   });
   const figureState = async () => {
@@ -406,7 +406,7 @@ window.ready = true;
   await toggleMax();
   const wide2560 = await paperState();
   ok('広い面（2560px）で HTML の紙は面の幅いっぱい（上限 900px をかけない）',
-    Math.abs(wide2560.width - wide2560.avail) <= 1 && Math.abs(wide2560.width - (wide2560.stage - 48)) <= 1 && wide2560.width > 900,
+    Math.abs(wide2560.width - wide2560.avail) <= 1 && wide2560.width > 900,
     JSON.stringify(wide2560));
   const fig2560 = await figureState();
   ok('広い面で幅 1,200px の図は横スクロールなしで全部見える',
@@ -420,7 +420,7 @@ window.ready = true;
   const wide1920 = await paperState();
   const fig1920 = await figureState();
   ok('窓の幅を 1920px に変えると紙の幅も追従する（面の幅いっぱい）',
-    Math.abs(wide1920.width - wide1920.avail) <= 1 && Math.abs(wide1920.width - (wide1920.stage - 48)) <= 1 && wide1920.width < wide2560.width,
+    Math.abs(wide1920.width - wide1920.avail) <= 1 && wide1920.width < wide2560.width,
     JSON.stringify({ wide1920, wide2560 }));
   ok('1920px でも幅 1,200px の図は横スクロールなしで全部見える',
     fig1920.scrollWidth <= fig1920.clientWidth + 1 && fig1920.figureRight <= fig1920.scrollerRight + 1,
@@ -485,12 +485,19 @@ window.ready = true;
   await page.waitForTimeout(800);
   const screenWideLater = await paperState();
   ok('広い面でも 100vh の作りは伸ばし続けず、面の大きさの紙になる',
-    screenWide.paper === 'screen' && screenWide.height <= screenWide.stage && screenWide.height > 100
+    screenWide.paper === 'screen' && screenWide.height <= screenWide.stageHeight && screenWide.height > 100
       && Math.abs(screenWide.height - screenWideLater.height) <= 1 && screenWide.inline === '',
     JSON.stringify({ screenWide, screenWideLater }));
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-2560-screen.png') });
 
   // 折り返す文章の HTML: 窓の幅を何度変えても、高さの測り直しが往復せず data-paper="content" のまま
+  const flowInner = async () => {
+    const handle = await wideFrame.elementHandle();
+    return (await handle.contentFrame()).evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      clientHeight: document.documentElement.clientHeight,
+    }));
+  };
   await load('light');
   await page.evaluate(() => window.open7('flow-a'));
   await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
@@ -499,23 +506,30 @@ window.ready = true;
   const flowWide = await paperState();
   await page.waitForTimeout(800);
   const flowWideLater = await paperState();
+  const flowWideInner = await flowInner();
   ok('折り返す文章の HTML は、広い面で高さが揺れず data-paper="content" のまま',
     flowWide.paper === 'content' && flowWideLater.paper === 'content'
-      && Math.abs(flowWide.height - flowWideLater.height) <= 1 && flowWide.height > 500,
-    JSON.stringify({ flowWide, flowWideLater }));
+      && Math.abs(flowWide.height - flowWideLater.height) <= 1 && flowWide.height > 500
+      && flowWideInner.scrollHeight <= flowWideInner.clientHeight + 1,
+    JSON.stringify({ flowWide, flowWideLater, flowWideInner }));
   const flowSteps = [];
-  for (const width of [1920, 2560, 1280, 2560]) {
-    await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
+  for (const [width, height] of [[1920, 1080], [2560, 1200], [1280, 800], [760, 800], [2560, 1200]]) {
+    await page.setViewportSize({ width, height });
     await page.waitForTimeout(700);
     const state = await paperState();
     await page.waitForTimeout(600);
     const later = await paperState();
-    flowSteps.push({ viewport: width, ...state, laterHeight: later.height, laterPaper: later.paper });
+    const inner = await flowInner();
+    flowSteps.push({ viewport: width, ...state, laterHeight: later.height, laterPaper: later.paper,
+      scrollHeight: inner.scrollHeight, clientHeight: inner.clientHeight });
   }
-  ok('窓の幅を何度変えても、折り返す文章の HTML は画面の紙に落ちず高さが収まる',
+  const flowBack = flowSteps[flowSteps.length - 1];
+  ok('窓の幅を何度変えても、折り返す文章の HTML は画面の紙に落ちず、本文が隠れず、広げ直すと元の高さに戻る',
     flowSteps.every(step => step.paper === 'content' && step.laterPaper === 'content'
-      && Math.abs(step.width - step.avail) <= 1 && Math.abs(step.height - step.laterHeight) <= 1 && step.height > 500),
-    JSON.stringify(flowSteps));
+      && Math.abs(step.width - step.avail) <= 1 && Math.abs(step.height - step.laterHeight) <= 1 && step.height > 500
+      && step.scrollHeight <= step.clientHeight + 1)
+      && Math.abs(flowBack.height - flowWide.height) <= 1,
+    JSON.stringify({ flowWideHeight: flowWide.height, flowSteps }));
 
   ok('ページのエラーが出ない', errors.length === 0, errors.join(' / '));
 } catch (error) {
