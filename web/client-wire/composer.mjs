@@ -233,6 +233,7 @@ export function wireComposer() {
     get uploadBlockReason() { return app.uploadBlockReason; },
     get usableNow() { return app.usableNow; },
     get usageSource() { return app.usageSource; },
+    usageSourceOn: hostId => app.usageSourceOn?.(hostId) ?? null,
     get userRaw() { return app.userRaw; },
     get vocabCwd() { return app.vocabCwd; },
     get voiceUi() { return app.voiceUi; },

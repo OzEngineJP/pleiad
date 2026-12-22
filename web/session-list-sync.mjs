@@ -447,6 +447,8 @@ export function mountSessionSidebar(ports) {
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
     onHostsChanged: () => remoteLists.onHostsChanged(), onShown: () => remoteLists.onShown(), onRemoteContext: remoteRowMenu,
+    // 手元と同じに扱うホスト（同じ PC の WSL）の行は、つかんでほかの状態へ落とせる（メニューの「状態」と同じ書き込み）
+    onRemoteSetStatus: (s, status) => ports.hostRowStatus?.(s, status), remoteMovable: hostId => Boolean(ports.fullAccessHost?.(hostId) && ports.hostRowStatus),
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: (id, jump, hostId = null) => {
       const thread = threadOfRow(id);

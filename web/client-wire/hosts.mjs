@@ -352,6 +352,12 @@ export function onRemoteHostMessage(hostId, m) {
     // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
     // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
     // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    // ただし同じ PC の WSL の使用量は、そのホストの読む口（app.usageSourceOn）へ回す（手元の使用量は上書きしない）
+    if (ev.type === 'usageChanged' && app.wslHosts?.has?.(hostId)) {
+      const source = app.usageSourceOn?.(hostId);
+      if (ev.backend) source?.changed(ev.backend).catch(() => {}); else source?.reload();
+      return;
+    }
     const policy = remoteEventPolicy(ev.type);
     if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
     if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;

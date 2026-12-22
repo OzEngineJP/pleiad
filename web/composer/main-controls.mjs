@@ -286,8 +286,9 @@ export function createMainControls(ports) {
         },
       } });
     };
-    showUsage(hostId ? { hidden: true }
-      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
+    // ほかのホストは、使用量を読めるホスト（同じ PC の WSL）だけ、そのホストの値を出す
+    showUsage(hostId && !ports.usageSourceOn?.(hostId) ? { hidden: true }
+      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel, ...(hostId ? { hostId } : {}) });
 
     ports.cwd = cwd;
     controls.paint();
@@ -521,8 +522,8 @@ export function createMainControls(ports) {
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
           backends, backend: bid,
-          // エージェントの行の右端の週の使用量（取れないものは出さない）。使用量とアカウントは手元のものなので、ほかのホストでは出さない
-          backendUsage: (id) => (host ? null : weekUsage(ports.usageSource.get(id)?.quota, "")),
+          // エージェントの行の右端の週の使用量（取れないものは出さない）。ほかのホストは読めるホスト（WSL）だけ、そのホストの値
+          backendUsage: (id) => { const source = host ? ports.usageSourceOn?.(host) : ports.usageSource; return source ? weekUsage(source.get(id)?.quota, "") : null; },
           // 一覧のほかのエージェントがアカウントを登録しているか（登録していれば棒はアカウントの行だけ。今のエージェントは accounts で決まる）
           backendHasAccounts: (id) => !host && ports.accountList(id).length > 0,
           // 過去の会話で使ったエージェントが無ければ、候補が 1 つでも切り替えられる
@@ -625,8 +626,8 @@ export function createMainControls(ports) {
         openModel: () => {
           const { session, backend, account, endpoint, hostId } = composerSelection();
           ports.revalidateVocab(backend, endpoint ? '' : account, vocabCwd(session), hostId);
-          // 使用量・アカウントの登録は手元のもの（ほかのホストでは出さないので取りに行かない）
-          if (hostId) return;
+          // 使用量・アカウントの登録は手元のもの。ほかのホストは、使用量を読めるホスト（WSL）だけそのホストへ取りに行く
+          if (hostId) { ports.usageSourceOn?.(hostId)?.load(backend).catch(() => {}); return; }
           ports.usageSource.load(backend).catch(() => {});
           // エージェントの一覧で、ほかのエージェントの棒を出すかを決めるのに、そのアカウントの登録も要る（取ってあれば何もしない）
           const registered = () => ports.backends.map((b) => ports.accountList(b.id).length > 0).join();

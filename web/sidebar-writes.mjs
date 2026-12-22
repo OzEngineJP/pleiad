@@ -409,9 +409,7 @@ export function mountSidebarWrites(ports) {
     const refreshRows = () => ports.refreshHostRows(hostId);
     const reason = e => e?.message ?? String(e);
     const onHost = () => (ports.currentHostId?.() ?? null) === hostId;
-    const menu = createSidebarMenus({
-      side, sidebarActions: actions, sessions: () => ports.hostRows(hostId), statuses: () => sidebarWrites.visibleStatuses(),
-      writes: {
+    const writes = {
         changeStatus: (s, status) => actions.setStatus({ sessionId: s.id, status, reasonKey: 'manual', alone: true }).then(refreshRows).catch(e => sideNote(t('session.statusFailed', { error: reason(e) }))),
         deleteSessionRow: async (s, command = 'deleteUnsentSession') => {
           try {
@@ -422,7 +420,10 @@ export function mountSidebarWrites(ports) {
           await refreshRows();
         },
         groupItems: () => [], ungroupFamily() {}, moveGroup() {}, changeStatusName() {},
-      },
+    };
+    const menu = createSidebarMenus({
+      side, sidebarActions: actions, sessions: () => ports.hostRows(hostId), statuses: () => sidebarWrites.visibleStatuses(),
+      writes,
       currentId: () => (onHost() ? state.current : null), showGitEntry: () => narrowView.matches && !phoneView.matches,
       gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
       patch: () => {}, paintSidebar: () => {}, refresh: refreshRows, showMenu, sideNote, t,
@@ -439,16 +440,18 @@ export function mountSidebarWrites(ports) {
       // 接続先・アカウントは手元の登録なので、ほかのホストの会話には出さない（入力欄と同じ）
       rowConnItems: async () => [], openChangeLog, formatDate: fmt.dateTime,
     });
-    hostMenus.set(hostId, menu);
-    return menu;
+    hostMenus.set(hostId, { menu, writes });
+    return hostMenus.get(hostId);
   }
   /** ほかのホストの行のメニュー。手元と同じに扱うホストなら手元の行と同じ項目、ほかは読み取りだけ（呼び手が決める） */
-  const hostRowMenu = (s, x, y, lead = []) => hostMenusOf(s.hostId).rowMenu(s, x, y, lead);
+  const hostRowMenu = (s, x, y, lead = []) => hostMenusOf(s.hostId).menu.rowMenu(s, x, y, lead);
+  /** 手元と同じに扱うホストの行を、脇でほかの状態へ落とした（メニューの「状態」と同じ書き込み） */
+  const hostRowStatus = (s, status) => hostMenusOf(s.hostId).writes.changeStatus(s, status);
 
   return {
     sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove,
     scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
     showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
-    newGroupItem, hostRowMenu,
+    newGroupItem, hostRowMenu, hostRowStatus,
   };
 }

@@ -306,7 +306,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onMoreThreads, onVisible }) {
+                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onRemoteSetStatus, remoteMovable = () => false, onMoreExternal, onMoreThreads, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -457,6 +457,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
   let dragId = null;                            // つかんでいる行（またはグループの根）の sessionId
   let dragKind = null;                          // "row" = 1 本 / "group" = グループごと
+  let dragHost = null;                          // つかんだ行がほかのホスト（同じ PC の WSL）の行なら、そのホスト ID
   const inFamily = new Set();                   // いまグループの器の中に描かれている行
   let undoTimer = null;                         // 「元に戻す」の一行を消すタイマー
   let activeKey = null;                         // 一覧の中で指している項目（行 "s:<id>"・状態の見出し "g:<状態>"・器 "f:<根の id>"）
@@ -652,6 +653,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // 書き込みのメニュー・ドラッグは付けない。会話の id はホストをまたいで一意でないので、鍵は dirKey（ホスト付き）
   const isRemoteRow = (s) => isRemoteHost(s?.hostId);
   const remoteHasRow = (hostId, id) => (remoteStore.get(hostId) ?? []).some((r) => r.id === id);
+  const remoteRowOf = (hostId, id) => (remoteStore.get(hostId) ?? []).find((r) => r.id === id) ?? null;
   /** 今開いている会話が、ほかのホストの行か。その行が一覧にあるときだけ（currentHostId が古いままでも、この PC の行の選択を奪わない） */
   const currentIsRemote = () => last.currentId != null && isRemoteHost(last.currentHostId) && remoteHasRow(last.currentHostId, last.currentId);
   /** 選ばれている行か。ほかのホストの行は id とホストの両方が合うとき、この PC の行はほかのホストの行が選ばれていないとき */
@@ -845,7 +847,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       // 同じ状態へ落とすのは「グループから外すだけ」の意味になる（中の行のときだけ受ける）
       sec.addEventListener("dragover", (e) => {
         if (dragId == null) return;
-        const s = rowById(dragId);
+        const s = dragHost ? remoteRowOf(dragHost, dragId) : rowById(dragId);
         if (!s) return;
         if (statusKey(s) === st && !(dragKind === "row" && inFamily.has(s.id))) return;
         e.preventDefault();
@@ -857,9 +859,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         e.preventDefault();
         sec.classList.remove("over");
         const id = dragId ?? e.dataTransfer.getData("text/plain");
-        const kind = dragKind;
+        const kind = dragKind, host = dragHost;
         dragId = null;
         dragKind = null;
+        dragHost = null;
+        if (host) {
+          // ほかのホストの行: そのホストへ状態を書く（まとまりは組まないので、同じ状態へ落とすのは何もしない）
+          const remote = remoteRowOf(host, id);
+          if (remote && statusKey(remote) !== st) onRemoteSetStatus?.(remote, st ?? "");
+          return;
+        }
         const s = rowById(id);
         if (!s) return;
         if (statusKey(s) === st) {
@@ -1477,7 +1486,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 外にある枝をここへ落とすと、このグループに入る（状態も根に揃う）
     box.addEventListener("dragover", (e) => {
       // スレッドの行はグループに入れない（器は会話のまとまりだけ）
-      if (dragId == null || dragKind !== "row" || inFamily.has(dragId) || !last.sessions.some((x) => x.id === dragId)) return;
+      if (dragId == null || dragHost || dragKind !== "row" || inFamily.has(dragId) || !last.sessions.some((x) => x.id === dragId)) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = "move";
@@ -1486,7 +1495,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
     box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); });
     box.addEventListener("drop", (e) => {
-      if (dragId == null || dragKind !== "row" || inFamily.has(dragId)) return;
+      if (dragId == null || dragHost || dragKind !== "row" || inFamily.has(dragId)) return;
       e.preventDefault();
       e.stopPropagation();
       box.classList.remove("over");
@@ -1636,6 +1645,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     r.addEventListener("dragstart", (e) => {
       dragId = s.id;
       dragKind = disclosure ? "group" : "row";
+      dragHost = null;
       e.dataTransfer.setData("text/plain", s.id);
       e.dataTransfer.effectAllowed = "move";
       r.classList.add("dragging");
@@ -1643,6 +1653,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     r.addEventListener("dragend", () => {
       dragId = null;
       dragKind = null;
+      dragHost = null;
       r.classList.remove("dragging");
       for (const g of root.querySelectorAll(".over")) g.classList.remove("over");
     });
@@ -1697,6 +1708,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     rowContents(r, [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)]);
     r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
     r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
+    // 状態を書けるホスト（同じ PC の WSL）の行は、手元の行と同じに別の状態へ落とせる
+    if (onRemoteSetStatus && remoteMovable(s.hostId)) {
+      r.draggable = true;
+      r.ondragstart = (e) => {
+        dragId = s.id; dragKind = "row"; dragHost = s.hostId;
+        e.dataTransfer.setData("text/plain", s.id);
+        e.dataTransfer.effectAllowed = "move";
+        r.classList.add("dragging");
+      };
+      r.ondragend = () => {
+        dragId = null; dragKind = null; dragHost = null;
+        r.classList.remove("dragging");
+        for (const g of root.querySelectorAll(".over")) g.classList.remove("over");
+      };
+    }
     return r;
   }
 

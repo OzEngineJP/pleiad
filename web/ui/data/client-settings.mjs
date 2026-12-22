@@ -28,7 +28,7 @@ export function bindAuthenticationSettingsButton(element, closePops, openSetting
   };
 }
 
-export function createComposerUsage({ $, source, getBackends, claudeAccounts, accountList, openSettings }) {
+export function createComposerUsage({ $, source, getBackends, claudeAccounts, accountList, openSettings, scopeOf }) {
   // 使用量の認可が済んでいないアカウントは、アカウントの画面を開いて認可を始める
   function usageLogin(accountId) { claudeAccounts.open({ usageLogin: accountId }); }
 
@@ -39,7 +39,7 @@ export function createComposerUsage({ $, source, getBackends, claudeAccounts, ac
 
   function setupComposerUsage(options) {
     return setupHeaderUsage({ $, source, getBackends, onUsageLogin: usageLogin, accountName: usageAccountName,
-      openSettings, mount: mountHeaderUsage, ...options });
+      openSettings, scopeOf, mount: mountHeaderUsage, ...options });
   }
 
   return { setupComposerUsage, usageLogin };

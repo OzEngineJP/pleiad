@@ -80,7 +80,7 @@ function AgentUsage({ section }: { section: UsageSection }) {
 }
 
 export function HeaderUsageBody({ current, accounts, agents, openSettings }: {
-  current?: UsageSection; accounts: UsageSection[]; agents: UsageSection[]; openSettings: () => void;
+  current?: UsageSection; accounts: UsageSection[]; agents: UsageSection[]; openSettings?: () => void;
 }) {
   return <>
     {current && <AgentUsage key={current.id} section={current} />}
@@ -92,7 +92,7 @@ export function HeaderUsageBody({ current, accounts, agents, openSettings }: {
       <summary data-usage-focus="other-agents">{t('usage.header.otherAgents')}</summary>
       {agents.map(section => <AgentUsage key={section.id} section={section} />)}
     </details>}
-    <div className="foot"><Button data-usage-focus="settings" onClick={openSettings}>{t('usage.header.openSettings')}</Button></div>
+    {openSettings && <div className="foot"><Button data-usage-focus="settings" onClick={openSettings}>{t('usage.header.openSettings')}</Button></div>}
   </>;
 }
 

@@ -295,4 +295,31 @@ export default async function (t) {
   } finally {
     searching.restore();
   }
+
+  // ---- 状態を書けるホスト（同じ PC の WSL）の行は、つかんでほかの状態へ落とせる。ほかの PC の行はつかめない
+  const movable = installDom();
+  try {
+    const seen = {}, moved = [];
+    const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; }, onOpen() {},
+      onRemoteSetStatus: (s, status) => moved.push({ id: s.id, hostId: s.hostId, status }), remoteMovable: hostId => hostId === STUDIO });
+    const root = movable.els.get('groups');
+    side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
+    side.setFace('chats');
+    seen.value.onChange([]);
+    side.render([LOCAL_ROWS[0], { ...LOCAL_ROWS[1], status: '作業中' }], { statuses: [{ status: '作業中' }], threads: [], currentId: 's1' });
+    side.setRemoteRows(STUDIO, STUDIO_ROWS);
+    side.setRemoteRows(MAC, MAC_ROWS);
+    const rowOf = (host, id) => chatRows(root).find((r) => r.dataset.host === host && r.dataset.remoteSession === id);
+    t.ok('WSL の行はつかめ、ほかの PC の行はつかめない', rowOf(STUDIO, 'st2')?.draggable === true && rowOf(MAC, 's1')?.draggable !== true);
+    const transfer = { setData() {}, getData: () => 'st2' };
+    rowOf(STUDIO, 'st2').ondragstart({ dataTransfer: transfer });
+    const working = findAll(root, (n) => n.dataset.sideKey === 'group:作業中')[0];
+    let allowed = false;
+    working.dispatchEvent({ type: 'dragover', dataTransfer: transfer, preventDefault: () => { allowed = true; } });
+    working.dispatchEvent({ type: 'drop', dataTransfer: transfer, preventDefault() {} });
+    t.ok('WSL の行を別の状態へ落とすと、そのホストの行として状態を書く', allowed && moved.length === 1
+      && moved[0].id === 'st2' && moved[0].hostId === STUDIO && moved[0].status === '作業中', JSON.stringify(moved));
+  } finally {
+    movable.restore();
+  }
 }

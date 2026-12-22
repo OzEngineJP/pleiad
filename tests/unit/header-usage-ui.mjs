@@ -331,6 +331,38 @@ export default async function(t) {
     assert.equal(ui.hidden(), true);
     t.ok('クレジットは前の会話の遅い応答で上書きせず、残高と会話の目安だけを出す', true);
 
+    // 同じ PC の WSL の会話: そのホストの使用量の口（scopeOf）を読む。手元の値は混ぜず、答えられないホストは隠す
+    const wslChip = document.createElement('button'), wslPop = document.createElement('div');
+    document.body.append(wslChip, wslPop);
+    wslChip.getBoundingClientRect = () => ({ left: 12, top: 600 });
+    const wslReads = [];
+    const ownSource = createUsageSource(() => Promise.resolve({ label: 'Claude', quota: quota(10) }));
+    const wslSource = createUsageSource((_command, args) => { wslReads.push(args.backend); return Promise.resolve({ label: 'Claude', quota: quota(70) }); });
+    const claude = [{ id: 'claude', label: 'Claude' }];
+    const scoped = setupHeaderUsage({ $: () => null, chip: wslChip, pop: wslPop, source: ownSource, managedLifecycle: true,
+      mount: (...hosts) => mountHeaderUsage(createRoot, ...hosts), getBackends: () => claude, openSettings() {},
+      scopeOf: hostId => hostId === 'wsl' ? { source: wslSource, getBackends: () => claude } : null });
+    try {
+      scoped.show({ backend: 'claude' });
+      for (let i = 0; i < 5; i++) await tick();
+      assert.match(wslChip.textContent, /10%/);
+      scoped.show({ backend: 'claude', hostId: 'wsl' });
+      for (let i = 0; i < 5; i++) await tick();
+      assert.match(wslChip.textContent, /70%/, 'WSL の会話はそのホストの使用量');
+      assert.deepEqual(wslReads, ['claude']);
+      assert.equal(scoped.hidden(), false);
+      wslChip.click();
+      for (let i = 0; i < 3; i++) await tick();
+      assert.equal(wslPop.querySelector('[data-usage-focus="settings"]'), null, '手元の設定の「使用量」へは送らない');
+      scoped.show({ backend: 'claude', hostId: 'other' });
+      for (let i = 0; i < 5; i++) await tick();
+      assert.equal(scoped.hidden(), true, '使用量を読めないホストは隠す');
+      scoped.show({ backend: 'claude' });
+      for (let i = 0; i < 5; i++) await tick();
+      assert.match(wslChip.textContent, /10%/, '手元の会話に戻ると手元の値');
+    } finally { scoped.dispose(); }
+    t.ok('WSL の会話はそのホストの使用量を出し、読めないホストでは隠す', true);
+
     const view = { left: 0, top: 0, right: 1280, bottom: 900 };
     assert.deepEqual(usagePopBounds({ left: 648, top: 780 }, { left: 292, right: 806, top: 0 }, view),
       { left: 458, width: 340, bottom: 774, maxHeight: 560 });
