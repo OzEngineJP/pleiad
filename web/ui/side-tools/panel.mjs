@@ -9,7 +9,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
-import { isOtherHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull, parsePlaceKey } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
@@ -51,7 +51,7 @@ export function mountConversationSideTools({
   let environment;
   const early = new Map();
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
-  const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
+  const panelMemory = new Map();     // placeKey(hostId, sessionId) -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
   const browserDestinationMemory = createBrowserDestinationMemory(panelKey(visibleSession()));
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
@@ -391,7 +391,7 @@ export function mountConversationSideTools({
   function restoreParentBrowser() {
     const owner = parentBrowser;
     parentBrowser = null;
-    if (owner && active(owner)) void openBrowser(owner).catch(fail);
+    if (owner && browserActive(owner)) void openBrowser(owner).catch(fail);
   }
 
   async function openContextPanel(anchor) {
@@ -434,7 +434,7 @@ export function mountConversationSideTools({
     if (!plan.changed) return;
     revision++;
     if (!browser) return;
-    const target = plan.target?.includes('\n') ? plan.target.slice(plan.target.indexOf('\n') + 1) : null;
+    const target = parsePlaceKey(plan.target)?.id ?? null;
     browserRouteNoise++;
     try {
       if (!plan.open || !target) browser.chrome.close();

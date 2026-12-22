@@ -76,7 +76,8 @@ function previewBridge(held = []) {
 export default async function (t) {
   const { mountConversationSideTools } = await loadReactView(new URL('../../web/ui/side-tools/panel.mjs', import.meta.url));
 
-  function rig({ current = 'chat', held = [] } = {}) {
+  function rig({ current = 'chat', visible = 'bot', held = [] } = {}) {
+    let visibleNow = visible;
     const env = makeEnv({ url: 'http://localhost/' });
     document.body.append(document.createElement('main'));
     const undoGlobals = installBrowserGlobals(env.window);
@@ -96,7 +97,7 @@ export default async function (t) {
         return {};
       },
       currentSession: () => current,
-      visibleSession: () => 'bot',
+      visibleSession: () => visibleNow,
       workingDirectory: () => '/w',
       getContext: () => ({ sessionId: 'bot' }),
       knownSession: () => true,
@@ -118,6 +119,7 @@ export default async function (t) {
     });
     return {
       panels, requests, rows, bridge, env,
+      setVisible(value) { visibleNow = value; },
       input: () => document.querySelector('.bu-conv input'),
       async dispose() {
         panels.dispose();
@@ -174,6 +176,60 @@ export default async function (t) {
       t.ok(`窓から右パネルへ戻すと bot の会話が開く（state.current=${current}）`,
         r.panels.isBrowserOpen('bot') && !r.panels.isBrowserOpen('chat'),
         `bot=${r.panels.isBrowserOpen('bot')} chat=${r.panels.isBrowserOpen('chat')}`);
+    } finally { await r.dispose(); }
+  }
+
+  // 4. 行き先ごとの開閉の記憶: チャット→スレッド→別のスレッド→戻す。開いた直後に閉じず、前の会話を映したままにしない
+  {
+    const r = rig({ current: 'chat', visible: 'chat' });
+    try {
+      for (const id of ['chat', 'bot', 'bot2']) r.panels.onEvent({ type: 'chromeWindow', sessionId: id, windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panels.openBrowser('chat');
+      await flush();
+      t.ok('チャットで開いたパネルはチャットを映す', r.panels.isBrowserOpen('chat'));
+
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      await flush();
+      t.ok('開いたことのないスレッドへ移ると閉じ、チャットを映したままにしない', !r.panels.isBrowserOpen());
+      await r.panels.openBrowser('bot');
+      await flush();
+      t.ok('スレッドで開いたパネルは bot を映す', r.panels.isBrowserOpen('bot'));
+
+      r.setVisible('bot2');
+      r.panels.browserDestinationChanged('bot2');
+      await flush();
+      t.ok('別のスレッドへ移ると閉じ、前のスレッドを映したままにしない', !r.panels.isBrowserOpen());
+      r.setVisible('bot');
+      r.panels.browserDestinationChanged('bot');
+      await flush();
+      t.ok('開いていたスレッドへ戻ると bot を開き直す', r.panels.isBrowserOpen('bot'));
+      r.setVisible('chat');
+      r.panels.browserDestinationChanged('chat');
+      await flush();
+      t.ok('チャットへ戻ると、開いていたチャットを開き直す', r.panels.isBrowserOpen('chat'));
+    } finally { await r.dispose(); }
+  }
+
+  // 5. 作業のダイアログを閉じると、開いていた親のブラウザーへ戻す。チャットでは今までどおり、スレッドでは bot へ戻す
+  for (const [label, visible, parent] of [['チャット', 'chat', 'chat'], ['スレッド', 'bot', 'bot']]) {
+    const r = rig({ current: 'chat', visible });
+    try {
+      for (const id of [parent, 'child']) r.panels.onEvent({ type: 'chromeWindow', sessionId: id, windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panels.openBrowser(parent);
+      await flush();
+      const dialog = document.createElement('dialog');
+      const slot = document.createElement('div');
+      const opener = document.createElement('button');
+      dialog.append(slot); document.body.append(dialog, opener);
+      const disposeChild = r.panels.mountChild({ sessionId: 'child', dialog, slot, opener });
+      await r.panels.openBrowser('child');
+      await flush();
+      t.ok(`${label}の作業では子のブラウザーを映す`, r.panels.isBrowserOpen('child'));
+      disposeChild();
+      await until(() => r.panels.isBrowserOpen(parent));
+      t.ok(`${label}の作業を閉じると親のブラウザーへ戻す`, r.panels.isBrowserOpen(parent),
+        `parent=${r.panels.isBrowserOpen(parent)} child=${r.panels.isBrowserOpen('child')}`);
     } finally { await r.dispose(); }
   }
 }
