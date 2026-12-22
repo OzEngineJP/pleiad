@@ -268,6 +268,44 @@ export default async function (t) {
     t.ok('止まっているクラウドの会話リンクは、止まっている知らせも「起動する」も出さず、起こさない',
       wakes.length === 0 && messages.every(m => m.action === null && !/cloudStopped|historyFailed:status-cloud-stopped/.test(m.text)), JSON.stringify(messages));
   }
+  // ---- 4d. つなぎ始め・止まった WSL の会話を select で開くときは、先にホストを待つ（起動の復元で「つないでいます…」で終わらせない）
+  {
+    const WSL = 'wslhostzzzzzzzzzzzzzz4tq2a';
+    const make = ({ states, wsl = true }) => {
+      const messages = [];
+      const prepared = [];
+      let n = 0;
+      const state = { current: null, sessions: [], busy: false, loadingSession: null };
+      const selection = createMainConversationSelection({
+        state,
+        html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
+        sys(text) { messages.push(text); return {}; },
+        resolveConversationTarget: () => ({ kind: 'unavailable', state: states[Math.min(n++, states.length - 1)], hostId: WSL }),
+        hostStatusMessage: s => `status-${s}`,
+        prepareHost: async hostId => { prepared.push(hostId); },
+        isWslHost: () => wsl,
+        currentHostId: () => null,
+        $: () => ({ open: false, close() {} }),
+      });
+      return { selection, messages, prepared };
+    };
+    {
+      const { selection, messages, prepared } = make({ states: ['connecting', 'offline'] });
+      await selection.select('s-wsl', { hostId: WSL });
+      t.ok('つなぎ始めの口の会話は、開く前にホストを待ち、待った後の状態で判断する（「つないでいます…」で終わらない）',
+        prepared.join() === WSL && messages.length === 1 && messages[0] === 'chat.sys.historyFailed:status-offline', JSON.stringify({ prepared, messages }));
+    }
+    {
+      const { selection, messages, prepared } = make({ states: ['cloud-stopped', 'offline'] });
+      await selection.select('s-wsl', { hostId: WSL });
+      t.ok('止まった WSL の会話は、開く前に起こして待つ', prepared.join() === WSL, JSON.stringify({ prepared, messages }));
+    }
+    {
+      const { selection, prepared } = make({ states: ['cloud-stopped'], wsl: false });
+      await selection.select('s-cloud', { hostId: CLOUD_X }).catch(() => {});
+      t.ok('止まったクラウドの会話は今までどおり待たない（起こさない）', prepared.length === 0, JSON.stringify(prepared));
+    }
+  }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
   {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');

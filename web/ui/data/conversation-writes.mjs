@@ -388,6 +388,9 @@ export function createMainConversationSelection(ports) {
     return Boolean(r) && r.messages.length === r.k + 1;
   }
 
+  /** select の順番札（ホストを待つ間に、後から別の会話が選ばれたかを見る） */
+  let selectSeq = 0;
+
   async function select(id, { keepUpTo, reload = false, latest = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
     let targetHost = hostId;
     if (targetHost == null) {
@@ -407,8 +410,16 @@ export function createMainConversationSelection(ports) {
     const sameTarget = id === state.current && targetHost === currentHost;
     let stoppedCloud = false;
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
+    const seq = ++selectSeq;
     if (!isOwnHost(targetHost)) {
-      const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      let resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      // つなぎ始めの口・止まった WSL は、開く前に待つ（WSL は起こす）。起動の復元・脇の一覧から開くとき、まだつないでいる最中に
+      // 「履歴を読めなかった: つないでいます…」で終わらせない。待つ間に別の会話を選んだら、こちらは何もしない
+      if (ports.prepareHost && resolved?.kind === 'unavailable' && (resolved.state === 'connecting' || (resolved.state === 'cloud-stopped' && ports.isWslHost?.(targetHost)))) {
+        await ports.prepareHost(targetHost);
+        if (seq !== selectSeq) return;
+        resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      }
       if (resolved && resolved.kind !== 'open') {
         // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない。履歴は読み込み中の形で、送れば起こす）
         if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') stoppedCloud = true;

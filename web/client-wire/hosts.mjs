@@ -276,7 +276,8 @@ export function wireHosts({ protocolVersion }) {
       timer = setTimeout(() => { off(); resolve(); }, limitMs); // wait: timeout while connecting to remote host
     });
     // 初めて張る口は connecting から始まり、止まっていれば後から cloud-stopped に落ち着く。先にそこまで待つ
-    await settled(waitMs);
+    // 起こしている途中の WSL（初めは写すので数分かかる）は、起き終わるまで待つ（10 秒で切って「つないでいます…」で開き損ねない）
+    await settled(connection.wsl === true ? Math.max(waitMs, WSL_OPEN_WAIT_MS) : waitMs);
     // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
     // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
     // 起こして失敗したばかり（一覧に失敗が残っている）なら、開くたびに起こし直さない。失敗の案内（［もう一度］つき）を出し直し、やり直しは人が選ぶ
