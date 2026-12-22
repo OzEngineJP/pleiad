@@ -145,7 +145,8 @@ export function SettingsNavigation({ route, settings, plus, settingsHost, transl
       <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
     </label>
-    {upper.some(showing) && <div className="settings-workspace-name" data-settings-group="account">{t('app.frame.settingsAccountGroup')}</div>}
+    {/* 同じ PC の WSL を選んでいる間の項目はそのホストのもの。「アカウントとこの PC」の見出しは出さない（上の切り替えが示す） */}
+    {upper.some(showing) && !settingsHost?.current && <div className="settings-workspace-name" data-settings-group="account">{t('app.frame.settingsAccountGroup')}</div>}
     {upper.map(renderCategory)}
     {/* 名前がまだ読めないときは、空の見出しで間（列の gap 2 つぶん = 24px）だけを残す（中身が空なので読み上げにも出ない） */}
     {lower.some(showing) && <div className={workspaceName ? 'settings-workspace-name settings-group-gap' : 'settings-workspace-name'}

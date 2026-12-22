@@ -15,6 +15,7 @@ import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
 import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 import { workspaceHostsEntryPath } from '../../plus-settings-contract.mjs';
+import { createHostSetup } from '../../host-setup.mjs';
 
 // Vite が静的に拾って generated/ に写さないよう、URL の文字列は変数に置く。ui/data/ からも generated/assets/ からも ../../ が web/ の根を指す
 const releaseInfoPath = '../../release-info.json';
@@ -29,7 +30,7 @@ export function bindAuthenticationSettingsButton(element, closePops, openSetting
 }
 
 /** ほかのホスト（同じ PC の WSL）で開ける設定の項目 */
-const HOST_SETTING_PAGES = { chatDefaults: 1, delegation: 1, autoCompaction: 1, instructions: 1, skills: 1, mcp: 1, hooks: 1, services: 1, apiKeys: 1 };
+const HOST_SETTING_PAGES = { setup: 1, chatDefaults: 1, delegation: 1, autoCompaction: 1, instructions: 1, skills: 1, mcp: 1, hooks: 1, services: 1, apiKeys: 1, usage: 1 };
 
 export function createComposerUsage({ $, source, getBackends, claudeAccounts, accountList, openSettings, scopeOf }) {
   // 使用量の認可が済んでいないアカウントは、アカウントの画面を開いて認可を始める
@@ -60,19 +61,22 @@ export function createClientSettings(dependencies) {
     loadVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
     labelOf, plusBrowser, plusHosts, reloadBackends, openConversation,
     hostAgents, hostConnections, settingsHosts = () => [], prepareHost, hostFolders = () => [],
+    usageSourceOn = () => null, forgetVocab = () => {}, sys = () => {}, append = () => {},
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
     notifySettings, apiKeysSettings, sharingSettings,
     contextSettings;
-  // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（バックエンドごとに 1 つ）
+  // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（ホスト × バックエンドごとに 1 つ）
   const cliSelectionSources = new Map();
-  function cliSelectionSettings(backendId) {
+  function cliSelectionSettings(backendId, hostId = '', listeners = authListeners) {
     if (!backendId) return undefined;
-    let source = cliSelectionSources.get(backendId);
+    const key = `${hostId}\0${backendId}`;
+    let source = cliSelectionSources.get(key);
     if (source) return source;
+    const requestHost = hostId ? (command, args) => dependencies.requestHost(command, { ...args, hostId }) : dependencies.requestHost;
     let status = null, error = '', inflight = null;
-    const tell = () => { for (const listener of authListeners) listener(); };
+    const tell = () => { for (const listener of listeners) listener(); };
     const fail = err => { error = String(err?.message ?? err ?? ''); tell(); throw err; };
     source = {
       get status() { return status; },
@@ -93,7 +97,7 @@ export function createClientSettings(dependencies) {
       },
       event(ev) { if (ev.status) { status = ev.status; error = ''; tell(); } },
     };
-    cliSelectionSources.set(backendId, source);
+    cliSelectionSources.set(key, source);
     return source;
   }
 
@@ -386,6 +390,25 @@ export function createClientSettings(dependencies) {
   // 自動圧縮・API キー・チャットの既定）だけを、そのホストへ宛てた口で登録し直す。窓・この PC に付く項目は出さない
   let ownSources = null, ownDelegation = null, unregisterSettings = null, settingsHost = '';
   const hostSourceCache = new Map();
+  /** ホストのエージェント設定（ログイン・接続先・アカウント）の部品。知らせを先に受けることがあるので、ページとは別に作る */
+  const hostSetups = new Map();
+  function hostSetupOf(hostId) {
+    let setup = hostSetups.get(hostId);
+    if (setup) return setup;
+    setup = createHostSetup({
+      request: (command, args = {}, options) => requestHost(command, { ...args, hostId }, options),
+      agents: () => hostAgents?.listOn(hostId) ?? [], prefs: () => hostAgents?.prefsOn(hostId) ?? {},
+      $, labelOf, forgetVocab, sys, append, settingsConnection: () => settingsConnection, usageSource: usageSourceOn(hostId),
+    });
+    hostSetups.set(hostId, setup);
+    return setup;
+  }
+  /** 同じ PC の WSL のホストから届いた、設定の知らせ（ログインの進み・アカウントと接続先・実行ファイルの選択・prefs）。受けたら true */
+  function hostSettingsEvent(hostId, ev) {
+    if (ev?.type === 'cliSelection') { if (ev.backend) cliSelectionSettings(ev.backend, hostId, hostSetupOf(hostId).auth.authListeners)?.event(ev); return true; }
+    if (ev?.type === 'prefs') { hostSetups.get(hostId)?.prefsChanged(); return false; }
+    return hostSetupOf(hostId).event(ev);
+  }
   function hostSettingsSources(hostId) {
     if (hostSourceCache.has(hostId)) return hostSourceCache.get(hostId);
     const request = (command, args = {}, options) => requestHost(command, { ...args, hostId }, options);
@@ -395,7 +418,38 @@ export function createClientSettings(dependencies) {
     const connection = createSettingsConnection({ transport: hostTransport, accounts: { claude: noCache, accounts: noCache, endpoints: noCache }, navigate: frame.navigate });
     const agents = () => (hostAgents?.listOn(hostId) ?? []).filter(b => b.id !== 'fake');
     const recentFolders = () => hostFolders(hostId);
+    const setup = hostSetupOf(hostId);
+    const { auth, choices, compatEndpoints: hostEndpoints } = setup;
+    const caps = id => agents().find(b => b.id === id)?.capabilities ?? {};
+    const openHostAccount = (backend, account) => caps(backend).accounts === 'token' ? choices.claudeAccounts.open({ focus: account })
+      : caps(backend).accounts === 'agent' ? choices.agentAccounts.open(backend, { focus: account }) : auth.openAgentConns(backend);
     const sources = {
+      setup: {
+        recheck: () => auth.refreshAuth({ probe: true }),
+        shell: { agents: () => hostAgents?.listOn(hostId) ?? [], invoke: connection.operations.invoke, subscribe: connection.subscribe },
+        connections: {
+          read: () => setup.state,
+          subscribe(listener) {
+            auth.authListeners.add(listener);
+            void setup.load();
+            return () => auth.authListeners.delete(listener);
+          },
+          agentRows: auth.agentRows, rowAgent: auth.rowAgent, isRemote: () => Boolean(remoteBridge(window)),
+          checkAuthNow: auth.checkAuthNow, submitCode: auth.submitAuthCode, focusTargets: auth.focusTargets,
+          conn: auth.agentConnections, stores: { claudeAccounts: choices.claudeAccounts, agentAccounts: choices.agentAccounts, compatEndpoints: hostEndpoints },
+          cliSelection: id => cliSelectionSettings(id, hostId, auth.authListeners),
+          // Pleiad Plus の接続先は、この PC のアカウント。WSL のホストでは出さない
+          plusSignedIn: () => false, openPlusPage,
+        },
+      },
+      usage: {
+        source: usageSourceOn(hostId),
+        get backends() { return hostAgents?.listOn(hostId) ?? []; },
+        endpoints: async agent => (await hostEndpoints.load(true)).filter(e => e.agent === agent),
+        onUsageLogin: account => choices.claudeAccounts.open({ usageLogin: account }),
+        onAccountLogin: (backend, account) => account ? openHostAccount(backend, account) : auth.openAgentConns(backend),
+        get current() { return { backend: '', model: '' }; },
+      },
       scope: { invoke: connection.operations.invoke, subscribe: connection.subscribe, recentFolders },
       context: { request, subscribe: connection.subscribe, openDelegation: () => connection.openSettings('delegation'), subscribeBrands },
       apiKeys: { request, subscribe: connection.subscribe, storage: createSecretStorageWatch({ request, subscribe: hostTransport.subscribe }),
@@ -407,13 +461,13 @@ export function createClientSettings(dependencies) {
         modelsOf: createRoutingModelsOf({ backends: () => agents().map(b => b.id), cwd: () => '', loadVocab: (bid, account, cwd) => loadVocab(bid, account, cwd, hostId),
           refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
         agents: () => agents().map(b => b.id), agentOf: id => agents().find(b => b.id === id) ?? null,
-        reloadAgents: () => null, openAccount: () => null, openConns: () => {}, workingDirectory: () => '',
+        reloadAgents: () => null, openAccount: openHostAccount, openConns: auth.openAgentConns, workingDirectory: () => '',
       },
       chatDefaults: {
         agents: () => agents().map(b => ({ id: b.id, label: b.label })),
         loadVocab: id => loadVocab(id, '', '', hostId),
         loadEfforts: ({ backend, model }) => request('efforts', { backend, account: '', model }),
-        showMenu, subscribe: connection.subscribe, openConns: () => {},
+        showMenu, subscribe: connection.subscribe, openConns: auth.openAgentConns,
       },
     };
     hostSourceCache.set(hostId, sources);
@@ -445,6 +499,18 @@ export function createClientSettings(dependencies) {
     onboarding, openMemorySettings, loginMemory, openSettings, preferencesEvent,
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
     startSettingsSources, startDesktopSources,
-    registerSettings, chooseSettingsHost, publishSettingsHosts,
+    registerSettings, chooseSettingsHost, publishSettingsHosts, hostSettingsEvent,
+    /** 入力欄の使用量のチップ（WSL の会話）が使う、そのホストのアカウントの名前・使用量の認可・設定の使用量のページ */
+    hostUsageScope(hostId) {
+      const setup = hostSetupOf(hostId);
+      return {
+        accountName: (backend, id) => {
+          const accounts = setup.choices.accountList(backend);
+          return id ? accounts.find(a => a.id === id)?.name : accounts.length ? t('conn.cliLogin') : '';
+        },
+        onUsageLogin: account => { void chooseSettingsHost(hostId).then(() => setup.choices.claudeAccounts.open({ usageLogin: account })); },
+        openSettings: () => { void chooseSettingsHost(hostId).then(() => settingsConnection.openSettings('setup', ['usage'])); },
+      };
+    },
   };
 }

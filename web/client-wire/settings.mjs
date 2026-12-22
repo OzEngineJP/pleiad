@@ -60,6 +60,8 @@ export function wireSettings() {
     hostAgents: app.hostAgents, hostConnections: app.hostConnections, prepareHost: (...args) => app.prepareHost(...args),
     settingsHosts: () => Object.entries(app.wslHosts?.hosts?.() ?? {}).map(([id, host]) => ({ id, name: host.name || id, usable: host.wslState !== 'needNode' })),
     hostFolders: hostId => [...new Set((app.side?.remoteRowsOf?.(hostId) ?? []).map(row => row.cwd).filter(Boolean))].map(value => ({ value })),
+    usageSourceOn: hostId => app.usageSourceOn?.(hostId) ?? null, forgetVocab: app.forgetVocab,
+    sys: (...args) => app.sys(...args), append: (...args) => app.append(...args),
   });
   ({ onboarding: app.onboarding } = app.clientSettings);
   ({ settingsConnection: app.settingsConnection, deviceSettings: app.deviceSettings, autoCompactionSettings: app.autoCompactionSettings } = app.clientSettings.startSettings());

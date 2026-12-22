@@ -175,7 +175,8 @@ export function wireSession() {
     openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
     scopeOf: hostId => {
       const source = app.usageSourceOn(hostId);
-      return source && source !== app.usageSource ? { source, getBackends: () => app.hostAgents?.listOn(hostId) ?? [] } : null;
+      return source && source !== app.usageSource
+        ? { source, getBackends: () => app.hostAgents?.listOn(hostId) ?? [], ...app.clientSettings?.hostUsageScope?.(hostId) } : null;
     },
   }));
   // i18n-dynamic: channels:side.botState.
