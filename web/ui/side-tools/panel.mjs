@@ -53,7 +53,7 @@ export function mountConversationSideTools({
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
-  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(currentSession()));
+  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(visibleSession()));
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;
@@ -115,7 +115,7 @@ export function mountConversationSideTools({
     if (child && sessionId === child.sessionId) {
       if (anchor && child.dialog.contains(anchor)) child.opener = anchor;
       if (mountedChild === child) return;
-      const owner = currentSession();
+      const owner = visibleSession();
       if (browser?.chrome.isOpen() && browser.chrome.sessionId === owner) parentBrowser = owner;
       mountedChild = child;
       preview.mount(child.dialog, child.slot);
@@ -139,7 +139,7 @@ export function mountConversationSideTools({
       const views = createBrowserViews(createRoot);
       let unify = null;
       const chrome = setupChromePanel({
-        ...browserOptions.chrome, session: currentSession, preview, windows, notify,
+        ...browserOptions.chrome, session: visibleSession, preview, windows, notify,
         // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
         operations: guardChromeOperations(operations.browser, () => unify?.chromeRelay ?? null),
         mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
@@ -151,7 +151,7 @@ export function mountConversationSideTools({
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
-        canReissueSession: id => id === currentSession() || id === child?.sessionId,
+        canReissueSession: id => id === visibleSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
         mountBrowserTreeFrame: views.mountBrowserTreeFrame,
         mountAddressSuggestions: views.mountAddressSuggestions,
@@ -161,7 +161,7 @@ export function mountConversationSideTools({
         mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
         mountDownloadRows: views.mountDownloadRows,
       });
-      const target = () => chrome.sessionId ?? currentSession();
+      const target = () => chrome.sessionId ?? visibleSession();
       const control = createChromeControlView({
         mountBanner: views.mountChromeControlBanner, mountRings: views.mountChromeTapRings,
         getName: () => browserOptions.unify?.agentName?.(target()) ?? '',
@@ -182,7 +182,7 @@ export function mountConversationSideTools({
       };
       const unsubscribe = [
         controlStore.onChange(id => {
-          if (id === currentSession() || id === chrome.sessionId) {
+          if (id === target() || id === chrome.sessionId) {
             paintControl();
             chrome.refresh();
             profile?.onStateChange();
@@ -209,7 +209,7 @@ export function mountConversationSideTools({
         control.dispose();
       } };
       paintControl();
-      unify.capsChanged(getCapabilities(currentSession()));
+      unify.capsChanged(getCapabilities(visibleSession()));
       if (environment) unify.envChanged(environment);
       for (const event of early.values()) deliver(event);
       early.clear();
@@ -494,7 +494,7 @@ export function mountConversationSideTools({
     close: (...args) => preview.close(...args),
     layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
-      const caps = getCapabilities(currentSession());
+      const caps = getCapabilities(visibleSession());
       configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
         ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
       browser?.unify.capsChanged(caps);

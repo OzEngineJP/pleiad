@@ -3,8 +3,8 @@
 import { JSDOM } from 'jsdom';
 
 /** 脇（#sidebar）だけがある空の画面を作る */
-export function makeEnv({ width = 1280, height = 800 } = {}) {
-  const dom = new JSDOM('<!doctype html><html><body><aside id="sidebar"></aside></body></html>', { pretendToBeVisual: true });
+export function makeEnv({ width = 1280, height = 800, url = 'about:blank' } = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><aside id="sidebar"></aside></body></html>', { pretendToBeVisual: true, url });
   const { window } = dom;
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
   Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });

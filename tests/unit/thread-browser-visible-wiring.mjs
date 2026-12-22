@@ -1,0 +1,179 @@
+// スレッドを見ているときの右パネルのブラウザー: 実物の mountConversationSideTools を通し、
+// state.current（Chats）と見ている会話（スレッドの bot）が別でも、開く会話が食い違わないこと。
+// web/ui/side-tools/panel.mjs は拡張子なしで TSX を読むので、loadReactView で束ねて実物を読む。
+import { createRoot } from 'react-dom/client';
+import { loadReactView } from '../lib/load-react-view.mjs';
+import { makeEnv } from '../lib/window-env.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+
+export const name = 'thread-browser-visible-wiring';
+export const title = 'スレッドの右パネルの配線: 閉じたパネルからページ・入口・窓から戻す、のどれでも bot の会話を開く（Chats を開かない）';
+
+const HOST = 'aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const HASH = 'd'.repeat(64);
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+async function until(check, limit = 100) {
+  for (let i = 0; i < limit; i++) {
+    const value = check();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  return check();
+}
+
+function linkStatus() {
+  return { show() {}, hide() {}, dispose() {} };
+}
+
+function installBrowserGlobals(window) {
+  const saved = new Map();
+  const put = (key, value) => {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  };
+  put('location', window.location);
+  put('navigator', window.navigator);
+  put('matchMedia', query => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
+  put('requestAnimationFrame', window.requestAnimationFrame.bind(window));
+  put('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  put('MutationObserver', window.MutationObserver);
+  put('Event', window.Event);
+  put('CustomEvent', window.CustomEvent);
+  put('MouseEvent', window.MouseEvent);
+  put('KeyboardEvent', window.KeyboardEvent);
+  put('AbortController', window.AbortController);
+  put('AbortSignal', window.AbortSignal);
+  put('addEventListener', window.addEventListener.bind(window));
+  put('removeEventListener', window.removeEventListener.bind(window));
+  put('getComputedStyle', window.getComputedStyle.bind(window));
+  put('innerWidth', window.innerWidth);
+  put('innerHeight', window.innerHeight);
+  for (const key of ['attachEvent', 'detachEvent']) {
+    if (!(key in window.HTMLElement.prototype)) Object.defineProperty(window.HTMLElement.prototype, key, { value: () => {}, configurable: true });
+  }
+  return () => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  };
+}
+
+function previewBridge(held = []) {
+  const bridge = {
+    sent: [], chromeRequest: null, receive: null,
+    open: async () => true,
+    chromeHeld: () => held,
+    chromeSync() {}, chromeDrop() {}, chromeSend(message) { this.sent.push(message); },
+    onChromeRequest(fn) { this.chromeRequest = fn; return () => {}; },
+    onReceive(fn) { this.receive = fn; return () => {}; },
+    onPanelHot() { return () => {}; }, onNotice() { return () => {}; }, onPageRequest() { return () => {}; },
+    pageReply() {}, panelStrip() {}, panelDrag() {}, panelDrop: async () => ({ accepted: false }),
+  };
+  return bridge;
+}
+
+export default async function (t) {
+  const { mountConversationSideTools } = await loadReactView(new URL('../../web/ui/side-tools/panel.mjs', import.meta.url));
+
+  function rig({ current = 'chat', held = [] } = {}) {
+    const env = makeEnv({ url: 'http://localhost/' });
+    document.body.append(document.createElement('main'));
+    const undoGlobals = installBrowserGlobals(env.window);
+    setOwnHostSource(() => HOST);
+    const bridge = previewBridge(held);
+    globalThis.plyDesktop = { previewWindows: bridge };
+    const requests = [];
+    const rows = [{ sessionId: 'thread-child', taskId: 'thread-task', windows: 1, title: 'thread child' }];
+    const panels = mountConversationSideTools({
+      createRoot, mountLinkStatus: linkStatus,
+      request: async (command, args) => {
+        requests.push({ command, args });
+        if (command === 'pageOpen') return { kind: 'viz', hash: args.hash, entry: args.entry, title: args.title, url: `http://f0123456789abcdef.localhost:23456/viz/${args.hash}/${args.entry}` };
+        if (command === 'resolvePath') return { path: args.path };
+        if (command === 'chromeNavigate') return { targetId: `nav-${requests.length}`, sessionId: args.sessionId };
+        if (command === 'browserScreencast') return { state: { sequence: 1, suspended: false } };
+        return {};
+      },
+      currentSession: () => current,
+      visibleSession: () => 'bot',
+      workingDirectory: () => '/w',
+      getContext: () => ({ sessionId: 'bot' }),
+      knownSession: () => true,
+      useFile: () => false, useText: () => {}, jump: () => false,
+      showMenu: () => {}, notify: () => {},
+      getCapabilities: () => ({ browserUnify: true }),
+      onLayout: () => {}, onMotion: () => {}, osActions: () => false,
+      fetchForSession: async () => new Response('', { status: 404 }),
+      hostOfSession: () => HOST,
+      browserOptions: {
+        banner: document.createElement('div'),
+        unify: {
+          conversations: () => rows,
+          waiting: () => false,
+          agentName: () => 'bot',
+        },
+      },
+      commentScopes: () => ({ bot: 'thread:channel/thread' }),
+    });
+    return {
+      panels, requests, rows, bridge, env,
+      input: () => document.querySelector('.bu-conv input'),
+      async dispose() {
+        panels.dispose();
+        await flush();
+        delete globalThis.plyDesktop;
+        setOwnHostSource(null);
+        undoGlobals();
+        env.restore();
+      },
+    };
+  }
+
+  const viz = () => ({ sessionId: 'bot', kind: 'viz', vizHash: HASH, entry: 'index.html', title: '集計' });
+
+  // 1. 閉じたパネルからページを開く: 欄と切替は bot（Chats の chat ではない）
+  {
+    const r = rig();
+    try {
+      await r.panels.openPage(viz());
+      await flush();
+      t.ok('閉じたパネルからページを開くと bot の会話が開く',
+        r.panels.isBrowserOpen('bot') && !r.panels.isBrowserOpen('chat'),
+        `bot=${r.panels.isBrowserOpen('bot')} chat=${r.panels.isBrowserOpen('chat')}`);
+      const input = r.input();
+      t.ok('会話の切替の「この会話」は bot を指す',
+        input?.value === 'この会話' && input?.title === 'bot',
+        JSON.stringify({ value: input?.value, title: input?.title }));
+    } finally { await r.dispose(); }
+  }
+
+  // 2. 入口（openEntry）: 窓のある bot を開く。チャット未選択でも bot を開く
+  for (const current of ['chat', null]) {
+    const r = rig({ current });
+    try {
+      r.panels.onEvent({ type: 'chromeWindow', sessionId: 'bot', windows: 1, windowIds: [7], currentWindowId: 7 });
+      await r.panels.openBrowser('bot');
+      await flush();
+      t.ok(`入口は bot の会話を開く（state.current=${current}）`,
+        r.panels.isBrowserOpen('bot') && !r.panels.isBrowserOpen('chat'),
+        `bot=${r.panels.isBrowserOpen('bot')} chat=${r.panels.isBrowserOpen('chat')}`);
+      t.ok(`入口で開いたあとの「この会話」も bot を指す（state.current=${current}）`,
+        r.input()?.title === 'bot', JSON.stringify({ value: r.input()?.value, title: r.input()?.title }));
+    } finally { await r.dispose(); }
+  }
+
+  // 3. プレビューの窓から右パネルへ戻す: パネルが閉じていても bot を開く。チャット未選択でも同じ
+  for (const current of ['chat', null]) {
+    const r = rig({ current, held: ['bot'] });
+    try {
+      await until(() => r.bridge.chromeRequest && r.bridge.receive);
+      r.panels.onEvent({ type: 'chromeWindow', sessionId: 'bot', windows: 1, windowIds: [7], currentWindowId: 7 });
+      r.bridge.receive({ url: '', title: '', sessionId: 'bot', kind: 'chrome' });
+      await flush(); await flush();
+      t.ok(`窓から右パネルへ戻すと bot の会話が開く（state.current=${current}）`,
+        r.panels.isBrowserOpen('bot') && !r.panels.isBrowserOpen('chat'),
+        `bot=${r.panels.isBrowserOpen('bot')} chat=${r.panels.isBrowserOpen('chat')}`);
+    } finally { await r.dispose(); }
+  }
+}

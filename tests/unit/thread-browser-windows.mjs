@@ -69,9 +69,15 @@ export default async function (t) {
     });
     await h.api.refreshTaskChromeWindows({ opening: true });
     h.visible = 'bot';
-    await h.api.refreshTaskChromeWindows({ opening: true });
+    const moving = h.api.refreshTaskChromeWindows({ opening: true });
+    t.ok('スレッドへ移った直後は、返事を待つ間もチャットの子を残さない', h.deps.chromeWindowRows.length === 0 && !h.api.taskChromeRows.has('chat-task'),
+      JSON.stringify(h.deps.chromeWindowRows));
+    await moving;
     t.ok('スレッドでは bot の会話の一覧を取り直す', h.calls.join(',') === 'chat,bot', h.calls.join(','));
     t.ok('並ぶのはスレッドの子だけで、チャットの子は残らない', h.deps.chromeWindowRows.length === 1 && h.deps.chromeWindowRows[0].sessionId === 'thread-child',
+      JSON.stringify(h.deps.chromeWindowRows));
+    await h.api.refreshTaskChromeWindows({ opening: true });
+    t.ok('同じ会話の取り直しでは、届いている子を空にしない', h.deps.chromeWindowRows.length === 1 && h.deps.chromeWindowRows[0].sessionId === 'thread-child',
       JSON.stringify(h.deps.chromeWindowRows));
     await h.api.openChildChromeWindow('thread-child');
     t.ok('委譲カードの「見る」は会話を移らず右パネルで子を映す', h.screens.join(',') === 'thread-child' && h.opened.length === 0,

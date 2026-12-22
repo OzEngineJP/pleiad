@@ -25,6 +25,18 @@ export function createConversationBrowserWindows(dependencies) {
   const handoffWaiting = id => [...state.waitingCards.values()].some(ev => ev.sessionId === id && ev.browserHandoff);
   /** browser.chromeWindows が返す、この会話の直接の子の窓を委譲カードに出す。 */
   const taskChromeRows = new Map();
+  let taskChromeOwner = null;
+
+  /** 一覧は持ち主の会話ごと。移った直後は前の会話の子を残さず、同じ会話の取り直しでは空にしない */
+  function changeTaskChromeOwner(sessionId) {
+    if (taskChromeOwner === sessionId) return;
+    taskChromeOwner = sessionId;
+    taskChromeRows.clear();
+    dependencies.chromeWindowRows = [];
+    dependencies.panels.conversationsChanged();
+    paintDelegateCards();
+    dependencies.browserEntry?.paint();
+  }
 
   /**
    * 「Chrome の窓を見る」: 今の会話の子なら、会話を移らずに右パネルで子の Chrome を映す（上の列の会話の題で親へ戻れる）。
@@ -62,6 +74,7 @@ export function createConversationBrowserWindows(dependencies) {
   async function refreshTaskChromeWindows({ opening = false } = {}) {
     const sessionId = visibleSession();
     const request = ++taskChromeRequest;
+    changeTaskChromeOwner(sessionId);
     if (!sessionId || runtime?.conversationOnly || (!opening && !dependencies.rightPane.isOpen() && !$('workDialog').open)) return;
     const rows = await conversationSupport.chromeWindows(sessionId).catch(() => []);
     if (request !== taskChromeRequest || visibleSession() !== sessionId) return;
