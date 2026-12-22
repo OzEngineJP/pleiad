@@ -4,6 +4,7 @@ import { isComposingKey } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Popover, type OverlayAnchor } from '../components/Popover';
+import { scopeLabel } from './scope-label';
 import './patterns.css';
 
 export type SettingScope = 'workspace' | 'account' | 'host' | 'folder';
@@ -44,12 +45,7 @@ export type ScopeHeaderBarProps = {
 };
 
 function defaultScopeLabel(scope: SettingScope, workspaceName?: string): string {
-  switch (scope) {
-    case 'workspace': return workspaceName || t('pattern.scope.workspace');
-    case 'account': return t('pattern.scope.account');
-    case 'host': return t('pattern.scope.host');
-    case 'folder': return t('pattern.scope.folder');
-  }
+  return scopeLabel(scope, workspaceName);
 }
 
 function FolderIcon() {

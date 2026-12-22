@@ -269,16 +269,15 @@ export function createConversationPanels(dependencies) {
    * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
    */
   function openContextPage(target) {
-    // 手元と同じに扱うホスト（WSL）の会話: このパネルの操作はそのホストへ送るが、設定の窓はこの PC（Windows）の設定なので開かない
+    // 手元と同じに扱うホスト（WSL）の会話: 設定するホストをそのホストにしてから開く（設定の左の列の上の切り替えと同じ）
     const host = hostOrOwnOrNull(dependencies.currentHostId?.());
-    if (host && !isOwnHost(host) && dependencies.fullAccessHost?.(host)) {
-      return dependencies.sideNote?.(t('sessionContext.wslSettings', { host: dependencies.hostName?.(host) || hostStartup?.capabilitiesFor?.(host)?.hostName || host }));
-    }
+    const wsl = host && !isOwnHost(host) && dependencies.fullAccessHost?.(host) ? host : '';
     // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
     // その PC の画面を開く口（設定 › リモートの「開く」）へ案内する
     if (remoteContextHost()) return openRemoteSettings();
     const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
-    return dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
+    const open = () => dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
+    return Promise.resolve(dependencies.chooseSettingsHost?.(wsl)).then(open);
   }
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {

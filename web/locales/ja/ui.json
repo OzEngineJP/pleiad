@@ -239,7 +239,8 @@
     "scopeTitle": {
       "account": "アカウントの{{name}}",
       "host": "この PC の{{name}}",
-      "folder": "フォルダーの{{name}}"
+      "folder": "フォルダーの{{name}}",
+      "otherHost": "{{host}} の{{name}}"
     },
     "plugins": {
       "noFolder": "設定するフォルダーがありません",
@@ -1582,7 +1583,6 @@
     }
   },
   "sessionContext": {
-    "wslSettings": "設定の画面はこの PC（Windows）の Pleiad のものです。{{host}} のスキル・MCP・フックは、このパネルで変えてください。",
     "connectors": {
       "group": "claude.ai のコネクター（{{name}}）",
       "off": "「{{name}}」ではオフです。",
@@ -3202,6 +3202,7 @@
       "readOnlyPage": "読み取り専用",
       "viewCode": "ソースを表示",
       "searchSettings": "設定を検索",
+      "settingsHost": "設定するホスト",
       "settingsAccountGroup": "アカウントとこの PC",
       "consumption": "使用状況と請求",
       "storage": "ストレージ",

@@ -56,6 +56,10 @@ export function wireSettings() {
     showMenu: app.showMenu, subscribeBrands: app.subscribeBrands, channelActions: app.channelActions, routingNames: app.routingNames, loadVocab: app.loadVocab, authListeners: app.authListeners, rowAgent: app.rowAgent,
     checkAuthNow: app.checkAuthNow, focusTargets: app.focusTargets, openPlusPage: () => app.openPlusPage(), labelOf: app.labelOf, reloadBackends: app.reloadBackends, plusBrowser: app.plusBrowser,
     openConversation: (...args) => app.openConversation(...args),
+    // 設定するホスト（同じ PC の WSL）。そのホストのエージェント・口・最近のフォルダー
+    hostAgents: app.hostAgents, hostConnections: app.hostConnections, prepareHost: (...args) => app.prepareHost(...args),
+    settingsHosts: () => Object.entries(app.wslHosts?.hosts?.() ?? {}).map(([id, host]) => ({ id, name: host.name || id, usable: host.wslState !== 'needNode' })),
+    hostFolders: hostId => [...new Set((app.side?.remoteRowsOf?.(hostId) ?? []).map(row => row.cwd).filter(Boolean))].map(value => ({ value })),
   });
   ({ onboarding: app.onboarding } = app.clientSettings);
   ({ settingsConnection: app.settingsConnection, deviceSettings: app.deviceSettings, autoCompactionSettings: app.autoCompactionSettings } = app.clientSettings.startSettings());

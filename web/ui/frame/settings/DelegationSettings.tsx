@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { scopeLabel } from '../../patterns/scope-label';
 import type { MouseEvent, ReactNode } from 'react';
 import { diffFromDefaults } from '../../../routing-patch.mjs';
 import { RoutingLevels as SharedRoutingLevels, type RoutingLevelsProps } from '../../channels/RoutingLevels';
@@ -350,7 +351,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const folderScope = scope === 'folder';
   const hostScope = scope === 'host';
   // 出どころの注記。値が今の範囲の層にあれば「この範囲で設定」、上の層から来ていれば「上の範囲から」、どこにも無ければ「既定値」
-  const scopeName = (name: string) => t(`pattern.scope.${name}`);
+  const scopeName = scopeLabel;
   // 項目ごとに重ねる設定なので、有効の行は「その項目をどの層が持つか」で出どころを見せる（項目の出どころが読めないときは設定全体の出どころ）
   const items = data?.scopeItems as Record<string, string> | null | undefined;
   const origin = (items?.enabled ?? data?.scopeSource) as string | undefined;

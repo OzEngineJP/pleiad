@@ -7,7 +7,7 @@ import { settingsGroups } from '../../frame-settings.mjs';
 import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden, settingsNavId, settingsNavPath } from './settings-categories';
 import type { AppRoute, FrameState, SettingsCategory, Translate } from './types';
 
-interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
+interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus' | 'settingsHost'> {
   translate: Translate;
   onNavigate: (route: AppRoute) => void;
   /** 本文で今読んでいる項目（下へ送ると変わる）。2 段目の行に印を付ける。無ければ開いている項目 */
@@ -33,7 +33,7 @@ const entryFirstSection = (settings: readonly { id: string; sections?: ReadonlyA
  * 設定の左の列。1 段目は分類、2 段目はその分類の項目。開いている分類だけ 2 段目を広げる（開いている分類を押すとたたむ）。
  * 検索すると、名前が合う項目のある分類をすべて広げ、合わない項目と分類を隠す。
  */
-export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange, workspaceName }: Props) {
+export function SettingsNavigation({ route, settings, plus, settingsHost, translate: t, onNavigate, current, onJump, narrow, onListChange, workspaceName }: Props) {
   const [query, setQuery] = useState('');
   const [collapsedFor, setCollapsedFor] = useState<SettingsCategory>();
   const nav = useRef<HTMLElement>(null);
@@ -133,6 +133,14 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
     </div>;
   };
   return <nav className="settings-menu" id="settingsNav" ref={nav} aria-label={t('app.settings')}>
+    {/* 設定を書く先のホスト（同じ PC の WSL があるときだけ）。選んだホストで変えられる項目だけが下に並ぶ */}
+    {settingsHost && settingsHost.hosts.length > 1 && <div className="seg settings-host-seg" role="group" aria-label={t('app.frame.settingsHost')}>
+      {settingsHost.hosts.map(host => {
+        const selected = host.id === settingsHost.current;
+        return <Button key={host.id} className={selected ? 'btn on' : 'btn'} aria-pressed={selected}
+          onClick={() => { if (!selected) settingsHost.choose(host.id); }}>{host.name}</Button>;
+      })}
+    </div>}
     <label className="settings-search"><SearchIcon />
       <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />

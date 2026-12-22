@@ -2,6 +2,7 @@ import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Switch } from '../components/Switch';
+import { scopeLabel } from './scope-label';
 import './patterns.css';
 
 export type SettingSource =
@@ -100,8 +101,7 @@ export function scopedReset<S extends string>({ changed, scope, scopes, onReset,
   const parent = parentScopeOf(scope, scopes);
   return {
     onReset,
-    // i18n-dynamic: pattern.scope.
-    ...(parent ? { targetScope: parentName ?? t(`pattern.scope.${parent}`) } : {}),
+    ...(parent ? { targetScope: parentName ?? scopeLabel(parent) } : {}),
     ...(targetValue ? { targetValue } : {}),
     ...(disabled ? { disabled } : {}),
     ...(name ? { name } : {}),

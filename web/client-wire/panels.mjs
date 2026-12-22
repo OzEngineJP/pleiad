@@ -63,6 +63,7 @@ export function wirePanels() {
   app.conversationPanels = createConversationPanels({
     fullAccessListed: id => Boolean(fullAccessRow(id)), fullAccessRow: () => fullAccessRow(),
     fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)), hostName: id => app.wslHosts?.hosts?.()?.[id]?.name ?? '', sideNote: (...args) => app.sideNote(...args),
+    chooseSettingsHost: hostId => app.clientSettings?.chooseSettingsHost?.(hostId),
     isRunningHere: () => app.isRunningHere(),
     sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
     get channelsUi() { return app.channelsUi; }, $: app.$,

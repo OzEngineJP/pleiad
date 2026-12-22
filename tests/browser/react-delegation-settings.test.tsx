@@ -2,14 +2,16 @@
 // 設定 › 委譲の画面（React の本文）の網羅。範囲の帯・思考の強さ・並べ替え・候補と警告・判断モデル・読み込み・キーの選択・つなぎ込み。
 // 共有の DOM 部品（候補の一覧・並べ替え・思考の強さの選択）も、画面に載せた形のまま確かめる。
 // 辞書は読み込まれない試験の環境なので、文言はキーのまま出る。
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { createDelegationPageOperations } from '../../web/ui/data/delegation-page-settings.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
-import { mountAppFrame, registerDesktopSettings } from '../../web/ui/entry';
+import { mountAppFrame, registerDesktopSettings, setSettingsHost } from '../../web/ui/entry';
+import { scopeLabel } from '../../web/ui/patterns/scope-label';
+import { SettingsNavigation } from '../../web/ui/frame/SettingsNavigation';
 import { applyPatch } from '../../web/routing-patch.mjs';
 import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 
@@ -686,4 +688,31 @@ test('registering without a scope source leaves the frame without one', async ()
   const delegation = { operations: createDelegationPageOperations({ request: server.request, subscribe: () => () => {} }) };
   registerDesktopSettings({ delegation: delegation as any } as any);
   expect(store.getState().frame.settingsScope).toBeUndefined();
+});
+
+test('another host registers only its own settings, hides the rest, and names the host scope after it (WSL)', async () => {
+  const store = mountFrame();
+  const server = createServer();
+  const delegation = { operations: createDelegationPageOperations({ request: server.request, subscribe: () => () => {} }) };
+  const scope = { invoke: vi.fn(async () => ({ value: {} })) };
+  const remove = registerDesktopSettings({ delegation: delegation as any, scope } as any, { only: true });
+  const settings = store.getState().frame.settings;
+  expect(settings.find(item => item.id === 'delegation')?.visible).not.toBe(false);
+  // 口の無い固定の行（見た目・通知・ホストと端末…）は隠した項目として登録される
+  for (const id of ['appearance', 'notify', 'remote', 'updates', 'setup']) expect(settings.find(item => item.id === id)?.visible).toBe(false);
+  remove();
+  expect(store.getState().frame.settings).toEqual([]);
+  expect(store.getState().frame.settingsScope).toBeUndefined();
+
+  const choose = vi.fn();
+  setSettingsHost({ hosts: [{ id: '', name: 'This PC' }, { id: 'wsl', name: 'Ubuntu' }], current: 'wsl', choose });
+  expect(scopeLabel('host')).toBe('Ubuntu');
+  const view = render(<SettingsNavigation route={{ area: 'settings', path: ['delegation'] }} settings={[]} plus={{ available: false, connected: false, email: '', operator: false }}
+    settingsHost={store.getState().frame.settingsHost} translate={t as any} onNavigate={vi.fn()} />);
+  const nav = within(view.container);
+  expect(nav.getByRole('button', { name: 'Ubuntu' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(nav.getByRole('button', { name: 'This PC' }));
+  expect(choose).toHaveBeenCalledWith('');
+  setSettingsHost(undefined);
+  expect(scopeLabel('host')).not.toBe('Ubuntu');
 });

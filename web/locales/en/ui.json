@@ -242,7 +242,8 @@
     "scopeTitle": {
       "account": "{{name}} · Account",
       "host": "{{name}} · This PC",
-      "folder": "{{name}} · Folder"
+      "folder": "{{name}} · Folder",
+      "otherHost": "{{name}} · {{host}}"
     },
     "plugins": {
       "noFolder": "There is no folder to set up",
@@ -1602,7 +1603,6 @@
     }
   },
   "sessionContext": {
-    "wslSettings": "The Settings window is for Pleiad on this PC (Windows). Change {{host}}'s skills, MCP servers and hooks in this panel.",
     "connectors": {
       "group": "claude.ai connectors ({{name}})",
       "off": "Off for \"{{name}}\".",
@@ -3268,6 +3268,7 @@
       "readOnlyPage": "Read only",
       "viewCode": "View source",
       "searchSettings": "Search settings",
+      "settingsHost": "Host to configure",
       "settingsAccountGroup": "Account and this PC",
       "consumption": "Usage and billing",
       "storage": "Storage",

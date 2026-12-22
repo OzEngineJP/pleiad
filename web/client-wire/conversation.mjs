@@ -179,7 +179,7 @@ export function wireConversation() {
   // WSL のディストロ（Windows のデスクトップ版の本体の窓だけ）。running のホストの一覧に足す（web/wsl-hosts.mjs）
   app.wslHosts = createWslHostList({ bridge: remoteBridge(window) ? null : desktopBridge(window)?.wsl ?? null,
     // 起動の段階・失敗が変わったら、作業場所のチップとフォルダーの欄（wslWait）も描き直す
-    onChange: () => { app.status?.refreshExtraHosts?.(); app.syncWslNotice?.(); app.controls?.paint?.(); } });
+    onChange: () => { app.status?.refreshExtraHosts?.(); app.syncWslNotice?.(); app.controls?.paint?.(); app.clientSettings?.publishSettingsHosts?.(); } });
   app.status = createClientWorkStatus({
     extraHosts: () => app.wslHosts.hosts(),
     get $() { return app.$; },

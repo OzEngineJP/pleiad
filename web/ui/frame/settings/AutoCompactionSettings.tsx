@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { scopeLabel } from '../../patterns/scope-label';
 import type { createAutoCompactionSettings } from '../../data/auto-compaction-settings.mjs';
 import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
 import { useSettingScope } from '../settings-scope';
@@ -44,7 +45,7 @@ export function AutoCompactionSettings({ source, t }: {
 
   if (!scope) return null;
   const host = scope.scope === 'host';
-  const scopeName = (layer: string) => t(`pattern.scope.${layer}`);
+  const scopeName = scopeLabel;
   const sourceOf = (item: string): SettingSource => {
     const layer = read?.items[item];
     if (!layer || layer === 'default') return { kind: 'default' };
