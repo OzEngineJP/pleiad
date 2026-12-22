@@ -95,6 +95,21 @@ export default async function (t) {
     t.ok('ほかの失敗は wsl-start-failed', late.reason === 'wsl-start-failed');
   }
 
+  // 起きている WSL のサーバーの口を、この PC のサーバーへ渡す（右の欄のページの中継）
+  {
+    const hosts = fakeHosts([{ name: 'Debian', hostId: ID_B, awake: false, running: false }]);
+    const sent = [];
+    const c = createWslConnections({ hosts, onTargets: list => sent.push(list) });
+    await c.list();
+    t.ok('起きているサーバーが無いうちは渡さない', sent.length === 0);
+    await c.open(ID_B, { wake: true });
+    t.ok('起きたら、そのホストの口（127.0.0.1 の origin とトークン）を渡す', sent.length === 1 && sent[0].length === 1
+      && sent[0][0].hostId === ID_B && sent[0][0].origin === 'http://127.0.0.1:7531' && sent[0][0].token === 'f'.repeat(32), JSON.stringify(sent));
+    t.ok('今の口は読み直せる（サーバーが立ち直したときに渡し直す）', c.targets().length === 1);
+    await c.stop('Debian');
+    t.ok('止めたら空の一覧を渡す', sent.length === 2 && sent[1].length === 0);
+  }
+
   // 中のサーバーが前から別のホスト ID を持っていた
   {
     const hosts = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: false, running: false }]);

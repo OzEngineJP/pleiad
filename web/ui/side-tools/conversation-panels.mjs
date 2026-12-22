@@ -63,6 +63,8 @@ export function createConversationPanels(dependencies) {
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
     hostOfSession,
+    // 同じ PC の WSL の会話のページは、この画面のサーバーが中継して開く
+    pageHost: hostId => Boolean(dependencies.fullAccessHost?.(hostId)),
     getCapabilities: id => {
       const hostId = hostOfSession(id);
       const host = hostOrOwnOrNull(hostId);

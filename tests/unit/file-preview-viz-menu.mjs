@@ -139,6 +139,9 @@ export default async function (t) {
     t.ok('saved: 「題をコピー」が出る', items(saved).some(item => item.label === tr('tabs:display.copyTitle')), labels(saved));
     t.ok('saved: どの項目にも絵が付く', saved.length > 0 && drawn(saved), labels(saved));
 
+    const other = 'o'.repeat(26);
+    t.ok('ほかのホストの会話はページを開かない', pageCapsForHost({ pages: true }, other).pages === false);
+    t.ok('同じ PC の WSL（中継できるホスト）の会話は、手元と同じにページを開く', pageCapsForHost({ pages: true }, other, id => id === other).pages === true);
     preview.configureBrowserUnify({
       caps: id => pageCapsForHost({ pages: true }, hostOfSession(id)), connected: () => true,
       openTab: (...args) => pageTabs.push(args),

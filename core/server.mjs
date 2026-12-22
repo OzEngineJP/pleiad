@@ -257,6 +257,7 @@ import { createScreencastHub, screencastCommand } from './browser-screencast.mjs
 import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
 import { chromeHomes, readLastUsedProfile } from './chrome/locate.mjs';
+import { createWslPageForward } from './wsl-page-forward.mjs';
 import { parentPortChromeOs } from './chrome/os.mjs';
 import { createChromeRelay } from './chrome/relay.mjs';
 import { createChromeHandoffs, handoffTitleLine } from './chrome/handoff.mjs';
@@ -3924,6 +3925,8 @@ async function savedVizSource(sessionId, hash, entry) {
 }
 pageRequests = createPageRequests({ relay: chromeRelay ?? null, store, fileAccessFor, fileRoots, resolveSessionFile, log: pagesLog });
 void pageRequests.env({ lang: locale.lang });
+// 同じ PC の WSL のホストの会話のページを WSL のサーバーへ回す口（core/wsl-page-forward.mjs）。宛先はデスクトップの main だけが渡す
+const wslPages = createWslPageForward({ hasSession: id => Boolean(store.peek(id)), log: line => pagesLog(line) });
 const pagesRoutes = createPagesRoutes({ staticBuild, ops: (caller, id, input) => opsRegistry.invoke(caller, id, input, opsDeps()),
   store, fileRoots, fileAccessFor, resolveSessionFile, htmlKeys, secret: pageSecrets.key, watch: pageWatch, ports: () => pagePorts, log: pagesLog, env: () => pageRequests.envOf(),
   recentFiles: async sessionId => recentFilesOf(await pageTranscript(sessionId)),
@@ -4270,6 +4273,11 @@ handleRequest = async (req, res) => {
       const step = /\/(file|env|preview|raw)$/.exec(url.pathname)?.[1];
       const started = performance.now();
       if (step) res.once('finish', () => slowLog.recordPanelReturn(returnId, step, requestAt, started));
+    }
+    // 手元に無い会話のページは、それを持つ WSL のサーバーへ（画面のオリジンのまま開く。ブラウザー版の口からは回さない）
+    if (!browserScope) {
+      try { if (await wslPages.handle(req, res, url)) return; }
+      catch (error) { pagesLog(`wsl forward failed: ${String(error?.message ?? error)}`); }
     }
     try { return await pagesRoutes.handle(req, res, { url, via: 'main', browserScope:!!browserScope }); }
     catch (error) { pagesLog(`request failed: ${String(error?.message ?? error)}`); return sendStatus(req, res, 500, 'internal error'); }
@@ -16678,6 +16686,8 @@ async function readOnboarding() {
 }
 
 mainPort.on("message", async ({ data }) => {
+  // 起きている WSL のサーバーの口（desktop/wsl-connections.cjs）。右の欄のページを中継する宛先
+  if (data?.type === 'wsl-page-targets') wslPages.setTargets(data.targets);
   if (data?.type === 'chrome-pill-snapshot') {
     for (const state of chromeControl?.snapshot() ?? []) void sendChromePillState(state);
   }

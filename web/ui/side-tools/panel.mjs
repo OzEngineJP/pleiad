@@ -23,7 +23,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
-  commentScopes = null,
+  commentScopes = null, pageHost = () => false,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -94,9 +94,10 @@ export function mountConversationSideTools({
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
-  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
-  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
-  const pagesFor = id => !isOtherHost(hostOfSession(id));
+  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす。
+  // 同じ PC の WSL（pageHost）は、この画面のサーバーが WSL のサーバーへ中継するので、手元と同じに開く（core/wsl-page-forward.mjs）
+  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id), pageHost);
+  const pagesFor = id => !isOtherHost(hostOfSession(id)) || pageHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
 
   function asyncBrowserFor(element) {

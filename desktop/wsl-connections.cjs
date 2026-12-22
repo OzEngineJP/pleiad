@@ -18,10 +18,19 @@ const failOf = e => ({ ok: false, code: e?.code ?? 'error', message: String(e?.m
  *   notify() 一覧が変わった（本体の窓へ pleiad:wsl-hosts-changed を送る）
  *   log      1 行の文字列
  */
-function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = Date.now }) {
+function createWslConnections({ hosts, notify = () => {}, onTargets = () => {}, log = () => {}, now = Date.now }) {
   let rows = [];                       // 最後に読んだ一覧（desktop/wsl.cjs の listDistros の行）
   const nodeChecks = new Map();        // distro -> { at, node, nodeOk }
   const live = new Map();              // hostId -> { distro, origin, token }
+  // 起きている WSL のサーバーの口が変わったら、この PC のサーバーへ渡す（右の欄のページの中継。core/wsl-page-forward.mjs）
+  let sentTargets = '[]';
+  const targets = () => [...live].map(([hostId, entry]) => ({ hostId, origin: entry.origin, token: entry.token }));
+  function publishTargets() {
+    const next = JSON.stringify(targets());
+    if (next === sentTargets) return;
+    sentTargets = next;
+    onTargets(targets());
+  }
   const starting = new Map();          // distro -> { promise, phase }
   const failures = new Map();          // hostId -> code（最後の起こしの失敗。次に起こし始めたら消す）
   let listing = null;
@@ -57,6 +66,7 @@ function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = 
         if (row.awake === false || (row.awake === true && !row.running && !starting.has(row.name))) live.delete(row.hostId);
       }
       rows = next;
+      publishTargets();
       return rows.map(publicRow);
     })().finally(() => { listing = null; });
     return listing;
@@ -76,6 +86,7 @@ function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = 
       try {
         const started = await hosts.start(row.name, { onPhase: phase => { entry.phase = phase; notify(); } });
         live.set(started.hostId, { distro: row.name, origin: started.origin, token: started.token });
+        publishTargets();
         nodeChecks.set(row.name, { at: now(), node: null, nodeOk: true });
         if (started.hostId !== row.hostId) {
           // 中のサーバーが前から別のホスト ID を持っていた（WSL で Pleiad を使っていた）。一覧をその ID で出し直す
@@ -129,7 +140,7 @@ function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = 
     async stop(distro) {
       const row = rows.find(r => r.name === distro);
       const result = await hosts.stop(distro);
-      if (row) live.delete(row.hostId);
+      if (row) { live.delete(row.hostId); publishTargets(); }
       rows = rows.map(r => r.name === distro ? { ...r, running: false } : r);
       notify();
       return { ok: true, ...result };
@@ -137,13 +148,15 @@ function createWslConnections({ hosts, notify = () => {}, log = () => {}, now = 
     async remove(distro) {
       const row = rows.find(r => r.name === distro);
       const result = await hosts.remove(distro);
-      if (row) live.delete(row.hostId);
+      if (row) { live.delete(row.hostId); publishTargets(); }
       rows = rows.map(r => r.name === distro ? { ...r, running: false, installed: false } : r);
       notify();
       return { ok: true, ...result };
     },
     /** 今の一覧（読み直さない） */
     rows: () => rows.map(publicRow),
+    /** 起きている WSL のサーバーの口（この PC のサーバーが立ち直したときに渡し直す） */
+    targets,
   };
 }
 
@@ -168,7 +181,7 @@ function attachWslIpc({ ipcMain, trust, connections }) {
  * main の入口（Windows だけ呼ぶ）。配布版は resources\app の manifest から WSL ホストを作り、provider（desktop/remote-hosts.cjs へ渡した入れ物）に
  * 口を差し込む。開発版（manifest の無い木）と manifest が読めないときは、一覧に「使えない」を返す（ホストに出さない）。
  */
-function attachWslHosts({ app, ipcMain, trust, safeStorage, provider, notify = () => {}, desktopLog = null, log = () => {} }) {
+function attachWslHosts({ app, ipcMain, trust, safeStorage, provider, notify = () => {}, onTargets = () => {}, desktopLog = null, log = () => {} }) {
   const unavailable = () => { ipcMain.handle('pleiad:wsl-hosts', () => ({ ok: false, code: 'wsl-unavailable' })); };
   if (!app.isPackaged) { unavailable(); return Promise.resolve(null); }
   const path = require('node:path');
@@ -183,7 +196,7 @@ function attachWslHosts({ app, ipcMain, trust, safeStorage, provider, notify = (
       cipher: safeStorageCipher({ safeStorage, platform: process.platform }),
       log: line => desktopLog?.info(line),
     });
-    const connections = createWslConnections({ hosts, notify, log: line => desktopLog?.info(line) });
+    const connections = createWslConnections({ hosts, notify, onTargets, log: line => desktopLog?.info(line) });
     attachWslIpc({ ipcMain, trust, connections });
     provider.use(connections);
     return connections;
