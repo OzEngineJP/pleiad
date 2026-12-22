@@ -4,6 +4,9 @@
 //   - 選択の道具で枠の上の Ctrl+ホイールは、紙ごと拡大する
 //   - 書き込みのある紙は、面が狭くなっても書いたときの幅で組み、縮めて全体を表示する
 //   - 窓に合わせて伸びる作り（100vh）は、伸ばし続けず面の大きさの紙に落とす
+//   - HTML の紙は面の幅いっぱい（上限 900px をかけない）: 幅 1,200px の図が横スクロールなしで見え、窓の幅に追従する
+//   - 狭い面でも紙は面に収まり、書き込みのある紙は書いたときの幅のまま
+//   - 窓の幅を変えても、折り返す文章の HTML が測り直しで振動せず data-paper="content" のまま
 // 実行: node tests/browser/html-paper.mjs（先に npm run build:web）。SHOTS=<フォルダー> を付けると画面を撮る
 import '../lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
@@ -54,11 +57,13 @@ const screenHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body
 const innerHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="scroller" style="height:180px;overflow-y:auto;background:#eef"><div style="height:700px;padding:24px;box-sizing:border-box">中でスクロールする所</div></div><section style="height:900px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
 const hugeHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${Array.from({ length:27 }, (_, index) => section(index % 2 ? '#dde4ff' : '#ffe7d6', `長いページ ${index + 1}`)).join('')}</body></html>`;
 const rtlHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="rtl" dir="rtl" style="width:340px;height:170px;overflow-x:auto;background:#eef"><div style="width:1000px;height:100%;padding:24px;box-sizing:border-box">右から左に並ぶ中身</div></div><section style="height:900px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
+const wideHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="scroller" style="overflow-x:auto;background:#eef;padding:24px;box-sizing:border-box"><div id="figure" style="width:1200px;height:600px;background:#dde4ff;box-sizing:border-box;padding:24px"><h2>幅 1,200px の図</h2></div></div><section style="height:400px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
+const flowHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:24px;box-sizing:border-box;font-size:15px;line-height:1.75}</style></head><body>${Array.from({ length:80 }, (_, index) => `<p>段落 ${index + 1}: 幅に合わせて折り返す日本語の文章を並べる。${'あいうえおかきくけこまみむめもやゆよらりるれろ'.repeat(3)}</p>`).join('')}</body></html>`;
 
 let main, isolated, browser;
 try {
   const bundles = {};
-  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml], ['inner.html', innerHtml], ['huge.html', hugeHtml], ['rtl.html', rtlHtml]]) {
+  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml], ['inner.html', innerHtml], ['huge.html', hugeHtml], ['rtl.html', rtlHtml], ['wide.html', wideHtml], ['flow.html', flowHtml]]) {
     const entry = path.join(work, name);
     await fs.writeFile(entry, html);
     bundles[name] = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
@@ -85,6 +90,10 @@ window.open3 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name,
 window.open4 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['huge.html'].hash)}, entry: 'huge.html' } },
   openPreview() {}, defaultAppAllowed: async () => false });
 window.open5 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['rtl.html'].hash)}, entry: 'rtl.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open6 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['wide.html'].hash)}, entry: 'wide.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open7 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['flow.html'].hash)}, entry: 'flow.html' } },
   openPreview() {}, defaultAppAllowed: async () => false });
 window.openText = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'md', text: '# 見出し\\n\\nselection target text for mouse dragging' },
   openPreview() {}, defaultAppAllowed: async () => false });
@@ -364,6 +373,149 @@ window.ready = true;
   }
   const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
   ok('マウスのドラッグは文書の文字を選ぶ', selectedText.includes('selection'), JSON.stringify({ selectionRect, selectedText }));
+
+  // ---- 9. HTML の紙は面の幅いっぱい（上限 900px をかけない）: 幅 1,200px の図が横スクロールなしで見える
+  await page.setViewportSize({ width: 2560, height: 1200 });
+  await load('light');
+  await page.evaluate(() => window.open6('wide-a'));
+  const wideFrame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  // 最大化は頭（名前の所）のダブルクリック
+  const toggleMax = async () => {
+    await page.locator('.pv-modal .pv-head .pv-id').dblclick();
+    await page.waitForTimeout(700);
+  };
+  const paperState = () => page.evaluate(() => {
+    const stage = document.querySelector('.pv-modal .pv-stage');
+    const node = document.querySelector('.pv-modal iframe.visualize-frame');
+    const world = document.querySelector('.pv-modal .pv-world');
+    return { stage: stage.clientWidth, width: node.offsetWidth, height: node.offsetHeight,
+      avail: parseFloat(getComputedStyle(world).getPropertyValue('--pv-avail')), paper: node.dataset.paper, inline: node.style.height };
+  });
+  const figureState = async () => {
+    const handle = await wideFrame.elementHandle();
+    return (await handle.contentFrame()).evaluate(() => {
+      const scroller = document.querySelector('#scroller');
+      const figure = document.querySelector('#figure');
+      const sr = scroller.getBoundingClientRect();
+      const fr = figure.getBoundingClientRect();
+      return { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth, overflowX: getComputedStyle(scroller).overflowX,
+        figureWidth: fr.width, figureRight: fr.right, scrollerRight: sr.right };
+    });
+  };
+  await toggleMax();
+  const wide2560 = await paperState();
+  ok('広い面（2560px）で HTML の紙は面の幅いっぱい（上限 900px をかけない）',
+    Math.abs(wide2560.width - wide2560.avail) <= 1 && Math.abs(wide2560.width - (wide2560.stage - 48)) <= 1 && wide2560.width > 900,
+    JSON.stringify(wide2560));
+  const fig2560 = await figureState();
+  ok('広い面で幅 1,200px の図は横スクロールなしで全部見える',
+    fig2560.figureWidth >= 1200 && fig2560.scrollWidth <= fig2560.clientWidth + 1 && fig2560.figureRight <= fig2560.scrollerRight + 1,
+    JSON.stringify(fig2560));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-2560-wide.png') });
+
+  // 窓の幅を変えると紙も付いてくる（1920px）
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.waitForTimeout(700);
+  const wide1920 = await paperState();
+  const fig1920 = await figureState();
+  ok('窓の幅を 1920px に変えると紙の幅も追従する（面の幅いっぱい）',
+    Math.abs(wide1920.width - wide1920.avail) <= 1 && Math.abs(wide1920.width - (wide1920.stage - 48)) <= 1 && wide1920.width < wide2560.width,
+    JSON.stringify({ wide1920, wide2560 }));
+  ok('1920px でも幅 1,200px の図は横スクロールなしで全部見える',
+    fig1920.scrollWidth <= fig1920.clientWidth + 1 && fig1920.figureRight <= fig1920.scrollerRight + 1,
+    JSON.stringify(fig1920));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1920-wide.png') });
+
+  // 狭い面: 右パネル相当（最大化を外した窓）とスマホ（360px）でも面の幅に収まる
+  await page.setViewportSize({ width: 760, height: 800 });
+  await page.waitForTimeout(400);
+  await toggleMax();
+  const narrow760 = await paperState();
+  ok('狭い面（760px・最大化を外した窓）でも紙は面の幅に収まる',
+    narrow760.width <= narrow760.stage && Math.abs(narrow760.width - narrow760.avail) <= 1 && narrow760.width < 760,
+    JSON.stringify(narrow760));
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.waitForTimeout(700);
+  const narrow360 = await paperState();
+  ok('スマホの幅（360px）でも紙は面の幅に収まる',
+    narrow360.width <= narrow360.stage && Math.abs(narrow360.width - narrow360.avail) <= 1 && narrow360.width <= 360,
+    JSON.stringify(narrow360));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-360-wide.png') });
+
+  // 書き込みをした後に窓の幅を変えても、紙は書いたときの幅のまま（書き込みは中身からずれない）
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.waitForTimeout(500);
+  await toggleMax();
+  const wideStage = page.locator('.pv-modal .pv-stage');
+  await wideStage.evaluate(node => node.focus());
+  await page.keyboard.press('r');
+  const wideBox = await wideStage.boundingBox();
+  await page.mouse.move(wideBox.x + 200, wideBox.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(wideBox.x + 420, wideBox.y + 230, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector('.pv-modal .pv-ink rect.over');
+  await page.waitForTimeout(700);
+  const written = await paperState();
+  const inkAlign = () => page.evaluate(() => {
+    const frame = document.querySelector('.pv-modal iframe.visualize-frame').getBoundingClientRect();
+    const rect = document.querySelector('.pv-modal .pv-ink rect.over').getBoundingClientRect();
+    return { x: (rect.left - frame.left) / frame.width, y: (rect.top - frame.top) / frame.width };
+  });
+  const inkBefore = await inkAlign();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(700);
+  const afterNarrow = await paperState();
+  const inkAfter = await inkAlign();
+  ok('書き込みの後に窓を狭めても、紙は書いたときの幅のまま（書いたときの幅で組む）',
+    Math.abs(afterNarrow.width - written.width) <= 1 && afterNarrow.width > afterNarrow.avail,
+    JSON.stringify({ written, afterNarrow }));
+  ok('窓を狭めても、書き込みは中身からずれない',
+    Math.abs(inkAfter.x - inkBefore.x) < 0.005 && Math.abs(inkAfter.y - inkBefore.y) < 0.005,
+    JSON.stringify({ inkBefore, inkAfter }));
+
+  // 100vh の作りは、広い面でも伸ばし続けず面の大きさの紙に落ちる
+  await page.setViewportSize({ width: 2560, height: 1200 });
+  await load('light');
+  await page.evaluate(() => window.open2('screen-wide'));
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'screen', null, { timeout: 15000 });
+  await toggleMax();
+  const screenWide = await paperState();
+  await page.waitForTimeout(800);
+  const screenWideLater = await paperState();
+  ok('広い面でも 100vh の作りは伸ばし続けず、面の大きさの紙になる',
+    screenWide.paper === 'screen' && screenWide.height <= screenWide.stage && screenWide.height > 100
+      && Math.abs(screenWide.height - screenWideLater.height) <= 1 && screenWide.inline === '',
+    JSON.stringify({ screenWide, screenWideLater }));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-2560-screen.png') });
+
+  // 折り返す文章の HTML: 窓の幅を何度変えても、高さの測り直しが往復せず data-paper="content" のまま
+  await load('light');
+  await page.evaluate(() => window.open7('flow-a'));
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  await toggleMax();
+  await page.waitForTimeout(700);
+  const flowWide = await paperState();
+  await page.waitForTimeout(800);
+  const flowWideLater = await paperState();
+  ok('折り返す文章の HTML は、広い面で高さが揺れず data-paper="content" のまま',
+    flowWide.paper === 'content' && flowWideLater.paper === 'content'
+      && Math.abs(flowWide.height - flowWideLater.height) <= 1 && flowWide.height > 500,
+    JSON.stringify({ flowWide, flowWideLater }));
+  const flowSteps = [];
+  for (const width of [1920, 2560, 1280, 2560]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
+    await page.waitForTimeout(700);
+    const state = await paperState();
+    await page.waitForTimeout(600);
+    const later = await paperState();
+    flowSteps.push({ viewport: width, ...state, laterHeight: later.height, laterPaper: later.paper });
+  }
+  ok('窓の幅を何度変えても、折り返す文章の HTML は画面の紙に落ちず高さが収まる',
+    flowSteps.every(step => step.paper === 'content' && step.laterPaper === 'content'
+      && Math.abs(step.width - step.avail) <= 1 && Math.abs(step.height - step.laterHeight) <= 1 && step.height > 500),
+    JSON.stringify(flowSteps));
 
   ok('ページのエラーが出ない', errors.length === 0, errors.join(' / '));
 } catch (error) {
