@@ -5,7 +5,7 @@
 //   - web/sidebar-search.mjs: 止まった WSL は検索で問い合わせない
 //   - web/host-connection.mjs・web/host-router.mjs: 止まった WSL は送るときに起こす（クラウドの止まったまま読む口は使わない）
 //   - web/desktop-host-transport.mjs: ready の hostId が違うサーバーには付けない
-import { wslHostRows, mergeWslHosts, createWslHostList } from '../../web/wsl-hosts.mjs';
+import { wslHostRows, mergeWslHosts, createWslHostList, wslRowSnapshot } from '../../web/wsl-hosts.mjs';
 import { pickerHosts } from '../../web/workspace-hosts.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { searchHostList } from '../../web/sidebar-search.mjs';
@@ -190,5 +190,17 @@ export default async function (t) {
     t.ok('失敗の記録が無く止まっていれば「停止中」と起動のボタン', place.place().wslWait?.kind === 'stopped');
     place.wakeMain();
     t.ok('面を開いたとき（wakeMain）も、止まっていれば起こす', wakes === 2 && state === 'connecting');
+  }
+
+  // ---- 止まった WSL の会話の行の控え（脇から消えないように、最後に読めた行を端末に残す）
+  {
+    const store = new Map();
+    const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+    const snap = wslRowSnapshot(id => id === 'wsl1', storage);
+    snap.save('wsl1', [{ id: 'a', title: 'x' }]);
+    snap.save('pc1', [{ id: 'b' }]);
+    t.ok('WSL のホストの行だけ控え、読み戻せる', snap.load('wsl1')?.[0]?.id === 'a' && snap.load('pc1') === null && store.size === 1);
+    store.set('pleiad-wsl-rows:wsl1', '{broken');
+    t.ok('壊れた控えは無いものとして扱う', snap.load('wsl1') === null);
   }
 }

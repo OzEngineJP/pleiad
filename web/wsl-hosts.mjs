@@ -89,3 +89,24 @@ export function createWslHostList({ bridge = null, onChange = () => {}, setTimer
     },
   };
 }
+
+/** 止まった WSL の会話の行の控えの鍵（ホストごと。この端末の localStorage） */
+const ROW_SNAPSHOT_PREFIX = 'pleiad-wsl-rows:';
+
+/**
+ * 止まった WSL のディストロの会話の行の控え（web/remote-session-lists.mjs の snapshot）。止まったままでは一覧を読めないので、
+ * 最後に読めた行を出す（再起動の後も脇から消えない）。WSL のホストの分だけ書く
+ * @param {(hostId: string) => boolean} isWsl
+ */
+export function wslRowSnapshot(isWsl, storage = globalThis.localStorage) {
+  return {
+    load(hostId) {
+      if (!isWsl(hostId)) return null;
+      try { const rows = JSON.parse(storage?.getItem(ROW_SNAPSHOT_PREFIX + hostId) ?? 'null'); return Array.isArray(rows) ? rows : null; } catch { return null; }
+    },
+    save(hostId, rows) {
+      if (!isWsl(hostId)) return;
+      try { storage?.setItem(ROW_SNAPSHOT_PREFIX + hostId, JSON.stringify(rows)); } catch { /* 容量が無ければ控えない（止まっている間に出ないだけ） */ }
+    },
+  };
+}

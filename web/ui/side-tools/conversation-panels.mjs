@@ -85,7 +85,7 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      session: () => state.sessions.find(s => s.id === state.current) ?? dependencies.fullAccessRow?.() ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
@@ -269,6 +269,11 @@ export function createConversationPanels(dependencies) {
    * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
    */
   function openContextPage(target) {
+    // 手元と同じに扱うホスト（WSL）の会話: このパネルの操作はそのホストへ送るが、設定の窓はこの PC（Windows）の設定なので開かない
+    const host = hostOrOwnOrNull(dependencies.currentHostId?.());
+    if (host && !isOwnHost(host) && dependencies.fullAccessHost?.(host)) {
+      return dependencies.sideNote?.(t('sessionContext.wslSettings', { host: dependencies.hostName?.(host) || hostStartup?.capabilitiesFor?.(host)?.hostName || host }));
+    }
     // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
     // その PC の画面を開く口（設定 › リモートの「開く」）へ案内する
     if (remoteContextHost()) return openRemoteSettings();
@@ -278,7 +283,8 @@ export function createConversationPanels(dependencies) {
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {
     const hostId = hostOrOwnOrNull(dependencies.currentHostId?.());
-    if (!hostId || isOwnHost(hostId)) return null;
+    // 手元と同じに扱うホスト（WSL）は、スキル・フック・MCP のログインなどをこのパネルからそのホストへ書ける（panel.mjs がホストを添える）
+    if (!hostId || isOwnHost(hostId) || dependencies.fullAccessHost?.(hostId)) return null;
     return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
   }
   function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote'); }
@@ -294,7 +300,8 @@ export function createConversationPanels(dependencies) {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
     // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
-    const listed = state.sessions.some(x => x.id === state.current);
+    // 手元と同じに扱うホスト（WSL）の会話は、脇のそのホストの行に載っていれば出す
+    const listed = state.sessions.some(x => x.id === state.current) || Boolean(state.current && dependencies.fullAccessListed?.(state.current));
     updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 

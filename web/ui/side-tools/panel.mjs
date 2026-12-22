@@ -393,12 +393,25 @@ export function mountConversationSideTools({
     if (owner && active(owner)) void openBrowser(owner).catch(fail);
   }
 
+  /**
+   * 会話の詳細のパネルの操作を、開いている会話のホストへ宛てる。会話を持たない問い合わせ（設定・スキルの選び方・フック・MCP の
+   * ログイン）も、ほかのホスト（手元と同じに扱う WSL）の会話ならそのホストへ送る（手元の Windows の設定を読み書きしない）
+   */
+  function hostContextOperations() {
+    const withHost = (args = {}) => {
+      const host = hostOfSession(currentSession());
+      return isOtherHost(host) ? { ...args, hostId: host } : args;
+    };
+    return Object.fromEntries(Object.entries(operations.context).map(([name, fn]) => [name,
+      name === 'hookRequest' ? (command, args) => fn(command, withHost(args)) : args => fn(withHost(args))]));
+  }
+
   async function openContextPanel(anchor) {
     if (!contextOptions || signal.aborted) return;
     const generation = revision;
     contextLoad ??= import('../../session-context.mjs').then(({ setupSessionContext }) => {
       if (signal.aborted) return null;
-      contextPanel = setupSessionContext({ ...contextOptions, operations: operations.context, preview, signal });
+      contextPanel = setupSessionContext({ ...contextOptions, operations: hostContextOperations(), preview, signal });
       return contextPanel;
     }).catch(error => { contextLoad = null; throw error; });
     const panel = await contextLoad;

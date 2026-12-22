@@ -2536,6 +2536,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     /** 脇の一覧が持つ、ほかのホストの会話の行（無ければ null）。開いている会話の見出しの題など、読むだけの用 */
     remoteRow: (hostId, id) => (remoteStore.get(hostId) ?? []).find((r) => r.id === id) ?? null,
+    /** そのホストの脇の行（手元と同じに扱うホストのメニューが、親子・枝を引くのに使う） */
+    remoteRowsOf: (hostId) => remoteStore.get(hostId) ?? [],
     /** ほかのホストの会話を取ってよいかの材料（web/remote-session-lists.mjs の門）。一覧が見えていて検索中でないか・ホストの一覧・絞り込み */
     listView() {
       return {

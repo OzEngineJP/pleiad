@@ -1602,6 +1602,7 @@
     }
   },
   "sessionContext": {
+    "wslSettings": "The Settings window is for Pleiad on this PC (Windows). Change {{host}}'s skills, MCP servers and hooks in this panel.",
     "connectors": {
       "group": "claude.ai connectors ({{name}})",
       "off": "Off for \"{{name}}\".",

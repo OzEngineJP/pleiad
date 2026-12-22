@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { wslRowSnapshot } from '../wsl-hosts.mjs';
 import { remoteBridge } from '../shell-bridge.mjs';
 import { createSidebarActions, createSidebarViewport, mountRecentSearch, mountSidebarFilter } from '../generated/react.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
@@ -219,6 +220,8 @@ export function wireSession() {
     get groupMenu() { return app.groupMenu; }, get menus() { return app.menus; },
     get setGrouped() { return app.setGrouped; }, get joinGroup() { return app.joinGroup; },
     get moveGroup() { return app.moveGroup; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    get hostRowMenu() { return app.hostRowMenu; }, fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)),
+    hostRowSnapshot: wslRowSnapshot((id) => Boolean(app.wslHosts?.has?.(id))),
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
     get copy() { return app.copy; }, get workComposer() { return app.workComposer; },

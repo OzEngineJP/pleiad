@@ -3,7 +3,10 @@ import { threadOfRow, createSidebarThreads } from './sidebar-threads.mjs';
 import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
-import { createRemoteSessionLists } from './remote-session-lists.mjs';
+import { createRemoteSessionLists, REMOTE_LIST_MIN_INTERVAL_MS } from './remote-session-lists.mjs';
+
+/** 手元と同じに扱うホスト（同じ PC の WSL）の会話の一覧を取り直す最短の間隔 */
+const FULL_ACCESS_LIST_INTERVAL_MS = 5_000;
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
@@ -421,9 +424,15 @@ export function mountSessionSidebar(ports) {
       if (ports.currentHostId?.() === hostId) ports.syncTitleOnly?.();
     },
     onError: host => sideNote(host.name + ' — ' + t('app.noReply')),
+    // 同じ PC の WSL は手元と同じに扱う: 取り直しを短くし（送った会話がすぐ脇に出る）、止まっている間も最後の行を出す
+    intervalOf: hostId => (ports.fullAccessHost?.(hostId) ? FULL_ACCESS_LIST_INTERVAL_MS : REMOTE_LIST_MIN_INTERVAL_MS),
+    snapshot: ports.hostRowSnapshot ?? null,
   });
-  /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
-  const remoteRowMenu = (s, x, y) => ports.showSidebarMenu(x, y, [
+  /**
+   * ほかのホストの行の右クリック。手元と同じに扱うホスト（同じ PC の WSL）は手元の行と同じメニュー（そのホストへ宛てる）、
+   * ほかは読み取り系だけ（開く・作業場所と ID のコピー）
+   */
+  const remoteRowMenu = (s, x, y) => ports.fullAccessHost?.(s.hostId) && ports.hostRowMenu ? ports.hostRowMenu(s, x, y) : ports.showSidebarMenu(x, y, [
     { label: t('session.menu.open'), onClick: () => { ports.channelsUi.setTab('chats'); return ports.openFromSearch(s.id, null, s.hostId); } },
     ...(s.cwd ? [{ label: t('session.menu.copyCwd'), hint: s.cwd, hintTitle: s.cwd, onClick: () => ports.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) }] : []),
     { label: t('session.menu.copyId'), onClick: () => ports.copy(s.id, t('session.menu.idCopied'), t('session.menu.idCopyFailed')) },
@@ -541,6 +550,8 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
+    // 手元と同じに扱うホスト（WSL）の行のメニューが使う、そのホストへ宛てた同じ操作（web/sidebar-writes.mjs の hostRowMenu）
+    hostSidebarActions: hostId => createSidebarActions((command, args, options) => requestHost(command, { ...args, hostId }, options)),
     loadThreadIndex, renderSessions, remoteLists, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };

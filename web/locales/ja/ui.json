@@ -1582,6 +1582,7 @@
     }
   },
   "sessionContext": {
+    "wslSettings": "設定の画面はこの PC（Windows）の Pleiad のものです。{{host}} のスキル・MCP・フックは、このパネルで変えてください。",
     "connectors": {
       "group": "claude.ai のコネクター（{{name}}）",
       "off": "「{{name}}」ではオフです。",

@@ -14,6 +14,7 @@ import { createHostAgents } from '../host-agents.mjs';
 import { createConversationRepository } from '../repository-status.mjs';
 import { createConversationCompaction } from '../ui/side-tools/conversation-context.mjs';
 import { app } from '../client-app.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 import { agentLogo } from '../side.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
@@ -233,8 +234,13 @@ export function wireConversation() {
     get userMsg() { return app.userMsg; }, get userRaw() { return app.userRaw; }, voiceDelivery: app.voiceDelivery,
   }));
 
+  /** 開いている会話のホストのエージェントの能力（ほかのホストの会話は、そのホストの一覧から。手元の一覧に無いエージェントでも圧縮できる） */
+  app.currentCapsOf = bid => {
+    const host = app.hostRouter?.currentHostId;
+    return host && !isOwnHost(host) && app.hostAgents ? app.hostAgents.capsOn(host, bid) : app.capsOf(bid);
+  };
   app.conversationCompaction = createConversationCompaction({
-    state: app.state, capsOf: app.capsOf, selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
+    state: app.state, capsOf: bid => app.currentCapsOf(bid), selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
     get narrowView() { return app.narrowView; }, paintMoreEntry: app.paintMoreEntry, historyActions: app.historyActions, select: app.select, sys: (...args) => app.sys(...args),
     get onboarding() { return app.onboarding; },
   });

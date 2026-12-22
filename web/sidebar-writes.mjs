@@ -400,10 +400,55 @@ export function mountSidebarWrites(ports) {
   });
   const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
 
+  // 手元と同じに扱うホスト（同じ PC の WSL）の行のメニュー。手元の行と同じ項目を、そのホストへ宛てて出す（hostId を添えて送り、
+  // 書いたら脇のそのホストの行を読み直す）。手元の一覧の楽観的な書き換え・まとまり・接続先（手元の登録）は持たない
+  const hostMenus = new Map();
+  function hostMenusOf(hostId) {
+    if (hostMenus.has(hostId)) return hostMenus.get(hostId);
+    const actions = ports.createHostSidebarActions(hostId);
+    const refreshRows = () => ports.refreshHostRows(hostId);
+    const reason = e => e?.message ?? String(e);
+    const onHost = () => (ports.currentHostId?.() ?? null) === hostId;
+    const menu = createSidebarMenus({
+      side, sidebarActions: actions, sessions: () => ports.hostRows(hostId), statuses: () => sidebarWrites.visibleStatuses(),
+      writes: {
+        changeStatus: (s, status) => actions.setStatus({ sessionId: s.id, status, reasonKey: 'manual', alone: true }).then(refreshRows).catch(e => sideNote(t('session.statusFailed', { error: reason(e) }))),
+        deleteSessionRow: async (s, command = 'deleteUnsentSession') => {
+          try {
+            await actions.deleteSession(s.id, command);
+            drafts.discard(s.id);
+            if (onHost() && state.current === s.id) await ports.startNew?.({ keepDrawer: true, lazy: true });
+          } catch (e) { sideNote(t('pending.failed', { reason: reason(e) })); }
+          await refreshRows();
+        },
+        groupItems: () => [], ungroupFamily() {}, moveGroup() {}, changeStatusName() {},
+      },
+      currentId: () => (onHost() ? state.current : null), showGitEntry: () => narrowView.matches && !phoneView.matches,
+      gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
+      patch: () => {}, paintSidebar: () => {}, refresh: refreshRows, showMenu, sideNote, t,
+      openConversation: id => ports.openOnHost(id, hostId),
+      // 開いている会話は見出しの題の保存（題の欄と同じ待ち・失敗の出し方）、ほかはそのホストへ直接
+      commitTitle: (id, title) => (onHost() && state.current === id ? ports.commitTitle(id, title, 'menu')
+        : ports.requestHost('setTitle', { sessionId: id, title, reasonKey: 'menu', hostId }).catch(e => sideNote(t('session.titleFailed', { error: reason(e) }))))
+        .then(refreshRows),
+      capsOf: bid => ports.capsOn(hostId, bid), labelOf,
+      forkTail: async id => { if (!onHost() || state.current !== id) await ports.openOnHost(id, hostId); if (onHost() && state.current === id) await ports.forkTail(id); },
+      showRowCompactionError, selectedMode: ports.selectedMode, endpointOf,
+      loadVocab: (bid, account, cwd) => loadVocab(bid, account, cwd, hostId),
+      effortsLoader: { load: query => effortsLoader.load({ ...query, hostId }) },
+      // 接続先・アカウントは手元の登録なので、ほかのホストの会話には出さない（入力欄と同じ）
+      rowConnItems: async () => [], openChangeLog, formatDate: fmt.dateTime,
+    });
+    hostMenus.set(hostId, menu);
+    return menu;
+  }
+  /** ほかのホストの行のメニュー。手元と同じに扱うホストなら手元の行と同じ項目、ほかは読み取りだけ（呼び手が決める） */
+  const hostRowMenu = (s, x, y, lead = []) => hostMenusOf(s.hostId).rowMenu(s, x, y, lead);
+
   return {
     sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove,
     scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
     showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
-    newGroupItem,
+    newGroupItem, hostRowMenu,
   };
 }

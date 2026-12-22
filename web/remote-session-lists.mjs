@@ -71,6 +71,10 @@ export function createRemoteSessionLists({
   schedule = defaultSchedule, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   minIntervalMs = REMOTE_LIST_MIN_INTERVAL_MS, rowLimit = REMOTE_LIST_ROWS, timeoutMs = REMOTE_LIST_TIMEOUT_MS,
   doc = globalThis.document, win = globalThis.window,
+  // intervalOf: ホストごとの取り直しの下限（同じ PC の WSL は費用も中継も無いので短くする）。
+  // snapshot: 止まったまま読めないホスト（止まった WSL）の、最後に取れた行の控え（{ load(hostId), save(hostId, rows) }）。
+  //   止まっている間はこの控えを出す（再起動の後も会話が脇から消えない。押せば開くときに起こす）
+  intervalOf = () => minIntervalMs, snapshot = null,
 }) {
   const slots = new Map();   // hostId -> { hostId, sync, lastAt, busy, off, generation, ready, stale, trailing }
   const listeners = new AbortController();
@@ -131,7 +135,7 @@ export function createRemoteSessionLists({
     if (known?.busy) return known.busy;   // 取っている最中の返事で足りる（同じホストへ重ねて送らない）
     if (staleOnly && known && !known.stale) return Promise.resolve();
     if (known && !force) {
-      const remaining = known.lastAt + minIntervalMs - now();
+      const remaining = known.lastAt + intervalOf(host.id) - now();
       if (remaining > 0) {
         if (known.stale) armTrailing(known, remaining);
         return Promise.resolve();
@@ -143,6 +147,10 @@ export function createRemoteSessionLists({
     // 止まったまま読めない口（止まった WSL のディストロ。web/wsl-hosts.mjs）にも送らない。起こさない
     const unreadableStop = connection.state === 'cloud-stopped' && connection.canReadStopped === false;
     if ((connection.state !== READY && connection.state !== 'cloud-stopped') || unreadableStop) {
+      if (unreadableStop && snapshot && !slot.shown) {
+        const saved = snapshot.load(host.id);
+        if (Array.isArray(saved) && saved.length) { slot.shown = true; publish(host.id, saved); }
+      }
       slot.ready = false;
       return Promise.resolve();   // 止まっている・つながっていないホストには送らない。起こさない
     }
@@ -162,7 +170,12 @@ export function createRemoteSessionLists({
         if (!error?.listSync || !current()) throw error;
         rows = await ask();   // 差分が組めなかった。全部から 1 回だけ取り直す
       }
-      if (rows && current()) publish(host.id, remoteRowsOf(rows, rowLimit));
+      if (rows && current()) {
+        const shown = remoteRowsOf(rows, rowLimit);
+        slot.shown = true;
+        publish(host.id, shown);
+        snapshot?.save(host.id, shown);
+      }
     };
     const busy = load().catch(error => {
       if (!current()) return;
@@ -172,7 +185,7 @@ export function createRemoteSessionLists({
       if (slot.busy !== busy) return;
       slot.busy = null;
       // 取っている間にターンが終わっていたら、下限が明けた後に取り直す
-      if (slot.stale && !disposed) armTrailing(slot, Math.max(0, slot.lastAt + minIntervalMs - now()));
+      if (slot.stale && !disposed) armTrailing(slot, Math.max(0, slot.lastAt + intervalOf(slot.hostId) - now()));
     });
     slot.busy = busy;
     return busy;
@@ -255,7 +268,7 @@ export function createRemoteSessionLists({
       const slot = slots.get(hostId);
       if (!slot || disposed) return;
       slot.stale = true;
-      armTrailing(slot, Math.max(0, slot.lastAt + minIntervalMs - now()));
+      armTrailing(slot, Math.max(0, slot.lastAt + intervalOf(slot.hostId) - now()));
     },
     /** 取っているホストの数（試験用） */
     get size() { return slots.size; },

@@ -39,7 +39,7 @@ function fakeConnection(state = 'ready', replies = []) {
 }
 
 /** 係と、それを回す道具一式。schedule は手で流す（最初の描画の後に回すことの確認）・時計と待ち時計も偽 */
-function harness({ hosts, hostPass = () => true, view = CHATS, connections = {}, rowLimit } = {}) {
+function harness({ hosts, hostPass = () => true, view = CHATS, connections = {}, rowLimit, extra = {} } = {}) {
   const env = {
     hosts, hostPass, view,
     clock: 0, queue: [], timers: [], published: new Map(), publishLog: [], opened: [], listeners: new Map(),
@@ -59,7 +59,7 @@ function harness({ hosts, hostPass = () => true, view = CHATS, connections = {},
     now: () => env.clock,
     setTimer: (fn, delay) => { const timer = { fn, delay, at: env.clock + delay }; env.timers.push(timer); return timer; },
     clearTimer: (timer) => { const i = env.timers.indexOf(timer); if (i >= 0) env.timers.splice(i, 1); },
-    doc, win, ...(rowLimit ? { rowLimit } : {}),
+    doc, win, ...(rowLimit ? { rowLimit } : {}), ...extra,
   });
   /** 回してある取得（idle）を流し、返事が反映されるまで待つ */
   env.flush = async () => {
@@ -144,6 +144,35 @@ export default async function (t) {
     wslConn.set('ready');
     await h.flush();
     t.ok('動き出して ready になったら取りに行く', commandsOf(wslConn).length === 1 && h.published.get('cloud')?.length === 2);
+  }
+  // ---- 止まった WSL: 最後に取れた行の控えを出し（起こさない）、取れたら控えを書き直す
+  {
+    const ids = (rows) => (rows ?? []).map((s) => s.id).join(',');
+    const saved = new Map([['cloud', rowsOf(2, 'old')]]);
+    const writes = [];
+    const snapshot = { load: id => saved.get(id) ?? null, save: (id, rows) => { writes.push([id, rows.length]); saved.set(id, rows); } };
+    const wslConn = fakeConnection('cloud-stopped', [rowsOf(3, 'new')]);
+    wslConn.canReadStopped = false;
+    const h = harness({ hosts: [LOCAL, CLOUD], connections: { cloud: wslConn }, extra: { snapshot } });
+    h.lists.onShown();
+    await h.flush();
+    t.ok('止まった WSL は控えの行を出す（送らない・起こさない）',
+      wslConn.calls.length === 0 && wslConn.wakes === 0 && ids(h.published.get('cloud')) === 'old0,old1', ids(h.published.get('cloud') ?? []));
+    wslConn.canReadStopped = undefined;
+    wslConn.set('ready');
+    await h.flush();
+    t.ok('動き出したら取り直し、控えを新しい行で書き直す',
+      ids(h.published.get('cloud')) === 'new2,new1,new0' && writes.length === 1 && writes[0][1] === 3, JSON.stringify(writes));
+  }
+  // ---- 取り直しの下限はホストごと（同じ PC の WSL は短い）
+  {
+    const conn = fakeConnection('ready', [rowsOf(1, 'w')]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn }, extra: { intervalOf: id => (id === 'studio' ? 5_000 : REMOTE_LIST_MIN_INTERVAL_MS) } });
+    await h.lists.refresh({ force: true });
+    h.advance(6_000);
+    h.lists.onShown();
+    await h.flush();
+    t.ok('短い下限のホストは、60 秒を待たずに取り直す', commandsOf(conn).length === 2, String(commandsOf(conn).length));
   }
   // 止まっていない口でも ready でなければ送らず・起こさない（つながり直しを待つ）
   {

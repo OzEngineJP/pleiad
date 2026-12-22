@@ -8,7 +8,7 @@ export function createHistoryTitle(dependencies) {
   const {
     activeBackendId, canCompactHere, capsOf, composerError, contextMenu, labelOf, narrowView,
     openConversationMenu, paintHeaderEntries, rowMenu, selectedBackend, sideNote, state, transport, uiStore,
-    remoteRow = () => undefined, currentHostId = () => null,
+    remoteRow = () => undefined, currentHostId = () => null, fullAccessHost = () => false, hostRowMenu = null,
   } = dependencies;
   // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
   const titleGenerating = new Set();
@@ -54,10 +54,13 @@ export function createHistoryTitle(dependencies) {
   }
 
   async function commitTitle(sessionId, title, reason = 'manual') {
-    const session = state.sessions.find(row => row.id === sessionId);
+    // 手元と同じに扱うホスト（WSL）の開いている会話は、脇のそのホストの行から（transport は開いている会話のホストへ送る）
+    const session = state.sessions.find(row => row.id === sessionId) ?? (sessionId === state.current ? fullAccessRow() : undefined);
     if (!session || reason === 'manual' && state.current !== sessionId) return;
     try {
       await titleSaves.save(sessionId, title, session.title ?? '', reason);
+      // 脇のそのホストの行（WSL）は一覧の差分が届かないので、読み直して新しい題にする
+      if (session.hostId && !state.sessions.includes(session)) dependencies.refreshHostRows?.();
     } catch (e) {
       const message = e.commandRejected ? t("session.titleFailed", { error: e.message }) : t("session.titleUnknown");
       if (state.current === sessionId) composerError(message);
@@ -65,13 +68,22 @@ export function createHistoryTitle(dependencies) {
     }
   }
 
+  /** 開いている会話が手元と同じに扱うホスト（WSL）のものなら、その行（hostId 付き）。ほかは undefined */
+  function fullAccessRow() {
+    const host = currentHostId();
+    if (!host || !fullAccessHost(host)) return undefined;
+    const row = remoteRow(state.current);
+    return row ? { ...row, hostId: host } : undefined;
+  }
+
   function openMainConversationMenu(button) {
     if (contextMenu.isOpenFor(button)) return contextMenu.close(true);
-    const s = state.sessions.find((x) => x.id === state.current);
+    const local = state.sessions.find((x) => x.id === state.current);
+    const s = local ?? fullAccessRow();
     const r = button.getBoundingClientRect();
     // 700px 以下は一覧に載る前の新しい会話でも開く（通話などの会話に依らない項目だけ）
     if (narrowView.matches) openConversationMenu(s, r);
-    else if (s) rowMenu(s, r.right, r.bottom + 4);
+    else if (s) (local || !hostRowMenu ? rowMenu : hostRowMenu)(s, r.right, r.bottom + 4);
   }
 
   function conversationContext() {
