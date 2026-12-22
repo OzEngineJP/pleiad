@@ -2,6 +2,11 @@ import { notify } from '../../file-actions.mjs';
 import { t } from '../../i18n.mjs';
 import { confirmCloseWindow, closeRiskOf } from '../../task-chrome.mjs';
 
+export function visiblePanelSession(state, channelsUi) {
+  if (channelsUi?.tab !== 'channels') return state.current ?? null;
+  return channelsUi.panelSession?.() ?? null;
+}
+
 export function routeBrowserEvent(event, receive) {
   if (!['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads', 'page:changed', 'page:moved',
     'chromeControl', 'chromeTap', 'chromeWindow', 'chromeProfile'].includes(event.type)) return false;

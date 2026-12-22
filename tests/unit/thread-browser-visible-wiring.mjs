@@ -7,6 +7,7 @@ import { makeEnv } from '../lib/window-env.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createConversationBrowserWindows } from '../../web/ui/side-tools/browser-windows.mjs';
 import { chromeControlStore } from '../../web/chrome-control.mjs';
+import { lang, setLanguage } from '../../web/i18n.mjs';
 
 export const name = 'thread-browser-visible-wiring';
 export const title = 'スレッドの右パネルの配線: 閉じたパネルからページ・入口・窓から戻す、のどれでも bot の会話を開く（Chats を開かない）';
@@ -75,7 +76,7 @@ function previewBridge(held = []) {
   return bridge;
 }
 
-export default async function (t) {
+async function cases(t) {
   const { mountConversationSideTools } = await loadReactView(new URL('../../web/ui/side-tools/panel.mjs', import.meta.url));
 
   function rig({ current = 'chat', visible = 'bot', held = [] } = {}) {
@@ -342,4 +343,12 @@ export default async function (t) {
         `hidden=${r.banner()?.hidden}`);
     } finally { await r.dispose(); }
   }
+}
+
+export default async function (t) {
+  const previousLanguage = lang;
+  try {
+    await setLanguage('ja');
+    await cases(t);
+  } finally { await setLanguage(previousLanguage); }
 }

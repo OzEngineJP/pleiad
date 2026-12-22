@@ -6,6 +6,7 @@ import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
 import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
+import { lang, setLanguage } from '../../web/i18n.mjs';
 
 export const name = 'browser-unify-other-session';
 export const title = '別の会話のタブ: openTab・focusTab は欄をその会話に向けて開いてからタブを選ぶ（スレッドの可視化の「ページで開く」）・同じ会話は今までどおり';
@@ -57,7 +58,7 @@ function pane(sessionId) {
     onOpenChange() {}, onTargetChange() {}, onTabChange() {} };
 }
 
-export default async function (t) {
+async function cases(t) {
   const env = browserEnv();
   const undo = env.undo;
   const uis = [];
@@ -265,4 +266,12 @@ export default async function (t) {
     for (const ui of uis) ui.dispose?.();
     undo();
   }
+}
+
+export default async function (t) {
+  const previousLanguage = lang;
+  try {
+    await setLanguage('ja');
+    await cases(t);
+  } finally { await setLanguage(previousLanguage); }
 }

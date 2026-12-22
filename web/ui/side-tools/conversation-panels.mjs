@@ -12,12 +12,11 @@ import { hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
 import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
-import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
+import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent, visiblePanelSession } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
-import { visiblePanelSession } from './visible-session.mjs';
 
 export function createConversationPanels(dependencies) {
   const {

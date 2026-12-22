@@ -1,5 +1,4 @@
-import { createConversationBrowserWindows } from '../../web/ui/side-tools/browser-windows.mjs';
-import { visiblePanelSession } from '../../web/ui/side-tools/visible-session.mjs';
+import { createConversationBrowserWindows, visiblePanelSession } from '../../web/ui/side-tools/browser-windows.mjs';
 
 export const name = 'thread-browser-windows';
 export const title = 'スレッド・DM の右パネルのブラウザー: 見ている会話の子の窓一覧を取り、遅れた返事を捨てる';

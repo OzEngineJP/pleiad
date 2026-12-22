@@ -7,8 +7,7 @@ import { createClientTaskCards } from '../task-cards.mjs';
 import { createClientWorkDetail } from '../work-detail.mjs';
 import { createRoot } from '../generated/react.mjs';
 import { mountHistoryView } from '../conversation-presentation.mjs';
-import { createConversationBrowserWindows } from '../ui/side-tools/browser-windows.mjs';
-import { visiblePanelSession } from '../ui/side-tools/visible-session.mjs';
+import { createConversationBrowserWindows, visiblePanelSession } from '../ui/side-tools/browser-windows.mjs';
 import { ownHostIdOrNull } from '../host-ref.mjs';
 import { app } from '../client-app.mjs';
 
