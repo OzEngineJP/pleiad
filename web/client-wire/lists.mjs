@@ -45,7 +45,7 @@ export function wireLists() {
   // ---------------------------------------------------------------- 右クリックのメニュー
   // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
 
-  ({ sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem, hostRowMenu: app.hostRowMenu, hostRowStatus: app.hostRowStatus } = mountSidebarWrites({
+  ({ sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem, hostRowMenu: app.hostRowMenu, hostRowWrites: app.hostRowWrites } = mountSidebarWrites({
     sidebarActions: app.sidebarActions, state: app.state, renderSessions: app.renderSessions, side: app.side, sideNote: app.sideNote,
     drafts: app.drafts, narrowView: app.narrowView, phoneView: app.phoneView, repository: app.repository, panels: app.panels,
     reportPanelError: app.reportPanelError, showMenu: app.showMenu, capsOf: app.capsOf, labelOf: app.labelOf, showRowCompactionError: app.showRowCompactionError,

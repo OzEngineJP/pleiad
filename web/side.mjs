@@ -306,7 +306,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onRemoteSetStatus, remoteMovable = () => false, onMoreExternal, onMoreThreads, onVisible }) {
+                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, remoteWrites = null, onMoreExternal, onMoreThreads, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -654,6 +654,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const isRemoteRow = (s) => isRemoteHost(s?.hostId);
   const remoteHasRow = (hostId, id) => (remoteStore.get(hostId) ?? []).some((r) => r.id === id);
   const remoteRowOf = (hostId, id) => (remoteStore.get(hostId) ?? []).find((r) => r.id === id) ?? null;
+  /** 手元と同じに書けるホスト（同じ PC の WSL）か */
+  const movableHost = (hostId) => Boolean(remoteWrites?.canMove(hostId));
+  /** 家族の中身の要素の id（ホスト付きの鍵の区切り \u0000 は id に使わない） */
+  const famDomId = (key) => "fam-" + String(key).replace(/\u0000/g, "-");
   /** 今開いている会話が、ほかのホストの行か。その行が一覧にあるときだけ（currentHostId が古いままでも、この PC の行の選択を奪わない） */
   const currentIsRemote = () => last.currentId != null && isRemoteHost(last.currentHostId) && remoteHasRow(last.currentHostId, last.currentId);
   /** 選ばれている行か。ほかのホストの行は id とホストの両方が合うとき、この PC の行はほかのホストの行が選ばれていないとき */
@@ -782,11 +786,25 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       byGroup.get(k).push(fam);
       if (fam.kin.length) for (const s of members(fam)) inFamily.add(s.id);
     }
-    // ほかのホストの行は、家族を組まず 1 行ずつの根として入れる（親子の引き当ては、この PC の行（last.sessions）だけ）
+    // ほかのホストの行は、家族を組まず 1 行ずつの根として入れる（親子の引き当ては、この PC の行（last.sessions）だけ）。
+    // 書けるホスト（同じ PC の WSL）だけは、そのホストの行どうしで手元と同じにまとめる
+    const remoteFams = [];
+    const byHost = new Map();
     for (const s of remoteRows) {
-      const k = statusKey(s);
+      if (!movableHost(s.hostId)) { remoteFams.push({ root: s, kin: [] }); continue; }
+      if (!byHost.has(s.hostId)) byHost.set(s.hostId, []);
+      byHost.get(s.hostId).push(s);
+    }
+    for (const [hostId, rows] of byHost) {
+      for (const fam of familiesOf(rows, remoteStore.get(hostId) ?? rows)) {
+        remoteFams.push(fam);
+        if (fam.kin.length) for (const s of members(fam)) inFamily.add(dirKey(hostId, s.id));
+      }
+    }
+    for (const fam of remoteFams) {
+      const k = statusKey(fam.root);
       if (!byGroup.has(k)) byGroup.set(k, []);
-      byGroup.get(k).push({ root: s, kin: [] });
+      byGroup.get(k).push(fam);
     }
     const unreadByStatus = homeUnread();
     for (const st of visibleGroups) {
@@ -849,7 +867,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         if (dragId == null) return;
         const s = dragHost ? remoteRowOf(dragHost, dragId) : rowById(dragId);
         if (!s) return;
-        if (statusKey(s) === st && !(dragKind === "row" && inFamily.has(s.id))) return;
+        if (statusKey(s) === st && !(dragKind === "row" && inFamily.has(dragHost ? dirKey(dragHost, s.id) : s.id))) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         sec.classList.add("over");
@@ -864,9 +882,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         dragKind = null;
         dragHost = null;
         if (host) {
-          // ほかのホストの行: そのホストへ状態を書く（まとまりは組まないので、同じ状態へ落とすのは何もしない）
+          // ほかのホスト（同じ PC の WSL）の行: 手元と同じ意味で、そのホストへ書く
           const remote = remoteRowOf(host, id);
-          if (remote && statusKey(remote) !== st) onRemoteSetStatus?.(remote, st ?? "");
+          if (!remote || !remoteWrites) return;
+          if (statusKey(remote) === st) {
+            if (kind === "row" && inFamily.has(dirKey(host, remote.id))) remoteWrites.setGrouped(remote, true);
+            return;
+          }
+          if (kind === "group") remoteWrites.moveGroup(remote, st ?? "");
+          else remoteWrites.setStatus(remote, st ?? "");
           return;
         }
         const s = rowById(id);
@@ -1458,7 +1482,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function famSummary(list) {
     const sum = el("span", "fam-sum");
     // 動きの印（弧・衛星・中断・未読）と、承認待ちの数の ◆ を並べる
-    const state = groupMarkState(list, last);
+    // ほかのホストの枝は、そのホストの稼働状況の写しで印を決める（markStateOf）
+    const state = list.some(isRemoteRow) ? combineMarkStates(list, markStateOf) : groupMarkState(list, last);
     const mark = activityMarkNode(state, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
     if (mark) sum.append(mark);
     if (state.waitingCount) sum.append(approvalMark(state.waitingCount));
@@ -1468,7 +1493,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function family(fam, level = 2) {
     const list = members(fam);
     const branches = list.slice(1);
-    const id = fam.root.id;
+    // ほかのホスト（同じ PC の WSL）の家族は、ホスト付きの鍵で開閉を覚える（同じ id の手元の家族と混ぜない）
+    const famHost = isRemoteRow(fam.root) ? fam.root.hostId : null;
+    const id = famHost ? dirKey(famHost, fam.root.id) : fam.root.id;
     const here = branches.some((s) => isCurrentRow(s));
     const open = expanded.has(id) || (!decided.has(id) && here);
     const box = keyed(el("div", "fam" + (here && !open ? " here" : "")), 'family:' + id, true);
@@ -1484,9 +1511,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       open, here, setOpen, list, summary: open ? null : famSummary(branches),
     } })));
     // 外にある枝をここへ落とすと、このグループに入る（状態も根に揃う）
+    // 引き込める行か（同じホストの、まだグループに入っていない行）
+    const canJoin = () => dragId != null && dragKind === "row" && (famHost
+      ? dragHost === famHost && !inFamily.has(dirKey(famHost, dragId)) && Boolean(remoteRowOf(famHost, dragId))
+      : !dragHost && !inFamily.has(dragId) && last.sessions.some((x) => x.id === dragId));
     box.addEventListener("dragover", (e) => {
       // スレッドの行はグループに入れない（器は会話のまとまりだけ）
-      if (dragId == null || dragHost || dragKind !== "row" || inFamily.has(dragId) || !last.sessions.some((x) => x.id === dragId)) return;
+      if (!canJoin()) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = "move";
@@ -1495,17 +1526,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
     box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); });
     box.addEventListener("drop", (e) => {
-      if (dragId == null || dragHost || dragKind !== "row" || inFamily.has(dragId)) return;
+      if (!canJoin()) return;
       e.preventDefault();
       e.stopPropagation();
       box.classList.remove("over");
-      const s = last.sessions.find((x) => x.id === dragId);
+      const s = famHost ? remoteRowOf(famHost, dragId) : last.sessions.find((x) => x.id === dragId);
       dragId = null;
       dragKind = null;
-      if (s) onJoinGroup?.(s, box.sideFamily.root);
+      dragHost = null;
+      if (s && famHost) remoteWrites?.joinGroup(s, box.sideFamily.root);
+      else if (s) onJoinGroup?.(s, box.sideFamily.root);
     });
     const kids = keyed(el("div", open ? "fam-rows" : "fam-rows collapsed"), "family-rows:" + id, true);
-    kids.id = "fam-" + id;
+    kids.id = famDomId(id);
     kids.setAttribute("role", "group");
     if (open) {
       for (const branch of branches) addTo(kids, chatRow(branch, level + 1, { branch: true }));
@@ -1523,7 +1556,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   function row(s, level, { disclosure, branch = false } = {}) {
-    if (isRemoteRow(s)) return remoteRow(s, level);
+    if (isRemoteRow(s)) return remoteRow(s, level, { disclosure, branch });
     const key = `session:${level}:${s.id ?? ''}`;
     const pendingRow = last.pendingRows.get(s.id);
     const markState = rowMarkState(s, last);
@@ -1665,7 +1698,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    * 開くのは検索の結果と同じ道（onOpen → openFromSearch の hostId）。data-session は付けない（この PC の行を引く DOM の検索に混ざらないように）。
    * ホスト名の接尾辞は hostSuffix（2 つ以上のホストで、絞っていないとき）
    */
-  function remoteRow(s, level) {
+  function remoteRow(s, level, { disclosure, branch = false } = {}) {
     const key = `session:${level}:${dirKey(s.hostId, s.id)}`;
     const open = isCurrentRow(s);
     const suffix = hostSuffix(s.hostId);
@@ -1677,22 +1710,32 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const agent = last.backendLabels && s.backend ? agentTitle(s.backend) : "";
     const label = titleOf(s) || t("session.untitled");
     const signature = JSON.stringify([s, level, open, suffix, agent, when, dir, label, t("session.rowMore", { title: label }),
-      markState, waitingLabel(s.id, snapshot)]);
+      markState, waitingLabel(s.id, snapshot), branch,
+      disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML]]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
       nextRows.set(key, cached);
       return cached.node;
     }
-    const r = rowShell("row side-chat-row" + (open ? " sel" : ""), key);
+    const r = rowShell("row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : ""), key);
     nextRows.set(key, { signature, node: r });
     const openConversation = () => { if (!open) openRow(s.id, null, s.hostId); };
-    const menu = onRemoteContext && ((x, y) => onRemoteContext(s, x, y));
-    treeItem(r, itemKey(s), level, { open: openConversation, menu });
+    const menu = disclosure && remoteWrites
+      ? (x, y) => remoteWrites.familyMenu(s, disclosure.list, x, y)
+      : onRemoteContext && ((x, y) => onRemoteContext(s, x, y));
+    treeItem(r, itemKey(s), level, { open: openConversation, menu, expanded: disclosure?.open, expand: disclosure?.setOpen });
+    const famId = famDomId(dirKey(s.hostId, s.id));
+    if (disclosure) {
+      r.setAttribute("aria-controls", famId);
+      if (disclosure.open) r.setAttribute("aria-owns", famId);
+    }
     r.setAttribute("aria-selected", String(open));
     if (open) r.setAttribute("aria-current", "page");
     r.dataset.remoteSession = s.id;
     r.dataset.host = s.hostId;
-    const title = [rowPart("span", "row-t", titleOf(s))];
+    const title = [];
+    if (s.parent?.sessionId && !branch && !disclosure && movableHost(s.hostId)) title.push(forkMark());
+    title.push(rowPart("span", "row-t", titleOf(s)));
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: label }), menu));
     const meta = [];
     if (suffix) meta.push(rowPart("span", "row-src", suffix));
@@ -1701,18 +1744,35 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (markState.stopped && !markState.running && !markState.behind && showsReasonInMeta(markState.stopped)) meta.push(rowPart("span", "row-why", interruptLabel(markState.stopped)));
     if (markState.missed) meta.push(rowPart("span", "row-why", t("schedule.sideMissed")));
     if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id, snapshot) }));
-    meta.push(rowPart("span", "row-when", when));
+    if (!disclosure) meta.push(rowPart("span", "row-when", when));
     if (agent) meta.push(backendLogo(s.backend, agent));
     meta.push(rowPart("span", "row-cwd", dir));
+    const summary = disclosure?.summary;
+    if (summary?.childElementCount) meta.push(summary);
+    if (disclosure) meta.push(rowPart("span", "row-when", when));
     r.setAttribute("aria-label", [label, suffix, activityMark && spoken([activityMark]), markState.waiting && waitingLabel(s.id, snapshot), when, agent, dir].filter(Boolean).join(", "));
-    rowContents(r, [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)]);
+    const parts = [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)];
+    if (disclosure) {
+      const toggle = el("button", "fam-toggle");
+      const toggleLabel = disclosure.open ? t("sidebar.family.collapse") : t("sidebar.family.expand");
+      toggle.type = "button";
+      toggle.tabIndex = -1;
+      toggle.title = disclosure.here && !disclosure.open ? t("sidebar.family.hereInside") : toggleLabel;
+      toggle.setAttribute("aria-label", toggleLabel);
+      toggle.setAttribute("aria-expanded", String(disclosure.open));
+      toggle.setAttribute("aria-controls", famId);
+      toggle.append(chevron());
+      toggle.onclick = (e) => { e.stopPropagation(); disclosure.setOpen(!disclosure.open); };
+      parts.push(toggle);
+    }
+    rowContents(r, parts);
     r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
     r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     // 状態を書けるホスト（同じ PC の WSL）の行は、手元の行と同じに別の状態へ落とせる
-    if (onRemoteSetStatus && remoteMovable(s.hostId)) {
+    if (movableHost(s.hostId)) {
       r.draggable = true;
       r.ondragstart = (e) => {
-        dragId = s.id; dragKind = "row"; dragHost = s.hostId;
+        dragId = s.id; dragKind = disclosure ? "group" : "row"; dragHost = s.hostId;
         e.dataTransfer.setData("text/plain", s.id);
         e.dataTransfer.effectAllowed = "move";
         r.classList.add("dragging");

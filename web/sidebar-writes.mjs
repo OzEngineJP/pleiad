@@ -400,8 +400,9 @@ export function mountSidebarWrites(ports) {
   });
   const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
 
-  // 手元と同じに扱うホスト（同じ PC の WSL）の行のメニュー。手元の行と同じ項目を、そのホストへ宛てて出す（hostId を添えて送り、
-  // 書いたら脇のそのホストの行を読み直す）。手元の一覧の楽観的な書き換え・まとまり・接続先（手元の登録）は持たない
+  // 手元と同じに扱うホスト（同じ PC の WSL）の行の書き込みとメニュー。手元と同じ書き込み（createSidebarWrites。元に戻す・まとまり）を、
+  // そのホストへ宛てて（hostId を添えて送る）もう 1 組作る。行の書き換えは脇のそのホストの行へ、取り直しはそのホストの一覧へ。
+  // 接続先（手元の登録）は持たない
   const hostMenus = new Map();
   function hostMenusOf(hostId) {
     if (hostMenus.has(hostId)) return hostMenus.get(hostId);
@@ -409,20 +410,32 @@ export function mountSidebarWrites(ports) {
     const refreshRows = () => ports.refreshHostRows(hostId);
     const reason = e => e?.message ?? String(e);
     const onHost = () => (ports.currentHostId?.() ?? null) === hostId;
+    const rows = () => ports.hostRows(hostId);
+    const base = createSidebarWrites({
+      enqueuePaint, cancelPaint,
+      actions, createSaveOperation, sessions: rows, statuses: () => state.statuses,
+      // 受けた値を脇のそのホストの行へ重ねる（次の取り直しでそのホストの値に置き換わる）
+      patch: ({ rows: changed = [], removed = [] } = {}) => {
+        const byId = new Map(changed.map(row => [row.id, row]));
+        const gone = new Set(removed);
+        side.setRemoteRows(hostId, rows().filter(row => !gone.has(row.id)).map(row => byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row));
+      },
+      publishStatuses: () => {}, refresh: refreshRows, paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,
+      clearDraft: drafts.discard, animateDelete: async () => {}, bounce: () => {},
+    });
     const writes = {
-        changeStatus: (s, status) => actions.setStatus({ sessionId: s.id, status, reasonKey: 'manual', alone: true }).then(refreshRows).catch(e => sideNote(t('session.statusFailed', { error: reason(e) }))),
-        deleteSessionRow: async (s, command = 'deleteUnsentSession') => {
-          try {
-            await actions.deleteSession(s.id, command);
-            drafts.discard(s.id);
-            if (onHost() && state.current === s.id) await ports.startNew?.({ keepDrawer: true, lazy: true });
-          } catch (e) { sideNote(t('pending.failed', { reason: reason(e) })); }
-          await refreshRows();
-        },
-        groupItems: () => [], ungroupFamily() {}, moveGroup() {}, changeStatusName() {},
+      ...base,
+      changeStatus: base.changeStatus,
+      // 開いている会話を消したら、新しい会話の欄へ（手元の削除と同じ）
+      deleteSessionRow: async (s, command) => {
+        const wasOpen = onHost() && state.current === s.id;
+        await base.deleteSessionRow(s, command);
+        if (wasOpen && !rows().some(row => row.id === s.id)) await ports.startNew?.({ keepDrawer: true, lazy: true });
+      },
+      changeStatusName() {},
     };
     const menu = createSidebarMenus({
-      side, sidebarActions: actions, sessions: () => ports.hostRows(hostId), statuses: () => sidebarWrites.visibleStatuses(),
+      side, sidebarActions: actions, sessions: rows, statuses: () => sidebarWrites.visibleStatuses(),
       writes,
       currentId: () => (onHost() ? state.current : null), showGitEntry: () => narrowView.matches && !phoneView.matches,
       gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
@@ -445,13 +458,19 @@ export function mountSidebarWrites(ports) {
   }
   /** ほかのホストの行のメニュー。手元と同じに扱うホストなら手元の行と同じ項目、ほかは読み取りだけ（呼び手が決める） */
   const hostRowMenu = (s, x, y, lead = []) => hostMenusOf(s.hostId).menu.rowMenu(s, x, y, lead);
-  /** 手元と同じに扱うホストの行を、脇でほかの状態へ落とした（メニューの「状態」と同じ書き込み） */
-  const hostRowStatus = (s, status) => hostMenusOf(s.hostId).writes.changeStatus(s, status);
+  /** 脇の一覧（web/side.mjs の remoteWrites）が、手元と同じに扱うホストの行をつかんで落とした・まとまりを開いたときの口 */
+  const hostRowWrites = {
+    setStatus: (s, status) => hostMenusOf(s.hostId).writes.changeStatus(s, status),
+    moveGroup: (root, status) => hostMenusOf(root.hostId).writes.moveGroup(root, status),
+    setGrouped: (s, ungrouped) => hostMenusOf(s.hostId).writes.setGrouped(s, ungrouped),
+    joinGroup: (s, root) => hostMenusOf(s.hostId).writes.joinGroup(s, root),
+    familyMenu: (root, members, x, y) => hostMenusOf(root.hostId).menu.familyMenu(root, members, x, y),
+  };
 
   return {
     sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove,
     scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
     showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
-    newGroupItem, hostRowMenu, hostRowStatus,
+    newGroupItem, hostRowMenu, hostRowWrites,
   };
 }

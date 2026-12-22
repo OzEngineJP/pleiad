@@ -447,8 +447,16 @@ export function mountSessionSidebar(ports) {
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
     onHostsChanged: () => remoteLists.onHostsChanged(), onShown: () => remoteLists.onShown(), onRemoteContext: remoteRowMenu,
-    // 手元と同じに扱うホスト（同じ PC の WSL）の行は、つかんでほかの状態へ落とせる（メニューの「状態」と同じ書き込み）
-    onRemoteSetStatus: (s, status) => ports.hostRowStatus?.(s, status), remoteMovable: hostId => Boolean(ports.fullAccessHost?.(hostId) && ports.hostRowStatus),
+    // 手元と同じに扱うホスト（同じ PC の WSL）の行は、手元と同じにつかんで落とせ、親子でまとまる（web/sidebar-writes.mjs の hostRowWrites。
+    // 書き込みの口は脇の後に作るので、使うときに引く）
+    remoteWrites: {
+      canMove: hostId => Boolean(ports.fullAccessHost?.(hostId) && ports.hostRowWrites),
+      setStatus: (s, status) => ports.hostRowWrites.setStatus(s, status),
+      moveGroup: (root, status) => ports.hostRowWrites.moveGroup(root, status),
+      setGrouped: (s, ungrouped) => ports.hostRowWrites.setGrouped(s, ungrouped),
+      joinGroup: (s, root) => ports.hostRowWrites.joinGroup(s, root),
+      familyMenu: (root, members, x, y) => ports.hostRowWrites.familyMenu(root, members, x, y),
+    },
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: (id, jump, hostId = null) => {
       const thread = threadOfRow(id);

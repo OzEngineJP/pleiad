@@ -239,7 +239,7 @@ export function wireSession() {
     get groupMenu() { return app.groupMenu; }, get menus() { return app.menus; },
     get setGrouped() { return app.setGrouped; }, get joinGroup() { return app.joinGroup; },
     get moveGroup() { return app.moveGroup; }, get showSidebarMenu() { return app.showSidebarMenu; },
-    get hostRowMenu() { return app.hostRowMenu; }, get hostRowStatus() { return app.hostRowStatus; }, fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)),
+    get hostRowMenu() { return app.hostRowMenu; }, get hostRowWrites() { return app.hostRowWrites; }, fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)),
     hostRowSnapshot: wslRowSnapshot((id) => Boolean(app.wslHosts?.has?.(id))),
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
