@@ -1037,6 +1037,7 @@ export function createThread(host) {
         cards.forEach((card, i) => { if (toolEntries[i]) toolEntries[i].card = card; });
         current.bundles = bundles;
         current.built = true;
+        if (cards.some((card) => card.classList.contains('tc-delegate'))) paintDelegates();
       };
       wrap.toolEntries = toolEntries;
       wrap.buildWorklog = build;
