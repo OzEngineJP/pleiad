@@ -162,6 +162,16 @@ export default async function (t) {
       t.ok('/mnt/wsl の Linux の node は使う', kept('/mnt/wsl/tools/node/bin/node') === '/mnt/wsl/tools/node/bin/node');
       t.ok('ふつうの Linux の node は使う', kept('/usr/local/bin/node') === '/usr/local/bin/node');
     }
+    if (process.platform !== 'win32') {
+      // 起こすスクリプトの頭（トークンを標準入力から 1 行で読む行）を本物の bash で確かめる
+      const token = 'f'.repeat(32);
+      const lines = ['IFS= read -r pleiad_token || exit 1', '[ ${#pleiad_token} -eq 32 ] || exit 1', 'printf %s "$pleiad_token"'].join('\n');
+      const ok = spawnSync('bash', ['-c', lines], { input: `${token}\n`, encoding: 'utf8', timeout: 10_000 });
+      const short = spawnSync('bash', ['-c', lines], { input: 'short\n', encoding: 'utf8', timeout: 10_000 });
+      const empty = spawnSync('bash', ['-c', lines], { input: '', encoding: 'utf8', timeout: 10_000 });
+      t.ok('トークンは標準入力から 1 行で読み、形が違う・無いときは起こさない', ok.status === 0 && ok.stdout === token && short.status === 1 && empty.status === 1,
+        JSON.stringify({ ok: [ok.status, ok.stdout], short: short.status, empty: empty.status }));
+    }
 
     // ---- ホストの操作（runner は身代わり）
     {
@@ -178,6 +188,7 @@ export default async function (t) {
           if (args[0] === '-d' && args[3] === 'bash') {
             const script = args[5];
             if (script.includes('@@node')) {
+              if (state.inspectFail) return { code: 1, stdout: Buffer.alloc(0), stderr: Buffer.from('wsl.exe failed') };
               return { code: 0, stdout: Buffer.from([
                 '@@node', state.node ?? '', '@@marker', state.marker ?? '', '',
                 '@@control', state.control ?? '', '@@alive', state.alive ? String(state.pid) : 'none', '',
@@ -231,6 +242,13 @@ export default async function (t) {
           && unknown.every(r => r.awake === null && r.nodeOk === null) && !unknownCalls.some(c => c.args?.[0] === '-d'));
         t.ok('名前だけの一覧は UTF-16LE と NUL・BOM を除いて読む', JSON.stringify(wsl.parseNameList(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('Ubuntu\r\nDebian\0\r\n')]))) === '["Ubuntu","Debian"]');
       }
+      {
+        // 動いているディストロの中が読めなかった（wsl.exe の時間切れ・異常終了）: 止まっている扱いにしない
+        const state = { stateDir: path.join(tmp, 's1c'), awake: ['Ubuntu-22.04'], inspectFail: true };
+        const rows = await makeHost(state).listDistros();
+        t.ok('中を読めなかったときは running: null（止まっている扱いにしない）', rows.length === 1 && rows[0].awake === true
+          && rows[0].running === null && rows[0].nodeOk === null && rows[0].installed === null, JSON.stringify(rows));
+      }
 
       // 写す
       {
@@ -276,12 +294,15 @@ export default async function (t) {
           };
         const patched = wsl.createWslHosts({
           run: patchedRun,
-          spawnDetached: args => { calls.push('spawn'); state.spawnScript = args.at(-1); state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
+          spawnDetached: (args, opts = {}) => { calls.push('spawn'); state.spawnScript = args.at(-1); state.spawnInput = opts.input; state.alive = true; state.pid = 777; state.control = JSON.stringify({ origin: 'http://127.0.0.1:7531', pid: 777 }); return { pid: 900 }; },
           appRoot, manifest, stateDir: state.stateDir, cipher, log: () => {}, now: () => 0, wait: async () => {},
         });
         const started = await patched.start('Ubuntu-22.04');
         t.ok('サーバーは利用者のターミナルと同じ PATH で探した Node で起こす（見つからなければ起こさない）', state.spawnScript.includes(wsl.nodeResolveScript())
-          && state.spawnScript.includes('[ -n "$PLEIAD_NODE" ] || exit 127') && /exec env PLEIAD_PORT=\d+ PLEIAD_TOKEN=[0-9a-f]{32} PLEIAD_SERVER_LOG="\$HOME\/[^"]+\/logs\/server\.log" "\$PLEIAD_NODE" /.test(state.spawnScript));
+          && state.spawnScript.includes('[ -n "$PLEIAD_NODE" ] || exit 127') && /exec env PLEIAD_PORT=\d+ PLEIAD_TOKEN="\$pleiad_token" PLEIAD_SERVER_LOG="\$HOME\/[^"]+\/logs\/server\.log" "\$PLEIAD_NODE" /.test(state.spawnScript));
+        t.ok('画面のトークンは wsl.exe のコマンドラインに載せず標準入力で渡す（プロセス一覧で読まれない）',
+          state.spawnInput === `${started.token}\n` && !state.spawnScript.includes(started.token)
+          && state.spawnScript.includes('IFS= read -r pleiad_token || exit 1') && state.spawnScript.includes('[ ${#pleiad_token} -eq 32 ] || exit 1'));
         t.ok('未準備のディストロは、先に今の版の木を写してから起こす', started.installed === true && calls.join(',') === 'install,spawn');
         t.ok('起こしたら control.json の origin と渡したトークンで URL を返す', started.reused === false
           && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token));
@@ -384,6 +405,17 @@ export default async function (t) {
         });
         try { await host.start('Ubuntu-22.04'); t.ok('Node が無ければ no-node で断る', false); }
         catch (e) { t.ok('Node が無ければ no-node で断る', e.code === 'no-node'); }
+      }
+
+      // 起こす前の読み取りが wsl.exe の時間切れなどで失敗した: Node が無い（no-node）と同じにしない
+      {
+        const host = wsl.createWslHosts({
+          run: async () => { throw Object.assign(new Error('wsl.exe timed out'), { code: 'wsl-timeout' }); },
+          spawnDetached: () => { throw new Error('should not spawn'); },
+          appRoot, manifest, stateDir: path.join(tmp, 's9'), cipher, log: () => {}, now: () => 0, wait: async () => {},
+        });
+        try { await host.start('Ubuntu-22.04'); t.ok('読み取りの失敗は no-node に読み替えない', false); }
+        catch (e) { t.ok('読み取りの失敗は no-node に読み替えない（時間切れのまま伝える）', e.code === 'wsl-timeout' && !/Node\.js/.test(e.message), `${e.code} ${e.message}`); }
       }
 
       // 起動の待ちの時間切れ
@@ -514,6 +546,13 @@ export default async function (t) {
       wsl.createWslRunner({ platform: 'linux', spawnDetached: fakeSpawn }).spawnDetached(['-d', 'Ubuntu']);
       t.ok('Windows では wsl.exe を窓なし（detached でない・windowsHide・stdio なし）で起こす', seen[0].detached === false && seen[0].windowsHide === true && seen[0].stdio === 'ignore');
       t.ok('Windows 以外は今までどおり detached', seen[1].detached === true);
+      // 標準入力に渡すもの（トークン）があるときは stdin だけ開けて渡す
+      const stdin = [];
+      wsl.createWslRunner({ platform: 'win32', spawnDetached: (exe, args, options) => {
+        seen.push(options);
+        return { pid: 1, on() {}, stdin: { on() {}, end(v) { stdin.push(v); } } };
+      } }).spawnDetached(['-d', 'Ubuntu'], { input: 'tok\n' });
+      t.ok('stdin に渡すものがあるときは stdin だけ開けて渡す', seen[2].detached === false && seen[2].stdio[0] === 'pipe' && seen[2].stdio[1] === 'ignore' && stdin[0] === 'tok\n');
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }

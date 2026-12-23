@@ -72,7 +72,7 @@ export function wireHosts({ protocolVersion }) {
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
   let noticeHost = null;
-  // 出している案内が WSL の起動の待ち（準備しています・起動しています）か。終われば消す（失敗の案内は残す）
+  // 出している案内が WSL の起動の待ち（準備しています・起動しています）か。終われば消す（失敗の案内は、そのホストが動き出せば消す）
   let wslWaitShown = false;
   function clearNotice() {
     if (noticeHost) app.connStatus?.setHostNotice(null);
@@ -90,7 +90,9 @@ export function wireHosts({ protocolVersion }) {
       app.connStatus?.setHostNotice({ id: host.phase === 'copying' ? 'wslCopying' : 'wslStarting', wait: true, sendable: true, params: { host: host.name } });
       return;
     }
-    if (wslWaitShown) clearNotice();
+    if (wslWaitShown) { clearNotice(); return; }
+    // 起こしに失敗した案内は、そのホストが動き出したら消す（送り直して起き直ったとき。口の ready でも消えるが、口を開いていなければ残る）
+    if (noticeHost && hosts[noticeHost]?.wslState === 'running') clearNotice();
   };
   /**
    * WSL を起こせなかった案内（もう一度起こすボタンつき）。送信は止めない（sendable）: 送れば WSL をもう一度起こし（web/host-router.mjs の settleForSend）、

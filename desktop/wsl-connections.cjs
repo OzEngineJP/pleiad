@@ -21,7 +21,8 @@ const failOf = e => ({ ok: false, code: e?.code ?? 'error', message: String(e?.m
 function createWslConnections({ hosts, notify = () => {}, onTargets = () => {}, log = () => {}, now = Date.now }) {
   let rows = [];                       // 最後に読んだ一覧（desktop/wsl.cjs の listDistros の行）
   const nodeChecks = new Map();        // distro -> { at, node, nodeOk }
-  const live = new Map();              // hostId -> { distro, origin, token }
+  const live = new Map();              // hostId -> { distro, origin, token, seq }（seq は覚えた順番。一覧の読み出しと起こしの前後を比べる）
+  let liveSeq = 0;
   // 起きている WSL のサーバーの口が変わったら、この PC のサーバーへ渡す（右の欄のページの中継。core/wsl-page-forward.mjs）
   let sentTargets = '[]';
   const targets = () => [...live].map(([hostId, entry]) => ({ hostId, origin: entry.origin, token: entry.token }));
@@ -44,7 +45,9 @@ function createWslConnections({ hosts, notify = () => {}, onTargets = () => {}, 
     // 起こしたときの判定（Node が無かった・起きた）が、一覧で読んだ判定より新しい
     const nodeOk = check ? check.nodeOk ?? null : row.nodeOk ?? null;
     const running = live.has(row.hostId) || row.running === true;
-    const state = start ? 'starting' : running ? 'running' : nodeOk === false ? 'needNode' : row.awake === null ? 'unknown' : 'stopped';
+    // 動いているかを読めなかった（awake が null・中のサーバーを読めず running が null）ときは、止まっていると言わず unknown
+    const unread = row.awake === null || row.running === null;
+    const state = start ? 'starting' : running ? 'running' : nodeOk === false ? 'needNode' : unread ? 'unknown' : 'stopped';
     return {
       hostId: row.hostId, name: row.name, isDefault: row.isDefault === true, state,
       ...(start ? { phase: start.phase } : {}),
@@ -59,11 +62,21 @@ function createWslConnections({ hosts, notify = () => {}, onTargets = () => {}, 
     listing = (async () => {
       // 探し直すのは、動いているディストロの判定が無い・古いときだけ（止まったディストロの古い判定では、ほかを探し直さない）
       const stale = rows.length === 0 || rows.some(row => row.awake && (!nodeChecks.has(row.name) || now() - nodeChecks.get(row.name).at > NODE_CHECK_TTL_MS));
+      // この一覧が走り出す前に覚えていた口まで。読み直しの間に覚えた口（起こしがこの一覧より後に終わった）は、古い行で捨てない
+      const seqBefore = liveSeq;
       const next = await hosts.listDistros({ withNode: stale });
       for (const row of next) {
+        // 読み直しの間に起き上がったディストロ: この一覧の行は起こす前の読み（running: false・古いホスト ID）なので、覚えた口を捨てず、起こした後の値に直す
+        const fresh = [...live].find(([, entry]) => entry.distro === row.name && entry.seq > seqBefore);
+        if (fresh) {
+          row.hostId = fresh[0];
+          row.awake = true;
+          row.running = true;
+          continue;
+        }
         if (stale && row.awake) nodeChecks.set(row.name, { at: now(), node: row.node, nodeOk: row.nodeOk });
-        // 止まった・中のサーバーが落ちたディストロは、覚えた口を捨てる（動いているかを読めなかったときは残す）
-        if (row.awake === false || (row.awake === true && !row.running && !starting.has(row.name))) live.delete(row.hostId);
+        // 止まった・中のサーバーが落ちたディストロは、覚えた口を捨てる（動いているかを読めなかった（running が null）ときは残す）
+        if (row.awake === false || (row.awake === true && row.running === false && !starting.has(row.name))) live.delete(row.hostId);
       }
       rows = next;
       publishTargets();
@@ -85,7 +98,7 @@ function createWslConnections({ hosts, notify = () => {}, onTargets = () => {}, 
     entry.promise = (async () => {
       try {
         const started = await hosts.start(row.name, { onPhase: phase => { entry.phase = phase; notify(); } });
-        live.set(started.hostId, { distro: row.name, origin: started.origin, token: started.token });
+        live.set(started.hostId, { distro: row.name, origin: started.origin, token: started.token, seq: ++liveSeq });
         publishTargets();
         nodeChecks.set(row.name, { at: now(), node: null, nodeOk: true });
         if (started.hostId !== row.hostId) {

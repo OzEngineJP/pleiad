@@ -17,7 +17,7 @@ function fakeHosts(rows) {
   const state = { rows, startResult: null, startError: null, gate: null };
   return {
     state, calls,
-    async listDistros(opts = {}) { calls.push(['list', opts.withNode]); return state.rows.map(r => ({ ...r, nodeOk: opts.withNode ? r.nodeOk : null })); },
+    async listDistros(opts = {}) { calls.push(['list', opts.withNode]); if (state.listGate) await state.listGate; return state.rows.map(r => ({ ...r, nodeOk: opts.withNode ? r.nodeOk : null })); },
     async start(distro, { onPhase = () => {} } = {}) {
       calls.push(['start', distro]);
       onPhase('copying');
@@ -119,6 +119,33 @@ export default async function (t) {
     const r = await c.open(ID_A, { wake: true });
     t.ok('起こしたら中の ID が違った: 古い ID の口は unknown-host、一覧は中の ID で出し直す', r.ok === false && r.code === 'unknown-host'
       && c.rows()[0].hostId === ID_B && c.owns(ID_B) && c.httpTarget(ID_B)?.origin === 'http://127.0.0.1:7532');
+  }
+
+  // 読み直しの間に起き上がったディストロの口は、読み直しの古い行（起こす前の running: false）で捨てない
+  {
+    const hosts = fakeHosts([{ name: 'Debian', hostId: ID_B, awake: false, running: false }]);
+    const c = createWslConnections({ hosts });
+    await c.list();
+    let release;
+    hosts.state.listGate = new Promise(resolve => { release = resolve; });
+    const listing = c.list();
+    await c.open(ID_B, { wake: true });   // 読み直しが返る前に起こしが終わる
+    release();
+    const rows = await listing;
+    t.ok('一覧が起こしの後から返っても、覚えた口を捨てない（running のまま・中継も続く）', c.httpTarget(ID_B)?.origin === 'http://127.0.0.1:7531'
+      && c.rows().find(r => r.hostId === ID_B)?.state === 'running' && rows.find(r => r.hostId === ID_B)?.state === 'running');
+  }
+
+  // 中のサーバーが読めない一覧（running: null。wsl.exe の時間切れなど）では、覚えた口を捨てない
+  {
+    const hosts = fakeHosts([{ name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: null, installed: null, running: null }]);
+    const c = createWslConnections({ hosts });
+    const rows = await c.list();
+    t.ok('動いているかを読めなかった行は unknown（停止中・needNode にしない）', rows[0].state === 'unknown' && rows[0].nodeOk === null, JSON.stringify(rows));
+    await c.open(ID_A, { wake: true });
+    hosts.state.rows = [{ name: 'Ubuntu', hostId: ID_A, awake: true, nodeOk: null, installed: null, running: null }];
+    await c.list();
+    t.ok('読めない一覧が返っても、付けた口は残る', c.httpTarget(ID_A)?.origin === 'http://127.0.0.1:7531' && c.rows()[0].state === 'running');
   }
 
   // 止める・消す

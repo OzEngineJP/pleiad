@@ -246,7 +246,7 @@ const tokenText = () => crypto.randomBytes(16).toString('hex');
 /**
  * WSL ホストの口。deps:
  *   run(args, { input?, timeoutMs? })  wsl.exe を引数で走らせて終わるのを待つ。input は stdin へ（Buffer か Readable）
- *   spawnDetached(args)                main の子でない形で起こす（start 専用）。戻り値 { pid }
+ *   spawnDetached(args, { input })     main の子でない形で起こす（start 専用）。input は stdin へ（トークンなど、wsl.exe のコマンドラインに載せないもの）。戻り値 { pid }
  *   appRoot                            resources\app（npm start の作業ツリーではリポジトリの根）
  *   manifest                           resources\app の manifest（desktop/runtime-manifest.cjs）。無ければ buildManifest で作る
  *   stateDir                           Windows 側の wsl-hosts.json を置く所（userData）
@@ -311,7 +311,8 @@ function createWslHosts(deps) {
    * 中を読む（inspect）のは、いま動いているディストロだけ。止まっているディストロに wsl.exe -d を打つと、それだけで起動してしまうため、
    * 一覧を見ただけでは起こさない。止まっている行は awake: false で、node・nodeOk・installed は分からない（null）。
    * withNode が偽なら Node を探さない（node・nodeOk は null。対話のシェルを毎回起こさない）。
-   * 動いているかを読めなかった（wsl.exe が応答しない・起こせない）ときは、止まっていると言わず awake: null にする
+   * 動いているかを読めなかった（wsl.exe が応答しない・起こせない）ときは、止まっていると言わず awake: null にする。
+   * 動いているディストロの中を読めなかったときは、止まっていると言わず running: null にする（node・nodeOk・installed も null）
    */
   async function listDistros({ withNode = true } = {}) {
     const list = await run(['-l', '-v']);
@@ -330,6 +331,9 @@ function createWslHosts(deps) {
       if (!awake.has(row.name)) return { ...base, awake: false, node: null, nodeOk: null, installed: null, running: false };
       let info = null;
       try { info = await inspect(row.name, { withNode }); } catch { info = null; }
+      // 中を読めなかった（時間切れ・異常終了）: 動いているとも止まっているとも言わない（running: null）。
+      // running: false にすると、動いているサーバーの口を上位（desktop/wsl-connections.cjs）が捨ててしまう
+      if (!info) return { ...base, awake: true, node: null, nodeOk: null, installed: null, running: null };
       // 動いているサーバーは名乗りを正本にする（中継を有効にしたサーバーは own-host-id と違う ID を名乗る）
       const token = state[row.name]?.token;
       const named = info?.alivePid && info?.control?.origin && /^[0-9a-f]{32}$/.test(String(token))
@@ -404,8 +408,13 @@ function createWslHosts(deps) {
     const state = await readState();
     const saved = state[distro] ?? {};
     const rememberedId = saved.hostId ?? (await hostIdsFor([distro]))[distro];
-    const before = await inspect(distro).catch(() => null);
-    if (!nodeVersionOk(before?.node)) {
+    let before;
+    try { before = await inspect(distro); }
+    catch (e) {
+      // wsl.exe が応答しない・異常終了した: Node が無い（no-node）と同じにせず、読めなかった失敗として伝える
+      throw Object.assign(new Error(`reading the state of ${distro} failed: ${e?.message ?? e}`), { code: e?.code ?? 'wsl-failed' });
+    }
+    if (!nodeVersionOk(before.node)) {
       throw Object.assign(new Error(`Node.js ${MIN_NODE.major}.${MIN_NODE.minor} or newer is required inside ${distro}`), { code: 'no-node' });
     }
     const oldPid = before?.alivePid ?? null;
@@ -420,21 +429,24 @@ function createWslHosts(deps) {
     if (!current) onPhase('copying');
     const copied = current ? false : !(await install(distro)).alreadyInstalled;
     onPhase('starting');
-    // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（スクリプトに埋め込むので形を限る）
+    // トークンは開発者が作る乱数（hex 32 字）。覚えていた値が壊れていたら作り直す（標準入力で渡す前に形を確かめる）
     const token = /^[0-9a-f]{32}$/.test(String(saved.token)) ? saved.token : tokenText();
     // Windows の 127.0.0.1 で空いているポート（ほかの Pleiad・別のディストロと重ねない）
     const port = await pickPort(saved.port ?? DEFAULT_PORT);
     const hostId = before?.hostId ?? rememberedId;
     // Node と PATH は利用者のターミナルと同じものにする（エージェントの CLI も、その PATH で探す）
     const script = [
+      // 画面のトークンは wsl.exe のコマンドラインに載せない（同じ WSL の他のプロセス・アカウントにプロセス一覧で読めるため）。標準入力から受け取る
+      'IFS= read -r pleiad_token || exit 1',
+      '[ ${#pleiad_token} -eq 32 ] || exit 1',
       nodeResolveScript(),
       '[ -n "$PLEIAD_NODE" ] || exit 127',
       // 中のサーバーのホスト ID（own-host-id）が無ければ、覚えた ID を書いておく（あれば触らない）
       `[ -s "$HOME/${HOST_ID_REL}" ] || { mkdir -p "$HOME/${DATA_DIR_REL}" && printf '%s\\n' ${hostId} > "$HOME/${HOST_ID_REL}"; }`,
       // 出力は WSL のデータ置き場の logs/server.log へ（core/server-log.mjs。token は伏せる）
-      `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} PLEIAD_SERVER_LOG="$HOME/${DATA_DIR_REL}/logs/server.log" "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
+      `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN="$pleiad_token" PLEIAD_SERVER_LOG="$HOME/${DATA_DIR_REL}/logs/server.log" "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
     ].join('\n');
-    const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script]);
+    const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script], { input: `${token}\n` });
     log(`wsl host ${distro}: starting (wsl pid ${child.pid})`);
     // 起動の待ち: control.json が新しい pid・origin を書くまで。起動の速さは拾うもの（ターン・MCP）で変わるので長めに待つ
     const deadline = now() + START_TIMEOUT_MS;
@@ -513,11 +525,16 @@ function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: 
       }
     });
   }
-  function spawnDetached(args) {
+  function spawnDetached(args, { input = null } = {}) {
     // Windows では detached にしない。detached は DETACHED_PROCESS になって CREATE_NO_WINDOW が効かず、wsl.exe が自分でコンソールの窓を開いて
     // サーバーの出力を映す（core/process.mjs の run() も Windows では detached にしない）。親の main が終わっても、Windows の子は止まらない
-    const child = spawnDetachedFn(wslExe, args, { detached: platform !== 'win32', stdio: 'ignore', windowsHide: true });
+    const child = spawnDetachedFn(wslExe, args, { detached: platform !== 'win32', stdio: input == null ? 'ignore' : ['pipe', 'ignore', 'ignore'], windowsHide: true });
     child.on('error', () => {});
+    // 画面のトークンのように、コマンドラインに載せられないものは標準入力で渡す（渡したら口は閉じる）
+    if (input != null && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
     return { pid: child.pid };
   }
   return { run, spawnDetached };

@@ -306,6 +306,43 @@ export default async function (t) {
       t.ok('止まったクラウドの会話は今までどおり待たない（起こさない）', prepared.length === 0, JSON.stringify(prepared));
     }
   }
+  // ---- 4e. WSL の起こしに失敗した案内は、そのホストが動き出したら消える（送り直して起き直ったとき）
+  {
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    const notices = [];
+    const WSL = 'wslhostzzzzzzzzzzzzzz4tq2a';
+    let rows = { [WSL]: { name: 'Ubuntu', online: false, wsl: true, wslState: 'stopped', failure: 'start-timeout', features: {} } };
+    try {
+      globalThis.window = {};
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      Object.assign(app, {
+        transport: { subscribe: () => () => {} }, requestHost: async () => ({}),
+        state: { work: { remoteHosts: { [WSL]: rows[WSL] } } },
+        wslHosts: { hosts: () => rows, has: id => id in rows },
+        connStatus: { setHostNotice: n => notices.push(n) },
+      });
+      wireHosts({ protocolVersion: 4 });
+      app.hostConnections.hostConnection = () => ({ state: 'cloud-stopped', wsl: true, wake: async () => {} });
+      await app.prepareHost(WSL);
+      t.ok('止まった WSL を開くと、失敗の案内（もう一度）を出す', notices.at(-1)?.id === 'wslStartFailed' && notices.at(-1)?.action === 'start', JSON.stringify(notices));
+      app.syncWslNotice();
+      t.ok('止まったままの間は、失敗の案内を消さない', notices.at(-1)?.id === 'wslStartFailed');
+      rows = { [WSL]: { name: 'Ubuntu', online: true, wsl: true, wslState: 'running', features: {} } };
+      app.syncWslNotice();
+      t.ok('送り直すなどでホストが動き出したら、失敗の案内は消える', notices.at(-1) === null, JSON.stringify(notices));
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+    }
+  }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
   {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
