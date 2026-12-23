@@ -126,7 +126,8 @@ async function checkPartialLines(t, page, f) {
     };
   });
   await page.goto(f.url('file', { path:'events.log:999999' }));
-  await page.locator('.pv-clist-btn').waitFor();
+  // コメントの付け先が届くまで、道具は無効のまま。
+  await page.locator('.pv-clist-btn:enabled').waitFor();
   await page.keyboard.press('c');
   const first = await page.locator('#line-1').boundingBox();
   await page.mouse.click(first.x + first.width / 2, first.y + first.height / 2);
