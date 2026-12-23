@@ -132,6 +132,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const snapKind = SNAP_KINDS.includes(file.kind) && view !== 'source';
   const textKind = TEXT_KINDS.includes(file.kind) || view === 'source';
   const none = file.kind === 'none';
+  const tail = file.partial === 'tail';
+  const editable = !none && !tail;
   const video = file.kind === 'video';
   const phone = usePhone();
 
@@ -148,10 +150,11 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const drag = useRef<Drag | undefined>(undefined);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const [tool, setToolState] = useState<Tool>(initialTool === 'comment' && !(comments && scope && file.kind !== 'none') ? 'select' : initialTool ?? 'select');
+  const [chosenTool, setToolState] = useState<Tool>(initialTool === 'comment' && !(comments && scope && file.kind !== 'none') ? 'select' : initialTool ?? 'select');
   /** 右パネルとモーダルで、区切り（/ と \）の違うパスでも同じ書き込み・コメントを指す */
   const fid = fileKey(file.id);
   const [space, setSpace] = useState(false);
+  const tool = tail && chosenTool !== 'hand' ? 'select' : chosenTool;
   const [color, setColorState] = useState<InkColor>('red');
   const [inkOff, setInkOff] = useState(false);
   const [sel, setSel] = useState<number>();
@@ -169,7 +172,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   /** 拡大しない層（動画の操作の帯）。中身がここへ portal で置く */
   const [over, setOver] = useState<HTMLDivElement | null>(null);
 
-  const items = useSyncExternalStore(inkWatch, () => inkGet(scope, fid, view));
+  const stored = useSyncExternalStore(inkWatch, () => tail ? null : inkGet(scope, fid, view));
+  const items = stored ?? [];
   const shownItems = draft ? items.map((item, index) => index === draft.index ? draft.item : item) : items;
   // 書き込みとコメントを変える操作の履歴（元に戻す・やり直し）と、一覧で隠したもの（edits.ts）
   const edits = useEdits(scope, fid, view, root);
@@ -184,7 +188,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
 
   // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
-  const commentable = file.partial !== 'tail' && comments && !!scope && !none;
+  const commentable = editable && comments && !!scope;
   const lines = isLines(file.kind, view);
   const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
   const [now, setNow] = useState(0);
@@ -201,7 +205,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   /** シートが面の下を覆う割合。送りと札の見え方の計算に使う */
   const cover = useRef(0);
   cover.current = sheetOpen ? SHEET_COVER : 0;
-  const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === fid);
+  const mineRows: CommentRow[] = tail ? [] : allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === fid);
   const viewRows = mineRows.filter(row => row.c.view === view)
     .map(row => cdraft?.id === row.c.id ? { ...row, c:{ ...row.c, ...cdraft.patch } } : row);
   // 一覧で隠したコメントは面に出さない（送る文には入る）
@@ -553,7 +557,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const more = (fold: number): MenuItem[] => {
     const rows: MenuItem[] = [];
     // 頭は元に戻す・やり直し（スマホはキーの名前を出さない）
-    if (!none) rows.push(
+    if (editable) rows.push(
       { label:t('preview.edit.undo'), hint:phone ? undefined : mac ? '⌘Z' : 'Ctrl+Z', disabled:!edits.canUndo, onClick:undo },
       { label:t('preview.edit.redo'), hint:phone ? undefined : mac ? '⌘⇧Z' : 'Ctrl+Shift+Z', disabled:!edits.canRedo, onClick:redo }, { sep:true });
     if (fold >= 2 && pdf) rows.push(
@@ -585,7 +589,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       host.fileMenu?.((box?.right ?? 0) - 8, (box?.top ?? 0) + 44);
     } });
     // 終わりはキーボードショートカットの一覧（キーボードの無いスマホには出さない）
-    if (!none && !phone) {
+    if (editable && !phone) {
       if (!(rows.at(-1) as { sep?: boolean } | undefined)?.sep) rows.push({ sep:true });
       rows.push({ label:t('preview.edit.keys'), hint:'?', onClick:() => setKeysOpen(true) });
     }
@@ -907,15 +911,15 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     const key = event.key.toLowerCase();
     if (ctrl) {
       // 元に戻す（Ctrl/⌘+Z）・やり直し（Ctrl/⌘+Shift+Z、Ctrl+Y）。戻すものが無ければブラウザーの既定に任せる
-      if (!none && key === 'z' && !event.shiftKey) { if (undo()) event.preventDefault(); return; }
-      if (!none && ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey))) { if (redo()) event.preventDefault(); return; }
+      if (editable && key === 'z' && !event.shiftKey) { if (undo()) event.preventDefault(); return; }
+      if (editable && ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey))) { if (redo()) event.preventDefault(); return; }
       // 倍率を持つ表示だけプレビューの倍率。Ctrl+C（選択のコピー）・Ctrl+S・テキストの Ctrl+±/0 はブラウザーの既定に任せる
       if (zoomable && ['=', '+', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
       if (zoomable && ['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
       if (zoomable && key === '0') { event.preventDefault(); zoom('one'); return; }
       return;
     }
-    if (event.key === '?' && !none) { event.preventDefault(); setKeysOpen(value => !value); return; }
+    if (event.key === '?' && editable) { event.preventDefault(); setKeysOpen(value => !value); return; }
     if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); zoom('fit'); return; }
     if (event.shiftKey && event.code === 'Digit0') { event.preventDefault(); zoom('one'); return; }
     if (['+', '=', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
@@ -946,7 +950,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     }
     if (event.key === 'Escape' && where === 'panel') { if (escape()) event.preventDefault(); return; }
     if (key === 'k' && video && !event.shiftKey) { event.preventDefault(); media.current?.toggle(); return; }
-    const letter = { v:'select', h:'hand', p:'pencil', r:'rect', ...(commentable ? { c:'comment' } : {}) }[key] as Tool | undefined;
+    const letter = { v:'select', h:'hand', ...(editable ? { p:'pencil', r:'rect' } : {}), ...(commentable ? { c:'comment' } : {}) }[key] as Tool | undefined;
     if (letter && !event.shiftKey && !none) { event.preventDefault(); setTool(letter); }
   };
   useEffect(() => {
@@ -975,12 +979,14 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const goRef = useRef(go);
   goRef.current = go;
   useEffect(() => {
+    if (tail) return;
     const take = () => { const c = commentFocusTake(scope, fid); if (c) goRef.current(c); };
     take();
     return commentsWatch(take);
-  }, [scope, fid]);
+  }, [scope, fid, tail]);
   /** 束の書き込みの行から: その表示に替えて選び、見えていなければ寄せる */
   useEffect(() => {
+    if (tail) return;
     const take = () => {
       const peek = inkFocusPeek(scope, fid);
       if (peek && peek.view !== view) { setView(peek.view); return; }
@@ -1002,7 +1008,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     };
     take();
     return inkWatch(take);
-  }, [scope, fid, view, items]);
+  }, [scope, fid, view, items, tail]);
   // 開き終えて（visible が止まった後）から位置を見る。見えていなければ真ん中へ。位置が決まったら一度だけ
   useEffect(() => {
     if (!reveal) return;
@@ -1098,7 +1104,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   </div> : null;
   return <div ref={root} className={`pv${grabbing ? ' grabbing' : ''}`} data-where={where} data-kind={file.kind}>
     <Head kind={file.kind} name={file.name} path={file.path} meta={file.meta ?? ''} where={where} view={view} views={views}
-      onView={setView} tool={shownTool} temporary={temporary} onTool={setTool} color={headColor} onColor={pickColor}
+      onView={setView} readOnly={tail} tool={shownTool} temporary={temporary} onTool={setTool} color={headColor} onColor={pickColor}
       marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)}
       comments={{ count:mineRows.length + items.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
       keys={{ open:keysOpen, mac, onClose:() => setKeysOpen(false) }}
@@ -1129,8 +1135,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
               onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} onTime={onTime}
               track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}
                 onTime={(id, at) => commentUpdate(scope, id, { t:at })} /> : undefined} />
-            <Ink items={shownItems} live={live} selected={selected} tool={tool} offs={hidden.ink} motion={edits}
-              ghost={ghost?.ink} z={zoomShown.z} onFocusMark={index => { setSel(index); showBox(inkBox(items[index])); }} />
+            {!tail && <Ink items={shownItems} live={live} selected={selected} tool={tool} offs={hidden.ink} motion={edits}
+              ghost={ghost?.ink} z={zoomShown.z} onFocusMark={index => { setSel(index); showBox(inkBox(items[index])); }} />}
             {selected !== undefined && selItem && tool === 'select' && !inkOff && !draft && !space
               && <SelBar key={selected} item={selItem} view={geometry.current} phone={phone} mac={mac} onRemove={() => removeInk([selected])} />}
             {commentable && <CommentMarks rows={shownRows} act={act} drop={drop} frame={frameOf()} live={liveC} onOpen={setAct}

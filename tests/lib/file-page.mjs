@@ -35,14 +35,29 @@ export async function checkFilePage(t, browser, createFixture) {
     await page.getByText(/999999.*表示範囲外/).waitFor();
     t.ok('範囲外の行をほかの行に置き換えず、部分表示のコピーと共有を出さない',
       await page.locator('.source-line.selected, .pv-copy, .pv-share').count() === 0);
+    const draw = async key => {
+      await page.keyboard.press(key);
+      await page.mouse.move(400, 180);
+      await page.mouse.down();
+      await page.mouse.move(620, 240, { steps:10 });
+      await page.mouse.up();
+    };
+    await draw('p');
+    const stroke = page.locator('.pv-ink .it path.over');
+    const shape = await stroke.getAttribute('d');
     await page.getByText('末尾を表示', { exact:true }).click();
     await page.getByText('end', { exact:true }).waitFor();
     await fs.appendFile(log, 'updated\n');
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'changed' } })));
     await page.getByText('updated', { exact:true }).waitFor();
     t.ok('追記後も末尾を表示し、仮の行番号を付けない', await page.locator('.line-number, .source-line[id]').count() === 0);
+    await draw('p');
+    await draw('r');
+    t.ok('末尾では先頭の書き込みを見せず、ペンと四角の操作を受けない',
+      await page.locator('.pv-ink, .pv-color').count() === 0 && await page.locator('.pv-stage').getAttribute('data-tool') === 'select');
     await page.getByText('先頭を表示', { exact:true }).click();
     await page.locator('#line-1').waitFor();
+    t.ok('先頭に戻ると元の線だけが残る', await stroke.getAttribute('d') === shape && await page.locator('.pv-ink .it').count() === 1);
 
     await page.goto(f.url('file', { path:'index.html' }));
     await page.frameLocator('iframe.html-preview').getByRole('heading', { name:'isolated HTML' }).waitFor();

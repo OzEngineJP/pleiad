@@ -34,6 +34,7 @@ type Props = {
   view: string;
   views: readonly string[];
   onView: (view: string) => void;
+  readOnly?: boolean;
   tool: Tool;
   temporary: boolean;
   onTool: (tool: Tool) => void;
@@ -83,7 +84,7 @@ const keepFocus = (event: MouseEvent<HTMLDivElement>) => {
 const withKey = (label: string, key: string) => t('preview.withKey', { label, key });
 
 export function Head(props: Props) {
-  const { kind, name, path, meta, where, view, views, onView, tool, temporary, onTool, color, onColor, marks, inkOff, onInk,
+  const { kind, name, path, meta, where, view, views, onView, readOnly, tool, temporary, onTool, color, onColor, marks, inkOff, onInk,
     comments, zoom, onZoom, page, copyTitle, copied, onCopy, save, more, win, onFold, keys } = props;
   const head = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState(0);
@@ -131,6 +132,7 @@ export function Head(props: Props) {
     setOpen({ which, opener:button, anchor:{ x:alignRight ? rect.right : rect.left, y:rect.bottom + 4, alignRight } });
   };
   const close = () => setOpen(undefined);
+  const tools = readOnly ? TOOLS.filter(([key]) => key === 'select' || key === 'hand') : TOOLS;
   const drawing = tool === 'pencil' || tool === 'rect' || tool === 'comment';
   const eyeDisabled = marks === 0 && !inkOff;
   const eyeLabel = inkOff ? t('preview.ink.show') : t('preview.ink.hide');
@@ -152,18 +154,22 @@ export function Head(props: Props) {
     { label:'100%', hint:'Shift+0', checked:oneOn, radio:true, onClick:() => onZoom('one') },
     { label:'200%', checked:!zoom.fit && Math.abs(zoom.z - 2) < .005, radio:true, onClick:() => onZoom(2) },
   ];
-  const toolItems = (): MenuItem[] => [
-    ...TOOLS.map(([key, letter]) => ({ label:toolLabel(key), icon:<PvIcon name={key} />, hint:letter, checked:tool === key, radio:true,
+  const toolItems = (): MenuItem[] => {
+    const items = tools.map<MenuItem>(([key, letter]) => ({ label:toolLabel(key), icon:<PvIcon name={key} />, hint:letter, checked:tool === key, radio:true,
       disabled:key === 'comment' && !comments.enabled, title:key === 'comment' && !comments.enabled ? commentOffTitle : undefined,
-      onClick:() => onTool(key) })),
-    { sep:true },
-    { label:t('preview.colorMenu'), icon:<InkDot color={color} />, hint:colorName(color), onClick:() => {
-      const button = open?.opener;
-      if (!button) return;
-      const rect = button.getBoundingClientRect();
-      setOpen({ which:'color', opener:button, anchor:{ x:rect.left, y:rect.bottom + 4 } });
-    }, keepOpen:true },
-  ];
+      onClick:() => onTool(key) }));
+    if (readOnly) return items;
+    items.push(
+      { sep:true },
+      { label:t('preview.colorMenu'), icon:<InkDot color={color} />, hint:colorName(color), onClick:() => {
+        const button = open?.opener;
+        if (!button) return;
+        const rect = button.getBoundingClientRect();
+        setOpen({ which:'color', opener:button, anchor:{ x:rect.left, y:rect.bottom + 4 } });
+      }, keepOpen:true },
+    );
+    return items;
+  };
 
   let menu: ReactNode = null;
   if (open && open.which !== 'color') {
@@ -190,7 +196,7 @@ export function Head(props: Props) {
       {meta && <span className="mt">{meta}</span>}
     </div>
     <div className="seg pv-tools" role="group" aria-label={t('preview.tools')}>
-      {TOOLS.map(([key, letter]) => <Button key={key} className={tool === key ? temporary ? 'tmp' : 'on' : ''}
+      {tools.map(([key, letter]) => <Button key={key} className={tool === key ? temporary ? 'tmp' : 'on' : ''}
         aria-pressed={tool === key} title={key === 'comment' && !comments.enabled ? commentOffTitle : withKey(toolLabel(key), letter)} aria-label={toolLabel(key)}
         disabled={key === 'comment' && !comments.enabled} onClick={() => onTool(key)}>
         <PvIcon name={key} />
@@ -200,18 +206,20 @@ export function Head(props: Props) {
       aria-label={t('preview.toolMenu')} onClick={opener('tool1')}>
       <PvIcon name={tool} />{drawing && <InkDot color={color} size={8} />}<PvIcon name="down" className="cv" />
     </Button>
-    <Button className="btn btn-icon pv-color" aria-haspopup="dialog" aria-expanded={open?.which === 'color'}
-      title={t('preview.colorTitle', { name:colorName(color) })} aria-label={`${t('preview.color')}: ${colorName(color)}`} onClick={opener('color')}>
-      <InkDot color={color} />
-    </Button>
-    <Button className={`btn pv-clist-btn${count ? '' : ' zero'}${comments.open ? ' on' : ''}`} aria-pressed={comments.open}
-      title={comments.enabled ? commentsTitle : commentOffTitle} aria-label={commentsTitle} disabled={!comments.enabled} onClick={comments.toggle}>
-      <PvIcon name="chat" /><span className="n">{count ? count > 99 ? '99+' : count : ''}</span>
-    </Button>
-    <Button className={`btn btn-icon pv-vis${inkOff ? ' on' : ''}`} aria-pressed={inkOff} disabled={eyeDisabled}
-      title={eyeDisabled ? t('preview.ink.none') : eyeLabel} aria-label={eyeLabel} onClick={onInk}>
-      <PvIcon name={inkOff ? 'eye-off' : 'eye'} />
-    </Button>
+    {!readOnly && <>
+      <Button className="btn btn-icon pv-color" aria-haspopup="dialog" aria-expanded={open?.which === 'color'}
+        title={t('preview.colorTitle', { name:colorName(color) })} aria-label={`${t('preview.color')}: ${colorName(color)}`} onClick={opener('color')}>
+        <InkDot color={color} />
+      </Button>
+      <Button className={`btn pv-clist-btn${count ? '' : ' zero'}${comments.open ? ' on' : ''}`} aria-pressed={comments.open}
+        title={comments.enabled ? commentsTitle : commentOffTitle} aria-label={commentsTitle} disabled={!comments.enabled} onClick={comments.toggle}>
+        <PvIcon name="chat" /><span className="n">{count ? count > 99 ? '99+' : count : ''}</span>
+      </Button>
+      <Button className={`btn btn-icon pv-vis${inkOff ? ' on' : ''}`} aria-pressed={inkOff} disabled={eyeDisabled}
+        title={eyeDisabled ? t('preview.ink.none') : eyeLabel} aria-label={eyeLabel} onClick={onInk}>
+        <PvIcon name={inkOff ? 'eye-off' : 'eye'} />
+      </Button>
+    </>}
     <div className="pv-zoom" role="group" aria-label={t('preview.zoom.level')}>
       <Button className="btn btn-icon z-x" title={t('preview.zoom.out')} aria-label={t('preview.zoom.outItem')} onClick={() => onZoom('out')}>
         <PvIcon name="minus" />
