@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { createPagesRoutes } from '../../core/pages-routes.mjs';
 import { startPagesServer } from '../../core/pages-server.mjs';
 import { MAIN_COOKIE, pagesSecret, PAGES_COOKIE } from '../../core/page-auth.mjs';
-import { resolveReference, PreviewError, TEXT_LIMIT } from '../../core/file-preview.mjs';
+import { resolveReference, PreviewError, TEXT_LIMIT, FILE_LIMIT } from '../../core/file-preview.mjs';
 import { PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
@@ -455,6 +455,19 @@ export default async function (t) {
       && overHtmlPreview.body.kind === 'unsupported' && overHtmlPreview.body.reasonCode === 'over-limit' && overHtmlPreview.body.downloadable === true
       && largeKey.status === 200 && edgeKey.status === 200 && overKey.status === 413,
       JSON.stringify({ large:largeHtmlPreview.body, edge:edgeHtmlPreview.body, over:overHtmlPreview.body, keys:[largeKey.status, edgeKey.status, overKey.status] }));
+    for (const ext of ['png', 'pdf']) {
+      const file = await sparse('boundary.' + ext, FILE_LIMIT);
+      const small = await get('api/preview', { path:file, content:'raw' });
+      const raw = await fetch(f.url('api/raw', { path:file }), { method:'HEAD' });
+      t.ok(ext + ' は 32 MiB ちょうどで api/raw を使う', small.body.content?.binary === true
+        && !small.body.data && raw.ok && Number(raw.headers.get('content-length')) === FILE_LIMIT);
+      await fs.truncate(file, FILE_LIMIT + 1);
+      const large = await get('api/preview', { path:file, content:'raw' });
+      const part = await fetch(f.url('api/file', { path:file }), { headers:{ range:'bytes=0-1' } });
+      t.ok(ext + ' は 32 MiB + 1 で api/file から範囲を読む', large.body.kind === (ext === 'png' ? 'image' : 'pdf')
+        && large.body.downloadable && !large.body.content && !large.body.data && part.status === 206
+        && (await part.arrayBuffer()).byteLength === 2);
+    }
     const pdfEdge = await sparse('edge.pdf', PRESENT_MAX_BYTES);
     const pngEdge = await sparse('edge.png', PRESENT_MAX_BYTES);
     const [pdfPreview, pngPreview] = await Promise.all([get('api/preview', { path:pdfEdge }), get('api/preview', { path:pngEdge })]);

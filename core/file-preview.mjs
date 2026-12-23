@@ -177,7 +177,7 @@ export async function listTreeFolder(requested, { access, offset = 0 } = {}) {
 /**
  * originals: 本体の画面（/file-preview）。画像（SVG 以外）と PDF は中身を Base64 で JSON に入れず、情報だけ返す。
  * 画面は /local-file から範囲で読む（core/local-files.mjs の serveLocalFile）。表示の上限は 500MB、保存は大きさによらずできる。
- * page: ファイルのページは画像と PDF を api/file から読む。大きい HTML は隔離した枠で読み、原文を返さない。
+ * page: ファイルのページは FILE_LIMIT を超える画像と PDF を api/file から読む。大きい HTML は隔離した枠で読み、原文を返さない。
  */
 export async function readPreview(requested, roots, { access, resource = false, originals = false, page = false } = {}) {
   const { file, stat } = await inspectFile(requested, access);
@@ -238,7 +238,8 @@ export async function readPreview(requested, roots, { access, resource = false, 
   if (!originals && !resource && VIDEO_EXT.has(ext)) return { ...result, kind:'unsupported', streamable:true };
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
   const html = ['.html', '.htm'].includes(ext);
-  if ((page || originals) && !resource && ((mime && ext !== '.svg') || (html && stat.size > TEXT_LIMIT))) {
+  const media = mime && ext !== '.svg' && (originals || (page && stat.size > FILE_LIMIT));
+  if (!resource && (media || ((page || originals) && html && stat.size > TEXT_LIMIT))) {
     result.downloadable = true;
     if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
     if (html) return { ...result, kind:'html', sourceLimited:true };
