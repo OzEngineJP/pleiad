@@ -75,6 +75,14 @@ export function createMainControls(ports) {
   const backendsOn = (host) => (host ? ports.hostAgents.listOn(host) ?? [] : ports.backends);
   const capsOn = (host, id) => (host ? ports.hostAgents.capsOn(host, id) : ports.capsOf(id));
   const prefsOn = (host) => (host ? ports.hostAgents.prefsOn(host) : ports.prefs);
+  /**
+   * 入力欄の接続先・アカウントの候補の持ち主。手元はこの PC の登録、同じ PC の WSL はその WSL の登録（web/host-setup.mjs）。
+   * ほかのホストは null（登録を読めないので節を出さない。そのホストの既定のログインで動く）
+   */
+  const connKit = (host) => (host ? ports.hostConnKit?.(host) ?? null : {
+    loadAccounts: (bid) => ports.loadAccounts(bid), compatEndpoints: ports.compatEndpoints,
+    accountOptionsOf: (...args) => ports.accountOptionsOf(...args), endpointViewOf: (...args) => ports.endpointViewOf(...args),
+  });
   const prefsOfBackend = (prefs, bid) => (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
 
   /**
@@ -117,8 +125,8 @@ export function createMainControls(ports) {
    * 使えるアカウントの行には、その週の使用量を添える（quota はそのエージェントの使用量。web/header-usage.mjs の weekUsage）
    */
   function accountOptions(quota) {
-    const { backend, account, model } = composerSelection();
-    return ports.accountOptionsOf(backend, account, quota, model || ports.models['']?.resolvesTo);
+    const { backend, account, model, hostId } = composerSelection();
+    return connKit(hostId)?.accountOptionsOf(backend, account, quota, model || ports.models['']?.resolvesTo) ?? null;
   }
 
   const connWarnings = { account: "", endpoint: "" };
@@ -135,9 +143,11 @@ export function createMainControls(ports) {
 
   /** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
   async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
-    // アカウントの登録は手元のものなので、ほかのホストの会話には出さない（そのホストの既定のログインで動く）
-    const supported = !composerHost() && Boolean(ports.capsOf(bid).accounts);
-    const list = supported && visible && !ports.runtime?.conversationOnly ? await ports.loadAccounts(bid) : [];
+    // アカウントはその会話のホストの登録（読めないホストには出さない）
+    const host = composerHost();
+    const kit = connKit(host);
+    const supported = Boolean(kit) && Boolean(capsOn(host, bid).accounts);
+    const list = supported && visible && !ports.runtime?.conversationOnly ? await kit.loadAccounts(bid) : [];
     if (!current()) return;
     ports.accountShown = visible && supported && (list.length > 0 || Boolean(value));
     const chosen = list.find((a) => a.id === value);
@@ -149,9 +159,11 @@ export function createMainControls(ports) {
 
   /** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
   async function syncEndpoint(s, bid, { value: selected = ports.endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
-    // 互換の接続先も手元の登録なので、ほかのホストの会話には出さない
-    const supported = !composerHost() && Boolean(ports.capsOf(bid).compatEndpoints);
-    const list = supported && !ports.runtime?.conversationOnly ? await ports.compatEndpoints.load().catch(() => []) : [];
+    // 互換の接続先もその会話のホストの登録（読めないホストには出さない）
+    const host = composerHost();
+    const kit = connKit(host);
+    const supported = Boolean(kit) && Boolean(capsOn(host, bid).compatEndpoints);
+    const list = supported && !ports.runtime?.conversationOnly ? await kit.compatEndpoints.load().catch(() => []) : [];
     if (!current()) return;
     const value = supported ? selected : '';
     ports.endpointShown = visible && supported;
@@ -165,7 +177,7 @@ export function createMainControls(ports) {
   /** 入力欄のモデルの面に渡す接続先の値と口（web/composer-controls.mjs の endpointSection / compatModelSection） */
   function endpointView(bid) {
     if (!ports.endpointShown) return null;
-    return ports.endpointViewOf(bid, ports.endpoint);
+    return connKit(composerHost())?.endpointViewOf(bid, ports.endpoint) ?? null;
   }
 
   function vocabCwd(s, choice = null) {
@@ -546,7 +558,7 @@ export function createMainControls(ports) {
             measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady && !cloudStopped,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),
-          accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
+          accounts: ports.accountShown ? accountOptions((host ? ports.usageSourceOn?.(host) : ports.usageSource)?.get(bid)?.quota) : null, account: ports.account,
           endpoint: endpointView(bid),
           modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped, mode: ports.mode,
           // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
@@ -600,7 +612,7 @@ export function createMainControls(ports) {
           ports.endpoint = endpoint; ports.account = account;
           if (moved) { ports.model = ""; ports.effort = ""; }
           controls.paint();
-          ports.chooseSettings(ports.capsOf(ports.shownBackend ?? ports.activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
+          ports.chooseSettings(capsOn(composerHost(), ports.shownBackend ?? ports.activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
           warmEfforts(moved ? { endpoint, account, model: "" } : { account });
         },
         effort: (effort) => { ports.effort = effort; controls.paint(); ports.chooseSettings({ effort, rememberEffort: true }); },

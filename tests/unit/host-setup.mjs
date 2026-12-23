@@ -49,6 +49,10 @@ export default async function test(t) {
 
     await setup.choices.loadAccounts('claude');
     t.ok('アカウントの一覧もそのホストの口で読む', sent.some((x) => x.command === 'claudeAccounts'));
+    // 入力欄・行のメニューの候補（CLI のログイン → そのホストのアカウント）
+    const options = setup.choices.accountOptionsOf('claude', '', null, '');
+    t.ok('入力欄の候補はそのホストのアカウント', options.map((o) => o.label).includes('Work') && options[0].value === '');
+    t.ok('アカウントの名前もそのホストの一覧から引く', setup.choices.accountLabel('a1', 'claude') === 'Work');
 
     setup.auth.openAgentConns('claude');
     t.ok('接続先の一覧を開くのは設定のエージェント設定のページ', opened.some(([page, path]) => page === 'setup' && path?.[0] === 'claude'));

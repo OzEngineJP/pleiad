@@ -234,6 +234,7 @@ export function wireComposer() {
     get usableNow() { return app.usableNow; },
     get usageSource() { return app.usageSource; },
     usageSourceOn: hostId => app.usageSourceOn?.(hostId) ?? null,
+    hostConnKit: hostId => app.hostConnKit?.(hostId) ?? null,
     get userRaw() { return app.userRaw; },
     get vocabCwd() { return app.vocabCwd; },
     get voiceUi() { return app.voiceUi; },

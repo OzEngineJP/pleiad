@@ -1,5 +1,5 @@
 import { t, fmt } from './i18n.mjs';
-import { createSidebarMenus } from './sidebar-menus.mjs';
+import { createSidebarMenus, createRowConnectionMenu } from './sidebar-menus.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
 import { familiesOf } from './family.mjs';
 import { currentRows, overlaySessions } from './pending-sidebar.mjs';
@@ -434,6 +434,13 @@ export function mountSidebarWrites(ports) {
       },
       changeStatusName() {},
     };
+    // 接続先・アカウントはそのホストの登録。読めるホスト（同じ PC の WSL）だけ、行のメニューにそのホストの候補を出す
+    const kit = ports.hostConnKit?.(hostId) ?? null;
+    const connMenu = kit ? createRowConnectionMenu({
+      capsOf: bid => ports.capsOn(hostId, bid), loadAccounts: kit.loadAccounts, compatEndpoints: kit.compatEndpoints, endpointOf,
+      defaultEndpointLabel: kit.defaultEndpointLabel, endpointLabel: kit.endpointLabel, accountLabel: kit.accountLabel,
+      sidebarActions: actions, sideNote, refresh: refreshRows,
+    }) : null;
     const menu = createSidebarMenus({
       side, sidebarActions: actions, sessions: rows, statuses: () => sidebarWrites.visibleStatuses(),
       writes,
@@ -450,8 +457,7 @@ export function mountSidebarWrites(ports) {
       showRowCompactionError, selectedMode: ports.selectedMode, endpointOf,
       loadVocab: (bid, account, cwd) => loadVocab(bid, account, cwd, hostId),
       effortsLoader: { load: query => effortsLoader.load({ ...query, hostId }) },
-      // 接続先・アカウントは手元の登録なので、ほかのホストの会話には出さない（入力欄と同じ）
-      rowConnItems: async () => [], openChangeLog, formatDate: fmt.dateTime,
+      rowConnItems: connMenu ? connMenu.rowConnItems : async () => [], openChangeLog, formatDate: fmt.dateTime,
     });
     hostMenus.set(hostId, { menu, writes });
     return hostMenus.get(hostId);

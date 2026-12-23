@@ -63,6 +63,7 @@ export function wireLists() {
     openOnHost: (id, hostId) => { app.channelsUi?.setTab('chats'); return app.openFromSearch(id, null, hostId); },
     requestHost: (...args) => app.requestHost(...args),
     capsOn: (hostId, bid) => app.hostAgents?.capsOn(hostId, bid) ?? app.capsOf(bid),
+    hostConnKit: hostId => app.hostConnKit?.(hostId) ?? null,
     get startNew() { return app.startNew; },
   }));
 

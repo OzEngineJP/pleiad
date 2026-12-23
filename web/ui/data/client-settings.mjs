@@ -398,7 +398,10 @@ export function createClientSettings(dependencies) {
     setup = createHostSetup({
       request: (command, args = {}, options) => requestHost(command, { ...args, hostId }, options),
       agents: () => hostAgents?.listOn(hostId) ?? [], prefs: () => hostAgents?.prefsOn(hostId) ?? {},
-      $, labelOf, forgetVocab, sys, append, settingsConnection: () => settingsConnection, usageSource: usageSourceOn(hostId),
+      $, labelOf, forgetVocab, sys, append, usageSource: usageSourceOn(hostId),
+      invalidateHeader: () => sessionStore.invalidateHeader(), syncTopbar: () => dependencies.syncTopbar?.()?.catch?.(() => {}),
+      // 設定を開くときは、先にそのホストを設定する先に選ぶ（入力欄・行のメニューの「接続先を管理…」からも、そのホストのページが開く）
+      settingsConnection: () => ({ openSettings: (page, path) => chooseSettingsHost(hostId).then(() => settingsConnection.openSettings(page, path)) }),
     });
     hostSetups.set(hostId, setup);
     return setup;
@@ -500,6 +503,16 @@ export function createClientSettings(dependencies) {
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
     startSettingsSources, startDesktopSources,
     registerSettings, chooseSettingsHost, publishSettingsHosts, hostSettingsEvent,
+    /** そのホストの接続先・アカウントの候補と名前（行のメニュー・入力欄が、手元の登録の代わりに使う） */
+    hostConnKit(hostId) {
+      const { choices, compatEndpoints, auth } = hostSetupOf(hostId);
+      return {
+        loadAccounts: bid => choices.loadAccounts(bid), accountList: bid => choices.accountList(bid), compatEndpoints,
+        accountOptionsOf: (...args) => choices.accountOptionsOf(...args), endpointViewOf: (...args) => choices.endpointViewOf(...args),
+        accountLabel: (...args) => choices.accountLabel(...args), endpointLabel: id => choices.endpointLabel(id),
+        defaultEndpointLabel: bid => choices.defaultEndpointLabel(bid), openConns: bid => auth.openAgentConns(bid),
+      };
+    },
     /** 入力欄の使用量のチップ（WSL の会話）が使う、そのホストのアカウントの名前・使用量の認可・設定の使用量のページ */
     hostUsageScope(hostId) {
       const setup = hostSetupOf(hostId);

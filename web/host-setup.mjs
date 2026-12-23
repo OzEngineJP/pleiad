@@ -51,14 +51,16 @@ export function createHostSetup(dependencies) {
     accounts: createAccountRequestCache({ read: async backend => (await request('invoke', { op: 'accounts.list', args: { backend } })).accounts ?? [] }),
     endpoints: createAccountRequestCache({ read: () => request('compatEndpoints') }),
   };
-  const sessionStore = { connections, invalidateHeader() {} };
+  // アカウント・接続先が変わったら、入力欄（そのホストの会話を開いていれば候補が変わる）を描き直す
+  const sessionStore = { connections, invalidateHeader: () => dependencies.invalidateHeader?.() };
   const idle = () => Promise.resolve();
+  const syncTopbar = () => dependencies.syncTopbar?.() ?? idle();
   // 初回の案内（onboarding）は無い。ログインは設定のページから始めるので「開いている」とし、URL が届いても開き直さない
   // アカウントの面を外から開く（使用量の［認可する］など）ときは、そのホストの「エージェント設定」のページへ
   const onboarding = { refresh: idle, paint() {}, isOpen: () => true, open: () => dependencies.settingsConnection().openSettings('setup') };
   let choices = null;
   const auth = createAgentAuthentication({
-    openSettings: () => onboarding.open(), forgetVocab, effortsLoader: { invalidate() {} }, sessionStore, syncTopbar: idle, state, settingsOperations,
+    openSettings: () => onboarding.open(), forgetVocab, effortsLoader: { invalidate() {} }, sessionStore, syncTopbar, state, settingsOperations,
     capsOf, accountList: bid => choices?.accountList(bid) ?? [], loadAccounts: bid => choices?.loadAccounts(bid) ?? Promise.resolve([]), $,
     repaintSendFailures() {}, sys, append, onboarding, noAgent: null, syncAuthDot() {},
     get claudeAccounts() { return choices?.claudeAccounts; },
@@ -69,7 +71,7 @@ export function createHostSetup(dependencies) {
   });
   choices = createConnectionChoices({
     requestHost: request, sessionStore, $, onboarding, forgetVocab, agentConnections: auth.agentConnections, renderAuth: auth.renderAuth,
-    connIsDefault: auth.connIsDefault, setConnDefault: auth.setConnDefault, labelOf, capsOf, state, effortsLoader: { invalidate() {} }, syncTopbar: idle,
+    connIsDefault: auth.connIsDefault, setConnDefault: auth.setConnDefault, labelOf, capsOf, state, effortsLoader: { invalidate() {} }, syncTopbar,
     usageSource: dependencies.usageSource, openAgentConns: auth.openAgentConns,
   });
   const { compatEndpoints } = choices.startEndpoints();
