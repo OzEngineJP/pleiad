@@ -54,7 +54,8 @@ function useImageSource(file: PageFile) {
     return () => URL.revokeObjectURL(href);
   }, [file]);
   if (file.kind !== 'image') return undefined;
-  return file.bytes ? url : file.data ? `data:${file.mime};base64,${file.data}` : file.downloadable ? pageUrl('api/file', file.path) : undefined;
+  return file.bytes ? url : file.data ? `data:${file.mime};base64,${file.data}`
+    : file.downloadable ? pageUrl('api/file', file.path, { v:String(file.fetchedAt) }) : undefined;
 }
 
 function FilePreview({ file, attachment, source, onSource, finish }: {

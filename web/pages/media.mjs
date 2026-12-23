@@ -13,7 +13,7 @@ export async function readPdf(source, signal) {
   const pdf = await import(/* @vite-ignore */ moduleUrl);
   if (signal.aborted) return;
   pdf.GlobalWorkerOptions.workerSrc = `${root}build/pdf.worker.mjs`;
-  const input = typeof source === 'string' ? { url:source } : { data:source };
+  const input = typeof source === 'string' ? { url:source, disableAutoFetch:true, disableStream:true } : { data:source };
   const task = pdf.getDocument({ ...input, isEvalSupported:false,
     cMapUrl:`${root}cmaps/`, cMapPacked:true, standardFontDataUrl:`${root}standard_fonts/`, wasmUrl:`${root}wasm/` });
   signal.addEventListener('abort', () => { void task.destroy().catch(() => {}); }, { once:true });
