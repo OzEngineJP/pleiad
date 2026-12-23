@@ -16,6 +16,8 @@ import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.m
 import { BUNDLE_PATH, STATIC_FILES_HEADER, isStaticDocument } from './static-bundle.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { VOICE_PATH } from '../voice/path.mjs';
+import { PRESENT_MAX_BYTES } from '../present-file.mjs';
+import { ISOLATED_FRAME_OVERHEAD_BYTES } from '../../web/visualize-document.mjs';
 
 const COOKIE_NAME = 'pleiad_token';
 /** 端末から通す要求のヘッダー（小文字）。これ以外は捨てる。 */
@@ -88,11 +90,12 @@ function workspaceRefusal({ method, scope, isolated, device, head }) {
 export function pageResponseLimit(path, isolated = false) {
   let p;
   try { p = decodeURIComponent(new URL(path, 'http://host.invalid').pathname); } catch { return 0; }
-  // 隔離の origin は大きい可視化の入口を stream で返す。原本の上限（10 進の 500 MB）までは通し、それを超えるものだけ断る
-  if (isolated) return 500_000_000;
+  // 隔離の origin は大きい HTML の原本を stream で返す。原本の上限に、サーバーが頭へ足す橋の分だけを足して通す
+  if (isolated) return p.startsWith('/f/') && /(?:\/|\.html?)$/i.test(p)
+    ? PRESENT_MAX_BYTES + ISOLATED_FRAME_OVERHEAD_BYTES : PRESENT_MAX_BYTES;
   if (!p.startsWith('/_pleiad/')) return 0;
   // 動画などの原本は範囲（Range）で配る。部分応答の長さではなく、全体の長さを原本の上限（10 進の 500 MB）まで通す
-  if (/\/api\/file$/.test(p)) return 500_000_000;
+  if (/\/api\/file$/.test(p)) return PRESENT_MAX_BYTES;
   return /\/api\/raw$/.test(p) ? 32 * 1024 * 1024 : 8 * 1024 * 1024;
 }
 

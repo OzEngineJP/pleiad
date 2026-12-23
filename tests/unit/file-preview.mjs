@@ -7,6 +7,8 @@ import { parseTable } from '../../web/file-preview-content.mjs';
 import { renderMarkdown } from '../../web/render.mjs';
 import { startServer } from '../lib/server.mjs';
 import { writeSessions } from '../lib/data-store.mjs';
+import { TEXT_LIMIT } from '../../core/file-preview.mjs';
+import { PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
 export const name = 'file-preview';
 export const title = 'ファイル参照・作業場所・認証・表示上限・ダウンロード';
 
@@ -124,13 +126,18 @@ export default async function(t) {
         await fs.writeFile(file,''); await fs.truncate(file,size);
         sizes[name]=await (await fetch(url(file),auth)).json();
       }
-      assert(sizes['below.pdf'].kind==='pdf' && !sizes['below.pdf'].data && sizes['edge.pdf'].kind==='pdf' && sizes['edge.pdf'].size===500_000_000);
+      assert(sizes['below.pdf'].kind==='pdf' && !sizes['below.pdf'].data && sizes['edge.pdf'].kind==='pdf' && sizes['edge.pdf'].size===PRESENT_MAX_BYTES);
       assert(sizes['over.pdf'].kind==='unsupported' && sizes['over.pdf'].downloadable===true && /500/.test(sizes['over.pdf'].reason ?? ''), JSON.stringify(sizes['over.pdf']));
       const tail=await fetch(`${origin}/local-file?${new URLSearchParams({path:path.join(one,'over.pdf')})}`,{headers:{...auth.headers,range:'bytes=-1'}});
       assert(tail.status===206 && tail.headers.get('content-range')==='bytes 500000000-500000000/500000001');
       await tail.arrayBuffer();
       t.ok('画像・PDF は情報だけ返し（画素数つき）、499,999,999・500,000,000 は表示、500,000,001 は保存だけ。大きいファイルも範囲で読める',true);
     }
+    const largeHtml=path.join(one,'large.html');
+    await fs.writeFile(largeHtml,'<!doctype html>'); await fs.truncate(largeHtml,TEXT_LIMIT+1);
+    const limited=await (await fetch(url(largeHtml),auth)).json();
+    t.ok('/file-preview は 8 MiB + 1 の HTML に理由と保存を返す',
+      limited.kind==='unsupported' && !!limited.reason && limited.downloadable===true && !limited.text);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`)).status,401);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`,auth)).status,200);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/package.json`,auth)).status,404);

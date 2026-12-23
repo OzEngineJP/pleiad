@@ -488,8 +488,15 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
     static func fetchSiteOk(_ site: String?) -> Bool { site == nil || site == "same-origin" || site == "none" }
 
     static func pageResponseLimit(_ path: String, isolated: Bool = false) -> Int {
-        if isolated { return 500_000_000 }
-        guard let p = pagePath(path), p.hasPrefix("/_pleiad/") else { return 0 }
+        let original = 500_000_000
+        guard let p = pagePath(path) else { return 0 }
+        if isolated {
+            // Allow the injected frame scripts. The host checks the original size before insertion.
+            let html = p.hasPrefix("/f/") && (p.split(separator: "/").count == 2 || p.lowercased().hasSuffix(".html") || p.lowercased().hasSuffix(".htm"))
+            return html ? original + 16 * 1024 : original
+        }
+        guard p.hasPrefix("/_pleiad/") else { return 0 }
+        if p.hasSuffix("/api/file") { return original }
         return (p.hasSuffix("/api/raw") ? 32 : 8) * 1024 * 1024
     }
 

@@ -132,9 +132,15 @@ class DeviceProxy(
         internal fun fetchSiteOk(site: String?): Boolean = site == null || site == "same-origin" || site == "none"
 
         internal fun pageResponseLimit(path: String, isolated: Boolean = false): Long {
-            if (isolated) return 500_000_000L
+            val original = 500_000_000L
             val p = normalizedPagePath(path) ?: return 0
+            if (isolated) {
+                // Allow the injected frame scripts. The host checks the original size before insertion.
+                val html = p.startsWith("/f/") && (p.endsWith("/") || p.endsWith(".html", true) || p.endsWith(".htm", true))
+                return if (html) original + 16 * 1024 else original
+            }
             if (!p.startsWith("/_pleiad/")) return 0
+            if (p.endsWith("/api/file")) return original
             return (if (p.endsWith("/api/raw")) 32L else 8L) * 1024 * 1024
         }
         private val PASS_REQUEST = setOf(

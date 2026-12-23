@@ -4,6 +4,8 @@ import { WebSocketServer } from 'ws';
 import { forwardStream, pageResponseLimit } from '../../core/remote/forward.mjs';
 import { RESET_CODE } from '../../core/remote/frames.mjs';
 import { fileMark, vizMark } from '../../core/isolated-origins.mjs';
+import { PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
+import { ISOLATED_FRAME_OVERHEAD_BYTES } from '../../web/visualize-document.mjs';
 
 export const name = 'remote-forward-pages';
 export const title = 'スマホのページ転送: 行き先・認証・Cookie の隔離・応答上限';
@@ -23,8 +25,10 @@ export default async function(t) {
   const requests = [];
   const handle = (req, res) => {
     requests.push({ path: req.url, headers: req.headers, method: req.method, port: req.socket.localPort });
-    if (req.url.includes('declared-over-half')) { res.writeHead(200, { 'content-length': 500_000_001 }); return res.end(); }
-    if (req.url.includes('declared-half')) { res.writeHead(200, { 'content-length': 500_000_000 }); return res.end(); }
+    if (req.url.includes('declared-over-half')) { res.writeHead(200, { 'content-length': PRESENT_MAX_BYTES + 1 }); return res.end(); }
+    if (req.url.includes('declared-half')) { res.writeHead(200, { 'content-length': PRESENT_MAX_BYTES }); return res.end(); }
+    if (req.url.includes('declared-over-frame')) { res.writeHead(200, { 'content-length': PRESENT_MAX_BYTES + ISOLATED_FRAME_OVERHEAD_BYTES + 1 }); return res.end(); }
+    if (req.url.includes('declared-frame')) { res.writeHead(200, { 'content-length': PRESENT_MAX_BYTES + ISOLATED_FRAME_OVERHEAD_BYTES }); return res.end(); }
     if (req.url.includes('declared')) { res.writeHead(200, { 'content-length': 40 * 1024 * 1024 }); return res.end(); }
     if (req.url.includes('compressed')) { res.writeHead(200, { 'content-encoding': 'gzip' }); return res.end('compressed'); }
     if (req.url.includes('/api/file') && req.headers.range) {
@@ -124,14 +128,17 @@ export default async function(t) {
       (await run('/_pleiad/s/s1/api/file?declared-half')).head.status === 200 &&
       (await run('/_pleiad/s/s1/api/file?declared-over-half')).code === RESET_CODE.FORBIDDEN);
     t.ok('隔離の本体は 32 MiB を越えても stream で通す', (await run('/f/key/huge.html', { destination: 'isolated' })).code == null);
-    t.ok('隔離は 500,000,000 バイトちょうどの申告を通し、超えた申告は本体を待たずに断る',
-      (await run('/f/key/declared-half', { destination: 'isolated' })).head.status === 200 &&
-      (await run('/f/key/declared-over-half', { destination: 'isolated' })).code === RESET_CODE.FORBIDDEN);
+    t.ok('隔離は上限の原本に橋を足した長さまで通し、超えた申告は本体を待たずに断る',
+      (await run('/f/key/declared-frame.html', { destination: 'isolated' })).head.status === 200 &&
+      (await run('/f/key/declared-over-frame.html', { destination: 'isolated' })).code === RESET_CODE.FORBIDDEN);
     t.ok('Content-Length が上限を越えたら本体を待たずに断る', (await run('/_pleiad/s/s1/api/declared')).code === RESET_CODE.FORBIDDEN);
     t.ok('identity を無視した圧縮応答は断る', (await run('/_pleiad/s/s1/api/compressed')).code === RESET_CODE.FORBIDDEN);
     t.ok('HEAD は大きなファイルの長さだけを返せる', (await run('/_pleiad/s/s1/api/raw?declared=1', { method: 'HEAD' })).head.status === 200);
     t.ok('上限は正規化したページの道で判定する', pageResponseLimit('/a/../_pleiad/s/s1/api/raw') === 32 * 1024 * 1024 &&
-      pageResponseLimit('/a/../_pleiad/s/s1/api/file') === 500_000_000 &&
+      pageResponseLimit('/a/../_pleiad/s/s1/api/file') === PRESENT_MAX_BYTES &&
+      pageResponseLimit('/f/key/x', true) === PRESENT_MAX_BYTES &&
+      pageResponseLimit('/f/key/', true) === PRESENT_MAX_BYTES + ISOLATED_FRAME_OVERHEAD_BYTES &&
+      ISOLATED_FRAME_OVERHEAD_BYTES <= 16 * 1024 &&
       pageResponseLimit('/%5fpleiad/s/s1/files') === 8 * 1024 * 1024 && pageResponseLimit('/local-file') === 0);
     const readCaps = async (hostPorts, devicePorts) => {
       const stream = new Stream({ path: '/ws', pagePorts: devicePorts }, 'ws');
