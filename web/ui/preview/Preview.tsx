@@ -5,12 +5,13 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
   type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { whereDetail } from '../../comment-text.mjs';
 import { notify } from '../../file-actions.mjs';
+import { sourceWindow } from '../../file-preview-content.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { isMac } from '../../keyboard.mjs';
 import type { MenuItem } from '../components/Menu';
 import { Button } from '../components/Button';
 import { Body, docClass, waitsForBody, type Media, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
-import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, lineStart, placeOf, VIDEO_NEAR, VideoMarks,
+import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, placeOf, VIDEO_NEAR, VideoMarks,
   type CommentBox, type CommentFrame, type CommentRow, type Ghost, type InkRow } from './CommentLayer';
 import { COMMENT_MAX, commentFocusTake, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
 import { commentMark, inkKey, inkMark, useEdits, type Step } from './edits';
@@ -190,7 +191,11 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
   const commentable = editable && comments && !!scope;
   const lines = isLines(file.kind, view);
-  const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
+  const { lines:textLines, start:lineStart, selectedLine } = useMemo(
+    () => sourceWindow(lines ? file.text ?? '' : '', lines ? file.line : undefined, file.partial, true),
+    [lines, file.text, file.line, file.partial]);
+  const lineTop = selectedLine ? CODE_PAD + (selectedLine - 1 - lineStart) * LINE_H : undefined;
+  const initialLineTop = file.partial ? lineTop : undefined;
   const [now, setNow] = useState(0);
   const [act, setAct] = useState<string>();
   const [drop, setDrop] = useState<string>();
@@ -212,7 +217,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const shownRows = (video ? viewRows.filter(row => Math.abs((row.c.t ?? 0) - now) <= VIDEO_NEAR) : viewRows).filter(row => !hidden.cm.has(row.c.id));
   const actRow = act ? shownRows.find(row => row.c.id === act) : undefined;
   const frameOf = (): CommentFrame => ({ dw:geometry.current.dw, dh:geometry.current.dh, pdf,
-    start:lineStart(textLines.length, file.line), total:textLines.length });
+    start:lineStart, total:textLines.length });
   const marks = items.length + viewRows.length;
   useEffect(() => { if (!marks) setInkOff(false); }, [marks]);
   // HTML は 1 枚の紙（html-paper.ts）。全体を表示は PDF と同じく幅に合わせ、書き込み・コメントがある間は書いたときの紙の大きさで組む
@@ -291,15 +296,14 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       g.ready = true;
       const start = first.current;
       first.current = undefined;
-      const selected = file.partial && doc.querySelector<HTMLElement>('.source-line.selected');
       if (file.partial === 'tail') set({ ...g, z:1, px:PAD, py:-g.dh, fit:false });
-      else if (selected) set({ ...g, z:1, px:PAD, py:g.H / 2 - selected.offsetTop, fit:false });
+      else if (initialLineTop !== undefined) set({ ...g, z:1, px:PAD, py:g.H / 2 - initialLineTop, fit:false });
       else if (start && !start.fit) set({ ...g, ...start }); else fit();
       world.current?.classList.add('ready');
       return;
     }
     if (g.fit) fit(); else set(g);
-  }, [fit, set, file.partial]);
+  }, [fit, set, file.partial, initialLineTop]);
   useLayoutEffect(() => {
     geometry.current.ready = false;
     world.current?.classList.remove('ready');
@@ -325,17 +329,14 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   }, [pdf, set]);
   /** 行へ（コード・ソースの行番号の指定）。行の高さは preview.css の .doc-code と同じ */
   useEffect(() => {
-    if (!file.line || !(file.kind === 'code' || view === 'source')) return;
+    if (lineTop === undefined) return;
     const timer = setTimeout(() => {
       const g = geometry.current;
       if (!g.ready) return;
-      const total = (file.text ?? '').split(/\r?\n/).length;
-      const line = Math.max(1, Math.min(file.line ?? 1, total));
-      const start = lineStart(total, file.line);
-      set({ ...g, py:g.H / 3 - (CODE_PAD + (line - 1 - start) * LINE_H) * g.z, fit:false });
+      set({ ...g, py:g.H / 3 - lineTop * g.z, fit:false });
     }, SETTLE_TIME);
     return () => clearTimeout(timer);
-  }, [file, view, set]);
+  }, [file, view, set, lineTop]);
 
   // ---- 道具・色・目 ----
   const setTool = useCallback((next: Tool) => {

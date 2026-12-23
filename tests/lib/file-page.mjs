@@ -31,6 +31,10 @@ export async function checkFilePage(t, browser, createFixture) {
 
     const log = path.join(f.cwd, 'events.log');
     await fs.writeFile(log, 'start\n' + 'x\n'.repeat(TEXT_LIMIT / 2) + 'end\n');
+    const preview = await browser.newPage({ extraHTTPHeaders:{ 'x-test-via':'main' } });
+    preview.setDefaultTimeout(8000);
+    try { await checkPartialLines(t, preview, f); } finally { await preview.close(); }
+
     await page.goto(f.url('file', { path:'events.log:999999' }));
     await page.getByText(/999999.*表示範囲外/).waitFor();
     t.ok('範囲外の行をほかの行に置き換えず、部分表示のコピーと共有を出さない',
@@ -110,4 +114,34 @@ export async function checkFilePage(t, browser, createFixture) {
     routes.close();
     htmlKeys.close();
   }
+}
+
+async function checkPartialLines(t, page, f) {
+  await page.addInitScript(() => {
+    // プレビューの窓を開いた会話から、コメントを付ける先を知らせる。
+    window.pleiadPreviewView = true;
+    const channel = new BroadcastChannel('pleiad.preview');
+    channel.onmessage = ({ data }) => {
+      if (data.type === 'session-wanted') channel.postMessage({ type:'session', sessionId:'alpha' });
+    };
+  });
+  await page.goto(f.url('file', { path:'events.log:999999' }));
+  await page.locator('.pv-clist-btn').waitFor();
+  await page.keyboard.press('c');
+  const first = await page.locator('#line-1').boundingBox();
+  await page.mouse.click(first.x + first.width / 2, first.y + first.height / 2);
+  await page.locator('.pv-cnote').waitFor();
+  await page.locator('.pv-clist-btn').click();
+  t.ok('範囲外の指定で開いた先頭行へのコメントは1行目を指す',
+    await page.locator('.pv-cl-go .pv-wh').innerText() === '1 行');
+
+  await page.goto(f.url('file', { path:'events.log:1' }));
+  await page.getByText('末尾を表示', { exact:true }).click();
+  const last = page.getByText('end', { exact:true });
+  await last.waitFor();
+  // 「行へ」の遅延（SETTLE_TIME）を過ぎても末尾から動かない。
+  await page.waitForTimeout(500);
+  const bottom = await last.boundingBox();
+  t.ok('1行目を指定して開いても末尾への切り替え後は最終行が見える',
+    bottom.y >= 0 && bottom.y + bottom.height <= page.viewportSize().height);
 }

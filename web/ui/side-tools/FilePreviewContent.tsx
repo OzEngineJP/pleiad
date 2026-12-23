@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { SOURCE_LINE_LIMIT, type markdownContent, type parseTable } from '../../file-preview-content.mjs';
+import { SOURCE_LINE_LIMIT, sourceWindow, type markdownContent, type parseTable } from '../../file-preview-content.mjs';
 import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
@@ -43,13 +43,7 @@ export type FilePreviewContentProps = {
 };
 
 function Source({ text, line, partial, onNote, pageLayout, translate: t }: { text: string; line?: number | null; partial?: PreviewFile['partial']; onNote?: FilePreviewContentProps['onNote']; pageLayout?: boolean; translate: SideToolsTranslation }) {
-  const lines = text.split(/\r?\n/);
-  if (partial && !lines.at(-1) && lines.length > 1) lines.pop();
-  const tail = partial === 'tail';
-  const outside = partial && line && (tail || line > lines.length);
-  const selectedLine = outside ? undefined : pageLayout && line ? Math.max(1, Math.min(line, lines.length)) : line;
-  const start = tail ? Math.max(0, lines.length - SOURCE_LINE_LIMIT) : Math.max(0, Math.min(lines.length - SOURCE_LINE_LIMIT, (selectedLine || 1) - 2500));
-  const end = Math.min(lines.length, start + SOURCE_LINE_LIMIT);
+  const { lines, tail, outside, selectedLine, start, end } = sourceWindow(text, line, partial, pageLayout);
   const target = useRef<HTMLSpanElement>(null);
   const note = outside ? t('filePreview.source.outside', { line }) : partial ? '' : !pageLayout && line && line > lines.length ? t('filePreview.source.noLine', { line, total: lines.length })
     : lines.length > SOURCE_LINE_LIMIT ? t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }) : '';

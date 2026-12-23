@@ -16,8 +16,6 @@ import type { InkItem } from './ink';
 /** コード・ソースの行の高さと上の余白（preview.css の .doc-code と同じ） */
 export const LINE_H = 22;
 export const CODE_PAD = 14;
-/** 長いソースは選んだ行のまわりだけ描く（FilePreviewContent と同じ幅） */
-const LINE_WINDOW = 5000;
 /** 行の札は行の右端の少し内側・上端の少し下に立てる */
 const LINE_PIN_INSET = 18;
 const LINE_PIN_DROP = 6;
@@ -28,8 +26,6 @@ const NOTE_DROP = 12;
 export const VIDEO_NEAR = 1.5;
 /** 引いたとみなす長さ（px） */
 const DRAG_START = 4;
-
-export const lineStart = (total: number, line?: number | null) => Math.max(0, Math.min(total - LINE_WINDOW, (line || 1) - LINE_WINDOW / 2));
 
 /** 中身の大きさ（doc の px）と、行・ページの組み立て */
 export type CommentFrame = { dw: number; dh: number; pdf?: PdfInfo; start: number; total: number };
