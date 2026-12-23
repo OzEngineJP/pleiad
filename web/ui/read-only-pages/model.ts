@@ -48,17 +48,22 @@ const file = z.object({
   downloadable: z.boolean().optional(), sourceLimited: z.boolean().optional(),
   /** 元のファイルを範囲（Range）で読んで再生できる（動画） */
   streamable: z.boolean().optional(),
+  partial: z.enum(['head', 'tail']).optional(),
   bytes: z.instanceof(Uint8Array<ArrayBuffer>).optional(),
 });
 export type PageFile = z.infer<typeof file>;
 
-export async function readFile(signal: AbortSignal) {
+export async function readFile(signal: AbortSignal, part: 'head' | 'tail' = 'head') {
   const params = new URLSearchParams({ content:'raw' });
   for (const key of ['path', 'at', 'base']) {
     const value = query.get(key);
     if (value !== null) params.set(key, value);
   }
-  return file.parse(await loadContent(await api('preview', [...params], signal), signal));
+  if (part === 'tail') params.set('part', 'tail');
+  const result = file.parse(await loadContent(await api('preview', [...params], signal), signal));
+  // 末尾だけが読めない場合にも、先頭に戻る操作を残す。
+  if (part === 'tail' && result.kind === 'unsupported' && !result.streamable) result.partial = part;
+  return result;
 }
 export async function readGitCount() {
   const result = changes.parse(await api('git', { kind:'changes', only:'count' }));

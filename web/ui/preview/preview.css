@@ -93,6 +93,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-code .source{overflow:visible;margin:0;padding:0;font:13px/22px var(--font-mono)}
 .doc-code .source-line{display:flex;min-width:0;white-space:pre}
 .doc-code .source-line code{padding-right:20px}
+.doc-code .source-line code:only-child{padding-left:20px}
 .doc-code .line-number{flex:none;width:52px;padding-right:14px}
 /* 表 */
 .doc-csv{width:max-content;min-width:min(480px,var(--pv-avail))}

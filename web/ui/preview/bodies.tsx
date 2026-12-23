@@ -22,6 +22,7 @@ export type PreviewFile = {
   text?: string;
   /** 原文は大きすぎて返せない（表示は原本を流して行う） */
   sourceLimited?: boolean;
+  partial?: 'head' | 'tail';
   /** 画像・svg の絵（blob: か data:）・動画・PDF の元のファイルの URL */
   src?: string;
   bytes?: Uint8Array<ArrayBuffer>;
@@ -143,7 +144,7 @@ function TextBody({ file, view, host, onReady, onNote }: BodyProps) {
   const coarse = view === 'source' ? 'text' : file.kind === 'md' ? 'markdown' : file.kind === 'csv' ? 'table' : 'text';
   const limited = view === 'source' && file.sourceLimited === true;
   const preview = useMemo(() => ({ kind:coarse, name:file.name, path:file.path ?? file.name, text:file.text ?? '',
-    line:file.line, delimiter:file.delimiter }), [coarse, file]);
+    line:file.line, delimiter:file.delimiter, partial:file.partial }), [coarse, file]);
   const content = host.content;
   useEffect(() => { if (limited) onReady(); }, [limited, onReady]);
   if (limited) return <p className="pv-fail" role="alert">{t('sessionContext.diff.tooLarge')}</p>;

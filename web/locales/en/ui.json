@@ -1508,6 +1508,7 @@
     "preview": "Preview",
     "source": {
       "truncated": "Showing lines {{start}}–{{end}} of {{total}}. Save the file to see all of it.",
+      "outside": "Line {{line}} is outside the displayed range.",
       "noLine": "Line {{line}} doesn't exist ({{total}} lines total)."
     },
     "path": "Path",
@@ -6753,6 +6754,10 @@
     "rec": "Recommended"
   },
   "preview": {
+    "headOnly": "Showing only the beginning.",
+    "tailOnly": "Showing only the end.",
+    "showTail": "Show end",
+    "showHead": "Show beginning",
     "json": {
       "invalid": "This is not valid JSON. The source is shown instead.",
       "toggle": "Expand or collapse {{name}}",

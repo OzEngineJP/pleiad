@@ -27,14 +27,15 @@ type FileRead = { value: PageFile; revision: number };
  */
 const keyOf = (file: FileRead) => file.value.kind === 'html' ? `html:${file.value.path}` : String(file.revision);
 
-function FileSnapshot({ file, hidden, languageRevision, source, onSource, finish }: {
+function FileSnapshot({ file, hidden, languageRevision, source, onSource, onPart, finish }: {
   file: FileRead; hidden: boolean; languageRevision: number; source: boolean; onSource: (source: boolean) => void;
+  onPart: (part: 'head' | 'tail') => void;
   finish: (file: FileRead, error?: unknown) => void;
 }) {
   const complete = useCallback((error?: unknown) => finish(file, error), [file, finish]);
   return <div style={hidden ? { display:'none' } : { display:'contents' }}>
     <FilePage key={languageRevision} file={file.value} attachment={page === 'attachment'} source={source} onSource={onSource}
-      finish={complete} />
+      onPart={onPart} finish={complete} />
   </div>;
 }
 
@@ -46,6 +47,7 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
   const [read, setRead] = useState<Read>();
   const [pending, setPending] = useState(false);
   const [source, setSource] = useState(query.get('view') === 'source');
+  const [part, setPart] = useState<'head' | 'tail'>(query.get('part') === 'tail' ? 'tail' : 'head');
   const [file, setFile] = useState<FileRead>();
   const [shownFile, setShownFile] = useState<FileRead>();
   const [plugins, setPlugins] = useState<Plugins>();
@@ -57,6 +59,10 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
     setPending(false);
     setRevision(value => value + 1);
   }, []);
+  const changePart = useCallback((next: 'head' | 'tail') => {
+    setPart(next);
+    reread();
+  }, [reread]);
   const finish = useCallback((error?: unknown) => {
     setRead({ revision, state:error ? 'failed' : 'ready', error });
   }, [revision]);
@@ -84,7 +90,7 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
     const controller = new AbortController();
     const { signal } = controller;
     const onError = (error: unknown) => { if (!signal.aborted) finish(error); };
-    if (filePage) void readFile(signal).then(value => {
+    if (filePage) void readFile(signal, part).then(value => {
       if (signal.aborted) return;
       document.title = `${value.name} · Pleiad`;
       setFile({ value, revision });
@@ -97,7 +103,7 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
     }, onError);
     else if (page === 'new') document.title = `${text('newTab')} · Pleiad`;
     return () => controller.abort();
-  }, [ready, revision, finish]);
+  }, [ready, revision, part, finish]);
   const current = read?.revision === revision ? read : undefined;
   const state = envError ? 'failed' : current?.state ?? 'loading';
   useEffect(() => {
@@ -122,7 +128,8 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
       </Suspense>
         : file ? snapshots.map(snapshot =>
           <FileSnapshot key={keyOf(snapshot)} file={snapshot} languageRevision={languageRevision}
-            hidden={!inPlace && Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={changeSource} finish={finishFile} />)
+            hidden={!inPlace && Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={changeSource}
+            onPart={changePart} finish={finishFile} />)
           : plugins ? <PluginList entries={plugins} /> : null
     )}
     {state === 'loading' && !displayed && page !== 'new' && page !== 'git' &&
