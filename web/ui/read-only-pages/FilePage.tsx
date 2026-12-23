@@ -70,7 +70,7 @@ function FilePreview({ file, attachment, source, onSource, onPart, finish }: {
   // 左右に並べる差分はタブの URL に残さない（?view= は原文かどうかだけ）
   const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
-    const found = file.partial && (file.kind !== 'table' || file.partial === 'tail' || file.line)
+    const found = file.partial && file.kind !== 'unsupported' && (file.kind !== 'table' || file.partial === 'tail' || file.line)
       ? 'code' : kindOf(file.kind, file.name);
     // 動画は元のファイルを範囲（Range）で読めるときだけ（api/file。古いホストは api/raw に戻す）
     const playable = file.streamable || file.downloadable;

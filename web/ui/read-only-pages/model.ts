@@ -60,7 +60,10 @@ export async function readFile(signal: AbortSignal, part: 'head' | 'tail' = 'hea
     if (value !== null) params.set(key, value);
   }
   if (part === 'tail') params.set('part', 'tail');
-  return file.parse(await loadContent(await api('preview', [...params], signal), signal));
+  const result = file.parse(await loadContent(await api('preview', [...params], signal), signal));
+  // 末尾だけが読めない場合にも、先頭に戻る操作を残す。
+  if (part === 'tail' && result.kind === 'unsupported' && !result.streamable) result.partial = part;
+  return result;
 }
 export async function readGitCount() {
   const result = changes.parse(await api('git', { kind:'changes', only:'count' }));

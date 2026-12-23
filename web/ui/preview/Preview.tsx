@@ -1113,7 +1113,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       more={more} win={win} onFold={setFold} />
     {bar}
     {file.partial && <div className="limit-note pv-note">
-      {file.partial === 'head' ? t('preview.headOnly') : t('preview.tailOnly')}{' '}
+      {!none && (file.partial === 'head' ? t('preview.headOnly') : t('preview.tailOnly'))}{' '}
       <Button className="btn" onClick={() => onPart?.(file.partial === 'head' ? 'tail' : 'head')}>
         {file.partial === 'head' ? t('preview.showTail') : t('preview.showHead')}
       </Button>

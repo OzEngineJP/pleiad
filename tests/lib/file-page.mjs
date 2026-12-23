@@ -59,6 +59,13 @@ export async function checkFilePage(t, browser, createFixture) {
     await page.locator('#line-1').waitFor();
     t.ok('先頭に戻ると元の線だけが残る', await stroke.getAttribute('d') === shape && await page.locator('.pv-ink .it').count() === 1);
 
+    await fs.appendFile(log, '\0');
+    await page.getByText('末尾を表示', { exact:true }).click();
+    await page.locator('.pv-none').waitFor();
+    await page.getByText('先頭を表示', { exact:true }).click();
+    await page.locator('#line-1').waitFor();
+    t.ok('末尾だけに NUL があるときも先頭に戻れる', await page.locator('#line-1 code').textContent() === 'start');
+
     await page.goto(f.url('file', { path:'index.html' }));
     await page.frameLocator('iframe.html-preview').getByRole('heading', { name:'isolated HTML' }).waitFor();
     t.ok('HTML は隔離した配信元から枠の中に表示する', await page.evaluate(() => !globalThis.untrusted));
