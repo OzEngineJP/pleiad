@@ -1081,14 +1081,16 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
         <PvIcon name="comment" />
       </Button>
     </>}
-    {(views.length > 1 || commentable) && <span className="sep" />}
-    <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
-      aria-label={copied ? t('preview.copied') : copyTitle} onClick={copy}>
-      <PvIcon name="copy" /><PvIcon name="check" className="ok" />
-    </Button>
-    <Button hidden={file.sourceLimited} className="btn btn-icon pv-share" title={t('preview.share')} aria-label={t('preview.share')} onClick={share}>
-      <PvIcon name="share" />
-    </Button>
+    {!file.sourceLimited && <>
+      {(views.length > 1 || commentable) && <span className="sep" />}
+      <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
+        aria-label={copied ? t('preview.copied') : copyTitle} onClick={copy}>
+        <PvIcon name="copy" /><PvIcon name="check" className="ok" />
+      </Button>
+      <Button className="btn btn-icon pv-share" title={t('preview.share')} aria-label={t('preview.share')} onClick={share}>
+        <PvIcon name="share" />
+      </Button>
+    </>}
   </div> : null;
   return <div ref={root} className={`pv${grabbing ? ' grabbing' : ''}`} data-where={where} data-kind={file.kind}>
     <Head kind={file.kind} name={file.name} path={file.path} meta={file.meta ?? ''} where={where} view={view} views={views}

@@ -186,6 +186,7 @@ test('an oversized HTML source shows the guidance instead of falling back to the
   render(<Preview file={file} where="panel" scope="s1" view="source" host={{}} />);
   await act(async () => {});
   expect(screen.getByRole('alert').textContent).toBe('sessionContext.diff.tooLarge');
+  expect(document.querySelector('.pv-copy')).toBeNull();
 });
 
 test('a PDF without bytes loads through the file URL instead of the JSON body', async () => {
