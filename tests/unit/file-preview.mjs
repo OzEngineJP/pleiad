@@ -133,19 +133,11 @@ export default async function(t) {
       await tail.arrayBuffer();
       t.ok('画像・PDF は情報だけ返し（画素数つき）、499,999,999・500,000,000 は表示、500,000,001 は保存だけ。大きいファイルも範囲で読める',true);
     }
-    // HTML の表示は隔離の origin が原本を流す。8 MiB を超えても 500,000,000 バイトちょうどまでは種類を返し、原文の全文は返さない
-    {
-      const sizes={};
-      for (const [name,size] of [['large.html',TEXT_LIMIT+1],['edge.html',PRESENT_MAX_BYTES],['over.html',PRESENT_MAX_BYTES+1]]) {
-        const file=path.join(one,name);
-        await fs.writeFile(file,'<!doctype html><html><body>boundary</body></html>'); await fs.truncate(file,size);
-        sizes[name]=await (await fetch(url(file),auth)).json();
-      }
-      assert(sizes['large.html'].kind==='html' && sizes['large.html'].sourceLimited===true && !sizes['large.html'].text);
-      assert(sizes['edge.html'].kind==='html' && sizes['edge.html'].sourceLimited===true && sizes['edge.html'].size===PRESENT_MAX_BYTES && !sizes['edge.html'].text);
-      assert(sizes['over.html'].kind==='unsupported' && sizes['over.html'].downloadable===true && /500/.test(sizes['over.html'].reason ?? ''), JSON.stringify(sizes['over.html']));
-      t.ok('HTML は 8 MiB+1・500,000,000 では本文なしの表示種類、500,000,001 は保存だけ',true);
-    }
+    const largeHtml=path.join(one,'large.html');
+    await fs.writeFile(largeHtml,'<!doctype html>'); await fs.truncate(largeHtml,TEXT_LIMIT+1);
+    const limited=await (await fetch(url(largeHtml),auth)).json();
+    t.ok('/file-preview は 8 MiB + 1 の HTML に理由と保存を返す',
+      limited.kind==='unsupported' && !!limited.reason && limited.downloadable===true && !limited.text);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`)).status,401);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`,auth)).status,200);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/package.json`,auth)).status,404);

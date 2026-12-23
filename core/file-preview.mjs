@@ -239,7 +239,7 @@ export async function readPreview(requested, roots, { access, resource = false, 
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
   const html = ['.html', '.htm'].includes(ext);
   const media = mime && ext !== '.svg' && (originals || (page && stat.size > FILE_LIMIT));
-  if (!resource && (media || ((page || originals) && html && stat.size > TEXT_LIMIT))) {
+  if (!resource && (media || (page && html && stat.size > TEXT_LIMIT))) {
     result.downloadable = true;
     if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
     if (html) return { ...result, kind:'html', sourceLimited:true };
