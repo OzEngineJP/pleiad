@@ -376,6 +376,7 @@
     "shell": {
       "title": "How the shell runs",
       "hostNote": "This setting belongs to this PC and is chosen per agent.",
+      "otherHostNote": "This setting belongs to {{host}} and is chosen per agent.",
       "plyOnly": "{{agent}}: use only pleiad_shell",
       "description": "When on, the agent's own shell is turned off and only the Pleiad shell is used. Approval before running stays as the conversation's approval mode sets it.",
       "saveFailed": "Could not save: {{error}}"

@@ -246,6 +246,7 @@ export function createMainControls(ports) {
     if (listed?.title && listed.title !== "(no title)") ports.rememberTitle(listed.id, listed.title);
     const id = ports.current;
     syncPlaceNotice();
+    ports.syncWslNotice?.();
     ports.$("cwdChip").classList.toggle("saving", ports.turnSettings.operations(id)
       .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
     // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
@@ -492,7 +493,7 @@ export function createMainControls(ports) {
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => {
-      controls?.paint(); syncPlaceNotice();
+      controls?.paint(); syncPlaceNotice(); ports.syncWslNotice?.();
       if (ports.plusHost) ports.voiceUi?.sync();
       // メインのホストを選び直した: そのホストのエージェント・モデルで描き直す（ほかのホストの一覧は host-agents が読む）
       const host = controls ? composerHost() : paintedHost;

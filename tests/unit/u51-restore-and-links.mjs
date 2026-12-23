@@ -315,6 +315,7 @@ export default async function (t) {
     const notices = [];
     const WSL = 'wslhostzzzzzzzzzzzzzz4tq2a';
     let rows = { [WSL]: { name: 'Ubuntu', online: false, wsl: true, wslState: 'stopped', failure: 'start-timeout', features: {} } };
+    let mainHost = WSL;
     try {
       globalThis.window = {};
       globalThis.addEventListener = () => {};
@@ -324,6 +325,7 @@ export default async function (t) {
         state: { work: { remoteHosts: { [WSL]: rows[WSL] } } },
         wslHosts: { hosts: () => rows, has: id => id in rows },
         connStatus: { setHostNotice: n => notices.push(n) },
+        mainHostId: () => mainHost,
       });
       wireHosts({ protocolVersion: 4 });
       app.hostConnections.hostConnection = () => ({ state: 'cloud-stopped', wsl: true, wake: async () => {} });
@@ -331,6 +333,19 @@ export default async function (t) {
       t.ok('止まった WSL を開くと、失敗の案内（もう一度）を出す', notices.at(-1)?.id === 'wslStartFailed' && notices.at(-1)?.action === 'start', JSON.stringify(notices));
       app.syncWslNotice();
       t.ok('止まったままの間は、失敗の案内を消さない', notices.at(-1)?.id === 'wslStartFailed');
+      // 入力欄のメインのホストがほかの会話（この PC など）に移ったら隠し、戻れば出し直す（ほかの会話に別のディストロの失敗を出さない）
+      mainHost = 'ownhostzzzzzzzzzzzzzzzzzz';
+      app.syncWslNotice();
+      t.ok('ほかのホストの会話へ移ると、失敗の案内を隠す', notices.at(-1) === null, JSON.stringify(notices));
+      const hiddenCount = notices.length;
+      app.syncWslNotice();
+      t.ok('隠している間は出し直さない', notices.length === hiddenCount);
+      mainHost = WSL;
+      app.syncWslNotice();
+      t.ok('そのディストロの会話へ戻ると、失敗の案内を出し直す', notices.at(-1)?.id === 'wslStartFailed', JSON.stringify(notices));
+      const shownCount = notices.length;
+      app.syncWslNotice();
+      t.ok('出している間に描き直しても、同じ案内を出し直さない（読み上げを繰り返さない）', notices.length === shownCount);
       rows = { [WSL]: { name: 'Ubuntu', online: true, wsl: true, wslState: 'running', features: {} } };
       app.syncWslNotice();
       t.ok('送り直すなどでホストが動き出したら、失敗の案内は消える', notices.at(-1) === null, JSON.stringify(notices));

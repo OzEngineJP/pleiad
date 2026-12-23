@@ -373,6 +373,7 @@
     "shell": {
       "title": "シェルの実行方法",
       "hostNote": "この PC の設定です。エージェントごとに決めます",
+      "otherHostNote": "{{host}} の設定です。エージェントごとに決めます",
       "plyOnly": "{{agent}}: pleiad_shell だけを使う",
       "description": "オンにすると、エージェント自身のシェルを切り、Pleiad のシェルだけを使います。実行前の確認は、会話の承認モードのままです。",
       "saveFailed": "保存できませんでした：{{error}}"

@@ -74,10 +74,13 @@ export function wireHosts({ protocolVersion }) {
   let noticeHost = null;
   // 出している案内が WSL の起動の待ち（準備しています・起動しています）か。終われば消す（失敗の案内は、そのホストが動き出せば消す）
   let wslWaitShown = false;
+  // 起こせなかった WSL（{ hostId, reason }）。案内は、入力欄のメインのホストがそのディストロのときだけ出す（ほかの会話には出さない）
+  let wslFailure = null;
   function clearNotice() {
     if (noticeHost) app.connStatus?.setHostNotice(null);
     noticeHost = null;
     wslWaitShown = false;
+    wslFailure = null;
   }
   /** WSL のディストロを起こしている間は、入力欄の上に「準備しています」「起動しています」を回す（web/wsl-hosts.mjs の一覧が変わるたび） */
   app.syncWslNotice = () => {
@@ -92,20 +95,36 @@ export function wireHosts({ protocolVersion }) {
     }
     if (wslWaitShown) { clearNotice(); return; }
     // 起こしに失敗した案内は、そのホストが動き出したら消す（送り直して起き直ったとき。口の ready でも消えるが、口を開いていなければ残る）
-    if (noticeHost && hosts[noticeHost]?.wslState === 'running') clearNotice();
+    if (wslFailure && hosts[wslFailure.hostId]?.wslState === 'running') { clearNotice(); return; }
+    paintWslFailure();
   };
+  /** 失敗の案内を、入力欄のメインのホストに合わせて出す・隠す（会話・作業場所のホストを替えたとき。web/composer/main-controls.mjs） */
+  function paintWslFailure() {
+    if (!wslFailure) return;
+    const { hostId, reason } = wslFailure;
+    const here = app.mainHostId?.() === hostId;
+    if (!here) {
+      if (noticeHost === hostId) { app.connStatus?.setHostNotice(null); noticeHost = null; }
+      return;
+    }
+    if (noticeHost === hostId) return;
+    const name = app.wslHosts?.hosts()?.[hostId]?.name ?? '';
+    noticeHost = hostId;
+    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', sendable: true, params: { host: name }, run: () => {
+      clearNotice();
+      void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+    } });
+  }
   /**
    * WSL を起こせなかった案内（もう一度起こすボタンつき）。送信は止めない（sendable）: 送れば WSL をもう一度起こし（web/host-router.mjs の settleForSend）、
    * ほかのホスト（この PC など）の会話へ移っても、この案内のせいで送れなくならない
    */
   function wslFailureNotice(hostId, reason) {
-    const name = app.wslHosts?.hosts()?.[hostId]?.name ?? '';
-    noticeHost = hostId;
+    if (noticeHost && noticeHost !== hostId) { app.connStatus?.setHostNotice(null); noticeHost = null; }
+    else if (noticeHost === hostId && wslFailure?.reason !== reason) noticeHost = null;
     wslWaitShown = false;
-    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', sendable: true, params: { host: name }, run: () => {
-      clearNotice();
-      void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
-    } });
+    wslFailure = { hostId, reason };
+    paintWslFailure();
   }
   if (desktopBridge(window)?.hostConnections) app.resetDesktopHosts = () => {
     clearNotice();
