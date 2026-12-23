@@ -135,12 +135,12 @@ export function createPagesRoutes(deps = {}) {
       async function preview(inline = false) {
         const ref = await resolve();
         if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
-        const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1', page:true });
+        const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1', page:true, part:q.get('part') === 'tail' ? 'tail' : 'head' });
         // API errors and unsupported content use codes; translations belong to the page.
         if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? TEXT_LIMIT : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
         // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
         // Inline only small Markdown. Larger files still use the bounded raw response.
-        if ((inline || q.get('content') === 'raw') && q.get('resource') !== '1' && (typeof result.text === 'string' || result.data)) {
+        if ((inline || q.get('content') === 'raw') && q.get('resource') !== '1' && !result.partial && (typeof result.text === 'string' || result.data)) {
           if (!inline || result.kind !== 'markdown' || result.size > 256 * 1024) {
             result.content = { binary:!!result.data, text:typeof result.text === 'string' };
             delete result.data; delete result.text;

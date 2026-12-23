@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { createPagesRoutes } from '../../core/pages-routes.mjs';
 import { startPagesServer } from '../../core/pages-server.mjs';
 import { MAIN_COOKIE, pagesSecret, PAGES_COOKIE } from '../../core/page-auth.mjs';
-import { resolveReference, PreviewError, TEXT_LIMIT, FILE_LIMIT } from '../../core/file-preview.mjs';
+import { resolveReference, PreviewError, PARTIAL_TEXT_LIMIT, TEXT_LIMIT, FILE_LIMIT } from '../../core/file-preview.mjs';
 import { PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
@@ -430,9 +430,32 @@ export default async function (t) {
     t.ok('スマホの道では可視化の URL を端末の隔離の port にする', deviceRecent.body.visualizations[0].url === 'http://localhost:43002/viz/abc/index.html?embed=tab');
     const other = await get('api/recent', {}, 'beta');
     t.ok('最近開いたファイルをほかの会話に混ぜない', other.body.files.length === 0 && recent.body.folders[0].path === f.cwd);
-    const big = path.join(f.cwd, 'large.txt'); await fs.writeFile(big, 'x'.repeat(8 * 1024 * 1024 + 1));
-    const limit = await get('api/preview', { path:big });
-    t.ok('テキストの 8 MiB 上限と翻訳前のコードを維持する', limit.body.kind === 'unsupported' && limit.body.reasonCode === 'over-limit' && !Object.hasOwn(limit.body, 'text') && !Object.hasOwn(limit.body, 'reason'));
+    const big = path.join(f.cwd, 'large.txt');
+    const readPart = async (part = 'head') => (await get('api/preview', { path:big, part, content:'raw' })).body;
+    await fs.writeFile(big, 'x'.repeat(TEXT_LIMIT));
+    const edge = await readPart();
+    assert(edge.content.text && !edge.partial);
+    await fs.appendFile(big, 'x');
+    const partial = await readPart();
+    assert.equal(partial.partial, 'head');
+    assert.equal(partial.text, 'x'.repeat(PARTIAL_TEXT_LIMIT));
+    assert(!partial.content && Buffer.byteLength(JSON.stringify(partial)) < TEXT_LIMIT);
+    const split = 'あ'.repeat(Math.ceil(TEXT_LIMIT / 3));
+    await fs.writeFile(big, split);
+    for (const part of ['head', 'tail']) {
+      assert.equal((await readPart(part)).text, 'あ'.repeat(Math.floor(PARTIAL_TEXT_LIMIT / 3)));
+    }
+    await fs.appendFile(big, '\nlast\n');
+    assert.equal((await readPart('tail')).text, 'last\n');
+    await fs.appendFile(big, 'new');
+    assert.equal((await readPart('tail')).text, 'last\nnew');
+    await fs.writeFile(big, 'first\n' + split);
+    assert.equal((await readPart()).text, 'first\n');
+    for (const byte of [0, 255]) {
+      await fs.writeFile(big, Buffer.concat([Buffer.from('ok\n'), Buffer.alloc(TEXT_LIMIT, byte)]));
+      assert.equal((await readPart()).kind, 'unsupported');
+    }
+    t.ok('8 MiB を超えたら文字と行の境界を守って先頭・末尾だけを返す', true);
     const huge = path.join(f.cwd, 'huge.bin'); const h = await fs.open(huge, 'w'); await h.truncate(32 * 1024 * 1024 + 1); await h.close();
     const rawLimit = await get('api/raw', { path:huge });
     t.ok('原本は 32 MiB を超えて読まない', rawLimit.status === 400);
