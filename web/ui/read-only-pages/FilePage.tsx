@@ -32,11 +32,12 @@ const translate: SideToolsTranslation = (key, options) => {
   return String(t(key, options));
 };
 
-export function FilePage({ file, attachment, source, onSource, finish }: {
-  file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void; finish: FinishRead;
+export function FilePage({ file, attachment, source, onSource, onPart, finish }: {
+  file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void;
+  onPart: (part: 'head' | 'tail') => void; finish: FinishRead;
 }) {
   if (file.kind === 'directory') return <DirectoryPage file={file} finish={finish} />;
-  return <FilePreview file={file} attachment={attachment} source={source} onSource={onSource} finish={finish} />;
+  return <FilePreview file={file} attachment={attachment} source={source} onSource={onSource} onPart={onPart} finish={finish} />;
 }
 
 function DirectoryPage({ file, finish }: { file: PageFile; finish: FinishRead }) {
@@ -58,8 +59,9 @@ function useImageSource(file: PageFile) {
     : file.downloadable ? pageUrl('api/file', file.path, { v:String(file.fetchedAt) }) : undefined;
 }
 
-function FilePreview({ file, attachment, source, onSource, finish }: {
-  file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void; finish: FinishRead;
+function FilePreview({ file, attachment, source, onSource, onPart, finish }: {
+  file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void;
+  onPart: (part: 'head' | 'tail') => void; finish: FinishRead;
 }) {
   const image = useImageSource(file);
   // コメントの道具は、束（CommentTray）の見えている会話のページだけで出す。置き場はその束の scope（スレッドは thread:…）。どちらもホストが知らせる
@@ -68,7 +70,8 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
   // 左右に並べる差分はタブの URL に残さない（?view= は原文かどうかだけ）
   const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
-    const found = kindOf(file.kind, file.name);
+    const found = file.partial && (file.kind !== 'table' || file.partial === 'tail' || file.line)
+      ? 'code' : kindOf(file.kind, file.name);
     // 動画は元のファイルを範囲（Range）で読めるときだけ（api/file。古いホストは api/raw に戻す）
     const playable = file.streamable || file.downloadable;
     const kind = found === 'video' && !playable ? 'none' : found;
@@ -77,7 +80,7 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     return {
       id:file.path, name:file.name, kind, path:file.path,
       meta:text('fetched', { time:date(file.fetchedAt), size:size(file.size) }),
-      text:file.text, sourceLimited:file.sourceLimited, src,
+      text:file.text, sourceLimited:file.sourceLimited, src, partial:file.partial,
       bytes:file.bytes ?? (file.kind === 'pdf' && file.data ? Uint8Array.from(atob(file.data), value => value.charCodeAt(0)) : undefined),
       line:file.line ?? undefined, delimiter:file.delimiter,
       // i18n-dynamic: errors.
@@ -114,6 +117,7 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     return () => document.removeEventListener('keydown', onKey);
   }, [frame]);
   return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={scope} comments={comments} host={host}
+    onPart={onPart}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
     footer={attachment && <div className="pv-foot">

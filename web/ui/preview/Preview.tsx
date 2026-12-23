@@ -44,6 +44,7 @@ type Props = {
   /** コメントの道具を出すか（既定は出す。コメントの束がある会話のプレビューだけで出す） */
   comments?: boolean;
   view?: string;
+  onPart?: (part: 'head' | 'tail') => void;
   onView?: (view: string) => void;
   host: PreviewHost;
   win?: PreviewWindow;
@@ -120,9 +121,9 @@ export function usePhone() {
   return phone;
 }
 
-export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
+export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, onPart, host, win, initial, onViewState, footer, handle }: Props) {
   /** 原文の無いもの（バイナリ）はソースの表示を持たない。大きい HTML は案内だけのソースを持つ */
-  const views = typeof file.text === 'string' || file.sourceLimited ? viewsOf(file.kind) : [];
+  const views = file.partial ? [] : typeof file.text === 'string' || file.sourceLimited ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
   const view = viewProp && views.includes(viewProp) ? viewProp : views.length ? localView : 'render';
   const setView = (next: string) => { if (onView) onView(next); else setLocalView(next); };
@@ -183,7 +184,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
 
   // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
-  const commentable = comments && !!scope && !none;
+  const commentable = file.partial !== 'tail' && comments && !!scope && !none;
   const lines = isLines(file.kind, view);
   const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
   const [now, setNow] = useState(0);
@@ -286,12 +287,15 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       g.ready = true;
       const start = first.current;
       first.current = undefined;
-      if (start && !start.fit) set({ ...g, ...start }); else fit();
+      const selected = file.partial && doc.querySelector<HTMLElement>('.source-line.selected');
+      if (file.partial === 'tail') set({ ...g, z:1, px:PAD, py:-g.dh, fit:false });
+      else if (selected) set({ ...g, z:1, px:PAD, py:g.H / 2 - selected.offsetTop, fit:false });
+      else if (start && !start.fit) set({ ...g, ...start }); else fit();
       world.current?.classList.add('ready');
       return;
     }
     if (g.fit) fit(); else set(g);
-  }, [fit, set]);
+  }, [fit, set, file.partial]);
   useLayoutEffect(() => {
     geometry.current.ready = false;
     world.current?.classList.remove('ready');
@@ -544,7 +548,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     } catch { say(t('preview.toast.failed')); }
   };
 
-  const copyTitle = file.sourceLimited ? '' : textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page')
+  const copyTitle = file.sourceLimited || file.partial ? '' : textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page')
     : video ? t('preview.copy.frame') : t('preview.copy.image');
   const more = (fold: number): MenuItem[] => {
     const rows: MenuItem[] = [];
@@ -1081,7 +1085,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
         <PvIcon name="comment" />
       </Button>
     </>}
-    {!file.sourceLimited && <>
+    {!file.sourceLimited && !file.partial && <>
       {(views.length > 1 || commentable) && <span className="sep" />}
       <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
         aria-label={copied ? t('preview.copied') : copyTitle} onClick={copy}>
@@ -1102,6 +1106,12 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       copyTitle={copyTitle} copied={copied} onCopy={copy} save={where === 'modal' && saveLabel ? { label:saveLabel, onClick:saveFile } : undefined}
       more={more} win={win} onFold={setFold} />
     {bar}
+    {file.partial && <div className="limit-note pv-note">
+      {file.partial === 'head' ? t('preview.headOnly') : t('preview.tailOnly')}{' '}
+      <Button className="btn" onClick={() => onPart?.(file.partial === 'head' ? 'tail' : 'head')}>
+        {file.partial === 'head' ? t('preview.showTail') : t('preview.showHead')}
+      </Button>
+    </div>}
     {note && <p className="limit-note pv-note">{note}</p>}
     <div className="pv-row">
     <div ref={stage} className={`pv-stage${space ? ' space' : ''}${grabbing ? ' grabbing' : ''}${inkOff ? ' ink-off' : ''}`}

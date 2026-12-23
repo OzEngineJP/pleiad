@@ -11,7 +11,7 @@ export const SOURCE_LINE_LIMIT = 5000;
 export const sourceTruncated = text => text.split(/\r?\n/).length > SOURCE_LINE_LIMIT;
 
 /** CSV/TSV with escaped quotes, delimiters and newlines inside quoted cells. */
-export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 100) {
+export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 100, partial = false) {
   const rows = []; let row = [], cell = '', quoted = false, truncated = false;
   const pushCell = () => { if (row.length < maxColumns) row.push(cell); else truncated = true; cell = ''; };
   for (let i = 0; i < text.length; i++) {
@@ -25,7 +25,10 @@ export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 10
       if (rows.length >= maxRows && i < text.length - 1) { truncated = true; break; }
     } else cell += c;
   }
-  if (rows.length < maxRows && (cell || row.length)) { pushCell(); rows.push(row); }
+  if (rows.length < maxRows && (cell || row.length)) {
+    if (partial && quoted) truncated = true;
+    else { pushCell(); rows.push(row); }
+  }
   return { rows, truncated };
 }
 

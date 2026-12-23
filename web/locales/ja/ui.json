@@ -1492,6 +1492,7 @@
     "preview": "プレビュー",
     "source": {
       "truncated": "{{start}}〜{{end}}行を表示（全{{total}}行）。全文は保存して確認できます。",
+      "outside": "指定された{{line}}行目は表示範囲外です。",
       "noLine": "指定された{{line}}行目はありません（全{{total}}行）。"
     },
     "path": "パス",
@@ -6627,6 +6628,10 @@
     "rec": "おすすめ"
   },
   "preview": {
+    "headOnly": "先頭だけ表示しています。",
+    "tailOnly": "末尾だけ表示しています。",
+    "showTail": "末尾を表示",
+    "showHead": "先頭を表示",
     "json": {
       "invalid": "JSON として読めません。ソースを表示しています。",
       "toggle": "{{name}} を開く・閉じる",

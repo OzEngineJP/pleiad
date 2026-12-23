@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { TEXT_LIMIT } from '../../core/file-preview.mjs';
 import { randomBytes } from 'node:crypto';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
@@ -25,6 +28,21 @@ export async function checkFilePage(t, browser, createFixture) {
     t.ok('配布版の初回は専用の入口から Markdown を表示し、JavaScript は一桁に収まる',
       scripts.includes(assets + 'generated/assets/file-page.mjs') && scripts.includes(assets + 'i18n.mjs')
       && scripts.length < 10 && scripts.every(path => path.includes('/' + build + '/')), scripts.join(', '));
+
+    const log = path.join(f.cwd, 'events.log');
+    await fs.writeFile(log, 'start\n' + 'x\n'.repeat(TEXT_LIMIT / 2) + 'end\n');
+    await page.goto(f.url('file', { path:'events.log:999999' }));
+    await page.getByText(/999999.*表示範囲外/).waitFor();
+    t.ok('範囲外の行をほかの行に置き換えず、部分表示のコピーと共有を出さない',
+      await page.locator('.source-line.selected, .pv-copy, .pv-share').count() === 0);
+    await page.getByText('末尾を表示', { exact:true }).click();
+    await page.getByText('end', { exact:true }).waitFor();
+    await fs.appendFile(log, 'updated\n');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'changed' } })));
+    await page.getByText('updated', { exact:true }).waitFor();
+    t.ok('追記後も末尾を表示し、仮の行番号を付けない', await page.locator('.line-number, .source-line[id]').count() === 0);
+    await page.getByText('先頭を表示', { exact:true }).click();
+    await page.locator('#line-1').waitFor();
 
     await page.goto(f.url('file', { path:'index.html' }));
     await page.frameLocator('iframe.html-preview').getByRole('heading', { name:'isolated HTML' }).waitFor();
