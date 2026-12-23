@@ -431,7 +431,8 @@ function createWslHosts(deps) {
       '[ -n "$PLEIAD_NODE" ] || exit 127',
       // 中のサーバーのホスト ID（own-host-id）が無ければ、覚えた ID を書いておく（あれば触らない）
       `[ -s "$HOME/${HOST_ID_REL}" ] || { mkdir -p "$HOME/${DATA_DIR_REL}" && printf '%s\\n' ${hostId} > "$HOME/${HOST_ID_REL}"; }`,
-      `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
+      // 出力は WSL のデータ置き場の logs/server.log へ（core/server-log.mjs。token は伏せる）
+      `exec env PLEIAD_PORT=${port} PLEIAD_TOKEN=${token} PLEIAD_SERVER_LOG="$HOME/${DATA_DIR_REL}/logs/server.log" "$PLEIAD_NODE" "$HOME/${dirRel}/${SERVER_ENTRY}"`,
     ].join('\n');
     const child = spawnDetached(['-d', distro, '-e', 'bash', '-lc', script]);
     log(`wsl host ${distro}: starting (wsl pid ${child.pid})`);
@@ -489,9 +490,9 @@ const RUN_TIMEOUT_MS = 30_000;
 /**
  * wsl.exe の実行（main が使う本物の runner）。試験は run・spawnDetached を差し替える。
  *   run(args, { input?, timeoutMs? })  stdout・stderr は Buffer（`wsl -l -v` は UTF-16LE なので Buffer のまま返す）
- *   spawnDetached(args)                サーバーを起こす。main の子でない形（detached・stdio なし）で、待たない
+ *   spawnDetached(args)                サーバーを起こす。stdio なし・窓なしで、待たない
  */
-function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: spawnDetachedFn = spawnDetachedProcess, timeoutMs = RUN_TIMEOUT_MS } = {}) {
+function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: spawnDetachedFn = spawnDetachedProcess, timeoutMs = RUN_TIMEOUT_MS, platform = process.platform } = {}) {
   function run(args, { input = null, timeoutMs: limit = timeoutMs } = {}) {
     return new Promise((resolve, reject) => {
       const child = spawn(wslExe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -513,7 +514,9 @@ function createWslRunner({ wslExe = 'wsl.exe', spawn = spawnRaw, spawnDetached: 
     });
   }
   function spawnDetached(args) {
-    const child = spawnDetachedFn(wslExe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    // Windows では detached にしない。detached は DETACHED_PROCESS になって CREATE_NO_WINDOW が効かず、wsl.exe が自分でコンソールの窓を開いて
+    // サーバーの出力を映す（core/process.mjs の run() も Windows では detached にしない）。親の main が終わっても、Windows の子は止まらない
+    const child = spawnDetachedFn(wslExe, args, { detached: platform !== 'win32', stdio: 'ignore', windowsHide: true });
     child.on('error', () => {});
     return { pid: child.pid };
   }

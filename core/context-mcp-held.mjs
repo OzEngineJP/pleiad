@@ -54,7 +54,10 @@ export async function startHeldMcp({ command, args = [], cwd, env, key, serverId
 export async function readHeldMcpChildren({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   if (!dataDir || !heldMcpPlan({ root })) return { client: null, children: [] };
   let client;
-  try { client = await holderLink({ dataDir, root, appVersion, launch: false, log }); }
+  // 置き場の指定（PLEIAD_RUNTIME_ROOT）が無い起動（npm start・WSL のサーバー）は、データ置き場ごとの既定の置き場（起こす側の start と同じ）
+  const holderRoot = holderRootFor({ dataDir, root });
+  if (!holderRoot) return { client: null, children: [] };
+  try { client = await holderLink({ dataDir, root: holderRoot, appVersion, launch: false, log }); }
   catch (error) { if (error?.code === 'HOLDER_NONE') return { client: null, children: [] }; throw error; }
   const children = (client.welcome?.children ?? []).filter(child => child?.label?.k === MCP_LABEL_KIND && typeof child.label.key === 'string' && child.label.key);
   return { client, children };

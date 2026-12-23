@@ -281,7 +281,7 @@ export default async function (t) {
         });
         const started = await patched.start('Ubuntu-22.04');
         t.ok('サーバーは利用者のターミナルと同じ PATH で探した Node で起こす（見つからなければ起こさない）', state.spawnScript.includes(wsl.nodeResolveScript())
-          && state.spawnScript.includes('[ -n "$PLEIAD_NODE" ] || exit 127') && /exec env PLEIAD_PORT=\d+ PLEIAD_TOKEN=[0-9a-f]{32} "\$PLEIAD_NODE" /.test(state.spawnScript));
+          && state.spawnScript.includes('[ -n "$PLEIAD_NODE" ] || exit 127') && /exec env PLEIAD_PORT=\d+ PLEIAD_TOKEN=[0-9a-f]{32} PLEIAD_SERVER_LOG="\$HOME\/[^"]+\/logs\/server\.log" "\$PLEIAD_NODE" /.test(state.spawnScript));
         t.ok('未準備のディストロは、先に今の版の木を写してから起こす', started.installed === true && calls.join(',') === 'install,spawn');
         t.ok('起こしたら control.json の origin と渡したトークンで URL を返す', started.reused === false
           && started.url === 'http://127.0.0.1:7531/?token=' + encodeURIComponent(started.token));
@@ -505,6 +505,15 @@ export default async function (t) {
         const same = await wsl.pickLoopbackPort(moved);
         t.ok('空いていれば、望んだポートをそのまま返す', same === moved);
       } finally { busy.close(); }
+    }
+    // サーバーの起こし方: Windows では detached にしない（DETACHED_PROCESS だと wsl.exe がコンソールの窓を開いて出力を映す）
+    {
+      const seen = [];
+      const fakeSpawn = (exe, args, options) => { seen.push(options); return { pid: 1, on() {} }; };
+      wsl.createWslRunner({ platform: 'win32', spawnDetached: fakeSpawn }).spawnDetached(['-d', 'Ubuntu']);
+      wsl.createWslRunner({ platform: 'linux', spawnDetached: fakeSpawn }).spawnDetached(['-d', 'Ubuntu']);
+      t.ok('Windows では wsl.exe を窓なし（detached でない・windowsHide・stdio なし）で起こす', seen[0].detached === false && seen[0].windowsHide === true && seen[0].stdio === 'ignore');
+      t.ok('Windows 以外は今までどおり detached', seen[1].detached === true);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
