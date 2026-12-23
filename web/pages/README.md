@@ -35,7 +35,7 @@ API は同じ会話の `api/<name>` に GET / HEAD でアクセスする。
 `preview?path=...&content=raw` はメタデータと本文の種類だけを返す。
 本文は `raw?path=...` で別取得し、JSON のエスケープや base64 による応答の増加を避ける。
 テキスト 8 MiB、原本を別取得する `raw` は 32 MiB、表 500 行・100 列、原文 5000 行の既存上限を維持する。
-SVG は従来どおり 32 MiB まで、HTML・その他の画像・PDF は 500,000,000 バイトまで表示する。SVG 以外の画像と PDF は中身を JSON に載せず `file?path=...` から読み、8 MiB を超える HTML の原文は案内だけを返す。
+SVG は従来どおり 32 MiB まで、HTML・その他の画像・PDF は 500,000,000 バイトまで表示する。画像と PDF は 32 MiB 以下なら `content=raw` で `raw` からバイト列を取得し、それを超えると `file` から読む。保存には動画と 32 MiB を超えるファイルだけ `file` を使い、それ以外は `raw` を使う。8 MiB を超える HTML の原文は案内だけを返す。
 動画は `preview` が `streamable: true` を返し、`file?path=...` から範囲（Range）で読む（大きさの上限は無い）。
 HTML は鍵を発行し、隔離 origin の `/f/<key>/<basename>` を iframe で表示する。8 MiB を超える HTML は全体をメモリに読まず、橋を頭に足して原本を stream で配る。
 

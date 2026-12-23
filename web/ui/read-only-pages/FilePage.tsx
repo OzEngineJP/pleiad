@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
 import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
-import { date, pageUrl, previewComments, previewCommentScope, previewWindow, request, requestResult, sendWindowAction, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
+import { RAW_LIMIT, date, pageUrl, previewComments, previewCommentScope, previewWindow, request, requestResult, sendWindowAction, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
@@ -88,7 +88,8 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     html:({ onReady, onBar, picture }) => <HtmlFrame file={file} onReady={onReady} onBar={onBar} picture={picture} />,
     readPdf,
     mermaid:hostMermaid,
-    download:file.streamable || file.downloadable ? pageUrl('api/file', file.path, { download:'1' }) : undefined,
+    download:file.streamable || file.downloadable
+      ? pageUrl(file.streamable || file.size > RAW_LIMIT ? 'api/file' : 'api/raw', file.path, { download:'1' }) : undefined,
     fileMenu:(x, y) => request('file-menu', { path:file.path, kind:'file', x, y }),
     ready:finish,
   }), [file, finish]);
