@@ -457,6 +457,12 @@ export default async function (t) {
     }
     t.ok('8 MiB を超えたら文字と行の境界を守って先頭・末尾だけを返す', true);
     const huge = path.join(f.cwd, 'huge.bin'); const h = await fs.open(huge, 'w'); await h.truncate(32 * 1024 * 1024 + 1); await h.close();
+    const binary = (await get('api/preview', { path:huge })).body;
+    const download = await fetch(f.url('api/file', { path:huge, download:'1' }), { method:'HEAD' });
+    t.ok('32 MiB を超えるバイナリは表示できなくても原本を保存できる',
+      binary.reasonCode === 'unsupported' && binary.downloadable && !binary.partial
+      && download.status === 200 && download.headers.get('content-length') === String(FILE_LIMIT + 1)
+      && download.headers.get('content-disposition').startsWith('attachment'));
     const rawLimit = await get('api/raw', { path:huge });
     t.ok('原本は 32 MiB を超えて読まない', rawLimit.status === 400);
     const sparse = async (name, size) => {
@@ -465,6 +471,8 @@ export default async function (t) {
       await fs.truncate(file, size);
       return file;
     };
+    const svg = await get('api/preview', { path:await sparse('large.svg', FILE_LIMIT + 1) });
+    assert.equal(svg.body.reasonCode, 'over-limit');
     const htmlLarge = await sparse('large.html', TEXT_LIMIT + 1);
     const htmlEdge = await sparse('edge.html', PRESENT_MAX_BYTES);
     const htmlOver = await sparse('over.html', PRESENT_MAX_BYTES + 1);

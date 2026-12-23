@@ -267,12 +267,18 @@ export async function readPreview(requested, roots, { access, resource = false, 
   const result = { path:file, name:path.basename(file), size:stat.size, modifiedAt:stat.mtime.toISOString(), fetchedAt:new Date().toISOString(), downloadable:originals || stat.size <= FILE_LIMIT, tree };
   // 動画は大きさに関わらず、範囲（Range）で流して再生できる（中身は返さない）
   if (!originals && !resource && VIDEO_EXT.has(ext)) return { ...result, kind:'unsupported', streamable:true };
+  // ファイルのページは表示できない原本も api/file から保存できる。
+  if (page && !resource) result.downloadable = true;
+  // i18n-dynamic: filePreview.overLimit
+  const overLimit = mb => ({
+    ...result, kind:'unsupported', ...(page ? { reasonCode:'over-limit' } : {}),
+    reason:t(result.downloadable ? 'filePreview.overLimitDownload' : 'filePreview.overLimitHost', { mb }),
+  });
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
   const html = ['.html', '.htm'].includes(ext);
   const media = mime && ext !== '.svg' && (originals || (page && stat.size > FILE_LIMIT));
   if (!resource && (media || (page && html && stat.size > TEXT_LIMIT))) {
-    result.downloadable = true;
-    if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
+    if (stat.size > PRESENT_MAX_BYTES) return overLimit(PRESENT_MAX_BYTES / 1e6);
     if (html) return { ...result, kind:'html', sourceLimited:true };
     const pixels = ext === '.pdf' ? null : await imagePixels(file);
     return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, ...(pixels ? { pixels } : {}) };
@@ -280,8 +286,7 @@ export async function readPreview(requested, roots, { access, resource = false, 
   const textLike = TEXT.has(ext.slice(1)) || (!ext && TEXT.has(path.basename(file).toLowerCase()));
   const limit = resource ? (mime ? 4 * 1024 * 1024 : 512 * 1024) : mime ? FILE_LIMIT : TEXT_LIMIT;
   const ranged = page && !resource && !originals && !mime && !html && stat.size > limit;
-  // i18n-dynamic: filePreview.overLimit
-  if (stat.size > limit && !ranged) return { ...result, kind:'unsupported', reason:t(result.downloadable ? 'filePreview.overLimitDownload' : 'filePreview.overLimitHost', { mb: limit / 1024 / 1024 }) };
+  if (stat.size > limit && !ranged) return overLimit(limit / 1024 / 1024);
   const tail = ranged && part === 'tail';
   const { body, startsLine } = ranged ? await readPartialText(file, stat.size, tail) : { body:await readBounded(file, limit) };
   if (mime) return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, data:body.toString('base64'), ...(ext === '.svg' ? { text:body.toString('utf8') } : {}) };
@@ -292,7 +297,6 @@ export async function readPreview(requested, roots, { access, resource = false, 
   if (['.docx','.xlsx','.pptx','.zip','.exe','.dll','.7z','.mp4','.mp3'].includes(ext)) return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedType') };
   const kind = ['.md','.markdown'].includes(ext) ? 'markdown' : html ? 'html' : ['.csv','.tsv'].includes(ext) ? 'table' : 'text';
   if (ranged) {
-    result.downloadable = true;
     result.partial = tail ? 'tail' : 'head';
     text = completeLines(text, tail, startsLine);
   }

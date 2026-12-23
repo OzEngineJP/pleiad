@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectFile, readPreview, listTreeFolder, previewFailure, FILE_LIMIT, TEXT_LIMIT } from './file-preview.mjs';
+import { inspectFile, readPreview, listTreeFolder, previewFailure } from './file-preview.mjs';
 import { readLocalFile, serveLocalFile } from './local-files.mjs';
 import { currentLocale } from './i18n.mjs';
 import { fileMark } from './isolated-origins.mjs';
@@ -137,7 +137,10 @@ export function createPagesRoutes(deps = {}) {
         if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
         const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1', page:true, part:q.get('part') === 'tail' ? 'tail' : 'head' });
         // API errors and unsupported content use codes; translations belong to the page.
-        if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? TEXT_LIMIT : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
+        if (result.kind === 'unsupported') {
+          delete result.reason;
+          if (!result.streamable) result.reasonCode ??= 'unsupported';
+        }
         // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
         // Inline only small Markdown. Larger files still use the bounded raw response.
         if ((inline || q.get('content') === 'raw') && q.get('resource') !== '1' && !result.partial && (typeof result.text === 'string' || result.data)) {

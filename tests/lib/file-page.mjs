@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { TEXT_LIMIT } from '../../core/file-preview.mjs';
+import { FILE_LIMIT, TEXT_LIMIT } from '../../core/file-preview.mjs';
 import { randomBytes } from 'node:crypto';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
@@ -65,6 +65,18 @@ export async function checkFilePage(t, browser, createFixture) {
     await page.getByText('先頭を表示', { exact:true }).click();
     await page.locator('#line-1').waitFor();
     t.ok('末尾だけに NUL があるときも先頭に戻れる', await page.locator('#line-1 code').textContent() === 'start');
+
+    // Shift_JIS の「あ,1」を繰り返す。
+    const csv = 'legacy.csv';
+    await fs.writeFile(path.join(f.cwd, csv), Buffer.alloc(FILE_LIMIT + 5, Buffer.from([0x82, 0xa0, 44, 49, 10])));
+    const response = page.waitForResponse(res => res.url().includes('/api/preview?'));
+    await page.goto(f.url('file', { path:csv }));
+    const { reasonCode } = await (await response).json();
+    const save = page.locator('.pv-none .download');
+    await save.waitFor();
+    t.ok('大きな Shift_JIS の CSV はサイズ超過とせず、切り替えを出さずに原本を保存できる',
+      reasonCode === 'unsupported' && await page.locator('.pv-note').count() === 0
+      && (await save.getAttribute('href')).includes('/api/file?'));
 
     await page.goto(f.url('file', { path:'index.html' }));
     await page.frameLocator('iframe.html-preview').getByRole('heading', { name:'isolated HTML' }).waitFor();
