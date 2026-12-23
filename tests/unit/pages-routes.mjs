@@ -8,7 +8,8 @@ import { createRequire } from 'node:module';
 import { createPagesRoutes } from '../../core/pages-routes.mjs';
 import { startPagesServer } from '../../core/pages-server.mjs';
 import { MAIN_COOKIE, pagesSecret, PAGES_COOKIE } from '../../core/page-auth.mjs';
-import { resolveReference, PreviewError } from '../../core/file-preview.mjs';
+import { resolveReference, PreviewError, TEXT_LIMIT, FILE_LIMIT } from '../../core/file-preview.mjs';
+import { PRESENT_MAX_BYTES } from '../../core/present-file.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
 
@@ -435,6 +436,45 @@ export default async function (t) {
     const huge = path.join(f.cwd, 'huge.bin'); const h = await fs.open(huge, 'w'); await h.truncate(32 * 1024 * 1024 + 1); await h.close();
     const rawLimit = await get('api/raw', { path:huge });
     t.ok('原本は 32 MiB を超えて読まない', rawLimit.status === 400);
+    const sparse = async (name, size) => {
+      const file = path.join(f.cwd, name);
+      await fs.writeFile(file, '<!doctype html><html><body>boundary</body></html>');
+      await fs.truncate(file, size);
+      return file;
+    };
+    const htmlLarge = await sparse('large.html', TEXT_LIMIT + 1);
+    const htmlEdge = await sparse('edge.html', PRESENT_MAX_BYTES);
+    const htmlOver = await sparse('over.html', PRESENT_MAX_BYTES + 1);
+    const [largeHtmlPreview, edgeHtmlPreview, overHtmlPreview, largeKey, edgeKey, overKey] = await Promise.all([
+      get('api/preview', { path:htmlLarge }), get('api/preview', { path:htmlEdge }), get('api/preview', { path:htmlOver }),
+      get('api/html-key', { path:htmlLarge }), get('api/html-key', { path:htmlEdge }), get('api/html-key', { path:htmlOver }),
+    ]);
+    t.ok('HTML は 8 MiB+1・500,000,000 では本文を JSON に載せず表示の種類と鍵を返し、500,000,001 は保存だけ',
+      largeHtmlPreview.body.kind === 'html' && largeHtmlPreview.body.sourceLimited === true && !largeHtmlPreview.body.text && !largeHtmlPreview.body.content
+      && edgeHtmlPreview.body.kind === 'html' && edgeHtmlPreview.body.sourceLimited === true && edgeHtmlPreview.body.size === PRESENT_MAX_BYTES && !edgeHtmlPreview.body.text
+      && overHtmlPreview.body.kind === 'unsupported' && overHtmlPreview.body.reasonCode === 'over-limit' && overHtmlPreview.body.downloadable === true
+      && largeKey.status === 200 && edgeKey.status === 200 && overKey.status === 413,
+      JSON.stringify({ large:largeHtmlPreview.body, edge:edgeHtmlPreview.body, over:overHtmlPreview.body, keys:[largeKey.status, edgeKey.status, overKey.status] }));
+    for (const ext of ['png', 'pdf']) {
+      const file = await sparse('boundary.' + ext, FILE_LIMIT);
+      const small = await get('api/preview', { path:file, content:'raw' });
+      const raw = await fetch(f.url('api/raw', { path:file }), { method:'HEAD' });
+      t.ok(ext + ' は 32 MiB ちょうどで api/raw を使う', small.body.content?.binary === true
+        && !small.body.data && raw.ok && Number(raw.headers.get('content-length')) === FILE_LIMIT);
+      await fs.truncate(file, FILE_LIMIT + 1);
+      const large = await get('api/preview', { path:file, content:'raw' });
+      const part = await fetch(f.url('api/file', { path:file }), { headers:{ range:'bytes=0-1' } });
+      t.ok(ext + ' は 32 MiB + 1 で api/file から範囲を読む', large.body.kind === (ext === 'png' ? 'image' : 'pdf')
+        && large.body.downloadable && !large.body.content && !large.body.data && part.status === 206
+        && (await part.arrayBuffer()).byteLength === 2);
+    }
+    const pdfEdge = await sparse('edge.pdf', PRESENT_MAX_BYTES);
+    const pngEdge = await sparse('edge.png', PRESENT_MAX_BYTES);
+    const [pdfPreview, pngPreview] = await Promise.all([get('api/preview', { path:pdfEdge }), get('api/preview', { path:pngEdge })]);
+    t.ok('画像と PDF はファイルのページでも 500,000,000 まで中身を JSON に載せず返す',
+      pdfPreview.body.kind === 'pdf' && !pdfPreview.body.data && pdfPreview.body.size === PRESENT_MAX_BYTES && pdfPreview.body.downloadable === true
+      && pngPreview.body.kind === 'image' && !pngPreview.body.data && pngPreview.body.size === PRESENT_MAX_BYTES && pngPreview.body.downloadable === true,
+      JSON.stringify({ pdf:pdfPreview.body, png:pngPreview.body }));
     // 動画は中身を JSON に載せず、api/file から範囲（Range）で読む（全体を読まず、大きさの上限も無い）
     const clip = path.join(f.cwd, 'clip.mp4');
     await fs.writeFile(clip, Buffer.from(Array.from({ length:1000 }, (_, i) => i % 251)));

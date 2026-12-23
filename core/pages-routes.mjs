@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectFile, readPreview, listTreeFolder, previewFailure, FILE_LIMIT } from './file-preview.mjs';
+import { inspectFile, readPreview, listTreeFolder, previewFailure, FILE_LIMIT, TEXT_LIMIT } from './file-preview.mjs';
 import { readLocalFile, serveLocalFile } from './local-files.mjs';
 import { currentLocale } from './i18n.mjs';
 import { fileMark } from './isolated-origins.mjs';
+import { PRESENT_MAX_BYTES } from './present-file.mjs';
 
 const web = fileURLToPath(new URL('../web/', import.meta.url));
 const pdf = path.dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
@@ -134,9 +135,9 @@ export function createPagesRoutes(deps = {}) {
       async function preview(inline = false) {
         const ref = await resolve();
         if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
-        const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1' });
+        const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1', page:true });
         // API errors and unsupported content use codes; translations belong to the page.
-        if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? 8 * 1024 * 1024 : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
+        if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? TEXT_LIMIT : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
         // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
         // Inline only small Markdown. Larger files still use the bounded raw response.
         if ((inline || q.get('content') === 'raw') && q.get('resource') !== '1' && (typeof result.text === 'string' || result.data)) {
@@ -192,7 +193,7 @@ export function createPagesRoutes(deps = {}) {
         case 'api/html-key': {
           const ref = await resolve();
           if (!ref.stat.isFile() || !/\.html?$/i.test(ref.file)) throw fault('unsupported');
-          if (ref.stat.size > 8 * 1024 * 1024) throw fault('over-limit', 413);
+          if (ref.stat.size > PRESENT_MAX_BYTES) throw fault('over-limit', 413);
           // once: https origins the person allowed to load one time (core/html-keys.mjs keeps only external origins).
           const key = await deps.htmlKeys?.issue({ sessionId, path:ref.file, once:q.getAll('once').slice(0, 50), access });
           if (!key || !ports().isolated || !view.isolated || !deps.secret) throw fault('unavailable', 503);

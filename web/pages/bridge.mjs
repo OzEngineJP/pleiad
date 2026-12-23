@@ -131,13 +131,14 @@ export async function api(name, params = {}, signal) {
   if (!res.ok) throw Object.assign(new Error(result.error?.code ?? 'read-failed'), { code:result.error?.code ?? 'read-failed' });
   return result;
 }
+export const RAW_LIMIT = 32 * 1024 * 1024;
 /** @param {any} file @param {AbortSignal} [signal] */
 export async function loadContent(file, signal) {
   if (!file.content) return file;
   const response = await fetch(pageUrl('api/raw', file.path, panelReturn ? { panelReturn } : {}), { credentials:'same-origin', cache:'no-store', signal });
   if (!response.ok) throw Object.assign(new Error('read-failed'), { code:'read-failed' });
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > (file.content.binary ? 32 : 8) * 1024 * 1024) throw Object.assign(new Error('over-limit'), { code:'over-limit' });
+  if (bytes.length > (file.content.binary ? RAW_LIMIT : 8 * 1024 * 1024)) throw Object.assign(new Error('over-limit'), { code:'over-limit' });
   if (file.content.binary) file.bytes = bytes;
   if (file.content.text) file.text = new TextDecoder('utf-8', { fatal:true }).decode(bytes);
   return file;

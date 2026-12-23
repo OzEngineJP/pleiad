@@ -240,10 +240,10 @@ export function Head(props: Props) {
         onClick={() => onView(value)}>{viewLabel(kind, value)}</Button>)}
     </div>}
     <span className="pv-gap" />
-    <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
+    {copyTitle && <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
       aria-label={copied ? t('preview.copied') : copyTitle} onClick={onCopy}>
       <PvIcon name="copy" /><PvIcon name="check" className="ok" />
-    </Button>
+    </Button>}
     {save && <Button className="btn btn-icon pv-save" title={save.label} aria-label={save.label} onClick={save.onClick}>
       <PvIcon name="download" />
     </Button>}
