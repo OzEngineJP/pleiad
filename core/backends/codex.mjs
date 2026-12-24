@@ -441,6 +441,13 @@ function toolResult(item) {
 
 // ---------------------------------------------------------------- 承認
 
+/** app-server の承認の依頼（server -> client の要求）と、承認カードに出す道具の名前 */
+const APPROVAL_TOOLS = new Map([
+  ["item/commandExecution/requestApproval", "commandExecution"],
+  ["item/fileChange/requestApproval", "fileChange"],
+  ["item/permissions/requestApproval", "permissions"],
+]);
+
 /**
  * 正規形の答え -> 各承認の Response。
  *
@@ -1882,8 +1889,27 @@ const backend = {
     // child は子スレッドから来た要求のときだけ入る（{ threadId, nickname?, path?, role? }）。
     // 承認は親の会話（sessionId = 親の threadId）に出し、どの子の要求かを title に添える
     let compatTools;
-    const onRequest = async (method, params, child = null) => {
-      if (method === "item/tool/call" && compatTools && !child) return compatTools.call(params);
+    // 道具の呼び出し（item/tool/call）は承認の依頼ではない。答えられないときもカードを出さず、道具の失敗として理由を返す
+    const callTool = async (params, child, resumed) => {
+      // i18n-dynamic: agent:compatTool.
+      const failure = (key, values) => ({ success: false, contentItems: [{ type: "inputText", text: agentT(locale, `compatTool.${key}`, values) }] });
+      if (resumed) return failure("interrupted");   // 前のサーバーが実行を始めていた。もう一度は実行しない
+      // 子スレッド（サブエージェント）からの呼び出しは、この会話の道具として実行しない
+      if (child) return failure("child");
+      try {
+        return (await compatTools?.call(params)) ?? failure("unavailable", { tool: String(params?.tool ?? "") });
+      } catch (err) {
+        console.warn(`codex: dynamic tool call failed (${err?.name ?? "Error"})`);
+        return failure("failed", { error: hide(String(err?.message ?? err)) });
+      }
+    };
+    const onRequest = async (method, params, child = null, { resumed = false } = {}) => {
+      if (method === "item/tool/call") return callTool(params, child, resumed);
+      // 承認カードにするのは Codex の承認の依頼だけ。知らない要求は中身を残さずに JSON-RPC のエラーで返す
+      if (!APPROVAL_TOOLS.has(method) && method !== "item/tool/requestUserInput" && method !== "mcpServer/elicitation/request") {
+        console.warn(`codex: unsupported app-server request: ${method}`);
+        throw new Error(`Unsupported request: ${method}`);
+      }
       if (typeof askPermission !== "function") throw new Error(t("codex.errors.noApprover"));
       const title = child ? subagentLabel(child) : null;
 
@@ -1913,10 +1939,7 @@ const backend = {
       if (!child && params?.itemId) asked.add(String(params.itemId));
       const item = !params?.itemId ? null
         : child ? childItems.get(childKey(child, params.itemId)) : items.get(params.itemId);
-      const toolName =
-        method === "item/commandExecution/requestApproval" ? "commandExecution"
-        : method === "item/fileChange/requestApproval" ? "fileChange"
-        : "permissions";
+      const toolName = APPROVAL_TOOLS.get(method);
 
       // 承認要求そのものが運ぶ情報は薄い（fileChange は itemId だけ）。
       // item/started で見たものを足して、何を許すのかが読める形にする。
@@ -1956,7 +1979,7 @@ const backend = {
     let detach = adopt ? () => {} : threadId ? rpc.attach(threadId, handlers) : rpc.claimOrphan(handlers);
     let promptSent = Boolean(adopt);
     // ターン専用の app-server（Pleiad がコンテキストを持つ会話）のターン。付け直しは札の dedicated で分かる
-    const dedicated = Boolean(contextRuntime) || Boolean(adopt?.card?.dedicated);
+    const dedicated = adopt ? Boolean(adopt.card?.dedicated) : Boolean(contextRuntime);
     // 保持役に載っている app-server のターン（札と印を置く口 control.holder）
     let heldServer = null;
     const bindHeld = (fresh) => {
@@ -2035,7 +2058,7 @@ const backend = {
       };
 
       if (compat) {
-        compatTools = await codexCompatTools(common.config, { signal: signal?.signal, starting: !threadId, rolloutPath, locale });
+        compatTools = await codexCompatTools(common.config, { signal: signal?.signal, starting: !threadId, rolloutPath, locale, list: !adopt });
         if (!threadId && compatTools.dynamicTools.length) common.dynamicTools = compatTools.dynamicTools;
       }
       let effectiveSandbox, effectiveModel;

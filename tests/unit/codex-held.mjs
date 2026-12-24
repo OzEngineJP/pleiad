@@ -159,6 +159,59 @@ export default async function (t) {
     t.ok('付け直しをあきらめたスレッド: 預かった依頼にはエラーを返し、ack を進める', true);
   }
 
+  // ---- 4. 道具の呼び出し（item/tool/call）は 2 回実行しない
+  {
+    // 実行の前に保持役へ印を打ち、返事を書いてから外す
+    const fresh = mockHeld({ adopted: true });
+    const marks = [];
+    fresh.startCall = id => marks.push(['start', id, fresh.writes.length]);
+    fresh.endCall = id => marks.push(['end', id, fresh.writes.length]);
+    const rpc = new CodexRpc({}, { acquire: async () => fresh });
+    await rpc.start();
+    const seenBy = [];
+    rpc.attach('X', { onRequest: async (method, params, child, info) => { seenBy.push([method, info?.resumed === true, marks.length]); return { success: true, contentItems: [] }; } });
+    fresh.push(line({ id: 1, method: 'item/tool/call', params: { threadId: 'X', tool: 't' } }), 1);
+    await tick();
+    assert.deepEqual(seenBy, [['item/tool/call', false, 1]], '新しく届いた呼び出しは実行してよい（印を打ってから渡す）');
+    assert.deepEqual(marks, [['start', 1, 0], ['end', 1, 1]], '印は返事を書いてから外す');
+
+    // 付け直し: 記録の再生で出し直す分（前のサーバーが受け取った）と、前のサーバーが印を残した分（ack が届く前に切り替わった）は実行させない。
+    // どちらでもない預かりの分は、実行させる
+    const next = mockHeld({ adopted: true, expected: ['X'] });
+    next.startedCalls = new Set([JSON.stringify(3)]);
+    next.startCall = () => {};
+    next.endCall = () => {};
+    const rpc2 = new CodexRpc({}, { acquire: async () => next });
+    await rpc2.start();
+    next.push(line({ id: 3, method: 'item/tool/call', params: { threadId: 'X', tool: 't' } }), 11);
+    next.push(line({ id: 4, method: 'item/tool/call', params: { threadId: 'X', tool: 't' } }), 12);
+    const resumed = [];
+    rpc2.adoptThread('X', { onNotification() {}, onRequest: async (method, params, child, info) => { resumed.push(info?.resumed === true); return {}; } },
+      { lines: [[10, line({ id: 2, method: 'item/tool/call', params: { threadId: 'X', tool: 't' } })]], pendingKeys: new Set([2, 3, 4].map(id => JSON.stringify(id))) });
+    await tick();
+    assert.deepEqual(next.writes.map(w => w.id), [2, 3, 4]);
+    assert.deepEqual(resumed, [true, true, false], '再生の分・印の残る分は実行させない。初めて受け取る分は実行させる');
+    t.ok('道具の呼び出し: 実行の前に印を打つ。付け直しでは、前のサーバーが受け取った分（再生・印の残り）を実行させない', true);
+
+    // 保持役の口: 付けるときに前のサーバーの印を読み、もう答えの付いた呼び出しの印は外す
+    const sent = [];
+    const client = Object.assign(new EventEmitter(), {
+      connected: true,
+      mark: (id, name) => sent.push(['mark', name]),
+      unmark: (id, name) => sent.push(['unmark', name]),
+      attach: async () => ({ alive: true, marks: { 'turn:X': 1, 'call:3': 5, 'call:9': 6 }, pendingRequests: [{ requestId: '3' }] }),
+    });
+    const held = new HeldAppServer({ client, state: { acked: 0, seq: 0, marks: {} }, spawned: false });
+    await held.open();
+    assert.deepEqual([...held.startedCalls], ['3'], '答えの無い呼び出しの印だけを持つ');
+    assert.deepEqual(sent, [['unmark', 'call:9']], '答えの付いた呼び出しの印は外す（記録が溜まらないように）');
+    held.startCall(7);
+    held.endCall(7);
+    assert.deepEqual(sent.slice(1), [['mark', 'call:7'], ['unmark', 'call:7']]);
+    held.dispose();
+    t.ok('保持役の口: 前のサーバーが残した印を読み、答えの付いた分は外す', true);
+  }
+
   // ---- 5. ふつうのサーバー終了: 保持役の子は止めず、更新済みの札と ack を保持役に残す
   {
     const order = [];

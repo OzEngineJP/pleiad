@@ -124,6 +124,30 @@ export default async function (t) {
     await c.runTurn({ sessionId, prompt: "compat once more" });
     t.ok("もう一度互換へ戻せる", (await lastTurn(official.threadId))?.provider?.baseUrl === api.url + "/v1");
 
+    // ---- app-server からの要求: 承認カードにするのは Codex の承認の要求だけ
+    const requestsFrom = c.mark();
+    const seen = (await entries()).length;
+    const requested = await c.runTurn({ sessionId, prompt: "requests:" + JSON.stringify([
+      { method: "item/commandExecution/requestApproval", params: { command: "echo hi" } },
+      { method: "item/fileChange/requestApproval", params: {} },
+      { method: "item/permissions/requestApproval", params: { permissions: { network: { enabled: true } } } },
+      { method: "item/unknown/request", params: { body: "do-not-log-me" } },
+      { method: "execCommandApproval", params: {} },
+      { method: "item/tool/call", params: { tool: "pleiad_shell__run", arguments: { command: "echo child" } }, child: true },
+      { method: "item/tool/call", params: { tool: "pleiad_nothing__run", arguments: {} } },
+    ]) });
+    const replied = (await entries()).slice(seen).filter(e => e.method === "reply");
+    const cards = c.since(requestsFrom).filter(e => e.type === "permission");
+    t.ok("知らない要求・子スレッドの道具・知らない道具では承認カードを出さない（カードは Codex の承認の 3 つだけ）",
+      requested.outcome === "ok" && cards.map(e => e.toolName).join() === "commandExecution,fileChange,permissions", JSON.stringify(cards.map(e => e.toolName)));
+    t.ok("承認の答えの形は変わらない", replied[0]?.result?.decision === "accept" && replied[1]?.result?.decision === "accept"
+      && replied[2]?.result?.scope === "turn" && replied[2]?.result?.permissions?.network?.enabled === true, JSON.stringify(replied.slice(0, 3)));
+    t.ok("知らない要求にはエラーを返す", Boolean(replied[3]?.error) && !replied[3].result && Boolean(replied[4]?.error) && !replied[4].result, JSON.stringify(replied.slice(3, 5)));
+    const failure = reply => reply?.result?.success === false && reply.result.contentItems?.[0]?.type === "inputText" && Boolean(reply.result.contentItems[0].text);
+    t.ok("子スレッドの道具の呼び出しは、道具の失敗の形で返す", failure(replied[5]), JSON.stringify(replied[5]));
+    t.ok("知らない道具の呼び出しは、道具の失敗の形で返す", failure(replied[6]), JSON.stringify(replied[6]));
+    t.ok("知らない要求はログに名前だけを残す", server.tail(100).includes("item/unknown/request") && !server.tail(100).includes("do-not-log-me"));
+
     // ---- 引き継ぎ
     const child = await cmd("fork", { sessionId });
     const forked = (await cmd("listSessions")).find(s => s.id === child.sessionId);

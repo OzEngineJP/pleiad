@@ -3739,8 +3739,8 @@ function refreshRunningSecrets() {
 const SECRETS_TURN_WAIT_MS = 10_000;
 
 /** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md） */
-async function computerRuntimeFor(turn) {
-  if (!computerBridge || computerDriver.state()?.supported !== true) return null;
+async function computerRuntimeFor(turn, { restored = false } = {}) {
+  if (!computerBridge || (restored ? !conversationConnection(turn).computer : computerDriver.state()?.supported !== true)) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
   if (normalizeComputerUse((await store.getPrefs()).computerUse).enabled === false) return null;
   const { url, headers, instructions } = computerConnection(turn);
@@ -14060,6 +14060,24 @@ async function restoreTurn(card, source) {
 }
 
 /**
+ * 互換の接続先で Pleiad の道具をホストが実行するエージェント（性質 compatToolsByHost）の付け直しに渡し直す、接続先と道具の呼び先。
+ * 道具の呼び出しはこのサーバーに来るので、呼び先は普段のターンと同じ口から作る（ほかのエージェントは CLI が持つ URL・ヘッダーで直に呼ぶので渡さない）。
+ * 接続先の行は鍵を持たない（走っているエージェントが鍵を持っている。復号を待たない）。接続先が消されていても道具は動くよう、id だけでも渡す。
+ * ブラウザーとコンピューターは、札のトークンで開き直した口があるときだけ（main がつながる前は状態が分からないので聞かない）
+ */
+async function adoptedToolArgs(ctx) {
+  const { turn, backend } = ctx;
+  return {
+    endpoint: await compatEndpoints.peek(ctx.endpointId).catch(() => null) ?? { id: ctx.endpointId },
+    agentRuntime: backend.capabilities?.plyAgents ? agentConnection(turn) : null,
+    shellRuntime: await shellRuntimeFor(turn),
+    contextRuntime: backend.capabilities?.plyContext ? ctx.runtimeContext : null,
+    browserRuntime: backend.capabilities?.browser && conversationConnection(turn).browser && !await browserOff() ? browserRuntimeFor(turn) : null,
+    computerRuntime: await computerRuntimeFor(turn, { restored: true }),
+  };
+}
+
+/**
  * 付け直しの入口（無停止の更新 2b-4）: 札と付け直す元から走っているターンの制御を作り、driveTurn で締める（締めの道は通常のターンと 1 本。R2）。
  * ctx は restoreTurn の戻り値（起動では、後片付けより前に登録しておき、待ち受けの後にこれを呼ぶ）。無ければここで組み立てる。
  * 会話の口は札のトークンで開き直す（restoreConnection。待ち受けの後でないと開けない）。記録は backend.adoptTurn が流す
@@ -14124,9 +14142,10 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
           : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, cwd: ctx.cwd }).catch(() => null);
         const controlRuntime = backend.capabilities?.plyControl ? controlRuntimeFor(turn) : null;
         conversationConnection(turn).shellEnv = { ...(browserEnv ?? {}), ...(controlRuntime?.env ?? {}) };
+        const hostTools = ctx.endpointId && backend.traits?.compatToolsByHost ? await adoptedToolArgs(ctx) : {};
         ctx.runArgs = {
           sessionId, cwd: ctx.cwd, mode: ctx.permissionMode, model: ctx.model || undefined, effort: ctx.effort,
-          browserEnv, controlRuntime,
+          browserEnv, controlRuntime, ...hostTools,
           ...(backend.id === pleiadAgentBackend.id && !ctx.card.backendCard?.pleiadAgent?.billing
             ? { billing: await conversationBilling(conversationWorkspaceLookup, sessionId) } : {}),
           card: ctx.card.backendCard, source, ...(ctx.account ? { account: ctx.account } : {}), ...(ctx.connectors ? { connectors: ctx.connectors } : {}),

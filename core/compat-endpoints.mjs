@@ -508,6 +508,13 @@ export function createCompatEndpoints({ dataDir, secrets, apiKeys = null, fetchI
       const stored = new Set(await secrets.keys(SECRET_PREFIX).catch(() => []));
       return row(e, stored, data.defaults, await viaRefs());
     },
+    /** 接続先の行を、鍵の置き場を聞かずに読む（付け直し。鍵の移行・復号を待たない。hasKey・keyRef は当てにしない） */
+    async peek(id) {
+      if (managed) return null;
+      const data = await read();
+      const e = data.endpoints.find(x => x.id === id);
+      return e ? row(e, new Set(), data.defaults) : null;
+    },
     /** API キーの置き場が使う口: 接続先の行（キーの値は持たない）・使っているキー・割り当ての書き換え */
     async rows() {
       return (await read()).endpoints.map(e => ({ id: e.id, agent: e.agent, name: e.name, preset: e.preset ?? 'custom', baseUrl: e.baseUrl, keyRef: refOf(e) }));
