@@ -23,7 +23,7 @@ const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error(
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function start({ ready = true, work = { count: 0 }, argv = [], tray = false } = {}) {
-  const calls = { dialogs: [], messages: [], quits: 0, syncDialogs: 0, shows: 0, inactive: 0, minimized: 0 };
+  const calls = { restarts: 0, dialogs: [], messages: [], quits: 0, syncDialogs: 0, shows: 0, inactive: 0, minimized: 0 };
   const worker = new EventEmitter();
   worker.stdout = new EventEmitter();
   worker.stderr = new EventEmitter();
@@ -127,6 +127,8 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     // 起動の失敗の理由は、サーバーが書いた logs\server.log の末尾（core/server-log.mjs）
     './server-boot.cjs': { readLogTail: () => 'tail of the log', resolveDataDir: () => 'D:\\data' },
     './boot-wait.cjs': bootWait,
+    './utility-server.cjs': createRequire(import.meta.url)('../../desktop/utility-server.cjs'),
+    './server-restart.cjs': { createUtilityRestarter: () => ({ restart: async () => { calls.restarts++; return { ok: false, reason: 'loop' }; } }) },
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
     'electron-updater': { autoUpdater: {} },
     '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
@@ -176,9 +178,9 @@ export default async function (t) {
   }
   {
     const { worker, calls, resolveDialog } = await start();
-    worker.emit('exit');
+    worker.emit('exit', 9);
     await tick();
-    t.ok('サーバー異常終了は本体の窓を親に非同期の通知を出す', calls.dialogs.length === 1 && calls.dialogs[0][0] === calls.window && calls.dialogs[0][1].message === 'server.exited');
+    t.ok('サーバーの異常終了で起こし直せなければ、本体の窓を親に非同期の通知を出す', calls.restarts === 1 && calls.dialogs.length === 1 && calls.dialogs[0][0] === calls.window && calls.dialogs[0][1].message === 'server.restartFailed');
     t.ok('通知を閉じるまでイベントループとアプリが動く', calls.syncDialogs === 0 && calls.quits === 0);
     resolveDialog();
     await tick();
@@ -191,16 +193,16 @@ export default async function (t) {
   ]) {
     const state = await start();
     begin(state);
-    state.worker.emit('exit');
+    state.worker.emit('exit', 9);
     await tick();
-    t.ok(`${label} の後は通知しない`, state.calls.dialogs.length === 0 && state.calls.syncDialogs === 0);
+    t.ok(`${label} の後は起こし直さず、通知もしない`, state.calls.restarts === 0 && state.calls.dialogs.length === 0 && state.calls.syncDialogs === 0);
   }
   {
     const { worker, calls } = await start();
     calls.window.emit('session-end');
-    worker.emit('exit');
+    worker.emit('exit', 9);
     await tick();
-    t.ok('session-end は shutdown を送り、サーバー終了を通知しない', calls.messages.some(m => m.type === 'shutdown') && calls.dialogs.length === 0);
+    t.ok('session-end は shutdown を送り、起こし直しも通知もしない', calls.restarts === 0 && calls.messages.some(m => m.type === 'shutdown') && calls.dialogs.length === 0);
   }
   {
     // 作業が無くても、送信予定があれば終了の前に確かめる（終了している間は送られない）

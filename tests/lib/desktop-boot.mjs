@@ -139,8 +139,9 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
       calls.bootSteps.push('wait');
       return bootWait.waitForServerReady(options);
     } },
+    './utility-server.cjs': load('./utility-server.cjs'),
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
-    './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { return {}; } }; } },
+    './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { return {}; } }; }, createUtilityRestarter: () => ({ restart: async () => ({ ok: false, reason: 'failed' }) }) },
     './worker-messages.cjs': workerMessages,
     './login-item.cjs': { ...loginItem, createLoginItem(options) { calls.login = options; return loginItem.createLoginItem(options); } },
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
