@@ -16,7 +16,7 @@ import { fillPost, describeCall, authorInfo, selfFace, wireAttachmentZoom, whenT
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
-import { channelHosts } from '../workspace-hosts.mjs';
+import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
@@ -224,6 +224,12 @@ export function createThread(host) {
     const hosts = placeHosts();
     const choice = S.thread?.placeChoice?.[bot.id];
     const child = childHostsView(bot, session, hosts);
+    const localId = hosts[0]?.id ?? ownHostIdOrNull();
+    const singleLocal = singleLocalHost({
+      local: { id: localId, cloud: Boolean(host.plusHost) },
+      remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(), workspace: host.workspace?.() ?? null,
+      ownHostId: host.ownHostId?.() ?? ownHostIdOrNull() ?? '',
+    });
     return {
       hostName: hosts[0]?.name ?? '',
       cwd: choice?.cwd ?? session.cwd,   // 選んだフォルダーは次のターンから使われる（保存は channels.setThreadPlace）
@@ -231,7 +237,9 @@ export function createThread(host) {
       unlimitedFolders: places.isUnlimited(bot),
       place: {
         hosts,
-        mainHostId: hosts[0]?.id ?? ownHostIdOrNull(),
+        mainHostId: localId,
+        localHostId: localId,
+        singleLocal,
         childHostIds: child.childHostIds,
         mainLocked: true,
         childDisabled: child.childDisabled,
@@ -2087,6 +2095,8 @@ export function createThread(host) {
       paintStop();
       todo?.paintMark?.();
     },
+    /** ホストの一覧が確定・増減した: 手元 1 台だけのときだけ省く行の条件を描き直す */
+    hostsChanged() { if (S.ready && S.threadId) composer.refresh(); },
     foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()

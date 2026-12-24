@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Popover } from '../components/Popover';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { CreateFailure, WorkspaceItem, WorkspaceSwitcher } from '../workspace-pages/workspaces';
+import { singlePersonalWorkspace } from '../workspace-pages/workspaces';
 import { sectionUrls } from './settings/plus-page';
 import type { FrameState, Translate } from './types';
 import { isPersonalKind } from '../../workspace-key.mjs';
@@ -94,7 +95,7 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
   // 切り替えの途中は、押した次のコマから行き先の頭文字にして、弧が回る。揃ったら弾んで粒が散り、失敗したら元に戻って小さく揺れる
   const sw = useSyncExternalStore(onWorkspaceSwitch, workspaceSwitchSnapshot);
   const current = state.items.find(item => item.id === state.current);
-  if (state.status !== 'ready' || !current) return null;
+  if (state.status !== 'ready' || !current || singlePersonalWorkspace(state)) return null;
   const account = personName({ displayName: state.displayName, email: state.email });
   const going = sw.phase === 'asking' || sw.phase === 'loading' ? state.items.find(item => item.id === sw.to) : undefined;
   const mark = going ?? current;

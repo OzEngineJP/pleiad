@@ -129,5 +129,13 @@ export default async function (t) {
     t.ok('開き直す前に「子にも許可」に新しい一覧が反映される', options.placeState().place.childHostIds.join() === 'h2');
     options.place.onOpen();
     t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1,s1');
-  });
+  }, { services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({ far: { name: 'Far' } }), plusHosts: () => [], workspace: () => null } });
+
+  await withChannel(async ({ composers }) => {
+    const { options, view } = composers[1];
+    const single = options.placeState();
+    t.ok('手元 1 台でも場所の状態は残し、札に使う判定だけを渡す', single?.place?.singleLocal === true && single.place.mainHostId === single.place.localHostId, JSON.stringify(single?.place));
+    view.refresh();
+    t.ok('手元 1 台と確定したら場所の札はフォルダーだけにする', view.el.querySelector('#thCwdChip')?.hidden === false && !view.el.querySelector('#thCwdChip')?.textContent?.includes('この PC'), JSON.stringify({ hidden: view.el.querySelector('#thCwdChip')?.hidden, text: view.el.querySelector('#thCwdChip')?.textContent }));
+  }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
 }

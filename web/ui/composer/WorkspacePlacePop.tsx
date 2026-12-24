@@ -10,6 +10,7 @@ import { relTime } from '../../dom.mjs';
 import { isComposingKey } from '../../keyboard.mjs';
 import { parentOf, baseName } from '../../path-names.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { omitHostInSingleLocal } from '../../workspace-hosts.mjs';
 
 // 入力欄の「作業場所」のポップ（#cwdPop・スレッド・作業の欄の同じ面）。上にホスト（HostPickerList）、下にフォルダー。
 //   target.place があるときだけホストの 1 行を出す（Chats の入力欄）。無い欄（作業の欄など）はフォルダーだけ。
@@ -263,15 +264,16 @@ function FolderSection({ state }: { state: PlaceState }) {
 function PlacePop({ state, render }: { state: PlaceState; render: () => void }) {
   const place = state.target.place as Loose | undefined;
   if (!place) return <FolderSection key={state.epoch} state={state} />;
+  const hideHost = omitHostInSingleLocal(place);
   const host = <HostPickerList key="hosts" hosts={place.hosts} mainHostId={place.mainHostId} childHostIds={place.childHostIds}
     mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation ?? (place.mainLocked ? t('composer.place.mainLocked') : place.mainFixed ? t('composer.place.mainFixed') : undefined)} summaryNote={place.summaryNote}
     open={state.pickerOpen} onOpenChange={open => { state.pickerOpen = open; render(); }}
     onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)}
     onConnect={state.on.connectHost ? id => { state.hide(); state.on.connectHost(id); } : undefined} />;
   // 一覧を開いている間は、面の全部が一覧（戻る・Esc で 1 行に戻る）
-  if (state.pickerOpen) return host;
+  if (state.pickerOpen && !hideHost) return host;
   return <>
-    {host}
+    {!hideHost && host}
     <FolderSection key={state.epoch} state={state} />
   </>;
 }
@@ -290,7 +292,7 @@ export function mountWorkspacePlace(createRoot: typeof import('react-dom/client'
   const render = () => flushSync(() => root.render(<PlacePop state={state} render={render} />));
   render();
   return {
-    paint(target: Loose) { state.target = target; if (!pop.hidden) render(); },
+    paint(target: Loose) { state.target = target; if (omitHostInSingleLocal(target.place)) state.pickerOpen = false; if (!pop.hidden) render(); },
     render,
     /** 面を開くたびに、ホストの一覧を閉じ、フォルダーの欄の中の状態を新しくする */
     // ホストが未選択（組織につないだ使えるホストが無い）ときは、ホストの一覧を直接開く
