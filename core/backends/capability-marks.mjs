@@ -170,6 +170,9 @@ export const TRAITS = {
   // エージェント自身の PowerShell ツールには渡らないので、AI への一覧の文を替える（core/secrets-prompt.mjs）
   secretsViaEnvFile: { hint: 'true' },
   liveSecrets: { hint: 'true' }, // 走っているターンのシェルへ、既存の道の環境変数を入れ直せる
+  // 互換の接続先では Pleiad の道具をエージェントに直に持たせず、ホストが呼び出しを受けて実行する（Codex の dynamicTools）。
+  // 走っているターンの付け直し（server の adoptTurn）で、接続先と道具の呼び先を渡し直す
+  compatToolsByHost: { hint: 'true' },
 };
 
 export const TRAIT_KEYS = Object.freeze(Object.keys(TRAITS));

@@ -26,6 +26,7 @@ export const CODEX_LABEL_KIND = 'codex-app-server';
 export const CODEX_TURN_PREFIX = 'codex-turn-';
 
 const markName = threadId => `turn:${threadId}`;
+const CALL_MARK = 'call:';   // 実行中の道具の呼び出し（call:<JSON.stringify(依頼の id)>）
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** 保持役に載せる切り替え。off で今の流れ。on は置き場があれば載せる。何も書かなければ、置き場（PLEIAD_RUNTIME_ROOT = パッケージ版・on の起動）があるとき */
@@ -75,6 +76,7 @@ export class HeldAppServer {
     this.metaSnapshot = null;          // () => 今の控え（codex.mjs が渡す）
     this.source = holderSource(client, { ...state, id: this.id }, { spawned });
     this.sink = null;
+    this.startedCalls = new Set();   // 前のサーバーが実行を始めて答えていない呼び出し（JSON.stringify(id)。open が読む）
     this.frozen = false;
     this.closed = false;
     this.pendingAck = 0;
@@ -90,8 +92,20 @@ export class HeldAppServer {
   /** 付け直す子は、attach の答え（控えの鍵 pendingRequests）まで先に済ませる */
   async open() {
     this.attachedState = await this.source.open(this.from);
+    // 前のサーバーの実行の印は、答えの無い呼び出しの分だけを持つ（startedCalls）。答えの付いた分は外す（記録が溜まらないように）
+    const pending = new Set((this.attachedState?.pendingRequests ?? []).map(p => p.requestId));
+    for (const name of Object.keys(this.attachedState?.marks ?? {})) {
+      if (!name.startsWith(CALL_MARK)) continue;
+      const key = name.slice(CALL_MARK.length);
+      if (pending.has(key)) this.startedCalls.add(key);
+      else this.client.unmark(this.id, name);
+    }
     return this.attachedState;
   }
+
+  // 道具の呼び出し（item/tool/call）の実行の印。同じ接続へすぐ書くので、実行より先に保持役へ届く（codex-rpc.mjs が打つ・外す）
+  startCall(requestId) { if (this.writable) this.client.mark(this.id, CALL_MARK + JSON.stringify(requestId)); }
+  endCall(requestId) { if (this.writable) this.client.unmark(this.id, CALL_MARK + JSON.stringify(requestId)); }
 
   /** CodexRpc が読みを始める。sink: { line(text, seq), err(chunk), exit({ code, signal, error }), lost(reason), overflow({ reason, bytes }) } */
   run(sink) {
@@ -248,7 +262,7 @@ export async function acquireHeldAppServer(config = {}, { account = null, env = 
     const state = await held.open().catch(error => (error?.reason === 'unknown' ? null : Promise.reject(error)));
     if (state?.alive) {
       // 付け直されなかったターンの印（前のサーバーが置いたまま）は外す（外さないと、記録が印より前を捨てられず溜まる）。札はこのサーバーのターンだけにする
-      for (const name of Object.keys(known.marks ?? {})) if (name.startsWith('turn:')) client.unmark(id, name);
+      for (const name of Object.keys(known.marks ?? {})) if (name.startsWith('turn:') || name.startsWith(CALL_MARK)) client.unmark(id, name);
       held.touchLabel();
       current.set(id, held);
       return held;
