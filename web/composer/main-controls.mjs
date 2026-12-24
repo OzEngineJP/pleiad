@@ -489,6 +489,7 @@ export function createMainControls(ports) {
       }
     },
     recent: () => ports.cwdOptions(),
+    recentOn: (hostId) => ports.cwdOptionsOn?.(hostId) ?? [],
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
@@ -531,7 +532,7 @@ export function createMainControls(ports) {
         return {
           ...(cloudStopped ? { cloudStopped: true, ...(hostConn.wsl === true ? { stoppedWsl: true } : {}) } : {}),
           // WSL のディストロを起こしている間は、前のホストのフォルダーを出さない（その WSL にあるとは限らない）。起きればホームが入る
-          cwd: placeView.wslWait ? '' : ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
+          cwd: placeView.wslWait ? '' : ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : ports.cwdOptionsOn?.(placeView.mainHostId) ?? [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
           backends, backend: bid,
@@ -657,7 +658,9 @@ export function createMainControls(ports) {
       backend: () => selectedBackend() || "",
       canCompact: () => ports.canCompactHere(),
       compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),
-      load: ports.conversationRequests.slashSkills,
+      // 入力欄の会話のホスト（WSL など）のスキルを読む。この PC なら hostId を付けない
+      scope: () => composerSelection().hostId || "",
+      load: (cwd, backend, options) => ports.conversationRequests.slashSkills(cwd, backend, { ...options, hostId: composerSelection().hostId || undefined }),
       off: () => ports.shellComposer.active || ports.composerEditor.inCode(),
     });
     return { controls, slashSkills };

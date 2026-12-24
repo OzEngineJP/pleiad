@@ -192,6 +192,40 @@ export default async function (t) {
     t.ok('面を開いたとき（wakeMain）も、止まっていれば起こす', wakes === 2 && state === 'connecting');
   }
 
+  // ---- 新しい会話の既定: 最後に新しい会話を作ったホストと、そのホストで最後に使ったフォルダー
+  {
+    const OWN = 'o'.repeat(26);
+    const row = { name: 'Ubuntu', online: false, wsl: true, wslState: 'stopped', features: {} };
+    const wslConnection = { state: 'cloud-stopped', wsl: true, wakeable: true, capabilities: null, ready: { homeDir: '/home/u' },
+      onState: () => () => {}, async wake() {}, request: async () => ({}) };
+    const connections = {
+      hasTransport: () => true,
+      hostStateIfOpen: id => (id === OWN ? 'ready' : 'cloud-stopped'),
+      hostConnection: id => (id === OWN ? { state: 'ready', capabilities: {}, request: async () => ({}), onState: () => () => {} } : wslConnection),
+    };
+    let remembered = null;
+    let cwd = 'C:\\work';
+    let sid = '';
+    const make = (hosts = { [ID_A]: row }) => createWorkspacePlace({
+      connections, localHost: () => ({ id: OWN, name: 'PC' }), remoteHosts: () => hosts,
+      getCwd: () => cwd, setCwd: next => { cwd = next; }, repaint: () => {}, sessionId: () => sid,
+      recent: () => [{ value: 'C:\\work' }],
+      recentOn: id => (id === ID_A ? [{ value: '/home/u/proj' }, { value: '/home/u/old' }] : []),
+      lastMain: { get: () => remembered, set: id => { remembered = id; } },
+    });
+    let place = make();
+    t.ok('覚えが無ければ、新しい会話の既定はこの PC', place.defaultHostId === OWN);
+    place.selectMain(ID_A);
+    t.ok('WSL を選ぶと、そのホストで最後に使ったフォルダーへ移る（ホームより先）', cwd === '/home/u/proj', cwd);
+    await place.applyNewSession('s1', [], { hostId: ID_A });
+    t.ok('WSL に新しい会話を作ると、そのホストを覚える', remembered === ID_A);
+    place = make();
+    t.ok('次の新しい会話の既定は、最後に作ったホスト（止まっていても選べる WSL）', place.defaultHostId === ID_A);
+    t.ok('そのホストが一覧から消えていれば、この PC', make({}).defaultHostId === OWN);
+    await place.applyNewSession('s2', [], { hostId: OWN });
+    t.ok('この PC に作ると、覚えを消す', remembered === null && make().defaultHostId === OWN);
+  }
+
   // ---- 止まった WSL の会話の行の控え（脇から消えないように、最後に読めた行を端末に残す）
   {
     const store = new Map();

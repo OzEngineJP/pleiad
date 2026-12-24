@@ -84,6 +84,8 @@ export function wireComposer() {
     get createConversationWrites() { return createConversationWrites; },
     get creatingSession() { return app.creatingSession; },
     get cwdOptions() { return app.cwdOptions; },
+    // ほかのホスト（WSL など）の最近の作業ディレクトリ。脇の一覧が持つそのホストの会話の行から
+    cwdOptionsOn: hostId => app.cwdOptions?.(app.side?.remoteRowsOf?.(hostId) ?? []) ?? [],
     get mountAgentCard() { return mountAgentCard; },
     get mountWorkspacePlace() { return mountWorkspacePlace; },
     get mountCommentTray() { return mountCommentTray; },

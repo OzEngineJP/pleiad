@@ -3943,7 +3943,9 @@ const pagesRoutes = createPagesRoutes({ staticBuild, ops: (caller, id, input) =>
     return body && body.length <= BUNDLE_LIMITS.file ? body : null;
   },
   gitTimeline: async sessionId => timelineOf((await pageTranscript(sessionId)).messages) });
-const isolatedRoutes = createIsolatedRoutes({ dataDir: store.dataDir, store, htmlKeys, secret: pageSecrets.key, fileAccessFor, ports: () => pagePorts, log: pagesLog });
+const isolatedRoutes = createIsolatedRoutes({ dataDir: store.dataDir, store, htmlKeys, secret: pageSecrets.key, fileAccessFor, ports: () => pagePorts, log: pagesLog,
+  // WSL の会話の可視化の束は WSL のデータ置き場にある。手元に無い束だけを WSL のサーバーへ回す
+  forwardViz: (req, res, url) => wslPages.handleViz(req, res, url) });
 const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports: () => pagePorts, isolatedRoutes, pageRequests, log: pagesLog,
   htmlKeys, secret: pageSecrets.key, pageWatch,
   // 可視化の束を開いた元のファイルは、クライアントの送った値でなく会話の記録の行から決める（pageOpen の応答の path）

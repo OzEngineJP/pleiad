@@ -31,6 +31,18 @@ import { baseName } from './path-names.mjs';
  * @param {() => import('./workspace-hosts.mjs').WorkspaceHosts | null} [o.workspace] 組織のワークスペースのホスト（デスクトップの組織だけ。web/workspace-host-gate.mjs）。
  *   あれば、組織につないでいないホストを使えない行にし、新しい会話の既定を組織のホストにする（無ければ未選択）
  */
+/** 最後に新しい会話を作ったメインのホスト（この PC なら覚えない）。新しい会話の既定にする。端末ごと（localStorage） */
+const LAST_MAIN_KEY = 'pleiad-last-main-host';
+const storedLastMain = {
+  get() { try { return globalThis.localStorage?.getItem(LAST_MAIN_KEY) || null; } catch { return null; } },
+  set(hostId) {
+    try {
+      if (hostId) globalThis.localStorage?.setItem(LAST_MAIN_KEY, hostId);
+      else globalThis.localStorage?.removeItem(LAST_MAIN_KEY);
+    } catch { /* 保存できない端末では覚えない */ }
+  },
+};
+
 export function createWorkspacePlace({
   localHost,
   ownHostId = () => '',
@@ -45,6 +57,8 @@ export function createWorkspacePlace({
   setCwd,
   onDraftMainChange,
   recent = () => [],
+  recentOn = () => [],
+  lastMain = storedLastMain,
   sessionId = () => '',
   getDraftChildHosts,
   setDraftChildHosts,
@@ -244,7 +258,8 @@ export function createWorkspacePlace({
   function firstFolder(hostId) {
     if (lastFolder.has(hostId)) return lastFolder.get(hostId);
     if (isLocalId(hostId)) return recent()[0]?.value ?? getCwd();
-    return connections.hostConnection(hostId)?.ready?.homeDir ?? '';
+    // ほかのホスト（WSL など）は、そのホストで最後に使ったフォルダー → そのホストのホーム
+    return recentOn(hostId)[0]?.value ?? connections.hostConnection(hostId)?.ready?.homeDir ?? '';
   }
 
   async function readCapabilities(connection) {
@@ -593,6 +608,8 @@ export function createWorkspacePlace({
     if (!sid) return Promise.resolve();
     const explicitMain = typeof hostId === 'string' && hostId ? (isLocalId(hostId) ? localHost().id : hostId) : null;
     const main = explicitMain ?? draftChosenMain ?? localHost().id;
+    // 次の新しい会話の既定（組織では組織の既定が先なので覚えない）
+    if (!workspace()) lastMain.set(isLocalId(main) ? null : main);
     const normalized = Array.isArray(initialHosts)
       ? [...new Set(initialHosts.filter((id) => typeof id === 'string' && id && id !== main && !(isLocalId(main) && isLocalId(id))))]
       : [];
@@ -705,7 +722,8 @@ export function createWorkspacePlace({
     /** 新しい会話の既定のホスト（人が選ぶ前）。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();
-      const id = ws ? defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws }) : localHost().id;
+      // 個人のワークスペースは、最後に新しい会話を作ったホスト（今も選べるもの）。無ければこの PC
+      const id = defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws, ...(ws ? {} : { preferred: lastMain.get() }) });
       return id ?? null;
     },
     /** そのホストが今の組織につないでいない（組織の作成には使わない）。個人のワークスペースでは false */

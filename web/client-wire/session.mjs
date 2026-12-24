@@ -284,6 +284,8 @@ export function wireSession() {
     // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）
     get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
+    // ほかのホストに作る会話のフォルダー: そのホストで最後に使ったもの（脇の一覧のそのホストの行から）
+    cwdOptionsOn: (hostId) => app.cwdOptions?.(app.side?.remoteRowsOf?.(hostId) ?? []) ?? [],
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,

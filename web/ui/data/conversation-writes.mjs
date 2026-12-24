@@ -94,7 +94,8 @@ export function createConversationRequests(request) {
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
-    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
+    // options.hostId・sessionId: 読む先のホスト（入力欄の会話のホスト）。省くとこの PC
+    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, hostId: options?.hostId, sessionId: options?.sessionId, current: options?.current }),
     // turn = 止めるつもりのターンの印。今走っているターンが違えばサーバーは止めない（確かめの間の入れ替わり）。省くと今のターンを止める
     abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),
     draftReview: args => request('newSession', args),
@@ -264,7 +265,8 @@ export function createMainConversationSelection(ports) {
     // ほかのホストに作るときは、そのホストのエージェント・フォルダーで作る（手元で選んだものがそのホストに無いことがある）
     const hostList = remoteCreation ? ports.hostAgents.listOn(creationHost) : null;
     const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : ownHostIdOrNull(),
-      hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
+      // ほかのホストは、そのホストで最後に使ったフォルダー → そのホストのホーム
+      hostHome: remoteCreation ? ports.cwdOptionsOn?.(creationHost)?.[0]?.value || ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir || '' : '' });
     const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
     const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)

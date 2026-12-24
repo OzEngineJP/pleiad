@@ -31,8 +31,49 @@ function front(forward) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
 }
 
-const get = (port, path) => new Promise((resolve, reject) => {
-  http.get({ host: '127.0.0.1', port, path }, res => {
+/** 偽の WSL の隔離のリスナー。束 abc… だけを持つ */
+const VIZ_HASH = 'a'.repeat(64);
+function fakeIsolated() {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ url: req.url, host: req.headers.host, cookie: req.headers.cookie, dest: req.headers['sec-fetch-dest'] });
+    if (!req.url.startsWith(`/viz/${VIZ_HASH}/`)) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'x=1' });
+    res.end('<p>wsl viz</p>');
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, seen, port: server.address().port })));
+}
+
+/** 画面と同じ WS の偽物: ready を送り、hostCapabilities に隔離の port を答える */
+function fakeSocket(isolatedPort, opened) {
+  return class {
+    constructor(url) {
+      opened.push(url);
+      this.handlers = {};
+      queueMicrotask(() => this.emit('message', { data: JSON.stringify({ kind: 'ready', hostId: 'u'.repeat(26) }) }));
+    }
+    addEventListener(type, fn) { (this.handlers[type] ??= []).push(fn); }
+    emit(type, event) { for (const fn of this.handlers[type] ?? []) fn(event); }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.kind === 'command' && msg.command === 'hostCapabilities')
+        queueMicrotask(() => this.emit('message', { data: JSON.stringify({ kind: 'response', id: msg.id, ok: true, result: { browserUnify: { pages: 1, isolated: isolatedPort() } } }) }));
+    }
+    close() {}
+  };
+}
+
+function frontViz(forward) {
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (await forward.handleViz(req, res, url)) return;
+    res.writeHead(299); res.end('local');
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+}
+
+const get = (port, path, headers = {}) => new Promise((resolve, reject) => {
+  http.get({ host: '127.0.0.1', port, path, headers }, res => {
     let body = '';
     res.on('data', chunk => { body += chunk; });
     res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
@@ -72,5 +113,40 @@ export default async function (t) {
   } finally {
     local.server.close();
     wsl.server.close();
+  }
+
+  // 可視化の束: 手元に無い束を WSL の隔離のリスナーへ回す
+  const iso = await fakeIsolated();
+  const opened = [];
+  let isoPort = iso.port;
+  const vizForward = createWslPageForward({ hasSession: () => false, WebSocketImpl: fakeSocket(() => isoPort, opened) });
+  const vizFront = await frontViz(vizForward);
+  try {
+    let r = await get(vizFront.port, `/viz/${VIZ_HASH}/a.html?embed=conversation`);
+    t.ok('宛先が無いうちは束を回さない', r.status === 299 && opened.length === 0);
+    vizForward.setTargets([{ hostId: 'u'.repeat(26), origin: `http://127.0.0.1:${wsl.port}`, token: TOKEN }]);
+    r = await get(vizFront.port, `/viz/${VIZ_HASH}/a.html?embed=conversation`, { 'sec-fetch-dest': 'iframe', cookie: 'pleiad_token=main' });
+    t.ok('WSL の束は WSL の隔離のリスナーの答えを返す', r.status === 200 && r.body === '<p>wsl viz</p>', `${r.status} ${r.body}`);
+    t.ok('隔離の port は WSL のサーバーの WS（トークン付き）で聞く', opened.length === 1 && opened[0] === `ws://127.0.0.1:${wsl.port}/ws?token=${TOKEN}`);
+    const sent = iso.seen.at(-1);
+    t.ok('Host は localhost:<WSL の隔離の port>・包み方の見出しは渡し・Cookie は送らない',
+      sent.host === `localhost:${iso.port}` && sent.dest === 'iframe' && sent.cookie === undefined, JSON.stringify(sent));
+    t.ok('WSL の Cookie は画面へ渡さない', !r.headers['set-cookie']);
+    await get(vizFront.port, `/viz/${VIZ_HASH}/a.html`);
+    t.ok('隔離の port は覚えて聞き直さない', opened.length === 1);
+    r = await get(vizFront.port, `/viz/${'b'.repeat(64)}/a.html`);
+    t.ok('WSL も持たない束は手元で答える', r.status === 299);
+
+    // WSL のサーバーが起き直して隔離の port が替わった: つながらなければ 1 回だけ聞き直す
+    const moved = await fakeIsolated();
+    iso.server.close();
+    isoPort = moved.port;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    r = await get(vizFront.port, `/viz/${VIZ_HASH}/a.html`);
+    t.ok('隔離の port が替わったら聞き直して回す', r.status === 200 && opened.length === 2, `${r.status} ${opened.length}`);
+    moved.server.close();
+  } finally {
+    vizFront.server.close();
+    iso.server.close();
   }
 }

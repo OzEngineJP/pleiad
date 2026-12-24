@@ -134,10 +134,10 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     }
   }
 
-  /** 最近使った作業ディレクトリ。いつ使ったかを添える */
-  function cwdOptions() {
+  /** 最近使った作業ディレクトリ。いつ使ったかを添える。rows を渡せばその行から（ほかのホストの脇の行。web/side.mjs の remoteRowsOf） */
+  function cwdOptions(rows = sessions()) {
     const seen = new Map();
-    for (const s of sessions()) {
+    for (const s of rows) {
       if (!s.place) continue;
       if (!seen.has(s.place) || (s.lastModified ?? 0) > seen.get(s.place)) seen.set(s.place, s.lastModified ?? 0);
     }
