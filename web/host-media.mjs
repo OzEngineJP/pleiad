@@ -60,6 +60,18 @@ export function fetchHostMedia(url, scope = {}, init = {}, { wake = false } = {}
   return host ? router.fetchForHost(host, hostPath(url, host, scope), init, { wake }) : null;
 }
 
+/**
+ * 会話のもの（URL の sessionId の会話）を、その会話のホストの口から取る。手元の会話・ルーターの無い画面は素の fetch。
+ * ツールの入力の全文（/tool-input）・圧縮の要約（/compaction-summary）・右パネルのツリー（/file-preview）など、
+ * 履歴を頭だけ運んで後から取るものは、会話を持つホストにしか無い（WSL の会話は WSL のサーバーにある）
+ */
+export function fetchForSessionUrl(url, init = {}, { wake = false } = {}) {
+  const sessionId = queryOf(url).get('sessionId');
+  const host = router && sessionId ? router.knownHostOfSession(sessionId) : null;
+  if (host && !isOwnHost(host)) return router.fetchForHost(host, url, init, { wake });
+  return fetch(url, { credentials: 'same-origin', ...init });
+}
+
 function release(hit) {
   hit.then((blobUrl) => URL.revokeObjectURL(blobUrl), () => {});
 }

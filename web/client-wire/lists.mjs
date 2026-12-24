@@ -194,6 +194,7 @@ export function wireLists() {
    */
 
   app.notificationNavigationController = mountNotificationNavigation({
+    sessionRow: id => app.sessionRow?.(id),
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
     // 受信箱・OS の通知のログイン切れの行（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のそのカードを開く

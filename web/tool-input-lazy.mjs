@@ -4,6 +4,7 @@
 // 行が開かれたら GET /tool-input から入力の全文を取って、開いた中身を描き直す。
 // 持っている発言（state.messages）は書き換えない。取った全文は、描いた行の中だけで使う。
 // 入力は記録に追記された後に変わらないので、(sessionId, 呼び出しの id, sig) ごとにサーバーは長く覚えさせる。2 回目からは HTTP の覚えから出る
+import { fetchForSessionUrl } from "./host-media.mjs";
 
 /** 全文を取る URL。sig は全文の署名（サーバーが照らし、別の中身なら 404。覚えの鍵にもなる） */
 export function toolInputUrl(lazy) {
@@ -33,7 +34,7 @@ export function fetchToolInput(lazy) {
   const url = toolInputUrl(lazy);
   let hit = inputs.get(url);
   if (hit) { inputs.delete(url); inputs.set(url, hit); return hit; }
-  hit = fetch(url, { credentials: "same-origin" }).then((res) => {
+  hit = fetchForSessionUrl(url).then((res) => {
     if (!res.ok) throw new Error(String(res.status));
     return res.json();
   });

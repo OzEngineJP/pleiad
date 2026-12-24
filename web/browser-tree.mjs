@@ -1,3 +1,4 @@
+import { fetchForSessionUrl } from './host-media.mjs';
 import { createTree } from './tree.mjs';
 import { t } from './i18n.mjs';
 import { createSpring, exchange } from './motion.mjs';
@@ -40,7 +41,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
     children:item.children ? nodes(item.children) : undefined }));
   async function read(file, more = false, offset) {
     const q = new URLSearchParams({ sessionId, path:file, ...(more ? { list:'1' } : {}), ...(offset ? { offset } : {}) });
-    const response = await fetch(`/file-preview?${q}`, { credentials:'same-origin', signal:lifetime.signal });
+    const response = await fetchForSessionUrl(`/file-preview?${q}`, { signal:lifetime.signal });
     if (!response.ok) throw new Error(t('filePreview.treeLoadFailed'));
     return response.json();
   }

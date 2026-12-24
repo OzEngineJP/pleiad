@@ -281,7 +281,7 @@ export function createWorkComposer(h) {
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,
     pickFiles: () => { if (childId) els.fileIn.click(); },
-    recent: () => [], listFiles: h.attachHost.operations.listFiles,
+    recent: () => [], listFiles: (dir) => h.attachHost.operations.listFiles(dir, childId ? { sessionId: childId } : {}),
     hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
     attachHost: (files) => { if (childId) att.attachHost(files); },
   });

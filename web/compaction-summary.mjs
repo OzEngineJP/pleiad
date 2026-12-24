@@ -3,6 +3,7 @@
 // 要約は 1 件が数十 KB あり、区切りの多い会話では返答が数 MB になるため。画面は閉じた区切りを印だけで描き（見た目は変わらない）、
 // 開かれたら GET /compaction-summary から本文を取る。取った本文はこのモジュールの覚えに持つ（区切りは描き直しのたびに作り直されるので、
 // 描いた行の中だけでは、開いたままの区切りが描き直しのたびに取り直しになる）。サーバーも長く覚えさせるので、2 回目からは HTTP の覚えから出る
+import { fetchForSessionUrl } from './host-media.mjs';
 
 /** 本文を取る URL。区切りの id は loadSession の compactions[].id */
 export function compactionSummaryUrl(sessionId, id) {
@@ -17,7 +18,7 @@ export function fetchCompactionSummary(sessionId, id) {
   const url = compactionSummaryUrl(sessionId, id);
   let hit = summaries.get(url);
   if (hit) { summaries.delete(url); summaries.set(url, hit); return hit; }
-  hit = fetch(url, { credentials: 'same-origin' }).then((res) => {
+  hit = fetchForSessionUrl(url).then((res) => {
     if (!res.ok) throw new Error(String(res.status));
     return res.text();
   });

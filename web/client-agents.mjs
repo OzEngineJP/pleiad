@@ -12,10 +12,12 @@ import { applyToolHints, applySubagentTools } from './render.mjs';
  *   getDefaultBackend: () => string | null, fetchBackends: () => Promise<any[]>,
  *   beforeBrands: () => void, onBackends: (backends: readonly any[]) => void,
  *   getComposerBackend: () => string | null, syncTopbar: () => Promise<unknown>,
- *   sessionStore: ReturnType<typeof import('./session-store.mjs').createSessionStore> }} options
+ *   sessionStore: ReturnType<typeof import('./session-store.mjs').createSessionStore>, sessionRow?: (id: string) => any }} options
  */
 export function createClientAgents({ sessions, currentId, getDefaultBackend, fetchBackends, beforeBrands,
-  onBackends, getComposerBackend, syncTopbar, sessionStore }) {
+  onBackends, getComposerBackend, syncTopbar, sessionStore, sessionRow = () => null }) {
+  // 今の会話の行。手元の一覧に無い WSL の会話は、そのホストの行から（エージェント・閲覧専用を Windows の既定で決めない）
+  const currentRow = () => { const id = currentId(); return sessions().find((x) => x.id === id) ?? (id ? sessionRow(id) : null) ?? null; };
   let backends = [];
   const brandListeners = new Set();
   const { vocab: vocabRequests, efforts: effortsLoader } = sessionStore;
@@ -29,14 +31,14 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   function retiredHere() {
     const notice = personalNotice();
     if (notice) return notice;
-    const session = sessions().find((x) => x.id === currentId());
+    const session = currentRow();
     if (session?.deletedBot) return t('deletedBotReadOnly');
     if (session?.viewOnly) return t('session.origin.viewOnly', { agent: labelOf(session.backend) });
     return session?.retired ?? null;
   }
 
   function activeBackendId() {
-    const s = sessions().find((x) => x.id === currentId());
+    const s = currentRow();
     return s?.backend ?? getDefaultBackend() ?? null;
   }
 

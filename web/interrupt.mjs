@@ -230,7 +230,9 @@ export function versionReload(served, ready, done = null) {
 }
 
 export function createClientInterrupt(dependencies) {
-  const currentSession = () => dependencies.state.sessions.find(s => s.id === dependencies.state.current) ?? null;
+  // 会話の行。手元の一覧に無い WSL の会話は、そのホストの行から（中断の印・再開を出すため）
+  const rowOf = id => (id ? dependencies.state.sessions.find(s => s.id === id) ?? dependencies.sessionRow?.(id) ?? null : null);
+  const currentSession = () => rowOf(dependencies.state.current);
 
   let resume;
 
@@ -359,7 +361,7 @@ export function createClientInterrupt(dependencies) {
   function syncWorkResume() {
     if (!dependencies.workComposer) return;
     const id = dependencies.workComposer.childId;
-    const s = id ? dependencies.state.sessions.find(x => x.id === id) : null;
+    const s = rowOf(id);
     const interrupted = Boolean(s) && isInterrupted(s) && !s.deletedBot && !s.retired;
     if (!interrupted) { dependencies.workComposer.setResume({}); return; }
     const running = (dependencies.currentActivity?.(dependencies.bg?.scope?.hostId) ?? dependencies.state).runningIds.has(id) || dependencies.submittingMessages.has(id);

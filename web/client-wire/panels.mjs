@@ -61,6 +61,7 @@ export function wirePanels() {
     return row ? { ...row, hostId: host } : null;
   };
   app.conversationPanels = createConversationPanels({
+    sessionRow: id => app.sessionRow?.(id),
     fullAccessListed: id => Boolean(fullAccessRow(id)), fullAccessRow: () => fullAccessRow(),
     fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)), hostName: id => app.wslHosts?.hosts?.()?.[id]?.name ?? '', sideNote: (...args) => app.sideNote(...args),
     chooseSettingsHost: hostId => app.clientSettings?.chooseSettingsHost?.(hostId),

@@ -44,7 +44,8 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
     // 大きい返事（窓でも 30 万字を超える）は WS の外（bulk）で受ける。読み直しは作業の面が 1 本ずつに並べるので、出来事との順序に頼らない
     loadSubagent: (sessionId, agentId, window) => request('loadSubagent', window ? { sessionId, agentId, window } : { sessionId, agentId }, { bulk: true }),
     hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
-    taskStatus: taskId => invoke('delegation.status', { taskId }),
+    // 委譲の台帳は、任せた会話（今開いている会話）のホストにある。WSL の会話の委譲は WSL の台帳から読む（instructions と同じ）
+    taskStatus: (taskId, hostId = currentHostId?.()) => invoke('delegation.status', { taskId }, undefined, hostId),
     instructions: (taskId, hostId = currentHostId?.()) => request('agentTaskInstructions', { taskId, ...(hostId ? { hostId } : {}) }),
     childTimeline: (sessionId, options) => {
       if (!options?.window && !options?.older) return request('loadSession', { sessionId, live: true });

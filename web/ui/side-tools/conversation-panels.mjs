@@ -41,6 +41,8 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  /** 会話の行。手元の一覧 → WSL などほかのホストの行（client-wire/hosts.mjs の app.sessionRow） */
+  const sessionRow = id => (id ? state.sessions.find(session => session.id === id) ?? dependencies.sessionRow?.(id) ?? null : null);
   const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
   const hostOfSession = id => {
@@ -52,10 +54,11 @@ export function createConversationPanels(dependencies) {
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
     visibleSession,
-    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
+    workingDirectory: id => (id && id !== state.current ? sessionRow(id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
-    knownSession: id => state.sessions.some(session => session.id === id),
+    // WSL の会話も（取り込みを頼む先・頼んだ会話が WSL にある）
+    knownSession: id => Boolean(sessionRow(id)),
     useFile: (file, id, element) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
       if (!attachHostFiles([file])) return false;
@@ -567,7 +570,7 @@ export function createConversationPanels(dependencies) {
       // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
       ask: async (row) => {
         if (!row.mergeSessionId) return null;
-        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        const title = sessionRow(row.mergeSessionId)?.title ?? '';
         const messageId = randomId();
         await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
         return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };

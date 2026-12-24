@@ -60,6 +60,7 @@ export function wireFrame() {
     openWaits: () => app.openWaits,
     mobile: () => app.mobileNotify, settings: () => app.notifySettings, applyTodoWaits: event => app.applyTodoWaits(event),
     ensureListRows: ids => app.ensureListRows?.(ids) ?? Promise.resolve(false),
+    sessionRow: id => app.sessionRow?.(id),
   });
   ({
     approvals: app.approvals,

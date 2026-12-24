@@ -41,6 +41,7 @@ export function wireConversation() {
   app.sessionAccess = createSessionAccess(app.uiStore, app.sessionStore);
   app.agents = createClientAgents({
     sessions: app.sessionAccess.sessions, currentId: app.sessionAccess.currentId, getDefaultBackend: () => app.state.backendId,
+    sessionRow: id => app.sessionRow?.(id),
     fetchBackends: () => app.conversationRequests.backends(), beforeBrands: () => app.renameHandoffCards(),
     onBackends(backends) {
       app.state.backendId = backends.some(b => b.id === app.state.prefs.backend)
@@ -128,6 +129,8 @@ export function wireConversation() {
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
     conversationOnly: () => app.runtime.conversationOnly,
+    sessionRow: id => app.sessionRow?.(id),
+    hostId: () => { const host = app.mainHostId?.(); return host && !isOwnHost(host) ? host : null; },
   });
   ({ repository: app.repository, refreshGit: app.refreshGit, refreshWorktree: app.refreshWorktree, worktreeTurnsChanged: app.worktreeTurnsChanged, worktreeLineMode: app.worktreeLineMode,
     worktreeBusyPlan: app.worktreeBusyPlan, worktreeCheckState: app.worktreeCheckState,
@@ -135,6 +138,7 @@ export function wireConversation() {
 
   // 中断と再開・作業の状態（web/interrupt.mjs・web/work-status.mjs）。下の履歴・承認の部品が値で受けるので、その前に作る
   app.interrupt = createClientInterrupt({
+    sessionRow: id => app.sessionRow?.(id),
     get bg() { return app.bg; },
     get $() { return app.$; },
     accountLabel: app.accountLabel,

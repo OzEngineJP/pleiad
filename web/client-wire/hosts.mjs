@@ -6,7 +6,7 @@ import { createHostConnections, resolveConversation } from '../host-connection.m
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
 import { noticeOf } from '../plus-host-link.mjs';
 import { createHostRouter } from '../host-router.mjs';
-import { hostIdOf, noHost, setOwnHostSource } from '../host-ref.mjs';
+import { hostIdOf, isOwnHost, noHost, setOwnHostSource } from '../host-ref.mjs';
 import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { t } from '../i18n.mjs';
@@ -333,6 +333,19 @@ export function wireHosts({ protocolVersion }) {
     get generation() { return app.hostRouter.generationFor(); },
   };
   app.fetchHost = app.hostRouter.fetchForSession;
+  /**
+   * 会話の行。手元の一覧 → ルーターが知っているほかのホスト（WSL など）の、開いて読んだ行か脇の行（hostId 付き）。無ければ null。
+   * 手元の一覧（state.sessions）にはこの PC の会話しか無いので、題・委譲・中断などを会話の行から引く所はこれを使う
+   */
+  app.sessionRow = (id) => {
+    if (!id) return null;
+    const local = app.state.sessions.find(row => row.id === id);
+    if (local) return local;
+    const host = app.hostRouter?.knownHostOfSession(id);
+    if (!host || isOwnHost(host)) return null;
+    const row = app.openRemote?.peek(id, host) ?? app.side?.remoteRow(host, id) ?? null;
+    return row ? { ...row, hostId: host } : null;
+  };
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
@@ -376,6 +389,8 @@ export function onRemoteHostMessage(hostId, m) {
     // ただし同じ PC の WSL の使用量は、そのホストの読む口（app.usageSourceOn）へ回す（手元の使用量は上書きしない）
     // 同じ PC の WSL のログイン・アカウント・接続先・実行ファイルの知らせは、そのホストの設定の部品へ（web/host-setup.mjs）
     if (app.wslHosts?.has?.(hostId) && app.clientSettings?.hostSettingsEvent?.(hostId, ev)) return;
+    // 同じ PC の WSL で worktree が増えた・消えた: git パネル・worktree の行・委譲のカードを読み直す（手元の知らせと同じ扱い。覚えを捨てて取り直すだけ）
+    if (ev.type === 'worktreesChanged' && app.wslHosts?.has?.(hostId)) return void app.conversationPanels?.worktreeEvent(ev);
     if (ev.type === 'usageChanged' && app.wslHosts?.has?.(hostId)) {
       const source = app.usageSourceOn?.(hostId);
       if (ev.backend) source?.changed(ev.backend).catch(() => {}); else source?.reload();
