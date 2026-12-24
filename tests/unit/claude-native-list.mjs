@@ -6,8 +6,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
-import { createNativeListMemo, projectsStamp } from '../../core/claude-native-list.mjs';
+import { createNativeListMemo, detachString, listInPages, projectsStamp } from '../../core/claude-native-list.mjs';
 
 export const name = 'claude-native-list';
 export const title = 'Claude の会話一覧: 置き場が変わっていなければ SDK を引き直さず、変わったら引き直す（回数で確かめる）';
@@ -28,32 +30,33 @@ async function makeConfig(root, label, files) {
   return { config, project, ids };
 }
 
-// 使い回しの部品そのもの: 期限・SDK の差し替え・印が取れないとき・覚える数の上限・印の作り方
+// 使い回しの部品そのもの: 期限・SDK の差し替え・印が取れないとき・1 世代だけ覚えること・期限で手放すこと・印の作り方
 async function memoCases(t, root) {
   let clock = 1_000;
   let stamp = 's1';
   let loads = 0;
-  const memo = createNativeListMemo({ stamp: () => (stamp instanceof Error ? Promise.reject(stamp) : stamp), maxAgeMs: 60_000, maxKeys: 2, now: () => clock });
+  const memo = createNativeListMemo({ stamp: () => (stamp instanceof Error ? Promise.reject(stamp) : stamp), maxAgeMs: 60_000, now: () => clock });
   const sdkA = {};
   const sdkB = {};
-  const load = async () => ({ n: ++loads });
+  // 500 件ちょうどの一覧（まだ続きがある）。行の n で、何回目の load かを見分ける
+  const load = async () => { loads++; return Array.from({ length: 500 }, (_, i) => ({ sessionId: `s${i}`, n: loads })); };
 
   const v1 = await memo.get(500, sdkA, load);
   const v2 = await memo.get(500, sdkA, load);
-  t.ok('部品: 印が同じ間は同じ結果（load は 1 回）', loads === 1 && v1 === v2);
+  t.ok('部品: 印が同じ間は同じ結果（load は 1 回）', loads === 1 && v1[0] === v2[0] && v2.length === 500);
 
   clock += 59_999;
   await memo.get(500, sdkA, load);
   t.ok('部品: 期限（maxAgeMs）の手前までは使い回す', loads === 1);
   clock += 1;
   const aged = await memo.get(500, sdkA, load);
-  t.ok('部品: 期限が来たら、印が同じでも引き直す（印に入れていない入力の遅れの上限）', loads === 2 && aged.n === 2);
+  t.ok('部品: 期限が来たら、印が同じでも引き直す（印に入れていない入力の遅れの上限）', loads === 2 && aged[0].n === 2);
   clock += 59_999;
   await memo.get(500, sdkA, load);
   t.ok('部品: 期限は「覚えた時」から数え直す（引き直しの直後は使い回す）', loads === 2);
 
   const swapped = await memo.get(500, sdkB, load);
-  t.ok('部品: SDK が別のモジュールに変われば（読み直し・差し替え）引き直す', loads === 3 && swapped.n === 3);
+  t.ok('部品: SDK が別のモジュールに変われば（読み直し・差し替え）引き直す', loads === 3 && swapped[0].n === 3);
 
   stamp = 's2';
   await memo.get(500, sdkB, load);
@@ -81,20 +84,41 @@ async function memoCases(t, root) {
   await memo.get(500, sdkB, load);
   t.ok('部品: 投げた結果は覚えない（次は引き直す）', loads === 9);
 
+  // 覚えるのは 1 世代だけ。狭い limit は先頭を切り出し、広い limit は覚えた行の続きだけを読ませる
   stamp = 's4';
-  const before = loads;
-  await memo.get(1, sdkB, load);
-  await memo.get(2, sdkB, load);
-  await memo.get(3, sdkB, load);
-  t.ok('部品: key ごとに覚える', loads === before + 3);
-  await memo.get(3, sdkB, load);
-  await memo.get(2, sdkB, load);
-  t.ok('部品: 覚える数（maxKeys）以内の新しい key は使い回す', loads === before + 3);
-  await memo.get(1, sdkB, load);
-  t.ok('部品: maxKeys を超えて古い key は捨てる（引き直す）', loads === before + 4);
+  const helds = [];
+  const upTo = total => (limit) => async (held) => { helds.push(held.length); return Array.from({ length: Math.min(limit, total) }, (_, i) => ({ sessionId: `s${i}` })); };
+  const of1200 = upTo(1200);
+  await memo.get(500, sdkB, of1200(500));
+  t.ok('部品: 印が変わった後の load には、覚えた行を渡さない（最初から読む）', helds.join() === '0', helds.join());
+  const narrow = await memo.get(100, sdkB, of1200(100));
+  t.ok('部品: 狭い limit は、覚えた一覧の先頭を返す（引き直さない）', narrow.length === 100 && helds.length === 1);
+  const wide = await memo.get(1000, sdkB, of1200(1000));
+  t.ok('部品: 広い limit は、覚えた行を load に渡して続きだけを読ませる', helds.join() === '0,500' && wide.length === 1000, helds.join());
+  t.ok('部品: 覚えるのは最後の 1 世代だけ（件数ごとに重ねて持たない）', memo.size === 1000, String(memo.size));
+  await memo.get(2000, sdkB, of1200(2000));
+  await memo.get(8000, sdkB, of1200(8000));
+  t.ok('部品: 読み切った一覧は、もっと広い limit でも引き直さない', helds.join() === '0,500,1000' && memo.size === 1200, helds.join());
+  wide.length = 0;
+  t.ok('部品: 返した配列を呼んだ側が変えても、覚えた一覧は変わらない', (await memo.get(1000, sdkB, of1200(1000))).length === 1000 && memo.size === 1200);
+  clock += 59_000;
+  stamp = 's5';
+  await memo.get(500, sdkB, of1200(500));
+  clock += 40_000;
+  await memo.get(1000, sdkB, of1200(1000));
+  clock += 20_000;
+  helds.length = 0;
+  await memo.get(1000, sdkB, of1200(1000));
+  t.ok('部品: 続きを読み足しても期限は延びない（先頭を読んだ時から数える）', helds.join() === '0', helds.join());
   memo.clear();
-  await memo.get(3, sdkB, load);
-  t.ok('部品: clear で全部忘れる', loads === before + 5);
+  t.ok('部品: clear で全部忘れる', memo.size === 0);
+
+  // 期限が来たら、その後に一度も呼ばれなくても手放す
+  const brief = createNativeListMemo({ stamp: () => 'same', maxAgeMs: 30 });
+  await brief.get(500, sdkB, load);
+  const heldAtFirst = brief.size;
+  for (let i = 0; i < 100 && brief.size; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  t.ok('部品: 期限が来たら、次に呼ばれなくても覚えた一覧を手放す', heldAtFirst === 500 && brief.size === 0, `${heldAtFirst} -> ${brief.size}`);
 
   // 印の作り方
   const config = path.join(root, 'stamp-config');
@@ -118,6 +142,60 @@ async function memoCases(t, root) {
   // 置き場の途中が読めない（projects の中がフォルダーでなくファイル）: ENOTDIR は「無い」と同じ扱い
   await fs.writeFile(path.join(projects, 'stray-file'), 'x');
   t.ok('印: projects の中にファイルがあっても落ちない（ENOTDIR は無いものとして扱う）', typeof await projectsStamp(projects) === 'string');
+}
+
+// 小分けに読む部品: ページの境目・読んでいる間の変化・読み切りの判定
+async function pageCases(t) {
+  const list = Array.from({ length: 95 }, (_, i) => ({ sessionId: `p${i}`, log: 'big' }));
+  const compact = row => (row.sessionId ? { sessionId: row.sessionId } : null);
+  const ids = rows => rows.map(row => row.sessionId).join();
+  const reader = (rows, onPage = () => {}) => {
+    const asked = [];
+    return { asked, fetchPage: async ({ limit, offset = 0 }) => { asked.push([offset, limit]); const page = rows.slice(offset, offset + limit); onPage(asked.length, rows); return page; } };
+  };
+  const whole = reader(list);
+  const all = await listInPages(whole.fetchPage, { limit: Number.MAX_SAFE_INTEGER, compact, pageSize: 40 });
+  t.ok('小分け: 1 回に頼むのは pageSize まで。重なりを除いて、順番どおり全部そろう',
+    ids(all) === ids(list) && whole.asked.length > 1 && whole.asked.every(([, limit]) => limit <= 40) && all.every(row => !row.log), JSON.stringify(whole.asked));
+  const some = await listInPages(reader(list).fetchPage, { limit: 70, compact, pageSize: 40 });
+  t.ok('小分け: limit ちょうどで止まる', ids(some) === ids(list.slice(0, 70)), String(some.length));
+  const rest = reader(list);
+  const extended = await listInPages(rest.fetchPage, { limit: 80, compact, pageSize: 40, held: some });
+  t.ok('小分け: 読んである行（held）があれば、その続きから読む', ids(extended) === ids(list.slice(0, 80)) && rest.asked[0][0] >= 50, JSON.stringify(rest.asked));
+  const bumped = await listInPages(reader([...list], (n, rows) => { if (n === 1) rows.unshift(...rows.splice(90, 1), { sessionId: 'new1' }, { sessionId: 'new2' }); }).fetchPage, { limit: 60, compact, pageSize: 40 });
+  t.ok('小分け: 読んでいる間に会話が先頭へ動いても、同じ会話を重ねず、limit まで読む（読み切りと取り違えない）',
+    bumped.length === 60 && new Set(bumped.map(row => row.sessionId)).size === 60, String(bumped.length));
+  const removed = await listInPages(reader([...list], (n, rows) => { if (n === 1) rows.splice(0, 10); }).fetchPage, { limit: Infinity, compact, pageSize: 40 });
+  t.ok('小分け: 読んでいる間に会話が消えても、境目の会話を落とさない', ids(removed) === ids(list), String(removed.length));
+  let ignoring = 0;
+  const same = await listInPages(async ({ limit }) => { ignoring++; return list.slice(0, limit); }, { limit: 90, compact, pageSize: 40 });
+  t.ok('小分け: offset を見ない SDK でも回り続けない', same.length === 40 && ignoring < 10, String(ignoring));
+}
+
+// 行の文字列が、読んだログ（親の文字列）を残さないこと。GC の後のヒープで測る
+async function heapCases(t, strict) {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc');
+  const used = () => { gc(); gc(); return v8.getHeapStatistics().used_heap_size / 1048576; };
+  const COUNT = 100;   // 512 KiB のログ 100 件 = 50 MiB
+  const slices = () => Array.from({ length: COUNT }, (_, i) => {
+    const log = Buffer.alloc(512 * 1024, 97 + (i % 26)).toString('latin1');
+    return { sessionId: uuid(), customTitle: log.slice(100, 160), cwd: log.slice(200, 260), tag: log.slice(300, 330), lastModified: 1_700_000_000_000 - i };
+  });
+  let base = used();
+  let raw = slices();
+  const rawMB = used() - base;
+  t.ok('ヒープ: 部分文字列を覚えるとログが丸ごと残る（測り方の確かめ）', rawMB > 40, `${rawMB.toFixed(1)} MiB`);
+  raw = raw.map(row => detachString(row.customTitle));
+  const cutMB = used() - base;
+  t.ok('ヒープ: detachString の写しはログを残さない', raw.length === COUNT && raw[0].length === 60 && cutMB < 5, `${cutMB.toFixed(1)} MiB`);
+  raw = null;
+  base = used();
+  const rows = await strict(slices);
+  const listMB = used() - base;
+  t.ok('ヒープ: strict の一覧（返した行と使い回しの両方）はログを残さない', rows.length === COUNT && rows[0].title.length === 60 && listMB < 5, `${listMB.toFixed(1)} MiB`);
+  t.ok('detachString は文字列の中身を変えず、文字列でないものはそのまま返す',
+    detachString('会話の題 🎉 abc') === '会話の題 🎉 abc' && detachString(null) === null && detachString(undefined) === undefined);
 }
 
 export default async function (t) {
@@ -185,13 +263,13 @@ export default async function (t) {
     t.ok('strict でない一覧は使い回さない（毎回 SDK を呼ぶ）', calls.length === before + 2);
     t.ok('strict でない呼び出しが strict の使い回しを壊さない', (await strict()).length === 3 && calls.length === before + 2);
 
-    // 5. limit が違えば別の一覧。SDK の結果は limit で変わるので、別の limit の結果を返さない
+    // 5. limit が違っても、覚えた範囲に収まれば引き直さない（SDK の一覧は新しい順なので、狭い limit は先頭の切り出しと同じ）
     const beforeLimit = calls.length;
     await strict(100);
-    t.ok('limit が違えば引き直す', calls.length === beforeLimit + 1 && calls.at(-1) === 100);
+    t.ok('狭い limit は、覚えた一覧の先頭で足りる（引き直さない）', calls.length === beforeLimit, `calls=${calls.length}`);
     await strict(100);
     await strict(500);
-    t.ok('limit ごとに覚える（100 と 500 を行き来しても引き直さない）', calls.length === beforeLimit + 1, `calls=${calls.length}`);
+    t.ok('100 と 500 を行き来しても引き直さない', calls.length === beforeLimit, `calls=${calls.length}`);
 
     // 6. 不完全な一覧（sessionId の無い行）は strict で落とし、覚えない
     const beforeBad = calls.length;
@@ -227,6 +305,9 @@ export default async function (t) {
     t.ok('あとから置き場ができたら引き直す', (await strict()).length === 1 && calls.length === beforeNone + 2);
 
     await memoCases(t, root);
+    await pageCases(t);
+    process.env.CLAUDE_CONFIG_DIR = path.join(root, 'heap');
+    await heapCases(t, async (make) => { sdkRows = make(); const rows = await strict(); sdkRows = []; return rows; });
   } finally {
     restoreSdk();
     if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
