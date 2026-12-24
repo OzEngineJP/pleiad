@@ -60,7 +60,7 @@ export function singleLocalHost({ local, remoteHosts = null, plusHosts = null, w
  * @param {object | undefined} place 作業場所の画面の状態
  */
 export function omitHostInSingleLocal(place) {
-  return Boolean((place?.singleLocal === true || place?.singleLocal === null) && place.mainHostId && place.localHostId && place.mainHostId === place.localHostId
+  return Boolean(place?.singleLocal === true && place.mainHostId && place.localHostId && place.mainHostId === place.localHostId
     && !place.summaryNote && !place.explanation && !place.unset && !place.outsideWorkspace && !place.folderUnavailable);
 }
 

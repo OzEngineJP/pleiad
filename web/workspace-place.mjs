@@ -672,7 +672,7 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
+    place, singleLocal, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
     /** 新しい会話の既定のホスト（人が選ぶ前）。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();

@@ -393,6 +393,23 @@ test('a confirmed single local PC makes the chip folder-only only without warnin
   expect(controller.chipText()).toBe('この PC / app');
 });
 
+test('while the host list has not arrived or failed to load, the chip and the pop keep the host as before', () => {
+  const controller = createWorkspacePlace({
+    connections: { hostConnection: () => ({ state: 'ready', capabilities: { features: { childHosts: true } }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) },
+    localHost: () => ({ id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC' }),
+    ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+    remoteHosts: () => ({}),
+    plusHosts: () => null,
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    repaint: () => {},
+  });
+  expect(controller.place().singleLocal).toBeNull();
+  expect(controller.chipText()).toBe('この PC / app');
+  mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: null, localHostId: hostRows[0].id }) });
+  expect(screen.getByRole('button', { name: /ホスト.*この PC/ })).toBeTruthy();
+});
+
 test('choose folder opens FolderBrowser instead of the local OS dialog when main host is remote, and verifies local dialog picks', async () => {
   const chooseFolder = vi.fn(async () => 'D:\\work\\picked');
   (window as Loose).plyDesktop = { chooseFolder };

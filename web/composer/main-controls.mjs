@@ -425,6 +425,8 @@ export function createMainControls(ports) {
 
   /** 最後に描いたメインのホスト（手元は ''。place の repaint が選び直しを見分ける） */
   let paintedHost = '';
+  /** 入力欄に最後に渡した「手元 1 台だけか」の判定（true/false/null） */
+  let paintedSingleLocal;
   function savedDraft() {
     if (ports.plusHost || !ports.current || ports.busy || ports.creatingSession || ports.receiptFor?.(ports.current)) return null;
     const row = currentSession();
@@ -509,6 +511,7 @@ export function createMainControls(ports) {
           cwd: vocabCwd(choice.session, choice.draft), hostId: host });
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
         const placeView = place.place();
+        paintedSingleLocal = placeView.singleLocal;
         // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
         // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
         const hostConn = host ? connections.hostConnection(host) : null;
@@ -647,6 +650,8 @@ export function createMainControls(ports) {
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
+    // 直接の接続先の一覧は running で届き、それだけでは入力欄を描き直さない。「手元 1 台だけか」の判定が変わったときだけ描き直す
+    hostsChanged: () => { if (place.singleLocal() !== paintedSingleLocal) controls?.paint(); },
     placeHold,
     workspace: () => workspaceScope(gate.value),
     plusHosts,

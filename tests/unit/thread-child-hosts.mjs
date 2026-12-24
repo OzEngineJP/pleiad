@@ -138,4 +138,25 @@ export default async function (t) {
     view.refresh();
     t.ok('手元 1 台と確定したら場所の札はフォルダーだけにする', view.el.querySelector('#thCwdChip')?.hidden === false && !view.el.querySelector('#thCwdChip')?.textContent?.includes('この PC'), JSON.stringify({ hidden: view.el.querySelector('#thCwdChip')?.hidden, text: view.el.querySelector('#thCwdChip')?.textContent }));
   }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
+
+  // 一覧が届いていない・取得に失敗した間は今の表示のまま。running の知らせ（hostsChanged）は判定が変わった時だけ描き直す
+  let plus = null;
+  await withChannel(async ({ composers, pane }) => {
+    const { view } = composers[1];
+    view.refresh();
+    const chip = view.el.querySelector('#thCwdChip');
+    t.ok('一覧が届いていない・取得に失敗した間は、札にホスト名を残す', chip.textContent.includes('この PC'), chip.textContent);
+    chip.dataset.value = 'untouched';
+    for (let i = 0; i < 3; i++) pane.hostsChanged();
+    t.ok('判定が変わらなければ描き直さない', chip.dataset.value === 'untouched', chip.dataset.value);
+    plus = [];
+    pane.hostsChanged();
+    t.ok('一覧が届いて 1 台と確定したら描き直してフォルダーだけにする', chip.dataset.value !== 'untouched' && !chip.textContent.includes('この PC'), chip.textContent);
+    chip.dataset.value = 'untouched';
+    pane.hostsChanged();
+    t.ok('確定した後も、同じ判定では描き直さない', chip.dataset.value === 'untouched', chip.dataset.value);
+    plus = [{ id: 'shared', name: '共有先' }];
+    pane.hostsChanged();
+    t.ok('後から共有先が増えたら描き直してホスト名を戻す', chip.textContent.includes('この PC'), chip.textContent);
+  }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => plus, workspace: () => null } });
 }

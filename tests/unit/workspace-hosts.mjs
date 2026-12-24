@@ -2,7 +2,7 @@
 //   - pickerHosts: 先頭は手元・Plus の一覧と委譲のホストを重ねず足す・状態ごとの「選べる／利用権なし」
 //   - changeMain: メインを変えると 3 点（子から外す・先頭のフォルダー・表示）が一緒に変わる。同じホストなら何も変えない
 //   - placeLabel: 「ホスト名 / フォルダー名」
-import { pickerHosts, changeMain, placeLabel, hostStatusText, singleLocalHost } from '../../web/workspace-hosts.mjs';
+import { pickerHosts, changeMain, placeLabel, hostStatusText, singleLocalHost, omitHostInSingleLocal } from '../../web/workspace-hosts.mjs';
 import { t as t_ } from '../../web/i18n.mjs';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createTransport } from '../../web/transport.mjs';
@@ -120,6 +120,10 @@ export default async function (t) {
     const before = singleLocalHost({ local, remoteHosts: {}, plusHosts });
     plusHosts.push({ id: 'shared-later' });
     t.ok('後から共有先が増えたら 1 台の判定を外れる', before && !singleLocalHost({ local, remoteHosts: {}, plusHosts }));
+    const quiet = { mainHostId: 'local', localHostId: 'local' };
+    t.ok('1 台と確定した時だけホストを省く', omitHostInSingleLocal({ ...quiet, singleLocal: true }));
+    t.ok('確かめられない（未取得・取得失敗の null）時と複数の時は省かない',
+      !omitHostInSingleLocal({ ...quiet, singleLocal: null }) && !omitHostInSingleLocal({ ...quiet, singleLocal: false }) && !omitHostInSingleLocal(quiet));
   }
 
   // ---- メイン変更の 3 点
