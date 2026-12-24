@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { routeSecondHost } from '../lib/second-host.mjs';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-bot-thread-cwd-'));
 let host, client, browser;
@@ -211,7 +212,19 @@ try {
   await tab.locator('[id$="CwdChip"]:visible').filter({ hasText: 'registered' }).waitFor();
   await place(early.id, owl.id, { cwd: null });
 
-  // U-3-3b B: 画面での「子にも許可」表示（0 台の会話は「子への制限なし」を出さず、一覧未設定 null の会話はチャットと同じ「子への制限なし」を出す）
+  // 手元 1 台では、子への制限が未設定でもホストの行を出さない
+  await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: null });
+  await chip.click();
+  await option.waitFor();
+  await tab.locator('#thCwdPop .host-picker').waitFor({ state: 'detached' });
+  await tab.keyboard.press('Escape');
+
+  // U-3-3b B: 画面での「子にも許可」表示（0 台の会話は「子への制限なし」を出さず、一覧未設定 null の会話はチャットと同じ「子への制限なし」を出す）。行は 2 台目がある画面で出る
+  await routeSecondHost(tab);
+  await tab.reload();
+  await tab.locator('html[data-agent-gate="off"]').waitFor();
+  await show(early.id);
+  await chip.waitFor();
   await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: [] });
   await chip.click();
   const hostSummary = tab.locator('#thCwdPop .host-picker-summary');

@@ -140,17 +140,23 @@ export default async function (t) {
   }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
 
   // 1 台なら「子にも許可」の読み込み中・制限なし・取得失敗の案内があっても、札はフォルダーだけ
-  for (const [label, answer] of [['制限なし', async () => ({ hosts: null })], ['取得失敗', async () => { throw new Error('offline'); }]]) {
+  const singleCases = [
+    ['制限なし', async () => ({ hosts: null }), tr('ui:composer.place.childUnrestricted'), tr('ui:composer.place.childUnrestrictedNote')],
+    ['取得失敗', async () => { throw new Error('offline'); }, failedSummary, failedText],
+  ];
+  for (const [label, answer, summaryNote, explanation] of singleCases) {
     await withChannel(async ({ composers, host }) => {
       const { options, view } = composers[1];
       const invoke = host.invoke;
       host.invoke = async (op, args) => op === 'sessions.childHosts' ? answer() : invoke(op, args);
-      const chipText = () => { view.refresh(); return view.el.querySelector('#thCwdChip')?.textContent ?? ''; };
       options.place.onOpen();
       await tick();
+      view.refresh();
       const after = options.placeState().place;
-      t.ok(`手元 1 台は${label}の案内があっても札がフォルダーだけ`, Boolean(after.summaryNote) && !chipText().includes('この PC'), JSON.stringify({ text: chipText(), after }));
-    }, { services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
+      const folder = view.el.querySelector('#thCwdChip .v')?.textContent;
+      t.ok(`手元 1 台は${label}の案内があっても札がフォルダーだけ`,
+        after.summaryNote === summaryNote && after.explanation === explanation && folder === 'notes', JSON.stringify({ folder, after }));
+    }, { thread: { placeChoice: { owl: { cwd: 'D:/work/notes' } } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
   }
 
   // 一覧が届いていない・取得に失敗した間は今の表示のまま。running の知らせ（hostsChanged）は判定が変わった時だけ描き直す
