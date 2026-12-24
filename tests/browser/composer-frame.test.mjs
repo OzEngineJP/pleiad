@@ -291,8 +291,9 @@ test('会話、チャンネル、スレッド、bot の同じ操作には同じ�
   const two = await rig.browser.newPage();
   try {
     two.setDefaultTimeout(8000);
-    await routeSecondHost(two);
+    const waitForSecondHost = await routeSecondHost(two);
     await two.goto(rig.url + '#pleiad/channels/channel/' + channel.id + '/' + post.id);
+    await waitForSecondHost();
     await two.evaluate(() => document.getElementById('onboardingDialog')?.close());
     await two.locator('#thCwdChip').click();
     await two.locator('#thCwdPop .host-picker-summary').click();

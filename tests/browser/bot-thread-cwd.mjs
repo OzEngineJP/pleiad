@@ -220,12 +220,14 @@ try {
   await tab.keyboard.press('Escape');
 
   // U-3-3b B: 画面での「子にも許可」表示（0 台の会話は「子への制限なし」を出さず、一覧未設定 null の会話はチャットと同じ「子への制限なし」を出す）。行は 2 台目がある画面で出る
-  await routeSecondHost(tab);
+  // スレッドを開くと一覧の取得が始まるので、読み直す前に 0 台にしておく。
+  await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: [] });
+  const waitForSecondHost = await routeSecondHost(tab);
   await tab.reload();
+  await waitForSecondHost();
   await tab.locator('html[data-agent-gate="off"]').waitFor();
   await show(early.id);
   await chip.waitFor();
-  await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: [] });
   await chip.click();
   const hostSummary = tab.locator('#thCwdPop .host-picker-summary');
   await hostSummary.waitFor();
