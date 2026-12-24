@@ -49,13 +49,16 @@ export default async function(t) {
     assert.equal(menuMeter(140).querySelector('i').style.width, '100%');
     assert.ok(menuMeter(99.6).textContent.includes('99%'), 'a quota below its limit must not read 100%');
     const info = { usage: { usedTokens: 60000, windowTokens: 200000 }, auto: { enabled: true, minTokens: 150000 }, compact: true, session: {} };
-    // 分母は「自動圧縮が始まる線」。選んでいなければモデルの長さ（bot は 250k）、選んでいればその線
+    // 分母は「自動圧縮が始まる線」。選んでいなければモデルの長さ（bot は 500k）、選んでいればその線
     assert.equal(contextMetrics(info).percent, 30);
     assert.equal(contextMetrics(info).remaining, null);
     assert.equal(contextMetrics({ ...info, session: { contextLimit: 300000 } }).remaining, null);
     const bot = { ...info, session: { bot: true }, usage: { usedTokens: 60000, windowTokens: 1000000 } };
-    assert.equal(contextMetrics(bot).remaining, 190000);
+    assert.equal(contextMetrics(bot).remaining, 440000);
     assert.equal(contextMetrics({ ...bot, usage: { usedTokens: 60000, windowTokens: 128000 } }).remaining, null);
+    // 既定の線 50 万より短いモデル（27 万）の bot は、分母がモデルの長さになる
+    const short = contextMetrics({ ...bot, usage: { usedTokens: 60000, windowTokens: 270000 } });
+    assert.deepEqual([short.line, short.remaining], [270000, null]);
     const chosen = contextMetrics({ ...info, session: { contextLimit: 150000 } });
     assert.equal(chosen.percent, 40);
     assert.equal(chosen.remaining, 90000);

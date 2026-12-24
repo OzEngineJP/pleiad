@@ -56,11 +56,11 @@ export const COMPACTION_MIN_TOKENS = limit('COMPACTION_MIN_TOKENS', 150_000, {
   shown: false, lastResort: false,
 });
 /** bot（とルーティン）の文脈を組み立て直す位置（トークン）。設定では変えない固定の値。線を選んでいない bot の位置 */
-export const BOT_REBUILD_TOKENS = limit('BOT_REBUILD_TOKENS', 200_000, {
+export const BOT_REBUILD_TOKENS = limit('BOT_REBUILD_TOKENS', 450_000, {
   protects: 'bot の会話の文脈が育ちすぎないこと（ターンの頭で組み立て直す）',
   shown: true, lastResort: false,
 });
-/** bot の安全網の余白。組み立て直しの位置 + これで CLI が途中で圧縮する（既定で 20 万 + 5 万 = 25 万） */
+/** bot の安全網の余白。組み立て直しの位置 + これで CLI が途中で圧縮する（既定で 45 万 + 5 万 = 50 万） */
 export const BOT_COMPACT_MARGIN = limit('BOT_COMPACT_MARGIN', 50_000, {
   protects: '1 ターンの途中で文脈が伸びても、CLI が圧縮して続けられること',
   shown: true, lastResort: true,

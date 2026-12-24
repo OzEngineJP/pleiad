@@ -30,16 +30,16 @@ export default function (t) {
     }
   }
 
-  // ── bot・ルーティンの圧縮の行は、組み立て直し 20 万 + 安全網 5 万 = 25 万。選んだ線があれば、その線から出た数
+  // ── bot・ルーティンの圧縮の行は、組み立て直し 45 万 + 安全網 5 万 = 50 万。選んだ線があれば、その線から出た数
   for (const locale of ['ja', 'en']) {
     const fmt = SHOWN_LIMITS.BOT_REBUILD_TOKENS.format;
     for (const kind of ['bot', 'routine']) {
       const row = budgetLine(executionBudget({ kind, startedAtMs: START }), locale);
-      t.ok(`[${locale}] ${kind} の既定の圧縮の行: 約 ${fmt(250_000, locale)}（組み立て直し ${fmt(200_000, locale)} + 安全網 ${fmt(50_000, locale)}）`,
-        row.includes(fmt(250_000, locale)) && row.includes(fmt(200_000, locale)) && row.includes(fmt(50_000, locale)), row);
+      t.ok(`[${locale}] ${kind} の既定の圧縮の行: 約 ${fmt(500_000, locale)}（組み立て直し ${fmt(450_000, locale)} + 安全網 ${fmt(50_000, locale)}）`,
+        row.includes(fmt(500_000, locale)) && row.includes(fmt(450_000, locale)) && row.includes(fmt(50_000, locale)), row);
       const chosen = budgetLine(executionBudget({ kind, startedAtMs: START, compactAt: 400_000, rebuildAt: 350_000 }), locale);
       t.ok(`[${locale}] ${kind} は選んだ線 40 万なら、約 ${fmt(400_000, locale)}・組み立て直し ${fmt(350_000, locale)}`,
-        chosen.includes(fmt(400_000, locale)) && chosen.includes(fmt(350_000, locale)) && !chosen.includes(fmt(250_000, locale)), chosen);
+        chosen.includes(fmt(400_000, locale)) && chosen.includes(fmt(350_000, locale)) && !chosen.includes(fmt(500_000, locale)), chosen);
     }
   }
 

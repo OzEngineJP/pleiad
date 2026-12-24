@@ -6518,7 +6518,7 @@ function effectiveCompaction(prefs) {
 }
 
 /**
- * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は、モデルの長さで丸めた線 − 5 万（選んでいなければ既定の線 25 万 → 1M のモデルなら 20 万）。
+ * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は、モデルの長さで丸めた線 − 5 万（選んでいなければ既定の線 50 万 → 1M のモデルなら 45 万）。
  * モデルの長さは測った窓（meta.contextWindow.windowTokens。まだ測っていなければ不明 = 丸めない）。
  * ほかの会話は設定の値（選んだ線は CLI の自動圧縮だけに渡し、放置の圧縮の線は変えない）
  */
@@ -13220,9 +13220,11 @@ async function beginTurn(ctx) {
   // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
   if (!hooks.compact) {
     // bot・ルーティンの行は、CLI へ渡す窓（compactLimit。Claude は線 + 33,000）ではなく、利用者に見える線（安全網の位置）と組み立て直しの位置で書く
-    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）
+    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）。長さは測った窓（実際の組み立て直しと同じ）。
+    // まだ測っていない新しい会話だけ一覧から取る（一覧はバックエンドへの問い合わせを待つことがあるので、毎ターンは読まない）
+    const botModelTokens = sessionMeta?.bot ? sessionMeta.contextWindow?.windowTokens || await childModelTokens(backend, sessionMeta) : null;
     const botLine = sessionMeta?.bot
-      ? { compactAt: botContextLimit(sessionMeta.contextLimit, sessionMeta.contextWindow?.windowTokens), rebuildAt: compactionMinTokens(sessionMeta) }
+      ? { compactAt: botContextLimit(sessionMeta.contextLimit, botModelTokens), rebuildAt: botRebuildTokens(sessionMeta.contextLimit, botModelTokens) }
       : { compactAt: compactLimit };
     turn.executionBudget = executionBudget({
       kind: sessionMeta?.bot?.routineId ? 'routine' : sessionMeta?.bot ? 'bot' : delegatedChild ? 'child' : 'conversation',
@@ -13369,10 +13371,10 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
-  // bot は線を選んでいなくても既定の線（25 万）を、選んだ線と同じ経路に通す
+  // bot は線を選んでいなくても既定の線（50 万）を、選んだ線と同じ経路に通す
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : meta.bot ? BOT_CONTEXT_LIMIT_DEFAULT : null;
   const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
-  // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 25 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
+  // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 50 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
   // モデルの長さに丸める。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。自動圧縮が全体でオフなら付けない
   if (!meta.delegation) {
     if (meta.bot) return compactionSettings.enabled ? chosen : null;
