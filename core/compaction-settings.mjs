@@ -4,7 +4,7 @@ import {
   DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS,
 } from './execution-limits.mjs';
 
-// 圧縮の位置を決める数（離れた後の圧縮の 15 万・bot の組み立て直しの 20 万・委譲の 10 万・窓の余白と範囲・70k の下限・既定の固定の部分・bot の余白・未知のモデルの上限・保存の上限・空回りの間隔）は
+// 圧縮の位置を決める数（離れた後の圧縮の 15 万・bot の組み立て直しの 45 万・委譲の 10 万・窓の余白と範囲・70k の下限・既定の固定の部分・bot の余白・未知のモデルの上限・保存の上限・空回りの間隔）は
 // core/execution-limits.mjs の台帳。ここからも読めるように出し直す
 export {
   COMPACTION_MIN_TOKENS, BOT_REBUILD_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
@@ -85,7 +85,7 @@ function compactPlan(threshold, env, backend) {
 
 /** 選べる線の下限（トークン）。CLI の窓の下限 10 万 − 余白 3.3 万を切り上げた DELEGATED_TOKENS_MIN と同じ */
 export const CONTEXT_LIMIT_MIN = DELEGATED_TOKENS_MIN;
-/** bot の線の既定（トークン）。組み立て直しの線（20 万）+ BOT_COMPACT_MARGIN と同じ */
+/** bot の線の既定（トークン）。組み立て直しの線（45 万）+ BOT_COMPACT_MARGIN と同じ */
 export const BOT_CONTEXT_LIMIT_DEFAULT = BOT_REBUILD_TOKENS + BOT_COMPACT_MARGIN;
 
 /** 保存・受け取りしてよい線か（1 トークン刻みの整数） */
@@ -139,14 +139,14 @@ export async function turnCompactLimit(backend, line, { meta, endpointRow, readL
 }
 
 /**
- * bot の線。選んでいなければ既定の 25 万（BOT_CONTEXT_LIMIT_DEFAULT）。選んだ線と同じく、モデルの長さ（modelTokens）で丸める
+ * bot の線。選んでいなければ既定の 50 万（BOT_CONTEXT_LIMIT_DEFAULT）。選んだ線と同じく、モデルの長さ（modelTokens）で丸める
  * （effectiveContextLimit。長さが分からなければ 40 万まで）。CLI へ渡す窓も同じ線から決まる（turnCompactLimit / contextLimitWindow）
  */
 export const botContextLimit = (line, modelTokens = null) => effectiveContextLimit(validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT, modelTokens);
 
 /**
  * bot の組み立て直しの線。モデルの長さで丸めた線 − 5 万（下限 7 万）。選んだ線にも既定の線にも同じ式
- * （既定の線 25 万・1M のモデルなら 20 万。200k のモデルなら 15 万）。自動圧縮の設定（minTokens）は読まない
+ * （既定の線 50 万・1M のモデルなら 45 万。200k のモデルなら 15 万）。自動圧縮の設定（minTokens）は読まない
  */
 export function botRebuildTokens(line, modelTokens = null) {
   return Math.max(botContextLimit(line, modelTokens) - BOT_COMPACT_MARGIN, CONTEXT_LIMIT_MIN);

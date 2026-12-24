@@ -4,20 +4,26 @@
 //  - 通常の会話の各ターンの先頭に、予算の 1 行が利用者側の文脈（turn-context の system 行）として 1 回ずつ入ること
 //  - その行は台帳の「見せる」上限（圧縮の位置）を含まない通常の会話では、期限なし・資源を使ってよい、で始まること
 //  - 予算の行が会話の発言（user の行）を変えないこと
+//  - bot の行の圧縮の位置は、まだ窓を測っていない最初のターンでも、モデルの一覧の長さで丸めた数になること
 // を確かめる。台帳の見せる上限が行に載ることは tests/unit/execution-budget.mjs が確かめる。
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { startServer, ROOT } from "../lib/server.mjs";
-import { open } from "../lib/ws-client.mjs";
+import { open, sleep } from "../lib/ws-client.mjs";
 
 export const name = "server-execution-budget";
 export const title = "実行の予算: 通常の会話の各ターンの先頭に、予算の 1 行が 1 回ずつ入る";
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-budget-")));
+  const modelsFile = path.join(scratch, "models.json");
+  await fs.writeFile(modelsFile, JSON.stringify({ models: {
+    smart: { label: "Smart", efforts: [], contextTokens: 1_000_000 },
+    tiny: { label: "Tiny", efforts: [], contextTokens: 270_000 },
+  } }));
   const server = await startServer({
-    env: { PLEIAD_BACKENDS: "fake", PLEIAD_TEST_NO_BUDGET_NOTE: "" },
+    env: { PLEIAD_BACKENDS: "fake", PLEIAD_TEST_NO_BUDGET_NOTE: "", PLEIAD_FAKE_MODELS: modelsFile },
     dataDir: path.join(scratch, "data"),
     timeoutMs: 30_000,
   });
@@ -35,6 +41,26 @@ export default async function (t) {
     t.ok("開始の時刻が入る", /開始 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(body), body);
     const users = loaded.messages.filter((m) => m.role === "user").map((m) => m.text);
     t.ok("発言（user の行）は予算の行に変えられない", users.join("|") === "echo:こんにちは|echo:つづき", users.join("|"));
+
+    // bot の最初のターン（窓はまだ測っていない）。返事の notes に入った予算の行を読む
+    const call = (op, args) => c.cmd("invoke", { op, args });
+    await call("settings.set", { key: "botEnabled", value: true });
+    const firstLine = async (name, model) => {
+      const bot = await call("bots.create", { name, icon: "🦉", backend: "fake", ...(model ? { model } : {}) });
+      await call("bots.update", { botId: bot.id, pulse: { on: false } });
+      await call("channels.post", { channelId: bot.dmChannelId, text: "notes:" });
+      const end = Date.now() + 20_000;
+      while (Date.now() < end) {
+        const reply = (await call("channels.read", { channelId: bot.dmChannelId })).posts.find((p) => p.author?.kind === "bot" && p.state === "done");
+        if (reply) return /圧縮は約[^）]*）/.exec(reply.text ?? "")?.[0] ?? reply.text;
+        await sleep(50);
+      }
+      return "timed out";
+    };
+    const long = await firstLine("Owl");
+    t.ok("bot の最初のターン: 1M のモデルは 500k（長さ不明の 400k にしない）", long.startsWith("圧縮は約 500k") && long.includes("450k"), long);
+    const short = await firstLine("Lynx", "tiny");
+    t.ok("bot の最初のターン: 270k のモデルは 270k（組み立て直し 220k）", short.startsWith("圧縮は約 270k") && short.includes("220k"), short);
   } finally {
     c.close?.();
     await server.stop();

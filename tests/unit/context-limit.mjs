@@ -49,7 +49,7 @@ export default async function (t) {
     const selected = await turnCompactLimit(backend, 990_000, { readListed: read, meta: { contextWindow: { windowTokens: 1_000_000 } } }, env);
     const bot = await turnCompactLimit(backend, BOT_CONTEXT_LIMIT_DEFAULT, { readListed: read, meta: { contextWindow: { windowTokens: 1_000_000 } } }, env);
     const child = delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 890_000 }, env, backend);
-    t.ok(id + ' の bot と委譲先の閾値も Claude の設定で変わらない', bot === 250_000 && child?.threshold === 990_000);
+    t.ok(id + ' の bot と委譲先の閾値も Claude の設定で変わらない', bot === 500_000 && child?.threshold === 990_000);
     t.ok(id + ' は Claude の環境変数に関係なく選択値を使い、モデル一覧を待たない', selected === 990_000 && reads === 0, JSON.stringify({ selected, reads }));
   }
   const codexBackend = { id: 'codex', capabilities: { autoCompactWindow: 'token' } };
@@ -67,30 +67,31 @@ export default async function (t) {
   t.ok('下限の線でも CLI の窓の下限（10 万）に収まる', contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {}) >= 100_000, String(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})));
 
   // ---- bot ----
-  t.ok('bot の既定の線は 25 万（組み立て直し 20 万 + 安全網 5 万）', BOT_CONTEXT_LIMIT_DEFAULT === 250_000 && botContextLimit(undefined) === 250_000 && botContextLimit(300_000) === 300_000 && botContextLimit(1) === 250_000);
-  t.ok('bot の組み立て直しの線 = 選んだ線 − 5 万（既定の 25 万なら 20 万で同じ）', botRebuildTokens(250_000) === 200_000 && botRebuildTokens(400_000) === 350_000);
-  t.ok('選んでいなければ 20 万（普通の会話の minTokens は読まない）。下限は 7 万', botRebuildTokens(null) === 200_000 && botRebuildTokens(70_000) === 70_000 && botRebuildTokens(100_000) === 70_000);
+  t.ok('bot の既定の線は 50 万（組み立て直し 45 万 + 安全網 5 万）', BOT_CONTEXT_LIMIT_DEFAULT === 500_000 && botContextLimit(undefined, 1_000_000) === 500_000 && botContextLimit(300_000) === 300_000 && botContextLimit(1, 1_000_000) === 500_000);
+  t.ok('bot の組み立て直しの線 = 選んだ線 − 5 万（既定の 50 万なら 45 万で同じ）', botRebuildTokens(500_000, 1_000_000) === 450_000 && botRebuildTokens(400_000) === 350_000);
+  t.ok('選んでいなければ 45 万（普通の会話の minTokens は読まない）。下限は 7 万', botRebuildTokens(null, 1_000_000) === 450_000 && botRebuildTokens(70_000) === 70_000 && botRebuildTokens(100_000) === 70_000);
   // 組み立て直し・CLI の窓は、選んだ線も既定の線も同じ式（モデルの長さで丸めた線 − 5 万 / turnCompactLimit）で決まる
   {
     const claude = { id: 'claude', capabilities: { autoCompactWindow: true } };
     // server.mjs の delegatedCompaction と同じ: 選んでいなければ既定の線を、選んだ線と同じ経路に渡す
     const windowOf = (line, modelTokens) => turnCompactLimit(claude, validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT,
       { meta: {}, readListed: async () => modelTokens }, {});
-    t.ok('窓 1M: 選んでいない bot は組み立て直し 20 万・CLI の窓 283,000', botRebuildTokens(null, 1_000_000) === 200_000 && await windowOf(null, 1_000_000) === 283_000);
+    t.ok('窓 1M: 選んでいない bot は組み立て直し 45 万・CLI の窓 533,000', botRebuildTokens(null, 1_000_000) === 450_000 && await windowOf(null, 1_000_000) === 533_000);
+    t.ok('窓 270k: 選んでいない bot の組み立て直しはモデルの長さ − 5 万', botRebuildTokens(null, 270_000) === 220_000 && botContextLimit(null, 270_000) === 270_000);
     t.ok('窓 200k: 選んでいない bot は組み立て直し 15 万・CLI の窓は付けない（200k を選んだときと同じ）',
       botRebuildTokens(null, 200_000) === 150_000 && await windowOf(null, 200_000) === null && await windowOf(200_000, 200_000) === null && botContextLimit(null, 200_000) === 200_000);
     t.ok('窓 200k: 40 万を選んだ bot も組み立て直し 15 万・CLI の窓は付けない', botRebuildTokens(400_000, 200_000) === 150_000 && await windowOf(400_000, 200_000) === null);
     t.ok('窓 200k でも、窓より短い線（15 万）を選んだ bot は選んだとおり（組み立て直し 10 万・窓 183,000）', botRebuildTokens(150_000, 200_000) === 100_000 && await windowOf(150_000, 200_000) === 183_000);
-    t.ok('窓が分からない: 丸めは 40 万まで（既定の線は 25 万のまま）',
-      botRebuildTokens(null, null) === 200_000 && await windowOf(null, undefined) === 283_000 && botRebuildTokens(900_000, null) === 350_000 && botContextLimit(900_000) === CONTEXT_LIMIT_UNKNOWN_CAP);
+    t.ok('窓が分からない: 丸めは 40 万まで（既定の線 50 万も 40 万になる）',
+      botRebuildTokens(null, null) === 350_000 && await windowOf(null, undefined) === 433_000 && botRebuildTokens(900_000, null) === 350_000 && botContextLimit(900_000) === CONTEXT_LIMIT_UNKNOWN_CAP);
     t.ok('利用者が環境変数を置いていれば、選んでいない bot にも窓を付けない',
       await turnCompactLimit(claude, BOT_CONTEXT_LIMIT_DEFAULT, { meta: {}, readListed: async () => 1_000_000 }, { [AUTO_COMPACT_WINDOW_ENV]: '400000' }) === null);
   }
-  // 安全網（組み立て直し + 5 万 = 25 万）は、モデルの長さで丸められる（選んだ線・既定の線とも、実行値と窓は同じ関数を通る）
-  t.ok('bot の既定の線 25 万は、窓の短いモデルではモデルの長さに丸める（200k のモデルなら 20 万・長さ不明は 40 万まで）',
-    effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, 200_000) === 200_000 && effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, 1_000_000) === 250_000
-    && effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, null) === 250_000 && effectiveContextLimit(900_000, null) === CONTEXT_LIMIT_UNKNOWN_CAP
-    && contextLimitWindow(BOT_CONTEXT_LIMIT_DEFAULT, 200_000, {}) === null && contextLimitWindow(BOT_CONTEXT_LIMIT_DEFAULT, 1_000_000, {}) === 283_000);
+  // 安全網（組み立て直し + 5 万 = 50 万）は、モデルの長さで丸められる（選んだ線・既定の線とも、実行値と窓は同じ関数を通る）
+  t.ok('bot の既定の線 50 万は、窓の短いモデルではモデルの長さに丸める（200k のモデルなら 20 万・長さ不明は 40 万まで）',
+    effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, 200_000) === 200_000 && effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, 1_000_000) === 500_000
+    && effectiveContextLimit(BOT_CONTEXT_LIMIT_DEFAULT, null) === CONTEXT_LIMIT_UNKNOWN_CAP && effectiveContextLimit(900_000, null) === CONTEXT_LIMIT_UNKNOWN_CAP
+    && contextLimitWindow(BOT_CONTEXT_LIMIT_DEFAULT, 200_000, {}) === null && contextLimitWindow(BOT_CONTEXT_LIMIT_DEFAULT, 1_000_000, {}) === 533_000);
   t.ok('選んだ線が付いた bot の会話は、今までどおり動く（組み立て直し = 線 − 5 万・窓 = 線 + 3.3 万）',
     botRebuildTokens(150_000) === 100_000 && contextLimitWindow(150_000, 1_000_000, {}) === 183_000 && botContextLimit(150_000) === 150_000);
 
@@ -123,7 +124,7 @@ export default async function (t) {
   t.ok('モデルの長さは一覧から。既定の行は解決先の値', modelContextTokens(models, 'opus') === 1_000_000 && modelContextTokens(models, '') === 1_000_000 && modelContextTokens(models, 'sonnet') === null);
   const conv = contextTarget({ models, model: 'opus', agent: { id: 'claude', capabilities: { autoCompactWindow: true } } });
   t.ok('会話の既定の線はモデルの長さ', conv.defaultValue === 1_000_000 && conv.managed === null && conv.modelTokens === 1_000_000, JSON.stringify(conv));
-  t.ok('bot の既定は 25 万、委譲は「自動」（既定の点なし）', contextTarget({ kind: 'bot', models, model: 'opus' }).defaultValue === BOT_CONTEXT_DEFAULT
+  t.ok('bot の既定は 50 万、委譲は「自動」（既定の点なし）', contextTarget({ kind: 'bot', models, model: 'opus' }).defaultValue === BOT_CONTEXT_DEFAULT
     && contextTarget({ kind: 'delegation', models, model: 'opus' }).defaultValue === null);
   t.ok('線を受け取れないエージェントは「○○ が自動で管理」の選べない行', contextTarget({ models, model: '', agent: { id: 'antigravity', label: 'Antigravity', capabilities: { autoCompactWindow: false } } }).managed === 'Antigravity'
     && contextTarget({ models, model: '', agent: { id: 'x', capabilities: { autoCompactWindow: true } } }).managed === null
@@ -142,9 +143,9 @@ export default async function (t) {
 
   // ---- メーターの分母 ----
   t.ok('選んだ線があればそれ。モデルの長さを超えなければ', meterLine({ limit: 150_000, windowTokens: 1_000_000 }) === 150_000);
-  t.ok('選んでいなければ、会話はモデルの長さ・bot は 25 万', meterLine({ windowTokens: 1_000_000 }) === 1_000_000 && meterLine({ windowTokens: 1_000_000, bot: true }) === 250_000);
+  t.ok('選んでいなければ、会話はモデルの長さ・bot は 50 万', meterLine({ windowTokens: 1_000_000 }) === 1_000_000 && meterLine({ windowTokens: 1_000_000, bot: true }) === 500_000);
   t.ok('選んだ線がモデルの長さより長ければ、モデルの長さ（実際に動く長さ）', meterLine({ limit: 900_000, windowTokens: 200_000 }) === 200_000 && meterLine({ windowTokens: 100_000, bot: true }) === 100_000);
-  t.ok('モデルの長さが分からなければ線をそのまま。どちらも無ければ null', meterLine({ limit: 300_000 }) === 300_000 && meterLine({ bot: true }) === 250_000 && meterLine({}) === null);
+  t.ok('モデルの長さが分からなければ線をそのまま。どちらも無ければ null', meterLine({ limit: 300_000 }) === 300_000 && meterLine({ bot: true }) === 500_000 && meterLine({}) === null);
   // モデルを変えて、保存してある線が新しいモデルの長さを超えたとき: 走らせる値もメーターも、新しいモデルの長さに揃う
   {
     const saved = 900_000, shorter = 200_000;
