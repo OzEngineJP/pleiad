@@ -227,6 +227,72 @@ export default async function (t) {
     await fsp.rm(claudeDir, { recursive: true, force: true });
   }
 
+  const windowDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-context-window-claude-'));
+  let restoreWindowSdk = null;
+  try {
+    const state = { inbox: [], usageResponses: [], usageCalls: [] };
+    restoreWindowSdk = setClaudeSdkForTest({ executable: () => 'claude-fake', query: ({ prompt }) => {
+      (async () => { for await (const _ of prompt) { /* 入力は読み捨てる */ } })();
+      return {
+        close() {}, interrupt: async () => ({}),
+        getContextUsage: async (opts = {}) => {
+          state.usageCalls.push(opts?.detail ?? 'full');
+          return state.usageResponses.length > 1 ? state.usageResponses.shift() : state.usageResponses[0];
+        },
+        async *[Symbol.asyncIterator]() { yield* state.inbox; },
+      };
+    } });
+    const windowUsage = (input, created, read) => ({ input_tokens: input, cache_creation_input_tokens: created, cache_read_input_tokens: read, output_tokens: 10 });
+    const windowSaid = (u, extra = {}, nativeId = null) => ({ type: 'assistant', session_id: 'window-1', message: { ...(nativeId ? { id: nativeId } : {}), role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: u }, ...extra });
+    const windowDone = { type: 'result', subtype: 'success', num_turns: 1, session_id: 'window-1', total_cost_usd: 0 };
+    const runWindowTurn = async (messages, extra = {}) => {
+      state.inbox = messages;
+      state.usageCalls = [];
+      const events = [];
+      await claude.runTurn({ prompt: 'x', sessionId: null, cwd: windowDir, mode: 'default', emit: e => events.push(e), askPermission: async () => ({ allow: true }),
+        signal: new AbortController(), control: {}, hostSessionId: 'h', ...extra });
+      return events;
+    };
+    state.usageResponses = [
+      { totalTokens: 10000, rawMaxTokens: 200000 },
+      { totalTokens: 33400, rawMaxTokens: 200000 },
+    ];
+    const firstEvents = await runWindowTurn([
+      windowSaid(windowUsage(10000, 0, 0), {}, 'msg-main-1'),
+      windowSaid(windowUsage(10000, 0, 0), {}, 'msg-main-1'),
+      windowSaid(windowUsage(900000, 0, 0), { parent_tool_use_id: 'tool-1' }, 'msg-sub-1'),
+      windowSaid(windowUsage(1000, 2000, 30000), {}, 'msg-main-2'),
+      windowDone,
+    ], { autoCompactWindow: 250000 });
+    const firstWindows = firstEvents.filter(e => e.type === 'contextWindow');
+    t.ok('ターンの途中の返答ごとに文脈量が育ち（同じ値とサブエージェントの返答では動かない）、終わりは実測値。分母は指定でなく CLI の窓',
+      JSON.stringify(firstWindows.map(e => [e.usedTokens, e.windowTokens])) === JSON.stringify([[10000, 200000], [33000, 200000], [33400, 200000]]), JSON.stringify(firstWindows));
+    t.ok('新しい会話でも会話 id の後に文脈量が届き、結果より先に更新される',
+      firstEvents.findIndex(e => e.type === 'session') >= 0
+      && firstEvents.findIndex(e => e.type === 'session') < firstEvents.findIndex(e => e.type === 'contextWindow')
+      && firstEvents.findIndex(e => e.type === 'contextWindow') < firstEvents.findIndex(e => e.type === 'turnResult'), JSON.stringify(firstEvents.map(e => e.type)));
+    t.ok('窓を測る呼び出しはターンに 1 度だけで、返答ごとには呼ばない',
+      JSON.stringify(state.usageCalls) === JSON.stringify(['summary', 'full']), JSON.stringify(state.usageCalls));
+
+    state.usageResponses = [
+      { totalTokens: 200000, rawMaxTokens: 250000 },
+      { totalTokens: 21000, rawMaxTokens: 250000 },
+      { totalTokens: 21000, rawMaxTokens: 250000 },
+    ];
+    const compactedEvents = await runWindowTurn([
+      windowSaid(windowUsage(0, 0, 200000)),
+      { type: 'system', subtype: 'compact_boundary', uuid: 'cb-1', compact_metadata: { trigger: 'auto', pre_tokens: 200000, post_tokens: 21000 } },
+      windowSaid(windowUsage(0, 0, 21000)),
+      windowDone,
+    ]);
+    const compactedWindows = compactedEvents.filter(e => e.type === 'contextWindow').map(e => e.usedTokens);
+    t.ok('圧縮の後は小さい値だけが出て、圧縮前の大きい値へ戻らない',
+      compactedWindows[0] === 200000 && compactedWindows.length > 1 && compactedWindows.slice(1).every(v => v === 21000), JSON.stringify(compactedWindows));
+  } finally {
+    restoreWindowSdk?.();
+    await fsp.rm(windowDir, { recursive: true, force: true });
+  }
+
   let time = 1000, serial = 0;
   const timers = new Map(), changed = [], run = [];
   const scheduler = createCompactionScheduler({ now: () => time,

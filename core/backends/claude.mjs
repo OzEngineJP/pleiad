@@ -1376,6 +1376,23 @@ export const backend = {
     let sawMessage = false;
     // 新しい会話の最初のリクエストの文脈の大きさ（固定の部分）を出したか。委譲の子の自動圧縮の閾値に使う（server の makeEmit）
     let toldBase = Boolean(sessionId || adopt);
+    const inputContextTokens = usage => ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
+      .reduce((sum, key) => sum + (Number.isFinite(usage?.[key]) ? usage[key] : 0), 0);
+    // ターンの途中の文脈量（メインの返答ごと。その要求の入力の合計）。窓の長さはターンで 1 度だけ CLI に聞き、
+    // 終わりと圧縮の後の実測で置き換える。指定した窓（autoCompactWindow）は使わない: CLI がモデルの上限で丸める
+    let windowTokens = null;
+    let windowProbe = null;
+    let midTurnTokens = null;
+    const sendMidTurnContext = async (message) => {
+      if (message.type !== 'assistant' || message.parent_tool_use_id) return;
+      const usedTokens = inputContextTokens(message.message?.usage);
+      if (!(usedTokens > 0) || usedTokens === midTurnTokens || typeof q?.getContextUsage !== 'function') return;
+      windowProbe ??= q.getContextUsage({ detail: 'summary' }).catch(() => null);
+      windowTokens ??= (await windowProbe)?.rawMaxTokens ?? null;
+      if (!(windowTokens > 0)) return;
+      midTurnTokens = usedTokens;
+      emit({ type: 'contextWindow', usedTokens, windowTokens });
+    };
     // replay は付け直しの再生（印から ack まで。画面へは出さず、実行中のスナップショットとメモリの状態だけを作る。server の makeEmit）
     const send = (ev, replay) => replay ? emit(ev, { replay: true }) : emit(ev);
     /** SDK のメッセージ 1 件を取り込む。ライブのループと、付け直しの記録の読み直しが同じ道を通る */
@@ -1384,8 +1401,7 @@ export const backend = {
       compactDiagnostic?.observe(message);
       // 最初の返答の usage の入力の合計（キャッシュの作成・読み出しを含む）。サブエージェントの返答（parent_tool_use_id）は除く
       if (!toldBase && !replay && message.type === 'assistant' && !message.parent_tool_use_id) {
-        const usage = message.message?.usage;
-        const tokens = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((sum, key) => sum + (Number.isFinite(usage?.[key]) ? usage[key] : 0), 0);
+        const tokens = inputContextTokens(message.message?.usage);
         if (tokens > 0) { toldBase = true; emit({ type: 'contextBase', tokens }); }
       }
       const model = message.type === "system" && message.subtype === "init" && message.model
@@ -1422,6 +1438,7 @@ export const backend = {
         toldModel = true;
         send({ type: "session", sessionId: ctx.sessionId ?? message.session_id ?? null, model }, replay);
       }
+      if (!replay) await sendMidTurnContext(message);
 
       // 流し込んだ途中送信が会話に折り込まれた。どれが渡ったかを、返答より先に知らせる。
       // nativeId はその発言の transcript 上の uuid（保存済みの履歴と照合するための正確な対応）
@@ -1456,8 +1473,10 @@ export const backend = {
       }
       if (!replay && q && (message.type === 'result' || message.subtype === 'compact_boundary')) {
         const usage = typeof q.getContextUsage === 'function' ? await q.getContextUsage().catch(() => null) : null;
-        if (Number.isFinite(usage?.totalTokens) && Number.isFinite(usage?.rawMaxTokens))
-          emit({ type: 'contextWindow', usedTokens: usage.totalTokens, windowTokens: usage.rawMaxTokens });
+        if (Number.isFinite(usage?.totalTokens) && Number.isFinite(usage?.rawMaxTokens)) {
+          windowTokens = usage.rawMaxTokens;
+          emit({ type: 'contextWindow', usedTokens: usage.totalTokens, windowTokens });
+        }
       }
       // 裏の作業と main の状態（background / phase）。変わったときだけ出る
       for (const ev of tracker.observe(message)) send(ev, replay);

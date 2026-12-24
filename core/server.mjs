@@ -5152,8 +5152,8 @@ const watchingWindows = new WeakMap(); // ws -> sessionId[]（windows の枠）
 const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した接続（空の宣言も含む）
 const WINDOW_SESSIONS_MAX = 64;
 const WATCH_EXEMPT = new Set(["turnEnd"]);
-// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
-const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
+// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の文脈量・圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ）。ほかの会話の分は増えない
+const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "contextWindow", "compaction", "contextRebuild"]);
 /**
  * slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す。
  * main の枠は、文字（空の '' も含む）なら宣言、null・省略なら宣言そのものを取り下げる（宣言しない接続と同じく全部届く。前の版の「見張りを外す」と同じ）

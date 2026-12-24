@@ -67,6 +67,12 @@ export function createThreadContextStore() {
     if (!e) { e = {}; entries.set(id, e); }
     return e;
   };
+  const rowStamp = (row) => row ? `${row.contextWindow?.usedTokens}/${row.contextWindow?.windowTokens}` : null;
+  // 出来事の値を置き、その時点の行の値を覚える（行が変わるまでは出来事の値が新しい）
+  const putUsage = (e, sessionId, sessions, usage) => {
+    e.contextWindow = usage;
+    e.rowStamp = rowStamp(sessions?.find((s) => s.id === sessionId));
+  };
   const windowOf = (sessionId, entry, sessions) => {
     if (validUsage(entry?.contextWindow)) return entry.contextWindow.windowTokens;
     const row = sessions?.find((s) => s.id === sessionId);
@@ -81,7 +87,7 @@ export function createThreadContextStore() {
       if (ev.type === 'contextWindow') {
         if (!validUsage(ev)) return false;
         const e = ensure(id);
-        e.contextWindow = { usedTokens: ev.usedTokens, windowTokens: ev.windowTokens };
+        putUsage(e, id, sessions, { usedTokens: ev.usedTokens, windowTokens: ev.windowTokens });
         return true;
       }
       if (ev.type === 'compactionSchedule') {
@@ -98,7 +104,7 @@ export function createThreadContextStore() {
           e.compactionPhase = null;
           if (Number.isFinite(ev.afterTokens)) {
             const w = windowOf(id, e, sessions);
-            if (w) e.contextWindow = { usedTokens: ev.afterTokens, windowTokens: w };
+            if (w) putUsage(e, id, sessions, { usedTokens: ev.afterTokens, windowTokens: w });
           }
         }
         return true;
@@ -111,19 +117,24 @@ export function createThreadContextStore() {
           e.rebuildPhase = null;
           if (ev.phase === 'complete' && Number.isFinite(ev.afterTokens)) {
             const w = windowOf(id, e, sessions);
-            if (w) e.contextWindow = { usedTokens: ev.afterTokens, windowTokens: w };
+            if (w) putUsage(e, id, sessions, { usedTokens: ev.afterTokens, windowTokens: w });
           }
         }
         return true;
       }
       return false;
     },
-    /** sessions.list の新しいスナップショットが届いた: サーバー正本の contextWindow・compactionAt へ戻す */
+    /**
+     * sessions.list の新しいスナップショットが届いた: サーバー正本の contextWindow・compactionAt へ戻す。
+     * 行の contextWindow はターンの終わりにしか保存されないので、変わっていなければ出来事の値を残す（ターンの途中で前の値へ戻さない）
+     */
     onSessionsRefreshed(sessions = []) {
       for (const [id, e] of entries) {
         const row = sessions?.find((s) => s.id === id);
         if (!row) continue;
-        if (validUsage(row.contextWindow)) delete e.contextWindow;
+        const stamp = rowStamp(row);
+        if (e.rowStamp != null && stamp !== e.rowStamp && validUsage(row.contextWindow)) delete e.contextWindow;
+        e.rowStamp = stamp;
         if (e.hasCompactionAt) {
           e.hasCompactionAt = false;
           delete e.compactionAt;

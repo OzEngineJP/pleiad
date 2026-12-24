@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { writeAgentTasks } from '../lib/data-store.mjs';
+import { readSessions, writeAgentTasks } from '../lib/data-store.mjs';
+import { createFakeGates } from '../lib/fake-gate.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,7 +16,8 @@ export const title = '中断は委譲タスクの数によらず先に効き、�
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-abort-'));
   const dataDir = path.join(scratch, 'data');
-  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
+  const gates = await createFakeGates(scratch);
+  let server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir });
   let c = await open(server);
   try {
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
@@ -31,7 +33,7 @@ export default async function (t) {
         result: 'done', error: null, queue: [] };
     }
     writeAgentTasks(dataDir, records);
-    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir });
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir });
     c = await open(server);
 
     const from = c.mark();
@@ -57,6 +59,22 @@ export default async function (t) {
       && rows.filter(r => r.notification === 'sent').length === 20 && rows.filter(r => r.notification === 'suppressed').length === 20,
       JSON.stringify(rows.map(r => r.notification)));
     t.ok('止めるものも渡すものも無い分は書き換えない', rows.filter(r => r.revision).length === 0, String(rows.filter(r => r.revision).length));
+
+    const contextScript = `steps:${JSON.stringify({ finalContextWindow: false, steps: [{ contextWindow: 120000 }, { gate: 'context-window-hold' }, { text: 'done' }] })}`;
+    const contextFrom = c.mark();
+    const beforeStoredContext = readSessions(dataDir)[sessionId]?.contextWindow ?? null;
+    await c.cmd('runTurn', { sessionId, prompt: contextScript });
+    await c.waitFor(e => e.type === 'contextWindow' && e.sessionId === sessionId && e.usedTokens === 120000, { from: contextFrom, ms: 5000 });
+    const duringLiveContext = (await c.cmd('loadSession', { sessionId })).contextWindow;
+    const duringStoredContext = readSessions(dataDir)[sessionId]?.contextWindow ?? null;
+    await c.cmd('abort', { sessionId });
+    await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: contextFrom, ms: 5000 });
+    const interruptedContext = (await c.cmd('loadSession', { sessionId })).contextWindow;
+    t.ok('ターンの途中の文脈量は開いている会話の読み込みに載る',
+      duringLiveContext?.usedTokens === 120000 && duringLiveContext?.windowTokens === 200000, JSON.stringify(duringLiveContext));
+    t.ok('途中の文脈量は要求ごとに保存せず、中断したターンの終わりに届いていた値を保存する',
+      JSON.stringify(duringStoredContext) === JSON.stringify(beforeStoredContext) && interruptedContext?.usedTokens === 120000 && interruptedContext?.windowTokens === 200000,
+      JSON.stringify({ beforeStoredContext, duringStoredContext, interruptedContext }));
 
     // ---- 中断の確かめを開いている間に応答が替わった: 印（turn = 確かめを開いた時の応答の開始時刻）を添えた abort は、今の応答と違えば何もしない
     const turnMarkOf = async (fromMark) => (await c.waitFor(e => e.type === 'running' && e.turns?.some(x => x.sessionId === sessionId), { from: fromMark, ms: 5000 }))
