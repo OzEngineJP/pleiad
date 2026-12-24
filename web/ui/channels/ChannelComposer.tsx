@@ -23,7 +23,7 @@ import { runMark } from '../../arc.mjs';
 import { t as i18nT, lang } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { baseName } from '../../path-names.mjs';
-import { placeLabel } from '../../workspace-hosts.mjs';
+import { placeLabel, omitHostInSingleLocal } from '../../workspace-hosts.mjs';
 import { createRecall } from '../../composer/recall.mjs';
 import { inputPrefs } from '../../composer/input-prefs.mjs';
 import { commentMessage } from '../../comment-text.mjs';
@@ -128,7 +128,9 @@ export type ThreadPlaceState = {
   place: {
     hosts: Loose[];
     mainHostId: string;
+    localHostId?: string;
     childHostIds: string[];
+    singleLocal?: boolean | null;
     mainLocked?: boolean;
     childDisabled?: boolean;
     explanation?: string;
@@ -355,7 +357,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       return;
     }
     const folderName = placeState.cwd ? baseName(placeState.cwd) : t('chat.composer.cwd');
-    const label = placeLabel({ hostName: placeState.hostName, folderName });
+    const label = placeLabel({ hostName: omitHostInSingleLocal(placeState.place) ? '' : placeState.hostName, folderName });
     const branch = placeState.git ? (placeState.git.branch ?? (placeState.git.head ? t('git.detached', { hash: placeState.git.head }) : '')) : '';
     els.cwdChip.hidden = false;
     els.cwdChip.disabled = Boolean(disabled || placeState.disabled);

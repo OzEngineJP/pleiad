@@ -212,17 +212,16 @@ async page => {
     return dir;
   };
   const folderA = await testFolder('a');
-  const currentPlace = await page.locator('#cwdChip .v').textContent();
-  const host = currentPlace.slice(0, currentPlace.lastIndexOf(' / '));
-  check('作業場所にホスト名がある', currentPlace.includes(' / ') && host.length > 0);
-  const nameA = host + ' / ' + folderA.split(/[\\/]/).at(-1);
-  const folderChip = name => page.waitForFunction(value => document.querySelector('#cwdChip .v')?.textContent === value, name);
+  // 見るのは選んだフォルダーが保たれること。ホスト名が前に付くかは、ホストの一覧を確かめられたかで変わるので比べない
+  const nameA = folderA.split(/[\\/]/).at(-1);
+  const chipFolder = () => document.querySelector('#cwdChip .v')?.textContent.split(' / ').at(-1);
+  const folderChip = name => page.waitForFunction(value => document.querySelector('#cwdChip .v')?.textContent.split(' / ').at(-1) === value, name);
   await page.locator('#newSession').click();
   await page.locator('#cwdChip').click();
   await page.locator('#cwdPop .cpath').fill(folderA);
   await page.locator('#cwdPop .cpath').press('Enter');
   await folderChip(nameA);
-  const chipDuringA = await page.evaluate(() => document.querySelector('#cwdChip .v')?.textContent);
+  const chipDuringA = await page.evaluate(chipFolder);
   check('作成中: チップに選んだ作業場所が出る', chipDuringA === nameA, chipDuringA);
   await page.screenshot({ path: `${shots}/9-pick-cwd-during.png` });
 
@@ -232,7 +231,7 @@ async page => {
     return sel && !sel.startsWith('pending-');
   }, null, { timeout: 10000 });
   await page.waitForTimeout(600);
-  const chipAfterA = await page.evaluate(() => document.querySelector('#cwdChip .v')?.textContent);
+  const chipAfterA = await page.evaluate(chipFolder);
   check('作成後: チップがホームに戻らず選んだ場所のまま', chipAfterA === nameA, chipAfterA);
   await page.screenshot({ path: `${shots}/10-created-cwd-kept.png` });
 
@@ -269,7 +268,7 @@ async page => {
   // ---- 作成中に作業場所を選び、送信も予約する
   await page.evaluate(() => Object.assign(window.__hold.delay, { newSession: 1500, listSessions: 0, loadSession: 0 }));
   const folderB = await testFolder('b');
-  const nameB = host + ' / ' + folderB.split(/[\\/]/).at(-1);
+  const nameB = folderB.split(/[\\/]/).at(-1);
   await page.locator('#newSession').click();
   await page.locator('#cwdChip').click();
   await page.locator('#cwdPop .cpath').fill(folderB);
@@ -310,7 +309,7 @@ async page => {
   // 以前は、チップがその間の選択を会話に渡さず、できた会話の値（サーバーの値・既定）に戻った
   const folderC = folderA;
   const chips = () => page.evaluate(() => ({
-    cwd: document.querySelector('#cwdChip .v')?.textContent, model: document.querySelector('#modelChip')?.dataset.value,
+    cwd: document.querySelector('#cwdChip .v')?.textContent.split(' / ').at(-1), model: document.querySelector('#modelChip')?.dataset.value,
     mode: document.querySelector('#modelChip')?.dataset.mode,
   }));
   // 基準: モデルは smart・承認モードは default・作業場所は folder-A 以外にしておく（選んだ値が変化として見える）
@@ -326,7 +325,7 @@ async page => {
   await page.locator('#newSession').click();
   await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'watchSession' && l.args.checkEmpty), null, { timeout: 10000 });
   await page.evaluate(() => {
-    const read = () => ({ cwd: document.querySelector('#cwdChip .v')?.textContent, model: document.querySelector('#modelChip')?.dataset.value, mode: document.querySelector('#modelChip')?.dataset.mode });
+    const read = () => ({ cwd: document.querySelector('#cwdChip .v')?.textContent.split(' / ').at(-1), model: document.querySelector('#modelChip')?.dataset.value, mode: document.querySelector('#modelChip')?.dataset.mode });
     window.__sampler = setInterval(() => window.__samples.push({ t: Date.now(), ...read() }), 40);
   });
   await page.locator('#modelChip').click();

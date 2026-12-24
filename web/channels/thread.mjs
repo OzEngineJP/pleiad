@@ -16,7 +16,7 @@ import { fillPost, describeCall, authorInfo, selfFace, wireAttachmentZoom, whenT
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
-import { channelHosts } from '../workspace-hosts.mjs';
+import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
@@ -96,6 +96,9 @@ export function createThread(host) {
   };
   // 返信先に選んでいる投稿（answerTo）と、選ぶときに押した道具（Esc でフォーカスを戻す先。承認済み 2026-12-04）
   let answerTarget = null, answerOpener = null;
+  // 入力欄に最後に渡した「手元 1 台だけか」の判定（true/false/null。undefined はまだ画面へ渡していない）。
+  // running の知らせでは、この判定が変わったときだけ入力欄を描き直す
+  let paintedSingleLocal;
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
@@ -224,6 +227,8 @@ export function createThread(host) {
     const hosts = placeHosts();
     const choice = S.thread?.placeChoice?.[bot.id];
     const child = childHostsView(bot, session, hosts);
+    const { localId, singleLocal } = placeHostJudgement(hosts);
+    paintedSingleLocal = singleLocal;
     return {
       hostName: hosts[0]?.name ?? '',
       cwd: choice?.cwd ?? session.cwd,   // 選んだフォルダーは次のターンから使われる（保存は channels.setThreadPlace）
@@ -231,7 +236,9 @@ export function createThread(host) {
       unlimitedFolders: places.isUnlimited(bot),
       place: {
         hosts,
-        mainHostId: hosts[0]?.id ?? ownHostIdOrNull(),
+        mainHostId: localId,
+        localHostId: localId,
+        singleLocal,
         childHostIds: child.childHostIds,
         mainLocked: true,
         childDisabled: child.childDisabled,
@@ -242,6 +249,19 @@ export function createThread(host) {
   }
 
   const placeHosts = () => channelHosts(host, 'place');
+
+  /** スレッドの入力欄のメインのホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
+  function placeHostJudgement(hosts) {
+    const localId = hosts[0]?.id ?? ownHostIdOrNull();
+    return {
+      localId,
+      singleLocal: singleLocalHost({
+        local: { id: localId, cloud: Boolean(host.plusHost) },
+        remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(), workspace: host.workspace?.() ?? null,
+        ownHostId: host.ownHostId?.() ?? ownHostIdOrNull() ?? '',
+      }),
+    };
+  }
 
   /** 「子にも許可」の画面の状態（読むだけ。描画から取得は始めない）。組み立ては web/channels/child-hosts.mjs */
   const childHostsView = (bot, session, hosts) => buildChildHostsView({
@@ -1196,6 +1216,7 @@ export function createThread(host) {
     endJump?.();
     heights.cancel();
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
+    paintedSingleLocal = undefined;
     answerTarget = null; answerOpener = null; paintAnswerTarget();
     told = { id: null, names: '' }; toldSeq++; fading.clear();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
@@ -2086,6 +2107,15 @@ export function createThread(host) {
       paintSubs();
       paintStop();
       todo?.paintMark?.();
+    },
+    /** ホストの一覧が確定・増減した: 手元 1 台だけかの判定が変わったときだけ、入力欄の省き方を描き直す */
+    hostsChanged() {
+      if (!S.ready || !S.threadId) return;
+      const { singleLocal } = placeHostJudgement(placeHosts());
+      if (paintedSingleLocal === undefined) { paintedSingleLocal = singleLocal; return; }
+      if (singleLocal === paintedSingleLocal) return;
+      paintedSingleLocal = singleLocal;
+      composer.refresh();
     },
     foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {

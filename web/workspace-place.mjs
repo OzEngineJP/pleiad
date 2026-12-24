@@ -6,7 +6,7 @@
 //   - 既存の会話の null（一覧なし = 従来どおり制限なし）は [] や「今あるホスト全部」と混ぜず、別の表示にする
 //   - 古いホスト（hostCapabilities.features.childHosts が無い）では黙ってチェックを付けず、保存できない旨を画面に出す
 import { t } from './i18n.mjs';
-import { workspaceHosts, changeMain, placeLabel, defaultMainHost, hostStatusText } from './workspace-hosts.mjs';
+import { workspaceHosts, changeMain, placeLabel, defaultMainHost, hostStatusText, singleLocalHost, omitHostInSingleLocal } from './workspace-hosts.mjs';
 import { baseName } from './path-names.mjs';
 
 /**
@@ -233,6 +233,10 @@ export function createWorkspacePlace({
   const mainId = (sid = syncSession()) => chosenMainFor(sid) ?? localHost().id;
   /** 新しい会話で、組織につないだホストが 1 つも無い（チップは「ホストを選ぶ」、送れない） */
   const unsetFor = (sid) => !sid && Boolean(workspace()) && draftMain() === null;
+  /** 個人の手元の PC 1 台だけと確定したか（ホストの一覧・チップのホスト名を省く条件の元） */
+  const singleLocal = () => singleLocalHost({
+    local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), workspace: workspace(), ownHostId: ownHostId(),
+  });
 
   function hosts(main = mainId(), canOpen = openable) {
     return workspaceHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen,
@@ -393,6 +397,7 @@ export function createWorkspacePlace({
       ...(explanation ? { explanation } : {}),
       folderUnavailable: !main || !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       host: nameOf(main, list),
+      singleLocal: singleLocal(),
       ...(browserCloud ? { defaultFolder: 'workspace' } : {}),
       localHostId: local,
     };
@@ -406,7 +411,7 @@ export function createWorkspacePlace({
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
     // 個人の手元だけ「この PC」。組織の土台も一覧と同じ名前にする。
     const hostName = !workspace() && isLocalId(main) ? t('composer.place.localName') : nameOf(main, hosts(main));
-    return placeLabel({ hostName, folderName });
+    return placeLabel({ hostName: omitHostInSingleLocal(place()) ? '' : hostName, folderName });
   }
 
   function outsideWorkspace(id) {
@@ -667,7 +672,7 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
+    place, singleLocal, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
     /** 新しい会話の既定のホスト（人が選ぶ前）。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();

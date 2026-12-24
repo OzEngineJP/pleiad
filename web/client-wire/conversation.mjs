@@ -190,7 +190,7 @@ export function wireConversation() {
     get state() { return app.state; },
     currentActivity: id => app.currentActivity(id),
     localWaitingCards: () => app.approvals?.cardsOf?.(null)?.values() ?? app.state.waitingCards.values(),
-    hostsChanged: () => app.channelsUi?.hostsChanged?.(),
+    hostsChanged: () => { app.channelsUi?.hostsChanged?.(); app.mainControls?.hostsChanged?.(); },
     syncRunState: app.syncRunState,
     get syncWorkEntry() { return app.syncWorkEntry; },
     get taskIndex() { return app.taskIndex; },

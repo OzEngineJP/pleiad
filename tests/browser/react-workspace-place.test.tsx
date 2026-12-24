@@ -94,6 +94,45 @@ test('shows a one-line host summary above the folder section, and opens the host
   expect(pop.querySelector('.cpath')).toBeNull();
 });
 
+test('a confirmed single local PC omits only the host row and keeps the folder section', () => {
+  const { pop } = mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: true, localHostId: hostRows[0].id }) });
+  expect(screen.queryByRole('button', { name: /ホスト.*この PC/ })).toBeNull();
+  expect(pop.querySelector('.host-picker')).toBeNull();
+  expect(pop.querySelector('.cpath')).toBeTruthy();
+});
+
+test('a confirmed single local PC omits the host row even with a child-host note, and two PCs keep the note', () => {
+  const note = { summaryNote: '子への制限なし', explanation: 'この会話は子への制限がありません' };
+  const { pop } = mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: true, localHostId: hostRows[0].id, ...note }) });
+  expect(pop.querySelector('.host-picker')).toBeNull();
+  expect(screen.queryByText(/子への制限/)).toBeNull();
+  expect(pop.querySelector('.cpath')).toBeTruthy();
+  for (const view of mounted.splice(0)) view.dispose();
+  document.body.replaceChildren();
+  mount({ place: place({ singleLocal: false, localHostId: hostRows[0].id, ...note }) });
+  expect(screen.getByRole('button', { name: /ホスト.*この PC/ }).textContent).toContain('子への制限なし');
+});
+
+test('unset hosts, hosts outside the workspace and unavailable folders keep the host row even with one local PC', () => {
+  for (const extra of [
+    { unset: true },
+    { outsideWorkspace: true },
+    { folderUnavailable: true },
+  ]) {
+    for (const view of mounted.splice(0)) view.dispose();
+    document.body.replaceChildren();
+    mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: true, localHostId: hostRows[0].id, ...extra }) });
+    expect(screen.getByRole('button', { name: /ホスト/ })).toBeTruthy();
+  }
+  for (const view of mounted.splice(0)) view.dispose();
+  document.body.replaceChildren();
+});
+
+test('one host without the confirmed single-local judgement still shows the host row', () => {
+  mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [] }) });
+  expect(screen.getByRole('button', { name: /ホスト.*この PC/ })).toBeTruthy();
+});
+
 test('Esc in the open host list returns to the summary and keeps the pop open', () => {
   const { pop, hide } = mount();
   const summary = screen.getByRole('button', { name: /ホスト.*この PC/ });
@@ -340,6 +379,47 @@ test('a cloud-stopped main host shows how to start it instead of "loading", and 
     expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).disabled).toBe(false);
   });
   expect(screen.queryByText(/送ると起動します/)).toBeNull();
+});
+
+test('a confirmed single local PC makes the chip folder-only even while child hosts are loading, and a host added later restores the host name', () => {
+  const remote: Loose = {};
+  const plus: Loose[] = [];
+  let capabilities: Loose | null = null;
+  const controller = createWorkspacePlace({
+    connections: { hostConnection: () => ({ state: 'ready', get capabilities() { return capabilities; }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) },
+    localHost: () => ({ id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC' }),
+    ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+    remoteHosts: () => remote,
+    plusHosts: () => plus,
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    repaint: () => {},
+  });
+  expect(controller.place().singleLocal).toBe(true);
+  expect(controller.place().explanation).toBeTruthy();   // 許可の確認の案内がある間も省く
+  expect(controller.chipText()).toBe('app');
+  capabilities = { features: { childHosts: true } };
+  expect(controller.chipText()).toBe('app');
+  plus.push({ id: 'shared', name: '共有先', kind: 'pc', status: 'offline' });
+  expect(controller.place().singleLocal).toBe(false);
+  expect(controller.chipText()).toBe('この PC / app');
+});
+
+test('while the host list has not arrived or failed to load, the chip and the pop keep the host as before', () => {
+  const controller = createWorkspacePlace({
+    connections: { hostConnection: () => ({ state: 'ready', capabilities: { features: { childHosts: true } }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) },
+    localHost: () => ({ id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC' }),
+    ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+    remoteHosts: () => ({}),
+    plusHosts: () => null,
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    repaint: () => {},
+  });
+  expect(controller.place().singleLocal).toBeNull();
+  expect(controller.chipText()).toBe('この PC / app');
+  mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: null, localHostId: hostRows[0].id }) });
+  expect(screen.getByRole('button', { name: /ホスト.*この PC/ })).toBeTruthy();
 });
 
 test('choose folder opens FolderBrowser instead of the local OS dialog when main host is remote, and verifies local dialog picks', async () => {

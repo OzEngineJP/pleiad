@@ -12,7 +12,7 @@
 //     面の外を押すと閉じる。面は画面の幅に収める（360px の画面でもはみ出さない）
 import { el, svgEl } from "./dom.mjs";
 import { isComposingKey } from "./keyboard.mjs";
-import { placeLabel } from "./workspace-hosts.mjs";
+import { placeLabel, omitHostInSingleLocal } from "./workspace-hosts.mjs";
 import { baseName } from "./path-names.mjs";
 import { resolvedModel, effortStops, modelChipLabel, modelRowIds, holdsDefault, endpointChipLabel, splitModelRows, agentRowUsage } from "./composer-labels.mjs";
 import { compatModelLabel, modelCandidates, searchModels, resolveTyped, moreText, ONE_M_TITLE } from "./compat-models.mjs";
@@ -1115,7 +1115,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // ホストの口を持つ欄（Chats）は「ホスト名 / フォルダー名」。持たない欄（スレッド・作業）はフォルダー名だけ
     // 使えるホストが無い（組織につないでいない）ときは、作業場所を未選択にして「ホストを選ぶ」
     const placeName = d.place?.unset ? t("composer.place.chooseHost")
-      : d.place ? placeLabel({ hostName: d.place.host, folderName }) : folderName;
+      : d.place ? placeLabel({ hostName: omitHostInSingleLocal(d.place) ? "" : d.place.host, folderName }) : folderName;
     cwdName.textContent = placeName;
     chips.cwd.title = cwd ? (d.place ? t("composer.place.chipTitle", { place: placeName }) : t("composer.cwd.chipTitle", { cwd })) : t("chat.composer.cwd");
     if (split) chips.cwd.title = `${chips.cwd.title} · ${t("worktree.chipTitle", { origin: split.origin })}`;

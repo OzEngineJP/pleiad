@@ -129,5 +129,54 @@ export default async function (t) {
     t.ok('開き直す前に「子にも許可」に新しい一覧が反映される', options.placeState().place.childHostIds.join() === 'h2');
     options.place.onOpen();
     t.ok('場所の選択を開くと取り直す', reads().join() === 's1,s1,s1');
-  });
+  }, { services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({ far: { name: 'Far' } }), plusHosts: () => [], workspace: () => null } });
+
+  await withChannel(async ({ composers }) => {
+    const { options, view } = composers[1];
+    const single = options.placeState();
+    t.ok('手元 1 台でも場所の状態は残し、札に使う判定だけを渡す', single?.place?.singleLocal === true && single.place.mainHostId === single.place.localHostId, JSON.stringify(single?.place));
+    view.refresh();
+    t.ok('手元 1 台と確定したら場所の札はフォルダーだけにする', view.el.querySelector('#thCwdChip')?.hidden === false && !view.el.querySelector('#thCwdChip')?.textContent?.includes('この PC'), JSON.stringify({ hidden: view.el.querySelector('#thCwdChip')?.hidden, text: view.el.querySelector('#thCwdChip')?.textContent }));
+  }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
+
+  // 1 台なら「子にも許可」の読み込み中・制限なし・取得失敗の案内があっても、札はフォルダーだけ
+  const singleCases = [
+    ['制限なし', async () => ({ hosts: null }), tr('ui:composer.place.childUnrestricted'), tr('ui:composer.place.childUnrestrictedNote')],
+    ['取得失敗', async () => { throw new Error('offline'); }, failedSummary, failedText],
+  ];
+  for (const [label, answer, summaryNote, explanation] of singleCases) {
+    await withChannel(async ({ composers, host }) => {
+      const { options, view } = composers[1];
+      const invoke = host.invoke;
+      host.invoke = async (op, args) => op === 'sessions.childHosts' ? answer() : invoke(op, args);
+      options.place.onOpen();
+      await tick();
+      view.refresh();
+      const after = options.placeState().place;
+      const folder = view.el.querySelector('#thCwdChip .v')?.textContent;
+      t.ok(`手元 1 台は${label}の案内があっても札がフォルダーだけ`,
+        after.summaryNote === summaryNote && after.explanation === explanation && folder === 'notes', JSON.stringify({ folder, after }));
+    }, { thread: { placeChoice: { owl: { cwd: 'D:/work/notes' } } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
+  }
+
+  // 一覧が届いていない・取得に失敗した間は今の表示のまま。running の知らせ（hostsChanged）は判定が変わった時だけ描き直す
+  let plus = null;
+  await withChannel(async ({ composers, pane }) => {
+    const { view } = composers[1];
+    view.refresh();
+    const chip = view.el.querySelector('#thCwdChip');
+    t.ok('一覧が届いていない・取得に失敗した間は、札にホスト名を残す', chip.textContent.includes('この PC'), chip.textContent);
+    chip.dataset.value = 'untouched';
+    for (let i = 0; i < 3; i++) pane.hostsChanged();
+    t.ok('判定が変わらなければ描き直さない', chip.dataset.value === 'untouched', chip.dataset.value);
+    plus = [];
+    pane.hostsChanged();
+    t.ok('一覧が届いて 1 台と確定したら描き直してフォルダーだけにする', chip.dataset.value !== 'untouched' && !chip.textContent.includes('この PC'), chip.textContent);
+    chip.dataset.value = 'untouched';
+    pane.hostsChanged();
+    t.ok('確定した後も、同じ判定では描き直さない', chip.dataset.value === 'untouched', chip.dataset.value);
+    plus = [{ id: 'shared', name: '共有先' }];
+    pane.hostsChanged();
+    t.ok('後から共有先が増えたら描き直してホスト名を戻す', chip.textContent.includes('この PC'), chip.textContent);
+  }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => plus, workspace: () => null } });
 }

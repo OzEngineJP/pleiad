@@ -31,6 +31,41 @@ export function hostStatusText(state, { local = false, noTransport = false } = {
 }
 
 /**
+ * 個人の手元の PC 1 台だけと確定したか。Plus・委譲の一覧が両方届いていることだけを見て、オンラインかでは決めない。
+ * 止まっているクラウド・オフラインの PC・共有先も「ある」ので、ID が残る限り 1 台ではない。届いていない間は null。
+ * @param {object} o
+ * @param {{ id: string, cloud?: boolean }} o.local 手元のホスト
+ * @param {Record<string, unknown> | null | undefined} [o.remoteHosts] 委譲でつないでいるホスト（未取得は null / undefined）
+ * @param {readonly { id?: string }[] | null | undefined} [o.plusHosts] Plus のホストの一覧（未取得は null / undefined）
+ * @param {object | null | undefined} [o.workspace] ワークスペースのホストの答え。個人でもオブジェクトで返る
+ * @param {string} [o.ownHostId] Plus の土台と同じ手元の実 ID（一覧に含まれていても 2 台目に数えない）
+ * @returns {boolean | null} true: 1 台と確定。false: 複数と確定。null: まだ確定していない
+ */
+export function singleLocalHost({ local, remoteHosts = null, plusHosts = null, workspace = null, ownHostId = '' }) {
+  // 組織を選んだときは、ホストの有無にかかわらず場所の選択を残す。個人では、答えに載った別のホストだけを 2 台目に数える。
+  // 片方だけでも別のホストが分かれば、残りを待たずに 1 台ではないと決める
+  if (!local?.id || local.cloud || (workspace && currentWorkspaceId())) return false;
+  const self = new Set([local.id, ownHostId].filter(Boolean));
+  const others = new Set();
+  for (const host of plusHosts ?? []) if (host?.id && !self.has(host.id)) others.add(host.id);
+  for (const id of Object.keys(remoteHosts ?? {})) if (id && !self.has(id)) others.add(id);
+  for (const host of workspace?.hosts ?? []) if (host?.id && !self.has(host.id)) others.add(host.id);
+  if (others.size > 0) return false;
+  if (!remoteHosts || !Array.isArray(plusHosts)) return null;
+  return true;
+}
+
+/**
+ * 手元 1 台の画面でホストの行・ホスト名を省いてよいか。「子にも許可」の案内（summaryNote・explanation）があっても、
+ * ほかにホストが無ければ任せる先も選べる物も無いので省く。未選択・ワークスペース外・フォルダーが使えない間は残す。
+ * @param {object | undefined} place 作業場所の画面の状態
+ */
+export function omitHostInSingleLocal(place) {
+  return Boolean(place?.singleLocal === true && place.mainHostId && place.localHostId && place.mainHostId === place.localHostId
+    && !place.unset && !place.outsideWorkspace && !place.folderUnavailable);
+}
+
+/**
  * 作業場所の一覧。組織では共有済みの手元だけを含める。
  * @param {object} o
  * @param {{ id: string, name?: string }} o.local 手元のホスト

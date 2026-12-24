@@ -1,5 +1,6 @@
 import { announceWorkspaceSwitch } from '../../workspace-switch.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
+import { isPersonalKind } from '../../workspace-key.mjs';
 import { beginWorkspaceSwitch, failWorkspaceSwitch, workspaceSwitchAnswered } from '../../workspace-switch-gate.mjs';
 import type { WorkspaceTransport } from '../data/workspace-http';
 
@@ -38,6 +39,16 @@ export type WorkspaceSwitcherState = {
    */
   fallback?: 'offline' | 'unreachable';
 };
+/**
+ * 選べる先が、この PC だけが答えた本人の個人ワークスペース 1 つだけと確定したか。
+ * Plus が使える一覧（local でない）・Plus に届かない答え（unreachable）・切り替えの失敗がある間は確定にしない。
+ */
+export function singlePersonalWorkspace(state: WorkspaceSwitcherState): boolean {
+  const current = state.items.find(item => item.id === state.current);
+  return state.status === 'ready' && state.local === true && state.fallback === 'offline' && !state.failed
+    && state.items.length === 1 && !!current && isPersonalKind(current.kind) && current.group === 'personal' && current.role === 'owner';
+}
+
 export interface WorkspaceSwitcher {
   getState(): WorkspaceSwitcherState;
   subscribe(listener: () => void): () => void;

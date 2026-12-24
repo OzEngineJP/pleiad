@@ -346,7 +346,7 @@ test('without a list to show (no switcher, the local store, a host not signed in
   expect(view.container.innerHTML).toBe('');
 });
 
-test('one workspace still gets the button (the menu is where another one is added), named with the workspace and its initial', async () => {
+test('one workspace still gets the button when Plus can add another one (the menu is where another one is added), named with the workspace and its initial', async () => {
   rail(createWorkspaceSwitcher(host([personal]).transport));
   const button = await trigger();
   expect(button.getAttribute('aria-label')).toBe('app.frame.switchWorkspace Personal');
@@ -354,6 +354,51 @@ test('one workspace still gets the button (the menu is where another one is adde
   expect(button.getAttribute('aria-haspopup')).toBe('menu');
   expect(button.getAttribute('aria-expanded')).toBe('false');
   expect(button.textContent).toBe('U'); // the personal one carries the account's letter
+});
+
+test('the PC-only personal fallback hides the rail button, while an unreachable Plus keeps it', async () => {
+  const localAnswer = { key: 'user-1:me', current: 'me', email: 'user@example.com', items: [personal] };
+  const localTransport = (failureCode: string) => ({
+    places: true,
+    requestWorkspace: vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
+      if (operation === 'workspaces' && input.place === 'pc') return localAnswer;
+      if (operation === 'workspaces') throw Object.assign(new Error(failureCode), { code: failureCode });
+      return [];
+    }),
+  });
+  const offlineStore = createWorkspaceSwitcher(localTransport('UNAUTHORIZED'));
+  const offlineView = rail(offlineStore);
+  await act(async () => { await offlineStore.refresh(); });
+  expect(offlineStore.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'offline' });
+  expect(offlineView.container.innerHTML).toBe('');
+
+  cleanup();
+  const unreachableStore = createWorkspaceSwitcher(localTransport('ECONNREFUSED'));
+  rail(unreachableStore);
+  await act(async () => { await unreachableStore.refresh(); });
+  expect(unreachableStore.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'unreachable' });
+  expect(await trigger()).toBeTruthy();
+});
+
+test('the rail button comes back as soon as the workspace list gains a shared destination', async () => {
+  let plusReachable = false;
+  const transport = {
+    places: true,
+    requestWorkspace: vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
+      if (operation !== 'workspaces') return [];
+      if (input.place === 'pc') return { key: 'user-1:me', current: 'me', email: 'user@example.com', items: [personal] };
+      if (!plusReachable) throw Object.assign(new Error('UNAUTHORIZED'), { code: 'UNAUTHORIZED' });
+      return { key: 'user-1:me', current: 'me', email: 'user@example.com', items: [personal, shared] };
+    }),
+  };
+  const store = createWorkspaceSwitcher(transport);
+  const view = rail(store);
+  await act(async () => { await store.refresh(); });
+  expect(view.container.innerHTML).toBe('');
+  plusReachable = true;
+  await act(async () => { await store.refresh(); });
+  expect(await trigger()).toBeTruthy();
+  expect(store.getState().items.map(item => item.id)).toEqual(['me', 'ext']);
 });
 
 test('the personal mark uses the chosen display name, and the email\'s letter when the host sends none or an invalid one', async () => {

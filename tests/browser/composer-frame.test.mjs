@@ -1,5 +1,6 @@
 import { startRig, makeRoot, delegateChild, openPage, openChildModal } from '../lib/child-modal-rig.mjs';
 import { writeSessions } from '../lib/data-store.mjs';
+import { routeSecondHost } from '../lib/second-host.mjs';
 import { remoteOwnerId } from '../../core/remote/agent-protocol.mjs';
 import { MENU_PATH, MORE_PATH, WAND_PATH } from '../../web/icons.mjs';
 import { beforeAll, beforeEach, afterAll, test, expect } from 'vitest';
@@ -280,12 +281,25 @@ test('会話、チャンネル、スレッド、bot の同じ操作には同じ�
   await page.waitForSelector('#thModelChip');
   await page.waitForSelector('#thCwdChip');
   await checkOverlay('.th-frame', '#thComposer');
+  // 手元 1 台ではホストの行が出ない
   await page.locator('#thCwdChip').click();
-  await page.locator('#thCwdPop .host-picker-summary').click();
-  await page.waitForSelector('#thCwdPop [data-locked]');
+  await page.waitForSelector('#thCwdPop');
+  await page.waitForSelector('#thCwdPop .host-picker', { state: 'detached' });
   expect(await page.locator('#thCwdPop input[type=radio]').count()).toBe(0);
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
+  // 2 台あるときは行が出て、スレッドのメインは固定（選ぶラジオを出さない）
+  const two = await rig.browser.newPage();
+  try {
+    two.setDefaultTimeout(8000);
+    const waitForSecondHost = await routeSecondHost(two);
+    await two.goto(rig.url + '#pleiad/channels/channel/' + channel.id + '/' + post.id);
+    await waitForSecondHost();
+    await two.evaluate(() => document.getElementById('onboardingDialog')?.close());
+    await two.locator('#thCwdChip').click();
+    await two.locator('#thCwdPop .host-picker-summary').click();
+    await two.waitForSelector('#thCwdPop [data-locked]');
+    expect(await two.locator('#thCwdPop input[type=radio]').count()).toBe(0);
+  } finally { await two.close(); }
   expect(await icon('.th-top .side-opener')).toBe(MENU_PATH);
   expect(await icon('#thTitleWand')).toBe(WAND_PATH);
   expect(await icon('#thMore')).toBe(MORE_PATH);

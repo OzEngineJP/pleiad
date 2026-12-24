@@ -2,8 +2,9 @@
 //   - pickerHosts: 先頭は手元・Plus の一覧と委譲のホストを重ねず足す・状態ごとの「選べる／利用権なし」
 //   - changeMain: メインを変えると 3 点（子から外す・先頭のフォルダー・表示）が一緒に変わる。同じホストなら何も変えない
 //   - placeLabel: 「ホスト名 / フォルダー名」
-import { pickerHosts, changeMain, placeLabel, hostStatusText } from '../../web/workspace-hosts.mjs';
+import { pickerHosts, changeMain, placeLabel, hostStatusText, singleLocalHost, omitHostInSingleLocal } from '../../web/workspace-hosts.mjs';
 import { t as t_ } from '../../web/i18n.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createTransport } from '../../web/transport.mjs';
 import { createDesktopHostConnection } from '../../web/desktop-host-transport.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
@@ -96,6 +97,38 @@ export default async function (t) {
   {
     const many = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`h${i}`, { name: `Host ${i}` }]));
     t.ok('12 ホストを並べられる', pickerHosts({ local: { id: 'local' }, remoteHosts: many }).length === 12);
+  }
+
+  // ---- 手元の PC 1 台だけかの判定
+  {
+    const local = { id: 'local' };
+    t.ok('個人で両方の一覧が空なら手元 1 台', singleLocalHost({ local, remoteHosts: {}, plusHosts: [] }));
+    t.ok('委譲の一覧が未取得なら確定しない', singleLocalHost({ local, remoteHosts: null, plusHosts: [] }) === null);
+    t.ok('Plus の一覧が未取得なら確定しない', singleLocalHost({ local, remoteHosts: {}, plusHosts: null }) === null);
+    t.ok('オフラインの委譲先も 2 台目に数える', singleLocalHost({ local, remoteHosts: { far: { online: false } }, plusHosts: null }) === false);
+    t.ok('停止中のクラウドも 2 台目に数える', !singleLocalHost({ local, remoteHosts: {}, plusHosts: [{ id: 'cloud:1', kind: 'cloud', status: 'stopped' }] }));
+    t.ok('共有先も 2 台目に数える', !singleLocalHost({ local, remoteHosts: {}, plusHosts: [{ id: 'shared', mine: false }] }));
+    t.ok('手元と同じ実 ID は重ねて数えない', singleLocalHost({ local, remoteHosts: {}, plusHosts: [{ id: 'own-host' }], ownHostId: 'own-host' }));
+    t.ok('個人の workspaceHosts の空の答えでも手元 1 台', singleLocalHost({ local, remoteHosts: {}, plusHosts: [], workspace: { workspaceId: null, hosts: [] } }));
+    t.ok('個人の workspaceHosts に載った別のホストは 2 台目に数える', !singleLocalHost({ local, remoteHosts: {}, plusHosts: [], workspace: { workspaceId: 'personal', hosts: [{ id: 'pc2' }] } }));
+    const offWorkspace = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
+    t.ok('組織では手元 1 台にしない', !singleLocalHost({ local, remoteHosts: {}, plusHosts: [], workspace: { workspaceId: 'org', hosts: [] } }));
+    offWorkspace();
+    watchCurrentWorkspace(null)();
+    t.ok('ブラウザーのクラウドは手元の PC にしない', !singleLocalHost({ local: { id: 'cloud:new', cloud: true }, remoteHosts: {}, plusHosts: [] }));
+    const plusHosts = [];
+    const before = singleLocalHost({ local, remoteHosts: {}, plusHosts });
+    plusHosts.push({ id: 'shared-later' });
+    t.ok('後から共有先が増えたら 1 台の判定を外れる', before && !singleLocalHost({ local, remoteHosts: {}, plusHosts }));
+    const quiet = { mainHostId: 'local', localHostId: 'local' };
+    t.ok('1 台と確定した時だけホストを省く', omitHostInSingleLocal({ ...quiet, singleLocal: true }));
+    const note = { summaryNote: '子への制限なし', explanation: '案内' };
+    t.ok('1 台なら「子にも許可」の案内があっても省き、2 台以上なら省かない',
+      omitHostInSingleLocal({ ...quiet, ...note, singleLocal: true }) && !omitHostInSingleLocal({ ...quiet, ...note, singleLocal: false }));
+    t.ok('1 台でも未選択・ワークスペース外・フォルダーが使えない間は省かない',
+      ['unset', 'outsideWorkspace', 'folderUnavailable'].every(key => !omitHostInSingleLocal({ ...quiet, singleLocal: true, [key]: true })));
+    t.ok('確かめられない（未取得・取得失敗の null）時と複数の時は省かない',
+      !omitHostInSingleLocal({ ...quiet, singleLocal: null }) && !omitHostInSingleLocal({ ...quiet, singleLocal: false }) && !omitHostInSingleLocal(quiet));
   }
 
   // ---- メイン変更の 3 点
