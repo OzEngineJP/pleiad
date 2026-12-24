@@ -51,7 +51,7 @@ import { stripAnsi } from "../claude-login.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { claudeOwnDirEnv } from "../claude-connectors-auth.mjs";
 import { OWN_DIR } from "../claude-own-dir.mjs";
-import { createNativeListMemo, projectsStamp } from "../claude-native-list.mjs";
+import { createNativeListMemo, detachString, listInPages, projectsStamp } from "../claude-native-list.mjs";
 import { createClaudeOrigins } from "../external-origin.mjs";
 import { limitError, markLimit, limitOf } from "./limit-error.mjs";
 
@@ -678,19 +678,19 @@ async function decidePermission(ctx, askPermission, toolName, input, options) {
 
 // ---------------------------------------------------------------- backend
 
-/** SDKSessionInfo -> バックエンド共通のセッション行 */
+/** SDKSessionInfo -> バックエンド共通のセッション行。文字列は、読んだログへの参照を持たない写しにする（detachString） */
 function toRow(s) {
   if (!s?.sessionId) return null;
   return {
-    sessionId: s.sessionId,
+    sessionId: detachString(s.sessionId),
     // 3段のフォールバックは Claude Code の概念（自動生成 summary / 最初のプロンプト）。
     // 見つからなければ null を返し、sidecar の title に譲る。
     // customTitle は人が付けた題なのでそのまま。summary・firstPrompt は最初の発言の本文そのものであることがあるので、題の形にする（core/prompt-title.mjs）
-    title: s.customTitle ?? (promptTitle(s.summary ?? s.firstPrompt) || null),
-    cwd: s.cwd ?? null,
+    title: detachString(s.customTitle ?? (promptTitle(s.summary ?? s.firstPrompt) || null)),
+    cwd: detachString(s.cwd ?? null),
     createdAt: s.createdAt ?? null,
     lastModified: s.lastModified ?? null,
-    tag: s.tag ?? null,
+    tag: detachString(s.tag ?? null),
   };
 }
 
@@ -1816,12 +1816,14 @@ export const backend = {
   async listSessions({ limit = 100, strict = false } = {}) {
     const api = sdk.listSessions ? sdk : await loadClaudeSdk().catch((err) => { if (!strict && isClaudeSdkMissing(err)) return null; throw err; });
     if (!api) return [];
-    const fromSdk = async () => {
-      const rows = await api.listSessions({ limit });
+    const fetchPage = async (page) => {
+      const rows = await api.listSessions(page);
       if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
       return rows;
     };
-    const rows = (strict ? await nativeListMemo.get(limit, api, fromSdk) : await fromSdk()).map(toRow).filter(Boolean);
+    // 覚えるのは写した小さな行だけ。返す行は呼ぶたびに作り直す（下の origin や呼んだ側の書き換えを、覚えた行に漏らさない）
+    const fromSdk = (held) => listInPages(fetchPage, { limit, held, compact: toRow });
+    const rows = (strict ? await nativeListMemo.get(limit, api, fromSdk) : await fromSdk()).map(row => ({ ...row }));
     // 作成元（外で作った・人が打たずに走った会話にだけ origin を付ける。Pleiad が作った会話は付けない）。読めなければ付けずに一覧は返す
     if (strict && rows.length) {
       const origins = await claudeOrigins.lookup(rows.map(row => row.sessionId)).catch(() => new Map());
