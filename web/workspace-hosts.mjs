@@ -56,12 +56,13 @@ export function singleLocalHost({ local, remoteHosts = null, plusHosts = null, w
 }
 
 /**
- * 手元 1 台の画面でホストの行・ホスト名を省いてよいか。警告・読み込み・未選択がある間は、理由を隠さないため残す。
+ * 手元 1 台の画面でホストの行・ホスト名を省いてよいか。「子にも許可」の案内（summaryNote・explanation）があっても、
+ * ほかにホストが無ければ任せる先も選べる物も無いので省く。未選択・ワークスペース外・フォルダーが使えない間は残す。
  * @param {object | undefined} place 作業場所の画面の状態
  */
 export function omitHostInSingleLocal(place) {
   return Boolean(place?.singleLocal === true && place.mainHostId && place.localHostId && place.mainHostId === place.localHostId
-    && !place.summaryNote && !place.explanation && !place.unset && !place.outsideWorkspace && !place.folderUnavailable);
+    && !place.unset && !place.outsideWorkspace && !place.folderUnavailable);
 }
 
 /**

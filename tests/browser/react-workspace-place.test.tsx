@@ -101,9 +101,20 @@ test('a confirmed single local PC omits only the host row and keeps the folder s
   expect(pop.querySelector('.cpath')).toBeTruthy();
 });
 
-test('single-local hiding is only for a quiet place: warnings, unset hosts and unavailable folders keep the host row', () => {
+test('a confirmed single local PC omits the host row even with a child-host note, and two PCs keep the note', () => {
+  const note = { summaryNote: '子への制限なし', explanation: 'この会話は子への制限がありません' };
+  const { pop } = mount({ place: place({ hosts: hostRows.slice(0, 1), childHostIds: [], singleLocal: true, localHostId: hostRows[0].id, ...note }) });
+  expect(pop.querySelector('.host-picker')).toBeNull();
+  expect(screen.queryByText(/子への制限/)).toBeNull();
+  expect(pop.querySelector('.cpath')).toBeTruthy();
+  for (const view of mounted.splice(0)) view.dispose();
+  document.body.replaceChildren();
+  mount({ place: place({ singleLocal: false, localHostId: hostRows[0].id, ...note }) });
+  expect(screen.getByRole('button', { name: /ホスト.*この PC/ }).textContent).toContain('子への制限なし');
+});
+
+test('unset hosts, hosts outside the workspace and unavailable folders keep the host row even with one local PC', () => {
   for (const extra of [
-    { summaryNote: '読み込み中…', explanation: '許可の一覧を読み込んでいます…' },
     { unset: true },
     { outsideWorkspace: true },
     { folderUnavailable: true },
@@ -370,7 +381,7 @@ test('a cloud-stopped main host shows how to start it instead of "loading", and 
   expect(screen.queryByText(/送ると起動します/)).toBeNull();
 });
 
-test('a confirmed single local PC makes the chip folder-only only without warnings, and a host added later restores the host name', () => {
+test('a confirmed single local PC makes the chip folder-only even while child hosts are loading, and a host added later restores the host name', () => {
   const remote: Loose = {};
   const plus: Loose[] = [];
   let capabilities: Loose | null = null;
@@ -385,7 +396,8 @@ test('a confirmed single local PC makes the chip folder-only only without warnin
     repaint: () => {},
   });
   expect(controller.place().singleLocal).toBe(true);
-  expect(controller.chipText()).toBe('この PC / app');   // 許可の一覧の読み込み中は、案内のあるホスト名を隠さない
+  expect(controller.place().explanation).toBeTruthy();   // 許可の確認の案内がある間も省く
+  expect(controller.chipText()).toBe('app');
   capabilities = { features: { childHosts: true } };
   expect(controller.chipText()).toBe('app');
   plus.push({ id: 'shared', name: '共有先', kind: 'pc', status: 'offline' });

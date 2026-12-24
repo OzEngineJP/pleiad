@@ -139,6 +139,20 @@ export default async function (t) {
     t.ok('手元 1 台と確定したら場所の札はフォルダーだけにする', view.el.querySelector('#thCwdChip')?.hidden === false && !view.el.querySelector('#thCwdChip')?.textContent?.includes('この PC'), JSON.stringify({ hidden: view.el.querySelector('#thCwdChip')?.hidden, text: view.el.querySelector('#thCwdChip')?.textContent }));
   }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
 
+  // 1 台なら「子にも許可」の読み込み中・制限なし・取得失敗の案内があっても、札はフォルダーだけ
+  for (const [label, answer] of [['制限なし', async () => ({ hosts: null })], ['取得失敗', async () => { throw new Error('offline'); }]]) {
+    await withChannel(async ({ composers, host }) => {
+      const { options, view } = composers[1];
+      const invoke = host.invoke;
+      host.invoke = async (op, args) => op === 'sessions.childHosts' ? answer() : invoke(op, args);
+      const chipText = () => { view.refresh(); return view.el.querySelector('#thCwdChip')?.textContent ?? ''; };
+      options.place.onOpen();
+      await tick();
+      const after = options.placeState().place;
+      t.ok(`手元 1 台は${label}の案内があっても札がフォルダーだけ`, Boolean(after.summaryNote) && !chipText().includes('この PC'), JSON.stringify({ text: chipText(), after }));
+    }, { services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
+  }
+
   // 一覧が届いていない・取得に失敗した間は今の表示のまま。running の知らせ（hostsChanged）は判定が変わった時だけ描き直す
   let plus = null;
   await withChannel(async ({ composers, pane }) => {

@@ -122,6 +122,11 @@ export default async function (t) {
     t.ok('後から共有先が増えたら 1 台の判定を外れる', before && !singleLocalHost({ local, remoteHosts: {}, plusHosts }));
     const quiet = { mainHostId: 'local', localHostId: 'local' };
     t.ok('1 台と確定した時だけホストを省く', omitHostInSingleLocal({ ...quiet, singleLocal: true }));
+    const note = { summaryNote: '子への制限なし', explanation: '案内' };
+    t.ok('1 台なら「子にも許可」の案内があっても省き、2 台以上なら省かない',
+      omitHostInSingleLocal({ ...quiet, ...note, singleLocal: true }) && !omitHostInSingleLocal({ ...quiet, ...note, singleLocal: false }));
+    t.ok('1 台でも未選択・ワークスペース外・フォルダーが使えない間は省かない',
+      ['unset', 'outsideWorkspace', 'folderUnavailable'].every(key => !omitHostInSingleLocal({ ...quiet, singleLocal: true, [key]: true })));
     t.ok('確かめられない（未取得・取得失敗の null）時と複数の時は省かない',
       !omitHostInSingleLocal({ ...quiet, singleLocal: null }) && !omitHostInSingleLocal({ ...quiet, singleLocal: false }) && !omitHostInSingleLocal(quiet));
   }
