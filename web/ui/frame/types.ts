@@ -2,6 +2,13 @@ import type { ComponentType, ReactNode } from 'react';
 import type { SettingScope } from '../patterns/ScopeHeaderBar';
 import type { SettingsScopeSource } from './settings-scope';
 
+/** 設定を書く先のホストの選択肢（左の列の上の切り替え） */
+export interface SettingsHostChoice {
+  hosts: readonly { id: string; name: string }[];
+  current: string;
+  choose: (id: string) => void;
+}
+
 export interface AppRoute {
   area: string;
   path: readonly string[];
@@ -141,6 +148,11 @@ export interface FrameState {
   accountActions?: AccountActions;
   /** 登録されていれば、範囲を持つ設定の項目が、帯で選んだ範囲の値を読み書きする口（settings.get・settings.set・settings.reset）。 */
   settingsScope?: SettingsScopeSource;
+  /**
+   * 設定を書く先のホスト（同じ PC の WSL があるときだけ）。hosts の先頭はこの PC。choose で切り替えると、
+   * そのホストで変えられる項目だけが並ぶ（web/ui/data/client-settings.mjs）
+   */
+  settingsHost?: SettingsHostChoice;
   /** 左のアイコン（と狭い画面の ≡）に付ける通知の印。wait は「あなた待ち」（◆）、unread は未読（青い点）。無ければ印なし */
   notificationMark?: 'wait' | 'unread' | null;
   /** 会話・チャンネルの未読の点が残っているか（通知の一覧に出ないものも含む）。「すべて既読」を押せるかの判断に使う */

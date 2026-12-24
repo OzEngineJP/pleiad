@@ -94,7 +94,8 @@ export function createConversationRequests(request) {
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
-    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
+    // options.hostId・sessionId: 読む先のホスト（入力欄の会話のホスト）。省くとこの PC
+    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, hostId: options?.hostId, sessionId: options?.sessionId, current: options?.current }),
     // turn = 止めるつもりのターンの印。今走っているターンが違えばサーバーは止めない（確かめの間の入れ替わり）。省くと今のターンを止める
     abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),
     draftReview: args => request('newSession', args),
@@ -216,6 +217,11 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
+  /** 元の会話のホスト（手元の一覧に無い会話。分からなければ null） */
+  function sourceHost(id) {
+    try { return ports.hostOfSession?.(id) ?? null; } catch { return null; }
+  }
+
   async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, keepInput = false, onCreated } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
@@ -231,7 +237,7 @@ export function createMainConversationSelection(ports) {
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
     // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
-    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? ownHostIdOrNull() : null)
+    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? ownHostIdOrNull() : sourceHost(source))
       : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? ownHostIdOrNull() : null;
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
@@ -259,7 +265,8 @@ export function createMainConversationSelection(ports) {
     // ほかのホストに作るときは、そのホストのエージェント・フォルダーで作る（手元で選んだものがそのホストに無いことがある）
     const hostList = remoteCreation ? ports.hostAgents.listOn(creationHost) : null;
     const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : ownHostIdOrNull(),
-      hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
+      // ほかのホストは、そのホストで最後に使ったフォルダー → そのホストのホーム
+      hostHome: remoteCreation ? ports.cwdOptionsOn?.(creationHost)?.[0]?.value || ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir || '' : '' });
     const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
     const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
@@ -383,6 +390,9 @@ export function createMainConversationSelection(ports) {
     return Boolean(r) && r.messages.length === r.k + 1;
   }
 
+  /** select の順番札（ホストを待つ間に、後から別の会話が選ばれたかを見る） */
+  let selectSeq = 0;
+
   async function select(id, { keepUpTo, reload = false, latest = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
     let targetHost = hostId;
     if (targetHost == null) {
@@ -402,8 +412,16 @@ export function createMainConversationSelection(ports) {
     const sameTarget = id === state.current && targetHost === currentHost;
     let stoppedCloud = false;
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
+    const seq = ++selectSeq;
     if (!isOwnHost(targetHost)) {
-      const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      let resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      // つなぎ始めの口・止まった WSL は、開く前に待つ（WSL は起こす）。起動の復元・脇の一覧から開くとき、まだつないでいる最中に
+      // 「履歴を読めなかった: つないでいます…」で終わらせない。待つ間に別の会話を選んだら、こちらは何もしない
+      if (ports.prepareHost && resolved?.kind === 'unavailable' && (resolved.state === 'connecting' || (resolved.state === 'cloud-stopped' && ports.isWslHost?.(targetHost)))) {
+        await ports.prepareHost(targetHost);
+        if (seq !== selectSeq) return;
+        resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      }
       if (resolved && resolved.kind !== 'open') {
         // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない。履歴は読み込み中の形で、送れば起こす）
         if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') stoppedCloud = true;

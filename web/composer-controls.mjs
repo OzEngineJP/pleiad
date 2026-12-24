@@ -34,6 +34,8 @@ const DEFAULT_TAG = () => t("chat.model.default");
 
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 const FOLDER_ADD = "M12 11v5M9.5 13.5h5";
+// WSL のディストロ（チップの頭。ターミナルの枠と >_）
+const TERMINAL = "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 10l3 2.5L7 15M12.5 15H17";
 // 入れ替わりの印（⇄。安全装置でモデルが替わったとき）
 const SHIELD = "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z";
 // Bypass のときに盾と入れ替える ⚠ の線画（字には ⚠ を書かない。記号は 1 つ）
@@ -1064,7 +1066,9 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   const gitBranch = el("span", "git-br");
   hide(gitBranch); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   // worktree のとき: アイコンを枝分かれにし、名前の後ろに「· worktree」（狭いと最初に畳む）
-  const folderGlyph = glyph(FOLDER), splitGlyph = branchGlyph();
+  const folderGlyph = glyph(FOLDER), splitGlyph = branchGlyph(), terminalGlyph = glyph(TERMINAL);
+  // WSL のディストロを起こしている間の頭（回る印）。起きればターミナルに戻す
+  const wslWaitGlyph = runMark();
   const splitSuffix = el("span", "wt-sfx");
   hide(splitSuffix);
   // 別の会話も書き込み中なのは、チップには出さず作業ディレクトリの面の中だけで知らせる（title と読み上げには足す）
@@ -1132,7 +1136,9 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const busy = d.worktreeBusy ?? null;
     // 確認中（'checking'）・取得失敗（'failed'）は、確定した「書き込み中」とも「なし」とも別に出す
     const check = busy ? "confirmed" : d.worktreeCheck ?? "confirmed";
-    const lead = split ? splitGlyph : folderGlyph;
+    // WSL のディストロで作業するときは、頭をターミナルにして「どこで動くか」を見分ける（VS Code の WSL: の印と同じ役）
+    const wslStarting = d.place?.wslWait?.kind === 'starting' || d.place?.wslWait?.kind === 'copying';
+    const lead = split ? splitGlyph : d.place?.hostKind === 'wsl' ? (wslStarting ? wslWaitGlyph : terminalGlyph) : folderGlyph;
     if (chips.cwd.firstChild !== lead) chips.cwd.firstChild.replaceWith(lead);
     chips.cwd.setAttribute("aria-label", d.place ? t("composer.place.chipAria", { place: placeName })
       : t("composer.cwd.chipAria", { cwd: cwd || t("composer.cwd.unset") }));
@@ -1172,7 +1178,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const m = d.modesPending ? null : d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
-    const baseLabel = d.cloudStopped ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+    const baseLabel = d.cloudStopped ? (d.stoppedWsl ? t("composer.model.wslStoppedChip") : t("composer.model.cloudStoppedChip")) : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
     chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
     chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
     if (m) {

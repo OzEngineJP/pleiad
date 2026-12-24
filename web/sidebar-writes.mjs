@@ -1,5 +1,5 @@
 import { t, fmt } from './i18n.mjs';
-import { createSidebarMenus } from './sidebar-menus.mjs';
+import { createSidebarMenus, createRowConnectionMenu } from './sidebar-menus.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
 import { familiesOf } from './family.mjs';
 import { currentRows, overlaySessions } from './pending-sidebar.mjs';
@@ -400,10 +400,83 @@ export function mountSidebarWrites(ports) {
   });
   const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
 
+  // 手元と同じに扱うホスト（同じ PC の WSL）の行の書き込みとメニュー。手元と同じ書き込み（createSidebarWrites。元に戻す・まとまり）を、
+  // そのホストへ宛てて（hostId を添えて送る）もう 1 組作る。行の書き換えは脇のそのホストの行へ、取り直しはそのホストの一覧へ。
+  // 接続先（手元の登録）は持たない
+  const hostMenus = new Map();
+  function hostMenusOf(hostId) {
+    if (hostMenus.has(hostId)) return hostMenus.get(hostId);
+    const actions = ports.createHostSidebarActions(hostId);
+    const refreshRows = () => ports.refreshHostRows(hostId);
+    const reason = e => e?.message ?? String(e);
+    const onHost = () => (ports.currentHostId?.() ?? null) === hostId;
+    const rows = () => ports.hostRows(hostId);
+    const base = createSidebarWrites({
+      enqueuePaint, cancelPaint,
+      actions, createSaveOperation, sessions: rows, statuses: () => state.statuses,
+      // 受けた値を脇のそのホストの行へ重ねる（次の取り直しでそのホストの値に置き換わる）
+      patch: ({ rows: changed = [], removed = [] } = {}) => {
+        const byId = new Map(changed.map(row => [row.id, row]));
+        const gone = new Set(removed);
+        side.setRemoteRows(hostId, rows().filter(row => !gone.has(row.id)).map(row => byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row));
+      },
+      publishStatuses: () => {}, refresh: refreshRows, paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,
+      clearDraft: drafts.discard, animateDelete: async () => {}, bounce: () => {},
+    });
+    const writes = {
+      ...base,
+      changeStatus: base.changeStatus,
+      // 開いている会話を消したら、新しい会話の欄へ（手元の削除と同じ）
+      deleteSessionRow: async (s, command) => {
+        const wasOpen = onHost() && state.current === s.id;
+        await base.deleteSessionRow(s, command);
+        if (wasOpen && !rows().some(row => row.id === s.id)) await ports.startNew?.({ keepDrawer: true, lazy: true });
+      },
+      changeStatusName() {},
+    };
+    // 接続先・アカウントはそのホストの登録。読めるホスト（同じ PC の WSL）だけ、行のメニューにそのホストの候補を出す
+    const kit = ports.hostConnKit?.(hostId) ?? null;
+    const connMenu = kit ? createRowConnectionMenu({
+      capsOf: bid => ports.capsOn(hostId, bid), loadAccounts: kit.loadAccounts, compatEndpoints: kit.compatEndpoints, endpointOf,
+      defaultEndpointLabel: kit.defaultEndpointLabel, endpointLabel: kit.endpointLabel, accountLabel: kit.accountLabel,
+      sidebarActions: actions, sideNote, refresh: refreshRows,
+    }) : null;
+    const menu = createSidebarMenus({
+      side, sidebarActions: actions, sessions: rows, statuses: () => sidebarWrites.visibleStatuses(),
+      writes,
+      currentId: () => (onHost() ? state.current : null), showGitEntry: () => narrowView.matches && !phoneView.matches,
+      gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
+      patch: () => {}, paintSidebar: () => {}, refresh: refreshRows, showMenu, sideNote, t,
+      openConversation: id => ports.openOnHost(id, hostId),
+      // 開いている会話は見出しの題の保存（題の欄と同じ待ち・失敗の出し方）、ほかはそのホストへ直接
+      commitTitle: (id, title) => (onHost() && state.current === id ? ports.commitTitle(id, title, 'menu')
+        : ports.requestHost('setTitle', { sessionId: id, title, reasonKey: 'menu', hostId }).catch(e => sideNote(t('session.titleFailed', { error: reason(e) }))))
+        .then(refreshRows),
+      capsOf: bid => ports.capsOn(hostId, bid), labelOf,
+      forkTail: async id => { if (!onHost() || state.current !== id) await ports.openOnHost(id, hostId); if (onHost() && state.current === id) await ports.forkTail(id); },
+      showRowCompactionError, selectedMode: ports.selectedMode, endpointOf,
+      loadVocab: (bid, account, cwd) => loadVocab(bid, account, cwd, hostId),
+      effortsLoader: { load: query => effortsLoader.load({ ...query, hostId }) },
+      rowConnItems: connMenu ? connMenu.rowConnItems : async () => [], openChangeLog, formatDate: fmt.dateTime,
+    });
+    hostMenus.set(hostId, { menu, writes });
+    return hostMenus.get(hostId);
+  }
+  /** ほかのホストの行のメニュー。手元と同じに扱うホストなら手元の行と同じ項目、ほかは読み取りだけ（呼び手が決める） */
+  const hostRowMenu = (s, x, y, lead = []) => hostMenusOf(s.hostId).menu.rowMenu(s, x, y, lead);
+  /** 脇の一覧（web/side.mjs の remoteWrites）が、手元と同じに扱うホストの行をつかんで落とした・まとまりを開いたときの口 */
+  const hostRowWrites = {
+    setStatus: (s, status) => hostMenusOf(s.hostId).writes.changeStatus(s, status),
+    moveGroup: (root, status) => hostMenusOf(root.hostId).writes.moveGroup(root, status),
+    setGrouped: (s, ungrouped) => hostMenusOf(s.hostId).writes.setGrouped(s, ungrouped),
+    joinGroup: (s, root) => hostMenusOf(s.hostId).writes.joinGroup(s, root),
+    familyMenu: (root, members, x, y) => hostMenusOf(root.hostId).menu.familyMenu(root, members, x, y),
+  };
+
   return {
     sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove,
     scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
     showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
-    newGroupItem,
+    newGroupItem, hostRowMenu, hostRowWrites,
   };
 }

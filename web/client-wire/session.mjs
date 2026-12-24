@@ -1,5 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { wslRowSnapshot } from '../wsl-hosts.mjs';
+import { createUsageSource } from '../usage.mjs';
 import { remoteBridge } from '../shell-bridge.mjs';
 import { createSidebarActions, createSidebarViewport, mountRecentSearch, mountSidebarFilter } from '../generated/react.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
@@ -154,9 +156,28 @@ export function wireSession() {
   // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
   // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
   app.usageSource = app.sessionStore.usage;
+  // 同じ PC の WSL のホストは、そのホストのサーバーが読んだ使用量を出す（WSL のエージェントは WSL でログインしている）。
+  // ほかの PC は出さない（null）。読む口はホストごとに 1 つ（同じエージェントの取得に相乗りする）
+  const hostUsage = new Map();
+  app.usageSourceOn = hostId => {
+    if (!hostId || isOwnHost(hostId)) return app.usageSource;
+    if (!app.wslHosts?.has?.(hostId)) return null;
+    let source = hostUsage.get(hostId);
+    if (!source) {
+      source = createUsageSource((command, args, options) => app.requestHost(command, { ...args, hostId }, options));
+      source.onResult(() => { if (app.controls?.panels?.model?.open) app.controls.paint(); });
+      hostUsage.set(hostId, source);
+    }
+    return source;
+  };
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
     openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
+    scopeOf: hostId => {
+      const source = app.usageSourceOn(hostId);
+      return source && source !== app.usageSource
+        ? { source, getBackends: () => app.hostAgents?.listOn(hostId) ?? [], ...app.clientSettings?.hostUsageScope?.(hostId) } : null;
+    },
   }));
   // i18n-dynamic: channels:side.botState.
   ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());
@@ -219,6 +240,8 @@ export function wireSession() {
     get groupMenu() { return app.groupMenu; }, get menus() { return app.menus; },
     get setGrouped() { return app.setGrouped; }, get joinGroup() { return app.joinGroup; },
     get moveGroup() { return app.moveGroup; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    get hostRowMenu() { return app.hostRowMenu; }, get hostRowWrites() { return app.hostRowWrites; }, fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)),
+    hostRowSnapshot: wslRowSnapshot((id) => Boolean(app.wslHosts?.has?.(id))),
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
     get copy() { return app.copy; }, get workComposer() { return app.workComposer; },
@@ -261,12 +284,15 @@ export function wireSession() {
     // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）
     get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
+    // ほかのホストに作る会話のフォルダー: そのホストで最後に使ったもの（脇の一覧のそのホストの行から）
+    cwdOptionsOn: (hostId) => app.cwdOptions?.(app.side?.remoteRowsOf?.(hostId) ?? []) ?? [],
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     setCurrentHost: (hostId, id) => app.hostRouter?.setCurrent(hostId, id),
     prepareHost: app.prepareHost,
+    isWslHost: (id) => Boolean(app.wslHosts?.has?.(id)),
     resolveConversationTarget: app.resolveConversationTarget,
     hostStatusMessage: app.hostStatusMessage,
     receipts: app.receipts, saveReceipts: app.saveReceipts, composerWait: app.composerWait, $: app.$, clearThread: app.clearThread,

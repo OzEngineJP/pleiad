@@ -239,7 +239,8 @@
     "scopeTitle": {
       "account": "アカウントの{{name}}",
       "host": "この PC の{{name}}",
-      "folder": "フォルダーの{{name}}"
+      "folder": "フォルダーの{{name}}",
+      "otherHost": "{{host}} の{{name}}"
     },
     "plugins": {
       "noFolder": "設定するフォルダーがありません",
@@ -372,6 +373,7 @@
     "shell": {
       "title": "シェルの実行方法",
       "hostNote": "この PC の設定です。エージェントごとに決めます",
+      "otherHostNote": "{{host}} の設定です。エージェントごとに決めます",
       "plyOnly": "{{agent}}: pleiad_shell だけを使う",
       "description": "オンにすると、エージェント自身のシェルを切り、Pleiad のシェルだけを使います。実行前の確認は、会話の承認モードのままです。",
       "saveFailed": "保存できませんでした：{{error}}"
@@ -910,7 +912,24 @@
         "titleAgain": "「{{name}}」をもう一度許可しますか？",
         "addedOn": "{{date}}に追加"
       },
-      "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
+      "fullAccess": "つないだ端末は、この PC でできることがすべてできます",
+      "wsl": {
+        "title": "WSL",
+        "hint": "WSL のディストロは、作業場所のホストに並びます。送ると WSL の中に Pleiad を写して起動します。WSL に Node.js 22.16 以上が要ります。",
+        "running": "実行中",
+        "starting": "起動しています",
+        "installed": "準備済み · 停止中",
+        "notInstalled": "未準備（送ると WSL に写します）",
+        "stopped": "停止中",
+        "unknown": "状態を読めませんでした",
+        "needNode": "WSL に Node.js 22.16 以上が見つかりません",
+        "unavailable": "WSL が見つかりません（Windows の WSL が入っていて、ディストロがあるときだけ使えます）",
+        "stop": "止める",
+        "remove": "写したファイルを消す",
+        "removeHint": "WSL の中のデータ（会話など）は消しません",
+        "failed": "できませんでした: {{message}}",
+        "empty": "WSL のディストロがありません"
+      }
     },
     "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
     "operationAccess": {
@@ -3185,6 +3204,7 @@
       "readOnlyPage": "読み取り専用",
       "viewCode": "ソースを表示",
       "searchSettings": "設定を検索",
+      "settingsHost": "設定するホスト",
       "settingsAccountGroup": "アカウントとこの PC",
       "consumption": "使用状況と請求",
       "storage": "ストレージ",
@@ -3264,6 +3284,10 @@
       "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
       "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
       "hostRemoved": { "title": "このホストはワークスペースから外されました", "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。" },
+      "wslCopying": { "title": "{{host}} を準備しています · 初回は数分かかります", "body": "" },
+      "wslStarting": { "title": "{{host}} を起動しています", "body": "" },
+      "wslStartFailed": { "title": "{{host}} の Pleiad が起動しませんでした", "body": "WSL の中で Pleiad のサーバーを起動できませんでした。もう一度起動してください。", "action": "もう一度" },
+      "wslNoNode": { "title": "{{host}} に Node.js 22.16 以上が見つかりません", "body": "WSL のターミナルで Node.js 22.16 以上を入れてから、もう一度起動してください。", "action": "もう一度起動する" },
       "hostUnavailable": { "title": "このホストは今は使えません", "body": "ワークスペースには残っています。ホストの更新・共有の設定・利用権を、持ち主かワークスペースの管理者に確かめてください。実行中の作業は止まりました。", "action": "もう一度確かめる" },
       "workspaceMissing": { "title": "指定したワークスペースを使えません", "body": "URL のワークスペースが、このアカウントにありません。URL の ?workspace= を外すか、使えるワークスペースの名前に直してください。" },
       "noWorkspaceHost": { "title": "使えるホストがありません", "body": "{{workspace}} の会話は、{{workspace}} につないだホストで動きます。この PC をつなぐか、組織の管理者にホストを頼んでください。", "action": "この PC をつなぐ" },
@@ -3734,12 +3758,17 @@
       "childLoading": "許可の一覧を読み込んでいます…",
       "childStoppedSummary": "止まっています",
       "childStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、「子にも許可」を選べます",
+      "childStoppedWsl": "WSL が止まっています。起動したあとで、「子にも許可」を選べます",
       "childLoadFailedSummary": "読み込みに失敗",
       "childLoadFailed": "「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください",
       "childSaveFailed": "「子にも許可」を保存できませんでした",
       "chooseHost": "ホストを選ぶ",
       "cloud": "クラウド",
       "cloudWake": "停止中 · 送ると起動します",
+      "wslStoppedNote": "{{host}} は停止しています",
+      "wslStart": "起動",
+      "wslNeedNode": "WSL · Node.js 22.16 以上が必要です",
+      "wslStatus": "WSL · {{status}}",
       "startingCloud": "クラウドを起動しています · 1 分ほどかかります",
       "cloudName": "{{workspace}} のクラウド",
       "pending": {
@@ -3754,6 +3783,8 @@
         "connecting": "つないでいます…",
         "offline": "オフライン",
         "cloudStopped": "停止中",
+        "wslCopying": "準備中",
+        "wslStarting": "起動中",
         "approvalRequired": "承認待ち",
         "signInRequired": "ログインが必要です",
         "noAccess": "利用権なし",
@@ -3808,6 +3839,8 @@
       "noList": "一覧がありません。ID を入力してください。",
       "cloudStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます",
       "cloudStoppedChip": "クラウド停止",
+      "wslStopped": "WSL が止まっています。起動したあとで、エージェントとモデルを選べます",
+      "wslStoppedChip": "WSL 停止",
       "chipTitle": "{{label}}（エージェント・モデル・エフォート。次のターンから適用）",
       "switchedTitle": "安全装置で {{model}} が答えています",
       "loading": "モデルの一覧を読み込んでいます",

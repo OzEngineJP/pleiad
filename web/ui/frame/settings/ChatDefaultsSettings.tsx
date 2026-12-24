@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
+import { scopeLabel } from '../../patterns/scope-label';
 import { Button } from '../../components/Button';
 import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
 import { useSettingScope } from '../settings-scope';
@@ -82,7 +83,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   if (!scope) return null;
   if (folderMissing) return <p className="mp-note chat-defaults-note">{t('settings.chatDefaults.pickFolder')}</p>;
 
-  const scopeName = (layer: string) => t(`pattern.scope.${layer}`);
+  const scopeName = scopeLabel;
   const sourceOf = (key: Key): SettingSource => {
     const read = rows[key];
     if (!read || read.source === 'default') return { kind: 'default' };

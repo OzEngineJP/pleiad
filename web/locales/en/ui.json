@@ -242,7 +242,8 @@
     "scopeTitle": {
       "account": "{{name}} · Account",
       "host": "{{name}} · This PC",
-      "folder": "{{name}} · Folder"
+      "folder": "{{name}} · Folder",
+      "otherHost": "{{name}} · {{host}}"
     },
     "plugins": {
       "noFolder": "There is no folder to set up",
@@ -375,6 +376,7 @@
     "shell": {
       "title": "How the shell runs",
       "hostNote": "This setting belongs to this PC and is chosen per agent.",
+      "otherHostNote": "This setting belongs to {{host}} and is chosen per agent.",
       "plyOnly": "{{agent}}: use only pleiad_shell",
       "description": "When on, the agent's own shell is turned off and only the Pleiad shell is used. Approval before running stays as the conversation's approval mode sets it.",
       "saveFailed": "Could not save: {{error}}"
@@ -913,7 +915,24 @@
         "titleAgain": "Allow \"{{name}}\" again?",
         "addedOn": "Added {{date}}"
       },
-      "fullAccess": "A connected device can do everything this PC can"
+      "fullAccess": "A connected device can do everything this PC can",
+      "wsl": {
+        "title": "WSL",
+        "hint": "WSL distributions appear in the host list for where you work. Sending a message copies Pleiad into WSL and starts it. Requires Node.js 22.16 or newer in WSL.",
+        "running": "Running",
+        "starting": "Starting",
+        "installed": "Ready · Stopped",
+        "notInstalled": "Not installed yet (copied into WSL when you send)",
+        "stopped": "Stopped",
+        "unknown": "Couldn't read the status",
+        "needNode": "Node.js 22.16 or newer was not found in WSL",
+        "unavailable": "WSL was not found (available on Windows with WSL installed and a distribution)",
+        "stop": "Stop",
+        "remove": "Remove copied files",
+        "removeHint": "Data inside WSL (such as conversations) is kept",
+        "failed": "Couldn't do that: {{message}}",
+        "empty": "No WSL distributions"
+      }
     },
     "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
     "operationAccess": {
@@ -3251,6 +3270,7 @@
       "readOnlyPage": "Read only",
       "viewCode": "View source",
       "searchSettings": "Search settings",
+      "settingsHost": "Host to configure",
       "settingsAccountGroup": "Account and this PC",
       "consumption": "Usage and billing",
       "storage": "Storage",
@@ -3330,6 +3350,10 @@
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
       "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
       "hostRemoved": { "title": "This host was removed from the workspace", "body": "Running work was stopped. If you need to continue, check with a workspace admin." },
+      "wslCopying": { "title": "Preparing {{host}} · The first time takes a few minutes", "body": "" },
+      "wslStarting": { "title": "Starting {{host}}", "body": "" },
+      "wslStartFailed": { "title": "Pleiad on {{host}} didn't start", "body": "Pleiad's server couldn't start inside WSL. Try starting it again.", "action": "Try again" },
+      "wslNoNode": { "title": "Node.js 22.16 or newer was not found in {{host}}", "body": "Install Node.js 22.16 or newer in your WSL terminal, then start it again.", "action": "Start it again" },
       "hostUnavailable": { "title": "This host isn't available right now", "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.", "action": "Check again" },
       "workspaceMissing": { "title": "That workspace isn't available", "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use." },
       "noWorkspaceHost": { "title": "No hosts available", "body": "{{workspace}} conversations run on hosts connected to {{workspace}}. Connect this PC, or ask an organization admin for a host.", "action": "Connect this PC" },
@@ -3821,12 +3845,17 @@
       "childLoading": "Loading child host permissions…",
       "childStoppedSummary": "Stopped",
       "childStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose which child hosts to allow.",
+      "childStoppedWsl": "WSL is stopped. Once it is running, you can choose which child hosts to allow.",
       "childLoadFailedSummary": "Failed to load",
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
       "chooseHost": "Choose a host",
       "cloud": "Cloud",
       "cloudWake": "Stopped · Starts when you send a message",
+      "wslStoppedNote": "{{host}} is stopped",
+      "wslStart": "Start",
+      "wslNeedNode": "WSL · Needs Node.js 22.16 or newer",
+      "wslStatus": "WSL · {{status}}",
       "startingCloud": "Starting the cloud host · This takes about a minute",
       "cloudName": "{{workspace}} cloud",
       "pending": {
@@ -3841,6 +3870,8 @@
         "connecting": "Connecting…",
         "offline": "Offline",
         "cloudStopped": "Stopped",
+        "wslCopying": "Preparing",
+        "wslStarting": "Starting",
         "approvalRequired": "Awaiting approval",
         "signInRequired": "Sign-in required",
         "noAccess": "No access",
@@ -3895,6 +3926,8 @@
       "noList": "No list available. Enter an ID.",
       "cloudStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose the agent and model.",
       "cloudStoppedChip": "Cloud stopped",
+      "wslStopped": "WSL is stopped. Once it is running, you can choose the agent and model.",
+      "wslStoppedChip": "WSL stopped",
       "chipTitle": "{{label}} (agent, model, effort; applies from the next turn)",
       "switchedTitle": "{{model}} is answering because of a safeguard",
       "loading": "Loading the model list",

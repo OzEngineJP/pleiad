@@ -56,8 +56,16 @@ export function wireSettings() {
     showMenu: app.showMenu, subscribeBrands: app.subscribeBrands, channelActions: app.channelActions, routingNames: app.routingNames, loadVocab: app.loadVocab, authListeners: app.authListeners, rowAgent: app.rowAgent,
     checkAuthNow: app.checkAuthNow, focusTargets: app.focusTargets, openPlusPage: () => app.openPlusPage(), labelOf: app.labelOf, reloadBackends: app.reloadBackends, plusBrowser: app.plusBrowser,
     openConversation: (...args) => app.openConversation(...args),
+    // 設定するホスト（同じ PC の WSL）。そのホストのエージェント・口・最近のフォルダー
+    hostAgents: app.hostAgents, hostConnections: app.hostConnections, prepareHost: (...args) => app.prepareHost(...args),
+    settingsHosts: () => Object.entries(app.wslHosts?.hosts?.() ?? {}).map(([id, host]) => ({ id, name: host.name || id, usable: host.wslState !== 'needNode' })),
+    hostFolders: hostId => [...new Set((app.side?.remoteRowsOf?.(hostId) ?? []).map(row => row.cwd).filter(Boolean))].map(value => ({ value })),
+    usageSourceOn: hostId => app.usageSourceOn?.(hostId) ?? null, forgetVocab: app.forgetVocab,
+    sys: (...args) => app.sys(...args), append: (...args) => app.append(...args), syncTopbar: (...args) => app.syncTopbar(...args),
   });
   ({ onboarding: app.onboarding } = app.clientSettings);
+  // 同じ PC の WSL の接続先・アカウント（その WSL の登録）。行のメニューと入力欄が使う。ほかのホストは null（手元の登録は出さない）
+  app.hostConnKit = hostId => (app.wslHosts?.has?.(hostId) ? app.clientSettings.hostConnKit(hostId) : null);
   ({ settingsConnection: app.settingsConnection, deviceSettings: app.deviceSettings, autoCompactionSettings: app.autoCompactionSettings } = app.clientSettings.startSettings());
   mountUpdateDraftFlush({
     state: app.state, $: app.$, saveDraft: app.saveDraft, settingsWrites: app.settingsWrites, modeWrites: app.modeWrites,

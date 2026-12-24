@@ -109,10 +109,11 @@ export function createMainComposer(ports) {
     ports.voiceUi.sync();
     ports.nav.syncRunning();
     // エージェント・作業ディレクトリは実行中も次のターンの分を予約できる（チップは無効にしない）
-    // 新規会話は会話の ID を受け取ったら、履歴の応答を待たずに送れる
+    // 新規会話は会話の ID を受け取ったら、履歴の応答を待たずに送れる。
+    // シェルの形の欄はホストを起こさない（web/composer/chat-shell.mjs）ので、「送れば起動する」案内の間は押せないままにする
     ports.$("send").disabled = ports.submittingMessages.has(ports.current)
       || ports.loadingSession === ports.current && Boolean(ports.current) && ports.current !== ports.freshSessionId
-      || ports.noAgent.blocks() || ports.composerWait.blocksSend() || Boolean(ports.retiredHere()) || ports.connStatus.blocksSend() || Boolean(composerShellMode ? null : ports.uploadBlockReason());
+      || ports.noAgent.blocks() || ports.composerWait.blocksSend() || Boolean(ports.retiredHere()) || ports.connStatus.blocksSend({ wake: !composerShellMode }) || Boolean(composerShellMode ? null : ports.uploadBlockReason());
     // 送れない理由（送信中・失敗の添付）は送信ボタンの title に出す
     const sendBtn = ports.$("send"), upReason = composerShellMode ? null : ports.uploadBlockReason();
     if (upReason) { if (sendBtn.dataset.upBlock === undefined) sendBtn.dataset.upBlock = sendBtn.getAttribute("title") ?? ""; sendBtn.setAttribute("title", upReason); }

@@ -9,7 +9,7 @@ export function panelHostKey(hostId, sessionId) {
   return isHostId(hostId) ? placeKey(hostId, sessionId) : null;
 }
 
-export function pageCapsForHost(caps, hostId) {
-  if (!caps || isOwnHost(hostId)) return caps;
+export function pageCapsForHost(caps, hostId, pageHost = () => false) {
+  if (!caps || isOwnHost(hostId) || pageHost(hostId)) return caps;
   return typeof caps === 'object' ? { ...caps, pages: false } : { pages: false };
 }

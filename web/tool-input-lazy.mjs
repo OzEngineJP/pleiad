@@ -4,6 +4,7 @@
 // 行が開かれたら GET /tool-input から入力の全文を取って、開いた中身を描き直す。
 // 持っている発言（state.messages）は書き換えない。取った全文は、描いた行の中だけで使う。
 // 入力は記録に追記された後に変わらないので、(sessionId, 呼び出しの id, sig) ごとにサーバーは長く覚えさせる。2 回目からは HTTP の覚えから出る
+import { fetchForSessionUrl, sessionUrlKey } from "./host-media.mjs";
 
 /** 全文を取る URL。sig は全文の署名（サーバーが照らし、別の中身なら 404。覚えの鍵にもなる） */
 export function toolInputUrl(lazy) {
@@ -31,14 +32,15 @@ const inputs = new Map();
 /** 入力の全文（JSON を解いたもの）を取る。同じ入力を続けて頼まれたら 1 度だけ取る。直近の KEEP 件だけ覚える（1 件が数 MiB になりうる） */
 export function fetchToolInput(lazy) {
   const url = toolInputUrl(lazy);
-  let hit = inputs.get(url);
-  if (hit) { inputs.delete(url); inputs.set(url, hit); return hit; }
-  hit = fetch(url, { credentials: "same-origin" }).then((res) => {
+  const key = sessionUrlKey(url);
+  let hit = inputs.get(key);
+  if (hit) { inputs.delete(key); inputs.set(key, hit); return hit; }
+  hit = fetchForSessionUrl(url).then((res) => {
     if (!res.ok) throw new Error(String(res.status));
     return res.json();
   });
-  hit.catch(() => { if (inputs.get(url) === hit) inputs.delete(url); });
-  inputs.set(url, hit);
+  hit.catch(() => { if (inputs.get(key) === hit) inputs.delete(key); });
+  inputs.set(key, hit);
   while (inputs.size > KEEP) inputs.delete(inputs.keys().next().value);
   return hit;
 }

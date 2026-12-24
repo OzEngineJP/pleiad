@@ -79,10 +79,11 @@ function mapDeviceState(raw) {
  * @param {(command: string, args: object) => boolean} o.canSend
  * @param {(reason: string) => void} [o.onWakeFailure]
  * @param {number} o.protocolVersion
+ * @param {boolean} [o.expectHostId] ready の hostId がこの口の hostId と同じかを確かめる（WSL のホスト。127.0.0.1 のポートが別のサーバーに当たっていないか）
  * @param {typeof WebSocket} [o.WebSocketCtor]
  */
 export function createDesktopHostConnection(hostId, {
-  bridge, createTransport, message, onWakeFailure, canSend = () => true, protocolVersion,
+  bridge, createTransport, message, onWakeFailure, canSend = () => true, protocolVersion, expectHostId = false,
   WebSocketCtor = globalThis.WebSocket,
 }) {
   const stateListeners = new Set();
@@ -161,6 +162,14 @@ export function createDesktopHostConnection(hostId, {
     if (frame.protocolVersion !== protocolVersion) {
       terminal = true;
       setState('update-required');
+      transport.close();
+      return;
+    }
+    if (expectHostId && typeof frame.hostId === 'string' && frame.hostId !== hostId) {
+      // 別のホストのサーバーに当たった。つなぎ直しても同じなので止める
+      terminal = true;
+      reason = 'mismatch';
+      setState('no-access');
       transport.close();
       return;
     }
@@ -286,7 +295,7 @@ export function createDesktopHostConnection(hostId, {
     },
     onState(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     get state() { return state; },
-    /** state が no-access のときの元の理由（'revoked' | 'reapprove' | 'removed'）。分からなければ null */
+    /** state が no-access のときの元の理由（'revoked' | 'reapprove' | 'removed' | 'mismatch'）。分からなければ null */
     get reason() { return state === 'no-access' ? reason : null; },
     get ready() { return ready; },
     get connected() { return ready !== null && transport.connected; },

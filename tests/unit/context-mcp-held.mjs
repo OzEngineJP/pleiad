@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { holderSource } from '../../core/adopt.mjs';
-import { HeldMcpTransport } from '../../core/context-mcp-held.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { HeldMcpTransport, readHeldMcpChildren } from '../../core/context-mcp-held.mjs';
 
 export const name = 'context-mcp-held';
 export const title = '保持役の MCP の口: 接続が切れた後も、閉じると子を止めて記録を捨てる';
@@ -61,5 +64,13 @@ export default async function (t) {
     assert.equal(live.sent[0].id, 'mcp-c');
     assert.equal(listeners(dead), 0);
     t.ok('口が切れた後の close は、切れた口へ出さず、取り直した口の stopChild で止めて記録を捨てる', true);
+  }
+  {
+    // 置き場の指定（PLEIAD_RUNTIME_ROOT）が無い起動（npm start・WSL のサーバー）でも、既定の置き場を見る。保持役が居なければ空
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-mcp-held-'));
+    try {
+      const read = await readHeldMcpChildren({ dataDir, root: undefined });
+      t.ok('置き場の指定が無くても投げず、保持役が居なければ空を返す（holderLink needs dataDir and root を出さない）', read.client === null && read.children.length === 0);
+    } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
   }
 }

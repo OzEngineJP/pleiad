@@ -53,7 +53,18 @@ export function wirePanels() {
   ({ drafts: app.drafts, flushDraft: app.flushDraft } = app.mainConversationDrafts);
   // 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
   app.dialogPanelId = null;
+  /** 開いている会話が手元と同じに扱うホスト（WSL）のものなら、脇のそのホストの行（hostId 付き）。ほかは null */
+  const fullAccessRow = (id = app.state.current) => {
+    const host = app.hostRouter?.currentHostId;
+    if (!id || !host || !app.wslHosts?.has?.(host)) return null;
+    const row = app.openRemote?.peek(id, host) ?? app.side?.remoteRow(host, id);
+    return row ? { ...row, hostId: host } : null;
+  };
   app.conversationPanels = createConversationPanels({
+    sessionRow: id => app.sessionRow?.(id),
+    fullAccessListed: id => Boolean(fullAccessRow(id)), fullAccessRow: () => fullAccessRow(),
+    fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)), hostName: id => app.wslHosts?.hosts?.()?.[id]?.name ?? '', sideNote: (...args) => app.sideNote(...args),
+    chooseSettingsHost: hostId => app.clientSettings?.chooseSettingsHost?.(hostId),
     isRunningHere: () => app.isRunningHere(),
     sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
     get channelsUi() { return app.channelsUi; }, $: app.$,
@@ -76,7 +87,7 @@ export function wirePanels() {
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,
     conversationContext: (...args) => app.conversationContext(...args), canCompactHere: app.canCompactHere, requestCompaction: app.requestCompaction, cancelScheduledCompaction: app.cancelScheduledCompaction, historyActions: app.historyActions,
     renderSessions: app.renderSessions,
-    get headerUsage() { return app.headerUsage; }, capsOf: app.capsOf, get copy() { return app.copy; },
+    get headerUsage() { return app.headerUsage; }, capsOf: bid => app.currentCapsOf(bid), get copy() { return app.copy; },
     callEntry: () => app.chatVoice?.callEntry() ?? null,
   });
   ({ panels: app.panels, reportPanelError: app.reportPanelError, filePreview: app.filePreview,

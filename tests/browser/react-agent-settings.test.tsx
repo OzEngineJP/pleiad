@@ -7,6 +7,7 @@ import { ScopedSection, useScopeFolders, type SettingsScopeSource } from '../../
 import { ChatDefaultsSettings, type ChatDefaultsSource } from '../../web/ui/frame/settings/ChatDefaultsSettings';
 import { AutoCompactionSettings } from '../../web/ui/frame/settings/AutoCompactionSettings';
 import { ShellToolSettings } from '../../web/ui/frame/settings/ShellToolSettings';
+import { setScopeHostLabel } from '../../web/ui/patterns/scope-label';
 import { createAutoCompactionSettings } from '../../web/ui/data/auto-compaction-settings.mjs';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 
@@ -276,4 +277,15 @@ test('shell method: only agents that can turn their shell off are listed, and a 
   const written = invoke.mock.calls.filter(([op]) => op === 'settings.set');
   expect(written.every(([, args]) => args.scope === 'host' && args.key === 'shellTool')).toBe(true);
   await waitFor(() => expect(screen.getByRole('switch', { name: 'settings.shell.plyOnly:Claude Code' }).getAttribute('aria-checked')).toBe('true'));
+});
+
+test('shell method: while another host (WSL) is open, the note names that host instead of this PC', async () => {
+  setScopeHostLabel('Ubuntu');
+  try {
+    const invoke = vi.fn(async () => ({ value: {}, source: 'host' }));
+    render(<ShellToolSettings source={{ agents: () => [{ id: 'claude', label: 'Claude Code', capabilities: { nativeShellOff: true } }], invoke }} t={t} />);
+    await screen.findByRole('switch', { name: 'settings.shell.plyOnly:Claude Code' });
+    expect(screen.queryByText('settings.shell.hostNote')).toBeNull();
+    expect(screen.getByText(/^settings\.shell\.otherHostNote/)).toBeTruthy();
+  } finally { setScopeHostLabel(''); }
 });

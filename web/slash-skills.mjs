@@ -85,6 +85,7 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  *   読めた分から順に返すイテレーター（options.current は、この読み込みがまだ要るか。替わった・閉じたら false で、続きを呼ばないために使う。from が 0 なら持っている分を捨てて置き換える。そうでなければ from 件目からの続き。read / total は棒の割合）
  * @param {() => string} [o.cwd] 今の作業ディレクトリ
  * @param {() => string} [o.backend] 対象エージェント（省略時はエージェントを絞らない）
+ * @param {() => string} [o.scope] 読む先の印（ホストなど）。替われば読み直す（同じ作業ディレクトリでも別のホストの候補を使い回さない）
  * @param {() => number} [o.now] 取得した時刻の測り方（テストのためだけに差し替えられる）
  * @param {string} [o.idPrefix] 候補の行の id の頭（入力欄ごとに違える）
  * @param {boolean} [o.compact] 先頭に会話を圧縮する /compact の行を足すか（会話を持つ入力欄だけ。既定は足す）
@@ -93,7 +94,7 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  * @param {{showAfter?:number, fade?:number, barHold?:number, okHold?:number}} [o.timing] 待ちの印を出すまで・薄れる時間・棒と ✓ を残す時間（ms。テストのためだけに差し替えられる）
  * @param {{setTimeout:(fn:() => void, ms:number) => unknown, clearTimeout:(h:unknown) => void}} [o.clock] 待ち（印・間引き・閉じる遅れ）の時計（テストのためだけに、手で進める時計へ差し替えられる。既定は setTimeout）
  */
-export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {}, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) } }) {
+export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", scope = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {}, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) } }) {
   // 同じ作業ディレクトリ・エージェントなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
   const FRESH_MS = 60_000;
   // 待ちの印は 150ms 経ってから出す（それまでに揃えば一度も出さない）。揃ったら、語は --dur で薄れ、棒は満ちてから、✓ は少し見せてから薄れる。
@@ -140,7 +141,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   };
   const cwdVal = () => String(cwd() ?? "").trim();
   const backendVal = () => String(backend() ?? "").trim();
-  const cacheKey = () => { const c = cwdVal(), b = backendVal(); return b ? `${c}\0${b}` : c; };
+  const cacheKey = () => { const c = cwdVal(), b = backendVal(), at = String(scope() ?? ""); return `${b ? `${c}\0${b}` : c}${at ? `\0@${at}` : ""}`; };
   const loading = () => Boolean(run && !run.done);
 
   // 候補は入力欄のすぐ上（.cbox）に浮かせる。上に残っている高さまでにして、画面の外へ出さない

@@ -252,6 +252,17 @@
   color: var(--ink);
 }
 
+/* WSL のディストロの印（名前の前のターミナル） */
+.host-picker-kind {
+  display: inline-flex;
+  margin-inline-end: var(--sp-1);
+  vertical-align: -0.125em;
+  color: var(--ink-weak);
+}
+.host-picker-kind .i { inline-size: 1em; block-size: 1em; }
+/* 起こしている WSL の行: 回る印と「WSL · 起動中」を並べる */
+.host-picker-waking { display: inline-flex; align-items: center; gap: var(--sp-1); }
+
 .host-picker-note {
   margin: var(--sp-2) var(--sp-2) 0;
   font-size: var(--fs-meta);

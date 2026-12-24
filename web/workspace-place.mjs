@@ -31,6 +31,18 @@ import { baseName } from './path-names.mjs';
  * @param {() => import('./workspace-hosts.mjs').WorkspaceHosts | null} [o.workspace] 組織のワークスペースのホスト（デスクトップの組織だけ。web/workspace-host-gate.mjs）。
  *   あれば、組織につないでいないホストを使えない行にし、新しい会話の既定を組織のホストにする（無ければ未選択）
  */
+/** 最後に新しい会話を作ったメインのホスト（この PC なら覚えない）。新しい会話の既定にする。端末ごと（localStorage） */
+const LAST_MAIN_KEY = 'pleiad-last-main-host';
+const storedLastMain = {
+  get() { try { return globalThis.localStorage?.getItem(LAST_MAIN_KEY) || null; } catch { return null; } },
+  set(hostId) {
+    try {
+      if (hostId) globalThis.localStorage?.setItem(LAST_MAIN_KEY, hostId);
+      else globalThis.localStorage?.removeItem(LAST_MAIN_KEY);
+    } catch { /* 保存できない端末では覚えない */ }
+  },
+};
+
 export function createWorkspacePlace({
   localHost,
   ownHostId = () => '',
@@ -45,6 +57,8 @@ export function createWorkspacePlace({
   setCwd,
   onDraftMainChange,
   recent = () => [],
+  recentOn = () => [],
+  lastMain = storedLastMain,
   sessionId = () => '',
   getDraftChildHosts,
   setDraftChildHosts,
@@ -244,7 +258,8 @@ export function createWorkspacePlace({
   function firstFolder(hostId) {
     if (lastFolder.has(hostId)) return lastFolder.get(hostId);
     if (isLocalId(hostId)) return recent()[0]?.value ?? getCwd();
-    return connections.hostConnection(hostId)?.ready?.homeDir ?? '';
+    // ほかのホスト（WSL など）は、そのホストで最後に使ったフォルダー → そのホストのホーム
+    return recentOn(hostId)[0]?.value ?? connections.hostConnection(hostId)?.ready?.homeDir ?? '';
   }
 
   async function readCapabilities(connection) {
@@ -347,11 +362,11 @@ export function createWorkspacePlace({
       // hostCapabilities の読み込み前・未接続: 能力が分かるまでチェックを止める
       childHostIds = sid ? [] : readDraftChildren();
       childDisabled = true;
-      if (connection?.state === 'cloud-stopped' && connection.cloud === true && !browserCloud) {
+      if (connection?.state === 'cloud-stopped' && (connection.wakeable ?? connection.cloud) === true && !browserCloud) {
         // 止まっているクラウドは能力を読めない（読み取りは止まった側の応答だけ）。読み込み中に見せず、起こす方法を出す
         // （画面を開いただけでは起こさない。送る・作るときに起こす: web/host-router.mjs の settleForSend）
         summaryNote = t('composer.place.childStoppedSummary');
-        explanation = t('composer.place.childStopped');
+        explanation = connection.wsl === true ? t('composer.place.childStoppedWsl') : t('composer.place.childStopped');
       } else {
         summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
         explanation = browserCloud && connection?.state === 'cloud-stopped' ? t('composer.place.mainFixed') : t('composer.place.childLoading');
@@ -380,6 +395,7 @@ export function createWorkspacePlace({
       explanation = t('composer.place.childLoading');
     }
 
+    const wslWait = wslWaitOf(main, connection);
     const unset = unsetFor(sid);
     // 前の会話・選んだホストが組織につないでいない
     const outside = Boolean(workspace()) && !list.some(item => item.id === main);
@@ -393,6 +409,10 @@ export function createWorkspacePlace({
       ...(explanation ? { explanation } : {}),
       folderUnavailable: !main || !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       host: nameOf(main, list),
+      ...(list.find(item => item.id === main)?.kind === 'wsl' ? { hostKind: 'wsl' } : {}),
+      ...(wslWait ? { wslWait } : {}),
+      // WSL のディストロのホーム（フォルダーの欄が、ホームのままならその中のフォルダーを先に並べる）
+      ...(connection?.wsl === true && typeof connection.ready?.homeDir === 'string' ? { homeDir: connection.ready.homeDir } : {}),
       ...(browserCloud ? { defaultFolder: 'workspace' } : {}),
       localHostId: local,
     };
@@ -411,6 +431,34 @@ export function createWorkspacePlace({
 
   function outsideWorkspace(id) {
     return Boolean(workspace()) && !hosts(localHost().id).some(item => item.id === (isLocalId(id) ? localHost().id : id));
+  }
+
+  /**
+   * メインの WSL のディストロが動いていないときのフォルダーの欄の中身（web/ui/composer/WorkspacePlacePop.tsx）。動いていれば null。
+   *   { kind: 'starting' | 'copying' | 'noNode' | 'failed' | 'stopped', host }
+   * 一覧の行（web/wsl-hosts.mjs）の段階・失敗と、口の状態から決める
+   */
+  function wslWaitOf(main, connection) {
+    if (!main || connection?.wsl !== true) return null;
+    const row = remoteHosts()?.[main];
+    const host = row?.name ?? nameOf(main);
+    if (connection.state === 'ready') return null;
+    if (row?.wslState === 'starting' || connection.state === 'connecting') return { kind: row?.phase === 'copying' ? 'copying' : 'starting', host };
+    if (row?.wslState === 'needNode' || row?.failure === 'no-node') return { kind: 'noNode', host };
+    if (row?.failure) return { kind: 'failed', host };
+    return connection.state === 'cloud-stopped' ? { kind: 'stopped', host } : null;
+  }
+
+  /**
+   * メインが止まった WSL のディストロなら起こす（選んだとき・作業場所の面を開いたとき）。
+   * WSL は手元で費用がかからないので、送るまで待たずにその場で起こし、フォルダーを選べるようにする（クラウドは送るときに起こす）
+   */
+  function wakeMain(id = mainId()) {
+    if (!id || isLocalId(id) || !hasTransport(id)) return;
+    const connection = connections.hostConnection(id);
+    if (connection.wsl !== true || connection.state !== 'cloud-stopped') return;
+    void connection.wake?.()?.catch?.(() => {});
+    repaint();
   }
 
   /** 待ちを実らず終える。理由は一覧の行に残す（黙って消さない） */
@@ -485,6 +533,7 @@ export function createWorkspacePlace({
     const from = mainId(sid);
     if (getCwd()) lastFolder.set(from, getCwd());
     watchHost(nextMainId);
+    wakeMain(nextMainId);
     const currentChildren = !sid ? readDraftChildren()
       : Array.isArray(entries.get(sid)?.hosts) ? entries.get(sid).hosts : [];
     const next = changeMain({ mainHostId: from, childHostIds: currentChildren, cwd: getCwd(), nextMainId, firstFolder });
@@ -559,6 +608,8 @@ export function createWorkspacePlace({
     if (!sid) return Promise.resolve();
     const explicitMain = typeof hostId === 'string' && hostId ? (isLocalId(hostId) ? localHost().id : hostId) : null;
     const main = explicitMain ?? draftChosenMain ?? localHost().id;
+    // 次の新しい会話の既定（組織では組織の既定が先なので覚えない）
+    if (!workspace()) lastMain.set(isLocalId(main) ? null : main);
     const normalized = Array.isArray(initialHosts)
       ? [...new Set(initialHosts.filter((id) => typeof id === 'string' && id && id !== main && !(isLocalId(main) && isLocalId(id))))]
       : [];
@@ -667,11 +718,12 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
+    place, chipText, selectMain, wakeMain, presetDraftMain, toggleChild, refresh, warmHosts, applyNewSession, settle,
     /** 新しい会話の既定のホスト（人が選ぶ前）。組織で使えるホストが無ければ null */
     get defaultHostId() {
       const ws = workspace();
-      const id = ws ? defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws }) : localHost().id;
+      // 個人のワークスペースは、最後に新しい会話を作ったホスト（今も選べるもの）。無ければこの PC
+      const id = defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws, ...(ws ? {} : { preferred: lastMain.get() }) });
       return id ?? null;
     },
     /** そのホストが今の組織につないでいない（組織の作成には使わない）。個人のワークスペースでは false */

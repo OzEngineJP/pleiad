@@ -84,6 +84,8 @@ export function wireComposer() {
     get createConversationWrites() { return createConversationWrites; },
     get creatingSession() { return app.creatingSession; },
     get cwdOptions() { return app.cwdOptions; },
+    // ほかのホスト（WSL など）の最近の作業ディレクトリ。脇の一覧が持つそのホストの会話の行から
+    cwdOptionsOn: hostId => app.cwdOptions?.(app.side?.remoteRowsOf?.(hostId) ?? []) ?? [],
     get mountAgentCard() { return mountAgentCard; },
     get mountWorkspacePlace() { return mountWorkspacePlace; },
     get mountCommentTray() { return mountCommentTray; },
@@ -233,6 +235,9 @@ export function wireComposer() {
     get uploadBlockReason() { return app.uploadBlockReason; },
     get usableNow() { return app.usableNow; },
     get usageSource() { return app.usageSource; },
+    usageSourceOn: hostId => app.usageSourceOn?.(hostId) ?? null,
+    hostConnKit: hostId => app.hostConnKit?.(hostId) ?? null,
+    syncWslNotice: () => app.syncWslNotice?.(),
     get userRaw() { return app.userRaw; },
     get vocabCwd() { return app.vocabCwd; },
     get voiceUi() { return app.voiceUi; },

@@ -296,7 +296,8 @@ export function createClientCompletionNotifications(ports) {
 
 export function createNotificationEvents(ports) {
   const { completionNotifications, inbox, mobile, settings } = ports;
-  const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId);
+  // 手元の一覧 → WSL などほかのホストの行（題・委譲の子・bot を引く。完了はそのホストから届く）
+  const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId) ?? ports.sessionRow?.(event.sessionId) ?? undefined;
   // 一覧を閉じている間（小さい一覧）に行がまだ無い会話は、行を頼んでから知らせる（子の完了を出さない・bot の会話はスレッドを行き先にする・題を出すため）
   const withSession = (event, fn) => {
     const session = sessionFor(event);
@@ -352,7 +353,7 @@ export function mountNotificationNavigation(ports) {
     openChannel: target => nativeNavigation.open(target),
     closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
     resolveSession: id => {
-      const bot = ports.state.sessions.find(session => session.id === id)?.bot;
+      const bot = (ports.state.sessions.find(session => session.id === id) ?? ports.sessionRow?.(id))?.bot;
       if (!bot) return null;
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },

@@ -45,7 +45,7 @@ export function wireLists() {
   // ---------------------------------------------------------------- 右クリックのメニュー
   // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
 
-  ({ sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem } = mountSidebarWrites({
+  ({ sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem, hostRowMenu: app.hostRowMenu, hostRowWrites: app.hostRowWrites } = mountSidebarWrites({
     sidebarActions: app.sidebarActions, state: app.state, renderSessions: app.renderSessions, side: app.side, sideNote: app.sideNote,
     drafts: app.drafts, narrowView: app.narrowView, phoneView: app.phoneView, repository: app.repository, panels: app.panels,
     reportPanelError: app.reportPanelError, showMenu: app.showMenu, capsOf: app.capsOf, labelOf: app.labelOf, showRowCompactionError: app.showRowCompactionError,
@@ -55,6 +55,16 @@ export function wireLists() {
     get openConversation() { return app.openConversation; }, get commitTitle() { return app.commitTitle; },
     get forkTail() { return app.forkTail; }, get selectedMode() { return app.selectedMode; },
     get rowConnItems() { return app.rowConnItems; },
+    // 手元と同じに扱うホスト（WSL）の行のメニュー（hostRowMenu）が、そのホストへ宛てる口
+    createHostSidebarActions: hostId => app.sessionSidebar.hostSidebarActions(hostId),
+    refreshHostRows: () => app.remoteSessionLists?.refresh().catch(() => {}),
+    hostRows: hostId => app.side.remoteRowsOf(hostId),
+    currentHostId: () => app.hostRouter?.currentHostId ?? null,
+    openOnHost: (id, hostId) => { app.channelsUi?.setTab('chats'); return app.openFromSearch(id, null, hostId); },
+    requestHost: (...args) => app.requestHost(...args),
+    capsOn: (hostId, bid) => app.hostAgents?.capsOn(hostId, bid) ?? app.capsOf(bid),
+    hostConnKit: hostId => app.hostConnKit?.(hostId) ?? null,
+    get startNew() { return app.startNew; },
   }));
 
   // ---------------------------------------------------------------- 読み込んだコンテキスト
@@ -86,10 +96,16 @@ export function wireLists() {
     paintHeaderEntries: app.paintHeaderEntries, rowMenu: app.rowMenu, selectedBackend: app.selectedBackend, get sessionTodo() { return app.sessionTodo; }, sideNote: app.sideNote, state: app.state,
     transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    fullAccessHost: id => Boolean(app.wslHosts?.has?.(id)), get hostRowMenu() { return app.hostRowMenu; },
+    refreshHostRows: () => app.remoteSessionLists?.refresh().catch(() => {}),
     remoteRow: id => {
       const host = app.hostRouter?.currentHostId;
       if (!host || isOwnHost(host)) return undefined;
-      return app.openRemote?.peek(id, host) ?? app.side?.remoteRow(host, id) ?? null;
+      // 開いて読んだ行（sessions.get）を土台に、題は脇の一覧の行を優先する（最初の送信で付いた題・改名は一覧の読み直しで届く）
+      const open = app.openRemote?.peek(id, host) ?? null;
+      const listed = app.side?.remoteRow(host, id) ?? null;
+      if (open && listed?.title && listed.title !== '(no title)') return { ...open, title: listed.title };
+      return open ?? listed;
     },
   }));
   app.bootHold = null; app.rememberedTitle = "";
@@ -178,6 +194,7 @@ export function wireLists() {
    */
 
   app.notificationNavigationController = mountNotificationNavigation({
+    sessionRow: id => app.sessionRow?.(id),
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
     // 受信箱・OS の通知のログイン切れの行（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のそのカードを開く

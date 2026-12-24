@@ -23,7 +23,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
-  onBrowserDestination = () => {}, commentScopes = null,
+  onBrowserDestination = () => {}, commentScopes = null, pageHost = () => false,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -94,9 +94,10 @@ export function mountConversationSideTools({
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
-  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
-  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
-  const pagesFor = id => !isOtherHost(hostOfSession(id));
+  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす。
+  // 同じ PC の WSL（pageHost）は、この画面のサーバーが WSL のサーバーへ中継するので、手元と同じに開く（core/wsl-page-forward.mjs）
+  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id), pageHost);
+  const pagesFor = id => !isOtherHost(hostOfSession(id)) || pageHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
   const browserActive = id => !signal.aborted && (child?.sessionId ?? visibleSession()) === id;
 
@@ -394,12 +395,25 @@ export function mountConversationSideTools({
     if (owner && browserActive(owner)) void openBrowser(owner).catch(fail);
   }
 
+  /**
+   * 会話の詳細のパネルの操作を、開いている会話のホストへ宛てる。会話を持たない問い合わせ（設定・スキルの選び方・フック・MCP の
+   * ログイン）も、ほかのホスト（手元と同じに扱う WSL）の会話ならそのホストへ送る（手元の Windows の設定を読み書きしない）
+   */
+  function hostContextOperations() {
+    const withHost = (args = {}) => {
+      const host = hostOfSession(currentSession());
+      return isOtherHost(host) ? { ...args, hostId: host } : args;
+    };
+    return Object.fromEntries(Object.entries(operations.context).map(([name, fn]) => [name,
+      name === 'hookRequest' ? (command, args) => fn(command, withHost(args)) : args => fn(withHost(args))]));
+  }
+
   async function openContextPanel(anchor) {
     if (!contextOptions || signal.aborted) return;
     const generation = revision;
     contextLoad ??= import('../../session-context.mjs').then(({ setupSessionContext }) => {
       if (signal.aborted) return null;
-      contextPanel = setupSessionContext({ ...contextOptions, operations: operations.context, preview, signal });
+      contextPanel = setupSessionContext({ ...contextOptions, operations: hostContextOperations(), preview, signal });
       return contextPanel;
     }).catch(error => { contextLoad = null; throw error; });
     const panel = await contextLoad;

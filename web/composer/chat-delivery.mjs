@@ -173,7 +173,8 @@ export function createChatDelivery(ports) {
     const { sessionId, settings } = request;
     // ほかのホストの会話: 押した時の設定がそのホストで使えるか、毎回そのホストの一覧で確かめる（手元の一覧で選んだものを送らない）
     const host = ports.hostOfSession?.(sessionId) ?? ownHostIdOrNull();
-    if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
+    // エージェントを選ぶ前に送った（止まっていたクラウド・WSL を送るときに起こした）ときは、設定を添えず、そのホストの既定で送る
+    if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : undefined;
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
     const available = (id) => Boolean(id && backends.some(backend => backend.id === id));

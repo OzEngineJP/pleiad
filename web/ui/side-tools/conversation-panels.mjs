@@ -41,6 +41,8 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  /** 会話の行。手元の一覧 → WSL などほかのホストの行（client-wire/hosts.mjs の app.sessionRow） */
+  const sessionRow = id => (id ? state.sessions.find(session => session.id === id) ?? dependencies.sessionRow?.(id) ?? null : null);
   const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
   const hostOfSession = id => {
@@ -52,10 +54,11 @@ export function createConversationPanels(dependencies) {
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
     visibleSession,
-    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
+    workingDirectory: id => (id && id !== state.current ? sessionRow(id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
-    knownSession: id => state.sessions.some(session => session.id === id),
+    // WSL の会話も（取り込みを頼む先・頼んだ会話が WSL にある）
+    knownSession: id => Boolean(sessionRow(id)),
     useFile: (file, id, element) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
       if (!attachHostFiles([file])) return false;
@@ -65,6 +68,8 @@ export function createConversationPanels(dependencies) {
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
     hostOfSession,
+    // 同じ PC の WSL の会話のページは、この画面のサーバーが中継して開く
+    pageHost: hostId => Boolean(dependencies.fullAccessHost?.(hostId)),
     getCapabilities: id => {
       const hostId = hostOfSession(id);
       const host = hostOrOwnOrNull(hostId);
@@ -87,7 +92,7 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      session: () => state.sessions.find(s => s.id === state.current) ?? dependencies.fullAccessRow?.() ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
@@ -272,16 +277,21 @@ export function createConversationPanels(dependencies) {
    * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
    */
   function openContextPage(target) {
+    // 手元と同じに扱うホスト（WSL）の会話: 設定するホストをそのホストにしてから開く（設定の左の列の上の切り替えと同じ）
+    const host = hostOrOwnOrNull(dependencies.currentHostId?.());
+    const wsl = host && !isOwnHost(host) && dependencies.fullAccessHost?.(host) ? host : '';
     // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
     // その PC の画面を開く口（設定 › リモートの「開く」）へ案内する
     if (remoteContextHost()) return openRemoteSettings();
     const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
-    return dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
+    const open = () => dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
+    return Promise.resolve(dependencies.chooseSettingsHost?.(wsl)).then(open);
   }
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {
     const hostId = hostOrOwnOrNull(dependencies.currentHostId?.());
-    if (!hostId || isOwnHost(hostId)) return null;
+    // 手元と同じに扱うホスト（WSL）は、スキル・フック・MCP のログインなどをこのパネルからそのホストへ書ける（panel.mjs がホストを添える）
+    if (!hostId || isOwnHost(hostId) || dependencies.fullAccessHost?.(hostId)) return null;
     return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
   }
   function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote'); }
@@ -297,7 +307,8 @@ export function createConversationPanels(dependencies) {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
     // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
-    const listed = state.sessions.some(x => x.id === state.current);
+    // 手元と同じに扱うホスト（WSL）の会話は、脇のそのホストの行に載っていれば出す
+    const listed = state.sessions.some(x => x.id === state.current) || Boolean(state.current && dependencies.fullAccessListed?.(state.current));
     updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 
@@ -559,7 +570,7 @@ export function createConversationPanels(dependencies) {
       // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
       ask: async (row) => {
         if (!row.mergeSessionId) return null;
-        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        const title = sessionRow(row.mergeSessionId)?.title ?? '';
         const messageId = randomId();
         await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
         return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };

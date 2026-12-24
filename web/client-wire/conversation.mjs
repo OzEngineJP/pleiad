@@ -5,6 +5,8 @@ import { createHistoryBoundaries } from '../history/boundaries.mjs';
 import { createHistoryNavigation } from '../history/navigation.mjs';
 import { createAbortConfirmation, mountResumeStrip } from '../generated/react.mjs';
 import { createClientWorkStatus } from '../work-status.mjs';
+import { createWslHostList } from '../wsl-hosts.mjs';
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
 import { createSessionAccess, createSessionStore } from '../session-store.mjs';
 import { createClientAgents } from '../client-agents.mjs';
@@ -12,6 +14,7 @@ import { createHostAgents } from '../host-agents.mjs';
 import { createConversationRepository } from '../repository-status.mjs';
 import { createConversationCompaction } from '../ui/side-tools/conversation-context.mjs';
 import { app } from '../client-app.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 import { agentLogo } from '../side.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
@@ -38,6 +41,7 @@ export function wireConversation() {
   app.sessionAccess = createSessionAccess(app.uiStore, app.sessionStore);
   app.agents = createClientAgents({
     sessions: app.sessionAccess.sessions, currentId: app.sessionAccess.currentId, getDefaultBackend: () => app.state.backendId,
+    sessionRow: id => app.sessionRow?.(id),
     fetchBackends: () => app.conversationRequests.backends(), beforeBrands: () => app.renameHandoffCards(),
     onBackends(backends) {
       app.state.backendId = backends.some(b => b.id === app.state.prefs.backend)
@@ -125,6 +129,8 @@ export function wireConversation() {
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
     conversationOnly: () => app.runtime.conversationOnly,
+    sessionRow: id => app.sessionRow?.(id),
+    hostId: () => { const host = app.mainHostId?.(); return host && !isOwnHost(host) ? host : null; },
   });
   ({ repository: app.repository, refreshGit: app.refreshGit, refreshWorktree: app.refreshWorktree, worktreeTurnsChanged: app.worktreeTurnsChanged, worktreeLineMode: app.worktreeLineMode,
     worktreeBusyPlan: app.worktreeBusyPlan, worktreeCheckState: app.worktreeCheckState,
@@ -132,6 +138,7 @@ export function wireConversation() {
 
   // 中断と再開・作業の状態（web/interrupt.mjs・web/work-status.mjs）。下の履歴・承認の部品が値で受けるので、その前に作る
   app.interrupt = createClientInterrupt({
+    sessionRow: id => app.sessionRow?.(id),
     get bg() { return app.bg; },
     get $() { return app.$; },
     accountLabel: app.accountLabel,
@@ -173,7 +180,12 @@ export function wireConversation() {
     paintInterruptLine: app.paintInterruptLine, syncResume: app.syncResume, resumeSession: app.resumeSession, syncWorkResume: app.syncWorkResume,
     syncResumeStrip: app.syncResumeStrip, isRunningHere: app.isRunningHere, stoppingHere: app.stoppingHere, syncStopAndResume: app.syncStopAndResume,
   } = app.interrupt);
+  // WSL のディストロ（Windows のデスクトップ版の本体の窓だけ）。running のホストの一覧に足す（web/wsl-hosts.mjs）
+  app.wslHosts = createWslHostList({ bridge: remoteBridge(window) ? null : desktopBridge(window)?.wsl ?? null,
+    // 起動の段階・失敗が変わったら、作業場所のチップとフォルダーの欄（wslWait）も描き直す
+    onChange: () => { app.status?.refreshExtraHosts?.(); app.syncWslNotice?.(); app.controls?.paint?.(); app.clientSettings?.publishSettingsHosts?.(); } });
   app.status = createClientWorkStatus({
+    extraHosts: () => app.wslHosts.hosts(),
     get $() { return app.$; },
     get activity() { return app.activity; },
     get belongsHere() { return app.belongsHere; },
@@ -226,8 +238,13 @@ export function wireConversation() {
     get userMsg() { return app.userMsg; }, get userRaw() { return app.userRaw; }, voiceDelivery: app.voiceDelivery,
   }));
 
+  /** 開いている会話のホストのエージェントの能力（ほかのホストの会話は、そのホストの一覧から。手元の一覧に無いエージェントでも圧縮できる） */
+  app.currentCapsOf = bid => {
+    const host = app.hostRouter?.currentHostId;
+    return host && !isOwnHost(host) && app.hostAgents ? app.hostAgents.capsOn(host, bid) : app.capsOf(bid);
+  };
   app.conversationCompaction = createConversationCompaction({
-    state: app.state, capsOf: app.capsOf, selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
+    state: app.state, capsOf: bid => app.currentCapsOf(bid), selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
     get narrowView() { return app.narrowView; }, paintMoreEntry: app.paintMoreEntry, historyActions: app.historyActions, select: app.select, sys: (...args) => app.sys(...args),
     get onboarding() { return app.onboarding; },
   });

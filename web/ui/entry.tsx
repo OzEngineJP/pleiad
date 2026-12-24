@@ -127,7 +127,9 @@ import { createSidebarViewport as configureSidebarViewport } from './SidebarView
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
-import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
+import type { FrameArea, FrameState, SettingsEntry, SettingsHostChoice, Translate } from './frame/types';
+import { settingsPages } from '../frame-settings.mjs';
+import { setScopeHostLabel } from './patterns/scope-label';
 import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
@@ -898,8 +900,15 @@ export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 /** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 
-export function registerDesktopSettings(sources: DesktopSettingsSources) {
-  for (const entry of desktopSettingsEntries(sources, t)) registerAppSetting(entry);
+/**
+ * only: 渡した口の項目だけを出す（ほかのホストの設定）。固定の行のうち口の無い項目は、隠した項目として登録して左の列から外す
+ */
+export function registerDesktopSettings(sources: DesktopSettingsSources, { only = false }: { only?: boolean } = {}) {
+  const entries = desktopSettingsEntries(sources, t);
+  if (only) for (const [id, , , key] of settingsPages) if (!entries.some(entry => entry.id === id)) {
+    entries.push({ id, group: 'application', get label() { return t(key); }, visible: false });
+  }
+  const removers = entries.map(entry => registerAppSetting(entry));
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;
@@ -917,6 +926,7 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     store.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } })));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => {
+    for (const remove of removers) remove();
     if (stopSharing) stopSharing();
     store?.setState(({ frame }) => ({
       frame: {
@@ -926,6 +936,13 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
       },
     }));
   };
+}
+
+/** 設定を書く先のホストの切り替え（左の列の上）。undefined で外す */
+export function setSettingsHost(choice: SettingsHostChoice | undefined) {
+  // 範囲の「この PC」は、選んだホストの名前で呼ぶ（帯・出どころの注記・戻す先）
+  setScopeHostLabel(choice?.current ? choice.hosts.find(host => host.id === choice.current)?.name ?? '' : '');
+  applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settingsHost: choice } }));
 }
 
 /**

@@ -17,10 +17,10 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
   let gitSessionId = null;
 
   async function refreshGit({ force = false } = {}) {
-    const { sessionId, cwd, session } = selection();
+    const { sessionId, cwd, session, hostId } = selection();
     if (embeddedNow() || !cwd) return;
     const reserved = Boolean(session?.cwd && cwd !== session.cwd);
-    const key = JSON.stringify([sessionId, cwd, reserved]);
+    const key = JSON.stringify([sessionId, cwd, reserved, hostId ?? '']);
     if (!force && gitKey === key) return;
     const previousScope = git.scope;
     const switched = Boolean(gitSessionId && sessionId && gitSessionId !== sessionId);
@@ -28,7 +28,9 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
     if (previousScope !== git.scope || switched) gitChanged({ reset: true });
     gitKey = key;
     gitSessionId = sessionId;
-    const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd } : { sessionId }, { cwd, fresh: force })
+    // 会話を持たない確かめ（新しい会話・予約した次の cwd）は、そのフォルダーのあるホストへ（WSL のパスを手元に聞かない）
+    const at = hostId ? { hostId } : {};
+    const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd, ...at } : { sessionId }, { cwd, fresh: force })
       .then(response => ({ ok: true, data: response?.git ?? null }), () => ({ ok: false }));
     const current = selection();
     if (sessionId !== current.sessionId || cwd !== current.cwd || !settleAux(git, ticket, result)) return;
@@ -37,16 +39,16 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
   }
 
   async function refreshWorktree() {
-    const { sessionId, cwd, backend, mode } = selection();
+    const { sessionId, cwd, backend, mode, hostId } = selection();
     const owner = sessionId ?? '';
     if (!cwd || embeddedNow()) {
       clearAux(worktree, owner);
       worktreeChanged();
       return;
     }
-    const ticket = beginAux(worktree, { scope: JSON.stringify([cwd, backend, mode]), owner });
+    const ticket = beginAux(worktree, { scope: JSON.stringify([cwd, backend, mode, hostId ?? '']), owner });
     worktreeChanged();
-    const result = await sessionStore.worktree({ ...(sessionId ? { sessionId } : {}), cwd, backend, mode })
+    const result = await sessionStore.worktree({ ...(sessionId ? { sessionId } : hostId ? { hostId } : {}), cwd, backend, mode })
       .then(response => response === undefined ? null : { ok: true, data: response?.git ? response : null }, () => ({ ok: false }));
     if (result && selection().sessionId === sessionId && settleAux(worktree, ticket, result)) worktreeChanged();
   }
@@ -113,9 +115,12 @@ export function createConversationRepository(dependencies) {
     sessionStore, embedded: conversationOnly,
     selection() {
       const sessionId = state.current;
-      const session = state.sessions.find(row => row.id === sessionId);
+      // WSL の会話の行は手元の一覧に無い（予約した次の cwd を見落とさないよう、そのホストの行から引く）
+      const session = state.sessions.find(row => row.id === sessionId) ?? dependencies.sessionRow?.(sessionId) ?? undefined;
+      // 確かめを送るホスト。手元なら null（この画面を配ったホスト）
+      const host = dependencies.hostId?.() ?? null;
       return {
-        sessionId, session, cwd: state.cwd, mode: state.mode,
+        sessionId, session, cwd: state.cwd, mode: state.mode, hostId: host,
         backend: state.shownBackend ?? session?.backend ?? state.backendId ?? null,
         running: Boolean(sessionId && (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId)),
       };

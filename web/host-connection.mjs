@@ -139,9 +139,10 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  * @param {{ create: (hostId: string) => object | null } | null} [o.desktop] デスクトップの端末内プロキシの口を作る橋
  * @param {(hostId: string, connection: object) => void | null} [o.onOpen] 口が開いたときの通知
  * @param {(hostId: string) => boolean} [o.isCloudHost] デスクトップの口のホストがクラウドか（main の一覧の印）
+ * @param {(hostId: string) => boolean} [o.isWslHost] デスクトップの口のホストが WSL のディストロか（web/wsl-hosts.mjs）。止まっていれば送るときに起こす
  * @param {typeof fetch} [o.fetch] 手元の HTTP 取得に使う fetch
  */
-export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
+export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, isWslHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
@@ -267,6 +268,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (kind === 'desktop') return Boolean(isCloudHost?.(hostId));
         return false;
       },
+      /** この口が WSL のディストロか（止まっていれば、送るときに起こして待つ。止まったまま読む口は無い） */
+      get wsl() { return kind === 'desktop' && Boolean(isWslHost?.(hostId)); },
+      /** 止まっていれば送るときに起こせる口か（クラウドと WSL） */
+      get wakeable() { return this.cloud === true || this.wsl === true; },
       get capabilities() { return capabilities; },
       /** state が approval-required で、PC の許可を待っている間の確認コード（まだ頼んでいない・コードが無ければ null） */
       get approvalCode() { return state === 'approval-required' ? approvalCode : null; },
@@ -329,7 +334,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         });
       },
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
+      /** cloud-stopped のときだけ。クラウド・WSL のホストを起こす（送る前に呼ぶ） */
       /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま）なら false */
       async wake() {
         if (state !== 'cloud-stopped') return undefined;

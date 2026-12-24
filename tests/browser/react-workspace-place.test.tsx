@@ -54,6 +54,16 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.cwd.up': '上へ',
     'composer.cwd.drive': 'ドライブ',
     'composer.cwd.unset': '未設定',
+    'app.hostNotice.wslStarting.title': '{{host}} を起動しています',
+    'app.hostNotice.wslCopying.title': '{{host}} を準備しています · 初回は数分かかります',
+    'app.hostNotice.wslStartFailed.title': '{{host}} の Pleiad が起動しませんでした',
+    'app.hostNotice.wslStartFailed.body': 'もう一度起動してください。',
+    'app.hostNotice.wslStartFailed.action': 'もう一度',
+    'app.hostNotice.wslNoNode.title': '{{host}} に Node.js 22.16 以上が見つかりません',
+    'app.hostNotice.wslNoNode.body': 'Node.js を入れてください。',
+    'app.hostNotice.wslNoNode.action': 'もう一度起動する',
+    'composer.place.wslStoppedNote': '{{host}} は停止しています',
+    'composer.place.wslStart': '起動',
   }[key]?.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name] ?? '')) ?? key),
 }));
 
@@ -151,6 +161,54 @@ test('a host without a connection shows a notice instead of the folder field', (
   const { pop } = mount({ place: place({ folderUnavailable: true }) });
   expect(screen.getByText('このホストのフォルダーは、ここからはまだ選べません')).toBeTruthy();
   expect(pop.querySelector('.cpath')).toBeNull();
+});
+
+test('a WSL host that is starting shows the wait in the folder section instead of the folder field', () => {
+  const { pop } = mount({ cwd: '', place: place({ hostKind: 'wsl', host: 'Ubuntu', folderUnavailable: true, wslWait: { kind: 'copying', host: 'Ubuntu' } }) });
+  expect(screen.getByRole('status').textContent).toContain('Ubuntu を準備しています · 初回は数分かかります');
+  expect(pop.querySelector('.cpath')).toBeNull();
+  expect(screen.queryByText(/ここからはまだ選べません/)).toBeNull();
+});
+
+test('a WSL host that failed to start offers to try again in the folder section', () => {
+  const wakeMain = vi.fn();
+  mount({ cwd: '', place: place({ hostKind: 'wsl', host: 'Ubuntu', folderUnavailable: true, wslWait: { kind: 'failed', host: 'Ubuntu' } }) }, { wakeMain });
+  expect(screen.getByRole('alert').textContent).toContain('Ubuntu の Pleiad が起動しませんでした');
+  fireEvent.click(screen.getByRole('button', { name: 'もう一度' }));
+  expect(wakeMain).toHaveBeenCalledTimes(1);
+});
+
+test('a stopped WSL host offers a start button', () => {
+  const wakeMain = vi.fn();
+  mount({ cwd: '', place: place({ hostKind: 'wsl', host: 'Ubuntu', folderUnavailable: true, wslWait: { kind: 'stopped', host: 'Ubuntu' } }) }, { wakeMain });
+  expect(screen.getByText('Ubuntu は停止しています')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '起動' }));
+  expect(wakeMain).toHaveBeenCalledTimes(1);
+});
+
+test('a running WSL host with no folder lists the folders in its home right away', async () => {
+  const { listFolders } = mount({ cwd: '', place: place({ hostKind: 'wsl', host: 'Ubuntu', mainHostId: 'mac' }) });
+  await waitFor(() => expect(listFolders).toHaveBeenCalledWith(''));
+});
+
+test('choosing a WSL distro as the main host closes the host list and goes back to the folder section', () => {
+  const mainHost = vi.fn();
+  const hosts = [...hostRows, { id: 'ubuntu', name: 'Ubuntu', status: 'WSL · 停止中', available: true, permitted: true, kind: 'wsl' }];
+  const { pop } = mount({ cwd: '', place: place({ hosts }) }, { mainHost });
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Ubuntu をメインのホストにする' }));
+  expect(mainHost).toHaveBeenCalledWith('ubuntu');
+  expect(screen.queryByRole('button', { name: 'ホストの一覧を閉じる' })).toBeNull();
+  expect(pop.querySelector('.host-picker')).toBeTruthy();
+  // フォーカスは面の外へ落とさず、ホストの 1 行へ戻す（Esc が面に届く）
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+});
+
+test('choosing a non-WSL main host keeps the host list open', () => {
+  mount({}, { mainHost: vi.fn() });
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  fireEvent.click(screen.getByRole('radio', { name: 'MacBook をメインのホストにする' }));
+  expect(screen.getByRole('button', { name: 'ホストの一覧を閉じる' })).toBeTruthy();
 });
 
 test('a pop without a host connection (thread and work composers) is only the folder section', () => {

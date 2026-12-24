@@ -120,6 +120,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     './panel-window.cjs': load('./panel-window.cjs'),
     './preview-windows.cjs': { createPreviewWindows: () => ({ attach() {}, start() {}, mainFocused() {}, mainHidden() {}, mainShown() {}, reconnect() {}, closeAll() {} }) },
     './remote-windows.cjs': { createRemoteWindows: options => ({ attach: () => { calls.remote = options; }, attachWorker: bridge, handleArgv: () => false }) },
+    './wsl-connections.cjs': { createWslProvider: () => ({ use() {}, owns: () => false }), attachWslHosts: options => { calls.wsl = options; return Promise.resolve(null); } },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async options => { calls.partitionCleanup = options; return { state: 'done', attempts: 1 }; } },
     './computer/service.cjs': { attachComputerService: (worker, options) => { calls.service = { worker, ...options }; return { escape: data => { calls.escaped = data; } }; }, withPerMonitorDpi: win32 => win32 },
     './computer/win32.cjs': { loadWin32: () => { throw Object.assign(new Error('not windows'), { reason: 'platform' }); } },

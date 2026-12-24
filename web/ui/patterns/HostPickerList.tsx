@@ -24,6 +24,8 @@ export type HostPickerItem = {
   ownerName?: string;
   /** 選んだあとの経過（接続中・許可待ち・失敗の理由）。行の下に折り返して出し、読み上げる。 */
   note?: string;
+  /** WSL のディストロ（名前の前にターミナルの印を付ける）。 */
+  kind?: 'wsl';
 };
 
 export type HostPickerListProps = {
@@ -55,6 +57,14 @@ function MonitorIcon() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2" />
     <path d="M6 14h4M8 11v3" />
+  </svg>;
+}
+
+/** WSL のディストロの印（ターミナル）。 */
+export function TerminalIcon() {
+  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="1.75" y="2.5" width="12.5" height="11" rx="1.2" />
+    <path d="M4.5 6.5 6.5 8l-2 1.5M8.5 10h3" />
   </svg>;
 }
 
@@ -143,7 +153,7 @@ export function HostPickerList({
     return <div className={className ? `host-picker plist ${className}` : 'host-picker plist'}>
       <Button ref={summaryRef} className="prow host-picker-summary" aria-expanded={false}
         onClick={() => setOpen(true)}>
-        <span className="ic"><MonitorIcon /></span>
+        <span className="ic">{mainHost?.kind === 'wsl' ? <TerminalIcon /> : <MonitorIcon />}</span>
         <span className="lb">{t('pattern.hostPicker.host')}</span>
         <span className="val">
           <span className="nm">{mainHost?.name ?? ''}</span>
@@ -181,11 +191,14 @@ export function HostPickerList({
           const caption = <>
             <span className="tick" aria-hidden="true">{isMain ? '✓' : ''}</span>
             <span className="cbody">
-              <span className="main">{item.name}</span>
+              <span className="main">{item.kind === 'wsl' && <span className="host-picker-kind"><TerminalIcon /></span>}{item.name}</span>
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
                 {item.ownerName
                   ? (!permitted || !available) && item.status ? `${item.ownerName} · ${item.status}` : item.ownerName
-                  : item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
+                  : item.state === 'connecting'
+                    // WSL は起こしている段階（起動中・準備中）を印と並べて出す。ほかの接続中は印だけ
+                    ? item.kind === 'wsl' ? <span className="host-picker-waking"><RunningMark />{item.status}</span> : <RunningMark title={item.status} />
+                    : item.status}
               </span>
               {item.note && <span className="sub host-picker-pending" role="status">{item.note}</span>}
             </span>
@@ -209,6 +222,8 @@ export function HostPickerList({
                   onChange={() => {
                     onSelectMain?.(item.id);
                     if (childSet.has(item.id)) onToggleChildHost?.(item.id, false);
+                    // WSL のディストロは選ぶと起動する。一覧を閉じて 1 行（フォーカスもそこ）へ戻し、下のフォルダーの欄で起動の待ちとフォルダーを見せる
+                    if (item.kind === 'wsl') setOpen(false, true);
                   }} />
                 {caption}
               </label>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { SettingRow } from '../../patterns/SettingRow';
+import { scopeHostLabel, scopeLabel } from '../../patterns/scope-label';
 import type { Translate } from '../types';
 
 type Agent = { id: string; label: string; shellDefault?: string; capabilities?: { nativeShellOff?: boolean } };
@@ -12,7 +13,7 @@ export interface ShellToolSource {
 }
 
 /**
- * 設定 › エージェント › 接続先 › シェルの実行方法。この PC だけの設定なので、範囲の帯は使わず（常にこの PC の層を読み書きする）、
+ * 設定 › エージェント › 接続先 › シェルの実行方法。開いているホスト（この PC か WSL）だけの設定なので、範囲の帯は使わず（常にこの PC の層を読み書きする）、
  * エージェントのシェルを切って pleiad_shell だけを使うかを、切れるエージェントごとに選ぶ
  */
 export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: Translate }) {
@@ -45,13 +46,14 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
   }
   return <section className="shell-tool-settings" aria-labelledby="shellToolTitle">
     <h4 id="shellToolTitle" className="auto-compaction-sub">{t('settings.shell.title')}</h4>
-    <p className="mp-note">{t('settings.shell.hostNote')}</p>
+    {/* ほかのホスト（同じ PC の WSL）の設定を開いている間は、そのホストの名前で呼ぶ */}
+    <p className="mp-note">{scopeHostLabel() ? t('settings.shell.otherHostNote', { host: scopeHostLabel() }) : t('settings.shell.hostNote')}</p>
     {agents.map(agent => {
       const own = stored?.[agent.id];
       const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
       return <SettingRow key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
         description={t('settings.shell.description')}
-        source={own ? { kind: 'local', scopeName: t('pattern.scope.host') } : { kind: 'default' }}
+        source={own ? { kind: 'local', scopeName: scopeLabel('host') } : { kind: 'default' }}
         toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
           onChange: () => void choose(agent, !pleiadOnly) }} />;
     })}

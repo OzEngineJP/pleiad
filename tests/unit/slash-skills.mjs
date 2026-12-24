@@ -586,6 +586,29 @@ export default async function (t) {
     streams.length = 0; live.length = 0; void sw;
   }
 
+  // 読む先（ホスト）が替われば、同じ作業ディレクトリでも読み直す（WSL の会話はそのホストのスキル）
+  {
+    let at = "";
+    const calls = [];
+    const input = el("textarea"); input.value = "";
+    input.setSelectionRange = (a, b) => { input.selectionStart = a; input.selectionEnd = b; };
+    const list3 = el("ul", "clist"); list3.hidden = true;
+    const s3 = setupSlashSkills({ input, list: list3, hint: el("div"), cwd: () => "/home/u/proj", scope: () => at, timing: TIMING, clock: vclock, compact: false,
+      load: (cwd) => { calls.push({ cwd, at }); return Promise.resolve([sk(`k${calls.length}`)]); } });
+    input.value = "/"; input.setSelectionRange(1, 1); input.dispatchEvent({ type: "input" });
+    await wait(10);
+    s3.close();
+    input.value = "/"; input.setSelectionRange(1, 1); input.dispatchEvent({ type: "input" });
+    await wait(10);
+    t.ok("同じ読む先なら、取ってすぐは使い回す", calls.length === 1, `${calls.length}`);
+    s3.close();
+    at = "wsl-host";
+    input.value = "/"; input.setSelectionRange(1, 1); input.dispatchEvent({ type: "input" });
+    await wait(10);
+    t.ok("読む先が替われば、同じ作業ディレクトリでも読み直す", calls.length === 2 && calls[1].at === "wsl-host", `${calls.length}`);
+    s3.destroy();
+  }
+
   // 読み込みが途中で失敗: 届いた分は残し、失敗を伝える
   const bad = mount({ compact: false, timing: TIMING, raw: () => ({ async *[Symbol.asyncIterator]() { yield { from: 0, skills: [sk("kept")], read: 1, total: 2, done: false }; throw new Error("x"); } }) });
   bad.type("/");

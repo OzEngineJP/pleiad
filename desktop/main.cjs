@@ -801,11 +801,22 @@ async function boot() {
   require('./call-window.cjs').attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust,
     file: path.join(app.getPath('userData'), 'call-window.json') });
   const callShare = createCallShare({ ipcMain, desktopCapturer });
-  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
+  // WSL ホスト: WSL のディストロを本体の窓のホストの 1 つとして出す（docs/specs/desktop.md。Windows だけ。desktop/wsl-connections.cjs）
+  const wslProvider = process.platform === 'win32' ? require('./wsl-connections.cjs').createWslProvider() : null;
+  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust, wsl: wslProvider,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
+  if (wslProvider) {
+    // 起きている WSL のサーバーの口は、この PC のサーバーへも渡す（右の欄のページの中継。core/wsl-page-forward.mjs）。サーバーが立ち直したら渡し直す
+    let wslTargets = [];
+    const sendWslTargets = () => { try { worker?.postMessage({ type: 'wsl-page-targets', targets: wslTargets }); } catch { /* サーバーが居ない間は ready で渡し直す */ } };
+    messages.on('message', message => { if (message?.type === 'ready' && wslTargets.length) sendWslTargets(); });
+    require('./wsl-connections.cjs').attachWslHosts({ app, ipcMain, trust, safeStorage: secretStorage, provider: wslProvider, desktopLog, log,
+      notify: () => { if (window && !window.isDestroyed()) window.webContents.send('pleiad:wsl-hosts-changed'); },
+      onTargets: list => { wslTargets = list; sendWslTargets(); } });
+  }
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
   // プレビューの OS の窓（desktop/preview-windows.cjs）。window.open は親を止めるので使わず、主の窓からの window.open は外のブラウザーへ
   window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });

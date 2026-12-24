@@ -213,7 +213,16 @@ function candidateRowsFor(id, { env, platform, home, storeQuery = undefined }) {
     seenDirs.add(key);
     for (const file of executableFilesIn(dir, cli.exe, platform)) rows.push({ path: file, source });
   }
-  return dedupeExecutables(cli.excludeCandidate ? rows.filter((row) => !cli.excludeCandidate(row.path)) : rows, platform);
+  const own = rows.filter((row) => !windowsDriveInWsl(row.path, env, platform));
+  return dedupeExecutables(cli.excludeCandidate ? own.filter((row) => !cli.excludeCandidate(row.path)) : own, platform);
+}
+
+/**
+ * WSL の中で、Windows のドライブ（/mnt/c/…）にある CLI か。WSL は Windows の PATH を後ろに足すので、Windows に入れた npm の CLI
+ * （Linux の Node では動かない・Windows 用の本体しか持たない）が候補に混ざる。WSL のサーバーは WSL に入れた CLI だけを使う
+ */
+export function windowsDriveInWsl(file, env, platform) {
+  return platform === 'linux' && Boolean(env?.WSL_DISTRO_NAME || env?.WSL_INTEROP) && /^\/mnt\/[a-z]\//i.test(String(file));
 }
 
 export function cliCandidatePaths(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), storeQuery = undefined } = {}) {

@@ -466,6 +466,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   const frameApi = {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
+    /** 今の行き先（設定するホストを替えたとき、開いている項目がそのホストに無いかを見る） */
+    currentRoute: () => frame().route,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
     async openPlusBrowserSettings(section, kind, tenantId) {

@@ -6,7 +6,7 @@ import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
-import { hostOrOwn } from '../host-ref.mjs';
+import { hostOrOwn, isOwnHost } from '../host-ref.mjs';
 
 export function createChatAttachments(ports) {
   let folderUpload, currentAttachSources;
@@ -19,6 +19,12 @@ export function createChatAttachments(ports) {
     ports.draft.cwdHost = hostOrOwn(ports.mainHostId?.());
     ports.controls.paint();
     ports.adoptEfforts().catch(() => {});
+  }
+
+  /** 「ホストから」の面が読むホスト。手元なら空（この画面を配ったホスト）。WSL などほかのホストの会話・下書きはそのホスト */
+  function attachHostId() {
+    const host = ports.mainHostId?.();
+    return host && !isOwnHost(host) ? host : '';
   }
 
   /** 添付のボタンの読み上げと title（いつもメニューを開く。開いている間は + が × に回る。style.css の .attach-plus） */
@@ -102,8 +108,10 @@ export function createChatAttachments(ports) {
     // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す。
     // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
     ports.attachMenu = setupAttachMenu({
-      button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,
+      button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: () => attachHostId() ? ports.cwdOptionsOn?.(attachHostId()) ?? [] : ports.cwdOptions(),
+      listFiles: (dir) => ports.conversationRequests.attachments.listFiles(dir, attachHostId() ? { hostId: attachHostId() } : {}),
       hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
+      hostKey: attachHostId,
       startDir: () => ports.cwd.trim(),
       attachHost: (files) => { if (attachHostFiles(files)) ports.$("prompt").focus(); },
     });

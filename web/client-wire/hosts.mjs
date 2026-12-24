@@ -6,7 +6,7 @@ import { createHostConnections, resolveConversation } from '../host-connection.m
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
 import { noticeOf } from '../plus-host-link.mjs';
 import { createHostRouter } from '../host-router.mjs';
-import { hostIdOf, noHost, setOwnHostSource } from '../host-ref.mjs';
+import { hostIdOf, isOwnHost, noHost, setOwnHostSource } from '../host-ref.mjs';
 import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { t } from '../i18n.mjs';
@@ -72,9 +72,59 @@ export function wireHosts({ protocolVersion }) {
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
   let noticeHost = null;
+  // 出している案内が WSL の起動の待ち（準備しています・起動しています）か。終われば消す（失敗の案内は、そのホストが動き出せば消す）
+  let wslWaitShown = false;
+  // 起こせなかった WSL（{ hostId, reason }）。案内は、入力欄のメインのホストがそのディストロのときだけ出す（ほかの会話には出さない）
+  let wslFailure = null;
   function clearNotice() {
     if (noticeHost) app.connStatus?.setHostNotice(null);
     noticeHost = null;
+    wslWaitShown = false;
+    wslFailure = null;
+  }
+  /** WSL のディストロを起こしている間は、入力欄の上に「準備しています」「起動しています」を回す（web/wsl-hosts.mjs の一覧が変わるたび） */
+  app.syncWslNotice = () => {
+    const hosts = app.wslHosts?.hosts() ?? {};
+    const busy = Object.entries(hosts).find(([, host]) => host.wslState === 'starting');
+    if (busy) {
+      const [id, host] = busy;
+      noticeHost = id;
+      wslWaitShown = true;
+      app.connStatus?.setHostNotice({ id: host.phase === 'copying' ? 'wslCopying' : 'wslStarting', wait: true, sendable: true, params: { host: host.name } });
+      return;
+    }
+    if (wslWaitShown) { clearNotice(); return; }
+    // 起こしに失敗した案内は、そのホストが動き出したら消す（送り直して起き直ったとき。口の ready でも消えるが、口を開いていなければ残る）
+    if (wslFailure && hosts[wslFailure.hostId]?.wslState === 'running') { clearNotice(); return; }
+    paintWslFailure();
+  };
+  /** 失敗の案内を、入力欄のメインのホストに合わせて出す・隠す（会話・作業場所のホストを替えたとき。web/composer/main-controls.mjs） */
+  function paintWslFailure() {
+    if (!wslFailure) return;
+    const { hostId, reason } = wslFailure;
+    const here = app.mainHostId?.() === hostId;
+    if (!here) {
+      if (noticeHost === hostId) { app.connStatus?.setHostNotice(null); noticeHost = null; }
+      return;
+    }
+    if (noticeHost === hostId) return;
+    const name = app.wslHosts?.hosts()?.[hostId]?.name ?? '';
+    noticeHost = hostId;
+    app.connStatus?.setHostNotice({ id: reason === 'wsl-no-node' ? 'wslNoNode' : 'wslStartFailed', action: 'start', sendable: true, params: { host: name }, run: () => {
+      clearNotice();
+      void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+    } });
+  }
+  /**
+   * WSL を起こせなかった案内（もう一度起こすボタンつき）。送信は止めない（sendable）: 送れば WSL をもう一度起こし（web/host-router.mjs の settleForSend）、
+   * ほかのホスト（この PC など）の会話へ移っても、この案内のせいで送れなくならない
+   */
+  function wslFailureNotice(hostId, reason) {
+    if (noticeHost && noticeHost !== hostId) { app.connStatus?.setHostNotice(null); noticeHost = null; }
+    else if (noticeHost === hostId && wslFailure?.reason !== reason) noticeHost = null;
+    wslWaitShown = false;
+    wslFailure = { hostId, reason };
+    paintWslFailure();
   }
   if (desktopBridge(window)?.hostConnections) app.resetDesktopHosts = () => {
     clearNotice();
@@ -84,7 +134,10 @@ export function wireHosts({ protocolVersion }) {
   };
   const desktopHostBridge = desktopBridge(window)?.hostConnections ? {
     create: hostId => createDesktopHostConnection(hostId, {
+      // WSL のホストは 127.0.0.1 のポートへ直接つなぐので、ready の hostId で別のサーバーに当たっていないかを確かめる
+      expectHostId: Boolean(app.wslHosts?.has(hostId)),
       onWakeFailure(reason) {
+        if (String(reason).startsWith('wsl-')) { wslFailureNotice(hostId, reason); return; }
         const notice = noticeOf({ state: 'cloud-unavailable', reason });
         if (notice?.action !== 'start') return;
         noticeHost = hostId;
@@ -131,6 +184,7 @@ export function wireHosts({ protocolVersion }) {
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
     isCloudHost,
+    isWslHost: hostId => Boolean(app.wslHosts?.has(hostId)),
     stoppedRead,
     onOpen(hostId, connection) {
       if (connection.kind === 'own' || connection.kind === 'base') return;
@@ -216,6 +270,8 @@ export function wireHosts({ protocolVersion }) {
   /** リモートホストへの口を開き、connecting が落ち着くまで待つ（解決・復元時に呼ぶ）。止まったクラウドは待たない（起こさない） */
   const HOST_POLL_MS = 50;
   const HOST_DIRECTORY_WAIT_MS = 3000;
+  /** 止まった WSL の会話を開くときに、起きるのを待つ上限（過ぎたら開いて、読み込みの失敗を出す） */
+  const WSL_OPEN_WAIT_MS = 120_000;
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
     if (!hostId || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
     const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
@@ -229,8 +285,8 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
-    if (connection.state !== 'connecting') return;
-    await new Promise(resolve => {
+    const settled = limitMs => new Promise(resolve => {
+      if (connection.state !== 'connecting') { resolve(); return; }
       let timer = 0;
       const off = connection.onState(next => {
         if (next === 'connecting') return;
@@ -238,8 +294,23 @@ export function wireHosts({ protocolVersion }) {
         off();
         resolve();
       });
-      timer = setTimeout(() => { off(); resolve(); }, waitMs); // wait: timeout while connecting to remote host
+      timer = setTimeout(() => { off(); resolve(); }, limitMs); // wait: timeout while connecting to remote host
     });
+    // 初めて張る口は connecting から始まり、止まっていれば後から cloud-stopped に落ち着く。先にそこまで待つ
+    // 起こしている途中の WSL（初めは写すので数分かかる）は、起き終わるまで待つ（10 秒で切って「つないでいます…」で開き損ねない）
+    await settled(connection.wsl === true ? Math.max(waitMs, WSL_OPEN_WAIT_MS) : waitMs);
+    // 止まった WSL のディストロの会話は、開くときに起こす（止まったまま読む口が無い。クラウドと違い費用もかからない）。
+    // 起こしている間は入力欄の上に「起動しています」が回る（app.syncWslNotice）。初めは写すので長めに待つ
+    // 起こして失敗したばかり（一覧に失敗が残っている）なら、開くたびに起こし直さない。失敗の案内（［もう一度］つき）を出し直し、やり直しは人が選ぶ
+    const wslFailure = connection.state === 'cloud-stopped' && connection.wsl === true ? app.wslHosts?.hosts()?.[hostId]?.failure : null;
+    if (wslFailure) {
+      wslFailureNotice(hostId, wslFailure === 'no-node' ? 'wsl-no-node' : 'wsl-start-failed');
+      return;
+    }
+    if (connection.state === 'cloud-stopped' && connection.wsl === true) {
+      void connection.wake().catch(() => {});
+      await settled(Math.max(waitMs, WSL_OPEN_WAIT_MS));
+    }
   };
   app.requestHost = app.hostRouter.requestHost;
   // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
@@ -262,6 +333,19 @@ export function wireHosts({ protocolVersion }) {
     get generation() { return app.hostRouter.generationFor(); },
   };
   app.fetchHost = app.hostRouter.fetchForSession;
+  /**
+   * 会話の行。手元の一覧 → ルーターが知っているほかのホスト（WSL など）の、開いて読んだ行か脇の行（hostId 付き）。無ければ null。
+   * 手元の一覧（state.sessions）にはこの PC の会話しか無いので、題・委譲・中断などを会話の行から引く所はこれを使う
+   */
+  app.sessionRow = (id) => {
+    if (!id) return null;
+    const local = app.state.sessions.find(row => row.id === id);
+    if (local) return local;
+    const host = app.hostRouter?.knownHostOfSession(id);
+    if (!host || isOwnHost(host)) return null;
+    const row = app.openRemote?.peek(id, host) ?? app.side?.remoteRow(host, id) ?? null;
+    return row ? { ...row, hostId: host } : null;
+  };
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
@@ -302,6 +386,16 @@ export function onRemoteHostMessage(hostId, m) {
     // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
     // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
     // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    // ただし同じ PC の WSL の使用量は、そのホストの読む口（app.usageSourceOn）へ回す（手元の使用量は上書きしない）
+    // 同じ PC の WSL のログイン・アカウント・接続先・実行ファイルの知らせは、そのホストの設定の部品へ（web/host-setup.mjs）
+    if (app.wslHosts?.has?.(hostId) && app.clientSettings?.hostSettingsEvent?.(hostId, ev)) return;
+    // 同じ PC の WSL で worktree が増えた・消えた: git パネル・worktree の行・委譲のカードを読み直す（手元の知らせと同じ扱い。覚えを捨てて取り直すだけ）
+    if (ev.type === 'worktreesChanged' && app.wslHosts?.has?.(hostId)) return void app.conversationPanels?.worktreeEvent(ev);
+    if (ev.type === 'usageChanged' && app.wslHosts?.has?.(hostId)) {
+      const source = app.usageSourceOn?.(hostId);
+      if (ev.backend) source?.changed(ev.backend).catch(() => {}); else source?.reload();
+      return;
+    }
     const policy = remoteEventPolicy(ev.type);
     if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
     if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;

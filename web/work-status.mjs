@@ -5,6 +5,7 @@ import { localTime } from "./server-clock.mjs";
 // 完了通知（task_notification）が来るので `waitable: true` が付いて数える（core/backends/claude-background.mjs）。
 // 終わりの合図が無い裏のシェル・端末は、数えると印が消えなくなるので数えない。
 import { t } from './i18n.mjs';
+import { mergeWslHosts } from './wsl-hosts.mjs';
 
 export function threadActivity(thread, { runningIds, waitingIds, bgWaiting }) {
   const ids = [...new Set(Object.values(thread.sessions ?? {}).filter(Boolean))];
@@ -174,9 +175,26 @@ export function createClientWorkStatus(dependencies) {
     return changed;
   }
 
+  // 最後に届いた running の remoteHosts（WSL のホストを足す前）。WSL の一覧が変わったら、これに足し直す
+  let runningHosts;
+  /** running の一覧に、サーバーの外で分かるホスト（WSL のディストロ。web/wsl-hosts.mjs）を足す */
+  const withExtraHosts = (hosts) => mergeWslHosts(hosts, dependencies.extraHosts?.());
+
+  /** WSL のホストの一覧が変わった。稼働の一覧は読み直さず、ホストの一覧だけを足し直して描き直す */
+  function refreshExtraHosts() {
+    const remoteHosts = withExtraHosts(runningHosts);
+    dependencies.state.work = { ...dependencies.state.work, ...(remoteHosts ? { remoteHosts } : {}) };
+    if (!remoteHosts) delete dependencies.state.work.remoteHosts;
+    dependencies.hostsChanged?.();
+    dependencies.renderSessions();
+  }
+
   function applyRunning(work) {
     const previous = dependencies.state.work.turns ?? [];
-    dependencies.state.work = work ?? { count: 0, turns: [], subagents: [], background: [] };
+    const next = work ?? { count: 0, turns: [], subagents: [], background: [] };
+    runningHosts = next.remoteHosts;
+    const remoteHosts = withExtraHosts(next.remoteHosts);
+    dependencies.state.work = remoteHosts === next.remoteHosts ? next : { ...next, remoteHosts };
     dependencies.hostsChanged?.();
     dependencies.worktreeTurnsChanged(previous, dependencies.state.work.turns ?? []);
     dependencies.taskIndex.update(dependencies.state.work.tasks);
@@ -233,7 +251,7 @@ export function createClientWorkStatus(dependencies) {
   const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
   return {
-    behindHere, turnStartHere, syncWaitingStatus, applyRunning, applyTodoWaits, applyOpenWaits,
+    behindHere, turnStartHere, syncWaitingStatus, applyRunning, refreshExtraHosts, applyTodoWaits, applyOpenWaits,
     get runningIds() { return (dependencies.currentActivity?.() ?? dependencies.state).runningIds; },
     get waitingIds() { return dependencies.state.waitingIds; },
   };

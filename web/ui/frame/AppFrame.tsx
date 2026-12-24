@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
+import { scopeHostLabel } from '../patterns/scope-label';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
@@ -342,7 +343,9 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
                 bandActions={section.bandActions}
                 // i18n-dynamic: ui:settings.scopeTitle.
                 pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
-                  ? ({ scope }) => <h3 className="settings-heading">{t(`settings.scopeTitle.${scope}`, { name: t(category[1]) })}</h3> : undefined}
+                  ? ({ scope }) => <h3 className="settings-heading">{scope === 'host' && scopeHostLabel()
+                    ? t('settings.scopeTitle.otherHost', { name: t(category[1]), host: scopeHostLabel() })
+                    : t(`settings.scopeTitle.${scope}`, { name: t(category[1]) })}</h3> : undefined}
                 title={heading(false)} icon={icon} heading={heading(true)}>
                 {section.body}
               </ScopedSection>

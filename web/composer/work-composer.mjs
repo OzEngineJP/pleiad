@@ -29,7 +29,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote',
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
- * @param {(cwd: string, backend?: string) => AsyncIterable<object>|Promise<any>} h.slashSkills 「/」の候補（読めたものから順に届くイテレーター。web/slash-skills.mjs）
+ * @param {(cwd: string, backend?: string, options?: { sessionId?: string, current?: () => boolean }) => AsyncIterable<object>|Promise<any>} h.slashSkills 「/」の候補（読めたものから順に届くイテレーター。web/slash-skills.mjs）
  * @param {(sessionId: string, messageId: string) => Promise<any>} h.editQueued
  * @param {{ get: (id: string) => object|undefined, set: (id: string, value: object) => Promise<void> }} h.drafts 会話ごとの下書き（メインと同じ入れ物）
  * @param {object} h.attachHost 添付が使うホスト（operations・whenOnline・openImage・filePreview）
@@ -269,7 +269,9 @@ export function createWorkComposer(h) {
     backend: () => (childId ? h.backendOf?.(childId) ?? '' : ''),
     canCompact: () => false,
     compactNote: () => (childId ? h.compactNote(childId) : ''),
-    load: h.slashSkills,
+    // 子の会話を持つホストのスキルを読む（宛先は会話から決まる。web/host-router.mjs）
+    scope: () => childId ?? '',
+    load: (cwd, backend, options) => h.slashSkills(cwd, backend, { ...options, ...(childId ? { sessionId: childId } : {}) }),
     off: () => c.editor.inCode(),
   });
 
@@ -279,7 +281,7 @@ export function createWorkComposer(h) {
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,
     pickFiles: () => { if (childId) els.fileIn.click(); },
-    recent: () => [], listFiles: h.attachHost.operations.listFiles,
+    recent: () => [], listFiles: (dir) => h.attachHost.operations.listFiles(dir, childId ? { sessionId: childId } : {}),
     hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
     attachHost: (files) => { if (childId) att.attachHost(files); },
   });

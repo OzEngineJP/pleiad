@@ -223,7 +223,10 @@ export function usagePopBounds(chip, column, viewport, titleBottom = 0) {
  * chip / pop で渡し、ポップを置く先（モーダルの最前面の中。body に置くとダイアログの下に隠れる）を host、
  * 吹き出しを収める枠を column で渡して、もう 1 つ作る
  */
-export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
+export function setupHeaderUsage({ $, source: ownSource, mount, managedLifecycle = false, getBackends: ownBackends, accountName: ownAccountName = () => '', onUsageLogin: ownUsageLogin, openSettings: ownOpenSettings, scopeOf = () => null, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
+  // 読む先（ホスト）。手元のほか、scopeOf が答えるホスト（同じ PC の WSL）は、そのホストの使用量・エージェントの一覧を読む。
+  // 切り替えたら前のホストの値を捨てる（エージェントの id が同じでもログインは別）
+  let scopeHost = '', source = ownSource, getBackends = ownBackends, accountName = ownAccountName, onUsageLogin = ownUsageLogin, openSettings = ownOpenSettings;
   const mobile = globalThis.matchMedia?.('(max-width:700px)') ?? { matches: false, addEventListener() {} };
   let sheet = null, anchor = chip;
   // 明細が開いているか。隠す動きの間は pop.hidden がまだ外れているので、開閉の判断は hidden でなくこの値で持つ
@@ -256,8 +259,28 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     if (newGeneration || usable(result?.quota) || !prev || !usable(prev.quota)) data.set(backend, { label: result?.label, quota: result?.quota ?? null, failed: false, held });
     else data.set(backend, { ...prev, failed: true, held });
   }
-  const unsubscribeResult = source.onResult((backend, result) => { take(backend, result); paint(); });
-  const unsubscribeState = source.onState?.(() => paint());
+  let unsubscribeResult = null, unsubscribeState = null;
+  function subscribe() {
+    unsubscribeResult = source.onResult((backend, result) => { take(backend, result); paint(); });
+    unsubscribeState = source.onState?.(() => paint());
+  }
+  subscribe();
+  /** 読む先のホストを替える。答えられないホストなら false（札を隠す） */
+  function useScope(hostId) {
+    if ((hostId || '') === scopeHost) return true;
+    const scope = hostId ? scopeOf(hostId) : null;
+    if (hostId && !scope) return false;
+    if (typeof unsubscribeResult === 'function') unsubscribeResult();
+    if (typeof unsubscribeState === 'function') unsubscribeState();
+    scopeHost = hostId || '';
+    ({ source, getBackends, accountName = () => '', onUsageLogin, openSettings } = scope ?? { source: ownSource, getBackends: ownBackends,
+      accountName: ownAccountName, onUsageLogin: ownUsageLogin, openSettings: ownOpenSettings });
+    data.clear(); refreshedAt.clear();
+    // そのホストで前に読めた値から描く（読み口は値を覚えているが、覚えた値は onResult で届き直さない）
+    for (const { id } of getBackends()) { const last = source.get?.(id); if (last) take(id, last); }
+    subscribe();
+    return true;
+  }
 
   const labelOf = id => data.get(id)?.label ?? getBackends().find(b => b.id === id)?.label ?? id;
   const ids = () => getBackends().map(b => b.id);
@@ -443,7 +466,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         : busy ? '' : t('usage.header.costUnknown');
       view.body({ current: { id: shown.backend, label: 'Pleiad Agent', notes: t('usage.header.thisConversation'),
         meters: [{ label: t('usage.header.credits'), used: credit.percent, percent: percentText(credit.percent), note }], message },
-        accounts: [], agents: [], openSettings: () => { close(); openSettings(); } });
+        accounts: [], agents: [], openSettings: openSettings ? () => { close(); openSettings(); } : undefined });
       return;
     }
     const current = shown.backend ? agentSection(shown.backend, data.get(shown.backend), true) : undefined;
@@ -462,7 +485,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         meters: rows(summaryWindows, row, source.state?.(shown.backend)),
         message: summaryWindows.length ? '' : row.message || t('usage.header.unavailable') });
     }
-    view.body({ current, accounts, agents, openSettings: () => { close(); openSettings(); } });
+    view.body({ current, accounts, agents, openSettings: openSettings ? () => { close(); openSettings(); } : undefined });
     for (const section of body.querySelectorAll('[data-usage-agent]')) {
       const id = section.dataset.usageAgent;
       for (const node of section.querySelectorAll(focusable)) {
@@ -638,7 +661,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         else paint();
         return;
       }
-      if (next.hidden) { shown = { backend: null, account: '', endpoint: '', model: '', hidden: true }; paint(); return; }
+      if (next.hidden || !useScope(next.hostId)) { shown = { backend: null, account: '', endpoint: '', model: '', hidden: true }; paint(); return; }
       shown = { backend: next.backend ?? null, account: next.account ?? '', endpoint: next.endpoint ?? '', model: next.model || next.models?.['']?.resolvesTo || '' };
       if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: true });
       else paint();

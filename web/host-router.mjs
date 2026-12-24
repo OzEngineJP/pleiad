@@ -47,6 +47,8 @@ function makeResponse(reply) {
 // 失敗にする（待ち続けて画面を固めない）。デスクトップ main が受付から 180 秒まで待つ（desktop/remote-hosts.cjs の
 // CLOUD_OPEN_LIMIT_MS）ので、端末が中継へつなぐ 30 秒を足す。wake() の待ちもこの中に数える（足し算にしない）
 export const WAKE_READY_LIMIT_MS = 210_000;
+/** WSL を起こす待ちの上限。初めては WSL へサーバーを写すので、desktop/wsl.cjs の起動の待ち（10 分）と同じだけ待つ */
+export const WSL_WAKE_READY_LIMIT_MS = 10 * 60_000;
 const TIMED_OUT = Symbol('timed-out');
 // 同じ口を待っている送りの数え始め。あとから来た送り・つなぎ直し・画面の切り替えで、上限を足し直さない
 const settleFlights = new WeakMap();
@@ -55,7 +57,7 @@ const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 // 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
 // op（invoke）のうち何を起こすかは、各 op の whenStopped（web/stopped-treatment.mjs）が決める。ここに op の名前の表は持たない
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
-// connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
+// connecting の間に待つのは起こせる口（クラウド・WSL）だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 // ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。宛先（hostId・sessionId）が無ければ、
 // どのホストのものかを推測せず NO_HOST で失敗する（worktree を捨てる・子の取り消し・既読・添付の置き場など）。
@@ -93,12 +95,14 @@ function withinLimit(promise, ms, { setTimer = setTimeout, clearTimer = clearTim
  * 同じ口を待つ送りは、最初の送りの数え始めを共有する（上限を足し直さない）
  */
 export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_MS, setTimer, clearTimer, now = Date.now } = {}) {
-  if (!(connection.state === 'cloud-stopped' || (connection.state === 'connecting' && connection.cloud))) return null;
+  const wakeable = connection.wakeable ?? connection.cloud;
+  if (!(connection.state === 'cloud-stopped' || (connection.state === 'connecting' && wakeable))) return null;
   let flight = settleFlights.get(connection);
   if (!flight) settleFlights.set(connection, flight = { startedAt: now(), refs: 0 });
   flight.refs += 1;
   const timers = { setTimer, clearTimer };
-  const left = () => Math.max(0, wakeReadyLimitMs - (now() - flight.startedAt));
+  const limitMs = connection.wsl === true ? Math.max(wakeReadyLimitMs, WSL_WAKE_READY_LIMIT_MS) : wakeReadyLimitMs;
+  const left = () => Math.max(0, limitMs - (now() - flight.startedAt));
   const settle = async () => {
     if (connection.state === 'cloud-stopped') {
       // 上限を過ぎた口を、もう一度起こして待ち直さない（その状態の失敗にする）
@@ -110,7 +114,7 @@ export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_
       if (woke !== false && woke !== TIMED_OUT) await awaitReady(connection, left(), timers);
       return;
     }
-    if (connection.state === 'connecting' && connection.cloud) {
+    if (connection.state === 'connecting' && wakeable) {
       // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
       await awaitReady(connection, left(), { ...timers, waiting: CONNECTING_WAIT });
       if ((connection.kind === 'desktop' || connection.kind === 'peer') && connection.state === 'cloud-stopped') return settle();

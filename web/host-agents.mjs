@@ -40,13 +40,14 @@ export function fitChangesToHost(changes, list) {
 }
 
 /**
- * 新しい会話の作業ディレクトリ。手元に作るときは今までどおり（渡された cwd・入力欄の cwd・手元のホーム）。
+ * 新しい会話の作業ディレクトリ。手元に作るときは渡された cwd・入力欄の cwd（ほかのホストのフォルダーなら使わない）・手元のホーム。
  * ほかのホストに作るときは、入力欄の cwd がそのホストで選んだものならそれ、違えばそのホストのホーム（読めていなければ '' で、
  * サーバーがそのホストのホームにする）。手元のパスを、ほかのホストに無いフォルダーとして送らない
  */
 export function newConversationCwd({ cwd = '', composerCwd = '', cwdHost = '', localHome = '', host = '', hostHome = '' }) {
   if (cwd) return cwd;
-  if (!host || isOwnHost(host)) return composerCwd || localHome || '';
+  // 手元に作るときも、ほかのホスト（WSL など）で選んだフォルダーは使わない（Windows に無いパスで作らない）
+  if (!host || isOwnHost(host)) return (composerCwd && (!cwdHost || isOwnHost(cwdHost)) ? composerCwd : '') || localHome || '';
   return (composerCwd && cwdHost === host ? composerCwd : hostHome) || '';
 }
 

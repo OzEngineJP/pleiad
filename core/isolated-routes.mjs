@@ -293,6 +293,14 @@ export function createIsolatedRoutes(deps = {}) {
       const name = String(req.headers.host ?? '').toLowerCase().replace(/:\d{1,5}$/, '');
       if (area === 'viz' && key && dataDir) {
         if (name !== 'localhost' && name !== `${vizMark(key)}.localhost`) return sendStatus(req, res, 404, 'not found');
+        // 手元に無い束は、同じ PC の WSL のサーバーが持つことがある（WSL の会話の可視化。core/wsl-page-forward.mjs）
+        if (deps.forwardViz && isHash(key) && !(await manifest(key))) {
+          const forwarded = await Promise.resolve().then(() => deps.forwardViz(req, res, url)).catch(error => {
+            log(`viz forward failed: ${String(error?.message ?? error)}`);
+            return false;
+          });
+          if (forwarded) return;
+        }
         return serveViz(req, res, url, key, rest);
       }
       if (area === 'f' && key) {

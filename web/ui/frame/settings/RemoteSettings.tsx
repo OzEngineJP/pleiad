@@ -63,6 +63,9 @@ function WaitLine({ children }: { children: ReactNode }) {
 
 const dateText = (when: string) => fmt.dateTime(when, { year: 'numeric', month: 'long', day: 'numeric' });
 
+/** WSL の区画の一覧を読み直す間隔（開いている間、実行中・停止に追いつく） */
+const WSL_POLL_MS = 30_000;
+
 /** 項目と値の表。値が空の行は出さない */
 function Details({ pairs }: { pairs: [string, string][] }) {
   return <dl className="hs-detail">
@@ -81,6 +84,62 @@ function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate })
     </div>
     <p className="hs-empty">{t('settings.remote.relays.otherHint')}</p>
     <div ref={body} className="hs-other" />
+  </div>;
+}
+
+/** WSL のディストロの 1 行（desktop/wsl-connections.cjs の pleiad:wsl-hosts） */
+type WslDistro = { hostId: string; name: string; state: string; awake?: boolean | null; nodeOk?: boolean | null; installed?: boolean | null };
+
+/** WSL のディストロの行の添え書き（実行中・起動中・Node の判定・写したか） */
+function wslStateText(d: WslDistro, t: Translate) {
+  if (d.state === 'running') return t('settings.remote.wsl.running');
+  if (d.state === 'starting') return t('settings.remote.wsl.starting');
+  if (d.state === 'needNode') return t('settings.remote.wsl.needNode');
+  if (d.state === 'unknown') return t('settings.remote.wsl.unknown');
+  // 止まっているディストロは中を読まない（一覧を見ただけで WSL を起こさない）ので、写したかは分からないことがある
+  if (d.installed === true) return t('settings.remote.wsl.installed');
+  if (d.installed === false) return t('settings.remote.wsl.notInstalled');
+  return t('settings.remote.wsl.stopped');
+}
+
+/** WSL（この PC の WSL の中の Pleiad。Windows の配布版だけ）。使うのは作業場所のホストから。ここは止める・写したファイルを消すだけ */
+function WslHosts({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
+  const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const wsl = state.wsl;
+  const busyFor = wsl.busy;
+  useEffect(() => {
+    void source.refreshWsl();
+    const timer = setInterval(() => void source.refreshWsl(), WSL_POLL_MS); // wait: 開いている間、実行中・停止に追いつくための読み直し
+    return () => clearInterval(timer);
+  }, [source]);
+  if (wsl.phase === 'unavailable') return null;
+  const working = busyFor !== '';
+  return <div className="hs-sub" id="hs-wsl">
+    <div className="hs-sub-head">
+      <h4>{t('settings.remote.wsl.title')}</h4>
+    </div>
+    <p className="hs-empty">{t('settings.remote.wsl.hint')}</p>
+    {wsl.phase === 'loading' && <p className="rm-wait" role="status"><Spinner /></p>}
+    {wsl.phase === 'error' && <p className="hs-empty hs-warn" role="alert">{wsl.listError}</p>}
+    {wsl.phase === 'ready' && wsl.distros.length === 0 && <p className="hs-empty">{t('settings.remote.wsl.empty')}</p>}
+    {wsl.phase === 'ready' && wsl.distros.map((d: WslDistro) => {
+      const busy = busyFor === d.name;
+      // 写したと分かっているものだけ（止まっているディストロは中を読まないので分からない。消すために WSL を起こさない）
+      const canRemove = d.installed === true && d.state !== 'starting';
+      return <SettingRow key={d.name} icon={<Icon name="server" />} label={d.name} description={wslStateText(d, t)}>
+        {busy
+          ? <Spinner />
+          : <>
+              {d.state === 'running' && <Button className="btn" disabled={working} onClick={() => void source.stopWsl(d.name)}>
+                {t('settings.remote.wsl.stop')}
+              </Button>}
+              {canRemove && <Button className="btn" disabled={working} title={t('settings.remote.wsl.removeHint')} onClick={() => void source.removeWsl(d.name)}>
+                {t('settings.remote.wsl.remove')}
+              </Button>}
+            </>}
+      </SettingRow>;
+    })}
+    {wsl.message && <p className="hs-empty hs-warn" role="alert">{wsl.message}</p>}
   </div>;
 }
 
@@ -277,6 +336,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
       </>}
     </div>}
     {source.hasOtherPcs && <OtherPcs source={source} t={t} />}
+    {source.hasWsl && <WslHosts source={source} t={t} />}
     {inMobileShell() && typeof remoteBridge(window)?.openPair === 'function' && (
       <div className="hs-sub" id="hs-other-pcs">
         <div className="hs-sub-head">

@@ -295,4 +295,62 @@ export default async function (t) {
   } finally {
     searching.restore();
   }
+
+  // ---- 状態を書けるホスト（同じ PC の WSL）の行は、つかんでほかの状態へ落とせる。ほかの PC の行はつかめない
+  const movable = installDom();
+  try {
+    const seen = {}, moved = [];
+    const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; }, onOpen() {},
+      remoteWrites: { canMove: hostId => hostId === STUDIO, setStatus: (s, status) => moved.push({ id: s.id, hostId: s.hostId, status }),
+        moveGroup() {}, setGrouped() {}, joinGroup() {}, familyMenu() {} } });
+    const root = movable.els.get('groups');
+    side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
+    side.setFace('chats');
+    seen.value.onChange([]);
+    side.render([LOCAL_ROWS[0], { ...LOCAL_ROWS[1], status: '作業中' }], { statuses: [{ status: '作業中' }], threads: [], currentId: 's1' });
+    side.setRemoteRows(STUDIO, STUDIO_ROWS);
+    side.setRemoteRows(MAC, MAC_ROWS);
+    const rowOf = (host, id) => chatRows(root).find((r) => r.dataset.host === host && r.dataset.remoteSession === id);
+    t.ok('WSL の行はつかめ、ほかの PC の行はつかめない', rowOf(STUDIO, 'st2')?.draggable === true && rowOf(MAC, 's1')?.draggable !== true);
+    const transfer = { setData() {}, getData: () => 'st2' };
+    rowOf(STUDIO, 'st2').ondragstart({ dataTransfer: transfer });
+    const working = findAll(root, (n) => n.dataset.sideKey === 'group:作業中')[0];
+    let allowed = false;
+    working.dispatchEvent({ type: 'dragover', dataTransfer: transfer, preventDefault: () => { allowed = true; } });
+    working.dispatchEvent({ type: 'drop', dataTransfer: transfer, preventDefault() {} });
+    t.ok('WSL の行を別の状態へ落とすと、そのホストの行として状態を書く', allowed && moved.length === 1
+      && moved[0].id === 'st2' && moved[0].hostId === STUDIO && moved[0].status === '作業中', JSON.stringify(moved));
+
+    // 親子の会話は、書けるホストではそのホストの行どうしでまとまる（ほかの PC はまとめない）
+    const parent = { id: 'p1', title: '親', lastModified: 800, cwd: '/srv/app' };
+    const child = { id: 'c1', title: '子', lastModified: 700, cwd: '/srv/app', parent: { sessionId: 'p1' } };
+    const joined = [];
+    side.setRemoteRows(STUDIO, [parent, child, { id: 'solo', title: 'ひとり', lastModified: 600, cwd: '/srv/app', parent: { sessionId: 'p1' }, ungrouped: true }]);
+    side.setRemoteRows(MAC, [parent, child]);
+    const boxes = findAll(root, (n) => (n.dataset.sideKey ?? '').startsWith('family:'));
+    t.ok('WSL の親子は 1 つのまとまり（ホスト付きの鍵）、ほかの PC はまとめない',
+      boxes.length === 1 && boxes[0].dataset.sideKey === `family:${STUDIO}\u0000p1`, JSON.stringify(boxes.map(b => b.dataset.sideKey)));
+    const familyMenus = [];
+    side.dispose();
+    const grouped = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; }, onOpen() {},
+      remoteWrites: { canMove: hostId => hostId === STUDIO, setStatus() {}, moveGroup() {}, setGrouped() {},
+        joinGroup: (s, rootRow) => joined.push([s.id, rootRow.id]), familyMenu: (rootRow, members) => familyMenus.push([rootRow.id, members.map(m => m.id)]) } });
+    grouped.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
+    grouped.setFace('chats');
+    seen.value.onChange([]);
+    grouped.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1' });
+    grouped.setRemoteRows(STUDIO, [parent, child, { id: 'solo', title: 'ひとり', lastModified: 600, cwd: '/srv/app', parent: { sessionId: 'p1' }, ungrouped: true }]);
+    const box = findAll(root, (n) => n.dataset.sideKey === `family:${STUDIO}\u0000p1`)[0];
+    const rootRow = findAll(box, (n) => n.classList.contains('fam-root'))[0];
+    rootRow.oncontextmenu({ preventDefault() {}, clientX: 1, clientY: 2 });
+    t.ok('まとまりの根の右クリックは、そのホストのまとまりのメニュー', familyMenus.length === 1 && familyMenus[0][0] === 'p1' && familyMenus[0][1].join() === 'p1,c1', JSON.stringify(familyMenus));
+    const soloRow = chatRows(root).find((r) => r.dataset.host === STUDIO && r.dataset.remoteSession === 'solo');
+    soloRow.ondragstart({ dataTransfer: transfer });
+    let over = false;
+    box.dispatchEvent({ type: 'dragover', dataTransfer: transfer, preventDefault: () => { over = true; }, stopPropagation() {} });
+    box.dispatchEvent({ type: 'drop', dataTransfer: transfer, preventDefault() {}, stopPropagation() {} });
+    t.ok('外れた枝をまとまりへ落とすと、そのホストのまとまりに入れる', over && joined.length === 1 && joined[0].join() === 'solo,p1', JSON.stringify(joined));
+  } finally {
+    movable.restore();
+  }
 }

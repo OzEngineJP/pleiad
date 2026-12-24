@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cliCommand, compareCliVersions, parseCliVersion, selectCliExecutable, cliCandidatePaths, inspectCliSelection, probeCliExecutable } from '../../core/cli-installation.mjs';
+import { cliCommand, compareCliVersions, parseCliVersion, selectCliExecutable, cliCandidatePaths, inspectCliSelection, probeCliExecutable, windowsDriveInWsl } from '../../core/cli-installation.mjs';
 
 export const name = 'codex-pick-newest';
 export const title = 'Codex の実行ファイルの選び方: 見つかった中で一番新しい安定版・前リリースは安定版があれば選ばない・読めないものは外す・環境変数と設定が先';
@@ -21,6 +21,11 @@ function put(file) {
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-codex-pick-'));
   try {
+    // ---- 0. WSL の中では、Windows のドライブ（WSL が後ろに足す Windows の PATH）の CLI を候補にしない
+    t.ok('WSL: /mnt/c/… の CLI は外す', windowsDriveInWsl('/mnt/c/Users/u/AppData/Roaming/npm/codex', { WSL_DISTRO_NAME: 'Ubuntu' }, 'linux'));
+    t.ok('WSL: Linux の置き場の CLI は残す', !windowsDriveInWsl('/home/u/.nvm/versions/node/v24/bin/codex', { WSL_DISTRO_NAME: 'Ubuntu' }, 'linux'));
+    t.ok('WSL の外（普通の Linux）の /mnt は外さない', !windowsDriveInWsl('/mnt/c/bin/codex', {}, 'linux'));
+
     // ---- 1. 版の読み取りと比べ方
     t.ok('版を読む: codex-cli 0.170.0', parseCliVersion('codex-cli 0.170.0\n')?.version === '0.170.0');
     t.ok('版を読む: 前リリースの印', parseCliVersion('codex-cli 0.175.0-alpha.2')?.prerelease === true);

@@ -13,8 +13,8 @@ import { ownHostIdOrNull } from '../../host-ref.mjs';
 
 // 入力欄の「作業場所」のポップ（#cwdPop・スレッド・作業の欄の同じ面）。上にホスト（HostPickerList）、下にフォルダー。
 //   target.place があるときだけホストの 1 行を出す（Chats の入力欄）。無い欄（作業の欄など）はフォルダーだけ。
-//   place: { hosts, mainHostId, childHostIds, mainFixed?, mainLocked?, childDisabled?, explanation?, summaryNote?, folderUnavailable? }
-//   on: { cwd(path), mainHost(id), childHost(id, allowed), worktreeSplit(), worktreeBack() }
+//   place: { hosts, mainHostId, childHostIds, mainFixed?, mainLocked?, childDisabled?, explanation?, summaryNote?, folderUnavailable?, hostKind?, wslWait?, homeDir? }
+//   on: { cwd(path), mainHost(id), childHost(id, allowed), wakeMain(), worktreeSplit(), worktreeBack() }
 
 type Loose = Record<string, any>;
 type PlaceState = {
@@ -115,6 +115,31 @@ function FolderBrowser({ start, listFolders, onChoose, onError }: {
 
 type Check = { kind: 'checking' } | { kind: 'fail'; text: string; nearest: string | null } | null;
 
+/**
+ * メインの WSL のディストロが動いていない間のフォルダーの欄（web/workspace-place.mjs の wslWait）。
+ * 起動中・初回の準備中は回る印、失敗は理由とやり直し、止まっていれば起動のボタン。動き出せばフォルダーの欄に替わる
+ */
+function WslWait({ wait, onStart }: { wait: { kind: string; host: string }; onStart: () => void }) {
+  const host = wait.host;
+  if (wait.kind === 'starting' || wait.kind === 'copying') {
+    return <p className="cnote cwait" role="status"><RunningMark />
+      <span>{wait.kind === 'copying' ? t('app.hostNotice.wslCopying.title', { host }) : t('app.hostNotice.wslStarting.title', { host })}</span></p>;
+  }
+  if (wait.kind === 'noNode' || wait.kind === 'failed') {
+    const key = wait.kind === 'noNode' ? 'wslNoNode' : 'wslStartFailed';
+    return <div role="alert">
+      <p className="cmsg fail">{`✕ ${wait.kind === 'noNode' ? t('app.hostNotice.wslNoNode.title', { host }) : t('app.hostNotice.wslStartFailed.title', { host })}`}</p>
+      <p className="cmsg hint">{wait.kind === 'noNode' ? t('app.hostNotice.wslNoNode.body') : t('app.hostNotice.wslStartFailed.body')}</p>
+      <div className="cwait-go"><Button className={key === 'wslNoNode' ? 'btn' : 'btn btn-primary'} onClick={onStart}>
+        {wait.kind === 'noNode' ? t('app.hostNotice.wslNoNode.action') : t('app.hostNotice.wslStartFailed.action')}</Button></div>
+    </div>;
+  }
+  return <div>
+    <p className="cnote">{t('composer.place.wslStoppedNote', { host })}</p>
+    <div className="cwait-go"><Button className="btn btn-primary" onClick={onStart}>{t('composer.place.wslStart')}</Button></div>
+  </div>;
+}
+
 function FolderSection({ state }: { state: PlaceState }) {
   const d = state.target;
   const cwd: string = d.cwd ?? '';
@@ -191,11 +216,18 @@ function FolderSection({ state }: { state: PlaceState }) {
     setBrowseFrom({ dir: cwd, n: (browseFrom?.n ?? 0) + 1 });
   };
 
+  // WSL のディストロでフォルダーが未指定・ホームのままなら、その中のフォルダーを並べておく（起動を待った先ですぐ選べるように）
+  const wslHome = d.place?.hostKind === 'wsl' && !d.place?.wslWait && !d.place?.folderUnavailable && (!cwd || cwd === d.place?.homeDir);
+  useEffect(() => {
+    if (wslHome) setBrowseFrom(previous => previous ?? { dir: cwd, n: 1 });
+  }, [wslHome]);
+
   const current = d.worktree?.current;
   const busyNote = d.worktreeBusy ? t('worktree.busyNote', { who: d.worktreeBusy.who }) : null;
   const recents = (d.recent ?? []) as { value: string; time?: number }[];
   const recentLabel = t('composer.cwd.recent');
 
+  if (d.place?.wslWait) return <WslWait wait={d.place.wslWait} onStart={() => state.on.wakeMain?.()} />;
   if (d.place?.folderUnavailable) return <p className="cnote">{t('composer.place.folderUnavailable')}</p>;
 
   if (Array.isArray(d.allowedFolders)) {

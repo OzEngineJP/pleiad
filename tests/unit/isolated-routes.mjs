@@ -365,9 +365,48 @@ async function serverChecks(t, scratch) {
   }
 }
 
+/** 手元に無い束だけを forwardViz（同じ PC の WSL のサーバーへの中継）へ渡す */
+async function forwardChecks(t, scratch) {
+  const dataDir = path.join(scratch, 'fwd-data');
+  await fs.mkdir(dataDir, { recursive: true });
+  const work = path.join(scratch, 'fwd-work');
+  await fs.mkdir(work, { recursive: true });
+  const entry = path.join(work, 'here.html');
+  await fs.writeFile(entry, '<p>here</p>');
+  const access = { dataDir, uploadDir: path.join(dataDir, 'uploads') };
+  const stored = await storeOriginal(dataDir, entry, { utf8: true });
+  const bundle = await collectBundle(entry, access, { dataDir, stored });
+  const forwarded = [];
+  let answer = true;
+  const routes = createIsolatedRoutes({ dataDir, sweepDelayMs: null,
+    forwardViz: async (req, res, url) => {
+      forwarded.push(url.pathname);
+      if (!answer) return false;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<p>from wsl</p>');
+      return true;
+    } });
+  const server = await startIsolatedServer({ routes });
+  try {
+    const local = await request({ port: server.port, pathname: `/viz/${bundle.hash}/here.html?embed=conversation` });
+    t.ok('手元にある束は中継しない', local.status === 200 && local.body.includes('here') && forwarded.length === 0);
+    const other = 'c'.repeat(64);
+    const far = await request({ port: server.port, pathname: `/viz/${other}/a.html?embed=conversation`, host: `${vizMark(other)}.localhost:${server.port}` });
+    t.ok('手元に無い束は WSL のサーバーへの中継が答える', far.status === 200 && far.body === '<p>from wsl</p>' && forwarded.at(-1) === `/viz/${other}/a.html`);
+    answer = false;
+    const none = await request({ port: server.port, pathname: `/viz/${other}/a.html` });
+    t.ok('中継も持たなければ手元の「見つからない」', none.status === 404);
+    const wrongMark = await request({ port: server.port, pathname: `/viz/${other}/a.html`, host: `${vizMark('d'.repeat(64))}.localhost:${server.port}` });
+    t.ok('別の束の印の出どころからは中継しない', wrongMark.status === 404 && forwarded.length === 2);
+  } finally {
+    await server.close();
+    routes.close();
+  }
+}
+
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-isolated-routes-')));
   try {
+    await forwardChecks(t, scratch);
     await routeChecks(t, scratch);
     await serverChecks(t, scratch);
   } finally {

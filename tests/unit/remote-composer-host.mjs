@@ -86,6 +86,9 @@ export default async function (t) {
       newConversationCwd({ composerCwd: '/home/b/repo', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', hostHome: '/home/b' }) === '/home/b/repo');
     t.ok('そのホストのホームが分からなければ空（サーバーがそのホストのホームにする）。手元のパスは送らない',
       newConversationCwd({ composerCwd: 'C:/w', cwdHost: 'hostownzzzzzzzzzzzzl56od73', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', localHome: 'C:/home' }) === '');
+    t.ok('手元に作るとき、入力欄のフォルダーがほかのホスト（WSL など）のものなら、手元のホーム',
+      newConversationCwd({ composerCwd: '/home/u/api', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt', host: 'hostownzzzzzzzzzzzzl56od73', localHome: 'C:/home' }) === 'C:/home'
+        && newConversationCwd({ composerCwd: '/home/u/api', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt', localHome: 'C:/home' }) === 'C:/home');
     t.ok('明示の cwd はどのホストでも優先', newConversationCwd({ cwd: '/given', composerCwd: 'C:/w', host: 'hostbzzzzzzzzzzzzzzq4kuqxt', hostHome: '/home/b' }) === '/given');
   }
 
