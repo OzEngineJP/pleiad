@@ -272,11 +272,18 @@ export default async function (t) {
     const root = path.join(os.tmpdir(), 'pleiad-fake-runtime');
     const runtime = { key: '1.0.0-abc', root, appDir: path.join(root, 'app', '1.0.0-abc'), nodeExe: path.join(root, 'node', 'n', 'pleiad-node.exe'), agentBrowserDir: path.join(root, 'agent-browser', '1.0.0-abc') };
     const common = {
-      resourcesPath: 'C:\\inst\\resources', execPath: 'C:\\inst\\Ply.exe', appVersion: '1.0.0', systemLocale: 'ja-JP', port: 7430, env: { Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' },
+      platform: 'win32', resourcesPath: 'C:\\inst\\resources', execPath: 'C:\\inst\\Ply.exe', appVersion: '1.0.0', systemLocale: 'ja-JP', port: 7430, env: { Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' },
       resolveRoot: () => ({ root }), stableCliEnv: () => ({ PLEIAD_CLI_EXEC: 'C:\\inst\\Ply.exe' }),
       prepareRuntime: async options => { calls.prepare++; calls.prepareOptions = options; return { ...runtime }; },
     };
     const dir = tempDir();
+
+    for (const platform of ['darwin', 'linux']) {
+      const touched = [], logs = [];
+      const other = await boot.chooseServer({ ...common, platform, dataDir: dir, log: line => logs.push(line), resolveRoot: () => { touched.push('root'); throw new Error('LOCALAPPDATA is not set'); },
+        probe: async () => { touched.push('probe'); return false; }, inspectJob: () => { touched.push('job'); return {}; }, prepareRuntime: async () => { touched.push('prepare'); return null; } });
+      t.ok(`選ぶ: ${platform} では独立の実行場所を試さず null。失敗の記録も残さない`, other === null && touched.length === 0 && logs.length === 0, [...touched, ...logs].join());
+    }
 
     const noRoom = await boot.chooseServer({ ...common, dataDir: dir, probe: async () => false, inspectJob: () => { calls.inspect++; return { inJob: true, flags: 0x2000 }; }, decideLaunch: info => require('../../desktop/job.cjs').decideLaunch(info, { platform: 'win32' }) });
     t.ok('選ぶ: Job が抜け道を許さなければ null（今の utilityProcess に落とす）。実行場所は組まない', noRoom === null && calls.prepare === 0 && calls.inspect === 1);

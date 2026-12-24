@@ -156,8 +156,10 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './window-front.cjs': { watchWindowFront: () => ({ get: () => true, check: () => true, dispose: () => {} }) },
     './server-boot.cjs': serverBoot,
     './boot-wait.cjs': bootWait,
+    './utility-server.cjs': createRequire(import.meta.url)('../../desktop/utility-server.cjs'),
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
-    './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { calls.restarts++; calls.order.push('restart'); return typeof restart === 'function' ? restart(calls) : restart; } }; } },
+    './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { calls.restarts++; calls.order.push('restart'); return typeof restart === 'function' ? restart(calls) : restart; } }; },
+      createUtilityRestarter: options => { calls.utilityRestarter = options; return { restart: async () => { calls.restarts++; return typeof restart === 'function' ? restart(calls) : restart; } }; } },
     './worker-messages.cjs': workerMessages,
     './login-item.cjs': loginItem,
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
@@ -457,9 +459,9 @@ export default async function (t) {
   }
   {
     const { calls, utility } = await start({ env: {} });
-    utility.emit('exit');
+    utility.emit('exit', 0);
     await tick();
-    t.ok('off の経路: サーバーの終了は今のとおり「サーバーが終了しました」', calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
+    t.ok('off の経路: サーバーが自分で終えた（終了コード 0）なら起こし直さず「サーバーが終了しました」', calls.restarts === 0 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
   }
   {
     const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true });
@@ -549,10 +551,23 @@ export default async function (t) {
     t.ok('起こし直さない: 切り替えが古いサーバーを手放している間', calls.restarts === 0 && calls.reattaches === 0 && calls.dialogs.length === 0);
   }
   {
-    const { calls, utility } = await start({ env: {}, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 't' } } });
-    utility.emit('exit');
+    const { calls, utility, app } = await start({ env: {}, restart: { ok: true, ready: { type: 'ready', port: 7611, token: 't' } } });
+    const listeners = utility.listenerCount('message');
+    for (const code of [9, 6]) { utility.emit('exit', code); await tick(); calls.utilityRestarter.server.start({ port: 7611, token: 't' }); }
+    t.ok('utilityProcess: 落ちるたびに起こし直し、新しいポートとトークンで窓を読み直す', calls.restarterOptions === null && calls.restarts === 2 && calls.dialogs.length === 0 && calls.quits === 0
+      && calls.loads.length === 3 && calls.loads.slice(1).every(url => url === 'http://127.0.0.1:7611/?token=t'), JSON.stringify([calls.restarts, calls.loads]));
+    t.ok('utilityProcess: 起こし直したプロセスの env に前のポートとトークンを渡す', calls.forks === 3 && calls.forkOptions.env.PLEIAD_PORT === '7611' && calls.forkOptions.env.PLEIAD_TOKEN === 't' && calls.forkOptions.env.PLEIAD_QUEUED_RESUME_VERSION === '');
+    t.ok('utilityProcess: 起こし直しても受け手は増えない', listeners === 1 && utility.listenerCount('message') === 1 && utility.listenerCount('exit') === 1);
+    app.emit('will-quit');
+    utility.emit('exit', 9);
     await tick();
-    t.ok('起こし直さない: off（utilityProcess）は今のとおり「サーバーが終了しました」', calls.restarterOptions === null && calls.restarts === 0 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.exited');
+    t.ok('utilityProcess: アプリの終了が始まった後は、落ちても起こし直さない', calls.restarts === 2 && calls.dialogs.length === 0 && calls.utilityRestarter.stopping() === true);
+  }
+  {
+    const { calls, utility } = await start({ env: {}, restart: { ok: false, reason: 'loop' } });
+    utility.emit('exit', 9);
+    await tick();
+    t.ok('utilityProcess: 上限に達したら、起こし直せなかったことをダイアログで出す', calls.restarts === 1 && calls.loads.length === 1 && calls.dialogs.length === 1 && calls.dialogs[0][1].message === 'server.restartFailed');
   }
   {
     // 更新中の通常 shutdown 後の切断は、旧サーバーの再起動を試みない

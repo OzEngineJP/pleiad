@@ -182,6 +182,7 @@ function runMainForRecovery({
   };
   const modules = {
     './lifecycle.cjs': { createLifecycle: () => ({ reconcile: async () => {} }) },
+    './utility-server.cjs': createRequire(import.meta.url)('../../desktop/utility-server.cjs'),
     './process.cjs': {
       forkUtility: () => {
         queueMicrotask(() => worker.emit('message', { type: 'ready', port: 7499, token: 'boot-token' }));
@@ -289,7 +290,7 @@ function runMainForRecovery({
       pendingNotice: () => null,
     },
     './worker-messages.cjs': workerMessages,
-    './server-restart.cjs': { createServerRestarter: () => ({ restart: async () => ({ ok: false }) }) },
+    './server-restart.cjs': { createServerRestarter: () => ({ restart: async () => ({ ok: false }) }), createUtilityRestarter: () => ({ restart: async () => ({ ok: false }) }) },
     '../core/legacy-names.mjs': { adoptLegacyEnv: () => [], legacyBootEnv: env => env },
   };
 

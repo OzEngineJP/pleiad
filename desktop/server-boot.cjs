@@ -221,7 +221,7 @@ function describeBootError(error, t) {
 
 /**
  * どのサーバーを使うかを決める。戻り値:
- *   null（今の utilityProcess に落とす。log に理由）か、
+ *   null（今の utilityProcess に落とす。log に理由。Windows 以外はいつも null）か、
  *   { link, connect, logFile, root, prepared }  link は worker と同じ形の包み（まだつながっていない）。connect() で付け直す・起こす。
  *     prepared はこの版の実行場所（prepareRuntime の結果。組めなければ null）の Promise
  *     connect() の戻り値 { attached, pid, welcome }。失敗は ServerBootError（describeBootError で文にする）
@@ -233,7 +233,10 @@ function describeBootError(error, t) {
 async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(), appVersion = '', systemLocale = '', port = 0, token = null, cwd = undefined, env = process.env,
   queuedResumeVersion, log = () => {}, prepareRuntime = options => require('./runtime-boot.cjs').prepareRuntime(options), inspectJob = () => require('./job.cjs').inspectJob(),
   decideLaunch = info => require('./job.cjs').decideLaunch(info), stableCliEnv = options => require('./runtime.cjs').stableCliEnv(options), probe = probeRunning,
-  launch = launchServer, createLink = createServerLink, resolveRoot = options => require('./runtime.cjs').resolveRuntimeRoot(options), readLink = readLinkInfo, link = null, startTimeoutMs = SERVER_START_TIMEOUT_MS } = {}) {
+  launch = launchServer, createLink = createServerLink, resolveRoot = options => require('./runtime.cjs').resolveRuntimeRoot(options), readLink = readLinkInfo, link = null, startTimeoutMs = SERVER_START_TIMEOUT_MS,
+  platform = process.platform } = {}) {
+  // 版ごとの実行場所は Windows だけのもの。ほかの OS は試さず、失敗の記録も残さない
+  if (platform !== 'win32') return null;
   const prepareOptions = { resourcesPath, execPath, env, log: line => log(`runtime: ${line}`) };
   // サーバーのログ（起動の失敗の理由を読む）は実行場所の置き場の下。置き場が決まらなければ無い（その環境ではどのみち起こさない）
   let root = null;

@@ -33,7 +33,7 @@ export class DataLockedError extends Error {
 }
 
 /** 他のプロセスが排他ロックを持っているときの SQLite のエラー（SQLITE_BUSY=5・SQLITE_LOCKED=6） */
-const isBusy = e => e?.errcode === 5 || e?.errcode === 6 || /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(String(e?.message ?? ''));
+export const isBusy = e => e?.errcode === 5 || e?.errcode === 6 || /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(String(e?.message ?? ''));
 
 function readOwner(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }

@@ -71,9 +71,9 @@ const trust = createWindowTrust();
 let remoteWindows;
 // messages はサーバーの message を 1 つの listener で受けて橋へ配る（desktop/worker-messages.cjs）。橋は worker でなくこれに付ける
 let worker, messages, linked = null, window, origin, updates, quitting = false, closing = false, exitInProgress = false;
-let serverRestarter = null, serverExitHandler = null, activePortFile = null, updateInProgress = false;
+let serverRestarter = null, serverExitHandler = null, activePortFile = null, updateInProgress = false, utilityRestarting = false;
 let lifecycle, draftReply;
-let keepAgentWindows = false, crashRestarting = false, utilityExited = false, mainHealth = null;
+let keepAgentWindows = false, crashRestarting = false, mainHealth = null;
 let chromePill = null;
 let chromeOs = null;   // Chrome の OS の層（boot が作る）。終了のときに、画面の外へ隠したエージェントの窓を片付けるために main が持つ
 // 無停止の更新で、付け直したサーバーが古い版のときの新しい版への切り替え（desktop/switch.cjs）
@@ -538,10 +538,10 @@ async function restartFromCrashLoop() {
     try { target.leave('restart'); } catch {}
     if (waitExit) await waitExit;
   } else if (target) {
-    const waitExit = !utilityExited ? waitWorkerExit(target, CRASH_RESTART_SHUTDOWN_WAIT_MS) : null;
+    const waitExit = target.running ? waitWorkerExit(target, CRASH_RESTART_SHUTDOWN_WAIT_MS) : null;
     try { target.postMessage?.({ type: 'shutdown', stopHeld: true }); } catch {}
     const exited = waitExit ? await waitExit : true;
-    if (!exited && !utilityExited) try { target.kill?.(); } catch {}
+    if (!exited && target.running) try { target.kill?.(); } catch {}
   }
   // 離脱・終了待ちの完了後に初めて quitting を立て、待機中の [X] 閉鎖で relaunch 前にアプリ終了しないようにする。
   quitting = true;
@@ -661,14 +661,18 @@ async function boot() {
   // パイプの経路（<実行場所>\logs\server.log）と同じに、サーバー自身が書く（core/server-log.mjs。token=… は伏せ、1MB で .old へ回す）。開発版は別の名前
   const utilityLogFile = process.env.PLEIAD_SERVER_LOG || path.join(app.getPath('userData'), 'logs', app.isPackaged ? 'server.log' : 'server-dev.log');
   const utilityHolderRoot = process.env.PLEIAD_RUNTIME_ROOT || path.join(app.getPath('userData'), 'holder');
-  worker = linked ? linked.link : forkUtility(path.join(__dirname, 'server.cjs'), [], {
+  let startupError = '';
+  // 起こし直し（desktop/server-restart.cjs）では、前のポートとトークンを引き継ぐ。更新の直後の送信待ちの再開は最初の 1 回だけ
+  const forkServer = ({ port = savedPort(portFile), token = null } = {}) => forkUtility(path.join(__dirname, 'server.cjs'), [], {
     cwd: app.getPath('home'),
     // OS の言語はサーバーからは確実に取れない（utilityProcess の Intl は OS の表示言語と一致しないことがある）ので、ここで渡す。
     // 画面の言語を「OS に合わせる」ときに使う（core/i18n.mjs）
-    env: legacyBootEnv({ ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(savedPort(portFile)), PLEIAD_SYSTEM_LOCALE: systemLanguage(), PLEIAD_SERVER_LOG: utilityLogFile, PLEIAD_RUNTIME_ROOT: utilityHolderRoot, PLEIAD_QUEUED_RESUME_VERSION: queuedResumeVersion }),
+    env: legacyBootEnv({ ...process.env, PATH: `${agentBrowserBin}${path.delimiter}${process.env.PATH || ''}`, PLEIAD_BIND: '127.0.0.1', PLEIAD_PORT: String(port), ...(token ? { PLEIAD_TOKEN: token } : {}), PLEIAD_SYSTEM_LOCALE: systemLanguage(), PLEIAD_SERVER_LOG: utilityLogFile, PLEIAD_RUNTIME_ROOT: utilityHolderRoot, PLEIAD_QUEUED_RESUME_VERSION: token ? '' : queuedResumeVersion }),
     stdio: 'pipe', serviceName: 'Pleiad server',
   });
-  worker.once('exit', () => { if (!linked) utilityExited = true; });
+  worker = linked ? linked.link : require('./utility-server.cjs').createUtilityServer({ fork: forkServer, log,
+    onStderr: text => { startupError = (startupError + text).replace(/token=\S+/g, 'token=[redacted]').slice(-2000); } });
+  if (!linked) worker.start();
   messages = createWorkerMessages(worker);
   // A restored conversation can query its receipt before the first window has loaded.
   const lifecycleReady = Promise.withResolvers();
@@ -685,8 +689,6 @@ async function boot() {
   });
   powerMonitor.on('resume', () => worker?.postMessage({ type: 'wake' }));
   powerMonitor.on('shutdown', () => { exitInProgress = true; });
-  // Consume logs without exposing the private authentication URL.（サーバーは出力を logs\server.log へ向けるので、ここにはほぼ来ない。パイプの経路には stdout・stderr が無い）
-  worker.stdout?.on('data', () => {});
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
   // MCP の OAuth の同意画面も、サーバー（utilityProcess）はブラウザを開けないので頼まれて開く
   attachSecretBridge(messages, { safeStorage: secretStorage, openExternal: url => void external(url) });
@@ -721,8 +723,6 @@ async function boot() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, () => chromeOs.reconceal());
   powerMonitor.on('resume', () => chromeOs.reconceal());
   resident = attachResident({ app, worker: messages, icon: path.join(__dirname, 'icon.png'), getWindow: () => window, quit: () => closeSafely() });
-  let startupError = '';
-  worker.stderr?.on('data', data => { startupError = (startupError + data.toString()).replace(/token=\S+/g, 'token=[redacted]').slice(-2000); });
   const serverLog = linked?.logFile ?? utilityLogFile;
   // サーバーが生きている間は待ち続け、60 秒を過ぎたら「まだ起動中」を知らせる（desktop/boot-wait.cjs。固定の 60 秒で落としていた）。
   // 起動の後の終了は onServerExit が扱う（起動の失敗のときだけ、記録の末尾を読む）
@@ -742,7 +742,7 @@ async function boot() {
   messages.on('message', message => { if (message?.type === 'locale' && message.locale) setLocale(message.locale); });
   serverReady = ready;
   messages.on('message', message => { if (message?.type === 'ready') serverReady = message; });
-  messages.on('message', message => { if (message?.type === 'ready' && linked) worker.postMessage({ type: 'chrome-pill-snapshot' }); });
+  messages.on('message', message => { if (message?.type === 'ready') worker.postMessage({ type: 'chrome-pill-snapshot' }); });
   origin = `http://127.0.0.1:${ready.port}`;
   rememberPort(portFile, ready.port);
   window = new BrowserWindow({ width: 1200, height: 850, minWidth: 640, minHeight: 480, title: 'Pleiad', icon: path.join(__dirname, 'icon.png'), show: false,
@@ -850,9 +850,10 @@ async function boot() {
     closeSafely();
   });
   window.on('session-end', () => { quitting = true; worker.postMessage({ type: 'shutdown', stopHeld: true }); });
-  // サーバーが落ちたときの起こし直し（desktop/server-restart.cjs。名前付きパイプの経路だけ）
+  // サーバーが落ちたときの起こし直し（desktop/server-restart.cjs）
   serverRestarter = linked ? require('./server-restart.cjs').createServerRestarter({ link: worker, getReady: () => serverReady, prepared: linked.prepared, root: linked.root,
-    dataDir: serverBoot().resolveDataDir(), resourcesPath: runtimeResources(), execPath: process.execPath, systemLocale: systemLanguage(), cwd: app.getPath('home'), log: line => log(`restart: ${line}`) }) : null;
+    dataDir: serverBoot().resolveDataDir(), resourcesPath: runtimeResources(), execPath: process.execPath, systemLocale: systemLanguage(), cwd: app.getPath('home'), log: line => log(`restart: ${line}`) })
+    : require('./server-restart.cjs').createUtilityRestarter({ server: worker, getReady: () => serverReady, dataDir: serverBoot().resolveDataDir(), stopping: () => quitting || exitInProgress, log: line => log(`restart: ${line}`) });
   const onServerExit = () => {
     // 切り替え（desktop/switch.cjs）が古いサーバーを終わらせている間は、終了の知らせを出さない
     if (quitting || exitInProgress || updateInProgress || serverSwitch?.replacing) return;
@@ -874,6 +875,20 @@ async function boot() {
           }
           restartFailed = true;
         }
+      } else if (worker.exitCode !== 0) {
+        // utilityProcess の経路: 落ちたときだけ起こし直す（終了コード 0 はサーバーが自分で終えたもの）。橋は包みに付いたままなので付け直さない
+        log(`the utility process stopped (code ${worker.exitCode ?? '?'})`);
+        utilityRestarting = true;
+        const restarted = await serverRestarter.restart().finally(() => { utilityRestarting = false; });
+        if (restarted.ok) {
+          worker.once('exit', onServerExit);
+          if (quitting) { worker.postMessage({ type: 'shutdown', stopHeld: true }); return; }
+          if (bootLoadPending) bootRecoveryReloaded = true;
+          await reloadWindow(restarted.ready, portFile).catch(e => log(`restart: reloading the window failed: ${e.message}`));
+          return;
+        }
+        if (restarted.reason === 'stopping') return;
+        restartFailed = true;
       }
       if (quitting || exitInProgress) return;
       quitting = true;
@@ -1011,13 +1026,19 @@ function notifyLifecycleQuitPending() {
   notifyCompletion({ sessionId: 'settings:updates', completedAt: Date.now(), title: app.getName(), body: t('lifecycle.quitPending') });
 }
 
+/** 終了の確認の間に utilityProcess のサーバーが落ち、終了をやめたとき、見送った起こし直しをここで始める */
+function resumeStoppedServer() {
+  if (worker?.running === false && !utilityRestarting) serverExitHandler?.();
+}
+
 async function closeSafely() {
   if (updates?.state.phase === 'installing' || lifecycle?.stopping || crashRestarting) return;
   if (closing) return;
   closing = true;
   exitInProgress = true;
   try {
-    const work = await runningWork();
+    // サーバーが落ちている（起こし直しを待っている）間は、確かめる作業が無い。答えを待たずに終える
+    const work = worker.running === false ? { count: 0 } : await runningWork();
     const waiting = scheduledText(work.scheduled);
     if (work.count > 0) {
       // 「作業に戻る」か「中断して終了」（reason: quit。中断した会話は次の起動で残り、「再開」で続けられる）。
@@ -1038,7 +1059,7 @@ ${waiting}` : t('quit.busyMessage'),
     // アプリの終了: 保持役の子も止める（更新と違う）
     quitting = true; worker.postMessage({ type: 'shutdown', stopHeld: true }); app.quit();
   } catch (e) { await dialog.showMessageBox(window, { message: e.message, buttons: [t('common.back')] }); }
-  finally { closing = false; if (!quitting) { exitInProgress = false; mainHealth?.checkDeferred?.(); } }
+  finally { closing = false; if (!quitting) { exitInProgress = false; mainHealth?.checkDeferred?.(); resumeStoppedServer(); } }
 }
 
 ipcMain.handle('pleiad:choose-folder', async event => {
