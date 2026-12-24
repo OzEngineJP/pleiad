@@ -72,6 +72,12 @@ export function fetchForSessionUrl(url, init = {}, { wake = false } = {}) {
   return fetch(url, { credentials: 'same-origin', ...init });
 }
 
+/** fetchForSessionUrl で取ったものを画面で覚えるときの鍵。同じ URL でも、取り先のホストが違えば別のもの */
+export function sessionUrlKey(url) {
+  const sessionId = queryOf(url).get('sessionId');
+  return `${(router && sessionId ? router.knownHostOfSession(sessionId) : null) ?? ''}\n${url}`;
+}
+
 function release(hit) {
   hit.then((blobUrl) => URL.revokeObjectURL(blobUrl), () => {});
 }

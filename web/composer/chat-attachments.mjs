@@ -111,6 +111,7 @@ export function createChatAttachments(ports) {
       button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: () => attachHostId() ? ports.cwdOptionsOn?.(attachHostId()) ?? [] : ports.cwdOptions(),
       listFiles: (dir) => ports.conversationRequests.attachments.listFiles(dir, attachHostId() ? { hostId: attachHostId() } : {}),
       hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
+      hostKey: attachHostId,
       startDir: () => ports.cwd.trim(),
       attachHost: (files) => { if (attachHostFiles(files)) ports.$("prompt").focus(); },
     });

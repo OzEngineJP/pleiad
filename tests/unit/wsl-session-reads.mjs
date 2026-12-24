@@ -52,6 +52,19 @@ export default async function (t) {
     await fetchForSessionUrl('/file-preview?sessionId=s-unknown&path=x');
     t.ok('ホストの分からない会話は手元から取る', localFetches.some(u => u.includes('s-unknown')));
 
+    // ---- 覚えはホストごと
+    let owner = WSL;
+    installHostMedia({
+      currentHostId: OWN, currentSessionId: null, knownHostOfSession: () => owner,
+      async fetchForHost(hostId) { return { ok: true, status: 200, json: async () => ({ from: hostId }), text: async () => hostId }; },
+    });
+    const OTHER = 'hostczzzzzzzzzzzzzzq4kuqxt';
+    const firstSummary = await fetchCompactionSummary('s-same', 'c1');
+    const firstInput = await fetchToolInput({ sessionId: 's-same', id: 'call-1', sig: 7 });
+    owner = OTHER;
+    t.ok('会話と区切りの id が同じでも、ホストが違えば要約を取り直す', firstSummary === WSL && await fetchCompactionSummary('s-same', 'c1') === OTHER);
+    t.ok('会話と呼び出しの id が同じでも、ホストが違えば入力を取り直す', firstInput.from === WSL && (await fetchToolInput({ sessionId: 's-same', id: 'call-1', sig: 7 })).from === OTHER);
+
     // ---- 添付の「ホストから」のファイルの一覧
     const sent = [];
     const ops = createAttachmentOperations(async (command, args) => { sent.push({ command, args }); return {}; });

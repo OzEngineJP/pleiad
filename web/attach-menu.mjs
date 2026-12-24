@@ -33,12 +33,13 @@ const NEXT = 'M9 6l6 6-6 6';
  * @param {() => Array<{value:string,time?:number}>} o.recent 最近の作業フォルダー（送り先の候補）
  * @param {(command: string, args?: object) => Promise<any>} o.cmd
  * @param {() => string} o.hostName 見出しに出すホストの名前
+ * @param {() => string} [o.hostKey] 一覧を取るホスト。変わったら、覚えている場所と選んだものを捨てる
  * @param {() => string} o.startDir ホストのファイルを最初に開くフォルダー（作業ディレクトリ。空ならホーム）
  * @param {(files: Array<{path:string,name:string}>) => void} o.attachHost ホストのパスのまま添付に積む
  * @param {string} [o.id] 面の id（入力欄ごとに違える）
  * @param {Element|null} [o.anchor] 面をこの要素の前に置く（省けば Chats の入力欄の作業ディレクトリの面の前）
  */
-export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
+export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostName = () => '', hostKey = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
   const pop = el('div', 'pop cpop fu-pop at-pop');
   pop.id = id;
   hide(pop); // まだ文書に付いていないので、動かさずにその場で隠すだけ
@@ -52,6 +53,17 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
   let box = null;
   // ホストのファイルの面の状態。面を閉じても、同じ会話の間は開いていた場所と選んだものを覚えておく
   const host = { dir: null, listing: null, selected: new Map(), filter: '', error: '', seq: 0, busy: false };
+
+  // 前のホストの一覧を、次のホストの下書きに添付させない
+  let listedOn = hostKey();
+  function syncHost() {
+    const key = hostKey();
+    if (key === listedOn) return;
+    listedOn = key;
+    host.seq++;
+    Object.assign(host, { dir: null, listing: null, filter: '', error: '', busy: false });
+    host.selected.clear();
+  }
 
   // 開く前に何を出すか決める（面の click より先に登録する）。送っている途中なら進み具合
   button.addEventListener('click', () => { if (!self.open) view = upload?.busy ? 'upload' : 'menu'; });
@@ -103,6 +115,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       }, 'folder')] : []),
       hostHead,
       action([FOLDER], t('chat.attach.source.hostFiles'), () => {
+        syncHost();
         view = 'host';
         render();
         self.place();
