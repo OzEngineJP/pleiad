@@ -5,6 +5,7 @@
 //  - その行は台帳の「見せる」上限（圧縮の位置）を含まない通常の会話では、期限なし・資源を使ってよい、で始まること
 //  - 予算の行が会話の発言（user の行）を変えないこと
 //  - bot の行の圧縮の位置は、まだ窓を測っていない最初のターンでも、モデルの一覧の長さで丸めた数になること
+//  - 窓を測った後のターンでは、一覧の長さではなく測った窓の長さで丸めた数になること
 // を確かめる。台帳の見せる上限が行に載ることは tests/unit/execution-budget.mjs が確かめる。
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -45,21 +46,32 @@ export default async function (t) {
     // bot の最初のターン（窓はまだ測っていない）。返事の notes に入った予算の行を読む
     const call = (op, args) => c.cmd("invoke", { op, args });
     await call("settings.set", { key: "botEnabled", value: true });
-    const firstLine = async (name, model) => {
-      const bot = await call("bots.create", { name, icon: "🦉", backend: "fake", ...(model ? { model } : {}) });
-      await call("bots.update", { botId: bot.id, pulse: { on: false } });
-      await call("channels.post", { channelId: bot.dmChannelId, text: "notes:" });
+    // DM の流れへの発言は、同じ bot の同じ会話の次のターンになる
+    const botLine = async (channelId) => {
+      const post = await call("channels.post", { channelId, text: "notes:" });
       const end = Date.now() + 20_000;
       while (Date.now() < end) {
-        const reply = (await call("channels.read", { channelId: bot.dmChannelId })).posts.find((p) => p.author?.kind === "bot" && p.state === "done");
+        const { posts } = await call("channels.read", { channelId });
+        // 前のターンの返事も残るので、今の発言より後の返事を読む
+        const reply = posts.slice(posts.findIndex((p) => p.id === post.id) + 1).find((p) => p.author?.kind === "bot" && p.state === "done");
         if (reply) return /圧縮は約[^）]*）/.exec(reply.text ?? "")?.[0] ?? reply.text;
         await sleep(50);
       }
       return "timed out";
     };
-    const long = await firstLine("Owl");
+    const newBot = async (name, model) => {
+      const bot = await call("bots.create", { name, icon: "🦉", backend: "fake", ...(model ? { model } : {}) });
+      await call("bots.update", { botId: bot.id, pulse: { on: false } });
+      return bot;
+    };
+    const owl = await newBot("Owl");
+    const long = await botLine(owl.dmChannelId);
     t.ok("bot の最初のターン: 1M のモデルは 500k（長さ不明の 400k にしない）", long.startsWith("圧縮は約 500k") && long.includes("450k"), long);
-    const short = await firstLine("Lynx", "tiny");
+    // 偽バックエンドは窓を 200k と測る（一覧の 1M と違う）
+    const measured = await botLine(owl.dmChannelId);
+    t.ok("bot の 2 ターン目: 測った窓（200k）で丸める（一覧の 1M は読まない）", measured.startsWith("圧縮は約 200k") && measured.includes("150k"), measured);
+    const lynx = await newBot("Lynx", "tiny");
+    const short = await botLine(lynx.dmChannelId);
     t.ok("bot の最初のターン: 270k のモデルは 270k（組み立て直し 220k）", short.startsWith("圧縮は約 270k") && short.includes("220k"), short);
   } finally {
     c.close?.();

@@ -13220,8 +13220,9 @@ async function beginTurn(ctx) {
   // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
   if (!hooks.compact) {
     // bot・ルーティンの行は、CLI へ渡す窓（compactLimit。Claude は線 + 33,000）ではなく、利用者に見える線（安全網の位置）と組み立て直しの位置で書く
-    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）。長さは、まだ窓を測っていない新しい会話でも分かるように一覧からも取る
-    const botModelTokens = sessionMeta?.bot ? await childModelTokens(backend, sessionMeta) : null;
+    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）。長さは測った窓（実際の組み立て直しと同じ）。
+    // まだ測っていない新しい会話だけ一覧から取る（一覧はバックエンドへの問い合わせを待つことがあるので、毎ターンは読まない）
+    const botModelTokens = sessionMeta?.bot ? sessionMeta.contextWindow?.windowTokens || await childModelTokens(backend, sessionMeta) : null;
     const botLine = sessionMeta?.bot
       ? { compactAt: botContextLimit(sessionMeta.contextLimit, botModelTokens), rebuildAt: botRebuildTokens(sessionMeta.contextLimit, botModelTokens) }
       : { compactAt: compactLimit };

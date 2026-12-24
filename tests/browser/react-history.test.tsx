@@ -628,13 +628,13 @@ test('context usage shows one graph against the compaction line, the model lengt
   expect(view.getByText(t('compaction.autoOff'))).toBeTruthy();
 });
 
-test('context usage graph uses the selected line (and the bot default of 250k) as its denominator', () => {
+test('context usage graph uses the selected line (and the bot default of 500k) as its denominator', () => {
   const usage = { usedTokens: 100000, windowTokens: 1000000 };
   const view = render(<ContextUsage info={{ ...contextInfo, usage, session: { contextLimit: 400000 } }} />);
   expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('25%');
   expect(view.getByText(t('composer.context.modelLength', { value: '1M' }))).toBeTruthy();
   view.rerender(<ContextUsage info={{ ...contextInfo, usage, session: { bot: { id: 'b' } } }} />);
-  expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('40%');
+  expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('20%');
   // 選んだ線がモデルの長さより長ければ、モデルの長さまで
   view.rerender(<ContextUsage info={{ ...contextInfo, usage: { usedTokens: 100000, windowTokens: 200000 }, session: { contextLimit: 900000 } }} />);
   expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('50%');
