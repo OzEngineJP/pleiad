@@ -748,6 +748,62 @@ async function runComputerTurn(t, turnId, text, { prefix = "computer:", server =
   notify("turn/completed", { threadId: t.id, turn: { id: turnId, items: [], status: "completed", startedAt: secs(), completedAt: secs() } });
 }
 
+/** 依頼元への要求を 1 つ出し、返事（result か error）を記録へ残す（FAKE_CODEX_LOG の method: "reply"） */
+async function askAndRecord(method, params, extra = {}) {
+  record({ method, ...extra });
+  const reply = await ask(method, params).then(result => ({ result }), error => ({ error: error.message }));
+  record({ method: "reply", request: method, ...extra, ...reply });
+  return reply;
+}
+
+/** 本文 reply を出してターンを閉じる（履歴に残す） */
+function endTurn(t, turnId, text, reply, items = []) {
+  const message = { id: `it_r_${turnId}`, type: "agentMessage", text: reply };
+  notify("item/agentMessage/delta", { threadId: t.id, turnId, itemId: message.id, delta: reply });
+  notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item: message });
+  t.turns.push({ id: turnId, status: "completed", startedAt: secs(), completedAt: secs(), items: [{ id: `u_${turnId}`, type: "userMessage", content: [{ type: "text", text }] }, ...items, message] });
+  t.updatedAt = secs();
+  persist(t);
+  notify("turn/completed", { threadId: t.id, turn: { id: turnId, items: [], status: "completed", startedAt: secs(), completedAt: secs() } });
+}
+
+/**
+ * "dyn:<JSON { gate?, tag?, calls: [{ tool, arguments }] }>"（tag は記録を引くための札。thread の id はテストから引けないことがある）: 動的ツールの呼び出し（item/tool/call）を、ゲートが開いてから依頼元に頼む。
+ * 登録済みかは見ない（知らない道具の返事も確かめる）。保持役の付け直しの確かめに使う
+ */
+async function runDynTurn(t, turnId, text) {
+  const { gate: name, tag, calls: list } = JSON.parse(text.slice("dyn:".length));
+  notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
+  if (name) await gate(name);
+  const items = [];
+  for (const [i, call] of list.entries()) {
+    const item = { id: `dyn_${turnId}_${i}`, type: "dynamicToolCall", tool: call.tool, arguments: call.arguments ?? {}, status: "inProgress", contentItems: null, success: null };
+    notify("item/started", { threadId: t.id, turnId, startedAtMs: Date.now(), item });
+    const reply = await askAndRecord("item/tool/call", { threadId: t.id, turnId, callId: item.id, tool: item.tool, arguments: item.arguments }, { threadId: t.id, tool: call.tool, ...(tag ? { tag } : {}) });
+    const success = reply.result?.success === true;
+    const done = { ...item, success, contentItems: reply.result?.contentItems ?? [], status: success ? "completed" : "failed" };
+    items.push(done);
+    notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item: done });
+  }
+  endTurn(t, turnId, text, `dyn:${items.length}`, items);
+}
+
+/** "requests:<JSON [{ method, params, child? }]>": app-server から依頼元への要求を順に出す。child はサブエージェントの子のスレッドから */
+async function runRequestsTurn(t, turnId, text) {
+  const list = JSON.parse(text.slice("requests:".length));
+  notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
+  let child = null;
+  for (const [i, request] of list.entries()) {
+    if (request.child && !child) {
+      child = makeThread({ cwd: t.cwd, parentThreadId: t.id, spawn: { parent_thread_id: t.id, depth: 1, agent_nickname: "Planck", agent_role: "default" } });
+      notify("thread/started", { thread: wire(child, false) });
+    }
+    const threadId = request.child ? child.id : t.id;
+    await askAndRecord(request.method, { ...request.params, threadId, turnId, itemId: `req_${turnId}_${i}` }, { threadId: t.id, child: Boolean(request.child) });
+  }
+  endTurn(t, turnId, text, `requests:${list.length}`);
+}
+
 async function handle(method, params) {
   calls.set(method, (calls.get(method) ?? 0) + 1);
   if (ACCOUNT_MODE) record({ method });
@@ -867,6 +923,9 @@ async function handle(method, params) {
         : text.startsWith("bgterm") ? runBgTermTurn(t, turnId, text)
         : text.startsWith("reject") ? runRejectTurn(t, turnId, text)
         : text.startsWith("computer:") ? runComputerTurn(t, turnId, text)
+        // 道具の呼び出し・各種の要求（先頭の知らせの包みを外した本文で見る）
+        : bareText.startsWith("dyn:") ? runDynTurn(t, turnId, bareText)
+        : bareText.startsWith("requests:") ? runRequestsTurn(t, turnId, bareText)
         // bot の会話は、先頭の文脈の包みを外した本文で見る
         : bareText.startsWith("agents:") ? runComputerTurn(t, turnId, bareText, { prefix: "agents:", server: "pleiad_agents", target: t.agents })
         : /images:\d+/.test(text) ? runImagesTurn(t, turnId, text)

@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { FILE_LIMIT, TEXT_LIMIT } from '../../core/file-preview.mjs';
 import { randomBytes } from 'node:crypto';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
@@ -25,6 +28,59 @@ export async function checkFilePage(t, browser, createFixture) {
     t.ok('配布版の初回は専用の入口から Markdown を表示し、JavaScript は一桁に収まる',
       scripts.includes(assets + 'generated/assets/file-page.mjs') && scripts.includes(assets + 'i18n.mjs')
       && scripts.length < 10 && scripts.every(path => path.includes('/' + build + '/')), scripts.join(', '));
+
+    const log = path.join(f.cwd, 'events.log');
+    await fs.writeFile(log, 'start\n' + 'x\n'.repeat(TEXT_LIMIT / 2) + 'end\n');
+    const preview = await browser.newPage({ extraHTTPHeaders:{ 'x-test-via':'main' } });
+    preview.setDefaultTimeout(8000);
+    try { await checkPartialLines(t, preview, f); } finally { await preview.close(); }
+
+    await page.goto(f.url('file', { path:'events.log:999999' }));
+    await page.getByText(/999999.*表示範囲外/).waitFor();
+    t.ok('範囲外の行をほかの行に置き換えず、部分表示のコピーと共有を出さない',
+      await page.locator('.source-line.selected, .pv-copy, .pv-share').count() === 0);
+    const draw = async key => {
+      await page.keyboard.press(key);
+      await page.mouse.move(400, 180);
+      await page.mouse.down();
+      await page.mouse.move(620, 240, { steps:10 });
+      await page.mouse.up();
+    };
+    await draw('p');
+    const stroke = page.locator('.pv-ink .it path.over');
+    const shape = await stroke.getAttribute('d');
+    await page.getByText('末尾を表示', { exact:true }).click();
+    await page.getByText('end', { exact:true }).waitFor();
+    await fs.appendFile(log, 'updated\n');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'changed' } })));
+    await page.getByText('updated', { exact:true }).waitFor();
+    t.ok('追記後も末尾を表示し、仮の行番号を付けない', await page.locator('.line-number, .source-line[id]').count() === 0);
+    await draw('p');
+    await draw('r');
+    t.ok('末尾では先頭の書き込みを見せず、ペンと四角の操作を受けない',
+      await page.locator('.pv-ink, .pv-color').count() === 0 && await page.locator('.pv-stage').getAttribute('data-tool') === 'select');
+    await page.getByText('先頭を表示', { exact:true }).click();
+    await page.locator('#line-1').waitFor();
+    t.ok('先頭に戻ると元の線だけが残る', await stroke.getAttribute('d') === shape && await page.locator('.pv-ink .it').count() === 1);
+
+    await fs.appendFile(log, '\0');
+    await page.getByText('末尾を表示', { exact:true }).click();
+    await page.locator('.pv-none').waitFor();
+    await page.getByText('先頭を表示', { exact:true }).click();
+    await page.locator('#line-1').waitFor();
+    t.ok('末尾だけに NUL があるときも先頭に戻れる', await page.locator('#line-1 code').textContent() === 'start');
+
+    // Shift_JIS の「あ,1」を繰り返す。
+    const csv = 'legacy.csv';
+    await fs.writeFile(path.join(f.cwd, csv), Buffer.alloc(FILE_LIMIT + 5, Buffer.from([0x82, 0xa0, 44, 49, 10])));
+    const response = page.waitForResponse(res => res.url().includes('/api/preview?'));
+    await page.goto(f.url('file', { path:csv }));
+    const { reasonCode } = await (await response).json();
+    const save = page.locator('.pv-none .download');
+    await save.waitFor();
+    t.ok('大きな Shift_JIS の CSV はサイズ超過とせず、切り替えを出さずに原本を保存できる',
+      reasonCode === 'unsupported' && await page.locator('.pv-note').count() === 0
+      && (await save.getAttribute('href')).includes('/api/file?'));
 
     await page.goto(f.url('file', { path:'index.html' }));
     await page.frameLocator('iframe.html-preview').getByRole('heading', { name:'isolated HTML' }).waitFor();
@@ -58,4 +114,35 @@ export async function checkFilePage(t, browser, createFixture) {
     routes.close();
     htmlKeys.close();
   }
+}
+
+async function checkPartialLines(t, page, f) {
+  await page.addInitScript(() => {
+    // プレビューの窓を開いた会話から、コメントを付ける先を知らせる。
+    window.pleiadPreviewView = true;
+    const channel = new BroadcastChannel('pleiad.preview');
+    channel.onmessage = ({ data }) => {
+      if (data.type === 'session-wanted') channel.postMessage({ type:'session', sessionId:'alpha' });
+    };
+  });
+  await page.goto(f.url('file', { path:'events.log:999999' }));
+  // コメントの付け先が届くまで、道具は無効のまま。
+  await page.locator('.pv-clist-btn:enabled').waitFor();
+  await page.keyboard.press('c');
+  const first = await page.locator('#line-1').boundingBox();
+  await page.mouse.click(first.x + first.width / 2, first.y + first.height / 2);
+  await page.locator('.pv-cnote').waitFor();
+  await page.locator('.pv-clist-btn').click();
+  t.ok('範囲外の指定で開いた先頭行へのコメントは1行目を指す',
+    await page.locator('.pv-cl-go .pv-wh').innerText() === '1 行');
+
+  await page.goto(f.url('file', { path:'events.log:1' }));
+  await page.getByText('末尾を表示', { exact:true }).click();
+  const last = page.getByText('end', { exact:true });
+  await last.waitFor();
+  // 「行へ」の遅延（SETTLE_TIME）を過ぎても末尾から動かない。
+  await page.waitForTimeout(500);
+  const bottom = await last.boundingBox();
+  t.ok('1行目を指定して開いても末尾への切り替え後は最終行が見える',
+    bottom.y >= 0 && bottom.y + bottom.height <= page.viewportSize().height);
 }

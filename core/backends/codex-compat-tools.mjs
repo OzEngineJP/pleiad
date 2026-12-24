@@ -19,7 +19,8 @@ export function normalizeCompatTool(item) {
 // Codex 0.177 は MCP を namespace にまとめる。function しか読まない互換 API には
 // thread/start の dynamicTools で個別に渡す。mcp__ は Codex の予約語。
 // 定義は Codex がスレッドに保存する。呼び先と認証は毎ターンの会話専用の橋だけから取る。
-export async function codexCompatTools(config, { signal, starting, rolloutPath, locale }) {
+// list: false（走っているターンの付け直し）は一覧を聞き直さない（付け直しを待たせず、一覧の失敗で落とさない）。呼び先は名前の頭の <server>__ で決める。
+export async function codexCompatTools(config, { signal, starting, rolloutPath, locale, list = true }) {
   const routes = new Map();
   const servers = Object.entries(config).filter(([key, port]) =>
     /^mcp_servers\.pleiad_(agents|browser|computer|context|control|shell)$/.test(key) && port.enabled);
@@ -38,7 +39,12 @@ export async function codexCompatTools(config, { signal, starting, rolloutPath, 
     return result;
   }
 
-  const definitions = await Promise.all(servers.map(async ([key, port]) => {
+  const byName = tool => {
+    const [, server, name] = /^(pleiad_[a-z]+)__(.+)$/.exec(tool) ?? [];
+    const port = servers.find(([key]) => key === `mcp_servers.${server}`)?.[1];
+    return port && { port, name };
+  };
+  const definitions = await Promise.all((list ? servers : []).map(async ([key, port]) => {
     const server = key.slice('mcp_servers.'.length);
     const { tools } = await request(port, 'tools/list', {}).catch(error => {
       if (port.required || signal?.aborted) throw error;
@@ -53,7 +59,7 @@ export async function codexCompatTools(config, { signal, starting, rolloutPath, 
   }));
 
   // 再開時は Codex の記録で登録済みと分かるサーバーだけ外す。旧会話や記録が読めない場合は MCP を残す。
-  const saved = !starting && servers.length ? (await rolloutMeta(rolloutPath))?.dynamic_tools : null;
+  const saved = list && !starting && servers.length ? (await rolloutMeta(rolloutPath))?.dynamic_tools : null;
   for (const [key] of servers) {
     const prefix = key.slice('mcp_servers.'.length) + '__';
     if (starting || (Array.isArray(saved) && saved.some(t => t?.type === 'function' && t.name?.startsWith(prefix)))) delete config[key];
@@ -61,8 +67,8 @@ export async function codexCompatTools(config, { signal, starting, rolloutPath, 
   return {
     dynamicTools: definitions.flat(),
     async call({ tool, arguments: args }) {
-      const route = routes.get(tool);
-      if (!route) throw new Error('Unknown Pleiad tool');
+      const route = list ? routes.get(tool) : byName(tool);
+      if (!route) return null;   // 知らない道具（呼び出していない）
       const result = await request(route.port, 'tools/call', { name: route.name, arguments: args });
       const contentItems = result.content.map(item => {
         if (item.type !== 'image') return { type: 'inputText', text: item.text ?? JSON.stringify(item) };

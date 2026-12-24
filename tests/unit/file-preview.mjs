@@ -16,6 +16,9 @@ export default async function(t) {
   assert.deepEqual(fileReference('D:/日本語/a b.ts:42:9'), {path:'D:/日本語/a b.ts',line:42});
   assert.deepEqual(fileReference('./docs/readme.md#L12'), {path:'./docs/readme.md',line:12});
   assert.deepEqual(fileReference('code.mjs:42'), {path:'code.mjs',line:42});
+  const csvPart = 'id,value\n1,"a\nb"\n2,"cut\n';
+  assert.deepEqual(parseTable(csvPart, ',', 501, 100, true).rows, [['id', 'value'], ['1', 'a\nb']]);
+  assert.equal(parseTable(csvPart).rows.length, 3);
   assert.deepEqual(fileReference('LICENSE'), {path:'LICENSE',line:null});
   assert(renderMarkdown('[code](code.mjs:42)').includes('data-file-line="42"'));
   assert.deepEqual(fileReference('file:///D:/a%20b.md'), {path:'D:/a b.md',line:null});

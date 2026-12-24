@@ -56,7 +56,7 @@ export default async function (t) {
     const first = `最初に ${SECRET} を言う。`;
     const second = `次に ${SECRET} をもう一度。おわり。`;
     let from = runner.mark();
-    const root = await call(runner, 'channels.post', { channelId: dev.id, text: `@Owl ${script({ text: first }, { tool: 'Grep', input: {}, result: 'x', ms: 1800 }, { text: second })}` });
+    const root = await call(runner, 'channels.post', { channelId: dev.id, text: `@Owl ${script({ contextWindow: 100000 }, { text: first }, { tool: 'Grep', input: {}, result: 'x', ms: 1800 }, { contextWindow: 150000 }, { text: second })}` });
     const first1 = await runner.waitFor((e) => e.type === 'text.delta' && e.sessionId && e.sessionId !== m, { ms: 20_000, from });
     const s = first1.sessionId;
     t.ok('前提: スレッドの bot の会話が書き始める', Boolean(s) && s !== m, String(s));
@@ -79,9 +79,13 @@ export default async function (t) {
     await Promise.all([endOf(sub, s, fromSub), endOf(phone, s, fromPhone), endOf(runner, s, fromRunner), endOf(other, s, fromOther)]);
     await sleep(100);
 
-    // 窓口を宣言した接続には、このあとの文章の流れが（2 種類だけ）届く。伏せてある
+    // 窓口を宣言した接続には、このあとの文章の流れと文脈量だけが届く。伏せてある
     const live = streamOf(sub, fromSub, s);
-    t.ok('窓口を宣言した接続に、流れ（text.delta・text.end）だけが届く（道具の結果・稼働の表示などは来ない）', live.length > 0 && live.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(live)));
+    const unexpectedLive = live.filter((e) => !THREAD_STREAM_EVENTS.has(e.type) && e.type !== 'contextWindow');
+    t.ok('窓口を宣言した接続に、流れ（text.delta・text.end）と文脈量だけが届く（道具の結果・稼働の表示などは来ない）',
+      live.some((e) => e.type === 'text.delta') && live.some((e) => e.type === 'contextWindow') && unexpectedLive.length === 0, JSON.stringify(countsOf(live)));
+    t.ok('ターンの途中の文脈量も対象スレッドの窓口へ届き、終わりの値で締まる',
+      JSON.stringify(live.filter((e) => e.type === 'contextWindow').map((e) => e.usedTokens)) === JSON.stringify([150000, 164000]), JSON.stringify(live));
     t.ok('宣言のあとに書かれた本文が届く（宣言の前の分は写しで、重ならない）', textOf(live).includes('をもう一度') && !textOf(live).includes('最初に'), textOf(live));
     t.ok('届いた流れは秘密情報を伏せている', !textOf(live).includes(SECRET) && textOf(live).includes('***'), textOf(live));
     t.ok('写しと生の流れの通し番号は続いている（重ならない・抜けない）', Math.min(...live.map((e) => e.streamSeq)) > Math.max(...snap.events.map((e) => e.streamSeq)), JSON.stringify({ snap: snap.events.map((e) => e.streamSeq), live: live.map((e) => e.streamSeq) }));
@@ -121,7 +125,7 @@ export default async function (t) {
     await sleep(100);
     const again = streamOf(sub, from, s);
     t.ok('宣言したあとに始まったターンの流れは頭から届く', textOf(again).includes('もう一度流す'), textOf(again));
-    t.ok('そのターンも文章の流れの 2 種類だけ', again.every((e) => THREAD_STREAM_EVENTS.has(e.type)), JSON.stringify(countsOf(again)));
+    t.ok('そのターンも文章の流れと文脈量だけ', again.every((e) => THREAD_STREAM_EVENTS.has(e.type) || e.type === 'contextWindow') && again.some((e) => e.type === 'contextWindow'), JSON.stringify(countsOf(again)));
     t.ok('通し番号は増え続ける（流し直しと重ねても 2 度書かない）', again.every((e, i) => i === 0 || e.streamSeq > again[i - 1].streamSeq), JSON.stringify(again.map((e) => e.streamSeq)));
 
     // fake の通常の応答は文脈の使用量が閾値を超える。次の送信で記録から組み立て直し、

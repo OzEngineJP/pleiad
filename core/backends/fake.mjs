@@ -51,8 +51,8 @@
 //   "hook-follow <本文>" … 本文で返答した後、Stop フックに止められて続けた形（ToolSearch と load_skill を呼んで「ナレッジ化対象なし」）。
 //                    続きの発言には Claude の履歴と同じ stopHookFollowUp を付ける
 //   "steps:<json>" または "steps:@<json ファイルの絶対パス>" … ツールと本文を台本どおりに並べる。{"steps":[{"tool":"Grep","input":{…},"result":"…","error":false,"ms":600,"ask":false},{"text":"…"}]}
-//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は pleiad_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す、
-//                    gate はその名前のゲートが開くまで台本を止める（画面を開く・測るまで子の流れを進めない検査用。中断されたら抜ける）
+//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は pleiad_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す、contextWindow はその使用量の出来事を出す、
+//                    gate はその名前のゲートが開くまで台本を止める（画面を開く・測るまで子の流れを進めない検査用。中断されたら抜ける）。台本の外側に finalContextWindow:false があると、終わりの固定の文脈量を出さない
 //   "bg <本数> gate:<名前>" … "bg" の時間指定の代わりに、ゲート（下の「ゲート」）が開いたときに裏の子が順に終わる（実時間で待たない）。
 //                    末尾に " say:<本文>" を付けると、最初の一言（既定は「裏で n 本を動かした」）を本文にできる（スレッドの途中経過に出る長さの一言が要る検査用）
 //   "held:<台本>"  … <台本>（上のどれか）を別プロセスの偽の CLI（fake-agent.mjs）で走らせ、保持役（core/holder/）の子に載せる。サーバーを入れ替えても CLI は走り続け、
@@ -662,6 +662,8 @@ export const backend = {
     }
     // 発言の id は先に決めておき、text.end に載せる（履歴と同じ id で分岐の起点になる）
     const out = { uuid: crypto.randomUUID(), role: "assistant", text: "", toolCalls: null };
+    // steps: 台本が finalContextWindow:false を指定したら、終わりの固定の文脈量を出さない（中断で終わるターンの検査用）
+    let finalContextWindow = true;
     // 台本 "fail-auth" の失敗（turnResult に kind: 'auth' と pristine を付ける）
     let authFailure = null;
     // モデルの断り（kind: 'model'・pristine: true。Claude の 404 と同じ形）
@@ -854,6 +856,7 @@ export const backend = {
         const cut = rawFull.indexOf("\n\n---\n");
         const raw = cut > 0 ? rawFull.slice(0, cut) : rawFull;
         const script = JSON.parse(raw.startsWith("@") ? (await import("node:fs")).readFileSync(raw.slice(1), "utf8") : raw);
+        finalContextWindow = script.finalContextWindow !== false;
         let calls = [];
         for (const step of script.steps ?? []) {
           if (signal?.signal?.aborted) break;
@@ -871,6 +874,10 @@ export const backend = {
           if (step.newMessage) {
             // Claude は本文の無い（ツールだけの）発言ごとに text.end を出す。履歴は連続するツールだけの発言を 1 つに合成するので、calls は続ける
             emit({ type: "text.end", uuid: crypto.randomUUID() });
+            continue;
+          }
+          if (Number.isFinite(step.contextWindow)) {
+            emit({ type: 'contextWindow', usedTokens: step.contextWindow, windowTokens: 200_000 });
             continue;
           }
           if (step.text != null) {
@@ -1079,7 +1086,7 @@ export const backend = {
     }
 
     if (out.text || out.toolCalls) push(s, out);
-    emit({ type: 'contextWindow', usedTokens: s.contextTokens ?? 164_000, windowTokens: 200_000 });
+    if (finalContextWindow) emit({ type: 'contextWindow', usedTokens: s.contextTokens ?? 164_000, windowTokens: 200_000 });
     if (FAKE_USAGE) emit({ type: "usage", inputTokens: 1000, outputTokens: 200, cachedTokens: 900, costUsd: 0 });
     emit({ type: "turnResult", outcome: "ok", turns: 1, costUsd: 0 });
     return { sessionId: id };

@@ -118,6 +118,11 @@ export default async function (t) {
   t.ok('sessionsRefreshed の後はサーバー正本の値（contextWindow・compactionAt）を使う',
     refreshed.usage?.usedTokens === 30_000 && refreshed.compactionAt === 1900, JSON.stringify(refreshed));
 
+  store.onEvent({ type: 'contextWindow', sessionId: 's_owl', usedTokens: 90_000, windowTokens: 200_000 }, sessions);
+  store.onSessionsRefreshed(sessions.map((s) => ({ ...s })));
+  t.ok('行の値が変わらない一覧の読み直しでは、ターンの途中の値を前の値へ戻さない',
+    store.read('s_owl', sessions).usage?.usedTokens === 90_000, JSON.stringify(store.read('s_owl', sessions)));
+
   // ---- 表示用ビュー（読み取り専用）
   t.ok('値が何も無ければ show: false',
     buildThreadContextView({ target: single, context: { usage: null, compactionAt: null, compactionPhase: null, rebuildPhase: null }, narrow: false, t: tr, compactNumber, compactTime }).show === false);

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { SOURCE_LINE_LIMIT, type markdownContent, type parseTable } from '../../file-preview-content.mjs';
+import { SOURCE_LINE_LIMIT, sourceWindow, type markdownContent, type parseTable } from '../../file-preview-content.mjs';
 import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
@@ -15,6 +15,7 @@ type PreviewFile = {
   items?: DirectoryItem[];
   line?: number;
   delimiter?: string;
+  partial?: 'head' | 'tail';
   mime?: string;
   data?: string;
   bytes?: Uint8Array<ArrayBuffer>;
@@ -41,21 +42,18 @@ export type FilePreviewContentProps = {
   onDocumentRead?: (error?: unknown) => void;
 };
 
-function Source({ text, line, onNote, pageLayout, translate: t }: { text: string; line?: number | null; onNote?: FilePreviewContentProps['onNote']; pageLayout?: boolean; translate: SideToolsTranslation }) {
-  const lines = text.split(/\r?\n/);
-  const selectedLine = pageLayout && line ? Math.max(1, Math.min(line, lines.length)) : line;
-  const start = Math.max(0, Math.min(lines.length - SOURCE_LINE_LIMIT, (selectedLine || 1) - 2500));
-  const end = Math.min(lines.length, start + SOURCE_LINE_LIMIT);
+function Source({ text, line, partial, onNote, pageLayout, translate: t }: { text: string; line?: number | null; partial?: PreviewFile['partial']; onNote?: FilePreviewContentProps['onNote']; pageLayout?: boolean; translate: SideToolsTranslation }) {
+  const { lines, tail, outside, selectedLine, start, end } = sourceWindow(text, line, partial, pageLayout);
   const target = useRef<HTMLSpanElement>(null);
-  const note = !pageLayout && line && line > lines.length ? t('filePreview.source.noLine', { line, total: lines.length })
+  const note = outside ? t('filePreview.source.outside', { line }) : partial ? '' : !pageLayout && line && line > lines.length ? t('filePreview.source.noLine', { line, total: lines.length })
     : lines.length > SOURCE_LINE_LIMIT ? t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }) : '';
   useLayoutEffect(() => { onNote?.(note); }, [note, onNote]);
-  useLayoutEffect(() => { target.current?.scrollIntoView?.({ block: 'center' }); }, [line, text]);
+  useLayoutEffect(() => { if (!partial) target.current?.scrollIntoView?.({ block: 'center' }); }, [line, text, partial]);
   return <pre className={pageLayout ? 'source' : 'file-preview-source'} role={pageLayout ? 'region' : undefined} aria-label={pageLayout ? t('pages:source') : undefined}>{lines.slice(start, end).map((value, index) => {
     const number = start + index + 1;
     const selected = number === selectedLine;
-    return <span key={number} id={`line-${number}`} className={pageLayout ? `source-line${selected ? ' selected' : ''}` : `file-preview-line${selected ? ' on' : ''}`} ref={selected ? target : undefined}>
-      <span className={pageLayout ? 'line-number' : 'file-preview-line-number'} aria-hidden="true">{number}</span>{pageLayout ? <code>{value || ' '}</code> : value || ' '}
+    return <span key={number} id={tail ? undefined : `line-${number}`} className={pageLayout ? `source-line${selected ? ' selected' : ''}` : `file-preview-line${selected ? ' on' : ''}`} ref={selected ? target : undefined}>
+      {!tail && <span className={pageLayout ? 'line-number' : 'file-preview-line-number'} aria-hidden="true">{number}</span>}{pageLayout ? <code>{value || ' '}</code> : value || ' '}
     </span>;
   })}</pre>;
 }
@@ -132,9 +130,9 @@ function RenderedDocument({ file, render, renderMarkdown, loadAsset, onNote, onD
 }
 
 function TablePreview({ file, onNote, pageLayout, parseTable: parse, translate: t }: Pick<FilePreviewContentProps, 'file' | 'onNote' | 'pageLayout'> & { parseTable: typeof parseTable; translate: SideToolsTranslation }) {
-  const { rows, truncated } = parse(file.text ?? '', file.delimiter);
+  const { rows, truncated } = parse(file.text ?? '', file.delimiter, undefined, undefined, !!file.partial);
   const [header = [], ...body] = rows;
-  const note = truncated ? t('filePreview.table.truncated')
+  const note = file.partial ? '' : truncated ? t('filePreview.table.truncated')
     : pageLayout ? '' : `${t('filePreview.table.rows', { count: body.length })} · ${t('filePreview.table.columns', { count: Math.max(0, ...rows.map(row => row.length)) })}`;
   useLayoutEffect(() => { onNote?.(note); }, [note, onNote]);
   return <div className={pageLayout ? 'table-scroll' : 'file-preview-table'}><table className={pageLayout ? 'data-table' : undefined}>
@@ -164,7 +162,7 @@ export function FilePreviewContent({ file, source, line = file.line, onOpen, onM
       </Button>)}</div> : <div className="dir-empty">{t('filePreview.dir.empty')}</div>}
     </div>;
   }
-  if (source || file.kind === 'text' || (file.kind === 'html' && !renderHtml)) return <Source text={file.text ?? ''} line={line} onNote={onNote} pageLayout={pageLayout} translate={t} />;
+  if (source || file.kind === 'text' || (file.kind === 'html' && !renderHtml)) return <Source partial={file.partial} text={file.text ?? ''} line={line} onNote={onNote} pageLayout={pageLayout} translate={t} />;
   if (file.kind === 'markdown' && renderMarkdown) return <RenderedDocument key={file.path} file={file} loadAsset={loadAsset} renderMarkdown={renderMarkdown} onNote={onNote} onDocumentRead={onDocumentRead} translate={t} />;
   if (file.kind === 'image') return <ImagePreview key={file.path} file={file} onNote={onNote} pageLayout={pageLayout} translate={t} />;
   if (file.kind === 'table' && parseTable) return <TablePreview file={file} parseTable={parseTable} onNote={onNote} pageLayout={pageLayout} translate={t} />;

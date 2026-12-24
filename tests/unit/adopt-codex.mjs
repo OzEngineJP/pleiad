@@ -18,6 +18,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions, readUsage } from '../lib/data-store.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
+import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
@@ -359,6 +360,70 @@ ${b.tail(20)}`); });
       m2.link.leave(); m2 = null;
       m1 = null;   // A と一緒に切れている
       await b.stop(); b = null;
+    }
+
+    // 8. 互換の接続先（Pleiad の道具は dynamicTools で、呼び出しは item/tool/call でこのサーバーに来る）。
+    //    U: サーバーが居ない間に届く呼び出し・E: 実行中に切り替わる呼び出し・X: 切り替わる前に接続先を消した会話
+    {
+      const key = 'sk-compat-' + 's'.repeat(24);
+      const api = await startFakeCompatApi({ keys: [key], auth: 'bearer', models: ['vendor/fake-large'] });
+      try {
+        // 前の節はサーバーを強制終了で終える。書いている最中だった置き場のロックが残ると、接続先の保存が断られるので消す
+        for (const name of await fs.readdir(dataDir)) if (name.endsWith('.lock') && name.includes('secret')) await fs.rm(path.join(dataDir, name), { force: true });
+        await startA();
+        ca = await open({ port: a.port, token: a.token });
+        const saveEndpoint = async name => {
+          const input = { agent: 'codex', name, preset: 'custom', baseUrl: `${api.url}/v1`, authMode: 'bearer', key, roles: { main: 'vendor/fake-large' } };
+          const checked = await ca.cmd('compatEndpointCheck', { input });
+          return (await ca.cmd('compatEndpointSave', { input, receipt: checked.receipt })).id;
+        };
+        const kept = await saveEndpoint('kept'), removed = await saveEndpoint('removed');
+        await gates.open('hello');
+        for (const [k, endpoint] of [['U', kept], ['E', kept], ['X', removed]]) {
+          const { sessionId } = await ca.cmd('newSession', { backend: 'codex', cwd: work });
+          await ca.cmd('setTurnSettings', { sessionId, endpoint });
+          const res = await ca.runTurn({ sessionId, prompt: `gate:hello ${k}`, mode: 'yolo' }, { ms: WAIT_MS });
+          assert.equal(res.outcome, 'ok', a.tail(10));
+          ids[k] = sessionId;
+        }
+        const marker = k => path.join(work, `${k}.ran`).replaceAll('\\', '/');
+        const runs = async k => (await fs.readFile(marker(k), 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
+        const shell = (command, extra = {}) => ({ tool: 'pleiad_shell__run', arguments: { command, ...extra } });
+        const prompts = {
+          U: { gate: 'u-go', calls: [shell(`echo run >> "${marker('U')}"`), { tool: 'pleiad_shell__nope', arguments: {} }] },
+          E: { calls: [shell(`echo run >> "${marker('E')}"; sleep 60`, { timeoutMs: 90_000 })] },
+          X: { gate: 'u-go', calls: [shell(`echo run >> "${marker('X')}"`)] },
+        };
+        for (const k of Object.keys(prompts)) void ca.cmd('sendMessage', { sessionId: ids[k], messageId: `dyn-${k}-0001`, prompt: `dyn:${JSON.stringify({ tag: k, ...prompts[k] })}`, mode: 'yolo' }).catch(() => {});
+        await until(async () => await runs('E') === 1, WAIT_MS, `E の道具が実行中\n${a.tail(20)}`);
+        await ca.cmd('compatEndpointDelete', { id: removed });
+        await sleep(400);   // 札の置き直しが保持役へ届くまで
+        ca.close(); ca = null;
+        await a.kill(); a = null;
+        const logged = async (k, method) => (await calls()).filter(c => c.method === method && c.tag === k);
+        await gates.open('u-go');   // サーバーが居ない間に、app-server は U と X の道具を呼ぶ
+        await until(async () => (await logged('U', 'item/tool/call')).length && (await logged('X', 'item/tool/call')).length, WAIT_MS, 'サーバーが居ない間の呼び出し');
+        await startB();
+        const cards = [];
+        cb = await open({ port: b.port, token: b.token, onEvent: async (ev, self) => {
+          if (ev.type !== 'permission') return;
+          cards.push(ev.toolName);
+          await self.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
+        } });
+        for (const k of Object.keys(prompts)) await cb.waitFor(e => e.type === 'turnEnd' && e.sessionId === ids[k], { ms: WAIT_MS }).catch(e => { throw new Error(`${k}: ${e.message}\n${b.tail(20)}`); });
+        const replies = async k => logged(k, 'reply');
+        const succeeded = reply => reply?.result?.success === true && reply.result.contentItems?.[0]?.type === 'inputText';
+        const failed = reply => reply?.result?.success === false && reply.result.contentItems?.[0]?.type === 'inputText' && Boolean(reply.result.contentItems[0].text);
+        const u = await replies('U'), e = await replies('E'), x = await replies('X');
+        const brief = list => JSON.stringify(list.map(r => r.result ?? r.error)).slice(0, 600);
+        t.ok('付け直した後: サーバーが居ない間の呼び出しは 1 回だけ実行され、道具の返事の形で返る', await runs('U') === 1 && succeeded(u[0]), brief(u));
+        t.ok('付け直した後: 呼び先の失敗は、道具の失敗の形で返る', failed(u[1]), brief(u));
+        t.ok('付け直した後: 接続先を消した会話でも道具は動く', await runs('X') === 1 && succeeded(x[0]), brief(x));
+        t.ok('実行中だった呼び出し: もう一度実行せず、道具の失敗で返る', await runs('E') === 1 && failed(e[0]) && e.length === 1, `${await runs('E')} ${brief(e)}`);
+        t.ok('付け直した後: 道具の呼び出しで承認カードは出ない', cards.length === 0, JSON.stringify(cards));
+        cb.close(); cb = null;
+        await b.stop(); b = null;
+      } finally { await api.close(); }
     }
 
     // 7. 後片付け: 保持役に shutdown を送り、保持役の子（fake の app-server）が全部終わる

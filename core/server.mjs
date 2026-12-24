@@ -3740,8 +3740,8 @@ function refreshRunningSecrets() {
 const SECRETS_TURN_WAIT_MS = 10_000;
 
 /** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md） */
-async function computerRuntimeFor(turn) {
-  if (!computerBridge || computerDriver.state()?.supported !== true) return null;
+async function computerRuntimeFor(turn, { restored = false } = {}) {
+  if (!computerBridge || (restored ? !conversationConnection(turn).computer : computerDriver.state()?.supported !== true)) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
   if (normalizeComputerUse((await store.getPrefs()).computerUse).enabled === false) return null;
   const { url, headers, instructions } = computerConnection(turn);
@@ -5162,8 +5162,8 @@ const watchingWindows = new WeakMap(); // ws -> sessionId[]（windows の枠）
 const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した接続（空の宣言も含む）
 const WINDOW_SESSIONS_MAX = 64;
 const WATCH_EXEMPT = new Set(["turnEnd"]);
-// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
-const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
+// thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の文脈量・圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ）。ほかの会話の分は増えない
+const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "contextWindow", "compaction", "contextRebuild"]);
 /**
  * slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す。
  * main の枠は、文字（空の '' も含む）なら宣言、null・省略なら宣言そのものを取り下げる（宣言しない接続と同じく全部届く。前の版の「見張りを外す」と同じ）
@@ -6528,7 +6528,7 @@ function effectiveCompaction(prefs) {
 }
 
 /**
- * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は、モデルの長さで丸めた線 − 5 万（選んでいなければ既定の線 25 万 → 1M のモデルなら 20 万）。
+ * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は、モデルの長さで丸めた線 − 5 万（選んでいなければ既定の線 50 万 → 1M のモデルなら 45 万）。
  * モデルの長さは測った窓（meta.contextWindow.windowTokens。まだ測っていなければ不明 = 丸めない）。
  * ほかの会話は設定の値（選んだ線は CLI の自動圧縮だけに渡し、放置の圧縮の線は変えない）
  */
@@ -13230,9 +13230,11 @@ async function beginTurn(ctx) {
   // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
   if (!hooks.compact) {
     // bot・ルーティンの行は、CLI へ渡す窓（compactLimit。Claude は線 + 33,000）ではなく、利用者に見える線（安全網の位置）と組み立て直しの位置で書く
-    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）
+    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）。長さは測った窓（実際の組み立て直しと同じ）。
+    // まだ測っていない新しい会話だけ一覧から取る（一覧はバックエンドへの問い合わせを待つことがあるので、毎ターンは読まない）
+    const botModelTokens = sessionMeta?.bot ? sessionMeta.contextWindow?.windowTokens || await childModelTokens(backend, sessionMeta) : null;
     const botLine = sessionMeta?.bot
-      ? { compactAt: botContextLimit(sessionMeta.contextLimit, sessionMeta.contextWindow?.windowTokens), rebuildAt: compactionMinTokens(sessionMeta) }
+      ? { compactAt: botContextLimit(sessionMeta.contextLimit, botModelTokens), rebuildAt: botRebuildTokens(sessionMeta.contextLimit, botModelTokens) }
       : { compactAt: compactLimit };
     turn.executionBudget = executionBudget({
       kind: sessionMeta?.bot?.routineId ? 'routine' : sessionMeta?.bot ? 'bot' : delegatedChild ? 'child' : 'conversation',
@@ -13379,10 +13381,10 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
-  // bot は線を選んでいなくても既定の線（25 万）を、選んだ線と同じ経路に通す
+  // bot は線を選んでいなくても既定の線（50 万）を、選んだ線と同じ経路に通す
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : meta.bot ? BOT_CONTEXT_LIMIT_DEFAULT : null;
   const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
-  // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 25 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
+  // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 50 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
   // モデルの長さに丸める。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。自動圧縮が全体でオフなら付けない
   if (!meta.delegation) {
     if (meta.bot) return compactionSettings.enabled ? chosen : null;
@@ -14070,6 +14072,24 @@ async function restoreTurn(card, source) {
 }
 
 /**
+ * 互換の接続先で Pleiad の道具をホストが実行するエージェント（性質 compatToolsByHost）の付け直しに渡し直す、接続先と道具の呼び先。
+ * 道具の呼び出しはこのサーバーに来るので、呼び先は普段のターンと同じ口から作る（ほかのエージェントは CLI が持つ URL・ヘッダーで直に呼ぶので渡さない）。
+ * 接続先の行は鍵を持たない（走っているエージェントが鍵を持っている。復号を待たない）。接続先が消されていても道具は動くよう、id だけでも渡す。
+ * ブラウザーとコンピューターは、札のトークンで開き直した口があるときだけ（main がつながる前は状態が分からないので聞かない）
+ */
+async function adoptedToolArgs(ctx) {
+  const { turn, backend } = ctx;
+  return {
+    endpoint: await compatEndpoints.peek(ctx.endpointId).catch(() => null) ?? { id: ctx.endpointId },
+    agentRuntime: backend.capabilities?.plyAgents ? agentConnection(turn) : null,
+    shellRuntime: await shellRuntimeFor(turn),
+    contextRuntime: backend.capabilities?.plyContext ? ctx.runtimeContext : null,
+    browserRuntime: backend.capabilities?.browser && conversationConnection(turn).browser && !await browserOff() ? browserRuntimeFor(turn) : null,
+    computerRuntime: await computerRuntimeFor(turn, { restored: true }),
+  };
+}
+
+/**
  * 付け直しの入口（無停止の更新 2b-4）: 札と付け直す元から走っているターンの制御を作り、driveTurn で締める（締めの道は通常のターンと 1 本。R2）。
  * ctx は restoreTurn の戻り値（起動では、後片付けより前に登録しておき、待ち受けの後にこれを呼ぶ）。無ければここで組み立てる。
  * 会話の口は札のトークンで開き直す（restoreConnection。待ち受けの後でないと開けない）。記録は backend.adoptTurn が流す
@@ -14134,9 +14154,10 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
           : await browserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId, cwd: ctx.cwd }).catch(() => null);
         const controlRuntime = backend.capabilities?.plyControl ? controlRuntimeFor(turn) : null;
         conversationConnection(turn).shellEnv = { ...(browserEnv ?? {}), ...(controlRuntime?.env ?? {}) };
+        const hostTools = ctx.endpointId && backend.traits?.compatToolsByHost ? await adoptedToolArgs(ctx) : {};
         ctx.runArgs = {
           sessionId, cwd: ctx.cwd, mode: ctx.permissionMode, model: ctx.model || undefined, effort: ctx.effort,
-          browserEnv, controlRuntime,
+          browserEnv, controlRuntime, ...hostTools,
           ...(backend.id === pleiadAgentBackend.id && !ctx.card.backendCard?.pleiadAgent?.billing
             ? { billing: await conversationBilling(conversationWorkspaceLookup, sessionId) } : {}),
           card: ctx.card.backendCard, source, ...(ctx.account ? { account: ctx.account } : {}), ...(ctx.connectors ? { connectors: ctx.connectors } : {}),

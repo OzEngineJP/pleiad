@@ -209,8 +209,8 @@ export default async function (t) {
     t.ok("記録を読めなければ MCP を残し、画像対応なら画像を渡す",
       lastThread.config["mcp_servers.pleiad_shell"]?.enabled && shown.contentItems[1].imageUrl === "data:image/png;base64,YQ==");
     const count = calls.length;
-    const rejected = await handlers.onRequest("item/tool/call", { tool: "pleiad_control__probe" }).then(() => false, () => true);
-    t.ok("この会話にないツールは呼ばない", rejected && calls.length === count);
+    const rejected = await handlers.onRequest("item/tool/call", { tool: "pleiad_control__probe" });
+    t.ok("この会話にないツールは呼ばず、道具の失敗で返す", rejected.success === false && rejected.contentItems[0]?.type === "inputText" && calls.length === count);
 
     // 共有の app-server を切り替えたら、model/list の覚え書きは捨てる（切り替えた版と一覧が食い違わない）
     await backend.models(process.cwd());

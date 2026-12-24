@@ -32,5 +32,5 @@ export default function (t) {
 
   // 既存の値を変えていない（#583 の台帳化は、場所を移すだけ）
   t.ok('値が今までと同じ', ledger.INTERNAL_TIMEOUT_MS === 600_000 && ledger.APPROVAL_TIMEOUT_DEFAULT_MIN === 30 && ledger.SESSION_COMMAND_MINUTES === 5
-    && ledger.COMPACTION_MIN_TOKENS === 150_000 && ledger.BOT_REBUILD_TOKENS === 200_000 && ledger.BOT_COMPACT_MARGIN === 50_000 && ledger.DELEGATED_HEADROOM === 100_000 && ledger.NIGHTLY_INPUT_TOKENS === 40_000 && ledger.NIGHTLY_MEMORY_TOKENS === 12_000);
+    && ledger.COMPACTION_MIN_TOKENS === 150_000 && ledger.BOT_REBUILD_TOKENS === 450_000 && ledger.BOT_COMPACT_MARGIN === 50_000 && ledger.DELEGATED_HEADROOM === 100_000 && ledger.NIGHTLY_INPUT_TOKENS === 40_000 && ledger.NIGHTLY_MEMORY_TOKENS === 12_000);
 }

@@ -26,6 +26,7 @@ const TRAIT_CONTRACTS = {
   promptDelivery: ['message-queue', 'server-antigravity'],
   secretsViaEnvFile: ['secrets-store'],
   liveSecrets: ['server-secrets', 'secrets-store', 'server-opencode'],
+  compatToolsByHost: ['adopt-codex'],
 };
 
 export const name = 'backend-contract';

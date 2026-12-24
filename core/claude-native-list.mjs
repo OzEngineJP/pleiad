@@ -38,30 +38,82 @@ export async function projectsStamp(root) {
 }
 
 /**
- * 印が同じ間は load を呼ばず、前回の結果を返す。
+ * 文字列を、元の文字列への参照を持たない写しにする（文字列でなければそのまま）。
+ * V8 は 13 字以上の部分文字列を、写さずに元の文字列への参照（SlicedString）で表す。SDK の行の題や cwd は、読んだ jsonl の
+ * 先頭・末尾（各 64 KiB）の部分文字列なので、行を覚えるだけでログが丸ごと残る（6,800 件で約 1.4 GiB）。
+ * slice()・String()・テンプレート文字列は写しになるとは限らないので、いったんバイト列にして作り直す
+ */
+export const detachString = (s) => (typeof s === 'string' ? Buffer.from(s, 'utf8').toString('utf8') : s);
+
+/** 1 回に SDK へ頼む件数の上限。この件数分のログだけが、写し終わるまで残る（2,000 件で約 0.4 GiB） */
+export const NATIVE_LIST_PAGE = 2000;
+/** ページを前のページの終わりへ重ねる件数。読んでいる間に会話が消えて順番が詰まっても、境目の会話を落とさない */
+const PAGE_OVERLAP = 16;
+
+/**
+ * 新しい順の一覧を limit 件まで、小分けに読む。ページごとに compact で小さな行に写し、SDK の行（ログへの参照を持つ）は次のページの前に手放す。
+ *   fetchPage({ limit, offset })  SDK の一覧。先頭のページには offset を渡さない
+ *   compact(row)                  覚えてよい小さな行（sessionId を持つ）。null なら捨てる
+ *   held                          すでに読んである先頭の行（compact 済み）。その続きから読む
+ * 読んでいる間に会話が動くと同じ会話が 2 度来るので、id で重ねない。返る行が limit より少ないのは、読み切ったときだけ
+ */
+export async function listInPages(fetchPage, { limit, compact, held = [], pageSize = NATIVE_LIST_PAGE }) {
+  const max = limit > 0 ? limit : Infinity;
+  const rows = new Map(held.map(row => [row.sessionId, row]));
+  let offset = Math.max(0, held.length - PAGE_OVERLAP);
+  let stale = 0;
+  while (rows.size < max) {
+    const want = Math.min(pageSize, offset ? max - rows.size + PAGE_OVERLAP : max);
+    const page = await fetchPage({ limit: want, ...(offset ? { offset } : {}) });
+    const before = rows.size;
+    for (const raw of page) {
+      const row = compact(raw);
+      if (row && !rows.has(row.sessionId)) rows.set(row.sessionId, row);
+    }
+    if (page.length < want) break;   // 読み切った
+    // 重なりが動いた会話で埋まり、1 件も増えないページはありうるので先へ進む。続くなら offset を見ない SDK なので止める
+    stale = rows.size === before ? stale + 1 : 0;
+    if (stale >= 3) break;
+    offset = Math.max(offset + 1, offset + page.length - PAGE_OVERLAP);
+  }
+  return rows.size > max ? [...rows.values()].slice(0, max) : [...rows.values()];
+}
+
+/**
+ * 印が同じ間は、覚えた一覧（新しい順の先頭 limit 件）を使い回す。覚えるのは最後に読んだ 1 世代だけ。
  *   stamp()   置き場の印（projectsStamp）。null や例外のときは使い回さず、覚えもしない
- *   maxAgeMs  覚えてから、この時間が経ったら印が同じでも引き直す（印に入れていない入力の遅れの上限）
- *   maxKeys   覚える key（limit）の数。超えたら古いものから捨てる
- * get(key, owner, load): owner は SDK のモジュール（読み直された・差し替えられたら別物として引き直す）。
+ *   maxAgeMs  覚えてから、この時間が経ったら印が同じでも引き直す（印に入れていない入力の遅れの上限）。
+ *             その後に呼ばれなくても、タイマー（プロセスを生かし続けない）で手放す
+ * get(limit, owner, load): 覚えた範囲に収まる limit なら先頭を切り出して返し、load を呼ばない。広い limit なら load(held) に覚えた行を渡し、
+ * 続きだけを読ませる（印が変わった・期限が来たなら held は空）。load は limit 件までの行を返し、limit より少なければ読み切りとみなす。
+ * owner は SDK のモジュール（読み直された・差し替えられたら別物として引き直す）。
  * load が投げたら覚えない。印は load の前に取る（load の最中に置き場が変われば、次の呼び出しの印が違って引き直す）
  */
-export function createNativeListMemo({ stamp, maxAgeMs = 5 * 60_000, maxKeys = 3, now = Date.now } = {}) {
-  const entries = new Map();
+export function createNativeListMemo({ stamp, maxAgeMs = 5 * 60_000, now = Date.now } = {}) {
+  let entry = null;
+  let timer = null;
+  const clear = () => { clearTimeout(timer); timer = null; entry = null; };
   return {
-    async get(key, owner, load) {
+    async get(limit, owner, load) {
       let before = null;
       try { before = await stamp(); } catch { before = null; }
       const startedAt = now();
-      const hit = entries.get(key);
-      if (before !== null && hit && hit.owner === owner && hit.stamp === before && startedAt - hit.at < maxAgeMs) return hit.value;
-      entries.delete(key);
-      const value = await load();
+      const hit = before !== null && entry?.owner === owner && entry.stamp === before && startedAt - entry.at < maxAgeMs ? entry : null;
+      if (hit && (hit.complete || limit <= hit.rows.length)) return hit.rows.slice(0, limit);
+      clear();
+      const rows = await load(hit?.rows ?? []);
       if (before !== null) {
-        entries.set(key, { owner, stamp: before, at: startedAt, value });
-        while (entries.size > maxKeys) entries.delete(entries.keys().next().value);
+        clear();
+        // 続きを読み足した一覧の期限は、先頭を読んだ時から数える
+        const at = hit?.at ?? startedAt;
+        entry = { owner, stamp: before, at, rows, complete: rows.length < limit };
+        timer = setTimeout(clear, Math.max(0, at + maxAgeMs - now()));
+        timer.unref?.();
       }
-      return value;
+      return rows.slice();
     },
-    clear() { entries.clear(); },
+    clear,
+    /** 覚えている行の数（覚えていなければ 0） */
+    get size() { return entry?.rows.length ?? 0; },
   };
 }

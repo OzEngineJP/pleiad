@@ -235,7 +235,7 @@ export class CodexRpc {
     const id = threadIdOf(msg.params);
     if (!id || (id !== root && this.#rootOf(id) !== root)) return;
     if (msg.id !== undefined) {
-      if (pendingKeys.has(JSON.stringify(msg.id))) this.#deliver(msg, false);
+      if (pendingKeys.has(JSON.stringify(msg.id))) this.#deliver(msg, false, true);
       return;
     }
     for (const fn of [...this.listeners]) {
@@ -502,8 +502,8 @@ export class CodexRpc {
     this.#deliver(msg, true);
   }
 
-  /** frame を行き先へ渡す。canHold が偽なら預からない（預かり物を出すときに使う）。 */
-  #deliver(msg, canHold) {
+  /** frame を行き先へ渡す。canHold が偽なら預からない（預かり物を出すときに使う）。replayed は記録の再生で出し直す依頼 */
+  #deliver(msg, canHold, replayed = false) {
     const to = this.#target(msg.params);
     if (to === HOLD && canHold && this.held.length < (this.expecting.size ? MAX_HELD_ADOPT : MAX_HELD)) {
       this.held.push(msg);
@@ -514,10 +514,15 @@ export class CodexRpc {
 
     // request には必ず応答を返す
     if (msg.id !== undefined) {
+      // 道具の呼び出し（item/tool/call）は、サーバーの切り替わりをまたいで 2 回実行しない。resumed: 前のサーバーが受け取った
+      // （記録の再生で出し直す）か、実行の印を保持役に残した（ack が届く前に切り替わった）。印は実行の前に打ち、返事を書いた後に外す
+      const tool = msg.method === "item/tool/call" ? this.heldChannel : null;
+      const info = { resumed: replayed || Boolean(this.heldChannel?.startedCalls?.has(JSON.stringify(msg.id))) };
+      tool?.startCall?.(msg.id);
       Promise.resolve()
         .then(() => {
           if (!h?.onRequest) throw new Error(t("codex.errors.noHandler", { method: msg.method }));
-          return h.onRequest(msg.method, msg.params ?? {}, child);
+          return h.onRequest(msg.method, msg.params ?? {}, child, info);
         })
         .then(
           (result) => this.#send({ jsonrpc: "2.0", id: msg.id, result: result ?? {} }),
@@ -526,7 +531,8 @@ export class CodexRpc {
             error: { code: -32000, message: String(err?.message ?? err) },
           }),
         )
-        .catch(() => {});   // 応答自体が書けない（プロセスが落ちた）ときは諦める
+        .then(() => tool?.endCall?.(msg.id))
+        .catch(() => {});   // 応答自体が書けない（プロセスが落ちた）ときは諦める（印は残る）
       return;
     }
 

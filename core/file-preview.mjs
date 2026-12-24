@@ -7,6 +7,7 @@ import { PRESENT_MAX_BYTES, imagePixels } from './present-file.mjs';
 
 export const TEXT_LIMIT = 8 * 1024 * 1024;
 export const FILE_LIMIT = 32 * 1024 * 1024;
+export const PARTIAL_TEXT_LIMIT = 128 * 1024;
 const IMAGES = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif', '.ico':'image/x-icon', '.svg':'image/svg+xml' };
 // 動画は中身を JSON に載せず、ファイルのページの api/file（core/local-files.mjs の serveLocalFile）から範囲（Range）で読む
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv']);
@@ -95,6 +96,36 @@ export async function readBounded(file, maxBytes) {
   } finally { await handle.close(); }
 }
 
+async function readRange(handle, start, length) {
+  const buffer = Buffer.alloc(length);
+  let total = 0;
+  while (total < length) {
+    const { bytesRead } = await handle.read(buffer, total, length - total, start + total);
+    if (!bytesRead) break;
+    total += bytesRead;
+  }
+  return buffer.subarray(0, total);
+}
+
+// 先頭の末端で途切れた文字は stream で保留する。末尾は直前の改行を判定するため 1 バイト余分に読む。
+async function readPartialText(file, size, tail) {
+  const handle = await fs.open(file, 'r');
+  try {
+    if (!tail) return { body:await readRange(handle, 0, PARTIAL_TEXT_LIMIT) };
+    const length = PARTIAL_TEXT_LIMIT + 1;
+    const bytes = await readRange(handle, size - length, length);
+    let start = 1;
+    while (start <= 3 && (bytes[start] & 0xc0) === 0x80) start++;
+    return { body:bytes.subarray(start), startsLine:bytes[0] === 10 };
+  } finally { await handle.close(); }
+}
+
+function completeLines(text, tail, startsLine) {
+  // 改行のない巨大な行では、読めた部分を残す。
+  if (!tail) return text.slice(0, text.lastIndexOf('\n') + 1) || text;
+  return startsLine ? text : text.slice(text.indexOf('\n') + 1) || text;
+}
+
 /** ツリーの 1 フォルダーに一度に出す件数。続きは「さらに N 件を表示」で読む */
 export const TREE_PAGE = 200;
 
@@ -179,7 +210,7 @@ export async function listTreeFolder(requested, { access, offset = 0 } = {}) {
  * 画面は /local-file から範囲で読む（core/local-files.mjs の serveLocalFile）。表示の上限は 500MB、保存は大きさによらずできる。
  * page: ファイルのページは FILE_LIMIT を超える画像と PDF を api/file から読む。大きい HTML は隔離した枠で読み、原文を返さない。
  */
-export async function readPreview(requested, roots, { access, resource = false, originals = false, page = false } = {}) {
+export async function readPreview(requested, roots, { access, resource = false, originals = false, page = false, part = 'head' } = {}) {
   const { file, stat } = await inspectFile(requested, access);
   // Roots select the tree shown beside the preview; they never grant access.
   const resolvedRoots = resource ? [] : await Promise.all([...new Set(roots.filter(Boolean))].map(async root => {
@@ -236,28 +267,39 @@ export async function readPreview(requested, roots, { access, resource = false, 
   const result = { path:file, name:path.basename(file), size:stat.size, modifiedAt:stat.mtime.toISOString(), fetchedAt:new Date().toISOString(), downloadable:originals || stat.size <= FILE_LIMIT, tree };
   // 動画は大きさに関わらず、範囲（Range）で流して再生できる（中身は返さない）
   if (!originals && !resource && VIDEO_EXT.has(ext)) return { ...result, kind:'unsupported', streamable:true };
+  // ファイルのページは表示できない原本も api/file から保存できる。
+  if (page && !resource) result.downloadable = true;
+  // i18n-dynamic: filePreview.overLimit
+  const overLimit = mb => ({
+    ...result, kind:'unsupported', ...(page ? { reasonCode:'over-limit' } : {}),
+    reason:t(result.downloadable ? 'filePreview.overLimitDownload' : 'filePreview.overLimitHost', { mb }),
+  });
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
   const html = ['.html', '.htm'].includes(ext);
   const media = mime && ext !== '.svg' && (originals || (page && stat.size > FILE_LIMIT));
   if (!resource && (media || (page && html && stat.size > TEXT_LIMIT))) {
-    result.downloadable = true;
-    if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
+    if (stat.size > PRESENT_MAX_BYTES) return overLimit(PRESENT_MAX_BYTES / 1e6);
     if (html) return { ...result, kind:'html', sourceLimited:true };
     const pixels = ext === '.pdf' ? null : await imagePixels(file);
     return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, ...(pixels ? { pixels } : {}) };
   }
   const textLike = TEXT.has(ext.slice(1)) || (!ext && TEXT.has(path.basename(file).toLowerCase()));
   const limit = resource ? (mime ? 4 * 1024 * 1024 : 512 * 1024) : mime ? FILE_LIMIT : TEXT_LIMIT;
-  // i18n-dynamic: filePreview.overLimit
-  if (stat.size > limit) return { ...result, kind:'unsupported', reason:t(result.downloadable ? 'filePreview.overLimitDownload' : 'filePreview.overLimitHost', { mb: limit / 1024 / 1024 }) };
-  const body = await readBounded(file, limit);
+  const ranged = page && !resource && !originals && !mime && !html && stat.size > limit;
+  if (stat.size > limit && !ranged) return overLimit(limit / 1024 / 1024);
+  const tail = ranged && part === 'tail';
+  const { body, startsLine } = ranged ? await readPartialText(file, stat.size, tail) : { body:await readBounded(file, limit) };
   if (mime) return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, data:body.toString('base64'), ...(ext === '.svg' ? { text:body.toString('utf8') } : {}) };
   let text;
-  try { text = new TextDecoder('utf-8', { fatal:true }).decode(body); }
+  try { text = new TextDecoder('utf-8', { fatal:true, ignoreBOM:tail }).decode(body, { stream:ranged && !tail }); }
   catch { return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedEncoding') }; }
   if (text.includes('\0') || (!textLike && /[\u0001-\u0008\u000e-\u001f]/.test(text))) return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedType') };
   if (['.docx','.xlsx','.pptx','.zip','.exe','.dll','.7z','.mp4','.mp3'].includes(ext)) return { ...result, kind:'unsupported', reason:t('filePreview.unsupportedType') };
   const kind = ['.md','.markdown'].includes(ext) ? 'markdown' : html ? 'html' : ['.csv','.tsv'].includes(ext) ? 'table' : 'text';
+  if (ranged) {
+    result.partial = tail ? 'tail' : 'head';
+    text = completeLines(text, tail, startsLine);
+  }
   return { ...result, kind, text, ...(kind === 'table' ? { delimiter:ext === '.tsv' ? '\t' : ',' } : {}) };
 }
 
