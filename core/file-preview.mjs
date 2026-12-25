@@ -46,8 +46,11 @@ function containsPath(root, file) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-/** guard は、データ置き場の中の読んでよい場所（uploads）のうち、持ち主の会話にだけ見せるもの（閉じた Chrome の窓の静止画。core/chrome/window-shots.mjs）を断る */
-export async function inspectFile(requested, { dataDir, uploadDir, guard = null, confine = null }) {
+/**
+ * guard は、データ置き場の中の読んでよい場所（uploads）のうち、持ち主の会話にだけ見せるもの（閉じた Chrome の窓の静止画。core/chrome/window-shots.mjs）を断る。
+ * ownFile は、データ置き場の直下で例外として読んでよい 1 ファイルの名前（開いている会話自身の引き継ぎの写し。core/server.mjs の /file-preview だけが渡す）
+ */
+export async function inspectFile(requested, { dataDir, uploadDir, guard = null, confine = null, ownFile = null }) {
   // Check before realpath: even resolving a UNC path can send SMB credentials.
   rejectNetworkPath(requested);
   if (typeof requested !== 'string' || !path.isAbsolute(requested)) throw new PreviewError('invalid-path', t('filePreview.invalidPath'));
@@ -64,7 +67,7 @@ export async function inspectFile(requested, { dataDir, uploadDir, guard = null,
   if (confine) {
     // 審査モード: 作業フォルダーの中だけ。データ置き場の保護はこの外側でかかる（作業フォルダーは置き場の中にある）
     if (!containsPath(await fs.realpath(confine), file)) throw new PreviewError('protected-data', t('filePreview.protectedData'));
-  } else if (containsPath(protectedDir, file)) {
+  } else if (containsPath(protectedDir, file) && !(ownFile && file === path.join(protectedDir, ownFile))) {
     rejectNetworkPath(uploadDir);
     const uploads = uploadDir ? await fs.realpath(uploadDir).catch(error => {
       if (error.code === 'ENOENT') return null;

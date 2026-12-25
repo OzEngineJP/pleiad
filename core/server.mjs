@@ -274,7 +274,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex, startConversationCompression, settleConversationWrites } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex, startConversationCompression, settleConversationWrites, handoffFileName, ensureHandoffFile } from "./conversations.mjs";
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -4330,10 +4330,17 @@ handleRequest = async (req, res) => {
         try {
           resolved = await resolveSessionFile({ path:url.searchParams.get('path'), sessionId:url.searchParams.get('sessionId'),
             at:url.searchParams.get('at'), base:url.searchParams.get('base') }, sessions, roots);
+          // 「渡した全文を開く」: その会話自身の引き継ぎの写しだけは、データ置き場の中でも読める。古くて消した写しは、ここで作り直す
+          const sessionId = url.searchParams.get('sessionId');
+          let readable = access;
+          if (sessionId && path.basename(resolved.path) === handoffFileName(sessionId)) {
+            await ensureHandoffFile(sessionId);
+            readable = { ...access, ownFile: handoffFileName(sessionId) };
+          }
           // list=1 はプレビューの横のツリーの 1 フォルダー（開いたとき・「さらに表示」。web/file-preview.mjs）
           const preview = url.searchParams.get('list') === '1'
             ? await listTreeFolder(resolved.path, { access, offset:Number(url.searchParams.get('offset')) || 0 })
-            : await readPreview(resolved.path, roots, { access, resource:url.searchParams.get('resource') === '1', originals:true });
+            : await readPreview(resolved.path, roots, { access:readable, resource:url.searchParams.get('resource') === '1', originals:true });
           res.writeHead(200, { 'content-type':'application/json; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
           return res.end(JSON.stringify({ ...preview, line:resolved.line, cwd:resolved.cwd }));
         } catch (error) {
