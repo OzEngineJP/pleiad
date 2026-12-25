@@ -900,9 +900,10 @@ try {
   const group = process.env.MISSING_AGENT_GROUP;
   const scenes = group ? groups[group] : Object.values(groups).flat();
   const only = process.env.MISSING_AGENT_ONLY;
+  const selected = only ? scenes.filter(([name]) => name.includes(only)) : scenes;
+  if (!selected.length) throw new Error("指定に一致する場面がありません。MISSING_AGENT_ONLY=" + only);
   let failed = 0;
-  for (const [name, fn] of scenes) {
-    if (only && !name.includes(only)) continue;
+  for (const [name, fn] of selected) {
     for (let rep = 0; rep < (Number(process.env.MISSING_AGENT_REPEAT) || 1); rep++) {
       try { await fn(); console.log(`ok: ${name}`); } catch (e) {
         failed++;
