@@ -79,6 +79,7 @@ import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPar
   createVoiceScreens, browserChatVisible, browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
+import { watchWsBacklog } from './ws-backlog.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
 import { windowShotGuard } from './chrome/window-shots.mjs';
 import { fileURLToPath } from "node:url";
@@ -4484,6 +4485,7 @@ handleRequest = async (req, res) => {
 };
 
 const wss = new WebSocketServer({ noServer: true });
+watchWsBacklog(wss);
 
 /** 通話を受ける接続か（判定は core/voice/access.mjs）。browserScope はブラウザーの接続の札（無ければ undefined） */
 const voiceAllowed = ({ local, via, browserScope }) => voiceAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined });
