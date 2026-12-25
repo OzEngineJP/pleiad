@@ -332,12 +332,51 @@ async function checkPlusServer(t, dir) {
   }
 }
 
+/** 照合の前に 2 ページを読む件数で、読む間に最後の行が先頭へ動く */
+async function checkMovedWhileReading(t, dir) {
+  const { place, sessions, show } = openTables();
+  const { store } = await openRows({ dataDir: dir });
+  const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST }, viewer = { uid: RELAY_OWNER, hostIds: [HOST] };
+  const checks = [];
+  let move = () => {};
+  const sender = createRowSender({
+    place: { ...place, async list(who, query) {
+      const page = await place.list(who, query);
+      if (page.next) move();
+      return page;
+    } },
+    log() {},
+    async post(route, body) {
+      const reply = await store[route](scope, body.rows ?? body.ids);
+      if (route === 'check') checks.push(body.rows.length);
+      return reply ?? {};
+    },
+  });
+  try {
+    show(Array.from({ length: 5001 }, (_, n) => sampleRow(`s${n}`, { activityAt: T0 + n })));
+    const last = async () => (await store.list(viewer, { cursor: [T0 + 1, HOST, 's1'], limit: 1 })).rows[0];
+    sender.connect('1');
+    await until(async () => (await last())?.id === 's0', '5,001 行が届く');
+    sender.connect(null);
+    await store.read(viewer, [{ hostId: HOST, id: 's0', readAt: T0 + 100 }]);
+    move = () => { sessions.get('s0').lastModified = T0 + 9000; place.touch(); };
+    sender.connect('2');
+    const moved = await until(async () => (await store.list(viewer, { cursor: null, limit: 1 })).rows.find(row => row.id === 's0'), '動いた行が届く');
+    t.ok('全件を読む間に最後の行が動いても、照合に載り、止まっている間の既読が残る',
+      checks[1] === 5001 && moved.readAt === T0 + 100 && sessions.get('s0').readAt === T0 + 100, JSON.stringify({ checks, readAt: moved.readAt }));
+  } finally {
+    sender.connect(null);
+    await store.close();
+  }
+}
+
 export default async function (t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-host-rows-')));
   try {
     await checkReading(t, openPlace);
     await checkRows(t);
     await checkSender(t, path.join(dir, 'sender'));
+    await checkMovedWhileReading(t, path.join(dir, 'moved'));
     await checkServer(t, dir);
     await checkPlusServer(t, dir);
   } finally {

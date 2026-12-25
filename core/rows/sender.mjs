@@ -46,8 +46,13 @@ export function createRowSender({ place, post, log }) {
         for (const row of page.rows) rows.set(row.id, sendable(row));
         cursor = page.next;
       } while (cursor);
-      const { need, reads } = await post('check', { rows: [...rows.values()].map(({ id, hash, state, activityAt, readAt }) => ({ id, hash, state, activityAt, readAt })) }, signal);
       const hostId = mark.rows[0]?.hostId;
+      // 読む間に動いた行は、読み終えた所へ移ってページから漏れうる。漏れたまま照合すると行き先の行と既読が消えるので、読み始めの後の変化を先に重ねる
+      mark = await place.changes(VIEWER, { epoch: mark.epoch, since: mark.seq });
+      if (mark.reset) return;
+      for (const row of mark.rows) rows.set(row.id, sendable(row));
+      for (const { id } of mark.removed) rows.delete(id);
+      const { need, reads } = await post('check', { rows: [...rows.values()].map(({ id, hash, state, activityAt, readAt }) => ({ id, hash, state, activityAt, readAt })) }, signal);
       await place.read(VIEWER, reads.map(read => ({ hostId, ...read })));
       await put(need.map(id => rows.get(id)), signal);
       rows.clear();
