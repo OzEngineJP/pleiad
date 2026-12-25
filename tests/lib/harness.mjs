@@ -22,6 +22,8 @@ export class Suite {
 
   /** 判定を1件記録する。pass が偽なら detail が失敗の手がかりとして残る。 */
   ok(label, pass, detail = "") {
+    // 条件と説明を逆に書くと、説明の文字列が真になっていつも通る
+    if (typeof label !== "string") throw new TypeError(`t.ok(説明, 条件, 補足) の順に書く: ${pass}`);
     const r = { label, pass: Boolean(pass), detail: String(detail ?? "") };
     this.results.push(r);
     console.log(`  ${r.pass ? "OK" : "NG"}  ${label}${r.detail ? "  — " + shown(r.detail) : ""}`);
