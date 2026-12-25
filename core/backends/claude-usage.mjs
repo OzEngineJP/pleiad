@@ -30,13 +30,14 @@ export function usageEnv(base = process.env, { configDir } = {}) {
 // 同じ設定フォルダの更新の直列化は CLI の .oauth_refresh.lock に任せる（Pleiad 側の順番の口は持たない）
 export const readClaudeUsage = (options = {}) => readClaudeUsageNow(options);
 
-async function readClaudeUsageNow({ configDir } = {}) {
+async function readClaudeUsageNow({ configDir, query } = {}) {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const { query } = await loadClaudeSdk();
+  query ??= (await loadClaudeSdk()).query;
   const q = query({ prompt: (async function* () { await gate; })(), options: {
     pathToClaudeCodeExecutable: claudeExecutable(), persistSession: false,
-    settingSources: ['user'], tools: [], mcpServers: {}, settings: { disableAllHooks: true },
+    // managed-mcp.json があると CLI が strictMcpConfig を拒むため、許可する MCP を空にする。
+    settingSources: ['user'], tools: [], mcpServers: {}, settings: { disableAllHooks: true, allowedMcpServers: [] },
     env: usageEnv(process.env, { configDir }),
   } });
   let timer, result;

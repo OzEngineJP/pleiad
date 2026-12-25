@@ -52,6 +52,9 @@ function pointsAtFolder(definition, config) {
   });
 }
 
+const catalogFields = ({ tools, caps, resources, prompts }) => ({
+  tools, caps, ...(resources && { resources }), ...(prompts && { prompts }),
+});
 /** フォルダーで一覧が変わると分かった写しは貸さない */
 const borrowable = snapshot => snapshot?.varies ? undefined : snapshot;
 
@@ -94,15 +97,20 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
    * 共有の行を更新する。呼ぶのは起こしたプロセスの最初の一覧だけ（使い始めた後の一覧は、その接続の状態でありうる）。
    * 版が同じで別のフォルダーの一覧と違えば varies。版が変わったら、新しい一覧で覚え直す
    */
-  function share(entry, { tools, caps }, version) {
+  function share(entry, snapshot, version) {
+    const { tools, caps } = snapshot;
     if (!entry.sharedKey) return;
     const previous = snapshotGet(entry.sharedKey);
     const sameVersion = previous !== undefined && previous.version === version;
     if (sameVersion && previous.varies) return;
-    const varies = sameVersion && previous.from !== entry.key && hash([previous.tools, previous.caps]) !== hash([tools, caps]);
+    // 両方で覚えた一覧だけ比較する。0 件も含む。
+    const varies = sameVersion && previous.from !== entry.key && (
+      hash([previous.tools, previous.caps]) !== hash([tools, caps]) ||
+      ['resources', 'prompts'].some(kind => previous[kind] && snapshot[kind] && hash(previous[kind]) !== hash(snapshot[kind]))
+    );
     // 0 件の一覧は貸さない。ただし貸している一覧と違えば、varies は付ける
     if (!varies && !tools.length) return;
-    remember(entry.sharedKey, entry.id, varies ? { varies: true, version } : { tools, caps, version, from: entry.key });
+    remember(entry.sharedKey, entry.id, varies ? { varies: true, version } : { ...catalogFields(snapshot), version, from: entry.key });
   }
   function close(entry) {
     if (entry.closing) return entry.closing;
@@ -180,7 +188,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
       // 写しで起こした分は、ここでは覚えない（借りた一覧を、このフォルダーの一覧として残さない）
       if (entries.get(entry.key) === entry && !result.cached) {
         if (!entry.held) share(entry, result, result.version);
-        remember(entry.key, entry.id, { tools: result.tools, caps: result.caps });
+        remember(entry.key, entry.id, catalogFields(result));
       }
       return result;
     });
@@ -213,7 +221,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     clearTimeout(entry.timer);
     // standby: 一覧の写しだけを持つ lease をすぐ返す。プロセスは最初の呼び出し（wake）まで起こさない
     if (lazy && entry.standby) {
-      const lease = { entry, result: { status: 'standby', tools: entry.snapshot?.tools ?? [], caps: entry.snapshot?.caps, snapshot: true }, release: discard => release(lease.entry, user, discard) };
+      const lease = { entry, result: { status: 'standby', ...catalogFields(entry.snapshot), snapshot: true }, release: discard => release(lease.entry, user, discard) };
       if (user.closed || disposed) { await lease.release(true); throw new Error(t('context.bridge.aborted')); }
       return lease;
     }

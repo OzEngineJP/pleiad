@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   stripAnsi, findAuthUrl, redactSecrets, outputTail, normalizeCode, loginEnv, createClaudeLogin, ptySpawner, loadPty, pipeSpawner,
 } from '../../core/claude-login.mjs';
-import { usageEnv, readClaudeAccountsUsage, NEEDS_USAGE_LOGIN } from '../../core/backends/claude-usage.mjs';
+import { usageEnv, readClaudeUsage, readClaudeAccountsUsage, NEEDS_USAGE_LOGIN } from '../../core/backends/claude-usage.mjs';
 
 export const name = 'claude-login';
 export const title = 'Claude のアカウントの認可: 出力の読み取り・トークンを伏せる・疑似端末での進み方・新しいアカウントの登録・使用量の設定フォルダ';
@@ -73,6 +73,26 @@ export default async function (t) {
   t.ok('使用量はアカウントの設定フォルダで読み、会話用のトークンは渡さない', uenv.CLAUDE_CONFIG_DIR === '/data/claude-usage/acct-1' && !('CLAUDE_CODE_OAUTH_TOKEN' in uenv));
   const plainEnv = usageEnv({ PATH: '/bin', CLAUDE_CONFIG_DIR: '/shared' }, {});
   t.ok('ログイン中のアカウントの使用量は今までどおり（設定フォルダを変えない）', plainEnv.CLAUDE_CONFIG_DIR === '/shared' && !plainEnv.CLAUDE_CODE_OAUTH_TOKEN);
+
+  const savedCli = process.env.PLEIAD_CLAUDE_BIN;
+  process.env.PLEIAD_CLAUDE_BIN = `"${process.execPath}" "${FAKE_CLI}"`;
+  try {
+    const quota = await readClaudeUsage({ query: ({ options }) => {
+      t.ok('使用量を読むときは利用者の設定を読みつつ外部 MCP を起こさない',
+        options.settingSources.join() === 'user' && options.pathToClaudeCodeExecutable === FAKE_CLI && !options.strictMcpConfig &&
+        options.settings.disableAllHooks && options.settings.allowedMcpServers?.length === 0 && Object.keys(options.mcpServers).length === 0);
+      return {
+        async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
+          return { rate_limits: { five_hour: { utilization: 25 } } };
+        },
+        close() {},
+      };
+    } });
+    t.ok('外部 MCP を止めた問い合わせでも使用量を返す', quota.windows[0].usedPercent === 25);
+  } finally {
+    if (savedCli === undefined) delete process.env.PLEIAD_CLAUDE_BIN;
+    else process.env.PLEIAD_CLAUDE_BIN = savedCli;
+  }
 
   // ---- 使用量の並べ方
   const reads = [];

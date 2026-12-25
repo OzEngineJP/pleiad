@@ -69,7 +69,7 @@ async function withData(fn) {
         const tools = async () => (await rpc('tools/list')).result.tools.map(tool => tool.name).filter(n => n.startsWith('m_'));
         const call = (id, tool = 'echo') => rpc('tools/call', { name: toolName(id, tool), arguments: {} });
         const status = id => report.entries.find(row => row.id === id).status;
-        return { port, tools, call, status, close: () => port.close() };
+        return { port, rpc, tools, call, status, close: () => port.close() };
       };
       servers.push(stop);
       return { bridge, open, stop };
@@ -83,16 +83,31 @@ async function withData(fn) {
   }
 }
 
+const metadataServer = item => item('abc', { env: { MCP_TEST_METADATA: '1' } });
+
+// Claude Code が会話の始まりに送る順。中身を読むときにも使える識別子を返す。
+async function startup(c) {
+  assert.ok((await c.rpc('initialize')).result);
+  assert.deepEqual(await c.tools(), [toolName('abc', 'echo')]);
+  const { resources } = (await c.rpc('resources/list')).result;
+  const { prompts } = (await c.rpc('prompts/list')).result;
+  return { resources, prompts };
+}
+
 export default async function (t) {
   // 作業フォルダーの違う 2 つの会話を交互に開く
   await withData(async ({ dir, item, server, started, settled }) => {
-    const a = await dir('a'), b = await dir('b'), s = await server(), viewer = item('viewer');
-    let c = await s.open(a, [viewer]); await c.close(); await settled();
+    const a = await dir('a'), b = await dir('b'), s = await server(), viewer = metadataServer(item);
+    let c = await s.open(a, [viewer]);
+    const live = await startup(c);
+    assert.equal(live.resources[0].name, 'Guide');
+    assert.equal(live.prompts.length, 1);
+    await c.close(); await settled();
     assert.equal(await started(), 1);
     const before = await started();
     for (const cwd of [b, a, b, a]) {
       c = await s.open(cwd, [viewer]);
-      assert.deepEqual(await c.tools(), [toolName('viewer', 'echo')]);
+      assert.deepEqual(await startup(c), live);
       await c.close(); await settled();
     }
     t.ok('一度覚えた stdio の MCP は、フォルダーを交互に変えて会話を開いても起動しない（道具の一覧は出る）', await started() === before, JSON.stringify({ before, after: await started() }));
@@ -120,20 +135,91 @@ export default async function (t) {
 
   // サーバーを起こし直した後。呼ばれたら起きて成功し、使い終われば止まる
   await withData(async ({ dir, item, server, started, settled }) => {
-    const a = await dir('a'), b = await dir('b'), viewer = item('viewer');
+    const a = await dir('a'), b = await dir('b'), viewer = metadataServer(item);
     const first = await server();
     await (await first.open(a, [viewer])).close();
     await first.stop(); await settled();
     const before = await started();
     const second = await server();
     const c = await second.open(b, [viewer]);
-    assert.deepEqual(await c.tools(), [toolName('viewer', 'echo')]);
-    t.ok('起こし直したサーバーの、別のフォルダーの会話でも、道具を呼ぶまで起動しない', await started() === before && c.status('viewer') === 'standby', JSON.stringify({ before, after: await started(), status: c.status('viewer') }));
-    const reply = await c.call('viewer');
+    const listed = await startup(c);
+    t.ok('起こし直したサーバーの、別のフォルダーの会話でも、道具を呼ぶまで起動しない', await started() === before && c.status('abc') === 'standby', JSON.stringify({ before, after: await started(), status: c.status('abc') }));
+    const read = await c.rpc('resources/read', { uri: listed.resources[0].uri });
+    assert.equal(read.result.contents[0].text, 'guide text');
+    assert.equal(await started(), before + 1);
+    assert.deepEqual(await startup(c), listed);
+    const reply = await c.call('abc');
     assert.equal(reply.result?.content?.[0]?.text, 'stdio-result');
     t.ok('呼ぶと起動して、その呼び出しが成功する', await started() === before + 1, JSON.stringify({ before, after: await started() }));
     await c.close(); await settled();
     t.ok('使い終わって idle の時間が過ぎると止まる', true);
+  });
+
+  // 旧版の写し。道具の取り直しが失敗しても資料は直接取得できる。
+  await withData(async ({ h, dir, item, server, started, settled }) => {
+    const a = await dir('a', { empty: true }), b = await dir('b', { failList: true });
+    const viewer = metadataServer(item), first = await server();
+    await (await first.open(a, [viewer])).close();
+    await first.stop(); await settled();
+    const { db, release } = openData(h.dataDir);
+    try { db.exec("UPDATE mcp_tool_cache SET snapshot = json_remove(snapshot, '$.resources', '$.prompts')"); }
+    finally { release(); }
+    const s = await server();
+    const broken = await s.open(b, [viewer]);
+    const resources = (await broken.rpc('resources/list')).result.resources;
+    t.ok('旧版の写しで起こして道具の取得が失敗しても資料を返す', resources[0]?.name === 'Guide');
+    await broken.close(); await settled();
+    for (const cwd of [a, a]) {
+      const c = await s.open(cwd, [viewer]);
+      assert.deepEqual((await startup(c)).prompts, []);
+      assert.equal(await started(), 3);
+      await c.close(); await settled();
+    }
+    t.ok('旧版から一度だけ起動して空の一覧も覚える', true);
+  });
+
+  for (const promptError of [-32601, -32603]) {
+    await withData(async ({ h, dir, item, server, started, settled }) => {
+      const a = await dir('a', { promptError }), viewer = metadataServer(item), s = await server();
+      await (await s.open(a, [viewer])).close(); await settled();
+      const transient = promptError === -32603;
+      const { db, release } = openData(h.dataDir);
+      try {
+        for (const row of db.prepare('SELECT snapshot FROM mcp_tool_cache').all()) {
+          assert.deepEqual(JSON.parse(row.snapshot).prompts, transient ? undefined : []);
+        }
+      } finally { release(); }
+      if (transient) await dir('a', {});
+      const counts = [], sizes = [];
+      for (let i = 0; i < 2; i++) {
+        const c = await s.open(a, [viewer]);
+        assert.equal(c.status('abc'), 'standby');
+        sizes.push((await startup(c)).prompts.length);
+        counts.push(await started());
+        await c.close(); await settled();
+      }
+      t.ok(transient ? '定型文の一時的な失敗は次の一覧要求で一度だけ起こして覚え直す' : '未実装の定型文は空の一覧として覚え、次から起こさない',
+        counts.every(n => n === (transient ? 2 : 1)) && sizes.every(n => n === (transient ? 1 : 0)), JSON.stringify({ counts, sizes }));
+    });
+  }
+
+  await withData(async ({ dir, item, server, started, settled }) => {
+    const a = await dir('a'), b = await dir('b', { guide: 'Local' }), third = await dir('c');
+    const s = await server(), viewer = metadataServer(item);
+    await (await s.open(a, [viewer])).close(); await settled();
+    const c = await s.open(b, [viewer]);
+    assert.equal((await startup(c)).resources[0].name, 'Guide');
+    await c.call('abc');
+    assert.equal((await startup(c)).resources[0].name, 'Local');
+    await c.close(); await settled();
+    const own = await s.open(b, [viewer]);
+    assert.equal((await startup(own)).resources[0].name, 'Local');
+    assert.equal(await started(), 2);
+    await own.close();
+    const next = await s.open(third, [viewer]);
+    assert.equal(await started(), 3);
+    await next.close();
+    t.ok('資料だけが違う場合も、実際の一覧に差し替え、別のフォルダーには貸さない', true);
   });
 
   // 定義の変更（引数・参照する環境変数）は古い控えを使わない
