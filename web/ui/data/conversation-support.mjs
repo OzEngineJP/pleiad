@@ -8,9 +8,10 @@ import { hostOrOwn, ownHostIdOrNull } from '../../host-ref.mjs';
  * 作業の面の子（止める・取り消す）は、知らなければ今開いている会話のホストの子とみなす。既読は、知らなければ今までどおり手元。
  * 無ければ今までどおり宛先を付けない（ルーターが sessionId から決める）
  * @param {(command: string, args?: object, options?: object) => Promise<any>} request
- * @param {{ knownHostOf?: (sessionId: string) => string|null, currentHostId?: () => string }} [options]
+ * readOffline(hostId, reads): 止まっている PC の既読を保存先へ書く。書かなかったら false（web/rows/other-rows.mjs）
+ * @param {{ knownHostOf?: (sessionId: string) => string|null, currentHostId?: () => string, readOffline?: (hostId: string, reads: [string, number][]) => boolean }} [options]
  */
-export function createConversationSupportOperations(request, { knownHostOf, currentHostId } = {}) {
+export function createConversationSupportOperations(request, { knownHostOf, currentHostId, readOffline } = {}) {
   const invoke = (op, args = {}, options, hostId) => request('invoke', { op, args, ...(hostId ? { hostId } : {}) }, options);
   const routed = Boolean(knownHostOf && currentHostId);
   const known = sessionId => (typeof sessionId === 'string' && sessionId ? knownHostOf(sessionId) : null);
@@ -26,7 +27,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
       byHost.get(hostId).push(read);
     }
     if (byHost.size === 0) { const own = ownHostIdOrNull(); return own ? request('markRead', { reads: [], hostId: own }) : Promise.resolve(); }
-    return Promise.all([...byHost].map(([hostId, part]) => request('markRead', { reads: part, hostId })));
+    return Promise.all([...byHost].map(([hostId, part]) => readOffline?.(hostId, part) || request('markRead', { reads: part, hostId })));
   }
   return {
     markCompletionsRead,

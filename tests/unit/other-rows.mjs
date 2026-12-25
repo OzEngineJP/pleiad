@@ -4,6 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { sampleRow } from '../../relay/rows/conformance.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createOtherRows } from '../../web/rows/other-rows.mjs';
+import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'other-rows';
 export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織とクラウドはホストから・オフライン・控えとログアウト・題の先見せ';
@@ -99,9 +100,10 @@ export default async function (t) {
     const { offline, rows } = side.other.view();
     t.ok('PC が切れても行は残り、オフラインと分かる', offline.has(A) && !offline.has(B) && side.other.offline(A) && rows.length === 2);
 
-    side.other.read([{ hostId: A, id: 'A1', readAt: 5000 }]);
+    const wrote = side.other.readOffline(A, [['A1', 5000]]);
     await tick();
-    t.ok('止まっている PC の既読は保存先へ書き、手元の行も進む', store.reads.length === 1 && store.reads[0].id === 'A1' && side.other.find(A, 'A1').readAt === 5000);
+    t.ok('止まっている PC の既読は保存先へ書き、手元の行も進む', wrote && store.reads.length === 1 && store.reads[0].id === 'A1' && side.other.find(A, 'A1').readAt === 5000);
+    t.ok('つながっている PC の既読は、ここでは書かない', !side.other.readOffline(B, [['B1', 5000]]) && !side.other.find(B, 'B1').readAt);
     delete side.links[A];
     t.ok('一覧に無くなったホストの行は出さない', side.titles() === '保存先のB1', side.titles());
     side.other.dispose();
@@ -177,6 +179,10 @@ export default async function (t) {
     await again.other.sync();
     t.ok('ログアウトなどで保存先が変わったら、行も控えも消す', !again.other.view().rows.length && !first.disk.has('pleiad-rows'));
     again.other.dispose();
+    const storage = { getItem: k => first.disk.get(k) ?? null, setItem: (k, v) => first.disk.set(k, v), removeItem: k => first.disk.delete(k) };
+    storage.setItem('pleiad-rows', '{}');
+    createHostMemory({ storage }).clear();
+    t.ok('ブラウザー版のログアウトでも控えを消す', !first.disk.has('pleiad-rows'));
   }
   {
     const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });

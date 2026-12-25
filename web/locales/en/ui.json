@@ -2774,6 +2774,7 @@
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
       "historyFailed": "Couldn't load the history: {{error}}",
+      "hostOffline": "{{host}} is offline",
       "bodyUnavailable": "Can't load the conversation body: {{reason}} · Sending starts the cloud",
       "bodyReason": {
         "not_found": "the cloud has no record of this conversation",

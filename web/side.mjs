@@ -2499,6 +2499,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      * 子や bot の会話・一時チャットでないチャンネルのスレッドにしか付いていない状態は、見出しに出ないので候補にもしない
      */
     statusChoices() { return groupOrder(homeRowsOf()).filter((k) => k != null); },
+    hostName,
     isHomeChannel: (hostId, id) => Boolean(channelOf(hostId, id)?.home),
     get filter() { return { ...filter }; },
     get filteredHost() { return hostFilter(); },

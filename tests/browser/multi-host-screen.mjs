@@ -280,6 +280,29 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await scenario('ほかのホストの会話の題と状態を、行のメニューとドラッグから変える', async () => {
+    const row = remoteRow(remoteSeed.wtSession), item = name => page.getByRole('menuitem', { name });
+    const onHost = async () => (await fixture.remote.client.cmd('invoke', { op: 'sessions.get', args: { sessionId: remoteSeed.wtSession } }));
+    await row.click({ button: 'right' });
+    await item(/^タイトルを変更/).click(WAIT);
+    await page.getByPlaceholder('新しいタイトル').fill('脇から変えた題');
+    await page.keyboard.press('Enter');
+    await row.getByText('脇から変えた題', { exact: true }).waitFor(WAIT);
+    await until(async () => (await onHost()).title === '脇から変えた題', '題がそのホストに届く');
+    await row.click({ button: 'right' });
+    await item(/^状態を変更/).click(WAIT);
+    await page.getByPlaceholder('新しい状態を作る').fill('確認中');
+    await page.keyboard.press('Enter');
+    const heading = page.locator('#groups .grp', { has: page.locator('.grp-name', { hasText: '確認中' }) });
+    await heading.locator(`[data-remote-session="${remoteSeed.wtSession}"]`).waitFor(WAIT);
+    await until(async () => (await onHost()).status === '確認中', '状態がそのホストに届く');
+    await row.dragTo(page.locator('#groups .grp', { has: page.locator('.grp-name.none') }).locator('.grp-head'));
+    await until(async () => !(await onHost()).status, 'ドラッグで外した状態がそのホストに届く');
+    await page.locator('#sideUndo').getByRole('button', { name: '元に戻す' }).click(WAIT);
+    await until(async () => (await onHost()).status === '確認中', '元に戻した状態がそのホストに届く');
+    await heading.locator(`[data-remote-session="${remoteSeed.wtSession}"]`).waitFor(WAIT);
+  });
+
   await scenario('ほかのホストの会話で、モードを替えてから送る（C22・#798）', async () => {
     await page.locator('#modelChip').click();
     await page.locator('#modelPop [data-key="nav:mode"]').click(WAIT);
@@ -414,6 +437,47 @@ try {
   assert.equal(await list.getByText(title, { exact: true }).count(), 0);
   assert.deepEqual(fixture.proxy.since(localMark).remote.filter(call => call.command === 'agentTasks'), []);
   results.push('PASS 手元の会話を開いたまま再接続しても切断中に完了した委譲が出る');
+  assert.deepEqual(pageErrors, []);
+  await page.close();
+
+  // 保存先（自分の中継・Plus）のある端末。2 台目の PC は止まっていて、行だけが保存先にある
+  const listed = await fixture.remote.client.cmd('invoke', { op: 'rows.list', args: { cursor: null, limit: 1000 } });
+  const stored = { answer: true, rows: listed.rows.map(row => row.id === remoteSeed.sessionId ? { ...row, state: 'working', readAt: Date.now() } : row) };
+  fixture.proxy.setOnline(hostId, false);
+  const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  await context.exposeFunction('storeCall', async name => {
+    if (!stored.answer) await new Promise(() => {});
+    const hosts = [{ hostId, online: false, seenAt: Date.now() }];
+    return { ok: true, result: { epoch: 'e', seq: 1, hosts, rows: name === 'list' ? stored.rows : [], ...(name === 'list' ? { next: null, olderThan: null } : { removed: [] }) } };
+  });
+  await context.addInitScript(multiHostInitScript(fixture));
+  await context.addInitScript(() => {
+    window.plyDesktop.hostConnections.open = async () => ({ ok: false, code: 'offline' });
+    window.plyDesktop.rowStores = { list: async () => [{ key: 'store' }], call: (key, name) => window.storeCall(name), watch: async () => {}, onChange: () => () => {} };
+  });
+  const away = await context.newPage();
+  away.on('pageerror', error => pageErrors.push(error.message));
+  const awayRow = sessionId => away.locator(`[data-remote-session="${sessionId}"][data-host="${hostId}"]`);
+  await away.goto(fixture.url);
+  await awayRow(remoteSeed.sessionId).waitFor(WAIT);
+  assert.equal(await awayRow(remoteSeed.sessionId).locator('.row-place').textContent(), 'remote-1 · オフライン');
+  assert.equal(await awayRow(remoteSeed.wtSession).locator('.row-place').textContent(), 'remote-1 / work');
+  assert.equal(await awayRow(remoteSeed.sessionId).getAttribute('draggable'), null);
+  await awayRow(remoteSeed.sessionId).click({ button: 'right' });
+  const items = away.locator('[role="menuitem"]');
+  await items.first().waitFor(WAIT);
+  assert.deepEqual(await items.allTextContents(), ['開く', 'セッション ID をコピー']);
+  await away.keyboard.press('Escape');
+  await awayRow(remoteSeed.sessionId).click();
+  await away.locator('#log').getByText('remote-1 がオフラインです', { exact: true }).waitFor(WAIT);
+  await away.locator(`.row.sel[data-remote-session="${remoteSeed.sessionId}"]`).waitFor(WAIT);
+  results.push('PASS 止まっている PC の行が残り、動いていた行に「オフライン」が出る。開くと、中身の代わりにオフラインと出る');
+
+  await away.waitForFunction(() => localStorage.getItem('pleiad-rows'), null, WAIT);
+  stored.answer = false;
+  await away.reload();
+  await awayRow(remoteSeed.sessionId).waitFor(WAIT);
+  results.push('PASS 保存先が答える前に、端末の控えから行が出る');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   failures.push(`fixture: ${error?.stack ?? error}`);

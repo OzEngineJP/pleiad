@@ -7,9 +7,7 @@
 import { createRowList } from '../row-list.mjs';
 import { hostAccessLost } from '../host-connection.mjs';
 import { isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
-import { hostRows } from './sources.mjs';
-
-const STORE_KEY = 'pleiad-rows';
+import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
 
 /** 一覧の行（relay/rows/contract.mjs の Row）→ 脇の行の形（web/sidebar-rows.mjs の行と同じ名前の欄）。cwd はフォルダーの末尾の名前だけ */
 export function sideRow(row, homes) {
@@ -175,8 +173,16 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     view: current,
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
-    /** 止まっているホストの既読を保存先へ書く。id は会話か、スレッドの根 */
-    read: reads => now?.list.read(reads),
+    /**
+     * 止まっている PC の既読を、保存先と手元の行へ書く（PC は、戻った時に保存先から取り込む）。
+     * それ以外のホストなら何もせず false を返す（既読はそのホストへ送る）
+     * @param {[id: string, readAt: number][]} reads id は会話か、スレッドの根
+     */
+    readOffline(hostId, reads) {
+      if (!current().offline.has(hostId) || connectionOf(hostId).cloud) return false;
+      now.list.read(reads.map(([id, readAt]) => ({ hostId, id, readAt })));
+      return true;
+    },
     /** 題・状態の変更を先に見せて送る。断られたら元の行に戻す */
     async change(row, fields, send) {
       const key = placeKey(row.hostId, row.id), edit = { fields, base: null };

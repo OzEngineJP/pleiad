@@ -2723,6 +2723,7 @@
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
       "historyFailed": "履歴を読めなかった: {{error}}",
+      "hostOffline": "{{host}} がオフラインです",
       "bodyUnavailable": "本文を読み込めません: {{reason}} · 送ると起動します",
       "bodyReason": {
         "not_found": "クラウドにこの会話の記録がありません",

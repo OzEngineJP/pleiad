@@ -575,6 +575,8 @@ export function createThread(host) {
       if (at <= readSent) return;
       const { channelId, threadId, seq } = S;
       readSent = at;
+      const hostId = host.viewHostId?.();
+      if (hostId && host.readOffline?.(hostId, [[threadId, at]])) return;
       host.invoke('channels.markRead', { channelId, threadId, at }).catch(() => {
         if (S.seq === seq && readSent === at) readSent = 0;
       });

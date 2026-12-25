@@ -75,6 +75,7 @@ export function wireFrame() {
   app.conversationSupport = createConversationSupportOperations(app.requestHost, {
     knownHostOf: (sessionId) => app.hostRouter?.knownHostOfSession(sessionId) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    readOffline: (hostId, reads) => Boolean(app.otherRows?.readOffline(hostId, reads)),
   });
   // 発言へのリンクと引用カード（web/message-refs.mjs）。中身はこの PC のサーバーから読み、押すとアプリの中で移る。
   // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）。

@@ -404,15 +404,12 @@ export function createMainConversationSelection(ports) {
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
     if (!isOwnHost(targetHost)) {
       const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
-      if (resolved && resolved.kind !== 'open') {
-        // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない。履歴は読み込み中の形で、送れば起こす）
-        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') stoppedCloud = true;
-        else {
-          const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
-          sys(html.t("chat.sys.historyFailed", { error: reason }));
-          return;
-        }
+      if (resolved && !opensAnyway(resolved)) {
+        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+        sys(html.t("chat.sys.historyFailed", { error: reason }));
+        return;
       }
+      stoppedCloud = resolved?.state === 'cloud-stopped';
     }
     ports.setCurrentHost?.(targetHost, id);
     // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
@@ -500,9 +497,7 @@ export function createMainConversationSelection(ports) {
     }
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
       const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
-      // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない）
-      const stopped = resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped';
-      if (resolved.kind !== 'open' && !stopped) {
+      if (!opensAnyway(resolved)) {
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return false;
@@ -567,6 +562,13 @@ export function createMainConversationSelection(ports) {
     return opened;
   }
 
+  /**
+   * 会話を開いてよいか。つながっていないホストのうち、止まっているクラウド（起こさない。履歴は読み込み中の形で、送れば起こす）と、
+   * オフラインの PC（中身の代わりに、オフラインと出す）は、ふつうに開く
+   */
+  function opensAnyway({ kind, state }) {
+    return kind === 'open' || kind === 'unavailable' && (state === 'cloud-stopped' || state === 'offline');
+  }
   function beginHistoryWait(wait) {
     uiStore.setState({ historyWait: wait });
   }
@@ -625,7 +627,7 @@ export function createMainConversationSelection(ports) {
       // 欄は書けるように戻す（以前は無効のまま戻らなかった）。送信は読み込めるまで押せない。欄の上に理由と「もう一度読む」
       if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
       ports.syncRunState();
-      return sys(html.t("chat.sys.historyFailed", { error: e.message }));
+      return sys(e.state === 'offline' ? html.t("chat.sys.hostOffline", { host: ports.side.hostName(e.hostId) }) : html.t("chat.sys.historyFailed", { error: e.message }));
     }
     try {
       if (state.displayLoad !== load || keepUpTo === undefined && state.current !== id) { probe?.cancel(); return; }

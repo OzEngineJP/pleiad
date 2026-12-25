@@ -4,6 +4,9 @@
 // 失敗は code の付いた例外。NO_STORAGE は保存先が無い、UPDATE_REQUIRED はホストの版が古い。ほかは、また試せばよい失敗。
 import { createRowsClient } from './client.mjs';
 
+/** 端末に残す控え（web/rows/other-rows.mjs）の鍵。ログアウトで消す */
+export const ROWS_CACHE_KEY = 'pleiad-rows';
+
 /**
  * 保存先（自分の中継・Pleiad Plus）の読み元。つながっていなくても、控えの鍵にできるように返す。
  * ホストやログインが変わったら呼び直す。key が同じなら同じ読み元（key は、つなぎ先と、アカウントか読めるホストの組で決まる）
