@@ -4,7 +4,7 @@ import path from 'node:path';
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compaction-contract-'));
 process.env.PLEIAD_DATA = scratch;
 try {
-  const { compactionContracts, readCopyContracts, hiddenDeleteContracts, botContextContracts, handoffCleanupContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
+  const { compactionContracts, readCopyContracts, hiddenDeleteContracts, botContextContracts, handoffCleanupContracts, handoffExpiryContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
   await compactionContracts();
   console.log('compaction contracts passed');
   await readCopyContracts();
@@ -13,6 +13,8 @@ try {
   console.log('bot context contracts passed');
   await handoffCleanupContracts();
   console.log('handoff cleanup contracts passed');
+  await handoffExpiryContracts();
+  console.log('handoff expiry contracts passed');
   await rebuildContracts();
   console.log('rebuild contracts passed');
   await hiddenDeleteContracts();

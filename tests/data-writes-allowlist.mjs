@@ -71,8 +71,8 @@ export const DATA_WRITES = [
     { name: 'conversations/<id>.json', limit: '会話の長さ（発言の数）', reason: '会話の本文。変更のたびに 1 会話分を丸ごと書く。索引（conversations）は行にした。本文を行へ移すのは別の作業', unbounded: true },
     { name: 'conversations/.compressed', limit: '1 つ・中身は空', reason: '平文の会話のファイルが残っていない印。無ければ、次の起動の裏の圧縮がファイルを見て回る' },
   ] },
-  { file: 'core/conversations.mjs', sites: 2, targets: [
-    { name: 'handoff-<sha256>.json', limit: '会話の長さ（ターンの始まりごとに全文の写しを書き直す）', reason: '引き継ぎで読ませる全文の写し。会話ごとに 1 ファイル', unbounded: true },
+  { file: 'core/conversations.mjs', sites: 3, targets: [
+    { name: 'handoff-<sha256>.json', limit: '会話の長さ（引き継ぎのたびに全文の写しを書き直す。消した写しは要るときに 1 回作り直す）', reason: '引き継ぎで読ませる全文の写し。会話ごとに 1 ファイル。30 日動きの無い会話の分は消す', unbounded: true },
   ] },
   { file: 'core/history.mjs', sites: 4, targets: [
     { name: 'presents/<sessionId>.jsonl', limit: '提示物の件数（1 件は MAX_INLINE_BYTES=8MiB まで）', reason: '追記が主で、全体の書き換えは巻き戻し・添付の固定・分岐した子への写し（seedPresents）のときだけ。1 会話 1 ファイル', unbounded: true },

@@ -40,6 +40,7 @@ export default async function(t) {
   t.ok('会話を開くたびの写しは前の structuredClone と同じ発言を返し、記録とオブジェクトを共有しない（返した発言を書き換えても記録は変わらない）', child.stdout.includes('read copy contracts passed'), child.stdout + child.stderr);
   t.ok('旧プロンプトの bot 会話は履歴を保持して文脈を切り替え、以後の引継ぎにも旧メモを混ぜない', child.stdout.includes('bot context contracts passed'), child.stdout + child.stderr);
   t.ok('引き継ぎの写しは成功したターンの後に消し、失敗と送り直し待ちは残す', child.stdout.includes('handoff cleanup contracts passed'), child.stdout + child.stderr);
+  t.ok('30 日動きの無い会話の引き継ぎの写しは消し、次の送信・巻き戻し・画面で開く前に同じ中身で作り直す（実行中・29 日・作り直せないものは残す）', child.stdout.includes('handoff expiry contracts passed'), child.stdout + child.stderr);
   t.ok('記録から組み立て直す機能は、記憶の受け渡しに頼らずふつうの会話で動く（ON なら記録から組み立てた引き継ぎ・OFF なら JSON の写し）', child.stdout.includes('rebuild contracts passed'), child.stdout + child.stderr);
   t.ok('隠れた会話の片付けは、ネイティブの会話を消せるときだけ記録ごと消す（一覧に戻ってこない）', child.stdout.includes('hidden delete contracts passed'), child.stdout + child.stderr);
   t.ok('プロンプトを渡す前に終わったターンの session id は採用を戻し、transcript の無い id の会話は記録から組み立て直して新しく始める（不明なら外さない）', child.stdout.includes('abandoned session contracts passed'), child.stdout + child.stderr);
@@ -415,6 +416,135 @@ export async function botContextContracts() {
   (await conversation(user)).nativeId = 'user-native';
   await wrapped.runTurn({ ...args, sessionId: user });
   assert.equal(turns.at(-1).sessionId, 'user-native', 'User conversations keep their execution context');
+}
+
+// 30 日動きの無い会話の引き継ぎの写しは、起動の後の裏の片付けで消し、要るとき（次の送信・巻き戻し・画面で開く）に同じ中身へ作り直す
+export async function handoffExpiryContracts() {
+  const fs = (await import('node:fs/promises')).default;
+  const path = await import('node:path');
+  const store = await import('../../core/store.mjs');
+  const { closeConversations, startConversationCompression, sessionFilePath, handoffFileName, ensureHandoffFile, createConversation, conversation, wrapBackend } = await import('../../core/conversations.mjs');
+  const DAY = 24 * 60 * 60 * 1000;
+  const fileFor = id => path.join(store.dataDir, handoffFileName(id));
+  const exists = async file => fs.stat(file).then(() => true, () => false);
+  const sessions = new Map();
+  let seq = 0, rowSeq = 0, seen = null, during = null;
+  const native = { id: 'claude', capabilities: {},
+    async getMessages(id) { return structuredClone(sessions.get(id) ?? []); },
+    async getSession(id) { return sessions.has(id) ? { sessionId: id, title: id } : null; },
+    async runTurn(args) {
+      const id = args.sessionId ?? `expiry-native-${++seq}`;
+      if (!args.sessionId) args.emit({ type: 'session', sessionId: id, first: true });
+      // エージェントが動き始めた時点で、写しが読めるか
+      seen = await fs.readFile(fileFor(args.hostSessionId), 'utf8').catch(() => null);
+      await during?.(args);
+      const rows = sessions.get(id) ?? [];
+      rows.push({ role: 'user', uuid: `eu${++rowSeq}`, text: args.prompt }, { role: 'assistant', uuid: `ea${rowSeq}`, text: 'done' });
+      sessions.set(id, rows);
+      return { sessionId: id };
+    },
+  };
+  const wrapped = wrapBackend(native);
+  const base = { emit() {}, askPermission: async () => ({ behavior: 'deny' }) };
+  const age = async (id, { copy = 31, moved = 31 } = {}) => {
+    const at = days => new Date(Date.now() - days * DAY);
+    await fs.utimes(fileFor(id), at(copy), at(copy));
+    await store.setMeta(id, { lastModified: at(moved).getTime() });
+  };
+  // 引き継ぎを 1 回送って、写しのある会話を作る
+  const handedOff = async (ages) => {
+    const id = await createConversation(native, {});
+    Object.assign(await conversation(id), { messages: [
+      { role: 'user', uuid: `${id}-1`, text: 'first request' },
+      { role: 'assistant', uuid: `${id}-2`, text: 'first answer', thinking: 'private reasoning' },
+    ], presents: [{ at: '2026-01-01T00:00:00.000Z', kind: 'text', content: 'shown to user' }], base: 2, nativeId: null, _dirty: true });
+    await wrapped.runTurn({ ...base, sessionId: id, prompt: 'continue' });
+    await age(id, ages);
+    return { id, text: await fs.readFile(fileFor(id), 'utf8') };
+  };
+  // 読み込んだままの会話は「使用中」として残るので、起動し直してから片付ける
+  // 裏の片付けのタイマーは unref なので、待つ間はプロセスを生かしておく
+  const sweep = async () => {
+    const alive = setInterval(() => {}, 1000);
+    try { await startConversationCompression({ delayMs: 0 }); } finally { clearInterval(alive); }
+  };
+  const restartAndSweep = async () => { await closeConversations(); await sweep(); };
+
+  const old = await handedOff();
+  const boundary = await handedOff({ copy: 29, moved: 29 });
+  const activeConversation = await handedOff({ copy: 31, moved: 29 });
+  const freshCopy = await handedOff({ copy: 29, moved: 31 });
+  const noLastModified = await handedOff();
+  await store.setMeta(noLastModified.id, { lastModified: null });
+  const oldBody = new Date(Date.now() - 31 * DAY);
+  await fs.utimes(sessionFilePath(noLastModified.id), oldBody, oldBody);
+  const noBody = await handedOff();
+  const damaged = await handedOff();
+  const lost = await handedOff();
+  const lostRecord = await conversation(lost.id);
+  Object.assign(lostRecord, { messages: lostRecord.messages.slice(1), base: 1, _dirty: true });
+  await createConversation(native, {});   // lost の変更を保存に通す
+  await closeConversations();
+  await fs.rm(sessionFilePath(noBody.id));
+  await fs.writeFile(sessionFilePath(damaged.id), '{broken');
+  await sweep();
+  assert.equal(await exists(fileFor(old.id)), false, '写しも会話も 31 日動いていなければ消す');
+  assert.equal(await exists(fileFor(noLastModified.id)), false, 'lastModified の無い会話は本文のファイルの更新日時で見る');
+  assert.equal(await exists(fileFor(boundary.id)), true, '29 日は残す');
+  assert.equal(await exists(fileFor(activeConversation.id)), true, '会話が 29 日前に動いていれば残す');
+  assert.equal(await exists(fileFor(freshCopy.id)), true, '写しが 29 日前のものなら残す');
+  assert.equal(await exists(fileFor(noBody.id)), true, '本文が無く作り直せない写しは残す');
+  assert.equal(await exists(fileFor(damaged.id)), true, '本文が壊れていて作り直せない写しは残す');
+  assert.equal(await exists(fileFor(lost.id)), true, '写しの発言が本文に残っていなければ消さない');
+
+  // 次の送信: エージェントが動き始める前に、消す前と同じ中身で戻る
+  seen = null;
+  await wrapped.runTurn({ ...base, sessionId: old.id, prompt: 'after a month' });
+  assert.equal(seen, old.text, '消した写しは、エージェントに渡る前に同じ中身で戻る');
+  assert.equal(seen.includes('private reasoning'), false, '作り直した写しにも推論は入らない');
+  // その後の発言が増えても、作り直すのは渡した範囲
+  await fs.rm(fileFor(old.id));
+  await ensureHandoffFile(old.id);
+  assert.equal(await fs.readFile(fileFor(old.id), 'utf8'), old.text, '画面で開く前の作り直しは、渡した全文と同じ');
+
+  // 巻き戻しは、発言を減らす前に写しを作り直す
+  await age(old.id);
+  await restartAndSweep();
+  assert.equal(await exists(fileFor(old.id)), false);
+  const target = (await wrapped.getMessages(old.id, { fullResults: true })).find(m => m.role === 'user' && m.text === 'after a month');
+  await wrapped.rewind(old.id, { beforeMessageId: target.uuid });
+  assert.equal(await fs.readFile(fileFor(old.id), 'utf8'), old.text, '巻き戻しの前に写しを作り直す');
+
+  // 実行中の会話の写しは、古くても消さない
+  const running = await handedOff();
+  await closeConversations();
+  during = async (args) => {
+    if (args.hostSessionId !== running.id) return;
+    await age(running.id);
+    await sweep();
+    assert.equal(await exists(fileFor(running.id)), true, '実行中の会話の写しは消さない');
+  };
+  await wrapped.runTurn({ ...base, sessionId: running.id, prompt: 'long turn' });
+  during = null;
+
+  // 消している最中（中身を確かめている間）に送信が来たら、消さない
+  const racing = await handedOff();
+  await closeConversations();
+  const readFile = fs.readFile;
+  let sending = null;
+  fs.readFile = async function (file, ...rest) {
+    if (!sending && file === fileFor(racing.id)) {
+      fs.readFile = readFile;
+      seen = null;
+      sending = wrapped.runTurn({ ...base, sessionId: racing.id, prompt: 'while sweeping' });
+    }
+    return readFile.call(this, file, ...rest);
+  };
+  try { await sweep(); } finally { fs.readFile = readFile; }
+  assert.ok(sending, '片付けが写しを読んでいる間に送信を始めた');
+  await sending;
+  assert.equal(seen, racing.text, '送信中の会話のエージェントは写しを読める');
+  assert.equal(await exists(fileFor(racing.id)), true, '送信が来た会話の写しは残る');
 }
 
 // 引き継ぎは非公開の推論を除いた写し（handoff-<sha256>.json）を指す。ネイティブの会話が 2 ターン目以降も読むので、ターンが成功しても消さない。
