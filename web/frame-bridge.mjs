@@ -500,6 +500,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     /** 契約の項目のうち、枠に登録されているもの（読み込みのあと・開始の前に、起動の URL の解釈へ渡す） */
     settingsEntryIds: contractIds,
     settingsContractEntries: contractEntries,
+    /** 設定のページを今開けるか（開くときの判定そのもの）。開けない行き先の行を出さない画面が使い、subscribe で追いつく */
+    canOpenSettings: visibleSettings,
+    subscribe: listener => store.subscribe(listener),
     /** 起動の URL が指す契約の項目を、最初の画面として開く（start の前だけ）。開けなければ false で、今までどおりの最初の画面 */
     startAtSettings(id) {
       const path = id.split('/');

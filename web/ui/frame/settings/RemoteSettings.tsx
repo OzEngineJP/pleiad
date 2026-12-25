@@ -89,9 +89,14 @@ export function RemoteSettings({ source, t, focusWorkspace }: { source: RemoteSe
   return <HostRemote source={source} t={t} focusWorkspace={focusWorkspace} />;
 }
 
+const noWorkspaceHosts = () => false;
+const watchNothing = () => () => {};
+
 function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSource; t: Translate; focusWorkspace?: string }) {
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { status, plusStatus, hostScreen, reviewMode, busy, message } = state;
+  // 「ワークスペース設定」の行は、行き先の設定のページを開けるときだけ出す（ログイン・ログアウトに追いつく）
+  const hostsOpenable = useSyncExternalStore(source.workspaceHosts?.subscribe ?? watchNothing, source.workspaceHosts?.available ?? noWorkspaceHosts);
   const [adding, setAdding] = useState(false);
   const [ownForm, setOwnForm] = useState(false);
   const [deviceFor, setDeviceFor] = useState<'plus' | 'own' | null>(null);
@@ -252,9 +257,9 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
       })}
     </div>}
     {message && !adding && !ownForm && !removing && <p className="mp-state" role="alert">{message}</p>}
-    {hostScreen && <div className="hs-sub">
-      {source.openWorkspaceHosts && <SettingRow label={t('settings.remote.relays.workspaceHost')}>
-        <Button className="btn" onClick={() => source.openWorkspaceHosts?.()}>{t('settings.remote.relays.workspaceLink')}</Button>
+    {hostScreen && (hostsOpenable || thisPcId) && <div className="hs-sub">
+      {hostsOpenable && <SettingRow label={t('settings.remote.relays.workspaceHost')}>
+        <Button className="btn" onClick={() => source.workspaceHosts?.open()}>{t('settings.remote.relays.workspaceLink')}</Button>
       </SettingRow>}
       {thisPcId && <>
         <SettingRow label={t('settings.remote.workspaces.title')} description={status?.hostName || undefined}>
