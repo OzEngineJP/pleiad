@@ -267,6 +267,12 @@ export default async function (t) {
     t.ok('確定した（working でない）更新は待たずに配る', types('channelPost').length === 3 && types('channelPost')[2].post.state === 'done' && types('channelPost')[2].post.text === '5');
     slowSvc.stop();
 
+    // 返信の id で場所を指す（前の版の DM の投稿へのリンクは、集めた先のスレッドを知らない）
+    const byReply = await svc.read({ channelId: general.id, threadId: reply1.id, limit: 1 });
+    const feedAt = await svc.read({ channelId: general.id, around: reply1.id, limit: 1, channelFeed: true });
+    t.ok('read: 返信の id を threadId・around に渡すと、その投稿があるスレッド（流れでは根）の場所を返す',
+      byReply.posts[0].id === root.id && byReply.posts.some((p) => p.id === reply1.id) && feedAt.posts[0].id === root.id);
+
     // 編集・削除
     events.length = 0;
     const ed = await svc.edit({ channelId: general.id, postId: reply1.id, text: '返信 1（直し） @Lynx' }, HUMAN);

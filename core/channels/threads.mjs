@@ -129,7 +129,7 @@ export function applyThreadPatch(current, patch, now) {
     const status = patch.status === null ? '' : patch.status.trim();
     if (status) next.status = status; else delete next.status;
   }
-  // チャンネル（一時チャット・DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
+  // チャンネル（bot との DM も。一時チャット・人どうしの DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
   // prevStatusId はアーカイブする前の状態（戻すときの行き先）、statusAt は状態を変えた時刻（ボードの並びの「最後の動き」）
   for (const key of ['statusId', 'prevStatusId']) {
     if (patch[key] === undefined) continue;

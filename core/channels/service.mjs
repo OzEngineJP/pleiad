@@ -31,7 +31,7 @@
 //        unread = 既読の後の、自分以外の発言者の投稿（オーナー 1 人の間は人以外の投稿と同じ）。mentions = そのうち自分への @ を含むもの
 //        （オーナーは 'you'、ほかの人は personMention(uid)。everyone・here は投稿の時点で人の印に解いて mentions に入っている）。
 //        uid（オーナー以外の人。第 2 段 A4）を渡すと、その人の既読（reads-by.mjs。行が無ければ招かれた時から）と @ で数える。threadsWorking = state が working のスレッドの数
-//        チャンネル（一時チャット・DM を除く）には、そのチャンネルのスレッドの状態の組（threadStatuses）を添える（get・channelsChanged も同じ）
+//        チャンネル（bot との DM も。一時チャット・人どうしの DM を除く）には、そのチャンネルのスレッドの状態の組（threadStatuses）を添える（get・channelsChanged も同じ）
 //   get({ channelId }): Promise<Channel>
 //   getPost({ channelId, postId }): Promise<Post|null>
 //   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null }>
@@ -68,7 +68,7 @@
 //          無ければ（終わった・別の応答に替わった）何も残さず今の ThreadState を返す
 //   mentionsOf(text, author?): Promise<string[]>                          … text の @ を解いた bot の id（'you'・人の印も入る）。post の mentions と同じ解き方
 //   peopleWhoWrote({ channelId, since }): Promise<(string|null)[]>       … since 以後にそのチャンネル（流れ・スレッド）へ書いた人の uid（null = オーナー）。here の人（group-mentions.mjs）
-//   threads: { get(channelId, threadId): Promise<ThreadState|null>, list(channelId?): Promise<ThreadState[]>, withChatStatus(): Promise<ThreadState[]>（一時チャット・DM のスレッド）, update(channelId, threadId, patch | fn): Promise<ThreadState> }
+//   threads: { get(channelId, threadId): Promise<ThreadState|null>, list(channelId?): Promise<ThreadState[]>, withChatStatus(): Promise<ThreadState[]>（一時チャット・人どうしの DM のスレッド）, update(channelId, threadId, patch | fn): Promise<ThreadState> }
 //        … update は threads.mjs と同じ。channelThread を出す
 //
 // 失敗は ChannelError（code と params）。ops が OpError に直す（辞書 agent:ops.errors.<code>）。
