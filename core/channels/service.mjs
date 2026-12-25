@@ -600,6 +600,36 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return { channels, threads, unreadOf };
   }
 
+  /**
+   * 投稿の並びをスレッドにまとめる。返信か状態を持つ根と、進行中の通話の開始の投稿だけ（everyRoot なら返信も状態も無い根も）。
+   * newsAt は最後の返信か完了（既読がこれより前なら未読。返信が無ければ 0）
+   */
+  function threadsIn(posts, stateOf, { everyRoot = false } = {}) {
+    const repliesOf = new Map();
+    for (const p of posts) {
+      if (p.deletedAt || !p.threadId) continue;
+      const list = repliesOf.get(p.threadId);
+      if (list) list.push(p); else repliesOf.set(p.threadId, [p]);
+    }
+    const out = [];
+    for (const root of posts) {
+      if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
+      const th = stateOf(root.id) ?? null;
+      const replies = repliesOf.get(root.id) ?? [];
+      // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
+      const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
+      // システムの知らせ（Pleiad の投稿）はスレッドにしない
+      if (!replies.length && !th && !liveCall && (!everyRoot || root.author?.kind === 'system')) continue;
+      let repliedAt = 0, completedAt = 0;
+      for (const p of replies) {
+        repliedAt = Math.max(repliedAt, p.at);
+        completedAt = Math.max(completedAt, p.completedAt ?? 0);
+      }
+      out.push({ root, th, replies, count: replies.length, lastAt: Math.max(root.at, repliedAt), completedAt, newsAt: Math.max(repliedAt, completedAt) });
+    }
+    return out;
+  }
+
   const opening = new Map();
   const service = {
     directPeople: store.directPeople,
@@ -812,51 +842,32 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         .filter(c => !homeOnly || c.home)
         .filter((c) => (channelId ? c.id === channelId : !c.archivedAt))
         .filter((c) => !visible || visible(owned(shown(c), titleBots)));
-      const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
+      const byKey = new Map(states.map((th) => [threadKey(th.channelId, th.threadId), th]));
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
       await ensureStatuses();
       const { sets } = await store.statusSets();
       const threads = [], totals = {}, statusTotals = {};
       for (const channel of channels) {
         const all_ = await store.snapshot(channel.id);
-        const replies = new Map();
-        for (const p of all_) {
-          if (p.deletedAt) continue;
-          if (!p.threadId) continue;
-          const r = replies.get(p.threadId) ?? { count: 0, lastAt: 0, mentions: 0 };
-          r.count++;
-          r.lastAt = Math.max(r.lastAt, p.at);
-          r.completedAt = Math.max(r.completedAt ?? 0, p.completedAt ?? 0);
-          replies.set(p.threadId, r);
-        }
         const statusful = usesStatusSet(channel);
         const set = statusful ? setIn(sets, channel) : [];
         const channelRead = personal ? personReadFloor(channel, person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
         const threadReadOf = (th, rootId) => (personal ? personal.threads?.[threadKey(channel.id, rootId)] ?? 0 : th?.readAt ?? 0);
         const rows = [];
-        for (const root of all_) {
+        for (const { root, th, count, lastAt, completedAt, newsAt } of threadsIn(all_, id => byKey.get(threadKey(channel.id, id)), { everyRoot: everyRoot && Boolean(channelId) })) {
           if (selected && !selected.has(root.id)) continue;
-          if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
-          const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
-          const r = replies.get(root.id);
-          // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
-          const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
-          if (!r && !th && !liveCall && !(everyRoot && channelId)) continue;
-          // システムの知らせ（Pleiad の投稿）はスレッドにしない
-          if (!r && !th && !liveCall && root.author?.kind === 'system') continue;
-          const lastAt = Math.max(root.at, r?.lastAt ?? 0);
           const readAt = Math.max(channelRead, threadReadOf(th, root.id));
           // autoTitle: 根の投稿の 1 行目から作る題。流れの投稿の下は、題がこれと違うときだけ題を出す（web/channels/foot-title.mjs）
           const auto = autoTitle(root, titleBots);
           rows.push({
-            channelId: channel.id, threadId: root.id, title: th?.title || auto, autoTitle: auto, rootAt: root.at, lastAt, count: r?.count ?? 0,
-            unread: (r?.lastAt ?? 0) > readAt || isUnreadCompletion(r?.completedAt, readAt), state: th?.state ?? 'idle', ...(th?.live ? { live: clone(th.live) } : {}),
+            channelId: channel.id, threadId: root.id, title: th?.title || auto, autoTitle: auto, rootAt: root.at, lastAt, count,
+            unread: newsAt > readAt, state: th?.state ?? 'idle', ...(th?.live ? { live: clone(th.live) } : {}),
             // 一時チャットのスレッドはチャットと同じ状態の名前（status）、チャンネルのスレッドはそのチャンネルの状態の組の id（statusId。'' = 状態なし）
             ...(statusful
               ? { statusId: statusIdOf(th, set), ...(th?.statusId === ARCHIVE_STATUS ? { restoreTo: restoreTargetOf(th, set) } : {}) }
               : (th?.status ? { status: th.status } : {})),
             // ボードの並び（最後の動き = 返信・完了・状態を変えた時刻の新しい方）・最初の作業場所
-            activeAt: Math.max(lastAt, r?.completedAt ?? 0, th?.statusAt ?? 0),
+            activeAt: Math.max(lastAt, completedAt, th?.statusAt ?? 0),
             ...(typeof th?.initialCwd === 'string' && th.initialCwd ? { cwd: th.initialCwd } : {}),
             bots: Object.keys(th?.sessions ?? {}), ...(th?.origin ? { origin: clone(th.origin) } : {}),
             ...(th?.stopped ? { stopped: true } : {}),
@@ -878,6 +889,43 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       const nextOffset = !selected && Object.values(totals).some(n => n > offset + per) ? offset + per : null;
       return { threads, totals, statusTotals, nextOffset };
+    },
+
+    /**
+     * 一覧の行（core/rows/place.mjs）の元。オーナーの個人のチャンネルのスレッドを、チャンネルの id ごとに全部返す。
+     * channelIds を渡せばそのチャンネルだけ。アーカイブしたチャンネルと、チームのチャンネルは返さない
+     */
+    async threadRows(channelIds = null) {
+      await ensureStatuses();
+      const [reads, states, titleBots, all, { sets }] = await Promise.all([store.allReadStates(), threadStore.list(), bots(), store.channels(), store.statusSets()]);
+      const byKey = new Map(states.map((th) => [threadKey(th.channelId, th.threadId), th]));
+      const owner = viewerOf();
+      const out = new Map();
+      for (const channel of all) {
+        if (channel.archivedAt || (channelIds && !channelIds.has(channel.id)) || workspaceOfChannel(channel, titleBots) !== null) continue;
+        const set = usesStatusSet(channel) ? setIn(sets, channel) : null;
+        const channelRead = reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
+        out.set(channel.id, threadsIn(await store.snapshot(channel.id), id => byKey.get(threadKey(channel.id, id))).map(({ root, th, replies, count, lastAt, newsAt }) => {
+          const statusId = set ? statusIdOf(th, set) : '';
+          const botIds = new Set(Object.keys(th?.sessions ?? {}));
+          const openCalls = new Set();
+          let mentionAt = 0;
+          for (const p of [root, ...replies]) {
+            if (p.author?.kind === 'bot') { botIds.delete(p.author.botId); botIds.add(p.author.botId); }
+            if (p.mentions?.includes(YOU) && !owner.self(p, channel)) mentionAt = Math.max(mentionAt, p.at);
+            if (p.notice?.kind === 'callStarted' && !p.callEnd) openCalls.add(p.notice.call);
+            if (p.notice?.kind === 'callEnded') openCalls.delete(p.notice.call);
+          }
+          return {
+            channelId: channel.id, threadId: root.id, title: th?.title || autoTitle(root, titleBots),
+            status: (set ? statusId === ARCHIVE_STATUS ? ARCHIVE_STATUS : set.find((s) => s.id === statusId)?.name : th?.status) || null,
+            createdAt: root.at, activityAt: lastAt, newsAt: newsAt || null, count, botIds: [...botIds], mentionAt: mentionAt || null,
+            readAt: Math.max(channelRead, th?.readAt ?? 0), cwd: th?.initialCwd || null,
+            state: th?.state, live: th?.live, sessions: th?.sessions, failed: Boolean(th?.stopped) || th?.state === 'failed', calling: openCalls.size > 0,
+          };
+        }));
+      }
+      return out;
     },
 
     /** スレッドの題を付ける・外す（空にすると根の投稿の最初の行に戻る）。根の投稿は変えない */

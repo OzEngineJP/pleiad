@@ -1287,6 +1287,16 @@ export function createRemoteHost({
       store.setNotify(deviceId, { lastSentAt: iso }).catch(() => {}).finally(queueStatus);
     },
 
+    /** 自分の中継の HTTP の口へ、ホストの資格で送る（登録用の秘密は外に出さない）。断られたら status の付いた例外を投げる */
+    async postRelay(route, body, signal) {
+      const url = links.own.provider.url(route).replace(/^ws/, 'http');
+      const headers = { ...await links.own.provider.headers(), 'content-type': 'application/json' };
+      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error' });
+      if (res.ok) return res.json();
+      await res.body?.cancel();
+      throw Object.assign(new Error(`relay HTTP ${res.status}`), { status: res.status });
+    },
+
     /** 通知の本文の頭に付けるホスト名と hostId（hostId は公開）。接続前は null。 */
     hostInfo: () => identity ? { hostId: identity.hostId, hostName: cfg.hostName } : null,
 

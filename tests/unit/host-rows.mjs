@@ -1,0 +1,287 @@
+// ホストの一覧の行（core/rows/、docs/specs/remote-relay.md）。
+// PC の中の置き場は、ほかの置き場と同じ共通の試験（relay/rows/conformance.mjs の checkReading）に通す。
+// 送り手は、SQLite の置き場を持つ本物の中継へ送って確かめる。LLM もネットワークも使わない。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRelay, openRows } from '../../relay/server.mjs';
+import { checkReading, sampleRow } from '../../relay/rows/conformance.mjs';
+import { OWNER as RELAY_OWNER } from '../../relay/rows/sqlite.mjs';
+import { ROWS_PATH } from '../../relay/rows/http.mjs';
+import { createHostPlace, OWNER } from '../../core/rows/place.mjs';
+import { createRowSender } from '../../core/rows/sender.mjs';
+import { startServer, ROOT } from '../lib/server.mjs';
+import { open, sleep } from '../lib/ws-client.mjs';
+
+export const name = 'host-rows';
+export const title = 'ホストの一覧の行: 会話とスレッドから作る・つながるたびに照合して変化だけ送る・委譲とチームは送らない・案内の前は送らない';
+
+const SECRET = crypto.randomBytes(32).toString('base64url');
+const HOST = 'a'.repeat(26);
+const T0 = 1_800_000_000_000;
+
+async function until(ok, what, ms = 15_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) {
+    const got = await ok();
+    if (got) return got;
+  }
+  throw new Error(`timeout: ${what}`);
+}
+
+/** 会話とスレッドの表と、それを読む置き場。show・hide は、契約の行をこの PC の表の形に直して書く */
+function openTables() {
+  const sessions = new Map(), threads = new Map();
+  const runningIds = new Set(), waitingIds = new Set(), bgWaiting = new Map();
+  const place = createHostPlace({
+    hostId: () => HOST,
+    sessions: async () => structuredClone([...sessions.values()]),
+    threads: async ids => {
+      const byChannel = Map.groupBy(structuredClone([...threads.values()]), th => th.channelId);
+      return new Map([...byChannel].filter(([id]) => !ids || ids.has(id)));
+    },
+    activity: () => ({ runningIds, waitingIds, bgWaiting }),
+    readChat: async (id, at) => { sessions.get(id).readAt = at; place.touch(); },
+    readThread: async (channelId, id, at) => { threads.get(id).readAt = at; place.touchThreads(channelId); },
+    mask: title => title.replaceAll('secret-value', '***'),
+    onError: error => { throw error; },
+  });
+  function show(rows) {
+    for (const row of rows) {
+      const cwd = row.folder && `D:\\work\\${row.folder}`;
+      if (row.kind === 'chat') {
+        sessions.set(row.id, {
+          id: row.id, title: row.title, status: row.status, createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.newsAt,
+          ...(row.worktree ? { cwd: `${cwd}.pleiad\\x1`, worktree: { origin: cwd } } : { cwd }),
+          interrupted: row.state === 'failed', readAt: Math.max(row.readAt, sessions.get(row.id)?.readAt ?? 0),
+        });
+        runningIds[row.state === 'working' ? 'add' : 'delete'](row.id);
+        waitingIds[row.state === 'waiting' ? 'add' : 'delete'](row.id);
+      } else {
+        threads.set(row.id, {
+          channelId: row.channelId, threadId: row.id, title: row.title, status: row.status, createdAt: row.createdAt, activityAt: row.activityAt,
+          newsAt: row.newsAt, count: row.replyCount, botIds: row.botIds, mentionAt: row.mentionAt, readAt: row.readAt, cwd,
+          state: row.state === 'working' ? 'working' : 'idle', failed: row.state === 'failed', calling: row.state === 'calling',
+        });
+      }
+    }
+    place.touchThreads();
+  }
+  function hide(ids) {
+    for (const id of ids) { sessions.delete(id); threads.delete(id); }
+    place.touchThreads();
+  }
+  return { place, sessions, threads, runningIds, waitingIds, bgWaiting, show, hide };
+}
+
+async function openPlace() {
+  const { place, show, hide } = openTables();
+  return {
+    place, scopes: [{ workspaceId: null, ownerUid: OWNER, hostId: HOST }], viewer: { uid: OWNER }, outside: { viewer: { uid: 'someone-else' } },
+    show: async rows => show(rows), hide: async ids => hide(ids), async close() {},
+  };
+}
+
+async function checkRows(t) {
+  const { place, sessions, threads, runningIds, waitingIds, bgWaiting, show } = openTables();
+  show([sampleRow('plain'), sampleRow('masked', { title: 'key secret-value' }), sampleRow('behind'), sampleRow('failed', { state: 'failed' }),
+    sampleRow('child'), sampleRow('draft'), sampleRow('botchat', { activityAt: T0 + 9 }), sampleRow('botold', { folder: 'old' })]);
+  sessions.get('plain').title = '長'.repeat(500);
+  sessions.get('child').delegation = { parentSessionId: 'plain' };
+  sessions.get('draft').unsent = true;
+  Object.assign(sessions.get('botchat'), { bot: { botId: 'b1' }, cwd: '/srv/tree.pleiad/x1', worktree: { origin: '/srv/tree' } });
+  sessions.get('botold').bot = { botId: 'b2' };
+  bgWaiting.set('behind', 1);
+  const thread = id => sampleRow(id, { kind: 'thread', channelId: 'c1', folder: 'first' });
+  show([thread('joined'), thread('calling'), thread('alone')]);
+  threads.get('joined').sessions = { b1: 'botchat', b2: 'botold' };
+  threads.get('calling').calling = true;
+
+  const read = async () => new Map((await place.list({ uid: OWNER }, { cursor: null, limit: 100 })).rows.map(r => [r.id, r]));
+  let rows = await read();
+  t.ok('委譲の子・まだ送っていない会話・bot の会話は、行にならない', [...rows.keys()].sort().join() === 'alone,behind,calling,failed,joined,masked,plain');
+  t.ok('題は上限で切り、秘密の値を伏せる', rows.get('plain').title.length === 200 && rows.get('masked').title === 'key ***');
+  t.ok('裏の作業を待つ会話は動作中、中断した会話は失敗、通話中のスレッドは通話中', rows.get('behind').state === 'working' && rows.get('failed').state === 'failed' && rows.get('calling').state === 'calling');
+  t.ok('スレッドのフォルダーは最後に動いた会話の物、無ければ最初の作業場所', rows.get('joined').folder === 'tree' && rows.get('joined').worktree && rows.get('alone').folder === 'first');
+  runningIds.add('botold');
+  place.touch();
+  rows = await read();
+  t.ok('スレッドの会話が動いていれば動作中で、フォルダーはその会話の物', rows.get('joined').state === 'working' && rows.get('joined').folder === 'old');
+  waitingIds.add('botchat');
+  place.touch();
+  t.ok('人を待つ会話が 1 つでもあれば、返事待ち', (await read()).get('joined').state === 'waiting');
+}
+
+async function checkSender(t, dir) {
+  const { place, sessions, threads, show, hide } = openTables();
+  const rows = await openRows({ dataDir: dir });
+  const start = async options => {
+    const relay = createRelay({ enrollSecret: SECRET, logger: () => {}, ...options });
+    return { relay, base: `http://127.0.0.1:${(await relay.listen(0, '127.0.0.1')).port}` };
+  };
+  const stores = await start({ rows }), plain = await start({});
+  const calls = [], logs = [];
+  let target = stores.base, busy = 0, overlapped = false, fail = null;
+  const sender = createRowSender({ place, log: line => logs.push(line), post: async (route, body, signal) => {
+    calls.push({ route, body });
+    overlapped ||= busy > 0;
+    busy++;
+    try {
+      if (fail) throw fail;
+      const res = await fetch(target + ROWS_PATH + route, { method: 'POST', signal, body: JSON.stringify(body),
+        headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': HOST, 'content-type': 'application/json' } });
+      if (!res.ok) throw Object.assign(new Error('秘密の題'), { status: res.status });
+      return await res.json();
+    } finally { busy--; }
+  } });
+  const viewer = { uid: RELAY_OWNER, hostIds: [HOST] };
+  const stored = async () => (await rows.store.list(viewer, { cursor: null, limit: 5000 })).rows;
+  const mine = async () => (await place.list({ uid: OWNER }, { cursor: null, limit: 5000 })).rows;
+  const text = list => JSON.stringify(list.map(r => JSON.stringify(Object.entries(r).sort())).sort());
+  const synced = what => until(async () => text(await stored()) === text(await mine()), what);
+  const routes = from => calls.slice(from).map(c => c.route).join();
+  const ids = call => call.body.rows.map(r => r.id).sort().join();
+
+  try {
+    show([...Array.from({ length: 700 }, (_, n) => sampleRow(`s${n}`, { activityAt: T0 + n })), sampleRow('th', { kind: 'thread', channelId: 'c1', botIds: ['b1'], replyCount: 2 })]);
+    sender.connect('1');
+    await synced('最初の照合');
+    t.ok('つながると、照合してから足りない行を上限ごとに分けて送る', routes(0) === 'check,put,put' && (await stored()).length === 701);
+
+    let from = calls.length;
+    sessions.get('s1').title = '変えた題';
+    threads.get('th').count = 3;
+    hide(['s2']);
+    await synced('変化');
+    t.ok('その後は、変わった行と消えた行だけを送る', routes(from) === 'put,remove' && ids(calls[from]) === 's1,th' && calls[from + 1].body.ids.join() === 's2');
+    from = calls.length;
+    sender.connect('1');
+    place.touch();
+    await sleep(500);
+    t.ok('何も変わらなければ、送らない', calls.length === from);
+
+    sender.connect(null);
+    await rows.store.read(viewer, [{ hostId: HOST, id: 's3', readAt: T0 + 100 }]);
+    hide(['s4']);
+    sessions.get('s5').title = '切れている間の題';
+    place.touch();
+    await sleep(500);
+    t.ok('切れている間は送らない', calls.length === from);
+    sender.connect('2');
+    await synced('つなぎ直し');
+    t.ok('つなぎ直すと、切れている間の変化だけを送る', routes(from).startsWith('check,put') && ids(calls[from + 1]) === 's5');
+    t.ok('止まっている間に端末で付いた既読を、自分の既読に取り込む', sessions.get('s3').readAt === T0 + 100);
+
+    from = calls.length;
+    fail = Object.assign(new TypeError('秘密の題'), { cause: { code: 'ECONNRESET' } });
+    sessions.get('s6').title = '失敗の後の題';
+    place.touch();
+    await until(() => calls.length > from, '失敗');
+    fail = null;
+    await synced('失敗の後');
+    t.ok('一時の失敗の後は、照合からやり直して追い付く', routes(from).startsWith('put,check,put'), routes(from));
+
+    from = calls.length;
+    target = plain.base;
+    sender.connect('3');
+    await until(() => calls.length > from, '保存先の無い中継');
+    place.touch();
+    await sleep(2500);
+    t.ok('保存先の無い中継には、次につながるまで送り直さない', routes(from) === 'check', routes(from));
+    t.ok('要求は 1 本ずつ送る', !overlapped);
+    t.ok('ログに残るのは失敗の種類だけで、題も例外の文も出ない', logs.join() === 'rows: ECONNRESET', logs.join());
+  } finally {
+    sender.connect(null);
+    await stores.relay.close();
+    await plain.relay.close();
+  }
+}
+
+/** 本物のサーバーで、会話とスレッドが中継の置き場に出るまで */
+async function checkServer(t, dir) {
+  const rows = await openRows({ dataDir: path.join(dir, 'relay') });
+  const relay = createRelay({ enrollSecret: SECRET, logger: () => {}, rows });
+  const relayUrl = `http://127.0.0.1:${(await relay.listen(0, '127.0.0.1')).port}`;
+  let hostId;
+  const stored = async () => (await rows.store.list({ uid: RELAY_OWNER, hostIds: [hostId] }, { cursor: null, limit: 100 })).rows;
+  const dataDir = path.join(dir, 'data');
+  let server, host;
+  const start = async () => {
+    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
+    host = await open({ port: server.port, token: server.token });
+  };
+  const stop = async () => { host?.close(); await server?.stop(); host = server = null; };
+  const connected = () => until(async () => (await host.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
+  const invoke = (op, args) => host.cmd('invoke', { op, args });
+  try {
+    await start();
+    await host.cmd('setRemoteSettings', { relayUrl, enrollSecret: SECRET, enabled: true, hostName: 'rows-host' });
+    await connected();
+    ({ hostId } = await host.cmd('remoteStatus'));
+    await invoke('settings.set', { key: 'botEnabled', value: true });
+    const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
+    const channel = await invoke('channels.create', { name: 'dev' });
+    const root = await invoke('channels.post', { channelId: channel.id, text: '@Owl echo:終わり' });
+    await until(async () => (await invoke('channels.read', { channelId: channel.id, threadId: root.id })).posts.some(p => p.turn?.botId === owl.id && p.state === 'done'), 'bot の返事');
+    const { sessionId } = await host.runTurn({ prompt: 'echo:普通の会話', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
+    await sleep(1000);
+    t.ok('案内を出していない行き先には、つながっていても何も送らない', !(await stored()).length);
+    await stop();
+
+    const prefs = path.join(dataDir, 'prefs.json');
+    fs.writeFileSync(prefs, JSON.stringify({ ...JSON.parse(fs.readFileSync(prefs, 'utf8')), rowsNoticeShown: ['relay'] }));
+    await start();
+    await connected();
+    const sent = await until(async () => { const list = await stored(); return list.length >= 2 && list; }, '行が届く');
+    const chat = sent.find(r => r.id === sessionId), thread = sent.find(r => r.id === root.id);
+    t.ok('会話とスレッドだけが届き、bot の会話は混ざらない', sent.length === 2 && chat?.kind === 'chat' && thread?.kind === 'thread', sent.map(r => r.kind).join());
+    t.ok('会話の行は、フォルダーの末尾の名前と未読を持つ', chat.folder === path.basename(ROOT) && chat.newsAt > 0, JSON.stringify(chat));
+    t.ok('スレッドの行は、返信の数と bot を持つ', thread.channelId === channel.id && thread.replyCount === 1 && thread.botIds.join() === owl.id && thread.title.includes('終わり'), JSON.stringify(thread));
+
+    let at = Date.now();
+    await invoke('sessions.setTitle', { sessionId, title: '付け直した題' });
+    await until(async () => (await stored()).some(r => r.title === '付け直した題'), '題');
+    t.ok('題を変えると、2 秒以内に届く', Date.now() - at < 2000, `${Date.now() - at}ms`);
+
+    const mark = host.mark();
+    const turn = host.runTurn({ prompt: 'ask', sessionId, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
+    const permission = await host.waitFor(e => e.type === 'permission', { from: mark, ms: 15_000 });
+    at = Date.now();
+    await until(async () => (await stored()).find(r => r.id === sessionId).state === 'waiting', '返事待ち');
+    t.ok('返事待ちになると、2 秒以内に届く', Date.now() - at < 2000, `${Date.now() - at}ms`);
+    await host.cmd('resolvePermission', { id: permission.id, allow: true });
+    await turn;
+    await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: '人の返信' });
+    t.ok('返事待ちが終わり、スレッドへの返信も届く', await until(async () => {
+      const list = await stored();
+      return list.find(r => r.id === sessionId).state === null && list.find(r => r.id === root.id).replyCount > thread.replyCount;
+    }, '返信'));
+
+    const unread = async () => [
+      (await host.cmd('listSessions')).some(s => s.id === sessionId && s.completedAt > (s.readAt ?? 0)) ? 'chat' : '',
+      (await invoke('channels.threads', { channelId: channel.id })).threads.find(th => th.threadId === root.id).unread ? 'thread' : '',
+    ].join('');
+    await until(async () => (await stored()).find(r => r.id === root.id).state === null, 'bot の返事が終わる');
+    const readAt = Date.now() + 1000;
+    const before = await unread();
+    await stop();
+    await rows.store.read({ uid: RELAY_OWNER, hostIds: [hostId] }, [sessionId, root.id].map(id => ({ hostId, id, readAt })));
+    await start();
+    t.ok('止まっている間に端末で読んだ会話とスレッドが、つなぎ直すと既読になる', before === 'chatthread' && await until(async () => await unread() === '', '既読'), before);
+  } finally {
+    await stop();
+    await relay.close();
+  }
+}
+
+export default async function (t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-host-rows-')));
+  try {
+    await checkReading(t, openPlace);
+    await checkRows(t);
+    await checkSender(t, path.join(dir, 'sender'));
+    await checkServer(t, dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}

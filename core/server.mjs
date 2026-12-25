@@ -210,6 +210,10 @@ import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
+import { createHostPlace } from './rows/place.mjs';
+import { createRowSender } from './rows/sender.mjs';
+import { ROWS_PATH } from '../relay/rows/http.mjs';
+import { runningProjection, waitingProjection } from '../web/work-status.mjs';
 import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
 import { createAgentPort } from './remote/agent-port.mjs';
 import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-view.mjs';
@@ -306,6 +310,30 @@ let waitingInputs = new WeakMap();
 // 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
 // ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
 const secretStream = createStreamMasker(secretMasker, { ordered: ev => streamEvents.has(ev.type) || String(ev.type).startsWith('shell.') });
+
+// 一覧の行（docs/specs/remote-relay.md）。変化は emitOne（rowsObserve）・会話の保存・人の待ちから伝わる
+/** 外で作った会話を、エージェントごとに何件まで行にするか。画面の一覧が初めに頼む件数（web/session-list-sync.mjs の EXTERNAL_PAGE）と同じ */
+const EXTERNAL_ROWS = 20;
+let rowsWork = runningProjection(null);   // 走っている会話と、裏の作業を待つ会話（broadcastRunning が更新する）
+const hostPlace = createHostPlace({
+  hostId: () => ownHostIdNow(),
+  sessions: () => sessionList({ workspaceId: null, track: false, externalLimit: EXTERNAL_ROWS, externalWait: false }),
+  threads: async channelIds => await botHost?.opsDeps().channels.threadRows(channelIds) ?? new Map(),
+  activity: () => ({ runningIds: rowsWork.running, bgWaiting: rowsWork.behind,
+    waitingIds: waitingProjection([...runtime.waiting.values()].map(w => w.payload), inbox.waits().items, todoWaitItems).waiting }),
+  readChat: (sessionId, at) => markReads([[sessionId, at]]),
+  readThread: (channelId, threadId, at) => botHost.opsDeps().channels.markRead({ channelId, threadId, at }),
+  mask: title => secretMasker.text(title),
+  onError: error => console.error('  rows:', error?.code ?? error?.name),
+});
+/** 一覧の行が変わりうる出来事 */
+function rowsObserve(event) {
+  // 書きかけの投稿の更新（作業中は続けて来る）では、行は変わらない
+  if (event.type === 'channelPost' && event.op === 'edit' && event.post?.state === 'working') return;
+  if (['channelPost', 'channelThread', 'channelRead'].includes(event.type)) hostPlace.touchThreads(event.channelId);
+  else if (['channelsChanged', 'botsChanged'].includes(event.type)) hostPlace.touchThreads();
+  else if (['sessionsChanged', 'notificationsChanged'].includes(event.type)) hostPlace.touch();
+}
 
 // 保存（DB への書き込み）の失敗は例外として返る。待たずに呼んで受けていない箇所が残っていると、Node の既定
 // （処理されない Promise の拒否でプロセスが落ちる）では、1 件の保存の失敗でサーバーごと落ち、走っている他の会話のターンまで止まる。
@@ -1044,6 +1072,7 @@ function refreshSecretMask() {
   maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
     secretMasker.set(values);
     waitingInputs = new WeakMap();
+    hostPlace.touch();
   }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
 }
@@ -1356,6 +1385,7 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     emitGlobal({ ...event, status, sessionId: null });
     postResident({ status });
     syncPlusFromRemote(status);
+    void syncRowSenders(status);
     // スマホの一覧（つながり・最後に送った時刻）も同じ変化で変わる
     notifyStatus().then(next => emitGlobal({ type: 'notifyStatus', status: next, sessionId: null })).catch(() => {});
   },
@@ -1365,6 +1395,29 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     void plusHost?.maybeRegister();
   },
   log: line => console.log(`  ${line}`) });
+// 一覧の行の送り先。自分の中継と Plus で同じ部品を使い、違うのは宛先と資格だけ
+const ROWS_TIMEOUT_MS = 60_000;
+const rowsSignal = signal => AbortSignal.any([signal, AbortSignal.timeout(ROWS_TIMEOUT_MS)]);
+const rowSenders = {
+  own: createRowSender({ place: hostPlace, log: line => console.log(`  relay ${line}`),
+    post: (name, body, signal) => remote.postRelay(ROWS_PATH + name, body, rowsSignal(signal)) }),
+  plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`),
+    post: (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name,
+      { body, signal: rowsSignal(signal), headers: { 'x-pleiad-host': remote.hostInfo().hostId } }) }),
+};
+let rowsReady = false;   // 会話の一覧を読み終えたか（足りない一覧で照合すると、置き場の行が消える）
+/**
+ * つながっている行き先へ、行を送り始める・やめる。題やフォルダー名を行き先の持ち主が読めるようになるので、
+ * 案内を画面に出した行き先（設定 rowsNoticeShown。自分の中継は 'relay'、Plus はアカウントの uid）にだけ送る。
+ * 組織のクラウドは 1 人の物ではないので送らない
+ */
+async function syncRowSenders(status) {
+  const shown = (await store.getPrefs()).rowsNoticeShown ?? [];
+  const uid = plusSession.snapshot().account?.uid;
+  const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
+  rowSenders.own.connect(key(status.links.own, 'relay'));
+  rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
+}
 // このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
 // リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
 // （鍵は作らない。リモートの「無効のうちは鍵もファイルも作らない」を守る）。読み書きできないときだけ hello に載せない
@@ -4734,7 +4787,10 @@ const LIST_FIELDS = new Set([
   'history', 'cwd', 'lastModified', 'createdAt',
 ]);
 store.onSessionSaved((id, meta, patch) => {
-  if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) sessionView.saved(id, meta);
+  if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) {
+    sessionView.saved(id, meta);
+    hostPlace.touch();
+  }
 });
 
 let sessionViewReady;
@@ -5521,7 +5577,10 @@ function prefsSaved(prefs, { quiet = false } = {}) {
   // デスクトップ版の main（ダイアログ・通知・更新のエラー文）にも知らせる（desktop/main.cjs）
   mainPort.postMessage({ type: "locale", locale: locale.lang });
   // quiet は起動時の移行など、利用者の操作でない保存（画面へ流さない）
-  if (!quiet) emitGlobal({ type: "prefs", sessionId: null, prefs, locale });
+  if (!quiet) {
+    emitGlobal({ type: "prefs", sessionId: null, prefs, locale });
+    void remote.status().then(syncRowSenders);
+  }
   return prefs;
 }
 
@@ -5755,6 +5814,7 @@ function emitGlobal(event) {
 function emitOne(event) {
   voiceHost.onEvent(event);   // 通話が見ている会話の読み上げ（core/voice/host.mjs）
   residentPublisher.onEvent(event);
+  rowsObserve(event);
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ
   if (event.type === 'channelsChanged' || event.type === 'channelPost' && event.op !== 'add') void calls?.refresh();
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
@@ -10351,6 +10411,7 @@ function waitingChanged(resolutions = []) {
   waitingRevision += 1;
   const snapshot = structuredClone(waitingSnapshot(resolutions));
   blockingWaiting = new Set(snapshot.cards.filter(card => card.blocking).map(card => card.id));
+  hostPlace.touch();
   for (const ws of runtime.sockets) deliverWaiting(ws, snapshot);
 }
 
@@ -10575,6 +10636,8 @@ async function broadcastRunning({ poll = false } = {}) {
   const body = JSON.stringify(work);
   if (poll && body === runningSent) return;
   runningSent = body;
+  rowsWork = runningProjection(work);
+  hostPlace.touch();
   emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
 }
 
@@ -17128,7 +17191,7 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
-  void refreshSessionView().catch(console.error);
+  void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
   remote.start().catch(() => {});
