@@ -726,7 +726,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      * 小さい範囲の層（この PC > アカウント）→ 深いフォルダー（フォルダー > すべて）の順で勝つ。
      * アカウントの層の同じ強さの重なり（ほかの PC と同時に足したもの）は、新しく変えた方 → id の大きい方。
      * 読めない値（暗号化を読めない起動）は渡さず、unreadable に名前を残す。entries は AI に見せる一覧（値は持たない。変数の値だけ）。
-     * unreadable のうち、値の読み出しが投げた名前は errored、git の本体のフォルダーが分からず勝ち負けを決められない名前は
+     * unreadable のうち、値の読み出しに一時的に失敗した名前は errored、git の本体のフォルダーが分からず勝ち負けを決められない名前は
      * unplaced にも入れる（どちらも読み直せば渡ることがある。core/secrets-turn.mjs）
      * only（id の集まり）を渡すと、その id の項目・API キーだけを候補にする（共有ホストのワークスペースの登録）
      */
@@ -766,11 +766,17 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       for (const key of unplaced.keys()) chosen.delete(key);
       const vars = {}, entries = [], unreadable = [...unplaced.values()], errored = [];
       // API キーの一覧そのものを読めないのは一時的（キーが無いのとは分ける）
-      let keyListFailed = false;
+      function readFailure(name, error) {
+        const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'READ_FAILED';
+        log('secrets.value_unreadable', { name, code });
+        unreadable.push(name);
+        if (code !== 'SECRET_UNDECRYPTABLE' && (code !== 'SECRET_LOCKED' || error?.pending === true)) errored.push(name);
+      }
+      let keyListError;
       let keyMap = new Map();
       if ([...chosen.values()].some(c => !c.source.item)) {
         try { keyMap = await apiKeyMap({ strict: true }); }
-        catch { keyListFailed = true; }
+        catch (e) { keyListError = e ?? new Error(); }
       }
       for (const { source, name } of chosen.values()) {
         try {
@@ -780,14 +786,14 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
             vars[name] = v;
             entries.push({ name, kind: source.item.kind, layer: source.layer, label: source.item.label, ...(source.item.note ? { note: source.item.note } : {}), secret: source.item.kind !== 'var' });
           } else {
-            if (keyListFailed) { unreadable.push(name); errored.push(name); continue; }
+            if (keyListError) { readFailure(name, keyListError); continue; }
             const k = keyMap.get(source.keyId);
             const v = k ? await keys()?.keyValue?.(source.keyId) : null;
             if (!v) { unreadable.push(name); continue; }
             vars[name] = v;
             entries.push({ name, kind: 'apiKey', layer: 'host', label: k.label || k.provider, ...(source.note ? { note: source.note } : {}), secret: true });
           }
-        } catch { unreadable.push(name); errored.push(name); }
+        } catch (e) { readFailure(name, e); }
       }
       entries.sort((a, b) => a.name.localeCompare(b.name));
       return { vars, entries, unreadable, unplaced: [...unplaced.values()], errored };

@@ -42,7 +42,7 @@ export async function readIfChanged(turn, generation, load) {
   const gen = generation();
   if (turn.secretsGen === gen) return null;
   const read = await load();
-  if (!read.failed && !read.unreadable.length && gen === generation()) turn.secretsGen = gen;
+  if (!read.failed && !read.transient.length && gen === generation()) turn.secretsGen = gen;
   return read.vars;
 }
 
@@ -55,45 +55,47 @@ export async function readIfChanged(turn, generation, load) {
  */
 export function createSecretsReader({ secrets, generation, waitMs, log = () => {} }) {
   const cache = new Map();   // [cwd, only] -> { gen, vars, entries, unreadable, missed }
-  let logins = null;         // { key, gen, items }
+  let sequence = 0;   // 完了順が逆でも、同じキーの新しい成功を古い読みで上書きしない
+  let logins = null;
   const current = (key) => {
     const hit = cache.get(key);
     if (hit && hit.gen !== generation()) { cache.delete(key); return null; }
     return hit ?? null;
   };
-  function remember(key, gen, fresh) {
-    const result = combine(fresh, current(key));
+  function remember(key, gen, order, fresh) {
+    const previous = current(key);
+    const result = combine(fresh, previous);
     // 読んでいる間に設定が変わった結果は覚えない
-    if (gen === generation()) {
+    if (gen === generation() && order > (previous?.order ?? 0)) {
       cache.delete(key);
-      cache.set(key, { gen, ...result });
+      cache.set(key, { gen, order, ...result });
       while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value);
     }
     return result;
   }
 
   /**
-   * cwd の会話に渡すもの。{ vars, entries, unreadable（渡していない名前の全部）,
+   * cwd の会話に渡すもの。{ vars, entries, unreadable（値なし・復号不可）, transient（一時的な失敗）,
    * failed（全部を読めなかったときの理由。そのとき vars は空）, logins }。投げない
    */
   async function read(cwd, { only = null, withLogins = false } = {}) {
-    const gen = generation();
+    const gen = generation(), order = ++sequence;
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: coded('SECRETS_TIMEOUT') }), waitMs); });
     const within = (promise) => Promise.race([promise.then(value => ({ value }), error => ({ error })), late]);
     try {
-      const env = Promise.resolve().then(() => secrets.envFor(cwd, { only })).then(fresh => remember(key, gen, fresh));
+      const env = Promise.resolve().then(() => secrets.envFor(cwd, { only })).then(fresh => remember(key, gen, order, fresh));
       // ログイン情報の一覧は別に読む（こちらの失敗で環境変数を落とさない）
       const list = withLogins ? Promise.resolve().then(() => secrets.agentList({ only })).then(({ items }) => {
         const found = items.filter(i => i.kind === 'login');
-        if (gen === generation()) logins = { key, gen, items: found };
+        if (gen === generation() && order > (logins?.order ?? 0)) logins = { key, gen, order, items: found };
         return found;
       }) : null;
       const [got, listed] = await Promise.all([within(env), list ? within(list) : { value: [] }]);
       if (gen !== generation()) {
         log('NOT_PASSED SECRETS_CHANGED');
-        return { vars: {}, entries: [], unreadable: [], failed: 'SECRETS_CHANGED', logins: [] };
+        return { vars: {}, entries: [], unreadable: [], transient: [], failed: 'SECRETS_CHANGED', logins: [] };
       }
       const shownLogins = listed.value ?? (logins && logins.key === key && logins.gen === generation() ? logins.items : []);
       const listFailed = 'error' in listed && shownLogins !== logins?.items;
@@ -104,13 +106,14 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
         result = current(key);
         if (!result) {
           log('NOT_PASSED ' + reason);
-          return { vars: {}, entries: [], unreadable: [], failed: reason, listFailed, logins: shownLogins };
+          return { vars: {}, entries: [], unreadable: [], transient: [], failed: reason, listFailed, logins: shownLogins };
         }
         log('REUSED ' + reason);
       }
       if (!('error' in got) && result.reused) log(`REUSED ${result.reused}`);
       if (result.unreadable.length) log(`NOT_PASSED ${result.unreadable.map(name => name + '(' + (result.missed.get(name) ?? 'value') + ')').join(', ')}`);
-      return { vars: result.vars, entries: result.entries, unreadable: result.unreadable, failed: null, listFailed, logins: shownLogins };
+      return { vars: result.vars, entries: result.entries, unreadable: result.unreadable.filter(name => !result.missed.has(name)),
+        transient: [...result.missed.keys()], failed: null, listFailed, logins: shownLogins };
     } finally { clearTimeout(timer); }
   }
 

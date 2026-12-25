@@ -14,12 +14,11 @@ const norm = value => (typeof value === 'string' && value.trim() ? value : null)
  * record: 前のターンまでの記録 { backend, parts: { 名前: { base, told } } } か null。base は固定した文、told は最後に伝えた文の hash
  * 記録が無い（会話の最初のターン）・エージェントが替わった会話は、今の文を固定し直す（知らせは無い）。
  * keep: 今の文を読み切れなかった parts の名前。前に伝えた文があれば、知らせを出さずに記録を前のままにする
- * 返りは { used: 渡す文（parts の名前ごと）, changes: [{ name, text, watched }]（text が null なら「もう適用しない」）, next: 渡った後に記録する形,
- *   kept: keep のうち前のままにした名前 }
+ * 返りは { used: 渡す文（parts の名前ごと）, changes: [{ name, text, watched }]（text が null なら「もう適用しない」）, next: 渡った後に記録する形 }
  */
 export function freezeParts(record, backend, parts = {}, watch = {}, { keep = [] } = {}) {
   const fresh = !record || record.backend !== backend || typeof record.parts !== 'object' || record.parts === null;
-  const used = {}, changes = [], kept = [], next = { backend, parts: {} };
+  const used = {}, changes = [], next = { backend, parts: {} };
   for (const [watched, group] of [[false, parts], [true, watch]]) {
     for (const [name, raw] of Object.entries(group)) {
       const text = norm(raw);
@@ -27,7 +26,6 @@ export function freezeParts(record, backend, parts = {}, watch = {}, { keep = []
       if (!watched && keep.includes(name) && old?.told) {
         used[name] = old.base ?? null;
         next.parts[name] = old;
-        kept.push(name);
         continue;
       }
       const base = watched ? null : fresh ? text : old.base ?? null;
@@ -37,16 +35,17 @@ export function freezeParts(record, backend, parts = {}, watch = {}, { keep = []
       next.parts[name] = { base, told };
     }
   }
-  return { used, changes, next, kept };
+  return { used, changes, next };
 }
 
-/** 変わったことの知らせの本文（文の並び）。changes は freezeParts の返り。何も変わっていなければ null */
-export function freezeNotice(locale, changes) {
-  if (!changes?.length) return null;
-  return changes.map(({ name, text, watched }) => {
+/** 変わったことの知らせの本文（文の並び）。changes は freezeParts の返り。今回だけの知らせは固定せず末尾に添える */
+export function freezeNotice(locale, changes, unavailable = null) {
+  const notices = (changes ?? []).map(({ name, text, watched }) => {
     const part = agentT(locale, `promptFreeze.parts.${name}`);
     if (text === null) return agentT(locale, 'promptFreeze.removed', { part });
     if (watched) return agentT(locale, 'promptFreeze.watched', { part, text });
     return agentT(locale, 'promptFreeze.changed', { part, text });
-  }).join('\n\n');
+  });
+  if (unavailable) notices.push(unavailable);
+  return notices.join('\n\n') || null;
 }

@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSecrets } from '../../core/secrets.mjs';
 import { createSecretsReader, readIfChanged } from '../../core/secrets-turn.mjs';
-import { freezeParts } from '../../core/prompt-freeze.mjs';
+import { shellSecretsNotice, turnSecretsPrompt } from '../../core/secrets-prompt.mjs';
+import { freezeNotice, freezeParts } from '../../core/prompt-freeze.mjs';
 
 export const name = 'secrets-turn';
 export const title = '会話の秘密情報と変数の一時的な読み取り失敗と再試行';
@@ -14,7 +15,15 @@ export default async function (t) {
   const stalled = () => new Promise(() => {});
   const fail = () => { throw new Error('private-detail'); };
   let root = fail, gen = 0;
-  const store = createSecrets({ dataDir, repoRoot: () => root(), placeWaitMs: 10, onChange: () => gen++ });
+  const reasons = [];
+  let error;
+  const saved = new Map();
+  const values = {
+    set: async (key, value) => saved.set(key, value),
+    delete: async key => saved.delete(key),
+    get: async key => { if (error) throw error; return saved.get(key) ?? null; },
+  };
+  const store = createSecrets({ dataDir, values, log: (event, fields) => reasons.push({ event, ...fields }), repoRoot: () => root(), placeWaitMs: 10, onChange: () => gen++ });
   const add = (key, folder, layer = 'host') => store.create({ kind: 'var', label: key, value: folder ? 'local' : 'global',
     env: { name: key, scope: folder ? { folders: [folder] } : 'all' } }, { layer });
   try {
@@ -41,7 +50,7 @@ export default async function (t) {
     await reader.read(cwd);
     root = fail;
     const partial = await reader.read(cwd);
-    t.ok('場所の判定だけ失敗したときも前回の勝者を使う', partial.vars.SHADOW === 'local' && !partial.unreadable.length);
+    t.ok('場所の判定だけ失敗したときも前回の勝者を使う', partial.vars.SHADOW === 'local' && !partial.unreadable.length && !partial.transient.length);
     await reader.read(cwd, { only });
     load = stalled;
     t.ok('同じ絞り込みなら順不同で前回値を使う', Boolean((await reader.read(cwd, { only: new Set([...only].reverse()) })).vars.HERE));
@@ -57,14 +66,63 @@ export default async function (t) {
     load = async () => { gen++; return { vars: { OLD: 'local' }, entries: [], unreadable: [] }; };
     t.ok('読み取り途中の変更でも古い値を返さない', !(await reader.read(cwd)).vars.OLD);
     t.ok('ログに例外の本文や値を含めない', logs.length > 0 && !/private-detail|local|global/.test(logs.join()));
+    root = () => main;
+    load = (...args) => store.envFor(...args);
+    const register = name => store.create({ kind: 'secret', label: name, value: 'dummy', env: { name, scope: 'all' } });
+    await register('ABSENT');
+    saved.clear();
+    const missing = await reader.read(cwd);
+    const prompt = turnSecretsPrompt(missing, 'ja');
+    t.ok('値がない項目は一覧で伝え、シェルで再試行を案内しない', prompt.instructions?.includes('ABSENT') &&
+      !prompt.incomplete && !shellSecretsNotice(missing, 'ja'));
+    const current = {};
+    await readIfChanged(current, () => gen, async () => missing);
+    t.ok('値がないだけなら起動前に読み直さない', current.secretsGen === gen);
+    const freeze = async record => {
+      const runtime = turnSecretsPrompt(await reader.read(cwd), 'ja');
+      return freezeParts(record, 'test', { secrets: runtime.instructions }, {}, { keep: runtime.incomplete ? ['secrets'] : [] });
+    };
+    const before = await freeze(null);
+    const extra = await register('EXTRA');
+    t.ok('追加した項目は読み取れる', Object.hasOwn((await reader.read(cwd)).vars, 'EXTRA'));
+    const added = await freeze(before.next);
+    await store.remove(extra.id);
+    const removed = await freeze(added.next);
+    t.ok('値のない項目があっても追加と削除が伝わる', added.changes[0]?.text?.includes('EXTRA') &&
+      removed.changes[0]?.text?.includes('ABSENT') && !removed.changes[0].text.includes('EXTRA'));
+    for (const [code, pending, retry] of [['SECRET_UNDECRYPTABLE', false, false], ['SECRET_LOCKED', false, false],
+      ['SECRET_LOCKED', true, true], ['EIO', false, true]]) {
+      error = Object.assign(new Error('private-detail'), { code, pending });
+      const result = await reader.read(cwd);
+      const runtime = turnSecretsPrompt(result, 'ja');
+      t.ok(code + ' の再試行判定 ' + pending, runtime.incomplete === retry && Boolean(shellSecretsNotice(result, 'ja')) === retry);
+      t.ok('名前と理由だけを記録する ' + code, reasons.at(-1)?.name === 'ABSENT' && reasons.at(-1)?.code === code &&
+        !JSON.stringify(reasons).includes('private-detail'));
+      if (retry) {
+        const held = await freeze(before.next);
+        t.ok('一覧を保ったターンでも今回の失敗を伝える', !held.changes.length &&
+          freezeNotice('ja', held.changes, runtime.unavailable)?.includes('ABSENT'));
+      }
+    }
+    const late = Promise.withResolvers();
+    const result = name => ({ vars: { [name]: 'dummy' }, entries: [{ name }], unreadable: [] });
+    load = () => late.promise;
+    const started = reader.read(main);
+    await Promise.resolve();
+    load = () => result('NEWER');
+    await reader.read(main);
+    late.resolve(result('EARLIER'));
+    await started;
+    load = fail;
+    t.ok('遅れて完了した古い読みで新しい成功を上書きしない', Object.hasOwn((await reader.read(main)).vars, 'NEWER'));
   } finally { await fs.rm(dataDir, { recursive: true, force: true }); }
 
   const turn = {};
-  const read = unreadable => readIfChanged(turn, () => gen, async () => ({ vars: {}, unreadable }));
+  const read = transient => readIfChanged(turn, () => gen, async () => ({ vars: {}, transient }));
   await read(['MISSING']);
   t.ok('読めなかったら同じ世代でも再試行し、成功後は省く', await read([]) !== null && await read([]) === null);
   const empty = freezeParts(null, 'test', { secrets: null }, {}, { keep: ['secrets'] });
-  t.ok('初回の失敗は前の一覧を使った扱いにしない', !empty.kept.length && !empty.changes.length);
+  t.ok('初回の失敗は前の一覧を使った扱いにしない', empty.used.secrets === null && !empty.changes.length);
   const heading = 'ANYWHERE';
   const first = freezeParts(null, 'test', { secrets: heading });
   const kept = freezeParts(first.next, 'test', { secrets: null }, {}, { keep: ['secrets'] });

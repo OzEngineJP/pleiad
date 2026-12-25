@@ -146,7 +146,7 @@ import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
-import { secretsPrompt } from './secrets-prompt.mjs';
+import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
@@ -3570,8 +3570,7 @@ function openShellPort(entry, token) {
       if (!sessionId) throw new Error(agentT(entry.locale, 'delegation.idPending'));
       const read = await readTurnSecrets(live);
       // 一時的に渡せなかったことは、コマンドの結果に書く（書かないと、エージェントは「鍵が無い」と読んで止まる）
-      const notice = read.failed ? agentT(entry.locale, 'shell.secretsUnavailable')
-        : read.unreadable.length ? agentT(entry.locale, 'shell.secretsMissing', { list: read.unreadable.join(', ') }) : null;
+      const notice = shellSecretsNotice(read, entry.locale);
       return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...read.vars }, notice };
     } });
 }
@@ -3699,18 +3698,11 @@ async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false, s
   // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
   const read = await readScopedSecrets(sessionId, cwd, browser);
   // 値の復号は main に頼む（デスクトップ版）。main が居ない間（更新の途中など）はターンを長く止めず、上限を過ぎたら前の値で始める
-  const incomplete = Boolean(read.failed || read.listFailed || read.unreadable.length);
-  const instructions = read.failed ? null : secretsPrompt({ entries: read.entries, logins: read.logins,
-    browser, envFile, agentT, locale: lng });
-  const unavailable = !incomplete ? null
-    : read.listFailed && !read.failed && !read.unreadable.length ? agentT(lng, 'secrets.prompt.listUnavailable')
-    : read.failed ? agentT(lng, 'secrets.prompt.unavailable') : agentT(lng, 'secrets.prompt.transient', { list: read.unreadable.join(', ') });
-  if (!Object.keys(read.vars).length && !instructions && !incomplete) return null;
-  return { env: read.vars, instructions, incomplete, unavailable };
+  return turnSecretsPrompt(read, lng, { browser, envFile });
 }
 /** 会話のシェルへ渡す今の値を読む（コマンドのたび）。読めないときの扱いは core/secrets-turn.mjs */
 async function readTurnSecrets(turn) {
-  if (!turn.secretsEnabled) return { vars: {}, unreadable: [], failed: null };
+  if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
   return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
 }
 async function readScopedSecrets(sessionId, cwd, withLogins) {
@@ -3721,7 +3713,7 @@ async function readScopedSecrets(sessionId, cwd, withLogins) {
     return await secretsReader.read(cwd, { only, withLogins });
   } catch {
     console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
-    return { vars: {}, unreadable: [], failed: 'SECRETS_READ_FAILED' };
+    return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
   }
 }
 
@@ -3741,7 +3733,7 @@ function refreshRunningSecrets() {
       if (!turn.secretsEnabled || turn.ended) continue;
       // 読めた分は入れ直す。読めていない値があるときは「入れ直せた」と伝えない
       const read = await readTurnSecrets(turn);
-      const env = read.vars, readable = !read.failed && !read.unreadable.length;
+      const env = read.vars, readable = !read.failed && !read.transient.length && !read.unreadable.length;
       if (turn.backend.traits?.liveSecrets && turn.control.updateSecrets) {
         // 失敗の例外は値を含みうるので出さない。通知も「入れ直せた」とは伝えない。
         turn.secretsLive = await turn.control.updateSecrets(env).catch(() => false) === true && readable;
@@ -13140,7 +13132,7 @@ async function applyPromptFreeze(ctx, runArgs, agentPort) {
   const addedOwn = !agentsOwn && Boolean(backend.capabilities?.plyInstructions);
   // 一時的に読めなかった秘密情報の一覧は「変わった」「もう適用しない」にしない（前の一覧のままにする）
   const secretsIncomplete = Boolean(runArgs.secretsRuntime?.incomplete);
-  const { used, changes, next, kept } = freezeParts(contextRecord.frozen, backend.id, {
+  const { used, changes, next } = freezeParts(contextRecord.frozen, backend.id, {
     context: runArgs.contextRuntime?.prompt ?? null,
     visualize: runArgs.visualizeInstructions ?? null,
     browser: runArgs.browserInstructions ?? null,
@@ -13158,9 +13150,8 @@ async function applyPromptFreeze(ctx, runArgs, agentPort) {
   if (runArgs.shellRuntime) runArgs.shellRuntime = { ...runArgs.shellRuntime, instructions: used.shell };
   if (runArgs.secretsRuntime) runArgs.secretsRuntime = { ...runArgs.secretsRuntime, instructions: used.secrets };
   ctx.frozenNext = next;
-  // 前の一覧が無い（会話の最初など）ときは、一時的に読めなかったことを知らせる
-  const unavailable = secretsIncomplete && !kept.includes('secrets') ? runArgs.secretsRuntime.unavailable : null;
-  const notice = [freezeNotice(agentLocale, changes), unavailable].filter(Boolean).join('\n\n');
+  // 固定した一覧とは別に、このターンに渡せなかったことを伝える
+  const notice = freezeNotice(agentLocale, changes, runArgs.secretsRuntime?.unavailable);
   if (notice) runArgs.notes = [...(runArgs.notes ?? []), innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, notice)];
 }
 
