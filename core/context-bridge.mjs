@@ -348,6 +348,9 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     };
     // 共有の接続が起きた・失敗したとき、standby（起動中）の行を確定の状態へ進める（core/context-connections.mjs が全利用者に知らせる）
     binding.mcpStarted = (entry, result) => {
+      // 呼んでいない会話も、写しではなく接続の結果を見る（起きた後に取り直した一覧が、この会話にも登録される）
+      const lease = binding.leases.get(entry.id);
+      if (result.status === 'connected' && lease?.entry === entry) lease.result = result;
       const row = binding.runtime.report.entries.find(e => e.id === entry.id);
       if (!row || !['standby', 'starting'].includes(row.status)) return;
       if (result.status === 'connected') { row.status = 'connected'; row.tools = result.tools.length; row.capabilities = Object.keys(result.caps ?? {}); delete row.reason; delete row.reasonCode; }

@@ -95,11 +95,13 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
    * 版が同じで別のフォルダーの一覧と違えば varies。版が変わったら、新しい一覧で覚え直す
    */
   function share(entry, { tools, caps }, version) {
-    if (!entry.sharedKey || !tools.length) return;
+    if (!entry.sharedKey) return;
     const previous = snapshotGet(entry.sharedKey);
     const sameVersion = previous !== undefined && previous.version === version;
     if (sameVersion && previous.varies) return;
     const varies = sameVersion && previous.from !== entry.key && hash([previous.tools, previous.caps]) !== hash([tools, caps]);
+    // 0 件の一覧は貸さない。ただし貸している一覧と違えば、varies は付ける
+    if (!varies && !tools.length) return;
     remember(entry.sharedKey, entry.id, varies ? { varies: true, version } : { tools, caps, version, from: entry.key });
   }
   function close(entry) {
@@ -169,10 +171,8 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
           if (changed) await Promise.allSettled([...entry.users].map(b => b.refresh?.()));
           return snapshot;
         }).catch(e => {
-          if (entries.get(entry.key) === entry) {
-            forget(entry.key);
-            if (entry.sharedKey && borrowable(snapshotGet(entry.sharedKey))) forget(entry.sharedKey);
-          }
+          // 消すのはこのフォルダーの行だけ。このフォルダーの失敗で、他のフォルダーに貸す写しは消さない
+          if (entries.get(entry.key) === entry) forget(entry.key);
           entry.stale = true; throw e;
         }).finally(() => { entry.refreshing = null; });
         return entry.refreshing;

@@ -162,11 +162,14 @@ export default async function (t) {
     const names = (...list) => ['echo', ...list].map(n => toolName('per-folder', n));
     let c = await s.open(a, [tool]); await c.close(); await settled();
     c = await s.open(b, [tool]);
+    const sameConnection = await s.open(b, [tool]);   // 同じフォルダーの会話は、同じ接続を使う
     await c.call('per-folder');
     await waitFor(async () => (await c.tools()).includes(toolName('per-folder', 'beta')), 8000, 'the list of this folder replaced the borrowed one');
     assert.deepEqual(await c.tools(), names('beta'));
     t.ok('別のフォルダーで起きたら、その場で、このフォルダーの一覧に差し替わる', true);
-    await c.close(); await settled();
+    const others = await sameConnection.tools();
+    t.ok('同じ接続を使う、呼んでいない会話の一覧も差し替わる', others.join() === names('beta').join(), JSON.stringify({ others, expected: names('beta') }));
+    await c.close(); await sameConnection.close(); await settled();
     const before = await started();
     c = await s.open(third, [tool]);
     t.ok('フォルダーで変わると分かった MCP は、初めてのフォルダーでは他の一覧を借りずに 1 回つなぐ', await started() === before + 1 && (await c.tools()).join() === names('gamma').join(), JSON.stringify({ before, after: await started() }));
@@ -177,6 +180,32 @@ export default async function (t) {
       await c.close(); await settled();
     }
     t.ok('覚えたフォルダーは自分の一覧を出し、起動しない', await started() === before + 1, JSON.stringify({ before, after: await started() }));
+  });
+
+  // 道具が 0 件になるフォルダーも、フォルダーで一覧が変わる MCP
+  await withData(async ({ dir, item, server, started, settled }) => {
+    const a = await dir('a', { tools: ['alpha'] }), b = await dir('b', { noEcho: true }), third = await dir('c');
+    const s = await server(), tool = item('empty-somewhere');
+    let c = await s.open(a, [tool]); await c.close(); await settled();
+    c = await s.open(b, [tool]); await c.call('empty-somewhere');
+    await waitFor(async () => (await c.tools()).length === 0, 8000, 'the empty list of this folder');
+    await c.close(); await settled();
+    const before = await started();
+    c = await s.open(third, [tool]);
+    t.ok('あるフォルダーで 0 件と分かった MCP も、初めてのフォルダーでは他の一覧を借りない', await started() === before + 1, JSON.stringify({ before, after: await started() }));
+    await c.close();
+  });
+
+  // 一覧の取り直しに失敗したフォルダーがあっても、他のフォルダーに貸す写しは残る
+  await withData(async ({ dir, item, server, started, settled }) => {
+    const a = await dir('a'), broken = await dir('b', { failList: true }), third = await dir('c');
+    const s = await server(), tool = item('broken-somewhere');
+    let c = await s.open(a, [tool]); await c.close(); await settled();
+    c = await s.open(broken, [tool]); await c.call('broken-somewhere'); await c.close(); await settled();
+    const before = await started();
+    c = await s.open(third, [tool]);
+    t.ok('別のフォルダーで一覧の取得に失敗しても、初めてのフォルダーは起動しない', await started() === before, JSON.stringify({ before, after: await started() }));
+    await c.close();
   });
 
   // 版が上がって一覧が変わるのは、フォルダーの違いではない
