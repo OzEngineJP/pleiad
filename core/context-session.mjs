@@ -120,6 +120,11 @@ export function createContextSession({ store, snapshots, plyServers = async () =
     return serial(sessionId, async () => applyMcp(sessionId, liveRecord(sessionId) ?? await saved(sessionId), name, removed));
   }
   async function applyMcp(sessionId, record, name, removed) {
+    markMcp(record, name, removed);
+    await store.setSessionData(sessionId, 'contextSession', record);
+    return record;
+  }
+  function markMcp(record, name, removed) {
     const list = new Set(record.policy?.removedMcp ?? []);
     if (removed) list.add(name); else list.delete(name);
     record.policy = { ...record.policy, removedMcp: [...list].sort() };
@@ -128,8 +133,24 @@ export function createContextSession({ store, snapshots, plyServers = async () =
       if (removed && row.status !== 'shadowed' && row.status !== 'excluded' && row.status !== 'disabled') { row.status = 'removed'; row.reason = t('context.removedHere'); row.tools = 0; }
       else if (!removed && row.status === 'removed') { row.status = 'pending'; row.reason = t('context.session.reconnectNext'); }
     }
-    await store.setSessionData(sessionId, 'contextSession', record);
-    return record;
+  }
+
+  /**
+   * 準備を終えたターンを走っているターンとして登録する。record は準備の初めに読んだ記録から作るので、そのあと登録までに
+   * 変わった「この会話では外す」は、保存してある記録を読み直して写す（写さないと、ターンの書き戻しで消える）。
+   * 列の中で読み直してから await を挟まず register を呼ぶので、並んでいる setMcp は読み直す前か、登録の後（走っている記録を直す）になる
+   */
+  function startTurn(sessionId, record, register) {
+    if (!sessionId) return register(); // 新しい会話には保存してある記録が無い
+    return serial(sessionId, async () => {
+      const policy = (await store.getContextSession(sessionId))?.policy;
+      if (policy) {
+        const now = policy.removedMcp ?? [], had = record.policy?.removedMcp ?? [];
+        for (const name of now.filter(n => !had.includes(n))) markMcp(record, name, true);
+        for (const name of had.filter(n => !now.includes(n))) markMcp(record, name, false);
+      }
+      register();
+    });
   }
 
   /**
@@ -194,5 +215,5 @@ export function createContextSession({ store, snapshots, plyServers = async () =
     return contextFindings(rows, { cwd: where });
   }
 
-  return { refresh, diff, setMcp, agentMcp, nativeInstructions, findings };
+  return { refresh, diff, setMcp, startTurn, agentMcp, nativeInstructions, findings };
 }
