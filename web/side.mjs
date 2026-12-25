@@ -45,7 +45,7 @@ import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SI
 import { externalPlace, placeLabel, placeTip } from './row-origin.mjs';
 import { storedWorkspace } from './workspace-key.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull, placeKey } from './host-ref.mjs';
-import { hostStatusText } from './workspace-hosts.mjs';
+import { hostStatusText, placeLabel as hostPlaceLabel } from './workspace-hosts.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -626,18 +626,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (h) return (h.hosts ?? []).some((id) => hostPass(id));
     return hostPass(null) && last.statuses.some((x) => x.status === st);
   };
-  const hostName = (hostId) => {
-    const known = hostsNow().find((h) => h.id === hostId)?.name;
-    if (known && known !== hostId) return known;
-    return isOwnHost(hostId) ? t("sidebar.filter.thisPc") : hostId;
+  const knownHostName = (hostId) => {
+    const name = hostsNow().find((h) => h.id === hostId)?.name;
+    return name && name !== hostId ? name : null;
   };
-  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。この端末のホスト（自分のホスト）の行には付けない */
-  function hostSuffix(hostId) {
-    const id = hostOrOwnOrNull(hostId);
-    if (hostsNow().length < 2 || hostFiltered()) return null;
-    if (id == null || isOwnHost(id)) return null;
-    return hostName(id);
-  }
+  const hostName = (hostId) => knownHostName(hostId) ?? (isOwnHost(hostId) ? t("sidebar.filter.thisPc") : hostId);
+  /** ホスト名を添える一覧か。2 つ以上のホスト（止まっているものも数える）で、1 つに絞っていないとき */
+  const showsHosts = () => hostsNow().length >= 2 && !hostFiltered();
+  /** 会話の行の場所に出すホスト名。見ているホストの行にも、実際の名前を出す（docs/specs/web.md） */
+  const rowHost = (hostId) => (showsHosts() ? knownHostName(hostOrOwnOrNull(hostId)) : null);
+  /** 2 行目の class。並びと幅の決まりは、行ごとのホスト名の有無ではなく、ホスト名を添える一覧かで決める */
+  const metaClass = () => (showsHosts() ? "row-meta by-host" : "row-meta");
+  /** チャンネル・bot の名前に添えるホスト名。この端末のホスト（自分のホスト）の行には付けない */
+  const hostSuffix = (hostId) => (isRemoteHost(hostId) && showsHosts() ? hostName(hostId) : null);
   /** 一覧の持ち物（チャンネル・bot）を引く鍵。この PC の行は今までどおり素の id（既存の参照をそのまま通す） */
   const dirKey = (hostId, id) => (isRemoteHost(hostId) ? placeKey(hostId, id) : id);
   const channelOf = (hostId, id) => directory.channels.get(dirKey(hostId, id));
@@ -1500,18 +1501,92 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return describe(s, level, 52, () => row(s, level, options));
   }
 
+  /** 行の右端の日時。保存待ち・送信予定・送れなかった行は、印の字が同じ場所の役目を持つので出さない */
+  const rowWhen = (s, markState, pendingRow) => pendingRow?.visible || markState.sendAt || markState.missed
+    ? null : s.id == null ? fmt.justNow() : relTime(s.lastModified);
+
+  /** 会話の場所の字。「ホスト名 / フォルダー名」（ホスト名が要らない一覧ではフォルダー名だけ）。一覧の行と検索の結果で同じ物を使う */
+  function placeMark({ cwd, worktree }, host, folder = shortDir(worktree?.origin ?? cwd)) {
+    const name = el("span", "row-cwd");
+    // worktree の中の会話は、元の場所の名前に枝分かれの印
+    if (worktree) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); name.append(mark); }
+    name.append(folder);
+    const full = worktree ? `${worktree.origin} · ${cwd}` : cwd;
+    if (!host) {
+      if (full) name.title = full;
+      return name;
+    }
+    const place = el("span", "row-place");
+    place.append(el("span", "row-host", host));
+    if (folder) place.append(" / ", name);
+    place.title = folder ? hostPlaceLabel({ hostName: host, folderName: full }) : host;
+    return place;
+  }
+
+  /**
+   * 行の 2 行目。この PC の行もほかのホストの行も同じ並び: 印 → エージェント → 場所 → 作成元 → 日時（右端）。行の読み上げの名前もここで付ける
+   * @param {HTMLElement} r 行
+   * @param {{ markState: object, snapshot: object, when: string|null, host: string|null, pendingRow?: object, summary?: HTMLElement|null }} o
+   */
+  function rowMeta(r, s, { markState, snapshot, when, host, pendingRow, summary }) {
+    const meta = [];
+    const textMark = (className, text) => el("span", className, text);
+    // 理由の字・作成元の区切りは読み上げない
+    const quietMark = (className, text) => {
+      const mark = textMark(className, text);
+      mark.setAttribute("aria-hidden", "true");
+      return mark;
+    };
+    // 行の印は共通の判定（web/sidebar-marks.mjs）。中断・送信予定の理由の字はこの行の今の見た目のまま残す
+    const { stopped } = markState;
+    const activityMark = activityMarkNode(markState);
+    if (activityMark) meta.push(activityMark);
+    // 自分で押した中断でないもの（更新・終了・再起動）は理由の字も出す。読み上げは三角の名前が同じことを言うので読ませない
+    if (stopped && !markState.running && !markState.behind && showsReasonInMeta(stopped)) meta.push(quietMark("row-why", interruptLabel(stopped)));
+    if (markState.missed) meta.push(quietMark("row-why", t("schedule.sideMissed")));
+    if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
+    // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/specs/remote-relay.md）
+    if (s.delegation?.remote) {
+      const badge = textMark("row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" }));
+      badge.title = badge.textContent;
+      meta.push(badge);
+    }
+    if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id, snapshot) }));
+    if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
+    if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
+    meta.push(placeMark(s, host));
+    // Pleiad の外で作った会話の作成元（場所だけ。docs/specs/web.md）。cwd の後ろの弱い字で、押せない。Pleiad で作った会話には付けない
+    const place = externalPlace(s);
+    if (place) {
+      r.classList.add("has-origin");
+      if (host || s.cwd) meta.push(quietMark("row-sep", "·"));
+      const origin = textMark("row-origin", placeLabel(place));
+      origin.title = placeTip(agentTitle(s.backend), place);
+      origin.setAttribute("aria-label", origin.title);
+      meta.push(origin);
+    }
+    if (s.unsent) meta.push(textMark("row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
+    if (summary?.childElementCount) meta.push(summary);
+    if (when != null) meta.push(textMark("row-when", when));
+    r.setAttribute("aria-label", [
+      titleOf(s) || t("session.untitled"),
+      spoken(meta.flatMap(node => node === summary ? [...node.children] : [node])),
+    ].filter(Boolean).join(", "));
+    return rowPart("div", metaClass(), ...meta);
+  }
+
   function row(s, level, { disclosure, branch = false } = {}) {
     if (isRemoteRow(s)) return remoteRow(s, level);
     const key = `session:${level}:${s.id ?? ''}`;
     const pendingRow = last.pendingRows.get(s.id);
     const markState = rowMarkState(s, last);
     // 分をまたいでも、行に出す相対時刻が同じなら DOM を再利用する。
-    const whenText = pendingRow?.visible || markState.sendAt || markState.missed
-      ? null : s.id == null ? fmt.justNow() : relTime(s.lastModified);
+    const when = rowWhen(s, markState, pendingRow);
+    const host = rowHost(s.hostId);
     const signature = JSON.stringify([s, level, branch,
       disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], isCurrentRow(s), last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.bgWaiting.get(s.id), last.unreadIds.has(s.id), last.interrupted.get(s.id), last.schedules.get(s.id),
-      pendingRow, last.backendLabels, document.documentElement.lang, whenText,
+      pendingRow, last.backendLabels, document.documentElement.lang, when, host, metaClass(),
       s.bot ? [directory.bots.get(s.bot.botId), s.bot.channelId ? directory.channels.get(s.bot.channelId) : null] : null]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -1548,55 +1623,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     title.push(rowPart("span", "row-t", titleOf(s)));
     // 右クリックと同じメニューを開く「…」。キーボードは一覧の Shift+F10・メニューキーで同じメニュー
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
-    const meta = [];
-    // 行の印は共通の判定（web/sidebar-marks.mjs）。中断・送信予定の理由の字はこの行の今の見た目のまま残す
-    const stopped = markState.stopped;
-    const moving = Boolean(markState.running || markState.behind);
-    const missed = markState.missed;
-    const activityMark = activityMarkNode(markState);
-    if (activityMark) meta.push(activityMark);
-    // 自分で押した中断でないもの（更新・終了・再起動）は理由の字も出す。読み上げは三角の名前が同じことを言うので読ませない
-    // 字だけの弱い印。理由の字・作成元の区切りは読み上げない（hidden）
-    const quietMark = (className, text, hidden = true) => {
-      const mark = el("span", className, text);
-      if (hidden) mark.setAttribute("aria-hidden", "true");
-      return mark;
-    };
-    if (stopped && !moving && showsReasonInMeta(stopped)) meta.push(quietMark("row-why", interruptLabel(stopped)));
-    if (missed) meta.push(quietMark("row-why", t("schedule.sideMissed")));
-    if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
-    // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/specs/remote-relay.md）
-    if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
-    if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id) }));
-    if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
-    const when = whenText == null ? null : el("span", "row-when", whenText);
-    if (when && !disclosure) meta.push(when);
-    if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
-    const cwd = el("span", "row-cwd");
-    // worktree の中の会話は、元の場所の名前に枝分かれの印
-    if (s.worktree) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); cwd.append(mark); }
-    cwd.append(shortDir(s.worktree?.origin ?? s.cwd));
-    if (s.cwd) cwd.title = s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd;
-    meta.push(cwd);
-    // Pleiad の外で作った会話の作成元（場所だけ。docs/specs/web.md）。cwd の後ろの弱い字で、押せない。Pleiad で作った会話には付けない
-    const place = externalPlace(s);
-    if (place) {
-      r.classList.add("has-origin");
-      if (s.cwd) meta.push(quietMark("row-sep", "·"));
-      const origin = quietMark("row-origin", placeLabel(place), false);
-      origin.title = placeTip(agentTitle(s.backend), place);
-      origin.setAttribute("aria-label", origin.title);
-      meta.push(origin);
-    }
-    if (s.unsent) meta.push(el("span", "row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
-    const summary = disclosure?.summary;
-    if (summary?.childElementCount) meta.push(summary);
-    if (when && disclosure) meta.push(when);
-    r.setAttribute("aria-label", [
-      titleOf(s) || t("session.untitled"),
-      spoken(meta.flatMap(node => node === summary ? [...node.children] : [node])),
-    ].filter(Boolean).join(", "));
-    const parts = [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)];
+    const parts = [rowPart("div", "row-title", ...title), rowMeta(r, s, { markState, snapshot: last, when, host, pendingRow, summary: disclosure?.summary })];
     if (disclosure) {
       const toggle = el("button", "fam-toggle");
       const label = disclosure.open ? t("sidebar.family.collapse") : t("sidebar.family.expand");
@@ -1638,21 +1665,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /**
    * ほかのホストの会話の行（U-5-1 β）。印は手元と同じ決め方を、そのホストの稼働状況で描く。ドラッグは付けない。
-   * 開くのは検索の結果と同じ道（onOpen → openFromSearch の hostId）。data-session は付けない（この PC の行を引く DOM の検索に混ざらないように）。
-   * ホスト名の接尾辞は hostSuffix（2 つ以上のホストで、絞っていないとき）
+   * 開くのは検索の結果と同じ道（onOpen → openFromSearch の hostId）。data-session は付けない（この PC の行を引く DOM の検索に混ざらないように）
    */
   function remoteRow(s, level) {
     const key = `session:${level}:${dirKey(s.hostId, s.id)}`;
     const open = isCurrentRow(s);
-    const suffix = hostSuffix(s.hostId);
+    const host = rowHost(s.hostId);
     const snapshot = markSnapshotFor(s);
     const markState = rowMarkState(s, snapshot);
     // 描く字（相対時刻・言語で変わる文言）を鍵に含める。時間や言語が変われば描き直す
-    const when = relTime(s.lastModified);
-    const dir = shortDir(s.worktree?.origin ?? s.cwd);
-    const agent = last.backendLabels && s.backend ? agentTitle(s.backend) : "";
+    const when = rowWhen(s, markState);
     const label = titleOf(s) || t("session.untitled");
-    const signature = JSON.stringify([s, level, open, suffix, agent, when, dir, label, t("session.rowMore", { title: label }),
+    const signature = JSON.stringify([s, level, open, host, metaClass(), last.backendLabels, when, label, t("session.rowMore", { title: label }),
       markState, waitingLabel(s.id, snapshot)]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -1670,18 +1694,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     r.dataset.host = s.hostId;
     const title = [rowPart("span", "row-t", titleOf(s))];
     if (menu) title.push(rowMenuPart(t("session.rowMore", { title: label }), menu));
-    const meta = [];
-    if (suffix) meta.push(rowPart("span", "row-src", suffix));
-    const activityMark = activityMarkNode(markState);
-    if (activityMark) meta.push(activityMark);
-    if (markState.stopped && !markState.running && !markState.behind && showsReasonInMeta(markState.stopped)) meta.push(rowPart("span", "row-why", interruptLabel(markState.stopped)));
-    if (markState.missed) meta.push(rowPart("span", "row-why", t("schedule.sideMissed")));
-    if (markState.waiting) meta.push(markNode(markState, { waiting: 'text', waitingLabel: waitingLabel(s.id, snapshot) }));
-    meta.push(rowPart("span", "row-when", when));
-    if (agent) meta.push(backendLogo(s.backend, agent));
-    meta.push(rowPart("span", "row-cwd", dir));
-    r.setAttribute("aria-label", [label, suffix, activityMark && spoken([activityMark]), markState.waiting && waitingLabel(s.id, snapshot), when, agent, dir].filter(Boolean).join(", "));
-    rowContents(r, [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)]);
+    rowContents(r, [rowPart("div", "row-title", ...title), rowMeta(r, s, { markState, snapshot, when, host })]);
     r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
     r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;
@@ -1951,13 +1964,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         total: r.total + homeMatches.length,
         partial: Boolean(r.partial),
         rows: [...r.sessions.map((x) => ({
-          id: x.sessionId, hostId: hostOrOwnOrNull(x.hostId), hostName: r.hostNames?.[hostOrOwnOrNull(x.hostId)] ?? '', session: byId.get(x.sessionId) ?? null, title: x.title === "(no title)" ? "" : x.title, status: x.status,
+          id: x.sessionId, hostId: hostOrOwnOrNull(x.hostId), session: byId.get(x.sessionId) ?? null, title: x.title === "(no title)" ? "" : x.title, status: x.status,
           cwd: x.cwd, backend: x.backend, lastModified: x.lastModified,
           parent: x.parentSessionId ? { id: x.parentSessionId, title: byId.get(x.parentSessionId)?.title ?? "" } : null,
           count: x.hitCount, hit: x.hits?.[0] ?? null, origin: x.origin,
         })), ...homeMatches],
         unreached: r.unreached ?? [],
-        hostNames: r.hostNames ?? {},
       };
     }
     // 本文まで探す口が無い・探すのに失敗したときは、手元の結果が最終
@@ -1973,7 +1985,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     openRow(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null, r.hostId ?? null);
   }
 
-  function resultView(r, index, terms, sources, multiHost = false) {
+  function resultView(r, index, terms, sources) {
     const key = `${placeKeyOrId(r.hostId, r.id)}:${index}`;
     const matched = (text) => ({ text, ranges: findRanges(text, terms) });
     const when = r.lastModified ? relTime(r.lastModified) : '';
@@ -1989,21 +2001,27 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         label: [title, r.dmThread ? r.channelName : `#${r.channelName}`, when].filter(Boolean).join(", ") };
     }
     if (sources) meta.push({ className: "row-src", text: t("channels:side.home") });
-    if (multiHost && r.hostName) meta.push({ className: "row-src", text: r.hostName });
-    meta.push({ className: "row-when", text: when });
-    if (last.backendLabels && r.backend) meta.push({ className: "row-be-slot", text: "", logo: backendLogo(r.backend, agentTitle(r.backend)) });
+    // ホスト名を出す一覧では、会話の行と同じ形（場所が左、日時が右端）にする
+    const host = rowHost(r.hostId);
+    const byHost = showsHosts();
+    const whenMark = { className: "row-when", text: when };
+    if (!byHost) meta.push(whenMark);
+    if (last.backendLabels && r.backend) meta.push({ node: backendLogo(r.backend, agentTitle(r.backend)) });
     if (r.status) meta.push({ className: "row-st", text: r.status });
+    // 委譲された会話は、フォルダー名の代わりに依頼元の題を出す
+    const folder = r.parent ? "" : shortDir(r.session?.worktree?.origin ?? r.cwd);
+    if (host || !r.parent) meta.push({ node: placeMark({ cwd: r.cwd }, host, folder) });
     if (r.parent) meta.push({ className: "row-from", text: r.parent.title ? t("sidebar.search.delegated", { parent: r.parent.title }) : t("sidebar.search.delegatedNoParent") });
-    else meta.push({ className: "row-cwd", text: shortDir(r.session?.worktree?.origin ?? r.cwd), title: r.cwd || undefined });
     const place = externalPlace(r.session ?? r);
     if (place) meta.push({ className: "row-origin", text: placeLabel(place), title: placeTip(agentTitle(r.backend), place) });
+    if (byHost) meta.push(whenMark);
     // i18n-dynamic: sidebar.search.who.
     const who = r.hit ? t(`sidebar.search.who.${r.hit.role}`) : "";
     const spoken = r.hit ? t("sidebar.search.rowWho", { who, text: r.hit.excerpt }) : "";
-    return { key, session: r.id ?? "", selected: r.id === last.currentId && !isRemoteHost(r.hostId), meta, open: () => openResult(r),
+    return { key, session: r.id ?? "", selected: r.id === last.currentId && !isRemoteHost(r.hostId), meta, metaClass: metaClass(), open: () => openResult(r),
       heading: { ...matched(r.title), count: r.count, countLabel: r.count > 0 ? t("sidebar.search.hits", { count: r.count }) : undefined },
       excerpt: r.hit ? { text: r.hit.excerpt, ranges: r.hit.ranges, who, tool: r.hit.role === "tool", cropped: (r.hit.ranges?.[0]?.[0] ?? 0) >= 16 } : undefined,
-      label: [r.title || t("session.untitled"), spoken, r.count > 0 ? t("sidebar.search.rowHits", { count: r.count }) : "", when].filter(Boolean).join(", "),
+      label: [r.title || t("session.untitled"), spoken, r.count > 0 ? t("sidebar.search.rowHits", { count: r.count }) : "", host && hostPlaceLabel({ hostName: host, folderName: folder }), when].filter(Boolean).join(", "),
       context: onContext && r.session ? (x, y) => onContext(r.session, x, y) : undefined };
   }
 
@@ -2015,8 +2033,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function renderResults(q) {
     if (!searchOn) { searchOn = true; paintMode(true); }
     wantRemote(q);
-    const { server, total, partial, rows, mixed, sources, hostNames = {} } = resultRows(q);
-    const multiHost = Object.keys(hostNames).length > 1;
+    const { server, total, partial, rows, mixed, sources } = resultRows(q);
     const terms = parseTerms(q);
     wait = null;
     plan = createSidebarTree();
@@ -2035,7 +2052,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
     const footer = server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length })
       : server && !rows.length ? (sources ? t("channels:side.search.none") : t("sidebar.search.none")) : "";
-    setSearchResults(rows.map((r, i) => resultView(r, i, terms, sources, multiHost)), footer);
+    setSearchResults(rows.map((r, i) => resultView(r, i, terms, sources)), footer);
     if (footer) {
       const note = el("div", "empty", footer);
       note.setAttribute("role", "none");
