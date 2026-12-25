@@ -21,7 +21,8 @@
 //     onJobStart(sessionId, job)・onJobChange(sessionId, job)・onJobEnd(sessionId, job)  見張り（core/session-commands.mjs）・裏の一覧・終わりの知らせ
 //       onJobChange は、裏の一覧に出るかどうか（listed）が変わったとき（待っている run が一覧に出始めた・run が裏へ移った）
 //     holder                           保持役の口（core/pleiad-shell-held.mjs の createPleiadShellHolder）。無ければジョブはサーバーの子
-//   bridge.open({ origin, locale, token?, owner })  owner() → { sessionId, cwd, mode: { scope, autonomy }, signal, env }
+//   bridge.open({ origin, locale, token?, owner })  owner() → { sessionId, cwd, mode: { scope, autonomy }, signal, env, notice? }
+//     notice: env に入れられなかったものがあるときの知らせ。run・start の結果の末尾に足す
 //   bridge.jobs(sessionId)・bridge.job(sessionId, jobId)・bridge.stop(sessionId, jobId)・bridge.stopSession(sessionId)・bridge.stopAll()・bridge.cwds()
 //   bridge.restore(items)  起動で、保持役に残ったジョブを復元する（core/pleiad-shell-held.mjs の adoptable）
 //   ジョブの見え方: { jobId, kind: 'run' | 'start', listed, command, cwd, shell, startedAt, running, stoppedBy?: 'agent' | 'human' | 'turn' | 'session', endedAt?, exitCode?, … }
@@ -257,11 +258,12 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     const lng = locale;
     const map = jobsOf(owner.sessionId);
     if (name === 'run' || name === 'start') {
+      const noted = (text) => (owner.notice ? `${text}\n${owner.notice}` : text);
       const plan = prepare(owner, args, lng);
       await gate(owner, plan, lng, signal);
       if (name === 'start') {
         const job = launch(owner.sessionId, plan, { timeoutMs: JOB_TIMEOUT_MS, kind: 'start' });
-        return agentT(lng, 'shell.started', { jobId: job.id, shell: plan.shell, cwd: plan.cwd });
+        return noted(agentT(lng, 'shell.started', { jobId: job.id, shell: plan.shell, cwd: plan.cwd }));
       }
       // timeoutMs は「止める上限」ではなく「裏のジョブへ移すまでの待ち」。範囲の外は丸める（スキーマでは弾かない。弾くと呼び出しごと失敗する）
       const waitMs = Math.min(RUN_WAIT_MAX_MS, Math.max(1000, Number.isFinite(args.timeoutMs) ? args.timeoutMs : RUN_WAIT_MS));
@@ -276,12 +278,12 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
         listedTimer = setTimeout(() => { if (job.endedAt == null && job.kind === 'run') { job.listed = true; onJobChange(owner.sessionId, viewOf(job)); } }, listedAfterMs);
         listedTimer.unref?.();
         const outcome = await Promise.race([job.done.then(() => 'done'), new Promise((resolve) => { waitTimer = setTimeout(() => resolve('wait'), waitMs); })]);
-        if (outcome === 'wait' && job.endedAt == null) { promote(job); return { text: resultText(job, lng, { moved: true }), isError: false }; }
+        if (outcome === 'wait' && job.endedAt == null) { promote(job); return { text: noted(resultText(job, lng, { moved: true })), isError: false }; }
       } finally {
         clearTimeout(waitTimer); clearTimeout(listedTimer);
         signal?.removeEventListener?.('abort', abort); owner.signal?.removeEventListener?.('abort', abort);
       }
-      return { text: resultText(job, lng), isError: job.exitCode !== 0 };
+      return { text: noted(resultText(job, lng)), isError: job.exitCode !== 0 };
     }
     if (name === 'output') {
       const job = map.get(String(args.jobId ?? ''));

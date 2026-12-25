@@ -41,7 +41,8 @@ import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
 import * as gitInfo from './git-info.mjs';
-import { createRepoRootMemo } from './repo-root-memo.mjs';
+import { mainFolderOf } from './repo-root-memo.mjs';
+import { readRepoInfo } from './git-root.mjs';
 import * as gitHistory from './git-history.mjs';
 import { worktreeList } from './git-worktree.mjs';
 import { createWorktreeHost, writesScope } from './worktree-host.mjs';
@@ -144,7 +145,8 @@ import { createSecretStore, defaultCipher } from './secret-store.mjs';
 import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs';
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
-import { secretsPrompt } from './secrets-prompt.mjs';
+import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
+import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
@@ -1022,12 +1024,13 @@ const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'sec
 secretValueStore.migrate().catch(() => {});
 // secretsGen は秘密情報・変数・API キーの使い道が変わるたびに増える世代（readSecretsEnvIfChanged）
 let secretsRefresh = Promise.resolve(), secretsTurnsReady = false, secretsGen = 0;
-// 渡す場所の判定（envFor）はターン・シェルのコマンドのたびに走る。cwd のリポジトリは短い間だけ覚え、そのたびに git を起こさない（core/repo-root-memo.mjs）
-const repoRootMemo = createRepoRootMemo({ lookup: cwd => gitInfo.repoInfo(cwd) });
+// cwd の git の本体のフォルダー（worktree なら元のリポジトリ。git 管理外は null）。秘密情報と変数を渡す場所の判定がターン・シェルの
+// コマンドのたびに呼ぶので、git を起こさずにファイルを読む（core/git-root.mjs の readRepoInfo）
+const repoMainFolder = async cwd => mainFolderOf(await readRepoInfo(cwd));
 const secrets = createSecrets({
   dataDir: store.dataDir, values: secretValueStore, apiKeys: () => apiKeys,
   // worktree（<リポジトリ>.pleiad/… など）の会話も、元のリポジトリのフォルダーの使い道を引く
-  repoRoot: cwd => repoRootMemo.root(cwd),
+  repoRoot: repoMainFolder,
   // アカウントの層の台帳を結ぶ Plus のアカウント（plusSession は後で作る。呼ぶのは起動の後）
   accountUid: () => plusSession.snapshot?.()?.account?.uid ?? null,
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
@@ -1457,7 +1460,10 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
   closeConnections: closeRemovedSharedConnections,
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
-const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
+const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir,
+  // 同意と登録を続けて変えるときも、保存した時点で以前の絞り込みを無効にする
+  onChange: () => { secretsGen++; void refreshRunningSecrets(); },
+  log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
 /**
  * 共有ホストが効いているか（メンバーを受け入れ、Plus へ capabilities.sharedHost を載せるか）: PC なら 設定 › 共有 で同意しているとき。
  * 組織のクラウドのホストはその組織だけのものなので同意を取らない（絞りも掛けない）。呼ぶたびに読む（同意は動いている間に変わる）
@@ -1469,7 +1475,7 @@ const sharedHostOn = () => sharedHostCloud || sharedHostPolicy.consented();
  */
 async function sharedSecretsOnly(sessionId) {
   if (!sessionId || sharedHostCloud || !sharedHostOn()) return null;
-  const workspaceId = await conversationWorkspaceId(sessionId).catch(() => null);
+  const workspaceId = await conversationWorkspaceId(sessionId);
   return workspaceId ? new Set(sharedHostPolicy.workspace(workspaceId).secrets) : null;
 }
 /** 組織ワークスペースの会話のターンの作業フォルダーが、そのワークスペースに登録したフォルダーの中か。外なら断る */
@@ -2735,6 +2741,7 @@ async function apiKeysChanged(change = {}) {
   if (change.uses?.includes('call:reply')) void calls?.refreshReplies();
   emitGlobal({ type: 'apiKeysChanged', autoPlus: change.autoPlus === true, sessionId: null });
   // API キーの値・一覧が変わった。伏せる値を読み直し、消したキーの使い道（環境変数）を外す
+  secretsGen++;   // 読み直しを待つ間に前の値を使わないよう、先に世代を進める
   secrets.invalidate();
   if (change.keys) await secrets.pruneKeyUses().catch(() => {});
   await refreshSecretMask();
@@ -2746,6 +2753,7 @@ async function apiKeysChanged(change = {}) {
 /** 秘密情報と変数が変わったとき（core/secrets.mjs の onChange）。画面へ知らせ、伏せる値を読み直す（値は載せない） */
 async function secretsChanged(change = {}) {
   // 値を使う次のコマンド・通知が先に出ないよう、マスクと既存の注入先の更新まで待つ。
+  if (!change.use) secretsGen++;   // 伏せる値の読み直しを待つ間に前の値を使わないよう、先に世代を進める
   await refreshSecretMask();
   if (!change.use) await refreshRunningSecrets();
   emitGlobal({ type: 'secretsChanged', sessionId: null });
@@ -3560,7 +3568,10 @@ function openShellPort(entry, token) {
       await live.setup;
       const sessionId = live.info.sessionId;
       if (!sessionId) throw new Error(agentT(entry.locale, 'delegation.idPending'));
-      return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...await turnSecretsEnv(live) } };
+      const read = await readTurnSecrets(live);
+      // 一時的に渡せなかったことは、コマンドの結果に書く（書かないと、エージェントは「鍵が無い」と読んで止まる）
+      const notice = shellSecretsNotice(read, entry.locale);
+      return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...read.vars }, notice };
     } });
 }
 /** エージェントのシェルのツール（設定 shellTool）: 'native'（エージェントのもの）か 'ply'（pleiad_shell だけ） */
@@ -3674,60 +3685,55 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
   }
 }
 
+const SECRETS_TURN_WAIT_MS = 10_000;
+const secretsReader = createSecretsReader({ secrets, generation: () => secretsGen, waitMs: SECRETS_TURN_WAIT_MS,
+  log: line => console.error(`  secrets: ${line}`) });
+
 /**
- * このターンに渡す秘密情報と変数。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文 }。どちらも無ければ null。
- * ログイン情報は、pleiad_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときは渡さず、ターンは止めない
+ * このターンに渡す秘密情報と変数。{ env: 会話のシェルへ渡す環境変数, instructions: 名前だけの一覧の文,
+ * incomplete: 一時的に読めず渡せていないものがある, unavailable: そのことをエージェントに伝える文 }。何も無ければ null。
+ * ログイン情報は、pleiad_browser を渡すターンだけ一覧に書く（fill_secret はそのターンでしか使えない）。読めないときもターンは止めない
  */
 async function secretsRuntimeFor(cwd, lng, { browser = false, envFile = false, sessionId = null } = {}) {
-  let timer;
-  try {
-    // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
-    const only = await sharedSecretsOnly(sessionId);
-    // 値の復号は main に頼む（デスクトップ版）。main が居ない間（更新の途中など）はターンを長く止めず、上限を過ぎたら渡さずに始める
-    const read = Promise.all([secrets.envFor(cwd, { only }), secrets.agentList({ only })]);
-    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { code: 'SECRETS_TIMEOUT' })), SECRETS_TURN_WAIT_MS); timer.unref?.(); });
-    const [{ vars, entries, unreadable }, { items }] = await Promise.race([read, late]);
-    const instructions = secretsPrompt({ entries, logins: items.filter(i => i.kind === 'login'), unreadable, browser, envFile, agentT, locale: lng });
-    if (!Object.keys(vars).length && !instructions) return null;
-    return { env: vars, instructions };
-  } catch (e) {
-    console.error('  secrets: このターンに渡せなかった:', String(e?.code ?? e?.message ?? e));
-    return null;
-  } finally { clearTimeout(timer); }
+  // 同意した PC の組織ワークスペースの会話は、そのワークスペースに登録した項目だけ（core/remote/shared-host-policy.mjs）
+  const read = await readScopedSecrets(sessionId, cwd, browser);
+  // 値の復号は main に頼む（デスクトップ版）。main が居ない間（更新の途中など）はターンを長く止めず、上限を過ぎたら前の値で始める
+  return turnSecretsPrompt(read, lng, { browser, envFile });
 }
-/** pleiad_shell はコマンドを始めるたびに読む。失敗・時間切れなら空にして、取り消した値を使い続けない。 */
-async function turnSecretsEnv(turn, { requireReadable = false } = {}) {
-  if (!turn.secretsEnabled) return {};
-  let timer;
+/** 会話のシェルへ渡す今の値を読む（コマンドのたび）。読めないときの扱いは core/secrets-turn.mjs */
+async function readTurnSecrets(turn) {
+  if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
+  return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
+}
+async function readScopedSecrets(sessionId, cwd, withLogins) {
   try {
-    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), SECRETS_TURN_WAIT_MS); timer.unref?.(); });
-    const only = await sharedSecretsOnly(turn.info.sessionId);
-    const current = await Promise.race([secrets.envFor(turn.info.cwd, { only }), late]);
-    if (requireReadable && current.unreadable.length) throw new Error('unreadable');
-    return current.vars;
-  } catch (error) { if (requireReadable) throw error; return {}; }
-  finally { clearTimeout(timer); }
+    const gen = secretsGen;
+    const only = await sharedSecretsOnly(sessionId);
+    if (secretsGen !== gen) throw new Error('SECRETS_CHANGED');
+    return await secretsReader.read(cwd, { only, withLogins });
+  } catch {
+    console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
+    return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
+  }
 }
 
 /**
  * エージェントが起動の前に呼ぶ（core/backends の control.readSecretsEnv）。ターンの始めに読んだ後で変わっていなければ null（読み直さない）。
- * 毎ターン読み直すと、値の復号（main に頼む）の分だけターンの始まりが遅れるため
+ * 毎ターン読み直すと、値の復号（main に頼む）の分だけターンの始まりが遅れるため。読めなかったときは、次の呼び出しで読み直す
  */
-async function readSecretsEnvIfChanged(turn) {
-  if (turn.secretsGen === secretsGen) return null;
-  turn.secretsGen = secretsGen;
-  return turnSecretsEnv(turn);
+function readSecretsEnvIfChanged(turn) {
+  return readIfChanged(turn, () => secretsGen, () => readTurnSecrets(turn));
 }
 
 /** 保存・使い道の変更・削除を、既存のシェルへの道へ入れ直す。並行した保存でも古い更新を最後に書かない。 */
 function refreshRunningSecrets() {
-  secretsGen++;
   if (!secretsTurnsReady) return Promise.resolve();
   secretsRefresh = secretsRefresh.catch(() => {}).then(async () => {
     for (const turn of runtime.turns.values()) {
       if (!turn.secretsEnabled || turn.ended) continue;
-      let readable = true;
-      const env = await turnSecretsEnv(turn, { requireReadable: true }).catch(() => { readable = false; return {}; });
+      // 読めた分は入れ直す。読めていない値があるときは「入れ直せた」と伝えない
+      const read = await readTurnSecrets(turn);
+      const env = read.vars, readable = !read.failed && !read.transient.length && !read.unreadable.length;
       if (turn.backend.traits?.liveSecrets && turn.control.updateSecrets) {
         // 失敗の例外は値を含みうるので出さない。通知も「入れ直せた」とは伝えない。
         turn.secretsLive = await turn.control.updateSecrets(env).catch(() => false) === true && readable;
@@ -3737,8 +3743,6 @@ function refreshRunningSecrets() {
   return secretsRefresh;
 }
 
-/** ターンを始めるときに秘密情報と変数を読む上限（ms） */
-const SECRETS_TURN_WAIT_MS = 10_000;
 
 /** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md） */
 async function computerRuntimeFor(turn, { restored = false } = {}) {
@@ -9736,11 +9740,6 @@ async function finishSettingApproval(requestId, outcome, extra = {}) {
  * 項目を作ってカードを決着させ、保存した名前だけを会話へ届ける（設定の変更の承認と同じ台帳・同じ届け方）。値はカードにも結果にも載せない
  */
 const secretRequests = new Map();   // requestId -> { sessionId, spec, settle }
-/** cwd の git の本体のフォルダー（worktree なら元のリポジトリ）。git 管理外なら cwd */
-async function mainFolderOf(cwd) {
-  const info = cwd ? await gitInfo.repoInfo(cwd).catch(() => null) : null;
-  return info ? (info.commonDir.endsWith('/.git') ? info.commonDir.slice(0, -5) : info.root) : cwd;
-}
 async function requestSecret(ctx, args) {
   const lng = ctx.locale;
   const sessionId = ctx.actor?.sessionId;
@@ -9753,7 +9752,7 @@ async function requestSecret(ctx, args) {
   }
   if (args.kind === 'login' && !sites.length) throw new SecretsError('INVALID_SITE');
   const cwd = await gitCwd({ sessionId }).catch(() => null);
-  const folder = args.scope === 'folder' && cwd ? normalizeFolder(await mainFolderOf(cwd)) : null;
+  const folder = args.scope === 'folder' && cwd ? normalizeFolder((await repoMainFolder(cwd).catch(() => null)) ?? cwd) : null;
   const spec = { kind: args.kind, name: name || null, label: String(args.label ?? '').trim() || name || sites[0] || '', reason: String(args.reason).slice(0, 500),
     sites, username: String(args.username ?? '').trim(), scope: folder ? { folders: [folder] } : 'all' };
   const key = spec.name ?? spec.label;
@@ -12849,7 +12848,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 指示は アカウントの層 → この PC の層 を重ねた今の姿（同期で届いた変更も、ターンごとに読み直して入る）。cwd が渡す場所の外の項目は入れない
   await loadAccountInstructions();
   // 渡す場所は、作業場所と git の本体のフォルダーの両方で合わせる（worktree の会話も、本体のフォルダーに絞った項目に当たる。秘密情報と同じ）
-  const placeDirs = [cwd, await repoRootMemo.root(cwd).catch(() => null)].filter(Boolean);
+  const placeDirs = [cwd, await repoMainFolder(cwd).catch(() => null)].filter(Boolean);
   const instructed = turnInstructions({ list: effectiveInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
@@ -13131,6 +13130,8 @@ async function applyPromptFreeze(ctx, runArgs, agentPort) {
   }
   const agentsOwn = Boolean(runArgs.agentRuntime);
   const addedOwn = !agentsOwn && Boolean(backend.capabilities?.plyInstructions);
+  // 一時的に読めなかった秘密情報の一覧は「変わった」「もう適用しない」にしない（前の一覧のままにする）
+  const secretsIncomplete = Boolean(runArgs.secretsRuntime?.incomplete);
   const { used, changes, next } = freezeParts(contextRecord.frozen, backend.id, {
     context: runArgs.contextRuntime?.prompt ?? null,
     visualize: runArgs.visualizeInstructions ?? null,
@@ -13139,7 +13140,7 @@ async function applyPromptFreeze(ctx, runArgs, agentPort) {
     control: runArgs.controlRuntime?.instructions ?? null,
     shell: runArgs.shellRuntime?.instructions ?? null,
     secrets: runArgs.secretsRuntime?.instructions ?? null,
-  }, { targets: agentsOwn ? agentPort.liveTargets : null });
+  }, { targets: agentsOwn ? agentPort.liveTargets : null }, { keep: secretsIncomplete ? ['secrets'] : [] });
   if (runArgs.contextRuntime) runArgs.contextRuntime = { ...runArgs.contextRuntime, prompt: used.context };
   if ('visualizeInstructions' in runArgs) runArgs.visualizeInstructions = used.visualize;
   if ('browserInstructions' in runArgs) runArgs.browserInstructions = used.browser;
@@ -13149,7 +13150,8 @@ async function applyPromptFreeze(ctx, runArgs, agentPort) {
   if (runArgs.shellRuntime) runArgs.shellRuntime = { ...runArgs.shellRuntime, instructions: used.shell };
   if (runArgs.secretsRuntime) runArgs.secretsRuntime = { ...runArgs.secretsRuntime, instructions: used.secrets };
   ctx.frozenNext = next;
-  const notice = freezeNotice(agentLocale, changes);
+  // 固定した一覧とは別に、このターンに渡せなかったことを伝える
+  const notice = freezeNotice(agentLocale, changes, runArgs.secretsRuntime?.unavailable);
   if (notice) runArgs.notes = [...(runArgs.notes ?? []), innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, notice)];
 }
 
@@ -13363,6 +13365,8 @@ async function beginTurn(ctx) {
     // env file 経由（CLAUDE_ENV_FILE）のエージェントは Bash のシェルにだけ届く。文の出し分けは性質の印から（agent-marks.mjs）
     const secretsRuntime = await secretsRuntimeFor(cwd, agentLocale, { browser: Boolean(runArgs.browserRuntime), envFile: Boolean(backend.traits?.secretsViaEnvFile), sessionId });
     if (secretsRuntime) runArgs.secretsRuntime = secretsRuntime;
+    // 読み切れなかったら、起動の前にもう一度読む（readSecretsEnvIfChanged）
+    if (secretsRuntime?.incomplete) turn.secretsGen = -1;
   }
   // pleiad_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
   conversationConnection(turn).shellEnv = { ...(runArgs.browserEnv ?? {}), ...(runArgs.controlRuntime?.env ?? {}) };
@@ -15659,8 +15663,6 @@ wss.on("connection", (ws, req) => {
             try { await sharedHostPolicy.setWorkspace(tenantId, { folders, secrets: secretIds }); }
             catch (e) { if (e instanceof SharedHostPolicyError) return reply(false, t('remote.sharedHostPolicyInvalid')); throw e; }
           }
-          // 動いているターンのシェルへ渡す秘密情報を入れ直す（同意・登録の変更が次のコマンドから効く）
-          void refreshRunningSecrets();
           return reply(true, await sharedHostPolicyView());
         }
         // 止まったクラウドの読み取りだけの中継。読むだけの操作なので、更新・再起動をふさがない（core/ops/plus.mjs の plus.cloudStoppedRead）

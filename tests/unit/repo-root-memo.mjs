@@ -1,4 +1,4 @@
-// 秘密情報と変数を渡す場所の判定（core/secrets.mjs の placesOf）が使う、cwd の git の本体のフォルダーの覚え（core/repo-root-memo.mjs）。
+// core/worktree-host.mjs が使う、cwd の git の本体のフォルダーの覚え（core/repo-root-memo.mjs）。
 // 以前はターン・シェルのコマンドのたびに `git rev-parse`（repoInfo）を起こしていた（Windows は子プロセスの起動が主スレッドを止める）。
 // 覚えた間は lookup を呼ばず、期限・リポジトリの消失・git が使えなかった null は覚えた値を捨てる。答えは覚えない場合と同じ。
 // 部品は偽の lookup・時計・存在確認で、答えの同じさと回数は一時リポジトリ（本物の git・worktree）と createSecrets で確かめる。
