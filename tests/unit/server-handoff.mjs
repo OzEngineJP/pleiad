@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -36,6 +37,21 @@ export default async function(t) {
     t.ok("新規待ちタブが切り替え先を奪わない", second.events.filter(e => e.type === "session").every(e => !e.first));
     t.ok("過去の文脈を渡す", second.events.filter(e => e.type === "text.delta").map(e => e.text).join("").includes("remember violet"));
     t.ok("承認はアプリの会話ID", permissions.includes(id));
+    // 画面の「渡した全文を開く」: その会話自身の写しだけは開け、片付けで消した後は作り直してから返す
+    const handoffOf = sessionId => path.join(scratch, `handoff-${createHash("sha256").update(sessionId).digest("hex")}.json`);
+    const preview = async (sessionId, file) => {
+      const response = await fetch(`http://127.0.0.1:${server.port}/file-preview?${new URLSearchParams({ token: server.token, sessionId, path: file })}`);
+      return { status: response.status, body: await response.json() };
+    };
+    const handed = await fs.readFile(handoffOf(id), "utf8");
+    await fs.rm(handoffOf(id));
+    const opened = await preview(id, handoffOf(id));
+    t.ok("消した写しは「渡した全文を開く」で作り直して開ける", opened.status === 200 && opened.body.text === handed
+      && await fs.readFile(handoffOf(id), "utf8") === handed, JSON.stringify(opened.body).slice(0, 300));
+    const foreign = await preview("another-conversation", handoffOf(id));
+    const other = await preview(id, path.join(scratch, "prefs.json"));
+    t.ok("ほかの会話の写しと、置き場のほかのファイルは断る", foreign.body.error?.code === "protected-data" && other.body.error?.code === "protected-data",
+      JSON.stringify([foreign.body.error, other.body.error]));
     let data = await c.cmd("loadSession", { sessionId: id });
     t.ok("引き継ぎプロンプトでユーザー発言を汚さない", data.messages.filter(m => m.role === "user").map(m => m.text).join("|") === "echo:remember violet|slow|continue amber");
     await c.cmd("switchBackend", { sessionId: id, backend: "fake" });

@@ -1,4 +1,5 @@
 // Host-owned conversations. Native sessions remain execution segments, never portable IDs.
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -11,6 +12,7 @@ import { buildItems } from "../web/timeline.mjs";
 import { t, agentT } from "./i18n.mjs";
 import { createConversationBodies } from "./conversation-bodies.mjs";
 import { readConversationText, writeConversationText, compressPlainFiles } from "./conversation-file.mjs";
+import { writeAtomic } from "./atomic-file.mjs";
 import { openData } from "./data-schema.mjs";
 import { conversationTable, deletedNativeTable } from "./db.mjs";
 import { classifySystemMessages, BOT_RECENT_TAG } from "./system-messages.mjs";
@@ -56,9 +58,98 @@ const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash(
 const HANDOFF_FILE = /^handoff-([0-9a-f]{64})\.json$/;
 const handoffHash = id => crypto.createHash("sha256").update(id).digest("hex");
 
+/** 引き継ぎの写しの名前（データ置き場の直下）。画面の「渡した全文を開く」が、その会話の分だけを開けるように使う（core/server.mjs） */
+export const handoffFileName = id => path.basename(handoffPath(id));
+
+/** 写しも会話もこの期間動いていなければ、写しを消す */
+const HANDOFF_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** 提示の記録。会話の記録に写した分が先頭、続けて sidecar の JSONL の分 */
+const presentsOf = async (id, r) => [...structuredClone(r?.presents ?? []), ...await readPresents(id, { strict: true })];
+
+/** 引き継ぎの写しの中身（推論を除いた発言と、提示）。contextStart より前は入れない。end は発言をどこまで入れるか */
+async function handoffContent(id, r, end) {
+  const presents = (await presentsOf(id, r)).filter((p) => !r.contextSince || p.at >= r.contextSince);
+  const messages = r.messages.slice(r.contextStart ?? 0, end).map(({ thinking, ...m }) => m);
+  return { messages, presents };
+}
+
+/** 記録から作り直せる写しを持つ会話か。送った引き継ぎの文（injected）が写しを指していて、渡した発言は base より前にある */
+const rebuildableHandoff = r => Boolean(r?.injected && (r.base ?? 0) > (r.contextStart ?? 0));
+
+/**
+ * 消した引き継ぎの写しを、記録から同じ場所へ作り直す。写しがある・作る元が無いときは何もしない。
+ * 写しを指すネイティブの会話が動く前（送信）、発言が減る前（巻き戻し）、画面で開く前に呼ぶ。失敗しても投げない
+ */
+export async function ensureHandoffFile(id) {
+  try {
+    if (!rebuildableHandoff(await conversationMeta(id))) return;
+    // 先に留める。掃除（expireHandoffFiles）は、留まっている会話の写しを消さない
+    await bodies.holding(id, async () => {
+      const file = handoffPath(id);
+      try { await fs.access(file); return; } catch (e) { if (e.code !== "ENOENT") throw e; }
+      const r = await conversation(id);
+      const content = await handoffContent(id, r, r.base);
+      if (content.messages.length) await writeAtomic(file, JSON.stringify(content));
+    });
+  } catch (error) {
+    // i18n-ignore: サーバーのログ
+    console.error("  conversations: 引き継ぎの写しを作り直せなかった:", String(error?.message ?? error).slice(0, 200));
+  }
+}
+
+/** need の要素が、同じ中身・同じ順で have にすべてあるか */
+function containsInOrder(have, need) {
+  const rows = have.map((item) => JSON.stringify(item));
+  let from = 0;
+  return need.every((item) => {
+    const at = rows.indexOf(JSON.stringify(item), from);
+    from = at + 1;
+    return at >= 0;
+  });
+}
+
+/**
+ * 30 日動きの無い会話の引き継ぎの写しを消す（要るときに ensureHandoffFile が作り直す）。
+ * 消すのは、写しの発言と提示が、記録から作り直した物に全部あると確かめた分だけ。本文が無い・壊れている・発言が残っていない写しは残す
+ */
+async function expireHandoffFiles(signal) {
+  const entries = await all();
+  const before = Date.now() - HANDOFF_IDLE_MS;
+  let removed = 0, bytes = 0;
+  for (const [id, meta] of Object.entries(entries)) {
+    if (signal.aborted) break;
+    if (!rebuildableHandoff(meta)) continue;
+    const file = handoffPath(id);
+    const inUse = () => !records[id] || bodies.inUse(id) || Boolean(records[id]._dirty);
+    try {
+      const copy = await fs.stat(file);
+      if (copy.mtimeMs > before || inUse()) continue;
+      // 会話が動いた時刻は画面の一覧と同じ lastModified。本文のファイルの更新日時は圧縮の置き換えでも変わるので、無いときだけ使う
+      const moved = (await store.get(id)).lastModified ?? (await fs.stat(sessionFilePath(id))).mtimeMs;
+      if (!(new Date(moved).getTime() <= before)) continue;
+      const stored = JSON.parse(await fs.readFile(file, "utf8"));
+      const body = await readBody(id);
+      const rebuilt = await handoffContent(id, { ...meta, ...body }, meta.base);
+      if (!Array.isArray(stored.messages) || !containsInOrder(rebuilt.messages, stored.messages)
+        || !containsInOrder(rebuilt.presents, stored.presents ?? [])) continue;
+      // ここから消すまで await を挟まない。送信は、この前に本文を留めているか、後で「無い」と見て作り直す
+      if (inUse() || fsSync.statSync(file).mtimeMs !== copy.mtimeMs) continue;
+      fsSync.unlinkSync(file);
+      removed++;
+      bytes += copy.size;
+    } catch (error) {
+      // i18n-ignore: サーバーのログ
+      if (error.code !== "ENOENT") console.error(`  conversations: ${path.basename(file)} を残す:`, String(error?.message ?? error).slice(0, 200));
+    }
+  }
+  // i18n-ignore: サーバーのログ
+  if (removed) console.log(`  conversations: 30 日動きの無い会話の引き継ぎの写しを ${removed} 件消した（${Math.round(bytes / 1e6)} MB）`);
+}
+
 /**
  * 引き継ぎの写し（推論を除いた全文）のうち、どの会話にも対応しないものだけを片付ける（取りこぼしの掃除）。
- * 会話が残っているものは、その会話を引き継いだネイティブの会話のプロンプトが指しているので残す。
+ * 会話が残っているものは、その会話を引き継いだネイティブの会話のプロンプトが指しているので、ここでは残す（古い分は expireHandoffFiles）。
  */
 async function cleanupHandoffFiles(entries) {
   let names;
@@ -207,7 +298,8 @@ let compression = null;
 const COMPRESSION_DELAY_MS = 60_000;
 
 /**
- * 前の版が平文で書いた会話のファイルを、裏で少しずつ圧縮した形に置き換える（core/conversation-file.mjs）。サーバーが起動で 1 回だけ呼ぶ。
+ * 起動の後の、裏の片付け。サーバーが起動で 1 回だけ呼ぶ。古い引き継ぎの写しを消し（expireHandoffFiles）、続けて
+ * 前の版が平文で書いた会話のファイルを、少しずつ圧縮した形に置き換える（core/conversation-file.mjs）。
  * 使っている会話は飛ばす（保存すれば圧縮した形になる）
  */
 export function startConversationCompression({ delayMs = COMPRESSION_DELAY_MS, ...options } = {}) {
@@ -220,6 +312,8 @@ export function startConversationCompression({ delayMs = COMPRESSION_DELAY_MS, .
       stop.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
     });
     if (stop.signal.aborted) return null;
+    // i18n-ignore: サーバーのログ
+    await expireHandoffFiles(stop.signal).catch(error => console.error("  conversations: 引き継ぎの写しの片付けをやめた:", String(error?.message ?? error).slice(0, 200)));
     const owners = new Map(Object.keys(await all()).map(id => [path.basename(sessionFilePath(id)), id]));
     const result = await compressPlainFiles({
       dir: convDir, signal: stop.signal, ...options,
@@ -873,9 +967,7 @@ export function wrapBackend(native) {
     return native.listSessions({ limit, strict: true });
   };
   wrapped.isDeletedNative = id => isDeletedNative(native.id, id);
-  wrapped.getPresents = async id => [
-    ...structuredClone((await conversation(id))?.presents ?? []), ...await readPresents(id, { strict: true }),
-  ];
+  wrapped.getPresents = async id => presentsOf(id, await conversation(id));
   wrapped.listSessions = async (args) => {
     const entries = Object.entries(await all());
     const hidden = new Set(entries.flatMap(([id, r]) => [id, ...r.segments.filter(s => s.backend === native.id).map(s => s.nativeId)]));
@@ -1297,6 +1389,8 @@ export function wrapBackend(native) {
    */
   wrapped.rewind = (id, options) => bodies.holding(id, () => rewindHeld(id, options));
   const rewindHeld = async (id, { beforeMessageId } = {}) => {
+    // 消した写しは、発言が減る前に作り直しておく
+    await ensureHandoffFile(id);
     const { existing, full, at, keep, nativeId, rawTarget, rawBefore, how, inSegment, removed } = await planRewind(id, beforeMessageId);
     // 提示（記録に写した分と、sidecar の JSONL の分）。記録の分が先頭、続けて JSONL の並び（getPresents と同じ）
     const copied = existing?.presents?.length ?? 0;
@@ -1467,6 +1561,8 @@ export function wrapBackend(native) {
   const prepareHeld = async (id) => {
     const r = id && await conversation(id);
     if (r && r.backend === native.id) {
+      // 引き継ぎを受けたネイティブの会話は写しを読む。消していれば、エージェントが動く前に作り直す
+      await ensureHandoffFile(id);
       const meta = await store.get(id);
       const bot = meta.bot;
       if (isThreadOrDmConversation(bot) && bot.workNotesVersion !== WORK_NOTES_VERSION) {
@@ -1553,8 +1649,7 @@ export function wrapBackend(native) {
     };
     if (!r.nativeId && r.messages.length > (r.contextStart ?? 0)) {
       // Full transcript stays on disk; bounded input plus a readable reference for long conversations.
-      const presents = (await wrapped.getPresents(id)).filter((p) => !r.contextSince || p.at >= r.contextSince);
-      const messages = r.messages.slice(r.contextStart ?? 0).map(({ thinking, ...m }) => m);
+      const { messages, presents } = await handoffContent(id, r);
       const transcript = JSON.stringify({ messages, presents });
       const ref = handoffPath(id);
       // 試験的な機能「会話の区切りで、記録から組み立て直す」。切り替え・放置後の送信で立てた印（rebuild）があれば、
