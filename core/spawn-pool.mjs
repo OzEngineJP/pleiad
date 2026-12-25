@@ -273,15 +273,11 @@ class SpawnedChild extends EventEmitter {
 
   _holds() { return !this._closed && (!this._acked || !this._unrefd); }
 
-  _onSpawn(pid, jobInfo = null) {
+  _onSpawn(pid) {
     if (this._acked) return;
     this._acked = true;
     this._ok = true;
     this.pid = pid;
-    if (jobInfo) {
-      this.jobAssigned = jobInfo.assigned === true;
-      this.jobAssignError = jobInfo.error ?? null;
-    }
     this._resolveStarted();
     updateHolding(this);
     this.emit('spawn');
@@ -545,7 +541,7 @@ function onMessage(entry, message) {
   const job = state.jobs.get(message?.id);
   if (!job || job._entry !== entry) return;
   switch (message.t) {
-    case 'spawn': job._onSpawn(message.pid, message.job); release(entry, job); break;
+    case 'spawn': job._onSpawn(message.pid); release(entry, job); break;
     case 'err': {
       const wasPending = job.pending;
       job._onError(message.error, message.sync);
@@ -671,8 +667,8 @@ function dispatch(job, entry) {
   const wedgeLimit = wedgeKillMs();
   entry.deadlineTimer = setTimeout(() => onSpawnDeadline(entry, job, limit, wedgeLimit), limit);
   entry.deadlineTimer.unref?.();
-  const { command, args, options, input, quietStdin, jobName } = job._spec;
-  const message = { t: 'spawn', id: job._id, command, args, options, input, quietStdin, ...(jobName ? { jobName } : {}) };
+  const { command, args, options, input, quietStdin } = job._spec;
+  const message = { t: 'spawn', id: job._id, command, args, options, input, quietStdin };
   // 試験用（core/spawn-helper.mjs の冒頭）。ふだんは付けない
   const stallMs = Number(process.env.PLEIAD_TEST_SPAWN_STALL_MS) || 0;
   const crash = process.env.PLEIAD_TEST_SPAWN_CRASH || '';
@@ -762,9 +758,8 @@ export function spawnOffloaded(command, args = [], options = {}) {
   if (state.disabled) return inline('disabled');
   if (typeof command !== 'string' || !command || hasNul(command)) return inline('unsupported');
   if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string' || hasNul(arg))) return inline('unsupported');
-  const { cwd, env, windowsHide, detached, stdio = ['pipe', 'pipe', 'pipe'], shell = false, windowsVerbatimArguments, timeout, input = null, priority = false, jobName } = options;
+  const { cwd, env, windowsHide, detached, stdio = ['pipe', 'pipe', 'pipe'], shell = false, windowsVerbatimArguments, timeout, input = null, priority = false } = options;
   if (cwd !== undefined && (typeof cwd !== 'string' || hasNul(cwd))) return inline('unsupported');
-  if (jobName !== undefined && (typeof jobName !== 'string' || hasNul(jobName))) return inline('unsupported');
   if (typeof shell !== 'boolean') return inline('unsupported');
   for (const flag of [windowsHide, detached, windowsVerbatimArguments]) if (flag !== undefined && typeof flag !== 'boolean') return inline('unsupported');
   if (timeout !== undefined && !(Number.isFinite(timeout) && timeout >= 0)) return inline('unsupported');
@@ -804,7 +799,7 @@ export function spawnOffloaded(command, args = [], options = {}) {
     }
   }
   const id = state.nextId++;
-  const job = new SpawnedChild(id, command, args, normalizedStdio, { command, args, options: spawnOptions, input: sentInput, quietStdin: sentInput != null, ...(jobName ? { jobName } : {}) });
+  const job = new SpawnedChild(id, command, args, normalizedStdio, { command, args, options: spawnOptions, input: sentInput, quietStdin: sentInput != null });
   state.jobs.set(id, job);
   state.counts.offloaded++;
   updateHolding(job);
