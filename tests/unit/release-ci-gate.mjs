@@ -148,9 +148,9 @@ export default async function (t) {
     const siteRebuild = rel.jobs['site-rebuild'];
     const SITE_REBUILD_IF = `\${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' }}`;
     // Plus への通知（docs/desktop-releases.md）もサイトの組み直しと同じ形: publish の後、秘密 1 つ、権限なし。
-    // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md）
+    // ただし正式版だけ（β・α のタグには - が入る）。Plus が配るのは正式版だけ（docs/desktop-releases.md）
     const plusRelease = rel.jobs['plus-app-release'];
-    const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !startsWith(needs.source.outputs.tag, 'alpha-') }}`;
+    const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !contains(needs.source.outputs.tag, '-') }}`;
     t.ok('タグ・正式版・α の公開の全統合試験は読み取り専用で秘密を渡さず、確定した commit で一度だけ呼ぶ。新しい先行版（auto）は merge queue の結果を使うので流さない',
       integration.needs === 'source' && integration.uses === './.github/workflows/test.yml'
       && JSON.stringify(integration.with) === JSON.stringify({ source_sha: '${{ needs.source.outputs.sha }}' })
