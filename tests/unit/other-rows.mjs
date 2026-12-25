@@ -1,0 +1,201 @@
+// ほかのホストの行（web/rows/other-rows.mjs）: 1 台のホストを 1 つの読み元からだけ読むこと・つながっているか・端末の控え・先に見せる変更。
+// 読み元は偽の保存先とホストの口。本物の中継・ホストとの組は rows-sources と host-rows が見る。LLM は使わない。
+import { setTimeout as wait } from 'node:timers/promises';
+import { sampleRow } from '../../relay/rows/conformance.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { createOtherRows } from '../../web/rows/other-rows.mjs';
+
+export const name = 'other-rows';
+export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織とクラウドはホストから・オフライン・控えとログアウト・題の先見せ';
+
+const [OWN, A, B, C] = ['a', 'b', 'c', 'd'].map(c => c.repeat(26));
+const tick = () => wait(15);
+
+function row(hostId, id, fields = {}) {
+  const { hash, ...rest } = sampleRow(id, { kind: 'chat', channelId: null, title: id, activityAt: 100, ...fields });
+  return { ...rest, hostId };
+}
+
+/** 行の置き場。保存先とホストの両方の代わりに使う */
+function shelf(rows, online = {}) {
+  const listeners = new Set();
+  const it = {
+    rows, online, reads: [], lists: 0, seq: 1, fail: null,
+    hosts: () => Object.entries(it.online).map(([hostId, on]) => ({ hostId, online: on, seenAt: null })),
+    async list({ limit, cursor }) {
+      it.lists++;
+      if (it.gate) await it.gate;
+      if (it.fail) throw Object.assign(new Error(it.fail), { code: it.fail });
+      const at = cursor ? it.rows.findIndex(r => r.id === cursor[2]) + 1 : 0, page = it.rows.slice(at, at + limit), last = page.at(-1);
+      return { epoch: it.epoch ?? 'e', seq: it.seq, rows: page, hosts: it.hosts(), next: at + limit < it.rows.length ? [last.activityAt, last.hostId, last.id] : null, olderThan: null };
+    },
+    async changes({ since }) {
+      if (it.fail) throw Object.assign(new Error(it.fail), { code: it.fail });
+      return { epoch: 'e', seq: it.seq, rows: since < it.seq ? it.rows : [], removed: [], hosts: it.hosts() };
+    },
+    async read(reads) { it.reads.push(...reads); },
+    watch(onChange) { listeners.add(onChange); return () => listeners.delete(onChange); },
+    signal() { it.seq++; for (const listener of listeners) listener(); },
+    watched: () => listeners.size,
+  };
+  return it;
+}
+
+/** ホストの口（web/host-connection.mjs）の代わり */
+function link(rows, { state = 'ready', cloud = false } = {}) {
+  const at = shelf(rows), states = new Set(), frames = new Set();
+  return Object.assign(at, {
+    state, cloud, calls: [],
+    async command(_, { op, args, workspaceId }) {
+      at.calls.push([op, workspaceId]);
+      if (at.state !== 'ready' && !(at.state === 'cloud-stopped' && op === 'rows.list')) throw new Error('offline');
+      if (at.old) throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
+      const name = op.slice(5);
+      return name === 'watch' ? {} : name === 'read' ? at.read(args.reads) : at[name](args);
+    },
+    subscribe(listener) { frames.add(listener); return () => frames.delete(listener); },
+    onState(listener) { states.add(listener); return () => states.delete(listener); },
+    become(next) { at.state = next; for (const listener of states) listener(next); },
+    changed() { at.seq++; for (const listener of frames) listener({ kind: 'event', event: { type: 'rowsChanged' } }); },
+  });
+}
+
+function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
+  const env = { stores, links, workspace, homes, disk };
+  env.other = createOtherRows({
+    stores: async () => env.stores.map(([key, s]) => ({ key, list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
+    connectionOf: id => env.links[id],
+    workspaceId: () => env.workspace, workspaceReady: async () => {},
+    isHome: (hostId, channelId) => env.homes.includes(channelId),
+    onChange() {},
+    storage: { getItem: k => disk.get(k) ?? null, setItem: (k, v) => disk.set(k, v), removeItem: k => disk.delete(k) },
+  });
+  env.titles = () => env.other.view().rows.map(r => r.title).join();
+  return env;
+}
+
+const sorted = titles => titles.split(',').sort().join();
+
+export default async function (t) {
+  setOwnHostSource(() => OWN);
+  {
+    const store = shelf([row(OWN, '手元'), row(A, 'A1')], { [OWN]: true, [A]: true, [B]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });
+    await side.other.sync();
+    await tick();
+    t.ok('PC は保存先から読み、保存先に行の無い PC だけホストから読む。手元の行は入れない', sorted(side.titles()) === 'A1,B1' && side.links[A].lists === 0, side.titles());
+    t.ok('変わらない間は同じ物を返す', side.other.view() === side.other.view());
+
+    store.rows = [...store.rows, row(B, 'B1', { title: '保存先のB1' })];
+    store.signal();
+    await tick();
+    t.ok('保存先に行が届いたら保存先へ替わり、二重に出ない', sorted(side.titles()) === 'A1,保存先のB1' && side.links[B].watched() === 0, side.titles());
+
+    side.links[A].become('offline');
+    store.online[A] = false;
+    store.signal();
+    await tick();
+    const { offline, rows } = side.other.view();
+    t.ok('PC が切れても行は残り、オフラインと分かる', offline.has(A) && !offline.has(B) && side.other.offline(A) && rows.length === 2);
+
+    side.other.read([{ hostId: A, id: 'A1', readAt: 5000 }]);
+    await tick();
+    t.ok('止まっている PC の既読は保存先へ書き、手元の行も進む', store.reads.length === 1 && store.reads[0].id === 'A1' && side.other.find(A, 'A1').readAt === 5000);
+    delete side.links[A];
+    t.ok('一覧に無くなったホストの行は出さない', side.titles() === '保存先のB1', side.titles());
+    side.other.dispose();
+  }
+  {
+    const store = shelf([], { [A]: true });
+    store.fail = 'NO_STORAGE';
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, 'A1')]), [B]: link([row(B, 'B1')], { state: 'offline' }) } });
+    await side.other.sync();
+    await tick();
+    t.ok('保存先の無い中継では、つながっているホストから読む', side.titles() === 'A1' && side.links[B].calls.length === 0, side.titles());
+    side.links[A].rows = [row(A, 'A1', { title: '変えた題', activityAt: 200 })];
+    side.links[A].changed();
+    await tick();
+    t.ok('ホストの行が変わったらすぐ出る', side.titles() === '変えた題', side.titles());
+    side.links[A] = link([row(A, 'A2')]);
+    await side.other.sync();
+    await tick();
+    t.ok('口が作り直されたら、新しい口から読み直す', side.titles() === 'A2', side.titles());
+    side.links[B].old = true;
+    side.links[B].become('ready');
+    await side.other.sync();
+    await tick();
+    t.ok('古い版のホストは、更新が必要と分かる', side.other.view().outdated.has(B) && !side.other.view().outdated.has(A));
+    side.links[B].old = false;
+    side.links[B].become('offline');
+    side.links[B].become('ready');
+    await tick();
+    t.ok('ホストを更新してつなぎ直したら読める', side.titles().includes('B1') && !side.other.view().outdated.size, side.titles());
+    side.other.dispose();
+  }
+  {
+    const store = shelf([row(A, '個人のA')], { [A]: true, [C]: false });
+    const cloud = link([row(C, 'クラウド')], { state: 'cloud-stopped', cloud: true });
+    cloud.epoch = 'stopped';
+    const gate = Promise.withResolvers();
+    store.gate = gate.promise;
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
+    await side.other.sync();
+    await tick();
+    t.ok('クラウドは保存先を待たずに、止まったまま読む。PC は保存先の答えを待つ', side.titles() === 'クラウド' && side.other.offline(C) && side.links[A].lists === 0, side.titles());
+    gate.resolve();
+    await tick();
+    t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
+    side.workspace = 'org';
+    t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
+    await side.other.sync();
+    await tick();
+    t.ok('組織ではどのホストからも直接、その組織の行を読む', sorted(side.titles()) === sorted('クラウド,組織のA') &&
+      side.links[A].calls.every(([, workspace]) => workspace === 'org') && store.watched() === 0, side.titles());
+    side.other.dispose();
+  }
+  {
+    const thread = row(A, 'root', { kind: 'thread', channelId: 'ch', title: 'スレッド', botIds: ['b1', 'b2'], folder: 'repo', worktree: true });
+    const store = shelf([thread, row(A, 'A1', { state: 'working', agent: 'codex', newsAt: 7 })], { [A]: false });
+    const first = openSide({ stores: [['s', store]], links: { [A]: link([], { state: 'offline' }) }, homes: ['ch'] });
+    await first.other.sync();
+    await tick();
+    const shown = first.other.view().rows.find(r => r.thread);
+    t.ok('スレッドの行は、手元のスレッドの行と同じ形', shown.id === 'thread:ch:root' && shown.thread.threadId === 'root' && shown.bot.botId === 'b2' &&
+      shown.cwd === 'repo' && shown.worktree.origin === 'repo');
+    const chat = first.other.find(A, 'A1');
+    t.ok('会話の行は、手元の会話の行と同じ形', chat.backend === 'codex' && chat.state === 'working' && chat.completedAt === 7 && chat.lastModified === 100 && !chat.thread);
+    first.other.dispose();
+    t.ok('端末に控えを残す', JSON.parse(first.disk.get('pleiad-rows')).parts[0].rows.length === 2);
+
+    store.fail = 'FAILED';
+    const again = openSide({ stores: first.stores, links: first.links, disk: first.disk });
+    await again.other.sync();
+    t.ok('次の起動は、保存先の返事の前に控えの行を出す', again.titles().split(',').length === 2, again.titles());
+    t.ok('一時チャットのスレッドだったことも控えに残る', again.other.view().rows.find(r => r.thread).home === true);
+    again.stores = [];
+    await again.other.sync();
+    t.ok('ログアウトなどで保存先が変わったら、行も控えも消す', !again.other.view().rows.length && !first.disk.has('pleiad-rows'));
+    again.other.dispose();
+  }
+  {
+    const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
+    await side.other.sync();
+    await tick();
+    const sent = Promise.withResolvers();
+    const done = side.other.change(side.other.find(A, 'A1'), { title: '後' }, () => sent.promise);
+    t.ok('題の変更は、送っている間から見せる', side.titles() === '後');
+    sent.resolve();
+    await done;
+    t.ok('済んでも、行が届くまでは変えた題のまま', side.titles() === '後');
+    store.rows = [row(A, 'A1', { title: '別の端末の題' })];
+    store.signal();
+    await tick();
+    t.ok('行が届いたら、届いた題にする', side.titles() === '別の端末の題', side.titles());
+    const error = await side.other.change(side.other.find(A, 'A1'), { title: '断られる題' }, async () => { throw new Error('no'); }).catch(e => e);
+    t.ok('断られたら元の題に戻して知らせる', error.message === 'no' && side.titles() === '別の端末の題');
+    side.other.dispose();
+  }
+  setOwnHostSource(null);
+}

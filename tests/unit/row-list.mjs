@@ -177,7 +177,6 @@ export default async function (t) {
     c.delta = () => { if (++attempts === 1) throw new Error(); return { rows: [row('c', 200, '150')] }; };
     c.signal();
     await tick();
-    c.signal();
     t.ok('失敗と保存先なしを区別し、空の一覧や再試行の連打を避ける',
       list.snapshot().errors.get('d') === 'NO_STORAGE' && list.snapshot().errors.get('c') === 'FAILED' &&
       list.snapshot().ready && !list.snapshot().complete && list.snapshot().rows[0].activityAt === 150 && attempts === 1);
@@ -185,6 +184,12 @@ export default async function (t) {
     t.ok('初回失敗も応答済みとし、間隔をあけて再試行',
       attempts === 2 && list.snapshot().rows.length === 142 && list.snapshot().rows[0].activityAt === 200 &&
       !list.snapshot().errors.has('c'));
+    attempts = 0;
+    c.signal();
+    await tick();
+    c.signal();
+    await tick();
+    t.ok('試し直しを待っている間に、つながった合図が来たらすぐ読む', attempts === 2 && !list.snapshot().errors.has('c'));
     list.stop();
   }
   {
@@ -226,8 +231,12 @@ export default async function (t) {
     const other = source('a', 3);
     list.setSources([other]);
     await tick();
-    t.ok('同じ鍵なら前の読み元を使い続ける（ホストが更新されてつなぎ直したら、別の鍵で読み直す）',
+    t.ok('同じ鍵なら前の読み元を使い続ける',
       list.snapshot().errors.get('a') === 'UPDATE_REQUIRED' && other.pages.length === 0);
+    a.list = other.list.bind(other);
+    a.signal();
+    await tick();
+    t.ok('ホストを更新してつなぎ直した合図で読み直す', !list.snapshot().errors.has('a') && list.snapshot().rows.length === 3);
     list.stop();
   }
   {

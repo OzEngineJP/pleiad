@@ -147,6 +147,10 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
     try {
       if (!s.stop) {
         const stop = await s.source.watch(() => {
+          // つながった・変わった合図なら、試し直しの待ちも、ホストの更新待ちも終わり
+          clearTimeout(s.retry);
+          s.retry = null;
+          if (s.error === 'UPDATE_REQUIRED') s.error = 'FAILED';
           s.dirty = true;
           run(s);
         });
