@@ -84,6 +84,7 @@
     "ops:plus": "reference/ops",
     "ops:remote": "reference/ops",
     "ops:routines": "reference/ops",
+    "ops:rows": "reference/ops",
     "ops:secrets": "reference/ops",
     "ops:sessions": "reference/ops",
     "ops:settings": "reference/ops",
@@ -133,6 +134,7 @@
     "setting:plus": "reference/settings",
     "setting:plyInstructions": "reference/settings",
     "setting:repoDefaults": "reference/settings",
+    "setting:rowsNoticeShown": "reference/settings",
     "setting:shellTool": "reference/settings",
     "setting:voice": "reference/settings",
     "setting:worktree": "reference/settings"
