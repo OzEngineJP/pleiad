@@ -25,6 +25,7 @@ import { t } from "./i18n.mjs";
 import { renderToolCall, applyToolResult, showDelegateCard } from "./render.mjs";
 import { bundleOf, markRunning } from "./tool-bundle.mjs";
 import { toolStartedAt } from "./server-clock.mjs";
+import { messageTime } from "./client-format.mjs";
 import { isComputerTool } from "./computer-use.mjs";
 import { attachmentMessageIndex, buildItems, normalizeAttachmentPath } from "./timeline.mjs";
 import { runMark, satMark } from "./arc.mjs";
@@ -582,7 +583,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         const userRow = row.querySelector('.m.user');
         // 本文が同じなら描き直さない（送った直後の画像の枠を、読み込みの途中でやり直さない）
         if (userRow?.querySelector(':scope > .body') && hooks.userRaw(userRow) !== String(ev.text ?? '')) hooks.paintUser(userRow, ev.text, userRow.attached ?? []);
-        if (ev.at) { row.querySelector('.m').dataset.at = ev.at; row.querySelector('.who .when').textContent = hooks.hhmm(ev.at); }
+        if (ev.at) { row.querySelector('.m').dataset.at = ev.at; row.querySelector('.who .when').textContent = messageTime(ev.at); }
         if (ev.scheduledFor) hooks.markSentLate(row.querySelector('.m'), ev.at, ev.scheduledFor);
         // 放置中の圧縮で末尾に付いた区切りは、この発言の前へ置き直す（at で並べ直す）。
         // 区切りがすべてこの発言より前にあるときは作り直さない。古い区切りを最新の発言の前へ動かしていた不具合の再発を防ぐ

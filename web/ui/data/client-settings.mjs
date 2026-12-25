@@ -14,7 +14,7 @@ import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnbo
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
 import { createRoutingModelsOf } from '../../composer-vocab.mjs';
-import { workspaceHostsEntryPath } from '../../plus-settings-contract.mjs';
+import { workspaceHostsLink } from '../../plus-settings-contract.mjs';
 
 // Vite が静的に拾って generated/ に写さないよう、URL の文字列は変数に置く。ui/data/ からも generated/assets/ からも ../../ が web/ の根を指す
 const releaseInfoPath = '../../release-info.json';
@@ -258,10 +258,7 @@ export function createClientSettings(dependencies) {
     remoteSettings = createRemoteSettings({
       request: requestHost, open: onboarding.open, plusHosts,
       // ワークスペースのホストは、新しい Plus は plus-workspace の hosts の節、古い Plus は plus-organization、デスクトップ版は workspace のページ
-      openWorkspaceHosts: () => {
-        const [page, ...path] = workspaceHostsEntryPath(frame.settingsContractEntries?.() ?? []);
-        return settingsConnection.openSettings(page, path);
-      },
+      workspaceHosts: workspaceHostsLink(frame, (page, path) => settingsConnection.openSettings(page, path)),
     });
     mountRemoteApproval(remoteSettings);
     // 設定 › Pleiad Plus

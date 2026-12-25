@@ -2,7 +2,7 @@ import { el } from '../dom.mjs';
 import { backendLogo } from '../side.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { interruptLineText } from '../interrupt.mjs';
-import { hhmm } from '../client-format.mjs';
+import { hhmm, messageTime } from '../client-format.mjs';
 import { t } from '../i18n.mjs';
 import { whenText, timeText } from '../schedule-times.mjs';
 import { paintUserBody, attachmentImageSrc, showAttachmentList } from '../user-message.mjs';
@@ -33,8 +33,8 @@ export function createMessageRows(dependencies) {
     w.append(el("span", null, who));
     // 選んだモデルと違うモデルが書いた返答は、名前の後ろにそのモデルを弱い字で添える（「Claude Code · Opus 4.8」）
     if (model) w.append(el("span", "who-model", `· ${modelDisplayName(cachedVocabFor(backend ?? activeBackendId(), account)?.models ?? state.models ?? {}, model)}`));
-    if (message) messageHeader(message, w, hhmm(at), history);
-    else w.append(el("span", "when", hhmm(at)));
+    if (message) messageHeader(message, w, messageTime(at), history);
+    else w.append(el("span", "when", messageTime(at)));
     return w;
   }
 
