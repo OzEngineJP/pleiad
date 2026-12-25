@@ -11,7 +11,7 @@ import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 const shots = process.env.SHOT_DIR;
 const SETTLE_MS = 400;
 if (shots) mkdirSync(shots, { recursive: true });
-const rig = await startRig({ tag: 'channels-last-reply' });
+const rig = await startRig({ tag: 'channels-last-reply', gates: true });
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
@@ -105,12 +105,19 @@ try {
     await foot(where.dm.short).waitFor();
     await page.waitForTimeout(SETTLE_MS);
     const before = await measure(where.dm.short);
-    const steps = { steps: [{ text: '書きかけの 1 行目。' }, { tool: 'Grep', input: { pattern: 'x' }, result: '', ms: 2500 }, { text: '書き終えた返事です。' }] };
+    // bot は 1 行目を書いた所で止まり、作業中の要約を確かめてから先へ進める
+    const steps = { steps: [{ text: '書きかけの 1 行目。' }, { gate: 'last-reply' }, { text: '書き終えた返事です。' }] };
     await invoke('channels.post', { channelId: dm, threadId: where.dm.short, text: `steps:${JSON.stringify(steps)}` });
     const status = foot(where.dm.short).locator('.ts-status.working');
     await status.waitFor();
     await waitUntil(async () => (await measure(where.dm.short)).text !== before.text, '人の続きが最後の返事になる');
-    await page.waitForTimeout(1200);
+    await waitUntil(async () => {
+      const p = (await invoke('channels.read', { channelId: dm, threadId: where.dm.short })).posts.at(-1);
+      if (p.state !== 'working' || !p.turn?.sessionId) return false;
+      const { messages } = await rig.client.cmd('loadSession', { sessionId: p.turn.sessionId });
+      return messages.some((m) => m.role === 'assistant' && m.text === '書きかけの 1 行目。');
+    }, 'bot が 1 行目を書きかける');
+    await page.waitForTimeout(SETTLE_MS);
     const during = await measure(where.dm.short);
     assert.ok(during.text.startsWith('steps:'), `書きかけは最後の返事に出さず、人の投稿のまま ${during.text}`);
     assert.equal(during.height, before.height, '作業中でも行の高さは変わらない');
@@ -119,6 +126,8 @@ try {
       await page.waitForTimeout(SETTLE_MS);
       await page.screenshot({ path: join(shots, '1280-light-dm-working.png') });
     }
+    assert.equal(await status.count(), 1, '計っている間は作業中のまま');
+    rig.gates.open('last-reply');
     await status.waitFor({ state: 'detached' });
     // 人の投稿にも同じ字が入るので、読み上げの名前で、書いたのが bot で 1 行目がそのまま出ていることまで見る
     const label = () => foot(where.dm.short).getAttribute('aria-label');
