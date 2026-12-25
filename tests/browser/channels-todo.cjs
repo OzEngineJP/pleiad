@@ -1,8 +1,8 @@
 // playwright-cli run-code --filename=tests/browser/channels-todo.cjs
-// スレッドと DM の ToDo（Chats と同じ部品 web/session-todo.mjs を、スレッド・DM の頭の入口から開く）:
+// スレッドの ToDo（Chats と同じ部品 web/session-todo.mjs を、スレッドの頭の入口から開く。チャンネルのスレッドも DM のスレッドも同じ）:
 //   - スレッドの頭の ToDo の入口は、そのスレッドの bot の会話ができてから出る。件数は入口の名前に出て、押すとスレッドの上に Chats と同じ浮く面が開く。
 //   - 中身はスレッドごと（別のスレッドへ移ると替わる）。bot が（ここでは操作で）ToDo を足すと、開いていなくても入口の名前の件数が変わる。
-//   - DM の頭の入口は、DM の会話（bot の dmSessionId）ができてから出る。bot ページ・ほかの面へ集計は出さない。
+//   - チャンネル・DM の流れの頭には入口を置かない。
 //   - 狭い画面（360px）のスレッドの頭は、☰・通話・⋮・✕。ToDo は ⋮ のメニューの「ToDo · n/m 完了」から、下からのシートで開く。入力欄の案内は「スレッドに返信」だけ。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7436, token thread-deck-test):
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-deck-test PLEIAD_PORT=7436 PLEIAD_DATA=<一時の置き場> node core/server.mjs
@@ -112,25 +112,21 @@ async (page, { url } = {}) => {
   await openChannel(dmId);
   // 流れが出ている間、流れの見出し（.top）は流れの板（#chFeed）の頭にある（web/channels/deck.mjs の placeTop）
   await page.locator('#chFeed > .top.ch-top').waitFor();
-  const dmEntry = page.locator('#chFeed > .top > .ch-todo');
-  check(await dmEntry.count() === 1 && !(await dmEntry.isVisible()), 'the DM ToDo entry is hidden until the DM conversation exists');
-  await rpc('channels.post', { channelId: dmId, text: 'こんにちは' });
-  await until(async () => (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId, 'DM session');
-  await until(() => dmEntry.isVisible(), 'the DM ToDo entry shows once the DM conversation exists');
-  check(await page.locator('#chFeed > .top > .ch-more').count() === 0, 'the DM header has no ⋯');
-  const dmSession = (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId;
-  await rpc('todos.add', { sessionId: dmSession, items: [{ text: 'DM で頼まれたこと' }] });
-  await until(async () => /0\/1/.test(await dmEntry.getAttribute('aria-label')), 'the DM entry shows its count');
-  await dmEntry.click();
-  const dmPop = page.locator('#channelsView > .todo-pop');
-  await until(() => dmPop.isVisible(), 'the DM ToDo surface opens');
-  const dmTexts = (await dmPop.locator('.td-canvas > .td-item .td-title').allTextContents()).map((x) => x.trim());
-  check(dmTexts.join('|') === 'DM で頼まれたこと', 'the DM surface shows the DM conversation\'s ToDo', dmTexts);
+  check(await page.locator('#chFeed > .top > .ch-todo').count() === 0, 'the DM head has no ToDo entry (same as a channel)');
+  const D = await rpc('channels.post', { channelId: dmId, text: 'こんにちは' });
+  const sd = await until(async () => (await rpc('channels.read', { channelId: dmId, threadId: D.id })).threads[0]?.sessions?.[owl.id], 'the DM post starts a thread with its own conversation');
+  await page.locator(`#chFeed .post[data-post-id="${D.id}"] .thread-summary`).click();
+  await until(() => entry.isVisible(), 'the DM thread has the same ToDo entry');
+  await rpc('todos.add', { sessionId: sd, items: [{ text: 'DM で頼まれたこと' }] });
+  await until(async () => /0\/1/.test(await entry.getAttribute('aria-label')), 'the DM thread shows its count');
+  await entry.click();
+  await until(() => pop.isVisible(), 'the DM thread ToDo surface opens');
+  const dmTexts = (await pop.locator('.td-canvas > .td-item .td-title').allTextContents()).map((x) => x.trim());
+  check(dmTexts.join('|') === 'DM で頼まれたこと', 'the surface shows the DM thread\'s ToDo', dmTexts);
   await page.keyboard.press('Escape');
-  // チャンネルへ移ると DM の入口は外れ、チャンネルの頭には ToDo を出さない
+  await page.locator('#chThread .th-close').click();
   await openChannel(ch.id);
-  await until(async () => !(await dmEntry.isVisible()), 'the DM entry goes away on a channel');
-  check(await page.locator('#chFeed > .top > .ch-todo').count() === 0, 'a channel head has no ToDo entry');
+  await page.locator(`#chFeed .post[data-post-id="${A.id}"]`).waitFor();
 
   // ================================================================ 狭い画面（360px）のスレッドの頭
   await page.setViewportSize({ width: 360, height: 740 });

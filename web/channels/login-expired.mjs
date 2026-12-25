@@ -1,4 +1,4 @@
-// ログイン切れで止まった返事の行（web/channels/post.mjs）。スレッドと DM が同じ部品を使う。
+// ログイン切れで止まった返事の行（web/channels/post.mjs）。スレッドとチャンネル・DM の流れが同じ部品を使う。
 //   loginExpiredOf(post) … 返事のない失敗で、切れた接続先の記録（Post.notice.kind: 'loginExpired'）がある投稿なら { backend, account, name }。
 //                          そうでなければ null（返事のない失敗の判定は post.mjs の isTurnFailure と同じ）
 //   createLoginExpired({ host, onChange, retry }) … その投稿の行の状態（waiting = ログイン中・resending = 送り直し中）を持つ。

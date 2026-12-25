@@ -168,7 +168,7 @@ export function createNextActions({ createRoot, strip, host, input, box, scope, 
       if (adopt && result.consumed && enabled() && !unavailable() && !input.value) {
         const bot = botOf(item.botId);
         if (bot) {
-          input.setRangeText(`${where.threadId && !where.dm ? `@${bot.name} ` : ''}${item.text}`, 0, 0, 'end');
+          input.setRangeText(`@${bot.name} ${item.text}`, 0, 0, 'end');
           input.dispatchEvent(new Event('input', { bubbles: true }));
         }
       }

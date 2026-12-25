@@ -64,7 +64,7 @@ export async function withChannel(run, { thread = {}, derived = [], channel = {}
         if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: 'daily', members: bots.map(b => b.id), ...channel };
         if (op === 'bots.list') return { bots };
         if (op === 'channels.read') return {
-          posts: args.threadId ? posts.filter(p => p.id === args.threadId || p.threadId === args.threadId) : posts,
+          posts: args.threadId ? posts.filter(p => p.id === args.threadId || p.threadId === args.threadId) : posts.filter(p => !p.threadId),
           summaries, derived, threads: [{ threadId: 'P', sessions: { owl: 's1' }, ...thread }],
         };
         return {};

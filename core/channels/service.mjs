@@ -692,7 +692,12 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const channel = await need(channelId);
       const max = Math.min(Math.max(1, Math.floor(limit) || LIMITS.readDefault), LIMITS.readMax);
       const all = await store.snapshot(channelId);
+      // 返信の id で場所を指されたら、その投稿があるスレッドを返す（前の版の DM の投稿へのリンク・知らせは、集めた先のスレッドを知らない）
+      const rootIdOf = (id) => all.find((p) => p.id === id)?.threadId ?? id;
       if (threadId) {
+        const asked = threadId;
+        threadId = rootIdOf(asked);
+        if (threadId !== asked && !before && !after) around ??= asked;
         const root = all.find((p) => p.id === threadId && p.threadId === null);
         if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
         const replies = all.filter((p) => p.threadId === threadId);
@@ -728,6 +733,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const branches = await branchSummaryOf({ channelId, all, root, titleBots });
         return { posts: clone([root, ...page]), threads: [shownThread], summaries: {}, nextBefore, nextAfter, derived, quotes, branches };
       }
+      if (around) around = rootIdOf(around);
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
       if (before !== undefined && end < 0) throw new ChannelError('POST_NOT_FOUND', { id: String(before) });

@@ -469,7 +469,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, currentHostId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [], externalMore: false, externalLoading: false };
+  let last = { sessions: [], statuses: [], currentId: null, currentHostId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], externalMore: false, externalLoading: false };
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
@@ -1172,15 +1172,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
       allByChannel.get(channelId).push(thread);
     }
-    // bot の行がまとめるのは、DM のスレッドと DM の会話の裏の作業（last.dmRows）。
-    const dmRowsOf = b => {
-      if (isRemoteHost(b.hostId)) return b.dmSessionId ? [{ id: b.dmSessionId, hostId: b.hostId }] : [];
-      const rows = last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
-      // 会話一覧に DM の行がなくても、bot の持つ会話 ID から裏の作業の印を引ける。
-      if (!rows.length && b.dmSessionId && last.bgWaiting.has(b.dmSessionId)) return [{ id: b.dmSessionId }];
-      return rows;
-    };
-    const matches = bots.map(b => [b, [...(isRemoteHost(b.hostId) ? [] : allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]]);
+    // bot の行がまとめるのは、DM のスレッド。
+    const matches = bots.map(b => [b, [...(isRemoteHost(b.hostId) ? [] : allByChannel.get(b.dmChannelId) ?? [])]]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -1412,12 +1405,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     const name = channel?.name ?? (s.thread ? "" : botTitleParts(s).channel);   // 一覧をまだ読めていなければ会話の題から（id は出さない）
     // 一時チャットは置き場の名前（# を付けない）
-    const where = s.bot.kind === "dm" || channel?.kind === "dm" ? t("channels:side.dm") : channel?.home ? name : name ? `#${name}` : "";
+    const where = channel?.kind === "dm" ? t("channels:side.dm") : channel?.home ? name : name ? `#${name}` : "";
     const label = el("span", "row-ch-name", where);
     mark.append(label);
-    if (!channel && s.bot.channelId && s.bot.kind !== "dm") {
+    if (!channel && s.bot.channelId) {
       void directory.lookupChannel?.(hostOrOwnOrNull(s.hostId), s.bot.channelId).then(c => {
-        if (c) label.textContent = c.home ? t("channels:side.home") : '#' + c.name;
+        if (c) label.textContent = c.home ? t("channels:side.home") : c.kind === "dm" ? t("channels:side.dm") : '#' + c.name;
       });
     }
     // 分けたスレッド（枝。channels.branchThread）は「分岐」の札（元のスレッドと同じ題が並ぶので見分ける）
@@ -2376,7 +2369,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         // bot のスレッドの行（会話に似た形: id "thread:<チャンネル>:<根>"・thread・bot・title・status・lastModified）
         threads: o.threads ?? [],
         // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
-        dmRows: o.dmRows ?? [],
         channelWork: o.channelWork ?? [],
         stoppedRetry: o.stoppedRetry ?? null,
         threadsPending: o.threadsPending ?? false,

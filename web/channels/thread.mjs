@@ -134,7 +134,7 @@ export function createThread(host) {
   const threadSkills = createFeedSkills({
     host,
     places,
-    allBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
+    allBots: () => mentionableBots(),
     fallback: () => [receiver()].filter(Boolean),
     channelCwd: () => S.channel?.cwd ?? null,
     placeOf: (bot) => threadPlaceOf(bot),
@@ -165,10 +165,10 @@ export function createThread(host) {
     waitPlace: () => (S.channelId && S.threadId ? `c/${S.channelId}/${S.threadId}` : null),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
-      ? { channelId: S.channelId, threadId: S.threadId, dm: S.channel?.kind === 'dm' } : null,
+      ? { channelId: S.channelId, threadId: S.threadId } : null,
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
-    blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
+    blockBots: () => mentionableBots(),
     blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null, t('channels:feed.you')),
     suggest: () => suggestion(),
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
@@ -528,7 +528,7 @@ export function createThread(host) {
       compact: Boolean(info) && { label: t('compaction.short'), hint: contextMetrics(info).percent == null ? null : () => menuMeter(contextMetrics(info).percent), onClick: () => openContextSheet(button) },
     });
     // スレッドの状態・アーカイブ・題・作業ディレクトリ・セッション ID（流れの根の投稿の ⋯ と同じ項目。web/channels/thread-menu.mjs）
-    if (S.channel?.kind === 'channel' && S.threadId && Array.isArray(S.channel.threadStatuses)) {
+    if (S.threadId && Array.isArray(S.channel?.threadStatuses)) {
       const id = S.threadId;
       const row = { threadId: id, statusId: S.thread?.statusId ?? '', title: threadTitle(), cwd: S.thread?.initialCwd ?? null, sessions: S.thread?.sessions ?? {} };
       if (row.statusId && row.statusId !== ARCHIVE_STATUS && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
@@ -536,7 +536,7 @@ export function createThread(host) {
         act: threadActs(paneWrites, id, { notify, botName: (botId) => S.bots.get(botId)?.name ?? botId }) });
       items.push({ sep: true }, ...top, { sep: true }, ...tail);
     }
-    const channel = S.channel?.home ? t('channels:side.home') : `# ${S.channel?.name ?? ''}`;
+    const channel = S.channel?.home ? t('channels:side.home') : `${S.channel?.kind === 'channel' ? '# ' : ''}${S.channel?.name ?? ''}`;
     const r = button.getBoundingClientRect();
     host.showMenu(r.right, r.bottom + 4, items, narrow.matches ? head.menuTitle(channel, () => host.closeMenu?.()) : null, { alignRight: true });
   }
@@ -680,8 +680,10 @@ export function createThread(host) {
   }
   /** 入力欄の `@名前` を顔＋名前の塊にする bot（今ある bot の全員。メンバーでない bot も、書けば投稿のときメンバーに足される） */
   const allBots = () => [...S.bots.values()].filter((b) => !b.plain);
+  /** @ で呼べる bot。人どうしの DM では呼べない */
+  const mentionableBots = () => (S.channel && S.channel.kind !== 'direct' ? allBots() : []);
   /** @ の一覧に出す bot: チャンネルのメンバー。メンバーがまだいないチャンネルは、いる bot の全員（選べば投稿のときメンバーに足される） */
-  const callableBots = () => (memberBots().length || S.channel?.kind !== 'channel' ? memberBots() : allBots());
+  const callableBots = () => (memberBots().length ? memberBots() : mentionableBots());
   // 人がいれば「メンバー」の見出しで人が先・bot が後（web/channels/channel-people.mjs）。いなければ今の並び
   function candidates() {
     const live = new Set(liveBots().map((b) => b.id));
@@ -911,9 +913,9 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 見出し・帯
   function paintHead() {
-    // 一時チャットの頭は # を付けない（チャンネルの名前ではなく置き場の名前）
+    // # を付けるのはチャンネルの名前だけ（一時チャットは置き場の名前、DM は相手の名前）
     const home = Boolean(S.channel?.home);
-    head.setCrumb({ call: calls?.threadEntry(host.viewHostId?.(), S.channel, S.threadId, S.posts[0]), channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
+    head.setCrumb({ call: calls?.threadEntry(host.viewHostId?.(), S.channel, S.threadId, S.posts[0]), channel: home ? t('channels:side.home') : S.channel?.name ?? '', hash: !home && S.channel?.kind === 'channel' });
     // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
     const current = S.ready && S.threadId ? S.threadId : null;
     if (head.store.getState().current !== current) head.store.setState({ current });
@@ -1265,6 +1267,9 @@ export function createThread(host) {
       // 黙って終えたターンの消えた投稿は並べない（「削除された投稿」の行を残さない。post.mjs の vanishedTurnPost）
       // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
+      // 根でない投稿の id で開いた（前の版の DM のスレッドを指すリンクなど）: その投稿があるスレッドへ移る
+      const first = page.posts?.[0]?.id;
+      if (first && first !== threadId) { navigateHere({ kind: 'channel', id: channelId, threadId: first, postId: threadId }); return; }
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
       pendingIds.clear();
@@ -1410,11 +1415,11 @@ export function createThread(host) {
     toBottom();
   }
 
-  /** 失敗した返事のやり直し。元の投稿をもう一度 bot に届ける（スレッドの返信は送り直し、根・DM は同じ本文を書き足す） */
+  /** 失敗した返事のやり直し。元の投稿をもう一度 bot に届ける（返信は送り直し、根は同じ本文を書き足す） */
   async function retryTurn(p) {
     const source = retrySource(S.posts, p);
     if (!source || threadReadOnly()) return false;
-    try { await retryFailed({ host, channel: { id: S.channelId, kind: S.channel?.kind }, threadId: S.threadId, failed: p, source }); return true; }
+    try { await retryFailed({ host, channelId: S.channelId, failed: p }); return true; }
     catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
   /** ［やり直す］は最後の投稿のときだけ。後ろに投稿が増えたら外す */
@@ -1455,8 +1460,8 @@ export function createThread(host) {
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postElement(p.id);
     const more = postTool(node, 'more') ?? null;
-    // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
-    const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
+    // 原文は、このスレッドで bot が受けた人の投稿だけ
+    const received = p.author?.kind === 'human' && Object.keys(S.thread?.sessions ?? {}).length > 0;
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
     // 編集（その場で直す）・削除（承認済み 2026-12-11。組織のチャンネルには置かない）
     const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), ...viewSides(S.people, getSelfPerson().uid) });
@@ -1475,9 +1480,9 @@ export function createThread(host) {
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
       // ここから分岐: 根からこの投稿までを写した新しいスレッド（bot の会話もこの手前で分ける）
-      fork: threadReadOnly() || S.channel?.kind === 'dm' || S.channel?.kind === 'direct' || p.state === 'working' ? null : () => branchFrom(p),
+      fork: threadReadOnly() || S.channel?.kind === 'direct' || p.state === 'working' ? null : () => branchFrom(p),
       // 編集して再送信・再送信: あなたの返信だけ（根は分岐して送る）
-      ...(!threadReadOnly() && p.author?.kind === 'human' && p.threadId && S.channel?.kind === 'channel' ? { edit: () => beginResend(p, true), resend: () => beginResend(p, false) } : {}),
+      ...(!threadReadOnly() && p.author?.kind === 'human' && p.threadId && S.channel?.kind !== 'direct' ? { edit: () => beginResend(p, true), resend: () => beginResend(p, false) } : {}),
     });
     more?.setAttribute('aria-expanded', 'true');
     node?.classList.add('menu-open');
@@ -1729,7 +1734,7 @@ export function createThread(host) {
   function paintBranches() {
     const rootPost = S.posts[0];
     const summary = S.branches;
-    if (!S.threadId || !rootPost || S.channel?.kind === 'dm' || !summary) { for (const n of log.querySelectorAll('.th-branch')) n.remove(); return; }
+    if (!S.threadId || !rootPost || !summary) { for (const n of log.querySelectorAll('.th-branch')) n.remove(); return; }
     const here = rootPost.branchOf
       ? [{ postId: rootPost.branchOf.postId, anchor: S.posts.find((p) => p.copyOf === rootPost.branchOf.postId) }]
       : summary.points.map((point) => ({ postId: point.postId, anchor: S.index.get(point.postId) }));
@@ -2070,7 +2075,7 @@ export function createThread(host) {
     composer.setDraftKey(threadDraftKey(channelId, threadId, hostId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
     composer.refresh();
     toc.close();
-    head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });
+    head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', hash: true });
     head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false } }));
     markSelected();
     return load(postId ?? undefined);
@@ -2128,7 +2133,7 @@ export function createThread(host) {
       close();
       S.channelId = null;
       reset();
-      head.setCrumb({ channel: '', home: false });
+      head.setCrumb({ channel: '', hash: true });
       head.store.setState(s => ({ current: null, header: { ...s.header, busy: false } }));
     },
     revealPost(id, current) { pendingReveal = { id, current }; void flushReveal(); },

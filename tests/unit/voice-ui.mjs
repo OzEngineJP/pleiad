@@ -50,14 +50,17 @@ const pcm = (samples) => new Uint8Array(samples * 2);
 
 export default async function (t) {
   {
-    const peer = { dmSessionId: 'dm-session', dmChannelId: 'dm-channel' };
-    const sidebar = { dmBot: (at, id, session) => at === 'other' && session === peer.dmSessionId ? peer : null };
+    const sidebar = { dmBot: (at, id) => at === 'other' && id === 'dm-channel' ? {} : null };
+    const bot = { botId: 'a', kind: 'thread', channelId: 'dm-channel', threadId: 'p1' };
     const calls = { entry: (at, room) => ({ at, room }) };
-    const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
-    t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
-      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'hostownzzzzzzzzzzzzl56od73', 'dm-session') === null);
+    const entry = botCallEntry(sidebar, calls, 'other', bot);
+    t.ok('DM のスレッドの会話は、同じホストのそのスレッドの部屋を開く', entry.at === 'other' && entry.room.kind === 'thread'
+      && entry.room.channelId === 'dm-channel' && entry.room.threadId === 'p1');
+    t.ok('ほかの bot の会話からは始めず、bot でない会話は通常チャットの通話のまま',
+      !botCallEntry(sidebar, calls, 'other', { ...bot, channelId: 'c1' }).room && !botCallEntry(sidebar, calls, 'hostownzzzzzzzzzzzzl56od73', bot).room
+      && botCallEntry(sidebar, calls, 'other', undefined) === null);
     t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
-      Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
+      Boolean(botCallEntry(sidebar, null, 'other', bot)));
   }
   {
     const row = { id: 'voice-chat', deletedBot: { id: 'gone', name: 'ソラ' } };

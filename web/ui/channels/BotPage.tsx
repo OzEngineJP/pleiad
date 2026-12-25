@@ -803,11 +803,11 @@ function BotPageInner({ host, mountPoints, bind }: {
         moreButton: openTodoRef.current,
         narrow: window.matchMedia('(max-width: 700px)'),
         openTask: (taskId: string) => {
-          const sid = S.directTodoBot?.dmSessionId;
-          if (!sid) return;
+          // ToDo に結んだ作業は、どのスレッドの会話が頼んだものかを持たないので、この bot の会話すべてから探す
+          const botId = S.directTodoBot?.id;
           S.directTodo?.close();
           host.background?.open({
-            sessions: () => [sid],
+            sessions: () => (host.state?.sessions ?? []).filter((s: Loose) => s.bot?.botId === botId).map((s: Loose) => s.id),
             group: () => ({ name: S.directTodoBot?.name, icon: () => botIcon(S.directTodoBot, 'th-band-icon') }),
           }, `t:${taskId}`);
         },

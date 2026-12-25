@@ -593,7 +593,7 @@ export function mountThreadHeader(translations: ThreadHeaderTranslations, action
   const el = contentsHost();
   const root = createRoot(el);
   const parts: ThreadHeaderParts = {};
-  let crumb: ThreadCrumb = { channel: '', home: false };
+  let crumb: ThreadCrumb = { channel: '', hash: true };
   const render = () => flushSync(() => root.render(<ThreadHeader store={store} crumb={crumb} translations={translations} actions={actions} parts={parts} />));
   render();
   const entries = parts.entries as HTMLDivElement;

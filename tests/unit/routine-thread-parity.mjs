@@ -66,8 +66,8 @@ export default async function (t) {
     t.ok('ルーティンのスレッドの走りはスレッドの行へ、人のスレッドは走っていない',
       running.runningIds.has(`thread:c1:p_rt`) && !running.runningIds.has(`thread:c1:p_th`));
     const behind = rows({ bgWaiting: new Map([['s_rt', 2]]), runningIds: new Set(['s_rt']) });
-    t.ok('ルーティンのスレッドの裏の作業はスレッドの行の衛星になる（DM の行にはしない）',
-      behind.bgWaiting.get('thread:c1:p_rt') === 2 && behind.dmRows.length === 0);
+    t.ok('ルーティンのスレッドの裏の作業はスレッドの行の衛星になる',
+      behind.bgWaiting.get('thread:c1:p_rt') === 2);
     const unread = sidebarRows({ sessions, threadIndex: { threads: [{ ...threads[1], unread: true }] }, runningIds: new Set(), waitingIds: new Set(), bgWaiting: new Map() }, sessions, () => false);
     t.ok('未読もスレッドの行の印', unread.unreadIds.has('thread:c1:p_rt'));
   }
