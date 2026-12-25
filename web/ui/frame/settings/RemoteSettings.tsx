@@ -472,7 +472,10 @@ function RemoveConfirm({ source, state, t, removing, relayName, onClose }: {
   const { status, busy, message } = state;
   if (removing.kind === 'relay') {
     const name = relayName(removing.which);
-    return <ConfirmDialog danger title={t('settings.remote.relays.removeRelayTitle')} message={t('settings.remote.relays.removeRelay', { name })}
+    // 自分の中継サーバーを外すと、この PC に保存した登録用の秘密も消える（環境変数の秘密は消えない）
+    const secretGoes = removing.which === 'own' && status?.hasEnrollSecret && !status.enrollSecretFromEnv;
+    return <ConfirmDialog danger title={t('settings.remote.relays.removeRelayTitle')}
+      message={secretGoes ? t('settings.remote.relays.removeRelaySecret', { name }) : t('settings.remote.relays.removeRelay', { name })}
       confirmLabel={t('settings.remote.relays.detach')} confirmDisabled={busy} onClose={onClose} error={message || undefined}
       onConfirm={() => void (removing.which === 'plus' ? source.setPlusConnect(false) : source.removeRelay()).then(() => { if (!source.getSnapshot().message) onClose(); })} />;
   }
