@@ -65,6 +65,21 @@ export default async function (t) {
       t.ok('上がった後の起動は何もしない', (await ensureDataSchema(dir)) === null);
     }
 
+    // ---- 8 → 9 は番号だけ（会話のファイルの形。DB は変えないので、DB の写しは作らない）
+    {
+      const dir = await tmp('conversation-files');
+      await ensureDataSchema(dir);
+      await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":8}\n');
+      await fs.mkdir(path.join(dir, 'conversations'));
+      await fs.writeFile(path.join(dir, 'conversations', 'a.json'), '{"messages":[]}');
+      t.ok('形式 8 は番号だけを上げる（写しを作らない・会話のファイルに触らない）', (await ensureDataSchema(dir)) === null && (await schemaOf(dir)) === DATA_SCHEMA
+        && !(await names(dir)).includes('backup') && (await read(path.join(dir, 'conversations', 'a.json'))) === '{"messages":[]}', await names(dir));
+      const bad = await tmp('conversation-files-bad-db');
+      await fs.writeFile(path.join(bad, 'data-schema.json'), '{"schema":8}\n');
+      await fs.writeFile(dbPath(bad), 'this is not a sqlite database');
+      t.ok('形式 8 でも DB が使えなければ止め、番号を変えない', await ensureDataSchema(bad).then(() => false, () => true) && (await schemaOf(bad)) === 8);
+    }
+
     // ---- 新しい版の形式・壊れた形式番号
     {
       const future = await tmp('future');

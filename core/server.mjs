@@ -274,7 +274,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex, startConversationCompression, settleConversationWrites } from "./conversations.mjs";
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -17050,6 +17050,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     await internalCalls.close().catch(error => console.error('internal call journal shutdown failed:', error?.code ?? error?.message ?? error));
     await slowLog.close().catch(error => console.error('slow log shutdown failed:', error?.code ?? error?.message ?? error));
     await routingHistory.flush();
+    await settleConversationWrites();
     store.closeStore();
     closeDataDb(store.dataDir);
     releaseDataLock();
@@ -17166,6 +17167,8 @@ async function announce() {
 // 設定とバックエンドが揃った後に、前の起動の放置圧縮の予約を戻す
 // 検索の写しは、起動の混み合いが落ち着いてから裏で作る（探されたときは待たずに読めた分で答える）
 setTimeout(() => sessionSearch.start().catch(() => {}), 3000).unref();
+// 前の版が平文で書いた会話のファイルを、裏で少しずつ圧縮する（待たない）
+void startConversationCompression();
 await restoreCompactionSchedule().catch(err => console.error('  自動圧縮の予約を戻せませんでした:', String(err?.message ?? err)));
 // 早い待ち受けがポートを取り終えるのを待つ（空きポートへ移ったときはそのポート）。ここから通常の待ち受け: 画面・WebSocket・announce
 await listening;

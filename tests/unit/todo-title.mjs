@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createTodos, fromStored, toStored, TodoError, TODO_WAIT_ADOPT_MS } from '../../core/todos.mjs';
-import { openData, DATA_SCHEMA } from '../../core/data-schema.mjs';
+import { openData } from '../../core/data-schema.mjs';
 import { todoTable } from '../../core/db.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { deriveTitle, todoTitle, todoBody, DERIVED_TITLE_MAX } from '../../web/todo-title.mjs';
@@ -70,7 +70,6 @@ export default async function (t) {
 
     const handle = openData(dir);
     try {
-      t.ok('データの形式は上げない', DATA_SCHEMA === 8);
       const rows = todoTable(handle.db).list('session', 's1');
       const row = id => rows.find(r => r.id === id);
       t.ok('保存の行: 題だけの項目は text に題・external.title に題', row(onlyTitle.id).text === '題だけの項目' && row(onlyTitle.id).external.title === '題だけの項目' && !('title' in row(onlyTitle.id)));

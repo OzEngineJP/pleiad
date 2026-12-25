@@ -12,6 +12,7 @@ import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
 import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
 import { acquire, conversationTable, createDb, dbPath, sessionTable } from '../../core/db.mjs';
 import { conversationScope } from '../../core/conversations.mjs';
+import { isCompressed, writeConversationText } from '../../core/conversation-file.mjs';
 import { DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
@@ -453,7 +454,7 @@ export default async function (t) {
     assert.equal(replies[2].total, 2);
     assert.deepEqual(await snapshot(tmp), before);
     t.ok('読み取り前後で全ファイルの内容・更新時刻が同じで、一時コピーも残らない', true);
-    for (const version of [1, 5, 6, 7, 8, DATA_SCHEMA + 1]) {
+    for (const version of [1, 5, 6, 7, 8, DATA_SCHEMA, DATA_SCHEMA + 1]) {
       await json(schema, { schema: version });
       const r = createStoppedReader(options);
       try {
@@ -465,7 +466,30 @@ export default async function (t) {
       } finally { await r.close(); }
       assert.equal(JSON.parse(await fs.readFile(schema)).schema, version);
     }
-    t.ok('形式 6・7・8 はそのまま読み、範囲外は拒否', true);
+    t.ok('形式 6〜今の形式はそのまま読み、範囲外は拒否', true);
+
+    // 会話のファイルの形（core/conversation-file.mjs）: 圧縮した形も同じに読む。壊れたもの・展開すると大きすぎるものは、展開せずに断る
+    {
+      await json(schema, { schema: DATA_SCHEMA });
+      const file = path.join(dataDir, 'conversations', 'personal.json');
+      const ask = async () => {
+        const r = createStoppedReader(options);
+        try { return await r.handle({ ...ownerA, workspaceId: null, kind: 'chat', sessionId: 'personal' }); } finally { await r.close(); }
+      };
+      const text = await fs.readFile(file, 'utf8');
+      await writeConversationText(file, text);
+      const packed = await fs.readFile(file);
+      assert.ok(isCompressed(packed));
+      assert.deepEqual((await ask()).messages, [saved]);
+      await fs.writeFile(file, packed.subarray(0, packed.length - 5));
+      const cut = await ask();
+      assert.deepEqual([cut.state, cut.reason, cut.messages?.length ?? 0], ['ready', 'no_snapshot', 0]);
+      await writeConversationText(file, JSON.stringify({ messages: [{ ...saved, text: ' '.repeat(64 * 1024 * 1024) }] }));
+      assert.ok((await fs.stat(file)).size < 1024 * 1024);
+      assert.equal((await ask()).reason, 'too_large');
+      await fs.writeFile(file, text);
+      t.ok('圧縮した会話も同じに読み、壊れたもの・展開すると 64 MiB を超えるものは断る', true);
+    }
 
     const makeDataDir = async name => {
       const dir = path.join(tmp, name);

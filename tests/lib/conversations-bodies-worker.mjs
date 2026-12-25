@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { readConversationIndex } from './data-store.mjs';
+import { readConversationText } from '../../core/conversation-file.mjs';
 
 const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-bodies-contract-'));
 process.env.PLEIAD_DATA = scratch;
@@ -15,7 +16,7 @@ const { createConversation, conversation, conversationMeta, wrapBackend, closeCo
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(done => setImmediate(done)); };
 const gate = () => { let open; const wait = new Promise(done => { open = done; }); return { open, wait }; };
 const file = id => path.join(scratch, 'conversations', `${id}.json`);
-const onDisk = async id => JSON.parse(await fsp.readFile(file(id), 'utf8')).messages;
+const onDisk = async id => JSON.parse(await readConversationText(file(id))).messages;
 const texts = rows => rows.map(m => m.text);
 const loaded = id => loadedConversationIds().includes(id);
 

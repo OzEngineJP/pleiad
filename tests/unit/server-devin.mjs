@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { readConversationText } from '../../core/conversation-file.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { anchored, sameRows } from '../lib/acp-history.mjs';
@@ -183,7 +184,7 @@ export default async function (t) {
     await server.stop(); server = null;
     const conversationDir = path.join(root, 'data', 'conversations');
     const saved = await Promise.all((await fs.readdir(conversationDir)).filter(name => name.endsWith('.json'))
-      .map(async name => JSON.parse(await fs.readFile(path.join(conversationDir, name), 'utf8'))));
+      .map(async name => JSON.parse(await readConversationText(path.join(conversationDir, name)))));
     const storedEdit = saved.find(record => record.messages.some(m => m.toolCalls?.some(call => call.id === editCall.id)));
     assert.ok(storedEdit);
     const storedCall = storedEdit.messages.flatMap(m => m.toolCalls ?? []).find(call => call.name === 'Edit file');

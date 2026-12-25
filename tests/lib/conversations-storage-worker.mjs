@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { readConversationIndex, writeConversationIndex } from "./data-store.mjs";
+import { readConversationText } from "../../core/conversation-file.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-conv-storage-"));
 process.env.PLEIAD_DATA = scratch;
@@ -28,7 +29,7 @@ assert.equal(r?.presents?.[0]?.path, "one.png", "presents も引き継がれる"
 
 // 個別ファイルが存在することを確認
 const sessFile = path.join(scratch, "conversations", "migrated-1.json");
-const sessRaw = JSON.parse(await fs.readFile(sessFile, "utf8"));
+const sessRaw = JSON.parse(await readConversationText(sessFile));
 assert.equal(sessRaw.messages?.[0]?.text, "hello old", "個別ファイルに messages が分割保存される");
 
 // インデックスから messages が除外され軽量化されていることを確認

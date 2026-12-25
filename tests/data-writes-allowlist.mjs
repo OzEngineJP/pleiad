@@ -67,8 +67,11 @@ export const DATA_WRITES = [
   { file: 'core/usage.mjs', sites: 1, targets: [
     { name: 'usage-quota.json', limit: 'エージェントごとに 1 つ（QUOTA_SNAPSHOTS_MAX=20）。固定の小ささ', reason: '使用枠の正本（quotaStore）の最後の値。再起動直後に stale 付きで出すための写し。取れたときだけ書く' },
   ] },
-  { file: 'core/conversations.mjs', sites: 4, targets: [
+  { file: 'core/conversation-file.mjs', sites: 2, targets: [
     { name: 'conversations/<id>.json', limit: '会話の長さ（発言の数）', reason: '会話の本文。変更のたびに 1 会話分を丸ごと書く。索引（conversations）は行にした。本文を行へ移すのは別の作業', unbounded: true },
+    { name: 'conversations/.compressed', limit: '1 つ・中身は空', reason: '平文の会話のファイルが残っていない印。無ければ、次の起動の裏の圧縮がファイルを見て回る' },
+  ] },
+  { file: 'core/conversations.mjs', sites: 2, targets: [
     { name: 'handoff-<sha256>.json', limit: '会話の長さ（ターンの始まりごとに全文の写しを書き直す）', reason: '引き継ぎで読ませる全文の写し。会話ごとに 1 ファイル', unbounded: true },
   ] },
   { file: 'core/history.mjs', sites: 4, targets: [

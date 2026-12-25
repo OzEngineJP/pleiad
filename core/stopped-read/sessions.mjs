@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { backend as pleiadAgent, historyMessages, readAgentHistory } from '../backends/pleiad-agent.mjs';
 import { sessionFilePath, coveredRowIds, mergeMessages } from '../conversations.mjs';
+import { contentLength, isCompressed, unpackSync } from '../conversation-file.mjs';
 import { applyRewindMark, nativeUuid } from '../rewind.mjs';
 import { READ_FILE_CAP, READ_INDEX_CAP, ReadTooLargeError, inspectFileSafeSync, readBufferOptionalSync } from './safe-fs.mjs';
 import { sanitizeChatMessage } from './sanitize.mjs';
@@ -105,8 +106,14 @@ function readStoredConversationFile(dataDir, sessionId, record) {
   if (buf !== null) {
     if (isEncryptedPrefix(buf)) return { encrypted: true };
     let data;
-    try { data = JSON.parse(buf.toString('utf8')); }
-    catch { return { corrupt: true, messages: [] }; }
+    try {
+      // 上限は展開した後の大きさにも掛ける（メモリの少ないコンテナで読む）
+      if (isCompressed(buf) && contentLength(buf) > READ_FILE_CAP) throw new ReadTooLargeError();
+      data = JSON.parse(unpackSync(buf).toString('utf8'));
+    } catch (e) {
+      if (e instanceof ReadTooLargeError) throw e;
+      return { corrupt: true, messages: [] };
+    }
     return { corrupt: false, messages: Array.isArray(data?.messages) ? data.messages : [] };
   }
   if (Array.isArray(record?.messages)) {
