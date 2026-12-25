@@ -84,7 +84,8 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  * @typedef {{ op: 'post', post: Post }
  *          | { op: 'edit', id: string, text?: string, state?: Post['state'], presents?: object[], taint?: 'webhook', completedAt?: number, at: number }
  *          | { op: 'delete', id: string, at: number }
- *          | { op: 'react', id: string, emoji: string, by: Author, on: boolean, at: number }} ChannelOp */
+ *          | { op: 'react', id: string, emoji: string, by: Author, on: boolean, at: number }
+ *          | { op: 'gather', id: string|null, to: string }} ChannelOp   // 前の版の DM の流れを 1 本のスレッドに集める（core/dm-threads-migration.mjs） */
 
 /** @typedef {{
  *   channelId: string, threadId: string,

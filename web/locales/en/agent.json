@@ -2570,6 +2570,7 @@
       "truncated": "(Too long: only the first {{n}} characters are shown. The full text is the memo of channels.get ({{id}}).)",
       "cleared": "The house rules of this channel are now empty. Stop applying the rules given earlier."
     },
+    "earlierThread": "Earlier conversation",
     "otherThreads": {
       "heading": "Work in other threads the same bot participates in (contact: `sessions.send`; details: `channels.read` / `todos.list`):",
       "botTodo": "Your bot's to-dos (shared by all your threads; details with `todos.list { botId: 'self' }`):",

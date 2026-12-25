@@ -2569,6 +2569,7 @@
       "truncated": "（長いので先頭の {{n}} 字だけを載せている。全文は channels.get（{{id}}）の memo）",
       "cleared": "このチャンネルの「ここでの決まり」は空になった。前に渡した決まりはもう適用しない。"
     },
+    "earlierThread": "これまでのやりとり",
     "otherThreads": {
       "heading": "同じ bot が参加しているほかのスレッドの作業（連絡は `sessions.send`、詳しくは `channels.read` / `todos.list`）:",
       "botTodo": "あなたの bot の ToDo（全スレッド共通。詳しくは `todos.list { botId: 'self' }`）:",
