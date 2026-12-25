@@ -29,6 +29,8 @@ files:
   - "!desktop/computer/mac/**"
   - core/**
   # 一覧の行の口の決まり（core/rows/ が読む。置き場の実装 sqlite.mjs は中継だけが使う）
+  - relay/items/contract.mjs
+  - relay/items/sqlite.mjs
   - relay/rows/contract.mjs
   - relay/rows/http.mjs
   # pleiad CLI（bin/pleiad.mjs）と起動口（pleiad.cmd・pleiad）。Ply の内蔵 Node で走らせる
