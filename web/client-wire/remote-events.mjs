@@ -36,6 +36,7 @@ const POLICY_GROUPS = {
     'delegationRoutingChanged', 'usageChanged', 'autoCompactionSettings', 'cliSelection', 'prefs', 'settingsChanged', 'mcpAuth',
     'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
     'botEnablementChanged',
+    'rowsChanged',   // 一覧の行の合図は、読み元が口のフレームを直接読む（web/rows/sources.mjs）
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）
     'memoryChanged', 'brainChanged', 'todoListChanged', 'worktreesChanged', 'statusIcon',
   ],

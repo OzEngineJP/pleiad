@@ -892,19 +892,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
 
     /**
-     * 一覧の行（core/rows/place.mjs）の元。オーナーの個人のチャンネルのスレッドを、チャンネルの id ごとに全部返す。
-     * channelIds を渡せばそのチャンネルだけ。アーカイブしたチャンネルと、チームのチャンネルは返さない
+     * 一覧の行（core/rows/place.mjs）の元。見えるチャンネル（visible は threadIndex と同じ形を受ける。省けば個人の物）のスレッドを、
+     * チャンネルの id ごとに全部返す。channelIds を渡せばそのチャンネルだけ。uid を渡せばその人の既読と @ で返す。アーカイブしたチャンネルは返さない
      */
-    async threadRows(channelIds = null) {
+    async threadRows(channelIds = null, { visible = channel => !channel.workspaceId, uid } = {}) {
       await ensureStatuses();
       const [reads, states, titleBots, all, { sets }] = await Promise.all([store.allReadStates(), threadStore.list(), bots(), store.channels(), store.statusSets()]);
       const byKey = new Map(states.map((th) => [threadKey(th.channelId, th.threadId), th]));
-      const owner = viewerOf();
+      const viewer = viewerOf(uid);
+      const personal = viewer.person ? personReads.allOf(viewer.person) : null;
       const out = new Map();
       for (const channel of all) {
-        if (channel.archivedAt || (channelIds && !channelIds.has(channel.id)) || workspaceOfChannel(channel, titleBots) !== null) continue;
+        if (channel.archivedAt || (channelIds && !channelIds.has(channel.id)) || !visible(owned(shown(channel), titleBots))) continue;
         const set = usesStatusSet(channel) ? setIn(sets, channel) : null;
-        const channelRead = reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
+        const channelRead = personal ? personReadFloor(channel, viewer.person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
         out.set(channel.id, threadsIn(await store.snapshot(channel.id), id => byKey.get(threadKey(channel.id, id))).map(({ root, th, replies, count, lastAt, newsAt }) => {
           const statusId = set ? statusIdOf(th, set) : '';
           const botIds = new Set(Object.keys(th?.sessions ?? {}));
@@ -912,7 +913,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           let mentionAt = 0;
           for (const p of [root, ...replies]) {
             if (p.author?.kind === 'bot') { botIds.delete(p.author.botId); botIds.add(p.author.botId); }
-            if (p.mentions?.includes(YOU) && !owner.self(p, channel)) mentionAt = Math.max(mentionAt, p.at);
+            if (p.mentions?.includes(viewer.mentionKey) && !viewer.self(p, channel)) mentionAt = Math.max(mentionAt, p.at);
             if (p.notice?.kind === 'callStarted' && !p.callEnd) openCalls.add(p.notice.call);
             if (p.notice?.kind === 'callEnded') openCalls.delete(p.notice.call);
           }
@@ -920,7 +921,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
             channelId: channel.id, threadId: root.id, title: th?.title || autoTitle(root, titleBots),
             status: (set ? statusId === ARCHIVE_STATUS ? ARCHIVE_STATUS : set.find((s) => s.id === statusId)?.name : th?.status) || null,
             createdAt: root.at, activityAt: lastAt, newsAt: newsAt || null, count, botIds: [...botIds], mentionAt: mentionAt || null,
-            readAt: Math.max(channelRead, th?.readAt ?? 0), cwd: th?.initialCwd || null,
+            readAt: Math.max(channelRead, (personal ? personal.threads?.[threadKey(channel.id, root.id)] : th?.readAt) ?? 0), cwd: th?.initialCwd || null,
             state: th?.state, live: th?.live, sessions: th?.sessions, failed: Boolean(th?.stopped) || th?.state === 'failed', calling: openCalls.size > 0,
           };
         }));

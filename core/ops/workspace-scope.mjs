@@ -38,7 +38,8 @@ const MEMBER_WRITABLE_AREAS = new Set([
   // チャンネルの通話の合図（core/ops/call.mjs）。入れる通話は op がチャンネルの people で確かめる（第 2 段 B1-5）
   'call',
 ]);
-const MEMBER_WRITABLE_OPS = new Set(['context.refresh', 'context.setSessionMcp', 'browser.useProfile', 'computer.stop']);
+// rows.read: 動くのはその人のスレッドの既読だけ（channels.markRead と同じ。ホストに 1 つのチャットの既読は core/rows/place.mjs が動かさない）
+const MEMBER_WRITABLE_OPS = new Set(['context.refresh', 'context.setSessionMcp', 'browser.useProfile', 'computer.stop', 'rows.read']);
 
 /** PC 全体の設定を変える書く操作か（読むだけ・会話とワークスペース内の操作は false） */
 export function isHostWideWriteOp(op) {

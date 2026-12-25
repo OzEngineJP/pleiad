@@ -27,6 +27,7 @@ function folderOf(cwd, worktree) {
 /**
  * @param {object} o
  * @param {string|null} [o.workspaceId] どのワークスペースの行か（null は個人）。保存先へ送るのは個人の行だけ
+ * @param {string|null} [o.uid] ホストの持ち主でない人が見る置き場なら、その人。チャットの既読はホストに 1 つなので、その人は動かせない
  * @param {() => string} o.hostId この PC のホスト ID（変わったら、端末は読み直しになる）
  * @param {() => Promise<object[]>} o.sessions 会話の一覧の行（core/session-list.mjs）
  * @param {(channelIds: Set<string>|null) => Promise<Map<string, object[]>>} o.threads チャンネルごとのスレッド（core/channels/service.mjs の threadRows）
@@ -36,7 +37,7 @@ function folderOf(cwd, worktree) {
  * @param {(title: string) => string} o.mask 秘密の値を伏せる
  * @param {(error: unknown) => void} o.onError
  */
-export function createHostPlace({ workspaceId = null, hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
+export function createHostPlace({ workspaceId = null, uid = null, hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
   let epoch, current = null, rows = new Map(), log = [], seq = 0;
   let dirty = true, dirtyChannels = null;   // dirtyChannels: 読み直すチャンネル。null は全部
   const threadsOf = new Map();
@@ -135,14 +136,16 @@ export function createHostPlace({ workspaceId = null, hostId, sessions, threads,
     gather();
   }
 
+  /** スレッドが変わった。channelId を省けば全部のチャンネル */
+  function touchThreads(channelId = null) {
+    if (channelId === null) dirtyChannels = null; else dirtyChannels?.add(channelId);
+    touch();
+  }
+
   return {
     /** 会話か、動き（ターン・人の待ち）が変わった */
     touch,
-    /** スレッドが変わった。channelId を省けば全部のチャンネル */
-    touchThreads(channelId = null) {
-      if (channelId === null) dirtyChannels = null; else dirtyChannels?.add(channelId);
-      touch();
-    },
+    touchThreads,
 
     async list(viewer, { cursor, limit }) {
       await fresh();
@@ -171,7 +174,11 @@ export function createHostPlace({ workspaceId = null, hostId, sessions, threads,
       for (const { hostId: of, id, readAt } of reads) {
         const row = of === current && rows.get(id);
         if (!row || row.readAt >= readAt) continue;
-        await (row.kind === 'chat' ? readChat(id, readAt) : readThread(row.channelId, id, readAt));
+        if (row.kind === 'thread') {
+          await readThread(row.channelId, id, readAt);
+          touchThreads(row.channelId);
+        }
+        else if (!uid) await readChat(id, readAt);
       }
     },
 

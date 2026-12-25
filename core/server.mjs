@@ -78,7 +78,7 @@ import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   createVoiceScreens, browserChatVisible, browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
-  STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
+  CLAIMED_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { watchWsBacklog } from './ws-backlog.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
@@ -211,6 +211,7 @@ import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.m
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
+import { createRowViews } from './rows/views.mjs';
 import { createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
 import { runningProjection, waitingProjection } from '../web/work-status.mjs';
@@ -315,24 +316,31 @@ const secretStream = createStreamMasker(secretMasker, { ordered: ev => streamEve
 /** 外で作った会話を、エージェントごとに何件まで行にするか。画面の一覧が初めに頼む件数（web/session-list-sync.mjs の EXTERNAL_PAGE）と同じ */
 const EXTERNAL_ROWS = 20;
 let rowsWork = runningProjection(null);   // 走っている会話と、裏の作業を待つ会話（broadcastRunning が更新する）
-const hostPlace = createHostPlace({
+const rowPlace = ({ workspaceId = null, uid = null, visible } = {}) => createHostPlace({
+  workspaceId, uid,
   hostId: () => ownHostIdNow(),
-  sessions: () => sessionList({ workspaceId: null, track: false, externalLimit: EXTERNAL_ROWS, externalWait: false }),
-  threads: async channelIds => await botHost?.opsDeps().channels.threadRows(channelIds) ?? new Map(),
+  sessions: () => sessionList({ workspaceId, track: false, externalLimit: EXTERNAL_ROWS, externalWait: false }),
+  threads: async channelIds => await botHost?.opsDeps().channels.threadRows(channelIds, { visible, uid }) ?? new Map(),
   activity: () => ({ runningIds: rowsWork.running, bgWaiting: rowsWork.behind,
     waitingIds: waitingProjection([...runtime.waiting.values()].map(w => w.payload), inbox.waits().items, todoWaitItems).waiting }),
   readChat: (sessionId, at) => markReads([[sessionId, at]]),
-  readThread: (channelId, threadId, at) => botHost.opsDeps().channels.markRead({ channelId, threadId, at }),
+  readThread: (channelId, threadId, at) => botHost.opsDeps().channels.markRead({ channelId, threadId, at, ...(uid ? { uid } : {}) }),
   mask: title => secretMasker.text(title),
   onError: error => console.error('  rows:', error?.code ?? error?.name),
 });
+/** この PC の持ち主の、個人の行。保存先へ送るのもここから */
+const hostPlace = rowPlace();
+/** つながっている画面が、このホストに直接聞く行（core/ops/rows.mjs） */
+const rowViews = createRowViews({ hostId: () => ownHostIdNow(), open: who => (who.workspaceId === null && !who.uid ? hostPlace : rowPlace(who)) });
+function touchRows() { hostPlace.touch(); rowViews.touch(); }
+function touchThreadRows(channelId) { hostPlace.touchThreads(channelId); rowViews.touchThreads(channelId); }
 /** 一覧の行が変わりうる出来事 */
 function rowsObserve(event) {
   // 書きかけの投稿の更新（作業中は続けて来る）では、行は変わらない
   if (event.type === 'channelPost' && event.op === 'edit' && event.post?.state === 'working') return;
-  if (['channelPost', 'channelThread', 'channelRead'].includes(event.type)) hostPlace.touchThreads(event.channelId);
-  else if (['channelsChanged', 'botsChanged'].includes(event.type)) hostPlace.touchThreads();
-  else if (['sessionsChanged', 'notificationsChanged'].includes(event.type)) hostPlace.touch();
+  if (['channelPost', 'channelThread', 'channelRead'].includes(event.type)) touchThreadRows(event.channelId);
+  else if (['channelsChanged', 'botsChanged'].includes(event.type)) touchThreadRows();
+  else if (['sessionsChanged', 'notificationsChanged'].includes(event.type)) touchRows();
 }
 
 // 保存（DB への書き込み）の失敗は例外として返る。待たずに呼んで受けていない箇所が残っていると、Node の既定
@@ -1072,7 +1080,7 @@ function refreshSecretMask() {
   maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
     secretMasker.set(values);
     waitingInputs = new WeakMap();
-    hostPlace.touch();
+    touchRows();
   }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
 }
@@ -4789,7 +4797,7 @@ const LIST_FIELDS = new Set([
 store.onSessionSaved((id, meta, patch) => {
   if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) {
     sessionView.saved(id, meta);
-    hostPlace.touch();
+    touchRows();
   }
 });
 
@@ -10411,7 +10419,7 @@ function waitingChanged(resolutions = []) {
   waitingRevision += 1;
   const snapshot = structuredClone(waitingSnapshot(resolutions));
   blockingWaiting = new Set(snapshot.cards.filter(card => card.blocking).map(card => card.id));
-  hostPlace.touch();
+  touchRows();
   for (const ws of runtime.sockets) deliverWaiting(ws, snapshot);
 }
 
@@ -10637,7 +10645,7 @@ async function broadcastRunning({ poll = false } = {}) {
   if (poll && body === runningSent) return;
   runningSent = body;
   rowsWork = runningProjection(work);
-  hostPlace.touch();
+  touchRows();
   emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
 }
 
@@ -12475,7 +12483,7 @@ function makeBotHost() {
       }));
     },
     // オーナー以外の人の既読（第 2 段 A4）。その人宛ての通知の行だけ既読にする（channelRead はオーナーの既読なので出さない）
-    personRead: read => void inboxSources.personRead(read),
+    personRead: read => { touchThreadRows(read.channelId); void inboxSources.personRead(read); },
     // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。同意の無い PC では空を返す（人の @ は解かない）。
     // 同意は動いている間に変わるので、呼ぶたびに見る
     listPeople: async channel => (sharedHostOn() ? channelDirectoryNames(channel?.workspaceId) : []),
@@ -15439,6 +15447,7 @@ wss.on("connection", (ws, req) => {
   }
   ws.on("close", () => {
     detach(ws);
+    rowViews.release(ws);
     notifyPresence.clear(ws);
     // 見ていた Chrome の窓の映像は、見る端末がいなくなれば止める
     const viewer = screencastClients.get(ws);
@@ -15536,11 +15545,11 @@ wss.on("connection", (ws, req) => {
     const args = msg.args;
     // 画面の操作は、その画面のワークスペースに固定して呼ぶ（ブラウザー版はその窓の、デスクトップは選んでいる所）。
     // デスクトップは今の値をすぐ使い、起動の直後の種類の覚え直しを待つのは会話を作る op だけ
-    // 状態のグループ（statuses.*）だけは、呼び出しが渡す workspaceId に従う（scope の無い PC 同士の接続）。ブラウザー版は scope で決め、違えば断る。
+    // 状態のグループ（statuses.*）と一覧の行（rows.*）だけは、呼び出しが渡す workspaceId に従う（scope の無い PC 同士の接続）。ブラウザー版は scope で決め、違えば断る。
     // 渡さない古い版の端末は個人として扱う。どれも受け側が今選んでいるワークスペースへは書かない（resolveStatusWorkspace）
     const uiOpsScope = async (id) => {
       let workspaceId;
-      if (STATUS_WORKSPACE_OPS.has(id)) {
+      if (CLAIMED_WORKSPACE_OPS.has(id)) {
         const r = resolveStatusWorkspace({ scope: browserScope, claimed: claimedWorkspace(msg.args), local });
         if (!r.ok) throw Object.assign(new Error(t('statuses.workspaceMismatch')), { code: r.code });
         workspaceId = r.workspaceId;
@@ -16491,6 +16500,7 @@ wss.on("connection", (ws, req) => {
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate,
+            rows: rowViews.for(ws, () => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'rowsChanged', sessionId: null } })); }),
             call: { v2: calls, actor: screenActor, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
           if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);
