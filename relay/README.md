@@ -2,10 +2,11 @@
 
 端末（デスクトップ版・モバイル版）とホストの Pleiad をつなぐ中継サーバー。設計は [リモート接続と中継](../docs/specs/remote-relay.md)。
 
-- 中身は端末とホストの間で暗号化されていて、中継は読めない。照合してバイト列を流すだけ
-- ディスクに何も書かない。ホストがつなぐたびに端末一覧（トークンのハッシュ）を送り直す
+- 会話の中身は端末とホストの間で暗号化されていて、中継は読めない。照合してバイト列を流すだけ
+- 保存先（`RELAY_DATA_DIR`）を決めると、チャットとスレッドの一覧の行と、端末の一覧（トークンのハッシュ）を保存する。止まっている PC の行も、端末に題と状態を出せる。**一覧の行（題・フォルダー名・状態・日時など）は暗号化の外で受け取るので、中継を動かしている人は読める**
+- 保存先を決めなければ、ディスクに何も書かない。ホストがつなぐたびに端末の一覧を送り直す
 - スマホへの通知も同じ中継で運ぶ（通知の線 `/v1/device/notify`。docs/specs/remote-relay.md）。ホストが端末ごとの鍵で暗号化した固定長の暗号文を deviceId 宛てに流し、端末が切れている間はメモリに短く（端末あたり 16 件・最大 15 分）溜めるだけ。中身は読めない
-- 依存は `ws` だけ。`server.mjs` 1 ファイル
+- 依存は `ws` だけ。`rows/` は保存先を決めたときだけ読み込む（Node.js 22.13 以降。決めなければ 20.19 以降で動く）
 - 1 人（ホストの持ち主）の持ち物として動かす。開発者が運営し、アカウントで認可する公式の中継は （提案）
 
 ## 動かす
@@ -24,17 +25,37 @@ curl http://127.0.0.1:8080/healthz   # ok
 
 ```sh
 docker build -t pleiad-relay relay/
-docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080   -e RELAY_ENROLL_SECRET=<32 字以上のランダムな値> -e RELAY_TRUST_PROXY=1 pleiad-relay
+docker run -d --name pleiad-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
+  -e RELAY_ENROLL_SECRET=<32 字以上のランダムな値> -e RELAY_TRUST_PROXY=1 \
+  -e RELAY_DATA_DIR=/data -v pleiad-relay:/data pleiad-relay
 ```
 
 - `RELAY_TRUST_PROXY=1` は逆プロキシの後ろに置くときだけ付ける（認証に失敗した接続元の IP を `X-Forwarded-For` から読む）
-- 永続ストレージは要らない。台数は 1 台（状態をメモリに持つ）
+- `RELAY_DATA_DIR=/data` と `-v pleiad-relay:/data` は必ず一緒に付ける。ボリュームが無いと、コンテナを作り直した時に保存した一覧が消える。ホストのフォルダーを割り当てるなら、コンテナの利用者（uid 1000）が書けるようにする
+- 台数は 1 台（つながりの状態をメモリに持つ）
+
+## 保存した一覧
+
+保存先には `relay.db`（SQLite）ができる。中継を止めてから、ボリュームごと写す。
+
+```sh
+docker stop pleiad-relay
+docker run --rm -v pleiad-relay:/data -v "$PWD":/backup alpine tar czf /backup/pleiad-relay.tgz -C /data .
+docker start pleiad-relay
+```
+
+戻すときも、止めてから `/data` を空にして `tar xzf /backup/pleiad-relay.tgz -C /data` で広げる。
+
+- 行の正本はホストにある。保存先を失っても、ホストがつながれば行と持ち主の既読は送り直される。戻るまで一覧に出ないのは、止まっているホストの行だけ
+- 合計の上限は `RELAY_MAX_ROW_BYTES`（既定 50 MB）。超えたら古い行から消し、動作中と返事待ちの行は残す
+- 端末の取り消しは、ホストがつながっている時に効く。ホストが止まっている間は、その端末は最後に保存した一覧を読める。すぐに止めたいときは、保存先を消す
+- `RELAY_ENROLL_SECRET` を替えても、保存した一覧と端末の一覧は残る
 
 ## Pleiad につなぐ
 
 ホストの Pleiad の 設定 › リモート で、中継の URL（`https://relay.<自分のドメイン>`）と `RELAY_ENROLL_SECRET` の値を入れて有効にする。
 端末は「端末を追加」の QR（モバイル版）かコード（デスクトップ版の「ほかのホストにつなぐ」）でペアリングする。端末に秘密の値は要らない。
-秘密の値を知っている人は誰でもこの中継にホストを登録できる。信頼できる人にだけ渡す。
+秘密の値を知っている人は誰でもこの中継にホストを登録でき、保存先があれば一覧の行も書き換えられる（題は読めない）。信頼できる人にだけ渡す。
 
 ## ブラウザーのアップグレード認可
 
@@ -52,8 +73,12 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080   -e RELAY_ENROLL_
 
 ## 版を上げるとき
 
+設定を変えずに新しい版へ上げると、保存先の無い今までどおりの中継として動く。一覧の行の口は「保存先が無い」（501）と答え、空の一覧は返さない。起動のログの `rows` で、保存先が有効かが分かる。
+
 スマホへの通知（2026-10-03）は、この中継を新しい版にデプロイし直すまで届かない（古い中継は `/v1/device/notify` を 404 で断る）。会話・ペアリングは古い中継のままでも今までどおり使える。ホスト・アプリ・中継はどの順で新しくしてもよい（古い中継は知らない制御メッセージを無視し、古いホストには端末が通知鍵を登録しない）。
 
 ## 試験
 
-リポジトリの根で `npm test -- relay`（`tests/unit/relay.mjs`）。
+リポジトリの根で `npm test -- relay`（`tests/unit/relay.mjs`）と `npm test -- relay-rows`。
+
+一覧の行の口の決まりは [`rows/contract.mjs`](rows/contract.mjs)、どの置き場にも流す共通の試験は [`rows/conformance.mjs`](rows/conformance.mjs) にある。ほかの置き場の実装は、`npm pack ./relay/rows` で作ったパッケージ（`@pleiad/rows`）を入れて同じ試験を流す。

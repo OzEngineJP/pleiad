@@ -2,13 +2,16 @@
 //
 // 端末とホストの WebSocket を照合してつなぎ、バイト列を右から左へ流すだけ。
 // 中身は端末とホストの間の Noise で暗号化されていて、ここでは読めない（読もうともしない）。
-// ディスクには何も書かない。照合の表はメモリだけで、ホストが制御用の接続のたびに sync で送り直す。
+// 保存先（RELAY_DATA_DIR）を決めたときだけ、一覧の行と端末のトークンのハッシュを SQLite に残す（rows/）。
+// 決めなければディスクには何も書かず、照合の表はメモリだけで、ホストが制御用の接続のたびに sync で送り直す。
 //
 //   RELAY_ENROLL_SECRET=<32 字以上の乱数> node server.mjs
 //
-// 依存は ws だけ。1 ファイルで完結させる（Dockerfile はこのファイルだけを入れる）。
+// 依存は ws だけ。rows/ は保存先を決めたときだけ読み込む（このファイルだけでも、保存先の無い中継として動く）。
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -37,6 +40,8 @@ export const DEFAULTS = Object.freeze({
   maxBufferBytes: 8 * 1024 * 1024,
   pairingTtlMs: 5 * 60 * 1000,
   logLevel: 'info',
+  dataDir: '',
+  maxRowBytes: 50 * 1024 * 1024,
   // 以下は環境変数では変えない（§5.3 の決まり）。試験で短くするためだけに開けてある
   acceptTimeoutMs: 10_000,
   pingIntervalMs: 30_000,
@@ -94,7 +99,17 @@ export function configFromEnv(env = process.env) {
     maxBufferBytes: int('RELAY_MAX_BUFFER_BYTES', DEFAULTS.maxBufferBytes),
     pairingTtlMs: int('RELAY_PAIRING_TTL_MS', DEFAULTS.pairingTtlMs),
     logLevel: level,
+    dataDir: env.RELAY_DATA_DIR || DEFAULTS.dataDir,
+    maxRowBytes: int('RELAY_MAX_ROW_BYTES', DEFAULTS.maxRowBytes),
   };
+}
+
+/** 保存先を開く（createRelay の opts.rows に渡す）。開けなければ投げる（起動しない）。 */
+export async function openRows({ dataDir, maxRowBytes = DEFAULTS.maxRowBytes }) {
+  const [{ openRowStore, OWNER }, { createRowsHttp }, { RowError }] =
+    await Promise.all([import('./rows/sqlite.mjs'), import('./rows/http.mjs'), import('./rows/contract.mjs')]);
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  return { store: openRowStore({ file: path.join(dataDir, 'relay.db'), capBytes: maxRowBytes }), createRowsHttp, RowError, OWNER };
 }
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest();
@@ -162,6 +177,11 @@ export function createRelay(opts = {}) {
   const short = (hostId) => hostId?.slice(0, 8);
   // 認可の差し込み（§5.7）。無ければ今までどおりの照合だけを行う
   const authz = o.authz || null;
+  // 一覧の行（rows/contract.mjs）。資格は自前の中継の照合だけなので、差し込みとは組み合わせない
+  if (o.rows && authz) throw new Error('RELAY_DATA_DIR と認可の差し込みは一緒に使えない');
+  const store = o.rows?.store;
+  const rows = o.rows ? rowsHttp(o.rows) : null;
+  let closing = false;
 
   /** 差し込みへ出来事を知らせる。待たない。例外はログに残すだけ。 */
   function emit(e) {
@@ -206,6 +226,12 @@ export function createRelay(opts = {}) {
     if (path === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(req.method === 'HEAD' ? undefined : 'ok');
+    }
+    if (path?.startsWith('/v1/rows/')) {
+      if (rows) return void rows.handle(req, res);
+      // 保存先が無い。空の一覧に見せず、無いことをはっきり返す
+      res.writeHead(501, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
+      return res.end('{"error":"NO_STORAGE"}');
     }
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('not found');
@@ -267,6 +293,61 @@ export function createRelay(opts = {}) {
     recordFailure(ws.ip);
     log('info', 'auth-failed', { path: ws.route, reason });
     closeWs(ws, code, reason);
+  }
+
+  // ── 一覧の行（rows/） ─────────────────────────────────────────
+
+  function rowsHttp({ createRowsHttp, RowError, OWNER }) {
+    const refuse = (req, reason) => {
+      recordFailure(clientIp(req));
+      log('info', 'auth-failed', { path: req.url.split('?')[0], reason });
+      throw new RowError('UNAUTHORIZED');
+    };
+    const guard = (req) => { if (blocked(clientIp(req))) throw new RowError('LIMIT'); };
+    return createRowsHttp({
+      place: store,
+      // ホスト: /v1/host と同じヘッダー
+      scopeOf(req) {
+        guard(req);
+        const secret = bearer(req.headers.authorization);
+        if (!secret || !sameHash(sha256(Buffer.from(secret, 'utf8')), secretHash)) refuse(req, 'enroll secret');
+        const hostId = hostIdOf(req.headers['x-pleiad-host']);
+        if (!hostId) throw new RowError('INVALID', 'host id');
+        return { workspaceId: null, ownerUid: OWNER, hostId };
+      },
+      // 端末: /v1/device と同じヘッダー。何台ものホストを 1 回で読むときは、3 つのヘッダーに同じ順でカンマ区切りに並べる。
+      // 読めるのはトークンの合ったホストの行だけ。1 つも合わなければ断る
+      viewerOf(req) {
+        guard(req);
+        const split = (value) => (typeof value === 'string' ? value.split(',').map((v) => v.trim()) : []);
+        const hostIds = split(req.headers['x-pleiad-host']).map(hostIdOf);
+        const deviceIds = split(req.headers['x-pleiad-device']);
+        const tokens = split(bearer(req.headers.authorization));
+        const readable = hostIds.filter((hostId, i) => {
+          const raw = secret32(tokens[i]);
+          if (!hostId || !raw || !deviceIds[i]) return false;
+          const h = hosts.get(hostId);
+          const hash = h?.synced ? h.devices.get(deviceIds[i]) : store.deviceHash(hostId, deviceIds[i]);
+          return hash && sameHash(sha256(raw), hash);
+        });
+        if (!readable.length) refuse(req, 'device token');
+        return { uid: OWNER, hostIds: [...new Set(readable)] };
+      },
+      hostsOf: ({ hostIds }) => hostIds.map((hostId) => ({ hostId, online: hosts.has(hostId), seenAt: store.seenAt(hostId) })),
+      onError: (err) => log('error', 'rows', { error: err?.code ?? err?.name }),   // 文には題が入りうる
+    });
+  }
+
+  /** 保存の失敗（ディスクの空きが無いなど）で、中継まで止めない。 */
+  function save(write) {
+    try { write(); } catch (err) { log('error', 'rows', { error: err?.code ?? err?.name }); }
+  }
+
+  /** ホストがつながった・切れたことを残し、読んでいる端末へ知らせる。 */
+  function hostSeen(hostId) {
+    if (!rows || closing) return;
+    save(() => store.hostSeen(hostId, Date.now()));
+    void rows.hostChanged(hostId);
   }
 
   // ── 入口 ────────────────────────────────────────────────────
@@ -483,6 +564,7 @@ export function createRelay(opts = {}) {
     }
     log('info', 'host-open', { host: short(hostId), replaced: Boolean(old) });
     emit({ type: 'host-open', hostId, tags: h.tags });
+    hostSeen(hostId);
 
     ws.on('message', (data, isBinary) => onControlMessage(h, data, isBinary));
     for (const [data, isBinary] of grant?.pending ?? []) onControlMessage(h, data, isBinary);
@@ -491,6 +573,7 @@ export function createRelay(opts = {}) {
       if (hosts.get(hostId) !== h) return;   // 置き換わった古い方
       hosts.delete(hostId);
       emit({ type: 'host-close', hostId, tags: h.tags });
+      hostSeen(hostId);
       closePending(hostId, CLOSE.NOT_FOUND, 'host offline');
     });
   }
@@ -518,7 +601,7 @@ export function createRelay(opts = {}) {
         h.devices = next;
         h.synced = true;
         log('debug', 'sync', { host: short(h.id), devices: next.size });
-        return cutRevoked(h);
+        return devicesChanged(h);
       }
       case 'allow': {
         const hash = hashOf(msg.tokenHash);
@@ -527,14 +610,14 @@ export function createRelay(opts = {}) {
           return log('warn', 'device-limit', { host: short(h.id), device: msg.id });
         }
         h.devices.set(msg.id, hash);
-        return cutRevoked(h);   // トークンを差し替えたら古いトークンの接続を切る
+        return devicesChanged(h);   // トークンを差し替えたら古いトークンの接続を切る
       }
       case 'revoke': {
         if (typeof msg.id !== 'string') return closeWs(h.ws, CLOSE.BAD_REQUEST, 'revoke');
         h.devices.delete(msg.id);
         log('info', 'revoke', { host: short(h.id), device: msg.id });
         emit({ type: 'device-revoke', hostId: h.id, deviceId: msg.id });
-        return cutRevoked(h);
+        return devicesChanged(h);
       }
       case 'notify':
         return onNotify(h, msg);
@@ -550,6 +633,15 @@ export function createRelay(opts = {}) {
       default:
         return;   // 知らない種類は無視する（新しいホストと古い中継の組み合わせで切らない）
     }
+  }
+
+  function devicesChanged(h) {
+    if (rows) {
+      // allow・revoke は sync の前にも届く。そのときの表は一部だけなので、保存するのは sync から
+      if (h.synced) save(() => store.saveDevices(h.id, h.devices));
+      void rows.recheck();
+    }
+    cutRevoked(h);
   }
 
   /** 表から消えた・トークンが変わった端末の接続を切る。 */
@@ -856,11 +948,14 @@ export function createRelay(opts = {}) {
     async close() {
       clearInterval(pinger);
       clearInterval(notifyPinger);
+      for (const hostId of hosts.keys()) hostSeen(hostId);
+      closing = true;
+      rows?.close();
       for (const c of [...conns.values()]) endConn(c, CLOSE.SHUTDOWN, 'shutdown');
       for (const ws of wss.clients) closeWs(ws, CLOSE.SHUTDOWN, 'shutdown');
       try { await authz?.close?.(); } catch (err) { log('warn', 'authz-close', { error: String(err?.message ?? err) }); }
       return new Promise((resolve) => {
-        server.close(() => resolve());
+        server.close(() => { store?.close(); resolve(); });
         setTimeout(() => { for (const ws of wss.clients) ws.terminate(); server.closeAllConnections?.(); }, 200).unref();
       });
     },
@@ -881,9 +976,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const authzLog = (level, event, fields = {}) => process.stdout.write(JSON.stringify({ t: new Date().toISOString(), level, event, ...fields }) + '\n');
       cfg.authz = await mod.createAuthz({ log: authzLog, env: process.env });
     }
+    if (cfg.dataDir) cfg.rows = await openRows(cfg);
     const relay = createRelay(cfg);
     const addr = await relay.listen(cfg.port);
-    console.log(JSON.stringify({ t: new Date().toISOString(), level: 'info', event: 'listening', port: addr.port }));
+    console.log(JSON.stringify({ t: new Date().toISOString(), level: 'info', event: 'listening', port: addr.port, rows: Boolean(cfg.rows) }));
     const stop = () => relay.close().then(() => process.exit(0));
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
