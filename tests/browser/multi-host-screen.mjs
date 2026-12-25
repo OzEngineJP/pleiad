@@ -7,6 +7,8 @@
 // 「印が残ったまま通った」で落ちるので、その PR で印を外す。
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { callParent, delegateChild, waitChildDone } from '../lib/child-modal-rig.mjs';
 import { chromium } from 'playwright-core';
@@ -173,7 +175,12 @@ try {
     await check(remoteRow(remoteSeed.sessionId), 'ほかのホストの行');
     await page.locator('#q').fill('shared');
     const found = page.locator('#groups .row.res').filter({ has: page.locator('.row-host') });
-    await until(async () => await found.count() >= 2, '両方のホストの検索結果');
+    // 幅を測ると名前を差し替えるので、その前に、両方のホストの行に出た名前を確かめる
+    for (const [title, name, host] of [['local shared id', os.hostname(), fixture.local], ['remote-1 shared id', fixture.remote.name, fixture.remote]]) {
+      const place = found.filter({ hasText: title }).locator('.row-place');
+      await place.waitFor(WAIT);
+      assert.equal(await place.textContent(), `${name} / ${path.basename(host.cwd)}`, `${title} の検索結果の場所`);
+    }
     await check(found.first(), '検索の結果');
     await page.setViewportSize({ width: 390, height: 860 });
     if (!await found.first().isVisible()) await page.locator('#openSidebar').click(WAIT);
