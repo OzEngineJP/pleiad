@@ -5,15 +5,21 @@
 //   2. 1 つのトランザクションで移し、読み戻して確かめる（違えば失敗）
 //   3. 成功してから data-schema.json を新しい番号にする
 // 失敗したら番号は元のまま（移した内容は取り消される）。全部同期で動く。起動の途中の 1 回きりで、その間に別の書き込みは無い。
+// 控えは最新の 1 つだけ残し、変換の走らなかった起動の後に古いものを消す（pruneSchemaBackups）。
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { assertNotGuarded } from './test-guard.mjs';
 import { dbPath, checkDb, loadSqlite, transaction } from './db.mjs';
+import { acquireDataLock } from './data-lock.mjs';
 
 const exists = file => { try { fs.accessSync(file); return true; } catch { return false; } };
 const stamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+/** 下の mergeThreadTodos が作る控えの名前: backup-schema<元の番号>-<stamp>[-<連番 2 以上>] */
+const BACKUP_NAME = /^backup-schema([1-9]\d*)-(\d{8}-\d{6})(?:-([2-9]|[1-9]\d+))?$/;
+/** このプロセスで形の変換を走らせた置き場。その起動では控えを消さない */
+const migratedDirs = new Set();
 
 /** data-schema.json を 1 回で置き換える（一時ファイルへ書いてから rename） */
 export function writeSchemaFile(dir, schema) {
@@ -54,6 +60,7 @@ function mergeThreadTodos(dir, { now = new Date(), afterTodosMerge, from, to, ki
   assertNotGuarded(dir, 'merge thread to-dos in');
   const reason = checkDb(dbPath(dir));
   if (reason) throw new Error(`pleiad.db: ${reason}`);
+  migratedDirs.add(path.resolve(dir));
   let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
   for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
   fs.mkdirSync(backup, { recursive: true });
@@ -111,4 +118,31 @@ function mergeThreadTodos(dir, { now = new Date(), afterTodosMerge, from, to, ki
     writeSchemaFile(dir, to);
     return { backup, counts: {} };
   } finally { db.close(); }
+}
+
+/**
+ * 更新前の控えを、最新の 1 つ（名前の日時。同じ日時なら元の番号、次に連番が大きい方）を残して消す。
+ * 呼ぶのは、今の版の形で開けて起動し終えた後だけ（core/server.mjs）。このプロセスで変換を走らせた置き場は何も消さない（次の起動で消す）。
+ * 消すのは dir の直下の、名前の形に完全に一致する本物のフォルダーだけ（リンク・ジャンクションは数えず、消さない）。
+ * 消せない物があっても残りは消し、failed に返す。options.remove はテストが失敗を差し込むためのもの
+ */
+export async function pruneSchemaBackups(dir, { remove = target => fs.promises.rm(target, { recursive: true, force: true }) } = {}) {
+  assertNotGuarded(dir, 'delete old backups in');
+  const removed = [], failed = [];
+  if (migratedDirs.has(path.resolve(dir))) return { removed, failed };
+  const unlock = acquireDataLock(dir);
+  try {
+    const old = (await fs.promises.readdir(dir, { withFileTypes: true }))
+      .flatMap(entry => {
+        const match = entry.isDirectory() && BACKUP_NAME.exec(entry.name);
+        return match ? [{ name: entry.name, from: Number(match[1]), at: match[2], n: Number(match[3] ?? 1) }] : [];
+      })
+      .sort((a, b) => a.at.localeCompare(b.at) || a.from - b.from || a.n - b.n)
+      .slice(0, -1);
+    for (const { name } of old) {
+      try { await remove(path.join(dir, name)); removed.push(name); }
+      catch (error) { failed.push({ name, error }); }
+    }
+    return { removed, failed };
+  } finally { unlock(); }
 }
