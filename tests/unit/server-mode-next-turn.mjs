@@ -13,8 +13,6 @@ import { open } from '../lib/ws-client.mjs';
 export const name = 'server-mode-next-turn';
 export const title = '途中切り替えに対応しないエージェントの承認モード: 走っている間の変更は次のターンへの予約になる';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-mode-next-')));
   const dataDir = path.join(scratch, 'data');
@@ -27,24 +25,23 @@ export default async function (t) {
     // ---- 走っているターンの間: 予約になり、会話の mode は変わらない
     const turn = await c.runTurn({ prompt: 'control-info', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 30_000 });
     const id = turn.sessionId;
+    // running は全会話の一覧。前のターンが終わった通知では先へ進まない。
+    const running = (e) => e.type === 'running' && e.turns.some(turn => turn.sessionId === id);
+    const ended = (e) => e.type === 'turnEnd' && e.sessionId === id;
     const from = c.mark();
-    const slow = c.runTurn({ prompt: 'slow', sessionId: id }, { ms: 30_000 });
-    await c.waitFor((e) => e.type === 'running' || (e.type === 'session' && e.sessionId === id), { from, ms: 15_000 }).catch(() => null);
-    await sleep(300);
+    await c.cmd('runTurn', { prompt: 'slow', sessionId: id }, { ms: 15_000 });
+    await c.waitFor(running, { from, ms: 15_000 });
 
-    const changed = c.cmd('setMode', { sessionId: id, mode: 'auto' });
+    const reply = await c.cmd('setMode', { sessionId: id, mode: 'auto' });
     const nextEv = await c.waitFor((e) => e.type === 'nextSettings' && e.sessionId === id && e.nextSettings?.mode === 'auto', { from, ms: 15_000 });
-    const reply = await changed;
     t.ok('setMode は live:false で返る', reply?.live === false, JSON.stringify(reply));
     t.ok('次のターンへの予約（nextSettings.mode）が届く', nextEv.nextSettings.mode === 'auto');
-    await sleep(300);
     const mid = await session(id);
     t.ok('走っている間は会話の mode は前のまま（チップの値だけ先に変えない）', mid?.mode === 'default', JSON.stringify(mid?.mode));
 
     // ---- 次のターンで予約が使われ、会話の mode になる
     await c.cmd('abort', { sessionId: id });
-    await slow.catch(() => {});
-    await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === id, { from, ms: 15_000 }).catch(() => null);
+    await c.waitFor(ended, { from, ms: 15_000 });
     const queued = await session(id);
     t.ok('止めたあとも予約は残る（次のターンへ持ち越す）', queued?.nextSettings?.mode === 'auto', JSON.stringify(queued?.nextSettings));
 
@@ -58,25 +55,21 @@ export default async function (t) {
 
     // ---- 走っていなければ今までどおり会話の mode を替える
     const idle = await c.cmd('setMode', { sessionId: id, mode: 'plan' });
-    await sleep(300);
     const idleNow = await session(id);
     t.ok('走っていない変更は予約にならず、そのまま会話の mode になる', idle?.live === false && idleNow?.mode === 'plan' && !idleNow?.nextSettings, JSON.stringify({ reply: idle, mode: idleNow?.mode }));
 
     // ---- モデルも同じ（liveModel が対応でなければ予約。画面のモデル切り替えは setTurnSettings だが、
     //      AI・CLI の sessions.setModel が走っている最中に来ても、見た目だけ先に変えない）
     const modelFrom = c.mark();
-    const slow2 = c.runTurn({ prompt: 'slow', sessionId: id }, { ms: 30_000 });
-    await c.waitFor((e) => e.type === 'running' && e.sessionId === id, { from: modelFrom, ms: 15_000 }).catch(() => null);
-    await sleep(300);
-    const modelChanged = c.cmd('setModel', { sessionId: id, model: 'smart' });
-    const modelNext = await c.waitFor((e) => e.type === 'nextSettings' && e.sessionId === id && e.nextSettings?.model === 'smart', { from: modelFrom, ms: 15_000 }).catch(() => null);
-    const modelReply = await modelChanged;
+    await c.cmd('runTurn', { prompt: 'slow', sessionId: id }, { ms: 15_000 });
+    await c.waitFor(running, { from: modelFrom, ms: 15_000 });
+    const modelReply = await c.cmd('setModel', { sessionId: id, model: 'smart' });
+    const modelNext = await c.waitFor((e) => e.type === 'nextSettings' && e.sessionId === id && e.nextSettings?.model === 'smart', { from: modelFrom, ms: 15_000 });
     t.ok('モデルも live:false で返り、次のターンへの予約になる', modelReply?.live === false && modelNext?.nextSettings?.model === 'smart', JSON.stringify({ reply: modelReply, next: modelNext?.nextSettings }));
-    await sleep(300);
     const midModel = await session(id);
     t.ok('走っている間は会話の model も前のまま', (midModel?.model ?? '') === '', JSON.stringify(midModel?.model));
     await c.cmd('abort', { sessionId: id });
-    await slow2.catch(() => {});
+    await c.waitFor(ended, { from: modelFrom, ms: 15_000 });
     await c.runTurn({ prompt: 'control-info', sessionId: id }, { ms: 30_000 });
     const doneModel = await session(id);
     t.ok('次のターンでモデルの予約も使われて消える', doneModel?.model === 'smart' && !doneModel?.nextSettings?.model, JSON.stringify({ model: doneModel?.model, nextSettings: doneModel?.nextSettings }));

@@ -35,7 +35,7 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 
 ## Plus への通知
 
-β と正式版の公開後に Plus へ通知する。Plus 側で受信対象の最新版を選ぶため、古いタグの再実行で版を戻さない。通知に失敗した場合は Plus の毎時の処理も確認する。α は対象外。
+正式版の公開後に Plus へ通知する。Plus 側で受信対象の最新版を選ぶため、古いタグの再実行で版を戻さない。通知に失敗した場合は Plus の毎時の処理も確認する。Plus が配るのは正式版だけなので、β と α では通知しない（Plus が β も配る設定にしたら、毎時の処理が拾う）。
 通知用の `PLUS_ACTIONS_TOKEN` は `OzEngineJP/pleiad-plus` の Actions 読み書きだけに絞る。更新時は配布用の Environment `release` と共通パッケージ同期用の Repository secret の両方を替える。値をログに残さない。
 
 ## 適用とデータ保護

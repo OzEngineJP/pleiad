@@ -63,6 +63,5 @@ export async function searchAcrossHosts({ hosts, search, input, limit = SIDEBAR_
     total: view.total,
     partial: view.partial,
     unreached: view.unreached,
-    hostNames: Object.fromEntries(hosts.map((host) => [host.id, host.name])),
   };
 }

@@ -66,7 +66,6 @@ export default async function (t) {
   t.ok('委譲の子は、子のホストの行として出て、依頼元の会話の id を持つ', result.sessions.find((r) => r.sessionId === 'kid')?.hostId === CHILD &&result.sessions.find((r) => r.sessionId === 'kid')?.parentSessionId === 'a');
   t.ok('届かなかったホストは理由の状態つきで返る', JSON.stringify(result.unreached.map((u) => [u.hostId, u.state])) === JSON.stringify([[CLOUD, 'cloud-stopped'], [LOCKED, 'no-access']]), JSON.stringify(result.unreached));
   t.ok('届かなかったホストがあっても partial にしない（回り続けない）', result.partial === false);
-  t.ok('ホスト名の対応を返す', result.hostNames[MAC] === 'Mac' && result.hostNames[OWN] === 'この PC');
 
   // 1 ホストが失敗しても、ほかのホストの結果は出す
   const flaky = await searchAcrossHosts({
