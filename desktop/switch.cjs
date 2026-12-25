@@ -29,6 +29,7 @@
 // それでも断られる理由（再開できない会話・承認待ち・委譲・裏のジョブなど）は、解けるまで旧サーバーのまま waiting で待ち、やり直す。
 const path = require('node:path');
 const { run } = require('./process.cjs');
+const { serverArgs } = require('./server-process.cjs');
 const { legacyBootEnv } = require('../core/legacy-names.mjs');
 const { withDataDir } = require('../core/paths.cjs');
 
@@ -349,7 +350,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     const env2 = boot.serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: boot.serverLogFile(runtime.root),
       port: ready.port, token: ready.token, systemLocale, execPath, resourcesPath, stableCliEnv: runtimeLib().stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }),
       queuedResumeVersion: typeof queuedResumeVersion === 'function' ? queuedResumeVersion() : queuedResumeVersion });
-    return boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 });
+    return boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: serverArgs({ appDir: runtime.appDir, logFile: boot.serverLogFile(runtime.root), cwd }), cwd, env: env2 });
   };
 
   async function start(runtime, mode, { useEarly = false } = {}) {

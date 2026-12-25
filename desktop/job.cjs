@@ -27,6 +27,7 @@ function api(koffi) {
     GetCurrentProcess: k32.func('void* __stdcall GetCurrentProcess()'),
     QueryInformationJobObject: k32.func('int __stdcall QueryInformationJobObject(void* job, int cls, void* buf, uint32 len, _Out_ uint32* ret)'),
     CreateProcessW: k32.func('int __stdcall CreateProcessW(const char16_t* app, char16_t* cmd, void* pa, void* ta, int inherit, uint32 flags, void* env, const char16_t* cwd, _Inout_ PleiadJobStartupInfoW* si, _Out_ PleiadJobProcessInformation* pi)'),
+    GetExitCodeProcess: k32.func('int __stdcall GetExitCodeProcess(void* process, _Out_ uint32* code)'),
     CloseHandle: k32.func('int __stdcall CloseHandle(void* h)'),
     GetLastError: k32.func('uint32 __stdcall GetLastError()'),
     STARTUPINFOW, PROCESS_INFORMATION,
@@ -107,11 +108,25 @@ function environmentBlock(env) {
   return Buffer.from(`${text}\0`, 'utf16le');
 }
 
+/** 起こしたプロセスの終了を読む関数。走っている間は null、終わったら { code, signal: null }（ハンドルはそこで閉じる） */
+function exitReader(a, handle) {
+  const STILL_ACTIVE = 259;
+  let exit = null;
+  return () => {
+    if (exit) return exit;
+    const out = [0];
+    if (!a.GetExitCodeProcess(handle, out) || out[0] === STILL_ACTIVE) return null;
+    a.CloseHandle(handle);
+    return (exit = { code: out[0], signal: null });
+  };
+}
+
 /**
  * CREATE_BREAKAWAY_FROM_JOB 付きで起こす（親が KILL_ON_JOB_CLOSE と BREAKAWAY_OK の Job に入っているとき）。
- * 標準入出力は渡さない（detached・windowsHide と同じ形）。戻り値 { pid }。失敗は Error（code: 'CREATE_PROCESS_FAILED'、winError に GetLastError）
+ * 標準入出力は渡さない（detached・windowsHide と同じ形）。戻り値 { pid }（watchExit なら終了を読む exit() も）。
+ * 失敗は Error（code: 'CREATE_PROCESS_FAILED'、winError に GetLastError）
  */
-function launchBreakaway({ exe, args = [], env, cwd = null, koffi = null, loadKoffi = () => require('koffi') }) {
+function launchBreakaway({ exe, args = [], env, cwd = null, watchExit = false, koffi = null, loadKoffi = () => require('koffi') }) {
   const k = koffi ?? loadKoffi();
   const a = api(k);
   const si = { cb: 104, lpReserved: null, lpDesktop: null, lpTitle: null, dwX: 0, dwY: 0, dwXSize: 0, dwYSize: 0, dwXCountChars: 0, dwYCountChars: 0, dwFillAttribute: 0, dwFlags: 0, wShowWindow: 0, cbReserved2: 0, lpReserved2: null, hStdInput: null, hStdOutput: null, hStdError: null };
@@ -122,8 +137,9 @@ function launchBreakaway({ exe, args = [], env, cwd = null, koffi = null, loadKo
     const winError = a.GetLastError();
     throw Object.assign(new Error(`CreateProcessW failed (GetLastError=${winError})`), { code: 'CREATE_PROCESS_FAILED', winError });
   }
-  a.CloseHandle(pi.hProcess);
   a.CloseHandle(pi.hThread);
+  if (watchExit) return { pid: pi.dwProcessId, exit: exitReader(a, pi.hProcess) };
+  a.CloseHandle(pi.hProcess);
   return { pid: pi.dwProcessId };
 }
 

@@ -14,7 +14,7 @@ export const title = '書き込みの失敗: どの公開関数も例外を返�
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
 const SCRIPT = `
   const store = await import(process.env.STORE_URL);
-  const { openRaw, openReadOnly, dbPath, sessionTable } = await import(process.env.DB_URL);
+  const { openRaw, openReadOnly, dbPath, sessionTable, ON_DEMAND_FIELDS } = await import(process.env.DB_URL);
   const canon = value => JSON.stringify(value, (key, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v));
   await store.setMeta('a', { title: 't', completedAt: 1000, turnStartedAt: 2000, cwd: 'C:/w' });
   await store.setMeta('b', { title: 'b' });
@@ -39,7 +39,7 @@ const SCRIPT = `
     removeSession: () => store.removeSession('b'),
   };
   const snapshot = async () => canon(await store.getAll());
-  const dbState = () => { const r = openReadOnly(process.env.DIR); try { return canon(sessionTable(r).loadAll()); } finally { r.close(); } };
+  const dbState = options => { const r = openReadOnly(process.env.DIR); try { return canon(sessionTable(r).loadAll(options)); } finally { r.close(); } };
   const before = await snapshot();
   const beforeDb = dbState();
   // 別の接続が書き込みのロックを持つ
@@ -58,7 +58,7 @@ const SCRIPT = `
     const error = await op().then(() => null, e => e.message);
     succeeded[name] = error;
   }
-  console.log(JSON.stringify({ failed, dbUntouched, succeeded, same: (await snapshot()) === dbState(), after: JSON.parse(await snapshot()) }));
+  console.log(JSON.stringify({ failed, dbUntouched, succeeded, same: (await snapshot()) === dbState({ without: ON_DEMAND_FIELDS }), after: JSON.parse(await snapshot()) }));
 `;
 
 export default async function (t) {
@@ -72,7 +72,7 @@ export default async function (t) {
     }
     t.ok('失敗した間、DB の中身は 1 つも変わらない', result.dbUntouched === true);
     t.ok('ロックを手放せば、同じ呼び出しが全部通る', Object.values(result.succeeded).every(error => error === null), JSON.stringify(result.succeeded));
-    t.ok('通ったあとは、メモリの記録と DB の記録が同じ', result.same === true);
+    t.ok('通ったあとは、メモリの記録と DB の記録が同じ（使うときに読む項目を除く）', result.same === true);
     const a = result.after.a, b = result.after.b;
     t.ok('通った書き込みが反映されている（再起動に要る項目・履歴・stops・継承）', a.completedAt === 5000 && a.unsent === 'u' && a.interrupted?.reason === 'user' && a.mode === 'plan' && a.model === 'm' && a.parent === 'p'
       && a.history?.some(h => h.field === 'title') && result.after.fresh?.title === 'new' && result.after.child?.mode === 'plan' && b === undefined, JSON.stringify(a).slice(0, 300));

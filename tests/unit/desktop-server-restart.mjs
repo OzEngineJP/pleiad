@@ -58,7 +58,11 @@ export default async function (t) {
     const result = await restarter.restart();
     const launched = calls.launched[0];
     t.ok('起こし直し: 落ちたサーバーの版（runtimeKey）が実行場所に残っていれば、その版の pleiad-node.exe で core\\server.mjs を起こす', result.ok === true && calls.located[0].key === 'old-key' && calls.located[0].root === 'R'
-      && launched.nodeExe === OLD.nodeExe && launched.args.join() === path.join(OLD.appDir, 'core', 'server.mjs') && launched.mode === 'detached' && launched.cwd === 'C:\\home');
+      && launched.nodeExe === OLD.nodeExe && launched.args.at(-1) === path.join(OLD.appDir, 'core', 'server.mjs') && launched.mode === 'detached' && launched.cwd === 'C:\\home');
+    t.ok('起こし直し: 起動引数にヒープの上限と診断レポートが付き、レポートは起こす実行場所の logs へ', launched.args.some(arg => arg.startsWith('--max-old-space-size='))
+      && launched.args.includes('--report-exclude-env') && launched.args.includes(`--report-directory=${path.join(OLD.root, 'logs')}`), launched.args.join(' '));
+    t.ok('起こし直し: 落ちたサーバーの pid を記録に残す（この main が起こしていなければ、終了コードは分からないと書く）',
+      calls.logs[0] === 'the server stopped (pid 111, exit code unknown: this app process did not start it): no diagnostic report', calls.logs[0]);
     t.ok('起こし直し: 同じトークン・ポートを env に渡す（画面の URL が変わらない）', calls.envOptions.token === 'last-token' && calls.envOptions.port === 7430 && launched.env.PLEIAD_TOKEN === 'last-token' && launched.env.PLEIAD_PORT === '7430');
     t.ok('起こし直し: 戻り値は起こしたサーバーの ready', result.ready.pid === 222 && result.ready.token === 'last-token');
   }
@@ -197,12 +201,14 @@ export default async function (t) {
       t.ok('本物: サーバーを強制終了すると、つながりは bye なしで切れ（closing でも replaced でもない）、付け直せない', exits[0] !== 'closing' && exits[0] !== 'replaced'
         && await boot.reattachServer({ link, dataDir }) === false);
 
+      const logs = [];
       const restarter = createServerRestarter({ link, getReady: () => messages.filter(m => m.type === 'ready').at(-1), prepared: Promise.resolve({ root, key: 'test-1.0.0', appDir: ROOT, nodeExe: process.execPath, agentBrowserDir: null }),
-        root, dataDir, resourcesPath: ROOT, execPath: process.execPath, cwd: ROOT, env: baseEnv,
+        root, dataDir, resourcesPath: ROOT, execPath: process.execPath, cwd: ROOT, env: baseEnv, log: line => logs.push(line),
         job: () => ({ inspectJob: () => ({}), decideLaunch: () => ({ mode: 'detached', reason: 'test' }) }),
         runtimeLib: () => ({ locate: async () => null, stableCliEnv: () => ({}), activateCli: async () => {} }) });
       const result = await restarter.restart();
       if (result.ready?.pid) pids.push(result.ready.pid);
+      t.ok('本物: この main が起こしたサーバーの終了コードが記録に出る', new RegExp(`^the server stopped \\(pid ${first.pid}, (exit code \\d+|signal SIGKILL)\\): no diagnostic report$`).test(logs[0]), logs[0]);
       t.ok('本物: 起こし直すと同じトークン・同じポートで立ち、別のプロセス（古い control.json・main-link.json は新しいものに替わる）', result.ok === true && result.ready.token === ready1.token && result.ready.port === ready1.port
         && result.ready.pid !== first.pid && boot.readControl(dataDir)?.pid === result.ready.pid, JSON.stringify({ ...result, ready: undefined, error: result.error?.message }));
       t.ok('本物: 同じ包みがつながり直り、running が往復する（message の登録はそのまま）', link.connected === true && link.pid === result.ready.pid && await new Promise(resolve => {

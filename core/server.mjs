@@ -273,7 +273,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex } from "./conversations.mjs";
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -6706,7 +6706,7 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
     // 写した履歴があれば最初のターンの引き継ぎ（pendingHandoff）でも捨てるが、最初の発言を編集した分岐は履歴が空で引き継ぎが起きない。
     // 「ここから分岐」は控えを引き継ぐ（Claude の SDK の分岐は履歴をそのまま写す）
     if (beforeMessageId) {
-      const copied = (await store.get(child)).contextSession;
+      const copied = await store.getContextSession(child);
       if (copied?.delivered) await store.setSessionData(child, 'contextSession', { ...copied, delivered: null });
     }
     const parent = forkParent ?? { sessionId, atMessage: upToMessageId ?? null };
@@ -6777,7 +6777,8 @@ async function rewindWritableConversation({ sessionId, beforeMessageId, stopRunn
       if (!['sent', 'cancelled'].includes(m.status)) await outbox.action(sessionId, m.id, 'cancel').catch(() => {});
     }
     const entry = await store.get(sessionId);
-    if (entry.contextSession?.delivered) await store.setSessionData(sessionId, 'contextSession', { ...entry.contextSession, delivered: null });
+    const context = await store.getContextSession(sessionId);
+    if (context?.delivered) await store.setSessionData(sessionId, 'contextSession', { ...context, delivered: null });
     // 中断した位置・止めたものは、捨てた範囲の出来事
     await store.setMeta(sessionId, { interrupted: null });
     await store.clearStops(sessionId);
@@ -8359,7 +8360,7 @@ const opsHooks = {
     if (report && agent === 'codex') await withCodexTrust(report, cwd, { trust: args.trust === true });
     const saved = id ? await store.get(id).catch(() => ({})) : {};
     const live = id ? runtime.turns.get(id) : null;
-    const unify = live?.contextRecord?.hooks ?? saved.contextSession?.hooks ?? null;
+    const unify = live?.contextRecord?.hooks ?? (id ? (await store.getContextSession(id).catch(() => null))?.hooks : null) ?? null;
     const owner = cwd ? (await plyHooks.resolve(cwd).catch(() => null))?.owner ?? 'native' : 'native';
     // 発火を受け取れる接続: Claude（通知・コールバック）、Codex（hook/started・hook/completed）、Antigravity は Pleiad が渡した分だけ（アダプターの記録）
     // 真似て渡すエージェントのうち Pleiad の中で走らせるもの（OpenCode）は、Pleiad が渡した分だけ。
@@ -9220,12 +9221,12 @@ const opsContext = {
   setSessionMcp: (sessionId, name, removed) => contextSession.setMcp(sessionId, name, removed),
   removedMcp: async (sessionId) => {
     const live = runtime.turns.get(sessionId)?.contextRecord;
-    return (live ?? (await store.get(sessionId)).contextSession)?.policy?.removedMcp ?? [];
+    return (live ?? await store.getContextSession(sessionId))?.policy?.removedMcp ?? [];
   },
   // ---- 中身を読む（context.session・diff・scan・skills・agentMcp・nativeInstructions・findings）。WS の同じ名前のコマンドがしていた処理
   // 会話の文脈。固定された会話だけ、今のファイルと突き合わせる（ネイティブの会話では探索しない）。ほかの探索が走っている間は突き合わせを飛ばす
   session: async (sessionId, { compare = true, lock = null } = {}) => {
-    const saved = sessionId ? (await store.get(sessionId)).contextSession : null;
+    const saved = sessionId ? await store.getContextSession(sessionId) : null;
     if (!saved?.report) return null;
     let changed = null;
     if (saved.pin && compare && !lock?.busy()) {
@@ -12470,7 +12471,7 @@ function makeBotHost() {
     // 隠れた会話（夜の整理・心拍）をネイティブの会話ごと消す。消せないバックエンド・走っている会話は残して false
     deleteHidden: async id => {
       if (sessionBusy(id) || !HIDDEN_BOT_KINDS.has((await store.get(id)).bot?.kind)) return false;
-      if (!await conversation(id)) { await store.removeSession(id); return true; }
+      if (!await conversationMeta(id)) { await store.removeSession(id); return true; }
       if (!await deleteHiddenConversation(id, getBackend)) {
         // ネイティブ削除に対応しないエージェントでは、非表示の印を保持する。続行は永続の閲覧用状態で拒否する。
         return Boolean((await store.get(id)).deletedBot);
@@ -12716,7 +12717,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (!hooks.compact) await maybeRebuildForSend(sessionId, backend);
   // Reject before marking the conversation sent or consuming its pending handoff.
   if (hooks.compact && backend.compact) {
-    const record = await conversation(sessionId);
+    const record = await conversationMeta(sessionId);
     if (record && !record.nativeId) throw new Error(t('compaction.notStarted'));
   }
   // 再開のセッションの作業ディレクトリを人が変えた。status / title と同じく履歴に残し、一覧と会話に知らせる。
@@ -12787,7 +12788,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // CLI を起こす前に取る（後で取ると、このターンで生まれた分まで前の分に数えてしまう）
   const pastSubagents = new Set(sessionId && backend.listSubagents
     ? await backend.listSubagents(sessionId).catch(() => []) : []);
-  const previousContext = sessionId ? (await store.get(sessionId)).contextSession : null;
+  const previousContext = sessionId ? await store.getContextSession(sessionId) : null;
   // 方針（担当・探索の計画）はターンごとに今の設定と作業場所で解き直す。設定の変更は始まっている会話にも次のターンから効く。
   // 「この会話では外す」MCP と開始時刻は会話の方針として引き継ぐ（followSettings）。コンテキストの記録が無いまま送信済みの会話
   // （この機能より前の会話）はエージェント任せのまま。作業場所を変えたときの探し直しは下の読み込み直し（refreshedContext）で知らせる
@@ -12949,10 +12950,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (turn.actor && backend.id === PLUS_BACKEND_ID && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
     void cardRoster.nameOf(turn.actor.workspace, turn.actor.uid).then(name => { turn.actorName = name; }).catch(() => {});
   }
-  if (hooks.signal?.aborted) turn.ac.abort();
   const abortFromTask = () => turn.ac.abort();
-  hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
-  runtime.turns.set(turn.key, turn);
+  // 登録は startTurn の中で（準備の間の「この会話では外す」を記録へ写してから）
+  await contextSession.startTurn(sessionId, contextRecord, () => {
+    if (hooks.signal?.aborted) turn.ac.abort();
+    hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
+    runtime.turns.set(turn.key, turn);
+  });
   // 動いているターンの始めた人を台帳へ載せる（メンバーが始めたターンだけ。オーナーは載せない。終わりは endTurn で消す）
   sharedTurns.start(turn.key, turn.actor);
   if (turn.info.sessionId && (turn.actor || turn.userInitiated || turn.actorDecided)) recordSessionActor(turn.info.sessionId, turn.actor);
@@ -13188,6 +13192,8 @@ async function beginTurn(ctx) {
     else if (!hooks.retryUndelivered) emit({ type: 'taskNotice', text: String(prompt ?? '') });
   }
   await ctx.saveContext();
+  // 方針を読んだ後（準備の間）に「この会話では外す」とした MCP はつながない（つなぐと行の状態が接続中に戻る）
+  if (resolvedContext) resolvedContext.servers = resolvedContext.servers.filter(item => !contextRecord.policy?.removedMcp?.includes(item.name));
   // agy のように会話のあいだ 1 本のプロセスを生かすバックエンドには、会話ごとの同じトークンで開く（起動時にしか渡せない）
   if (resolvedContext) ctx.runtimeContext = await contextBridge.open({ runtime: resolvedContext, prompt, sessionId: turn.info.sessionId,
     ...(backend.capabilities?.plyContext === 'conversation' ? { token: conversationConnection(turn).contextToken } : {}),
@@ -13926,8 +13932,7 @@ async function restoreTurn(card, source) {
 
   const cwd = meta.cwd ?? fields.cwd;
   const agentLocale = fields.agentLocale;
-  // 会話の記録の写し（store.get は記録そのものを返す。そのまま持つと、ターンの途中の変更が saveContext の「変わっていない」の判定で書かれない）
-  const contextRecord = structuredClone(meta.contextSession ?? null);
+  const contextRecord = (await store.getContextSession(sessionId)) ?? null;
   const turn = {
     stream: {
       ...structuredClone(baseline),
@@ -14313,7 +14318,7 @@ async function readRestorableAgentDecisions() {
   for (const row of restoredCards.values()) {
     if (!row.origin || !row.payload?.toolUseID || pending.has(row.origin)) continue;
     try {
-      const record = await conversation(row.origin);
+      const record = await conversationMeta(row.origin);
       if (!record?.nativeId) continue;
       const decision = await getBackend(record.backend)?.getPendingDecision?.(record.nativeId);
       if (decision?.id === row.payload.toolUseID) pending.set(row.origin, { decision, cardId: row.id });

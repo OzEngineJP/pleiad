@@ -10,6 +10,7 @@ import { applyRewindMark, markIsLive, nativeUuid, keptPresentIndexes, removedSum
 import { buildItems } from "../web/timeline.mjs";
 import { t, agentT } from "./i18n.mjs";
 import { writeAtomic } from "./atomic-file.mjs";
+import { createConversationBodies } from "./conversation-bodies.mjs";
 import { openData } from "./data-schema.mjs";
 import { conversationTable, deletedNativeTable } from "./db.mjs";
 import { classifySystemMessages, BOT_RECENT_TAG } from "./system-messages.mjs";
@@ -23,6 +24,7 @@ import { inWorkspace, storedWorkspace } from "../web/workspace-key.mjs";
 // 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs）、本文は
 // conversations/<id>.json（会話ごとに 1 ファイル）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
 // （会話の長さに比例する。tests/unit/data-writes.mjs の許可リストに既知の例外として載せている）
+// 本文は使う会話の分だけメモリに載せる（core/conversation-bodies.mjs）。records の行は、本文（messages・presents・nativeTail）を持たないことがある
 const convDir = path.join(store.dataDir, "conversations");
 let records;
 let loading;
@@ -87,19 +89,31 @@ function sanitizeToolResult(result) {
   }
 }
 
-async function loadSessionFile(id, record) {
-  if (Array.isArray(record.messages)) return;
+async function readBody(id) {
   try {
     const raw = await fs.readFile(sessionFilePath(id), "utf8");
     const data = JSON.parse(raw);
-    record.messages = Array.isArray(data.messages) ? data.messages : [];
-    if (Array.isArray(data.presents)) record.presents = data.presents;
-    if (data.nativeTail && typeof data.nativeTail === "object") record.nativeTail = data.nativeTail;
+    return {
+      chars: raw.length,
+      messages: Array.isArray(data.messages) ? data.messages : [],
+      ...(Array.isArray(data.presents) ? { presents: data.presents } : {}),
+      ...(data.nativeTail && typeof data.nativeTail === "object" ? { nativeTail: data.nativeTail } : {}),
+    };
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
-    record.messages = [];
+    return { chars: 0, messages: [] };
   }
 }
+
+const bodies = createConversationBodies({
+  current: id => (records && Object.hasOwn(records, id) ? records[id] : undefined),
+  read: readBody,
+  flush: () => save(),
+});
+
+/** 試験用: 本文を残す上限を変える・本文が載っている会話の id を見る */
+export const setConversationBodyLimit = chars => bodies.setLimit(chars);
+export const loadedConversationIds = () => bodies.loadedIds();
 
 async function all() {
   loading ??= (async () => {
@@ -143,33 +157,45 @@ async function save(additions = {}) {
     await fs.mkdir(convDir, { recursive: true });
     const targetIds = new Set(Object.keys(additions));
     const upserts = [];
-    for (const [id, r] of Object.entries(entries)) {
-      if (r._dirty || targetIds.has(id)) {
-        const payload = {
-          messages: r.messages ?? [],
-          ...(r.presents ? { presents: r.presents } : {}),
-          // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
-          ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
-        };
-        // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
-        await writeAtomic(sessionFilePath(id), JSON.stringify(payload));
+    const releases = [];
+    try {
+      for (const [id, r] of Object.entries(entries)) {
+        if (!r._dirty && !targetIds.has(id)) continue;
+        // 索引に書けるまで本文を外さない（失敗したら同じ本文を次の保存でもう一度書く）
+        releases.push(bodies.pin(id));
+        // 印は書く前に外す。書いている間に足された分にはまた印が付き、次の保存が書く
         r._dirty = false;
+        // 本文を載せていない行は、本文を変えていない。空で上書きせず、ファイルをそのまま残して索引だけ書く
+        if (Array.isArray(r.messages)) {
+          const body = JSON.stringify({
+            messages: r.messages,
+            ...(r.presents ? { presents: r.presents } : {}),
+            // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
+            ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
+          });
+          // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
+          try { await writeAtomic(sessionFilePath(id), body); }
+          catch (e) { r._dirty = true; throw e; }
+          bodies.written(id, r, body.length);
+        }
         const json = indexOf(r);
         if (indexSaved.get(id) !== json) upserts.push([id, json]);
       }
-    }
-    const removals = [...indexSaved.keys()].filter(id => !Object.hasOwn(entries, id));
-    if (upserts.length || removals.length) {
-      try { table.save(upserts, removals); }
-      catch (e) {
-        // 索引に書けなかった会話は、次の保存で本文と索引をもう一度書く
-        for (const [id] of upserts) if (entries[id]) entries[id]._dirty = true;
-        throw e;
+      const removals = [...indexSaved.keys()].filter(id => !Object.hasOwn(entries, id));
+      if (upserts.length || removals.length) {
+        table.save(upserts, removals);
+        for (const [id, json] of upserts) indexSaved.set(id, json);
+        for (const id of removals) indexSaved.delete(id);
+        for (const [id, json] of upserts) conversationIndexSaved(id, json);
+        for (const id of removals) conversationIndexSaved(id, null);
       }
-      for (const [id, json] of upserts) indexSaved.set(id, json);
-      for (const id of removals) indexSaved.delete(id);
-      for (const [id, json] of upserts) conversationIndexSaved(id, json);
-      for (const id of removals) conversationIndexSaved(id, null);
+      bodies.saved();
+    } catch (e) {
+      // 索引に書けなかった会話は、次の保存で本文と索引をもう一度書く
+      for (const [id, json] of upserts) if (entries[id] && indexSaved.get(id) !== json) entries[id]._dirty = true;
+      throw e;
+    } finally {
+      for (const release of releases) release();
     }
   });
   writes = next.catch(() => {});
@@ -178,9 +204,11 @@ async function save(additions = {}) {
 
 /** DB の接続を離す（データ置き場を消す前。テストの後片付け用）。書き込み中の保存を待ってから離す。以後に呼べば開き直す */
 export async function closeConversations() {
+  bodies.stop();
   await writes;
   handle?.release();
   handle = null; table = null; loading = undefined; records = undefined;
+  bodies.clear();
   indexSaved.clear();
   deletedTable = null; deletedNatives.clear();
 }
@@ -194,11 +222,19 @@ export async function searchHistoryReference(id) {
   return { file: sessionFilePath(id), nativeId, base, forkIds, injected, original };
 }
 
-export async function conversation(id) {
+/** 本文を読まない会話の行（nativeId・segments・info などのメタだけを見る所が使う）。messages・presents・nativeTail は載っていないことがあるので見ない */
+export async function conversationMeta(id) {
   const entries = await all();
-  if (!Object.hasOwn(entries, id)) return null;
-  const r = entries[id];
-  await loadSessionFile(id, r);
+  return Object.hasOwn(entries, id) ? entries[id] : null;
+}
+
+/**
+ * 本文を載せた会話の行。本文は後で外れる（core/conversation-bodies.mjs）ので、await をまたいで本文を使う処理は、先に bodies.holding で留める。
+ * retain: false の読み（検索の索引づくり）は、この読みで載せた本文を残さない
+ */
+export async function conversation(id, { retain = true } = {}) {
+  const r = await conversationMeta(id);
+  if (r) await bodies.load(id, r, { retain });
   return r;
 }
 
@@ -359,7 +395,7 @@ async function tolerateMissing(call) {
  * backendOf(id) はバックエンドの id から、deleteSession を持つバックエンドを返す。sidecar（store）は呼び出し側が消す
  */
 export async function deleteHiddenConversation(id, backendOf) {
-  const r = await conversation(id);
+  const r = await conversationMeta(id);
   if (!r) return false;
   const natives = nativesOf(r);
   for (const backendId of natives.values()) if (typeof backendOf(backendId)?.deleteSession !== "function") return false;
@@ -733,7 +769,11 @@ function alignPositional(segment, rows) {
   return drop.size ? out.filter(m => !drop.has(m)) : out;
 }
 
-export async function switchBackend(id, source, target, { restart = false } = {}) {
+export function switchBackend(id, source, target, options) {
+  return bodies.holding(id, () => switchHeld(id, source, target, options));
+}
+
+async function switchHeld(id, source, target, { restart = false } = {}) {
   const existing = await conversation(id);
   if (!restart && (existing?.backend ?? source.id) === target.id) return;
   const nativeInfo = await source.getSession(id);
@@ -756,7 +796,8 @@ export async function switchBackend(id, source, target, { restart = false } = {}
   else delete entry.rebuild;
   entry._dirty = true;
   (await all())[id] = entry;
-  try { await save(); } catch (e) { if (existing) records[id] = existing; else delete records[id]; throw e; }
+  // 索引に書けずに戻すときは、本文のファイルが新しい中身になりうるので、戻した行を書き直す対象にする
+  try { await save(); } catch (e) { if (existing) records[id] = Object.assign(existing, { _dirty: true }); else delete records[id]; throw e; }
   await store.setMeta(id, { backend: target.id, title: info.title, cwd: info.cwd });
   await store.setModel(id, "");
   await store.setSessionData(id, "effort", "");
@@ -815,14 +856,14 @@ export function wrapBackend(native) {
     await store.setSessionData(id, 'externalMarks', { ...marks, [key]: value }).catch(() => {});
   };
   if (native.originOf) wrapped.originOf = async (id) => {
-    const r = await conversation(id);
+    const r = await conversationMeta(id);
     const nativeId = externalNativeId(r, id);
     const direct = await native.originOf(nativeId).catch(() => null);
     if (r && direct) await rememberExternalMark(id, 'origin', direct);
     return direct ?? (r ? (await store.get(id).catch(() => null))?.externalMarks?.origin ?? null : null);
   };
   if (native.handoffOf) wrapped.handoffOf = async (id) => {
-    const r = await conversation(id);
+    const r = await conversationMeta(id);
     const nativeId = externalNativeId(r, id);
     const scope = (mark) => mark?.beforeMessageId && r ? { beforeMessageId: `${native.id}:${nativeId}:${mark.beforeMessageId}` } : mark;
     const direct = await native.handoffOf(nativeId).catch(() => null);
@@ -903,9 +944,10 @@ export function wrapBackend(native) {
     r.nativeTail = next;
     r._dirty = true;
   };
-  wrapped.getMessages = async (id, options) => {
+  wrapped.getMessages = (id, options) => bodies.holding(id, () => readMessages(id, options));
+  const readMessages = async (id, options) => {
     const reading = performance.now();
-    const r = await conversation(id);
+    const r = await conversation(id, { retain: options?.retain !== false });
     options?.timing?.('conversation.read', performance.now() - reading);
     if (!r) {
       const direct = performance.now();
@@ -952,9 +994,9 @@ export function wrapBackend(native) {
   // 入力欄の `!` をエージェントが走らせるバックエンド（Codex）。会話の id をネイティブの id に訳す。
   // ネイティブの会話がまだ無い（最初の発言の前・切り替えた直後）ときは走らせられない（shellReady が false）
   if (native.shell) {
-    wrapped.shellReady = async id => { const r = await conversation(id); return r ? r.backend === native.id && Boolean(r.nativeId) : true; };
+    wrapped.shellReady = async id => { const r = await conversationMeta(id); return r ? r.backend === native.id && Boolean(r.nativeId) : true; };
     wrapped.shell = async args => {
-      const r = args.sessionId && await conversation(args.sessionId);
+      const r = args.sessionId && await conversationMeta(args.sessionId);
       if (!r) return native.shell(args);
       if (r.backend !== native.id) throw new Error(t('conversations.backendMismatch'));
       if (!r.nativeId) throw new Error(t('shell.notStarted'));
@@ -981,7 +1023,7 @@ export function wrapBackend(native) {
   };
   if (native.compact) wrapped.compact = async args => {
     const id = args.sessionId;
-    const r = id && await conversation(id);
+    const r = id && await conversationMeta(id);
     if (!r) return native.compact(args);
     if (r.backend !== native.id) throw new Error(t('conversations.backendMismatch'));
     if (!r.nativeId) throw new Error(t('compaction.notStarted'));
@@ -1027,7 +1069,8 @@ export function wrapBackend(native) {
     ? { ...p, path: await copyWindowShot({ dataDir: store.dataDir, from, to, file: p.path }) }
     : p));
 
-  wrapped.fork = async (id, options = {}) => {
+  wrapped.fork = (id, options) => bodies.holding(id, () => forkHeld(id, options));
+  const forkHeld = async (id, options = {}) => {
     const r = await conversation(id);
     const before = options.beforeMessageId;
     if (before !== undefined && (typeof before !== 'string' || !before || options.upToMessageId !== undefined)) {
@@ -1202,7 +1245,8 @@ export function wrapBackend(native) {
    * 返り値 { mode: "resume" | "thread" | "host", renumbered, removed: { messages, userMessages, replies } }。
    * renumbered は残る発言の uuid が変わったか（Codex が別スレッドに差し替えたとき。画面は読み直す）
    */
-  wrapped.rewind = async (id, { beforeMessageId } = {}) => {
+  wrapped.rewind = (id, options) => bodies.holding(id, () => rewindHeld(id, options));
+  const rewindHeld = async (id, { beforeMessageId } = {}) => {
     const { existing, full, at, keep, nativeId, rawTarget, rawBefore, how, inSegment, removed } = await planRewind(id, beforeMessageId);
     // 提示（記録に写した分と、sidecar の JSONL の分）。記録の分が先頭、続けて JSONL の並び（getPresents と同じ）
     const copied = existing?.presents?.length ?? 0;
@@ -1275,7 +1319,12 @@ export function wrapBackend(native) {
    * 巻き戻しの拒否・失敗で落ちてきた会話（resumeDropsTurn）は、すでに切ってある履歴のまま呼ぶ。
    * 保存に失敗したら、メモリの記録は元のまま（作り替えは複製の上で行う）
    */
-  async function becomeHostManaged(id, existing, messages, presents, { firstMessage = false } = {}) {
+  function becomeHostManaged(id, existing, messages, presents, options) {
+    return bodies.holding(id, () => hostManage(id, existing, messages, presents, options));
+  }
+  async function hostManage(id, existing, messages, presents, { firstMessage = false } = {}) {
+    // 呼び出し側が本文を読んでから await を挟んで渡すことがあるので、留めた上で載せ直す
+    if (existing) await bodies.load(id, existing);
     const meta = await store.get(id);
     // 最初の発言をやり直したときは、その発言から付いた題を付け直す（人が付けた題は残す）
     const humanTitle = (meta.history ?? []).some(h => h.field === "title" && h.by === "human");
@@ -1291,7 +1340,7 @@ export function wrapBackend(native) {
     if (titleReset && existing) entry.info = { ...entry.info, title: null };
     entry._dirty = true;
     (await all())[id] = entry;
-    try { await save(); } catch (e) { if (existing) records[id] = existing; else delete records[id]; throw e; }
+    try { await save(); } catch (e) { if (existing) records[id] = Object.assign(existing, { _dirty: true }); else delete records[id]; throw e; }
     await store.setSessionData(id, "rewind", null, { durable: true });
     if (titleReset && meta.title) await store.setMeta(id, { title: null });
     // 生きているネイティブのプロセス（antigravity は 1 会話 1 プロセスを生かしておく）は使わない
@@ -1355,7 +1404,7 @@ export function wrapBackend(native) {
   // ネイティブの会話はターンの始まりの session の出来事で採用済み（旧サーバーが checkpoint で保存している）。履歴の取り込みは、会話を読むとき getMessages が行う
   if (native.adoptTurn) wrapped.adoptTurn = async (args) => {
     const id = args.sessionId;
-    const r = id && await conversation(id);
+    const r = id && await conversationMeta(id);
     if (!r) return native.adoptTurn(args);
     if (r.backend !== native.id) throw new Error(t("conversations.backendMismatch"));
     if (!r.nativeId) throw new Error('adopt: the conversation has no native session');
@@ -1364,7 +1413,8 @@ export function wrapBackend(native) {
       askPermission: req => args.askPermission({ ...req, sessionId: id }),
       emit: (ev, opts) => args.emit(hostEvent(ev, id, r.nativeId, native.id), opts) });
   };
-  wrapped.prepareTurn = async (id) => {
+  wrapped.prepareTurn = (id) => bodies.holding(id, () => prepareHeld(id));
+  const prepareHeld = async (id) => {
     const r = id && await conversation(id);
     if (r && r.backend === native.id) {
       const meta = await store.get(id);
@@ -1416,7 +1466,11 @@ export function wrapBackend(native) {
     if (typeof native.transcriptFileMissing !== "function") return false;
     return await native.transcriptFileMissing(nativeId, { hasMessages }).catch(() => null) === true;
   }
-  async function runOnce(args) {
+  // ターンの間は、この会話の本文を外さない（始まりで読んだ行に、終わりまで書き足す）
+  function runOnce(args) {
+    return bodies.holding(args.sessionId, () => runHeld(args));
+  }
+  async function runHeld(args) {
     const id = args.sessionId;
     await wrapped.prepareTurn(id);
     const r = id && await conversation(id);
@@ -1547,6 +1601,7 @@ export function wrapBackend(native) {
       if (Array.isArray(turnError?.retracted) && turnError.retracted.length) {
         const gone = new Set(turnError.retracted.flatMap((uuid) => [uuid, ...(r.nativeId ? [`${native.id}:${r.nativeId}:${uuid}`] : [])]));
         r.messages = [...r.messages.slice(0, r.base), ...r.messages.slice(r.base).filter((m) => !gone.has(m.uuid))];
+        r._dirty = true;   // この後の取り込みが投げても、外して読み直す前に保存する
       }
       // ターンの後の取り込み。一時的な SQLite のエラー（Codex の `(code: 1546) disk I/O error`）なら間を空けて読み直し、
       // それでも読めなければ取り込みはこの回は見送る（ターンを失敗にしない。次に会話を読むとき getMessages が取り込む）。

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { acquire, dbPath, createDb, ON_DEMAND_FIELD, sessionTable, usageTable, conversationTable, taskTable, transaction, loadSqlite } from '../../core/db.mjs';
+import { acquire, dbPath, createDb, ON_DEMAND_FIELDS, sessionTable, usageTable, conversationTable, taskTable, transaction, loadSqlite } from '../../core/db.mjs';
 
 export const name = 'db-tables';
 export const title = 'DB の表: 項目ごとの行・report.entries の重複排除と掃除・形が崩れた入力・使用量・接続の共有';
@@ -50,13 +50,16 @@ export default async function (t) {
     t.ok('置き換えで誰からも参照されなくなった行は、掃除するまで残る', count('SELECT COUNT(*) n FROM context_entries') === 5);
     t.ok('掃除（sweepEntries）で参照の無い行だけが消える', sessions.sweepEntries() === 1 && count('SELECT COUNT(*) n FROM context_entries') === 4
       && sameJson(sessions.loadAll().c1.contextSession.report.entries.map(e => e.id), ['i1', 'i2', 'i3']));
+    t.ok('field も、参照の並びから元の形に組み直す', sameJson(sessions.field('c1', 'contextSession'), report([entry('i1'), entry('i2'), entry('i3')]))
+      && sameJson(sessions.field('c2', 'contextSession'), report([entry('i1'), entry('i5')])));
     sessions.write('c2', { contextSession: null }, ['contextSession']);
     t.ok('contextSession を null にすると参照も消える', sessions.loadAll().c2.contextSession === null && count("SELECT COUNT(*) n FROM context_entry_refs WHERE session_id = 'c2'") === 0);
     sessions.remove('c1');
     t.ok('会話を消すと項目と参照も消え、掃除で本文も消える', !('c1' in sessions.loadAll()) && count("SELECT COUNT(*) n FROM session_fields WHERE session_id = 'c1'") === 0 && sessions.sweepEntries() >= 1 && count('SELECT COUNT(*) n FROM context_entries') === 0);
     for (const [label, value] of [['entries が空', report([])], ['report が数', { report: 1 }], ['entries が文字列', { report: { entries: 'x' } }], ['report が無い', { policy: {} }], ['entries の中に null', report([null, entry('z')])]]) {
       sessions.writeAll('shape', { contextSession: value });
-      t.ok(`形が崩れた contextSession も元のまま読み戻す: ${label}`, sameJson(sessions.loadAll().shape.contextSession, value), JSON.stringify(sessions.loadAll().shape.contextSession));
+      t.ok(`形が崩れた contextSession も元のまま読み戻す: ${label}`, sameJson(sessions.loadAll().shape.contextSession, value) && sameJson(sessions.field('shape', 'contextSession'), value),
+        JSON.stringify(sessions.loadAll().shape.contextSession));
     }
 
     // ---- トランザクション: 途中で失敗したらその分は残らない
@@ -65,18 +68,26 @@ export default async function (t) {
     transaction(db, () => { sessions.writeAll('outer', { title: 'o' }); transaction(db, () => sessions.writeAll('inner', { title: 'i' })); });
     t.ok('入れ子のトランザクションは外側の一部として動く', sessions.loadAll().outer.title === 'o' && sessions.loadAll().inner.title === 'i');
 
-    // ---- 使用するときに読む項目（compactions）: 起動の全件読みから外し、1 会話の分だけ field で読む
+    // ---- 使用するときに読む項目（compactions・contextSession）: 起動の全件読みから外し、1 会話の分だけ field で読む
     const pair = [{ id: 'c1', at: 1, summary: '要約 1' }, { id: 'c2', at: 2, summary: '要約 2' }];
-    sessions.writeAll('lazy', { history: [], title: 'l', compactions: pair });
+    sessions.writeAll('lazy', { history: [], title: 'l', compactions: pair, contextSession: report([entry('i1')]) });
     sessions.writeAll('plain', { history: [], title: 'p' });
     sessions.writeAll('nul', { history: [], compactions: null });
     t.ok('loadAll は既定では全項目を読む（移行の検証・試験の読み出しが使う）', sameJson(sessions.loadAll().lazy.compactions, pair));
-    const resident = sessions.loadAll({ without: ON_DEMAND_FIELD });
-    t.ok('loadAll({ without }) はその項目だけを外し、ほかの項目と会話は残す', !('compactions' in resident.lazy) && resident.lazy.title === 'l'
-      && sameJson(resident.lazy.history, []) && 'plain' in resident && 'nul' in resident && !('compactions' in resident.nul));
-    t.ok('field は 1 会話の 1 項目を読む（順番はそのまま。無ければ undefined、null は null）', sameJson(sessions.field('lazy', ON_DEMAND_FIELD), pair)
-      && sessions.field('plain', ON_DEMAND_FIELD) === undefined && sessions.field('ghost', ON_DEMAND_FIELD) === undefined && sessions.field('nul', ON_DEMAND_FIELD) === null
-      && sessions.field('lazy', 'title') === 'l');
+    t.ok('起動で読まない項目は compactions と contextSession', sameJson(ON_DEMAND_FIELDS, ['compactions', 'contextSession']));
+    // 別の接続で、走った文を控える（文は接続ごとに 1 度だけ準備するので、新しい接続なら全部を拾える）
+    const watched = createDb(dbPath(dir));
+    const statements = [];
+    const prepare = watched.prepare.bind(watched);
+    watched.prepare = sql => { statements.push(sql); return prepare(sql); };
+    const resident = sessionTable(watched).loadAll({ without: ON_DEMAND_FIELDS });
+    watched.close();
+    t.ok('loadAll({ without }) はその項目だけを外し、ほかの項目と会話は残す', ON_DEMAND_FIELDS.every(field => Object.values(resident).every(value => !(field in Object(value))))
+      && resident.lazy.title === 'l' && sameJson(resident.lazy.history, []) && 'plain' in resident && 'nul' in resident);
+    t.ok('contextSession を外すと、項目の本文も参照の一覧も読まない', statements.length > 0 && !statements.some(sql => sql.includes('context_entr')), statements.join(' | '));
+    t.ok('field は 1 会話の 1 項目を読む（順番はそのまま。無ければ undefined、null は null）', sameJson(sessions.field('lazy', 'compactions'), pair)
+      && sessions.field('plain', 'compactions') === undefined && sessions.field('ghost', 'compactions') === undefined && sessions.field('nul', 'compactions') === null
+      && sessions.field('lazy', 'title') === 'l' && sameJson(sessions.field('lazy', 'contextSession'), report([entry('i1')])));
 
     // ---- 使用量
     const usage = usageTable(db);

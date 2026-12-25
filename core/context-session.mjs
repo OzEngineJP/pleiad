@@ -50,13 +50,25 @@ export async function nativeInstructionEntries(cwd, agent, scanOptions = {}) {
 export function createContextSession({ store, snapshots, plyServers = async () => null, liveRecord = () => null, isRunning = () => false, scanOptions = {}, devinImportsStopped = async () => false }) {
   async function saved(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) throw new Error(t('context.session.sessionRequired'));
-    const record = (await store.get(sessionId)).contextSession;
+    const record = await store.getContextSession(sessionId);
     if (!record?.report) throw new Error(t('context.session.noRecord'));
     return record;
   }
 
+  // 記録の「読む → 変える → 書く」は会話ごとに 1 本の列に並べる。読むたびに別の写しが返るので、重ねると後の書き込みが
+  // 先の変更（「この会話では外す」）を消す。前の処理が失敗しても次は動く
+  const chains = new Map();
+  function serial(sessionId, work) {
+    const next = (chains.get(sessionId) ?? Promise.resolve()).then(work);
+    const tail = next.catch(() => {});
+    chains.set(sessionId, tail);
+    tail.then(() => { if (chains.get(sessionId) === tail) chains.delete(sessionId); });
+    return next;
+  }
+
   /** 指示・Skills を読み込み直す。返答中は受け付けない（ターンの終わりに古い記録で上書きされるため） */
-  async function refresh(sessionId) {
+  const refresh = (sessionId) => serial(sessionId, () => reload(sessionId));
+  async function reload(sessionId) {
     const record = await saved(sessionId);
     if (!record.pin) throw new Error(t('context.session.notManaged'));
     if (isRunning(sessionId)) throw new Error(t('context.session.busy'));
@@ -101,8 +113,18 @@ export function createContextSession({ store, snapshots, plyServers = async () =
    */
   async function setMcp(sessionId, name, removed) {
     if (typeof name !== 'string' || !NAME.test(name)) throw new Error(t('context.session.invalidMcpName'));
+    // 走っているターンの記録は 1 つの物をそのまま直すので、列を待たせない
     const live = liveRecord(sessionId);
-    const record = live ?? await saved(sessionId);
+    if (live) return applyMcp(sessionId, live, name, removed);
+    // 列を待つ間にターンが走り始めたら、そのターンの記録を直す
+    return serial(sessionId, async () => applyMcp(sessionId, liveRecord(sessionId) ?? await saved(sessionId), name, removed));
+  }
+  async function applyMcp(sessionId, record, name, removed) {
+    markMcp(record, name, removed);
+    await store.setSessionData(sessionId, 'contextSession', record);
+    return record;
+  }
+  function markMcp(record, name, removed) {
     const list = new Set(record.policy?.removedMcp ?? []);
     if (removed) list.add(name); else list.delete(name);
     record.policy = { ...record.policy, removedMcp: [...list].sort() };
@@ -111,8 +133,24 @@ export function createContextSession({ store, snapshots, plyServers = async () =
       if (removed && row.status !== 'shadowed' && row.status !== 'excluded' && row.status !== 'disabled') { row.status = 'removed'; row.reason = t('context.removedHere'); row.tools = 0; }
       else if (!removed && row.status === 'removed') { row.status = 'pending'; row.reason = t('context.session.reconnectNext'); }
     }
-    await store.setSessionData(sessionId, 'contextSession', record);
-    return record;
+  }
+
+  /**
+   * 準備を終えたターンを走っているターンとして登録する。record は準備の初めに読んだ記録から作るので、そのあと登録までに
+   * 変わった「この会話では外す」は、保存してある記録を読み直して写す（写さないと、ターンの書き戻しで消える）。
+   * 列の中で読み直してから await を挟まず register を呼ぶので、並んでいる setMcp は読み直す前か、登録の後（走っている記録を直す）になる
+   */
+  function startTurn(sessionId, record, register) {
+    if (!sessionId) return register(); // 新しい会話には保存してある記録が無い
+    return serial(sessionId, async () => {
+      const policy = (await store.getContextSession(sessionId))?.policy;
+      if (policy) {
+        const now = policy.removedMcp ?? [], had = record.policy?.removedMcp ?? [];
+        for (const name of now.filter(n => !had.includes(n))) markMcp(record, name, true);
+        for (const name of had.filter(n => !now.includes(n))) markMcp(record, name, false);
+      }
+      register();
+    });
   }
 
   /**
@@ -177,5 +215,5 @@ export function createContextSession({ store, snapshots, plyServers = async () =
     return contextFindings(rows, { cwd: where });
   }
 
-  return { refresh, diff, setMcp, agentMcp, nativeInstructions, findings };
+  return { refresh, diff, setMcp, startTurn, agentMcp, nativeInstructions, findings };
 }
