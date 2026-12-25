@@ -34,12 +34,10 @@ export default async function (t) {
         assert.deepEqual(cache.get('s1:aaa'), { tools: [{ name: 'a' }], caps: {} });
         cache.put('s1:bbb', 's1', { tools: [], caps: { resources: {} } });
         cache.put('s2:ccc', 's2', { tools: [], caps: {} });
-        cache.prune(['s1'], new Set(['s1:bbb']));
-        assert(cache.get('s1:aaa') === undefined && cache.get('s1:bbb') !== undefined && cache.get('s2:ccc') !== undefined);
         cache.delete('s1:bbb');
-        assert(cache.get('s1:bbb') === undefined);
+        assert(cache.get('s1:bbb') === undefined && cache.get('s1:aaa') !== undefined && cache.get('s2:ccc') !== undefined);
       } finally { release(); }
-      t.ok('一覧の写しは DB の行に残り、キー・サーバー id ごとの整理が効く', true);
+      t.ok('一覧の写しは DB の行に残り、キーごとに消せる', true);
     }
 
     // ---- 孤児の掃除 ----

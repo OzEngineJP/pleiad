@@ -145,7 +145,8 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
     await client.connect(transport, { timeout: config.timeout });
     transport.stderr?.resume();
     const list = () => listServerTools(client, item, config, log);
-    return { status: 'connected', client, ...(cached ?? await list()), list, cached: !!cached };
+    // version: 一覧の違いがフォルダーによるものか、版が上がったためかを見分ける（core/context-connections.mjs）
+    return { status: 'connected', client, ...(cached ?? await list()), version: client.getServerVersion()?.version, list, cached: !!cached };
   } catch (e) {
     await client.close().catch(() => {});
     if (tracker.authRequired || e?.code === 'MCP_AUTH_REQUIRED') {
@@ -347,6 +348,9 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     };
     // 共有の接続が起きた・失敗したとき、standby（起動中）の行を確定の状態へ進める（core/context-connections.mjs が全利用者に知らせる）
     binding.mcpStarted = (entry, result) => {
+      // 呼んでいない会話も、写しではなく接続の結果を見る（起きた後に取り直した一覧が、この会話にも登録される）
+      const lease = binding.leases.get(entry.id);
+      if (result.status === 'connected' && lease?.entry === entry) lease.result = result;
       const row = binding.runtime.report.entries.find(e => e.id === entry.id);
       if (!row || !['standby', 'starting'].includes(row.status)) return;
       if (result.status === 'connected') { row.status = 'connected'; row.tools = result.tools.length; row.capabilities = Object.keys(result.caps ?? {}); delete row.reason; delete row.reasonCode; }
@@ -370,7 +374,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
             const key = connections.keyFor(item, resolved.config);
             keys.add(key);
             // 一覧の写しがあれば起こさず standby。無いものだけ、従来どおりこの場で 1 回つないで一覧を覚える（progress はつなぐものだけ）
-            const snapshot = connections.snapshotFor(key);
+            const snapshot = connections.snapshotFor(item, resolved.config);
             if (!snapshot) progress({ current: index + 1, total: runtime.servers.length, name: item.name });
             const lease = await connections.acquire(item, resolved, binding, restarted, { lazy: Boolean(snapshot), heldFor });
             if (signal?.aborted || binding.closed) { await lease.release(true); return; }

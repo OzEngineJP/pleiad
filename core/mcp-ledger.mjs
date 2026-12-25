@@ -84,8 +84,6 @@ export function createMcpLedger({ dataDir, log = () => {}, now = Date.now, selfP
     get(key) { try { return tables().cache.get(key); } catch { return undefined; } },
     put(key, serverId, snapshot) { try { tables().cache.put(key, serverId, snapshot, now()); } catch { /* 台帳が書けなくても起動は止めない */ } },
     delete(key) { try { tables().cache.delete(key); } catch { /* 同上 */ } },
-    /** keys に載るサーバー id のうち、keys に無い key の行を消す（定義の変更で別キーになった分） */
-    prune(serverIds, keys) { try { return tables().cache.prune(serverIds, keys); } catch { return 0; } },
   };
 
   const processes = {
