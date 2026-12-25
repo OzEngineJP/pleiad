@@ -6,6 +6,7 @@
 // - 標準入力は渡さない（閉じる）。対話が要るコマンドは入力を待たずに終わるか、止めるまで止まっている
 // - 上限の時間を過ぎたら、子のプロセスごと止める
 import { run } from './process.mjs';
+import { shellTreeKill } from './win-shell-kill.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,6 +75,8 @@ export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () =>
   return run(shell.file, argsFor(shell.file, command), {
     cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     timeoutMs, signal, onOutput, maxOutputChars: OUTPUT_LIMIT, killTree: true,
+    // Git Bash は Windows の親子関係が切れるので、taskkill だけでは中の処理が残る
+    treeKill: shellTreeKill(shell.file),
     exitCloseGraceMs: EXIT_CLOSE_GRACE_MS, killedCloseGraceMs: KILLED_CLOSE_GRACE_MS,
   });
 }
