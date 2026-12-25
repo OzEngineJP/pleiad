@@ -109,7 +109,7 @@ export default async function (t) {
     // ---- エージェント任せ: nativeInstructions と同じ探索が対象
     const scanOptions = { home, claudeHome: path.join(home, '.claude'), codexHome: path.join(home, '.codex') };
     const record = { report: { status: 'native', cwd: repo, owners: { instruction: 'native' }, entries: [] }, policy: { owners: { instruction: 'native' } } };
-    const session = createContextSession({ store: { get: async () => ({ contextSession: record }) }, snapshots: null, scanOptions });
+    const session = createContextSession({ store: { getContextSession: async () => record }, snapshots: null, scanOptions });
     const native = await session.findings('s1', repo, 'codex');
     t.ok('エージェント任せの会話は、そのエージェントの規則で探したファイルが対象', native.duplicates.length === 1 && native.missing.map(m => m.target).join() === 'docs/gone.md', JSON.stringify(native.missing));
     const antigravity = await session.findings('s1', repo, 'antigravity');

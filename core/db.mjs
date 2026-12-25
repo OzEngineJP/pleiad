@@ -321,9 +321,10 @@ function prepared(db, sql) {
 // context_entries に 1 つだけ持ち、会話側は context_entry_refs で並びだけを持つ。読むときに元の形へ組み直す。
 export const ENTRIES_MARK = '$entries';
 export const RAW_FIELD = '$raw';
-// 圧縮の記録（compactions）は要約の本文が大きく（実データでは全会話の記録の 57%）、1 つの会話を扱う所でしか読まない。
-// 起動で全会話をメモリへ読むとき（core/store.mjs）は外し、使うときにその会話の分を field で DB から読む
-export const ON_DEMAND_FIELD = 'compactions';
+// 大きくて、1 つの会話を扱う所でしか読まない項目。起動で全会話をメモリへ読むとき（core/store.mjs）は外し、
+// 使うときにその会話の分を field で DB から読む。compactions は要約の本文、contextSession は読み込んだ指示・Skill の一覧
+// （組み直すと同じ中身の写しが会話の数だけできる）
+export const ON_DEMAND_FIELDS = Object.freeze(['compactions', 'contextSession']);
 
 function splitContext(value) {
   const entries = value?.report?.entries;
@@ -334,6 +335,13 @@ function splitContext(value) {
     json: jsonOf({ ...value, report: { ...report, [ENTRIES_MARK]: entries.length } }),
     entries: entries.map(entry => { const json = jsonOf(entry); return { hash: sha256(json), json }; }),
   };
+}
+
+/** 項目の行が entries を context_entry_refs に分けて持つ形か（splitContext が数の印を残す） */
+const isSplit = context => { const report = context?.report; return !!report && typeof report === 'object' && ENTRIES_MARK in report; };
+function joinContext(context, entries) {
+  delete context.report[ENTRIES_MARK];
+  context.report.entries = entries;
 }
 
 export function sessionTable(db) {
@@ -358,14 +366,22 @@ export function sessionTable(db) {
   const isPlain = entry => entry && typeof entry === 'object' && !Array.isArray(entry);
   return {
     /** 全会話。{ [sessionId]: 元の形の記録 }。without の項目は読まない（SQL で外すので、値の文字列も作らない） */
-    loadAll({ without = null } = {}) {
+    loadAll({ without = [] } = {}) {
       const out = {};
       for (const row of prepared(db, 'SELECT session_id FROM sessions ORDER BY seq').iterate()) out[row.session_id] = {};
-      for (const row of prepared(db, 'SELECT session_id, field, value FROM session_fields WHERE field IS NOT ?').iterate(without)) {
+      const marks = without.map(() => '?').join(', ');
+      for (const row of prepared(db, `SELECT session_id, field, value FROM session_fields WHERE field NOT IN (${marks})`).iterate(...without)) {
         const entry = out[row.session_id];
         if (!entry) continue;
         entry[row.field] = JSON.parse(row.value);
       }
+      const split = new Map();
+      for (const [id, entry] of Object.entries(out)) {
+        if (RAW_FIELD in entry) { out[id] = entry[RAW_FIELD]; continue; }
+        if (isSplit(entry.contextSession)) split.set(id, entry.contextSession);
+      }
+      // 組み直す先が 1 つも無ければ（contextSession を外したとき）、本文も参照の一覧も読まない
+      if (!split.size) return out;
       const bodies = new Map();
       for (const row of prepared(db, 'SELECT id, value FROM context_entries').iterate()) bodies.set(row.id, row.value);
       const lists = new Map();
@@ -373,20 +389,19 @@ export function sessionTable(db) {
         if (!lists.has(row.session_id)) lists.set(row.session_id, []);
         lists.get(row.session_id).push(JSON.parse(bodies.get(row.entry_id) ?? 'null'));
       }
-      for (const [id, entry] of Object.entries(out)) {
-        if (RAW_FIELD in entry) { out[id] = entry[RAW_FIELD]; continue; }
-        const report = entry.contextSession?.report;
-        if (report && typeof report === 'object' && ENTRIES_MARK in report) {
-          delete report[ENTRIES_MARK];
-          report.entries = lists.get(id) ?? [];
-        }
-      }
+      for (const [id, context] of split) joinContext(context, lists.get(id) ?? []);
       return out;
     },
-    /** 1 会話の 1 項目を DB から読む（無ければ undefined）。loadAll から外した項目（ON_DEMAND_FIELD）を使うときに引く */
+    /** 1 会話の 1 項目を DB から元の形で読む（無ければ undefined）。loadAll から外した項目（ON_DEMAND_FIELDS）を使うときに引く */
     field(id, name) {
       const row = prepared(db, 'SELECT value FROM session_fields WHERE session_id = ? AND field = ?').get(id, name);
-      return row ? JSON.parse(row.value) : undefined;
+      if (!row) return undefined;
+      const value = JSON.parse(row.value);
+      if (name === 'contextSession' && isSplit(value)) {
+        joinContext(value, prepared(db, 'SELECT e.value AS value FROM context_entry_refs r LEFT JOIN context_entries e ON e.id = r.entry_id WHERE r.session_id = ? ORDER BY r.pos')
+          .all(id).map(ref => JSON.parse(ref.value ?? 'null')));
+      }
+      return value;
     },
     /**
      * 既にある会話の、fields の項目を entry の今の値へ合わせる。値が undefined の項目は消す。
