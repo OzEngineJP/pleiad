@@ -67,7 +67,7 @@ export default async function (t) {
     const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
       runtimeLib: () => ({ stableCliEnv: () => ({}) }), queuedResumeVersion: () => '1.0.1' });
     await effects.startNew({ root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' }, 'detached').catch(() => {});
-    t.ok('切り替えで起こすサーバーへ、切り替え先の版を委譲の待ち行列の復元の印として渡す', seen[0]?.queuedResumeVersion === '1.0.1', JSON.stringify(seen));
+    t.ok('切り替えで起こすサーバーへ、切り替え先の版を委譲の待ち行列の復元の印として渡す', seen[0]?.queuedResumeVersion === '1.0.1', String(seen[0]?.queuedResumeVersion));   // options は process.env（秘密を含み得る）を持つので、出力に載せない
   }
 
   t.ok('ビルドが異なれば更新する', sw.needsSwitch(OLD, NEW));
