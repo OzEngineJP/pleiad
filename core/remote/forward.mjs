@@ -32,6 +32,10 @@ const DROP_RESPONSE = new Set([
 ]);
 const WS_RELEASE_BELOW = 64 * 1024;
 const WS_PAUSE_ABOVE = 256 * 1024;
+// 読み出しを止めている間に ping を送る間隔（ホストのサーバーが切ったことは、止めた読み出しでは分からない）
+const WS_PROBE_MS = 10_000;
+/** 中継越しの接続の印（ホストのサーバーへの X-Forwarded-For） */
+export const RELAY_FORWARDED_FOR = 'pleiad-remote';
 const MAX_PAGE_REQUESTS = 256;
 
 export const isWorkspaceDataPath = path => /^\/workspace-data\/[a-z][a-zA-Z]+$/.test(path);
@@ -175,7 +179,7 @@ function sendableCode(code) {
  * device は { id, platform }（この線の端末。ハンドシェイクで確かめた端末）。/ws には x-pleiad-device で渡し、
  * サーバーが「どの端末の画面か」（スマホへの通知の見ている印・通知鍵の登録）を知る。端末が自分で名乗ったヘッダーは通さない（requestHeaders）。
  */
-export function forwardStream(stream, { target, token, device = null, pagePorts = null, scope = null, log = null }) {
+export function forwardStream(stream, { target, token, device = null, pagePorts = null, scope = null, log = null, probeMs = WS_PROBE_MS }) {
   const head = stream.request ?? {};
   const checked = checkPath(head.path);
   const isolated = head.destination === 'isolated';
@@ -224,7 +228,7 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
   }
   // 画面の /ws と通話の音声の /voice-ws。通話を受けるかはホストのサーバーが決める（core/server.mjs の upgrade。ブラウザー範囲が conversation の接続は断る）
   if (isolated || !checked || (checked.pathname !== '/ws' && checked.pathname !== VOICE_PATH)) return stream.reset(RESET_CODE.FORBIDDEN);
-  return forwardWs(stream, checked.path, head.protocols, target(), token, device, ports, pagePorts, scope);
+  return forwardWs(stream, checked.path, head.protocols, target(), token, device, ports, pagePorts, scope, probeMs);
 }
 
 function forwardHttp(stream, method, path, headers, { host, port }, token, limit, pagePorts, ports, scope, noteFailure = null) {
@@ -289,7 +293,7 @@ function forwardHttp(stream, method, path, headers, { host, port }, token, limit
   } else req.end();
 }
 
-function forwardWs(stream, path, protocols, { host, port }, token, device, ports, hostPagePorts, scope) {
+function forwardWs(stream, path, protocols, { host, port }, token, device, ports, hostPagePorts, scope, probeMs) {
   const pagesEnabled = validPort(hostPagePorts?.isolated);
   const pageRequests = new Set();
   const sep = path.includes('?') ? '&' : '?';
@@ -298,13 +302,16 @@ function forwardWs(stream, path, protocols, { host, port }, token, device, ports
   // ホストのサーバーから見るとループバックの接続なので、印を付けて「サーバーのある PC の画面」と区別させる
   // （core/os-open.mjs の isLocalRequest。エクスプローラーで表示・ブラウザーで開くをリモートの端末から動かさない）
   const admission = scope && forwardBrowserScope(scope, path.split('?')[0]);
-  const headers = { 'x-forwarded-for': 'pleiad-remote' };
+  const headers = { 'x-forwarded-for': RELAY_FORWARDED_FOR };
   if (device?.id) headers['x-pleiad-device'] = String(device.id);
   if (admission) headers[BROWSER_SCOPE_HEADER] = admission.handle;
   const local = new WebSocket(url, list, { perMessageDeflate: false, followRedirects: false, handshakeTimeout: 10_000, headers });
   if (admission) local.once('close', admission.release);
   let opened = false;
   let inflight = 0;
+  let probe = null;
+  const stopProbe = () => { clearInterval(probe); probe = null; };
+  local.once('close', stopProbe);
 
   stream.on('reset', () => local.terminate());
   local.on('unexpected-response', (req, res) => {
@@ -345,14 +352,20 @@ function forwardWs(stream, path, protocols, { host, port }, token, device, ports
       } catch { /* JSON 以外のメッセージはそのまま通す */ }
     }
     inflight += buf.length;
-    if (inflight > WS_PAUSE_ABOVE && !local.isPaused) local.pause();
+    if (inflight > WS_PAUSE_ABOVE && !local.isPaused) {
+      local.pause();
+      // 止めている間は相手が切っても 'close' が出ない。書き込みの失敗で気付く
+      if (local.isPaused) probe ??= setInterval(() => { if (local.readyState === WebSocket.OPEN) local.ping(); }, probeMs);
+    }
     stream.send(buf, { text: !isBinary }).then(() => {
       inflight -= buf.length;
-      if (inflight <= WS_PAUSE_ABOVE && local.isPaused && local.readyState === WebSocket.OPEN) local.resume();
+      if (inflight <= WS_PAUSE_ABOVE && local.isPaused && local.readyState === WebSocket.OPEN) { stopProbe(); local.resume(); }
     }, () => local.terminate());
   });
   local.on('close', (code, reason) => {
     if (stream.destroyed || !opened) return;
+    // 受け取りが追い付かないままホストが切った（1006）。WS_CLOSE は積んだ分の後ろで届かないことがあるので、捨てて切る
+    if (code === 1006 && inflight > WS_PAUSE_ABOVE) return stream.reset(RESET_CODE.INTERNAL);
     stream.close(sendableCode(code), reason?.toString('utf8') ?? '').catch(() => {});
   });
   // 端末 → ホスト。ローカルへの送りが溜まっていないときに窓を返す（§4.3）
