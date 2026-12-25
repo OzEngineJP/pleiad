@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { canReadRow, LIMITS } from '../../relay/rows/contract.mjs';
 import { threadActivity } from '../../web/work-status.mjs';
+import { folderOf, listedSessions, sessionRow, time, timeOrNull } from '../../web/rows/session-row.mjs';
 
 /** この PC の持ち主。PC の中の置き場は 1 人の物なので、名前は 1 つで足りる */
 export const OWNER = 'owner';
@@ -12,17 +13,9 @@ const GATHER_MS = 300;
 /** 覚えておく変化の数。これより前から聞かれたら、読み直してもらう */
 const CHANGES_MAX = 5000;
 
-const time = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
-const timeOrNull = v => time(v) || null;
 const text = (v, max) => String(v ?? '').replaceAll('\0', '').slice(0, max).toWellFormed();
 const order = (a, b) => b.activityAt - a.activityAt || (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);
 const same = (a, b) => Object.keys(a).every(key => (key === 'botIds' ? a.botIds.join() === b.botIds.join() : a[key] === b[key]));
-
-/** 作業フォルダーの末尾の名前だけ。worktree なら元の場所の名前 */
-function folderOf(cwd, worktree) {
-  const name = String(worktree?.origin ?? cwd ?? '').split(/[\\/]/).findLast(Boolean);
-  return { folder: name ? text(name, LIMITS.folder) : null, worktree: Boolean(worktree) };
-}
 
 /**
  * @param {object} o
@@ -50,15 +43,12 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
     return waiting ? 'waiting' : calling ? 'calling' : running ? 'working' : failed ? 'failed' : null;
   }
 
+  /** 契約の上限に収め、題の秘密の値を伏せる */
+  const fitted = row => ({ ...row, title: text(mask(row.title), LIMITS.title), status: text(row.status, LIMITS.status) || null, folder: row.folder && text(row.folder, LIMITS.folder) });
+
   function chatRow(s, now) {
-    return {
-      hostId: current, id: s.id, kind: 'chat', channelId: null, workspaceId, agent: text(s.backend, LIMITS.agent),
-      title: text(s.title === '(no title)' ? '' : mask(s.title), LIMITS.title), ...folderOf(s.cwd, s.worktree),
-      status: text(s.status, LIMITS.status) || null,
-      state: stateOf({ waiting: now.waitingIds.has(s.id), running: now.runningIds.has(s.id) || now.bgWaiting.has(s.id), failed: s.interrupted }),
-      createdAt: time(s.createdAt), activityAt: time(s.lastModified), newsAt: timeOrNull(s.completedAt),
-      replyCount: 0, botIds: [], mentionAt: null, readAt: time(s.readAt),
-    };
+    const state = stateOf({ waiting: now.waitingIds.has(s.id), running: now.runningIds.has(s.id) || now.bgWaiting.has(s.id), failed: s.interrupted });
+    return fitted(sessionRow(s, { hostId: current, workspaceId, state }));
   }
 
   function threadRow(th, now, sessionsById) {
@@ -67,14 +57,14 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
     const joined = Object.entries(th.sessions ?? {}).map(([botId, id]) => ({ s: sessionsById.get(id), live: th.live?.[botId] })).filter(({ s }) => s?.cwd);
     const active = joined.filter(({ s, live }) => live === 'working' || live === 'waiting' || now.runningIds.has(s.id) || now.waitingIds.has(s.id));
     const last = (active.length ? active : joined).map(({ s }) => s).reduce((a, b) => (time(b.lastModified) > time(a?.lastModified) ? b : a ?? b), null);
-    return {
+    return fitted({
       hostId: current, id: th.threadId, kind: 'thread', channelId: th.channelId, workspaceId, agent: null,
-      title: text(mask(th.title), LIMITS.title), ...folderOf(last?.cwd ?? th.cwd, last?.worktree),
-      status: text(th.status, LIMITS.status) || null,
+      title: th.title, ...folderOf(last?.cwd ?? th.cwd, last?.worktree),
+      status: th.status,
       state: stateOf({ waiting, calling: th.calling, running: running || behind > 0, failed: th.failed }),
       createdAt: time(th.createdAt), activityAt: time(th.activityAt), newsAt: timeOrNull(th.newsAt),
       replyCount: th.count, botIds: th.botIds, mentionAt: timeOrNull(th.mentionAt), readAt: time(th.readAt),
-    };
+    });
   }
 
   async function refresh() {
@@ -102,9 +92,7 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
     const now = activity();
     const sessionsById = new Map(listed.map(s => [s.id, s]));
     const next = new Map();
-    // bot の会話はスレッドの行で出す。まだ送っていない会話と、依頼元が一覧にある委譲の子は出さない（端末の AI から任された会話は出す）
-    const hidden = s => s.bot || s.unsent || (s.delegation && !s.delegation.remote && sessionsById.has(s.delegation.parentSessionId));
-    for (const s of listed) if (!hidden(s)) next.set(s.id, chatRow(s, now));
+    for (const s of listedSessions(listed)) next.set(s.id, chatRow(s, now));
     for (const list of threadsOf.values()) for (const th of list) next.set(th.threadId, threadRow(th, now, sessionsById));
 
     const ids = [];

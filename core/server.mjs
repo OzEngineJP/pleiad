@@ -16806,10 +16806,11 @@ mainPort.on("message", async ({ data }) => {
         mainPort.postMessage({ type: 'plus-token', id: data.id, ok: false, error: 'not_signed_in' });
       } else {
         const idToken = await plusSession.getIdToken({ force: data.force === true });
-        mainPort.postMessage({ type: 'plus-token', id: data.id, ok: true, idToken, uid: snap.uid });
+        mainPort.postMessage({ type: 'plus-token', id: data.id, ok: true, idToken, uid: snap.uid, apiBase: plusConfig.apiBase });
       }
     } catch (e) {
-      mainPort.postMessage({ type: 'plus-token', id: data.id, ok: false, error: String(e?.message ?? e) });
+      // つながらなくても、誰の行の控えを出すかは分かるようにする（desktop/row-stores.cjs）
+      mainPort.postMessage({ type: 'plus-token', id: data.id, ok: false, error: String(e?.message ?? e), uid: plusSession.snapshot().uid, apiBase: plusConfig.apiBase });
     }
   }
   // 端末の券を取る api の呼び出し（desktop/remote-windows.cjs。証明は端末の鍵を持つ main が作る）。通すのは券の 2 つの口だけ

@@ -236,7 +236,7 @@ export const STOPPED_OPS = {
   'routines.run': 'wake',
   'routines.update': 'wake',
   'rows.changes': 'background',
-  'rows.list': 'background',
+  'rows.list': 'read',
   'rows.read': 'background',
   'rows.watch': 'background',
   'secrets.answerRequest': 'unavailable',

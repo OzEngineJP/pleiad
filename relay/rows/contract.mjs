@@ -20,6 +20,7 @@
 //     GET  /v1/rows/events                           → text/event-stream。変わるたびに、中身の無い合図（data: {}）
 //     POST /v1/rows/read    { reads: [{ hostId, id, readAt }] } → {}
 //   断り: { error: code }。code は ERRORS の鍵。
+// PC の中の置き場は、つながっている画面が WS の操作 rows.list・rows.changes・rows.read・rows.watch（合図）で読む。返事の形は同じ。
 //
 // ── 使い方 ───────────────────────────────────────────────────────
 // ホスト: つながるたびに、自分の行を全部並べて check を 1 回送る。並びに無い行は置き場から消えるので、一覧を読み終える前に送らない。

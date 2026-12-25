@@ -5,6 +5,8 @@ import { t } from './i18n.mjs';
 import { stoppedTreatment } from './stopped-treatment.mjs';
 import { STOPPED_CLOUD_AGENTS } from './stopped-agents.generated.mjs';
 import { placeKey } from './host-ref.mjs';
+import { listedSessions, sessionRow } from './rows/session-row.mjs';
+import { storedWorkspace } from './workspace-key.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
 // 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
@@ -230,6 +232,11 @@ const stoppedOps = new Map([
     const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
     return { bots: lists.bots.map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot) };
   }],
+  // 一覧の行（core/ops/rows.mjs と同じ形）。起きたら epoch が違うので、読み直しになる
+  ['rows.list', async ({ readLists }, hostId, args, options) => ({
+    epoch: 'stopped', seq: 0, next: null, olderThan: null, hosts: [{ hostId, online: false, seenAt: null }],
+    rows: listedSessions((await readLists(hostId, options, { part: 'sessions' })).sessions).map(s => sessionRow(s, { hostId, workspaceId: storedWorkspace(s.workspaceId) })),
+  })],
   ['statuses.list', () => ([])],
   ['statuses.renames', () => ({ renames: [] })],
   // 止まっているクラウドが選べるエージェント。クラウドが選べるのは Pleiad エージェントだけ（core/backends/host-policy.mjs）なので、

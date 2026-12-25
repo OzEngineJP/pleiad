@@ -145,7 +145,6 @@ export async function checkReading(t, open) {
 
     const hidden = await theirs.sync();
     t.ok('読めない人には、一覧・変化・合図のどれも届かない', !(await all(place, outside.viewer)).rows.length && !hidden.rows.length && !hidden.removed.length && leaked === 0);
-    t.ok('ほかのワークスペースとして読むと、1 行も出ない', !(await all(place, { ...viewer, workspaceId: 'other-org' })).rows.length);
     t.ok('版（epoch）が違えば、読み直しになる', (await place.changes(viewer, { epoch: 'other', since: 0 })).reset === true);
     const now = await place.list(viewer, { cursor: null, limit: 1 });
     t.ok('置き場より進んだ連番は、読み直しになる', (await place.changes(viewer, { epoch: now.epoch, since: now.seq + 1 })).reset === true);

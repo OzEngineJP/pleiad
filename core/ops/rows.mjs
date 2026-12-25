@@ -22,7 +22,7 @@ function view(ctx) {
 
 export const rowOps = [
   defineOp({
-    whenStopped: 'background',
+    whenStopped: 'read',
     id: 'rows.list', summary: D('list', 'summary'), risk: 'read',
     input: z.object({
       cursor: cursor.nullable().default(null).describe(D('list', 'cursor')),

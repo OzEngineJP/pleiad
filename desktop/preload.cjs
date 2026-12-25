@@ -121,6 +121,17 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('pleiad:host-connection-status', handler);
     },
   },
+  // 一覧の行の保存先（desktop/row-stores.cjs）。資格は main が持つ
+  rowStores: {
+    list: () => ipcRenderer.invoke('pleiad:row-stores'),
+    call: (key, name, body) => ipcRenderer.invoke('pleiad:row-store-call', key, name, body),
+    watch: (key, on) => ipcRenderer.invoke('pleiad:row-store-watch', key, on),
+    onChange: listener => {
+      const handler = (_event, key) => listener(key);
+      ipcRenderer.on('pleiad:row-store-changed', handler);
+      return () => ipcRenderer.removeListener('pleiad:row-store-changed', handler);
+    },
+  },
   update: (action, value) => ipcRenderer.invoke('pleiad:update', action, value),
   onUpdateDrafts: (flush, release) => {
     ipcRenderer.on('pleiad:flush-update-drafts', async (_event, id) => {

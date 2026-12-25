@@ -290,17 +290,33 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     signal.throwIfAborted();
     if (response.ok || (cloud && [429, 503].includes(response.status) && data?.state)) return data;
     const { code } = data?.error ?? {};
-    if (post && !renewed && response.status === 403 && code === 'forbidden') {
-      const updated = await api(connection, '/session');
-      if (updated.accountId !== connection.account.accountId) {
-        throw Object.assign(new Error('Plus account changed'), { code: 'stale_session' });
-      }
-      if (updated.csrf && updated.csrf !== csrf) {
-        connection.csrf = updated.csrf;
-        return api(connection, path, { post, body, cloud, renewed: true });
-      }
+    if (post && !renewed && response.status === 403 && code === 'forbidden' && await renewCsrf(connection, csrf)) {
+      return api(connection, path, { post, body, cloud, renewed: true });
     }
     throw Object.assign(new Error('Plus host request failed'), { status: response.status, code });
+  }
+
+  /** 書き込みの印を読み直す。used から変わっていれば true（送り直せる） */
+  async function renewCsrf(connection, used) {
+    const updated = await api(connection, '/session');
+    if (updated.accountId !== connection.account.accountId) {
+      throw Object.assign(new Error('Plus account changed'), { code: 'stale_session' });
+    }
+    if (!updated.csrf || updated.csrf === used) return false;
+    connection.csrf = updated.csrf;
+    return true;
+  }
+
+  /** 一覧の行の口（web/rows/client.mjs の send）。このアカウントのセッションで送る */
+  async function sendRows(connection, path, init) {
+    const signal = AbortSignal.any([connection.signal, init.signal]);
+    const attempt = () => send(path, { ...init, signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      headers: { ...init.headers, ...(init.method === 'POST' && { 'X-CSRF-Token': connection.csrf }) } });
+    const used = connection.csrf;
+    const response = await attempt();
+    if (init.method !== 'POST' || response.status !== 403 || !await renewCsrf(connection, used)) return response;
+    await response.body?.cancel();
+    return attempt();
   }
 
   function failure(connection, error) {
@@ -791,6 +807,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     openConnection,
     /** 覚えていること（許可済みの PC・最後に使った PC。web/plus-host-memory.mjs） */
     memory: hostMemory,
+    /** 一覧の行の保存先（web/rows/sources.mjs）。ログインしていなければ null */
+    get rowStore() {
+      const connection = active;
+      return connection?.account?.accountId ? { key: `plus:${connection.account.accountId}`, send: (path, init) => sendRows(connection, path, init) } : null;
+    },
     /** 今のホストの一覧（クラウドの土台も含む。PC に許可済みの印が付く）と、古い版で開けない組織の PC の名前 */
     get hosts() { return active?.hosts ?? []; },
     get updatesRequired() { return active?.updatesRequired ?? []; },
