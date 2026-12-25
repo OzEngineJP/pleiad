@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.mjs ./
+COPY rows/contract.mjs rows/http.mjs rows/sqlite.mjs ./rows/
+RUN mkdir /data && chown node:node /data
 USER node
 ENV PORT=8080
 EXPOSE 8080
