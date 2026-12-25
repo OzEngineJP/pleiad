@@ -15,7 +15,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'host-rows';
-export const title = 'ホストの一覧の行: 会話とスレッドから作る・つながるたびに照合して変化だけ送る・委譲とチームは送らない・案内の前は送らない';
+export const title = 'ホストの一覧の行: 会話とスレッドから作る・つながるたびに照合して変化だけ送る・委譲の子は送らない・案内の前は送らない';
 
 const SECRET = crypto.randomBytes(32).toString('base64url');
 const HOST = 'a'.repeat(26);
@@ -51,7 +51,7 @@ function openTables() {
       const cwd = row.folder && `D:\\work\\${row.folder}`;
       if (row.kind === 'chat') {
         sessions.set(row.id, {
-          id: row.id, title: row.title, status: row.status, createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.newsAt,
+          id: row.id, backend: row.agent, title: row.title, status: row.status, createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.newsAt,
           ...(row.worktree ? { cwd: `${cwd}.pleiad\\x1`, worktree: { origin: cwd } } : { cwd }),
           interrupted: row.state === 'failed', readAt: Math.max(row.readAt, sessions.get(row.id)?.readAt ?? 0),
         });
@@ -85,9 +85,11 @@ async function openPlace() {
 async function checkRows(t) {
   const { place, sessions, threads, runningIds, waitingIds, bgWaiting, show } = openTables();
   show([sampleRow('plain'), sampleRow('masked', { title: 'key secret-value' }), sampleRow('behind'), sampleRow('failed', { state: 'failed' }),
-    sampleRow('child'), sampleRow('draft'), sampleRow('botchat', { activityAt: T0 + 9 }), sampleRow('botold', { folder: 'old' })]);
+    sampleRow('child'), sampleRow('orphan'), sampleRow('handed'), sampleRow('draft'), sampleRow('botchat', { activityAt: T0 + 9 }), sampleRow('botold', { folder: 'old' })]);
   sessions.get('plain').title = '長'.repeat(500);
   sessions.get('child').delegation = { parentSessionId: 'plain' };
+  sessions.get('orphan').delegation = { parentSessionId: 'gone' };
+  sessions.get('handed').delegation = { parentSessionId: 'plain', remote: { name: 'laptop' } };
   sessions.get('draft').unsent = true;
   Object.assign(sessions.get('botchat'), { bot: { botId: 'b1' }, cwd: '/srv/tree.pleiad/x1', worktree: { origin: '/srv/tree' } });
   sessions.get('botold').bot = { botId: 'b2' };
@@ -99,7 +101,7 @@ async function checkRows(t) {
 
   const read = async () => new Map((await place.list({ uid: OWNER }, { cursor: null, limit: 100 })).rows.map(r => [r.id, r]));
   let rows = await read();
-  t.ok('委譲の子・まだ送っていない会話・bot の会話は、行にならない', [...rows.keys()].sort().join() === 'alone,behind,calling,failed,joined,masked,plain');
+  t.ok('依頼元が一覧にある子・まだ送っていない会話・bot の会話は、行にならない', [...rows.keys()].sort().join() === 'alone,behind,calling,failed,handed,joined,masked,orphan,plain');
   t.ok('題は上限で切り、秘密の値を伏せる', rows.get('plain').title.length === 200 && rows.get('masked').title === 'key ***');
   t.ok('裏の作業を待つ会話は動作中、中断した会話は失敗、通話中のスレッドは通話中', rows.get('behind').state === 'working' && rows.get('failed').state === 'failed' && rows.get('calling').state === 'calling');
   t.ok('スレッドのフォルダーは最後に動いた会話の物、無ければ最初の作業場所', rows.get('joined').folder === 'tree' && rows.get('joined').worktree && rows.get('alone').folder === 'first');

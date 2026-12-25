@@ -26,6 +26,7 @@ function folderOf(cwd, worktree) {
 
 /**
  * @param {object} o
+ * @param {string|null} [o.workspaceId] どのワークスペースの行か（null は個人）。保存先へ送るのは個人の行だけ
  * @param {() => string} o.hostId この PC のホスト ID（変わったら、端末は読み直しになる）
  * @param {() => Promise<object[]>} o.sessions 会話の一覧の行（core/session-list.mjs）
  * @param {(channelIds: Set<string>|null) => Promise<Map<string, object[]>>} o.threads チャンネルごとのスレッド（core/channels/service.mjs の threadRows）
@@ -35,14 +36,14 @@ function folderOf(cwd, worktree) {
  * @param {(title: string) => string} o.mask 秘密の値を伏せる
  * @param {(error: unknown) => void} o.onError
  */
-export function createHostPlace({ hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
+export function createHostPlace({ workspaceId = null, hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
   let epoch, current = null, rows = new Map(), log = [], seq = 0;
   let dirty = true, dirtyChannels = null;   // dirtyChannels: 読み直すチャンネル。null は全部
   const threadsOf = new Map();
   const watchers = new Set();
   let timer = null, working = Promise.resolve();
 
-  const canRead = viewer => canReadRow(viewer, { workspaceId: null, ownerUid: OWNER, hostId: current });
+  const canRead = viewer => canReadRow(viewer, { workspaceId, ownerUid: OWNER, hostId: current });
 
   function stateOf({ waiting, calling, running, failed }) {
     return waiting ? 'waiting' : calling ? 'calling' : running ? 'working' : failed ? 'failed' : null;
@@ -50,7 +51,7 @@ export function createHostPlace({ hostId, sessions, threads, activity, readChat,
 
   function chatRow(s, now) {
     return {
-      hostId: current, id: s.id, kind: 'chat', channelId: null, workspaceId: null,
+      hostId: current, id: s.id, kind: 'chat', channelId: null, workspaceId, agent: text(s.backend, LIMITS.agent),
       title: text(s.title === '(no title)' ? '' : mask(s.title), LIMITS.title), ...folderOf(s.cwd, s.worktree),
       status: text(s.status, LIMITS.status) || null,
       state: stateOf({ waiting: now.waitingIds.has(s.id), running: now.runningIds.has(s.id) || now.bgWaiting.has(s.id), failed: s.interrupted }),
@@ -66,7 +67,7 @@ export function createHostPlace({ hostId, sessions, threads, activity, readChat,
     const active = joined.filter(({ s, live }) => live === 'working' || live === 'waiting' || now.runningIds.has(s.id) || now.waitingIds.has(s.id));
     const last = (active.length ? active : joined).map(({ s }) => s).reduce((a, b) => (time(b.lastModified) > time(a?.lastModified) ? b : a ?? b), null);
     return {
-      hostId: current, id: th.threadId, kind: 'thread', channelId: th.channelId, workspaceId: null,
+      hostId: current, id: th.threadId, kind: 'thread', channelId: th.channelId, workspaceId, agent: null,
       title: text(mask(th.title), LIMITS.title), ...folderOf(last?.cwd ?? th.cwd, last?.worktree),
       status: text(th.status, LIMITS.status) || null,
       state: stateOf({ waiting, calling: th.calling, running: running || behind > 0, failed: th.failed }),
@@ -100,8 +101,9 @@ export function createHostPlace({ hostId, sessions, threads, activity, readChat,
     const now = activity();
     const sessionsById = new Map(listed.map(s => [s.id, s]));
     const next = new Map();
-    // bot の会話はスレッドの行で出す。委譲の子と、まだ送っていない会話は出さない
-    for (const s of listed) if (!s.bot && !s.delegation && !s.unsent) next.set(s.id, chatRow(s, now));
+    // bot の会話はスレッドの行で出す。まだ送っていない会話と、依頼元が一覧にある委譲の子は出さない（端末の AI から任された会話は出す）
+    const hidden = s => s.bot || s.unsent || (s.delegation && !s.delegation.remote && sessionsById.has(s.delegation.parentSessionId));
+    for (const s of listed) if (!hidden(s)) next.set(s.id, chatRow(s, now));
     for (const list of threadsOf.values()) for (const th of list) next.set(th.threadId, threadRow(th, now, sessionsById));
 
     const ids = [];

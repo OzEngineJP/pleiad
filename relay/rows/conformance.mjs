@@ -20,7 +20,7 @@ const T0 = 1_800_000_000_000;
 /** @returns {import('./contract.mjs').HostRow} */
 export function sampleRow(id, over = {}) {
   return parseRow({
-    id, hash: `h-${id}`, kind: 'chat', channelId: null, workspaceId: null, title: `題 ${id}`, folder: 'app', worktree: false,
+    id, hash: `h-${id}`, kind: 'chat', channelId: null, workspaceId: null, agent: over.kind === 'thread' ? null : 'claude', title: `題 ${id}`, folder: 'app', worktree: false,
     status: null, state: null, createdAt: T0, activityAt: T0, newsAt: null, replyCount: 0, botIds: [], mentionAt: null, readAt: 0, ...over,
   });
 }
@@ -145,6 +145,7 @@ export async function checkReading(t, open) {
 
     const hidden = await theirs.sync();
     t.ok('読めない人には、一覧・変化・合図のどれも届かない', !(await all(place, outside.viewer)).rows.length && !hidden.rows.length && !hidden.removed.length && leaked === 0);
+    t.ok('ほかのワークスペースとして読むと、1 行も出ない', !(await all(place, { ...viewer, workspaceId: 'other-org' })).rows.length);
     t.ok('版（epoch）が違えば、読み直しになる', (await place.changes(viewer, { epoch: 'other', since: 0 })).reset === true);
     const now = await place.list(viewer, { cursor: null, limit: 1 });
     t.ok('置き場より進んだ連番は、読み直しになる', (await place.changes(viewer, { epoch: now.epoch, since: now.seq + 1 })).reset === true);
@@ -246,7 +247,7 @@ export function checkContract(t) {
   };
   t.ok('チームの行は断る', refused({ workspaceId: 'org' }, 'NO_TEAM'));
   t.ok('フォルダーのパスは断る', ['/home/me/app', 'C:\\work\\app'].every(folder => refused({ folder })));
-  t.ok('形の違う行は断る', refused({ title: 'x'.repeat(LIMITS.title + 1) }) && refused({ kind: 'thread' }) && refused({ activityAt: -1 }) && refused({ state: 'idle' }));
+  t.ok('形の違う行は断る', refused({ title: 'x'.repeat(LIMITS.title + 1) }) && refused({ kind: 'thread' }) && refused({ activityAt: -1 }) && refused({ agent: null }) && refused({ agent: 'x'.repeat(LIMITS.agent + 1) }) && refused({ state: 'idle' }));
   t.ok('知らない欄は捨てる', !('later' in parseRow({ ...row, later: 1 })));
 
   const big = { ...row, botIds: Array.from({ length: 200 }, (_, n) => `bot-${n}-${'x'.repeat(40)}`) };
