@@ -56,13 +56,14 @@ const STORE_SCRIPT = `
     bot: () => store.setSessionData('s58', 'bot', { botId: 'b_x', kind: 'thread', channelId: 'c_1', threadId: 'p_1', memoryIndex: 3 }, { durable: true }),
     markRead: () => store.markRead([['s54', 3]]),
     outbox: () => store.setSessionData('s55', 'outbox', [{ id: 'm', status: 'queued' }], { durable: true }),
-    contextSession: () => store.setSessionData('s56', 'contextSession', { ...all.s56.contextSession, at: 2 }),
+    contextSession: async () => store.setSessionData('s56', 'contextSession', { ...await store.getContextSession('s56'), at: 2 }),
     newConversation: () => store.setMeta('brand-new', { title: 'new' }),
     removeSession: () => store.removeSession('s57'),
     botCleared: () => store.setSessionData('s58', 'bot', null),
   };
   for (const [name, op] of Object.entries(ops)) results[name] = await counter.measure(op);
-  console.log(JSON.stringify({ count: Object.keys(all).length, results }));
+  const context = await store.getContextSession('s56');
+  console.log(JSON.stringify({ count: Object.keys(all).length, results, context: { at: context.at, entries: context.report?.entries?.length ?? 0 } }));
 `;
 
 const seedDir = async (label, count) => {
@@ -81,6 +82,8 @@ export default async function (t) {
     // ---- 会話（store）
     const outSmall = await run(small, STORE_SCRIPT), outLarge = await run(large, STORE_SCRIPT);
     t.ok(`会話 ${SMALL} 件・${N} 件の置き場を読み込めている`, outSmall.count === SMALL && outLarge.count === N, `${outSmall.count} / ${outLarge.count}`);
+    t.ok('会話: contextSession の書き直しの後も、report.entries は元の 12 件のまま', outSmall.context.at === 2 && outSmall.context.entries === 12 && outLarge.context.at === 2 && outLarge.context.entries === 12,
+      JSON.stringify([outSmall.context, outLarge.context]));
     for (const [op, r] of Object.entries(outLarge.results)) {
       t.ok(`会話: ${op} は 1 件ぶんだけ書く（変わった行 ${r.changes} ≤ ${MAX_ROWS}、値 ${r.bytes}B < ${MAX_BYTES}B。全体は ${total}B）`, r.changes >= 1 && r.changes <= MAX_ROWS && r.bytes < MAX_BYTES, JSON.stringify(r));
       const s = outSmall.results[op];

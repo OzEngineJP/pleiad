@@ -122,6 +122,53 @@ const SCRIPT = `
   const kept = await read('a');
   out.mcp = [kept.policy.removedMcp, kept.report.entries.map(e => e.status)];
 
+  // 重なった操作: 会話ごとの「読む → 変える → 書く」は順に流れ、先の除外が消えない
+  const kinds = { instruction: null, skill: null, mcp: null };
+  const base = () => ({ policy: { version: 2, cwd: dir, owners: { instruction: 'native', skill: 'native', mcp: 'native' }, removedMcp: [],
+    plan: { user: { roots: [], kinds }, directory: { roots: [], kinds }, mcp: { disabled: [], prefer: {} }, skill: { prefer: {} } } }, pin: 'old', report: { status: 'managed', entries: [] } });
+  const removedNow = async () => (await read('a')).policy.removedMcp;
+  // 読み込み直しを、読んだ後・書く前（探索の途中）で止めておく
+  const paused = (extra = {}) => {
+    let reached, release;
+    const started = new Promise(r => { reached = r; }), gate = new Promise(r => { release = r; });
+    const made = createContextSession({ store, snapshots: dir + '/snapshots', scanOptions: { home: dir }, plyServers: async () => { reached(); await gate; return null; }, ...extra });
+    return { session: made, started, release };
+  };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+
+  await write(base());
+  await Promise.all([session.setMcp('a', 'one', true), session.setMcp('a', 'two', true)]);
+  out.parallel = await removedNow();
+
+  await write(base());
+  const slow = paused();
+  const reloading = slow.session.refresh('a');
+  await slow.started;
+  const removing = slow.session.setMcp('a', 'mid', true);
+  await wait(50);
+  slow.release();
+  await Promise.all([reloading, removing]);
+  out.during = { removed: await removedNow(), refreshed: Boolean((await read('a')).policy.refreshedAt) };
+
+  await write(base());
+  const broken = createContextSession({ store, snapshots: null, plyServers: async () => { throw new Error('boom'); } });
+  const settled = await Promise.allSettled([broken.refresh('a'), broken.setMcp('a', 'after', true)]);
+  out.failed = [settled.map(s => s.status), await removedNow()];
+
+  // 走っているターンの記録は列を待たない。列で待っていた操作も、ターンが走り始めていればその記録を直す
+  await write(base());
+  let live = null;
+  const turning = paused({ liveRecord: () => live });
+  const stale = turning.session.refresh('a');
+  await turning.started;
+  const queued = turning.session.setMcp('a', 'queued', true);
+  await wait(10);
+  live = base();
+  const direct = await Promise.race([turning.session.setMcp('a', 'now', true).then(() => true), wait(5000).then(() => false)]);
+  turning.release();
+  await Promise.all([stale, queued]);
+  out.live = { direct, record: live.policy.removedMcp, saved: await removedNow() };
+
   // null は null、undefined は消す。どちらも参照を残さない
   await write(null);
   out.nulled = { read: await read('a'), refs: refs('a') };
@@ -165,6 +212,10 @@ export default async function (t) {
     t.ok('同じ値は書かないので、ロック中でも通る', result.locked.same === true, show(result.locked));
     t.ok('ロックを手放せば書ける', same(result.retry, record(['i10'])), show(result.retry));
     t.ok('走っていない会話の「この会話では外す」が、起動し直しても残る', same(result.mcp, [['srv'], ['removed']]), show(result.mcp));
+    t.ok('同時の「この会話では外す」2 つは両方残る', same(result.parallel, ['one', 'two']), show(result.parallel));
+    t.ok('読み込み直しの探索の途中の「外す」は、読み込み直した記録にも残る', same(result.during, { removed: ['mid'], refreshed: true }), show(result.during));
+    t.ok('前の操作が失敗しても、次の操作は動く', same(result.failed, [['rejected', 'fulfilled'], ['after']]), show(result.failed));
+    t.ok('走っているターンの記録は列を待たずに直し、待っていた操作もその記録を直す', result.live.direct && same(result.live.record, ['now', 'queued']) && same(result.live.saved, ['now', 'queued']), show(result.live));
     t.ok('null は null で持ち、参照を残さない', result.nulled.read === null && result.nulled.refs === 0, show(result.nulled));
     t.ok('undefined で消せる。参照も消え、ほかの項目は残る', result.cleared.gone && result.cleared.refs === 0 && result.cleared.title === 'again', show(result.cleared));
   } finally {

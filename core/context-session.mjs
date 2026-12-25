@@ -55,8 +55,20 @@ export function createContextSession({ store, snapshots, plyServers = async () =
     return record;
   }
 
+  // 記録の「読む → 変える → 書く」は会話ごとに 1 本の列に並べる。読むたびに別の写しが返るので、重ねると後の書き込みが
+  // 先の変更（「この会話では外す」）を消す。前の処理が失敗しても次は動く
+  const chains = new Map();
+  function serial(sessionId, work) {
+    const next = (chains.get(sessionId) ?? Promise.resolve()).then(work);
+    const tail = next.catch(() => {});
+    chains.set(sessionId, tail);
+    tail.then(() => { if (chains.get(sessionId) === tail) chains.delete(sessionId); });
+    return next;
+  }
+
   /** 指示・Skills を読み込み直す。返答中は受け付けない（ターンの終わりに古い記録で上書きされるため） */
-  async function refresh(sessionId) {
+  const refresh = (sessionId) => serial(sessionId, () => reload(sessionId));
+  async function reload(sessionId) {
     const record = await saved(sessionId);
     if (!record.pin) throw new Error(t('context.session.notManaged'));
     if (isRunning(sessionId)) throw new Error(t('context.session.busy'));
@@ -101,8 +113,13 @@ export function createContextSession({ store, snapshots, plyServers = async () =
    */
   async function setMcp(sessionId, name, removed) {
     if (typeof name !== 'string' || !NAME.test(name)) throw new Error(t('context.session.invalidMcpName'));
+    // 走っているターンの記録は 1 つの物をそのまま直すので、列を待たせない
     const live = liveRecord(sessionId);
-    const record = live ?? await saved(sessionId);
+    if (live) return applyMcp(sessionId, live, name, removed);
+    // 列を待つ間にターンが走り始めたら、そのターンの記録を直す
+    return serial(sessionId, async () => applyMcp(sessionId, liveRecord(sessionId) ?? await saved(sessionId), name, removed));
+  }
+  async function applyMcp(sessionId, record, name, removed) {
     const list = new Set(record.policy?.removedMcp ?? []);
     if (removed) list.add(name); else list.delete(name);
     record.policy = { ...record.policy, removedMcp: [...list].sort() };
