@@ -164,6 +164,9 @@ export function wireHosts({ protocolVersion }) {
           void app.openWaits?.reconnected();
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
+          // 止まっている間に開いて中身を読めなかった会話・スレッドを読み直す
+          if (app.hostRouter?.currentHostId === hostId && app.composerWait?.mode === 'failed') void app.select(app.state.current, { retry: true });
+          app.channelsUi?.hostReady(hostId);
         } else if (state !== 'ready' && prevState === 'ready') {
           epoch++;
           app.approvals?.disconnectHost?.(hostId);
@@ -282,7 +285,6 @@ export function onRemoteHostMessage(hostId, m) {
     const ev = m.event;
     if (!ev) return;
     app.hostRouter.recordEvent(hostId, ev);
-    if (ev.type === 'turnEnd') app.remoteSessionLists?.onTurnEnd(hostId);   // 脇のほかのホストの会話の並びが古くなる（U-5-1。取り直しは 60 秒の下限の後）
     if (ev.type === 'waitingCards') {
       if (app.approvals.apply(ev, hostId)) app.paintWaitingCards?.(ev);
       app.hostActivity?.setWaitingCards(hostId, app.approvals.cardsOf?.(hostId));

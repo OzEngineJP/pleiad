@@ -353,7 +353,6 @@ export function createMainControls(ports) {
     enabled: () => ports.plusHost ? Boolean(baseHost()) : !ports.runtime?.conversationOnly,
     onChange: () => {
       ports.channelsUi?.hostsChanged?.();
-      if (!ports.plusHost) void ports.refreshHostSessions?.();
       controls?.paint();
       syncPlaceNotice();
     },

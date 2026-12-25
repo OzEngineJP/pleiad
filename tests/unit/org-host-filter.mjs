@@ -14,7 +14,6 @@ import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
-import { remoteListTargets } from '../../web/remote-session-lists.mjs';
 import { createPlusReachWatch } from '../../core/plus/reach-watch.mjs';
 import { watchCurrentWorkspace, hostInWorkspace } from '../../web/current-workspace.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
@@ -275,14 +274,13 @@ export default async function (t) {
             plusHosts: () => catalog.personalHosts, remoteHosts: () => ({ [pc.id]: { online } }),
             hostStateOf: () => opened };
           const row = () => channelHosts(host).find(h => h.id === pc.id);
-          const targets = () => remoteListTargets({ hosts: channelHosts(host), view: { face: 'chats', visible: true } });
           const scope = workspace ? '組織' : '個人';
-          t.ok(scope + 'で起動時にオフラインの PC は取得しない', row()?.state === 'offline' && !targets().length);
+          t.ok(scope + 'で起動時にオフラインの PC には問い合わせない', row()?.state === 'offline' && !row().askable);
           online = true;
-          t.ok(scope + 'で Plus の一覧を取り直す前に復旧した PC の会話を取得対象に戻す',
-            row()?.state === 'ready' && targets().some(h => h.id === pc.id), row());
+          t.ok(scope + 'で Plus の一覧を取り直す前に復旧した PC へ、また問い合わせる',
+            row()?.state === 'ready' && row().askable, row());
           opened = 'no-access';
-          t.ok(scope + 'で画面の接続が拒否されたら取得しない', row()?.state === 'no-access' && !targets().length);
+          t.ok(scope + 'で画面の接続が拒否されたら問い合わせない', row()?.state === 'no-access' && !row().askable);
         }
       }
       {

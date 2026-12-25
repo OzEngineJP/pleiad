@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { t } = require('./i18n.cjs');
+const { createRowStores } = require('./row-stores.cjs');
 
 const HOST_ID = /^[a-z2-7]{26}$/;
 const PUSH_DEBOUNCE_MS = 150; // 状態変化をまとめて送る待ち時間
@@ -703,6 +704,8 @@ function createRemoteHosts(deps) {
         return { ok: true };
       } catch (e) { return fail(e); }
     });
+
+    createRowStores({ device, workerRequest, usesPlus: () => readRemoteSettings(remoteDir).plus.use }).attach({ ipcMain, trust });
 
     app.on('will-quit', () => { devicePromise?.then(d => d.closeAll()).catch(() => {}); });
   }

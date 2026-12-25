@@ -179,6 +179,10 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     calls,
+    /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
+    setOnline(hostId, online) { hosts[hostId].online = online; },
+    /** ホストを立て直した（token は同じ） */
+    setPort(hostId, port) { hosts[hostId].port = port; },
     async whileDisconnected(hostId, run) {
       const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
       if (!peer) throw new Error('host is not connected');
@@ -222,6 +226,7 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
   // options.cloud: { tenantId, mine?, startAs? }。組織のクラウドのホスト（PLEIAD_KIND=cloud・TZ=UTC。本番の cloud の構成）として立てる。
   // options.conversations: そのホストだけにある会話（{ id, title, text } の並び。id はほかのホストと重ならない値）
   // options.start: 起動を差し替える（偽の Plus につなぐ手元など）。(config) => サーバー
+  // options.prefs: 起動前の設定に足す分。options.join: 中継につなぐ（tests/lib/desktop-hosts.mjs）。(client) => ホストの id
   let localHost = null; // 手元を先に立てる。クラウドの plusApi が (local) => URL なら、手元の偽の Plus（startPlusHost の plus）へつなぐ
   const make = async (name, index, options = {}) => {
     const dir = path.posix.join(base, name);
@@ -242,6 +247,10 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
       messages: [{ uuid: `${name}-shared-message`, role: 'assistant', text: `${name} shared conversation`, backend, at: new Date().toISOString(), sent: true }],
     }, ...(options.conversations ?? []).map(row => ({ cwd, lastModified: 2000 + index, ...row,
       messages: row.messages ?? [{ uuid: `${row.id}-message`, role: 'assistant', text: row.text, backend, at: new Date().toISOString(), sent: true }] }))], backend);
+    if (options.prefs) {
+      const file = path.join(dataDir, 'prefs.json');
+      await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, 'utf8')), ...options.prefs }));
+    }
     const config = { dataDir, ...(cloud ? { entry: CLOUD_HOST_ENTRY } : {}), env: {
       PLEIAD_BACKENDS: backend, PLEIAD_LOCALE: 'ja', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
       ...(cloud ? {
@@ -258,8 +267,15 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('completeSetup', { backend });
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
-    const hostId = client.ready.hostId;
-    return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' } };
+    const hostId = await options.join?.(client) ?? client.ready.hostId;
+    return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' },
+      /** 同じデータと token で立て直す（止めるのは server.stop()） */
+      async restart() {
+        this.server = await startServer({ ...config, env: { ...config.env, PLEIAD_TOKEN: server.token } });
+        this.client = await open(this.server);
+        proxy.setPort(hostId, this.server.port);
+      },
+    };
   };
   const local = localHost = await make('local', 0, localOptions);
   const remotes = [];

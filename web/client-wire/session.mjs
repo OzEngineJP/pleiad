@@ -203,7 +203,6 @@ export function wireSession() {
     mountSidebarFilter, searchHosts: sidebarSearchHosts,
     // 状態の見出しの作成・改名・アイコンを届くほかのホストにも送る（U-4-3）
     hostTargets: () => sidebarSearchHosts.hosts().filter((h) => !isOwnHost(h.id) && h.askable),
-    // ほかのホストの会話の一覧の取得（U-5-1）。口は取りに行く条件を通ったホストにだけ張る（web/remote-session-lists.mjs）
     remoteConnection: (hostId) => app.hostConnections.hostConnection(hostId),
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     // 作る入口の初期値（web/new-item-defaults.mjs）。新しいチャットの既定のホスト（組織で使えるホストが無ければ null）・既定のエージェント
@@ -222,7 +221,7 @@ export function wireSession() {
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
     get copy() { return app.copy; }, get workComposer() { return app.workComposer; },
-    get cloudStatus() { return app.plusHost?.status; }, get hostConnections() { return app.hostConnections; },
+    get plusHost() { return app.plusHost; }, get cloudStatus() { return app.plusHost?.status; }, get hostConnections() { return app.hostConnections; },
     get firstSend() { return app.submittingMessages?.has(null) ? app.receipts?.get('') : null; },
     get visibleSessionRows() { return app.visibleSessionRows; }, get sidebarWrites() { return app.sidebarWrites; },
     get nativeAddress() { return app.nativeAddress; }, get pendingRows() { return app.pendingRows; },
@@ -238,7 +237,7 @@ export function wireSession() {
     widenList: () => { app.sessionList?.widen().catch(() => {}); },
   });
   app.listVisible = app.sessionSidebar.listVisible;
-  app.remoteSessionLists = app.sessionSidebar.remoteLists;
+  app.otherRows = app.sessionSidebar.otherRows;
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 

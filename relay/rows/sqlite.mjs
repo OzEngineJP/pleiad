@@ -163,10 +163,10 @@ export function openRowStore({ file, capBytes }) {
     },
 
     async list(viewer, { cursor, limit }) {
-      const hosts = viewer.hostIds.map(() => '?').join(', ');
+      const hosts = viewer.hostIds.filter(readable(viewer));
       const found = db.prepare(`SELECT r.host_id, r.data, d.read_at FROM rows r LEFT JOIN reads d ON d.host_id = r.host_id AND d.id = r.id
-        WHERE r.host_id IN (${hosts}) ${cursor ? 'AND (r.activity_at, r.host_id, r.id) < (?, ?, ?)' : ''}
-        ORDER BY r.activity_at DESC, r.host_id DESC, r.id DESC LIMIT ?`).all(...viewer.hostIds, ...(cursor ?? []), limit + 1);
+        WHERE r.host_id IN (${hosts.map(() => '?').join(', ')}) ${cursor ? 'AND (r.activity_at, r.host_id, r.id) < (?, ?, ?)' : ''}
+        ORDER BY r.activity_at DESC, r.host_id DESC, r.id DESC LIMIT ?`).all(...hosts, ...(cursor ?? []), limit + 1);
       const rows = found.slice(0, limit).map(rowOf);
       const last = rows.at(-1);
       return { epoch: epochOf(viewer), seq, rows, next: found.length > limit ? [last.activityAt, last.hostId, last.id] : null, olderThan: sql.totals.get().older_than };

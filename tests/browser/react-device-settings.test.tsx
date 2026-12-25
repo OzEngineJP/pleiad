@@ -106,6 +106,7 @@ test('updater preserves release notes and confirms or cancels a restart from the
   const update = vi.fn(async (name: string) => name === 'install' ? { ...downloaded, phase: 'installing' } : downloaded);
   const source = createUpdateSettings({ desktop: { update }, open: vi.fn(), hasUpdate: vi.fn(),
     lock, presentNotices, focusSettings: vi.fn(),
+    rowsPrivacy: { openLink: vi.fn(), shown: vi.fn() },
   });
   const route = frame({ updates: source });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(true));

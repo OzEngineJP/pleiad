@@ -12,7 +12,6 @@ import { createSidebar as createChannelsSidebar } from '../../web/channels/sideb
 import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/channel-settings-model.mjs';
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
-import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
 import { createClientWorkStatus } from '../../web/work-status.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
@@ -137,7 +136,6 @@ export default async function (t) {
     const root = pending.els.get('groups');
     side.skeleton();
     side.setDirectory({ hosts: HOSTS, channels: [CHANNELS[1]], bots: [BOTS[1]] });
-    side.setRemoteRows(STUDIO, []);
     side.setFace('channels');
     const channel = () => find(root, n => n.classList.contains('grp-name') && n.textContent === 'design');
     const bot = () => find(root, n => n.getAttribute('aria-label') === 'Fox');
@@ -581,40 +579,22 @@ export default async function (t) {
     };
 
     // 1 台だけのとき: ほかのホストの文は出ない
-    side.setDirectory({ hosts: [HOSTS[0]], channels: [], bots: [], statusHeadings: [] });
+    side.setDirectory({ hosts: [HOSTS[0]], channels: [], bots: [] });
     const singleText = openDeleteConfirm();
     t.ok('ホストが 1 台だけのときは、ほかのホストの文を出さない',
       singleText.includes('2 件') && !singleText.includes('ほかの'), singleText);
 
-    // 複数ホスト（Studio は今の件数 3 件を読めた・MacBook はオフライン）
-    const mergedWithCounts = mergeHostScoped([
-      { hostId: OWN, statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
-      { hostId: STUDIO, statuses: [{ status: '作業中', count: 9, currentCount: 3 }] },
-      { hostId: MAC, unreached: { state: 'offline' } },
-    ]);
-    side.setDirectory({
-      hosts: [...HOSTS, { id: MAC, name: 'MacBook', state: 'offline', askable: false }],
-      channels: [], bots: [],
-      statusHeadings: mergedWithCounts.statusHeadings,
-      unreached: mergedWithCounts.unreached,
-    });
+    // 複数ホスト（Studio には 3 件・MacBook はオフライン）
+    const mac = { id: MAC, name: 'MacBook', state: 'offline', askable: false }, unreached = [{ hostId: MAC, state: 'offline' }];
+    side.setDirectory({ hosts: [...HOSTS, mac], channels: [], bots: [], unreached });
+    side.render([STUDIO, STUDIO, STUDIO, MAC].map((hostId, i) => ({ id: `o${i}`, status: '作業中', hostId, lastModified: i })), { statuses: [], threads: [], offline: new Set([MAC]) });
     const withCountsText = openDeleteConfirm();
     t.ok('ほかのホストがあるときは、ほかの N 台でも外れることと読めたホストごとの件数を出す',
       withCountsText.includes('ほかの 2 台でも外れます') && withCountsText.includes('Studio: 3 件') && !withCountsText.includes('MacBook'),
       withCountsText);
 
-    // ほかのホストがどれも件数未読（オフライン or 旧版で currentCount なし）
-    const mergedLegacy = mergeHostScoped([
-      { hostId: OWN, statuses: [{ status: '作業中', count: 5 }] },
-      { hostId: STUDIO, statuses: [{ status: '作業中', count: 9 }] },
-      { hostId: MAC, unreached: { state: 'offline' } },
-    ]);
-    side.setDirectory({
-      hosts: [...HOSTS, { id: MAC, name: 'MacBook', state: 'offline', askable: false }],
-      channels: [], bots: [],
-      statusHeadings: mergedLegacy.statusHeadings,
-      unreached: mergedLegacy.unreached,
-    });
+    // ほかのホストがどれもつながっていない
+    side.setDirectory({ hosts: [HOSTS[0], { ...HOSTS[1], state: 'offline', askable: false }, mac], channels: [], bots: [], unreached });
     const noCountsText = openDeleteConfirm();
     t.ok('ほかのホストの件数が読めないときも「ほかの N 台でも外れます」を出す',
       noCountsText.includes('ほかの 2 台でも外れます。'), noCountsText);
@@ -623,91 +603,33 @@ export default async function (t) {
     delEnv.restore();
   }
 
-  // ---- 状態の見出しもホストで絞る: 0 件の器・状態なしは残し、ほかのホストだけの見出しは出さない
+  // ---- 状態の見出しもホストで絞る: 行のある見出しと、自分のホストに絞ったときの空の器
   const statusesEnv = installDom({}, { desktop: true });
   try {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
-    const merged = mergeHostScoped([
-      { hostId: OWN, statuses: [
-        { status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' },
-        { status: '手元の器', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-03T00:00:00Z' },
-      ] },
-      { hostId: STUDIO, statuses: [
-        { status: '検証中', count: 2, currentCount: 1, firstUsedAt: '2026-01-01T00:00:00Z' },
-        { status: 'レビュー待ち', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-04T00:00:00Z' },
-        { status: '昔だけ', count: 4, currentCount: 0, firstUsedAt: '2026-01-05T00:00:00Z' },
-      ] },
-    ]);
-    side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: merged.statusHeadings });
+    side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
     side.render([
       { id: 's1', status: '作業中', hostId: OWN, lastModified: 2 },
-    ], { statuses: [{ status: '作業中' }, { status: '手元の器', kept: true }], threads: [] });
-    side.setRemoteRows(STUDIO, [{ id: 'r1', status: '検証中', lastModified: 1 }]);
+      { id: 'r1', status: '検証中', hostId: STUDIO, lastModified: 1 },
+    ], { statuses: [{ status: '作業中' }, { status: '手元の器', kept: true }, { status: '昔だけ' }], threads: [] });
     const root = statusesEnv.els.get('groups');
     const names = () => {
       const out = [];
       walk(root, (n) => { if (n.classList.contains('grp-name')) out.push(n.textContent); });
       return out;
     };
-
+    const none = translate('session.status.none');
+    t.ok('絞っていないときは、自分のホストの順に器を並べ、ほかのホストの行の状態を足す', names().join() === ['作業中', '手元の器', '検証中', none].join(), names());
     seen.value.onChange([{ kind: 'host', values: [STUDIO] }]);
-    t.ok('ホストを絞っても、そのホストにある状態と 0 件の器は見出しに出る',
-      names().includes('検証中') && names().includes('レビュー待ち'), JSON.stringify(names()));
-    t.ok('ほかのホストにしか無い状態の見出しは出ない',
-      !names().includes('作業中') && !names().includes('手元の器'), JSON.stringify(names()));
-    t.ok('履歴にだけ残る状態（今は 0 件で器でもない）は見出しに出ない', !names().includes('昔だけ'), JSON.stringify(names()));
-    t.ok('ほかのホストに絞っても「状態なし」は出る', names().includes(translate('session.status.none')), JSON.stringify(names()));
-
-    seen.value.onChange([{ kind: 'host', values: [STUDIO] }, { kind: 'agent', values: ['claude'] }]);
-    t.ok('ホスト以外の絞り込みでは、空の見出しを今までどおり隠す', !names().includes('レビュー待ち'), JSON.stringify(names()));
-
-    seen.value.onChange([]);
-    t.ok('絞っていないときは、全ホストの見出し（0 件の器も）を合わせて出す',
-      ['作業中', '手元の器', '検証中', 'レビュー待ち'].every((name) => names().includes(name)) && !names().includes('昔だけ'),
-      JSON.stringify(names()));
+    t.ok('ほかのホストに絞ると、そのホストの行のある見出しと「状態なし」だけ', names().join() === ['検証中', none].join(), names());
+    seen.value.onChange([{ kind: 'host', values: [OWN] }]);
+    t.ok('自分のホストに絞ると、空の器も出る', names().join() === ['作業中', '手元の器', none].join(), names());
+    seen.value.onChange([{ kind: 'host', values: [OWN] }, { kind: 'agent', values: ['claude'] }]);
+    t.ok('ホスト以外の絞り込みでは、空の見出しを隠す', names().length === 0, names());
   } finally {
     statusesEnv.restore();
-  }
-
-  // ---- 見出しの一覧（statusHeadings）が読めていない間・一覧に無い状態: そのホストが持つと分からない空の器は出さない
-  for (const unread of [true, false]) {
-    const unreadEnv = installDom({}, { desktop: true });
-    try {
-      const seen = {};
-      const side = createSide({ mountSidebarFilter: mountFilter(seen) });
-      const merged = mergeHostScoped([
-        { hostId: OWN, statuses: [{ status: '作業中', count: 1, currentCount: 1, firstUsedAt: '2026-01-02T00:00:00Z' }] },
-        { hostId: STUDIO, statuses: [{ status: 'レビュー待ち', count: 0, currentCount: 0, kept: true, firstUsedAt: '2026-01-04T00:00:00Z' }] },
-      ]);
-      side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: unread ? [] : merged.statusHeadings });
-      side.setFace('chats');
-      // 「手元の新しい器」はこの PC で使い始めたばかりで、まだ statusHeadings に無い
-      side.render([
-        { id: 's1', status: '作業中', hostId: OWN, lastModified: 2 },
-      ], { statuses: [{ status: '作業中' }, { status: '手元の新しい器', kept: true }], threads: [] });
-      side.setRemoteRows(STUDIO, []);
-      const root = unreadEnv.els.get('groups');
-      const names = () => {
-        const out = [];
-        walk(root, (n) => { if (n.classList.contains('grp-name')) out.push(n.textContent); });
-        return out;
-      };
-
-      seen.value.onChange([{ kind: 'host', values: [STUDIO] }]);
-      t.ok(unread ? '見出しの一覧が空の間、ほかのホストに絞ると、この PC の 0 件の器は出ない'
-        : '見出しの一覧に無い、この PC で使い始めた状態は、ほかのホストに絞ったとき出ない',
-        !names().includes('手元の新しい器'), JSON.stringify(names()));
-      t.ok('そのときも「状態なし」は出る', names().includes(translate('session.status.none')), JSON.stringify(names()));
-
-      seen.value.onChange([{ kind: 'host', values: [OWN] }]);
-      t.ok(unread ? '見出しの一覧が空でも、この PC に絞れば、この PC の 0 件の器は出る'
-        : '見出しの一覧に無い、この PC で使い始めた状態は、この PC に絞れば出る',
-        names().includes('手元の新しい器'), JSON.stringify(names()));
-    } finally {
-      unreadEnv.restore();
-    }
   }
 
   // ---- 検索: ホストの絞り込みは、問い合わせるホストにも効く

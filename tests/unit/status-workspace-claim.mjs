@@ -1,8 +1,9 @@
 // 状態の操作（statuses.*）が読み書くワークスペースの決め方（core/remote/browser-workspace.mjs の resolveStatusWorkspace）と、
 // その配線・送り側（web）が workspaceId を添えること。
 // 端末の接続は server-status-workspaces.mjs、組織のブラウザー接続は shared-host.mjs で確かめる。
-import { STATUS_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
+import { CLAIMED_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
 import { statusOps } from '../../core/ops/statuses.mjs';
+import { rowOps } from '../../core/ops/rows.mjs';
 import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -68,9 +69,9 @@ async function body(t) {
     && same(resolveStatusWorkspace({ claimed: undefined }), { ok: true, workspaceId: null }));
 
   // ---- 2) 対象の操作と配線
-  const ids = statusOps.map((op) => op.id);
-  t.ok('statuses.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
-    ids.length >= 5 && ids.every((id) => STATUS_WORKSPACE_OPS.has(id)) && [...STATUS_WORKSPACE_OPS].every((id) => ids.includes(id)), JSON.stringify({ ids, set: [...STATUS_WORKSPACE_OPS] }));
+  const ids = [...statusOps, ...rowOps].map((op) => op.id);
+  t.ok('statuses.*・rows.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
+    ids.length >= 5 && ids.every((id) => CLAIMED_WORKSPACE_OPS.has(id)) && [...CLAIMED_WORKSPACE_OPS].every((id) => ids.includes(id)), JSON.stringify({ ids, set: [...CLAIMED_WORKSPACE_OPS] }));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える
   const state = { status: 'ready', current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };

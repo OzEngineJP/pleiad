@@ -130,9 +130,9 @@ export default async function (t) {
   }
 
   // ---------------------------------------------------------------- C36・C37・C19・S2・C44: 作業の面の子・既読・やり直し・起こしの取り消し
-  const supportOn = router => createConversationSupportOperations(router.requestHost, {
+  const supportOn = (router, readOffline) => createConversationSupportOperations(router.requestHost, {
     knownHostOf: sid => router.knownHostOfSession(sid),
-    currentHostId: () => router.currentHostId,
+    currentHostId: () => router.currentHostId, readOffline,
   });
   {
     // ほかのホストの会話を開いている。作業の面の子（child-1）はまだルーターが知らない
@@ -171,6 +171,9 @@ export default async function (t) {
     t.ok('S2: 既読は会話のホストごとに分けて送る（ほかのホストの会話の既読を手元へ送らない）',
       remote.length === 1 && JSON.stringify(remote[0].args.reads) === JSON.stringify([['remote-sid', 5]])
       && local.length === 1 && JSON.stringify(local[0].args.reads) === JSON.stringify([['local-row', 3]]), JSON.stringify({ local, remote }));
+    const stored = [];
+    await supportOn(router, (hostId, reads) => hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && Boolean(stored.push(...reads))).markCompletionsRead([['remote-sid', 9], ['local-row', 8]]);
+    t.ok('止まっている PC の会話の既読は、ホストへ送らず保存先へ書く', JSON.stringify(stored) === JSON.stringify([['remote-sid', 9]]) && remote.length === 1 && local.length === 2, JSON.stringify({ stored, local, remote }));
   }
   {
     const { router, local, remote } = twoHosts();

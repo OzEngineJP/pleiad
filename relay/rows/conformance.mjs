@@ -20,7 +20,7 @@ const T0 = 1_800_000_000_000;
 /** @returns {import('./contract.mjs').HostRow} */
 export function sampleRow(id, over = {}) {
   return parseRow({
-    id, hash: `h-${id}`, kind: 'chat', channelId: null, workspaceId: null, title: `題 ${id}`, folder: 'app', worktree: false,
+    id, hash: `h-${id}`, kind: 'chat', channelId: null, workspaceId: null, agent: over.kind === 'thread' ? null : 'claude', title: `題 ${id}`, folder: 'app', worktree: false,
     status: null, state: null, createdAt: T0, activityAt: T0, newsAt: null, replyCount: 0, botIds: [], mentionAt: null, readAt: 0, ...over,
   });
 }
@@ -246,7 +246,7 @@ export function checkContract(t) {
   };
   t.ok('チームの行は断る', refused({ workspaceId: 'org' }, 'NO_TEAM'));
   t.ok('フォルダーのパスは断る', ['/home/me/app', 'C:\\work\\app'].every(folder => refused({ folder })));
-  t.ok('形の違う行は断る', refused({ title: 'x'.repeat(LIMITS.title + 1) }) && refused({ kind: 'thread' }) && refused({ activityAt: -1 }) && refused({ state: 'idle' }));
+  t.ok('形の違う行は断る', refused({ title: 'x'.repeat(LIMITS.title + 1) }) && refused({ kind: 'thread' }) && refused({ activityAt: -1 }) && refused({ agent: null }) && refused({ agent: 'x'.repeat(LIMITS.agent + 1) }) && refused({ state: 'idle' }));
   t.ok('知らない欄は捨てる', !('later' in parseRow({ ...row, later: 1 })));
 
   const big = { ...row, botIds: Array.from({ length: 200 }, (_, n) => `bot-${n}-${'x'.repeat(40)}`) };

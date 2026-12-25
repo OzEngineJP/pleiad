@@ -2774,6 +2774,7 @@
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
       "historyFailed": "Couldn't load the history: {{error}}",
+      "hostOffline": "{{host}} is offline",
       "bodyUnavailable": "Can't load the conversation body: {{reason}} · Sending starts the cloud",
       "bodyReason": {
         "not_found": "the cloud has no record of this conversation",
@@ -4167,6 +4168,14 @@
       "otherGroupsBelow_other": "{{count}} other groups (all under {{percent}}%)",
       "openSettings": "See tokens and cost in Settings →"
     }
+  },
+  "rowsPrivacy": {
+    "textPlus": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by Pleiad Plus. Conversation contents, AI work results, and attachments are still saved only on your PCs.",
+    "textRelay": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by your relay server. Conversation contents, AI work results, and attachments are still saved only on your PCs.",
+    "textBoth": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by Pleiad Plus and your relay server. Conversation contents, AI work results, and attachments are still saved only on your PCs.",
+    "link": "Privacy policy",
+    "dismiss": "Close",
+    "url": "https://pleiad.dev/en/privacy/"
   },
   "updates": {
     "phase": {

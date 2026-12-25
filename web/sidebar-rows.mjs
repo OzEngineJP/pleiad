@@ -1,7 +1,7 @@
 import { threadActivity } from './work-status.mjs';
 import { isInterrupted, interruptUnread } from './interrupt.mjs';
 import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
-import { rowMarkState } from './sidebar-marks.mjs';
+import { otherRowSnapshot, rowMarkState } from './sidebar-marks.mjs';
 
 const NO_IDS = new Set();
 const NO_WAITS = new Map();
@@ -90,7 +90,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
 export function paintSidebar({
   side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded, stopped = false, stoppedRetry = null, draft = null, freshCloud = false,
   currentId, currentHostId, route, address, work, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
-  backendLabels, pendingRows, pendingStatuses, schedules, external = null, activityForHost = null,
+  backendLabels, pendingRows, pendingStatuses, schedules, external = null, activityForHost = null, others = null,
 }) {
   const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, answerWaitIds, bgWaiting }, rows, row => reads.hasUnread(row));
   const { listed, unreadIds, threadRows } = projection;
@@ -100,17 +100,27 @@ export function paintSidebar({
   const attention = attentionCounts(listed, {
     currentId, waitingIds, unreadIds, busyIds: new Set([...runningIds, ...bgWaiting.keys()]),
   });
+  // ほかのホストの行（web/rows/other-rows.mjs）は、自分のホストの一覧を待たずに出す
+  const otherChats = others?.rows.filter(row => !row.thread) ?? [], otherThreads = others?.rows.filter(row => row.thread) ?? [];
+  for (const row of otherChats) {
+    if (row.id === currentId && row.hostId === currentHostId) continue;
+    const mark = rowMarkState(row, otherRowSnapshot(row, { offline: others.offline.has(row.hostId), activity: activityForHost?.(row.hostId) }));
+    if (mark.waiting) attention.waiting++;
+    if (mark.unread && !mark.running && !mark.behind) attention.unread++;
+  }
   paintOpenSidebars(attention, t);
   frame.attention(attention);
   frame.syncList();
-  if (!sessionsLoaded && !stoppedRetry && route !== 'channels') {
+  const ownReady = sessionsLoaded || Boolean(stoppedRetry) || route === 'channels';
+  if (!ownReady && !others?.rows.length) {
     side.skeleton();
     return;
   }
-  side.render(listed, {
+  side.render(ownReady ? [...listed, ...otherChats] : otherChats, {
+    offline: others?.offline, outdated: others?.outdated,
     channelWork: channelWorkRows(work),
-    stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
-    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
+    stoppedRetry, statuses, currentId: selected ?? null, currentHostId: (route === 'channels' ? address?.hostId : currentHostId) ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
+    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: ownReady ? [...threadRows, ...otherThreads] : otherThreads, threadsPending: !ownReady || !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,

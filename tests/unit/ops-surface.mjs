@@ -309,6 +309,7 @@ export default async function (t) {
     // bot・Channels・ルーティン（docs/specs/host.md）。read の操作を足すパッケージが、自分の領域の返り（秘密の目印を入れたもの）をここに足し、
     // 必須の引数がある操作は下の samples にも足す。足したパッケージの区画以外は触らない
     // 入力欄の書きかけのサーバーの写し（drafts.*）
+    rows: { view: () => ({ list: async () => ({ epoch: 'e', seq: 1, rows: [], next: null, olderThan: null, hosts: [] }), changes: async () => ({ reset: true, hosts: [] }), watch: async () => {} }) },
     drafts: { load: () => ({ text: 'こんにちは', at: 1 }), save: () => ({ saved: true, at: 1 }) },
     todos: {
       list: () => ({ rev: 1, items: [todoItem], ...secret }),
@@ -402,6 +403,7 @@ export default async function (t) {
     'channels.people': [{ channelId: 'c_000000000aaaaaa' }],
     'channels.deliveries': [{ channelId: 'c_000000000aaaaaa', postId: 'p_000000000aaaaaa' }],
     'channels.pending': [{ channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa' }],
+    'rows.changes': [{ epoch: 'e', since: 1 }], 'rows.watch': [{ on: true }],
     'drafts.load': [{ key: 'thread:c_000000000aaaaaa:p_000000000aaaaaa' }],
     'todos.list': [{ sessionId: 's1' }], 'todos.checkLinks': [{ sessionId: 's1', id: 'todo_1' }],
     'todoLists.list': [{ listId: todoList.id }], 'todoLists.checkLinks': [{ listId: todoList.id, id: todoItem.id }],

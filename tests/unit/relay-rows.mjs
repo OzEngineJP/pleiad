@@ -198,6 +198,11 @@ export default async function (t) {
   try {
     checkContract(t);
     await checkReading(t, openSqlite(dir));
+    const { place, viewer, show, close } = await openSqlite(dir)({});
+    await show([sampleRow('mine')]);
+    t.ok('個人の行は、チームの読み手には出ない', (await place.list(viewer, { cursor: null, limit: 9 })).rows.some(r => r.id === 'mine')
+      && !(await place.list({ ...viewer, workspaceId: 'org' }, { cursor: null, limit: 9 })).rows.length);
+    await close();
     await checkWriting(t, openSqlite(dir));
     await checkRelay(t, path.join(dir, 'relay'));
     await checkBrokenStorage(t, path.join(dir, 'broken'));

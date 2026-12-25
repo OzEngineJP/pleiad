@@ -22,7 +22,7 @@ export function missing({ id, risk, input, output, paging }) {
   const limit = unwrap(args.limit ?? args.perChannel);
   const errors = [];
   if (limit?.type !== 'number' || !limit.isInt || !(limit.minValue >= 1) || !(limit.maxValue < Number.MAX_SAFE_INTEGER)) errors.push('limit');
-  const position = field => ['string', 'number'].includes(unwrap(field)?.type);
+  const position = field => ['string', 'number', 'tuple'].includes(unwrap(field)?.type);
   if (!['cursor', 'before', 'after', 'offset'].some(key => position(args[key]))) errors.push('cursor');
   if (!['next', 'nextCursor', 'nextBefore', 'nextAfter', 'nextOffset'].some(key => position(fields[key]))) errors.push('next');
   if (args.all) errors.push('all');

@@ -1,5 +1,7 @@
 // 脇の行と見出しの印の「決め方」を 1 か所で決める。
 // 描き方（markNode）は web/side.mjs。ここは DOM を持たない（CI の web 全体の DOM 操作の基準を増やさないため、描く側は side.mjs に置く）。
+import { EMPTY_HOST_ACTIVITY } from './host-activity.mjs';
+import { isUnreadCompletion } from './unread.mjs';
 
 /**
  * 行 1 つの状態。kind は見出しに使う最も強い値、activityKind は「あなた待ち」の字と一緒に行へ出す動きの印。
@@ -26,6 +28,25 @@ export function rowMarkState(s, last) {
   return {
     kind: waiting ? 'waiting' : activityKind,
     activityKind, waiting, running, behind, stopped, missed, sendAt, unread,
+  };
+}
+
+/**
+ * ほかのホストの行（web/rows/other-rows.mjs）の、rowMarkState へ渡す材料。つながっている間は、そのホストの稼働状況の写しから。
+ * 切れている間は動いているか分からないので、未読だけを出す
+ * @param {object} row
+ * @param {{ offline: boolean, activity?: object }} o activity は web/host-activity.mjs の activityForHost
+ */
+export function otherRowSnapshot(row, { offline, activity }) {
+  const live = !offline && activity || EMPTY_HOST_ACTIVITY, only = new Set([row.id]);
+  const unread = isUnreadCompletion(row.completedAt, Math.max(row.readAt ?? 0, live.reads?.get(row.id) ?? 0));
+  return {
+    ...live,
+    // スレッドの中の会話は行から分からない。稼働状況が届く前の会話と同じく、ホストが行にまとめた状態を使う
+    ...(!offline && (row.thread || live === EMPTY_HOST_ACTIVITY) && {
+      runningIds: row.state === 'working' ? only : null, waitingIds: row.state === 'waiting' ? only : null }),
+    unreadIds: unread ? only : null,
+    interrupted: row.state === 'failed' && !offline ? new Map([[row.id, { ...(row.thread && { failed: true }), unread }]]) : null,
   };
 }
 

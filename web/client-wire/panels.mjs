@@ -121,6 +121,8 @@ export function wirePanels() {
     // ほかのホストの Channels・bot の一覧と操作（U-4-3）
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
     get hostActivity() { return app.hostActivity; },
+    readOffline: (hostId, reads) => app.otherRows.readOffline(hostId, reads),
+    conversationHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),   // Chats で開いている会話のホスト
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
     desktop: () => Boolean(desktopBridge(globalThis)),
     // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）

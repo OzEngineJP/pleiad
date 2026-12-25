@@ -2,14 +2,12 @@
 import { mergeHostScoped, HOST_STATES } from '../../web/host-scoped-merge.mjs';
 
 export const name = 'host-scoped-merge';
-export const title = 'ホストをまたぐまとめ: 同名の別の行・保存した色のまま・同じ名前の見出しの統合・届かないホストの分け方';
+export const title = 'ホストをまたぐまとめ: 同名の別の行・保存した色のまま・届かないホストの分け方';
 
 // ホストの ID は中継の ID と同じ形（/^[a-z2-7]{26}$/）。HOST_A < HOST_B（hostId 順の確かめに使う）
 const HOST_A = 'hostazzzzzzzzzzzzzzw6qh4kg';
 const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt';
 const HOST_OFF = 'hostoffzzzzzzzzzzzztom3zg4';
-const HOST_OWN = 'hostownzzzzzzzzzzzzl56od73';
-const HOST_STUDIO = 'studiozzzzzzzzzzzzzzzzzzzz';
 const HOST_H = 'hosthzzzzzzzzzzzzzzzzzzzzz';
 
 export default async function (t) {
@@ -43,11 +41,6 @@ export default async function (t) {
   const many = mergeHostScoped([{ hostId: HOST_H, bots: Array.from({ length: 10 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, createdAt: i, color: 8 - (i % 8) })) }]);
   t.ok('作った順や人数に関係なく、保存した色のまま', many.bots.map((b) => b.color).join() === '8,7,6,5,4,3,2,1,8,7');
 
-  const review = merged.statusHeadings.find((h) => h.name === 'レビュー待ち');
-  t.ok('同じ名前の見出しは 1 つ（持っているホストの一覧・件数の合計）', review && review.hosts.join() === `${HOST_A},${HOST_B}` && review.count === 5, JSON.stringify(review));
-  t.ok('アイコンは hostId が先のホストのもの', review.icon === 'eye');
-  t.ok('見出しの並びは既出順（最も早い firstUsedAt）', merged.statusHeadings.map((h) => h.name).join() === '作業中,レビュー待ち', merged.statusHeadings.map((h) => h.name).join());
-
   t.ok('届かないホストは行に混ぜず unreached に', merged.unreached.length === 1 && merged.unreached[0].hostId === HOST_OFF && merged.unreached[0].state === 'offline'
     && !merged.channels.some((c) => c.hostId === HOST_OFF));
 
@@ -59,12 +52,5 @@ export default async function (t) {
   t.ok('一覧に無い状態は error になる', mergeHostScoped([{ hostId: HOST_H, unreached: { state: 'wat', reason: 'x' } }]).unreached[0].state === 'error');
   t.ok('ホストの状態は 8 つ', HOST_STATES.length === 8 && ['update-required', 'cloud-stopped', 'approval-required'].every((s) => HOST_STATES.includes(s)));
   const empty = mergeHostScoped(undefined);
-  t.ok('入力が無くても空で返る', empty.channels.length === 0 && empty.bots.length === 0 && empty.statusHeadings.length === 0 && empty.unreached.length === 0);
-
-  const counted = mergeHostScoped([
-    { hostId: HOST_OWN, statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
-    { hostId: HOST_STUDIO, statuses: [{ status: '作業中', count: 9, currentCount: 3 }] },
-  ]);
-  const h = counted.statusHeadings.find((x) => x.name === '作業中');
-  t.ok('ホストごとの今の件数（currentCount）を hostCounts に残す', h?.hostCounts?.[HOST_OWN] === 2 && h?.hostCounts?.[HOST_STUDIO] === 3, JSON.stringify(h));
+  t.ok('入力が無くても空で返る', empty.channels.length === 0 && empty.bots.length === 0 && empty.unreached.length === 0);
 }

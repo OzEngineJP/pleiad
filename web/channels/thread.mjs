@@ -575,6 +575,8 @@ export function createThread(host) {
       if (at <= readSent) return;
       const { channelId, threadId, seq } = S;
       readSent = at;
+      const hostId = host.viewHostId?.();
+      if (hostId && host.readOffline?.(hostId, [[threadId, at]])) return;
       host.invoke('channels.markRead', { channelId, threadId, at }).catch(() => {
         if (S.seq === seq && readSent === at) readSent = 0;
       });
@@ -1239,8 +1241,10 @@ export function createThread(host) {
     paintSubs();
   }
 
+  let retryLoad = null;   // 読めなかった時の読み直し。ホストがつながったら呼ぶ（hostReady）
   async function load(around) {
     const seq = ++S.seq;
+    retryLoad = null;
     const { channelId, threadId } = S;
     // 押してから最新が見えるまでの印（会話の history-open と同じ形。web/history-open.mjs）
     const probe = startHistoryOpen({
@@ -1309,8 +1313,9 @@ export function createThread(host) {
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
-      firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: () => load(around) } });
+      retryLoad = () => load(around);
+      firstPost.show({ error: { message: host.offlineText?.(err) ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
+        retryLabel: t('channels:feed.retry'), retry: retryLoad } });
     }
   }
 
@@ -2159,6 +2164,7 @@ export function createThread(host) {
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
     connChanged() { void loginExpired.connChanged(S.posts); },
+    hostReady() { retryLoad?.(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() {
       // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す

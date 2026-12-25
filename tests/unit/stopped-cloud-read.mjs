@@ -9,7 +9,6 @@ import { mock } from 'node:test';
 import { canReadStoppedCommand, chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter, settleForSend } from '../../web/host-router.mjs';
-import { remoteListTargets } from '../../web/remote-session-lists.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'stopped-cloud-read';
@@ -430,16 +429,5 @@ export default async function (t) {
       else t.ok(`${op} ${label}: cloud-stopped の失敗で、ホストへは届かない`, post?.state === 'cloud-stopped' && sentRaw.length === 0, String(post?.code));
       hosts.closeAll();
     }
-  }
-
-  // ---- 一覧の問い合わせ先: 止まったクラウドも含める（取り込みは 1 回の lists）
-  {
-    setOwnHostSource(() => 'minezzzzzzzzzzzzzzzzzzzzzz');
-    const view = { face: 'chats', visible: true, searching: false };
-    const targets = remoteListTargets({
-      hosts: [{ id: 'minezzzzzzzzzzzzzzzzzzzzzz', askable: true }, { id: 'cloudzzzzzzzzzzzzzzsuqzjlw', state: 'cloud-stopped', askable: false }, { id: 'pc', state: 'offline', askable: false }],
-      view,
-    });
-    t.ok('止まったクラウドは一覧の対象、ほかの届かないホストは対象外', targets.length === 1 && targets[0].id === 'cloudzzzzzzzzzzzzzzsuqzjlw');
   }
 }

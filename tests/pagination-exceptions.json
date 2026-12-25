@@ -41,7 +41,7 @@
   "apiKeys.list limit": 1, "apiKeys.list cursor": 1, "apiKeys.list next": 1,
   "secrets.list limit": 1, "secrets.list cursor": 1, "secrets.list next": 1,
   "web/branches.mjs loadSession limit": 1,
-  "web/session-list-sync.mjs options listed": 2,
+  "web/session-list-sync.mjs options listed": 1,
   "web/session-store.mjs agentTasks limit": 2,
   "web/ui/data/browser-settings.mjs browser.listProfiles all": 1,
   "web/ui/data/conversation-support.mjs loadSession limit": 1,

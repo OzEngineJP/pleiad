@@ -19,9 +19,9 @@ export const PLUS_ACCOUNT = {
  * 偽の Plus とホストを起こす。signedIn（既定は true）なら Plus にログインして返す。
  * 返り値は startServer と同じ形（port・token・stop）に、plus（偽の Plus）と signIn / signOut を足したもの。
  */
-export async function startPlusHost({ dataDir, env = {}, signedIn = true, account = PLUS_ACCOUNT, ...options } = {}) {
+export async function startPlusHost({ dataDir, env = {}, signedIn = true, account = PLUS_ACCOUNT, plusOptions = {}, ...options } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
-  const plus = await startFakePlus();
+  const plus = await startFakePlus(plusOptions);
   const capture = path.join(dataDir, 'plus-external.log');
   const server = await startServer({
     ...options, dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),

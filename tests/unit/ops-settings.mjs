@@ -89,6 +89,7 @@ export default async function (t) {
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
   const SYNC_TABLE = [
     ['plus', false, 'Pleiad Plus の案内を閉じた印と入口を出す印。その PC の記憶・端末ごとの印なので運ばない'],
+    ['rowsNoticeShown', false, '一覧の行の保存の案内を出した行き先。案内はホストごとに出すので運ばない'],
     ['locale', true, '表示の言語。どの PC でも同じでよい'],
     ['backend', true, '新しい会話の既定のエージェント。受けた PC に無いエージェントは normalize で落ちる'],
     ['botEnabled', false, 'このホストの bot・チャンネル・ルーティンの稼働を、そのホストで決める'],

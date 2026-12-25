@@ -11,7 +11,8 @@ function blank() {
   };
 }
 
-const EMPTY_HOST_ACTIVITY = blank();
+/** 稼働状況がまだ届いていないホスト */
+export const EMPTY_HOST_ACTIVITY = blank();
 
 const sameSet = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
 const sameCountMap = (a, b) => a.size === b.size && [...a].every(([id, n]) => b.get(id) === n);

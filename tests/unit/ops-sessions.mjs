@@ -190,7 +190,7 @@ export default async function (t) {
   const sch = await registry.invoke(agent(undefined), 'settings.schema', { key: 'locale' }, sdeps);
   t.ok('settings.schema は JSON Schema と既定値を返す', sch.result.settings[0].schema.enum.join() === 'auto,ja,en' && sch.result.settings[0].default === 'auto');
   const schemaKeys = (await registry.invoke(agent(undefined), 'settings.schema', {}, sdeps)).result.settings.map((s) => s.key);
-  const visibleKeys = settings.filter((s) => s.risk !== 'human-only' && !legacyKeys.includes(s.key)).map((s) => s.key);
+  const visibleKeys = settings.filter((s) => s.risk !== 'human-only' && !s.agentHidden).map((s) => s.key);
   t.ok('settings.schema は key を省くと agent に見える設定を全て返す', schemaKeys.sort().join() === visibleKeys.sort().join());
 
   // 広げる向きだけ guarded（settings.set の規則。書く側の検査は ops-settings）

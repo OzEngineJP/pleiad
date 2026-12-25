@@ -20,6 +20,7 @@
 //     GET  /v1/rows/events                           → text/event-stream。変わるたびに、中身の無い合図（data: {}）
 //     POST /v1/rows/read    { reads: [{ hostId, id, readAt }] } → {}
 //   断り: { error: code }。code は ERRORS の鍵。
+// PC の中の置き場は、つながっている画面が WS の操作 rows.list・rows.changes・rows.read・rows.watch（合図）で読む。返事の形は同じ。
 //
 // ── 使い方 ───────────────────────────────────────────────────────
 // ホスト: つながるたびに、自分の行を全部並べて check を 1 回送る。並びに無い行は置き場から消えるので、一覧を読み終える前に送らない。
@@ -28,7 +29,7 @@
 //   写しをやめる時は、空の check を送る。
 // 端末: list を next が null になるまで読み、最初のページの epoch と seq を覚える。events を開き、つながった時と合図が来るたびに、
 //   changes を聞いて重ね、返った seq を次の since にする。reset なら list から読み直す。
-//   olderThan が null でなければ、それ以前の行は上限で消えている。続きは、つながっているホストに聞く。
+//   olderThan が null でなければ、それ以前の行は上限で消えていて、一覧に出ない（端末は、つながっているホストに聞いて補うことはしない）。
 // 既読: 大きい方の時刻だけが残る。ホストにつながっていれば今までどおりホストへ送り、ホストが put で届ける。止まっているホストの行だけ read で直接書く。
 //
 // ── 誰が何をできるか ───────────────────────────────────────────────
@@ -40,6 +41,7 @@ export const LIMITS = Object.freeze({
   rowBytes: 4096,
   title: 200,
   status: 100,
+  agent: 40,
   folder: 255,
   id: 200,
   hash: 64,
@@ -80,6 +82,7 @@ export class RowError extends Error {
  * @property {'chat'|'thread'} kind
  * @property {string|null} channelId     スレッドだけ
  * @property {null} workspaceId          個人の行だけを受け取る
+ * @property {string|null} agent         エージェントの種類の id（スレッドは null）
  * @property {string} title
  * @property {string|null} folder        作業フォルダーの末尾の名前だけ（パスは断る）。worktree なら元の場所の名前
  * @property {boolean} worktree
@@ -94,17 +97,19 @@ export class RowError extends Error {
  * @property {number} [readAt]           持ち主の既読
  */
 
-/** 端末が受け取る行 @typedef {Omit<HostRow, 'hash'> & { hostId: string, readAt: number }} Row */
+/** 端末が受け取る行。つながっているホストから読む時だけ、チームの行（workspaceId が文字列）もある @typedef {Omit<HostRow, 'hash'|'workspaceId'> & { hostId: string, workspaceId: string|null, readAt: number }} Row */
 /** @typedef {{ hostId: string, online: boolean, seenAt: number|null }} Host seenAt: 最後につながっていた時刻 */
 /** @typedef {[activityAt: number, hostId: string, id: string]} Cursor 前のページの最後の行の位置。端末は next をそのまま返す */
 
 /**
  * 書くホストと、その行の区切り。要求の資格から決める。照合・置き換え・削除は、必ずこの 3 つで区切る。
- * @typedef {{ workspaceId: null, ownerUid: string, hostId: string }} Scope
+ * @typedef {{ workspaceId: string|null, ownerUid: string, hostId: string }} Scope workspaceId: 保存先では、いつも null
  */
 /**
  * 読む人。要求の資格から決める。
- * @typedef {{ uid: string, hostIds?: string[] }} Viewer hostIds: 資格がホストごとのとき、読めるホスト（無ければホストでは絞らない）
+ * @typedef {{ uid: string, hostIds?: string[], workspaceId?: string|null }} Viewer
+ *   hostIds: 資格がホストごとのとき、読めるホスト（無ければホストでは絞らない）
+ *   workspaceId: 読むワークスペース（無いか null は個人）。1 回に読めるのは 1 つだけ
  */
 
 /**
@@ -131,13 +136,13 @@ export class RowError extends Error {
 
 /**
  * その人がその行（題を含む）を読めるか。見える範囲の判定はここに揃える。
- * 個人の行は持ち主だけ。チームの行は受け取らないので、いつも読めない。受け取る時は、置き場が持つチャンネルの people でここで決める
- * （行の欄では決めない。組織の役割で広げない。人どうしの DM は当事者の 2 人だけ）。
+ * 読んでいるワークスペースの、持ち主の行だけ。チームの行を持つのは PC の中の置き場だけで（送れないので保存先には無い）、
+ * その人がそのワークスペースに入っているかは、Viewer を作る所が資格で確かめる。
  * @param {Viewer} viewer
  * @param {Scope} scope 行の区切り
  */
 export function canReadRow(viewer, { workspaceId, ownerUid, hostId }) {
-  return workspaceId === null && ownerUid === viewer.uid && (!viewer.hostIds || viewer.hostIds.includes(hostId));
+  return workspaceId === (viewer.workspaceId ?? null) && ownerUid === viewer.uid && (!viewer.hostIds || viewer.hostIds.includes(hostId));
 }
 
 export const isUnread = row => (row.newsAt ?? 0) > row.readAt;
@@ -183,6 +188,7 @@ export function parseRow(input) {
   need(isText(input.hash, LIMITS.hash) && input.hash.length > 0, 'hash');
   need(input.kind === 'chat' || input.kind === 'thread', 'kind');
   need(input.kind === 'thread' ? isId(input.channelId) : input.channelId === null, 'channelId');
+  need(input.kind === 'chat' ? isText(input.agent, LIMITS.agent) && input.agent.length > 0 : input.agent === null, 'agent');
   need(isText(input.title, LIMITS.title), 'title');
   need(input.folder === null || (isText(input.folder, LIMITS.folder) && !/[\\/]/.test(input.folder)), 'folder');
   need(typeof input.worktree === 'boolean', 'worktree');
@@ -193,8 +199,8 @@ export function parseRow(input) {
   need(Array.isArray(input.botIds) && input.botIds.every(isId), 'botIds');
   need(input.mentionAt === null || isTime(input.mentionAt), 'mentionAt');
   need(input.readAt === undefined || isTime(input.readAt), 'readAt');
-  const { id, hash, kind, channelId, workspaceId, title, folder, worktree, status, state, createdAt, activityAt, newsAt, replyCount, botIds, mentionAt, readAt = 0 } = input;
-  const row = { id, hash, kind, channelId, workspaceId, title, folder, worktree, status, state, createdAt, activityAt, newsAt, replyCount, botIds, mentionAt, readAt };
+  const { id, hash, kind, channelId, workspaceId, agent, title, folder, worktree, status, state, createdAt, activityAt, newsAt, replyCount, botIds, mentionAt, readAt = 0 } = input;
+  const row = { id, hash, kind, channelId, workspaceId, agent, title, folder, worktree, status, state, createdAt, activityAt, newsAt, replyCount, botIds, mentionAt, readAt };
   need(rowBytes(row) <= LIMITS.rowBytes, 'row size');
   return row;
 }

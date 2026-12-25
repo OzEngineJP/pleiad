@@ -1,14 +1,15 @@
-// 脇のチャット一覧に出す、この PC 以外のホストの会話の行（U-5-1。web/side.mjs の setRemoteRows・remoteRow）。
-// 同じ id の会話が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・鍵はホスト付き・印も書き込みも付けない、を
+// 脇のチャット一覧に、この PC の行とほかのホストの行を合わせて出す（web/side.mjs の render）。
+// 同じ id の会話が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・違いはつながっているかだけ、を
 // web/side.mjs を dom-stub で描いて確かめる。
 import { t as translate } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
-import { remoteListTargets } from '../../web/remote-session-lists.mjs';
+import { paintSidebar } from '../../web/sidebar-rows.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { hostStatusText } from '../../web/workspace-hosts.mjs';
 
 export const name = 'side-remote-rows';
-export const title = '脇の一覧: ほかのホストの会話の行（同じ id でも選ばれるのは 1 行・行のホストで開く・ホスト付きの鍵・印と書き込みなし）';
+export const title = '脇の一覧: ほかのホストの行（同じ id でも選ばれるのは 1 行・行のホストで開く・印とドラッグはつながっている間だけ・オフライン・フォルダーの名前で絞る）';
 
 // 作った side は、その場の installDom の restore で dispose する。
 // web/side.mjs は onCurrentWorkspace の listener を登録するので、残すと同じ worker の後続の suite で動いてしまう。
@@ -53,13 +54,14 @@ function installDom({ desktop = false } = {}) {
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   const saved = {
-    getElementById: document.getElementById, documentElement: document.documentElement, activeElement: document.activeElement,
+    getElementById: document.getElementById, querySelectorAll: document.querySelectorAll, documentElement: document.documentElement, activeElement: document.activeElement,
     createTextNode: document.createTextNode, addEventListener: document.addEventListener,
     localStorage: globalThis.localStorage, plyDesktop: globalThis.plyDesktop,
   };
   const html = new N('html');
   html.lang = 'ja';
   document.getElementById = (id) => els.get(id) ?? null;
+  document.querySelectorAll = () => []; // この画面には脇を開くボタンがない
   document.documentElement = html;
   document.activeElement = null;
   document.createTextNode = (text) => { const node = new N('span'); node.textContent = text; return node; };
@@ -71,7 +73,7 @@ function installDom({ desktop = false } = {}) {
     els,
     restore() {
       while (liveSides.length > firstSide) liveSides.pop().dispose();
-      for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
+      for (const key of ['getElementById', 'querySelectorAll', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }
       if (saved.plyDesktop === undefined) delete globalThis.plyDesktop; else globalThis.plyDesktop = saved.plyDesktop;
@@ -106,10 +108,21 @@ const LOCAL_ROWS = [
   { id: 'l2', title: 'この PC の 2 本目', lastModified: 400, cwd: 'D:/dev/local-app' },
 ];
 const STUDIO_ROWS = [
-  { id: 's1', title: 'Studio の会話', lastModified: 900, cwd: '/srv/studio/app', backend: 'claude' },
-  { id: 'st2', title: 'Studio の 2 本目', lastModified: 100, cwd: '/srv/studio/app' },
+  { id: 's1', title: 'Studio の会話', lastModified: 900, cwd: 'app', backend: 'claude' },
+  { id: 'st2', title: 'Studio の 2 本目', lastModified: 100, cwd: 'app' },
 ];
-const MAC_ROWS = [{ id: 's1', title: 'MacBook の会話', lastModified: 300, cwd: '/work/mac/app' }];
+const MAC_ROWS = [{ id: 's1', title: 'MacBook の会話', lastModified: 300, cwd: 'app' }];
+
+/** この PC の行と、ほかのホストの行を合わせて描く（web/sidebar-rows.mjs の paintSidebar と同じ渡し方） */
+function painter(side, own = LOCAL_ROWS) {
+  const others = new Map();
+  let options = { statuses: [], threads: [] };
+  const draw = (more = {}) => {
+    options = { ...options, ...more };
+    side.render([...own, ...[...others].flatMap(([hostId, rows]) => rows.map(row => ({ ...row, hostId })))], options);
+  };
+  return { draw, others(hostId, rows, more) { others.set(hostId, rows); draw(more); } };
+}
 
 export default async function (t) {
   setOwnHostSource(() => OWN);
@@ -117,20 +130,21 @@ export default async function (t) {
   const env = installDom();
   try {
     const opened = [];
-    const events = { hosts: 0, shown: 0 };
-    const menus = [];
+    const events = { hosts: 0 };
+    const menus = [], moved = [];
     const seen = {};
     const side = createSide({
       mountSidebarFilter: () => (props) => { seen.value = props; },
       onOpen: (id, jump, hostId) => opened.push({ id, jump, hostId }),
       onHostsChanged: () => { events.hosts++; },
-      onShown: () => { events.shown++; },
-      onRemoteContext: (s, x, y) => menus.push({ id: s.id, hostId: s.hostId, x, y }),
+      onSetStatus: (...args) => moved.push(args),
+      onContext: (s, x, y) => menus.push({ id: s.id, hostId: s.hostId, x, y }),
     });
     const root = env.els.get('groups');
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
-    const paint = (currentId, currentHostId) => side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId, currentHostId });
+    const list = painter(side);
+    const paint = (currentId, currentHostId) => list.draw({ currentId, currentHostId });
     seen.value.onChange([]);
 
     side.skeleton();
@@ -152,8 +166,8 @@ export default async function (t) {
     t.ok('この PC の s1 だけが選ばれる', selected(root).length === 1 && selected(root)[0].dataset.session === 's1');
 
     // ---- 足す: 同じ id の 's1' が 3 つのホストにある
-    side.setRemoteRows(STUDIO, STUDIO_ROWS);
-    side.setRemoteRows(MAC, MAC_ROWS);
+    list.others(STUDIO, STUDIO_ROWS);
+    list.others(MAC, MAC_ROWS);
     const rows = chatRows(root);
     t.ok('ほかのホストの行が足される（この PC 2 + Studio 2 + MacBook 1）', rows.length === 5, String(rows.length));
     const remoteRows = rows.filter((r) => r.dataset.remoteSession !== undefined);
@@ -176,19 +190,17 @@ export default async function (t) {
       && chatRows(root).filter((r) => r.getAttribute('aria-selected') === 'true').length === 1);
     paint('st2', STUDIO);
     t.ok('Studio だけにある id（st2）でも、その 1 行だけが選ばれる', selected(root).length === 1 && selected(root)[0].dataset.remoteSession === 'st2');
-    // currentHostId が古いまま（その行が一覧に無い）でも、この PC の行の選択を奪わない
     paint('l2', STUDIO);
-    t.ok('開いている会話のホストが古いままでも、一覧に無い行は選ばれず、この PC の行が選ばれる',
-      selected(root).length === 1 && selected(root)[0].dataset.session === 'l2');
+    t.ok('開いている会話が一覧に無ければ、同じ id のこの PC の行も選ばない', selected(root).length === 0);
     paint('s1', OWN);
     t.ok('この PC に戻すと、この PC の s1 だけが選ばれる', selected(root).length === 1 && hostOf(selected(root)[0]) === OWN && selected(root)[0].dataset.session === 's1');
 
-    // ---- 行の中身: ホスト名・時刻・作業場所・印なし・ドラッグなし
+    // ---- 行の中身: ホスト名・時刻・作業場所・ドラッグ
     const studioS1 = remoteRows.find((r) => r.dataset.key === `s:${STUDIO}\u0000s1`);
     const studioTitle = textOf(studioS1);
     const localL2 = chatRows(root).find((r) => r.dataset.session === 'l2');
     for (const [row, label, place, full] of [
-      [studioS1, 'Studio の会話', 'Studio / app', 'Studio / /srv/studio/app'],
+      [studioS1, 'Studio の会話', 'Studio / app', 'Studio / app'],
       [localL2, 'この PC の 2 本目', 'Windows PC / local-app', 'Windows PC / D:/dev/local-app'],
     ]) {
       const meta = findAll(row, (n) => n.classList.contains('row-meta'))[0];
@@ -198,10 +210,7 @@ export default async function (t) {
       t.ok(label + ': 全文は hover と読み上げで分かる', placeNode?.attrs.title === full && row.getAttribute('aria-label').startsWith(label + ', ')
         && row.getAttribute('aria-label').includes(place), [placeNode?.attrs.title, row.getAttribute('aria-label')]);
     }
-    t.ok('ほかのホストの行に未読・実行中・待ちの印とドラッグを付けない',
-      remoteRows.every((r) => !r.draggable && r.draggable !== true
-        && findAll(r, (n) => /(^|\s)(row-dot|row-run|row-wait|unread|run-dot|wait-dot|row-mark|mark)(\s|$)/.test(n.className ?? '')).length === 0
-        && !r.classList.contains('pending-row')));
+    t.ok('どのホストの行も、つかんで状態を変えられる', chatRows(root).every((r) => r.draggable === true));
     t.ok('並びは新しい順（Studio の s1 → この PC の s1 → MacBook の s1 → …）', (() => {
       const order = chatRows(root).map((r) => r.dataset.key);
       return order.indexOf(`s:${STUDIO}\u0000s1`) < order.indexOf('s:s1') && order.indexOf('s:s1') < order.indexOf(`s:${MAC}\u0000s1`);
@@ -220,42 +229,82 @@ export default async function (t) {
     const nowSelected = selected(root)[0];
     nowSelected.onclick({ target: { closest: () => null } });
     t.ok('開いている行のクリックでは、もう一度開かない', opened.length === 3);
-    // 右クリックは読み取り系のメニュー（onRemoteContext）だけ
     const again = chatRows(root).find((r) => r.dataset.key === `s:${STUDIO}\u0000st2`);
     again.oncontextmenu({ preventDefault() {}, clientX: 5, clientY: 6 });
-    t.ok('右クリックは、ほかのホストの行用の（読み取りだけの）メニューを開く', menus.length === 1 && menus[0].id === 'st2' && menus[0].hostId === STUDIO && menus[0].x === 5, JSON.stringify(menus));
+    t.ok('右クリックは、行のホストを添えてメニューを頼む', menus.length === 1 && menus[0].id === 'st2' && menus[0].hostId === STUDIO && menus[0].x === 5, JSON.stringify(menus));
 
-    // ---- 行の出し入れ
-    t.ok('setRemoteRows は local を受けない', (() => { side.setRemoteRows(OWN, [{ id: 'zz', title: 'x', lastModified: 1 }]); return chatRows(root).length === 5; })());
-    side.setRemoteRows(MAC, []);
-    t.ok('空を渡すと、そのホストの行が消える', chatRows(root).length === 4 && !chatRows(root).some((r) => r.dataset.host === MAC));
-    side.setRemoteRows(MAC, null);
-    t.ok('null でも同じ（ホストが無くなったとき）', chatRows(root).length === 4);
-    side.setRemoteRows(STUDIO, [{ id: 'b1', title: 'bot', bot: { botId: 'x' }, lastModified: 1 }, { id: 'ok', title: 'ok', lastModified: 2 }]);
-    t.ok('bot の会話は受けない', chatRows(root).filter((r) => r.dataset.host === STUDIO).length === 1);
+    // ---- つながっているか
+    const rowOf = (hostId, id) => chatRows(root).find((r) => r.dataset.key === `s:${hostId}\u0000${id}`);
+    const metaOf = (row) => textOf(findAll(row, (n) => n.classList.contains('row-meta'))[0]);
+    const marksOf = (row) => findAll(row, (n) => /(^|\s)(run|wait|unread|warn|appr)/.test(n.className ?? '')).map((n) => n.className);
+    const states = [
+      { id: 'work', title: '動作中', state: 'working', cwd: 'app', lastModified: 60, status: '作業中' },
+      { id: 'wait', title: '返事待ち', state: 'waiting', cwd: 'app', lastModified: 50 },
+      { id: 'fail', title: '失敗', state: 'failed', cwd: 'app', lastModified: 40 },
+      { id: 'news', title: '未読', state: null, cwd: 'app', lastModified: 30, completedAt: 30, readAt: 10 },
+    ];
+    list.others(STUDIO, states, { currentId: null, offline: new Set() });
+    t.ok('稼働状況が届く前は、行の状態から印を出す', states.every(({ id }) => marksOf(rowOf(STUDIO, id)).length > 0), states.map(({ id }) => marksOf(rowOf(STUDIO, id))));
+    const activity = { runningIds: new Set(['news']), waitingIds: new Set(), bgWaiting: new Map() };
+    list.draw({ activityForHost: () => activity });
+    t.ok('稼働状況が届いたら、そこから印を出す', !marksOf(rowOf(STUDIO, 'work')).length && !marksOf(rowOf(STUDIO, 'wait')).length && marksOf(rowOf(STUDIO, 'news')).length > 0);
+    const offline = hostStatusText('offline');
+    list.draw({ offline: new Set([STUDIO]) });
+    t.ok('切れても行は残り、動いていた行の場所に「オフライン」を出す', metaOf(rowOf(STUDIO, 'work')).startsWith(`Studio · ${offline}`) && rowOf(STUDIO, 'work').getAttribute('aria-label').includes(offline)
+      && ['wait', 'fail', 'news'].every((id) => metaOf(rowOf(STUDIO, id)).includes('Studio / app')), states.map(({ id }) => metaOf(rowOf(STUDIO, id))));
+    t.ok('切れている間は、動作中・返事待ち・失敗の印を出さず、未読だけを出す', ['work', 'wait', 'fail'].every((id) => !marksOf(rowOf(STUDIO, id)).length) && marksOf(rowOf(STUDIO, 'news')).length > 0,
+      states.map(({ id }) => marksOf(rowOf(STUDIO, id))));
+    t.ok('切れている行はつかめない。ほかの行はつかめる', states.every(({ id }) => !rowOf(STUDIO, id).draggable) && rowOf(MAC, 's1').draggable === true);
+    list.draw({ outdated: new Set([STUDIO]) });
+    t.ok('版が古くて読めないホストは、絞り込みの候補で更新が必要と分かる',
+      seen.value.kinds.find((k) => k.id === 'host').options.find((o) => o.value === STUDIO).hint === hostStatusText('update-required'));
 
-    // ---- 絞り込み: ホストを絞れば、ほかのホストの行は出ない
-    side.setRemoteRows(STUDIO, STUDIO_ROWS);
-    side.setRemoteRows(MAC, MAC_ROWS);
-    t.ok('（準備）また 5 行', chatRows(root).length === 5);
+    // ---- つかんで別の状態へ
+    list.draw({ offline: new Set(), outdated: new Set() });
+    const drag = { setData() {}, dropEffect: '', effectAllowed: '' };
+    const macRow2 = rowOf(MAC, 's1');
+    macRow2.dispatchEvent({ type: 'dragstart', dataTransfer: drag });
+    const heading = findAll(root, (n) => n.dataset?.sideKey === 'group:作業中')[0];
+    heading.dispatchEvent({ type: 'drop', preventDefault() {}, dataTransfer: drag });
+    t.ok('落とした行の id とホストを渡す（同じ id のこの PC の行ではなく）', moved.length === 1 && moved[0].join() === `s1,作業中,${MAC}`, JSON.stringify(moved));
 
-    // ---- 取りに行く条件の材料（listView）と契機の知らせ
-    const view = side.listView();
-    t.ok('listView: チャットの面・見えている・検索中でない', view.face === 'chats' && view.searching === false && typeof view.visible === 'boolean');
-    t.ok('listView: 絞り込みを外したのでどのホストも通す', view.hostPass(STUDIO) && view.hostPass(MAC) && view.hosts.length === 3);
+    // ---- 一時チャットのスレッド
+    const thread = { id: 'thread:h1:root', hostId: STUDIO, title: 'Studio のスレッド', status: null, state: 'waiting', cwd: 'app', lastModified: 70, completedAt: 70, readAt: 0,
+      thread: { channelId: 'h1', threadId: 'root' }, bot: { botId: null, channelId: 'h1', threadId: 'root', kind: 'thread' }, home: true };
+    list.draw({ threads: [thread, { ...thread, id: 'thread:c9:root', title: 'チャンネルのスレッド', thread: { channelId: 'c9', threadId: 'root' }, home: false }] });
+    const threadRow = rowOf(STUDIO, 'thread:h1:root');
+    t.ok('ほかのホストの一時チャットのスレッドも行になり、チャンネルのスレッドは出さない', Boolean(threadRow) && marksOf(threadRow).length > 0 && !textOf(root).includes('チャンネルのスレッド'));
+    opened.length = 0;
+    threadRow.onclick({ target: { closest: () => null } });
+    t.ok('スレッドも行のホストで開く', opened[0].id === 'thread:h1:root' && opened[0].hostId === STUDIO);
+    t.ok('タブの点は、どのホストの待ち・未読も数える', side.attention().waiting && side.attention().unread);
+
+    // ---- 脇を閉じている時の印（≡）
+    const marks = [];
+    const paintMark = (extra) => paintSidebar({
+      side: { render() {}, skeleton() {} }, t: (key) => key, frame: { attention: (counts) => marks.push(counts), syncList() {} },
+      reads: { hasUnread: () => false }, sessions: [{ id: 's1' }], rows: [{ id: 's1' }], runningIds: new Set(), waitingIds: new Set(['s1']),
+      bgWaiting: new Map(), sessionsLoaded: true, threadsLoaded: true, currentHostId: MAC,
+      others: { offline: new Set([STUDIO]), outdated: new Set(), rows: [
+        { id: 's1', hostId: STUDIO, state: 'waiting', completedAt: 20, readAt: 0 },
+        { id: 'w', hostId: 'laptop', state: 'waiting' },
+        { id: 'r', hostId: 'laptop', state: 'working', completedAt: 20, readAt: 0 },
+        { id: 'u', hostId: 'laptop', state: 'idle', completedAt: 20, readAt: 0 },
+        { id: 'thread:h1:root', hostId: 'laptop', state: 'waiting', thread: { channelId: 'h1', threadId: 'root' } },
+      ] }, ...extra,
+    });
+    paintMark();
+    t.ok('閉じた脇の印は、ほかのホストの会話の待ち・未読も数える（切れているホストは未読だけ・動いている間の未読は数えない）',
+      marks[0].waiting === 2 && marks[0].unread === 2, JSON.stringify(marks[0]));
+    paintMark({ currentId: 'u', currentHostId: 'laptop' });
+    t.ok('開いているほかのホストの会話は数えない', marks[1].unread === 1, JSON.stringify(marks[1]));
+
     t.ok('ホストの一覧が最初に渡されたときに知らせる', events.hosts >= 1, String(events.hosts));
     const hostsBefore = events.hosts;
     side.setDirectory({ hosts: HOSTS });
     t.ok('ホストの一覧が同じなら、知らせない', events.hosts === hostsBefore);
     side.setDirectory({ hosts: [HOSTS[0], HOSTS[1], { ...HOSTS[2], state: 'offline', askable: false }] });
     t.ok('ホストの状態（askable）が変わったら知らせる', events.hosts === hostsBefore + 1);
-    t.ok('チャット面が描かれたら、見えたことを知らせる', events.shown >= 1);
-    const shownBefore = events.shown;
-    paint('s1', OWN);
-    t.ok('描き直すだけでは、見えたことを何度も知らせない', events.shown === shownBefore);
-    side.setFace('channels');
-    side.setFace('chats');
-    t.ok('面をチャットへ戻したら、見えたことを知らせる', events.shown > shownBefore);
   } finally {
     env.restore();
   }
@@ -269,20 +318,23 @@ export default async function (t) {
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
     side.skeleton();
-    const pending = side.listView();
-    t.ok('自分の一覧を待つ間もほかのホストを取れる', remoteListTargets({ ...pending, view: pending }).length === 2);
-    side.setRemoteRows(STUDIO, STUDIO_ROWS);
+    side.render(STUDIO_ROWS.map((row) => ({ ...row, hostId: STUDIO })), { statuses: [], threads: [], threadsPending: true });
     t.ok('自分の一覧を待たずにほかの会話を描く', chatRows(root).length === 2);
-    side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1', currentHostId: OWN });
+    const list = painter(side);
+    list.others(STUDIO, STUDIO_ROWS, { currentId: 's1', currentHostId: OWN });
     t.ok('既定ですべての会話を表示する', chatRows(root).length === 4);
     seen.value.onChange([{ kind: 'host', values: [OWN] }]);
     t.ok('この PC を選ぶとほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
     t.ok('この PC に絞ると、フォルダー名だけにする', hostNames(root).length === 0
       && findAll(root, (n) => n.classList.contains('row-cwd')).every((n) => n.textContent === 'local-app' && n.attrs.title === 'D:/dev/local-app'));
-    const view = side.listView();
-    t.ok('この PC に絞ると、取りに行く門が閉じている（問い合わせ 0）',
-      !view.hostPass(STUDIO) && remoteListTargets({ hosts: view.hosts, hostPass: view.hostPass, view }).length === 0);
-    t.ok('（同じ状態で、絞り込みを外せば門が開く）', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view }).length === 2);
+    seen.value.onChange([{ kind: 'folder', values: ['app'] }]);
+    t.ok('ほかのホストの行は、フォルダーの名前で絞れる', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.host === STUDIO));
+    const own = [{ id: 'l3', title: '同じ名前のフォルダー', lastModified: 50, cwd: 'D:/dev/app' }];
+    side.render([...own, ...STUDIO_ROWS.map((row) => ({ ...row, hostId: STUDIO }))], { statuses: [], threads: [] });
+    const folders = seen.value.kinds.find((k) => k.id === 'folder').options;
+    t.ok('同じ名前のフォルダーは 1 つの候補にまとめて数える', folders.length === 1 && folders[0].value === 'D:/dev/app' && folders[0].hint === '3', JSON.stringify(folders));
+    seen.value.onChange([{ kind: 'folder', values: ['D:/dev/app'] }]);
+    t.ok('この PC のフォルダーで絞ると、同じ名前のフォルダーのほかのホストの行も出す', chatRows(root).length === 3);
   } finally {
     desktop.restore();
   }
@@ -301,8 +353,8 @@ export default async function (t) {
     t.ok('止まっているホストも数える', hostNames(root).join() === 'Windows PC,Windows PC', textOf(root));
     paint([{ id: OWN, name: OWN }, HOSTS[1]]);
     t.ok('名前が分からないホストは、ID も代わりの言葉も出さない', hostNames(root).length === 0 && !textOf(root).includes(OWN), textOf(root));
-    paint(HOSTS, [{ ...LOCAL_ROWS[0], worktree: { origin: 'D:/dev/local-app', path: 'D:/wt/a' }, cwd: 'D:/wt/a', origin: { by: 'external', place: 'terminal' } }]);
-    side.setRemoteRows(STUDIO, [{ ...STUDIO_ROWS[0], worktree: { origin: '/srv/studio/app', path: '/wt/b' }, cwd: '/wt/b' }]);
+    paint(HOSTS, [{ ...LOCAL_ROWS[0], worktree: { origin: 'D:/dev/local-app', path: 'D:/wt/a' }, cwd: 'D:/wt/a', origin: { by: 'external', place: 'terminal' } },
+      { ...STUDIO_ROWS[0], hostId: STUDIO, worktree: { origin: 'app' } }]);
     const places = findAll(root, (n) => n.classList.contains('row-place'));
     t.ok('worktree の印はフォルダー名のすぐ前（どのホストの行も）', places.length === 2 && places.every((n) => {
       const folder = n.children.at(-1);
@@ -340,24 +392,25 @@ export default async function (t) {
     results.restore();
   }
 
-  // ---- 検索中は一覧を描き直さない（行の入れ替えを後に回す）・ホストが 1 つだけなら出さない
+  // ---- 検索: つながっていないホストの一致は、本文の検索の答えに足す
   const searching = installDom();
   try {
-    const seen = {};
-    const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; }, onOpen() {} });
-    const root = searching.els.get('groups');
+    let shown = [];
+    const sortLabel = new N('span');
+    searching.els.get('resSort').querySelector = () => sortLabel;
+    const asked = [];
+    const side = createSide({ mountSidebarFilter: () => () => {}, onOpen() {}, setSearchResults: (rows) => { shown = rows; },
+      onSearch: async () => ({ total: 0, sessions: [] }),
+      searchHosts: { hosts: () => [HOSTS[0], HOSTS[2]], search: async (hostId) => { asked.push(hostId); return { total: 0, sessions: [] }; } } });
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
-    seen.value.onChange([]);
-    side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1' });
-    side.setRemoteRows(STUDIO, STUDIO_ROWS);
-    t.ok('（準備）検索していなければ、ほかのホストの行が出る', chatRows(root).length === 4);
-    searching.els.get('q').value = 'abc';
-    t.ok('検索中の listView は searching', side.listView().searching === true);
-    t.ok('検索中は取りに行く門が閉じている', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view: side.listView() }).length === 0);
-    const before = chatRows(root).length;
-    side.setRemoteRows(STUDIO, [STUDIO_ROWS[0]]);
-    t.ok('検索中に行が変わっても、一覧を描き直さない（結果の画面を壊さない）', chatRows(root).length === before);
+    const list = painter(side);
+    searching.els.get('q').value = 'の会話';
+    list.others(STUDIO, STUDIO_ROWS, { offline: new Set([STUDIO]) });
+    list.others(MAC, MAC_ROWS);
+    t.ok('手元の一致は、どのホストの行も出す', shown.map((r) => r.heading.text).join() === 'Studio の会話,この PC の会話,MacBook の会話', shown.map((r) => r.heading.text));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    t.ok('答えが届いた後も、つながっていないホストの一致は残す', shown.map((r) => r.heading.text).join() === 'Studio の会話', shown.map((r) => r.heading.text));
   } finally {
     searching.restore();
   }

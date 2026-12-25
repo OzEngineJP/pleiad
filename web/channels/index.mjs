@@ -431,6 +431,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       retryOnReady = null;
       if (button && tabs.tab === 'channels') void checkAccess(button);
     },
+    /** ほかのホストがつながった: 止まっていて読めなかった面を読み直す */
+    hostReady(hostId) { if (hostId === viewHostId) each('hostReady'); },
     /** 脇のルーティンの見出しを開く（閉じたレールの時計から。web/channels/sidebar.mjs） */
     openRoutines() { each('openRoutines'); },
     openRoutine: detail => host.openRoutine(detail),
@@ -586,6 +588,9 @@ export function mountClientChannels(ports) {
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
     workspace, workspaceHostsSettled, defaultHost: () => defaultHost ? defaultHost() : ownHostIdOrNull(), blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
+    readOffline: (hostId, reads) => ports.readOffline?.(hostId, reads) ?? false,
+    /** 止まっているほかのホストの中身を読めなかった時の文。ほかの失敗なら null */
+    offlineText: (error) => error?.state === 'offline' && isOtherHost(error.hostId) ? t('ui:chat.sys.hostOffline', { host: side.hostName(error.hostId) }) : null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // 終わった通話のページ（web/call/pages.mjs）。「開く」の行がこの PC のページを開く。Plus のブラウザーでは写さない
     openPage: (pageId) => ports.openPage?.(pageId), plusBrowser: () => Boolean(ports.plusBrowser),
@@ -674,7 +679,7 @@ export function mountClientChannels(ports) {
     repaintChats: (shownId) => {
       chatsRepainted = true;
       if (!ports.listLoaded.sessions || shownId === undefined) { renderSessions(); return true; }
-      side.selectCurrent(state.current);
+      side.selectCurrent(state.current, ports.conversationHostId?.());
       return false;
     },
     noteChats: ({ quiet }) => {

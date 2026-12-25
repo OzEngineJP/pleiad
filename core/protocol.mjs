@@ -365,6 +365,7 @@ export const EVENTS = new Set([
   "channelReaction", // { channelId, postId, reactions } リアクションの付け外し
   "channelThread",   // { channelId, threadId, thread: ThreadState } スレッドの状態（作業中・トークン・止めた印）
   "channelRead",     // { channelId, threadId?, readAt } 別の端末・窓での投稿一覧またはスレッドの既読
+  "rowsChanged",     // 一覧の行が変わった合図（rows.watch を頼んだ接続にだけ届く。中身は rows.changes で読む）
   "botsChanged",     // { bot?: Bot, removed?: string }
   "memoryChanged",   // { layer, rev } 記憶が増えた・直した・忘れた（中身は memory.list で取り直す）
   "brainChanged",    // { botId } bot の思考の流れ・気がかり・心拍の状態が変わった（中身は brain.view で取り直す）

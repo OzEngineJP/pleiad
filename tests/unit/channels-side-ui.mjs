@@ -756,7 +756,7 @@ export default async function (t) {
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').runningIds.has('away')
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').stopping.has('away'), JSON.stringify(sent));
     } finally {
-      app.remoteSessionLists?.dispose();
+      app.otherRows?.dispose();
       app.side?.dispose();
       app.threadIndex?.dispose();
       app.hostConnections?.closeAll();

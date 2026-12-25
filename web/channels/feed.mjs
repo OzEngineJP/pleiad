@@ -376,6 +376,7 @@ export function createFeed(host) {
 
   async function load(id, around) {
     const seq = ++S.seq;
+    retryLoad = null;
     archiveRevision += 1;
     archivePostChanges = null;
     boardTotals = null;
@@ -418,9 +419,14 @@ export function createFeed(host) {
       markRead();
     } catch (err) {
       if (seq !== S.seq) return;
-      posts.show({ error: { message: t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: () => load(id) } });
+      showLoadError(err, () => load(id));
     }
+  }
+  let retryLoad = null;   // 読めなかった時の読み直し。ホストがつながったら呼ぶ（hostReady）
+  function showLoadError(err, retry) {
+    retryLoad = retry;
+    posts.show({ error: { message: host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
+      retryLabel: t('channels:feed.retry'), retry } });
   }
   /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
   const fillLog = (seq) => requestAnimationFrame(async () => {
@@ -446,6 +452,7 @@ export function createFeed(host) {
   }
   /** ボードを見ている間に開いたチャンネルを、投稿へ戻したときに読む（出来事は読み終えるまで溜めて、後から当てる） */
   async function readFeed() {
+    retryLoad = null;
     if (S.postsRead || !S.ready) return;
     const seq = S.seq, id = S.id;
     S.ready = false;
@@ -465,8 +472,7 @@ export function createFeed(host) {
     } catch (err) {
       if (seq !== S.seq) return;
       S.ready = true;
-      posts.show({ error: { message: t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: () => void readFeed() } });
+      showLoadError(err, () => void readFeed());
     }
   }
 
@@ -1528,6 +1534,7 @@ export function createFeed(host) {
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,
     reconnected() { if (boardOn()) void loadRows(); },
+    hostReady() { retryLoad?.(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
