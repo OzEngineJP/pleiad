@@ -612,7 +612,7 @@ jobs:
           # 過去のタグの scripts/ は旧名（PLY_*）を読む
           PLY_WINDOWS_SIGNING: ${{ vars.PLEIAD_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
-  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md）。
+  # Pleiad の正式版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。先行版と α では起こさない（docs/desktop-releases.md）。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
   # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md）。
   # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
@@ -620,7 +620,7 @@ jobs:
   plus-app-release:
     needs: [publish, source]
     environment: release
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !startsWith(needs.source.outputs.tag, 'alpha-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !contains(needs.source.outputs.tag, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
