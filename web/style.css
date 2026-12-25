@@ -950,6 +950,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .model-switch .sw-acts [hidden]{display:none}
 .m.sys.turn-failed.model-switch .sw-acts{margin-left:0;margin-top:2px}
 .who .who-model{white-space:nowrap}
+/* 今日でない発言の時刻は月日が付いて長い。日付の途中では折り返さず、狭い画面でモデル名が付く見出しは間を詰めて 1 行に保つ */
+.who .when{white-space:nowrap}
+@media (max-width:700px){.who:has(.who-model){gap:6px}}
 /* ログインの期限切れの失敗（web/auth-expired.mjs）。1 行目は失敗の一文、2 行目に直す入口・待っている様子・済んだ */
 .m.sys.auth-fail{display:flex;flex-direction:column;gap:4px}
 .auth-fail .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}

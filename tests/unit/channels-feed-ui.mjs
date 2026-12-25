@@ -6,6 +6,7 @@ import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-mo
 import { whenText, dayText, unrepresentedActivity, liveBotIds } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
 import { findPost } from '../../web/channels/post-navigation.mjs';
+import { hhmm, messageTime } from '../../web/client-format.mjs';
 
 export const name = 'channels-feed-ui';
 export const title = 'チャンネルの流れ: @ の補完の判定・候補の絞り込み・リアクションの札・時刻の文言・スレッドを開く口の配線';
@@ -71,6 +72,10 @@ export default async function (t) {
   const same = new Date(2026, 9, 3, 9, 5).getTime(), yesterday = new Date(2026, 9, 2, 23, 30).getTime(), older = new Date(2026, 8, 20, 8, 0).getTime();
   t.ok('同じ日は時分だけ', /^0?9:05$/.test(whenText(same, now)));
   t.ok('別の日は月日と時分', /9\/20|9月20日/.test(whenText(older, now)) && /8:00/.test(whenText(older, now)));
+  t.ok('会話の発言の時刻: 今日は時:分のまま', messageTime(same, now) === hhmm(same) && messageTime(same, now) === '09:05', messageTime(same, now));
+  t.ok('会話の発言の時刻: 昨日以前は投稿と同じ月日と時分', messageTime(yesterday, now) === whenText(yesterday, now) && /10\/2|10月2日/.test(messageTime(yesterday, now))
+    && messageTime(older, now) === whenText(older, now) && /9\/20|9月20日/.test(messageTime(older, now)), `${messageTime(yesterday, now)} / ${messageTime(older, now)}`);
+  t.ok('会話の発言の時刻: 時刻の無い発言は空', messageTime(undefined, now) === '' && messageTime(null, now) === '');
   t.ok('日の区切り: 今日・昨日・それ以前は月日', dayText(same, now) === '今日' && dayText(yesterday, now) === '昨日' && /9月20日/.test(dayText(older, now)));
 
   // ---- スレッドの要約に出す bot（あなた待ちはターンが終わった後の ToDo の返事待ちでもある）

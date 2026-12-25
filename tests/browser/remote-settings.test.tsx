@@ -199,10 +199,35 @@ test('removing a relay says that the devices stay and then clears the relay with
   const relayRow = (await screen.findByText('relay.example.test')).closest('.hs-relay') as HTMLElement;
   fireEvent.click(within(relayRow).getByRole('button', { name: 'settings.remote.relays.detach' }));
   const dialog = await screen.findByRole('dialog', { name: 'settings.remote.relays.removeRelayTitle' });
-  expect(within(dialog).getByText(/settings\.remote\.relays\.removeRelay relay\.example\.test/)).toBeDefined();
+  expect(within(dialog).getByText(/settings\.remote\.relays\.removeRelaySecret relay\.example\.test/)).toBeDefined();
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'settings.remote.relays.detach' })); });
   expect(request).not.toHaveBeenCalledWith('remoteRevoke', expect.anything());
   expect(request).toHaveBeenCalledWith('setRemoteSettings', expect.objectContaining({ relayUrl: '' }));
+});
+
+/** 中継先の行の「外す」を押して、確認の窓の文を返す */
+async function removeRelayMessage(which: 'plus' | 'own') {
+  const relayRow = await waitFor(() => {
+    const found = document.querySelector(`[data-relay="${which}"] .hs-relay`) as HTMLElement | null;
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  fireEvent.click(within(relayRow).getByRole('button', { name: 'settings.remote.relays.detach' }));
+  const dialog = await screen.findByRole('dialog', { name: 'settings.remote.relays.removeRelayTitle' });
+  return dialog.textContent ?? '';
+}
+
+test('detaching Pleiad Plus does not say that the enrollment secret is deleted', async () => {
+  open({ ...plusBase, hasEnrollSecret: true }, true, { plusStatus: plusOn });
+  expect(await removeRelayMessage('plus')).toMatch(/settings\.remote\.relays\.removeRelay settings\.remote\.groups\.plus/);
+});
+
+test.each([
+  ['comes from an environment variable', { enrollSecretFromEnv: true }],
+  ['is not saved', { hasEnrollSecret: false }],
+])('removing the own relay does not say that the secret is deleted when it %s', async (_name, secret) => {
+  open({ ...base, ...secret });
+  expect(await removeRelayMessage('own')).toMatch(/settings\.remote\.relays\.removeRelay relay\.example\.test/);
 });
 
 test('the Plus login row does not depend on the host screen being editable', async () => {

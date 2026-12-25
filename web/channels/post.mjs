@@ -23,6 +23,7 @@ import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postN
 import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
+import { sameDay, whenText } from '../client-format.mjs';
 
 /** 本文の画像を読むホスト。見ている面のホスト（手元は自分のホストの ID。web/channels/index.mjs の viewHostId。web/host-media.mjs） */
 export const postMedia = (ctx) => ({ hostId: hostOrOwnOrNull(ctx.host?.viewHostId?.()) });
@@ -30,9 +31,6 @@ export const postMedia = (ctx) => ({ hostId: hostOrOwnOrNull(ctx.host?.viewHostI
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
 }
-
-/** 同じ日か */
-const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 
 // 末尾の行に続けて置ける入れ物（段落・項目・見出し・引用・畳みの残り）。コード・表・添付の枠の中には入れない
 const TRAILING_BLOCK = /^(P|UL|OL|LI|BLOCKQUOTE|H[1-6])$/;
@@ -48,11 +46,7 @@ export function appendAtEnd(body, node) {
   at.append(node);
 }
 
-/** 投稿の時刻。今日は時分、それ以外は月日と時分 */
-export function whenText(at, now = Date.now()) {
-  if (sameDay(at, now)) return fmt.time(at);
-  return fmt.dateTime(at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
+export { whenText };
 
 /** 日の区切りの文字。今日・昨日・月日（曜日） */
 export function dayText(at, now = Date.now()) {
