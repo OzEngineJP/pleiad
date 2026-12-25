@@ -27,12 +27,14 @@ const months = 'January February March April May June July August September Octo
 function body(html) {
   const { JSDOM } = require('jsdom');
   const main = JSDOM.fragment(html).querySelector('main');
-  if (!main) return { main, text: '' };
+  if (!main) return { main, text: '', terms: '' };
   main.querySelectorAll('script,style,template,[hidden],noscript').forEach(node => node.remove());
   for (const node of main.querySelectorAll('[style]')) {
     if (node.style.display === 'none' || node.style.visibility === 'hidden') node.remove();
   }
-  return { main, text: normalize(visible(main)) };
+  const text = normalize(visible(main));
+  const meta = main.querySelector('.legal-meta');
+  return { main, text, terms: meta ? text.replace(normalize(visible(meta)), '') : text };
 }
 
 function metadata(main, lang) {
@@ -40,20 +42,16 @@ function metadata(main, lang) {
   const meta = main.querySelector('.legal-meta');
   const info = meta ? normalize(visible(meta)) : '';
   const version = (lang === 'ja' ? /第 *(\d+(?:\.\d+)*) *版/ : /Version (\d+(?:\.\d+)*)\b/).exec(info)?.[1];
-  const dates = lang === 'ja'
-    ? [...info.matchAll(/(\d{4}) *年 *(\d+) *月 *(\d+) *日/g)].map(([, y, m, d]) => [y, +m, +d])
-    : [...info.matchAll(/([A-Z][a-z]+) (\d+), (\d{4})/g)].map(([, m, d, y]) => [y, months.indexOf(m) + 1, +d]);
   const labeled = pattern => {
     const hit = pattern.exec(info);
     return hit && (lang === 'ja' ? [hit[1], +hit[2], +hit[3]] : [hit[3], months.indexOf(hit[1]) + 1, +hit[2]]);
   };
-  // 第 2.1 版より前の meta には「前回の改定日」もある。比較に読む古いページでは、制定日と今の版の改定日を文から引く
-  const pair = lang === 'ja'
+  // 改定案の作成日などを改定日と読まないよう、決まった文だけを読む
+  const [established, revised] = lang === 'ja'
     ? [labeled(/制定日は *(\d{4}) *年 *(\d+) *月 *(\d+) *日/), labeled(/改定日・適用日は *(\d{4}) *年 *(\d+) *月 *(\d+) *日/)]
     : [labeled(/established on *([A-Z][a-z]+) (\d+), (\d{4})/), labeled(/was revised and takes effect on *([A-Z][a-z]+) (\d+), (\d{4})/)];
   const valid = date => date && date[1] >= 1 && date[1] <= 12 && date[2] >= 1 && date[2] <= 31;
-  const [established, revised] = pair.every(valid) ? pair : dates.length === 2 && dates.every(valid) ? dates : [];
-  if (!version || !established || !revised) {
+  if (!version || !valid(established) || !valid(revised)) {
     throw new Error(pages[lang] + ': 版・制定日・改定日を読み取れません');
   }
   return {
@@ -88,7 +86,7 @@ export function checkPages(config, read, before) {
   const errors = [];
   const current = {};
   for (const [lang, file] of Object.entries(pages)) {
-    const { page, old, changed } = comparePage(lang, read, before);
+    const { page, old } = comparePage(lang, read, before);
     const { main, text } = page;
     current[lang] = metadata(main, lang);
     const { version, revised } = current[lang];
@@ -101,7 +99,7 @@ export function checkPages(config, read, before) {
       if (containsName(text, name)) errors.push(file + ': 本文に書かない名前 ' + name);
     }
     if (headings.at(-1)?.replace(/^\d+\.\s*/, '') !== contact[lang]) errors.push(file + ': 最後の h2 は ' + contact[lang]);
-    if (changed) {
+    if (old && old.terms !== page.terms) {
       const previous = metadata(old.main, lang);
       if (!newerVersion(version, previous.version)) errors.push(file + ': 本文を変えたら版を ' + previous.version + ' より上げてください');
       if (revised < previous.revised) errors.push(file + ': 改定日を前の版より早くすることはできません');

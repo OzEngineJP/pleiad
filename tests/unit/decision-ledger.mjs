@@ -348,6 +348,11 @@ export default function (t) {
     t.ok('版の各桁を数値で比べて 2.9 から 2.10 に上げられる',
       !check(changed.replace('2.1', '2.10'), en.replace('2.1', '2.10'), file => original(file).replace('2.1', '2.9')));
     t.ok('本文を変えて版を据え置くと落ちる', check(changed, en, original).includes('版を 2.1 より上げて'));
+    const draftJa = changed.replace('改定日・適用日は', '改定案の作成日は');
+    let refused = '';
+    try { check(draftJa, en); } catch (error) { refused = error.message; }
+    t.ok('改定日・適用日の無い改定案は落ちる', refused.includes('改定日を読み取れません'));
+    t.ok('版と日付の文だけなら、版を上げずに直せる', !check(changed, en, file => file === pages.ja ? draftJa : original(file)));
     t.ok('改定日を進めても版を下げると落ちる', check(changed.replace('2.1', '2.0').replace('12 日', '13 日'),
       en.replace('2.1', '2.0').replace('December 12', 'December 13'), original).includes('版を 2.1 より上げて'));
     t.ok('版を上げても改定日を戻すと落ちる', check(nextJa.replace('12 日', '9 日'),
