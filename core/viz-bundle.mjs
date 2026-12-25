@@ -205,8 +205,9 @@ async function referencedHashes(dataDir, present) {
     for (const name of names) {
       if (!/\.(jsonl|json)$/i.test(name)) continue;
       let text;
-      // 会話のファイルは圧縮してある。展開できないものが 1 つでもあれば、使っている図が分からないので片付けない
-      try { text = await readConversationText(path.join(dataDir, dir, name)); }
+      const file = path.join(dataDir, dir, name);
+      // 会話のファイルは圧縮してある。壊れたものが 1 つでもあれば、使っている図が分からないので片付けない
+      try { text = dir === 'conversations' ? await readConversationText(file) : await fs.readFile(file, 'utf8'); }
       catch (error) { if (error.code === 'ENOENT') continue; return null; }
       for (const match of text.matchAll(/[0-9a-f]{64}/g)) { const name = present.get(match[0]); if (name) seen.add(name); }
       text = null;

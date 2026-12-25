@@ -5,7 +5,8 @@
 //
 // 書くときは、一時ファイルに書いてディスクに届かせ、それを読み戻して展開し、元と同じと確かめてから名前を置き換える。
 // どこで落ちても、元のファイルか新しいファイルのどちらかが完全な形で残る。
-// 展開できない・長さの合わないファイルは投げる（空の会話として返すと、次の保存が本文を消す）。
+// 展開できない・長さの合わない・どちらの形でもないファイルは投げる（空の会話として返すと、次の保存が本文を消す。
+// 圧縮の印が壊れた中身を平文として返すと、図の片付けが参照を見失って使っている図を消す）。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -55,9 +56,17 @@ function pack(raw) {
     params: { [zlib.constants.ZSTD_c_compressionLevel]: LEVEL, [zlib.constants.ZSTD_c_checksumFlag]: 1 } });
 }
 
+// 平文の会話の先頭（{）。前の版の書き手はどれもここから書き始めていて、空白や BOM は付かない
+const PLAIN_START = 0x7b;
+
+function plain(buf) {
+  if (buf[0] !== PLAIN_START) throw damaged('neither compressed nor JSON');
+  return buf;
+}
+
 /** ファイルの中身（どちらの形でも）を、JSON のバイト列にする */
 export async function unpack(buf) {
-  if (!isCompressed(buf)) return buf;
+  if (!isCompressed(buf)) return plain(buf);
   const length = contentLength(buf);
   let out;
   try { out = await zstdDecompress(buf, expandOptions(length)); }
@@ -67,7 +76,7 @@ export async function unpack(buf) {
 
 /** unpack の同期版（停止中の置き場の読み取り）。展開した後の大きさは、展開する前に contentLength で確かめられる */
 export function unpackSync(buf) {
-  if (!isCompressed(buf)) return buf;
+  if (!isCompressed(buf)) return plain(buf);
   const length = contentLength(buf);
   let out;
   try { out = zlib.zstdDecompressSync(buf, expandOptions(length)); }
@@ -109,7 +118,7 @@ async function plainStat(file) {
     const ends = Buffer.alloc(2);
     if (stat.size < ends.length) return null;
     await handle.read(ends, 0, 1, 0);
-    if (ends[0] !== 0x7b) return null;   // {
+    if (ends[0] !== PLAIN_START) return null;
     await handle.read(ends, 1, 1, stat.size - 1);
     return ends[1] === 0x7d ? stat : null;   // }
   } finally { await handle.close(); }

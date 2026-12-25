@@ -217,7 +217,12 @@ export default async function (t) {
       await fs.writeFile(c1, packed.subarray(0, packed.length - 6));
       const damaged = await sweepVizBlobs({ dataDir: dir, now: week });
       t.ok('展開できない会話のファイルがあれば、何も片付けない', damaged.removed === 0 && same(await listed(dir), new Set([...inUse, ...blobsOf(orphan5)])), `${damaged.removed}`);
+      const mark = Buffer.from(packed); mark[0] ^= 1;
+      await fs.writeFile(c1, mark);
+      const unmarked = await sweepVizBlobs({ dataDir: dir, now: week });
+      t.ok('圧縮の印が 1 ビット違う会話のファイルがあっても、図は 1 つも消えない', unmarked.removed === 0 && same(await listed(dir), new Set([...inUse, ...blobsOf(orphan5)])), `${unmarked.removed}`);
       await fs.writeFile(c1, packed);
+      await fs.writeFile(path.join(dir, 'presents', 'empty.jsonl'), '');   // 提示の記録は会話のファイルではない。空でも読む
       await sweepVizBlobs({ dataDir: dir, now: week });
       t.ok('ファイルが戻れば片付け、圧縮した会話が指す図は残る', same(await listed(dir), inUse));
 

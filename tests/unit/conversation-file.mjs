@@ -70,6 +70,24 @@ export default async function (t) {
       }
     }
 
+    // ---- 圧縮の印の壊れ: 平文として返さない（返すと、図の片付けが参照を見失う）
+    {
+      const dir = await area('mark');
+      const file = path.join(dir, 'a.json');
+      await writeConversationText(file, body('a', noise(2000)));
+      const good = await fs.readFile(file);
+      const passed = [];
+      for (let bit = 0; bit < 32; bit++) {
+        const bytes = Buffer.from(good); bytes[bit >> 3] ^= 1 << (bit & 7);
+        await fs.writeFile(file, bytes);
+        let sync = null; try { unpackSync(bytes); } catch (e) { sync = e; }
+        if ((await failure(readConversationText(file)))?.code !== 'CONVERSATION_DAMAGED' || sync?.code !== 'CONVERSATION_DAMAGED') passed.push(bit);
+      }
+      t.ok('圧縮の印（4 バイト）のどの 1 ビットが違っても投げる', passed.length === 0, passed.join());
+      await fs.writeFile(file, '');
+      t.ok('空のファイルも投げる', (await failure(readConversationText(file)))?.code === 'CONVERSATION_DAMAGED');
+    }
+
     // ---- 途中で落ちた・書けなかった
     {
       const dir = await area('write-failure');

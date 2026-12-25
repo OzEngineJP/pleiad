@@ -79,6 +79,13 @@ async function damaged() {
   const bad = good.subarray(0, good.length - 10);
   await fsp.writeFile(file(id), bad);
   await assert.rejects(conversation(id), { code: 'CONVERSATION_DAMAGED' });
+  // 圧縮の印の 1 ビット違い
+  const mark = Buffer.from(good); mark[0] ^= 1;
+  await fsp.writeFile(file(id), mark);
+  await assert.rejects(conversation(id), { code: 'CONVERSATION_DAMAGED' });
+  await createConversation(one, {});
+  assert.deepEqual(await fsp.readFile(file(id)), mark, '印の壊れたファイルを上書きしない');
+  await fsp.writeFile(file(id), bad);
   await assert.rejects(wrapBackend(one).runTurn({ sessionId: id, prompt: 'x', cwd: scratch, signal: new AbortController().signal, emit() {}, askPermission: async () => ({}) }), { code: 'CONVERSATION_DAMAGED' });
   await createConversation(one, {});
   const result = await compress();
