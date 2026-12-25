@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { dataDir } = require('../core/paths.cjs');
 const { spawnDetached } = require('./process.cjs');
+const { serverArgs, pruneReports, trackLaunch } = require('./server-process.cjs');
 const { createServerLink, readLinkInfo, LINK_FILE } = require('./server-link.cjs');
 const { legacyBootEnv } = require('../core/legacy-names.mjs');
 
@@ -104,11 +105,19 @@ function probeRunning({ dataDir, readLink = readLinkInfo, netConnect = require('
  *   mode 'breakaway' koffi の CreateProcessW + CREATE_BREAKAWAY_FROM_JOB（desktop/job.cjs）
  */
 async function launchServer({ mode, nodeExe, args, cwd, env, spawnProcess = spawnDetached, breakaway = options => require('./job.cjs').launchBreakaway(options) }) {
-  if (mode === 'breakaway') return breakaway({ exe: nodeExe, args, cwd, env });
+  if (env?.PLEIAD_SERVER_LOG) pruneReports(path.dirname(env.PLEIAD_SERVER_LOG));
+  if (mode === 'breakaway') {
+    const started = await breakaway({ exe: nodeExe, args, cwd, env, watchExit: true });
+    trackLaunch(started.pid, started.exit);
+    return { pid: started.pid };
+  }
+  let exit = null;
   const child = spawnProcess(nodeExe, args, { cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
+  child.once('exit', (code, signal) => { exit = { code, signal }; });   // unref しても、main が生きている間は届く
   await new Promise((resolve, reject) => { child.once('error', reject); child.once('spawn', resolve); });
   child.on('error', () => {});   // 起こした後の失敗は、サーバーが居ないこと（main-link.json が現れない・PID が居ない）で分かる
   child.unref();
+  trackLaunch(child.pid, () => exit);
   return { pid: child.pid };
 }
 
@@ -271,7 +280,7 @@ async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(
       const startEnv = serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: serverLogFile(runtime.root), port, token, systemLocale, execPath, resourcesPath,
         stableCliEnv: stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }), queuedResumeVersion });
       const started = await startAndConnect({ link: serverLink, dataDir, logFile: serverLogFile(runtime.root), readLink, log, timeoutMs: startTimeoutMs, signal,
-        launch: () => launch({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: startEnv }) });
+        launch: () => launch({ mode, nodeExe: runtime.nodeExe, args: serverArgs({ appDir: runtime.appDir, logFile: serverLogFile(runtime.root), cwd }), cwd, env: startEnv }) });
       if (!started.attached) await require('./runtime.cjs').activateCli({ root: runtime.root, key: runtime.key });
       return started;
     },

@@ -8,6 +8,7 @@
 // utilityProcess の経路（macOS・独立の実行場所を使わない環境）は下の createUtilityRestarter。回数の上限は同じ createCrashLimiter を使う。
 // 起こした後に呼ぶ afterRestart(ready) が、保持役に載ったターンの付け直しの口（2b 以降。サーバー自身が起動で付け直す形なら要らない）。今は何もしない。
 const path = require('node:path');
+const { serverArgs, describeStop } = require('./server-process.cjs');
 
 const MAX_CRASHES = 3;
 const CRASH_WINDOW_MS = 60_000;
@@ -51,6 +52,8 @@ function createServerRestarter({ link, getReady, prepared, root, dataDir, resour
   waitForReady = (target, timeoutMs) => require('./switch.cjs').waitForReady(target, timeoutMs), alive = pid => boot.isAlive(pid) }) {
   const limiter = createCrashLimiter({ maxCrashes, windowMs, maxSlowCrashes, slowWindowMs, now, log });
   let running = null;
+  /** 終わったサーバーの終了コードと理由を 1 行残す（理由は root の logs の診断レポート） */
+  const logStop = async pid => log(await describeStop({ pid, logDir: root ? path.dirname(boot.serverLogFile(root)) : null, alive }));
 
   async function run() {
     const last = getReady() ?? {};
@@ -66,7 +69,8 @@ function createServerRestarter({ link, getReady, prepared, root, dataDir, resour
     const next = waitForReady(link, readyTimeoutMs ?? boot.SERVER_START_TIMEOUT_MS);
     try {
       await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(runtime.root), log,
-        launch: async () => (launched = await boot.launchServer({ mode: decision.mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 })) });
+        launch: async () => (launched = await boot.launchServer({ mode: decision.mode, nodeExe: runtime.nodeExe,
+          args: serverArgs({ appDir: runtime.appDir, logFile: boot.serverLogFile(runtime.root), cwd }), cwd, env: env2 })) });
       const started = await next.promise;
       await runtimeLib().activateCli({ root: runtime.root, key: runtime.key });
       return started;
@@ -76,12 +80,13 @@ function createServerRestarter({ link, getReady, prepared, root, dataDir, resour
       if (launched?.pid && alive(launched.pid)) {
         link.leave?.('restart-failed');
         try { process.kill(launched.pid); } catch { /* もう居ない */ }
-      }
+      } else if (launched?.pid) await logStop(launched.pid);   // 起こし直した先も起動の途中で終わった
       throw error;
     }
   }
 
   async function restart() {
+    await logStop(link.pid ?? getReady()?.pid);
     if (limiter.hit().loop) return { ok: false, reason: 'loop' };
     try {
       const ready = await run();

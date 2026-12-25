@@ -311,7 +311,7 @@ export default async function (t) {
       launch: async options => { calls.launched.push(options); await target.link.listen(); return { pid: process.pid }; } });
     const startResult = await startChoice.connect();
     const launched = calls.launched[0];
-    t.ok('選ぶ: 居なければ実行場所の pleiad-node.exe で core\\server.mjs を起こす（モード・cwd つき）', startResult.attached === false && launched.mode === 'detached' && launched.nodeExe === runtime.nodeExe && launched.args.join() === path.join(runtime.appDir, 'core', 'server.mjs') && launched.cwd === 'C:\\home');
+    t.ok('選ぶ: 居なければ実行場所の pleiad-node.exe で core\\server.mjs を起こす（モード・cwd つき）', startResult.attached === false && launched.mode === 'detached' && launched.nodeExe === runtime.nodeExe && launched.args.at(-1) === path.join(runtime.appDir, 'core', 'server.mjs') && launched.args.some(arg => arg.startsWith('--max-old-space-size=')) && launched.args.includes('--report-on-fatalerror') && launched.cwd === 'C:\\home');
     t.ok('選ぶ: 起こす env に、ELECTRON_RUN_AS_NODE が無く、ポート・トークン・ログ・実行場所・agent-browser の PATH が入る',
       !('ELECTRON_RUN_AS_NODE' in launched.env) && launched.env.PLEIAD_PORT === '7430' && launched.env.PLEIAD_TOKEN === 'handed-token' && launched.env.PLEIAD_SERVER_LOG === path.join(root, 'logs', 'server.log')
       && launched.env.PLEIAD_RUNTIME_KEY === runtime.key && launched.env.Path.startsWith(runtime.agentBrowserDir) && launched.env.PLEIAD_CLI_EXEC === 'C:\\inst\\Ply.exe' && launched.env.PLEIAD_SYSTEM_LOCALE === 'ja-JP');
