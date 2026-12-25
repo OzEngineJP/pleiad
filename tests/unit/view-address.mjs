@@ -87,9 +87,11 @@ export default async function (t) {
     const frameNoted = [];
     const frameNavigated = [];
     const shownChannels = [];
+    let hostChannels = 0;
     const ports = {
       frame: {
         noteNative: (a) => frameNoted.push(a),
+        noteHostChannel: () => { hostChannels++; },
         navigate: (r, d) => frameNavigated.push({ r, d }),
       },
       state: { current: null },
@@ -111,6 +113,7 @@ export default async function (t) {
     t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
       ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
     routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: STUDIO });
+    t.ok('ほかのホストのチャンネルを開くと、面が替わった事だけを枠に伝える', hostChannels === 1);
     t.ok('ほかのホストを開いても frame.navigate・frame.noteNative を呼ばず、lastChannelAddress も変えない',
       shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === STUDIO
       && frameNavigated.length === 0 && frameNoted.length === 1

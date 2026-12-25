@@ -164,6 +164,9 @@ export function wireHosts({ protocolVersion }) {
           void app.openWaits?.reconnected();
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
+          // 止まっている間に開いて中身を読めなかった会話・スレッドを読み直す
+          if (app.hostRouter?.currentHostId === hostId && app.composerWait?.mode === 'failed') void app.select(app.state.current, { retry: true });
+          app.channelsUi?.hostReady(hostId);
         } else if (state !== 'ready' && prevState === 'ready') {
           epoch++;
           app.approvals?.disconnectHost?.(hostId);

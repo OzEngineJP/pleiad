@@ -231,7 +231,7 @@ export function createClientNativeRoutes(ports) {
       const channel = toShowDetail(address);
       if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
       frame.noteNative(address);
-    }
+    } else if (!address.sessionId) frame.noteHostChannel();
     const visibleSession = address?.sessionId
       ?? (address?.channelId && address.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
       ?? null;

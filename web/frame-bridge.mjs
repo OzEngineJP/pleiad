@@ -339,6 +339,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     }
   }
 
+  /** ほかのホストのスレッドやチャンネルを開いた。チャットの面からなら、面が替わった事だけを載せる（載せないと、チャットへ戻るボタンが効かない） */
+  function noteHostChannel() { if (frame().route.area === 'chats') noteNative(null); }
+
   update({ narrow: narrow.matches, listOpen: listOpen() });
   // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
   // アカウントのメニューと、Plus の設定の契約の ctx.signOut が同じ口を使う（二重に送らない）
@@ -465,7 +468,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
 
   const frameApi = {
-    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
+    settingsChanged, ownsSettingBody, noteNative, noteHostChannel, listOpen, navigate,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
     async openPlusBrowserSettings(section, kind, tenantId) {
