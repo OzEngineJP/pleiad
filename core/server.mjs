@@ -12950,10 +12950,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (turn.actor && backend.id === PLUS_BACKEND_ID && !actorProofs.resolve(turn.actor.proofRef, { tenantId: turn.actor.workspace, uid: turn.actor.uid })) {
     void cardRoster.nameOf(turn.actor.workspace, turn.actor.uid).then(name => { turn.actorName = name; }).catch(() => {});
   }
-  if (hooks.signal?.aborted) turn.ac.abort();
   const abortFromTask = () => turn.ac.abort();
-  hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
-  runtime.turns.set(turn.key, turn);
+  // 登録は startTurn の中で（準備の間の「この会話では外す」を記録へ写してから）
+  await contextSession.startTurn(sessionId, contextRecord, () => {
+    if (hooks.signal?.aborted) turn.ac.abort();
+    hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
+    runtime.turns.set(turn.key, turn);
+  });
   // 動いているターンの始めた人を台帳へ載せる（メンバーが始めたターンだけ。オーナーは載せない。終わりは endTurn で消す）
   sharedTurns.start(turn.key, turn.actor);
   if (turn.info.sessionId && (turn.actor || turn.userInitiated || turn.actorDecided)) recordSessionActor(turn.info.sessionId, turn.actor);
@@ -13189,6 +13192,8 @@ async function beginTurn(ctx) {
     else if (!hooks.retryUndelivered) emit({ type: 'taskNotice', text: String(prompt ?? '') });
   }
   await ctx.saveContext();
+  // 方針を読んだ後（準備の間）に「この会話では外す」とした MCP はつながない（つなぐと行の状態が接続中に戻る）
+  if (resolvedContext) resolvedContext.servers = resolvedContext.servers.filter(item => !contextRecord.policy?.removedMcp?.includes(item.name));
   // agy のように会話のあいだ 1 本のプロセスを生かすバックエンドには、会話ごとの同じトークンで開く（起動時にしか渡せない）
   if (resolvedContext) ctx.runtimeContext = await contextBridge.open({ runtime: resolvedContext, prompt, sessionId: turn.info.sessionId,
     ...(backend.capabilities?.plyContext === 'conversation' ? { token: conversationConnection(turn).contextToken } : {}),
