@@ -7028,6 +7028,15 @@
       ]
     },
     {
+      "key": "rowsNoticeShown",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "rowsNoticeShown"
+      ]
+    },
+    {
       "key": "shellTool",
       "risk": "write",
       "riskOf": false,
@@ -7314,6 +7323,13 @@
       "agent-bound-ask": "guarded=ask",
       "agent-bound-never-full": "guarded=allow",
       "agent-bound-readonly": "guarded=deny:READ_ONLY_MODE"
+    },
+    "rowsNoticeShown": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "shellTool": {
       "human": "write=allow",

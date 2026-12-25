@@ -1462,9 +1462,9 @@ async function syncRowSenders(status) {
       }).catch(() => { relayRowsProbe.promise = null; });
     }
   }
-  const before = rowsNoticeDestinations.join(' ');
+  const before = rowsNoticeDestinations.join(' ');
   rowsNoticeDestinations = needed;
-  if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
+  if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
   const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
   rowSenders.own.connect(key(status.links.own, 'relay'));
   rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
