@@ -209,6 +209,20 @@ export function workspaceHostsEntryPath(entries) {
 }
 
 /**
+ * 設定 ›「ホストと端末」の「ワークスペースのホスト」の行の行き先。行を出すのは開けるときだけ（available。判定は画面の枠が設定のページを開くときのもの）。
+ * @param {{ settingsContractEntries?: () => any[], canOpenSettings: (id: string) => boolean, subscribe: (listener: () => void) => () => void }} frame
+ * @param {(page: string, path: string[]) => unknown} openSettings
+ */
+export function workspaceHostsLink(frame, openSettings) {
+  const path = () => workspaceHostsEntryPath(frame.settingsContractEntries?.() ?? []);
+  return {
+    available: () => frame.canOpenSettings(path()[0]),
+    subscribe: (/** @type {() => void} */ listener) => frame.subscribe(listener),
+    open: () => { const [page, ...rest] = path(); openSettings(page, rest); },
+  };
+}
+
+/**
  * 起動の URL が /settings/organization・/settings/billing・/settings/storage（?tenant=<id>&return=…&theme=…）のとき、枠の中で開く契約の項目の ID と、
  * 開いたあとに置き換える URL（/ とそのときの hash）。該当しなければ null（URL もそのまま）。
  * 請求は、tenant の種類（個人・組織）で項目が分かれる。tenant が分からなければ見つけられないので null。

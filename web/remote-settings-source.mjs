@@ -28,12 +28,12 @@ function createStore(initial) {
 
 /**
  * @typedef {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], open?: (page: string) => void,
- *   openWorkspaceHosts?: () => void }} RemoteSettingsOptions
+ *   workspaceHosts?: ReturnType<typeof import('./plus-settings-contract.mjs').workspaceHostsLink> }} RemoteSettingsOptions
  */
 
 /** @param {RemoteSettingsOptions} options */
 export function createRemoteSettings(options) {
-  const { request, open = () => {}, openWorkspaceHosts } = options;
+  const { request, open = () => {}, workspaceHosts } = options;
   const operations = createSettingsOperations(request);
   const store = createStore(() => ({
     /** 最後に届いた RemoteStatus / PlusStatus */
@@ -203,7 +203,7 @@ export function createRemoteSettings(options) {
     get status() { return store.getState().status; },
     setReviewMode(on) { set({ reviewMode: on === true }); },
     setHostScreen(on) { set({ hostScreen: on === true }); },
-    openWorkspaceHosts,
+    workspaceHosts,
     /** 設定のページを開く（Pleiad Plus の設定など） */
     openPage: open,
     /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */

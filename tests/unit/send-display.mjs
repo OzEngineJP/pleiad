@@ -5,6 +5,8 @@
 // 画面の組み立て（押した瞬間の吹き出し・入力欄を空にする・新しい会話）は tests/unit/composer-new-session.mjs、ブラウザーでは tests/browser/messages.cjs。
 import { createConversationView } from "../../web/conversation-view.mjs";
 import { createVoiceDelivery } from "../../web/voice/delivery.mjs";
+import { createMessageRows } from "../../web/history/message-rows.mjs";
+import { whenText } from "../../web/client-format.mjs";
 import { act as reactAct } from "react";
 import { mock } from "node:test";
 import { historyBodies, withReactHistory } from "../lib/history-react.mjs";
@@ -223,6 +225,31 @@ export default withReactHistory(async t => {
       const plain = makeView();
       plain.view.syncOutboxRows([item("h", "queued", { waiting: { reason: "turn" } })]);
       t.ok("主の送信待ちには［編集］を出さない（［取り消す］だけ）", labels(statusOf(plain.thread.children[0])).join() === cancel);
+    }
+
+    // ---------------------------------------------------------------- 発言の見出しの時刻（今日は時:分、今日でなければ月日も）
+    {
+      mock.timers.enable({ apis: ["Date"], now: new Date(2026, 9, 3, 15, 0).getTime() });
+      try {
+        const today = new Date(2026, 9, 3, 9, 41).toISOString(), before = new Date(2026, 9, 2, 9, 41).toISOString();
+        const shown = [];
+        const rows = createMessageRows({ messageHeader: (_message, _who, time) => shown.push(time), setUuid() {}, historyBodies: historyBodies() });
+        for (const at of [today, before]) rows.userMsg("本文", { at, markdown: false });
+        t.ok("描くときの見出し: 今日は時:分、前の日は月日と時分", shown[0] === "09:41" && shown[1] === whenText(before) && /10\/2|10月2日/.test(shown[1]), shown.join(" / "));
+
+        const withWhen = text => {
+          const m = userMsg(text);
+          const who = document.createElement("div"); who.className = "who";
+          const when = document.createElement("span"); when.className = "when";
+          who.append(when); m.prepend(who);
+          return m;
+        };
+        const { view, thread } = makeView({ userMsg: withWhen, userRaw: row => row.querySelector(".body").textContent });
+        view.apply({ type: "userMessage", messageId: "t1", text: "今日", at: today });
+        view.apply({ type: "userMessage", messageId: "t2", text: "前の日", at: before });
+        const written = [...thread.querySelectorAll(".who .when")].map(n => n.textContent);
+        t.ok("会話の本文の面が書き直す見出し: 同じ書き方", written.join("|") === `09:41|${whenText(before)}`, written.join("|"));
+      } finally { mock.timers.reset(); }
     }
 
     // ---------------------------------------------------------------- 会話を読み込んでいる間は吹き出しを足さない

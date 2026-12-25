@@ -732,6 +732,7 @@
         "gated": "この PC への接続を許可すると、中継先と端末を使えます",
         "removeRelayTitle": "中継先を外す",
         "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
+        "removeRelaySecret": "「{{name}}」を外します。この PC に保存した登録用の秘密も消えます。登録した端末は取り消しません。",
         "removeDeviceTitle": "端末を外す",
         "removeDevice": "「{{name}}」からこの PC につなげなくなります。",
         "workspaceHost": "ワークスペースのホスト",

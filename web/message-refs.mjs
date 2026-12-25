@@ -9,7 +9,7 @@
 // - ページへのリンク（AI が書く #pleiad/pages/…）も同じカードにする。中身はページの頭（題・置き場所・最初の数段・最初の画像）。
 //   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
 //   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
-import { t, fmt } from './i18n.mjs';
+import { t } from './i18n.mjs';
 import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
 import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
@@ -764,13 +764,8 @@ export function resolvePlace(ref) {
 
 // ---------------------------------------------------------------- 描く部品が使うもの
 
-/** 投稿の時刻（web/channels/post.mjs の whenText と同じ。今日は時分、それ以外は月日と時分） */
-export function whenText(at) {
-  if (at == null) return '';
-  const day = (v) => new Date(v).toDateString();
-  if (day(at) === day(Date.now())) return fmt.time(at);
-  return fmt.dateTime(at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
+/** 投稿の時刻（チャンネルの投稿と同じ書き方） */
+export { whenText } from './client-format.mjs';
 
 const plainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 

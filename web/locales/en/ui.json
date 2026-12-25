@@ -735,6 +735,7 @@
         "gated": "Allow connections to this PC to use relays and devices",
         "removeRelayTitle": "Remove relay",
         "removeRelay": "This removes \"{{name}}\". Registered devices are not revoked.",
+        "removeRelaySecret": "This removes \"{{name}}\". The enrollment secret saved on this PC is also deleted. Registered devices are not revoked.",
         "removeDeviceTitle": "Remove device",
         "removeDevice": "\"{{name}}\" will no longer be able to connect to this PC.",
         "workspaceHost": "Workspace host",
