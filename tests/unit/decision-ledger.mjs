@@ -309,8 +309,8 @@ export default function (t) {
     const read = file => readFileSync(join(root, file), 'utf8');
     const config = JSON.parse(read(legalLimits));
     t.ok('公開サイトの両言語が上限・表記・構成を守る', !checkPages(config, read).length);
-    const ja = '<main><p class="legal-meta">2026 年 10 月 6 日<br>第 2.1 版 2026 年 12 月 12 日</p><h2>運営者と問い合わせ</h2></main>';
-    const en = '<main><p class="legal-meta">October 6, 2026<br>Version 2.1 December 12, 2026</p><h2>Operator and contact</h2></main>';
+    const ja = '<main><p class="legal-meta">制定日は 2026 年 10 月 6 日です。<br>第 2.1 版の改定日・適用日は 2026 年 12 月 12 日です。</p><h2>運営者と問い合わせ</h2></main>';
+    const en = '<main><p class="legal-meta">The policy was established on October 6, 2026.<br>Version 2.1 was revised and takes effect on December 12, 2026.</p><h2>Operator and contact</h2></main>';
     const original = file => file === pages.ja ? ja : en;
     const check = (japanese, english, before) =>
       checkPages(config, file => file === pages.ja ? japanese : english, before).join('\n');
@@ -348,6 +348,11 @@ export default function (t) {
     t.ok('版の各桁を数値で比べて 2.9 から 2.10 に上げられる',
       !check(changed.replace('2.1', '2.10'), en.replace('2.1', '2.10'), file => original(file).replace('2.1', '2.9')));
     t.ok('本文を変えて版を据え置くと落ちる', check(changed, en, original).includes('版を 2.1 より上げて'));
+    const draftJa = changed.replace('改定日・適用日は', '改定案の作成日は');
+    let draftError = '';
+    try { check(draftJa, en); } catch (error) { draftError = error.message; }
+    t.ok('改定日・適用日の無い改定案は落ちる', draftError.includes('改定日を読み取れません'));
+    t.ok('版と日付の文だけなら、版を上げずに直せる', !check(changed, en, file => file === pages.ja ? draftJa : original(file)));
     t.ok('改定日を進めても版を下げると落ちる', check(changed.replace('2.1', '2.0').replace('12 日', '13 日'),
       en.replace('2.1', '2.0').replace('December 12', 'December 13'), original).includes('版を 2.1 より上げて'));
     t.ok('版を上げても改定日を戻すと落ちる', check(nextJa.replace('12 日', '9 日'),
