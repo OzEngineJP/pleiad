@@ -112,14 +112,18 @@ try {
     await waitUntil(async () => (await measure(where.dm.short)).text !== before.text, '人の続きが最後の返事になる');
     await page.waitForTimeout(1200);
     const during = await measure(where.dm.short);
-    assert.ok(!during.text.includes('書きかけの 1 行目'.slice(0, 5)) || during.text.startsWith('steps:'), '書きかけは最後の返事に出さない');
+    assert.ok(during.text.startsWith('steps:'), `書きかけは最後の返事に出さず、人の投稿のまま ${during.text}`);
     assert.equal(during.height, before.height, '作業中でも行の高さは変わらない');
     if (shots) {
       await page.locator('#chFeed .ch-log').evaluate((n) => { n.scrollTop = 0; });
       await page.waitForTimeout(SETTLE_MS);
       await page.screenshot({ path: join(shots, '1280-light-dm-working.png') });
     }
-    await waitUntil(async () => /書きかけの|書き終えた/.test((await measure(where.dm.short)).text) && !(await status.count()), '書き終えたら最後の返事が替わる');
+    await status.waitFor({ state: 'detached' });
+    // 人の投稿にも同じ字が入るので、読み上げの名前で、書いたのが bot で 1 行目がそのまま出ていることまで見る
+    const label = () => foot(where.dm.short).getAttribute('aria-label');
+    await waitUntil(async () => (await label()).includes('最後の返事 請求チェック: '), '書き終えたら最後の返事が bot に替わる');
+    assert.equal(await label(), 'スレッドを開く（締めの日の確認・3 件の返信。最後の返事 請求チェック: 書きかけの 1 行目。）');
     assert.equal((await measure(where.dm.short)).height, before.height);
   }
   assert.deepEqual(rig.pageErrors, []);
