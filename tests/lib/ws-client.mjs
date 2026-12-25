@@ -109,7 +109,7 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
     // onEvent は非同期でもよい（承認を返してから次の指示を出す、など）
     const oops = (err) => console.log(`      onEvent で例外: ${err?.stack ?? err}`);
     try { Promise.resolve(onEvent?.(ev, api)).catch(oops); } catch (err) { oops(err); }
-    for (const w of [...watchers]) if (w.pred(ev)) { watchers.delete(w); w.res(ev); }
+    for (const w of [...watchers]) if (w.pred(ev)) { watchers.delete(w); clearTimeout(w.timer); w.res(ev); }
   }
 
   // 切断の検証では意図的に切るので、待っている側には例外として伝えて握り潰す
@@ -121,6 +121,12 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
   };
   ws.on("error", fail);
   ws.on("close", () => fail(new Error("接続が閉じた")));
+
+  // 試験が途中で失敗しても、残った待ちが次の試験中に時間切れで拒否されないようにする。
+  function stopWatching() {
+    for (const w of watchers) clearTimeout(w.timer);
+    watchers.clear();
+  }
 
   const api = {
     ws,
@@ -142,9 +148,10 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
       return new Promise((res, rej) => {
         const w = { pred, res };
         watchers.add(w);
-        setTimeout(() => {
+        w.timer = setTimeout(() => {
           if (watchers.delete(w)) rej(new Error(`waitFor が ${ms}ms で timeout`));
-        }, ms).unref?.();
+        }, ms);
+        w.timer.unref?.();
       });
     },
 
@@ -196,9 +203,9 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
       };
     },
 
-    close() { try { ws.close(); } catch {} },
+    close() { stopWatching(); try { ws.close(); } catch {} },
     /** 行儀よく閉じずに落とす。host が突然消えた状況を作る。 */
-    terminate() { try { ws.terminate(); } catch {} },
+    terminate() { stopWatching(); try { ws.terminate(); } catch {} },
   };
 
   api.ready = await hello;
