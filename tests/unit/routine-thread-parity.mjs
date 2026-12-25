@@ -1,11 +1,11 @@
 // ルーティンが立てたスレッドの会話は、人が立てたスレッドの会話と同じに扱う（決定 thread-conversations-are-alike）。
-// 共通の判定（isChannelThreadConversation・isThreadOrDmConversation）で、ToDo の持ち主・チャンネル削除で消す持ち主・変更の配り先・
+// 共通の判定（isChannelThreadConversation）で、ToDo の持ち主・チャンネル削除で消す持ち主・変更の配り先・
 // 気がかりの行き先・ターンの末尾の bot の ToDo を、同じにする。スレッドの無い会話（試しの実行・心拍・記憶の整理）は今までどおり外す。
 // 形式 7 → 8 の移行: 既にあるルーティンのスレッドの会話ごとの ToDo を、同じ bot・スレッドの持ち主へ移す（読めなくしない）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isChannelThreadConversation, isThreadOrDmConversation } from '../../core/channels/types.mjs';
+import { isChannelThreadConversation } from '../../core/channels/types.mjs';
 import { sidebarRows, inChannelThread } from '../../web/sidebar-rows.mjs';
 import { todoScopeOf,channelThreadScopes } from '../../core/bots/todo-scope.mjs';
 import { createTodos } from '../../core/todos.mjs';
@@ -28,11 +28,9 @@ const S = {
 };
 
 export default async function (t) {
-  t.ok('共通の判定: スレッドにいる会話は種類を問わず true、DM は「スレッドか DM」だけ true、スレッドの無い会話・心拍・整理・無は false',
+  t.ok('共通の判定: スレッドにいる会話は種類を問わず true、スレッドの無い会話・心拍・整理・無は false',
     [S.thread, S.routine].every(isChannelThreadConversation)
-      && ![S.dry, S.dm, S.pulse, S.learner, null, undefined, { ...S.routine, channelId: null }].some(isChannelThreadConversation)
-      && [S.thread, S.routine, S.dm].every(isThreadOrDmConversation)
-      && ![S.dry, S.pulse, S.learner, null, undefined].some(isThreadOrDmConversation));
+      && ![S.dry, S.dm, S.pulse, S.learner, null, undefined, { ...S.routine, channelId: null }].some(isChannelThreadConversation));
 
   t.ok('ToDo の持ち主: ルーティンのスレッドも「bot とスレッド」。試しの実行・DM・心拍は会話ごと',
     JSON.stringify(todoScopeOf('s', S.routine)) === JSON.stringify({ kind: 'thread', id: 'b1:p_rt' })
@@ -77,7 +75,7 @@ export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'routine-thread-parity-'));
   const opened = [];
   try {
-    // ---- 変更の配り先・気がかりの行き先・concernSession
+    // ---- 変更の配り先・気がかりの行き先
     {
       const dir = path.join(root, 'db');
       await fs.mkdir(dir);
@@ -90,7 +88,6 @@ export default async function (t) {
       const tt = todoTable(raw);
       t.ok('変更の配り先（threadSessions）に、ルーティンのスレッドの会話も入る（別のスレッド・試しの実行は入らない）',
         JSON.stringify(tt.threadSessions('b1', 'p_rt')) === JSON.stringify(['s_rt', 's_rt2']) && JSON.stringify(tt.threadSessions('b1', 'p_th')) === JSON.stringify(['s_th']));
-      t.ok('スレッドの無い出どころを試しの実行に結ばない', tt.concernSession('b1', 'c1') === null);
       const now = 1_800_000_000_000;
       const brain = createBrainStore({ dataDir: dir, now: () => now });
       const sources = [{ channelId: 'c1', threadId: 'p_rt' }];
@@ -141,7 +138,6 @@ export default async function (t) {
           get: async ({ channelId }) => ({ id: channelId, name: 'dev', kind: 'channel' }),
           getPost: async () => null,
           post: async () => ({ id: 'p_turn' }),
-          setDmActivity: async () => ({}),
           threads: { get: async () => ({ channelId: 'c1', threadId: 'p_x', sessions: {}, state: 'idle' }), list: async () => [], update: async () => ({}) },
           threadIndex: async () => ({ threads: [] }),
         },

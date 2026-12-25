@@ -1277,7 +1277,7 @@
       "CHANNEL_PEOPLE_REMOVE_DENIED": "チャンネル「{{id}}」からほかの人を外せるのは、チャンネルを作った人と、組織のオーナー・管理者だけです。",
       "CHANNEL_ROSTER_UNAVAILABLE": "組織のメンバーの一覧が読めないので、チャンネルの人を変えられません。少し後でもう一度試してください。",
       "CHANNEL_DELETE_DENIED": "チャンネル {{id}} を消せるのは、作った人と組織の owner・admin だけです。",
-      "READ_ONLY_CHANNEL": "この会話は読み取り専用か計画モードなので、自分のスレッド・DM の外へは書けません（{{id}}）。返事は、この会話のスレッドか DM にだけ書けます。",
+      "READ_ONLY_CHANNEL": "この会話は読み取り専用か計画モードなので、自分のスレッドの外へは書けません（{{id}}）。返事は、この会話のスレッドにだけ書けます。",
       "CALL_RING_EXPIRED": "呼び出しの期限が切れました。",
       "CALL_RING_CLOSED": "この呼び出しは終了しました。",
       "CALL_ENDED": "この通話は終了しました。",
@@ -1697,6 +1697,7 @@
         "hostId": "通話のホスト（スレッドを開く先）",
         "call": "通話の控え（call.ended の calls[] とチャンネルの名前）",
         "selfId": "自分の id（call.transcript の selfId）",
+        "dm": "DM の通話（ページの見出しで、名前に # を付けない）",
         "selfName": "自分の名前（自分の行の話し手の名前）",
         "posts": "書き起こしの投稿（call.transcript の posts）"
       },

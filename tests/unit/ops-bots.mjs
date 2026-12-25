@@ -136,8 +136,10 @@ export default async function (t) {
     t.ok('読み取りモードの会話は作れない', (await call({ ...agent('plan'), mode: MODES.plan }, 'bots.create', { name: 'Nope' })).code === 'READ_ONLY_MODE');
 
     // ---- 承認モードは人だけ
-    const sess = await f.service.ensureDmSession({ botId: owl });
-    t.ok('DM の会話ができ、sidecar に bot の印が付く', sess.created && sessions[sess.sessionId].bot.botId === owl && sessions[sess.sessionId].bot.kind === 'dm' && sessions[sess.sessionId].bot.snapshotDue === true);
+    const dmThread = (at, botId, threadId = 'p_dm') => at.service.createSession({ botId, channel: { id: `c_dm_${botId}`, kind: 'dm', name: '', cwd: null }, threadId, kind: 'thread' });
+    const sess = await dmThread(f, owl);
+    t.ok('DM のスレッドの会話ができ、sidecar に bot の印が付く', sessions[sess.sessionId].bot.botId === owl && sessions[sess.sessionId].bot.kind === 'thread'
+      && sessions[sess.sessionId].bot.threadId === 'p_dm' && sessions[sess.sessionId].bot.snapshotDue === true);
     t.ok('会話の題は「🦉 Owl」・モードは bot のもの', calls.conversations.at(-1).info.title === '🦉 Owl' && sessions[sess.sessionId].mode === 'bypass' && sessions[sess.sessionId].backend === 'claude' && sessions[sess.sessionId].unsent === true);
     const aiMode = await call(asking, 'bots.setMode', { botId: owl, mode: 'bypass' });
     t.ok('AI からは bots.setMode が存在しないのと同じ（NOT_FOUND）', !aiMode.ok && aiMode.code === 'NOT_FOUND');
@@ -185,7 +187,7 @@ export default async function (t) {
       && [sess.sessionId, owlThread.sessionId, owlRoutine.sessionId].every((id) => sessions[id].claudeAccount === ''));
     // Codex の bot: Codex のアカウントを選べる（Claude のアカウントは選べない）
     const kite = (await call(human, 'bots.create', { name: 'Kite', backend: 'codex' })).result;
-    const kiteDm = await f.service.ensureDmSession({ botId: kite.id });
+    const kiteDm = await dmThread(f, kite.id);
     const kiteClaude = await call(human, 'bots.setAccount', { botId: kite.id, account: 'acc-oz' });
     t.ok('Codex の bot に Claude のアカウントは INVALID（bot のエージェントに登録の無い id）', kiteClaude.code === 'INVALID' && /not registered/.test(kiteClaude.error) && (await f.service.get({ botId: kite.id })).account === '', JSON.stringify(kiteClaude));
     const kiteSet = await call(human, 'bots.setAccount', { botId: kite.id, account: 'acct-cx' });
@@ -342,52 +344,8 @@ export default async function (t) {
     t.ok('無い bot の update は BOT_NOT_FOUND', (await call(asking, 'bots.update', { botId: 'b_nope', name: 'Z' })).code === 'BOT_NOT_FOUND');
     t.ok('承認モードは update の引数にできない（strict）', (await call(human, 'bots.update', { botId: owl, mode: 'bypass' })).code === 'INVALID');
 
-    // ---- DM の会話: 同じ bot なら使い回し・バックエンドを変えたら新しく
     t.ok('Claude の bot を Codex に変えると、そのエージェントの既定のモードになる', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'ask');
-    const again = await f.service.ensureDmSession({ botId: owl });
-    t.ok('バックエンドを変えた bot の DM は新しい会話（古い会話は残る）', again.created === true && again.sessionId !== sess.sessionId && sessions[sess.sessionId] !== undefined);
-    t.ok('同じなら使い回す', (await f.service.ensureDmSession({ botId: owl })).sessionId === again.sessionId && (await f.service.ensureDmSession({ botId: owl })).created === false);
-
-    // 直すもの 3: DM の会話の置き換えで、古い DM 会話の実効の childHosts を新しい DM 会話へ引き継ぐ（読めなければ []、制限なしは制限なしのまま）
-    sessions[again.sessionId].childHosts = { hosts: [] };
     await call(human, 'bots.update', { botId: owl, backend: 'claude' });
-    const narrowedDm = await f.service.ensureDmSession({ botId: owl });
-    t.ok('U-3-3b fix10: DM の会話を [] に狭めて置き換えると、新しい DM の会話も [] になる',
-      narrowedDm.created === true && narrowedDm.sessionId !== again.sessionId
-      && JSON.stringify(sessions[narrowedDm.sessionId]?.childHosts?.hosts) === '[]',
-      JSON.stringify({ narrowedDm, hosts: sessions[narrowedDm.sessionId]?.childHosts }));
-
-    sessions[narrowedDm.sessionId].childHosts = { hosts: ['host-a'] };
-    const switchedDm = await f.service.ensureDmSession({
-      botId: owl,
-      selection: { candidate: 'claude:other', target: { backend: f.backends.claude, mode: 'default', model: 'm-other', effort: 'medium', account: '' } },
-    });
-    t.ok('U-3-3b fix10: 候補の切り替え（selection）で DM を置き換えるときも ["host-a"] を引き継ぐ',
-      switchedDm.created === true && switchedDm.sessionId !== narrowedDm.sessionId
-      && JSON.stringify(sessions[switchedDm.sessionId]?.childHosts?.hosts) === '["host-a"]',
-      JSON.stringify({ switchedDm, hosts: sessions[switchedDm.sessionId]?.childHosts }));
-
-    // 古い DM 会話が読めない（store.get が投げる）ときは []（閉じる側）になる
-    const origGet = f.host.store.get;
-    let failDmRead = false;
-    f.host.store.get = async (id) => {
-      if (failDmRead && id === switchedDm.sessionId) throw new Error('dm store read failed');
-      return origGet(id);
-    };
-    await call(human, 'bots.update', { botId: owl, backend: 'codex' });
-    failDmRead = true;
-    const failedReadDm = await f.service.ensureDmSession({ botId: owl }).finally(() => { failDmRead = false; f.host.store.get = origGet; });
-    t.ok('U-3-3b fix10: DM の置き換えで元の会話を読めないときは null ではなく []（閉じる側）になる',
-      failedReadDm.created === true && JSON.stringify(sessions[failedReadDm.sessionId]?.childHosts?.hosts) === '[]',
-      JSON.stringify({ failedReadDm, hosts: sessions[failedReadDm.sessionId]?.childHosts }));
-
-    // 対照: 元の DM 会話が制限なし（childHosts 未設定）なら、新しい DM 会話も制限なしのまま
-    delete sessions[failedReadDm.sessionId].childHosts;
-    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
-    const unlimitedDm = await f.service.ensureDmSession({ botId: owl });
-    t.ok('U-3-3b fix10: 対照: 元の DM 会話が制限なし（null）なら、新しい DM 会話も制限なし（null）のまま',
-      unlimitedDm.created === true && sessions[unlimitedDm.sessionId]?.childHosts === undefined,
-      JSON.stringify({ unlimitedDm, hosts: sessions[unlimitedDm.sessionId]?.childHosts }));
     const thread = await f.service.createSession({ botId: owl, channel: { id: 'c_1', kind: 'channel', name: 'checkout-perf', cwd: folderA }, threadId: 'p_1', kind: 'thread', rootText: 'ページが重い\nなぜ' });
     t.ok('スレッドの会話の題は「🦉 Owl · #チャンネル › 根の頭」・チャンネルの cwd が bot のフォルダーの中ならそれ',
       calls.conversations.at(-1).info.title === '🦉 NightOwl · #checkout-perf › ページが重い なぜ' && thread.cwd === folderA && sessions[thread.sessionId].bot.threadId === 'p_1' && sessions[thread.sessionId].bot.kind === 'thread', calls.conversations.at(-1).info.title);
@@ -398,7 +356,7 @@ export default async function (t) {
     const g = fake(path.join(dir, 'g'));
     await g.service.start();
     const gBot = (await g.call(human, 'bots.create', { name: 'Metered', backend: 'claude' })).result;
-    const gSess = await g.service.ensureDmSession({ botId: gBot.id });
+    const gSess = await dmThread(g, gBot.id);
     t.ok('前提: DM の会話は sess-1', gSess.sessionId === 'sess-1');
     const listed = await g.call(human, 'bots.list', {});
     t.ok('一覧に使用量（usage）は付かない', listed.result.bots[0].usage === undefined && listed.result.bots[0].state === 'idle', JSON.stringify(listed.result.bots[0]));
@@ -414,8 +372,6 @@ export default async function (t) {
     await early.service.start();
     const e1 = await early.call(human, 'bots.create', { name: 'Early', backend: 'claude' });
     t.ok('チャンネルの口が使えなくても bot は作れる（dmChannelId は空）', e1.ok && e1.result.dmChannelId === '');
-    const e2 = await early.service.ensureDmSession({ botId: e1.result.id });
-    t.ok('DM の会話は作れる（チャンネルは後から）', e2.created === true && early.sessions[e2.sessionId].bot.channelId === null);
 
     // ---- 削除
     const dp = approvals.length;
@@ -424,7 +380,7 @@ export default async function (t) {
     t.ok('承認カードに消す bot が出る', approvals.at(-1).change.rows[0].before.includes('Owl') && approvals.at(-1).change.rows[0].after === null);
     const del = await call(human, 'bots.delete', { botId: owl });
     t.ok('人が消すと消え、DM のチャンネルは archive', del.ok && (await f.service.get({ botId: owl })) === null && calls.archive.some((a) => a.channelId === `c_dm_${owl}` && a.on === true));
-    t.ok('会話は消さず、bot の印だけ外す（Chats の一覧に戻る）', sessions[sess.sessionId] !== undefined && sessions[sess.sessionId].bot === null && sessions[again.sessionId].bot === null);
+    t.ok('会話は消さず、bot の印だけ外す（Chats の一覧に戻る）', sessions[sess.sessionId] !== undefined && sessions[sess.sessionId].bot === null && sessions[thread.sessionId].bot === null);
     t.ok('botsChanged（removed）が出る', calls.events.some((e) => e.type === 'botsChanged' && e.removed === owl));
     t.ok('もう一度は BOT_NOT_FOUND', (await call(human, 'bots.delete', { botId: owl })).code === 'BOT_NOT_FOUND');
     t.ok('消した名前は使える', (await call(human, 'bots.create', { name: 'Owl', backend: 'claude' })).ok);

@@ -171,6 +171,14 @@ export function createBotHost(deps) {
   let pulse, wakes;
   // bot を消したら、その bot の思考の流れ・気がかり・予約も消す
   host.botRemoved = (botId) => { brain.purgeBot(botId); wakes?.clear(botId); };
+  // 心拍から話しかける会話が黙って終えた: 会話とスレッドの状態を消す。待っている予約・動いている子・送信待ちがあれば消さずに false
+  host.dropThread = async ({ botId, channelId, threadId }) => {
+    if (wakes.list(botId, { status: 'pending' }).some((wake) => wake.threadId === threadId)) return false;
+    try { await host.deleteChannelSessions(channelId, threadId); }
+    catch (e) { if (e?.code === 'CANNOT_DELETE') return false; throw e; }
+    await channels.threads.remove(channelId, threadId);
+    return true;
+  };
   // ---- bots（S2）
   const bots = createBotService({ dataDir, channels, host, emit });
   const suggestionsEnabled = async () => await enablement.allowed() && (await store.getPrefs()).composerSuggestions !== false;

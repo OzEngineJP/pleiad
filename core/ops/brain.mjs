@@ -15,7 +15,7 @@ import { agentT } from '../i18n.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { parseWakeOn, parseTime, LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { WakeError, WAKE_NOTE_MAX } from '../brain/wakes.mjs';
-import { isThreadOrDmConversation } from '../channels/types.mjs';
+import { isChannelThreadConversation } from '../channels/types.mjs';
 
 const D = (id, key) => `agent:ops.brain.${id}.${key}`;
 const botIdArg = (id, optional = false) => { const s = z.string().min(1).max(100).describe(D(id, 'botId')); return optional ? s.optional() : s; };
@@ -127,7 +127,7 @@ export const brainOps = [
     id: 'brain.wakeAdd',
     summary: D('wakeAdd', 'summary'),
     risk: 'write',
-    riskReason: 'Reserves one wake-up of the bot in its own thread or DM conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, and is dropped if the thread is stopped. It is the same as the bot continuing its own conversation later, so it is not guarded',
+    riskReason: 'Reserves one wake-up of the bot in its own thread conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, and is dropped if the thread is stopped. It is the same as the bot continuing its own conversation later, so it is not guarded',
     modeGate: false,
     input: z.object({
       at: z.union([z.number(), z.string().max(40)]).optional().describe(D('wakeAdd', 'at')),
@@ -139,16 +139,15 @@ export const brainOps = [
     handler: async (ctx, { at, inMin, note }) => {
       const sessionId = ctx.principal?.by === 'agent' ? ctx.actor?.sessionId ?? null : null;
       const sb = sessionId ? await ctx.botOfSession?.(sessionId) : null;
-      if (!sb?.botId || !isThreadOrDmConversation(sb)) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
+      if (!sb?.botId || !isChannelThreadConversation(sb)) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
       const bot = await ctx.bots.get({ botId: sb.botId });
       if (!bot) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: sb.botId }));
       if (bot.plain) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
       const now = ctx.wakes.now();
       const when = inMin != null ? now + inMin * 60_000 : parseTime(at, now);
       if (when == null) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'at (ISO / HH:MM) or inMin' }));
-      const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
       try {
-        return wakeOut(ctx.wakes.add({ botId: bot.id, sessionId, channelId, threadId: sb.kind === 'dm' ? null : sb.threadId ?? null, at: when, note, taint: sb.taint ?? null }));
+        return wakeOut(ctx.wakes.add({ botId: bot.id, sessionId, channelId: sb.channelId, threadId: sb.threadId, at: when, note, taint: sb.taint ?? null }));
       } catch (e) { return wakeFailed(ctx, e); }
     },
   }),

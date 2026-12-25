@@ -122,7 +122,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   sendToOthers: boolean,                                // 既定 true（P3 の sessions.send。bot に束縛された主体のときだけ確かめる。ON にするのは広げる向き = bots.update が guarded）
  *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memory.backend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
  *   memory: { autoLearn: boolean, paused: boolean, at: string, backend: string, since: number },   // 記憶の自動整理（bot ごと。以前は全体の memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。既定は止めたまま。at = HH:MM（既定 02:00）、backend = 整理に使うエージェント（空なら会話の既定）、since = 入れた時刻（ms。これより前の発言は読まない）
- *   dmChannelId: string, dmSessionId: string|null,
+ *   dmChannelId: string,
  *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない
  *   createdAt: number, updatedAt: number }} Bot */
 
@@ -131,7 +131,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  * 会話の記録の欄 `bot`（core/store.mjs の setSessionData の許可リスト）
  * @typedef {{
  *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印。残っていても読まない
- *   botId: string, kind: 'thread'|'dm'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
+ *   botId: string, kind: 'thread'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
  *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
@@ -169,22 +169,20 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   armedAt?: number,                                     // 予定を数え始める基準の時刻（作った・再開した・トリガを変えた・発火した時刻）。取りこぼしの判定に使う
  *   last?: { at: number, runId: string, state: Post['state'], postId?: string } }} Routine */   // postId = その実行の根の投稿
 
-/** スレッド・DM に返事を投稿する bot の会話（ルーティンは実行のスレッドに書く）。正常完了の知らせは、そのターンの投稿が残ったときだけ投稿を付けて出す */
-export const POSTING_BOT_KINDS = new Set(['thread', 'dm', 'routine']);
+/** スレッドに返事を投稿する bot の会話（ルーティンは実行のスレッドに書く）。正常完了の知らせは、そのターンの投稿が残ったときだけ投稿を付けて出す */
+export const POSTING_BOT_KINDS = new Set(['thread', 'routine']);
 /**
- * チャンネルのスレッドにいる bot の会話か。会話の種類（人が立てた thread か、ルーティンが立てた routine か）では分けず、
+ * チャンネル・DM のスレッドにいる bot の会話か（予約・ToDo・ほかのスレッドの知らせ・心拍の流れの記録が同じ判定で見る）。会話の種類（人が立てた thread か、ルーティンが立てた routine か）では分けず、
  * 投稿できる種類で、スレッドとチャンネルが付いているかだけを見る。スレッドの無い会話（ルーティンの試し実行・心拍・記憶の整理）は false。
  * 引数は sidecar の bot（SessionBot）か、同じ形の kind・channelId・threadId を持つもの
  */
-export const isChannelThreadConversation = (sb) => Boolean(sb) && sb.kind !== 'dm' && POSTING_BOT_KINDS.has(sb.kind) && Boolean(sb.threadId && sb.channelId);
-/** スレッドか DM のある、投稿できる bot の会話か（予約・bot の ToDo・ほかのスレッドの知らせ・心拍の流れの記録が同じ判定で見る） */
-export const isThreadOrDmConversation = (sb) => Boolean(sb) && (sb.kind === 'dm' ? true : isChannelThreadConversation(sb));
+export const isChannelThreadConversation = (sb) => Boolean(sb) && POSTING_BOT_KINDS.has(sb.kind) && Boolean(sb.threadId && sb.channelId);
 /** 人に見せない隠れた会話（心拍・夜の整理）。チャンネルへ書かせず、完了の知らせ・最近の場所の候補に出さない */
 export const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 /**
  * 旧経路で作られた内部の隠れた会話か（Issue #180。通常の一覧・get・read・検索・場所からは返さない）。
  * 確実な印だけを見る: bot.kind が隠れた種類で、チャンネル・スレッドへ紐づかない（channelId・threadId が null）。
- * 通常の bot 会話（thread/dm/routine や channelId/threadId を持つ）と、印の無い・判別できない会話は隠さない
+ * 通常の bot 会話（thread/routine や channelId/threadId を持つ）と、印の無い・判別できない会話は隠さない
  */
 export const isInternalConversationMeta = (meta) => {
   const bot = meta?.bot;

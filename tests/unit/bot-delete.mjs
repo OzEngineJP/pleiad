@@ -72,8 +72,8 @@ export default async function(t) {
     await op('settings.set', { key: 'botEnabled', value: true });
     const live = await op('bots.create', { name: 'Archive', backend: 'fake' });
     const dm = live.dmChannelId;
-    await op('channels.post', { channelId: dm, text: 'echo:preserved' });
-    const sessionId = await until(async () => (await op('bots.get', { botId: live.id })).dmSessionId);
+    const dmRoot = await op('channels.post', { channelId: dm, text: 'echo:preserved' });
+    const sessionId = await until(async () => (await op('channels.read', { channelId: dm, threadId: dmRoot.id })).threads[0]?.sessions?.[live.id]);
     // 返事の投稿は、本文と state: 'done' が先に保存され、ターンの完了印 completedAt はその後に付く。
     // running は会話の作成から実行開始までの間も空なので、完了の待ちには使わず、投稿に completedAt が付くのを待つ。
     const settled = (channelId, bot, count, threadId) => until(async () => {
@@ -81,7 +81,7 @@ export default async function(t) {
       const replies = posts.filter(p => p.author?.botId === bot);
       return replies.length >= count && replies.every(p => p.state === 'done' && p.completedAt) && posts;
     });
-    await settled(dm, live.id, 1);
+    await settled(dm, live.id, 1, dmRoot.id);
     const channel = await op('channels.create', { name: 'Archive-tests', members: [live.id] });
     const root = await op('channels.post', { channelId: channel.id, text: 'echo:thread', to: live.id });
     const postsBefore = await settled(channel.id, live.id, 1, root.id);

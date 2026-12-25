@@ -35,7 +35,7 @@
 // 起こす規則（承認済み。docs/specs/host.md）:
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
 //     チャンネルの流れの投稿で @ されたら、その投稿を根にスレッドを作る。
-//   - DM は人の投稿がすべてその bot 宛て（@ 不要）。スレッドは作らず、会話は bot ごとに 1 本（Bot.dmSessionId）。DM の中の他の bot への @ は起こさない。
+//   - bot との DM の人の投稿には、保存のときにその bot が宛先（Post.to）として入る（core/channels/service.mjs の post）。ここから先はチャンネルと同じ道。
 //   - スレッドで何も @ していない人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
 //     当たらなければ、今作業中（始めかけを含む）の bot が 1 体だけならそれ、そうでなければそのスレッドで最後に話した bot
 //     （いちばん新しい bot の投稿の bot）、bot の投稿がまだ無ければスレッドの会話を持つ bot が 1 体だけならそれ。
@@ -71,7 +71,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { onlyAccountChanged } from '../../web/channels/switch-labels.mjs';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid, channelMemoOf } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, newId, humanUid, channelMemoOf } from '../channels/types.mjs';
 import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
@@ -262,7 +262,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
 
   /** スレッドの状態を、走っているターン・承認待ち・最後の失敗から決めて書く（変わったときだけ） */
   function refreshThread(channelId, threadId) {
-    const key = threadKeyOf(channelId, threadId) ?? (channelId && `${channelId}/dm`);
+    const key = threadKeyOf(channelId, threadId);
     if (!key) return Promise.resolve();
     const prev = threadChains.get(key) ?? Promise.resolve();
     const run = prev.then(async () => {
@@ -292,8 +292,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       }
       const mark = JSON.stringify([state, live, liveSince, failedLoginExpired]);
       if (threadStates.get(key) === mark) return;
-      if (threadId) await channels.threads.update(channelId, threadId, { state, live, liveSince, failedLoginExpired });
-      else await channels.setDmActivity(channelId, { state, live, liveSince });
+      await channels.threads.update(channelId, threadId, { state, live, liveSince, failedLoginExpired });
       threadStates.set(key, mark);
     }).catch((e) => log('could not write the thread state:', errText(e)));
     const tail = run.then(() => {}, () => {});
@@ -374,7 +373,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
    */
   async function buildPrompt({ sessionId, sb, channel, threadId, items, lng }) {
     const changesAt = now();
-    const [botList, page] = await Promise.all([bots.list(), channels.read({ channelId: channel.id, ...(threadId ? { threadId } : {}), limit: 100 })]);
+    // まだ始まっていないスレッド（unopened）には投稿が無い
+    const [botList, page] = await Promise.all([bots.list(), channels.read({ channelId: channel.id, ...(threadId ? { threadId } : {}), limit: 100 })
+      .catch((e) => { if (e?.code === 'POST_NOT_FOUND') return { posts: [] }; throw e; })]);
     // 消した投稿もカーソルの位置を探す材料に残す。消された投稿を境に古い文脈を再送しない。
     const posts = page.posts;
     // 自分の心拍から起きた出来事（inner）は投稿を持たない。本文は <pleiad-inner> の包みで渡す
@@ -395,7 +396,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const afterCursor = from >= 0 ? posts.slice(from + 1) : posts;
     const lastTrigger = afterCursor.reduce((at, p, i) => (triggerIds.has(p.id) ? i : at), -1);
     const fresh = heardOnly ? afterCursor : afterCursor.slice(0, lastTrigger + 1);     // いちばん後ろの trigger まで（聞こえた投稿だけなら最後まで）
-    // 自分の会話の投稿は文脈に入れない。ただし、別の会話（DM の会話）で書いた bot 自身の投稿がスレッドの根なら、このスレッドの会話は初めて見るので文脈に入れる
+    // 自分の会話の投稿は文脈に入れない。ただし、別の会話で書いた bot 自身の投稿がスレッドの根なら、このスレッドの会話は初めて見るので文脈に入れる
     const rootFromElsewhere = (p) => Boolean(threadId) && p.id === threadId && Boolean(p.turn?.sessionId) && p.turn.sessionId !== sessionId;
     const own = (p) => p.turn?.sessionId === sessionId || (p.author?.kind === 'bot' && p.author.botId === sb?.botId && !rootFromElsewhere(p));
     // 書き途中の他の bot の投稿は文脈に入れず、その手前までしか進めない
@@ -459,7 +460,7 @@ ${text}`;
     const inner = innerItems.length ? { ...innerItems[0].inner } : null;
     // 宛先として届いた投稿があるか（聞こえただけ・リアクションだけ・引き継ぎだけのターンは false）。無ければターンの投稿を後で作る
     const addressed = triggers.some((p) => !heardIds.has(p.id));
-    const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
+    const suggestionRequest = nextActionRequest(items, posts, sb?.botId);
     const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
     return { prompt: parts.join('\n'), payloadNotes, cursor, changesAt, changes: changed.length, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
       // 人が書いた投稿の本文だけ（関係する記憶を引く手掛かり。bot の発言・心拍の理由は含めない）
@@ -473,6 +474,14 @@ ${text}`;
     return Boolean((await channels.threads.get(channelId, threadId).catch(() => null))?.stopped);
   }
 
+  /**
+   * 会話が先にあって、まだ始まっていないスレッドか（心拍から話しかける会話。handoff）。根の投稿はまだ無く、最初に見せた投稿が
+   * その id でスレッドの始まりになる（ChannelService の post）。黙って終えたら会話ごと片付ける（dropSilent）
+   */
+  async function unopened(channelId, threadId) {
+    return Boolean(channelId && threadId) && await channels.getPost({ channelId, postId: threadId }).catch(() => undefined) === null;
+  }
+
   /** 投稿の後。ターンの投稿（作りたての「…」・進捗の更新）では起こさない。誰を起こすかは route */
   function onPosted(post, channel, extra) {
     if (channel.kind === 'direct') return Promise.resolve();
@@ -480,7 +489,7 @@ ${text}`;
     if (post?.turn && !extra?.filled) return Promise.resolve();
     // bot が自分のスレッドへ書いた返事を、そのターンの記録に残す（呼んだ bot へ返す返事・@ の重なりの判断）
     const rec = post?.author?.kind === 'bot' ? [...active.values()].find((r) => r.spoke && !r.ended && r.botId === post.author.botId && r.channelId === post.channelId
-      && (r.threadId ?? null) === (post.threadId ?? null) && (!extra?.bySession || r.sessionId === extra.bySession)
+      && ((r.threadId ?? null) === (post.threadId ?? null) || r.threadId === post.id) && (!extra?.bySession || r.sessionId === extra.bySession)
       && (!post.turn?.sessionId || r.sessionId === post.turn.sessionId)) : null;
     if (rec && !post.turn) rec.explicit = post;
     let routedExtra = rec?.callers.size ? { ...extra, returnCallers: new Set(rec.callers.keys()) } : extra;
@@ -497,7 +506,7 @@ ${text}`;
 
   /**
    * bot が channels.post で書く前に、ChannelService が聞く（hooks.botPost）。sessionId はその操作を呼んだ会話。
-   * その会話の走っているターンが同じスレッド（DM なら DM）へ書くなら、それがこのターンの返事: 最初の 1 件はターンの投稿に入れ、2 件目からは新しい投稿にする。
+   * その会話の走っているターンが同じスレッドへ書くなら、それがこのターンの返事: 最初の 1 件はターンの投稿に入れ、2 件目からは新しい投稿にする。
    * 返事を書いた印（spoke）が立つと、終わりの最終の返答は投稿に書かない（作業の報告で返事を上書きしない）。
    * 会話が分からない（sessionId なし）なら undefined（service がこれまでの規則で決める）
    */
@@ -600,44 +609,37 @@ ${text}`;
       let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿・人だけを @ した人の投稿。bot の @ がある投稿では、引用された @ の相手でない bot）
       let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（bot の @ がある投稿の引用元・人だけを @ した投稿）
       let origin = null;
-      if (channel.kind === 'dm') {
-        if (kind === 'bot') return;
-        // DM の流れへの投稿は DM の会話（1 本）が受ける。DM の投稿の「スレッドで返信」は、そのスレッドの会話が受け、返事もそのスレッドへ出る（チャンネルと同じ）
-        if (post.threadId && await threadStopped(channel.id, post.threadId)) return;
-        targets = channel.botId ? [channel.botId] : [];
+      // 自分への @ は、書いた会話のスレッドの中では数えない（呼び合いの輪にならない）。別のスレッドへ書いた自分への @ は、そのスレッドの自分の会話を起こす（別の会話なので）
+      const selfElsewhere = ownBot && extra.bySession ? await writtenElsewhere(extra.bySession, ownBot, channel.id, post.threadId ?? post.id) : false;
+      const groupRequested = kind === 'human' && (post.mentions ?? []).some((m) => m === 'here' || m === 'everyone');
+      const mentioned = (post.mentions ?? []).filter((m) => isBotMention(m) && (m !== ownBot || selfElsewhere));
+      // 入力欄の宛先のチップで選んだ bot・DM の bot（人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
+      const chosen = kind === 'human' && typeof post.to === 'string' && post.to ? post.to : null;
+      if (post.threadId === null) {
+        if (!mentioned.length && !chosen) return;
+        threadId = post.id;                                  // チャンネルの流れへの投稿で @ されたら（宛先を選んでいたら）、その投稿を根にスレッドを作る
+        targets = mentioned.length ? mentioned : [chosen];
+        origin = extra.origin ?? null;                       // bot が自分のスレッドから書いたなら、新しいスレッドは元のスレッドの［止める］に結ばれる
       } else {
-        // 自分への @ は、書いた会話のスレッドの中では数えない（呼び合いの輪にならない）。別のスレッドへ書いた自分への @ は、そのスレッドの自分の会話を起こす（別の会話なので）
-        const selfElsewhere = ownBot && extra.bySession ? await writtenElsewhere(extra.bySession, ownBot, channel.id, post.threadId ?? post.id) : false;
-        const groupRequested = kind === 'human' && (post.mentions ?? []).some((m) => m === 'here' || m === 'everyone');
-        const mentioned = (post.mentions ?? []).filter((m) => isBotMention(m) && (m !== ownBot || selfElsewhere));
-        // 入力欄の宛先のチップで選んだ bot（人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
-        const chosen = kind === 'human' && typeof post.to === 'string' && post.to ? post.to : null;
-        if (post.threadId === null) {
-          if (!mentioned.length && !chosen) return;
-          threadId = post.id;                                  // チャンネルの流れへの投稿で @ されたら（宛先を選んでいたら）、その投稿を根にスレッドを作る
-          targets = mentioned.length ? mentioned : [chosen];
-          origin = extra.origin ?? null;                       // bot が自分のスレッドから書いたなら、新しいスレッドは元のスレッドの［止める］に結ばれる
-        } else {
-          if (await threadStopped(channel.id, post.threadId)) return;
-          if (mentioned.length) {
-            targets = mentioned;
-            // @ のある人の投稿が、@ の相手でない bot の投稿を `>` で引用しているなら、引用元の bot にも聞こえた投稿として届ける（宛先は @ の相手のまま）。
-            // 話の続きの相手は引用元自身なので、to は付けず、@ の相手のターンも待たない（長い作業中でも、引用された bot がすぐ気付く）
-            const quoted = kind === 'human' ? await quotedBot(channel.id, post.threadId, post) : null;
-            if (quoted && !mentioned.includes(quoted)) { heard = [quoted]; heardNow = true; }
-          } else if (kind === 'human' && !groupRequested) {
-            // 人だけを @ した投稿（bot の @ も宛先の指定も無い）は、どの bot も宛先にせず、スレッドにいる bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
-            // 何も @ していない人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
-            // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
-            // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
-            const personOnly = !chosen && (post.mentions ?? []).some(isPersonMention);
-            const botId = personOnly ? null : (chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id));
-            heard = (await threadBots(channel.id, post.threadId)).filter((id) => id !== botId);
-            if (!botId && !heard.length) return;
-            targets = botId ? [botId] : [];
-            if (personOnly) heardNow = true;
-          } else return;
-        }
+        if (await threadStopped(channel.id, post.threadId)) return;
+        if (mentioned.length) {
+          targets = mentioned;
+          // @ のある人の投稿が、@ の相手でない bot の投稿を `>` で引用しているなら、引用元の bot にも聞こえた投稿として届ける（宛先は @ の相手のまま）。
+          // 話の続きの相手は引用元自身なので、to は付けず、@ の相手のターンも待たない（長い作業中でも、引用された bot がすぐ気付く）
+          const quoted = kind === 'human' ? await quotedBot(channel.id, post.threadId, post) : null;
+          if (quoted && !mentioned.includes(quoted)) { heard = [quoted]; heardNow = true; }
+        } else if (kind === 'human' && !groupRequested) {
+          // 人だけを @ した投稿（bot の @ も宛先の指定も無い）は、どの bot も宛先にせず、スレッドにいる bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
+          // 何も @ していない人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
+          // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
+          // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
+          const personOnly = !chosen && (post.mentions ?? []).some(isPersonMention);
+          const botId = personOnly ? null : (chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id));
+          heard = (await threadBots(channel.id, post.threadId)).filter((id) => id !== botId);
+          if (!botId && !heard.length) return;
+          targets = botId ? [botId] : [];
+          if (personOnly) heardNow = true;
+        } else return;
       }
       const unique = [...new Set(targets)];
       const held = new Set(extra.hold ?? []);
@@ -673,7 +675,7 @@ ${text}`;
       let addressed = null;
       for (const botId of unique) {
         if (held.has(botId)) continue;
-        const nextAction = isNextActionTarget(post, channel, botId);
+        const nextAction = isNextActionTarget(post, botId);
         const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor,
           onApproval: () => {
             if (post.clientId) host.callTaskQueued?.(post, botId, null);
@@ -739,7 +741,7 @@ ${text}`;
   }
 
   /**
-   * 承認された起こし方（channels.wake の本体）。投稿の @（DM なら DM の bot）が確かめられるものだけ起こす。止めたスレッドは起こさない。
+   * 承認された起こし方（channels.wake の本体）。投稿の @ か宛先が確かめられるものだけ起こす。止めたスレッドは起こさない。
    * 返りは { woken: true } か { woken: false, reason: 'notFound' | 'notMentioned' | 'stopped' | 'archived' }
    */
   async function wakePost({ channelId, postId, botId }) {
@@ -749,9 +751,9 @@ ${text}`;
     const post = channel ? await channels.getPost({ channelId, postId }).catch(() => null) : null;
     if (!channel || !post || post.deletedAt) return { woken: false, reason: 'notFound' };
     if (channel.archivedAt) return { woken: false, reason: 'archived' };
-    const asked = channel.kind === 'dm' ? channel.botId === botId : (post.mentions ?? []).includes(botId) || post.to === botId;
+    const asked = (post.mentions ?? []).includes(botId) || post.to === botId;
     if (!asked) return { woken: false, reason: 'notMentioned' };
-    const threadId = channel.kind === 'dm' ? (post.threadId ?? null) : (post.threadId ?? post.id);
+    const threadId = post.threadId ?? post.id;
     if (await threadStopped(channel.id, threadId)) return { woken: false, reason: 'stopped' };
     // 承認待ちにしたときの払い手で起こす（控えが無ければ、投稿から決める）
     const heldKey = heldActorKey(channel.id, post.id, botId);
@@ -822,19 +824,13 @@ ${text}`;
   }
 
   /**
-   * リアクションを渡す先の会話（作らない）。ターンの投稿ならそのターンの会話。DM なら bot の DM の会話。
+   * リアクションを渡す先の会話（作らない）。ターンの投稿ならそのターンの会話。
    * スレッドの投稿（根を含む）なら、そのスレッドの bot の会話。チャンネルの流れの投稿でスレッドが無ければ渡さない
    */
   async function reactionTarget(post, channel) {
     const botId = post.author.botId;
     // 渡せないときは、黙って捨てずに理由を残す（ID と理由だけ。投稿の本文・人の情報は書かない）
     const miss = (reason) => { log(`a reaction was not delivered: reason="${reason}" post=${post.id} channel=${channel.id}${post.threadId ? ` thread=${post.threadId}` : ''} bot=${botId}`); return null; };
-    if (channel.kind === 'dm' && !post.threadId) {
-      const bot = await getBot(botId);
-      const sessionId = post.turn?.botId === botId ? post.turn.sessionId : bot?.dmSessionId;
-      if (channel.botId !== botId) return miss('dm belongs to another bot');
-      return sessionId ? { sessionId, threadId: null } : miss('dm session not found');
-    }
     const threadId = post.threadId ?? post.id;
     // ターンの会話が置き換えられていれば、今の会話へ配る（#523。置き換えられた会話は投稿しないので、返事が捨てられる）
     if (post.turn?.botId === botId && post.turn.sessionId && (await sidecarOf(post.turn.sessionId))?.botId === botId) return { sessionId: await liveSessionOf(post.turn.sessionId), threadId };
@@ -947,7 +943,7 @@ ${text}`;
     }
     const meta = failed.turn.retry ?? null;
     const sourceId = meta?.kind === 'post' ? meta.postId : meta?.kind === 'continue' ? null : await inferRetrySourceId(failed);
-    if (sourceId && channel.kind !== 'dm' && failed.threadId) {
+    if (sourceId && failed.threadId) {
       const source = await channels.getPost({ channelId, postId: sourceId }).catch(() => null);
       if (source && !source.deletedAt && source.threadId === failed.threadId && source.author?.kind === 'human') {
         const all = await readAllThreadPosts(channelId, failed.threadId);
@@ -1216,7 +1212,7 @@ ${text}`;
   /** 会話（sessionId）の「子にも許可」の実効の一覧（親の委譲の鎖との共通部分）。読めない・見つからない・壊れているときは []（閉じる側） */
   const readEffectiveChildHosts = (sessionId) => (host.store?.get ? readChildHosts(sessionId, (id) => host.store.get(id)) : Promise.resolve([]));
 
-  /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
+  /** この bot の、このスレッドの会話。無ければ作る */
   async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, loginExpired = null, kind = 'thread', routineId = null, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
@@ -1224,11 +1220,6 @@ ${text}`;
       }
       return bots.routeSession?.({ bot, sessionId, limited: Boolean(limitedSession && sessionId === limitedSession), ...(loginExpired ? { loginExpired } : {}), channel, cwd });
     };
-    if (channel.kind === 'dm' && !threadId) {
-      const selection = await choose(bot.dmSessionId);
-      if (selection === null) return null;
-      return (await bots.ensureDmSession({ botId: bot.id, selection })).sessionId;
-    }
     const key = `${threadKeyOf(channel.id, threadId)}/${bot.id}`;
     const running = creating.get(key);
     if (running) {
@@ -1783,7 +1774,9 @@ ${text}`;
     // 前のターンの記録が残っている（始まらずに戻された・終わりが届かなかった）。作業中の印を外す
     const old = active.get(sessionId);
     if (old && !old.ended) await abandon(old);
-    const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
+    const channelId = sb.channelId ?? null;
+    // まだ始まっていないスレッド（心拍から話しかける会話）は、見せるものができるまで投稿を作らない
+    const opening = (!pre || Boolean(pre.inner)) && isChannelThreadConversation(sb) && await unopened(channelId, sb.threadId);
     const rec = {
       sessionId, generation: enablement?.generation(), botId: bot.id, kind: sb.kind, channelId, threadId: sb.threadId ?? null, taint: sb.taint ?? pre?.inner?.taint ?? undefined, postId: null, postReady: null,
       startedAt: pre?.startedAt ?? turn.startedAtMs ?? now(),
@@ -1800,8 +1793,8 @@ ${text}`;
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
       // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る。
       // routing の候補で動く会話も同じ（#246。@ で呼ばれたのに「考えている」が出なかった）。上限で本文を出さずに替えるときは onTurnEnd が仮投稿を取り下げる
-      deferPost: !superseded && Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
-        && (pre ? !pre.addressed : turn.userInitiated === false),
+      deferPost: !superseded && isChannelThreadConversation(sb)
+        && (opening || (pre ? !pre.addressed : turn.userInitiated === false)),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       // bot が channels.post で自分のスレッドへ書いた（spoke）・そのうち最初の 1 件がターンの投稿に入った（filled）・2 件目からの新しい投稿の最後（explicit）
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(),
@@ -1859,8 +1852,8 @@ ${text}`;
         rec.todoVersions = versions;
         if (text) notes = [...notes, text];
       } catch (e) { log('could not build the ToDo context:', errText(e)); }
-      // 同じ bot のほかのスレッド・DM の作業（自分の作業）と、bot の ToDo（全スレッド共通）。会話の ToDo と同じ差分で渡す
-      if (!bot.plain && isThreadOrDmConversation(sb)) {
+      // 同じ bot のほかのスレッドの作業（自分の作業）と、bot の ToDo（全スレッド共通）。会話の ToDo と同じ差分で渡す
+      if (!bot.plain && isChannelThreadConversation(sb)) {
         const lng = turn.agentLocale ?? locale();
         const wrap = (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body);
         try {
@@ -1891,7 +1884,7 @@ ${text}`;
       } catch (e) { log('could not build the channel memo note:', errText(e)); }
     }
     // inbox を通らないターン（委譲の通知・人が会話の画面から直接送った入力など）でも、待っていた起こさないリアクションを相乗りで渡す
-    if (!pre && !superseded && !rec.ended && channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId)) {
+    if (!pre && !superseded && !rec.ended && isChannelThreadConversation(sb)) {
       try {
         const pending = (await inbox.list({ sessionId, status: 'pending' })).filter((i) => i.reaction?.quiet);
         if (pending.length) {
@@ -1922,12 +1915,12 @@ ${text}`;
         }
       } catch (e) { log('could not attach pending quiet reactions:', errText(e)); }
     }
-    // 前のターンまでに自分がこのスレッド（DM）に書いた投稿のリンクと書き出し（own-posts.mjs）。ターンの投稿の id は bot に返らず、
+    // 前のターンまでに自分がこのスレッドに書いた投稿のリンクと書き出し（own-posts.mjs）。ターンの投稿の id は bot に返らず、
     // 自分の投稿は包みにも来ないので、前の投稿へのリンクを貼れるようにここで渡す。前に渡した最後の投稿より後だけ（会話の始まり・圧縮や組み立て直しの後は直近の数件）。
     // このターンの投稿はまだ作っていない（下）ので入らない
-    if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !superseded) {
+    if (isChannelThreadConversation(sb) && !superseded && !opening) {
       try {
-        const page = await channels.read({ channelId, ...(rec.threadId ? { threadId: rec.threadId } : {}), limit: 100 });
+        const page = await channels.read({ channelId, threadId: rec.threadId, limit: 100 });
         const origin = (() => { try { return host.origin?.() || null; } catch { return null; } })();
         const { text, cursor } = ownPostsContext({ posts: page.posts, isOwn: (p) => isOwnPost(p, { sessionId, botId: bot.id }), cursor: sb.ownPostsCursor ?? null,
           channelId, threadId: rec.threadId, origin, locale: turn.agentLocale ?? locale(), wrap: (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
@@ -1935,7 +1928,7 @@ ${text}`;
         if (text) notes = [...notes, text];
       } catch (e) { log('could not build the own posts context:', errText(e)); }
     }
-    if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost && !superseded) {
+    if (isChannelThreadConversation(sb) && !rec.deferPost && !superseded) {
       try {
         const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: turnOf(bot.id, sessionId, rec.run, rec.actor, rec.retry), new: true }, botAuthor(bot.id));
         rec.postId = post.id;
@@ -1961,7 +1954,7 @@ ${text}`;
     if (sb.kind === 'pulse') return true;
     const bot = await getBot(sb.botId);
     if (!bot) return false;
-    const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
+    const channelId = sb.channelId ?? null;
     if (!channelId && !['pulse', 'learner'].includes(sb.kind)) return false;
     const threadId = sb.threadId ?? null;
     // 置き換えられた会話（#261）は、起動で付け直しても、スレッドへ新しく投稿しない・参照先を書き戻さない・候補を替えない（rec.superseded が onTurnEnd まで効く）。
@@ -1979,7 +1972,7 @@ ${text}`;
       inner: null, pulseBot: Boolean(brain && bot.pulse?.on),
       itemIds: [], heardOnly: false, piggybacked: false, cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
       // 投稿がまだ無かったターン（後で作るターンだった）は、付け直しても見せるものができるまで作らない。置き換えられた会話は作らない
-      deferPost: !superseded && !post && (['pulse', 'learner'].includes(sb.kind) || (POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(threadId)))),
+      deferPost: !superseded && !post && (['pulse', 'learner'].includes(sb.kind) || isChannelThreadConversation(sb)),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(card?.waits ?? []), priorReply: null,
       state: card?.waits?.length ? 'waiting' : 'working', postedState: post?.state ?? 'working',
@@ -2186,7 +2179,7 @@ ${text}`;
 
   /**
    * その会話がいま書いているスレッド（{ channelId, threadId }）。スレッドの bot のターンでなければ null。
-   * 開いているスレッドの画面にだけ書きかけを流す枠（server.mjs の「スレッド」の枠）の突き合わせに使う。DM・チャンネルの直の投稿・内部のターンは対象にしない。
+   * 開いているスレッドの画面にだけ書きかけを流す枠（server.mjs の「スレッド」の枠）の突き合わせに使う。チャンネルの直の投稿・内部のターンは対象にしない。
    */
   function threadOfSession(sessionId) {
     const rec = sessionId ? active.get(sessionId) : null;
@@ -2324,7 +2317,7 @@ ${text}`;
         return;
       }
       if (card.detached) return;
-      // ターンが走っていない間（委譲の子やリモート中継の承認待ちなど）も、bot の会話ならスレッド／DM の印をあなた待ちにする
+      // ターンが走っていない間（委譲の子やリモート中継の承認待ちなど）も、bot の会話ならスレッドの印をあなた待ちにする
       const cached = waitingPlaces.get(sessionId);
       if (cached) {
         refreshThread(cached.channelId, cached.threadId);
@@ -2538,12 +2531,13 @@ ${text}`;
     if (!rec.stopped && !retry) onPostSaved?.(completionPost ? {
       channelId: rec.channelId, threadId: rec.threadId, postId: completionPost.id,
     } : null);
-    if (rec.pulseBot && isThreadOrDmConversation(rec)) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
+    if (rec.pulseBot && isChannelThreadConversation(rec)) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
     if (nextSession) {
       // 替わったことを 1 行残す（承認済み 2026-12-01）。書き出す前に黙ってやり直す（retry）ときも残す。
       // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる。
       // ログイン切れの回は、切れた接続先の表示名を文に入れ、記録に理由（login_expired）と切れた接続先（id・表示名）を載せる
-      if (switched) {
+      // 心拍から話しかける会話がまだ何も見せていなければ、この行でスレッドを始めない
+      if (switched && !await unopened(rec.channelId, rec.threadId)) {
         const { from, to } = switched;
         const authRecord = authInfo ? { reason: 'login_expired', loginExpired: authInfo } : {};
         const showAccounts = onlyAccountChanged(from, to);
@@ -2588,8 +2582,20 @@ ${text}`;
     if (reply && rec.callers.size) await returnReply(rec, reply, wokenByReply).catch((e) => log('could not return a reply to the caller:', errText(e)));
     // このターンの返事を待っていた、ほかの bot への聞こえた投稿を届ける
     await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
+    await dropSilent(rec).catch((e) => log('could not remove a silent conversation:', errText(e)));
     // 終わるまでにたまった出来事をまとめて渡す
     await pump(nextSession ?? sessionId);
+  }
+
+  /**
+   * 心拍から話しかける会話が黙って終えた（スレッドが始まらなかった）: 会話ごと片付けて、何も残さない。
+   * 渡す出来事・待っている予約・動いている子があれば残し、次に終わったときに見直す（予約・子・送信待ちは host.dropThread が見る）
+   */
+  async function dropSilent(rec) {
+    if (!isChannelThreadConversation(rec) || !await unopened(rec.channelId, rec.threadId)) return;
+    const items = await inbox.list({ channelId: rec.channelId, threadId: rec.threadId });
+    if (items.some((i) => i.status === 'pending' || i.status === 'delivering')) return;
+    if (await host.dropThread?.({ botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId }) && items.length) await inbox.remove(items.map((i) => i.id));
   }
 
   // ------------------------------------------------------------ 頭の中
@@ -2617,9 +2623,10 @@ ${text}`;
   }
 
   /**
-   * 心拍からの引き継ぎ（安いモデルが「確かめる・話す」と決めた）。where のスレッドにこの bot の会話があればそこ、無ければ bot の DM の会話へ、
-   * 「自分で起きた」出来事（投稿を持たない inner）を inbox に積んで、ふつうの道（pump → startTurn → turnExtras → onTurnEnd）に乗せる。
-   * 承認・強い bot の確認・［止める］はそのまま効く。投稿するかしないかは賢いモデルが決める（黙って終えてもよい）。
+   * 心拍からの引き継ぎ（安いモデルが「確かめる・話す」と決めた）。where のスレッドにこの bot の会話があればそこ、無ければ bot の DM に
+   * 新しいスレッドの会話を作り、「自分で起きた」出来事（投稿を持たない inner）を inbox に積んで、ふつうの道（pump → startTurn → turnExtras → onTurnEnd）に乗せる。
+   * 新しいスレッドは id（始まりの投稿の id）だけを先に決める。最初に見せる文がその始まりの投稿になり、黙って終えたら会話ごと片付ける（unopened・dropSilent）。
+   * 承認・強い bot の確認・［止める］はそのまま効く。投稿するかしないかは賢いモデルが決める。
    * 止めたスレッド・DM が引けないときは断る（お知らせは出さない）。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }
    */
   async function handoff({ botId, why = '', where = null, text, actSeq = null, taint = null, createdAt = now() } = {}) {
@@ -2637,10 +2644,13 @@ ${text}`;
       }
     }
     if (!target) {
-      const dm = await bots.ensureDmSession({ botId });
-      const fresh = await getBot(botId);
-      if (!fresh?.dmChannelId) return { ok: false, reason: 'no DM' };
-      target = { sessionId: dm.sessionId, channelId: fresh.dmChannelId, threadId: null };
+      const channelId = (await bots.ensureDm({ botId }))?.dmChannelId;
+      if (!channelId) return { ok: false, reason: 'no DM' };
+      if (threadBusy({ botId, channelId })) return { ok: false, reason: 'handoffBusy' };
+      const threadId = newId('post', now());
+      const { sessionId } = await bots.createSession({ botId, channel: await channels.get({ channelId }), threadId, kind: 'thread' });
+      await channels.threads.update(channelId, threadId, { sessions: { [botId]: sessionId } });
+      target = { sessionId, channelId, threadId };
     }
     if (threadBusy({ botId, ...target })) return { ok: false, reason: 'handoffBusy' };
     await inbox.add({ ...target, botId, postId: null, inner: { workNotesVersion: WORK_NOTES_VERSION, why: oneLine(why, 300), text: String(text ?? '').slice(0, 6000), actSeq, taint, createdAt } });
@@ -2827,7 +2837,7 @@ ${text}`;
   async function recoverStale() {
     const stale = async (channelId, threadId) => {
       try {
-        const page = await channels.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 });
+        const page = await channels.read({ channelId, threadId, limit: 100 });
         for (const p of page.posts) {
           if (p.deletedAt || !p.turn || (p.state !== 'working' && p.state !== 'waiting')) continue;
           if (active.get(p.turn.sessionId)) continue;
@@ -2840,7 +2850,6 @@ ${text}`;
       await stale(th.channelId, th.threadId);
       await refreshThread(th.channelId, th.threadId);
     }
-    for (const ch of (await channels.list().catch(() => [])).filter((c) => c.kind === 'dm')) await stale(ch.id, null);
   }
 
   async function start() {
@@ -2875,10 +2884,11 @@ ${text}`;
     waitingPlaces.clear();
   }
 
+  /** この bot がそのスレッドで動いているか。threadId が無ければ、そのチャンネルで心拍から起きたターンが動いているか */
   function threadBusy({ botId, channelId = null, threadId = null }) {
     const hit = (rec) => rec?.botId === botId && (threadId
       ? rec.threadId === threadId && (!channelId || rec.channelId === channelId)
-      : Boolean(channelId) && rec.channelId === channelId && !rec.threadId);
+      : Boolean(channelId) && rec.channelId === channelId && Boolean(rec.inner) && rec.inner.kind !== 'wake');
     return [...active.values()].some((rec) => !rec.ended && hit(rec)) || [...starting.values()].some(hit);
   }
 

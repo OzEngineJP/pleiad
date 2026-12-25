@@ -1278,7 +1278,7 @@
       "CHANNEL_PEOPLE_REMOVE_DENIED": "Only the person who created channel {{id}}, or an organization owner or admin, can remove other people from it.",
       "CHANNEL_ROSTER_UNAVAILABLE": "The organization's member list could not be read, so the channel's people cannot be changed. Try again shortly.",
       "CHANNEL_DELETE_DENIED": "Only the person who created channel {{id}} or an owner or admin of the organization can delete it.",
-      "READ_ONLY_CHANNEL": "This conversation is in a read-only or plan mode, so it cannot write outside its own thread or DM ({{id}}). It can reply only in the thread or DM of this conversation.",
+      "READ_ONLY_CHANNEL": "This conversation is in a read-only or plan mode, so it cannot write outside its own thread ({{id}}). It can reply only in the thread of this conversation.",
       "CALL_RING_EXPIRED": "This ring has expired.",
       "CALL_RING_CLOSED": "This ring is closed.",
       "CALL_ENDED": "This call has ended.",
@@ -1698,6 +1698,7 @@
         "hostId": "The call's host (where the thread opens)",
         "call": "The call record (calls[] from call.ended, plus the channel name)",
         "selfId": "Your id (selfId from call.transcript)",
+        "dm": "Whether the call was in a DM (the page heading then shows the name without #)",
         "selfName": "Your name (the speaker name on your rows)",
         "posts": "The transcript posts (posts from call.transcript)"
       },

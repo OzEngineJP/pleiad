@@ -562,6 +562,7 @@ export function threadTable(db, { ensure = true } = {}) {
     put(key, channelId, json) {
       prepared(db, 'INSERT INTO channel_threads (thread_key, channel_id, data) VALUES (?, ?, ?) ON CONFLICT (thread_key) DO UPDATE SET channel_id = excluded.channel_id, data = excluded.data').run(key, channelId, json);
     },
+    remove(key) { prepared(db, 'DELETE FROM channel_threads WHERE thread_key = ?').run(key); },
     removeChannel(channelId) {
       return Number(prepared(db, 'DELETE FROM channel_threads WHERE channel_id = ?').run(channelId).changes);
     },
@@ -757,13 +758,6 @@ export function todoTable(db) {
     lists() { return prepared(db, 'SELECT id, name FROM todo_lists ORDER BY name COLLATE NOCASE, id').all(); },
     listName(id) { return prepared(db, 'SELECT name FROM todo_lists WHERE id = ?').get(id)?.name; },
     createList(id, name) { prepared(db, 'INSERT INTO todo_lists (id, name) VALUES (?, ?)').run(id, name); },
-    concernSession(botId, channelId) {
-      const rows = prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
-        AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.channelId') = ?
-        AND json_extract(value, '$.threadId') IS NULL AND json_extract(value, '$.kind') IN ('thread', 'dm') LIMIT 2`)
-        .all(botId, channelId);
-      return rows.length === 1 ? rows[0].session_id : null;
-    },
     followUps(type, botId = null) {
       const rows = botId == null
         ? prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ?").all(type)

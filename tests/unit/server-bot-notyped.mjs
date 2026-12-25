@@ -46,13 +46,13 @@ export default async function (t) {
 
     // ---- DM のターンを中断する
     const from = c.mark();
-    await call('channels.post', { channelId: owl.dmChannelId, text: 'slow' });
-    const dm = (await wait(async () => { const b = await call('bots.get', { botId: owl.id }); return b.dmSessionId ? b : null; })).dmSessionId;
+    const root = await call('channels.post', { channelId: owl.dmChannelId, text: 'slow' });
+    const dm = await wait(async () => (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).threads[0]?.sessions?.[owl.id] ?? null);
     await c.waitFor((e) => e.type === 'activity' && e.sessionId === dm, { from, ms: 20_000 });
     await c.cmd('abort', { sessionId: dm, reason: 'update' });
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === dm, { from, ms: 20_000 });
     await idle(dm);
-    t.ok('DM は委譲の会話ではない（bot の会話）', (await c.cmd('listSessions')).find((s) => s.id === dm)?.bot?.kind === 'dm');
+    t.ok('DM は委譲の会話ではない（bot の会話）', (await c.cmd('listSessions')).find((s) => s.id === dm)?.bot?.kind === 'thread');
 
     // ---- 再開（定型文）
     const resumed = await wait(() => c.cmd('resume', { sessionId: dm }).catch((e) => (/実行中/.test(e.message) ? null : Promise.reject(e))));
@@ -63,7 +63,7 @@ export default async function (t) {
     await c.cmd('chromeConnect');
     await wait(() => c.events.some((e) => e.type === 'chromeBrowser' && e.state === 'connected'));
     // DM の bot が人に Chrome の操作を頼む（hand_to_user）。待ちの切れ目でターンが終わり、カードが残る
-    await call('channels.post', { channelId: owl.dmChannelId, text: `browser:${JSON.stringify({ name: 'hand_to_user', arguments: { reason: 'login', message: 'ログインしてください' } })}` });
+    await call('channels.post', { channelId: owl.dmChannelId, threadId: root.id, text: `browser:${JSON.stringify({ name: 'hand_to_user', arguments: { reason: 'login', message: 'ログインしてください' } })}` });
     await wait(() => c.waitingCards.some((row) => row.sessionId === dm && !row.relay));
     await idle(dm);
     await c.cmd('watchSession', { sessionId: dm });
@@ -78,9 +78,9 @@ export default async function (t) {
     t.ok('定型文は 2 回とも、人の発言として DM に届いている（再開・Chrome を戻した続き）', users.some((x) => x.includes('中断しました')) && users.some((x) => x.includes('Chrome のウィンドウの操作を終えました')), JSON.stringify(users));
 
     // ---- 人が打つと、初めて関係する記憶として届く
-    await call('channels.post', { channelId: owl.dmChannelId, text: `notes:${M1}。${M2}` });
+    await call('channels.post', { channelId: owl.dmChannelId, threadId: root.id, text: `notes:${M1}。${M2}` });
     const reply = await wait(async () => {
-      const posts = (await call('channels.read', { channelId: owl.dmChannelId })).posts.filter((p) => p.author?.kind === 'bot' && p.state === 'done' && p.text?.startsWith('['));
+      const posts = (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).posts.filter((p) => p.author?.kind === 'bot' && p.state === 'done' && p.text?.startsWith('['));
       return posts.at(-1) ?? null;
     });
     const context = JSON.parse(reply.text).find((n) => n.startsWith('<pleiad-turn-context>')) ?? '';

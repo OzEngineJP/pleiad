@@ -216,6 +216,14 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       data[key] = next;
       return structuredClone(next);
     }),
+    /** 始まらなかったスレッドの状態を消す（心拍から話しかける会話が黙って終えた） */
+    remove: (channelId, threadId) => serial(async () => {
+      if (readOnly) throw new Error('thread store is read-only');
+      const data = load();
+      const key = threadKey(channelId, threadId);
+      table.remove(key);
+      delete data[key];
+    }),
     removeChannel: (channelId) => serial(async () => {
       if (readOnly) throw new Error('thread store is read-only');
       const data = load();

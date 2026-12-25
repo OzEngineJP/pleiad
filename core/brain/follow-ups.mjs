@@ -9,8 +9,7 @@ export function followUpTable(db, now, service) {
   const scopeOf = value => {
     const threadId = value.sources?.find(source => source.threadId)?.threadId;
     if (threadId) return { kind: 'thread', id: threadTodoScopeId(value.botId, threadId) };
-    const source = value.sources?.find(source => source.sessionId || source.channelId);
-    const sessionId = value.sessionId ?? source?.sessionId ?? (source?.channelId ? todos.concernSession(value.botId, source.channelId) : null);
+    const sessionId = value.sessionId ?? value.sources?.find(source => source.sessionId)?.sessionId ?? null;
     // スレッドの会話から生まれた気がかりは、会話ではなく「bot とスレッド」の一覧へ（Issue #462）
     return sessionId ? todoScopeOf(sessionId, todos.botOf(sessionId)) : { kind: 'bot', id: value.botId };
   };

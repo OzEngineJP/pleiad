@@ -765,16 +765,18 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             if (!direct && !mentions.length) continue;
           }
           let aiContext = null;
+          // 記録の行は書いた時のまま。後でスレッドへ集めた投稿（types.mjs の gather）は、畳んだ投稿のスレッドを使う
+          const threadId = p.threadId ?? (await channels.getPost({ channelId: channel.id, postId: p.id }).catch(() => null))?.threadId ?? null;
           if (ADOPTION.test(p.text)) {
-            const prior = await channels.read({ channelId: channel.id, ...(p.threadId ? { threadId: p.threadId } : {}), before: p.id, limit: 1 }).catch(() => null);
+            const prior = await channels.read({ channelId: channel.id, ...(threadId ? { threadId } : {}), before: p.id, limit: 1 }).catch(() => null);
             let previous = prior?.posts?.at(-1);
-            if (!previous && p.threadId) previous = await channels.getPost({ channelId: channel.id, postId: p.threadId }).catch(() => null);
+            if (!previous && threadId) previous = await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null);
             if (['bot', 'agent', 'routine'].includes(previous?.author?.kind) && !previous.taint && previous.text?.trim()) {
               aiContext = { kind: 'post', channelId: channel.id, postId: previous.id, threadId: previous.threadId,
                 text: previous.text.slice(0, 3000), at: previous.at ?? 0 };
             }
           }
-          take({ kind: 'post', channelId: channel.id, postId: p.id, threadId: p.threadId,
+          take({ kind: 'post', channelId: channel.id, postId: p.id, threadId,
             ...(direct ? { botId: direct } : groupKey === null ? { botId: null } : {}), botIds: mentions, text: p.text, at: p.at ?? 0,
             ...(aiContext ? { aiContext } : {}) });
           if (full()) { reached = lineEnd; last = row; break; }

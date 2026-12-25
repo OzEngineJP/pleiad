@@ -365,20 +365,20 @@ export default async function (t) {
       const second = `claude@${workId}:sonnet`;
       const settings = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: [first, second] }, efforts: { level_1: {} } };
       await call('bots.setRouting', { botId: bot.id, settings, version: view.version });
-      await call('channels.post', { channelId: bot.dmChannelId, text: 'hello' });
+      const root = await call('channels.post', { channelId: bot.dmChannelId, text: 'hello' });
       const done = await wait(async () => {
-        const posts = (await call('channels.read', { channelId: bot.dmChannelId })).posts;
+        const { posts, threads } = await call('channels.read', { channelId: bot.dmChannelId, threadId: root.id });
         const notice = posts.find(p => p.author?.kind === 'system' && p.notice?.reason === 'login_expired');
         const reply = posts.find(p => p.author?.kind === 'bot' && p.state === 'done');
-        const fresh = await call('bots.get', { botId: bot.id });
-        return notice && reply && fresh.dmSessionId ? { notice, reply, fresh } : null;
+        const sessionId = threads[0]?.sessions?.[bot.id];
+        return notice && reply && sessionId ? { notice, reply, sessionId } : null;
       });
       t.ok('CLI が stderr にログイン切れの文を出して終了コード 1 で終わったら、bot は次の接続先に切り替えて続ける（切り替えの知らせ）',
         done.notice.notice.kind === 'limitSwitched' && done.notice.notice.from?.account === expiredId && done.notice.notice.to?.account === workId,
         JSON.stringify(done.notice));
       const rows = await w.cmd('listSessions');
-      const row = rows.find(r => r.id === done.fresh.dmSessionId);
-      t.ok('bot の会話は次の候補（仕事用のアカウント）で作られて応答する', row?.claudeAccount === workId, JSON.stringify({ account: row?.claudeAccount, dm: done.fresh.dmSessionId }));
+      const row = rows.find(r => r.id === done.sessionId);
+      t.ok('bot の会話は次の候補（仕事用のアカウント）で作られて応答する', row?.claudeAccount === workId, JSON.stringify({ account: row?.claudeAccount, dm: done.sessionId }));
       t.ok('ログインが切れたアカウントには期限切れの印が付く（次から選ばない）',
         await fs.readFile(path.join(dataDir, 'claude-usage', expiredId, 'pleiad-usage-expired.json'), 'utf8').then(() => true, () => false));
     } finally {

@@ -55,13 +55,12 @@ export default async function (t) {
       && states.find(s => s.candidate === candidateWork)?.usable === true, JSON.stringify(states));
 
     // bot の接続先の選択: 先頭の候補が期限切れでも、会話を作るときに飛ばして次の接続先で作る
-    await call('channels.post', { channelId: bot.dmChannelId, text: 'echo:hello' });
+    const root = await call('channels.post', { channelId: bot.dmChannelId, text: 'echo:hello' });
     const dm = await wait(async () => {
-      const fresh = await call('bots.get', { botId: bot.id });
-      if (!fresh.dmSessionId) return null;
+      const page = await call('channels.read', { channelId: bot.dmChannelId, threadId: root.id });
       const rows = await c.cmd('listSessions');
-      const row = rows.find(r => r.id === fresh.dmSessionId);
-      const posts = (await call('channels.read', { channelId: bot.dmChannelId })).posts.filter(p => p.author?.kind === 'bot' && p.state === 'done');
+      const row = rows.find(r => r.id === page.threads[0]?.sessions?.[bot.id]);
+      const posts = page.posts.filter(p => p.author?.kind === 'bot' && p.state === 'done');
       return row && posts.length ? { row, posts } : null;
     });
     t.ok('bot の会話は期限切れの接続先を選ばず、次の接続先（仕事用）で作られて応答する',

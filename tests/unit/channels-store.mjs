@@ -519,6 +519,27 @@ export default async function (t) {
       recordedPosts.every((post, index) =>
         JSON.stringify(byId.get(post.id)?.author) === JSON.stringify(authors[index])));
 
+    // bot との DM: 投稿ごとにスレッド。@ が無くてもその bot に届く
+    {
+      const dmSvc = makeService('dm-threads', { listBots: async () => botList });
+      await dmSvc.start();
+      const bots = await dmSvc.createDm({ bot: { id: 'b_owl', name: 'Owl' } });
+      const room = await dmSvc.create({ name: 'room' }, HUMAN);
+      const first = await dmSvc.post({ channelId: bots.id, text: 'お願い' }, HUMAN);
+      const follow = await dmSvc.post({ channelId: bots.id, threadId: first.id, text: '続き' }, HUMAN);
+      const fromAi = await dmSvc.post({ channelId: bots.id, text: 'AI から' }, { kind: 'agent', sessionId: 's_1' });
+      const inRoom = await dmSvc.post({ channelId: room.id, text: 'ただの投稿' }, HUMAN);
+      t.ok('DM の人の投稿は、始まりも返信も DM の bot が宛先になる。AI の投稿とチャンネルの投稿には付かない',
+        first.to === 'b_owl' && follow.to === 'b_owl' && fromAi.to === undefined && inRoom.to === undefined, JSON.stringify([first, follow, fromAi, inRoom]));
+      // 心拍から話しかけるスレッド: 会話が先にあり、最初の投稿がその id で始まりになる
+      const planned = newId('post');
+      await dmSvc.threads.update(bots.id, planned, { sessions: { b_owl: 's_owl' } });
+      const [opening, second] = await Promise.all(['どうですか', '2 件目'].map((text) => dmSvc.post({ channelId: bots.id, threadId: planned, text }, { kind: 'bot', botId: 'b_owl' })));
+      t.ok('始まりの前のスレッドは、最初の投稿だけがその id の始まりになり、同時の 2 件目は返信になる',
+        opening.id === planned && opening.threadId === null && second.id !== planned && second.threadId === planned, JSON.stringify([opening, second]));
+      t.ok('スレッドの記録も無い id への返信は、これまでどおり断る', (await codeOf(() => dmSvc.post({ channelId: bots.id, threadId: newId('post'), text: 'x' }, HUMAN))) === 'POST_NOT_FOUND');
+    }
+
     // 開き直し
     const reopenedSvc = makeService('s', { listBots: async () => botList });
     await reopenedSvc.start();

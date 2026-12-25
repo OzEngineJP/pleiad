@@ -358,7 +358,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return post;
   }
   const emitThread = (thread) => emit({ type: 'channelThread', channelId: thread.channelId, threadId: thread.threadId, thread });
-  const dmActivity = new Map();
+
+  // 始まりの投稿を書いたスレッド（同時に届いた 2 件目を、始まりではなく返信にする）
+  const openedThreads = new Set();
 
   function validateMembers(members) {
     if (!Array.isArray(members)) throw invalid('members must be an array');
@@ -391,8 +393,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return rest;
   }
 
-  // ---- スレッドの状態（チャンネルに 1 組。一時チャット・DM のスレッドは持たない。web/channels/thread-statuses.mjs）
-  const usesStatusSet = (channel) => channel?.kind === 'channel' && !channel.home;
+  // ---- スレッドの状態（チャンネルに 1 組。一時チャット・人どうしの DM のスレッドは持たない。web/channels/thread-statuses.mjs）
+  const usesStatusSet = (channel) => Boolean(channel) && channel.kind !== 'direct' && !channel.home;
   /**
    * そのチャンネルに見える組: チャンネルの id の組 → 無ければ前の版のワークスペースの組 → 無ければ空。
    * 前の版の組（ワークスペースに 1 組）を読む分岐はここだけ。書くのはいつもチャンネルの id の組（移し替えはしない。古い版に戻しても今までの列が出る）
@@ -677,21 +679,12 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return clone((await store.snapshot(channelId)).find((p) => p.id === postId) ?? null);
     },
 
-    // A DM has no thread root for its timeline. Keep its live activity out of the post store.
-    async setDmActivity(channelId, activity) {
-      if ((await store.channel(channelId))?.kind !== 'dm') return;
-      const thread = { channelId, threadId: null, ...activity };
-      if (activity.state === 'idle') dmActivity.delete(channelId);
-      else dmActivity.set(channelId, thread);
-      emitThread(thread);
-    },
-
     async nextActionContext({ channelId, threadId }) {
       const channel = await need(channelId);
-      if (channel.archivedAt || (!threadId && channel.kind !== 'dm')) return null;
+      if (channel.archivedAt || !threadId) return null;
       const all = await store.snapshot(channelId);
-      if (threadId && !all.some((p) => p.id === threadId && !p.threadId && !p.deletedAt && !p.withdrawnAt)) return null;
-      const posts = all.filter((p) => p.id === threadId || p.threadId === (threadId ?? null));
+      if (!all.some((p) => p.id === threadId && !p.threadId && !p.deletedAt && !p.withdrawnAt)) return null;
+      const posts = all.filter((p) => p.id === threadId || p.threadId === threadId);
       return { posts, latestHuman: posts.findLast((p) => p.author?.kind === 'human') };
     },
 
@@ -752,9 +745,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         : (inRange.length > max ? page[0].id : null);
       const ids = new Set(page.map((p) => p.id));
       const threads = (await threadStore.list(channelId)).filter((th) => ids.has(th.threadId) || (archivedTarget && th.threadId === around));
-      const activity = channel.kind === 'dm' && dmActivity.get(channelId);
-      if (channelFeed && activity && before === undefined) threads.push(clone(activity));
-      const rows = channelFeed && ids.size && channel.kind !== 'dm'
+      const rows = channelFeed && ids.size
         ? (await service.threadIndex({ channelId, rootIds: [...ids], everyRoot: true, uid })).threads : [];
       return { posts: clone(page), threads, summaries: summariesOf(all, ids), nextBefore, nextAfter: window?.nextAfter ?? null, rows };
     },
@@ -765,7 +756,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
 
     /**
-     * スレッドの索引（脇の 2 つの並べ方の材料）。チャンネル（DM・アーカイブを除く。channelId を渡せばそのチャンネルだけ）ごとに、
+     * スレッドの索引（脇の 2 つの並べ方の材料）。チャンネル（DM も。アーカイブを除く。channelId を渡せばそのチャンネルだけ）ごとに、
      * 返信があるか状態を持つ根を、最後の動きの新しい順に perChannel 件。total はそのチャンネルのスレッドの数
      */
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
@@ -781,7 +772,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
       const channels = (await store.channels())
         .filter(c => !homeOnly || c.home)
-        .filter((c) => (channelId ? c.id === channelId : (c.kind === 'channel' || c.kind === 'direct') && !c.archivedAt))
+        .filter((c) => (channelId ? c.id === channelId : !c.archivedAt))
         .filter((c) => !visible || visible(owned(shown(c), titleBots)));
       const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
@@ -1011,8 +1002,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const existing = (await store.channels()).find((c) => c.kind === 'dm' && c.botId === bot.id);
       if (existing) return existing.name === bot.name ? existing : saveChannel({ ...existing, name: bot.name });
       const t = now();
+      const id = isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t);
+      await store.updateStatusSets((cur) => ({ ...cur, sets: { ...cur.sets, [id]: [] } }));
       // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
-      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id,
+      return saveChannel({ id, kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id,
         ...(bot.workspaceId && bot.dmCreatorUid ? { createdBy: bot.dmCreatorUid } : {}),
         ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
@@ -1095,8 +1088,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (state !== undefined && !POST_STATES.includes(state)) throw invalid(`state must be one of ${POST_STATES.join(' / ')}`);
       // 宛先（入力欄の宛先のチップで選んだ bot。人の投稿だけ）。本文の @ が先に効き、@ が無いときの宛先になる
       if (to !== undefined && to !== null && !(author.kind === 'human' && typeof to === 'string' && to)) throw invalid('to must be a bot id on a human post');
+      // bot との DM は、@ が無くてもその bot に届く（宛先のチップで選んだのと同じ。DM の宛先の決まりはここだけ）
+      if (channel.kind === 'dm' && author.kind === 'human') to ??= channel.botId;
       if (answerTo !== undefined && !(author.kind === 'human' && typeof answerTo === 'string' && answerTo)) throw invalid('answerTo must be a post id on a human post');
-      if (status !== undefined && !(author.kind === 'human' && threadId === null && typeof status === 'string' && status && channel.kind !== 'dm')) throw invalid('status must be a status name on a human post that starts a thread');
+      if (status !== undefined && !(author.kind === 'human' && threadId === null && typeof status === 'string' && status)) throw invalid('status must be a status name on a human post that starts a thread');
       const all = await store.snapshot(channelId);
       // 同じ clientId（入力欄が送るたびに作る id。応答が届かず送り直した・予定が送った）の人の投稿はもうある: 二重に投稿しない
       if (clientId !== undefined) {
@@ -1104,7 +1099,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const known = [...all].reverse().find((p) => p.clientId === clientId);
         if (known) return clone(known);
       }
-      if (threadId !== null) {
+      // 会話が先にできていて、まだ始まっていないスレッド（心拍から bot が話しかける。core/bots/dispatch.mjs の handoff）: 最初の投稿が、その id で始まりになる
+      const opens = threadId !== null && !all.some((p) => p.id === threadId) && Boolean(await threadStore.get(channelId, threadId));
+      if (threadId !== null && !opens) {
         const root = all.find((p) => p.id === threadId);
         if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
         if (root.taint) taint = root.taint;
@@ -1156,6 +1153,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         ...(to ? { to } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}),
       };
       await hooks.requirePost?.({ turn }, author);
+      if (opens && !openedThreads.has(threadId)) {
+        openedThreads.add(threadId);
+        Object.assign(post, { id: threadId, threadId: null });
+      }
       const saved = await store.append(channelId, { op: 'post', post });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
@@ -1185,7 +1186,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      */
     async branchCopy({ channelId, threadId, atPostId, sessions = {} }) {
       const channel = await need(channelId);
-      if (channel.kind !== 'channel') throw invalid('a DM has no threads to branch');
+      if (channel.kind === 'direct') throw invalid('a direct message thread cannot be branched');
       const all = (await store.snapshot(channelId)).filter((p) => p.id === threadId || p.threadId === threadId);
       if (!all.length || all[0].id !== threadId) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       const at = all.findIndex((p) => p.id === atPostId);

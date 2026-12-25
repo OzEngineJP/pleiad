@@ -10,7 +10,8 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
 import { findLeaks } from '../../core/brain/inner.mjs';
-import { openReadOnly } from '../../core/db.mjs';
+import { dbPath, openRaw, openReadOnly } from '../../core/db.mjs';
+import { followUpTable } from '../../core/brain/follow-ups.mjs';
 
 export const name = 'brain-server';
 export const title = '心拍を入れた bot: 設定・今すぐの心拍・引き継ぎ（話す・黙る）・予算の欄が無い・独り言が漏れない・呼ばれたターンの末尾・隠れた会話の書き込みの拒否';
@@ -140,21 +141,28 @@ export default async function (t) {
     const act = afterSpoke.stream.find((r) => r.kind === 'act');
     const result = afterSpoke.stream.find((r) => r.kind === 'result');
     t.ok('結果の行（話しかけた：…）が、頼んだ行につながって流れに残る', result.text.includes('資料の進み具合はどうですか？') && result.refs.join() === String(act.seq) && result.meta.by === 'pulse');
-    const dmSession = (await call('bots.get', { botId: owl.id })).dmSessionId;
+    const dmSession = (await read(dmId, spoke.id)).threads[0].sessions[owl.id];
     const hist = (await c.cmd('loadSession', { sessionId: dmSession })).messages;
     const innerRow = hist.find((m) => m.kind === 'contextNote' && m.tag === 'inner');
     t.ok('賢いモデルの会話の履歴には <pleiad-inner> の行（人の吹き出しにならない）。起きた理由が入り、別途渡す気がかりは重ねない',
       innerRow && innerRow.body.includes(why) && !innerRow.body.includes('聞いてみよう') && !innerRow.body.includes('(doc)') && innerRow.body.includes('本文が空の場合は投稿が残りません。') && !hist.some((m) => m.role === 'user' && !m.kind && String(m.text).includes('pleiad-inner')), JSON.stringify(innerRow)?.slice(0, 300));
     const rowsNow = (await view(owl.id)).stream;
     t.ok('独り言が投稿に写らない（思考の行の 40 字以上が投稿の本文にない）', findLeaks(rowsNow.slice().reverse(), spoke.text).length === 0 && !spoke.text.includes('聞いてみよう'));
-    t.ok('起きたターンの投稿は DM の流れにあり、スレッドは作られない（DM の根の投稿）', spoke.threadId === null);
+    t.ok('最初に見せた文が、DM の新しいスレッドの始まりになる', spoke.threadId === null && spoke.id === (await c.cmd('listSessions')).find((s) => s.id === dmSession)?.bot.threadId);
+    const replyTo = await call('channels.post', { channelId: dmId, threadId: spoke.id, text: 'echo:半分くらいです' });
+    const cont = await until(async () => (await read(dmId, spoke.id)).posts.find((p) => p.author?.kind === 'bot' && p.state === 'done' && p.text === '半分くらいです') ?? null, { label: '話しかけたスレッドの続き' });
+    t.ok('そこに返信すると、話しかけた会話がそのまま続ける', cont.turn.sessionId === dmSession && cont.threadId === spoke.id && replyTo.to === owl.id);
 
-    // ---- ④ 黙る引き継ぎは投稿を残さない
+    // ---- ④ 黙る引き継ぎは何も残さない
+    const kept = async () => ({ sessions: (await c.cmd('listSessions')).filter((s) => s.bot?.botId === owl.id).map((s) => s.id).sort(), threads: (await call('channels.threads', { channelId: dmId })).threads.map((r) => r.threadId) });
+    const before3 = await kept();
     const beat3 = await call('brain.beat', { botId: owl.id });
     t.ok('3 回目の心拍も引き継ぎ（賢いモデルは道具を使うだけで、文章を書かずに終える）', beat3.did === 'act');
     const silent = await until(async () => { const v = await view(owl.id); return v.stream.find((r) => r.kind === 'result' && r.text.includes('黙った')) ? v : null; }, { label: '黙った行' });
     const dmPosts = (await read(dmId)).posts.filter((p) => p.author?.kind === 'bot' && !p.deletedAt);
     t.ok('黙って終えたターンは投稿を残さない。結果の行は「黙った」', dmPosts.length === 1 && silent.stream.some((r) => r.text === '（黙った）'));
+    const after3 = await until(async () => { const v = await kept(); return JSON.stringify(v) === JSON.stringify(before3) ? v : null; }, { label: '黙った会話の片付け' });
+    t.ok('黙って終えたら、会話もスレッドも残らない', after3.sessions.length === 1 && after3.threads.join() === spoke.id, JSON.stringify([before3, after3]));
 
     // ---- ⑤ 予算: bot 専用の使用量の仕組みは無い。心拍と引き継ぎを何度走らせても、予算の欄も 1 日の上限も出てこない
     const info = await call('channels.get', { channelId: dev.id });
@@ -206,6 +214,33 @@ export default async function (t) {
     const v9 = await view(owl.id);
     t.ok('流れを消す（人）。気がかりも消える', cleared.stream > 0 && v9.stream.length === 0 && v9.loops.length === 0);
     void human1;
+
+    // ---- 黙って終えた心拍でも、待っている物は失わない: 予約があれば会話を残し、終わっていない ToDo は bot の ToDo へ移す
+    {
+      const quietly = { do: 'act', summary: '静かに調べる', handoff: { why: `steps:${JSON.stringify({ steps: [{ tool: 'Grep', input: {}, result: '', ms: 1500 }] })}` } };
+      const played = JSON.parse(await fs.readFile(script, 'utf8'));
+      await fs.writeFile(script, JSON.stringify([...played, quietly]));
+      const quietTurn = async (during) => {
+        const known = new Set((await c.cmd('listSessions')).map((s) => s.id));
+        const mark = c.mark();
+        await call('brain.beat', { botId: owl.id });
+        const row = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === owl.id && s.bot.channelId === dmId && !known.has(s.id)) ?? null, { label: '黙る心拍の会話' });
+        await during(row);
+        await until(async () => c.since(mark).some((e) => e.type === 'turnEnd' && e.sessionId === row.id) || null, { label: '黙る心拍の終わり' });
+        return row;
+      };
+      const exists = async (id) => (await c.cmd('listSessions')).some((s) => s.id === id);
+      const dropped = await quietTurn((row) => call('todos.add', { sessionId: row.id, items: [{ text: '黙った後に残す作業' }] }));
+      await until(async () => !(await exists(dropped.id)) || null, { label: 'ToDo だけの会話の片付け' });
+      t.ok('会話は消え、終わっていない ToDo は bot の ToDo へ移る', (await call('todos.list', { botId: owl.id })).items.some((i) => i.text === '黙った後に残す作業'));
+      const waiting = await quietTurn((row) => {
+        const raw = openRaw(dbPath(dataDir));
+        try { followUpTable(raw, Date.now).put('w_quiet', owl.id, 'pending', Date.now() + 3_600_000, { note: 'あとで見る', sessionId: row.id, channelId: dmId, threadId: row.bot.threadId, createdAt: Date.now() }); } finally { raw.close(); }
+      });
+      await sleep(800);
+      t.ok('待っている予約があれば、黙って終えても会話を残す（流れには何も出ない）', await exists(waiting.id)
+        && !(await read(dmId)).posts.some((p) => p.id === waiting.bot.threadId));
+    }
 
     // ---- DB の形: 追記の行・JSON のファイルを増やさない
     const files = await fs.readdir(dataDir);

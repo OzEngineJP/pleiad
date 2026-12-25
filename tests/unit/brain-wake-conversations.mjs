@@ -1,8 +1,8 @@
-// brain.wakeAdd を作れる会話: スレッドか DM のある bot の会話。ルーティンが立てたスレッドも、人が立てたスレッドと同じに通る。
+// brain.wakeAdd を作れる会話: スレッドのある bot の会話（DM のスレッドも）。ルーティンが立てたスレッドも、人が立てたスレッドと同じに通る。
 // スレッドの無い会話（ルーティンの試しの実行・心拍・記憶の整理）と、人の画面・組み込みの bot は WAKE_CONVERSATION で断る。
 // ops の handler を、会話の sidecar を返す身代わりの ctx で直に呼ぶ（バックエンドに依らない判定なので、どの bot でも同じ）。
 import { brainOps } from '../../core/ops/brain.mjs';
-import { isThreadOrDmConversation } from '../../core/channels/types.mjs';
+import { isChannelThreadConversation } from '../../core/channels/types.mjs';
 
 export const name = 'brain-wake-conversations';
 export const title = '予約を作れる会話: ルーティンのスレッドも普通のスレッドと同じ・スレッドの無い会話は断る';
@@ -16,7 +16,7 @@ export default async function (t) {
     thread: { botId: bot.id, kind: 'thread', channelId: 'c_1', threadId: 't_1' },
     routineThread: { botId: bot.id, kind: 'routine', routineId: 'r_1', channelId: 'c_1', threadId: 't_2' },
     routineDry: { botId: bot.id, kind: 'routine', routineId: 'r_1', channelId: 'c_1', threadId: null },
-    dm: { botId: bot.id, kind: 'dm', channelId: 'c_dm', threadId: null },
+    dm: { botId: bot.id, kind: 'thread', channelId: 'c_dm', threadId: 't_dm' },
     pulse: { botId: bot.id, kind: 'pulse' },
     learner: { botId: bot.id, kind: 'learner' },
     webhookRoutine: { botId: bot.id, kind: 'routine', routineId: 'r_2', channelId: 'c_1', threadId: 't_3', taint: 'webhook' },
@@ -43,10 +43,10 @@ export default async function (t) {
   const hook = await run('webhookRoutine');
   t.ok('外から来たルーティンのスレッドの予約は、taint を持ち越す（普通のスレッドと同じ）', hook.wake?.taint === 'webhook' && thread.wake.taint === null);
   const dm = await run('dm');
-  t.ok('DM の会話は DM のチャンネルへ（スレッドは無し）', dm.wake?.channelId === 'c_dm' && dm.wake.threadId === null);
+  t.ok('DM のスレッドの会話は、そのスレッドへ', dm.wake?.channelId === 'c_dm' && dm.wake.threadId === 't_dm');
   t.ok('スレッドの無いルーティンの会話（試しの実行）は断る', (await run('routineDry')).code === 'WAKE_CONVERSATION');
   t.ok('心拍・記憶の整理の会話は断る', (await run('pulse')).code === 'WAKE_CONVERSATION' && (await run('learner')).code === 'WAKE_CONVERSATION');
   t.ok('人の画面（bot の会話でない主体）・組み込みの bot は断る', (await run('thread', 'human')).code === 'WAKE_CONVERSATION' && (await run('plainThread')).code === 'WAKE_CONVERSATION');
-  t.ok('isThreadOrDmConversation: スレッドか DM のある投稿できる会話だけ', [sessions.thread, sessions.routineThread, sessions.dm].every(isThreadOrDmConversation)
-    && ![sessions.routineDry, sessions.pulse, sessions.learner, null, undefined].some(isThreadOrDmConversation));
+  t.ok('isChannelThreadConversation: スレッドのある投稿できる会話だけ', [sessions.thread, sessions.routineThread, sessions.dm].every(isChannelThreadConversation)
+    && ![sessions.routineDry, sessions.pulse, sessions.learner, null, undefined].some(isChannelThreadConversation));
 }

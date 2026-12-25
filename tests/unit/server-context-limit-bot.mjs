@@ -40,12 +40,13 @@ export default async function (t) {
         ...(line ? { contexts: { level_1: { [candidate]: line } } } : {}) };
       await call('bots.setRouting', { botId: owl.id, settings, version: view.version });
     };
-    // DM に compact-window を送り、返った窓（compactWindow:…）を読む
-    let seen = 0;
+    // DM の 1 本のスレッドに compact-window を送り、返った窓（compactWindow:…）を読む
+    let seen = 0, threadId = null;
     const windowOf = async () => {
-      await call('channels.post', { channelId: owl.dmChannelId, text: 'compact-window' });
+      const sent = await call('channels.post', { channelId: owl.dmChannelId, ...(threadId && { threadId }), text: 'compact-window' });
+      threadId ??= sent.id;
       const post = await wait(async () => {
-        const posts = (await call('channels.read', { channelId: owl.dmChannelId })).posts.filter((p) => p.author?.kind === 'bot' && p.state === 'done' && /compactWindow:/.test(p.text ?? ''));
+        const posts = (await call('channels.read', { channelId: owl.dmChannelId, threadId })).posts.filter((p) => p.author?.kind === 'bot' && p.state === 'done' && /compactWindow:/.test(p.text ?? ''));
         return posts.length > seen ? (seen = posts.length, posts.at(-1)) : null;
       });
       return /compactWindow:(\w+)/.exec(post.text)[1];

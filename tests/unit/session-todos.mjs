@@ -282,6 +282,22 @@ export default async function (t) {
     t.ok('再び開いても 500 字を超える文と担当が残る', readLinked().text === long && readLinked().assignee === '山田');
     ops.close();
 
+    // ---- 始まらなかったスレッド（黙って終えた心拍）の ToDo を bot の ToDo へ移す
+    {
+      const dirR = path.join(root, 'release');
+      await fs.mkdir(dirR);
+      const r = createTodos({ dataDir: dirR });
+      const thread = { kind: 'thread', id: 'b_1:p_1' }, common = { kind: 'bot', id: 'b_1' };
+      r.add(common, { entries: [{ text: '前からの作業' }], by: { kind: 'user' } });
+      r.add(thread, { entries: [{ text: '終えた作業', status: 'done' }, { text: '残す作業', status: 'doing' }], by: { kind: 'user' } });
+      r.releaseThread(thread.id);
+      t.ok('releaseThread: 終わっていない項目だけが、状態を保って bot の ToDo の後ろへ移る', JSON.stringify(r.list(common).items.map(i => [i.text, i.status])) === JSON.stringify([['前からの作業', 'todo'], ['残す作業', 'doing']])
+        && r.list(thread).items.every(i => i.status === 'done'), JSON.stringify([r.list(common).items, r.list(thread).items]));
+      r.releaseThread('b_1:p_none');
+      t.ok('releaseThread: ToDo の無いスレッドでは何も変えない', r.list(common).items.length === 2);
+      r.close();
+    }
+
     // ---- 未対応の新しい形式
     const ok = path.join(root, 'mismatch');
     await fs.mkdir(ok);

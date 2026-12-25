@@ -39,8 +39,8 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-reactions-'));
   const human = { kind: 'human' };
   const BOTS = [
-    { id: 'b_owl', name: 'Owl', icon: '🦉', dmChannelId: null, dmSessionId: 's_dm' },
-    { id: 'b_lynx', name: 'Lynx', icon: '🐺', dmChannelId: null, dmSessionId: null },
+    { id: 'b_owl', name: 'Owl', icon: '🦉', dmChannelId: null },
+    { id: 'b_lynx', name: 'Lynx', icon: '🐺', dmChannelId: null },
   ];
   const sessions = {};
   const started = [];     // runTurn に渡った { sessionId, prompt }
@@ -76,7 +76,6 @@ export default async function (t) {
       sessions[sessionId] = { bot: { botId, kind: 'thread', channelId: channel.id, threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
       return { sessionId };
     },
-    ensureDmSession: async () => ({ sessionId: 's_dm' }),
   };
   const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
   d = createDispatcher({ channels, bots, memory, host, now: () => Date.now() + clock.skew });
@@ -279,12 +278,13 @@ export default async function (t) {
       t.ok('届け先の会話が見つからないリアクションは、理由と ID をログに残す（本文は書かない）', Boolean(line) && line.includes('reaction') && /no[- ]?session|not found|missing/i.test(line) && !line.includes('SECRET-BODY'), JSON.stringify(logged));
     }
 
-    // ---- DM: bot の問いかけへの人の 🙆 で DM の会話が起きる
+    // ---- DM: bot の問いかけへの人の 🙆 で、そのスレッドの会話が起きる
     const dm = await channels.createDm({ bot: BOTS[0] });
     BOTS[0].dmChannelId = dm.id;
-    sessions.s_dm = { bot: { botId: 'b_owl', kind: 'dm', channelId: dm.id, threadId: null, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
     const dmQ = await channels.post({ channelId: dm.id, text: '明日の予定を入れておきましょうか？', turn: { botId: 'b_owl', sessionId: 's_dm' }, state: 'done' }, { kind: 'bot', botId: 'b_owl' });
-    // DM では bot・AI の書き込みで起こさないので、ほかの bot の 👍 でも起こさず次に渡す
+    sessions.s_dm = { bot: { botId: 'b_owl', kind: 'thread', channelId: dm.id, threadId: dmQ.id, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+    await channels.threads.update(dm.id, dmQ.id, { sessions: { b_owl: 's_dm' } });
+    // ほかの bot の 👍 では起こさず次に渡す（チャンネルと同じ）
     const beforeDmReact = started.length;
     await channels.react({ channelId: dm.id, postId: dmQ.id, emoji: '👍', on: true }, { kind: 'bot', botId: 'b_lynx' });
     await quietWait();
@@ -295,20 +295,20 @@ export default async function (t) {
     t.ok('DM の bot の問いかけへの人の 🙆 で DM の会話が起きる（待っていた bot の 👍 も一緒に渡る）', dmRun.sessionId === 's_dm' && dmRun.prompt.includes('reaction="🙆"')
       && dmRun.prompt.includes('reaction="👍"'), dmRun.prompt);
     await finish(dmRun, []);
-    const dmPosts = (await channels.read({ channelId: dm.id, limit: 100 })).posts.filter((p) => p.turn && !p.deletedAt);
+    const dmPosts = await turnPosts(dm.id, dmQ.id);
     t.ok('文章を書かずに終えた DM のターンは投稿を残さない', dmPosts.length === 1 && dmPosts[0].id === dmQ.id, JSON.stringify(dmPosts));
-    const dmAll = (await channels.read({ channelId: dm.id, limit: 100 })).posts.filter((p) => p.turn);
+    const dmAll = await allTurnPosts(dm.id, dmQ.id);
     t.ok('文章を書かずに終えた DM のターンは、消した投稿（「削除された投稿」）も残さない', dmAll.length === 1, JSON.stringify(dmAll));
 
     const activityOf = (page) => unrepresentedActivity(page.threads[0], page.posts);
-    async function checkActivity(kind, { routed = false, internal = false, directMessage = false, dmThread = false } = {}) {
-      const channelId = directMessage || dmThread ? dm.id : channel.id;
-      const root = directMessage ? null : dmThread ? dmQ : await channels.post({ channelId, text: kind }, human);
-      const threadId = root?.id ?? null;
+    async function checkActivity(kind, { routed = false, internal = false, dmThread = false } = {}) {
+      const channelId = dmThread ? dm.id : channel.id;
+      const root = dmThread ? dmQ : await channels.post({ channelId, text: kind }, human);
+      const threadId = root.id;
       const sessionId = `s_activity_${kind}`;
       const startedAtMs = Date.now() - 2000;
       sessions[sessionId] = { bot: {
-        botId: 'b_owl', kind: directMessage ? 'dm' : 'thread', channelId, threadId,
+        botId: 'b_owl', kind: 'thread', channelId, threadId,
         ...(routed ? { routingCandidate: 'fake:first' } : {}), delivered: [],
       } };
       const read = () => channels.read({ channelId, threadId, channelFeed: true });
@@ -345,7 +345,6 @@ export default async function (t) {
     await checkActivity('multiple candidates', { routed: true });
     await checkActivity('internal start', { internal: true });
     await checkActivity('multiple candidates internal start', { routed: true, internal: true });
-    await checkActivity('DM', { routed: true, directMessage: true });
     await checkActivity('DM thread', { routed: true, dmThread: true });
 
     // ================================================================ 人に呼ばれていないターンが黙って終えたら、スレッドに何も残さない
