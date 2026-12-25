@@ -34,7 +34,7 @@ import { isDeepStrictEqual } from "node:util";
 import { t } from "./i18n.mjs";
 import { assertNotGuarded } from "./test-guard.mjs";
 import { openData } from "./data-schema.mjs";
-import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./db.mjs";
+import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELDS } from "./db.mjs";
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
 import { BROWSER_SITE_LIMIT } from "../web/operation-access.mjs";
 import { FIELD_KEYS, HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
@@ -148,7 +148,8 @@ export function holdPrefsWhileUnreadable(value) {
 // **DB を先に書き、書けたらメモリへ反映する。** 書けなければ例外を返し、メモリは書く前のまま。公開関数はどれも同じ。
 // 置き場は 1 つのプロセスだけが持つ（core/data-lock.mjs）ので、メモリの記録（cache）と DB は食い違わない。
 // cache にある会話は、DB に行がある会話に限る。
-// 例外は ON_DEMAND_FIELD（compactions）。大きいので cache に載せず、DB だけが持つ（読むのは getCompactions）。
+// 例外は ON_DEMAND_FIELDS（compactions・contextSession）。大きいので cache に載せず、DB だけが持つ
+// （読むのは getCompactions・getContextSession。get・getAll・peek の記録には項目そのものが無く、「値が無い」とは違う）。
 let handle = null;
 let table = null;
 let cards = null;
@@ -174,7 +175,7 @@ function open() {
 const load = async () => {
   if (!cache) {
     open();
-    cache = table.loadAll({ without: ON_DEMAND_FIELD });
+    cache = table.loadAll({ without: ON_DEMAND_FIELDS });
     // 記録を置き換えて、どの会話からも参照されなくなった contextSession の項目の写しを、起動のたびに片付ける
     try { table.sweepEntries(); } catch (e) { console.error("session store sweep failed:", e?.code ?? e?.message ?? e); }
   }
@@ -211,9 +212,9 @@ function save(changes) {
     throw e;
   }
   const saved = plans.map(p => {
-    if (!p.live) { delete p.merged[ON_DEMAND_FIELD]; return (cache[p.id] = p.merged); }
+    if (!p.live) { for (const key of ON_DEMAND_FIELDS) delete p.merged[key]; return (cache[p.id] = p.merged); }
     for (const [key, value] of Object.entries(p.patch)) {
-      if (key === ON_DEMAND_FIELD) continue;   // DB に書いた分だけ。cache には載せない
+      if (ON_DEMAND_FIELDS.includes(key)) continue;   // DB に書いた分だけ。cache には載せない
       if (value === undefined) delete p.live[key]; else p.live[key] = value;
     }
     return p.live;
@@ -624,10 +625,21 @@ export async function getAll() {
   return { ...(await load()) };
 }
 
-/** 圧縮の記録。大きいので get・getAll の記録には載せず、その会話の分を DB から読む（無ければ []。そのつど読み直すので、書き換えてよい） */
-export async function getCompactions(sessionId) {
+// ON_DEMAND_FIELDS の読み口。その会話の分を DB から読む。そのつど読み直すので、返した値は書き換えてよい
+const readField = (sessionId, field) => (sessionId == null ? undefined : table.field(sessionId, field));
+async function onDemand(sessionId, field) {
   await load();
-  return table.field(sessionId, ON_DEMAND_FIELD) ?? [];
+  return readField(sessionId, field);
+}
+
+/** 圧縮の記録（無ければ []） */
+export async function getCompactions(sessionId) {
+  return (await onDemand(sessionId, "compactions")) ?? [];
+}
+
+/** コンテキストの記録（core/context-session.mjs）。無ければ undefined（消した記録は null） */
+export async function getContextSession(sessionId) {
+  return onDemand(sessionId, "contextSession");
 }
 
 /** 読み込み済みの記録を同期で引く（まだ読んでいない・無ければ null。引き継ぎの判定が待たずに見る。書き換えない） */
@@ -781,7 +793,7 @@ export async function inheritSettings(sourceId, childId) {
       compatEndpoint: source.compatEndpoint || undefined,
       // 会話の言語（エージェントに渡す文の言語。core/server.mjs）。分岐・切り替えた先も同じ言語で続ける（履歴と同じ言語のまま）
       agentLocale: source.agentLocale || undefined,
-      contextSession: structuredClone(source.contextSession ?? null),
+      contextSession: readField(sourceId, "contextSession") ?? null,
       // 自動圧縮の線（コンテキスト）。選んでいれば、分岐した先も同じ線で続ける
       contextLimit: Number.isInteger(source.contextLimit) ? source.contextLimit : undefined,
       // エージェントとモデルを自動で選ぶ設定。分岐した先も同じ設定で続ける（選んだ結果は引き継ぎ、次のターンで確かめ直す）
@@ -809,8 +821,12 @@ export async function setSessionData(sessionId, field, value, { durable = false 
   return exclusive(async () => {
     const all = await load();
     const before = all[sessionId];
-    const stored = field === ON_DEMAND_FIELD ? table.field(sessionId, field) : before?.[field];
-    if (before && isDeepStrictEqual(stored, value)) return stored;
+    // cache に無い項目は DB の値と比べる。DB は JSON で持つので、書く値も JSON を通した形にして比べる
+    // （値が undefined のキーがあるだけで、同じ値を毎回書き直さない）
+    const onDemandField = ON_DEMAND_FIELDS.includes(field);
+    const stored = onDemandField ? readField(sessionId, field) : before?.[field];
+    const next = onDemandField && value !== undefined ? JSON.parse(JSON.stringify(value)) : value;
+    if (before && isDeepStrictEqual(stored, next)) return stored;
     const saved = structuredClone(value);
     saveOne(sessionId, { [field]: saved });
     return saved;

@@ -50,7 +50,7 @@ export async function nativeInstructionEntries(cwd, agent, scanOptions = {}) {
 export function createContextSession({ store, snapshots, plyServers = async () => null, liveRecord = () => null, isRunning = () => false, scanOptions = {}, devinImportsStopped = async () => false }) {
   async function saved(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) throw new Error(t('context.session.sessionRequired'));
-    const record = (await store.get(sessionId)).contextSession;
+    const record = await store.getContextSession(sessionId);
     if (!record?.report) throw new Error(t('context.session.noRecord'));
     return record;
   }

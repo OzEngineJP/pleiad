@@ -6706,7 +6706,7 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
     // 写した履歴があれば最初のターンの引き継ぎ（pendingHandoff）でも捨てるが、最初の発言を編集した分岐は履歴が空で引き継ぎが起きない。
     // 「ここから分岐」は控えを引き継ぐ（Claude の SDK の分岐は履歴をそのまま写す）
     if (beforeMessageId) {
-      const copied = (await store.get(child)).contextSession;
+      const copied = await store.getContextSession(child);
       if (copied?.delivered) await store.setSessionData(child, 'contextSession', { ...copied, delivered: null });
     }
     const parent = forkParent ?? { sessionId, atMessage: upToMessageId ?? null };
@@ -6777,7 +6777,8 @@ async function rewindWritableConversation({ sessionId, beforeMessageId, stopRunn
       if (!['sent', 'cancelled'].includes(m.status)) await outbox.action(sessionId, m.id, 'cancel').catch(() => {});
     }
     const entry = await store.get(sessionId);
-    if (entry.contextSession?.delivered) await store.setSessionData(sessionId, 'contextSession', { ...entry.contextSession, delivered: null });
+    const context = await store.getContextSession(sessionId);
+    if (context?.delivered) await store.setSessionData(sessionId, 'contextSession', { ...context, delivered: null });
     // 中断した位置・止めたものは、捨てた範囲の出来事
     await store.setMeta(sessionId, { interrupted: null });
     await store.clearStops(sessionId);
@@ -8359,7 +8360,7 @@ const opsHooks = {
     if (report && agent === 'codex') await withCodexTrust(report, cwd, { trust: args.trust === true });
     const saved = id ? await store.get(id).catch(() => ({})) : {};
     const live = id ? runtime.turns.get(id) : null;
-    const unify = live?.contextRecord?.hooks ?? saved.contextSession?.hooks ?? null;
+    const unify = live?.contextRecord?.hooks ?? (id ? (await store.getContextSession(id).catch(() => null))?.hooks : null) ?? null;
     const owner = cwd ? (await plyHooks.resolve(cwd).catch(() => null))?.owner ?? 'native' : 'native';
     // 発火を受け取れる接続: Claude（通知・コールバック）、Codex（hook/started・hook/completed）、Antigravity は Pleiad が渡した分だけ（アダプターの記録）
     // 真似て渡すエージェントのうち Pleiad の中で走らせるもの（OpenCode）は、Pleiad が渡した分だけ。
@@ -9220,12 +9221,12 @@ const opsContext = {
   setSessionMcp: (sessionId, name, removed) => contextSession.setMcp(sessionId, name, removed),
   removedMcp: async (sessionId) => {
     const live = runtime.turns.get(sessionId)?.contextRecord;
-    return (live ?? (await store.get(sessionId)).contextSession)?.policy?.removedMcp ?? [];
+    return (live ?? await store.getContextSession(sessionId))?.policy?.removedMcp ?? [];
   },
   // ---- 中身を読む（context.session・diff・scan・skills・agentMcp・nativeInstructions・findings）。WS の同じ名前のコマンドがしていた処理
   // 会話の文脈。固定された会話だけ、今のファイルと突き合わせる（ネイティブの会話では探索しない）。ほかの探索が走っている間は突き合わせを飛ばす
   session: async (sessionId, { compare = true, lock = null } = {}) => {
-    const saved = sessionId ? (await store.get(sessionId)).contextSession : null;
+    const saved = sessionId ? await store.getContextSession(sessionId) : null;
     if (!saved?.report) return null;
     let changed = null;
     if (saved.pin && compare && !lock?.busy()) {
@@ -12787,7 +12788,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // CLI を起こす前に取る（後で取ると、このターンで生まれた分まで前の分に数えてしまう）
   const pastSubagents = new Set(sessionId && backend.listSubagents
     ? await backend.listSubagents(sessionId).catch(() => []) : []);
-  const previousContext = sessionId ? (await store.get(sessionId)).contextSession : null;
+  const previousContext = sessionId ? await store.getContextSession(sessionId) : null;
   // 方針（担当・探索の計画）はターンごとに今の設定と作業場所で解き直す。設定の変更は始まっている会話にも次のターンから効く。
   // 「この会話では外す」MCP と開始時刻は会話の方針として引き継ぐ（followSettings）。コンテキストの記録が無いまま送信済みの会話
   // （この機能より前の会話）はエージェント任せのまま。作業場所を変えたときの探し直しは下の読み込み直し（refreshedContext）で知らせる
@@ -13926,8 +13927,7 @@ async function restoreTurn(card, source) {
 
   const cwd = meta.cwd ?? fields.cwd;
   const agentLocale = fields.agentLocale;
-  // 会話の記録の写し（store.get は記録そのものを返す。そのまま持つと、ターンの途中の変更が saveContext の「変わっていない」の判定で書かれない）
-  const contextRecord = structuredClone(meta.contextSession ?? null);
+  const contextRecord = (await store.getContextSession(sessionId)) ?? null;
   const turn = {
     stream: {
       ...structuredClone(baseline),

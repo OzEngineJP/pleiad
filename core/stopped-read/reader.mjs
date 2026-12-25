@@ -12,7 +12,7 @@ import { createChannelService, summariesOf } from '../channels/service.mjs';
 import { createBotService } from '../bots/service.mjs';
 import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
-import { conversationTable, ON_DEMAND_FIELD, sessionTable } from '../db.mjs';
+import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
 import { filterStatusRenames, readStatusesFromObjects } from '../store.mjs';
 import {
@@ -243,7 +243,7 @@ export function createStoppedReader({
     let sidecarCache = null;
     const loadSidecar = () => {
       if (sidecarCache !== null) return sidecarCache;
-      sidecarCache = db ? sessionTable(db).loadAll({ without: ON_DEMAND_FIELD }) : {};
+      sidecarCache = db ? sessionTable(db).loadAll({ without: ON_DEMAND_FIELDS }) : {};
       return sidecarCache;
     };
 
