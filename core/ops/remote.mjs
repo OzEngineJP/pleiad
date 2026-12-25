@@ -13,13 +13,10 @@ const loose = z.record(z.string(), z.unknown());
 function remoteShown(ctx, status) {
   if (!status || typeof status !== 'object') return status;
   // 画面に出す案内の対象は、ホストの持ち主の画面だけ。共有ホストのメンバーと AI には出さない
-  if (ctx.principal?.by !== 'human' || ctx.actorUid) {
-    const { rowsNotice: _rowsNotice, ...rest } = status;
-    return rest;
-  }
-  if (!byAgent(ctx)) return status;
+  const { rowsNotice, ...rest } = status;
+  if (!byAgent(ctx)) return ctx.actorUid ? rest : status;
   return {
-    ...status,
+    ...rest,
     ...(typeof status.relayUrl === 'string' ? { relayUrl: maskUrl(status.relayUrl) } : {}),
     ...(status.pairing ? { pairing: { ...status.pairing, requests: (status.pairing.requests ?? []).map((r) => ({ ...r, ...(r.code ? { code: MASK } : {}) })) } } : {}),
   };

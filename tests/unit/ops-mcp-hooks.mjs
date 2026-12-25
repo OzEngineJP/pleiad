@@ -57,7 +57,7 @@ function fakeDeps() {
       setSessionMcp: async (id, n, removed) => { calls.push(['setSessionMcp', id, n, removed]); },
       removedMcp: async () => ['srv'],
     },
-    remote: { status: async () => ({ enabled: true, relayUrl: `https://relay.example/?key=${MARKER}`, connection: {}, devices: [], pairing: { requests: [{ id: 'q', code: '123456' }] } }) },
+    remote: { status: async () => ({ enabled: true, relayUrl: `https://relay.example/?key=${MARKER}`, connection: {}, devices: [], pairing: { requests: [{ id: 'q', code: '123456' }] }, rowsNotice: { destinations: ['relay'] } }) },
     endpoints: { list: async () => ({ endpoints: [{ id: 'e', baseUrl: `https://api.example/v1?key=${MARKER}`, hasKey: true }], defaults: {} }) },
   };
   return deps;
@@ -90,6 +90,8 @@ export default async function (t) {
   const remote = (await call(agent('bypass'), 'remote.status', {})).r;
   t.ok('remote.status: agent には中継の URL のクエリとペアリングの確認の番号を伏せる', !has(remote) && remote.result.pairing.requests[0].code === MASK);
   t.ok('remote.status: 人にはペアリングの番号を返す（端末と見比べる）', (await call(human, 'remote.status', {})).r.result.pairing.requests[0].code === '123456');
+  const shownNotice = async (who, deps) => Boolean((await call(who, 'remote.status', {}, deps)).r.result.rowsNotice);
+  t.ok('remote.status: 一覧の行の案内の対象は、持ち主の画面にだけ返す', await shownNotice(human) && !await shownNotice(agent('bypass')) && !await shownNotice(human, { ...fakeDeps(), actorUid: 'member' }));
   t.ok('endpoints.list: agent には URL のクエリを伏せる（キーは元から返さない）', !has((await call(agent('bypass'), 'endpoints.list', {})).r));
 
   // ---- 書き戻し
