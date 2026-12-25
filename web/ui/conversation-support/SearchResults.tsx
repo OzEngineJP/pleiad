@@ -7,7 +7,7 @@ type Result = {
   key: string; session?: string; channel?: string; post?: string; selected?: boolean; label: string;
   heading?: MarkedText & { hash?: boolean; count?: number; countLabel?: string };
   excerpt?: MarkedText & { who?: string; cropped?: boolean; tool?: boolean };
-  meta: { className: string; text: string; title?: string; logo?: Node }[];
+  meta: ({ className: string; text: string; title?: string } | { node: Node })[];
   open: () => void; context?: (x: number, y: number) => void;
 };
 export type SearchResultsView = { rows: Result[]; footer: string };
@@ -24,13 +24,13 @@ function Marked({ text, ranges = [] }: MarkedText) {
   return <>{pieces}{text.slice(offset)}</>;
 }
 
-function Logo({ className, node }: { className: string; node: Node }) {
+function MetaNode({ node }: { node: Node }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     ref.current!.append(node);
     return () => { node.parentNode?.removeChild(node); };
   }, [node]);
-  return <span className={className} style={{ display: 'contents' }} ref={ref} />;
+  return <span className="sidebar-mark-mount" ref={ref} />;
 }
 
 function SearchResultRow({ row, index }: { row: Result; index: number }) {
@@ -48,9 +48,9 @@ function SearchResultRow({ row, index }: { row: Result; index: number }) {
             {excerpt.cropped && '…'}<Marked {...excerpt} />
           </span>
         </div>}
-        <div className="row-meta">{meta.map(({ className, title, text, logo }, index) => logo
-          ? <Logo key={index} className={className} node={logo} />
-          : <span key={index} className={className} title={title}>{text}</span>)}</div>
+        <div className="row-meta">{meta.map((part, index) => 'node' in part
+          ? <MetaNode key={index} node={part.node} />
+          : <span key={index} className={part.className} title={part.title}>{part.text}</span>)}</div>
       </div>;
 }
 
