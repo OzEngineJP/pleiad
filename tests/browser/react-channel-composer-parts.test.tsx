@@ -140,6 +140,27 @@ test('typing narrows the list and no match closes it', () => {
   expect(list.hidden).toBe(true);
 });
 
+test('next actions: the bot of a direct message is not mentioned, another bot is', async () => {
+  for (const [botId, expected] of [['a', 'first'], ['b', '@Mira first']] as const) {
+    const parent = place();
+    const box = place();
+    parent.append(box);
+    const input = document.createElement('textarea');
+    input.id = 'thPrompt';
+    box.append(input);
+    const bots: Record<string, object> = { a: { name: 'Atlas', color: 1 }, b: { name: 'Mira', color: 2 } };
+    const suggestions = [{ id: 's1', botId, action: 'one', text: 'first', expiresAt: Date.now() + 60000 }];
+    const next = createNextActions({
+      createRoot, strip: document.createElement('div'), host: { state: {}, invoke: async (_op: string, args: { consumeId?: string }) => (args.consumeId ? { consumed: true, suggestions: [] } : { suggestions }) } as never, input, box,
+      scope: () => ({ channelId: 'c', threadId: 't', toBot: 'a' }), botOf: (id: string) => bots[id] as never, blocked: () => false,
+    });
+    await next.load();
+    parent.querySelector<HTMLButtonElement>('button.ch-next-primary')!.click();
+    await vi.waitFor(() => expect(input.value).toBe(expected));
+    next.destroy();
+  }
+});
+
 test('next actions: strip keeps its DOM, shows the first suggestion and lets another one be chosen', async () => {
   const box = place();
   const parent = place();

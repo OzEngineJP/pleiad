@@ -1016,8 +1016,7 @@ export function createSidebar(host, getTabs) {
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
     callChannel: (at, id) => lookup(hostOrOwnOrNull(at), id),
-    dmBot: (at, id, session) => S.bots.find(b => rowAt(b) === hostOrOwnOrNull(at) &&
-      b.dmChannelId && (session ? b.dmSessionId === session : b.dmChannelId === id)),
+    dmBot: (at, id) => S.bots.find(b => rowAt(b) === hostOrOwnOrNull(at) && b.dmChannelId && b.dmChannelId === id),
     /**
      * ワークスペースを切り替えた（web/channels/index.mjs）。選んでいる行の印を外し、ルーティンの一覧を前のワークスペースのまま残さない
      * （すぐ空にして読み直す。サーバーも routinesChanged を送るが、届くまで前の一覧から一時停止・再開を押せないように）

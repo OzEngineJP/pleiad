@@ -12,9 +12,10 @@ function fail(code) {
 }
 
 // members はホストが所属と通知設定を解決した人だけ。DM の当事者も同じ形で渡す。
-export function callRecipients({ room, fromUid, members, posts = [], ownerUid = null }) {
+// ringAll は bot・人との DM（スレッドから掛けても、いつも相手を呼ぶ）。
+export function callRecipients({ room, fromUid, members, posts = [], ownerUid = null, ringAll = false }) {
   const people = new Map(members.map(p => [p.uid, p]));
-  const all = room.kind === 'dm' || (room.kind === 'channel' && people.size <= SMALL_CHANNEL);
+  const all = ringAll || (room.kind === 'channel' && people.size <= SMALL_CHANNEL);
   const selected = new Set();
   function include(uid) {
     if (uid !== fromUid && people.has(uid)) selected.add(uid);
@@ -47,7 +48,7 @@ const sameRoom = (a, b) => a?.kind === b.kind && a.channelId === b.channelId && 
 
 /**
  * context(callId) は現在の {workspaceId, label, ownerUid, members, seated:Set<uid>, full,
- * guests?}。members は人の表示情報と notify、guests は同じ作業場所で招待可能な人と
+ * ringAll?, guests?}。members は人の表示情報と notify、guests は同じ作業場所で招待可能な人と
  * 本人専用の guestRef。posts(room) は開始時だけ読む。全てホスト側で解決済みの同期値。
  * 操作の第2引数は認証済みの {uid, workspaceId}。配信と保存だけ非同期でもよい。
  * onState の連番と在席メンバー限定の配信は部屋側で他の変更と一緒に扱う。
@@ -135,7 +136,7 @@ export function createCallInvites({
     if (!from || !ctx.seated.has(fromUid)) fail('CALL_NOT_MEMBER');
     const c = { room: RoomRef.parse(room), callId, startId, workspaceId: ctx.workspaceId,
       entries: new Map(), visible: new Map(), requests: new Map() };
-    const history = room.kind === 'thread' || (room.kind === 'channel' && ctx.members.length > SMALL_CHANNEL);
+    const history = !ctx.ringAll && (room.kind === 'thread' || ctx.members.length > SMALL_CHANNEL);
     const recipients = callRecipients({ ...ctx, room, fromUid, posts: history ? posts(room) : [] });
     calls.set(callId, c);
     if (ctx.full) return;

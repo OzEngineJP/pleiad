@@ -1159,25 +1159,28 @@ export default async function (t) {
                 JSON.stringify({ sharedSid, items, notices: wakeTargets(w).map((p) => p.text) }));
             }
 
-            // 2: [] の AI の会話が DM の流れへ書くと、B は起きず承認待ちになる。対照: 制限なしの AI なら起きる
+            // 2: [] の AI の会話が DM で @ すると、B は起きず承認待ちになる。対照: 制限なしの AI なら起きる。@ が無ければ誰も起こさない
             for (const restricted of [true, false]) {
               const w = fresh();
               const dmChannel = { id: 'c_dm_2', kind: 'dm', name: 'Lynx', botId: 'b_2' };
               const origGetChannel = w.channels.get;
               w.channels.get = async ({ channelId } = {}) => (channelId === 'c_dm_2' ? dmChannel : origGetChannel({ channelId }));
-              w.channels.setDmActivity = async () => {};
-              w.sessions.s_b2_dm = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId: 'b_2', kind: 'dm', channelId: 'c_dm_2', threadId: null, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
-              w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? botDef('b_1', 'Owl') : botId === 'b_2' ? { ...botDef('b_2', 'Lynx'), dmChannelId: 'c_dm_2', dmSessionId: 's_b2_dm' } : null);
-              w.d.bots.ensureDmSession = async ({ botId }) => ({ sessionId: botId === 'b_2' ? 's_b2_dm' : 's1', created: false });
+              w.sessions.s_b2_dm = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId: 'b_2', kind: 'thread', channelId: 'c_dm_2', threadId: 'p_dm_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+              w.threads['c_dm_2/p_dm_root'] = { channelId: 'c_dm_2', threadId: 'p_dm_root', sessions: { b_2: 's_b2_dm' }, state: 'idle', calls: 0, stopped: null };
+              w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? botDef('b_1', 'Owl') : botId === 'b_2' ? { ...botDef('b_2', 'Lynx'), dmChannelId: 'c_dm_2' } : null);
               w.sessions.s_ai_caller = restricted ? { backend: 'fake', childHosts: { hosts: [] } } : { backend: 'fake' };
-              const aiDmPost = { id: `p_10_dm_${restricted ? 'cap' : 'free'}`, channelId: 'c_dm_2', threadId: null, author: { kind: 'agent', sessionId: 's_ai_caller' }, text: 'DM への連絡', mentions: [], at: 9350, reactions: {} };
-              w.posts.push(aiDmPost);
+              const aiDmPost = { id: `p_10_dm_${restricted ? 'cap' : 'free'}`, channelId: 'c_dm_2', threadId: 'p_dm_root', author: { kind: 'agent', sessionId: 's_ai_caller' }, text: '@Lynx DM への連絡', mentions: ['b_2'], at: 9350, reactions: {} };
+              const plain = { ...aiDmPost, id: `${aiDmPost.id}_plain`, text: 'DM への連絡', mentions: [] };
+              w.posts.push({ ...aiDmPost, id: 'p_dm_root', threadId: null, author: { kind: 'human' }, text: '根', mentions: [] }, plain, aiDmPost);
+              await w.d.onPosted(plain, dmChannel, { checked: true });
+              await tick();
+              t.ok('AI が DM に @ なしで書いても、bot は起きない', (await w.d.inbox.list({ sessionId: 's_b2_dm' })).length === 0 && w.started.length === 0);
               await w.d.onPosted(aiDmPost, dmChannel, { checked: true });
               await tick();
               const dmItems = await w.d.inbox.list({ sessionId: 's_b2_dm' });
               t.ok(restricted
-                ? 'U-3-3b 後続 10: [] の AI の会話が DM の流れへ書くと、B は起きず承認待ち（announceHeld）になる'
-                : 'U-3-3b 後続 10: 対照: 制限なしの AI なら DM の流れで B が起きる',
+                ? 'U-3-3b 後続 10: [] の AI の会話が DM で @ すると、B は起きず承認待ち（announceHeld）になる'
+                : 'U-3-3b 後続 10: 対照: 制限なしの AI の @ なら DM で B が起きる',
               restricted
                 ? (dmItems.length === 0 && w.started.length === 0 && wakeTargets(w).length === 1)
                 : (dmItems.length === 1 && w.started.length === 1 && wakeTargets(w).length === 0),
@@ -2556,6 +2559,32 @@ export default async function (t) {
         t.ok('上限: 心拍からのターンは、上限で断られてもスレッドに何も出さない',
           w.posts.length === before && !w.posts.some((p) => String(p.text).includes('上限で断られました')), JSON.stringify(w.posts.slice(before).map((p) => [p.text, p.state])));
       }
+      // 黙って終えたターンの片付け: 消すのは、心拍が先に作ってまだ始まっていない会話だけ
+      for (const [label, { unopened, left }, expected] of [
+        ['まだ始まっていない（印があり、投稿が 1 件も無い）', { unopened: true, left: [] }, 1],
+        ['根の行が壊れて読めない（返信だけ残る）', { left: ['p_2'] }, 0],
+        ['根の行が壊れて読めない（返信も無い）', { left: [] }, 0],
+        ['印を外す前に止まった（投稿はある）', { unopened: true, left: ['p_2'] }, 0],
+      ]) {
+        const w = world('none', { realStart: true, brain: { append: () => {}, tail: () => [], loops: () => [] } });
+        w.turns.delete('s1');
+        w.channel.kind = 'dm';
+        w.posts.splice(0, w.posts.length, ...w.posts.filter((p) => left.includes(p.id)));
+        if (unopened) w.threads['c_1/p_root'].unopened = true;
+        w.channels.callHistory = async () => structuredClone(w.posts);
+        w.host.lastReply = async () => '';
+        const dropped = [];
+        w.host.dropThread = async (at) => { dropped.push(at.threadId); return true; };
+        await w.d.handoff({ botId: 'b_1', where: 'p_root', why: '確認', text: '確認', createdAt: 5000 });
+        await until(() => w.started.length > 0, { label: '心拍からのターンが始まる' });
+        await tick();
+        const turn = { info: { sessionId: 's1' } };
+        w.d.onTurnEvent(turn, { type: 'turnResult', outcome: 'ok' });
+        await w.d.onTurnEnd(turn, { outcome: 'ok' });
+        await tick();
+        t.ok(`黙って終えた会話: ${label}なら${expected ? '片付ける' : '消さない'}`, dropped.length === expected, JSON.stringify({ dropped, posts: w.posts }));
+        await w.d.stop();
+      }
       // 本文が使用量の上限の 1 文だけのターン（Antigravity が上限を本文の 1 行で返す。Issue #329）は、その文を bot の返事として投稿しない。失敗の文は出す
       {
         const w = world('plain');
@@ -3238,61 +3267,47 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     await sleep(500);
     t.ok('自分自身への @ は数えない（呼び合いの輪にならない）', botPost(await read(dev.id, rootSelf.id), owl).length === 1);
 
-    // ---- F: DM（@ 不要・スレッドは作らない・会話は 1 本）
-    const dm = await call('channels.get', { channelId: owl.dmChannelId });
-    t.ok('bot の DM のチャンネルがある', dm.kind === 'dm' && dm.botId === owl.id);
-    const mF = c.mark();
-    await call('channels.post', { channelId: dm.id, text: 'echo:DM です' });
-    const f = await until(async () => { const r = await read(dm.id); return botPost(r, owl, 'done')[0] ? r : null; }, { label: 'DM の返事' });
-    t.ok('DM は @ なしで bot へ。返事は DM の流れ（threadId なし）に出る', botPost(f, owl, 'done')[0].text === 'DM です' && botPost(f, owl, 'done')[0].threadId === null);
-    const owlNow = (await call('bots.get', { botId: owl.id }));
-    const dmSession = owlNow.dmSessionId;
-    t.ok('DM の会話は bot ごとに 1 本（Bot.dmSessionId・kind: dm）', typeof dmSession === 'string' && (await c.cmd('listSessions')).find((s) => s.id === dmSession)?.bot?.kind === 'dm');
-    await call('channels.post', { channelId: dm.id, text: 'echo:もう 1 回' });
-    await until(async () => botPost(await read(dm.id), owl, 'done').length === 2, { label: 'DM の 2 回目' });
-    t.ok('2 回目も同じ会話', (await call('bots.get', { botId: owl.id })).dmSessionId === dmSession && turnEnds(dmSession, mF).length === 2);
-    // 別の送信が失敗したままでも、人が DM に書けば同じ会話で返事が始まる。
-    const failedId = 'message-dm-failed';
-    const dmQueue = () => c.cmd('listMessages', { sessionId: dmSession });
-    await c.cmd('sendMessage', { sessionId: dmSession, messageId: failedId, prompt: 'undelivered' });
-    await until(async () => (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'), { label: 'DM の送信失敗' });
-    await call('channels.post', { channelId: dm.id, text: 'echo:@Lynx 起きて' });
-    await until(async () => botPost(await read(dm.id), owl, 'done').length === 3, { label: '送信失敗後の DM の返事' });
-    t.ok('DM に返事をしても失敗した送信はそのまま残る', (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'));
-    await sleep(400);
-    t.ok('DM の中の他の bot への @ は起こさない（DM は 1 対 1）', (await read(lynx.dmChannelId)).posts.length === 0 && !(await c.cmd('listSessions')).some((s) => s.bot?.botId === lynx.id && s.bot.kind === 'dm'));
-
-    // ---- F2: DM のスレッド返信。DM の流れの投稿へ「スレッドで返信」すると、そのスレッドの会話（kind: thread）が受け、返事は同じスレッドに出る。DM の流れには新しい投稿が出ない
+    // ---- F: DM（@ 不要。チャンネルと同じく、投稿ごとにスレッドと会話ができる）
     {
-      const rootDm = (await read(dm.id)).posts.find((p) => p.author.kind === 'human' && p.text === 'echo:DM です');
-      const flowBefore = (await read(dm.id)).posts.length;
-      const mDT = c.mark();
-      const dmReply = await call('channels.post', { channelId: dm.id, threadId: rootDm.id, text: 'echo:スレッドで返す' });
-      const dt = await until(async () => { const r = await read(dm.id, rootDm.id); return botPost(r, owl, 'done')[0] ? r : null; }, { label: 'DM のスレッドの返事' });
-      const threadReply = botPost(dt, owl, 'done')[0];
-      t.ok('DM のスレッドへの返信は、同じスレッドに返事が出る（根は DM の投稿）', threadReply.text === 'スレッドで返す' && threadReply.threadId === rootDm.id, JSON.stringify(threadReply));
-      t.ok('DM の流れには何も増えない（返信の数の行だけが変わる）', (await read(dm.id)).posts.length === flowBefore && (await read(dm.id)).posts.every((x) => x.threadId === null));
-      const sessionDT = dt.threads[0].sessions[owl.id];
-      const metaDT = (await c.cmd('listSessions')).find((x) => x.id === sessionDT);
-      t.ok('スレッドの会話は DM の会話と別の会話（kind: thread・DM のチャンネル・根の投稿）。DM の会話はこのターンを走らせない',
-        typeof sessionDT === 'string' && sessionDT !== dmSession && metaDT?.bot?.kind === 'thread' && metaDT.bot.channelId === dm.id && metaDT.bot.threadId === rootDm.id
-        && turnEnds(dmSession, mDT).length === 0 && turnEnds(sessionDT, mDT).length === 1, JSON.stringify([metaDT, sessionDT, dmSession]));
-      t.ok('会話の題は「🦉 Owl › 根の投稿の頭」（DM の会話の「🦉 Owl」と見分ける）', metaDT.title === '🦉 Owl › echo:DM です', metaDT.title);
-      const histDT = (await history(sessionDT)).filter((m) => m.kind === 'channelEvent');
-      t.ok('会話には返信の投稿が包みで届く（スレッド・DM のチャンネル）', histDT.some((m) => m.postId === dmReply.id && m.threadId === rootDm.id), JSON.stringify(histDT.map((m) => [m.postId, m.threadId, m.history])));
-      // 同じスレッドの 2 回目は同じ会話
-      await call('channels.post', { channelId: dm.id, threadId: rootDm.id, text: 'echo:もう一度' });
-      const dt2 = await until(async () => { const r = await read(dm.id, rootDm.id); return botPost(r, owl, 'done').length === 2 ? r : null; }, { label: 'DM のスレッドの 2 回目' });
-      t.ok('同じ DM のスレッドの 2 回目は同じ会話・DM の流れは増えない', dt2.threads[0].sessions[owl.id] === sessionDT && (await read(dm.id)).posts.length === flowBefore && turnEnds(dmSession, mDT).length === 0);
-
-      // bot の返事（DM の流れの投稿）へ返信しても同じ。根は別の会話のターンの投稿なので、その本文は文脈に入る
-      const botRoot = botPost(await read(dm.id), owl, 'done')[0];
-      await call('channels.post', { channelId: dm.id, threadId: botRoot.id, text: 'echo:この返事について' });
-      const dt3 = await until(async () => { const r = await read(dm.id, botRoot.id); return botPost(r, owl, 'done').some((x) => x.threadId === botRoot.id) ? r : null; }, { label: 'bot の返事へのスレッド返信' });
-      const sessionDT3 = dt3.threads[0].sessions[owl.id];
-      const histDT3 = (await history(sessionDT3)).filter((m) => m.kind === 'channelEvent');
-      t.ok('bot の返事へのスレッド返信も、別の会話（根の本文を文脈に受ける）。DM の流れは増えない',
-        sessionDT3 !== dmSession && sessionDT3 !== sessionDT && histDT3.some((m) => m.history && String(m.body).includes(botRoot.text) && m.threadId === botRoot.id) && (await read(dm.id)).posts.length === flowBefore, JSON.stringify(histDT3.map((m) => [m.postId, m.threadId, m.history, m.body])));
+      const dm = await call('channels.get', { channelId: owl.dmChannelId });
+      t.ok('bot の DM のチャンネルがある', dm.kind === 'dm' && dm.botId === owl.id);
+      const mF = c.mark();
+      const say = async (text, root = null) => {   // 投稿し、Owl の返事（そのスレッドの n 件目）を待つ
+        const before = root ? botPost(await read(dm.id, root.id), owl, 'done').length : 0;
+        const post = await call('channels.post', { channelId: dm.id, text, ...(root ? { threadId: root.id } : {}) });
+        const at = root ?? post;
+        const page = await until(async () => { const r = await read(dm.id, at.id); return botPost(r, owl, 'done').length > before ? r : null; }, { label: `DM の返事: ${text}` });
+        return { post, page, reply: botPost(page, owl, 'done').at(-1), session: page.threads[0].sessions[owl.id] };
+      };
+      const one = await say('echo:DM です');
+      const root = one.post;
+      t.ok('DM は @ なしで bot へ。返事はその投稿のスレッドに出て、流れには投稿だけが並ぶ', one.reply.text === 'DM です' && one.reply.threadId === root.id
+        && (await read(dm.id)).posts.map((p) => p.id).join() === root.id, JSON.stringify(one.reply));
+      const metaOne = (await c.cmd('listSessions')).find((s) => s.id === one.session);
+      t.ok('会話はチャンネルのスレッドと同じ（kind: thread・DM のチャンネル・根の投稿）。題は「🦉 Owl › 根の投稿の頭」',
+        metaOne?.bot?.kind === 'thread' && metaOne.bot.channelId === dm.id && metaOne.bot.threadId === root.id && metaOne.title === '🦉 Owl › echo:DM です', JSON.stringify(metaOne));
+      const two = await say('echo:もう 1 回');
+      t.ok('2 つ目の投稿は別のスレッド・別の会話（前の話は引き継がない）', two.session !== one.session && (await read(dm.id)).posts.length === 2
+        && !(await history(two.session)).some((m) => m.kind === 'channelEvent' && String(m.body).includes('DM です')));
+      const again = await say('echo:スレッドで返す', root);
+      t.ok('スレッドへの返信は @ なしで同じ会話が続け、流れは増えない', again.session === one.session && again.reply.text === 'スレッドで返す' && turnEnds(one.session, mF).length === 2
+        && (await read(dm.id)).posts.length === 2);
+      // 別の送信が失敗したままでも、人がスレッドに書けば同じ会話で返事が始まる。
+      const failedId = 'message-dm-failed';
+      const dmQueue = () => c.cmd('listMessages', { sessionId: one.session });
+      await c.cmd('sendMessage', { sessionId: one.session, messageId: failedId, prompt: 'undelivered' });
+      await until(async () => (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'), { label: 'DM の送信失敗' });
+      const after = await say('echo:失敗の後', root);
+      t.ok('DM に返事をしても失敗した送信はそのまま残る', after.session === one.session && (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'));
+      // ほかの bot への @ は、チャンネルと同じくその bot を同じスレッドへ呼ぶ
+      const mL = c.mark();
+      await call('channels.post', { channelId: dm.id, threadId: root.id, text: '@Lynx echo:手伝って' });
+      const helped = await until(async () => { const r = await read(dm.id, root.id); return botPost(r, lynx, 'done')[0] ? r : null; }, { label: 'DM で呼んだ Lynx の返事' });
+      await sleep(300);
+      t.ok('DM で別の bot を @ すると、その bot だけが同じスレッドで答える', botPost(helped, lynx, 'done')[0].text === '手伝って' && helped.threads[0].sessions[lynx.id] !== one.session
+        && turnEnds(one.session, mL).length === 0 && (await read(lynx.dmChannelId)).posts.length === 0);
+      const back = await say('echo:戻って', root);
+      t.ok('その後の @ なしの返信は、また DM の bot が受ける', back.session === one.session && back.reply.text === '戻って');
     }
 
     // ---- G: 末尾（記憶の核の写しは始まりだけ・毎ターン時刻・差分）と圧縮の後の取り直し
@@ -3361,12 +3376,11 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       const two = await talk('@Fox echo:二つ目の作業', 1);
       // 最初の返事の後に AI がスレッドの題を付けるので、この試験は題を人の題で決めて固定する（題が尾に出ることだけを見る。AI の題は上の bot-dispatch の題の試験で見る）
       for (const [root, title] of [[one.root, 'echo:一つ目の作業'], [two.root, 'echo:二つ目の作業']]) await call('channels.setThreadTitle', { channelId: ops.id, threadId: root.id, title });
-      const mDm = c.mark();
-      await call('channels.post', { channelId: fox.dmChannelId, text: 'echo:DM の用事' });
-      const dmSession = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === fox.id && s.bot.kind === 'dm')?.id ?? null, { label: 'fox の DM の会話' });
-      // listSessions の行には running が無いので、DM のターンが配る側の記録から外れた後（active.delete の後の refreshThread）に届く
-      // channelThread の idle で落ち着きを待つ。ここを待たずに次のターンへ進むと、その間の一覧の DM の状態（作業中→待機）が差分として送り直される
-      await c.waitFor((e) => e.type === 'channelThread' && e.channelId === fox.dmChannelId && e.threadId === null && e.thread?.state === 'idle', { from: mDm, ms: 20_000 });
+      const dmRoot = await call('channels.post', { channelId: fox.dmChannelId, text: 'echo:DM の用事' });
+      const dmSession = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === fox.id && s.bot.threadId === dmRoot.id)?.id ?? null, { label: 'fox の DM の会話' });
+      // 返事が終わり、スレッドが待機に戻るまで待つ。待たずに次のターンへ進むと、その間の一覧の DM の状態（作業中→待機）が差分として送り直される
+      await until(async () => { const r = await call('channels.read', { channelId: fox.dmChannelId, threadId: dmRoot.id }); return botPost(r, fox, 'done')[0] && r.threads[0]?.state === 'idle'; }, { label: 'fox の DM の返事' });
+      await call('channels.setThreadTitle', { channelId: fox.dmChannelId, threadId: dmRoot.id, title: 'echo:DM の用事' });
       const sessionOne = one.thread.sessions[fox.id];
       const sessionTwo = two.thread.sessions[fox.id];
       await call('todos.add', { sessionId: sessionOne, items: [{ text: '型を直す', status: 'doing' }, { text: '試験を足す' }] });
@@ -3382,7 +3396,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       t.ok('2 つのスレッドと DM の行: #チャンネル・スレッドの題・状態・threadId と sessionId（今のスレッドは入れない）',
         lineOne.includes('#ops「echo:一つ目の作業」') && lineOne.includes('待機') && lineOne.includes(`sessionId=${sessionOne}`)
         && lineTwo.includes('#ops「echo:二つ目の作業」') && lineTwo.includes(`sessionId=${sessionTwo}`)
-        && lineDm.startsWith('- DM') && !lineDm.includes('threadId=') && !tail.includes(`threadId=${three.root.id}`), tail);
+        && lineDm.startsWith('- DM') && lineDm.includes(`threadId=${dmRoot.id}`) && !tail.includes(`threadId=${three.root.id}`), tail);
       t.ok('行に開いている ToDo の数と、進行中の 1 件の本文（cwd は今の会話と同じなので出さない）', lineOne.includes('ToDo 自分の番 2') && lineOne.includes('進行中: 型を直す') && !tail.includes('cwd='), lineOne);
       t.ok('bot の ToDo（全スレッド共通）も、同じ末尾で最初のターンに全部届く', botTodoOf(three.reply).includes('あなたの bot の ToDo') && botTodoOf(three.reply).includes('todos.list { botId: \'self\' }'), botTodoOf(three.reply));
 

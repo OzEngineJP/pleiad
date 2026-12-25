@@ -380,6 +380,22 @@ export default async function (t) {
     t.ok('人の［今すぐ］の引き継ぎは自分から始めたものに数えず、間隔の歯止めを受けない', handoffs.length === 2 && rows().find((x) => x.kind === 'act').meta.selfStarted === undefined);
     answer = { do: 'none' };
 
+    // ---- DM の自分の最後の投稿への返事は、同じスレッドの分だけ数える
+    {
+      const dm = await channels.createDm({ bot: { id: kai.id, name: kai.name } });
+      kai.dmChannelId = dm.id;
+      await channels.create({ name: 'kai-home', members: [kai.id] }, human);
+      const say = async (args, by) => { clock += MIN; return channels.post({ channelId: dm.id, ...args }, by); };
+      const other = await say({ text: '別の話' }, human);
+      const asked = await say({ text: 'カイの質問' }, { kind: 'bot', botId: kai.id });
+      await say({ threadId: other.id, text: '別の話の続き' }, human);
+      const lineOf = async () => { clock += MIN; await pulse.beat(kai.id, { force: true }); return prompts.at(-1).split('\n').find((l) => l.includes('Your last post')) ?? ''; };
+      const before = await lineOf();
+      await say({ threadId: asked.id, text: '答えます' }, human);
+      const after = await lineOf();
+      t.ok('DM の別のスレッドへの返信は「返事あり」にせず、同じスレッドの返信だけを数える', /カイの質問 — no reply yet/.test(before) && /カイの質問 — replied at/.test(after), JSON.stringify([before, after]));
+    }
+
     // ---- 前回より前の返信と結果も、対象のスレッドの分だけ渡す
     clock += MIN;
     await channels.post({ channelId: home.id, threadId: topic.id, text: '週報の既存の返信' }, { kind: 'bot', botId: bot.id });

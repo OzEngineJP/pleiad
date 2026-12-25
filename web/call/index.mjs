@@ -64,9 +64,9 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
       paint();
     },
     label: async (at, room) => {
-      const name = (await sidebar.callChannel(at, room.channelId))?.name;
-      if (room.kind === 'dm') return sidebar.dmBot(at, room.channelId)?.name || name || '';
-      return name ? '# ' + name : '';
+      const channel = await sidebar.callChannel(at, room.channelId);
+      const name = sidebar.dmBot(at, room.channelId)?.name || channel?.name || '';
+      return name && channel?.kind === 'channel' ? '# ' + name : name;
     },
     async readChat(at, { channelId, threadId }) {
       const { posts } = await host.invokeOn(at, 'channels.read', { channelId, ...(threadId && { threadId }) });

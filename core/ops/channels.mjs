@@ -6,8 +6,8 @@
 //   人（画面）                          → { kind: 'human' }
 //   会話に束縛された AI                  → その会話が bot の会話なら { kind: 'bot', botId }、それ以外は { kind: 'agent', sessionId }
 //   会話に束縛されない CLI・外の MCP      → NEEDS_UI（人として書かせない。画面へ誘導）
-// post・react・stopThread は modeGate: false（読み取り・計画モードの bot も、自分のスレッド・DM への返事・リアクション・停止はできる）。post・react は、読み取り・計画のモードの会話からは
-// その会話自身の居場所（bot の会話のスレッド・DM）の外へは断る（refuseReadOnlyElsewhere）。心拍・夜の整理の隠れた会話（sidecar の bot.kind が pulse・learner）からの書き込みは、
+// post・react・stopThread は modeGate: false（読み取り・計画モードの bot も、自分のスレッドへの返事・リアクション・停止はできる）。post・react は、読み取り・計画のモードの会話からは
+// その会話自身の居場所（bot の会話のスレッド）の外へは断る（refuseReadOnlyElsewhere）。心拍・夜の整理の隠れた会話（sidecar の bot.kind が pulse・learner）からの書き込みは、
 // 全部 HIDDEN_CONVERSATION で断る（authorOf と markRead・wake の入口。独り言が投稿に漏れない）。
 // AI が作業場所（cwd）を決める・変えるのは riskOf で guarded（フォルダーを持たない bot の作業場所になるので、bots.update のフォルダーと同じ重さ）。
 // AI が通知を止める（notify: false）のも guarded（AI 自身の完了・失敗が人に届かなくなるため）。通知を入れる向きは write。
@@ -54,20 +54,16 @@ async function refuseHidden(ctx) {
 }
 
 /**
- * 読み取り・計画のモードの会話からの書き込み（post・react）は、その会話自身の居場所（bot の会話のスレッド・DM）にだけ許す。
+ * 読み取り・計画のモードの会話からの書き込み（post・react）は、その会話自身の居場所（bot の会話のスレッド）にだけ許す。
  * modeGate: false のままだと、モードを見ずに通ってしまう（Chats の読み取りの AI も、bot の読み取りのモードも、どのチャンネルにも書けた）。
  * 居場所の外（別のスレッド・チャンネルの流れ・bot でない AI の会話）は READ_ONLY_MODE で断る。人・読み取りでないモードの会話は何もしない。
- * where = { channelId, threadId? }（threadId は書く先のスレッドの根の id。DM は見ない）。post は書く先、react は付ける投稿のあるスレッド
+ * where = { channelId, threadId? }（threadId は書く先のスレッドの根の id）。post は書く先、react は付ける投稿のあるスレッド
  */
 async function refuseReadOnlyElsewhere(ctx, where) {
   if (ctx.principal?.by !== 'agent' || !ctx.actor?.sessionId) return;
   if (scopeRank(modePosition(await ctx.modeOf?.(ctx.actor.sessionId)).scope) > scopeRank('readonly')) return;
   const sb = await boundBot(ctx);
-  if (sb) {
-    if (sb.threadId && sb.channelId === where.channelId && (where.threadId ?? null) === sb.threadId) return;
-    const channel = await ctx.channels.get({ channelId: where.channelId }).catch(() => null);
-    if (channel?.kind === 'dm' && channel.botId === sb.botId) return;
-  }
+  if (sb?.threadId && sb.channelId === where.channelId && (where.threadId ?? null) === sb.threadId) return;
   throw new OpError('READ_ONLY_MODE', agentT(ctx.locale, 'ops.errors.READ_ONLY_CHANNEL', { id: ctx.op?.id ?? 'channels' }));
 }
 
@@ -87,13 +83,9 @@ export async function authorOf(ctx) {
 /** 束縛された会話が bot の会話なら、その sidecar の bot（botId・kind・channelId・threadId）。そうでなければ null */
 const boundBot = async (ctx) => (ctx.actor?.sessionId ? (await ctx.botOfSession?.(ctx.actor.sessionId)) ?? null : null);
 
-/** 宛先（botId）の会話の「子にも許可」の実効の一覧（無ければ fallback）。DM は dmSessionId、スレッドは既存の会話か placeChoice */
+/** 宛先（botId）の会話の「子にも許可」の実効の一覧（無ければ fallback）。既存の会話か placeChoice */
 async function targetChildHostsOf(ctx, channel, threadId, botId, fallback) {
   if (typeof ctx.effectiveChildHostsOf !== 'function') return fallback;
-  if (channel?.kind === 'dm' && !threadId) {
-    const dmBot = await ctx.bots.get?.({ botId }).catch(() => null);
-    return dmBot?.dmSessionId ? await ctx.effectiveChildHostsOf(dmBot.dmSessionId) : null;
-  }
   if (threadId) {
     const th = await ctx.channels.threads?.get?.(channel.id, threadId).catch(() => null);
     const existingSid = th?.sessions?.[botId] ?? null;
@@ -112,9 +104,7 @@ async function strongTargets(ctx, channelId, text, author, threadId) {
   if (!ctx.bots?.approvalOf || !ctx.channels.mentionsOf) return [];
   const channel = await ctx.channels.get({ channelId }).catch(() => null);
   if (!channel || channel.archivedAt) return [];
-  const ids = channel.kind === 'dm'
-    ? (author.kind === 'bot' || !channel.botId ? [] : [channel.botId])
-    : (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => !isPersonMention(m) && m !== author.botId);
+  const ids = (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => !isPersonMention(m) && m !== author.botId);
   const subject = await ctx.modeOf?.(ctx.actor.sessionId);
   const callerHosts = typeof ctx.effectiveChildHostsOf === 'function' && (author.kind === 'bot' || author.kind === 'agent')
     ? await ctx.effectiveChildHostsOf(ctx.actor.sessionId)
@@ -574,15 +564,9 @@ export const channelOps = [
       if (ctx.principal?.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       const post = await ctx.channels.getPost(args);
       if (!post) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
-      const channel = await ctx.channels.get({ channelId: args.channelId });
-      // 投稿を運んだ会話: スレッドの各 bot の会話。DM の流れの投稿は DM の会話（Bot.dmSessionId）が運ぶ（DM のスレッドの返信は、そのスレッドの会話が運ぶ）
-      const sessions = [];
-      if (channel.kind === 'dm' && !post.threadId) {
-        const bot = channel.botId ? await ctx.bots?.get({ botId: channel.botId }) : null;
-        if (bot?.dmSessionId) sessions.push([bot.id, bot.dmSessionId]);
-      }
+      // 投稿を運んだ会話: スレッドの各 bot の会話
       const th = await ctx.channels.threads.get(args.channelId, post.threadId ?? post.id).catch(() => null);
-      for (const [botId, sessionId] of Object.entries(th?.sessions ?? {})) sessions.push([botId, sessionId]);
+      const sessions = Object.entries(th?.sessions ?? {});
       const mark = `post="${post.id}"`;
       const heardRe = new RegExp(`<pleiad-channel\\b[^>]*\\spost="${post.id}"[^>]*\\sheard="true"|<pleiad-channel\\b[^>]*\\sheard="true"[^>]*\\spost="${post.id}"`);
       const deliveries = [];
@@ -907,7 +891,7 @@ export const channelOps = [
         : null;
       const channel = await ctx.channels.get({ channelId: args.channelId }).catch(() => null);
       const post = channel ? await ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }).catch(() => null) : null;
-      const threadId = channel?.kind === 'dm' ? (post?.threadId ?? null) : (post?.threadId ?? post?.id ?? null);
+      const threadId = post?.threadId ?? post?.id ?? null;
       const targetHosts = typeof ctx.effectiveChildHostsOf === 'function'
         ? await targetChildHostsOf(ctx, channel, threadId, args.botId, callerHosts)
         : null;

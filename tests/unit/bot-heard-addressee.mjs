@@ -46,9 +46,9 @@ export default async function (t) {
   const PEOPLE = [{ uid: OWNER, name: 'オーナー' }, { uid: MEMBER, name: '佐藤' }];
   const human = { kind: 'human' };
   const BOTS = [
-    { id: 'b_mike', name: 'Michael', icon: '🦁', dmChannelId: null, dmSessionId: null },
-    { id: 'b_hana', name: 'Hanako', icon: '🌸', dmChannelId: null, dmSessionId: null },
-    { id: 'b_taro', name: 'Taro', icon: '🐯', dmChannelId: null, dmSessionId: null },
+    { id: 'b_mike', name: 'Michael', icon: '🦁', dmChannelId: null },
+    { id: 'b_hana', name: 'Hanako', icon: '🌸', dmChannelId: null },
+    { id: 'b_taro', name: 'Taro', icon: '🐯', dmChannelId: null },
   ];
   const label = (id) => { const b = BOTS.find((x) => x.id === id); return `${b.icon} ${b.name} (bot)`; };
   const sessions = {};
@@ -80,7 +80,6 @@ export default async function (t) {
       sessions[sessionId] = { bot: { botId, kind: 'thread', channelId: channel.id, threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
       return { sessionId };
     },
-    ensureDmSession: async () => ({ sessionId: 's_dm' }),
   };
   const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
   d = createDispatcher({ channels, bots, memory, host });

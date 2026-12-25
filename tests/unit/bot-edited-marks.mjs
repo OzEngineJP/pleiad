@@ -23,7 +23,7 @@ const until = async (fn, { ms = 5000, label = '' } = {}) => {
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-edited-'));
   const human = { kind: 'human' };
-  const BOTS = [{ id: 'b_owl', name: 'Owl', icon: '🦉', dmChannelId: null, dmSessionId: null }];
+  const BOTS = [{ id: 'b_owl', name: 'Owl', icon: '🦉', dmChannelId: null }];
   const sessions = {};
   const started = [];
   const turns = new Map();
@@ -55,7 +55,6 @@ export default async function (t) {
       sessions[sessionId] = { bot: { botId, kind: 'thread', channelId: channel.id, threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
       return { sessionId };
     },
-    ensureDmSession: async () => ({ sessionId: 's_dm' }),
   };
   const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
   d = createDispatcher({ channels, bots, memory, host, now: () => Date.now() });

@@ -99,7 +99,6 @@ try {
       if (!shown || !Object.hasOwn(shown, 'dmChannelId')) { browserSocket.send(raw); return; }
       // 作成直後にダイレクトメッセージが用意できなかった bot の情報を画面へ渡す。
       shown.dmChannelId = '';
-      shown.dmSessionId = null;
       sawBotWithoutDm = true;
       browserSocket.send(JSON.stringify(frame));
     });
@@ -136,7 +135,6 @@ try {
   await settingsPanel.getByText('公開前の確認項目をまとめる', { exact: true }).waitFor();
   assert.deepEqual(await settingsPanel.getByRole('tab').allTextContents(), [botName]);
   const savedBot = (await call('bots.list')).bots.find(row => row.id === botId);
-  assert.equal(savedBot.dmSessionId, null);
   assert.equal(savedBot.dmChannelId, bot.dmChannelId);
   assert.ok(page.url().endsWith(`bot/${botId}`));
   await page.keyboard.press('Escape');

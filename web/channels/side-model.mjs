@@ -13,7 +13,7 @@ export function sideChannels(channels) {
 /**
  * 脇の Bots の行（と左のアイコン列の点）に出す bot の状態の決め方の正本。画面の botState と、サーバーの bots.list の rowState
  * （core/bots/service.mjs）が同じ決め方を使う。
- * あなた待ちは、行を押すと開く DM の会話（DM のスレッドを含む）の待ちだけ。チャンネルのスレッド・ルーティンの会話の待ちは、
+ * あなた待ちは、行を押すと開く DM のスレッドの待ちだけ。チャンネルのスレッド・ルーティンの会話の待ちは、
  * そのチャンネル・スレッドの行が ◆ を出すので、bot の行に重ねない（開いても答えるものが無い行に ◆ を出さない）。DM の無い bot は待ちを出さない。
  * 作業中は、渡した会話のどれかが走っていれば。
  * @param {{ dmChannelId?: string|null }} bot

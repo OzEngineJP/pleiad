@@ -27,15 +27,17 @@ function plainLine(line) {
 
 /**
  * 本文から題を作る（80 字まで）。コードブロックの中と添付の印の行は使わない。印より後ろは、題にする字が既にあれば切る
- * （1 行に潰れた本文の印以降はパスと本文の続き）。添付だけの発言は最初の添付のファイル名。何も残らなければ ''
+ * （1 行に潰れた本文の印以降はパスと本文の続き）。添付だけの発言は最初の添付のファイル名。何も残らなければ ''。
+ * firstLine: 文のある最初の 1 行だけにし、画像と添付の名前は使わない（返事の書き出し）
  */
-export function promptTitle(text, { limit = TITLE_LIMIT } = {}) {
+export function promptTitle(text, { limit = TITLE_LIMIT, firstLine = false } = {}) {
   const parts = [];
   let firstAttachment = '';
   let fence = null;
   let length = 0;
   const source = String(text ?? '');
   const line = /([^\r\n]*)(?:\r\n?|\n|$)/g;
+  const plain = (raw) => plainLine(firstLine ? raw.replace(/!\[[^\]]*\]\([^)]*\)/g, '') : raw);
   scan: while (line.lastIndex < source.length) {
     const [, raw] = line.exec(source);
     const f = FENCE.exec(raw);
@@ -53,14 +55,15 @@ export function promptTitle(text, { limit = TITLE_LIMIT } = {}) {
     const inline = INLINE_MARK.exec(raw);
     if (inline) {
       firstAttachment ||= baseName(/\[(?:添付|Attachment)\]\s+(\S+)/.exec(raw)?.[1]);
-      const head = plainLine(raw.slice(0, inline.index));
+      const head = plain(raw.slice(0, inline.index));
       if (head) parts.push(head);
       if (parts.length) break scan;
       continue;
     }
-    const s = plainLine(raw);
+    const s = plain(raw);
     if (s) {
       parts.push(s);
+      if (firstLine) break;
       const normalized = s.replace(/\s+/g, ' ').trim();
       if (normalized) {
         length += [...normalized].length + (length ? 1 : 0);
@@ -69,7 +72,7 @@ export function promptTitle(text, { limit = TITLE_LIMIT } = {}) {
     }
   }
   const title = parts.join(' ').replace(/\s+/g, ' ').trim();
-  return [...(title || firstAttachment)].slice(0, limit).join('');
+  return [...(title || (firstLine ? '' : firstAttachment))].slice(0, limit).join('');
 }
 
 /** LLM に渡す本文用: 添付の印の行を、パスではなくファイル名の括弧に替える（パスで字数を使わず、パスがそのまま題にならない） */

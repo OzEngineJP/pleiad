@@ -120,21 +120,21 @@ export default async function (t) {
   ok('保存したモードを今のモードへ直す: 保存が無ければ既定（Bypass）・人が選んだ値は残す・無いモードは緩めず控えめなものへ',
     modeFor(claude.modes(), '') === 'bypass' && modeFor(claude.modes(), 'default') === 'default' && modeFor(claude.modes(), 'plan') === 'plan'
     && modeFor(claude.modes(), 'removed-mode') === 'default' && modeFor(codex.modes(), 'default') === 'ask');
-  ok('会話の題', sessionTitle(owl, { kind: 'channel', name: 'checkout-perf' }, '遅い\n\nなぜ') === '🦉 Owl · #checkout-perf › 遅い なぜ' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }) === '🦉 Owl' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }, 'x') === '🦉 Owl › x'   // DM の会話は bot の名前だけ。DM のスレッドの会話は根の投稿の頭を付けて見分ける
+  ok('会話の題', sessionTitle(owl, { kind: 'channel', name: 'checkout-perf' }, '遅い\n\nなぜ') === '🦉 Owl · #checkout-perf › 遅い なぜ' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }) === '🦉 Owl' && sessionTitle(owl, { kind: 'dm', name: 'Owl' }, 'x') === '🦉 Owl › x'   // DM の会話は # を付けず、根の投稿の頭で見分ける。まだ始まっていない会話は bot の名前だけ
     && sessionTitle(owl, { kind: 'channel', name: 'c' }, 'あ'.repeat(60)).endsWith('…'));
 
   // ---- ターンの組み立て: bot の会話だけ人格とフォルダーが付く（bots-host の turnExtras）
-  const sessions = { 's-bot': { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', kind: 'dm' } }, 's-plain': { backend: 'claude', mode: 'default', cwd: '/x' } };
+  const sessions = { 's-bot': { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', kind: 'thread', channelId: 'c_dm', threadId: 't_dm' } }, 's-plain': { backend: 'claude', mode: 'default', cwd: '/x' } };
   const backends = { claude: { id: 'claude', modes: () => ({ default: ask, bypass: yolo }) } };
   const host = { store: { get: async (id) => sessions[id] ?? {} }, getBackend: (id) => backends[id] ?? null, currentLocale: () => 'ja' };
   const bots = { get: async ({ botId }) => (botId === 'b_1' ? owl : null) };
   const setup = await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot', cwd: '/work/a' }, agentLocale: 'ja' } });
   ok('bot の会話は人格とフォルダーが付く', setup?.botInstructions === ja && setup.folders.additionalDirectories.join() === '/work/b,/docs', JSON.stringify(setup));
   ok('会話の言語（agentLocale）で作る', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'en' } })).botInstructions === en);
-  // #237: brain.wakeAdd は、スレッドか DM のある会話からだけ作れる（core/ops/brain.mjs が isThreadOrDmConversation で断る）。断られる道具は勧めない。
+  // #237: brain.wakeAdd は、スレッドのある会話からだけ作れる（core/ops/brain.mjs が isChannelThreadConversation で断る）。断られる道具は勧めない。
   // ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じに案内する（予約を会話の種類で分けない）
   const inThread = { channelId: 'c_1', threadId: 't_1' };
-  for (const [name, bot] of [['thread', { kind: 'thread', ...inThread }], ['dm', { kind: 'dm', channelId: 'c_dm' }], ['routine（スレッドあり）', { kind: 'routine', routineId: 'r_1', ...inThread }]]) {
+  for (const [name, bot] of [['thread', { kind: 'thread', ...inThread }], ['dm', { kind: 'thread', channelId: 'c_dm', threadId: 't_dm' }], ['routine（スレッドあり）', { kind: 'routine', routineId: 'r_1', ...inThread }]]) {
     sessions[`s-${name}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', ...bot } };
     ok(`${name} の会話の指示には brain.wakeAdd の案内が入る`, (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${name}` } }, agentLocale: 'ja' })).botInstructions.includes('brain.wakeAdd'));
   }

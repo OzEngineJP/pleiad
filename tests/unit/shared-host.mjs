@@ -1978,8 +1978,8 @@ async function runServerIntegration(t) {
     t.ok('ほかの人が作った bot の DM はメンバーに見えない',
       !(await memberOp('channels.list')).channels.some(c => c.id === orgBot.dmChannelId) &&
       Boolean(await refuses(memberOp('channels.get', { channelId: orgBot.dmChannelId }))));
-    await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: 'hello' });
-    const botDm = await until(async () => (await admin.cmd('invoke', { op: 'bots.get', args: { botId: orgBot.id } }))?.dmSessionId ?? null, 15_000, 'B1-3: bot の DM の会話');
+    await ownerOp('channels.post', { channelId: orgBot.dmChannelId, text: '@PayBot hello' });
+    const botDm = await until(async () => (await admin.cmd('invoke', { op: 'channels.read', args: { channelId: orgBot.dmChannelId } })).threads[0]?.sessions?.[orgBot.id] ?? null, 15_000, 'B1-3: bot の DM の会話');
     await until(async () => !(await isRunning(botDm)), 10_000, 'B1-3: オーナーが払う bot のターンの終わり');
     const botMemAccepted = await memWs.cmd('sendMessage', {
       sessionId: botDm, messageId: 'msg-b13-mem-set',

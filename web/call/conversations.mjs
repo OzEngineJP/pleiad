@@ -1,11 +1,12 @@
-// bot の会話では部屋の一覧が届くまで旧来の音声入力を起動しない。
 import { hostOrOwn, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
-export function botCallEntry(sidebar, calls, at, sessionId, bot) {
-  const peer = sidebar.dmBot(at, null, sessionId) ?? sidebar.dmBot(at, bot?.channelId);
-  if (!peer && !bot?.botId) return null;
-  const channelId = peer?.dmChannelId ?? (bot?.kind === 'dm' && bot.channelId);
-  if (!channelId) return {};
-  return calls?.entry(at, { kind: 'dm', channelId }) ?? {};
+/**
+ * bot の会話から始める通話。DM のスレッドなら、そのスレッドの部屋。ほかの bot の会話からは始めない（{}）。
+ * 部屋の一覧が届くまでも {} を返し、旧来の音声入力を起動しない。bot の会話でなければ null
+ */
+export function botCallEntry(sidebar, calls, at, bot) {
+  if (!bot?.botId) return null;
+  if (!bot.threadId || !sidebar.dmBot(at, bot.channelId)) return {};
+  return calls?.entry(at, { kind: 'thread', channelId: bot.channelId, threadId: bot.threadId }) ?? {};
 }
 
 export const callMinutes = (start, end) => Math.max(0, Math.floor((end - start) / 60000));
@@ -14,8 +15,6 @@ export const callMinutes = (start, end) => Math.max(0, Math.floor((end - start) 
 export function conversationRoom(channel, threadId, first) {
   if (!channel || channel.archivedAt || channel.home) return null;
   const channelId = channel.id;
-  if (channel.kind === 'direct' || channel.kind === 'dm') return { kind: 'dm', channelId };
-  if (channel.kind !== 'channel') return null;
   if (!threadId || first?.notice?.room?.kind === 'channel') return { kind: 'channel', channelId };
   return { kind: 'thread', channelId, threadId };
 }

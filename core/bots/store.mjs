@@ -126,7 +126,7 @@ export function normalizeBot(raw, now = Date.now()) {
     pulse: normalizePulse(raw.pulse),
     // 記憶の自動整理（古い版が bots.json を書き直すと消える。そのときは止めたまま）
     memory: normalizeBotMemory(raw.memory),
-    dmChannelId: str(raw.dmChannelId), dmSessionId: typeof raw.dmSessionId === 'string' && raw.dmSessionId ? raw.dmSessionId : null,
+    dmChannelId: str(raw.dmChannelId),
     createdAt: num(raw.createdAt, now), updatedAt: num(raw.updatedAt, num(raw.createdAt, now)),
     // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない）
     ...(raw.plain === true ? { plain: true } : {}),

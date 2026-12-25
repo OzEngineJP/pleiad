@@ -195,9 +195,10 @@ export default async function (t) {
       const bot = await op('bots.create', { name: 'ConnectorCheck', backend: 'claude' });
       await op('bots.setAccount', { botId: bot.id, account: s.id });
       start = launches().length;
-      await op('channels.post', { channelId: bot.dmChannelId, text: 'hello' });
-      const botSession = await until(async () => (await op('bots.get', { botId: bot.id })).dmSessionId);
-      await until(async () => (await op('channels.read', { channelId: bot.dmChannelId })).posts.some(p => p.author?.botId === bot.id && p.state === 'done'));
+      const root = await op('channels.post', { channelId: bot.dmChannelId, text: 'hello' });
+      const thread = () => op('channels.read', { channelId: bot.dmChannelId, threadId: root.id });
+      const botSession = await until(async () => (await thread()).threads[0]?.sessions?.[bot.id]);
+      await until(async () => (await thread()).posts.some(p => p.author?.botId === bot.id && p.state === 'done'));
       const botRow = (await c.cmd('listSessions')).find(r => r.id === botSession);
       t.ok('段4: bot の会話もオンのアカウントの認証を使う', botRow?.claudeAccount === s.id && onlyOwnDirSince(start), JSON.stringify({ launches: launches().slice(start) }));
 

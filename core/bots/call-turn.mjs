@@ -235,8 +235,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     });
   }
 
-  // start は最初の席を確保した接続で呼ぶ。DM の会話が未作成でもチャンネルの対応はある。
-  async function start(actor, raw, dmSessionId = null, startId = null) {
+  // start は最初の席を確保した接続で呼ぶ。bot との DM なら、その bot を自動で入れる
+  async function start(actor, raw, startId = null) {
     const input = parseCallInput('call.bot.list', raw);
     const { callId, room, channelId } = input;
     const seat = await rooms.voiceSeat(actor, { ...input, peer: actor.connId });
@@ -244,9 +244,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const c = { callId, channelId, room, thread: chatThread({ room, startId }), workspaceId: actor.workspaceId, startedAt: seat.startedAt,
       members: new Map(), generations: new Map(), seen: new Set(), requests: new Set(), claimed: new Set(), tasks: new Set(), summaries: [], tail: Promise.resolve(), turn: 0 };
     calls.set(callId, c);
-    if (room.kind !== 'dm') return;
-    const bot = (await roster(channelId, actor.workspaceId)).find(b => b.dmChannelId === channelId
-      && (!dmSessionId || b.dmSessionId === dmSessionId));
+    if ((await channels.get({ channelId }))?.kind !== 'dm') return;
+    const bot = (await roster(channelId, actor.workspaceId))[0];
     if (!bot) return;
     const { reason, fallback, route } = await check(bot, c);
     if (calls.get(callId) === c && seat.valid() && !c.generations.has(bot.id)) add(c, bot, reason, fallback, route, actor.uid);

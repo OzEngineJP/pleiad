@@ -61,13 +61,15 @@ export function createCallPagesSync(host, deps = {}) {
       if (!call.keep || pages.has(call.callId)) continue; // 消されたページも控えに残る
       let offset = 0;
       try {
+        const kind = call.room.kind === 'dm' ? 'dm' : (await host.invokeOn(at, 'channels.get', { channelId: call.channelId }).catch(() => null))?.kind;
+        const dm = kind === 'dm' || kind === 'direct';
         do {
           const args = { version: CALL_VERSION, callId: call.callId, offset, limit: POST_LIMIT };
           const tx = parseCallOutput('call.transcript', args, await host.invokeOn(at, 'call.transcript', args));
           if (disposed) return;
           const result = await host.invokeOn(ownHostId(), 'callPages.save', PageChunk.parse({
             hostId: at, call, selfId: tx.selfId, selfName: host.conversationCalls.selfName(at),
-            posts: tx.posts, offset, complete: tx.nextOffset === null,
+            posts: tx.posts, offset, complete: tx.nextOffset === null, ...(dm && { dm }),
           }));
           if (result?.reason === 'off' || result?.reason === 'gone') break;
           offset = tx.nextOffset;

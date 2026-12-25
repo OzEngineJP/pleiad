@@ -27,12 +27,11 @@
 //                                                   update で backend を替えると account・endpoint とも '' に戻る（接続先はエージェントごと）
 //   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す
 //   overview({ botId? }): Promise<(Bot & { state, rowState })[]> … bots.list / get の返り。どちらも 'working' | 'waiting' | 'idle'。
-//                                                   state は bot 全体、rowState は脇の Bots の行（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
+//                                                   state は bot 全体、rowState は脇の Bots の行（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
 //   --- S4（dispatch）・host が使う口
 //   ensureDm({ botId }): Promise<Bot>             … DM のチャンネルが無ければ作る
 //   ensurePlain(): Promise<Bot>                   … 組み込みの bot（plain: true。チャンネルのスレッドの「bot なし」）。無ければ Chats の既定の backend で作る。
 //                                                   人格・記憶・心拍・DM を持たず、名前で呼べない。update・setMode・remove は断る
-//   ensureDmSession({ botId }): Promise<{ sessionId: string, created: boolean }>   … DM の会話（最初のターンの前に呼ぶ）。backend を変えた bot は新しく作る
 //   createSession({ botId, channel, threadId, kind, routineId?, rootText? }): Promise<{ sessionId, backend, model, effort, cwd, mode }>
 //                                                 … スレッド・ルーティン・学習の会話。ThreadState.sessions への登録は呼び出し側
 //   turnSetup(turn): Promise<{ botInstructions, folders }|null>   … bot の会話のターンに足す人格とフォルダー（bots-host の turnExtras が足す）
@@ -52,7 +51,6 @@ import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRout
 import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
-import { inheritChildHosts } from '../remote/agent-protocol.mjs';
 import { agentT } from '../i18n.mjs';
 import { botRowState } from '../../web/channels/side-model.mjs';
 
@@ -228,7 +226,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   }
 
   // ---- 状態
-  // state: bot 全体（どの会話でも。bot のページの頭・@ の候補）。rowState: 脇の Bots の行（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
+  // state: bot 全体（どの会話でも。bot のページの頭・@ の候補）。rowState: 脇の Bots の行（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
   async function stateByBot(bots) {
     const running = new Set(), waiting = new Set();
     const byBot = new Map();   // botId → Map<会話, { id, bot }>
@@ -287,7 +285,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         const bot = await store.put({
           id: newId('bot', t), plain: true, name: 'Agent', icon: '✦', iconImage: '', persona: '', backend: backendId, model: '', effort: '', account: '', endpoint: '',
           mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true,
-          dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
+          dmChannelId: '', createdAt: t, updatedAt: t,
         });
         send({ type: 'botsChanged', bot });
         return bot;
@@ -358,7 +356,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         bot = await store.put({
           id, name, icon, iconImage, persona, color, backend: backendId, model: input?.model ?? '', effort: input?.effort ?? '', account: '', endpoint: '',
           mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, memory,
-          dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
+          dmChannelId: '', createdAt: t, updatedAt: t,
           // 作ったワークスペース（ops の bots.create が、作った人・エージェントのワークスペースを渡す。個人は付けない）
           // DM を次の起動で作り直す場合も、作成したメンバーにだけ開けるようにする。
           ...(input?.workspaceId && author?.kind === 'human' && author.uid ? { dmCreatorUid: author.uid } : {}),
@@ -666,39 +664,6 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return sessions.retarget(sessionId, { ...selection, bot });
     },
 
-    async ensureDmSession({ botId, selection = undefined }) {
-      if (!sessions) throw new Error('bots: ensureDmSession needs the host');
-      return withActivity(botId, () => once(`dmsession:${botId}`, async () => {
-        let bot = await ensureDm({ botId });
-        const previousSessionId = bot.dmSessionId ?? null;
-        if (previousSessionId) {
-          const meta = await host.store.get(previousSessionId).catch(() => null);
-          if (selection?.retarget && meta?.bot?.botId === bot.id) {
-            await sessions.retarget(previousSessionId, { ...selection, bot });
-            return { sessionId: previousSessionId, created: false };
-          }
-          if ((selection?.keep || (!selection && meta?.backend === bot.backend)) && meta?.bot?.botId === bot.id) return { sessionId: previousSessionId, created: false };
-        }
-        let channel = null;
-        if (bot.dmChannelId && typeof channels?.get === 'function') channel = await channels.get({ channelId: bot.dmChannelId }).catch(() => null);
-        channel ??= { id: bot.dmChannelId || null, kind: 'dm', name: bot.name, cwd: null };
-        const made = await sessions.create({ bot, channel, threadId: null, kind: 'dm', selection });
-        if (previousSessionId) {
-          try {
-            await inheritChildHosts({ store: host.store, fromId: previousSessionId, toId: made.sessionId, via: 'dm' });
-          } catch (e) {
-            const dropUnsent = host.deleteUnsent ?? (await import('../conversations.mjs')).deleteUnsentConversation;
-            await dropUnsent(made.sessionId).catch(() => {});
-            await host.store.removeSession?.(made.sessionId).catch(() => {});
-            throw e;
-          }
-        }
-        bot = await store.update(botId, (b) => ({ ...b, dmSessionId: made.sessionId, updatedAt: now() }));
-        send({ type: 'botsChanged', bot });
-        return { sessionId: made.sessionId, created: true };
-      }));
-    },
-
     async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection }) {
       if (!sessions) throw new Error('bots: createSession needs the host');
       return withActivity(botId, () => sessions.create({ bot: getBot(botId), channel, threadId, kind, routineId, rootText, backend, cwd, selection }));
@@ -717,7 +682,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   }
   if (readOnly) {
     const writeMethods = ['ensurePlain', 'create', 'update', 'setRouting', 'setMode', 'setAccount', 'remove',
-      'ensureDm', 'ensureDmSession', 'createSession', 'retargetSession'];
+      'ensureDm', 'createSession', 'retargetSession'];
     for (const name of writeMethods) {
       service[name] = async () => { refuseWrite(); };
     }

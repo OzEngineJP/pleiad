@@ -36,13 +36,14 @@ export default async function (t) {
     todos.add(sess('s_b'), { entries: [{ text: 'ログを読む' }], by });
     todos.add(sess('s_dm'), { entries: [{ text: '朝の要約を書く', status: 'doing' }], by });
 
-    const bot = { id: 'b1', name: 'Owl', icon: '🦉', dmSessionId: 's_dm' };
+    const bot = { id: 'b1', name: 'Owl', icon: '🦉' };
     const threads = [
       { channelId: 'c_dev', threadId: 'p_a', sessions: { b1: 's_a' } },
       { channelId: 'c_ops', threadId: 'p_b', sessions: { b1: 's_b', b2: 's_x' } },
       { channelId: 'c_ops', threadId: 'p_old', sessions: { b1: 's_old' } },
       { channelId: 'c_dev', threadId: 'p_cur', sessions: { b1: 's_cur' } },
       { channelId: 'c_dev', threadId: 'p_other', sessions: { b2: 's_y' } },
+      { channelId: 'c_dm', threadId: 'p_dm', sessions: { b1: 's_dm' } },
     ];
     const index = {
       c_dev: [
@@ -54,15 +55,16 @@ export default async function (t) {
         { threadId: 'p_old', title: '古い話', lastAt: now - OTHER_THREADS_WINDOW_MS - HOUR, state: 'idle', live: {} },
       ],
     };
+    index.c_dm = [{ threadId: 'p_dm', title: '朝の要約', lastAt: now - 10 * MIN, state: 'idle', live: {} }];
     const channels = {
       threads: { list: async () => threads },
-      get: async ({ channelId }) => ({ id: channelId, name: { c_dev: 'dev', c_ops: 'ops' }[channelId], kind: 'channel' }),
+      get: async ({ channelId }) => (channelId === 'c_dm' ? { id: channelId, name: 'Owl', kind: 'dm', botId: 'b1' } : { id: channelId, name: { c_dev: 'dev', c_ops: 'ops' }[channelId], kind: 'channel' }),
       threadIndex: async ({ channelId }) => ({ threads: index[channelId] }),
     };
     const metas = {
       s_a: { title: '🦉 Owl · #dev › 型の見直し', cwd: 'D:/work/app', lastModified: now - MIN },
       s_b: { title: '🦉 Owl · #ops › 障害の振り返り', cwd: 'D:/work/other', lastModified: now - 2 * HOUR },
-      s_dm: { title: '🦉 Owl', cwd: 'D:/work/app', lastModified: now - 10 * MIN },
+      s_dm: { title: '🦉 Owl › 朝の要約', cwd: 'D:/work/app', lastModified: now - 10 * MIN },
     };
     const host = { store: { get: async (sid) => metas[sid] ?? null }, todos };
     const collect = (over = {}) => collectRows({ bot, sessionId: 's_cur', cwd: 'D:/work/app', channels, host, runningOf: () => false, now, ...over });
@@ -70,7 +72,7 @@ export default async function (t) {
     const rows = await collect();
     const keys = rows.map((r) => r.key).sort();
     t.ok('行: この bot が会話を持つ、今の会話以外のスレッドと DM。ほかの bot だけのスレッド・3 日より古い待機は入れない',
-      JSON.stringify(keys) === JSON.stringify(['c_dev/p_a', 'c_ops/p_b', 'dm/s_dm']), JSON.stringify(keys));
+      JSON.stringify(keys) === JSON.stringify(['c_dev/p_a', 'c_dm/p_dm', 'c_ops/p_b']), JSON.stringify(keys));
 
     const first = otherThreadsContext({ rows, previous: {}, locale: 'ja', now, wrap: (s) => `<w>${s}</w>` });
     const lines = first.text.split('\n');
@@ -81,7 +83,7 @@ export default async function (t) {
     t.ok('スレッドの行: #チャンネル・スレッドの題・状態・相対時刻・threadId と sessionId', Boolean(lineA && lineA.includes('#dev「型の見直し」') && lineA.includes('作業中・1 分前') && lineA.includes('sessionId=s_a')), lineA);
     t.ok('スレッドの行: 会話の題がスレッドの題と同じなら出さない／進行中の ToDo の本文と数', Boolean(lineA && !lineA.includes('会話の題') && lineA.includes('進行中: API の型を直す') && lineA.includes('自分の番 2')), lineA);
     t.ok('cwd は今の会話と違うときだけ', Boolean(lineB && lineB.includes('cwd=D:/work/other') && !lineA.includes('cwd=') && !lineDm.includes('cwd=')), `${lineA}\n${lineB}`);
-    t.ok('DM の行: DM と sessionId（threadId は無い）・待機・進行中', Boolean(lineDm && lineDm.startsWith('- DM') && !lineDm.includes('threadId=') && lineDm.includes('待機・10 分前') && lineDm.includes('進行中: 朝の要約を書く')), lineDm);
+    t.ok('DM のスレッドの行: DM「題」（# を付けない）・待機・進行中', Boolean(lineDm && lineDm.startsWith('- DM「朝の要約」') && lineDm.includes('threadId=p_dm') && lineDm.includes('待機・10 分前') && lineDm.includes('進行中: 朝の要約を書く')), lineDm);
     t.ok('並び: 作業中が先、あとは新しい順', lines.indexOf(lineA) < lines.indexOf(lineDm) && lines.indexOf(lineDm) < lines.indexOf(lineB));
 
     // 英語でも同じ形（辞書は会話の言語）
@@ -103,7 +105,7 @@ export default async function (t) {
     // ---- 作業中は予算を超えても全部。待機の溢れは「ほかに n 件」
     const many = [];
     for (let i = 0; i < 12; i++) {
-      many.push({ key: `c_x/p_${i}`, kind: 'thread', channelName: 'x', threadId: `p_${i}`, sessionId: `s_${i}`, title: `作業 ${i}`, convTitle: '', cwd: '',
+      many.push({ key: `c_x/p_${i}`, place: 'x', threadId: `p_${i}`, sessionId: `s_${i}`, title: `作業 ${i}`, convTitle: '', cwd: '',
         lastAt: now - (i + 1) * MIN, state: i % 4 === 0 ? 'working' : 'idle', working: i % 4 === 0, counts: { own: 1, human: 0, task: 0, time: 0 }, doing: '' });
     }
     const tight = otherThreadsContext({ rows: many, previous: {}, locale: 'ja', now, budget: 1 });

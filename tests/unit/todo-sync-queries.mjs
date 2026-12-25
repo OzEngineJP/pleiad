@@ -49,14 +49,10 @@ export default async function (t) {
       s_a: { botId: 'b1', kind: 'thread', channelId: 'c1', threadId: 'p1' },
       s_b: { botId: 'b1', kind: 'routine', channelId: 'c1', threadId: 'p1' },
       s_c: { botId: 'b2', kind: 'thread', channelId: 'c1', threadId: 'p1' },
-      s_dm: { botId: 'b1', kind: 'dm', channelId: 'c9' },
     };
     const threadPlan = (db) => planOf(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
       AND json_extract(value, '$.kind') IN ('thread', 'routine') AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
       ORDER BY session_id`, 'b1', 'p1');
-    const concernPlan = (db) => planOf(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
-      AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.channelId') = ?
-      AND json_extract(value, '$.threadId') IS NULL AND json_extract(value, '$.kind') IN ('thread', 'dm') LIMIT 2`, 'b1', 'c9');
     {
       const dir = path.join(root, 'fresh');
       await fs.mkdir(dir);
@@ -64,14 +60,11 @@ export default async function (t) {
       try {
         seedBots(db, threads);
         const todos = todoTable(db);
-        const tp = threadPlan(db), cp = concernPlan(db);
+        const tp = threadPlan(db);
         t.ok('新しい置き場: 同じ bot・スレッドの会話（threadSessions）は session_fields_bot の索引だけで引く（表をなめない）',
           tp.includes('session_fields_bot') && tp.includes('COVERING INDEX'), tp);
-        t.ok('新しい置き場: スレッドの無い出どころの宛て先（concernSession）も同じ索引で引く', cp.includes('session_fields_bot') && cp.includes('COVERING INDEX'), cp);
         t.ok('索引を使っても答えは同じ（thread と routine の会話だけ・別の bot は入らない）',
           JSON.stringify(todos.threadSessions('b1', 'p1')) === JSON.stringify(['s_a', 's_b']), JSON.stringify(todos.threadSessions('b1', 'p1')));
-        t.ok('concernSession: チャンネル直下の気がかりをスレッドの会話に結ばない', todos.concernSession('b1', 'c1') === null);
-        t.ok('concernSession: ダイレクトメッセージの会話に結ぶ', todos.concernSession('b1', 'c9') === 's_dm');
       } finally { db.close(); }
     }
     {
@@ -87,9 +80,9 @@ export default async function (t) {
       const db = openRaw(dbPath(dir));
       try {
         const todos = todoTable(db);
-        const tp = threadPlan(db), cp = concernPlan(db);
-        t.ok('前の版の置き場も、開いて ToDo の表を使えば索引が足される（threadSessions・concernSession が索引で引く）',
-          tp.includes('session_fields_bot') && cp.includes('session_fields_bot'), `${tp} | ${cp}`);
+        const tp = threadPlan(db);
+        t.ok('前の版の置き場も、開いて ToDo の表を使えば索引が足される（threadSessions が索引で引く）',
+          tp.includes('session_fields_bot'), tp);
         t.ok('索引を足しても形式番号（user_version）は変えない', db.prepare('PRAGMA user_version').get().user_version === versionBefore);
         t.ok('前の版の置き場でも答えは同じ', JSON.stringify(todos.threadSessions('b1', 'p1')) === JSON.stringify(['s_a', 's_b']));
       } finally { db.close(); }

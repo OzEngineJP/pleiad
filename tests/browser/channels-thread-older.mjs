@@ -76,6 +76,26 @@ try {
   await page.evaluate(() => document.querySelector('#chThread .th-replies details.th-worklog > summary').click());
   await waitUntil(() => page.evaluate(() => document.querySelectorAll('#chThread .th-replies details.th-worklog[open] .bundle').length > 0), '開いた作業ログに束が出る', 10_000, 100);
   console.log('ok', last);
+
+  // 流れ: 返信の無い 1 行の投稿ばかりでも、縦に長い画面が埋まり、スクロールで前の投稿に届く
+  const short = await invoke('channels.create', { name: 'Short', members: [] });
+  for (let i = 1; i <= 40; i++) await invoke('channels.post', { channelId: short.id, text: `短い投稿 ${i}` });
+  const tall = await rig.browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'ja-JP' });
+  await tall.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(short.id));
+  await tall.locator('#chFeed .post').first().waitFor();
+  await tall.waitForFunction(() => { const log = document.querySelector('#chFeed .ch-log'); return log.scrollHeight > log.clientHeight; }, null, { timeout: 10_000 });
+  assert.ok(await tall.locator('#chFeed .post').count() < 20, '画面が埋まったら続きを読まない');
+
+  // ボードで開いてから［投稿］へ切り替えたときも、同じように画面が埋まる
+  await tall.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  const seg = tall.locator('#channelsView .top .ch-view-seg');
+  await seg.locator('[data-view=board]').click();
+  await tall.reload();
+  await tall.locator('.bd-host .bd-card').first().waitFor();
+  assert.equal(await tall.locator('#chFeed .post').count(), 0, 'ボードで開いたときは投稿を読まない');
+  await seg.locator('[data-view=posts]').click();
+  await tall.locator('#chFeed .post').first().waitFor();
+  await tall.waitForFunction(() => { const log = document.querySelector('#chFeed .ch-log'); return log.scrollHeight > log.clientHeight; }, null, { timeout: 10_000 });
 } finally {
   await rig.close();
 }

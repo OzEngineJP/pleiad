@@ -13,7 +13,7 @@ enforced_by:
 
 ## 決定
 
-チャンネルのスレッドにいる bot の会話は、ルーティンが立てても人が立てても同じに扱う。判定は `isChannelThreadConversation`（スレッドのみ）と `isThreadOrDmConversation`（DM も）の 2 つに置き、`kind === 'thread'` で分けない。予約（`brain.wakeAdd`）・bot の ToDo と「ほかのスレッド」の末尾の知らせ・心拍の流れの記録・ToDo の持ち主（bot とスレッド）・チャンネル削除で消す持ち主がこれを使う。形式 8 で、ルーティンのスレッドの会話ごとの ToDo を移した。
+チャンネルのスレッドにいる bot の会話は、ルーティンが立てても人が立てても同じに扱う。bot との DM のスレッドも同じ。判定は `isChannelThreadConversation` の 1 つに置き、`kind === 'thread'` で分けない。予約（`brain.wakeAdd`）・bot の ToDo と「ほかのスレッド」の末尾の知らせ・心拍の流れの記録・ToDo の持ち主（bot とスレッド）・チャンネル削除で消す持ち主がこれを使う。形式 8 で、ルーティンのスレッドの会話ごとの ToDo を移した。
 
 ## 理由
 

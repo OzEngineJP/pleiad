@@ -29,6 +29,10 @@ try {
   await waitUntil(async () => (await invoke('channels.read', { channelId: channel.id, threadId: root.id }))
     .posts.some(post => post.turn?.botId === bot.id && post.state === 'done'), 'bot reply');
 
+  const dmRoot = await invoke('channels.post', { channelId: bot.dmChannelId, text: 'usage bar test' });
+  await waitUntil(async () => (await invoke('channels.read', { channelId: bot.dmChannelId, threadId: dmRoot.id }))
+    .posts.some(post => post.turn?.botId === bot.id && post.state === 'done'), 'bot DM reply');
+
   const parent = await makeRoot(rig);
   const { taskId } = await delegateChild(rig, parent, { title: '使用量の確認', task: 'echo:確認しました' });
   await waitChildDone(rig, taskId);
@@ -80,10 +84,13 @@ try {
   await show(bot.dmChannelId);
   await page.locator('#chFeedPrompt').waitFor();
   await page.locator('#chDeck[data-deck="feed"]:not(.moving)').waitFor();
-  await verify('dm', 'chFeedUsageChip');
   assert.equal(await page.locator('#thUsageChip').isHidden(), true, 'The closed thread has no visible usage bar');
+  assert.equal(await page.locator('#chFeedUsageChip').isHidden(), true, 'The DM feed shows usage only inside a thread');
+  await show(bot.dmChannelId, dmRoot.id);
+  await page.locator(`#chThread [data-post-id="${dmRoot.id}"]`).waitFor();
+  await verify('dm', 'thUsageChip');
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Usage bar: chat, child modal, channel thread and DM');
+  console.log('Usage bar: chat, child modal, channel thread and DM thread');
 } finally {
   await rig?.close();
   await fs.rm(temp, { recursive: true, force: true });

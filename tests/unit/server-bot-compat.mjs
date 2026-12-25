@@ -57,8 +57,8 @@ export default async function (t) {
 
     // ---- bot の会話（DM）
     let before = (await turns()).length;
-    await call('channels.post', { channelId: owl.dmChannelId, text: 'hello compat bot' });
-    const dm = (await until(async () => { const b = await call('bots.get', { botId: owl.id }); return b.dmSessionId ? b : null; }, { label: 'DM の会話' })).dmSessionId;
+    const root = await call('channels.post', { channelId: owl.dmChannelId, text: 'hello compat bot' });
+    const dm = await until(async () => (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).threads[0]?.sessions?.[owl.id] ?? null, { label: 'DM の会話' });
     await until(async () => (await turnsAfter(before)).length > 0 && !(await c.cmd('running')).turns.some((x) => x.sessionId === dm), { label: 'DM のターン' });
     const dmTurn = (await turnsAfter(before)).at(-1);
     t.ok('bot の会話（DM）は公式ではなく接続先（URL・鍵・メインのモデル）で走る', onEndpoint(dmTurn), shown(dmTurn));
@@ -97,10 +97,10 @@ export default async function (t) {
     // ---- 接続先を消したら、どれも黙って公式へ戻さず止まる
     await c.cmd('compatEndpointDelete', { id });
     before = (await turns()).length;
-    await call('channels.post', { channelId: owl.dmChannelId, text: 'after delete' });
+    await call('channels.post', { channelId: owl.dmChannelId, threadId: root.id, text: 'after delete' });
     await sleep(1500);
     const afterDelete = await turnsAfter(before);
-    const failedPost = (await readChannel(owl.dmChannelId)).posts.filter((p) => p.state === 'failed').at(-1);
+    const failedPost = (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).posts.filter((p) => p.state === 'failed').at(-1);
     const refusal = failedPost?.failure ?? failedPost?.text ?? '';
     t.ok('接続先を消した bot の会話は、公式へ黙って戻さず送信を止め、選び直しを求める', afterDelete.length === 0 && failedPost?.author.kind === 'bot' && refusal.includes('削除されています'), `${afterDelete.length} turns / ${refusal}`);
     before = (await turns()).length;
@@ -112,7 +112,7 @@ export default async function (t) {
     const official = await call('bots.setAccount', { botId: owl.id, account: '', endpoint: '' });
     t.ok('bots.setAccount { endpoint: "" } で公式へ戻る', official.endpoint === '');
     before = (await turns()).length;
-    await call('channels.post', { channelId: owl.dmChannelId, text: 'back on official' });
+    await call('channels.post', { channelId: owl.dmChannelId, threadId: root.id, text: 'back on official' });
     await until(async () => (await turnsAfter(before)).length > 0 && !(await c.cmd('running')).turns.some((x) => x.sessionId === dm), { label: '公式のターン' });
     const officialTurn = (await turnsAfter(before)).at(-1);
     t.ok('公式へ戻した bot の会話は公式の provider で走る', officialTurn?.provider?.id === 'openai', shown(officialTurn));

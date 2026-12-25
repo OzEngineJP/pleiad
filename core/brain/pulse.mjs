@@ -294,7 +294,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   }
 
   /**
-   * 自分の最後の投稿（所属チャンネルと DM の流れ）と、その後に人・他の bot の返事があったか。
+   * 自分の最後の投稿（所属チャンネルと DM）と、その後に人・他の bot の返事があったか。
    * 場所は心拍の状態（lastPost）に持つので、前回より前のスレッドの投稿でも返事を確かめられる。返りの mark は次に覚える場所（消えていれば null）
    */
   async function lastPostOf(bot, { seen, state, readThread, channelNames }) {
@@ -305,15 +305,17 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     for (const p of dm) if (isOwnDone(p, bot.id)) found.push({ at: p.at, channelId: bot.dmChannelId, rootId: p.threadId ?? p.id, postId: p.id });
     const mark = found.sort((a, b) => b.at - a.at)[0];
     if (!mark) return { lastPost: null, mark: null };
-    const thread = await readThread(mark.rootId, mark.channelId);
-    const post = thread.find((p) => p.id === mark.postId);
-    if (!post || !isOwnDone(post, bot.id)) return { lastPost: null, mark: null };
     const inDm = mark.channelId === bot.dmChannelId;
-    const reply = [...thread, ...(inDm ? dm : [])].filter((p) => p.at > post.at && fromOthers(p, bot.id)).sort((a, b) => a.at - b.at)[0];
+    const posts = inDm ? dm : await readThread(mark.rootId, mark.channelId);
+    const post = posts.find((p) => p.id === mark.postId);
+    if (!post || !isOwnDone(post, bot.id)) return { lastPost: null, mark: null };
+    const rootId = post.threadId ?? post.id;
+    // DM のほかのスレッドへの投稿は、この投稿への返事に数えない
+    const reply = posts.filter((p) => (p.threadId ?? p.id) === rootId && p.at > post.at && fromOthers(p, bot.id)).sort((a, b) => a.at - b.at)[0];
     const name = inDm ? 'DM' : `#${channelNames.get(mark.channelId) ?? mark.channelId}`;
     return {
-      lastPost: { at: post.at, where: mark.rootId !== post.id ? `${name} > ${mark.rootId}` : name, text: post.text, repliedAt: reply?.at ?? null, taint: post.taint ?? null },
-      mark: { at: post.at, channelId: mark.channelId, rootId: mark.rootId, postId: post.id },
+      lastPost: { at: post.at, where: rootId !== post.id ? `${name} > ${rootId}` : name, text: post.text, repliedAt: reply?.at ?? null, taint: post.taint ?? null },
+      mark: { at: post.at, channelId: mark.channelId, rootId, postId: post.id },
     };
   }
 
@@ -367,12 +369,12 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const events = seen.filter((e) => e.authorKind !== 'self');
     const allLoops = openLoops(bot.id);
     const pages = new Map();
-    // スレッドの投稿（根と返信）。threadId が無ければ、チャンネルの流れ（DM への引き継ぎの場所・DM の最近の投稿）
+    // スレッドの投稿（根と返信）。threadId が無ければ、そのチャンネルの全部の投稿（DM への引き継ぎの場所・DM の最近の投稿）
     const readThread = async (threadId, channelId) => {
       if (!threadId) {
         if (!channelId) return [];
         const key = `channel:${channelId}`;
-        if (!pages.has(key)) pages.set(key, (await channels.read({ channelId, limit: SCAN_LIMIT }).catch(() => null))?.posts ?? []);
+        if (!pages.has(key)) pages.set(key, await channels.callHistory(channelId).catch(() => []));
         return pages.get(key);
       }
       if (!pages.has(threadId)) {
@@ -530,7 +532,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const previous = state.loopHandoffs ?? {};
     const skip = (reason, loop) => brain.append(bot.id, { kind: 'quiet', taint,
       meta: { reason, ...(loop ? { loop: loop.id } : {}), ...(where ? { where } : {}), workNotesVersion: WORK_NOTES_VERSION } });
-    // 同じ気がかりは、同じ場所（スレッド。DM への引き継ぎなら DM の流れ）で投稿や委譲が動くまで引き継ぎ直さない
+    // 同じ気がかりは、同じ場所（スレッド。DM への引き継ぎなら DM の全体）で投稿や委譲が動くまで引き継ぎ直さない
     for (const loop of triggering) {
       const last = Object.hasOwn(previous, loop.id) ? previous[loop.id] : null;
       const threadId = concernThread(loop) ?? last?.threadId ?? where;

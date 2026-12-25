@@ -276,13 +276,13 @@ async function controllerTests(t) {
   const rejected = await act('start', { hostId: 'otherzzzzzzzzzzzzzzzzzzzzz', room });
   t.ok('旧版は更新案内だけで入室しない', !old.available && old.message && !old.rooms.length
     && rejected.errorCode === 'CALL_UPDATE_REQUIRED' && other.sent.at(-1).op === 'call.rooms' && local.gum.length === 2);
-  const dm = { kind: 'dm', channelId: 'dm-1' };
+  const dm = { kind: 'channel', channelId: 'dm-1' };
   local.handlers.set('call.join', () => ({ ...responses['call.join'], room: dm,
-    chat: { channelId: dm.channelId, threadId: null }, peers: [] }));
+    chat: { ...responses['call.join'].chat, channelId: dm.channelId }, peers: [] }));
   const startedDm = await act('start', { hostId, room: dm });
   const dmArgs = local.sent.filter(s => s.op === 'call.join').at(-1).args;
   t.ok('ダイレクトメッセージの開始には通話回を指定しない',
-    startedDm.ok && dmArgs.room.kind === 'dm' && dmArgs.intent === 'start' && !('callId' in dmArgs));
+    startedDm.ok && dmArgs.room.channelId === dm.channelId && dmArgs.intent === 'start' && !('callId' in dmArgs));
   const previousWindow = globalThis.window;
   const remote = { hostId, shell: 'mobile', call: 1 };
   try {
