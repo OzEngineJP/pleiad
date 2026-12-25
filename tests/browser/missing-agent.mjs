@@ -227,9 +227,9 @@ const recheckButton = page => page.locator('#noAgent').getByRole('button', { nam
 
 try {
   browser = await chromium.launch({ executablePath: chromiumPath() });
-  const scenes = [];
+  const startup = [], notice = [], recheck = [];
 
-  scenes.push(['起動時に 0 個: 歯車で設定へ・戻ると案内が戻る・SDK だけ先に済ませてからログインすると選べて自動で閉じる', async () => {
+  startup.push(['起動時に 0 個: 歯車で設定へ・戻ると案内が戻る・SDK だけ先に済ませてからログインすると選べて自動で閉じる', async () => {
     const s = await scene({ login: false });
     const { page } = s;
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
@@ -275,7 +275,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['初回案内を Esc と右上の×で閉じる', async () => {
+  startup.push(['初回案内を Esc と右上の×で閉じる', async () => {
     for (const done of [false, true]) {
       const { page } = await scene({ done });
       const dialog = page.locator('#onboardingDialog');
@@ -290,7 +290,7 @@ try {
     }
   }]);
 
-  scenes.push(['初回案内をクラウドのホストでは出さない', async () => {
+  startup.push(['初回案内をクラウドのホストでは出さない', async () => {
     const { page, dataDir, errors } = await scene({
       done: false, env: { PLEIAD_KIND: 'cloud' },
       init: () => localStorage.setItem('pleiad-theme', 'light'),
@@ -303,15 +303,15 @@ try {
     if (process.env.CLOUD_ONBOARDING_SHOT) await page.screenshot({ path: process.env.CLOUD_ONBOARDING_SHOT });
   }]);
 
-  scenes.push(['確かめられない（未確認）だけのときは案内を出さない', async () => {
+  startup.push(['確かめられない（未確認）だけのときは案内を出さない', async () => {
     const s = await scene({ login: false, backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-unconfirmed')) } });
     await settled(s.page);
-    await nextRecheck(s.page).catch(() => {});
+    // 案内も一覧も出ないときは自動再確認が走らない。起動時の判定結果を確かめる。
     check(!(await dialogOpen(s.page)), '未確認が混ざる間は案内を出さない');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['使っている途中で 0 個: 会話の中の一覧・送信ボタンだけ無効・直ると送れる', async () => {
+  notice.push(['使っている途中で 0 個: 会話の中の一覧・送信ボタンだけ無効・直ると送れる', async () => {
     const s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -341,7 +341,7 @@ try {
   }]);
 
   for (const reduced of [false, true]) {
-    scenes.push([`消えるまでの時間（${reduced ? '動きを減らす設定: 待たずに消える' : '通常: 900ms 見せて 240ms で薄れる'}）: 会話の中の一覧・出し直しの窓`, async () => {
+    notice.push([`消えるまでの時間（${reduced ? '動きを減らす設定: 待たずに消える' : '通常: 900ms 見せて 240ms で薄れる'}）: 会話の中の一覧・出し直しの窓`, async () => {
       const s = await scene({ login: true, sdk: 'local', backends: 'claude' });
       const { page } = s;
       if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -393,12 +393,12 @@ try {
     }]);
   }
 
-  scenes.push(['送れなかった行: 原因を出し、直して再送すると送れる', async () => {
+  notice.push(['送れなかった行: 原因を出し、直して再送すると送れる', async () => {
     // 画面が「使える」と思っている間に SDK が消え、送ると失敗する。失敗の行で状態を読み直し、SDK の行から取り直して（偽の置き場に戻す）再送する
     const s = await scene({ login: true, sdk: 'download', backends: 'claude', seed: true });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
-    await page.waitForTimeout(1800);
+    await settled(page);
     check(!(await dialogOpen(page)) && !(await listShown(page)), '使えるうちは案内も一覧も出ない');
     unseedSdk(s.dataDir);
     await page.click('#prompt');
@@ -422,11 +422,11 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['発言のある会話には一覧を出さず、送れなかった行で知らせる（空の会話へ戻ると一覧が出る）', async () => {
+  notice.push(['発言のある会話には一覧を出さず、送れなかった行で知らせる（空の会話へ戻ると一覧が出る）', async () => {
     const s = await scene({ login: true, sdk: 'download', backends: 'claude', seed: true });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
-    await page.waitForTimeout(1800);
+    await settled(page);
     unseedSdk(s.dataDir);
     await page.click('#prompt');
     await page.keyboard.type('二重に出ない確かめ');
@@ -441,7 +441,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['送れなかった行: ログインし直して［再送する］を押すと、同じ発言が送られる', async () => {
+  notice.push(['送れなかった行: ログインし直して［再送する］を押すと、同じ発言が送られる', async () => {
     const s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -468,7 +468,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['行の形: 期限切れ・リモートの窓・SDK を取り直している間', async () => {
+  startup.push(['行の形: 期限切れ・リモートの窓・SDK を取り直している間', async () => {
     const s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -499,7 +499,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['起動しただけでは失敗の札を出さない（使えるものが 0 個でも 1 つ以上でも。覚えが無いときも）', async () => {
+  startup.push(['起動しただけでは失敗の札を出さない（使えるものが 0 個でも 1 つ以上でも。覚えが無いときも）', async () => {
     for (const [label, opts] of [['0 個', { login: false, backends: 'claude,codex' }], ['1 個', { login: true, sdk: 'local', backends: 'claude,codex' }], ['初回・0 個・3 つ有効', { done: false, login: false, backends: 'claude,codex,antigravity' }], ['初回・1 個・3 つ有効', { done: false, login: true, sdk: 'local', backends: 'claude,codex,antigravity' }]]) {
       const s = await scene(opts);
       await s.page.waitForTimeout(4500);
@@ -509,7 +509,7 @@ try {
     }
   }]);
 
-  scenes.push(['行の左端: 初回・出し直し・設定・会話の中の一覧・送れなかった行で、名前と下の行の左端が同じ', async () => {
+  startup.push(['行の左端: 初回・出し直し・設定・会話の中の一覧・送れなかった行で、名前と下の行の左端が同じ', async () => {
     // 初回
     let s = await scene({ done: false, login: false, backends: 'claude,codex' });
     await s.page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
@@ -550,7 +550,7 @@ try {
     checkEdges(await leftEdges(s.page, '.outbox-fix'), '送れなかった行');
   }]);
 
-  scenes.push(['ログインの途中: 2 秒ごとの確かめ直しで「待っている」が戻らない（URL の欄・［やめる］が残り、二重に始められない）', async () => {
+  recheck.push(['ログインの途中: 2 秒ごとの確かめ直しで「待っている」が戻らない（URL の欄・［やめる］が残り、二重に始められない）', async () => {
     // ログインは agy acp の authenticate がブラウザーの完了を待つ間、pending が続く
     const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: {
       PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-login'), 'fake-agy.mjs'),
@@ -581,7 +581,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['ログインの途中: ［やめる］で待ちが外れて「ログイン」に戻り、確かめ直しの後も戻ったまま', async () => {
+  recheck.push(['ログインの途中: ［やめる］で待ちが外れて「ログイン」に戻り、確かめ直しの後も戻ったまま', async () => {
     const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: {
       PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-cancel'), 'fake-agy.mjs'),
       FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_AUTH_FILE: path.join(scratch, 'agy-cancel-auth'), FAKE_AGY_AUTH_HOLD_MS: '30000',
@@ -607,7 +607,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['ログイン済みで別のログインが進んでいる間: 使える（窓・一覧・送信の無効が出ない）・行は「待っている」と［やめる］のまま', async () => {
+  recheck.push(['ログイン済みで別のログインが進んでいる間: 使える（窓・一覧・送信の無効が出ない）・行は「待っている」と［やめる］のまま', async () => {
     // サーバーの返事に「別のログインが進んでいる」を重ねる（アカウントの追加・入り直しの途中の形）
     const s = await scene({ login: true, sdk: 'local', backends: 'claude', init: () => {
       const Orig = window.WebSocket;
@@ -638,7 +638,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['bot のページのエージェント欄: 使えないエージェントは選べず、状態が出る・使えるものは選べる（作る 3 段とルーティン作成にはエージェント欄が無い）', async () => {
+  notice.push(['bot のページのエージェント欄: 使えないエージェントは選べず、状態が出る・使えるものは選べる（作る 3 段とルーティン作成にはエージェント欄が無い）', async () => {
     // Claude は使える。Codex は未インストール、Antigravity は未ログイン
     const s = await scene({ login: true, sdk: 'local', backends: 'claude,codex,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-bot')) } });
     const { page } = s;
@@ -694,7 +694,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['SDK の取得に本当に失敗したとき（つながらない）: 理由が出る・末尾が「:」で終わらない・操作が右端の列にそろう', async () => {
+  startup.push(['SDK の取得に本当に失敗したとき（つながらない）: 理由が出る・末尾が「:」で終わらない・操作が右端の列にそろう', async () => {
     const s = await scene({ login: true, sdk: 'download', backends: 'claude', env: { PLEIAD_CLAUDE_SDK_REGISTRY: 'http://127.0.0.1:9/' } });
     const { page } = s;
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
@@ -722,7 +722,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['未インストールの行: ［コピー］で入れ方のコマンドがクリップボードに入る・公式の 1 行が無いエージェントはコマンドの欄を出さない', async () => {
+  startup.push(['未インストールの行: ［コピー］で入れ方のコマンドがクリップボードに入る・公式の 1 行が無いエージェントはコマンドの欄を出さない', async () => {
     const s = await scene({ login: false, backends: 'claude,codex,antigravity', env: { PLEIAD_CLAUDE_BIN: MISSING } });
     const { page } = s;
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);   // 試験のブラウザーの中だけ
@@ -749,7 +749,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['初回の窓: 確かめたが確かめられない 1 つだけの人は、その行を選べて［会話を始める］で進める', async () => {
+  startup.push(['初回の窓: 確かめたが確かめられない 1 つだけの人は、その行を選べて［会話を始める］で進める', async () => {
     // Antigravity だけ。CLI は起動するが理由の分からない失敗で落ちる（未ログインとは断定できない）
     const dir = path.join(scratch, 'agy-flaky');
     fs.mkdirSync(dir, { recursive: true });
@@ -772,25 +772,46 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['0 個でも、窓も一覧も理由を見せていないとき（「たぶん」が混ざる）は、会話を作れなかった知らせを出す', async () => {
+  notice.push(['0 個でも、窓も一覧も理由を見せていないとき（「たぶん」が混ざる）は、会話を作れなかった知らせを出す', async () => {
     // Claude は未ログイン（使えない）、Antigravity は確かめられない（たぶん）。窓も一覧も出ないので、札が唯一の知らせになる。
     // 会話を作る呼び出しは、サーバーが断る（知らないエージェントの指定に差し替える）
-    const s = await scene({ login: false, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-maybe')) } });
+    const s = await scene({ login: false, sdk: 'local', backends: 'claude,antigravity',
+      env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-maybe')) },
+      init: () => {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (m) {
+          if (typeof m !== 'string') return send.call(this, m);
+          const o = JSON.parse(m);
+          if (o.command === 'watchSession' && o.args?.checkEmpty) {
+            const opened = ({ data }) => {
+              if (typeof data !== 'string') return;
+              const reply = JSON.parse(data);
+              if (reply.kind !== 'response' || reply.id !== o.id) return;
+              this.removeEventListener('message', opened);
+              window.__openedEmpty = reply.result?.empty === true;
+            };
+            this.addEventListener('message', opened);
+          }
+          if (o.command === 'newSession' && window.__openedEmpty) {
+            return send.call(this, JSON.stringify({ ...o, args: { ...o.args, backend: 'no-such-agent' } }));
+          }
+          return send.call(this, m);
+        };
+      },
+    });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
+    // 起動時の会話を開く途中に押すと、その作成に合流して次の作成要求が出ない。
+    await page.waitForFunction(() => window.__openedEmpty, null, { timeout: 15_000 });
     check(!(await dialogOpen(page)) && !(await listShown(page)), '窓も一覧も出ていない');
-    await page.evaluate(() => {
-      const send = WebSocket.prototype.send;
-      WebSocket.prototype.send = function (m) { try { const o = JSON.parse(m); if (o.command === 'newSession') return send.call(this, JSON.stringify({ ...o, args: { ...o.args, backend: 'no-such-agent' } })); } catch { /* 文字でない */ } return send.call(this, m); };
-    });
     await page.click('#prompt');
     await page.keyboard.press('Control+Shift+O');   // 新しい会話（ページの中のショートカット）
     await page.waitForFunction(() => { const b = document.getElementById('sideUndo'); return b && !b.hidden && /操作できませんでした/.test(b.textContent); }, null, { timeout: 15_000 });
     check(true, '会話を作れなかった知らせの札が出る');
   }]);
 
-  scenes.push(['裏の確かめ直し: 使えると分かっているエージェントの CLI は起こさない・ほかの設定のページでは走らない・使えるようになったのは 5 秒以内に見つける', async () => {
+  recheck.push(['裏の確かめ直し: 使えると分かっているエージェントの CLI は起こさない・ほかの設定のページでは走らない・使えるようになったのは 5 秒以内に見つける', async () => {
     const count = path.join(scratch, 'count.log');
     const read = () => (fs.existsSync(count) ? fs.readFileSync(count, 'utf8').split('\n').filter(l => l.startsWith('auth')).length : 0);
     // ログイン済みの Claude（使える）だけ。エージェントの設定のページを開いて 10 秒おく
@@ -829,7 +850,7 @@ try {
     check(took <= 5000, 'ログインしたのを 5 秒以内に見つける', took);
   }]);
 
-  scenes.push(['リモートの窓（ホストにつないだ側）: 初回案内を出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
+  notice.push(['リモートの窓（ホストにつないだ側）: 初回案内を出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
     const s = await scene({ login: false, sdk: 'local', backends: 'claude', init: () => { window.plyRemote = { shell: 'desktop', hostId: 'abcdef012345', hostName: 'dev-host' }; } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -845,7 +866,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['案内が出ている間も、窓（ページ）は閉じられる（アプリの終了を止めない）', async () => {
+  notice.push(['案内が出ている間も、窓（ページ）は閉じられる（アプリの終了を止めない）', async () => {
     // デスクトップ版の終了（閉じる・メニュー・トレイ・Alt+F4）は main プロセスの close / before-quit が受け持ち、ページの中身に聞かない（desktop/main.cjs）。
     // ページ側は、終了の確認（beforeunload）を持たず、モーダルが窓を閉じるのを止めないことだけを確かめる
     const s = await scene({ done: false, login: false, backends: 'claude,codex' });
@@ -859,7 +880,7 @@ try {
     check(await Promise.race([closed, new Promise(res => setTimeout(() => res(false), 5000))]), '窓が出たままでもページは閉じる');
   }]);
 
-  scenes.push(['窓が開いている間は、会話の中の一覧（#noAgent）を重ねない: 初回の窓・出し直しの窓（開いた直後も、確かめ直しが 1 巡した後も）', async () => {
+  notice.push(['窓が開いている間は、会話の中の一覧（#noAgent）を重ねない: 初回の窓・出し直しの窓（開いた直後も、確かめ直しが 1 巡した後も）', async () => {
     for (const [label, done] of [['初回の窓', false], ['出し直しの窓', true]]) {
       const s = await scene({ done });
       await settled(s.page);
@@ -874,10 +895,15 @@ try {
     }
   }]);
 
+  // CI は場面のまとまりごとに流し直す。直接起動したときは全場面を対象にする。
+  const groups = { startup, notice, recheck };
+  const group = process.env.MISSING_AGENT_GROUP;
+  const scenes = group ? groups[group] : Object.values(groups).flat();
   const only = process.env.MISSING_AGENT_ONLY;
+  const selected = only ? scenes.filter(([name]) => name.includes(only)) : scenes;
+  if (!selected.length) throw new Error("指定に一致する場面がありません。MISSING_AGENT_ONLY=" + only);
   let failed = 0;
-  for (const [name, fn] of scenes) {
-    if (only && !name.includes(only)) continue;
+  for (const [name, fn] of selected) {
     for (let rep = 0; rep < (Number(process.env.MISSING_AGENT_REPEAT) || 1); rep++) {
       try { await fn(); console.log(`ok: ${name}`); } catch (e) {
         failed++;
