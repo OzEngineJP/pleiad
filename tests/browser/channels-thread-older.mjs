@@ -85,6 +85,17 @@ try {
   await tall.locator('#chFeed .post').first().waitFor();
   await tall.waitForFunction(() => { const log = document.querySelector('#chFeed .ch-log'); return log.scrollHeight > log.clientHeight; }, null, { timeout: 10_000 });
   assert.ok(await tall.locator('#chFeed .post').count() < 20, '画面が埋まったら続きを読まない');
+
+  // ボードで開いてから［投稿］へ切り替えたときも、同じように画面が埋まる
+  await tall.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  const seg = tall.locator('#channelsView .top .ch-view-seg');
+  await seg.locator('[data-view=board]').click();
+  await tall.reload();
+  await tall.locator('.bd-host .bd-card').first().waitFor();
+  assert.equal(await tall.locator('#chFeed .post').count(), 0, 'ボードで開いたときは投稿を読まない');
+  await seg.locator('[data-view=posts]').click();
+  await tall.locator('#chFeed .post').first().waitFor();
+  await tall.waitForFunction(() => { const log = document.querySelector('#chFeed .ch-log'); return log.scrollHeight > log.clientHeight; }, null, { timeout: 10_000 });
 } finally {
   await rig.close();
 }

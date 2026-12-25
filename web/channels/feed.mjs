@@ -414,14 +414,7 @@ export function createFeed(host) {
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();   // 直しかけの下書き（その場の編集）を、投稿が並んでから戻す
       if (!around) toBottom();
-      // 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める）
-      const fill = () => requestAnimationFrame(async () => {
-        if (seq !== S.seq || board || !log.clientHeight || log.scrollHeight > log.clientHeight) return;
-        const from = S.nextBefore;
-        await loadOlder(false, 2);
-        if (S.nextBefore !== from) fill();
-      });
-      fill();
+      fillLog(seq);
       markRead();
     } catch (err) {
       if (seq !== S.seq) return;
@@ -429,6 +422,13 @@ export function createFeed(host) {
         retryLabel: t('channels:feed.retry'), retry: () => load(id) } });
     }
   }
+  /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
+  const fillLog = (seq) => requestAnimationFrame(async () => {
+    if (seq !== S.seq || boardOn() || !log.clientHeight || log.scrollHeight > log.clientHeight) return;
+    const from = S.nextBefore;
+    await loadOlder(false, 2);
+    if (S.nextBefore !== from) fillLog(seq);
+  });
   /** 読んだ最初の頁を流れに入れる */
   function takeFeed(page) {
     S.rows = new Map((page.rows ?? []).map(r => [r.threadId, r]));
@@ -460,6 +460,7 @@ export function createFeed(host) {
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();
       toBottom();
+      fillLog(seq);
       markRead();
     } catch (err) {
       if (seq !== S.seq) return;
