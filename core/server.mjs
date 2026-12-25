@@ -57,6 +57,7 @@ import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
 import { UPDATE_BLOCKER_REASONS, waitingCardKind, assertWaitingCardKind, waitBlocksUpdate, waitCountsAsWork, waitAttachesToTurn } from './update-blockers.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
+import { pruneSchemaBackups } from './schema-migration.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { buildCompletionNotice } from './task-notice-events.mjs';
@@ -17187,6 +17188,11 @@ chromeRelay?.setPagePorts({ main: server.address().port });
 void startPageListeners();
 // 前の版が可視化を内蔵ブラウザーで開くために書いた写し（visualization-snapshots/。で無くした）を消す。待たない・失敗しても続ける
 void fs.rm(path.join(store.dataDir, "visualization-snapshots"), { recursive: true, force: true }).catch(() => {});
+// 更新前の控え（backup-schema*）は最新の 1 つだけ残す。この起動で形を変換したなら何も消さない（core/schema-migration.mjs）。待たない・失敗しても続ける
+void pruneSchemaBackups(store.dataDir).then(({ removed, failed }) => {
+  if (removed.length) console.log(`  古い更新前の控えを消した: ${removed.join(', ')}`);
+  for (const { name, error } of failed) console.error(`  更新前の控え ${name} を消せませんでした:`, String(error?.message ?? error));
+}).catch(error => console.error('  更新前の控えの片付けに失敗:', String(error?.message ?? error)));
 // 登録しておいた付け直すターンの口を開き直し、記録を流して締める（待たない。ターンが終わるまで続く）
 // 付け直した口を戻し終えたら（失敗・あきらめも含む）、起動の途中で保留した MCP の呼び出しを通す（mcpGate）
 const connectionsSettled = [];
