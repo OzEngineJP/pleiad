@@ -63,25 +63,47 @@ async function selection(t) {
   const rows = [[10, 1, 10, 2100], [12, 1, 10, 2200], [13, 1, 10, 5000], [14, 1, 10, 800], [20, 1, 20, 4000]]
     .map(([pid, ppid, pgid, winpid]) => ({ pid, ppid, pgid, winpid }));
   const killed = [];
+  const events = [];
+  const gone = new Set();   // 自然に終わった pid（開いたハンドルは残っている）
   let opened = 0, closed = 0, lists = 0;
   const api = {
     // 2 回目の一覧には、落とす直前に起きた子が増えている
     list: () => (++lists === 1 ? table : [...table, { pid: 2400, ppid: 2100 }]),
     open: (pid) => {
+      events.push(`open ${pid}`);
       if (created[pid] === undefined) return null;
       opened++;
-      return { createdAt: BigInt(created[pid]), kill: () => { killed.push(pid); return true; }, close: () => { closed++; } };
+      return {
+        createdAt: BigInt(created[pid]), exited: () => gone.has(pid),
+        kill: () => { if (gone.has(pid)) return false; killed.push(pid); return true; }, close: () => { closed++; },
+      };
     },
   };
   const self = { pid: 1000, ppid: 900 };
-  const ok = await killShellTree({ rootPid: 2000, readPs: async () => rows, api, self });
-  t.ok('根・子・親が先に終わった MSYS の処理・その子・落とす直前に起きた子を、親から先に落とす', ok === true && killed.join() === '2000,2100,2200,2300,2400', killed.join());
+  const readPs = async () => { events.push('ps'); return rows; };
+  // 根（2000）を起こしたと分かった時刻は、根の作成時刻（100）以後
+  const stop = (extra = {}) => {
+    killed.length = 0; events.length = 0; gone.clear(); lists = 0;
+    return killShellTree({ rootPid: 2000, spawnedAt: 100n, readPs, api, self, ...extra });
+  };
+  const all = '2000,2100,2200,2300,2400';
+  const ok = await stop();
+  t.ok('根・子・親が先に終わった MSYS の処理・その子・落とす直前に起きた子を、親から先に落とす', ok === 'killed' && killed.join() === all, `${ok} ${killed.join()}`);
   t.ok('親より古いもの・根より古いもの・無関係なグループ・自分と祖先は残し、開いたものは全部閉じる', opened === closed && ![3000, 4000, 5000, 800, 900, 1000].some((pid) => killed.includes(pid)), JSON.stringify({ opened, closed, killed }));
-  killed.length = 0;
-  t.ok('MSYS の一覧が読めなければ、何も落とさず false', await killShellTree({ rootPid: 2000, readPs: async () => null, api, self }) === false && killed.length === 0);
-  t.ok('koffi が使えなければ false', await killShellTree({ rootPid: 2000, readPs: async () => rows, api: null, self }) === false);
+  t.ok('根は、MSYS の一覧を読むより先に開く', events[0] === 'open 2000' && events[1] === 'ps', events.slice(0, 3).join());
+  const reused = await stop({ spawnedAt: 99n });
+  t.ok('根の作成時刻が起こした時刻より後（PID の使い回し）なら、誰も落とさない', reused === 'gone' && killed.length === 0 && opened === closed, `${reused} ${killed.join()}`);
+  const missing = await stop({ rootPid: 7777 });
+  t.ok('根がもう無ければ、誰も落とさない', missing === 'gone' && killed.length === 0, `${missing} ${killed.join()}`);
+  const unread = await stop({ readPs: async () => null });
+  t.ok('MSYS の一覧が読めなければ、何も落とさず taskkill に戻す', unread === 'unavailable' && killed.length === 0 && opened === closed, `${unread} ${killed.join()}`);
+  const noKoffi = await stop({ api: null });
+  t.ok('koffi が使えなければ taskkill に戻す', noKoffi === 'unavailable', noKoffi);
+  const exitedMidway = await stop({ readPs: async () => { gone.add(2000); return rows; } });
+  t.ok('途中で根が自然に終わっても、子はたどって落とし、taskkill には戻さない', exitedMidway === 'gone' && killed.join() === '2100,2200,2300,2400', `${exitedMidway} ${killed.join()}`);
+  const exitedUnread = await stop({ readPs: async () => { gone.add(2000); return null; } });
+  t.ok('根が終わっていれば、一覧が読めなくても taskkill に戻さない', exitedUnread === 'gone' && killed.length === 0, exitedUnread);
   t.ok('koffi が読めなければ口は作らない', createWinProcesses({ load: () => { throw new Error('no koffi'); }, platform: 'win32', arch: 'x64' }) === null);
-  t.ok('根を開けなければ false', await killShellTree({ rootPid: 7777, readPs: async () => rows, api, self }) === false && killed.length === 0);
   const parsed = parseMsysPs('      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n    23555       1   23553      74840  ?        197609 11:00:00 /usr/bin/sleep\nS   23556   23553   23553      74841  ?        197609 11:00:00 /usr/bin/cat\n');
   t.ok('ps の出力（行頭の状態の文字あり・なし）を読み、違う出力は読めなかったことにする',
     parsed?.length === 2 && parsed[1].pid === 23556 && parsed[1].winpid === 74841 && parseMsysPs('bad output') === null, JSON.stringify(parsed));
@@ -163,10 +185,36 @@ export default async function (t) {
     bystanderStop.abort();
     await bystander;
 
+    // taskkill に戻すかどうかを、起こした子で確かめる（子は 8 秒で自然に終わる。それより早く返れば taskkill が走った）
+    const viaRun = async (createdAt, readPs) => {
+      const seen = { spawnedAt: null, killed: 0 };
+      const api = {
+        list: async () => [],
+        open: () => ({ createdAt, exited: () => false, kill: () => { seen.killed++; return true; }, close: () => {} }),
+      };
+      const result = await run(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], {
+        killTree: true, timeoutMs: 800,
+        treeKill: { now: () => 100n, kill: (rootPid, spawnedAt) => { seen.spawnedAt = spawnedAt; return killShellTree({ rootPid, spawnedAt, readPs, api }); } },
+      });
+      return { ...seen, spawnedAt: String(seen.spawnedAt), durationMs: result.durationMs };
+    };
+    const [otherProcess, unreadable] = await Promise.all([viaRun(101n, async () => []), viaRun(100n, async () => null)]);
+    t.ok('根が別のプロセスなら、taskkill にも戻さない', otherProcess.spawnedAt === '100' && otherProcess.killed === 0 && otherProcess.durationMs > 6000, JSON.stringify(otherProcess));
+    t.ok('一覧が読めなければ、今までどおり taskkill に戻す', unreadable.killed === 0 && unreadable.durationMs < 6000, JSON.stringify(unreadable));
+
+    const fallbackMarker = marker();
     const fallbackStop = new AbortController();
-    setTimeout(() => fallbackStop.abort(), 1200);
-    const fallback = await run(bash, ['-c', `sleep ${marker()}`], { killTree: true, treeKill: async () => false, signal: fallbackStop.signal, killedCloseGraceMs: 500, timeoutMs: 20_000 });
-    t.ok('辿る停止が使えなければ、今までの taskkill で止める', fallback.stopped && fallback.durationMs < 10_000, JSON.stringify(fallback));
+    const falling = run(bash, ['-c', `sleep ${fallbackMarker}`], {
+      killTree: true, treeKill: { now: () => null, kill: async () => 'unavailable' }, signal: fallbackStop.signal, killedCloseGraceMs: 500, timeoutMs: 60_000,
+    });
+    let spawned = [];
+    for (let i = 0; i < 20 && !spawned.length; i++) { await sleep(200); spawned = findSleepPids(fallbackMarker); }
+    fallbackStop.abort();
+    const fallback = await falling;
+    await sleep(700);
+    const fallbackLeft = findSleepPids(fallbackMarker);
+    t.ok('辿る停止が使えなければ、今までの taskkill で sleep まで止まる', spawned.length === 1 && fallback.stopped && fallbackLeft.length === 0,
+      JSON.stringify({ spawned, left: fallbackLeft, result: fallback }));
 
     // 普通に終わったシェルが残した裏プロセスは止めない。起こしたホストの node が終わった後も残る
     const hostScript = path.join(dir, 'host.mjs');

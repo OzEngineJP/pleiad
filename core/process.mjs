@@ -98,7 +98,8 @@ export function pidIsGone(pid) {
  *   stuck は、止めても killDeadlineMs の間に子が終わらなかった（I/O 待ちで kill が効かない）。待たずに戻り、onLeftover({ pid, ended, command, cwd }) を 1 回呼ぶ。
  *     ended は、その子が本当に終わったときに解ける Promise（呼び出し側が「まだ生きている子」を数えるのに使う）。killDeadlineMs が 0 なら使わない（今までどおり close まで待つ）
  *   killWith(child) は、止める操作の差し込み口（試験が「kill を無視する子」を作るため。ふだんは渡さない）
- *   treeKill(pid) は、Windows の木ごとの停止を taskkill の代わりに行う口（Promise<boolean>。false なら taskkill に戻す）。終わるまで結果を返さない
+ *   treeKill は、Windows の木ごとの停止を taskkill の代わりに行う口（core/win-shell-kill.mjs の shellTreeKill）。子が起きた時点で now() を取り、
+ *     止めるときに kill(pid, その時刻) を呼ぶ。'unavailable' なら taskkill に戻す。'gone'（子はもう居ない）では何もしない。終わるまで結果を返さない
  *   onOutput(stream, piece) は、上限（maxOutputChars。文字数。runHostShell の OUTPUT_LIMIT と同じ数え方）に収まった分だけ呼ぶ
  */
 export function run(command, args = [], {
@@ -116,7 +117,7 @@ export function run(command, args = [], {
     let timeoutSkipped = false;
     let child = null, exited = null, closeTimer = null, timer = null, deadlineTimer = null;
     let onAbort = () => {};
-    let treeKilling = null;
+    let treeKilling = null, spawnedAt = null;
     const finish = (result) => {
       if (done) return;
       done = true;
@@ -156,9 +157,9 @@ export function run(command, args = [], {
       if (!killTree) { try { child.kill('SIGKILL'); } catch { /* 既に終わっている */ } return; }
       // taskkill は待たない（同期版だとサーバー全体が止まる。止まらないプロセスを相手にすると長く掛かる）。終わりは exit / close で見る
       if (process.platform === 'win32') {
-        // treeKill（Git Bash。core/win-shell-kill.mjs）が落とせなければ taskkill に戻す
+        // treeKill（Git Bash）が使えなかったときだけ taskkill に戻す。子がもう居ないときは戻さない（同じ PID が別のプロセスのことがある）
         if (!treeKill) taskkill();
-        else treeKilling ??= treeKill(child.pid).catch(() => false).then((killed) => { if (!killed && !exited) taskkill(); });
+        else treeKilling ??= treeKill.kill(child.pid, spawnedAt).catch(() => 'unavailable').then((outcome) => { if (outcome === 'unavailable' && !exited) taskkill(); });
       }
       else { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* 既に終わっている */ } } }
     };
@@ -196,9 +197,10 @@ export function run(command, args = [], {
       if (offloaded) {
         // killUnder が、まだ待ち行列にある起動は待たずに取り消せるように、取り消しも渡す
         trackPending(cwd, child.started, () => child.cancelQueued());
-        child.once('spawn', () => trackChild(child, cwd));
+        child.once('spawn', () => { spawnedAt = treeKill?.now() ?? null; trackChild(child, cwd); });
       } else {
         child = spawn(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell });
+        spawnedAt = treeKill?.now() ?? null;
         trackChild(child, cwd);
       }
     } catch (error) { finish({ startError: String(error?.message ?? error) }); return; }

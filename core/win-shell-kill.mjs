@@ -5,6 +5,7 @@
 // Job Object は使わない（子を Job に入れると、ホストの終了で裏に残したプロセスまで消え、CREATE_BREAKAWAY_FROM_JOB の起動も失敗する）。
 //
 // 無関係なプロセスを落とさないための決まり:
+//   - 根は停止の最初に開く。起きたと分かった時刻より後に作られていれば、PID が使い回された別のプロセスなので何もしない
 //   - 見つけた相手はハンドルを開いて、落とし終わるまで閉じない（その間、pid は使い回されない）
 //   - Windows の「子」は、親より後に作られたものだけ（親の pid が使い回された、前の持ち主の子を混ぜない）
 //   - MSYS の表から辿った相手は、根のシェルより後に作られたものだけ
@@ -58,8 +59,9 @@ async function readMsysPs(ps) {
 
 /**
  * Windows の一覧と、相手を開く口（koffi）。使えなければ null。
+ *   now()      今の時刻（createdAt と同じ時計。FILETIME）
  *   list()     Promise<[{ pid, ppid }]>。読めなければ null
- *   open(pid)  { createdAt, kill(), close() }。開けなければ null
+ *   open(pid)  { createdAt, exited(), kill(), close() }。開けなければ null
  */
 export function createWinProcesses({ load = () => require('koffi'), platform = process.platform, arch = process.arch } = {}) {
   // PROCESSENTRY32W の並びは 64 ビットのもの
@@ -73,13 +75,21 @@ export function createWinProcesses({ load = () => require('koffi'), platform = p
     const GetProcessTimes = k32.func('int __stdcall GetProcessTimes(intptr_t process, void* creation, void* exit, void* kernel, void* user)');
     const TerminateProcess = k32.func('int __stdcall TerminateProcess(intptr_t process, uint32 code)');
     const CloseHandle = k32.func('int __stdcall CloseHandle(intptr_t handle)');
+    const GetExitCodeProcess = k32.func('int __stdcall GetExitCodeProcess(intptr_t process, void* code)');
+    const GetSystemTimePreciseAsFileTime = k32.func('void __stdcall GetSystemTimePreciseAsFileTime(void* time)');
     const PROCESS_TERMINATE = 0x1, PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, TH32CS_SNAPPROCESS = 0x2;
+    const STILL_ACTIVE = 259;
     const ENTRY_SIZE = 568;
     // 写しを作る呼び出しだけは 30ms ほど掛かる（プロセス 1000 個の PC）ので、主スレッドの外で呼ぶ
     const takeSnapshot = () => new Promise((resolve, reject) => {
       CreateToolhelp32Snapshot.async(TH32CS_SNAPPROCESS, 0, (error, handle) => (error ? reject(error) : resolve(handle)));
     });
     return {
+      now() {
+        const time = Buffer.alloc(8);
+        GetSystemTimePreciseAsFileTime(time);
+        return time.readBigUInt64LE(0);
+      },
       async list() {
         const snapshot = await takeSnapshot();
         if (Number(snapshot) === -1) return null;
@@ -100,6 +110,10 @@ export function createWinProcesses({ load = () => require('koffi'), platform = p
         if (!GetProcessTimes(handle, ...times)) { CloseHandle(handle); return null; }
         return {
           createdAt: times[0].readBigUInt64LE(0),
+          exited: () => {
+            const code = Buffer.alloc(4);
+            return Boolean(GetExitCodeProcess(handle, code)) && code.readUInt32LE(0) !== STILL_ACTIVE;
+          },
           kill: () => Boolean(TerminateProcess(handle, 1)),
           close: () => { CloseHandle(handle); },
         };
@@ -112,14 +126,25 @@ let cached;
 const winProcesses = () => (cached === undefined ? (cached = createWinProcesses()) : cached);
 
 /**
- * rootPid と、そこから辿れるプロセスを落とす。落とせなければ（一覧が読めない・koffi が使えない）false を返し、何も落とさない。
- * 根は、相手を集め終わるまで落とさない。
+ * rootPid と、そこから辿れるプロセスを落とす。返り値:
+ *   'killed'       根を落とした
+ *   'gone'         根はもう居ない（終わった・PID が別のプロセスに使い回された）。呼び出し側は taskkill にも戻さない
+ *   'unavailable'  一覧が読めない・koffi が使えないなどで、根を落とせていない。呼び出し側は taskkill に戻す
+ * spawnedAt は根が起きたと分かった時刻（api.now() の時計）。根は、相手を集め終わるまで落とさない。
  */
-export async function killShellTree({ rootPid, readPs, api = winProcesses(), self = { pid: process.pid, ppid: process.ppid } }) {
-  if (!api || !Number.isInteger(rootPid) || rootPid <= 4 || rootPid === self.pid || rootPid === self.ppid) return false;
-  const held = new Map();      // pid → 開いたプロセス（victim）
+export async function killShellTree({ rootPid, spawnedAt = null, readPs, api = winProcesses(), self = { pid: process.pid, ppid: process.ppid } }) {
+  if (!api) return 'unavailable';
+  if (!Number.isInteger(rootPid) || rootPid <= 4 || rootPid === self.pid || rootPid === self.ppid) return 'gone';
+  // 根は最初の await の前に開き、終わりまで持つ。一覧を待つ間にシェルが終わっても、PID は別のプロセスに使い回されない
+  const root = api.open(rootPid);
+  if (!root) return 'gone';
+  // 起きたと分かった時刻より後に作られたものは、もう使い回された後の別のプロセス
+  if (spawnedAt !== null && root.createdAt > spawnedAt) { root.close(); return 'gone'; }
+  const held = new Map([[rootPid, root]]);  // pid → 開いたプロセス（victim）
   const msysPids = new Set();  // 相手の MSYS の pid（落とした後の回でも、子とグループを辿る）
   let spared = new Set();
+  let rootKilled = false;
+  const outcome = () => (rootKilled ? 'killed' : root.exited() ? 'gone' : 'unavailable');
   // pid の相手を開いて、after 以降に作られていれば victim に足す
   const take = (pid, after) => {
     if (!Number.isInteger(pid) || pid <= 4 || held.has(pid) || spared.has(pid)) return;
@@ -129,18 +154,15 @@ export async function killShellTree({ rootPid, readPs, api = winProcesses(), sel
     held.set(pid, proc);
   };
   try {
-    let rootKilled = false;
+    let dealt = 0;  // 落とす番が済んだ数
     for (let round = 0; round < MAX_ROUNDS; round++) {
       // MSYS の表を先に読み、後から取る Windows の一覧と作成時刻で確かめる
       const msys = await readPs();
-      if (!msys && round === 0) return false;
+      if (!msys && round === 0) return outcome();
       const table = await api.list();
-      if (!table) return rootKilled;
+      if (!table) return outcome();
       spared = new Set([self.pid, self.ppid, ...ancestorsOf(table, self.pid)]);
-      const before = held.size;
-      take(rootPid, 0n);
-      const root = held.get(rootPid);
-      if (!root) return rootKilled;
+      if (spared.has(rootPid)) return 'gone';
       const children = new Map();
       for (const p of table) if (!children.has(p.ppid)) children.set(p.ppid, [p.pid]); else children.get(p.ppid).push(p.pid);
       // Map は挿入順に回り、回している途中で足した分も回る（親が子より先に並ぶ）。新しい相手が出なくなるまで
@@ -155,33 +177,38 @@ export async function killShellTree({ rootPid, readPs, api = winProcesses(), sel
           else if ((row.ppid > 1 && msysPids.has(row.ppid)) || msysPids.has(row.pgid)) take(row.winpid, root.createdAt);
         }
       }
-      const found = [...held.values()].slice(before);
+      const found = [...held.values()].slice(dealt);
       if (!found.length) break;
+      dealt = held.size;
       // 親から先に落とす（落とす途中で、次の子を起こさせない）
       for (const proc of found) {
         const killed = proc.kill();
         if (proc === root) rootKilled = killed;
       }
     }
-    return rootKilled;
+    return outcome();
   } finally {
     for (const proc of held.values()) proc.close();
   }
 }
 
 /**
- * このシェルの止め方。MSYS のシェルでなければ null（呼び出し側は taskkill）。
- * 返す関数は (pid) → Promise<boolean>。false は「落とせていない」（呼び出し側は taskkill に戻す）
+ * このシェルの止め方（run() の treeKill）。MSYS のシェルでなければ null（呼び出し側は taskkill）。
+ *   now()                 子が起きたと分かった時刻に使う、今の時刻（プロセスの作成時刻と同じ時計）。koffi が使えなければ null
+ *   kill(pid, spawnedAt)  Promise<'killed' | 'gone' | 'unavailable'>（killShellTree の返り値）
  */
 export function shellTreeKill(shellFile, { platform = process.platform } = {}) {
   if (platform !== 'win32') return null;
   const ps = msysPsFor(shellFile);
   if (!ps) return null;
-  return async (rootPid) => {
-    let timer;
-    const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(false), KILL_TIMEOUT_MS); });
-    try {
-      return await Promise.race([killShellTree({ rootPid, readPs: () => readMsysPs(ps) }), deadline]);
-    } catch { return false; } finally { clearTimeout(timer); }
+  return {
+    now: () => winProcesses()?.now() ?? null,
+    async kill(rootPid, spawnedAt) {
+      let timer;
+      const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve('unavailable'), KILL_TIMEOUT_MS); });
+      try {
+        return await Promise.race([killShellTree({ rootPid, spawnedAt, readPs: () => readMsysPs(ps) }), deadline]);
+      } catch { return 'unavailable'; } finally { clearTimeout(timer); }
+    },
   };
 }
