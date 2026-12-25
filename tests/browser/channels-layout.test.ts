@@ -6,7 +6,7 @@ import { openMain, startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
 let rig: Awaited<ReturnType<typeof startRig>>;
 let mouse: Page, touch: Page, socket: WebSocketRoute;
-let feed: string, thread: string, dm: string, sysThread: string, sessionId: string;
+let feed: string, thread: string, dm: string, dmThread: string, sysThread: string, sessionId: string;
 let root: string, reply: string, channelId: string, threadId: string;
 const wide = 2048;
 const viewport = (width: number) => ({ width, height: 900 });
@@ -47,12 +47,13 @@ beforeAll(async () => {
   const channel = rig.url + '#pleiad/channels/channel/';
   feed = channel + channelId;
   thread = feed + '/' + threadId;
-  // 流れには文脈メーターと作業ボタンは出ない。使用量は DM で測る。
+  // 流れには文脈メーターと作業ボタンは出ない。使用量は DM のスレッドで測る。
   // 上限で断られたターンはシステム行ではなく、失敗の投稿で終わる。
   const bot = await invoke('bots.create', { name: 'Fox', backend: 'fake' });
   dm = channel + bot.dmChannelId;
-  await invoke('channels.post', { channelId: bot.dmChannelId, text: 'limit ' + (Date.now() + 600_000) });
-  await waitUntil(async () => (await invoke('channels.read', { channelId: bot.dmChannelId })).posts.some(
+  const dmRoot = await invoke('channels.post', { channelId: bot.dmChannelId, text: 'limit ' + (Date.now() + 600_000) });
+  dmThread = dm + '/' + dmRoot.id;
+  await waitUntil(async () => (await invoke('channels.read', { channelId: bot.dmChannelId, threadId: dmRoot.id })).posts.some(
     p => p.author.kind === 'bot' && p.state === 'failed' && String(p.text ?? '').includes('上限で断られました')), 'DM limit failure');
   // システム行は、止めたスレッドの「中断しました」で測る。流れの読み込み量を変えないよう、別のチャンネルに置く。
   const stoppedChannel = await invoke('channels.create', { name: 'Stopped', members: [owl.id] });
@@ -92,7 +93,7 @@ afterAll(async () => {
 async function show(page: Page, url: string, width: number, threadReply = reply) {
   await page.setViewportSize(viewport(width));
   await page.goto(url);
-  const ready = url === thread ? threadReply : url === sysThread ? '#chThread .th-sys' : url === dm ? '#chFeed .post.mine' : root;
+  const ready = url === thread ? threadReply : url === sysThread ? '#chThread .th-sys' : url === dm ? '#chFeed .post.mine' : url === dmThread ? `#chThread [data-post-id="${dmThread.split('/').at(-1)}"]` : root;
   await page.locator(ready).waitFor();
   await page.locator('#chDeck:not(.moving)').waitFor();
 }
@@ -286,11 +287,11 @@ test('スレッドの文脈メーター、圧縮状況、使用量が並び、�
   await work.tap({ trial: true });
 }, 20_000);
 
-test('ダイレクトメッセージの使用量は広い画面に表示し、狭い画面では畳む', async () => {
-  await show(mouse, dm, 1280);
-  const usage = mouse.locator('#chFeedUsageChip');
+test('ダイレクトメッセージのスレッドの使用量は広い画面に表示し、狭い画面では畳む', async () => {
+  await show(mouse, dmThread, 1280);
+  const usage = mouse.locator('#thUsageChip');
   await usage.waitFor();
-  expect((await box(usage)).right).toBeLessThanOrEqual((await box(mouse.locator('#chFeedContextStrip'))).right);
+  expect((await box(usage)).right).toBeLessThanOrEqual((await box(mouse.locator('#thContextStrip'))).right);
   await mouse.setViewportSize(viewport(390));
   expect(await usage.boundingBox()).toBeNull();
 }, 15_000);

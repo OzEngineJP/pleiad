@@ -46,12 +46,14 @@ export default async function (t) {
     // bot の最初のターン（窓はまだ測っていない）。返事の notes に入った予算の行を読む
     const call = (op, args) => c.cmd("invoke", { op, args });
     await call("settings.set", { key: "botEnabled", value: true });
-    // DM の流れへの発言は、同じ bot の同じ会話の次のターンになる
-    const botLine = async (channelId) => {
-      const post = await call("channels.post", { channelId, text: "notes:" });
+    // DM の投稿は 1 つが 1 本のスレッドで、同じスレッドへの返信が同じ会話の次のターンになる
+    let thread;
+    const botLine = async (channelId, threadId) => {
+      const post = await call("channels.post", { channelId, ...(threadId ? { threadId } : {}), text: "notes:" });
+      thread = threadId ?? post.id;
       const end = Date.now() + 20_000;
       while (Date.now() < end) {
-        const { posts } = await call("channels.read", { channelId });
+        const { posts } = await call("channels.read", { channelId, threadId: thread });
         // 前のターンの返事も残るので、今の発言より後の返事を読む
         const reply = posts.slice(posts.findIndex((p) => p.id === post.id) + 1).find((p) => p.author?.kind === "bot" && p.state === "done");
         if (reply) return /圧縮は約[^）]*）/.exec(reply.text ?? "")?.[0] ?? reply.text;
@@ -68,7 +70,7 @@ export default async function (t) {
     const long = await botLine(owl.dmChannelId);
     t.ok("bot の最初のターン: 1M のモデルは 500k（長さ不明の 400k にしない）", long.startsWith("圧縮は約 500k") && long.includes("450k"), long);
     // 偽バックエンドは窓を 200k と測る（一覧の 1M と違う）
-    const measured = await botLine(owl.dmChannelId);
+    const measured = await botLine(owl.dmChannelId, thread);
     t.ok("bot の 2 ターン目: 測った窓（200k）で丸める（一覧の 1M は読まない）", measured.startsWith("圧縮は約 200k") && measured.includes("150k"), measured);
     const lynx = await newBot("Lynx", "tiny");
     const short = await botLine(lynx.dmChannelId);

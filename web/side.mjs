@@ -1166,14 +1166,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const bots = [...directory.bots.values()].filter(b => !b.plain && hostPass(b.hostId)
       && (!filter.backends.length || filter.backends.includes(b.backend))
       && (filter.dir == null || b.folders?.some(folder => folder.path === filter.dir)));
-    const allByChannel = new Map();
-    for (const thread of last.threads) {
-      const { channelId } = thread.thread;
-      if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
-      allByChannel.get(channelId).push(thread);
-    }
-    // bot の行がまとめるのは、DM のスレッド。
-    const matches = bots.map(b => [b, [...(isRemoteHost(b.hostId) ? [] : allByChannel.get(b.dmChannelId) ?? [])]]);
+    // bot の行は、チャンネルの行と同じく、DM のスレッドで作業中の会話をまとめる。
+    const matches = bots.map(b => [b, rowsOfChannel({ id: b.dmChannelId, hostId: b.hostId })]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });

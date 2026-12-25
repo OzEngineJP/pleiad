@@ -38,7 +38,7 @@ export const DATA_WRITES = [
   { file: 'core/pleiad-skills.mjs', sites: 1, targets: [
     { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
   ] },
-  { file: 'core/schema-migration.mjs', sites: 3, targets: [
+  { file: 'core/schema-migration.mjs', sites: 4, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema<元の番号>-<日時>/（pleiad.db・data-schema.json と、9→10 では channels/ の変えるファイルの写し）', limit: '移行の試行ごとに 2 ファイル（9→10 は送信待ちと bot の DM の記録も）。移行開始時の大きさで固定し、その後は書き換えない。最新の 1 つを残して、移行の無い起動の後に消す', reason: '形式の移行（6→7→8→10）の復旧用の写し。DB は VACUUM INTO で写す' },
   ] },
