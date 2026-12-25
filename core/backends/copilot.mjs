@@ -10,7 +10,7 @@ import { CONTROL_SERVER } from '../ops/surfaces/mcp.mjs';
 import { SHELL_SERVER } from '../shell-bridge.mjs';
 import { COMPUTER_SERVER, computerPrompt } from './computer-delivery.mjs';
 import * as store from '../store.mjs';
-import { conversation } from '../conversations.mjs';
+import { conversationMeta } from '../conversations.mjs';
 import { undelivered } from './undelivered.mjs';
 import { createCopilotMapper } from './copilot-normalize.mjs';
 import { createAcpSteer, PROTOCOL_REJECT_CODES } from './acp-steer.mjs';
@@ -154,7 +154,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     for (const [hostId, meta] of Object.entries(await store.getAll())) {
       if (meta.backend !== 'copilot') continue;
       if (hostId === id && meta.cwd) return meta.cwd;
-      const record = await conversation(hostId);
+      const record = await conversationMeta(hostId);
       if (record?.backend === 'copilot' && (record.nativeId === id || record.segments?.some(s => s.backend === 'copilot' && s.nativeId === id))) return meta.cwd ?? record.info?.cwd ?? null;
     }
     return null;

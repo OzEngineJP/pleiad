@@ -50,7 +50,8 @@ export function createHostSessionSearch({
     // parallel doubles the load on the backend (Codex pages shrink to 1 row).
     const kept = opened.get(id);
     if (kept) opened.delete(id);
-    const messages = kept?.messages ?? await backend?.getMessages?.(id) ?? [];
+    // retain: false … 索引づくりで読んだ会話の本文はメモリに残さない（core/conversation-bodies.mjs）
+    const messages = kept?.messages ?? await backend?.getMessages?.(id, { retain: false }) ?? [];
     const token = ++sequence;
     if (active === state) state.pages.set(token, messages);
     return { token, side };

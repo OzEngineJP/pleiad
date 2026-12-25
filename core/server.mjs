@@ -273,7 +273,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex } from "./conversations.mjs";
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -12470,7 +12470,7 @@ function makeBotHost() {
     // 隠れた会話（夜の整理・心拍）をネイティブの会話ごと消す。消せないバックエンド・走っている会話は残して false
     deleteHidden: async id => {
       if (sessionBusy(id) || !HIDDEN_BOT_KINDS.has((await store.get(id)).bot?.kind)) return false;
-      if (!await conversation(id)) { await store.removeSession(id); return true; }
+      if (!await conversationMeta(id)) { await store.removeSession(id); return true; }
       if (!await deleteHiddenConversation(id, getBackend)) {
         // ネイティブ削除に対応しないエージェントでは、非表示の印を保持する。続行は永続の閲覧用状態で拒否する。
         return Boolean((await store.get(id)).deletedBot);
@@ -12716,7 +12716,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (!hooks.compact) await maybeRebuildForSend(sessionId, backend);
   // Reject before marking the conversation sent or consuming its pending handoff.
   if (hooks.compact && backend.compact) {
-    const record = await conversation(sessionId);
+    const record = await conversationMeta(sessionId);
     if (record && !record.nativeId) throw new Error(t('compaction.notStarted'));
   }
   // 再開のセッションの作業ディレクトリを人が変えた。status / title と同じく履歴に残し、一覧と会話に知らせる。
@@ -14313,7 +14313,7 @@ async function readRestorableAgentDecisions() {
   for (const row of restoredCards.values()) {
     if (!row.origin || !row.payload?.toolUseID || pending.has(row.origin)) continue;
     try {
-      const record = await conversation(row.origin);
+      const record = await conversationMeta(row.origin);
       if (!record?.nativeId) continue;
       const decision = await getBackend(record.backend)?.getPendingDecision?.(record.nativeId);
       if (decision?.id === row.payload.toolUseID) pending.set(row.origin, { decision, cardId: row.id });
