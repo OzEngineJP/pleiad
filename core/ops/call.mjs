@@ -83,6 +83,7 @@ const pageOps = [
       hostId: z.string().min(1).max(200).nullable().optional().describe(D2('save', 'hostId')),
       offset: PageChunk.shape.offset.optional().describe(D('fields', 'offset')),
       complete: PageChunk.shape.complete.optional().describe(D2('save', 'complete')),
+      dm: PageChunk.shape.dm.describe(D2('save', 'dm')),
       call: PageChunk.shape.call.describe(D2('save', 'call')),
       selfId: z.string().min(1).max(200).describe(D2('save', 'selfId')),
       selfName: z.string().max(200).nullable().optional().describe(D2('save', 'selfName')),

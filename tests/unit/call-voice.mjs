@@ -270,7 +270,7 @@ async function testCallBots(t, dir) {
       }),
     },
   });
-  const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm', dmSessionId: 'session' };
+  const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'dm' };
   const members = [bot.id];
   let agents = 0;
   const normal = fakeCallRoute(async (prompt, signal) => {
@@ -288,7 +288,7 @@ async function testCallBots(t, dir) {
     rooms, transcript, voice, now: clock.now,
     channels: { lastBot: async (_channelId, choices) => choices.has('fox') ? 'fox' : null, post: args => posts.push(args), get: async ({ channelId }) => channelId === 'dm'
       ? { id: channelId, kind: 'dm', botId: bot.id } : { id: channelId, kind: 'channel', members } },
-    bots: { list: async () => [bot, { ...bot, id: 'other', dmSessionId: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
+    bots: { list: async () => [bot, { ...bot, id: 'other' }, { ...bot, id: 'fox', name: 'Fox' }] },
     host: {
       botEnablement: { allowed: () => true },
       internalCall() { agents++; },
@@ -795,9 +795,9 @@ async function testCallBots(t, dir) {
   day++;
   prepared = false;
   preparationFails = true;
-  const dmRoom = { kind: 'dm', channelId: 'dm' };
+  const dmRoom = { kind: 'channel', channelId: 'dm' };
   const dm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
-  const start = () => turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: dm.callId }, 'session');
+  const start = () => turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: dm.callId }, 'start');
   await Promise.all([start(), start()]);
   const states = sent.filter(e => e.callId === dm.callId && e.signal === 'botState');
   t.ok('DM は同名でも対応した相手だけを一度追加', states.length === 1 && states[0].bots[0].botId === bot.id);
@@ -818,7 +818,7 @@ async function testCallBots(t, dir) {
   turns = createTurns(cloudVoice);
   route = streamingRoute;
   const { callId: leaving } = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
-  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: leaving }, 'session');
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: leaving }, 'start');
   const ws = fakeWs();
   cloudVoice.connect(ws, { ...actor, actor: { actorUid: 'owner' }, check: async () => true,
     screen: { signal: new AbortController().signal, live: () => true } });
@@ -846,7 +846,7 @@ async function testCallBots(t, dir) {
   await usage.add({ callSeconds: DAILY_LIMIT_MINUTES * 60 });
   turns = createTurns(createCallVoice({ usage, cloudClients: () => ({}) }));
   const cloudDm = await rooms.run('call.join', actor, { ...join, channelId: 'dm', room: dmRoom });
-  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: cloudDm.callId }, 'session');
+  await turns.start(actor, { ...ref, room: dmRoom, channelId: 'dm', callId: cloudDm.callId }, 'start');
   t.ok('クラウドの DM は音声接続を待たずに参加時に日次上限を返す',
     turns.live(cloudDm.callId).bots[0]?.reason === 'daily');
   rooms.close();

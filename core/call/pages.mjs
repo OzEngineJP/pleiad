@@ -148,7 +148,7 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
     store.editBlocks({ id: parent.id, ifRevision: parent.revision, edits: [{ type: 'insert', at: 0, block: { type: 'childPage', attrs: { blockId: randomUUID(), pageId } } }] });
   }
 
-  function create(store, { call, selfId, selfName, posts }) {
+  function create(store, { call, selfId, selfName, posts, dm = false }) {
     const parent = ensureParent(store);
     const { date, time } = titleParts(call.startedAt);
     const title = t('agent:callPages.title', { channel: call.channelName || t('agent:callPages.channel'), date, time });
@@ -160,7 +160,7 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       memo: [],
       origin: { kind: 'call', thread: ref(call.threadId ?? call.startId), call: ref(call.callId), channel: ref(call.channelId),
-        ...(call.room?.kind === 'dm' ? { dm: true } : {}),
+        ...(dm ? { dm: true } : {}),
         ...(call.workspaceId ? { org: ref(call.workspaceId) } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
     };
     if (call.room) appendBlocks(store, store.getPage({ id: page.id }), attrs, { call, posts, selfId, selfName });

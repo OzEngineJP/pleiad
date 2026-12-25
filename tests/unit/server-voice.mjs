@@ -41,12 +41,12 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
 async function cloudCalls(t, dataDir, creditTest = false) {
   let requests = 0, speech = false;
   const tickets = [], rows = [];
-  const room = { kind: 'dm', channelId: 'dm' };
+  const room = { kind: 'channel', channelId: 'dm' };
   const actor = { uid: 'u', workspaceId: 'org', authenticated: true, connId: 'screen', name: 'Member' };
   const channels = { get: async ({ channelId }) => channelId === 'general'
     ? { id: channelId, kind: 'channel', workspaceId: 'org', people: [{ uid: 'u' }, { uid: 'm' }], members: ['bot'] }
     : { id: channelId, kind: 'dm', workspaceId: 'org', botId: 'bot' } };
-  const bot = { id: 'bot', name: 'Bot', workspaceId: 'org', dmChannelId: 'dm', dmSessionId: 'chat' };
+  const bot = { id: 'bot', name: 'Bot', workspaceId: 'org', dmChannelId: 'dm' };
   const bots = { get: async () => bot, list: async () => [bot] };
   const fakes = createCallFakes();
   const rooms = createCallRoomsV2({ ...fakes, canRead: createCallAdmission({ channels, ownerUid: () => 'u' }),
@@ -146,7 +146,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
         t.ok('組織クラウドの DM で署名の不一致を拒否 ' + Object.keys(diff)[0], (await dm()).json[0]?.code === 'voice-target');
         Object.assign(scope, original);
       }
-      const denied = await dm({ kind: 'channel', channelId: 'dm' });
+      const denied = await dm({ kind: 'thread', channelId: 'dm', threadId: 'other' });
       const other = await dm({ ...room, channelId: 'other' });
       allowed = false;
       const hidden = await dm();

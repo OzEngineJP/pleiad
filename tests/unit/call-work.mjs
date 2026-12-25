@@ -27,10 +27,10 @@ export default async function (t) {
   t.ok('説明の後にある本物の印だけを依頼にする', mixed?.before === '`[[task]]` の印のことです。確認します。'
     && mixed.title === '会議の日程を確認する' && mixed.text === 'OK');
   for (const kind of ['channel', 'thread', 'dm', 'failure']) {
-    const room = { kind: kind === 'failure' ? 'channel' : kind, channelId: 'ch',
+    const room = { kind: kind === 'thread' ? 'thread' : 'channel', channelId: 'ch',
       ...(kind === 'thread' ? { threadId: 'existing' } : {}) };
-    // 通話のスレッド: チャンネルの通話は開始の投稿、スレッドの通話はそのスレッド、DM は無し。
-    const chat = room.kind === 'channel' ? 'start' : room.kind === 'thread' ? 'existing' : null;
+    // 通話のスレッド: チャンネルと DM の通話は開始の投稿、スレッドの通話はそのスレッド。
+    const chat = room.kind === 'channel' ? 'start' : 'existing';
     const ref = { version: 6, channelId: 'ch', room, callId: 'call' };
     const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'ch' };
     const events = [], rows = [], posts = [], reads = [], botRows = [];
@@ -88,14 +88,14 @@ export default async function (t) {
       channels: {
         read: async args => {
           reads.push(args);
-          if (!chat || args.threadId !== chat) return { posts: [] };
+          if (args.threadId !== chat) return { posts: [] };
           return { posts: [
             { id: chat, text: kind === 'thread' ? 'Friday' : 'Call started', ...(kind === 'thread' ? {} : { notice: { kind: 'callStarted' } }) },
             { threadId: chat, text: kind === 'thread' ? 'Report due' : 'Chat in call thread' },
             { threadId: 'another', text: 'private' }, { threadId: chat, deletedAt: 1, text: 'removed' },
           ] };
         },
-        get: async () => ({ id: 'ch', kind: room.kind === 'dm' ? 'dm' : 'channel', botId: bot.id, members: [bot.id] }),
+        get: async () => ({ id: 'ch', kind: kind === 'dm' ? 'dm' : 'channel', botId: bot.id, members: [bot.id] }),
         async post(args, author) {
           posts.push({ ...args, author });
           if (kind === 'failure') return;
@@ -128,7 +128,7 @@ export default async function (t) {
       transcript: { task: ({ row, shareWithGuests }) => rows.push({ ...row, shareWithGuests }), botPartial() {}, botFinal({ row }) { botRows.push(row); return true; } },
     });
     const actor = { connId: 'a', workspaceId: null };
-    await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
+    await turns.start(actor, ref, room.kind === 'channel' ? chat : null);
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
     if (kind === 'failure') {
       await new Promise(resolve => setImmediate(resolve));
