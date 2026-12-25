@@ -814,6 +814,8 @@ export function todoTable(db) {
       return prepared(db, "SELECT scope_kind, scope_id, external FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all()
         .map(r => ({ scope: { kind: r.scope_kind, id: r.scope_id }, external: parseJson(r.external, null) }));
     },
+    /** fn の中の書き込みを 1 つのトランザクションで確定する（持ち主をまたぐ移し替え） */
+    atomic: (fn) => transaction(db, fn),
     rev(kind, id) { return Number(prepared(db, 'SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0); },
     /** 持ち主の項目をまとめて書き替え、版を 1 つ上げる（1 つのトランザクション）。新しい版を返す */
     replace(kind, id, items, removed = []) {

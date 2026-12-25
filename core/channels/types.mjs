@@ -91,6 +91,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   channelId: string, threadId: string,
  *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
  *   sessionPredecessors?: { [botId: string]: string },     // 送り直しで巻き戻せず外した直前の会話。次に作る会話へ supersededBy でつなぐまで残す
+ *   unopened?: true,                                     // 会話だけ先に作った、まだ始まっていないスレッド（心拍から bot が話しかける。最初の投稿が始まりになり、印を外す）
  *   initialCwd?: string|null,                            // 初回に選んだ実パス。null は既定、欄が無ければ未確認
  *   placeChoice?: { [botId: string]: { cwd?: string, childHosts?: string[] } }, // 入力欄の作業場所で人が選んだもの（bot ごと。cwd は選んだフォルダー、childHosts は「子にも許可」のホスト。無ければ決めていない）
  *   state: 'idle'|'working'|'waiting'|'failed',

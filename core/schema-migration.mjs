@@ -38,9 +38,10 @@ export function writeSchemaFile(dir, schema) {
 
 /**
  * 移行の前の控え backup-schema<元の番号>-<日時>/ を作る。DB 全体と data-schema.json、files（置き場からの相対パス。無いものは飛ばす）を写す。
+ * texts（相対パス → 中身）は、今のファイルではなく渡された中身で残す（途中で止まった移行のやり直しで、足した行を除いた元の中身を渡す）。
  * この起動では控えを消さない印も付ける（pruneSchemaBackups）。db は開いている接続。返りは控えのフォルダー
  */
-export function createSchemaBackup(dir, db, { from, now, files = [] }) {
+export function createSchemaBackup(dir, db, { from, now, files = [], texts = {} }) {
   migratedDirs.add(path.resolve(dir));
   let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
   for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
@@ -50,6 +51,10 @@ export function createSchemaBackup(dir, db, { from, now, files = [] }) {
     if (!exists(path.join(dir, name))) continue;
     fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
     fs.copyFileSync(path.join(dir, name), path.join(backup, name));
+  }
+  for (const [name, text] of Object.entries(texts)) {
+    fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
+    fs.writeFileSync(path.join(backup, name), text, 'utf8');
   }
   return backup;
 }

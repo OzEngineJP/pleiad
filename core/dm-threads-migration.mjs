@@ -2,7 +2,8 @@
 // 今までの DM の流れは「これまでのやりとり」という 1 本のスレッドにし、DM の会話をそのスレッドの会話へ付け替える。人どうしの DM（kind 'direct'）には触れない。
 //
 // 順番（どこで落ちても、次の起動が最初からやり直して同じ結果になる）:
-//   1. 控え（DB・data-schema.json・送信待ち・触れる DM の投稿の記録）
+//   1. 控え（DB・data-schema.json・送信待ち・DM の投稿の記録）。2 まで進んで止まった後のやり直しでは、足した行を除いた元の記録を控える
+//      （控えは最新の 1 つしか残らないので、最新の控えだけで元に戻せるようにする）
 //   2. 投稿の記録の末尾に gather の行を足し、読み戻して確かめる（core/channels/store.mjs の foldOp。もう足してあれば足さない）。
 //      前の版は知らない行を読み飛ばすので、ここで止まっても前の版のまま使える
 //   3. DB の 1 つのトランザクション: 会話の脇の記録・スレッドの状態・人ごとの既読・ToDo・予約と気がかり・通知。読み戻して確かめ、済んだ印も一緒に書く
@@ -36,6 +37,20 @@ function readJson(file) {
 }
 const isCall = (post) => post.notice?.kind === 'callStarted' || post.notice?.kind === 'callEnded';
 
+/** 行の頭が、この移行が足す gather の行か（書きかけで切れた行も含む） */
+const GATHER = '{"op":"gather"';
+const isGather = (line) => line.startsWith(GATHER) || (line.length > 7 && GATHER.startsWith(line));
+/** 根にする投稿が 1 つも無い DM へ足す、根の投稿の id（チャンネルの id から決まるので、やり直しても同じ） */
+const madeRootId = (channelId) => channelId.replace(/^c_/, 'p_');
+
+/** 投稿の記録から、前に止まった移行が足した行を除いたもの（足していなければそのまま） */
+function originalLog(channel, text) {
+  const madeRoot = `{"op":"post","post":{"id":"${madeRootId(channel.id)}"`;
+  // 前の版で、足した根に返信が付いていれば、その根は残す
+  const replied = text.includes(`"threadId":"${madeRootId(channel.id)}"`);
+  return text.split('\n').filter((line) => !isGather(line) && (replied || !line.startsWith(madeRoot))).join('\n');
+}
+
 /** DM ごとに、集める先の根と、記録へ足す行を決める（読むだけ） */
 function planDm({ dir, channel, sessions, current, waiting, title }) {
   const text = readText(path.join(dir, logName(channel.id))) ?? '';
@@ -54,14 +69,14 @@ function planDm({ dir, channel, sessions, current, waiting, title }) {
   if (!rootId && current && (loose.length || waiting)) {
     // 消した投稿と通話の知らせしか無いのに、会話や待っているものは残っている DM: 根にする投稿を 1 つ足す
     const at = loose[0]?.at ?? channel.createdAt;
-    rootId = channel.id.replace(/^c_/, 'p_');
+    rootId = madeRootId(channel.id);
     ops.push({ op: 'post', post: { id: rootId, channelId: channel.id, threadId: null, author: { kind: 'system' }, text: title, mentions: [], at, reactions: {}, proxy: null } });
   }
   const unaddressed = [...posts.values()].some((post) => post.author?.kind === 'human' && !post.to);
   if (unaddressed || ops.length || (rootId && loose.some((post) => post.id !== rootId))) ops.push({ op: 'gather', id: rootId, to: channel.botId });
   const body = ops.map((op) => `${JSON.stringify(op)}\n`).join('');
   const append = body && `${text && !text.endsWith('\n') ? '\n' : ''}${body}`;
-  return { channel, sessions, current, rootId, before: posts, posts: foldLines(text + append).posts, append };
+  return { channel, sessions, current, rootId, before: posts, posts: foldLines(text + append).posts, append, original: originalLog(channel, text) };
 }
 
 function planOf(dir, db) {
@@ -244,8 +259,8 @@ export function migrateSchema9To10(dir, { now = new Date(), from = 9, step = () 
     if (marks.get(...DONE) === undefined) {
       const plan = planOf(dir, db);
       if (plan.plans.length || plan.cars.length) {
-        const logs = plan.plans.filter(({ append }) => append).map(({ channel }) => logName(channel.id));
-        result = { backup: createSchemaBackup(dir, db, { from, now, files: [INBOX, ...logs] }), counts: { dms: plan.plans.length, conversations: plan.cars.length } };
+        const texts = Object.fromEntries(plan.plans.filter(({ original }) => original).map(({ channel, original }) => [logName(channel.id), original]));
+        result = { backup: createSchemaBackup(dir, db, { from, now, files: [INBOX], texts }), counts: { dms: plan.plans.length, conversations: plan.cars.length } };
         step('backup');
         for (const dm of plan.plans) appendGather(dir, dm);
         step('posts');

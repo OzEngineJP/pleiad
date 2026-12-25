@@ -475,11 +475,14 @@ ${text}`;
   }
 
   /**
-   * 会話が先にあって、まだ始まっていないスレッドか（心拍から話しかける会話。handoff）。根の投稿はまだ無く、最初に見せた投稿が
-   * その id でスレッドの始まりになる（ChannelService の post）。黙って終えたら会話ごと片付ける（dropSilent）
+   * 会話が先にあって、まだ始まっていないスレッドか（心拍から話しかける会話。handoff が付けた印 unopened で分かる）。最初に見せた投稿が
+   * その id でスレッドの始まりになり、印が外れる（ChannelService の post）。黙って終えたら会話ごと片付ける（dropSilent）。
+   * 根の投稿が見つからないだけでは決めない（記録の行が壊れて読めないだけのスレッドの会話を消さない）
    */
   async function unopened(channelId, threadId) {
-    return Boolean(channelId && threadId) && await channels.getPost({ channelId, postId: threadId }).catch(() => undefined) === null;
+    if (!channelId || !threadId || !(await channels.threads.get(channelId, threadId).catch(() => null))?.unopened) return false;
+    const posts = await channels.callHistory(channelId).catch(() => null);
+    return Boolean(posts) && !posts.some((p) => p.id === threadId || p.threadId === threadId);
   }
 
   /** 投稿の後。ターンの投稿（作りたての「…」・進捗の更新）では起こさない。誰を起こすかは route */
@@ -2649,7 +2652,7 @@ ${text}`;
       if (threadBusy({ botId, channelId })) return { ok: false, reason: 'handoffBusy' };
       const threadId = newId('post', now());
       const { sessionId } = await bots.createSession({ botId, channel: await channels.get({ channelId }), threadId, kind: 'thread' });
-      await channels.threads.update(channelId, threadId, { sessions: { [botId]: sessionId } });
+      await channels.threads.update(channelId, threadId, { sessions: { [botId]: sessionId }, unopened: true });
       target = { sessionId, channelId, threadId };
     }
     if (threadBusy({ botId, ...target })) return { ok: false, reason: 'handoffBusy' };

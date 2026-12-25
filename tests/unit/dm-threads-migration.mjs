@@ -167,11 +167,16 @@ export default async function (t) {
     for (const at of ['backup', 'posts', 'rows', 'committed', 'inbox']) {
       const d = await seed(root, `crash-${at}`, rich);
       const cars = carsOf(d);
+      const raw = await read(d);
+      const waiting = await inboxOf(d);
       const failed = (() => { try { ensureDataSchemaSync(d, { step: (name) => { if (name === at) throw new Error('crash'); } }); return false; } catch { return true; } })();
       const half = await schemaOf(d);
       const rolledBack = ['committed', 'inbox'].includes(at) || isDeepStrictEqual(carsOf(d), cars);
       ensureDataSchemaSync(d);
       t.ok(`「${at}」の後で落ちても、番号は上がらず（DB は確定するまで元のまま）、やり直すと落ちなかったときと同じになる`, failed && half === 9 && rolledBack && isDeepStrictEqual(await stateOf(d), clean));
+      const last = path.join(d, (await backupsOf(d)).at(-1));
+      t.ok(`「${at}」の後のやり直しでも、残る最新の控えだけで変える前の一式（DM の記録・DB・送信待ち・番号）に戻せる`,
+        (await read(last)) === raw && isDeepStrictEqual(carsOf(last), cars) && isDeepStrictEqual(await inboxOf(last), waiting) && (await schemaOf(last)) === 9);
       if (['committed', 'inbox'].includes(at)) t.ok(`「${at}」の後のやり直しは、変える前の控えだけを残す`, (await backupsOf(d)).length === 1);
     }
     {
@@ -182,6 +187,8 @@ export default async function (t) {
       ensureDataSchemaSync(d);
       const at = Object.fromEntries((await postsOf(d)).map((p) => [p.id, p.threadId]));
       t.ok('止まった後に前の版で書いた分も、同じスレッドに入る', at[pid(30)] === pid(1) && at[pid(31)] === pid(1) && at[pid(2)] === pid(1));
+      t.ok('その後のやり直しの控えには、前の版で書いた分も入る（足した行だけを除く）', (await read(path.join(d, (await backupsOf(d)).at(-1))))
+        === (await read(d)).split('\n').filter((line) => !line.includes('"op":"gather"')).join('\n'));
       const torn = await seed(root, 'torn', { ops: [human(1, 'a'), answer(2, 'b')], tail: '{"op":"gather","id":"p_' });
       ensureDataSchemaSync(torn);
       t.ok('記録の最後の行が途中で切れていても、投稿を失わずに集める', (await postsOf(torn)).map((p) => p.threadId).join() === `,${pid(1)}`);
@@ -215,6 +222,13 @@ export default async function (t) {
       const goneRoot = DM.replace('c_', 'p_');
       t.ok('消した投稿しか無くても、会話と ToDo の行き先のスレッドを作る', (await postsOf(gone)).map((p) => `${p.id}:${p.threadId}`).join() === `${pid(2)}:${goneRoot},${goneRoot}:null`
         && threadsOf(gone)[`${DM}/${goneRoot}`].sessions[BOT] === 's_dm' && inDb(gone, (db) => todoTable(db).list('thread', `${BOT}:${goneRoot}`).length) === 1);
+
+      const again = await seed(root, 'gone-again', { ops: [human(2, '消す'), { op: 'delete', id: pid(2), at: T0 + 2 }], todos: [{ id: 'todo_a', text: '残っている' }] });
+      const goneRaw = await read(again);
+      for (let i = 0; i < 2; i++) try { ensureDataSchemaSync(again, { step: (name) => { if (name === 'posts') throw new Error('crash'); } }); } catch { /* やり直す */ }
+      ensureDataSchemaSync(again);
+      t.ok('根の投稿を足した DM で 2 回落ちても、足す投稿は 1 つで、最新の控えの記録は変える前と同じ', (await postsOf(again)).length === 2
+        && (await read(path.join(again, (await backupsOf(again)).at(-1)))) === goneRaw);
 
       const deleted = await seed(root, 'deleted-bot', { ops: [human(1, 'a'), answer(2, 'b')], bots: false, sessions: {}, dm: { archivedAt: T0 + 9 } });
       ensureDataSchemaSync(deleted);

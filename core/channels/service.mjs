@@ -359,9 +359,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   }
   const emitThread = (thread) => emit({ type: 'channelThread', channelId: thread.channelId, threadId: thread.threadId, thread });
 
-  // 始まりの投稿を書いたスレッド（同時に届いた 2 件目を、始まりではなく返信にする）
-  const openedThreads = new Set();
-
   function validateMembers(members) {
     if (!Array.isArray(members)) throw invalid('members must be an array');
     const ids = [...new Set(members.map(String))];
@@ -1106,7 +1103,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         if (known) return clone(known);
       }
       // 会話が先にできていて、まだ始まっていないスレッド（心拍から bot が話しかける。core/bots/dispatch.mjs の handoff）: 最初の投稿が、その id で始まりになる
-      const opens = threadId !== null && !all.some((p) => p.id === threadId) && Boolean(await threadStore.get(channelId, threadId));
+      const opens = threadId !== null && !all.some((p) => p.id === threadId) && Boolean((await threadStore.get(channelId, threadId))?.unopened);
       if (threadId !== null && !opens) {
         const root = all.find((p) => p.id === threadId);
         if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
@@ -1159,11 +1156,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         ...(to ? { to } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}),
       };
       await hooks.requirePost?.({ turn }, author);
-      if (opens && !openedThreads.has(threadId)) {
-        openedThreads.add(threadId);
-        Object.assign(post, { id: threadId, threadId: null });
-      }
-      const saved = await store.append(channelId, { op: 'post', post });
+      // 始まりになるかは、追記の順番が来てから決める（同時に届いた 2 件目は返信。始まりの保存に失敗していれば、次の投稿が始まりになる）
+      const saved = await store.append(channelId, opens
+        ? (posts) => ({ op: 'post', post: posts.has(threadId) ? post : { ...post, id: threadId, threadId: null } })
+        : { op: 'post', post });
+      if (opens && saved.id === threadId) await threadStore.update(channelId, threadId, { unopened: false });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
       emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(waitId ? { waitId } : {}), ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });

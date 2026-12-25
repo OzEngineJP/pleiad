@@ -305,15 +305,17 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     for (const p of dm) if (isOwnDone(p, bot.id)) found.push({ at: p.at, channelId: bot.dmChannelId, rootId: p.threadId ?? p.id, postId: p.id });
     const mark = found.sort((a, b) => b.at - a.at)[0];
     if (!mark) return { lastPost: null, mark: null };
-    const thread = await readThread(mark.rootId, mark.channelId);
-    const post = thread.find((p) => p.id === mark.postId);
-    if (!post || !isOwnDone(post, bot.id)) return { lastPost: null, mark: null };
     const inDm = mark.channelId === bot.dmChannelId;
-    const reply = (inDm ? dm : thread).filter((p) => p.at > post.at && fromOthers(p, bot.id)).sort((a, b) => a.at - b.at)[0];
+    const posts = inDm ? dm : await readThread(mark.rootId, mark.channelId);
+    const post = posts.find((p) => p.id === mark.postId);
+    if (!post || !isOwnDone(post, bot.id)) return { lastPost: null, mark: null };
+    const rootId = post.threadId ?? post.id;
+    // DM のほかのスレッドへの投稿は、この投稿への返事に数えない
+    const reply = posts.filter((p) => (p.threadId ?? p.id) === rootId && p.at > post.at && fromOthers(p, bot.id)).sort((a, b) => a.at - b.at)[0];
     const name = inDm ? 'DM' : `#${channelNames.get(mark.channelId) ?? mark.channelId}`;
     return {
-      lastPost: { at: post.at, where: mark.rootId !== post.id ? `${name} > ${mark.rootId}` : name, text: post.text, repliedAt: reply?.at ?? null, taint: post.taint ?? null },
-      mark: { at: post.at, channelId: mark.channelId, rootId: mark.rootId, postId: post.id },
+      lastPost: { at: post.at, where: rootId !== post.id ? `${name} > ${rootId}` : name, text: post.text, repliedAt: reply?.at ?? null, taint: post.taint ?? null },
+      mark: { at: post.at, channelId: mark.channelId, rootId, postId: post.id },
     };
   }
 

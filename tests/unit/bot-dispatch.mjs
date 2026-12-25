@@ -2559,6 +2559,32 @@ export default async function (t) {
         t.ok('上限: 心拍からのターンは、上限で断られてもスレッドに何も出さない',
           w.posts.length === before && !w.posts.some((p) => String(p.text).includes('上限で断られました')), JSON.stringify(w.posts.slice(before).map((p) => [p.text, p.state])));
       }
+      // 黙って終えたターンの片付け: 消すのは、心拍が先に作ってまだ始まっていない会話だけ
+      for (const [label, { unopened, left }, expected] of [
+        ['まだ始まっていない（印があり、投稿が 1 件も無い）', { unopened: true, left: [] }, 1],
+        ['根の行が壊れて読めない（返信だけ残る）', { left: ['p_2'] }, 0],
+        ['根の行が壊れて読めない（返信も無い）', { left: [] }, 0],
+        ['印を外す前に止まった（投稿はある）', { unopened: true, left: ['p_2'] }, 0],
+      ]) {
+        const w = world('none', { realStart: true, brain: { append: () => {}, tail: () => [], loops: () => [] } });
+        w.turns.delete('s1');
+        w.channel.kind = 'dm';
+        w.posts.splice(0, w.posts.length, ...w.posts.filter((p) => left.includes(p.id)));
+        if (unopened) w.threads['c_1/p_root'].unopened = true;
+        w.channels.callHistory = async () => structuredClone(w.posts);
+        w.host.lastReply = async () => '';
+        const dropped = [];
+        w.host.dropThread = async (at) => { dropped.push(at.threadId); return true; };
+        await w.d.handoff({ botId: 'b_1', where: 'p_root', why: '確認', text: '確認', createdAt: 5000 });
+        await until(() => w.started.length > 0, { label: '心拍からのターンが始まる' });
+        await tick();
+        const turn = { info: { sessionId: 's1' } };
+        w.d.onTurnEvent(turn, { type: 'turnResult', outcome: 'ok' });
+        await w.d.onTurnEnd(turn, { outcome: 'ok' });
+        await tick();
+        t.ok(`黙って終えた会話: ${label}なら${expected ? '片付ける' : '消さない'}`, dropped.length === expected, JSON.stringify({ dropped, posts: w.posts }));
+        await w.d.stop();
+      }
       // 本文が使用量の上限の 1 文だけのターン（Antigravity が上限を本文の 1 行で返す。Issue #329）は、その文を bot の返事として投稿しない。失敗の文は出す
       {
         const w = world('plain');

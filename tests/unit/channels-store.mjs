@@ -539,10 +539,27 @@ export default async function (t) {
         first.to === 'b_owl' && follow.to === 'b_owl' && fromAi.to === undefined && inRoom.to === undefined, JSON.stringify([first, follow, fromAi, inRoom]));
       // 心拍から話しかけるスレッド: 会話が先にあり、最初の投稿がその id で始まりになる
       const planned = newId('post');
-      await dmSvc.threads.update(bots.id, planned, { sessions: { b_owl: 's_owl' } });
+      await dmSvc.threads.update(bots.id, planned, { sessions: { b_owl: 's_owl' }, unopened: true });
       const [opening, second] = await Promise.all(['どうですか', '2 件目'].map((text) => dmSvc.post({ channelId: bots.id, threadId: planned, text }, { kind: 'bot', botId: 'b_owl' })));
       t.ok('始まりの前のスレッドは、最初の投稿だけがその id の始まりになり、同時の 2 件目は返信になる',
-        opening.id === planned && opening.threadId === null && second.id !== planned && second.threadId === planned, JSON.stringify([opening, second]));
+        opening.id === planned && opening.threadId === null && second.id !== planned && second.threadId === planned && !(await dmSvc.threads.get(bots.id, planned)).unopened, JSON.stringify([opening, second]));
+      // 始まりの投稿の保存に失敗した: 印は残り、次の投稿が始まりになる（根の無い返信を残さない）
+      const early = await dmSvc.createDm({ bot: { id: 'b_lynx', name: 'Lynx' } });
+      const retried = newId('post');
+      await dmSvc.threads.update(early.id, retried, { sessions: { b_lynx: 's_lynx' }, unopened: true });
+      await dmSvc.callHistory(early.id);
+      const log = path.join(dmSvc.dir, `${early.id}.jsonl`);
+      await fs.mkdir(log);
+      const say = (text) => dmSvc.post({ channelId: early.id, threadId: retried, text }, { kind: 'bot', botId: 'b_lynx' });
+      const refused = await say('書けない').then(() => false, () => true);
+      await fs.rmdir(log);
+      const saved = await say('書けた');
+      t.ok('始まりの投稿の保存に失敗しても、やり直した投稿が始まりになる', refused && saved.id === retried && saved.threadId === null
+        && (await dmSvc.read({ channelId: early.id, threadId: retried })).posts.map((p) => p.text).join() === '書けた', JSON.stringify(saved));
+      // 根の行が壊れて読めないスレッド: 状態の記録があっても、返信を始まりにしない
+      const broken = newId('post');
+      await dmSvc.threads.update(bots.id, broken, { sessions: { b_owl: 's_owl' } });
+      t.ok('始まっていた印の無いスレッドへの返信は、根が読めなければ断る', (await codeOf(() => dmSvc.post({ channelId: bots.id, threadId: broken, text: 'x' }, HUMAN))) === 'POST_NOT_FOUND');
       t.ok('スレッドの記録も無い id への返信は、これまでどおり断る', (await codeOf(() => dmSvc.post({ channelId: bots.id, threadId: newId('post'), text: 'x' }, HUMAN))) === 'POST_NOT_FOUND');
     }
 

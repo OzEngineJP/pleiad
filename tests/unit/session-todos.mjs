@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createTodos, normalizeLink, cycleIn, waitingOf, TodoError } from '../../core/todos.mjs';
-import { sessionTable, todoTable } from '../../core/db.mjs';
+import { dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
 import { openData, ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
@@ -290,6 +290,14 @@ export default async function (t) {
       const thread = { kind: 'thread', id: 'b_1:p_1' }, common = { kind: 'bot', id: 'b_1' };
       r.add(common, { entries: [{ text: '前からの作業' }], by: { kind: 'user' } });
       r.add(thread, { entries: [{ text: '終えた作業', status: 'done' }, { text: '残す作業', status: 'doing' }], by: { kind: 'user' } });
+      // bot の一覧へ足す所で失敗させる: スレッドから外した分も取り消される
+      const raw = openRaw(dbPath(dirR));
+      raw.exec("CREATE TRIGGER no_bot_todos BEFORE INSERT ON todos WHEN NEW.scope_kind = 'bot' AND NEW.text = '残す作業' BEGIN SELECT RAISE(ABORT, 'full'); END");
+      let refused = false;
+      try { r.releaseThread(thread.id); } catch { refused = true; }
+      t.ok('releaseThread: 途中で失敗したら、ToDo は元のスレッドに全部残る', refused && r.list(thread).items.length === 2 && r.list(common).items.length === 1);
+      raw.exec('DROP TRIGGER no_bot_todos');
+      raw.close();
       r.releaseThread(thread.id);
       t.ok('releaseThread: 終わっていない項目だけが、状態を保って bot の ToDo の後ろへ移る', JSON.stringify(r.list(common).items.map(i => [i.text, i.status])) === JSON.stringify([['前からの作業', 'todo'], ['残す作業', 'doing']])
         && r.list(thread).items.every(i => i.status === 'done'), JSON.stringify([r.list(common).items, r.list(thread).items]));

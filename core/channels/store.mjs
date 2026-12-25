@@ -17,7 +17,8 @@
 //     removeChannel(id): Promise<void>                       … 定義・既読・投稿の記録を消す（チャンネルの削除）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
-//     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す
+//     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す。
+//                                                               op は関数でもよい（追記の順番が来てから、保存済みの投稿 Map を見て操作を決める）
 //     snapshot(channelId): Promise<Post[]>                   … 畳んだ投稿の並び（追記の順）。読むだけ（書き換えない）。呼び出し側が返すときは写しを作る
 //     stats(channelId): Promise<{ posts: number, skipped: number }>
 //   foldOp(posts: Map<string, Post>, op) … 畳み込みの 1 手（テスト用に出す）
@@ -282,6 +283,7 @@ export function createChannelStore({ dir, now = Date.now, readOnly = false, read
         throw new Error(`channel is missing: ${channelId}`);
       }
       const entry = await loadLog(channelId);
+      if (typeof op === 'function') op = op(entry.posts);
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
       await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');

@@ -14,7 +14,8 @@ type Loose = Record<string, any>;
 const createSuggestion = createSuggestionRaw as unknown as (options: Loose) => Loose;
 type Bot = { name: string; color?: number } & Loose;
 type Item = { id: string; botId: string; action: string; text: string; expiresAt: number; bot: Bot };
-type Where = Loose & { channelId: string };
+/** toBot: @ が無くても届く bot（bot との DM）。その bot の案には @ を付けない */
+type Where = Loose & { channelId: string; toBot?: string | null };
 
 const ARROW = 'M5 12h14m-6-6 6 6-6 6';
 const CHEVRON = 'm6 9 6 6 6-6';
@@ -168,7 +169,7 @@ export function createNextActions({ createRoot, strip, host, input, box, scope, 
       if (adopt && result.consumed && enabled() && !unavailable() && !input.value) {
         const bot = botOf(item.botId);
         if (bot) {
-          input.setRangeText(`@${bot.name} ${item.text}`, 0, 0, 'end');
+          input.setRangeText(`${item.botId === where.toBot ? '' : `@${bot.name} `}${item.text}`, 0, 0, 'end');
           input.dispatchEvent(new Event('input', { bubbles: true }));
         }
       }

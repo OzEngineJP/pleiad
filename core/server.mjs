@@ -12468,11 +12468,10 @@ function makeBotHost() {
       for (const row of schedule.list()) {
         if ((row.channelId === channelId && !threadId) || ids.has(row.sessionId)) await schedule.cancel(row.id);
       }
+      // 会話を消す前に移す（間で落ちても、ToDo はスレッドか bot のどちらかの一覧に残る）
+      if (threadId) for (const id of threadScopes) sessionTodos.releaseThread(id);
       for (const id of ids) await deleteSessionOf(id, options);
-      for (const id of threadScopes) {
-        if (threadId) sessionTodos.releaseThread(id);
-        sessionTodos.removeScope({ kind: 'thread', id });
-      }
+      for (const id of threadScopes) sessionTodos.removeScope({ kind: 'thread', id });
       if (!threadId) threadDrafts.removeChannel(channelId);
     },
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける

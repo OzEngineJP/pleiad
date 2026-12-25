@@ -165,7 +165,7 @@ export function createThread(host) {
     waitPlace: () => (S.channelId && S.threadId ? `c/${S.channelId}/${S.threadId}` : null),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
-      ? { channelId: S.channelId, threadId: S.threadId } : null,
+      ? { channelId: S.channelId, threadId: S.threadId, toBot: S.channel?.kind === 'dm' ? S.channel.botId : null } : null,
     botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => mentionableBots(),
