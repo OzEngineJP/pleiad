@@ -3,16 +3,22 @@ import { threadOfRow, createSidebarThreads } from './sidebar-threads.mjs';
 import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
-import { createRemoteSessionLists } from './remote-session-lists.mjs';
+import { createOtherRows } from './rows/other-rows.mjs';
+import { createOtherRowActions } from './rows/other-row-actions.mjs';
+import { storedRows } from './rows/sources.mjs';
+import { desktopBridge } from './shell-bridge.mjs';
+import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
-import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
+import { isOtherHost, isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 import { activityForHost } from './host-activity.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
 export const REFRESH_REPLY_TIMEOUT_MS = 60_000;
+/** どのワークスペースかが分かるまで、ほかのホストの行を待つ上限。過ぎたら個人の行を出す */
+const WORKSPACE_WAIT_MS = 3_000;
 
 function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = false, insertOnly = false }) {
   const byId = new Map(changes.map(row => [row.id, row]));
@@ -224,7 +230,7 @@ export function createListRowsEnsure({ remember, partial, has, refresh }) {
 
 /**
  * 手元の一覧（listSessions）に添える keep を、手元のホストの会話だけにする。ほかのホストの会話の id は手元へ送らない
- * （docs/decisions/single-screen-multi-host.md）。ほかのホストの一覧（remoteLists）は keep を添えないので、そちらへ回す id も無い。
+ * （docs/decisions/single-screen-multi-host.md）。
  * entries: 会話の id か { id, hostId }（hostId は通知・起動の行き先が持つ宛先）。
  * hostOfSession: web/host-router.mjs の同じ名前のもの。宛先が決まらない会話（hostOfSession が投げる）は外す。
  * 同じ id は 1 度だけ、先に来た順で返す（サーバーは keep を先頭から受ける）
@@ -242,14 +248,14 @@ export function localListKeep(entries, { hostOfSession }) {
 }
 
 /**
- * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
+ * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない）。
  * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
  * window.pageSize があれば、開いた後も読み足した全ページを一つの差分の対象にする。
  * pageSize の無い呼び出し元では、開く前だけ小さい一覧にする。
- * listed: 全部を頼むときも、脇の一覧に出ない行（親が一覧にある委譲された子）は外して頼む（listed: true。window があるときは
- * keep も添え、開いている会話の木の子は外さない）。window を渡した一覧は常にこう頼む。外した行は createListRowsEnsure が要るときに読む
+ * window を渡した一覧は、全部を頼むときも、脇の一覧に出ない行（親が一覧にある委譲された子）を外して頼む（listed: true と keep。
+ * 開いている会話の木の子は外さない）。外した行は createListRowsEnsure が要るときに読む
  */
-export function createSessionListSync({ externalPage = 0, window: windowing = null, listed = Boolean(windowing) } = {}) {
+export function createSessionListSync({ externalPage = 0, window: windowing = null } = {}) {
   let since = null;
   let widened = false;
   let partial = false;   // 今の写しが小さい一覧（window）の返事か
@@ -303,7 +309,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
       return {
         delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}),
         ...(askedWindow ? { window: windowing.size ?? LIST_WINDOW, keep: windowing.keep() }
-          : listed ? { listed: true, ...(windowing ? { keep: windowing.keep() } : {}) } : {}),
+          : windowing ? { listed: true, keep: windowing.keep() } : {}),
       };
     },
     /** 今の行が小さい一覧か（画面は一覧を開くときに、全部を頼み直すまで骨組みを出す） */
@@ -363,7 +369,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
         const rows = view();
         since = reply.seq ?? null;
         partial = askedWindow;
-        trimmed = askedWindow || listed;
+        trimmed = askedWindow || Boolean(windowing);
         return rows;
       } catch (e) {
         reset();
@@ -408,43 +414,24 @@ export function mountSessionSidebar(ports) {
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
-  // この PC 以外のホスト（Plus のクラウド・ほかの PC）の会話の取得（U-5-1）。この PC の state.sessions には混ぜず、side のホスト別の入れ物へ渡す。
-  // 取りに行く条件は remoteListTargets（デスクトップの既定では 0 回・止まっているクラウドは起こさない）。side は作った後に引く
-  const remoteLists = createRemoteSessionLists({
-    view: () => side.listView(),
-    connectionOf: hostId => ports.remoteConnection(hostId),
-    // 脇に出す行だけを頼む（親が一覧にある委譲された子は remoteRowsOf が外すので、送らせない）
-    createSync: () => createSessionListSync({ listed: true }),
-    publish: (hostId, rows) => {
-      side.setRemoteRows(hostId, rows);
-      // そのホストで開いている会話の見出しの題は、この行から読む（読み込みより一覧が後に届いたとき）
-      if (ports.currentHostId?.() === hostId) ports.syncTitleOnly?.();
-    },
-    onError: host => sideNote(host.name + ' — ' + t('app.noReply')),
-  });
-  /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
-  const remoteRowMenu = (s, x, y) => ports.showSidebarMenu(x, y, [
-    { label: t('session.menu.open'), onClick: () => { ports.channelsUi.setTab('chats'); return ports.openFromSearch(s.id, null, s.hostId); } },
-    ...(s.cwd ? [{ label: t('session.menu.copyCwd'), hint: s.cwd, hintTitle: s.cwd, onClick: () => ports.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) }] : []),
-    { label: t('session.menu.copyId'), onClick: () => ports.copy(s.id, t('session.menu.idCopied'), t('session.menu.idCopyFailed')) },
-  ], s.title || t('session.untitled'));
-
   /** 会話の一覧が画面に出ているか（設定を開いていない・狭い画面は引き出しが開いている・広い画面は脇を閉じていない） */
   function listVisible() {
     return !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed"));
   }
 
+  function openRow(id, jump, hostId = null) {
+    const thread = threadOfRow(id);
+    if (thread) return ports.nativeNavigation.open(isOtherHost(hostId) ? { ...thread, hostId } : thread);
+    ports.channelsUi.setTab('chats');
+    return id == null ? ports.startNew({ ...state.draft, lazy: Boolean(ports.deferDraft?.()) }) : ports.openFromSearch(id, jump, hostId);
+  }
+
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
-    onHostsChanged: () => remoteLists.onHostsChanged(), onShown: () => remoteLists.onShown(), onRemoteContext: remoteRowMenu,
+    onHostsChanged: () => void otherRows.sync(),
     createViewport: root => createSidebarViewport(root, uiStore),
-    onOpen: (id, jump, hostId = null) => {
-      const thread = threadOfRow(id);
-      if (thread) return ports.nativeNavigation.open(thread);
-      ports.channelsUi.setTab('chats');
-      return id == null ? ports.startNew({ ...state.draft, lazy: Boolean(ports.deferDraft?.()) }) : ports.openFromSearch(id, jump, hostId);
-    },
+    onOpen: openRow,
     onNavigate: address => ports.nativeNavigation.open(address),
     // ほかのホストのチャンネルは住所（URL）に載らないので hostId を添えて native の道へ（U-4-3）
     onOpenChannel: (channelId, hostId) => ports.nativeNavigation.open({ channelId, ...(hostId ? { hostId } : {}) }),
@@ -465,12 +452,12 @@ export function mountSessionSidebar(ports) {
       // 組織では欄を開くだけにし、会話は最初の送信で作る（web/composer/main-controls.mjs の deferDraft）
       return ports.startNew({ ...preset, status: preset.status ?? null, lazy: Boolean(ports.deferDraft?.()), ...o });
     },
-    onSetStatus: (id, status) => setSessionSidebarRowStatus(id, status, {
+    onSetStatus: (id, status, hostId) => isOtherHost(hostId) ? otherRowActions.setStatus({ hostId, id }, status) : setSessionSidebarRowStatus(id, status, {
       state, keep: status => side.keep(status), renderSessions, setThreadStatusOf, setStatusOf: ports.setStatusOf,
     }),
     onSetIcon: (status, icon) => sidebarActions.setIcon(status, icon)
       .catch((e) => sideNote(t("session.menu.iconFailed", { error: e.message }))),
-    onContext: (s, x, y) => (s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y)),
+    onContext: (s, x, y) => (isOtherHost(s.hostId) ? otherRowActions.menu(s, x, y) : s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y)),
     onThreadFolderMenu: (...args) => threads.threadFolderMenu(...args),
     onGroupContext: (st, x, y) => ports.groupMenu(st, x, y),
     onFamilyContext: (...args) => ports.menus.familyMenu(...args),
@@ -484,6 +471,26 @@ export function mountSessionSidebar(ports) {
     onMoreExternal: () => ports.loadMoreExternal?.(),
     visible: listVisible,
     onVisible: () => ports.widenList?.(),
+  });
+
+  // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
+  const otherRows = createOtherRows({
+    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost }),
+    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection,
+    workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
+    isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),
+    onChange() {
+      renderSessions();
+      // ほかのホストで開いている会話の見出しの題は、この行から読む
+      if (isOtherHost(ports.currentHostId?.())) ports.syncTitleOnly?.();
+    },
+    storage: localStorage,
+  });
+  onCurrentWorkspace(() => void otherRows.sync());
+  const otherRowActions = createOtherRowActions({
+    otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
+    open: (id, hostId) => openRow(id, null, hostId),
+    showMenu: (...args) => ports.showSidebarMenu(...args), copy: (...args) => ports.copy(...args),
   });
 
   // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
@@ -530,7 +537,7 @@ export function mountSessionSidebar(ports) {
       work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
-      activityForHost: activityOf,
+      activityForHost: activityOf, others: otherRows.view(),
       external: ports.externalState?.() ?? null,
     });
     // チャンネルの画面（投稿の足元・ボード）の印も、脇の行と同じ集合から同時に描き直す（起動の途中は channelsUi がまだ無い）
@@ -541,7 +548,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, remoteLists, listVisible,
+    loadThreadIndex, renderSessions, otherRows, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }

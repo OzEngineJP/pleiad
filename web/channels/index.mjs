@@ -674,7 +674,7 @@ export function mountClientChannels(ports) {
     repaintChats: (shownId) => {
       chatsRepainted = true;
       if (!ports.listLoaded.sessions || shownId === undefined) { renderSessions(); return true; }
-      side.selectCurrent(state.current);
+      side.selectCurrent(state.current, ports.conversationHostId?.());
       return false;
     },
     noteChats: ({ quiet }) => {

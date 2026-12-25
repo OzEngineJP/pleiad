@@ -89,7 +89,7 @@ export function wireLists() {
     remoteRow: id => {
       const host = app.hostRouter?.currentHostId;
       if (!host || isOwnHost(host)) return undefined;
-      return app.openRemote?.peek(id, host) ?? app.side?.remoteRow(host, id) ?? null;
+      return app.openRemote?.peek(id, host) ?? app.otherRows?.find(host, id) ?? null;
     },
   }));
   app.bootHold = null; app.rememberedTitle = "";

@@ -2,6 +2,7 @@
 // 下端を超える保存位置は詰めてから渡す・reveal が動かした位置を古い保存位置で上書きしない、を dom-stub で確かめる。
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 // 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
 const OWN = 'ownhostownhostownhoqgp5zic';
 
@@ -85,6 +86,8 @@ function installDom() {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
+  t.after?.(() => setOwnHostSource(null));
   const env = installDom();
   const now = Date.now;
   try {

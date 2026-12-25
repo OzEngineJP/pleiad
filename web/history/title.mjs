@@ -54,7 +54,7 @@ export function createHistoryTitle(dependencies) {
   }
 
   async function commitTitle(sessionId, title, reason = 'manual') {
-    const session = state.sessions.find(row => row.id === sessionId);
+    const session = sessionId === state.current ? currentRow() : state.sessions.find(row => row.id === sessionId);
     if (!session || reason === 'manual' && state.current !== sessionId) return;
     try {
       await titleSaves.save(sessionId, title, session.title ?? '', reason);

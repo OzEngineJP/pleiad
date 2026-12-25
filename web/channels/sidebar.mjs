@@ -61,7 +61,6 @@ export function createSidebar(host, getTabs) {
   const S = {
     channels: [],            // channels.list（unread・mentions 付き）。全ホストの行を 1 つにまとめ、hostId を付ける
     bots: [],                // bots.list（同じく hostId 付き。色は保存した値のまま）
-    statusHeadings: [],      // 状態の見出し（同じ名前は 1 つ。web/side.mjs が使う）
     unreached: [],           // 届かなかったホスト（絞り込みの候補に状態を添える）
     hosts: [],               // 一覧に混ぜているホスト（web/sidebar-search.mjs の行）
     loaded: false,           // 一度でも読めた
@@ -371,7 +370,6 @@ export function createSidebar(host, getTabs) {
     const hostKey = ({ hostId }) => hostId;
     S.direct = answers.filter(a => a.candidates?.length).sort((a, b) => hostKey(a).localeCompare(hostKey(b), 'en'))[0];
     S.bots = merged.bots.map(x => shownBot(x, t));
-    S.statusHeadings = merged.statusHeadings;
     S.unreached = answers.filter(a => a.unreached).map(a => ({ hostId: a.hostId, ...a.unreached }));
     useRoutineStores();
     paint();
@@ -484,7 +482,6 @@ export function createSidebar(host, getTabs) {
     S.channels = [];
     S.direct = null;
     S.unreached = [];
-    S.statusHeadings = [];
     S.loaded = false;
     S.creating = false;
     useRoutineStores();
@@ -527,7 +524,7 @@ export function createSidebar(host, getTabs) {
       choosePeer: S.direct ? choosePeer : null, personFace,
       lookupChannel: lookup, cachedChannel: cached,
       attention: [...answersByHost.values()].filter(a => a.attention).map(a => ({ ...a.attention, hostId: a.hostId })),
-      channels: S.channels, bots: S.bots, statusHeadings: S.statusHeadings, hosts: S.hosts, unreached: S.unreached,
+      channels: S.channels, bots: S.bots, hosts: S.hosts, unreached: S.unreached,
       // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
       stateOf: (b) => botState(b, isOwnRow(b) ? live() : {}), botMenu, selected: selectedRow(S.view, S.bots),
     });

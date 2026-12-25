@@ -117,8 +117,6 @@ export default async function (t) {
   widen.widen();
   t.ok('widen すると、見えていなくても全部を頼む（ワークスペースの切り替え）', !('window' in widen.args()) && widen.partial() === false);
   t.ok('window を渡さない一覧は window を付けない', !('window' in createSessionListSync().args()) && !('listed' in createSessionListSync().args()));
-  const other = createSessionListSync({ listed: true }).args();
-  t.ok('ほかのホストの一覧は、脇に出る行（listed）を keep なしで頼む', other.listed === true && !('keep' in other) && !('window' in other), JSON.stringify(other));
 
   // ---- 画面に出ている会話の行を足す（createListRowsEnsure）: 一覧を広げず、keep に足して 1 回だけ読み直す
   const kept2 = [], rows = new Set(['s0']);
