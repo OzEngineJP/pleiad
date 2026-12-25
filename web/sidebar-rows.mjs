@@ -1,7 +1,7 @@
 import { threadActivity } from './work-status.mjs';
 import { isInterrupted, interruptUnread } from './interrupt.mjs';
 import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
-import { rowMarkState } from './sidebar-marks.mjs';
+import { otherRowSnapshot, rowMarkState } from './sidebar-marks.mjs';
 
 const NO_IDS = new Set();
 const NO_WAITS = new Map();
@@ -100,11 +100,17 @@ export function paintSidebar({
   const attention = attentionCounts(listed, {
     currentId, waitingIds, unreadIds, busyIds: new Set([...runningIds, ...bgWaiting.keys()]),
   });
+  // ほかのホストの行（web/rows/other-rows.mjs）は、自分のホストの一覧を待たずに出す
+  const otherChats = others?.rows.filter(row => !row.thread) ?? [], otherThreads = others?.rows.filter(row => row.thread) ?? [];
+  for (const row of otherChats) {
+    if (row.id === currentId && row.hostId === currentHostId) continue;
+    const mark = rowMarkState(row, otherRowSnapshot(row, { offline: others.offline.has(row.hostId), activity: activityForHost?.(row.hostId) }));
+    if (mark.waiting) attention.waiting++;
+    if (mark.unread && !mark.running && !mark.behind) attention.unread++;
+  }
   paintOpenSidebars(attention, t);
   frame.attention(attention);
   frame.syncList();
-  // ほかのホストの行（web/rows/other-rows.mjs）は、自分のホストの一覧を待たずに出す
-  const otherChats = others?.rows.filter(row => !row.thread) ?? [], otherThreads = others?.rows.filter(row => row.thread) ?? [];
   const ownReady = sessionsLoaded || Boolean(stoppedRetry) || route === 'channels';
   if (!ownReady && !others?.rows.length) {
     side.skeleton();

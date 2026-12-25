@@ -18,7 +18,6 @@
 // 一覧は置き場所の木（role=tree、フォーカスは #groups 1 つ）。置き場所・状態・グループの器・行が treeitem で、
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
 // 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く。
-import { isUnreadCompletion } from './unread.mjs';
 import { channelWorkRows } from './sidebar-rows.mjs';
 import { desktopBridge } from './shell-bridge.mjs';
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
@@ -27,7 +26,7 @@ import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 import { hide as hideEl, show as showEl } from "./motion.mjs";
 import { setShownOnChange } from "./ui/shown-state.mjs";
 import { runMark, satMark } from "./arc.mjs";
-import { rowMarkState, groupMarkState, combineMarkStates } from "./sidebar-marks.mjs";
+import { rowMarkState, groupMarkState, combineMarkStates, otherRowSnapshot } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
@@ -39,7 +38,6 @@ import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecent
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 import { searchAcrossHosts } from './sidebar-search.mjs';
-import { EMPTY_HOST_ACTIVITY } from './host-activity.mjs';
 import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
 import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 import { externalPlace, placeLabel, placeTip } from './row-origin.mjs';
@@ -669,7 +667,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 最後に一覧を組み直したときの入力の写し（同じ入力の呼び出しを飛ばす） */
   let painted = null;
   let hostsSig = null;
-  /** 取得の条件（ホストの一覧・ホストの絞り込み）が変わったら知らせる（web/remote-session-lists.mjs の再取得の契機） */
+  /** 取得の条件（ホストの一覧・ホストの絞り込み）が変わったら知らせる（web/rows/other-rows.mjs が読み元を選び直す契機） */
   function noteHosts() {
     const sig = JSON.stringify([hostFilter(), hostsNow().map((h) => [h.id, h.state, h.askable])]);
     if (sig === hostsSig) return;
@@ -869,23 +867,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // 質問への回答だけを待っている会話は「回答待ち」（Issue #231。通知の一覧の「あなた待ち」の質問と同じ見分け）
   const waitingLabel = (id, state = last) => state.chromeWaitIds?.has(id) ? t("sidebar.waitingChrome") : state.answerWaitIds?.has(id) ? t("sidebar.waitingAnswer") : t("sidebar.waiting");
 
-  /**
-   * 行の印へ渡す 1 ホスト分の材料。ほかのホストの行は、つながっている間はそのホストの稼働状況の写しから。
-   * 切れている間は動いているか分からないので、未読だけを出す。決め方はどの行も同じ rowMarkState（web/sidebar-marks.mjs）
-   */
-  function markSnapshotFor(row) {
-    if (!isRemoteRow(row)) return last;
-    const offline = isOffline(row), only = new Set([row.id]);
-    const activity = !offline && last.activityForHost?.(row.hostId) || EMPTY_HOST_ACTIVITY;
-    const readAt = Math.max(row.readAt ?? 0, activity.reads?.get(row.id) ?? 0), unread = isUnreadCompletion(row.completedAt, readAt);
-    return {
-      ...activity,
-      // スレッドの中の会話は行から分からない。稼働状況が届く前の会話と同じく、ホストが行にまとめた状態を使う
-      ...(!offline && (row.thread || activity === EMPTY_HOST_ACTIVITY) && { runningIds: row.state === 'working' ? only : null, waitingIds: row.state === 'waiting' ? only : null }),
-      unreadIds: unread ? only : null,
-      interrupted: row.state === 'failed' && !offline ? new Map([[row.id, { ...(row.thread && { failed: true }), unread }]]) : null,
-    };
-  }
+  /** 行の印へ渡す 1 ホスト分の材料。決め方はどの行も同じ rowMarkState（web/sidebar-marks.mjs） */
+  const markSnapshotFor = row => isRemoteRow(row) ? otherRowSnapshot(row, { offline: isOffline(row), activity: last.activityForHost?.(row.hostId) }) : last;
   const markStateOf = row => rowMarkState(row, markSnapshotFor(row));
 
   function threadGroupMark(rows, directUnread) {

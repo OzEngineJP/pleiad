@@ -568,7 +568,7 @@ export function createClientSessionList(ports) {
   } = ports;
 
   const sessionList = createSessionListRefresh({
-    // この PC の一覧だけ、Pleiad の外で作った会話も頼む（ほかのホストの一覧は頼まない。web/remote-session-lists.mjs）
+    // Pleiad の外で作った会話も頼む
     list: ports.list ?? createSessionListSync({ externalPage: EXTERNAL_PAGE, window: ports.listWindow }),
     onExternalLoading: () => renderSessions(),
     actions: sidebarActions,

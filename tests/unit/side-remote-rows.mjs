@@ -4,6 +4,7 @@
 import { t as translate } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
+import { paintSidebar } from '../../web/sidebar-rows.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { hostStatusText } from '../../web/workspace-hosts.mjs';
 
@@ -53,13 +54,14 @@ function installDom({ desktop = false } = {}) {
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   const saved = {
-    getElementById: document.getElementById, documentElement: document.documentElement, activeElement: document.activeElement,
+    getElementById: document.getElementById, querySelectorAll: document.querySelectorAll, documentElement: document.documentElement, activeElement: document.activeElement,
     createTextNode: document.createTextNode, addEventListener: document.addEventListener,
     localStorage: globalThis.localStorage, plyDesktop: globalThis.plyDesktop,
   };
   const html = new N('html');
   html.lang = 'ja';
   document.getElementById = (id) => els.get(id) ?? null;
+  document.querySelectorAll = () => []; // この画面には脇を開くボタンがない
   document.documentElement = html;
   document.activeElement = null;
   document.createTextNode = (text) => { const node = new N('span'); node.textContent = text; return node; };
@@ -71,7 +73,7 @@ function installDom({ desktop = false } = {}) {
     els,
     restore() {
       while (liveSides.length > firstSide) liveSides.pop().dispose();
-      for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
+      for (const key of ['getElementById', 'querySelectorAll', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }
       if (saved.plyDesktop === undefined) delete globalThis.plyDesktop; else globalThis.plyDesktop = saved.plyDesktop;
@@ -276,6 +278,26 @@ export default async function (t) {
     threadRow.onclick({ target: { closest: () => null } });
     t.ok('スレッドも行のホストで開く', opened[0].id === 'thread:h1:root' && opened[0].hostId === STUDIO);
     t.ok('タブの点は、どのホストの待ち・未読も数える', side.attention().waiting && side.attention().unread);
+
+    // ---- 脇を閉じている時の印（≡）
+    const marks = [];
+    const paintMark = (extra) => paintSidebar({
+      side: { render() {}, skeleton() {} }, t: (key) => key, frame: { attention: (counts) => marks.push(counts), syncList() {} },
+      reads: { hasUnread: () => false }, sessions: [{ id: 's1' }], rows: [{ id: 's1' }], runningIds: new Set(), waitingIds: new Set(['s1']),
+      bgWaiting: new Map(), sessionsLoaded: true, threadsLoaded: true, currentHostId: MAC,
+      others: { offline: new Set([STUDIO]), outdated: new Set(), rows: [
+        { id: 's1', hostId: STUDIO, state: 'waiting', completedAt: 20, readAt: 0 },
+        { id: 'w', hostId: 'laptop', state: 'waiting' },
+        { id: 'r', hostId: 'laptop', state: 'working', completedAt: 20, readAt: 0 },
+        { id: 'u', hostId: 'laptop', state: 'idle', completedAt: 20, readAt: 0 },
+        { id: 'thread:h1:root', hostId: 'laptop', state: 'waiting', thread: { channelId: 'h1', threadId: 'root' } },
+      ] }, ...extra,
+    });
+    paintMark();
+    t.ok('閉じた脇の印は、ほかのホストの会話の待ち・未読も数える（切れているホストは未読だけ・動いている間の未読は数えない）',
+      marks[0].waiting === 2 && marks[0].unread === 2, JSON.stringify(marks[0]));
+    paintMark({ currentId: 'u', currentHostId: 'laptop' });
+    t.ok('開いているほかのホストの会話は数えない', marks[1].unread === 1, JSON.stringify(marks[1]));
 
     t.ok('ホストの一覧が最初に渡されたときに知らせる', events.hosts >= 1, String(events.hosts));
     const hostsBefore = events.hosts;

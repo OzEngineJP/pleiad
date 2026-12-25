@@ -10,7 +10,7 @@ import { isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
 
 /** 一覧の行（relay/rows/contract.mjs の Row）→ 脇の行の形（web/sidebar-rows.mjs の行と同じ名前の欄）。cwd はフォルダーの末尾の名前だけ */
-export function sideRow(row, homes) {
+function sideRow(row, homes) {
   const { hostId, title, status, state, folder, channelId } = row;
   const place = { cwd: folder, worktree: row.worktree ? { origin: folder } : null };
   const times = { createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.newsAt, readAt: row.readAt };
