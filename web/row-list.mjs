@@ -104,9 +104,11 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
     }
   }
 
+  const permanent = error => ['NOT_FOUND', 'NO_STORAGE', 'UPDATE_REQUIRED'].includes(error);
+
   function failed(s, e) {
-    s.error = ['NOT_FOUND', 'NO_STORAGE'].includes(e?.code) ? 'NO_STORAGE' : 'FAILED';
-    if (s.error !== 'NO_STORAGE' && !s.retry) {
+    s.error = ['NOT_FOUND', 'NO_STORAGE'].includes(e?.code) ? 'NO_STORAGE' : e?.code === 'UPDATE_REQUIRED' ? 'UPDATE_REQUIRED' : 'FAILED';
+    if (!permanent(s.error) && !s.retry) {
       s.retry = setTimeout(() => {
         s.retry = null;
         s.dirty = true;
@@ -134,12 +136,13 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
     }
     s.data = data;
     s.reset = false;
-    s.dirty = true;
+    // 止まっているクラウドの静止した一覧には差分が無い。つながった合図が来たときだけ読み直す
+    s.dirty = data.epoch !== 'stopped';
     changed();
   }
 
   async function run(s) {
-    if (s.closed || s.running || s.retry || s.error === 'NO_STORAGE') return;
+    if (s.closed || s.running || s.retry || permanent(s.error)) return;
     s.running = true;
     try {
       if (!s.stop) {
@@ -150,7 +153,7 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
         if (s.closed) return stop();
         s.stop = stop;
       }
-      while (!s.closed && !s.retry && s.error !== 'NO_STORAGE') {
+      while (!s.closed && !s.retry && !permanent(s.error)) {
         if (!s.data || s.reset) {
           await rebuild(s);
           continue;
@@ -158,6 +161,10 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
         const data = s.data;
         if (s.dirty) {
           s.dirty = false;
+          if (data.epoch === 'stopped') {
+            s.reset = true;
+            continue;
+          }
           const delta = await s.source.changes({ epoch: data.epoch, since: data.seq });
           if (s.closed) return;
           if (delta.reset) {
@@ -198,7 +205,7 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
 
   function setSources(list, nextOwner = owner) {
     if (stopped) return;
-    for (const s of active.values()) if (owner !== nextOwner || !list.includes(s.source)) detach(s);
+    for (const s of active.values()) if (owner !== nextOwner || !list.some(source => source.key === s.source.key)) detach(s);
     owner = nextOwner;
     for (const source of list) {
       if (active.has(source.key)) continue;

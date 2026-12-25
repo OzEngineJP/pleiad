@@ -91,14 +91,14 @@ export default async function (t) {
     await tick();
     gate.resolve({ epoch: 'e', seq: 100, rows: [row('a', 999)], removed: [] });
     await tick();
-    t.ok('同じ鍵の読み元に替えた後の古い changes を捨てる', a.stopped && list.snapshot().rows[0].activityAt === 9);
+    t.ok('同じ鍵の読み元は差し替えず、待っていた changes をそのまま反映する', !a.stopped && other.pages.length === 0 && list.snapshot().rows[0].activityAt === 999);
     const late = Promise.withResolvers();
     b.changes = () => late.promise;
     b.signal();
     list.setSources([other]);
     late.resolve({ reset: true });
     await tick();
-    t.ok('外した後の reset も捨てる', b.stopped && b.pages.length === 1 && list.snapshot().rows.length === 1);
+    t.ok('外した後の reset も捨てる', b.stopped && b.pages.length === 1 && list.snapshot().rows.length === 3);
     list.stop();
   }
   {
@@ -213,5 +213,35 @@ export default async function (t) {
     const changed = createRowList({ ...options, cacheKey: 'two' });
     t.ok('鍵が違うと中身を読まずに消す', saved === null && !changed.snapshot().rows.length);
     changed.stop();
+  }
+
+  {
+    const a = source('a');
+    a.list = () => { throw { code: 'UPDATE_REQUIRED' }; };
+    const list = createRowList({ sources: [a], owner, onChange: noop });
+    await wait(1100);
+    const pages = a.pages.length;
+    t.ok('古い版のホストは UPDATE_REQUIRED のまま画面へ渡し、試し直さない',
+      list.snapshot().errors.get('a') === 'UPDATE_REQUIRED' && pages === 0);
+    const other = source('a', 3);
+    list.setSources([other]);
+    await tick();
+    t.ok('同じ鍵なら前の読み元を使い続ける（ホストが更新されてつなぎ直したら、別の鍵で読み直す）',
+      list.snapshot().errors.get('a') === 'UPDATE_REQUIRED' && other.pages.length === 0);
+    list.stop();
+  }
+  {
+    const a = source('a', 2);
+    const stoppedPage = a.list.bind(a);
+    a.list = query => ({ ...stoppedPage(query), epoch: 'stopped', seq: 0, next: null });
+    a.changes = () => { throw Object.assign(new Error('unsupported'), { code: 'FAILED' }); };
+    const list = createRowList({ sources: [a], owner, onChange: noop });
+    await tick();
+    t.ok('止まっているクラウドの静止した一覧は失敗にせず、changes を聞かない',
+      list.snapshot().complete && !list.snapshot().errors.has('a') && list.snapshot().rows.length === 2 && a.queries.length === 0);
+    a.signal();
+    await tick();
+    t.ok('つながった合図では読み直す（静止した一覧のまま差分を聞かない）', a.pages.length >= 2);
+    list.stop();
   }
 }

@@ -11,6 +11,8 @@ export default async function (t) {
     input: z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.string().optional() }),
     output: z.object({ rows: z.array(z.string()), next: z.string().nullable() }) };
   assert.deepEqual(missing(op), []);
+  assert.deepEqual(missing({ ...op, input: z.object({ limit: z.number().int().min(1).max(100), cursor: z.tuple([z.number(), z.string(), z.string()]).nullable() }),
+    output: z.object({ rows: z.array(z.string()), next: z.tuple([z.number(), z.string(), z.string()]).nullable() }) }), []);
   assert.deepEqual(missing({ ...op, input: z.object({ perChannel: z.number().int().min(1).max(50), offset: z.number() }) }), []);
   assert.deepEqual(missing({ ...op, input: z.object({ perChannel: z.number(), offset: z.number() }) }), ['limit']);
   const detail = { ...op, input: z.object({}) };

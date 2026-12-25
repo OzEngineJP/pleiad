@@ -206,6 +206,18 @@ scenario('ready gates commands, correlates replies, forwards events and reads bu
   unsubscribe();
 });
 
+
+scenario('browser rows use the cookie session path rather than the desktop token path', async t => {
+  const { transport, requests } = fixture(t);
+  await transport.connect();
+  const store = transport.rowStore;
+  assert.equal(store.key, 'plus:owner');
+  await store.send('/v1/rows/list', { method: 'POST', body: '{}', headers: {}, signal: AbortSignal.timeout(100) }).catch(() => {});
+  assert.equal(requests.at(-1).path, '/session/rows/list');
+  assert.equal(requests.at(-1).method, 'POST');
+  assert.equal(requests.at(-1).csrf, 'old-token');
+});
+
 scenario('cloud chat streams audio independently and cancels opening on screen disconnect', async t => {
   const { transport, mounts } = fixture(t);
   await transport.connect();
