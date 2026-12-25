@@ -230,7 +230,7 @@ function syncContent(item, secret) {
  * @param {(change: object) => void} [o.onChange]  { items?, keyUses?, layers: ['host'|'account'], use?, synced? }
  */
 export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot = async () => null, accountUid = () => null,
-  now = Date.now, log = () => {}, onChange = () => {}, platform = process.platform }) {
+  now = Date.now, log = () => {}, onChange = () => {}, platform = process.platform, placeWaitMs = 3_000 }) {
   const L = {
     host: { file: path.join(dataDir, 'secrets.json'), state: emptyHost(), broken: false, missing: true, empty: emptyHost, clean, brokenCode: 'FILE_BROKEN' },
     account: { file: path.join(dataDir, 'secrets-account.json'), state: emptyAccount(), broken: false, missing: true, empty: emptyAccount, clean: cleanAccount, brokenCode: 'ACCOUNT_FILE_BROKEN' },
@@ -300,8 +300,8 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
   }
 
   /** API キーの一覧（id → list の 1 件）。読めなければ空 */
-  async function apiKeyMap() {
-    const list = await keys()?.list?.().catch(() => null);
+  async function apiKeyMap({ strict = false } = {}) {
+    const list = await keys()?.list?.().catch(e => { if (strict) throw e; return null; });
     return new Map((list?.keys ?? []).map(k => [k.id, k]));
   }
 
@@ -330,13 +330,23 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
     return item.kind === 'login' ? stored?.password ?? null : stored?.value ?? null;
   }
 
-  /** cwd の場所の候補（cwd そのものと、git の本体のフォルダー） */
+  /**
+   * cwd の場所の候補（cwd そのものと、git の本体のフォルダー）。本体のフォルダーを調べられない（失敗・時間切れ）ときは
+   * unknown を立てて cwd だけにする。渡す場所が「すべて」の項目と cwd に合う項目は、それでも渡る
+   */
   async function placesOf(cwd) {
     const dir = normalizeFolder(cwd);
-    if (!dir) return [];
-    const root = await repoRoot(cwd).catch(() => null);
-    const main = root ? normalizeFolder(root) : null;
-    return [...new Set([dir, main].filter(Boolean))];
+    if (!dir) return { places: [], unknown: false };
+    let timer;
+    try {
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { code: 'PLACE_TIMEOUT' })), placeWaitMs); });
+      const root = await Promise.race([repoRoot(cwd), late]);
+      const main = root ? normalizeFolder(root) : null;
+      return { places: [...new Set([dir, main].filter(Boolean))], unknown: false };
+    } catch (e) {
+      log('secrets.place_unknown', { code: e?.code === 'PLACE_TIMEOUT' ? 'PLACE_TIMEOUT' : 'PLACE_FAILED' });
+      return { places: [dir], unknown: true };
+    } finally { clearTimeout(timer); }
   }
   /** 渡す場所が cwd に合うか。合えば強さ（すべて = 0、フォルダー = 合ったフォルダーの長さ）、合わなければ -1 */
   const strength = (scope, places) => {
@@ -716,11 +726,15 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      * 小さい範囲の層（この PC > アカウント）→ 深いフォルダー（フォルダー > すべて）の順で勝つ。
      * アカウントの層の同じ強さの重なり（ほかの PC と同時に足したもの）は、新しく変えた方 → id の大きい方。
      * 読めない値（暗号化を読めない起動）は渡さず、unreadable に名前を残す。entries は AI に見せる一覧（値は持たない。変数の値だけ）。
+     * unreadable のうち、値の読み出しが投げた名前は errored、git の本体のフォルダーが分からず勝ち負けを決められない名前は
+     * unplaced にも入れる（どちらも読み直せば渡ることがある。core/secrets-turn.mjs）
      * only（id の集まり）を渡すと、その id の項目・API キーだけを候補にする（共有ホストのワークスペースの登録）
      */
     async envFor(cwd, { only = null } = {}) {
       await ensure();
-      const places = await placesOf(cwd);
+      const { places, unknown } = await placesOf(cwd);
+      // 本体のフォルダーが分からないとき、そこに合うかもしれない使い道（cwd に合わないフォルダーを持つもの）
+      const hidden = [];
       const chosen = new Map();   // 大文字の名前 -> 候補
       const better = (a, b) => (a.rank !== b.rank ? a.rank > b.rank
         : a.strength !== b.strength ? a.strength > b.strength
@@ -729,8 +743,12 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         if (!env) return;
         if (only && !only.has(source.item?.id ?? source.keyId)) return;
         const s = strength(env.scope, places);
-        if (s < 0) return;
         const key = env.name.toUpperCase();
+        if (unknown && env.scope !== 'all') {
+          const reach = Math.max(-1, ...env.scope.folders.filter(f => !places.some(p => inFolder(p, f, platform))).map(f => f.length));
+          if (reach >= 0) hidden.push({ key, name: env.name, rank, reach, source });
+        }
+        if (s < 0) return;
         const cand = { rank, strength: s, tie, id, source, name: env.name };
         const prev = chosen.get(key);
         if (!prev || better(cand, prev)) chosen.set(key, cand);
@@ -738,8 +756,22 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       for (const item of L.host.state.items) consider(item.env, { item, layer: 'host' }, RANK.host);
       for (const [id, use] of Object.entries(L.host.state.keyUses)) consider(use.env, { keyId: id, note: use.note }, RANK.host);
       for (const item of L.account.state.items) consider(item.env, { item, layer: 'account' }, RANK.account, itemMtime(item), item.id);
-      const vars = {}, entries = [], unreadable = [];
-      const keyMap = chosen.size ? await apiKeyMap() : new Map();
+      // 隠れた使い道が勝つかもしれない名前は、違う値を黙って渡さないように外す
+      const idOf = source => source.item?.id ?? source.keyId;
+      const unplaced = new Map();
+      for (const h of hidden) {
+        const cur = chosen.get(h.key);
+        if (!cur || (idOf(cur.source) !== idOf(h.source) && (h.rank > cur.rank || (h.rank === cur.rank && h.reach >= cur.strength)))) unplaced.set(h.key, h.name);
+      }
+      for (const key of unplaced.keys()) chosen.delete(key);
+      const vars = {}, entries = [], unreadable = [...unplaced.values()], errored = [];
+      // API キーの一覧そのものを読めないのは一時的（キーが無いのとは分ける）
+      let keyListFailed = false;
+      let keyMap = new Map();
+      if ([...chosen.values()].some(c => !c.source.item)) {
+        try { keyMap = await apiKeyMap({ strict: true }); }
+        catch { keyListFailed = true; }
+      }
       for (const { source, name } of chosen.values()) {
         try {
           if (source.item) {
@@ -748,16 +780,17 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
             vars[name] = v;
             entries.push({ name, kind: source.item.kind, layer: source.layer, label: source.item.label, ...(source.item.note ? { note: source.item.note } : {}), secret: source.item.kind !== 'var' });
           } else {
+            if (keyListFailed) { unreadable.push(name); errored.push(name); continue; }
             const k = keyMap.get(source.keyId);
             const v = k ? await keys()?.keyValue?.(source.keyId) : null;
             if (!v) { unreadable.push(name); continue; }
             vars[name] = v;
             entries.push({ name, kind: 'apiKey', layer: 'host', label: k.label || k.provider, ...(source.note ? { note: source.note } : {}), secret: true });
           }
-        } catch (e) { unreadable.push(name); log('secrets.value_unreadable', { code: String(e?.code ?? '') }); }
+        } catch { unreadable.push(name); errored.push(name); }
       }
       entries.sort((a, b) => a.name.localeCompare(b.name));
-      return { vars, entries, unreadable };
+      return { vars, entries, unreadable, unplaced: [...unplaced.values()], errored };
     },
 
     /** サイトで入力するログイン情報。origin が登録したサイトに合わなければ SITE_MISMATCH（値は返さない） */

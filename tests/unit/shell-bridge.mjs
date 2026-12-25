@@ -52,7 +52,8 @@ export default async function (t) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   let mode = { scope: 'workspace', autonomy: 'never' };
   let turnSignal = null;
-  const port = bridge.open({ origin, locale: 'ja', owner: async () => ({ sessionId: 's1', cwd: dir, mode, signal: turnSignal, env: { PLEIAD_TEST_SHELL_PROBE: 'probe-value' } }) });
+  let notice;
+  const port = bridge.open({ origin, locale: 'ja', owner: async () => ({ sessionId: 's1', cwd: dir, mode, signal: turnSignal, notice, env: { PLEIAD_TEST_SHELL_PROBE: 'probe-value' } }) });
   // 短い run が裏の一覧に出ないことを見る専用の橋。出し始めるまでの時間を 60 秒にして、この PC の Git Bash の起動（300 ms を超えることがある）に左右されないようにする。
   // 上の橋の 300 ms は、「少し走った run が一覧に出る」側の試験を短く済ませるためのもの
   const changedLong = [];
@@ -75,6 +76,12 @@ export default async function (t) {
     t.ok('ツールは run・start・output・stop・list', shellTools('ja').map((x) => x.name).join() === SHELL_TOOL_NAMES.join() && shellTools('en').every((x) => x.description && x.inputSchema));
 
     // ---- run
+    notice = '一時的に渡せませんでした';
+    for (const tool of ['run', 'start']) {
+      const result = await call(tool, { command: 'echo notice-test' });
+      t.ok(tool + ' の結果に環境変数の知らせが付く', result.text.includes(notice));
+    }
+    notice = null;
     let r = await call('run', { command: `${node} -e "console.log('hello ' + process.env.PLEIAD_TEST_SHELL_PROBE); process.exit(3)"` });
     t.ok('run: 出力と終了コードを返し、会話の環境変数を渡す', r.text.includes('hello probe-value') && /終了コード 3/.test(r.text) && r.isError, r.text);
     t.ok('確認なしのモードでは聞かない', asked.length === 0);
