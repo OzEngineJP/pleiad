@@ -230,6 +230,8 @@ try {
     await run();
   }
 } finally {
+  // データ置き場を消す前に DB の接続を離す（Windows は開いたままのファイルを消せない）
   await closeConversations();
-  await fsp.rm(scratch, { recursive: true, force: true }).catch(() => {});
+  (await import('../../core/store.mjs')).closeStore();
+  await fsp.rm(scratch, { recursive: true, force: true });
 }
