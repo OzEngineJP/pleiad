@@ -153,10 +153,13 @@
 /* 場所（「ホスト名 / フォルダー名」）。日時と印は縮めず、残った幅で短い方の名前は全部出して、長い方を「…」で縮める。両方長ければ半分ずつ */
 .row-place{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,max-content) auto minmax(0,max-content);justify-content:start;white-space:pre}
 .row-place > :is(.row-host,.row-cwd){min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
+/* 「⇄ 端末の AI から」は長いので、場所と幅を分け合い、場所より先に「…」で縮める（全文は hover と読み上げ） */
+.by-host .row-remote{flex:0 3 auto;min-width:5em}
+.by-host:has(.row-remote) .row-place{flex-basis:auto}
 /* 検索の結果。場所は字の幅まで縮め、委譲元・作成元をすぐ後ろに続けて、日時だけを右端へ寄せる。スマホの幅でも折り返さない */
-.row.res .row-place{flex:0 1 auto}
-.row.res .row-meta:has(.row-place){flex-wrap:nowrap}
-.row.res .row-meta:has(.row-place) > .row-when{margin-left:auto;white-space:nowrap}
+.row.res .by-host{flex-wrap:nowrap}
+.row.res .by-host :is(.row-place,.row-cwd){flex:0 1 auto;text-align:left}
+.row.res .by-host > .row-when{margin-left:auto;white-space:nowrap}
 /* Pleiad の外で作った会話の作成元は、cwd の後ろの弱い字（「cwd · ターミナル」）。cwd は字の幅まで縮め、作成元の直後に続けて、時刻だけを右端へ寄せる。作成元は縮めず、狭い幅では cwd のほうを省略する */
 #groups .side-chat-row.has-origin :is(.row-cwd,.row-place){flex:0 1 auto}
 #groups .side-chat-row .row-meta :is(.row-sep,.row-origin),.row.res .row-origin{flex:none;white-space:nowrap}

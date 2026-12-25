@@ -8,6 +8,7 @@ type Result = {
   heading?: MarkedText & { hash?: boolean; count?: number; countLabel?: string };
   excerpt?: MarkedText & { who?: string; cropped?: boolean; tool?: boolean };
   meta: ({ className: string; text: string; title?: string } | { node: Node })[];
+  metaClass?: string;
   open: () => void; context?: (x: number, y: number) => void;
 };
 export type SearchResultsView = { rows: Result[]; footer: string };
@@ -34,7 +35,7 @@ function MetaNode({ node }: { node: Node }) {
 }
 
 function SearchResultRow({ row, index }: { row: Result; index: number }) {
-  const { session, channel, post, selected, label, heading, excerpt, meta, open, context } = row;
+  const { session, channel, post, selected, label, heading, excerpt, meta, metaClass = 'row-meta', open, context } = row;
   return <div id={`side-opt-${index}`} className={`row res${channel ? ' ch-res' : ''}${selected ? ' sel' : ''}`}
         data-session={session} data-channel={channel} data-post={post} role="option" aria-selected="false" aria-label={label}
         onClick={open} onContextMenu={context && (event => { event.preventDefault(); context(event.clientX, event.clientY); })}>
@@ -48,7 +49,7 @@ function SearchResultRow({ row, index }: { row: Result; index: number }) {
             {excerpt.cropped && '…'}<Marked {...excerpt} />
           </span>
         </div>}
-        <div className="row-meta">{meta.map((part, index) => 'node' in part
+        <div className={metaClass}>{meta.map((part, index) => 'node' in part
           ? <MetaNode key={index} node={part.node} />
           : <span key={index} className={part.className} title={part.title}>{part.text}</span>)}</div>
       </div>;

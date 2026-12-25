@@ -315,6 +315,31 @@ export default async function (t) {
     counting.restore();
   }
 
+  // ---- 検索の結果: 日時の位置は、行のホスト名の有無ではなく、ホスト名を出す一覧かで決める
+  const results = installDom();
+  try {
+    let shown = [];
+    const sortLabel = new N('span');
+    results.els.get('resSort').querySelector = () => sortLabel;
+    const side = createSide({ mountSidebarFilter: () => () => {}, onOpen() {}, setSearchResults: (rows) => { shown = rows; } });
+    const search = (hosts) => {
+      side.setDirectory({ hosts, channels: [], bots: [] });
+      results.els.get('q').value = '2 本目';
+      side.render(LOCAL_ROWS, { statuses: [], threads: [] });
+      return shown[0];
+    };
+    const partsOf = (row) => row.meta.map((part) => part.node ? textOf(part.node) : part.className);
+    side.setFace('chats');
+    const named = search(HOSTS);
+    t.ok('ホスト名を出す一覧の検索結果は、場所が左、日時が最後', shown.length === 1 && partsOf(named).join() === 'Windows PC / local-app,row-when' && named.metaClass.includes('by-host'), partsOf(named));
+    const unnamed = search([{ id: OWN, name: OWN }, HOSTS[1]]);
+    t.ok('名前が分からないホストの検索結果も、日時は最後（場所はフォルダー名だけ）', partsOf(unnamed).join() === 'local-app,row-when' && unnamed.metaClass === named.metaClass, partsOf(unnamed));
+    const single = search([HOSTS[0]]);
+    t.ok('ホストが 1 つの検索結果は、今までの並び', partsOf(single).join() === 'row-when,local-app' && single.metaClass === 'row-meta', partsOf(single));
+  } finally {
+    results.restore();
+  }
+
   // ---- 検索中は一覧を描き直さない（行の入れ替えを後に回す）・ホストが 1 つだけなら出さない
   const searching = installDom();
   try {
