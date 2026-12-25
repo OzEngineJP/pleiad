@@ -148,11 +148,17 @@
 #groups .side-chat-row .row-title{font-size:var(--side-text);font-weight:400;line-height:1.25}
 #groups .side-chat-row .row-meta{font-size:var(--side-detail);color:var(--ink-weak);line-height:1.25;flex-wrap:nowrap}
 #groups .side-chat-row .row-cwd{text-align:left}
-/* 時刻は行の右端。決め打ちの幅で場所を空けず、並びの最後に回して字の幅だけ取る（英語の「just now」・「Unsent」と重ねない） */
-#groups .side-chat-row .row-meta > .sidebar-mark-mount > .row-when{order:1;flex:none;white-space:nowrap;font:inherit}
+/* 時刻は並びの最後で、行の右端。決め打ちの幅で場所を空けず、字の幅だけ取る（英語の「just now」・「Unsent」と重ねない） */
+#groups .side-chat-row .row-when{white-space:nowrap;font:inherit;margin-left:auto}
+/* 場所（「ホスト名 / フォルダー名」）。日時と印は縮めず、残った幅で短い方の名前は全部出して、長い方を「…」で縮める。両方長ければ半分ずつ */
+.row-place{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,max-content) auto minmax(0,max-content);justify-content:start;white-space:pre}
+.row-place > :is(.row-host,.row-cwd){min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
+/* 検索の結果。場所は字の幅まで縮め、委譲元・作成元をすぐ後ろに続けて、日時だけを右端へ寄せる。スマホの幅でも折り返さない */
+.row.res .row-place{flex:0 1 auto}
+.row.res .row-meta:has(.row-place){flex-wrap:nowrap}
+.row.res .row-meta:has(.row-place) > .row-when{margin-left:auto;white-space:nowrap}
 /* Pleiad の外で作った会話の作成元は、cwd の後ろの弱い字（「cwd · ターミナル」）。cwd は字の幅まで縮め、作成元の直後に続けて、時刻だけを右端へ寄せる。作成元は縮めず、狭い幅では cwd のほうを省略する */
-#groups .side-chat-row.has-origin .row-cwd{flex:0 1 auto}
-#groups .side-chat-row.has-origin .row-meta > .sidebar-mark-mount > .row-when{margin-left:auto}
+#groups .side-chat-row.has-origin :is(.row-cwd,.row-place){flex:0 1 auto}
 #groups .side-chat-row .row-meta :is(.row-sep,.row-origin),.row.res .row-origin{flex:none;white-space:nowrap}
 /* 会話の状態の印（走っている・止まった・未読。同時に 1 つ）は行の左端の決まった場所。2 行目の先頭に置かず、印の有無でロゴと名前がずれないようにする */
 #groups .side-chat-row .row-meta > .sidebar-mark-mount > :is(.unread-mark,.run,.warn-mark){position:absolute;left:11px;top:calc((var(--side-chat-height) - 26px) / 2)}
@@ -182,7 +188,6 @@
 #groups .fam-branch .row-meta > .sidebar-mark-mount > :is(.unread-mark,.run,.warn-mark){position:static}
 #groups .side-chat-row.fam-root{padding-right:calc(10px + 2 * var(--side-action))}
 #groups .fam-root .row-meta{flex-wrap:nowrap;gap:4px;padding-right:0}
-#groups .fam-root .row-meta > .sidebar-mark-mount > .row-when{position:static;flex:none;white-space:nowrap}
 .fam-sum{display:flex;align-items:center;gap:3px;flex:none}
 .fam-toggle{
   position:absolute;top:50%;right:calc(4px + var(--side-action));transform:translateY(-50%);

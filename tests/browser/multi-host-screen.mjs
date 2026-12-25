@@ -146,6 +146,43 @@ try {
   // ほかのホストの行は、手元のサーバーの running が運ぶホストの一覧（fixture が足す hostId）から出る
   await remoteRow(remoteSeed.sessionId).waitFor(WAIT);
 
+  await scenario('行の 2 行目は「ホスト名 / フォルダー名」と右端の日時で、幅が足りなければ長い方の名前だけを縮める', async () => {
+    // 名前の長さを差し替えて測る。縮んだ幅と、日時の右端・はみ出しを返す
+    const measure = (row, host, folder) => row.evaluate((node, [host, folder]) => {
+      const part = name => node.querySelector(`.row-place > .row-${name}`);
+      part('host').textContent = host;
+      part('cwd').textContent = folder;
+      const meta = node.querySelector('.row-meta');
+      const when = meta.querySelector('.row-when');
+      const cut = el => el.scrollWidth > el.clientWidth;
+      return { hostCut: cut(part('host')), folderCut: cut(part('cwd')), whenCut: cut(when),
+        hostWidth: part('host').getBoundingClientRect().width, folderWidth: part('cwd').getBoundingClientRect().width,
+        gap: Math.abs(meta.getBoundingClientRect().right - when.getBoundingClientRect().right), over: cut(meta) };
+    }, [host, folder]);
+    const LONG = 'a-very-long-name-that-never-fits-in-the-sidebar-row-of-any-width';
+    const check = async (row, label) => {
+      for (const [host, folder, hostCut, folderCut] of [['PC', 'work', false, false], ['PC', LONG, false, true], [LONG, 'work', true, false], [LONG, LONG, true, true]]) {
+        const got = await measure(row, host, folder);
+        assert.deepEqual([got.hostCut, got.folderCut, got.whenCut, got.over], [hostCut, folderCut, false, false], `${label}: ${JSON.stringify(got)}`);
+        assert.ok(got.gap <= 1, `${label}: 日時が右端にない ${JSON.stringify(got)}`);
+        if (hostCut && folderCut) assert.ok(Math.abs(got.hostWidth - got.folderWidth) <= 1, `${label}: 半分ずつでない ${JSON.stringify(got)}`);
+      }
+    };
+    const own = page.locator(`#groups .row[data-session="${fixture.sharedId}"]`);
+    await check(own, '見ているホストの行');
+    await check(remoteRow(remoteSeed.sessionId), 'ほかのホストの行');
+    await page.locator('#q').fill('shared');
+    const found = page.locator('#groups .row.res').filter({ has: page.locator('.row-host') });
+    await until(async () => await found.count() >= 2, '両方のホストの検索結果');
+    await check(found.first(), '検索の結果');
+    await page.setViewportSize({ width: 390, height: 860 });
+    if (!await found.first().isVisible()) await page.locator('#openSidebar').click(WAIT);
+    await check(found.first(), 'スマホの幅の検索の結果');
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await page.locator('#q').fill('');
+    await remoteRow(remoteSeed.sessionId).waitFor(WAIT);
+  });
+
   // ---------------------------------------------------------------- Channels
   // 脇の行の鍵は `c:<hostId>\0<channelId>`（区切りは NUL。CSS の属性値には書けないので前後で合わせる）
   const channelRow = page.locator(`[data-key^="c:${hostId}"][data-key$="${remoteSeed.channel.id}"]`);

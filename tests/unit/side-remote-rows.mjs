@@ -83,6 +83,8 @@ function installDom({ desktop = false } = {}) {
 const walk = (node, fn) => { fn(node); for (const c of node.children ?? []) if (c instanceof N) walk(c, fn); };
 const findAll = (root, pred) => { const out = []; walk(root, (n) => { if (pred(n)) out.push(n); }); return out; };
 const chatRows = (root) => findAll(root, (n) => n.classList.contains('side-chat-row'));
+/** 行の 2 行目に出したホスト名（出していなければ空の配列） */
+const hostNames = (root) => findAll(root, (n) => n.classList.contains('row-host')).map((n) => n.textContent);
 const selected = (root) => chatRows(root).filter((n) => n.classList.contains('sel'));
 /** 行の中の字（dom-stub の textContent は子孫の字をつなぐ） */
 const textOf = (node) => node.textContent;
@@ -93,7 +95,7 @@ const MAC = 'hostmaczzzzzzzzzzzzzzzzzzz';
 const hostOf = (row) => row.dataset.host ?? OWN;
 
 const HOSTS = [
-  { id: OWN, name: 'この PC', state: 'ready', askable: true },
+  { id: OWN, name: 'Windows PC', state: 'ready', askable: true },
   { id: STUDIO, name: 'Studio', state: 'ready', askable: true },
   { id: MAC, name: 'MacBook', state: 'ready', askable: true },
 ];
@@ -145,7 +147,7 @@ export default async function (t) {
     // ---- ほかのホストの行を足す前: この PC の行だけ・今までと同じ
     paint('s1', OWN);
     t.ok('ほかのホストの行が無いときは、この PC の行だけを出す（今までどおり）', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
-    t.ok('この PC の行は、ホスト名を添えない（今までどおり）', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
+    t.ok('2 つ以上のホストがあれば、この PC の行にも実際のホスト名を出す', hostNames(root).join() === 'Windows PC,Windows PC', textOf(root));
     t.ok('この PC の行の鍵と data-session は今までどおり', chatRows(root).every((r) => r.dataset.key === `s:${r.dataset.session}`));
     t.ok('この PC の s1 だけが選ばれる', selected(root).length === 1 && selected(root)[0].dataset.session === 's1');
 
@@ -184,8 +186,18 @@ export default async function (t) {
     // ---- 行の中身: ホスト名・時刻・作業場所・印なし・ドラッグなし
     const studioS1 = remoteRows.find((r) => r.dataset.key === `s:${STUDIO}\u0000s1`);
     const studioTitle = textOf(studioS1);
-    t.ok('ほかのホストの行はタイトルとホスト名（接尾辞）を出す', studioTitle.includes('Studio の会話') && findAll(studioS1, (n) => n.classList.contains('row-src')).map((n) => n.textContent).includes('Studio'), studioTitle);
-    t.ok('ほかのホストの行に作業場所を出す', findAll(studioS1, (n) => n.classList.contains('row-cwd')).some((n) => n.textContent === 'app'));
+    const localL2 = chatRows(root).find((r) => r.dataset.session === 'l2');
+    for (const [row, label, place, full] of [
+      [studioS1, 'Studio の会話', 'Studio / app', 'Studio / /srv/studio/app'],
+      [localL2, 'この PC の 2 本目', 'Windows PC / local-app', 'Windows PC / D:/dev/local-app'],
+    ]) {
+      const meta = findAll(row, (n) => n.classList.contains('row-meta'))[0];
+      const placeNode = findAll(meta, (n) => n.classList.contains('row-place'))[0];
+      t.ok(label + ': 2 行目は「ホスト名 / フォルダー名」と、最後に日時', textOf(row).includes(label) && placeNode?.textContent === place
+        && meta.children.at(-1).classList.contains('row-when') && textOf(meta).startsWith(place), textOf(row));
+      t.ok(label + ': 全文は hover と読み上げで分かる', placeNode?.attrs.title === full && row.getAttribute('aria-label').startsWith(label + ', ')
+        && row.getAttribute('aria-label').includes(place), [placeNode?.attrs.title, row.getAttribute('aria-label')]);
+    }
     t.ok('ほかのホストの行に未読・実行中・待ちの印とドラッグを付けない',
       remoteRows.every((r) => !r.draggable && r.draggable !== true
         && findAll(r, (n) => /(^|\s)(row-dot|row-run|row-wait|unread|run-dot|wait-dot|row-mark|mark)(\s|$)/.test(n.className ?? '')).length === 0
@@ -265,13 +277,42 @@ export default async function (t) {
     t.ok('既定ですべての会話を表示する', chatRows(root).length === 4);
     seen.value.onChange([{ kind: 'host', values: [OWN] }]);
     t.ok('この PC を選ぶとほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
-    t.ok('この PC に絞ると、この PC の行にホスト名を添えない', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
+    t.ok('この PC に絞ると、フォルダー名だけにする', hostNames(root).length === 0
+      && findAll(root, (n) => n.classList.contains('row-cwd')).every((n) => n.textContent === 'local-app' && n.attrs.title === 'D:/dev/local-app'));
     const view = side.listView();
     t.ok('この PC に絞ると、取りに行く門が閉じている（問い合わせ 0）',
       !view.hostPass(STUDIO) && remoteListTargets({ hosts: view.hosts, hostPass: view.hostPass, view }).length === 0);
     t.ok('（同じ状態で、絞り込みを外せば門が開く）', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view }).length === 2);
   } finally {
     desktop.restore();
+  }
+
+  // ---- ホスト名を出すのは、一覧に出るホストが 2 つ以上のときだけ
+  const counting = installDom();
+  try {
+    const side = createSide({ mountSidebarFilter: () => () => {}, onOpen() {} });
+    const root = counting.els.get('groups');
+    const paint = (hosts, rows = LOCAL_ROWS) => { side.setDirectory({ hosts, channels: [], bots: [] }); side.render(rows, { statuses: [], threads: [] }); };
+    side.setFace('chats');
+    paint([HOSTS[0]]);
+    t.ok('ホストが 1 つなら、フォルダー名と日時だけ', hostNames(root).length === 0 && chatRows(root).length === 2
+      && chatRows(root).every((r) => !r.getAttribute('aria-label').includes('Windows PC')), textOf(root));
+    paint([HOSTS[0], { ...HOSTS[1], state: 'offline', askable: false }]);
+    t.ok('止まっているホストも数える', hostNames(root).join() === 'Windows PC,Windows PC', textOf(root));
+    paint([{ id: OWN, name: OWN }, HOSTS[1]]);
+    t.ok('名前が分からないホストは、ID も代わりの言葉も出さない', hostNames(root).length === 0 && !textOf(root).includes(OWN), textOf(root));
+    paint(HOSTS, [{ ...LOCAL_ROWS[0], worktree: { origin: 'D:/dev/local-app', path: 'D:/wt/a' }, cwd: 'D:/wt/a', origin: { by: 'external', place: 'terminal' } }]);
+    side.setRemoteRows(STUDIO, [{ ...STUDIO_ROWS[0], worktree: { origin: '/srv/studio/app', path: '/wt/b' }, cwd: '/wt/b' }]);
+    const places = findAll(root, (n) => n.classList.contains('row-place'));
+    t.ok('worktree の印はフォルダー名のすぐ前（どのホストの行も）', places.length === 2 && places.every((n) => {
+      const folder = n.children.at(-1);
+      return folder.classList.contains('row-cwd') && folder.children[0].classList.contains('wt-ic');
+    }), places.map(textOf));
+    const own = chatRows(root).find((r) => r.dataset.session === 's1');
+    const marks = findAll(own, (n) => n.classList.contains('row-meta'))[0].children.map((n) => n.className);
+    t.ok('作成元は場所の後ろ、日時は最後', marks.slice(-4).join() === 'row-place,row-sep,row-origin,row-when', marks);
+  } finally {
+    counting.restore();
   }
 
   // ---- 検索中は一覧を描き直さない（行の入れ替えを後に回す）・ホストが 1 つだけなら出さない
