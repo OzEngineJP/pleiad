@@ -29,6 +29,7 @@ import { bootEnv } from './boot-env.mjs';
 import { holderKey } from './holder/protocol.mjs';
 import { trackChild, trackPending } from './proc-track.mjs';
 import { spawnOffloaded } from './spawn-pool.mjs';
+import { createWindowsJob } from './win-job.mjs';
 import { systemTool } from './win-system.mjs';
 
 /** taskkill 自身が返ってこないときの上限（非同期なので誰も待たないが、残さない） */
@@ -115,12 +116,15 @@ export function run(command, args = [], {
     let timeoutSkipped = false;
     let child = null, exited = null, closeTimer = null, timer = null, deadlineTimer = null;
     let onAbort = () => {};
+    const windowsJob = killTree && process.platform === 'win32' && !killWith ? createWindowsJob() : null;
+    let windowsJobAssigned = false;
     const finish = (result) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       clearTimeout(closeTimer);
       clearTimeout(deadlineTimer);
+      windowsJob?.close();
       signal?.removeEventListener?.('abort', onAbort);
       resolve({ exitCode: null, signal: null, ...out, durationMs: Date.now() - started, timedOut, stopped, truncated, ...result });
     };
@@ -138,11 +142,13 @@ export function run(command, args = [], {
       }
       if (killWith) { try { killWith(child); } catch { /* 試験の差し込み */ } return; }
       if (!killTree) { try { child.kill('SIGKILL'); } catch { /* 既に終わっている */ } return; }
-      // taskkill は待たない（同期版だとサーバー全体が止まる。止まらないプロセスを相手にすると長く掛かる）。終わりは exit / close で見る
+      // Windows は Job Object を先に止める。親子関係が切れた先まで届く。Job に入れなければ今までの taskkill に戻す
       if (process.platform === 'win32') {
+        const assigned = offloaded ? child.jobAssigned === true : windowsJobAssigned;
+        if (windowsJob && assigned && windowsJob.terminate().ok) return;
         try {
           // taskkill の起動も起動専用プロセスへ（遅い起動の後ろに並ばず、空いたものか止めるための専用へ。priority）。
-          // 使えなければ（空きが無い・起きる前など）ここで起こす
+          // 使えなければ（空きが無い・起きる前など）ここで起こす。taskkill は待たない（同期版だとサーバー全体が止まる）
           const taskkillArgs = ['/pid', String(child.pid), '/t', '/f'];
           const taskkillOptions = { windowsHide: true, stdio: 'ignore', timeout: TASKKILL_TIMEOUT_MS };
           const killer = spawnOffloaded(systemTool('taskkill'), taskkillArgs, { ...taskkillOptions, priority: true })
@@ -182,7 +188,7 @@ export function run(command, args = [], {
     let offloaded = false;
     try {
       // 起こす呼び出し（CreateProcess の同期待ち）は起動専用プロセスで。使えなければ（stdio が 'inherit' など・無効化・起きる前）ここで起こす
-      child = spawnOffloaded(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell, input });
+      child = spawnOffloaded(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell, input, jobName: windowsJob?.name });
       offloaded = child !== null;
       if (offloaded) {
         // killUnder が、まだ待ち行列にある起動は待たずに取り消せるように、取り消しも渡す
@@ -190,6 +196,8 @@ export function run(command, args = [], {
         child.once('spawn', () => trackChild(child, cwd));
       } else {
         child = spawn(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell });
+        // 起動専用プロセスを使えなかったときはここで入れる。入れなければ、止めるときは taskkill に戻る
+        if (windowsJob && Number.isInteger(child.pid)) windowsJobAssigned = windowsJob.assignPid(child.pid).ok === true;
         trackChild(child, cwd);
       }
     } catch (error) { finish({ startError: String(error?.message ?? error) }); return; }

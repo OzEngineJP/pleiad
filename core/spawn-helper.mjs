@@ -16,6 +16,7 @@
 //
 // 生の child_process を読む口なので、tests/lint-child-process.mjs の MOUTH に入れてある。
 import { spawn, spawnSync } from 'node:child_process';
+import { openWindowsJob } from './win-job.mjs';
 import { systemTool } from './win-system.mjs';
 
 const hostPid = Number(process.argv[2]) || 0;
@@ -53,7 +54,7 @@ function killTree(pids, detached) {
   }
 }
 
-function startJob({ id, command, args, options, input, quietStdin, test }) {
+function startJob({ id, command, args, options, input, quietStdin, jobName, test }) {
   lastSpawnId = Math.max(lastSpawnId, id);
   if (cancelled.delete(id)) return;   // 届く前に取り消された起動は起こさない
   let child;
@@ -68,10 +69,22 @@ function startJob({ id, command, args, options, input, quietStdin, test }) {
     return;
   }
   const flow = { stdout: { sent: 0, credit: 0, paused: false, discard: false }, stderr: { sent: 0, credit: 0, paused: false, discard: false } };
+  let windowsJob = null, jobAssigned = false, jobAssignError = null;
+  if (jobName) {
+    windowsJob = openWindowsJob(jobName);
+    if (windowsJob) {
+      const assigned = windowsJob.assignPid(child.pid);
+      jobAssigned = assigned.ok === true;
+      jobAssignError = assigned.error ?? null;
+      // 止めるのはホストだけ（サーバーが終わるときの掃除は今までどおり taskkill）。ここは入れたら閉じる
+      windowsJob.close();
+      windowsJob = null;
+    }
+  }
   jobs.set(id, { child, quietStdin, detached: options?.detached === true, flow });
   // 'spawn' は spawn() が戻った後の nextTick に出る。pid はここで確定している
   child.once('spawn', () => {
-    send({ t: 'spawn', id, pid: child.pid });
+    send({ t: 'spawn', id, pid: child.pid, ...(jobName ? { job: { assigned: jobAssigned, error: jobAssignError } } : {}) });
     if (test?.crash === 'after') setTimeout(() => process.exit(1), 100);
   });
   child.on('error', (error) => send({ t: 'err', id, sync: false, error: describeError(error) }));
