@@ -52,8 +52,10 @@ function pointsAtFolder(definition, config) {
   });
 }
 
+const catalogFields = ({ tools, caps, resources, prompts }) => ({
+  tools, caps, ...(resources && { resources }), ...(prompts && { prompts }),
+});
 /** フォルダーで一覧が変わると分かった写しは貸さない */
-const catalogFields = ({ tools, caps, resources, prompts }) => ({ tools, caps, resources, prompts });
 const borrowable = snapshot => snapshot?.varies ? undefined : snapshot;
 
 // 接続と一覧だけを共有する。認可・ターンの有効性は利用側の binding が持つ。
@@ -101,7 +103,7 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     const previous = snapshotGet(entry.sharedKey);
     const sameVersion = previous !== undefined && previous.version === version;
     if (sameVersion && previous.varies) return;
-    // 旧版の未取得・取得失敗はフォルダー差の根拠にしない。0 件は比較する。
+    // 両方で覚えた一覧だけ比較する。0 件も含む。
     const varies = sameVersion && previous.from !== entry.key && (
       hash([previous.tools, previous.caps]) !== hash([tools, caps]) ||
       ['resources', 'prompts'].some(kind => previous[kind] && snapshot[kind] && hash(previous[kind]) !== hash(snapshot[kind]))

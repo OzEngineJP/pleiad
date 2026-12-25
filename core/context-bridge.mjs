@@ -97,9 +97,9 @@ function errorStack(error) {
   return frames;
 }
 
-async function listMetadata(client, kind, signal) {
+async function listMetadata(client, kind, signal, timeout) {
   const resources = kind === 'resources';
-  const fetchPage = (cursor, options) => client[resources ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, options);
+  const fetchPage = (cursor, options) => client[resources ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, { ...options, timeout });
   const pages = await listAllPages(fetchPage, { itemsOf: page => page[kind], keyOf: item => resources ? item.uri : item.name, signal });
   return pages.flatMap(page => page[kind] ?? []);
 }
@@ -122,9 +122,13 @@ async function listServerCatalog(client, item, config, log = () => {}, signal) {
     tools.push(tool);
   }
   const snapshot = { caps, tools };
-  // 欄なしは未取得（旧版）、[] は 0 件、null は取得失敗。失敗した分は次の実接続で再試行する。
   await Promise.all(['resources', 'prompts'].map(async kind => {
-    if (caps?.[kind]) snapshot[kind] = await listMetadata(client, kind, signal).catch(() => null);
+    if (!caps?.[kind]) return;
+    try { snapshot[kind] = await listMetadata(client, kind, signal, config.timeout); }
+    catch (error) {
+      // 未実装は 0 件。ほかの失敗は欄を作らず、次の一覧要求で取り直す。
+      if (error.code === -32601) snapshot[kind] = [];
+    }
   }));
   return snapshot;
 }
@@ -502,20 +506,13 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       if (!entry.caps?.[kind]) continue;
       const diagnostic = { ...request, server: entry.item.name, phase: 'list' };
       try {
-        const { lease } = entry;
-        let listed;
-        if (lease.result.status === 'standby') {
-          if (lease.result[kind] === undefined) {
-            // 旧版の写し。起動に伴う取り直しで両方の一覧を覚える。
-            await clientOf(entry, diagnostic);
-            diagnostic.phase = 'list';
-            await lease.entry.background;
-          }
-          listed = lease.result[kind];
-        } else {
-          listed = await listMetadata(lease.result.client, kind, signal);
+        const { result } = entry.lease;
+        let listed = result.status === 'standby' && result[kind];
+        if (!listed) {
+          const client = await clientOf(entry, diagnostic);
+          diagnostic.phase = 'list';
+          listed = await listMetadata(client, kind, signal);
         }
-        if (!listed) throw new Error('MCP metadata unavailable');
         for (const item of listed) rows.push({ ...item, [field]: `pleiad-mcp:${id}:${encodeURIComponent(item[field])}` });
         const failures = b.metadataFailures.get(id);
         if (failures?.delete(kind)) {

@@ -155,9 +155,9 @@ export default async function (t) {
     t.ok('使い終わって idle の時間が過ぎると止まる', true);
   });
 
-  // 旧版の写しを読み直す。空の一覧と取得失敗のどちらでも毎回起こさない。
+  // 旧版の写し。道具の取り直しが失敗しても資料は直接取得できる。
   await withData(async ({ h, dir, item, server, started, settled }) => {
-    const a = await dir('a', { empty: true }), b = await dir('b', { failPrompts: true });
+    const a = await dir('a', { empty: true }), b = await dir('b', { failList: true });
     const viewer = metadataServer(item), first = await server();
     await (await first.open(a, [viewer])).close();
     await first.stop(); await settled();
@@ -165,22 +165,43 @@ export default async function (t) {
     try { db.exec("UPDATE mcp_tool_cache SET snapshot = json_remove(snapshot, '$.resources', '$.prompts')"); }
     finally { release(); }
     const s = await server();
-    for (const cwd of [a, a, b]) {
+    const broken = await s.open(b, [viewer]);
+    const resources = (await broken.rpc('resources/list')).result.resources;
+    t.ok('旧版の写しで起こして道具の取得が失敗しても資料を返す', resources[0]?.name === 'Guide');
+    await broken.close(); await settled();
+    for (const cwd of [a, a]) {
       const c = await s.open(cwd, [viewer]);
       assert.deepEqual((await startup(c)).prompts, []);
-      assert.equal(await started(), 2);
+      assert.equal(await started(), 3);
       await c.close(); await settled();
     }
-    const live = await s.open(b, [viewer]);
-    await live.call('abc');
-    assert.deepEqual((await startup(live)).prompts, []);
-    await live.close(); await settled();
-    const cached = await s.open(b, [viewer]);
-    assert.deepEqual((await startup(cached)).prompts, []);
-    assert.equal(await started(), 3);
-    await cached.close();
-    t.ok('旧版から一度だけ起動して覚え、定型文が空でも取得に失敗しても道具と資料の写しを残す', true);
+    t.ok('旧版から一度だけ起動して空の一覧も覚える', true);
   });
+
+  for (const promptError of [-32601, -32603]) {
+    await withData(async ({ h, dir, item, server, started, settled }) => {
+      const a = await dir('a', { promptError }), viewer = metadataServer(item), s = await server();
+      await (await s.open(a, [viewer])).close(); await settled();
+      const transient = promptError === -32603;
+      const { db, release } = openData(h.dataDir);
+      try {
+        for (const row of db.prepare('SELECT snapshot FROM mcp_tool_cache').all()) {
+          assert.deepEqual(JSON.parse(row.snapshot).prompts, transient ? undefined : []);
+        }
+      } finally { release(); }
+      if (transient) await dir('a', {});
+      const counts = [], sizes = [];
+      for (let i = 0; i < 2; i++) {
+        const c = await s.open(a, [viewer]);
+        assert.equal(c.status('abc'), 'standby');
+        sizes.push((await startup(c)).prompts.length);
+        counts.push(await started());
+        await c.close(); await settled();
+      }
+      t.ok(transient ? '定型文の一時的な失敗は次の一覧要求で一度だけ起こして覚え直す' : '未実装の定型文は空の一覧として覚え、次から起こさない',
+        counts.every(n => n === (transient ? 2 : 1)) && sizes.every(n => n === (transient ? 1 : 0)), JSON.stringify({ counts, sizes }));
+    });
+  }
 
   await withData(async ({ dir, item, server, started, settled }) => {
     const a = await dir('a'), b = await dir('b', { guide: 'Local' }), third = await dir('c');

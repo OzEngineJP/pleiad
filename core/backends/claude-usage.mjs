@@ -36,7 +36,8 @@ async function readClaudeUsageNow({ configDir, query } = {}) {
   query ??= (await loadClaudeSdk()).query;
   const q = query({ prompt: (async function* () { await gate; })(), options: {
     pathToClaudeCodeExecutable: claudeExecutable(), persistSession: false,
-    settingSources: ['user'], tools: [], strictMcpConfig: true, mcpServers: {}, settings: { disableAllHooks: true },
+    // managed-mcp.json があると CLI が strictMcpConfig を拒むため、許可する MCP を空にする。
+    settingSources: ['user'], tools: [], mcpServers: {}, settings: { disableAllHooks: true, allowedMcpServers: [] },
     env: usageEnv(process.env, { configDir }),
   } });
   let timer, result;

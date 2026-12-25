@@ -28,7 +28,8 @@ for await (const line of input) {
     : req.method === 'prompts/list' ? { prompts: folder().empty ? [] : [{ name: 'review' }] }
     : req.method === 'tools/call' ? { content: [{ type: 'text', text: process.env.MCP_TEST_VALUE || 'stdio-result' }] }
     : {};
-  const reply = (req.method === 'tools/list' && folder().failList) || (req.method === 'prompts/list' && folder().failPrompts) ? { error: { code: -32603, message: 'list failed' } } : { result };
+  const errorCode = req.method === 'prompts/list' ? folder().promptError : req.method === 'tools/list' && folder().failList && -32603;
+  const reply = errorCode ? { error: { code: errorCode, message: 'list failed' } } : { result };
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, ...reply }) + '\n');
 }
 child?.kill();
