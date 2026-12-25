@@ -627,6 +627,7 @@ export function createMainConversationSelection(ports) {
       // 欄は書けるように戻す（以前は無効のまま戻らなかった）。送信は読み込めるまで押せない。欄の上に理由と「もう一度読む」
       if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
       ports.syncRunState();
+      renderSessions(); // 一覧の選択は描き終わりに切り替わる。描かずに終わるので、ここで切り替える
       return sys(e.state === 'offline' ? html.t("chat.sys.hostOffline", { host: ports.side.hostName(e.hostId) }) : html.t("chat.sys.historyFailed", { error: e.message }));
     }
     try {
