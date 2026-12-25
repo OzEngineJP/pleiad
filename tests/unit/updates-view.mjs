@@ -30,6 +30,7 @@ export default async function (t) {
   const oldFetch = globalThis.fetch;
   let push, release, notices, next = base, refuse = null;
   const calls = [], opened = [], rowsShownWrites = [];
+  let rowsSaved = true;
   const desktop = {
     onUpdate: fn => { push = state => flushSync(() => fn(state)); },
     update: (name, value) => {
@@ -40,7 +41,7 @@ export default async function (t) {
   };
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) });
   const source = createUpdateSettings({ desktop, open() {}, lock() {}, hasUpdate() {}, focusSettings() {}, presentNotices: view => { notices = view; },
-    rowsPrivacy: { openLink() {}, shown: destinations => rowsShownWrites.push(destinations) },
+    rowsPrivacy: { openLink() {}, shown: async destinations => { rowsShownWrites.push(destinations); if (!rowsSaved) throw new Error('not connected'); } },
     openConversation: sessionId => opened.push(sessionId) });
   const click = node => flushSync(() => node.click());
   const settle = async () => {
@@ -66,16 +67,25 @@ export default async function (t) {
     t.ok('Rows notice: nothing is shown before a destination arrives', notices.rows.visible === false);
     source.setRowsNotice(['relay']);
     t.ok('Rows notice: a connected destination shows the notice', notices.rows.visible === true && notices.rows.text.includes('自分の中継サーバー'));
+    t.ok('Rows notice: the window is asked to watch until it is seen', notices.rows.unseen === true);
     notices.onRowsShown();
-    t.ok('Rows notice: appearing writes only the displayed destination', rowsShownWrites.length === 1 && rowsShownWrites[0].join() === 'relay');
+    await settle();
+    t.ok('Rows notice: appearing writes only the displayed destination', rowsShownWrites.length === 1 && rowsShownWrites[0].join() === 'relay' && notices.rows.unseen === false);
     source.setRowsNotice(['plus-user']);
     t.ok('Rows notice: a destination that connects later is added to the same notice', notices.rows.visible === true && notices.rows.text.includes('Pleiad Plus') && notices.rows.text.includes('自分の中継サーバー'));
+    rowsSaved = false;
     notices.onRowsShown();
+    await settle();
     t.ok('Rows notice: only the newly displayed destination is written the second time', rowsShownWrites.length === 2 && rowsShownWrites[1].join() === 'plus-user', JSON.stringify(rowsShownWrites));
+    rowsSaved = true;
+    source.setRowsNotice(['plus-user']);
+    await settle();
+    t.ok('Rows notice: a failed write is tried again when the status arrives after reconnecting', rowsShownWrites.length === 3 && rowsShownWrites[2].join() === 'plus-user', JSON.stringify(rowsShownWrites));
     source.setRowsNotice([]);
     t.ok('Rows notice: an empty status after the write does not hide it', notices.rows.visible === true);
     notices.onRowsShown();
-    t.ok('Rows notice: showing the same notice again does not write twice', rowsShownWrites.length === 2);
+    await settle();
+    t.ok('Rows notice: showing the same notice again does not write twice', rowsShownWrites.length === 3);
     notices.onRowsDismiss();
     t.ok('Rows notice: the close button hides it', notices.rows.visible === false);
 

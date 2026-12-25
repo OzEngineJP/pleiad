@@ -239,7 +239,7 @@ export function createClientSettings(dependencies) {
       presentNotices: createUpdateNoticesPresentation($('updateNoticesHost'), $('rowsPrivacyHost')),
       rowsPrivacy: {
         openLink: url => openExternalLink(url),
-        shown: destinations => { settingsOperations.setPreference('rowsNoticeShown', destinations).catch(() => {}); },
+        shown: destinations => settingsOperations.setPreference('rowsNoticeShown', destinations),
       },
       // 更新を止めている会話の題名を押したとき。設定を閉じてその会話を開く
       openConversation: sessionId => { onboarding.close(); void openConversation?.(sessionId); },

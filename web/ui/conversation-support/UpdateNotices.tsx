@@ -9,7 +9,8 @@ export type UpdateNoticesProps = {
   notice: { visible: boolean; text: string; notesLabel: string; dismissLabel: string };
   /** stops は、今更新すると引き継げない会話が動いているときの説明（無ければ空）。文字は出さず、印の title と aria-label にだけ置く */
   prompt: { visible: boolean; text: string; stage: string; progress: number | null; progressing: boolean; applying: boolean; stops: string; viewLabel: string; laterLabel: string };
-  rows: { visible: boolean; text: string; linkLabel: string; dismissLabel: string };
+  /** unseen: まだ画面に見えたことの無い行き先がある */
+  rows: { visible: boolean; unseen: boolean; text: string; linkLabel: string; dismissLabel: string };
   onNotes: () => void; onDismiss: () => void; onView: () => void; onLater: () => void;
   onRowsLink: () => void; onRowsDismiss: () => void; onRowsShown: () => void;
 };
@@ -17,41 +18,17 @@ export type UpdateNoticesProps = {
 export function UpdateNotices({ notice, prompt, rows, onNotes, onDismiss, onView, onLater, onRowsLink, onRowsDismiss, onRowsShown, rowsHost }: UpdateNoticesProps & { rowsHost: HTMLElement }) {
   const progressRef = useShownMotion<HTMLProgressElement>(prompt.progressing, { kind: 'fast' });
   const rowsTextRef = useRef<HTMLSpanElement>(null);
+  // 案内が見えるまで確かめ続ける。設定やチャンネルの面に覆われている間は、文の上端と下端の一番上にある物が、この文にならない
   useEffect(() => {
-    if (!rows.visible) return;
-    const textNode = rowsTextRef.current;
-    const noticeNode = textNode?.closest('#rowsPrivacyNotice');
-    if (!textNode || !noticeNode) return;
-    let done = false;
-    let intersecting = false;
-    const check = () => {
-      if (done || !intersecting || document.visibilityState !== 'visible' || (typeof document.hasFocus === 'function' && !document.hasFocus())) return;
-      const box = textNode.getBoundingClientRect();
-      if (!box.width || !box.height) return;
-      // IntersectionObserver は重なりを見ない。設定・チャンネルの面に覆われている間は、
-      // 中央の一番上がこの案内でないので「出た」と数えない
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      if (!hit || !noticeNode.contains(hit)) return;
-      done = true;
-      onRowsShown();
-    };
-    const observer = new IntersectionObserver(entries => {
-      intersecting = entries.some(entry => entry.target === textNode && entry.isIntersecting && entry.intersectionRatio >= 0.8);
-      check();
-    }, { threshold: [0, 0.8] });
-    observer.observe(textNode);
-    const frame = requestAnimationFrame(check);
-    const mutations = new MutationObserver(check);
-    mutations.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-    const composer = textNode.closest('.composer');
-    if (composer) mutations.observe(composer, { attributes: true, attributeFilter: ['inert'] });
-    document.addEventListener('visibilitychange', check);
-    window.addEventListener('focus', check);
-    return () => {
-      observer.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame);
-      document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check);
-    };
-  }, [rows.visible, onRowsShown]);
+    if (!rows.unseen) return;
+    const timer = setInterval(() => {
+      const text = rowsTextRef.current;
+      if (!text || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      const { left, width, top, bottom } = text.getBoundingClientRect();
+      if ([top + 1, bottom - 1].every(y => text.contains(document.elementFromPoint(left + width / 2, y)))) onRowsShown();
+    }, 500);
+    return () => clearInterval(timer);
+  }, [rows.unseen, onRowsShown]);
   return <>
     <Shown className="update-notice" id="updateNotice" shown={notice.visible}>
       <span id="updateNoticeText">{notice.text}</span>
