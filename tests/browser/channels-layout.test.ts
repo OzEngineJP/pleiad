@@ -23,8 +23,8 @@ beforeAll(async () => {
   channelId = created.id;
   const firstPost = await invoke('channels.post', { channelId, text: paragraphs });
   threadId = firstPost.id;
-  // 先頭の投稿をスクロール領域の上端まで動かせるだけの後続の投稿を置く。
-  for (let i = 0; i < 8; i++) {
+  // 先頭の投稿をスクロール領域の上端まで動かせるだけの後続の投稿を置く。狭い画面でも、先頭の投稿が最初の読み込みに入る数にする。
+  for (let i = 0; i < 7; i++) {
     await invoke('channels.post', { channelId, text: '続き ' + i + '\n\n' + paragraphs });
   }
   const target = { channelId, threadId };
