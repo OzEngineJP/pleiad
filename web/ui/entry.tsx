@@ -606,7 +606,7 @@ export function mountThreadHeader(translations: ThreadHeaderTranslations, action
     tocButton: button(THREAD_IDS.header.toc),
     moreButton: button(THREAD_IDS.header.more),
     setCrumb(next: ThreadCrumb) {
-      if (next.channel === crumb.channel && next.home === crumb.home && next.call === crumb.call) return;
+      if (next.channel === crumb.channel && next.hash === crumb.hash && next.call === crumb.call) return;
       crumb = { ...next };
       render();
     },

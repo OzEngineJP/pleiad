@@ -42,6 +42,32 @@ export default async function (t) {
     t.ok('使用量・次の操作の読み込みを、流れからは行わない', !calls.some(({ op, args }) => op === 'channels.nextActions' && !args.threadId));
   }, { channel: DM, posts, summaries, thread: { sessions: { owl: 's1' } } });
 
+  // スレッドの要約: 最後の返事の 1 行目（チャンネルと同じ部品）
+  for (const channel of [DM, { kind: 'channel', name: 'daily', members: ['owl'] }]) {
+    const where = channel.kind === 'dm' ? 'DM' : 'チャンネル';
+    const OWL = { kind: 'bot', botId: 'owl' };
+    const told = { P: { count: 1, lastAt: 110, authors: [OWL], last: { author: OWL, text: '12,000 円少ないです' } } };
+    await withChannel(async ({ feed }) => {
+      const foot = () => document.querySelector('#chFeed [data-post-id="P"] .thread-summary');
+      const said = () => foot()?.querySelector('.ts-said')?.textContent ?? null;
+      const event = (op, extra, last) => feed.onEvent({ type: 'channelPost', op, channelId: 'c1', post: { ...posts[1], ...extra }, ...(last === undefined ? {} : { last }) });
+      t.ok(`${where}: 題が無ければ、その場所に顔と最後の返事が入る。読み上げにも入る`, said() === '12,000 円少ないです' && Boolean(foot().querySelector('.ts-last .bot-face-icon'))
+        && !foot().querySelector('.ts-title') && foot().getAttribute('aria-label').includes('Owl: 12,000 円少ないです') && /1 件/.test(foot().textContent), foot()?.outerHTML);
+      const node = foot();
+      event('edit', { id: 'W', at: 120, state: 'working', text: '書きかけ' });
+      event('edit', { text: '12,000 円少ないです' }, told.P.last);
+      t.ok(`${where}: 書きかけの更新・変わらない更新では、行を描き直さない`, foot() === node && said() === '12,000 円少ないです');
+      event('add', { id: 'H', at: 130, author: HUMAN, text: '了解' }, { author: HUMAN, text: '了解' });
+      t.ok(`${where}: 人の返事が届いたら、人の顔と 1 行目に替わる`, said() === '了解' && !foot().querySelector('.ts-last .bot-face-icon') && Boolean(foot().querySelector('.ts-last .ts-bot-icon')), foot()?.outerHTML);
+      event('add', { id: 'C', at: 140 }, { author: OWL, text: '', kind: 'code' });
+      t.ok(`${where}: 文の無い返事は種類の名前`, said() === 'コード' && Boolean(foot().querySelector('.ts-said svg')));
+      event('delete', { id: 'C', at: 140, deletedAt: 150 }, null);
+      t.ok(`${where}: 最後の返事が無くなったら、今までの 1 行の要約に戻る`, !foot().querySelector('.ts-top') && !foot().classList.contains('titled'), foot()?.outerHTML);
+      event('add', { id: 'O', at: 160, text: '前の版' });
+      t.ok(`${where}: 最後の返事を送らない前の版のホストでは、今までの見た目のまま`, !foot().querySelector('.ts-top') && /件/.test(foot().textContent));
+    }, { channel, posts, summaries: structuredClone(told) });
+  }
+
   // 根でない投稿の id で開いたスレッドは、サーバーが返した根のスレッドへ移る
   await withChannel(async ({ host, pane }) => {
     let went = null;

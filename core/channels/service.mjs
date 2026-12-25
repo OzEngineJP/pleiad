@@ -37,7 +37,7 @@
 //   read({ channelId, threadId?, before?, limit }): Promise<{ posts: Post[], threads: ThreadState[], summaries, nextBefore: string|null }>
 //        … 新しい方から limit 件（時間順に並べて返す）。before = その投稿より前。nextBefore = まだ前があるとき、返した先頭の投稿の id。
 //          threadId があれば、その根の投稿（最初のページ = before なしのとき先頭に付く）と返信。threads はそのスレッド 1 件（状態が無ければ空の状態）。
-//          無ければチャンネルの流れ（threadId が null の投稿）。threads はその根のうち状態を持つもの、summaries は返信のある根ごとの { count, lastAt, authors }
+//          無ければチャンネルの流れ（threadId が null の投稿）。threads はその根のうち状態を持つもの、summaries は返信のある根ごとの { count, lastAt, authors, last? }（last は最後の返事の書き出し）
 //        削除した投稿は deletedAt 付きの空の本文で残る（スレッドの形を保つため）
 //   search({ query, channelId?, limit }): Promise<{ hits: { channelId, channelName, postId, threadId, author, at, snippet }[] }>
 //   create({ name, purpose?, cwd?, members? }, author): Promise<Channel>
@@ -75,7 +75,8 @@
 import path from 'node:path';
 import { isUnreadCompletion } from '../../web/unread.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
-import { replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
+import { firstLineExcerpt, hasText, isTurnFailure, replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
+import { promptTitle } from '../prompt-title.mjs';
 import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, statusIdOf } from '../../web/channels/thread-statuses.mjs';
 import { applyStatusAction, planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from './thread-statuses.mjs';
 import { authorKey, channelPeople, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
@@ -163,6 +164,27 @@ function quoteInfoOf(answerTo, target) {
 const foldName = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 const clone = (v) => (v === undefined ? v : structuredClone(v));
 
+/** 要約の行に出す最後の返事の字数。流れの 1 行（約 680px）が英字でも埋まる長さ。残りは画面が幅で切る */
+const LAST_REPLY_MAX = 120;
+
+/**
+ * 最後の返事として要約の行に出す { author, text, kind? }。数えないものは null: 消した返事・書きかけ・Pleiad の知らせの行（替わったこと等）・本文の無い失敗。
+ * text は文のある最初の 1 行（Markdown の記号は外す）。文が無ければ kind（'image' | 'code' | 'diagram'）か、ファイルの名前
+ */
+function lastReplyOf(post) {
+  if (post.deletedAt || post.author?.kind === 'system' || ['working', 'waiting', 'checking'].includes(post.state) || isTurnFailure(post)) return null;
+  const body = hasText(post) ? post.text : '';
+  const presents = post.presents ?? [];
+  const files = [...(post.attachments ?? []), ...presents.filter((p) => p.kind !== 'visualization' && p.path)
+    .map((p) => ({ kind: p.kind, name: String(p.path).split(/[\\/]/).pop() }))];
+  const { text, image } = firstLineExcerpt({ text: promptTitle(body, { firstLine: true, limit: LAST_REPLY_MAX + 1 }), attachments: files }, LAST_REPLY_MAX);
+  const said = promptTitle(body, { firstLine: true, limit: 1 });
+  const fence = said ? null : /^ {0,3}(?:`{3,}|~{3,})[ \t]*(\S*)/m.exec(body);
+  const kind = said ? null : fence ? (/^mermaid$/i.test(fence[1]) ? 'diagram' : 'code') : presents.some((p) => p.kind === 'visualization') ? 'diagram'
+    : image || (!text && /!\[[^\]]*\]\(/.test(body)) ? 'image' : null;
+  return kind || text ? { author: clone(post.author), text: kind ? '' : text, ...(kind ? { kind } : {}) } : null;
+}
+
 export const summariesOf = (all, rootIds) => {
   const wanted = new Set(rootIds);
   const out = {};
@@ -173,6 +195,11 @@ export const summariesOf = (all, rootIds) => {
     s.lastAt = Math.max(s.lastAt, p.at);
     const key = authorKey(p.author);
     if (key && s.authors.length < 5 && !s.authors.some((a) => authorKey(a) === key)) s.authors.push(clone(p.author));
+  }
+  for (let i = all.length - 1; i >= 0; i--) {
+    const s = out[all[i].threadId];
+    const last = s && !s.last && lastReplyOf(all[i]);
+    if (last) s.last = last;
   }
   return out;
 };
@@ -482,9 +509,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
   // ---- 作業中の投稿の更新は 1 秒に 1 回まで配る（先頭は即、続きは最後の 1 件）。確定した（working でない）更新は待たずに配る
   const edits = new Map(); // postId → { last: number, timer, event }
-  function emitEdit(channelId, post, title) {
+  function emitEdit(channelId, post, extra = {}) {
     const slot = edits.get(post.id);
-    const event = { type: 'channelPost', channelId, op: 'edit', post, ...(title ? { autoTitle: title } : {}) };
+    const event = { type: 'channelPost', channelId, op: 'edit', post, ...extra };
     if (post.state !== 'working') {
       if (slot?.timer) { clearTimeout(slot.timer); timers.delete(slot.timer); }
       edits.delete(post.id);
@@ -508,6 +535,14 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     }, Math.max(0, WORKING_EDIT_INTERVAL_MS - (t - slot.last)));
     slot.timer.unref?.();
     timers.add(slot.timer);
+  }
+  /**
+   * 返信の出来事に添える、そのスレッドの今の「最後の返事」（{ last }。無ければ null）。流れの要約の行は、これだけで替わる。
+   * 書きかけは最後の返事に数えないので、作業中の更新には添えない（画面も描き直さない）
+   */
+  async function lastOf(channelId, post) {
+    if (!post?.threadId || post.state === 'working') return {};
+    return { last: summariesOf(await store.snapshot(channelId), [post.threadId])[post.threadId]?.last ?? null };
   }
   // 消した・取り下げた投稿の、間引いて待っている作業中の更新を捨てる（後から配られて画面に作業中の投稿が戻らないように）
   function dropEdit(postId) {
@@ -1163,7 +1198,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (opens && saved.id === threadId) await threadStore.update(channelId, threadId, { unopened: false });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
-      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(waitId ? { waitId } : {}), ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
+      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...await lastOf(channelId, saved), ...(waitId ? { waitId } : {}), ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
       // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ）。根の投稿ができた直後に付ける
       // チャンネル（一時チャットを除く）は、そのチャンネルの状態の組に同じ名前があるときだけ付ける（チャットの状態の名前から状態を作らない）
       if (status && !usesStatusSet(channel)) emitThread(await threadStore.update(channelId, saved.id, { status: String(status) }));
@@ -1213,7 +1248,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         };
         const saved = await store.append(channelId, { op: 'post', post: copy });
         if (!root) root = saved;
-        emit({ type: 'channelPost', channelId, op: 'add', post: saved });
+        emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...await lastOf(channelId, saved) });
       }
       return { root: clone(root), idMap };
     },
@@ -1240,7 +1275,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // ログイン切れの失敗の記録（機械が読める種類と切れた接続先）。形が合わなければ付けない
       if (notice !== undefined) { const n = noticeOf(notice); if (n) op.notice = n; }
       const saved = await store.append(channelId, op);
-      emitEdit(channelId, saved, saved.threadId === null ? autoTitle(saved, await bots()) : undefined);
+      emitEdit(channelId, saved, saved.threadId === null ? { autoTitle: autoTitle(saved, await bots()) } : await lastOf(channelId, saved));
       return saved;
     },
     /** 投稿を取り下げる（送り直し。channels.resend）。出来事は op 'withdraw'（画面は消す） */
@@ -1249,7 +1284,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       for (const id of postIds) {
         const saved = await store.append(channelId, { op: 'withdraw', id, at: now() });
         dropEdit(id);
-        if (saved) emit({ type: 'channelPost', channelId, op: 'withdraw', post: { ...clone(saved), withdrawnAt: saved.withdrawnAt } });
+        if (saved) emit({ type: 'channelPost', channelId, op: 'withdraw', post: { ...clone(saved), withdrawnAt: saved.withdrawnAt }, ...await lastOf(channelId, saved) });
       }
     },
 
@@ -1258,7 +1293,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (post.deletedAt) return;
       const saved = await store.append(channelId, { op: 'delete', id: postId, at: now() });
       dropEdit(postId);
-      emit({ type: 'channelPost', channelId, op: 'delete', post: saved });
+      emit({ type: 'channelPost', channelId, op: 'delete', post: saved, ...await lastOf(channelId, saved) });
       Promise.resolve().then(async () => hooks.removed?.(clone(saved), clone(await need(channelId)))).catch((e) => console.error('  channels: removed の後処理に失敗:', String(e?.message ?? e)));
     },
 

@@ -31,6 +31,7 @@
   "channels-thread-autonav.mjs": 5,
   "channels-thread-status.mjs": 2,
   "channels-thread-title.mjs": 3,
+  "channels-last-reply.mjs": 14,
   "channels-todo.cjs": {"seconds": 14, "settings": {"botEnabled": true}},
   "channels-work-marks.mjs": 3,
   "channels.cjs": {"seconds": 50, "settings": {"botEnabled": true}},

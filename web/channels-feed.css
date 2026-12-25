@@ -127,6 +127,16 @@
 .thread-summary:active{background:var(--surface-2)}
 .ts-title{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:17px;font-weight:600;color:var(--ink)}
 .ts-line{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+/* 最後の返事（題の右の空き。9 字分も空いていなければ次の行）。字の太さは、開いているスレッドの行でも変えない（切れる位置が動かないように） */
+.ts-top{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-width:0;max-width:100%}
+.ts-top>.ts-title{flex:0 1 auto;min-width:0}
+.ts-last{flex:1 1 9em;display:flex;align-items:center;gap:5px;min-width:0;line-height:17px;font-weight:400;color:var(--ink)}
+.ts-last.short{flex:0 0 auto}
+.ts-last .ts-bot-icon{flex:none}
+.ts-bot-icon.you{background:var(--surface-3);font-size:9px;font-weight:600;line-height:1}
+.ts-said{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ts-said:has(>svg.i){display:flex;align-items:center;gap:4px;color:var(--ink-weak)}
+.ts-said svg.i{flex:none;width:13px;height:13px}
 /* 投稿の足（要約の行と状態の札）。札は状態なしでは出さない（web/ui/channels/ThreadFoot.tsx） */
 .post-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;min-width:0}
 .post-foot .thread-summary{margin-top:0}

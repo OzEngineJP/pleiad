@@ -101,7 +101,7 @@ async function checkNavigation(rig) {
     await invoke('channels.post', { channelId: channel.id, threadId: post.id, text: `Newer reply ${index + 1}` });
   }
   await page.reload();
-  await page.getByText('Newer reply 50', { exact: true }).waitFor();
+  await page.locator('#chThread').getByText('Newer reply 50', { exact: true }).waitFor();
   assert.equal(await result.count(), 0);
   await page.evaluate(id => window.openFixtureNotice(id), `channel:${channel.id}:${post.id}:${reply.id}`);
   await result.and(page.locator('.flash')).waitFor();
@@ -154,10 +154,13 @@ async function checkNavigation(rig) {
   const dmHash = '#pleiad/channels/channel/' + encodeURIComponent(bot.dmChannelId);
   await page.waitForURL(url => url.hash === dmHash);
   await page.locator('#chFeed').waitFor();
-  await invoke('channels.post', { channelId: bot.dmChannelId, text: 'fail' });
-  const retry = page.locator('#chFeed .post-retry');
+  const dmRoot = await invoke('channels.post', { channelId: bot.dmChannelId, text: 'fail' });
+  const dmThread = { channelId: bot.dmChannelId, threadId: dmRoot.id };
+  await page.locator(`#chFeed [data-post-id="${dmRoot.id}"] .thread-summary`).click();
+  await page.waitForURL(url => url.hash === dmHash + '/' + encodeURIComponent(dmRoot.id));
+  const retry = page.locator('#chThread .post-retry');
   await retry.waitFor();
-  const beforeRetry = await invoke('channels.read', { channelId: bot.dmChannelId });
+  const beforeRetry = await invoke('channels.read', dmThread);
   const failedPost = beforeRetry.posts.find(post => post.state === 'failed' && post.turn?.botId === bot.id);
   assert.ok(failedPost, 'the fake failure is shown before retrying');
   await retry.click();
@@ -166,11 +169,13 @@ async function checkNavigation(rig) {
     return history.some(row => row.kind === 'contextNote' && row.tag === 'inner' && row.innerKind === 'wake'
       && (row.body ?? '').includes('前のターンは') && (row.body ?? '').includes('続きから進めて'));
   }, 'the retry continuation reaches the current conversation');
-  const readback = await invoke('channels.read', { channelId: bot.dmChannelId });
+  const readback = await invoke('channels.read', dmThread);
   assert.equal(readback.posts.filter(post => post.author.kind === 'human' && post.text === 'fail').length, 1);
   const sameFailure = readback.posts.find(post => post.id === failedPost.id);
-  assert.ok(sameFailure && !sameFailure.deletedAt && !sameFailure.withdrawnAt, 'the failed post stays in the feed');
+  assert.ok(sameFailure && !sameFailure.deletedAt && !sameFailure.withdrawnAt, 'the failed post stays in the thread');
   assert.equal(readback.posts.filter(post => post.state === 'failed').length, 1);
+  await page.goBack();
+  await page.waitForURL(url => url.hash === dmHash);
   await page.goBack();
   await page.waitForURL(url => url.hash === botHash);
   await page.locator('#botView').waitFor();

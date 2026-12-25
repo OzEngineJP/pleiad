@@ -628,7 +628,7 @@ export function createFeed(host) {
     const s = S.summaries[id];
     const was = s?.count ?? 0;
     if (was === r.count) return false;
-    if (r.count > 0) S.summaries[id] = { count: r.count, lastAt: Math.max(s?.lastAt ?? 0, r.lastAt ?? 0), authors: s?.authors ?? [] };
+    if (r.count > 0) S.summaries[id] = { count: r.count, lastAt: Math.max(s?.lastAt ?? 0, r.lastAt ?? 0), authors: s?.authors ?? [], last: s?.last };
     else delete S.summaries[id];
     if (!was || !r.count) return true;
     repaint(id);
@@ -1247,8 +1247,12 @@ export function createFeed(host) {
   });
 
   // ---------------------------------------------------------------- 出来事
-  function onReply(op, p) {
+  function onReply({ op, post: p, last }) {
     const s = (S.summaries[p.threadId] ??= { count: 0, lastAt: 0, authors: [] });
+    // 最後の返事はサーバーが決めて添える（書きかけの更新と前の版のホストは添えない）。変わらない更新では行を描き直さない
+    const changed = last !== undefined && JSON.stringify(last) !== JSON.stringify(s.last ?? null);
+    if (changed) s.last = last;
+    if (op === 'edit' && !changed) return;
     if (op === 'add') {
       if (s.count > 0 && p.at <= s.lastAt) return repaint(p.threadId);   // 読み込んだ写しがもう数えている（読み込み中に届いた分）
       s.count += 1;
@@ -1285,8 +1289,8 @@ export function createFeed(host) {
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
     // 取り下げた返信（スレッドの送り直し）は、要約の行の件数から外す（数え直しは次の読み込み）。
     // 流れに直接並ぶ投稿（bot が黙って終えたターンの「…」など）は列から外す
-    if (op === 'withdraw') { if (p.threadId) onReply('delete', p); else dropPost(p.id); return; }
-    if (p.threadId) return onReply(op, p);
+    if (op === 'withdraw') { if (p.threadId) onReply({ ...ev, op: 'delete' }); else dropPost(p.id); return; }
+    if (p.threadId) return onReply(ev);
     if (op === 'add') {
       if (S.index.has(p.id)) { Object.assign(S.index.get(p.id), p); repaint(p.id); return; }
       const stick = nearBottom();

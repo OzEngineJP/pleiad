@@ -1,11 +1,12 @@
 // 流れの根の投稿の足元。
 //   ［（未読の点 | 💬）N 件の返信 · 状態の字］［状態の札］
-//   題があれば要約を 2 行にする: ［題（太字・1 行で切る） / （未読の点 | 💬）N 件の返信 · …］［状態の札］
+//   題か最後の返事があれば要約を 2 行にする: ［題（太字・1 行で切る） 顔 最後の返事の 1 行目 / （未読の点 | 💬）N 件の返信 · …］［状態の札］
+//   最後の返事は題の右の空きに入り、1 行で切る。題が長くて空きが無いときだけ次の行に入る
 // 要約を押すとスレッドを開き、札を押すと状態の一覧（メニューは呼ぶ側の host.showChannelMenu）。札は状態なし・アーカイブでは出さない。
 // 作業中の印・bot の顔・未読の点は、ほかの面と同じ DOM の部品を呼ぶ側が作って渡す（形を揃えるため）
 import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { t } from '../../i18n.mjs';
-import { folderIcon } from '../../icons.mjs';
+import { codeIcon, folderIcon, imageIcon, visualizeIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 
@@ -20,10 +21,15 @@ export type FootStatus =
   | { kind: 'last'; when: string; marks: Element[] }
   | null;
 
+/** 最後の返事。face は人か bot の顔（どちらでもない書き手は字）。文の無い返事は kind（種類の名前を出す） */
+export type FootLast = { face: Element | string; name: string; text: string; kind: 'image' | 'code' | 'diagram' | null } | null;
+
 export type ThreadFootProps = {
   count: number;
   /** 要約の上の行に出す題（1 行目と同じ・題なしは ''。web/channels/foot-title.mjs） */
   title?: string;
+  /** 最後の返事（返事が無い・前の版のホストでは null） */
+  last?: FootLast;
   unread: Element | null;
   status: FootStatus;
   chip: { name: string; icon?: string } | null;
@@ -68,7 +74,18 @@ export function StatusIcon({ icon }: { icon?: string }) {
   return icon ? <span className="ts-chip-icon" aria-hidden="true">{icon}</span> : <Glyph markup={folderIcon} className="ts-chip-icon" />;
 }
 
-export function ThreadFoot({ count, title = '', unread, status, chip, onOpen, onChip, showEmpty = false }: ThreadFootProps) {
+function kindOf(kind: 'image' | 'code' | 'diagram') {
+  switch (kind) {
+    case 'image': return { label: t('channels:feed.replyKind.image'), icon: imageIcon };
+    case 'code': return { label: t('channels:feed.replyKind.code'), icon: codeIcon };
+    default: return { label: t('channels:feed.replyKind.diagram'), icon: visualizeIcon };
+  }
+}
+
+/** 9 字分の幅（CSS の flex-basis）に収まる短い返事か。収まるなら、要る幅だけを取る（題の横で切れない） */
+const isShort = (text: string) => [...text].reduce((width, char) => width + (/[ -~]/.test(char) ? .6 : 1), 1.7) < 11;
+
+export function ThreadFoot({ count, title = '', last = null, unread, status, chip, onOpen, onChip, showEmpty = false }: ThreadFootProps) {
   const openChip = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onChip(event.currentTarget);
@@ -78,14 +95,22 @@ export function ThreadFoot({ count, title = '', unread, status, chip, onOpen, on
     <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{empty ? t('channels:feed.openThreadEmpty') : t('channels:feed.replies', { count })}</span>
     <StatusText status={status} />
   </>;
+  const kind = last?.kind ? kindOf(last.kind) : null;
+  const said = kind?.label ?? last?.text ?? '';
+  const head = title ? <span className="ts-title">{title}</span> : null;
+  const label = !last ? title ? t('channels:feed.openThreadTitled', { count, title }) : t('channels:feed.openThread', { count })
+    : title ? t('channels:feed.openThreadTitledLast', { count, title, name: last.name, text: said }) : t('channels:feed.openThreadLast', { count, name: last.name, text: said });
   return <>
     {empty && <Button className="thread-summary" aria-label={t('channels:feed.openThreadEmpty')} onClick={onOpen}>{line}</Button>}
-    {count > 0 && (title
-      ? <Button className="thread-summary titled" title={title} aria-label={t('channels:feed.openThreadTitled', { count, title })} onClick={onOpen}>
-        <span className="ts-title">{title}</span>
+    {count > 0 && (title || last
+      ? <Button className="thread-summary titled" title={title || undefined} aria-label={label} onClick={onOpen}>
+        {last ? <span className="ts-top">{head}
+          <span className={isShort(said) ? 'ts-last short' : 'ts-last'}>{typeof last.face === 'string' ? <span className="ts-bot-icon">{last.face}</span> : <Existing node={last.face} />}
+            <span className="ts-said">{kind && <Glyph markup={kind.icon} />}{said}</span></span>
+        </span> : head}
         <span className="ts-line">{line}</span>
       </Button>
-      : <Button className="thread-summary" aria-label={t('channels:feed.openThread', { count })} onClick={onOpen}>{line}</Button>)}
+      : <Button className="thread-summary" aria-label={label} onClick={onOpen}>{line}</Button>)}
     {chip && <Button className="ts-chip" aria-haspopup="menu" aria-expanded="false" aria-label={t('channels:feed.statusChip', { name: chip.name })}
       onClick={openChip}><StatusIcon icon={chip.icon} />{chip.name}</Button>}
   </>;
