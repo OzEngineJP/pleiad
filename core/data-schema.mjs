@@ -12,7 +12,9 @@ import { migrateSchema6To7, migrateSchema7To8, writeSchemaFile } from './schema-
 // 時点で済んだ形で、移行は持たない。
 // 7: bot のスレッドの ToDo を「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる。旧版は会話ごとに読み書きするので起動を拒否する。
 // 8: ルーティンが立てたスレッドの会話の ToDo も「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる（人が立てたスレッドと同じ）。旧版は会話ごとに読み書きするので起動を拒否する。
-export const DATA_SCHEMA = 8;
+// 9: 会話の本文のファイル（conversations/<id>.json）を zstd で圧縮して書く（core/conversation-file.mjs）。旧版は中身を読めず、使っている図の片付け
+//    （core/viz-bundle.mjs）が参照を見つけられずに消すので、起動を拒否する。DB は変えないので番号だけを書き、写しは作らない（平文のファイルも読める）。
+export const DATA_SCHEMA = 9;
 
 /**
  * 最低の対応版（宣言はここ 1 か所）。version の版が書いたデータ置き場（形式番号が dataSchema）から上がれる。
@@ -108,7 +110,7 @@ function createFresh(directory) {
  * データ置き場の形式を確かめ、古ければ移行する（同期）。書き込みを始める前に呼ぶこと。
  * 読めない・未知（新しい版で作られた）形式・形式 2 なのに DB が使えないなら、データに触れずに投げる。
  * 移行に失敗したときも元のデータは変えない。移行と新規作成の間は、置き場のロックを取る（別のプロセスが同時に触らない）。
- * 戻り値は移行したときの { backup, counts }、何もしなかったときは null。options はテストが失敗を差し込むためのもの
+ * 戻り値は写しを取って移行したときの { backup, counts }、それ以外は null。options はテストが失敗を差し込むためのもの
  */
 export function ensureDataSchemaSync(directory, options = {}) {
   assertNotGuarded(directory, 'check or migrate');
@@ -130,11 +132,14 @@ export function ensureDataSchemaSync(directory, options = {}) {
     let result;
     try {
       if (schema <= 6) result = migrateSchema6To7(directory, options);
-      const routineThreads = migrateSchema7To8(directory, options);
+      const routineThreads = schema <= 7 ? migrateSchema7To8(directory, options) : null;
       result ??= routineThreads;
     } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     verifyCurrent(directory);
-    return result;
+    // 8 → 9 は番号だけ。会話のファイルは、保存と裏の圧縮（core/conversations.mjs の startConversationCompression）で 1 件ずつ新しい形になる
+    try { writeSchemaFile(directory, DATA_SCHEMA); }
+    catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
+    return result ?? null;
   } finally { unlock(); }
 }
 
@@ -155,7 +160,7 @@ export function openData(directory) {
   } catch (e) { unlock(); throw e; }
 }
 
-/** 止まったデータ置き場を、移行も書き込みもせずにそのまま読める形式番号の下限（6→7・7→8 は ToDo の行だけを変える） */
+/** 止まったデータ置き場を、移行も書き込みもせずにそのまま読める形式番号の下限（6→7・7→8 は ToDo の行だけを変え、8→9 の前の平文の会話も読める） */
 export const READ_ONLY_MIN_SCHEMA = 6;
 
 /**

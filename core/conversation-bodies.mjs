@@ -128,6 +128,8 @@ export function createConversationBodies({ current, read, flush, limit = BODY_CA
 
   return {
     load, pin, holding, written, saved,
+    /** 本文を載せている・留めている（使っている）会話か */
+    inUse: id => loaded.has(id) || pins.has(id),
     setLimit(value) { limit = value; schedule(); },
     loadedIds: () => [...loaded].filter(([id, { record }]) => current(id) === record && Array.isArray(record.messages)).map(([id]) => id),
     /** 置き場を閉じる前に呼ぶ。以後は clear() まで自分からは何もしない */

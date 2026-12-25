@@ -689,7 +689,7 @@ export function wakeTable(db) {
   };
 }
 
-// ---- 会話の索引（conversations.json の後継）。1 会話 1 行（本文は conversations/<id>.json のまま） ----
+// ---- 会話の索引（conversations.json の後継）。1 会話 1 行（本文は conversations/<id>.json。core/conversation-file.mjs） ----
 export function conversationTable(db) {
   return {
     /** 作った順の [[id, JSON の文字列]]。変わった会話だけを書くための比べ元に、文字列のまま渡す */

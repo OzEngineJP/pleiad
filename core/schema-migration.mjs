@@ -1,4 +1,4 @@
-// データ置き場の形式の移行（形式 6 → 7 → 8）。最低の対応版（core/data-schema.mjs の MIN_SUPPORTED）より前の形式の移行は持たない。
+// データ置き場の形式の移行（形式 6 → 7 → 8。8 → 9 は番号だけで、core/data-schema.mjs が書く）。最低の対応版（core/data-schema.mjs の MIN_SUPPORTED）より前の形式の移行は持たない。
 //
 // 手順（docs/desktop-releases.md）。起動時、書き込みを始める前に 1 回だけ走る:
 //   1. DB 全体と data-schema.json を backup-schema<元の番号>-<日時>/ へ写す

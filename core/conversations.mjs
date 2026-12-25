@@ -9,8 +9,8 @@ import { copyWindowShot, windowShotFolder } from "./chrome/window-shots.mjs";
 import { applyRewindMark, markIsLive, nativeUuid, keptPresentIndexes, removedSummary } from "./rewind.mjs";
 import { buildItems } from "../web/timeline.mjs";
 import { t, agentT } from "./i18n.mjs";
-import { writeAtomic } from "./atomic-file.mjs";
 import { createConversationBodies } from "./conversation-bodies.mjs";
+import { readConversationText, writeConversationText, compressPlainFiles } from "./conversation-file.mjs";
 import { openData } from "./data-schema.mjs";
 import { conversationTable, deletedNativeTable } from "./db.mjs";
 import { classifySystemMessages, BOT_RECENT_TAG } from "./system-messages.mjs";
@@ -22,7 +22,7 @@ import { rebuildEnabled, buildRebuildPackage } from "./context-rebuild.mjs";
 import { inWorkspace, storedWorkspace } from "../web/workspace-key.mjs";
 
 // 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs）、本文は
-// conversations/<id>.json（会話ごとに 1 ファイル）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
+// conversations/<id>.json（会話ごとに 1 ファイル。zstd で圧縮した JSON。形は core/conversation-file.mjs だけが知る）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
 // （会話の長さに比例する。tests/unit/data-writes.mjs の許可リストに既知の例外として載せている）
 // 本文は使う会話の分だけメモリに載せる（core/conversation-bodies.mjs）。records の行は、本文（messages・presents・nativeTail）を持たないことがある
 const convDir = path.join(store.dataDir, "conversations");
@@ -91,7 +91,7 @@ function sanitizeToolResult(result) {
 
 async function readBody(id) {
   try {
-    const raw = await fs.readFile(sessionFilePath(id), "utf8");
+    const raw = await readConversationText(sessionFilePath(id));
     const data = JSON.parse(raw);
     return {
       chars: raw.length,
@@ -137,7 +137,7 @@ async function all() {
           for (const c of m.toolCalls ?? []) if (c.result) sanitizeToolResult(c.result);
         }
         const payload = { messages, ...(presents ? { presents } : {}) };
-        await writeAtomic(sessionFilePath(id), JSON.stringify(payload));
+        await writeConversationText(sessionFilePath(id), JSON.stringify(payload));
         upserts.push([id, JSON.stringify(meta)]);
         records[id] = meta;
       }
@@ -173,8 +173,7 @@ async function save(additions = {}) {
             // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
             ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
           });
-          // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
-          try { await writeAtomic(sessionFilePath(id), body); }
+          try { await writeConversationText(sessionFilePath(id), body); }
           catch (e) { r._dirty = true; throw e; }
           bodies.written(id, r, body.length);
         }
@@ -202,9 +201,60 @@ async function save(additions = {}) {
   return next;
 }
 
+let compression = null;
+
+/** 起動してから、平文の会話のファイルを圧縮し始めるまで。起動直後の読み込み（検索の索引・可視化の片付け）と重ねない */
+const COMPRESSION_DELAY_MS = 60_000;
+
+/**
+ * 前の版が平文で書いた会話のファイルを、裏で少しずつ圧縮した形に置き換える（core/conversation-file.mjs）。サーバーが起動で 1 回だけ呼ぶ。
+ * 使っている会話は飛ばす（保存すれば圧縮した形になる）
+ */
+export function startConversationCompression({ delayMs = COMPRESSION_DELAY_MS, ...options } = {}) {
+  if (compression) return compression.done;
+  const stop = new AbortController();
+  const run = async () => {
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, delayMs);
+      timer.unref();
+      stop.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    if (stop.signal.aborted) return null;
+    const owners = new Map(Object.keys(await all()).map(id => [path.basename(sessionFilePath(id)), id]));
+    const result = await compressPlainFiles({
+      dir: convDir, signal: stop.signal, ...options,
+      busy: name => owners.has(name) && (bodies.inUse(owners.get(name)) || Boolean(records[owners.get(name)]?._dirty)),
+      // 保存と同じ列に並べる。待っている間に消された会話のファイルを作り直さない
+      replace: (name, commit) => {
+        const next = writes.then(() => (owners.has(name) && !Object.hasOwn(records, owners.get(name)) ? false : commit()));
+        writes = next.catch(() => {});
+        return next;
+      },
+      // i18n-ignore: サーバーのログ
+      log: (name, error) => console.error(`  conversations: ${name} を圧縮できなかった（元のファイルはそのまま）:`, String(error?.message ?? error).slice(0, 200)),
+    });
+    // i18n-ignore: サーバーのログ
+    if (result.converted) console.log(`  conversations: ${result.converted} 件のファイルを圧縮した（${Math.round(result.before / 1e6)} MB → ${Math.round(result.after / 1e6)} MB）`);
+    return result;
+  };
+  // i18n-ignore: サーバーのログ
+  const done = run().catch(error => { console.error("  conversations: ファイルの圧縮をやめた:", String(error?.message ?? error).slice(0, 200)); return null; });
+  compression = { stop, done };
+  return done;
+}
+
+/** サーバーを終える前に呼ぶ。裏の圧縮を止め（途中の 1 件は待たない。元のファイルが残る）、始まっている保存だけを書き終える */
+export async function settleConversationWrites() {
+  compression?.stop.abort();
+  await writes;
+}
+
 /** DB の接続を離す（データ置き場を消す前。テストの後片付け用）。書き込み中の保存を待ってから離す。以後に呼べば開き直す */
 export async function closeConversations() {
   bodies.stop();
+  compression?.stop.abort();
+  await compression?.done;
+  compression = null;
   await writes;
   handle?.release();
   handle = null; table = null; loading = undefined; records = undefined;

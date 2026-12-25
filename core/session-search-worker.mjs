@@ -1,7 +1,7 @@
-import fs from 'node:fs/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createSessionSearch } from './session-search.mjs';
 import { mergeMessages, nativeView } from './conversations.mjs';
+import { readConversationText } from './conversation-file.mjs';
 import { prepareMessages } from './history.mjs';
 import { applyRewindMark } from './rewind.mjs';
 import { classifySystemMessages } from './system-messages.mjs';
@@ -20,7 +20,7 @@ function host(method, ...args) {
 async function readRecord(ref) {
   if (!ref) return null;
   try {
-    const { messages } = JSON.parse(await fs.readFile(ref.file, 'utf8'));
+    const { messages } = JSON.parse(await readConversationText(ref.file));
     return { ...ref, messages: Array.isArray(messages) ? messages : [] };
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;

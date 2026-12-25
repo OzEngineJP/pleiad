@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BLOB_DIR, BUNDLE_LIMITS, blobPath, cleanBundle, collectBundle, entryName, htmlOnlyBundle, manifestText, readManifest, sweepVizBlobs } from '../../core/viz-bundle.mjs';
+import { writeConversationText } from '../../core/conversation-file.mjs';
 import { createVisualizationCollector } from '../../core/visualize.mjs';
 import { PRESENT_MAX_BYTES, storeOriginal } from '../../core/present-file.mjs';
 import * as history from '../../core/history.mjs';
@@ -178,7 +179,8 @@ export default async function (t) {
       const used = await html(dir, '<p>used</p>'), usedInConversation = await html(dir, '<p>conversation</p>');
       const orphan1 = await html(dir, '<p>orphan1</p>');
       await fs.writeFile(path.join(dir, 'presents', 's1.jsonl'), JSON.stringify(row(used)) + '\n');
-      await fs.writeFile(path.join(dir, 'conversations', 'c1.json'), JSON.stringify({ messages: [], presents: [row(usedInConversation)] }));
+      const c1 = path.join(dir, 'conversations', 'c1.json');
+      await writeConversationText(c1, JSON.stringify({ messages: [], presents: [row(usedInConversation)] }));   // 圧縮した形。ほかは前の版の平文
       for (let i = 0; i < 200; i++) await fs.writeFile(path.join(dir, 'conversations', `many-${i}.json`), JSON.stringify({ messages: [{ role: 'user', text: `m${i}` }], presents: [] }));
       const inUse = new Set([...blobsOf(used), ...blobsOf(usedInConversation)]);
 
@@ -208,6 +210,16 @@ export default async function (t) {
       await fs.writeFile(markFile(dir), 'not a time');
       const broken = await sweepVizBlobs({ dataDir: dir, now: hour2, minIntervalMs: DAY * 7 });
       t.ok('印が読めなければ片付ける', !broken.skipped && broken.removed === blobsOf(orphan4).length && same(await listed(dir), inUse), `${broken.removed}`);
+
+      // 圧縮した会話のファイルが壊れていれば、何が使われているか分からないので 1 つも消さない
+      const orphan5 = await html(dir, '<p>orphan5</p>');
+      const packed = await fs.readFile(c1);
+      await fs.writeFile(c1, packed.subarray(0, packed.length - 6));
+      const damaged = await sweepVizBlobs({ dataDir: dir, now: week });
+      t.ok('展開できない会話のファイルがあれば、何も片付けない', damaged.removed === 0 && same(await listed(dir), new Set([...inUse, ...blobsOf(orphan5)])), `${damaged.removed}`);
+      await fs.writeFile(c1, packed);
+      await sweepVizBlobs({ dataDir: dir, now: week });
+      t.ok('ファイルが戻れば片付け、圧縮した会話が指す図は残る', same(await listed(dir), inUse));
 
       // 間隔を指定しなければ（0）、毎回片付け、印は書かない
       const plain = await area('gate-plain');

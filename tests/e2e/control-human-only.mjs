@@ -1,6 +1,6 @@
 // 実際の Codex 会話から pleiad_control の読み取り操作を呼び、廃止した設定操作が見えないことを確かめる。
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { readConversationText } from '../../core/conversation-file.mjs';
 
 export const name = 'control-human-only';
 export const title = 'Codex が pleiad_control の worktrees.check を呼び、廃止した設定操作は一覧に出ない';
@@ -26,7 +26,7 @@ export default async function (t, ctx) {
     t.ok('Codex が list_ops・settings.get（mode）・worktrees.check を呼んだ', Boolean(listCall && modeCall && checkCall), JSON.stringify(starts.map((e) => e.input)).slice(0, 900));
     // Codex の tool.result は表示用に 2,000 字で切られる。同じ呼び出しの保存済みの全文で一覧を検査する。
     const file = path.join(ctx.server.dataDir, 'conversations', sessionId + '.json');
-    const { messages } = JSON.parse(await readFile(file, 'utf8'));
+    const { messages } = JSON.parse(await readConversationText(file));
     const call = messages.flatMap((m) => m.toolCalls ?? []).find((c) => c.id === listCall?.id);
     const content = call?.result?.text && JSON.parse(call.result.text).result?.content;
     const ids = content?.[0]?.text ? JSON.parse(content[0].text).ops.map((op) => op.id) : [];

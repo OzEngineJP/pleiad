@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { writeConversationIndex } from "./data-store.mjs";
+import { writeConversationText } from "../../core/conversation-file.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-search-"));
 process.env.PLEIAD_DATA = scratch;
@@ -28,7 +29,7 @@ const stored = {
   ] },
 };
 writeConversationIndex(scratch, index);
-await fs.writeFile(path.join(scratch, "conversations", "hosted.json"), JSON.stringify(stored.hosted));
+await writeConversationText(path.join(scratch, "conversations", "hosted.json"), JSON.stringify(stored.hosted));   // 圧縮した形。team は前の版の平文
 await fs.writeFile(path.join(scratch, "conversations", "team.json"), JSON.stringify(stored.team));
 
 const store = await import("../../core/store.mjs");
