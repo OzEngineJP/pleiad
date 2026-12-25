@@ -1,4 +1,4 @@
-import { t } from './i18n.mjs';
+import { fmt, t } from './i18n.mjs';
 import { toolTimeShort } from './server-clock.mjs';
 
 export const escText = (s) => {
@@ -9,6 +9,19 @@ export const escText = (s) => {
 
 /** @param {string | number | Date | null | undefined} at */
 export const hhmm = at => at ? toolTimeShort(at) : '';
+
+/** この画面の時計で、同じ日か */
+export const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+
+/** 投稿の時刻。今日は時分、それ以外は月日と時分（チャンネルの投稿・本文のリンクの札・会話の今日でない発言） */
+export function whenText(at, now = Date.now()) {
+  if (at == null) return '';
+  if (sameDay(at, now)) return fmt.time(at);
+  return fmt.dateTime(at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** 会話の発言の見出しの時刻。今日は hhmm のまま、今日でなければ投稿と同じ月日と時分 */
+export const messageTime = (at, now = Date.now()) => !at || sameDay(at, now) ? hhmm(at) : whenText(at, now);
 
 /**
  * 訳文を sys() に渡す HTML にする。訳文も差し込みの値もエスケープし、bold に挙げた差し込みだけ <b> で包む。
