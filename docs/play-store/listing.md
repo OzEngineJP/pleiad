@@ -24,7 +24,7 @@ Google Play の「メインのストアの掲載情報」に入れる文の下�
 
 ## 詳しい説明（日本語）
 
-日本語 876 字・英語 1,774 字（2026-10-06 の下書き）。
+日本語 994 字・英語 2,031 字（2026-12-26 の下書き）。
 
 ```text
 Pleiad は、PC で動くコーディングエージェントの作業場「Pleiad」に、スマートフォンからつなぐためのアプリです。PC で任せた作業の続きを、席を離れても確かめ、承認し、指示できます。
@@ -42,7 +42,8 @@ Pleiad は、PC で動くコーディングエージェントの作業場「Plei
 PC の Pleiad で「設定 › ホストと端末 › この PC への接続」の中継先の「端末を追加」を開き、表示された QR コードをこのアプリで読みます。両方の画面に出る確認コードを見比べて、PC で承認すると登録されます。
 
 安全とプライバシー
-・端末と PC の間の通信は、ペアリングで交換した鍵で暗号化されます。中継は中身を読めません。
+・端末と PC の間の通信は、ペアリングで交換した鍵で暗号化されます。中継はその通信の中身を読めません。
+・中継を運営する人は、中継に保存する一覧、チャンネルの設定・参加者、bot の設定・記憶・ToDo・ルーティンを読めます。題と記憶には会話の一部が含まれることがあります。
 ・通知の中身も PC が端末ごとの鍵で暗号化して送ります。通知に会話の本文は載せません。
 ・広告・利用状況の解析はありません。
 
@@ -73,7 +74,8 @@ How to connect
 On your PC, open Settings > Remote > Add device in Pleiad and scan the QR code with this app. Compare the confirmation code shown on both screens and approve on the PC.
 
 Security and privacy
-- Traffic between your phone and your PC is encrypted with keys exchanged at pairing. The relay cannot read it.
+- Traffic between your phone and your PC is encrypted with keys exchanged at pairing. The relay cannot read that traffic.
+- The relay operator can read the chat and thread lists, channel settings and participants, and bot settings, memories, to-dos and routines stored on the relay. Titles and memories may contain parts of conversations.
 - Your PC encrypts each notification with a key for your device. Notifications carry conversation names and, when a bot replies, the opening line of that reply.
 - There are no ads and no usage analytics.
 
