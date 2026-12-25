@@ -12,6 +12,9 @@ import { ROWS_PATH } from '../../relay/rows/http.mjs';
 import { createHostPlace, OWNER } from '../../core/rows/place.mjs';
 import { createRowSender } from '../../core/rows/sender.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
+import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
+import { createIdTokenVerifier } from '../../core/plus/verify.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'host-rows';
@@ -202,6 +205,9 @@ async function checkSender(t, dir) {
 /** 本物のサーバーで、会話とスレッドが中継の置き場に出るまで */
 async function checkServer(t, dir) {
   const rows = await openRows({ dataDir: path.join(dir, 'relay') });
+  const zeroChecks = [];
+  const realCheck = rows.store.check.bind(rows.store);
+  rows.store.check = async (scope, entries) => { if (!entries.length) zeroChecks.push(Date.now()); return realCheck(scope, entries); };
   const relay = createRelay({ enrollSecret: SECRET, logger: () => {}, rows });
   const relayUrl = `http://127.0.0.1:${(await relay.listen(0, '127.0.0.1')).port}`;
   let hostId;
@@ -219,6 +225,9 @@ async function checkServer(t, dir) {
     await start();
     await host.cmd('setRemoteSettings', { relayUrl, enrollSecret: SECRET, enabled: true, hostName: 'rows-host' });
     await connected();
+    await until(async () => (await host.cmd('remoteStatus')).rowsNotice?.destinations?.includes('relay'), '中継の案内の対象');
+    const probesBefore = zeroChecks.length;
+    t.ok('保存先のある中継は、案内の対象になる前に 0 件の check で確かめる', probesBefore === 1, String(probesBefore));
     ({ hostId } = await host.cmd('remoteStatus'));
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
@@ -234,6 +243,8 @@ async function checkServer(t, dir) {
     fs.writeFileSync(prefs, JSON.stringify({ ...JSON.parse(fs.readFileSync(prefs, 'utf8')), rowsNoticeShown: ['relay'] }));
     await start();
     await connected();
+    await sleep(500);
+    t.ok('relay を rowsNoticeShown に書いた後は、つなぎ直しても 0 件の check を送らない', zeroChecks.length === probesBefore, `${zeroChecks.length} !== ${probesBefore}`);
     const sent = await until(async () => { const list = await stored(); return list.length >= 2 && list; }, '行が届く');
     const chat = sent.find(r => r.id === sessionId), thread = sent.find(r => r.id === root.id);
     t.ok('会話とスレッドだけが届き、bot の会話は混ざらない', sent.length === 2 && chat?.kind === 'chat' && thread?.kind === 'thread', sent.map(r => r.kind).join());
@@ -276,6 +287,51 @@ async function checkServer(t, dir) {
   }
 }
 
+
+/** 本物のサーバーで、Plus へは案内の前に行を含む通信を出さず、案内の後に送り始める */
+async function checkPlusServer(t, dir) {
+  const dataDir = path.join(dir, 'plus-data');
+  let plusRef = null;
+  const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
+  const authz = createPlusRelayAuthz({
+    verify: token => verifier.verify(token), keysUrl: () => plusRef.ticketKeysUrl,
+    isBound: async (uid, hostId) => plusRef.state.hosts[hostId]?.uid === uid,
+  });
+  const officialRelay = createRelay({ enrollSecret: crypto.randomBytes(32).toString('base64url'), trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
+  const officialUrl = `http://127.0.0.1:${(await officialRelay.listen(0, '127.0.0.1')).port}`;
+  const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl } });
+  plusRef = server.plus;
+  const host = await open({ port: server.port, token: server.token });
+  const rowCalls = [];
+  const readBody = async req => { const chunks = []; for await (const c of req) chunks.push(c); return Buffer.concat(chunks).toString('utf8'); };
+  const answer = (res, body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+  for (const name of ['check', 'put', 'remove']) {
+    server.plus.route('POST', `/v1/rows/${name}`, async (req, res) => {
+      const body = JSON.parse(await readBody(req) || '{}');
+      rowCalls.push({ name, body, host: req.headers['x-pleiad-host'] ?? null });
+      if (name === 'check') return answer(res, { need: (body.rows ?? []).map(r => r.id), reads: [] });
+      if (name === 'put') return answer(res, { skipped: [] });
+      return answer(res, {});
+    });
+  }
+  try {
+    await host.cmd('setRemoteSettings', { enabled: true, hostName: 'rows-plus', plusConnect: true });
+    await until(async () => (await host.cmd('remoteStatus')).links.plus.state === 'connected', 'Plus への接続');
+    await until(async () => (await host.cmd('remoteStatus')).rowsNotice?.destinations?.includes(PLUS_ACCOUNT.uid), 'Plus の案内の対象');
+    const { sessionId } = await host.runTurn({ prompt: 'echo:Plus の会話', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
+    await sleep(1000);
+    t.ok('Plus には、案内を出していない間は行を含む通信を 1 回も送らない', rowCalls.length === 0, JSON.stringify(rowCalls));
+    await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: [PLUS_ACCOUNT.uid] } });
+    await until(() => rowCalls.some(c => c.name === 'put' && (c.body.rows ?? []).some(r => r.id === sessionId)), 'Plus に行が届く');
+    t.ok('Plus には案内を書いた後、照合してから行を送り始める', rowCalls[0]?.name === 'check' && rowCalls.some(c => c.name === 'put'), JSON.stringify(rowCalls.map(c => c.name)));
+    t.ok('Plus の行の要求にはホストの印が付く', rowCalls.every(c => typeof c.host === 'string' && c.host.length === 26), JSON.stringify(rowCalls.map(c => c.host)));
+  } finally {
+    host.close();
+    await server.stop();
+    await officialRelay.close();
+  }
+}
+
 export default async function (t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-host-rows-')));
   try {
@@ -283,6 +339,7 @@ export default async function (t) {
     await checkRows(t);
     await checkSender(t, path.join(dir, 'sender'));
     await checkServer(t, dir);
+    await checkPlusServer(t, dir);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }

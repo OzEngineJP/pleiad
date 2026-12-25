@@ -11,7 +11,13 @@ const loose = z.record(z.string(), z.unknown());
 
 /** agent に見せるリモートの状態: 中継の URL の秘密になりうる部分と、ペアリングの確認の番号（人が端末と見比べるもの）を伏せる */
 function remoteShown(ctx, status) {
-  if (!byAgent(ctx) || !status || typeof status !== 'object') return status;
+  if (!status || typeof status !== 'object') return status;
+  // 画面に出す案内の対象は、ホストの持ち主の画面だけ。共有ホストのメンバーと AI には出さない
+  if (ctx.principal?.by !== 'human' || ctx.actorUid) {
+    const { rowsNotice: _rowsNotice, ...rest } = status;
+    return rest;
+  }
+  if (!byAgent(ctx)) return status;
   return {
     ...status,
     ...(typeof status.relayUrl === 'string' ? { relayUrl: maskUrl(status.relayUrl) } : {}),

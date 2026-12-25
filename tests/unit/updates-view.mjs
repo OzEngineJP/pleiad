@@ -29,7 +29,7 @@ export default async function (t) {
   const root = createRoot(host);
   const oldFetch = globalThis.fetch;
   let push, release, notices, next = base, refuse = null;
-  const calls = [], opened = [];
+  const calls = [], opened = [], rowsShownWrites = [];
   const desktop = {
     onUpdate: fn => { push = state => flushSync(() => fn(state)); },
     update: (name, value) => {
@@ -40,6 +40,7 @@ export default async function (t) {
   };
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) });
   const source = createUpdateSettings({ desktop, open() {}, lock() {}, hasUpdate() {}, focusSettings() {}, presentNotices: view => { notices = view; },
+    rowsPrivacy: { openLink() {}, shown: destinations => rowsShownWrites.push(destinations) },
     openConversation: sessionId => opened.push(sessionId) });
   const click = node => flushSync(() => node.click());
   const settle = async () => {
@@ -60,6 +61,23 @@ export default async function (t) {
     t.ok('The channel is a pair of buttons, not a switch', nodes.updateStable && nodes.updateBeta && host.querySelectorAll('.t-prefs [role="switch"]').length === 0);
     t.ok('Stable is the pressed one at first', nodes.updateStable.getAttribute('aria-pressed') === 'true' && nodes.updateBeta.getAttribute('aria-pressed') === 'false');
     t.ok('The first status is painted', nodes.appVersion.textContent === 'Pleiad 1.0.0' && calls[0]?.[0] === 'status');
+
+    // ---- 一覧の行のプライバシー案内: 書いたあとに行き先が空になっても、閉じるまでは残す
+    t.ok('Rows notice: nothing is shown before a destination arrives', notices.rows.visible === false);
+    source.setRowsNotice(['relay']);
+    t.ok('Rows notice: a connected destination shows the notice', notices.rows.visible === true && notices.rows.text.includes('自分の中継サーバー'));
+    notices.onRowsShown();
+    t.ok('Rows notice: appearing writes only the displayed destination', rowsShownWrites.length === 1 && rowsShownWrites[0].join() === 'relay');
+    source.setRowsNotice(['plus-user']);
+    t.ok('Rows notice: a destination that connects later is added to the same notice', notices.rows.visible === true && notices.rows.text.includes('Pleiad Plus') && notices.rows.text.includes('自分の中継サーバー'));
+    notices.onRowsShown();
+    t.ok('Rows notice: only the newly displayed destination is written the second time', rowsShownWrites.length === 2 && rowsShownWrites[1].join() === 'plus-user', JSON.stringify(rowsShownWrites));
+    source.setRowsNotice([]);
+    t.ok('Rows notice: an empty status after the write does not hide it', notices.rows.visible === true);
+    notices.onRowsShown();
+    t.ok('Rows notice: showing the same notice again does not write twice', rowsShownWrites.length === 2);
+    notices.onRowsDismiss();
+    t.ok('Rows notice: the close button hides it', notices.rows.visible === false);
 
     // ---- スイッチ: 押している間は止まって見えるが、disabled にはしない（居場所が外れない）
     const beta = nodes.updateBeta;

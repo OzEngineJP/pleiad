@@ -89,6 +89,9 @@ export const isNonOwnerScope = (scope) => scope?.owner === false;
  * countsFor(uid) が無い・読めない・uid が無いときは 0（画面は件数の欄を必須とするので、欄は残す）。ほかの知らせ・オーナーはそのまま
  */
 export function eventForScope(event, scope, { countsFor } = {}) {
+  if (event?.type === 'remoteStatus' && isNonOwnerScope(scope) && event.status?.rowsNotice) {
+    return { ...event, status: { ...event.status, rowsNotice: { destinations: [] } } };
+  }
   if (event?.type !== 'notificationsChanged' || !isNonOwnerScope(scope)) return event;
   let own = null;
   if (typeof scope.uid === 'string' && scope.uid && typeof countsFor === 'function') {

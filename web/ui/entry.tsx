@@ -179,9 +179,9 @@ export function mountConnectionNotice(props: ConnectionNoticeProps) {
   root.render(<ConnectionNotice {...props} />);
 }
 
-export function createUpdateNoticesPresentation(host: HTMLElement) {
+export function createUpdateNoticesPresentation(host: HTMLElement, rowsHost: HTMLElement) {
   const root = createRoot(host);
-  return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} />);
+  return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} rowsHost={rowsHost} />);
 }
 
 export function createRailTipPresentation(host: HTMLElement) {

@@ -217,6 +217,8 @@
       <div class="settings-error" id="settingsError" role="alert"></div>
       <!-- 欄の上の一行（web/composer-wait.mjs）: 作成中の送信の予約「会話ができしだい送ります · 取り消す」、読み込みの失敗「… · もう一度読む」、設定を保存できなかった「… · 再試行 · 選び直す · 取り消す」 -->
       <div class="composer-note" id="composerNote" role="status" hidden></div>
+      <!-- 一覧の行を保存する前のプライバシー案内。脇が隠れていても見えるよう、会話の欄の上に置く -->
+      <div id="rowsPrivacyHost" class="support-host"></div>
       <!-- 接続の一行（脇が見えていないときだけ）と、トークンが古いときの案内（脇の幅によらず）。web/connection-status.mjs -->
       <div id="connNoteHost" class="support-host"></div>
       <!-- 入力の箱。1 つの角丸の面に
