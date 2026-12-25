@@ -42,36 +42,39 @@ const tick = () => wait(8);
 
 export default async function (t) {
   {
-    const a = source('a', 41, 100), b = source('b', 41, 50);
-    b.rows.unshift(row('a', 120));
+    const a = source('a', 1549), b = source('b');
+    b.rows.unshift(row('a', 2000));
     b.hosts.push(a.hosts[0]);
+    const gate = Promise.withResolvers(), pending = Promise.withResolvers(), done = Promise.withResolvers();
+    const page = a.list.bind(a);
+    a.list = async q => {
+      const result = page(q);
+      if (a.pages.length === 2) { pending.resolve(); await gate.promise; }
+      return result;
+    };
     const events = [];
-    const list = createRowList({ sources: [a, b], owner, onChange: s => events.push(s) });
-    await tick();
-    const first = list.snapshot();
-    t.ok('最初は各40行だけ。担当外のホストと浅い境より古い行は出さない',
-      first.ready && first.hasMore && first.hosts.length === 2 && first.rows.length === 40 &&
-      first.rows.every(r => r.hostId === 'a') && a.pages.length === 1 && b.pages[0].limit === 40);
-    a.delta = () => ({ removed: [row('a', 99)], rows: [row('a', 60), row('a', 110, '100')] });
-    b.delta = () => ({ rows: [row('a', 200)], removed: [row('a', 98)] });
+    const list = createRowList({ sources: [a, b], owner, onChange(s) {
+      events.push(s);
+      if (s.complete) done.resolve();
+    } });
+    await pending.promise;
+    const first = events.at(-1);
+    t.ok('先頭40行と他の読み元をすぐ出す。担当外は除く', first.ready && !first.complete &&
+      first.rows.length === 41 && first.rows[0].activityAt === 1549 && first.hosts.length === 2);
+    a.delta = () => ({ removed: [row('a', 1509)], rows: [row('a', 1600, '1508'), row('a', 0, '1549')] });
+    b.delta = () => ({ rows: [row('a', 2000)], removed: [row('a', 1548)] });
     a.signal();
     b.signal();
     await tick();
-    t.ok('置き換え・削除を1回で知らせ、未読範囲の変更は隠す',
-      events.length === 2 && events[1].rows.length === 39 && events[1].rows[0].activityAt === 110 &&
-      events[1].rows.at(-1).activityAt === 61);
-    const gate = Promise.withResolvers();
-    const page = a.list.bind(a);
-    a.list = async q => { await gate.promise; return page(q); };
-    list.next();
-    await tick();
-    t.ok('先に深い側の続きが返っても浅い境を守る', list.snapshot().rows.length === 39);
+    t.ok('続きの取得中も古い位置に動いた行を出し、変更をまとめて知らせる',
+      events.length === 2 && events[1].rows.at(-1).activityAt === 0 && events[1].rows[0].activityAt === 1600);
     gate.resolve();
-    await tick();
-    t.ok('next をそのまま返し、古い行も出す', a.pages[1].cursor.join() === '61,a,61' &&
-      list.snapshot().rows[39].activityAt === 60 && list.snapshot().rows.length === 80 && list.snapshot().hasMore);
-    list.next();
-    t.ok('取り込み済みの残りも出せる', list.snapshot().rows.length === 81 && !list.snapshot().hasMore);
+    await done.promise;
+    const { rows } = list.snapshot();
+    t.ok('40行の後は1000行ずつ最後まで自動取得', a.pages.map(p => p.limit).join() === '40,1000,1000' &&
+      a.pages[1].cursor.join() === '1510,a,1510' && rows.some(r => r.id === '1' && r.hostId === 'a'));
+    t.ok('古いページで削除・更新が戻らず重複もしない', rows.length === 1549 && !rows.some(r => r.id === '1509') &&
+      rows.filter(r => r.id === '1508').length === 1 && rows[0].activityAt === 1600 && rows.at(-1).activityAt === 0);
     list.stop();
   }
   {
@@ -129,10 +132,13 @@ export default async function (t) {
   {
     const a = source('a', 100);
     const events = [];
-    const list = createRowList({ sources: [a], owner, onChange: s => events.push(s) });
-    await tick();
-    list.next();
-    await tick();
+    const loaded = Promise.withResolvers();
+    const list = createRowList({ sources: [a], owner, onChange(s) {
+      events.push(s);
+      if (s.complete) loaded.resolve();
+    } });
+    await loaded.promise;
+    const before = events.length;
     const gate = Promise.withResolvers();
     const page = a.list.bind(a);
     a.list = async q => {
@@ -140,18 +146,19 @@ export default async function (t) {
       return page(q);
     };
     a.rows[0] = row('a', 101, '100');
+    a.rows.push(row('a', 0));
     a.delta = () => ({ reset: true });
     a.signal();
     await tick();
     a.delta = () => ({ rows: [row('a', 102, '100')] });
     a.signal();
-    t.ok('読み直しの2ページ目を待つ間も元の80行を維持', list.snapshot().rows.length === 80 &&
-      list.snapshot().rows[0].activityAt === 100 && events.length === 2);
+    t.ok('読み直しの2ページ目を待つ間も元の100行を維持', list.snapshot().rows.length === 100 &&
+      list.snapshot().rows[0].activityAt === 100 && events.length === before);
     gate.resolve();
     await tick();
     t.ok('読み直し中の合図を先頭ページの seq から反映して1回で差し替え',
-      a.queries.at(-1).since === 1 && events.length === 3 && events[2].rows.length === 80 &&
-      events[2].rows[0].activityAt === 102);
+      a.queries.at(-1).since === 1 && events.length === before + 1 && events.at(-1).rows.length === 101 &&
+      events.at(-1).rows[0].activityAt === 102);
     const read = { hostId: 'a', id: '100', readAt: 30 };
     list.read([read, { ...read, readAt: 20 }]);
     t.ok('既読を即時反映', list.snapshot().rows[0].readAt === 30);
@@ -163,59 +170,44 @@ export default async function (t) {
   }
   {
     const a = source('a', 41, 100), b = source('b', 100), c = source('c', 1, 150), d = source('d');
-    const gate = Promise.withResolvers();
     d.list = () => { throw { code: 'NO_STORAGE' }; };
     const list = createRowList({ sources: [a, b, c, d], owner, onChange: noop });
     await tick();
-    a.list = () => gate.promise;
     let attempts = 0;
     c.delta = () => { if (++attempts === 1) throw new Error(); return { rows: [row('c', 200, '150')] }; };
     c.signal();
-    list.next();
     await tick();
     c.signal();
     t.ok('失敗と保存先なしを区別し、空の一覧や再試行の連打を避ける',
       list.snapshot().errors.get('d') === 'NO_STORAGE' && list.snapshot().errors.get('c') === 'FAILED' &&
-      !list.snapshot().ready && list.snapshot().rows[0].activityAt === 150 && attempts === 1);
-    list.next();
+      list.snapshot().ready && !list.snapshot().complete && list.snapshot().rows[0].activityAt === 150 && attempts === 1);
     await wait(1100);
-    t.ok('1秒後は遅い側の境を外して他を出し、失敗した側は再試行',
-      attempts === 2 && list.snapshot().rows.length === 120 && list.snapshot().rows[0].activityAt === 200 &&
+    t.ok('初回失敗も応答済みとし、間隔をあけて再試行',
+      attempts === 2 && list.snapshot().rows.length === 142 && list.snapshot().rows[0].activityAt === 200 &&
       !list.snapshot().errors.has('c'));
     list.stop();
-    gate.resolve();
   }
   {
     let saved;
     const storage = { get: () => saved, set: v => { saved = structuredClone(v); }, remove: () => { saved = null; } };
     const a = source('a', 250);
     const options = { storage, cacheKey: 'one', sources: [a], owner, onChange: noop };
-    const mixed = { ...options, sources: [source('a', 40), source('b', 40)] };
-    const original = createRowList(mixed);
-    await tick();
-    original.stop();
-    const copy = createRowList(mixed);
-    t.ok('複数の読み元の控えを最後の1行まで復元', copy.snapshot().rows.length === 40);
-    copy.next();
-    await tick();
-    t.ok('控え全体の境から重複や抜けなく続ける', copy.snapshot().rows.length === 80);
-    copy.stop();
-    saved = null;
+    let done = Promise.withResolvers();
+    options.onChange = s => { if (s.complete) done.resolve(); };
     const list = createRowList(options);
-    for (let i = 0; i < 6; i++) { await tick(); list.next(); }
-    await tick();
+    await done.promise;
+    t.ok('ページや差分のたびには保存しない', !saved);
     list.stop();
     const b = source('a', 250);
     b.delta = () => ({ rows: [row('a', 300, '250')] });
+    done = Promise.withResolvers();
     const restored = createRowList({ ...options, sources: [b] });
     t.ok('控えの先頭200行とホスト名を同期で返す', restored.snapshot().rows.length === 200 &&
       restored.snapshot().hosts[0].name === 'a' && restored.snapshot().rows[0].activityAt === 250);
-    await tick();
-    t.ok('控えから差分だけで追いつく', b.pages.length === 0 && b.queries[0].epoch === 'e' &&
-      b.queries[0].since === 2 && restored.snapshot().rows[0].activityAt === 300);
-    restored.next();
-    await tick();
-    t.ok('控えに入らなかった行から再開', b.pages[0].cursor[0] === 51 && restored.snapshot().rows.length === 240);
+    await done.promise;
+    t.ok('控えの差分から追いつき、残りも自動取得', b.queries[0].epoch === 'e' && b.queries[0].since === 2 &&
+      b.pages[0].cursor[0] === 51 && restored.snapshot().rows[0].activityAt === 300 &&
+      restored.snapshot().complete && restored.snapshot().rows.length === 250);
     restored.stop();
     saved = { cacheKey: 'one', get parts() { throw new Error(); } };
     const changed = createRowList({ ...options, cacheKey: 'two' });
