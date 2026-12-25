@@ -113,7 +113,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   if (typeof ensureListRowsBase === 'function') {
     host.ensureListRows = (ids) => (viewHostId && !isOwnHost(viewHostId) ? Promise.resolve(false) : ensureListRowsBase(ids));
   }
-  // ToDo（スレッド・DM の頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
+  // ToDo（スレッドの頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
   const todoBase = host.todo;
   if (typeof todoBase === 'function') {
     host.todo = (o) => todoBase({
@@ -315,8 +315,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
   const api = {
-    botCall(at, sessionId, bot) {
-      const entry = botCallEntry(sidebar, host.conversationCalls, at, sessionId, bot);
+    botCall(at, bot) {
+      const entry = botCallEntry(sidebar, host.conversationCalls, at, bot);
       // 組織のクラウドでは、今の画面で音声が使えるときだけ bot の通話ボタンを出す。
       const status = host.plusHost?.status;
       if (entry && status?.tenant?.kind === 'organization' && status.host?.kind === 'cloud' &&
@@ -325,8 +325,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       return entry;
     },
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
-    /** 右パネル（git・ブラウザー）が向く、見えている bot の会話。スレッドを開いていればその会話、DM なら DM の会話 */
-    panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : feed.panelSession?.()) ?? null,
+    /** 右パネル（git・ブラウザー）が向く、見えている bot の会話（開いているスレッドの会話） */
+    panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : null) ?? null,
     foregroundChanged: () => each('foregroundChanged'),
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
     onEvent(ev, replay = false, sourceHost) {
@@ -398,11 +398,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (current()) host.noteView(view);   // 読み込みで bot の会話が分かった。右パネルのブラウザーの対象を確定させる
         if (current() && postId) await thread.revealPost(postId, current);
         if (current()) host.onThreadDisplayed?.(detail);
-      } else if (postId && feed.isArchivedThread(postId)) {
-        return api.show({ ...view, threadId: postId }, postId);
       } else if (postId) {
         host.noteView(view);
-        await feed.revealPost(postId, current);
+        const threadId = await feed.revealPost(postId, current);
+        if (threadId && current()) return api.show({ ...view, threadId }, postId);
       }
       return current() ? view : false;
     },
@@ -424,7 +423,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       each('hostsChanged');
       if (retryOnHosts && tabs.tab === 'channels' && host.defaultHost?.()) void checkAccess(retryOnHosts);
     },
-    /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
+    /** WS が戻った（スレッドの ToDo などを読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       each('reconnected');
       // つながっていない間に押して読めなかった bot の面は、つながったときに読み直す

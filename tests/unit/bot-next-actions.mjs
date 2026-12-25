@@ -6,20 +6,18 @@ export const title = 'Bot next actions';
 
 export default async (t) => {
   const scope = { channelId: 'channel', threadId: 'thread' };
-  const thread = { kind: 'channel' };
-  const dm = { kind: 'dm', botId: 'a' };
   const request = { ...scope, id: 'request', text: '@a @b @c @d Review', author: { kind: 'human' }, mentions: ['a', 'b', 'c', 'd'] };
   const direct = { postId: request.id, nextAction: true };
-  t.ok('explicit thread and DM requests are eligible', isNextActionTarget(request, thread, 'a')
-    && isNextActionTarget({ ...request, mentions: [] }, dm, 'a')
-    && nextActionRequest([direct], [request], thread, 'a') === request);
+  t.ok('explicit thread and DM requests are eligible', isNextActionTarget(request, 'a')
+    && isNextActionTarget({ ...request, mentions: [], to: 'a' }, 'a')
+    && nextActionRequest([direct], [request], 'a') === request);
   t.ok('group, heard, inferred, bot-authored, and superseded requests are excluded',
-    !isNextActionTarget({ ...request, mentions: ['a', 'everyone'] }, thread, 'a')
-    && !isNextActionTarget({ ...request, author: { kind: 'bot' } }, thread, 'a')
-    && !isNextActionTarget(request, dm, 'b')
-    && !nextActionRequest([{ ...direct, heard: true }], [request], thread, 'a')
-    && !nextActionRequest([{ postId: request.id }], [request], thread, 'a')
-    && !nextActionRequest([direct], [request, { ...request, id: 'new' }], thread, 'a'));
+    !isNextActionTarget({ ...request, mentions: ['a', 'everyone'] }, 'a')
+    && !isNextActionTarget({ ...request, author: { kind: 'bot' } }, 'a')
+    && !isNextActionTarget({ ...request, mentions: [], to: 'a' }, 'b')
+    && !nextActionRequest([{ ...direct, heard: true }], [request], 'a')
+    && !nextActionRequest([{ postId: request.id }], [request], 'a')
+    && !nextActionRequest([direct], [request, { ...request, id: 'new' }], 'a'));
 
   let now = 100;
   let latestHuman = request;

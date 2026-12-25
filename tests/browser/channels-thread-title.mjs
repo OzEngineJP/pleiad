@@ -1,7 +1,7 @@
 // node tests/browser/channels-thread-title.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
 // 流れの根の投稿の下の要約に出すスレッドの題を実ブラウザーで確かめる:
 // 題が 1 行目から作る題（channels.threads の autoTitle）と違うときだけ、要約を 2 行にして上の行に題を出す（太字・1 行で切る・ホバーで全文）。
-// 題なし・1 行目と同じは 1 行のまま。右の状態の札は折り返さない。作業中・あなた待ち・失敗の印は返信の行に出る。
+// 題なし・1 行目と同じは題を出さず、その場所に最後の返事が入る（channels-last-reply.mjs）。右の状態の札は折り返さない。作業中・あなた待ち・失敗の印は返信の行に出る。
 // SHOT_DIR を渡すと、1280px・360px を明暗で撮り、ホバーも撮る。
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -82,15 +82,13 @@ try {
   const lineBox = await box(`${summary(titled.id)} .ts-line`);
   assert.ok(lineBox.top >= titleBox.bottom - 1, '題の下に返信の行');
 
-  // ---- 題なし・1 行目と同じ: 1 行のまま（高さも変えない）
+  // ---- 題なし・1 行目と同じ: 題は出さず、上の行は最後の返事だけ（題ありと高さは同じ）
   for (const [id, label] of [[plain.id, '題なし'], [same.id, '1 行目と同じ']]) {
     await waitFor(summary(id), label);
-    assert.equal(await count(`${summary(id)}.titled, ${summary(id)} .ts-title`), 0, `${label}: 題を出さない`);
+    assert.equal(await count(`${summary(id)} .ts-title`), 0, `${label}: 題を出さない`);
+    assert.equal(await page.locator(`${summary(id)} .ts-said`).textContent(), '了解です', `${label}: 題の場所に最後の返事`);
+    assert.equal((await box(summary(id))).height, (await box(summary(titled.id))).height, `${label}: 題ありと同じ高さ`);
   }
-  const oneLine = await box(summary(plain.id));
-  const twoLines = await box(summary(titled.id));
-  assert.ok(twoLines.height > oneLine.height * 1.5, `題ありは 2 行（${twoLines.height}px・1 行 ${oneLine.height}px）`);
-  assert.equal((await box(summary(same.id))).height, oneLine.height, '1 行目と同じ題は 1 行の高さのまま');
 
   // ---- 長い題: 1 行で切って「…」。右の状態の札は折り返さず、返信の行に揃える
   const checkLong = async (label) => {

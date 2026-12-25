@@ -245,12 +245,10 @@ try {
   await chat(A, '二人で確認');
   await leave(B);
   await leave(A);
-  await A.page.locator('#chFeed').getByText(L.history.ended.split('{{')[0]).waitFor({ timeout: WAIT_MS });
-  if (SHOTS) {
-    await A.page.locator('#chFeed').getByText('二人で確認', { exact: true }).waitFor();
-    await shots(A, 'lines-dm');
-  }
-  const humanId = await history(dm, '二人で確認', 'dm');
+  // DM もチャンネルと同じ: 開始の行が流れに残り、終了とチャットはそのスレッドに入る
+  await A.page.locator('#chFeed .conversation-call:not([data-live])').waitFor({ timeout: WAIT_MS });
+  await shots(A, 'lines-dm');
+  const humanId = await history(dm, '二人で確認', 'channel');
   if (SHOTS) {
     // 実際の着信の期限を待つ撮影だけ、通常の試験とは分ける。
     const ringTimeout = 40_000;
@@ -276,7 +274,7 @@ try {
     const call = calls.find(c => c.callId === humanId);
     const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
     const saved = await invoke('callPages.save', { hostId: 'ownhostownhostownhoqgp5zic', call, selfId: tx.selfId,
-      selfName: 'alice', posts: tx.posts, offset: 0, complete: true });
+      selfName: 'alice', posts: tx.posts, offset: 0, complete: true, dm: true });
     check(Boolean(saved.pageId), '人との通話を保存できる');
     const reader = await person('', { hash: '#pleiad/pages/' + saved.pageId });
     const source = reader.page.locator('.nt-src');
@@ -347,7 +345,7 @@ try {
   await chat(owner, '予定を確認');
   await leave(owner);
   await owner.page.locator('#chFeed').getByText(L.history.record, { exact: true }).waitFor();
-  const callId = await history(owl.dmChannelId, '予定を確認', 'dm');
+  const callId = await history(owl.dmChannelId, '予定を確認', 'channel');
   await owner.page.locator('#chFeed').getByText(L.history.record, { exact: true }).click();
   await owner.page.locator('.nt-src').waitFor();
   const { pages } = await invoke('callPages.info', { callIds: [callId] });

@@ -6,6 +6,7 @@ import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
 import { migrateSchema6To7, migrateSchema7To8, writeSchemaFile } from './schema-migration.mjs';
+import { migrateSchema9To10 } from './dm-threads-migration.mjs';
 
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
 // 6 以前（記録ごとの JSON・SQLite への移し替え・記憶の履歴・ToDo・ワークスペース・共通の記憶の層の廃止）は、最低の対応版（MIN_SUPPORTED）の
@@ -14,7 +15,9 @@ import { migrateSchema6To7, migrateSchema7To8, writeSchemaFile } from './schema-
 // 8: ルーティンが立てたスレッドの会話の ToDo も「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる（人が立てたスレッドと同じ）。旧版は会話ごとに読み書きするので起動を拒否する。
 // 9: 会話の本文のファイル（conversations/<id>.json）を zstd で圧縮して書く（core/conversation-file.mjs）。旧版は中身を読めず、使っている図の片付け
 //    （core/viz-bundle.mjs）が参照を見つけられずに消すので、起動を拒否する。DB は変えないので番号だけを書き、写しは作らない（平文のファイルも読める）。
-export const DATA_SCHEMA = 9;
+// 10: bot との DM を、チャンネルと同じ「投稿ごとにスレッド」にする（core/dm-threads-migration.mjs）。旧版は DM の会話を bots.json の dmSessionId で引き、
+//    スレッドの外で続けるので、起動を拒否する。
+export const DATA_SCHEMA = 10;
 
 /**
  * 最低の対応版（宣言はここ 1 か所）。version の版が書いたデータ置き場（形式番号が dataSchema）から上がれる。
@@ -134,11 +137,11 @@ export function ensureDataSchemaSync(directory, options = {}) {
       if (schema <= 6) result = migrateSchema6To7(directory, options);
       const routineThreads = schema <= 7 ? migrateSchema7To8(directory, options) : null;
       result ??= routineThreads;
+      // 8 → 9 は番号だけ。会話のファイルは、保存と裏の圧縮（core/conversations.mjs の startConversationCompression）で 1 件ずつ新しい形になる
+      const dmThreads = migrateSchema9To10(directory, { ...options, from: Math.max(schema, 8) });
+      result ??= dmThreads;
     } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     verifyCurrent(directory);
-    // 8 → 9 は番号だけ。会話のファイルは、保存と裏の圧縮（core/conversations.mjs の startConversationCompression）で 1 件ずつ新しい形になる
-    try { writeSchemaFile(directory, DATA_SCHEMA); }
-    catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     return result ?? null;
   } finally { unlock(); }
 }
@@ -160,7 +163,7 @@ export function openData(directory) {
   } catch (e) { unlock(); throw e; }
 }
 
-/** 止まったデータ置き場を、移行も書き込みもせずにそのまま読める形式番号の下限（6→7・7→8 は ToDo の行だけを変え、8→9 の前の平文の会話も読める） */
+/** 止まったデータ置き場を、移行も書き込みもせずにそのまま読める形式番号の下限（6→7・7→8 は ToDo の行だけを変え、8→9 の前の平文の会話も読める。9→10 の前の DM は、投稿がスレッドにまとまらずに並ぶ） */
 export const READ_ONLY_MIN_SCHEMA = 6;
 
 /**

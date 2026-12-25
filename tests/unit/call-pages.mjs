@@ -146,9 +146,9 @@ async function journalTests(t, dir) {
     const request = fixtures.requests['call.ended'];
     const list = parseCallOutput('call.ended', request, await j.ended(request, viewer));
     const call = list.calls.find(c => c.callId === 'dm');
-    t.ok('DMは本文に開始・終了を残す', call.threadId === null && notices.slice(-2).every(n => n.threadId === null));
+    t.ok('前の版の DM の通話の記録も読める', call.threadId === null && notices.slice(-2).every(n => n.threadId === null));
     const pages = createCallPages({ file: path.join(dir, 'call-pages.json'), openLocal: () => openWorkspaceStore(dir), enabled: () => true, t: pageT });
-    const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Alex', offset: 0, complete: false,
+    const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Alex', offset: 0, complete: false, dm: true,
       posts: (await j.transcript(read('dm'), viewer)).posts };
     await pages.save(chunk);
     await pages.save(chunk);
@@ -163,15 +163,16 @@ async function journalTests(t, dir) {
     // 画面の同期は自分のホストの ID（hello で分かる）で自分の PC の操作を呼ぶ
     const previousOwn = ownHostIdOrNull();
     setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
-    for (const kind of ['channel', 'thread', 'dm']) {
+    for (const [kind, place] of [['channel', 'channel'], ['thread', 'channel'], ['channel', 'dm'], ['thread', 'direct'], ['dm', 'dm']]) {
       const room = { kind, channelId: call.channelId, ...(kind === 'thread' && { threadId: 'original' }) };
-      const record = { ...call, callId: 'op-' + kind, room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };
+      const record = { ...call, callId: ['op', kind, place].join('-'), room, threadId: kind === 'dm' ? null : room.threadId ?? call.startId };
       let opened;
       const sync = createCallPagesSync({
         conversationCalls: { contract, selfName: () => 'Me' },
         openPage(id) { opened = id; },
         async invokeOn(at, op, args) {
           if (op === 'call.ended') return { calls: [record] };
+          if (op === 'channels.get') return { id: args.channelId, kind: place };
           if (op === 'call.transcript') return { callId: record.callId, selfId: chunk.selfId,
             posts: args.offset ? tail.posts : chunk.posts, nextOffset: args.offset ? null : 1 };
           const response = await registry.invoke(HUMAN, op, args, { callPages: pages, locale: 'ja' });
@@ -182,8 +183,8 @@ async function journalTests(t, dir) {
       await sync.sync('host');
       const page = sync.saved(record.callId, 'host');
       await page?.open();
-      t.ok(kind + ' の保存・照会の操作を通して分割記録を開く', page?.room?.kind === kind &&
-        blockOf(dir, opened).attrs.origin.dm === (kind === 'dm' ? true : undefined) &&
+      t.ok(kind + '（' + place + '）の保存・照会の操作を通して分割記録を開く', page?.room?.kind === kind &&
+        blockOf(dir, opened).attrs.origin.dm === (place === 'channel' ? undefined : true) &&
         page.startId === record.startId && opened === page.pageId && blockOf(dir, opened).attrs.transcript.rows.map(r => r.text).join('') === chunk.posts[0].text + tail.posts[0].text);
       sync.dispose();
     }

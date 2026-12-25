@@ -222,17 +222,23 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
    * thread の持ち主には、変更を配る先（同じ bot・スレッドの会話の sessionId。members）を付ける
    */
   const commit = (scope, previous, items, removed, changed, by) => {
+    const rev = save(scope, items, removed);
+    const out = { rev, items: view(items) };
+    announce(scope, out, changed, by);
+    return { ...out, ...touchedOf(view(previous), out.items) };
+  };
+  const save = (scope, items, removed) => {
     const cycle = cycleIn(items);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
-    const rev = open().replace(scope.kind, scope.id, items.map(toStored), removed);
-    const out = { rev, items: view(items) };
+    return open().replace(scope.kind, scope.id, items.map(toStored), removed);
+  };
+  const announce = (scope, { rev, items }, changed, by) => {
     let eventScope = scope;
     if (scope.kind === 'thread') {
       const parsed = parseThreadTodoScope(scope.id);
       eventScope = { ...scope, members: parsed ? open().threadSessions(parsed.botId, parsed.threadId) : [] };
     }
-    try { onChange({ scope: eventScope, rev, items: out.items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
-    return { ...out, ...touchedOf(view(previous), out.items) };
+    try { onChange({ scope: eventScope, rev, items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
   };
   const afterIds = (list, known, self) => {
     if (!Array.isArray(list)) throw invalid('after must be an array of ids');
@@ -332,6 +338,31 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     removeScope(scope) {
       const s = scopeOf(scope);
       open().removeScope(s.kind, s.id);
+    },
+    /**
+     * 始まらなかったスレッドの、終わっていない項目を bot の ToDo（全スレッド共通）へ移す。消える会話・スレッドを指す欄は外す。
+     * 外すのと足すのは 1 つのトランザクション（途中で落ちても、項目はどちらかの一覧に必ずある）
+     */
+    releaseThread(id) {
+      const from = scopeOf({ kind: 'thread', id });
+      const { botId, threadId } = parseThreadTodoScope(id);
+      const to = scopeOf({ kind: 'bot', id: botId });
+      const all = read(from).items;
+      const open_ = all.filter(t => t.status !== 'done');
+      if (!open_.length) return;
+      const kept = read(to).items;
+      const moved = open_.map(({ external, ...t }) => {
+        const { origin: _origin, followUp, ...rest } = external ?? {};
+        const sources = followUp?.sources?.map(({ threadId: at, sessionId: _session, ...source }) => (at === threadId ? source : { ...source, ...(at ? { threadId: at } : {}) }));
+        const next = { ...rest, ...(followUp ? { followUp: { ...followUp, ...(sources ? { sources } : {}) } } : {}) };
+        return { ...t, after: t.after.filter(after => open_.some(o => o.id === after)), ...(Object.keys(next).length ? { external: next } : {}) };
+      });
+      const rest = all.filter(t => t.status === 'done');
+      const next = [...kept, ...moved];
+      renumber(next);
+      const [fromRev, toRev] = open().atomic(() => [save(from, rest, open_.map(t => t.id)), save(to, next, [])]);
+      announce(from, { rev: fromRev, items: view(rest) }, open_.map(t => ({ id: t.id, action: 'removed' })), null);
+      announce(to, { rev: toRev, items: view(next) }, moved.map(t => ({ id: t.id, action: 'added' })), null);
     },
     /** bot を消すときに、bot の ToDo と、その bot のスレッドの ToDo を消す（持ち主を引く会話がもう無くなる） */
     removeBot(botId) {

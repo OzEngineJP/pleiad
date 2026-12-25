@@ -18,7 +18,7 @@ import { conversationTable, deletedNativeTable } from "./db.mjs";
 import { classifySystemMessages, BOT_RECENT_TAG } from "./system-messages.mjs";
 import { promptTitle } from "./prompt-title.mjs";
 import { WORK_NOTES_VERSION } from "./brain/inner.mjs";
-import { isThreadOrDmConversation } from "./channels/types.mjs";
+import { isChannelThreadConversation } from "./channels/types.mjs";
 import { historyGaveUp, readWithRetry, transientStorageError } from "./history-retry.mjs";
 import { rebuildEnabled, buildRebuildPackage } from "./context-rebuild.mjs";
 import { inWorkspace, storedWorkspace } from "../web/workspace-key.mjs";
@@ -1565,7 +1565,7 @@ export function wrapBackend(native) {
       await ensureHandoffFile(id);
       const meta = await store.get(id);
       const bot = meta.bot;
-      if (isThreadOrDmConversation(bot) && bot.workNotesVersion !== WORK_NOTES_VERSION) {
+      if (isChannelThreadConversation(bot) && bot.workNotesVersion !== WORK_NOTES_VERSION) {
         await wrapped.getMessages(id, { fullResults: true });
         const messages = r.messages;
         if (messages.some((m) => (m.kind === 'contextNote' && m.tag === 'inner') || (m.role === 'user' && /<pleiad-inner(?:\s|>)/.test(m.text ?? '')))) {

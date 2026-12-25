@@ -26,7 +26,7 @@ const chat = obj({ channelId: id, threadId: id.nullable() });
 export const RoomRef = z.discriminatedUnion('kind', [
   obj({ kind: lit('channel'), channelId: id }),
   obj({ kind: lit('thread'), channelId: id, threadId: id }),
-  obj({ kind: lit('dm'), channelId: id }),
+  obj({ kind: lit('dm'), channelId: id }),   // 前の版の記録・知らせを読むだけ。新しい通話は作らない（admission.mjs）
 ]);
 const room = RoomRef;
 const sameChannel = (v) => v.channelId === v.room.channelId;
@@ -199,7 +199,7 @@ export function parseCallOutput(op, input, value) {
   }
   return result;
 }
-export const PageChunk = obj({ hostId: id, call: ended, selfId: id, selfName: z.string(), posts, offset: n, complete: bool });
+export const PageChunk = obj({ hostId: id, call: ended, selfId: id, selfName: z.string(), posts, offset: n, complete: bool, dm: bool.optional() });
 
 // 個別の配信と一覧更新に連番を付けない。
 const envelope = { type: lit('call'), sessionId: z.null(), version, hostInstance: id };

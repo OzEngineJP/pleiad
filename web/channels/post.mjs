@@ -13,6 +13,7 @@ import { clampPreview } from './preview-clamp.mjs';
 import { fitToolsOnHover } from './post-tools-fit.mjs';
 import { footTitle } from './foot-title.mjs';
 import { botIcon } from './bot-icon.mjs';
+import { hasText, isTurnFailure } from './reply-excerpt.mjs';
 import { mentionedPerson } from './mention-keys.mjs';
 import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
@@ -211,20 +212,11 @@ function actionRow(cls, buttons) {
 }
 
 /**
- * 返事のない失敗か（bot のターンの投稿が failed で終わり、本文が無い）。返事の場所には本文でなく「✕ 失敗 · 理由」を出す。
- * 理由（Post.failure）を持たない昔の投稿は、本文の失敗文をそのまま出す
- */
-export const isTurnFailure = (post) => post.state === 'failed' && Boolean(post.turn) && !post.failedWithBody && typeof post.failure === 'string' && !post.deletedAt;
-
-/**
  * 画面に出さない、消えた bot のターンの投稿か（黙って終えたターンが「…」の投稿を作ってから消したもの）。
  * 消すとき作業中・あなた待ちの印は落ちる（core/channels/store.mjs の delete）ので、state が無い。
  * 書き終えてから消した bot の投稿（state が残る）と、人の投稿は「削除された投稿」のまま出す
  */
 export const vanishedTurnPost = (post) => Boolean(post?.deletedAt && post.turn && post.author?.kind === 'bot' && !post.state);
-
-/** 返事の文章があるか（書き出す前の待ちの印「…」だけではない） */
-const hasText = (post) => { const s = String(post.text ?? '').trim(); return s !== '' && s !== '…'; };
 
 // 作業中の返事の経過時間。画面に残っている分だけ 1 秒ごとに進め、無くなったら止める（ターンの投稿は作業中に書き換わらないので、時計だけ別に進める）
 const clocks = new Set();
@@ -417,10 +409,20 @@ export function renderSummary(post, ctx) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, title: footTitle(row), unread: row?.unread ? unreadMark() : null, status, chip,
+    count, title: footTitle(row), last: lastReply(s?.last, ctx), unread: row?.unread ? unreadMark() : null, status, chip,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
+}
+
+/** 要約に出す最後の返事（書いた人か bot の顔と 1 行目）。何を最後の返事に数えるかはサーバーが決める（core/channels/service.mjs の summariesOf）。前の版のホストからは届かない */
+function lastReply(last, ctx) {
+  if (!last?.author) return null;
+  const info = authorInfo(last.author, ctx);
+  const face = info.kind === 'bot' ? botIcon(ctx.bots.get(last.author.botId), 'ts-bot-icon')
+    : info.kind === 'human' ? personFace({ uid: info.uid ?? undefined, name: info.name, avatarVersion: info.avatarVersion, className: 'ts-bot-icon you' })
+      : info.avatar;
+  return { face, name: info.name, text: last.text ?? '', kind: last.kind ?? null };
 }
 
 /** bot の返事を書いた先（実際に動いたエージェント・モデル）。その返答の記録 → 会話の行 → bot の定義 */

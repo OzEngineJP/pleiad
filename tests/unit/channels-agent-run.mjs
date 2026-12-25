@@ -185,24 +185,16 @@ export default async function (t) {
     chip.click();
     t.ok('札から同じ面の受信先の動かし方へ移る', visits[0]?.kind === 'bot' && visits[0].id === 'owl'
       && host.botFocus?.section === 'run' && host.botFocus.botId === 'owl');
-  }, { services: { composerUsage: ({ column }) => ({
-    show: value => { if (column.id !== 'chFeed') threadUsage.push(value); }, currentPercent: () => null,
+  }, { services: { composerUsage: () => ({
+    show: value => { threadUsage.push(value); }, currentPercent: () => null,
   }) } });
 
-  const usage = [];
-  await withChannel(async ({ feed, host }) => {
+  await withChannel(async ({ host }) => {
     let target;
     host.navigateHere = view => { target = view; };
     document.querySelector('button.ch-nm')?.click();
     t.ok('DM の名前から同じ面の bot を開く', target?.kind === 'bot' && target.id === 'owl');
-    for (const [type, session] of [['sessionsChanged', row], ['nextSettings', switchedRow]]) {
-      host.state.sessions = [session];
-      feed.onEvent({ type });
-      await new Promise(resolve => setImmediate(resolve));
-      t.ok('DM の会話の更新に合わせて使用量の対象を替える ' + type, usage.at(-1)?.model === session.model, JSON.stringify(usage));
-    }
-  }, { channel: { kind: 'dm', botId: 'owl' }, bots: [{ id: 'owl', name: 'Owl', dmSessionId: 's1', backend: 'claude' }],
-    services: { composerUsage: ({ column }) => ({ show: value => { if (column.id === 'chFeed') usage.push(value); } }) } });
+  }, { channel: { kind: 'dm', botId: 'owl' }, bots: [{ id: 'owl', name: 'Owl', backend: 'claude' }] });
 
   await withPage(async ui => {
     let target;

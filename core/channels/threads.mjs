@@ -6,7 +6,7 @@
 //     get(channelId, threadId): Promise<ThreadState|null>
 //     list(channelId?): Promise<ThreadState[]>
 //     update(channelId, threadId, patch | (current) => patch): Promise<ThreadState>
-//         … 無ければ空のスレッドから作る。patch の欄: title（人の題。titleSource を 'human' にする）・aiTitle（AI の題。人の題があれば書かない）・titleSource（'pending' | 'failed'）・sessions（bot ごとに足す）・sessionPredecessors（送り直しで外した直前の会話。bot ごとに足し、null で外す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）・statusId（チャンネルの状態の組の id。'archive' はアーカイブ。空で状態なし）・prevStatusId（アーカイブの前の状態。戻し先）・statusAt（状態を変えた時刻）。
+//         … 無ければ空のスレッドから作る。patch の欄: title（人の題。titleSource を 'human' にする）・aiTitle（AI の題。人の題があれば書かない）・titleSource（'pending' | 'failed'）・sessions（bot ごとに足す）・sessionPredecessors（送り直しで外した直前の会話。bot ごとに足し、null で外す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）・statusId（チャンネルの状態の組の id。'archive' はアーカイブ。空で状態なし）・prevStatusId（アーカイブの前の状態。戻し先）・statusAt（状態を変えた時刻）・unopened（まだ始まっていないスレッドの印。false で外す）。
 //           関数で渡すと、直列化された中で今の値（写し）を受け取って patch を返す（起こした回数の足し算など、読んでから書く更新はこちら）
 //   emptyThread(channelId, threadId, now) → ThreadState
 import path from 'node:path';
@@ -47,6 +47,7 @@ const num = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
 /** patch を検査して現在の値へ重ねる（知らない欄は捨てる） */
 export function applyThreadPatch(current, patch, now) {
   const next = structuredClone(current);
+  if (patch.unopened !== undefined) { if (patch.unopened) next.unopened = true; else delete next.unopened; }
   if (patch.initialCwd === null || (typeof patch.initialCwd === 'string' && patch.initialCwd)) next.initialCwd = patch.initialCwd;
   if (patch.placeChoice !== undefined) {
     // 入力欄の作業場所で人が選んだもの（bot ごと。選んだフォルダーと「子にも許可」のホスト）。null でその bot の分を外す。
@@ -129,7 +130,7 @@ export function applyThreadPatch(current, patch, now) {
     const status = patch.status === null ? '' : patch.status.trim();
     if (status) next.status = status; else delete next.status;
   }
-  // チャンネル（一時チャット・DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
+  // チャンネル（bot との DM も。一時チャット・人どうしの DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
   // prevStatusId はアーカイブする前の状態（戻すときの行き先）、statusAt は状態を変えた時刻（ボードの並びの「最後の動き」）
   for (const key of ['statusId', 'prevStatusId']) {
     if (patch[key] === undefined) continue;
@@ -215,6 +216,14 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       table.put(key, channelId, JSON.stringify(next));
       data[key] = next;
       return structuredClone(next);
+    }),
+    /** 始まらなかったスレッドの状態を消す（心拍から話しかける会話が黙って終えた） */
+    remove: (channelId, threadId) => serial(async () => {
+      if (readOnly) throw new Error('thread store is read-only');
+      const data = load();
+      const key = threadKey(channelId, threadId);
+      table.remove(key);
+      delete data[key];
     }),
     removeChannel: (channelId) => serial(async () => {
       if (readOnly) throw new Error('thread store is read-only');

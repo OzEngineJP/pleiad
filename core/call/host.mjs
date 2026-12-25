@@ -67,6 +67,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
       ? channelPeople(channel, ownerUid()) : [];
     s.members = people.map(({ uid }) => ({ ...face(s.roster.get(uid) ?? { uid }), notify: personNotify(channel, uid, ownerUid()) }));
     s.label = channel?.name ?? '';
+    s.ringAll = channel?.kind === 'dm' || channel?.kind === 'direct';
     if (!people.length) s.guests = [];
     for (const p of s.peers.values()) {
       if (p.guest ? !s.guests.some(g => g.uid === p.uid) : !people.some(m => m.uid === p.uid)) {
@@ -82,7 +83,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
     const s = { ...change, roster, ownerUid: ownerUid(), members: [], guests: [], routes: new Map(),
       peers: new Map(), seated: new Set(), revision: 0 };
     await refresh(s);
-    const posts = room.kind === 'thread' || (room.kind === 'channel' && s.members.length > CALL_MAX)
+    const posts = !s.ringAll && (room.kind === 'thread' || s.members.length > CALL_MAX)
       ? await channels.callHistory(room.channelId) : [];
     const result = await journal.begin(change);
     sessions.set(change.callId, Object.assign(s, { startId: result.startId, posts }));
@@ -95,7 +96,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
     if (type === 'start') {
       s.seated.add(uid);
       const actor = screens().find(a => a.connId === connId);
-      if (actor) s.ready = bots.start(actor, { version: CALL_VERSION, channelId: room.channelId, room, callId }, null, s.startId).catch(log);
+      if (actor) s.ready = bots.start(actor, { version: CALL_VERSION, channelId: room.channelId, room, callId }, s.startId).catch(log);
       try { invites.ringForStart({ room, callId, fromUid: uid, startId: s.startId }); }
       finally { delete s.posts; }
     } else if (type === 'end') {

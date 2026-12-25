@@ -21,9 +21,10 @@ async function conversationTests(t) {
   const live = { ...responses['call.rooms'].rooms[0], joined: false };
   const { channelId } = live.room;
   const channel = { kind: 'channel', id: channelId };
-  const dm = conversationRoom({ ...channel, kind: 'direct' });
-  t.ok('bot と人のダイレクトメッセージは同じ形式の通話に入る',
-    conversationRoom({ ...channel, kind: 'dm' }).kind === dm.kind && dm.kind === 'dm');
+  const dm = conversationRoom({ ...channel, kind: 'direct' }, 'parent');
+  const oldDm = { kind: 'dm', channelId };   // 前の版の記録に残る部屋
+  t.ok('ダイレクトメッセージの通話も、チャンネルと同じ部屋（流れ・スレッド）で始める', dm.kind === 'thread' && dm.threadId === 'parent'
+    && ['dm', 'direct'].every(kind => conversationRoom({ ...channel, kind }).kind === 'channel'));
   const thread = conversationRoom(channel, 'thread');
   const fake = createCallFakes();
   const notice = { id: 'miss', kind: 'call', event: 'missed', room: dm, anchorId: 'parent', unread: true, at: 10 };
@@ -66,15 +67,15 @@ async function conversationTests(t) {
   await calls.entry(OWN, thread).run();
   t.ok('既存のスレッドからはその部屋だけに参加', fake.calls.at(-1).args.value.callId === 'thread-call');
   const personal = calls.personal(OWN, dm, [{ id: 'parent', at: 1 }]);
-  t.ok('不在だけを DM 本人の行にする', personal.length === 2);
+  t.ok('スレッドの通話の不在を、そのスレッドの本人の行にする', personal.length === 2);
   const alert = { ...notice, target: { channelId, postId: 'parent' } };
-  t.ok('ベルからチャンネルの開始行の返信か DM 本文へ', notificationTarget({ ...alert, room: live.room }).threadId === 'parent'
-    && !notificationTarget(alert).threadId);
+  t.ok('ベルからチャンネルの開始行の返信へ。前の版の DM は開始の投稿の id で開く', notificationTarget({ ...alert, room: live.room }).threadId === 'parent'
+    && !notificationTarget({ ...alert, room: oldDm }).threadId);
   const feed = [{ id: 'parent' }];
   t.ok('チャンネルの不在は開始投稿の返信にだけ出す', calls.personal(OWN, parent, feed) === feed
     && calls.personal(OWN, parent, [], 'parent')[0]?.missed?.id === 'channel-miss');
   await calls.describe(OWN, personal[1]).call.run();
-  t.ok('本人の不在を既読にして DM に折り返す', read === OWN && fake.calls.at(-1).args.action === 'start' && fake.calls.at(-1).args.value.room.kind === 'dm');
+  t.ok('本人の不在を既読にして、同じ部屋で折り返す', read === OWN && fake.calls.at(-1).args.action === 'start' && fake.calls.at(-1).args.value.room.threadId === 'parent');
   hooks.onRooms(OWN, { available: false, rooms: [] });
   t.ok('旧版は更新案内のみ', calls.entry(OWN, dm).update && !calls.entry(OWN, dm).run);
   hooks.onClose();
@@ -83,7 +84,7 @@ async function conversationTests(t) {
   t.ok('復帰でカードが消える', !card);
   calls.dispose();
 
-  const record = { ...responses['call.ended'].calls[0], room: dm, threadId: null };
+  const record = { ...responses['call.ended'].calls[0], room: oldDm, threadId: null };
   const page = { ...record, pageId: 'page', hostId: REMOTE };
   const pages = [{ ...page, pageId: 'other', hostId: OWN, startId: 'different' }];
   const offsets = [];
@@ -105,7 +106,7 @@ async function conversationTests(t) {
   await sync.saved(record.callId, REMOTE)?.open();
   t.ok('全分割を手元へ保存し同じ ID の別ホストを開かない', offsets.join() === '0,1' && opened === 'page');
   await sync.openCallThread({ call: record.callId, channel: channelId, thread: record.startId });
-  t.ok('記録から元の DM 本文へ戻る', target?.hostId === REMOTE && target.postId === record.startId && !target.threadId);
+  t.ok('前の版の DM の記録は、開始の投稿の id で開く', target?.hostId === REMOTE && target.postId === record.startId && !target.threadId);
   host.callPages = sync;
   const post = { author: { kind: 'system' }, notice: notices[0], callEnd: { ...notices[1], call: record.callId, keep: true } };
   t.ok('返信を開かずに親で終了と記録を確認', Boolean(calls.describe(REMOTE, post).call.run));

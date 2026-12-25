@@ -155,8 +155,8 @@ async function checkInvites(t, dir) {
   members[3].notify = 'off';
   assert.deepEqual(pick({}), [LOUD, 'c', 'b', 'a']);
   assert.deepEqual(pick({ posts: [post('b', 1, { threadId: 'root' })] }), ['b']);
-  assert.deepEqual(pick({ room: { kind: 'dm', channelId }, members: members.slice(0, 2) }), [MEMBER]);
-  assert.deepEqual(pick({ room: { kind: 'dm', channelId }, members: members.slice(0, 1) }), []);
+  assert.deepEqual(pick({ ringAll: true, members: members.slice(0, 2) }), [MEMBER]);
+  assert.deepEqual(pick({ ringAll: true, room: { kind: 'thread', channelId, threadId: 'root' }, members: members.slice(0, 2) }), [MEMBER]);
   const thread = { kind: 'thread', channelId, threadId: 'root' };
   assert.deepEqual(pick({ room: thread, fromUid: 'c', posts: [
     post(MEMBER, 1, { id: 'root', mentions: ['you', 'person:a'] }),

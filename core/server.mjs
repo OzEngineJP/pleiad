@@ -5395,7 +5395,7 @@ const completionNotices = createCompletionNotices({
     const post = await channels.completePost({ ...address, sessionId, completedAt });
     if (!post) return null;
     const botKind = (await store.get(sessionId).catch(() => null))?.bot?.kind;
-    if (botKind !== 'thread' && botKind !== 'dm') return { ...address, title, completedAt: post.completedAt };
+    if (botKind !== 'thread') return { ...address, title, completedAt: post.completedAt };
     const botId = post.turn?.botId ?? (post.author?.kind === 'bot' ? post.author.botId : null);
     const bot = botId ? await botHost.opsDeps().bots.get({ botId }).catch(() => null) : null;
     const excerpt = firstLineExcerpt(post).text;
@@ -12457,19 +12457,22 @@ function makeBotHost() {
     // イベントのトリガ（scope: 'all'）が、終わった会話と同じワークスペースのルーティンだけを動かすために使う（個人は null）
     sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
-    async deleteChannelSessions(channelId) {
-      const entries = Object.entries(await store.getAll());
-      const ids = new Set(entries.filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+    // threadId を渡せば、そのスレッドの会話だけ（始まらなかったスレッドの片付け。終わっていない ToDo は bot の一覧へ移す）
+    async deleteChannelSessions(channelId, threadId = null) {
+      const entries = Object.entries(await store.getAll()).filter(([, meta]) => meta.bot?.channelId === channelId && (!threadId || meta.bot.threadId === threadId));
+      const ids = new Set(entries.map(([id]) => id));
       // スレッドの ToDo は「bot とスレッド」の持ち物で、会話を消しても残る。会話を消す前に持ち主を集めて、後で持ち主ごと消す
       const threadScopes = channelThreadScopes(entries.map(([, meta]) => meta), channelId);
-      const options = { bot: true, discardQueued: true };
+      const options = { bot: true, discardQueued: !threadId };
       for (const id of ids) await refuseDelete(id, options);
       for (const row of schedule.list()) {
-        if (row.channelId === channelId || ids.has(row.sessionId)) await schedule.cancel(row.id);
+        if ((row.channelId === channelId && !threadId) || ids.has(row.sessionId)) await schedule.cancel(row.id);
       }
+      // 会話を消す前に移す（間で落ちても、ToDo はスレッドか bot のどちらかの一覧に残る）
+      if (threadId) for (const id of threadScopes) sessionTodos.releaseThread(id);
       for (const id of ids) await deleteSessionOf(id, options);
       for (const id of threadScopes) sessionTodos.removeScope({ kind: 'thread', id });
-      threadDrafts.removeChannel(channelId);
+      if (!threadId) threadDrafts.removeChannel(channelId);
     },
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける
     readMessages: async (id) => { const backend = await resolveBackendForSession(id); return backend?.getMessages ? backend.getMessages(id) : []; },

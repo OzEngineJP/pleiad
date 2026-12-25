@@ -42,11 +42,12 @@ try {
   const root = await call('channels.post', { channelId: channel.id, text: fixture(names.map((name) => `@${name} `).join('')) });
   const other = await call('channels.post', { channelId: channel.id, text: '別のスレッド', new: true });
   const dm = (await call('channels.list', {})).channels.find((c) => c.kind === 'dm' && c.members.includes(bots[0].id));
-  await call('channels.post', { channelId: dm.id, text: fixture() });
+  const dmRoot = await call('channels.post', { channelId: dm.id, text: fixture() });
+  const dmThread = { channelId: dm.id, threadId: dmRoot.id };
   const where = { channelId: channel.id, threadId: root.id };
   const read = (scope) => call('channels.nextActions', scope);
   await until(async () => (await read(where)).suggestions.length === 3, 'three replies generate suggestions');
-  await until(async () => (await read({ channelId: dm.id })).suggestions.length === 1, 'DM generates a suggestion');
+  await until(async () => (await read(dmThread)).suggestions.length === 1, 'DM generates a suggestion');
   assert.deepEqual((await read({ channelId: channel.id, threadId: other.id })).suggestions, []);
 
   browser = await chromium.launch({ executablePath });
@@ -135,15 +136,15 @@ try {
   await page.waitForFunction((expected) => document.getElementById('thPrompt').value === expected, `@${lastBot} ${message}`);
 
   const mobile = touchContext.page;
-  await show(mobile, dm.id);
-  await mobile.locator('#chDeck:not(.moving) #chFeedPrompt').waitFor();
+  await show(mobile, dm.id, dmRoot.id);
+  await mobile.locator('#chDeck:not(.moving) #thPrompt').waitFor();
   await mobile.locator('.ch-next-primary:visible').waitFor();
   assert.equal(await mobile.locator('.ch-next-more:visible').count(), 0);
   await shot(mobile, 'dm-360-light.png');
-  await mobile.locator('#chFeedComposer .cg-take:visible').tap();
-  const dmInput = mobile.locator('#chFeedPrompt');
+  await mobile.locator('.cg-take:visible').tap();
+  const dmInput = mobile.locator('#thPrompt');
   await until(async () => await dmInput.evaluate((node) => node.value) === message, 'touch adoption produces a DM draft without a mention');
-  assert.equal((await call('channels.read', { channelId: dm.id })).posts.filter((post) => post.author.kind === 'human').length, 1);
+  assert.equal((await call('channels.read', dmThread)).posts.filter((post) => post.author.kind === 'human').length, 1);
   console.log('Bot next actions: scope, selection, Tab, Escape, action click, and touch passed.');
 } finally {
   await browser?.close();

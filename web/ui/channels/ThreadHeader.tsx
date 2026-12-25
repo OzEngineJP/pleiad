@@ -13,7 +13,7 @@ export const THREAD_IDS: TitleIds & { header: HeaderIds } = {
   header: { todo: 'thTodoEntry', toc: 'thTocEntry', browser: 'thBrowserEntry', more: 'thMore' },
 };
 
-export type ThreadCrumb = { call?: Entry | null; channel: string; home: boolean };
+export type ThreadCrumb = { call?: Entry | null; channel: string; hash: boolean };
 
 export interface ThreadHeaderTranslations extends TitleTranslations, HeaderTranslations {
   sideTitle: () => string;
@@ -54,7 +54,7 @@ export function ThreadHeader({ store, crumb, translations, actions, parts }: {
     </Button>
     <div className="th-crumb">
       <Button className="th-chan" title={backLabel} aria-label={backLabel} onClick={actions.back}>
-        {!crumb.home && <span className="th-hash">#</span>}{crumb.channel}
+        {crumb.hash && <span className="th-hash">#</span>}{crumb.channel}
       </Button>
       <span className="th-sep" aria-hidden="true">›</span>
       <span className="th-marks" ref={node => { parts.marks = node; }} />

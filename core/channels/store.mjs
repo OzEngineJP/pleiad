@@ -2,7 +2,7 @@
 //   <data>/channels/index.json       { version: 1, channels: Channel[], reads: { [channelId]: { readAt, mentionAt } } }
 //   <data>/channels/thread-statuses.json { version: 1, threadStatuses: { [チャンネルの id か、前の版のワークスペースの鍵]: ThreadStatus[] }, threadStatusVersion }
 //                                     … index.json の外に置く（前の版が index.json を書き直しても消えない）
-//   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react）。読むときに畳んで投稿の並びにする
+//   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react・gather）。読むときに畳んで投稿の並びにする
 // index.json は writeAtomic で全体を置き換える（全体で 1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
 // ルーティンが毎日書くチャンネルでも、1 投稿の保存が 1 行の追記で済む。
 //
@@ -17,7 +17,8 @@
 //     removeChannel(id): Promise<void>                       … 定義・既読・投稿の記録を消す（チャンネルの削除）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
-//     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す
+//     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す。
+//                                                               op は関数でもよい（追記の順番が来てから、保存済みの投稿 Map を見て操作を決める）
 //     snapshot(channelId): Promise<Post[]>                   … 畳んだ投稿の並び（追記の順）。読むだけ（書き換えない）。呼び出し側が返すときは写しを作る
 //     stats(channelId): Promise<{ posts: number, skipped: number }>
 //   foldOp(posts: Map<string, Post>, op) … 畳み込みの 1 手（テスト用に出す）
@@ -31,6 +32,16 @@ const postText = (author, text) => author?.kind === 'bot' && typeof text === 'st
   ? text.replace(/<!--\s*pleiad-question\s+[\s\S]*?\s*-->/g, '')
   : text;
 
+/**
+ * bot との DM の、まだスレッドになっていない流れの投稿（返信のある投稿・ルーティンの実行の投稿・取り下げた投稿は、それぞれのままにする）。
+ * rootId の投稿は、返信が付いていても集める先として数える
+ */
+export function gatherable(posts, rootId = null) {
+  const all = [...posts.values()].filter((post) => !post.withdrawnAt);
+  const roots = new Set(all.map((post) => post.threadId));
+  return all.filter((post) => post.threadId === null && !post.routine && (post.id === rootId || !roots.has(post.id)));
+}
+
 /** 畳み込みの 1 手。投稿の無い id への編集・削除・リアクションは何もしない（先の行が壊れて飛ばされたときも安全） */
 export function foldOp(posts, op) {
   if (!op || typeof op !== 'object') return null;
@@ -41,6 +52,13 @@ export function foldOp(posts, op) {
     post.text = postText(post.author, post.text);
     posts.set(post.id, post);
     return post;
+  }
+  // 前の版の DM（流れに続けて書く形）を 1 本のスレッドに集める（core/dm-threads-migration.mjs が 1 回だけ足す）。
+  // id = 根（無ければ集めるものが無い）、to = 人の投稿の宛先の bot
+  if (op.op === 'gather') {
+    if (posts.has(op.id)) for (const post of gatherable(posts, op.id)) if (post.id !== op.id) post.threadId = op.id;
+    for (const post of posts.values()) if (post.author?.kind === 'human') post.to ??= op.to;
+    return null;
   }
   const post = posts.get(op.id);
   if (!post) return null;
@@ -265,6 +283,7 @@ export function createChannelStore({ dir, now = Date.now, readOnly = false, read
         throw new Error(`channel is missing: ${channelId}`);
       }
       const entry = await loadLog(channelId);
+      if (typeof op === 'function') op = op(entry.posts);
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
       await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');

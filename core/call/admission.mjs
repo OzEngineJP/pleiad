@@ -14,15 +14,14 @@ export function createCallAdmission({ channels, ownerUid = () => null, botWorksp
   return async function canRead(actor, room) {
     if (!authenticated(actor)) return false;
     const { channelId, kind } = room;
+    if (kind === 'dm') return false;   // 前の版の部屋。DM の通話も、チャンネルと同じ部屋（channel・thread）で始める
     try {
       const channel = await channels.get({ channelId });
       if (!channel || channel.id !== channelId || channel.archivedAt
           || channelWorkspaceId(channel, botWorkspaceOf) !== actor.workspaceId) return false;
       if (channel.kind === 'direct') {
-        return kind === 'dm' && actor.uid !== null && await canReadDirect(channel, actor.uid) === true;
-      }
-      if (kind === 'dm' ? channel.kind !== 'dm' : channel.kind !== 'channel') return false;
-      if (!channelPeople(channel, ownerUid()).some(p => p.uid === actor.uid)) return false;
+        if (actor.uid === null || await canReadDirect(channel, actor.uid) !== true) return false;
+      } else if (!channelPeople(channel, ownerUid()).some(p => p.uid === actor.uid)) return false;
       if (kind !== 'thread') return true;
       const root = await channels.getPost({ channelId, postId: room.threadId });
       return root?.id === room.threadId && root.channelId === channelId && root.threadId === null

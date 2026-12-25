@@ -341,7 +341,7 @@ export default async function (t) {
     },
     botEnablement: { load: async () => ({ enabled: true }) },
     bots: { get: async ({ botId }) => ({ id: botId, name: 'Owl', icon: '🦉', pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' } }), overview: async ({ botId } = {}) => [{ id: botId ?? 'b_1', name: 'Owl', icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default',
-      folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
+      folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', createdAt: 0, updatedAt: 0,
       state: 'idle', ...secret }] },   // S2
     memory: {       // S3
       list: async () => [{ id: 'm_x', layer: 'b_1', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],

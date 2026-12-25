@@ -43,7 +43,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   // 委譲された子の会話（Pleiad タスク）は一覧に出さない。開くのは「Pleiad タスク」の一覧から。
   // 依頼元の会話を消した子は、開く口が無くなるので一覧に出す
   // bot の会話（Channels のスレッド・DM・ルーティン）は会話としては出さない。スレッドは下の threadRows が 1 スレッド 1 行で出す。
-  // DM の会話の待ちは Bots の行に出す（web/channels/side-model.mjs の botRowState。スレッドの無いルーティンの会話（試しの実行など）の待ちは、
+  // DM のスレッドの待ちは Bots の行に出す（web/channels/side-model.mjs の botRowState。スレッドの無いルーティンの会話（試しの実行など）の待ちは、
   // 行を開いても答えるものが無いので Bots の行に出さず、通知のベルのあなた待ちだけに出る）。ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じ
   // （threadRows の 1 行に、走っている・あなた待ち・未読の印を渡す）。待っている会話は脇を開く入口の印にも数える
   // 端末の AI から任された会話（delegation.remote）は、依頼元の会話がこの PC に無いので一覧に出す（⇄ の印つき）
@@ -84,14 +84,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
       title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: threadStopped(th), ...workOf(th) };
   });
-  // bot の DM の会話は索引（threadIndex）に入らないので、Bots の行がまとめる行を別に作る。
-  // 持たせるのは裏の作業（衛星）だけ。走りと承認待ちは bot の状態（botState）が数えるので、二重にしない
-  const dmRows = (bgWaiting.size ? state.sessions : []).filter(s => s.bot?.kind === 'dm' && s.bot.channelId && bgWaiting.has(s.id)).map(s => {
-    const id = `dm:${s.id}`;
-    bgWaiting.set(id, bgWaiting.get(s.id));
-    return { id, thread: { channelId: s.bot.channelId, threadId: null }, bot: s.bot, lastModified: s.lastModified };
-  });
-  return { listed, unreadIds, runningIds, waitingIds, answerWaitIds, bgWaiting, threadRows, dmRows };
+  return { listed, unreadIds, runningIds, waitingIds, answerWaitIds, bgWaiting, threadRows };
 }
 
 export function paintSidebar({
@@ -117,7 +110,7 @@ export function paintSidebar({
   side.render(listed, {
     channelWork: channelWorkRows(work),
     stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
-    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
+    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,

@@ -6,18 +6,17 @@ const keyOf = ({ channelId, threadId }) => JSON.stringify([channelId, threadId ?
 const live = (post) => post && !post.deletedAt && !post.withdrawnAt;
 const sameBody = (a, b) => live(b) && a.text === b.text && a.editedAt === b.editedAt;
 
-export function isNextActionTarget(post, channel, botId) {
+export function isNextActionTarget(post, botId) {
   if (!live(post) || post.author?.kind !== 'human' || !post.text?.trim()) return false;
   const mentions = post.mentions ?? [];
   if (mentions.includes('here') || mentions.includes('everyone')) return false;
-  return channel.kind === 'dm' ? channel.botId === botId : mentions.includes(botId)
-    || (post.to === botId && mentions.every(isPersonMention));
+  return mentions.includes(botId) || (post.to === botId && mentions.every(isPersonMention));
 }
 
-export function nextActionRequest(items, posts, channel, botId) {
+export function nextActionRequest(items, posts, botId) {
   const post = posts.findLast((p) => p.author?.kind === 'human');
   const item = items.findLast((i) => !i.heard && !i.reaction && !i.inner && !i.notice);
-  return item?.nextAction && item.postId === post?.id && isNextActionTarget(post, channel, botId) ? post : null;
+  return item?.nextAction && item.postId === post?.id && isNextActionTarget(post, botId) ? post : null;
 }
 
 export function createBotNextActions({ snapshot, generate, changed, onError, now = Date.now }) {

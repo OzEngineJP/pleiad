@@ -267,6 +267,12 @@ export default async function (t) {
     t.ok('確定した（working でない）更新は待たずに配る', types('channelPost').length === 3 && types('channelPost')[2].post.state === 'done' && types('channelPost')[2].post.text === '5');
     slowSvc.stop();
 
+    // 返信の id で場所を指す（前の版の DM の投稿へのリンクは、集めた先のスレッドを知らない）
+    const byReply = await svc.read({ channelId: general.id, threadId: reply1.id, limit: 1 });
+    const feedAt = await svc.read({ channelId: general.id, around: reply1.id, limit: 1, channelFeed: true });
+    t.ok('read: 返信の id を threadId・around に渡すと、その投稿があるスレッド（流れでは根）の場所を返す',
+      byReply.posts[0].id === root.id && byReply.posts.some((p) => p.id === reply1.id) && feedAt.posts[0].id === root.id);
+
     // 編集・削除
     events.length = 0;
     const ed = await svc.edit({ channelId: general.id, postId: reply1.id, text: '返信 1（直し） @Lynx' }, HUMAN);
@@ -518,6 +524,86 @@ export default async function (t) {
     t.ok('開き直した投稿は人・bot・会話の AI・ルーティンを種類と識別子で保持する',
       recordedPosts.every((post, index) =>
         JSON.stringify(byId.get(post.id)?.author) === JSON.stringify(authors[index])));
+
+    // bot との DM: 投稿ごとにスレッド。@ が無くてもその bot に届く
+    {
+      const dmSvc = makeService('dm-threads', { listBots: async () => botList });
+      await dmSvc.start();
+      const bots = await dmSvc.createDm({ bot: { id: 'b_owl', name: 'Owl' } });
+      const room = await dmSvc.create({ name: 'room' }, HUMAN);
+      const first = await dmSvc.post({ channelId: bots.id, text: 'お願い' }, HUMAN);
+      const follow = await dmSvc.post({ channelId: bots.id, threadId: first.id, text: '続き' }, HUMAN);
+      const fromAi = await dmSvc.post({ channelId: bots.id, text: 'AI から' }, { kind: 'agent', sessionId: 's_1' });
+      const inRoom = await dmSvc.post({ channelId: room.id, text: 'ただの投稿' }, HUMAN);
+      t.ok('DM の人の投稿は、始まりも返信も DM の bot が宛先になる。AI の投稿とチャンネルの投稿には付かない',
+        first.to === 'b_owl' && follow.to === 'b_owl' && fromAi.to === undefined && inRoom.to === undefined, JSON.stringify([first, follow, fromAi, inRoom]));
+      // 心拍から話しかけるスレッド: 会話が先にあり、最初の投稿がその id で始まりになる
+      const planned = newId('post');
+      await dmSvc.threads.update(bots.id, planned, { sessions: { b_owl: 's_owl' }, unopened: true });
+      const [opening, second] = await Promise.all(['どうですか', '2 件目'].map((text) => dmSvc.post({ channelId: bots.id, threadId: planned, text }, { kind: 'bot', botId: 'b_owl' })));
+      t.ok('始まりの前のスレッドは、最初の投稿だけがその id の始まりになり、同時の 2 件目は返信になる',
+        opening.id === planned && opening.threadId === null && second.id !== planned && second.threadId === planned && !(await dmSvc.threads.get(bots.id, planned)).unopened, JSON.stringify([opening, second]));
+      // 始まりの投稿の保存に失敗した: 印は残り、次の投稿が始まりになる（根の無い返信を残さない）
+      const early = await dmSvc.createDm({ bot: { id: 'b_lynx', name: 'Lynx' } });
+      const retried = newId('post');
+      await dmSvc.threads.update(early.id, retried, { sessions: { b_lynx: 's_lynx' }, unopened: true });
+      await dmSvc.callHistory(early.id);
+      const log = path.join(dmSvc.dir, `${early.id}.jsonl`);
+      await fs.mkdir(log);
+      const say = (text) => dmSvc.post({ channelId: early.id, threadId: retried, text }, { kind: 'bot', botId: 'b_lynx' });
+      const refused = await say('書けない').then(() => false, () => true);
+      await fs.rmdir(log);
+      const saved = await say('書けた');
+      t.ok('始まりの投稿の保存に失敗しても、やり直した投稿が始まりになる', refused && saved.id === retried && saved.threadId === null
+        && (await dmSvc.read({ channelId: early.id, threadId: retried })).posts.map((p) => p.text).join() === '書けた', JSON.stringify(saved));
+      // 根の行が壊れて読めないスレッド: 状態の記録があっても、返信を始まりにしない
+      const broken = newId('post');
+      await dmSvc.threads.update(bots.id, broken, { sessions: { b_owl: 's_owl' } });
+      t.ok('始まっていた印の無いスレッドへの返信は、根が読めなければ断る', (await codeOf(() => dmSvc.post({ channelId: bots.id, threadId: broken, text: 'x' }, HUMAN))) === 'POST_NOT_FOUND');
+      t.ok('スレッドの記録も無い id への返信は、これまでどおり断る', (await codeOf(() => dmSvc.post({ channelId: bots.id, threadId: newId('post'), text: 'x' }, HUMAN))) === 'POST_NOT_FOUND');
+    }
+
+    // スレッドの要約の「最後の返事」: 何を数えるかと、書き出しの形
+    {
+      const lastSvc = makeService('last-reply', { listBots: async () => botList });
+      await lastSvc.start();
+      const room = await lastSvc.create({ name: 'last' }, HUMAN);
+      const root = await lastSvc.post({ channelId: room.id, text: '根' }, HUMAN);
+      const OWL = { kind: 'bot', botId: 'b_owl' };
+      const say = (text, by = OWL, extra = {}) => lastSvc.post({ channelId: room.id, threadId: root.id, text, new: true, ...extra }, by);
+      const last = async () => { const { last: l } = (await lastSvc.read({ channelId: room.id })).summaries[root.id] ?? {}; return l ? [l.author.botId ?? l.author.kind, l.kind ?? null, l.text] : null; };
+      const is = async (label, expected) => { const got = await last(); t.ok(`最後の返事: ${label}`, JSON.stringify(got) === JSON.stringify(expected), JSON.stringify(got)); };
+      await is('返事が無ければ何も付けない', null);
+      const working = await say('…', OWL, { state: 'working', turn: { botId: 'b_owl', sessionId: 's' } });
+      await is('書きかけだけなら何も付けない', null);
+      await lastSvc.edit({ channelId: room.id, postId: working.id, text: '## まとめ\n\n**12 件**です', state: 'done' }, OWL);
+      await is('文のある最初の 1 行。Markdown の記号は外す', ['b_owl', null, 'まとめ']);
+      await say('了解です\n続き', HUMAN);
+      await is('人の返事も同じ', ['human', null, '了解です']);
+      await say('```mermaid\ngraph TD\n```');
+      await is('図だけ', ['b_owl', 'diagram', '']);
+      await say('```js\nconst a = 1;\n```');
+      await is('コードだけ', ['b_owl', 'code', '']);
+      await say('```js\na\n```\nこう直しました');
+      await is('コードの後に文があれば、その文', ['b_owl', null, 'こう直しました']);
+      await say('![画面](https://example.test/a.png)');
+      await is('画像だけ（本文の画像）', ['b_owl', 'image', '']);
+      await say('', OWL, { presents: [{ kind: 'visualization', caption: '推移' }] });
+      await is('図だけ（提示）', ['b_owl', 'diagram', '']);
+      const image = await say('[添付] /x/a.png', HUMAN, { attachments: [{ path: '/x/a.png', name: 'a.png', kind: 'image', mime: 'image/png' }] });
+      await is('画像だけ（添付）', ['human', 'image', '']);
+      await say('モデルを切り替えました', { kind: 'system' });
+      await is('Pleiad の知らせの行は数えない', ['human', 'image', '']);
+      await say('…', OWL, { state: 'failed', failure: '止まりました', turn: { botId: 'b_owl', sessionId: 's' } });
+      await is('本文の無い失敗は数えない', ['human', 'image', '']);
+      await lastSvc.remove({ channelId: room.id, postId: image.id }, HUMAN);
+      await is('消した返事は数えず、1 つ前に戻る', ['b_owl', 'diagram', '']);
+      const long = await say('長'.repeat(200), HUMAN);
+      const cut = await last();
+      t.ok('最後の返事: 本文を丸ごと送らず、短く切る', [...cut[2]].length === 120 && cut[2].endsWith('…'), cut[2]);
+      await lastSvc.withdraw({ channelId: room.id, postIds: [long.id] });
+      await is('取り下げた返事は数えない', ['b_owl', 'diagram', '']);
+    }
 
     // 開き直し
     const reopenedSvc = makeService('s', { listBots: async () => botList });

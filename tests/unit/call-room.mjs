@@ -80,7 +80,7 @@ async function testRoomsV2(t) {
   const start = fixtures.requests['call.join'];
   const { channelId, room, media } = start;
   const thread = threadId => ({ channelId, kind: 'thread', threadId });
-  const dm = { kind: 'dm', channelId: 'direct' };
+  const dm = { kind: 'channel', channelId: 'direct' };
   const channel = { id: channelId, kind: 'channel', people: Array.from({ length: CALL_MAX }, (_, i) => ({ uid: String(i + 1) })) };
   const canRead = createCallAdmission({
     channels: {
@@ -124,6 +124,7 @@ async function testRoomsV2(t) {
     && await denied(join({ ...member, workspaceId: 'elsewhere' }), 'CALL_NOT_MEMBER')
     && await denied(join(owner, thread('reply')), 'CALL_NOT_MEMBER')
     && await denied(join(owner, dm), 'CALL_NOT_MEMBER'));
+  t.ok('前の版の DM の部屋では新しい通話を始めない', await denied(join(member, { ...dm, kind: 'dm' }), 'CALL_NOT_MEMBER'));
   fail = true;
   t.ok('開始行が失敗したら予約を解放し開始を通知しない',
     await denied(join(owner), 'begin') && !changes('start').length && !(await list(owner)).length);
@@ -161,7 +162,7 @@ async function testRoomsV2(t) {
   channel.people.unshift(removed);
   channel.people.unshift({ uid: member.uid });
   const direct = await join(member, dm);
-  t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId === null
+  t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId !== null
     && !(await list(owner)).some(e => e.callId === direct.callId));
   for (const n of [1, 2, 3]) rooms.disconnect(actor(n).connId);
   const guestRef = { version: 6, callId: a.callId, guestRef: 'guest' };

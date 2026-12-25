@@ -50,7 +50,7 @@ export function createChatVoice(ports) {
         const id = ports.current;
         if (!id) return null;
         const session = ports.sessions.find(s => s.id === id);
-        return ports.channelsUi?.botCall(ports.hostOfSession(id), id, session?.bot);
+        return ports.channelsUi?.botCall(ports.hostOfSession(id), session?.bot);
       },
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
       composer: ports.chatComposer.voiceSlot(),

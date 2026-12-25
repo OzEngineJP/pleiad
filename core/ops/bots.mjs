@@ -41,7 +41,7 @@ const botShape = {
   sendToOthers: z.boolean(),
   pulse: z.object({ on: z.boolean(), everyMin: z.number(), backend: z.string(), model: z.string(), channelId: z.string() }),
   memory: z.object({ autoLearn: z.boolean(), paused: z.boolean(), at: z.string(), backend: z.string(), since: z.number() }).optional(),
-  dmChannelId: z.string(), dmSessionId: z.string().nullable(),
+  dmChannelId: z.string(),
   createdAt: z.number(), updatedAt: z.number(),
   plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」）
   deletionPending: z.boolean().optional(),
@@ -50,7 +50,7 @@ const botShape = {
 const botRow = z.object({
   ...botShape,
   state: z.enum(['idle', 'working', 'waiting']),
-  // 脇の Bots の行の状態（あなた待ちは DM の会話だけ。web/channels/side-model.mjs の botRowState）
+  // 脇の Bots の行の状態（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
   rowState: z.enum(['idle', 'working', 'waiting']).optional(),
   deletion: z.object({ conversations: z.number(), routines: z.number(), blockedReason: z.string().nullable() }).optional(),
 });

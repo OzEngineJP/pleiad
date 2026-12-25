@@ -1,4 +1,4 @@
-// データ置き場の形式の移行（形式 6 → 7 → 8。8 → 9 は番号だけで、core/data-schema.mjs が書く）。最低の対応版（core/data-schema.mjs の MIN_SUPPORTED）より前の形式の移行は持たない。
+// データ置き場の形式の移行（形式 6 → 7 → 8。8 → 9 は番号だけ。9 → 10 は core/dm-threads-migration.mjs）。最低の対応版（core/data-schema.mjs の MIN_SUPPORTED）より前の形式の移行は持たない。
 //
 // 手順（docs/desktop-releases.md）。起動時、書き込みを始める前に 1 回だけ走る:
 //   1. DB 全体と data-schema.json を backup-schema<元の番号>-<日時>/ へ写す
@@ -16,20 +16,47 @@ import { acquireDataLock } from './data-lock.mjs';
 
 const exists = file => { try { fs.accessSync(file); return true; } catch { return false; } };
 const stamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
-/** 下の mergeThreadTodos が作る控えの名前: backup-schema<元の番号>-<stamp>[-<連番 2 以上>] */
+/** 下の createSchemaBackup が作る控えの名前: backup-schema<元の番号>-<stamp>[-<連番 2 以上>] */
 const BACKUP_NAME = /^backup-schema([1-9]\d*)-(\d{8}-\d{6})(?:-([2-9]|[1-9]\d+))?$/;
 /** このプロセスで形の変換を走らせた置き場。その起動では控えを消さない */
 const migratedDirs = new Set();
 
-/** data-schema.json を 1 回で置き換える（一時ファイルへ書いてから rename） */
-export function writeSchemaFile(dir, schema) {
-  assertNotGuarded(dir, 'write the format number in');
-  const file = path.join(dir, 'data-schema.json');
+/** ファイルを 1 回で置き換える（一時ファイルへ書いてから rename。同期） */
+export function replaceFileSync(file, text) {
   const tmp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ schema }) + '\n', 'utf8');
+    fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, file);
   } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+/** data-schema.json を 1 回で置き換える */
+export function writeSchemaFile(dir, schema) {
+  assertNotGuarded(dir, 'write the format number in');
+  replaceFileSync(path.join(dir, 'data-schema.json'), JSON.stringify({ schema }) + '\n');
+}
+
+/**
+ * 移行の前の控え backup-schema<元の番号>-<日時>/ を作る。DB 全体と data-schema.json、files（置き場からの相対パス。無いものは飛ばす）を写す。
+ * texts（相対パス → 中身）は、今のファイルではなく渡された中身で残す（途中で止まった移行のやり直しで、足した行を除いた元の中身を渡す）。
+ * この起動では控えを消さない印も付ける（pruneSchemaBackups）。db は開いている接続。返りは控えのフォルダー
+ */
+export function createSchemaBackup(dir, db, { from, now, files = [], texts = {} }) {
+  migratedDirs.add(path.resolve(dir));
+  let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
+  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
+  fs.mkdirSync(backup, { recursive: true });
+  db.prepare('VACUUM INTO ?').run(dbPath(backup));
+  for (const name of ['data-schema.json', ...files]) {
+    if (!exists(path.join(dir, name))) continue;
+    fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
+    fs.copyFileSync(path.join(dir, name), path.join(backup, name));
+  }
+  for (const [name, text] of Object.entries(texts)) {
+    fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
+    fs.writeFileSync(path.join(backup, name), text, 'utf8');
+  }
+  return backup;
 }
 
 /**
@@ -60,64 +87,62 @@ function mergeThreadTodos(dir, { now = new Date(), afterTodosMerge, from, to, ki
   assertNotGuarded(dir, 'merge thread to-dos in');
   const reason = checkDb(dbPath(dir));
   if (reason) throw new Error(`pleiad.db: ${reason}`);
-  migratedDirs.add(path.resolve(dir));
-  let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
-  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
-  fs.mkdirSync(backup, { recursive: true });
   const db = new (loadSqlite().DatabaseSync)(dbPath(dir));
   try {
-    db.prepare('VACUUM INTO ?').run(dbPath(backup));
-    if (exists(path.join(dir, 'data-schema.json'))) fs.copyFileSync(path.join(dir, 'data-schema.json'), path.join(backup, 'data-schema.json'));
-    transaction(db, () => {
-      const count = () => Number(db.prepare('SELECT COUNT(*) AS n FROM todos').get().n);
-      const total = count();
-      const rows = db.prepare(`SELECT t.id, t.scope_id AS scopeId, t.ord, s.seq AS seq,
-          json_extract(f.value, '$.botId') AS botId, json_extract(f.value, '$.threadId') AS threadId
-        FROM todos t
-        JOIN session_fields f ON f.session_id = t.scope_id AND f.field = 'bot'
-        JOIN sessions s ON s.session_id = t.scope_id
-        WHERE t.scope_kind = 'session'
-          AND json_extract(f.value, '$.kind') = ?
-          AND json_extract(f.value, '$.botId') IS NOT NULL
-          AND json_extract(f.value, '$.threadId') IS NOT NULL
-          AND (? = 0 OR json_extract(f.value, '$.channelId') IS NOT NULL)
-        ORDER BY s.seq, t.ord, t.created_at, t.id`).all(kind, requireChannel ? 1 : 0);
-      const groups = new Map();
-      for (const row of rows) {
-        const scopeId = `${row.botId}:${row.threadId}`;
-        if (!groups.has(scopeId)) groups.set(scopeId, { scopeId, sourceIds: new Set(), items: [] });
-        const group = groups.get(scopeId);
-        group.sourceIds.add(row.scopeId);
-        group.items.push(row);
-      }
-      const expected = [];
-      const revOf = (kind, id) => Number(db.prepare('SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0);
-      for (const group of groups.values()) {
-        let rev = revOf('thread', group.scopeId);
-        for (const id of group.sourceIds) rev = Math.max(rev, revOf('session', id));
-        const base = Number(db.prepare("SELECT COALESCE(MAX(ord), 0) AS m FROM todos WHERE scope_kind = 'thread' AND scope_id = ?").get(group.scopeId).m);
-        group.items.forEach((row, index) => {
-          db.prepare("UPDATE todos SET scope_kind = 'thread', scope_id = ?, ord = ? WHERE id = ? AND scope_kind = 'session' AND scope_id = ?")
-            .run(group.scopeId, base + index + 1, row.id, row.scopeId);
-          expected.push({ id: row.id, scopeId: group.scopeId, ord: base + index + 1 });
-        });
-        for (const id of group.sourceIds) db.prepare("DELETE FROM todo_scopes WHERE scope_kind = 'session' AND scope_id = ?").run(id);
-        db.prepare("INSERT INTO todo_scopes (scope_kind, scope_id, rev) VALUES ('thread', ?, ?) ON CONFLICT (scope_kind, scope_id) DO UPDATE SET rev = excluded.rev")
-          .run(group.scopeId, rev);
-      }
-      afterTodosMerge?.(db);
-      if (expected.length) {
-        const ids = expected.map(row => row.id);
-        const got = db.prepare(`SELECT id, scope_id AS scopeId, ord FROM todos WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).all(...ids)
-          .map(row => ({ id: row.id, scopeId: row.scopeId, ord: row.ord }));
-        const want = [...expected].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-        if (!isDeepStrictEqual(got, want)) throw new Error('read-back differs from the merged thread to-dos');
-      }
-      if (count() !== total) throw new Error('the number of to-dos changed while merging');
-    });
+    const backup = createSchemaBackup(dir, db, { from, now });
+    transaction(db, () => mergeThreadTodoRows(db, { afterTodosMerge, kind, requireChannel }));
     writeSchemaFile(dir, to);
     return { backup, counts: {} };
   } finally { db.close(); }
+}
+
+/** 会話ごとの ToDo を「bot とスレッド」の持ち主へまとめ、読み戻して確かめる（呼ぶ側のトランザクションの中で動く） */
+export function mergeThreadTodoRows(db, { afterTodosMerge, kind, requireChannel = false }) {
+  const count = () => Number(db.prepare('SELECT COUNT(*) AS n FROM todos').get().n);
+  const total = count();
+  const rows = db.prepare(`SELECT t.id, t.scope_id AS scopeId, t.ord, s.seq AS seq,
+      json_extract(f.value, '$.botId') AS botId, json_extract(f.value, '$.threadId') AS threadId
+    FROM todos t
+    JOIN session_fields f ON f.session_id = t.scope_id AND f.field = 'bot'
+    JOIN sessions s ON s.session_id = t.scope_id
+    WHERE t.scope_kind = 'session'
+      AND json_extract(f.value, '$.kind') = ?
+      AND json_extract(f.value, '$.botId') IS NOT NULL
+      AND json_extract(f.value, '$.threadId') IS NOT NULL
+      AND (? = 0 OR json_extract(f.value, '$.channelId') IS NOT NULL)
+    ORDER BY s.seq, t.ord, t.created_at, t.id`).all(kind, requireChannel ? 1 : 0);
+  const groups = new Map();
+  for (const row of rows) {
+    const scopeId = `${row.botId}:${row.threadId}`;
+    if (!groups.has(scopeId)) groups.set(scopeId, { scopeId, sourceIds: new Set(), items: [] });
+    const group = groups.get(scopeId);
+    group.sourceIds.add(row.scopeId);
+    group.items.push(row);
+  }
+  const expected = [];
+  const revOf = (kind, id) => Number(db.prepare('SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0);
+  for (const group of groups.values()) {
+    let rev = revOf('thread', group.scopeId);
+    for (const id of group.sourceIds) rev = Math.max(rev, revOf('session', id));
+    const base = Number(db.prepare("SELECT COALESCE(MAX(ord), 0) AS m FROM todos WHERE scope_kind = 'thread' AND scope_id = ?").get(group.scopeId).m);
+    group.items.forEach((row, index) => {
+      db.prepare("UPDATE todos SET scope_kind = 'thread', scope_id = ?, ord = ? WHERE id = ? AND scope_kind = 'session' AND scope_id = ?")
+        .run(group.scopeId, base + index + 1, row.id, row.scopeId);
+      expected.push({ id: row.id, scopeId: group.scopeId, ord: base + index + 1 });
+    });
+    for (const id of group.sourceIds) db.prepare("DELETE FROM todo_scopes WHERE scope_kind = 'session' AND scope_id = ?").run(id);
+    db.prepare("INSERT INTO todo_scopes (scope_kind, scope_id, rev) VALUES ('thread', ?, ?) ON CONFLICT (scope_kind, scope_id) DO UPDATE SET rev = excluded.rev")
+      .run(group.scopeId, rev);
+  }
+  afterTodosMerge?.(db);
+  if (expected.length) {
+    const ids = expected.map(row => row.id);
+    const got = db.prepare(`SELECT id, scope_id AS scopeId, ord FROM todos WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).all(...ids)
+      .map(row => ({ id: row.id, scopeId: row.scopeId, ord: row.ord }));
+    const want = [...expected].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (!isDeepStrictEqual(got, want)) throw new Error('read-back differs from the merged thread to-dos');
+  }
+  if (count() !== total) throw new Error('the number of to-dos changed while merging');
 }
 
 /**

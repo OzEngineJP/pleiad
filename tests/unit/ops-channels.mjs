@@ -157,7 +157,7 @@ export default async function (t) {
     const roPost = await run(ro, 'channels.post', { channelId: cid, text: '読み取り専用の AI の投稿' });
     const roReact = await run(ro, 'channels.react', { channelId: cid, postId: byHuman.result.id, emoji: '👀' });
     t.ok('読み取り専用の会話の AI（bot でない会話）は、post・react とも READ_ONLY_MODE で断られる（居場所を持たないので、どこにも書けない）',
-      roPost.code === 'READ_ONLY_MODE' && roReact.code === 'READ_ONLY_MODE' && /自分のスレッド・DM の外/.test(roPost.error), JSON.stringify([roPost, roReact]));
+      roPost.code === 'READ_ONLY_MODE' && roReact.code === 'READ_ONLY_MODE' && /自分のスレッドの外/.test(roPost.error), JSON.stringify([roPost, roReact]));
     t.ok('断られた投稿・リアクションは残らない', !(await channels.read({ channelId: cid })).posts.some((p) => p.text === '読み取り専用の AI の投稿')
       && !(await channels.getPost({ channelId: cid, postId: byHuman.result.id })).reactions?.['👀']);
     t.ok('読み取り専用でない会話の AI は、これまでどおり post・react が通る', (await run(agent('s_chat'), 'channels.post', { channelId: cid, text: '作業できる会話の投稿' })).ok);
@@ -281,20 +281,20 @@ export default async function (t) {
       const root = (await reviewChannels.post({ channelId: made.id, text: '最初の投稿' }, { kind: 'human' }));
       const otherRoot = (await reviewChannels.post({ channelId: made.id, text: '別の話' }, { kind: 'human' }));
       const dm = await reviewChannels.createDm({ bot: { id: 'b_lynx', name: 'Lynx', dmChannelId: '' } });
+      const dmRoot = await reviewChannels.post({ channelId: dm.id, text: 'DM の最初の投稿' }, { kind: 'human' });
       const sidecars = {
         s_owl: { botId: 'b_owl', kind: 'thread', channelId: made.id, threadId: root.id },
-        s_owl_dm: { botId: 'b_owl', kind: 'dm', channelId: dm.id, threadId: null },
+        s_owl_dm: { botId: 'b_owl', kind: 'thread', channelId: dm.id, threadId: dmRoot.id },
         s_fox: { botId: 'b_fox', kind: 'thread', channelId: made.id, threadId: root.id },
         s_lynx: { botId: 'b_lynx', kind: 'thread', channelId: made.id, threadId: root.id },
         s_plan: { botId: 'b_fox', kind: 'thread', channelId: made.id, threadId: root.id },
-        s_plan_dm: { botId: 'b_lynx', kind: 'dm', channelId: null, threadId: null },
+        s_plan_dm: { botId: 'b_lynx', kind: 'thread', channelId: dm.id, threadId: dmRoot.id },
       };
       const sessionMode = { s_chat: 'default', s_chat_auto: 'auto', s_owl: 'default', s_owl_dm: 'default', s_fox: 'auto', s_lynx: 'bypass', s_plan: 'plan', s_plan_dm: 'plan' };
       const sessionHosts = {};
-      const dmSessions = {};
       const bots = {
         approvalOf: async ({ botId }) => { const b = BOTS.find((x) => x.id === botId); if (!b) return null; const mode = botModes[botId]; return { ...b, mode, label: MODE_ENTRY[mode].label, entry: MODE_ENTRY[mode] }; },
-        get: async ({ botId }) => { const b = BOTS.find((b) => b.id === botId); return b ? { ...b, ...(dmSessions[botId] ? { dmSessionId: dmSessions[botId] } : {}) } : null; },
+        get: async ({ botId }) => BOTS.find((b) => b.id === botId) ?? null,
       };
       const asked = [], woke = [];
       const rdeps = { locale: 'ja', channels: reviewChannels, bots, botOfSession: async (id) => sidecars[id] ?? null, modeOf: async (id) => MODE_ENTRY[sessionMode[id]] ?? MODE_ENTRY.default,
@@ -317,7 +317,8 @@ export default async function (t) {
       t.ok('S-3(a): 明示した別のスレッドにはそのまま書ける', other.ok && other.result.threadId === otherRoot.id);
       const elsewhere = await call(agent('s_owl'), 'channels.post', { channelId: dm.id, text: '会話のチャンネルでない所へ' });
       t.ok('S-3(a): 会話のチャンネルとは別のチャンネルへは既定を補わない（流れ）', elsewhere.ok && elsewhere.result.threadId === null);
-      t.ok('S-3(a): DM の会話・bot でない AI・人は、これまでどおり省けば流れ（既定を補わない）', (await call(agent('s_owl_dm'), 'channels.post', { channelId: dm.id, text: 'DM の返事' })).result.threadId === null
+      t.ok('S-3(a): DM のスレッドの会話も、省けばその会話のスレッド', (await call(agent('s_owl_dm'), 'channels.post', { channelId: dm.id, text: 'DM の返事' })).result.threadId === dmRoot.id);
+      t.ok('S-3(a): bot でない AI・人は、省けば流れ（既定を補わない）', true
         && (await call(agent('s_chat'), 'channels.post', { channelId: made.id, text: 'Chats の AI' })).result.threadId === null
         && (await call(HUMAN, 'channels.post', { channelId: made.id, text: '人' })).result.threadId === null);
 
@@ -350,7 +351,7 @@ export default async function (t) {
       t.ok('S-2: 人の投稿は確認なし（hold も checked も付けない）', humanPost.result.wake === undefined && lastHook().extra.hold === undefined && lastHook().extra.checked === undefined);
       const roStrong = await call(agent('s_plan'), 'channels.post', { channelId: made.id, text: '@Owl 計画モードから' });
       t.ok('S-2: 読み取りの bot（計画）は、動くモードが上の bot を起こせない。投稿は残り、wake は READ_ONLY_MODE で断られる', roStrong.ok && roStrong.result.wake[0].status === 'denied' && roStrong.result.wake[0].code === 'READ_ONLY_MODE', JSON.stringify(roStrong.result.wake));
-      // 読み取り・計画のモードの bot は、自分のスレッド・DM にだけ書ける・リアクションできる
+      // 読み取り・計画のモードの bot は、自分のスレッド（DM のスレッドも同じ）にだけ書ける・リアクションできる
       {
         const plan = agent('s_plan');
         const inside = await call(plan, 'channels.post', { channelId: made.id, threadId: root.id, text: '計画の bot の自分のスレッドへの返事' });
@@ -359,25 +360,27 @@ export default async function (t) {
         const flowPost = await call(plan, 'channels.post', { channelId: made.id, threadId: null, new: true, text: '流れへ' });
         const otherChannel = await call(plan, 'channels.post', { channelId: dm.id, text: '別のチャンネルへ' });
         t.ok('読み取りの bot は、別のスレッド・チャンネルの流れ・別のチャンネルへは書けない（READ_ONLY_MODE。文は居場所の外と言う）',
-          [otherThread, flowPost, otherChannel].every((r) => !r.ok && r.code === 'READ_ONLY_MODE') && /自分のスレッド・DM の外/.test(otherThread.error), JSON.stringify([otherThread, flowPost, otherChannel]));
+          [otherThread, flowPost, otherChannel].every((r) => !r.ok && r.code === 'READ_ONLY_MODE') && /自分のスレッドの外/.test(otherThread.error), JSON.stringify([otherThread, flowPost, otherChannel]));
         t.ok('断られた投稿は残らない', !(await reviewChannels.read({ channelId: made.id })).posts.some((p) => ['別のスレッドへ', '流れへ'].includes(p.text)));
         const dmPlan = agent('s_plan_dm');
-        t.ok('読み取りの bot の DM（sidecar の channelId が無くても）は、自分の DM へ書ける。ほかのチャンネルへは書けない',
-          (await call(dmPlan, 'channels.post', { channelId: dm.id, text: 'DM の返事' })).ok && (await call(dmPlan, 'channels.post', { channelId: made.id, text: '外へ' })).code === 'READ_ONLY_MODE');
+        t.ok('DM のスレッドの読み取りの bot も、自分のスレッドへだけ書ける。DM の流れ・ほかのチャンネルへは書けない',
+          (await call(dmPlan, 'channels.post', { channelId: dm.id, text: 'DM の返事' })).result?.threadId === dmRoot.id
+          && (await call(dmPlan, 'channels.post', { channelId: dm.id, threadId: null, new: true, text: '流れへ' })).code === 'READ_ONLY_MODE'
+          && (await call(dmPlan, 'channels.post', { channelId: made.id, text: '外へ' })).code === 'READ_ONLY_MODE');
         t.ok('別の bot の DM には書けない（DM の持ち主が違う）', (await call(agent('s_plan'), 'channels.post', { channelId: dm.id, text: 'Lynx の DM へ' })).code === 'READ_ONLY_MODE');
         const inThreadPost = (await reviewChannels.read({ channelId: made.id, threadId: root.id })).posts.find((p) => p.id === inside.result.id);
         t.ok('react も同じ。自分のスレッドの根・中の投稿には付けられ、別のスレッドの投稿・流れの投稿には付けられない',
           (await call(plan, 'channels.react', { channelId: made.id, postId: root.id, emoji: '👀' })).ok && (await call(plan, 'channels.react', { channelId: made.id, postId: inThreadPost.id, emoji: '👀' })).ok
           && (await call(plan, 'channels.react', { channelId: made.id, postId: otherRoot.id, emoji: '👀' })).code === 'READ_ONLY_MODE');
-        t.ok('DM の中の投稿にも付けられる', (await call(dmPlan, 'channels.react', { channelId: dm.id, postId: (await reviewChannels.read({ channelId: dm.id })).posts[0].id, emoji: '👀' })).ok);
+        t.ok('DM の自分のスレッドの投稿にも付けられる', (await call(dmPlan, 'channels.react', { channelId: dm.id, postId: dmRoot.id, emoji: '👀' })).ok);
         t.ok('stopThread は狭める向きなので、読み取りの bot も通る（modeGate: false のまま）', (await call(plan, 'channels.stopThread', { channelId: made.id, threadId: otherRoot.id })).ok);
         t.ok('読み取りでないモードの bot は居場所の外にも書ける（今までどおり）。人は常に書ける', (await call(agent('s_owl'), 'channels.post', { channelId: made.id, threadId: otherRoot.id, text: '別のスレッドへ' })).ok
           && (await call(HUMAN, 'channels.post', { channelId: made.id, text: '人の投稿' })).ok);
       }
       const noCard = await call(agent('s_chat'), 'channels.post', { channelId: made.id, text: '@Lynx 承認の口なし' }, { ...rdeps, approve: undefined });
       t.ok('S-2: 承認の口が無い呼び出しは NEEDS_APPROVAL（起こさない）', noCard.result.wake[0].status === 'denied' && noCard.result.wake[0].code === 'NEEDS_APPROVAL');
-      const dmPost = await call(agent('s_chat'), 'channels.post', { channelId: dm.id, text: 'DM の bot（全部自動）へ' });
-      t.ok('S-2: DM（@ なしで bot へ届く）も、宛先の bot が強ければ確認が要る', dmPost.result.wake?.[0].status === 'pending' && dmPost.result.wake[0].botId === 'b_lynx');
+      const dmPost = await call(agent('s_chat'), 'channels.post', { channelId: dm.id, text: '@Lynx DM の bot（全部自動）へ' });
+      t.ok('S-2: DM でも、AI が @ した bot が強ければ確認が要る', dmPost.result.wake?.[0].status === 'pending' && dmPost.result.wake[0].botId === 'b_lynx');
       // ターンの投稿に入った返事も、新しい投稿と同じく強い bot への @ は確認を出す（書いたときに @ を解く）
       const turnPost = await reviewChannels.post({ channelId: made.id, threadId: root.id, text: '…', state: 'working', turn: { botId: 'b_owl', sessionId: 's_owl' }, new: true }, { kind: 'bot', botId: 'b_owl' });
       const progressMark = asked.length;
@@ -397,7 +400,7 @@ export default async function (t) {
       botModes.b_lynx = 'bypass';
       t.ok('channels.wake: 許可のあとに bot のモードが変わっていたら、起こさずに聞き直す（受領証の照合）', asked.length === reask + 1 && woke.length === 2, `${asked.length} ${reask} ${woke.length}`);
 
-      // U-3-3b fix10 & 後でよいもの 5: AI 投稿の bySession と、同じモードでも「子にも許可」が広い相手への @ / DM は channels.wake 承認カードが出る
+      // U-3-3b fix10 & 後でよいもの 5: AI 投稿の bySession と、同じモードでも「子にも許可」が広い相手への @ は channels.wake 承認カードが出る
       {
         sessionHosts.s_chat = ['host-a'];
         sessionHosts.s_chat_bypass = [];
@@ -425,13 +428,14 @@ export default async function (t) {
           subPost.ok && subPost.result.wake === undefined && JSON.stringify(lastHook().extra.hold) === '[]',
           JSON.stringify({ wake: subPost.result.wake, hold: lastHook()?.extra?.hold }));
 
-        dmSessions.b_owl = 's_owl_dm_wide';
         const dmOwl = await reviewChannels.createDm({ bot: { id: 'b_owl', name: 'Owl', dmChannelId: '' } });
+        const dmOwlRoot = await reviewChannels.post({ channelId: dmOwl.id, text: 'DM の最初の投稿' }, { kind: 'human' });
+        await reviewChannels.threads.update(dmOwl.id, dmOwlRoot.id, { sessions: { b_owl: 's_owl_dm_wide' } });
         sessionHosts.s_chat = [];
         const dmMark = asked.length;
-        const dmWide = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, text: 'DM の広い会話へ' });
+        const dmWide = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, threadId: dmOwlRoot.id, text: '@Owl DM の広い会話へ' });
         await settle();
-        t.ok('U-3-3b fix10: 同じモードでも [] の AI が制限なしの DM へ書くと、hold に入り channels.wake 承認が出る',
+        t.ok('U-3-3b fix10: 同じモードでも [] の AI が制限なしの DM のスレッドで @ すると、hold に入り channels.wake 承認が出る',
           dmWide.ok && JSON.stringify(lastHook().extra.hold) === '["b_owl"]' && dmWide.result.wake?.[0]?.status === 'pending' && asked.length === dmMark + 1,
           JSON.stringify({ hold: lastHook()?.extra?.hold, wake: dmWide.result.wake }));
         const wokeDmBefore = woke.length;
@@ -439,9 +443,9 @@ export default async function (t) {
         t.ok('U-3-3b fix10: DM の承認カードを許可すると起きる', woke.length === wokeDmBefore + 1 && woke.at(-1).postId === dmWide.result.id && woke.at(-1).botId === 'b_owl');
 
         delete sessionHosts.s_chat;
-        const dmFree = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, text: '制限なし AI から DM' });
+        const dmFree = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, threadId: dmOwlRoot.id, text: '@Owl 制限なし AI から DM' });
         await settle();
-        t.ok('U-3-3b fix10: 対照: 制限なし（null）の AI が同じモードの DM へ書くときは承認なしで起きる',
+        t.ok('U-3-3b fix10: 対照: 制限なし（null）の AI が同じモードの DM のスレッドで @ するときは承認なしで起きる',
           dmFree.ok && dmFree.result.wake === undefined && JSON.stringify(lastHook().extra.hold) === '[]');
 
         // U-3-3b fix11: PC 違いの承認カード文・rows・before（受領証の照合）、モードのみ・両方のカード、呼び出し元への @ 返事
@@ -474,7 +478,7 @@ export default async function (t) {
           // PC 無制限（[] vs null、DM）
           sessionHosts.s_chat = [];
           const mNull = asked.length;
-          await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, text: 'DM 無制限のカード確認' });
+          await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, threadId: dmOwlRoot.id, text: '@Owl DM 無制限のカード確認' });
           const nullCard = asked.at(-1);
           t.ok('U-3-3b fix11: 相手が null の PC 違いの承認カードに「すべての PC」と「なし」が出て、モードの文が出ない',
             asked.length === mNull + 1 && nullCard.change.note.includes('すべての PC') && nullCard.change.note.includes('なし')

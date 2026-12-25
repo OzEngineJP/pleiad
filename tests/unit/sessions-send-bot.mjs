@@ -23,7 +23,7 @@ export default async function (t) {
   const bots = createBotService({ dataDir, host });
   await bots.start();
   const bot = await bots.create({ name: 'Owl', icon: '🦉', backend: 'fake' }, HUMAN);
-  const binding = { botId: bot.id, kind: 'dm' };
+  const binding = { botId: bot.id, kind: 'thread' };
   const registry = createRegistry({ ops: conversationOps });
   const sent = [], refused = [], order = [];
   let approval;
@@ -89,10 +89,10 @@ async function integration(t) {
     const made = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
     const bot = made;
     const from = c.mark();
-    await invoke('channels.post', { channelId: bot.dmChannelId, text: 'control-info' });
+    const root = await invoke('channels.post', { channelId: bot.dmChannelId, text: 'control-info' });
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId !== target.sessionId, { from, ms: 30_000 });
-    const current = await invoke('bots.get', { botId: bot.id });
-    const loaded = await c.cmd('loadSession', { sessionId: current.dmSessionId });
+    const { threads } = await invoke('channels.read', { channelId: bot.dmChannelId, threadId: root.id });
+    const loaded = await c.cmd('loadSession', { sessionId: threads[0].sessions[bot.id] });
     const token = JSON.parse(loaded.messages.at(-1).text).token;
     const sendMark = c.mark();
     const res = await fetch(`http://127.0.0.1:${server.port}/api/ops/sessions.send`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: target.sessionId, text: 'echo:from owl' }) });
