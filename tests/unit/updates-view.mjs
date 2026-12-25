@@ -17,6 +17,47 @@ const base = { version: '1.0.0', enabled: true, phase: 'current', autoCheck: tru
 const walk = (n, fn) => { fn(n); for (const c of n.children ?? []) walk(c, fn); };
 const found = (root, sel) => { const out = []; walk(root, n => { if (n.matches?.(sel)) out.push(n); }); return out; };
 
+/** 案内を閉じる: 数えるのは、その時に描いていて、文が見えている行き先だけ（本物の部品を描き、押す） */
+async function checkRowsClosing(t, env, desktop) {
+  const { UpdateNotices } = await loadReactView(new URL('../../web/ui/conversation-support/UpdateNotices.tsx', import.meta.url));
+  const { document } = env;
+  const [host, rowsHost, cover] = Array.from({ length: 3 }, () => document.body.appendChild(document.createElement('div')));
+  const root = createRoot(host);
+  const text = () => document.getElementById('rowsPrivacyNoticeText');
+  const close = () => flushSync(() => document.getElementById('dismissRowsPrivacy').click());
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const writes = [];
+  let latest, covered = false;
+  document.hasFocus = () => true;
+  document.elementFromPoint = () => (covered ? cover : text());
+  const source = createUpdateSettings({ desktop: { update: desktop.update }, open() {}, lock() {}, hasUpdate() {}, focusSettings() {},
+    presentNotices: view => { latest = view; }, rowsPrivacy: { openLink() {}, shown: async destinations => { writes.push(destinations); } } });
+  const paint = () => flushSync(() => root.render(createElement(UpdateNotices, { ...latest, rowsHost })));
+  try {
+    await settle();
+    source.setRowsNotice(['relay']);
+    paint();
+    const drawn = text().textContent;
+    source.setRowsNotice(['relay', 'plus-user']);
+    t.ok('Closing the rows notice: the drawn text is still the relay one when Plus connects', latest.rows.text.includes('Pleiad Plus') && text().textContent === drawn && !drawn.includes('Pleiad Plus'));
+    close();
+    await settle();
+    t.ok('Closing the rows notice before it is redrawn records only the destination that was drawn', JSON.stringify(writes) === '[["relay"]]', JSON.stringify(writes));
+    t.ok('Closing the rows notice: the destination that was not drawn gets its own notice', latest.rows.visible && latest.rows.unseen && latest.rows.text.includes('Pleiad Plus') && !latest.rows.text.includes('自分の中継サーバー'), JSON.stringify(latest.rows));
+    paint();
+    covered = true;
+    close();
+    await settle();
+    t.ok('Closing the rows notice while its text is covered records nothing', writes.length === 1 && !latest.rows.visible, JSON.stringify(writes));
+  } finally {
+    flushSync(() => root.unmount());
+    source.dispose();
+    delete document.hasFocus;
+    delete document.elementFromPoint;
+    for (const node of [host, rowsHost, cover]) node.remove();
+  }
+}
+
 export default async function (t) {
   const { UpdateSettings } = await loadReactView(new URL('../../web/ui/frame/settings/UpdateSettings.tsx', import.meta.url));
   const env = makeEnv();
@@ -68,13 +109,13 @@ export default async function (t) {
     source.setRowsNotice(['relay']);
     t.ok('Rows notice: a connected destination shows the notice', notices.rows.visible === true && notices.rows.text.includes('自分の中継サーバー'));
     t.ok('Rows notice: the window is asked to watch until it is seen', notices.rows.unseen === true);
-    notices.onRowsShown();
+    notices.onRowsShown(notices.rows.targets);
     await settle();
     t.ok('Rows notice: appearing writes only the displayed destination', rowsShownWrites.length === 1 && rowsShownWrites[0].join() === 'relay' && notices.rows.unseen === false);
     source.setRowsNotice(['plus-user']);
     t.ok('Rows notice: a destination that connects later is added to the same notice', notices.rows.visible === true && notices.rows.text.includes('Pleiad Plus') && notices.rows.text.includes('自分の中継サーバー'));
     rowsSaved = false;
-    notices.onRowsShown();
+    notices.onRowsShown(notices.rows.targets);
     await settle();
     t.ok('Rows notice: only the newly displayed destination is written the second time', rowsShownWrites.length === 2 && rowsShownWrites[1].join() === 'plus-user', JSON.stringify(rowsShownWrites));
     rowsSaved = true;
@@ -83,11 +124,12 @@ export default async function (t) {
     t.ok('Rows notice: a failed write is tried again when the status arrives after reconnecting', rowsShownWrites.length === 3 && rowsShownWrites[2].join() === 'plus-user', JSON.stringify(rowsShownWrites));
     source.setRowsNotice([]);
     t.ok('Rows notice: an empty status after the write does not hide it', notices.rows.visible === true);
-    notices.onRowsShown();
+    notices.onRowsShown(notices.rows.targets);
     await settle();
     t.ok('Rows notice: showing the same notice again does not write twice', rowsShownWrites.length === 3);
-    notices.onRowsDismiss();
+    notices.onRowsDismiss(notices.rows.targets);
     t.ok('Rows notice: the close button hides it', notices.rows.visible === false);
+    await checkRowsClosing(t, env, desktop);
 
     // ---- スイッチ: 押している間は止まって見えるが、disabled にはしない（居場所が外れない）
     const beta = nodes.updateBeta;

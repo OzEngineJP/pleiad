@@ -71,10 +71,18 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     publish();
     focusSettings();
   }
-  function onRowsShown() {
-    for (const destination of rowsDisplayed) rowsSeen.add(destination);
+  // targets は、画面がその時に描いていた案内の行き先。rowsDisplayed は描き直す前に先へ進むので、ここでは見ない
+  /** @param {string[]} targets */
+  function onRowsShown(targets) {
+    for (const destination of targets) rowsSeen.add(destination);
     publish();
     void writeRowsSeen();
+  }
+  /** @param {string[]} targets */
+  function onRowsDismiss(targets) {
+    for (const destination of targets) rowsDismissed.add(destination);
+    rowsDisplayed = [];
+    publish();
   }
   /** 見えた記録を保存する。失敗したら、つなぎ直した時（setRowsNotice）にやり直す */
   async function writeRowsSeen() {
@@ -110,25 +118,16 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       const additions = rowsFresh.filter(destination => !rowsDisplayed.includes(destination));
       if (additions.length) rowsDisplayed = [...rowsDisplayed, ...additions];
     }
-    const rowsPending = rowsDisplayed.length
-      ? { targets: [...rowsDisplayed], kind: rowsKindOf(rowsDisplayed) }
-      : null;
     presentNotices({
       notice: { visible: show, text: t('updates.updated', { version: state.version }), notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
-      rows: { visible: Boolean(rowsPending), unseen: rowsDisplayed.some(destination => !rowsSeen.has(destination)), text: t(`rowsPrivacy.text${rowsPending?.kind ?? 'Plus'}`), linkLabel: t('rowsPrivacy.link'), dismissLabel: t('rowsPrivacy.dismiss') },
+      rows: { visible: rowsDisplayed.length > 0, targets: rowsDisplayed, unseen: rowsDisplayed.some(destination => !rowsSeen.has(destination)), text: t(`rowsPrivacy.text${rowsKindOf(rowsDisplayed)}`), linkLabel: t('rowsPrivacy.link'), dismissLabel: t('rowsPrivacy.dismiss') },
       prompt: { visible: Boolean(visible), text, stage: progressing ? stage : t('app.update.progress'),
         progress: downloading && !applying ? progress : null, progressing, applying,
         stops: progressing ? '' : updateStopsLabel(stops),
         viewLabel: t('app.update.view'), laterLabel: t('app.update.later') },
       onNotes, onDismiss: () => action('dismiss'), onView, onLater,
       onRowsLink: () => rowsPrivacy.openLink(t('rowsPrivacy.url')),
-      onRowsDismiss: () => {
-        onRowsShown();
-        for (const destination of rowsPending?.targets ?? []) rowsDismissed.add(destination);
-        rowsDisplayed = [];
-        publish();
-      },
-      onRowsShown,
+      onRowsDismiss, onRowsShown,
     });
   }
   /** @param {State} state */
