@@ -11,7 +11,7 @@
 // 本文も返事も JSON。http.mjs がこの形で受ける。認証は、置き場ごとの今のつなぎ方の資格をヘッダーに付ける。
 //
 //   ホストが送る（ホストの資格）
-//     POST /v1/rows/check   { rows: [{ id, hash, activityAt, readAt }] } → { need: [id], reads: [{ id, readAt }] }
+//     POST /v1/rows/check   { rows: [{ id, hash, state, activityAt, readAt }] } → { need: [id], reads: [{ id, readAt }] }
 //     POST /v1/rows/put     { rows: [HostRow] }                         → { skipped: [id] }
 //     POST /v1/rows/remove  { ids: [id] }                               → {}
 //   端末が読む・既読を書く（端末の資格）
@@ -42,6 +42,7 @@ export const LIMITS = Object.freeze({
   status: 100,
   folder: 255,
   id: 200,
+  hash: 64,
   checkRows: 100_000,
   putRows: 500,
   readRows: 1000,
@@ -110,9 +111,10 @@ export class RowError extends Error {
  * 置き場。引数は parse* を通した物。
  * epoch と seq: 書き込みのたびに seq が増え、同じ epoch の間は「seq がいくつより後に変わった行」を答えられる。
  * バックアップから戻した時は、必ず違う epoch にする（失われた書き込みの seq を、端末がもう読んでいるため）。
+ * 読めるホスト（Viewer.hostIds）が違えば、epoch も違う（読めるようになったホストの、変わっていない行は changes に出ないため）。
  * @typedef {object} Place
- * @property {(scope: Scope, entries: { id: string, hash: string, activityAt: number, readAt: number }[]) => Promise<{ need: string[], reads: { id: string, readAt: number }[] }>} check
- *   並びに無い、その区切りの行を消し、足りない行と hash の違う行の id を返す。上限で消した境（olderThan）以前の、持っていない行は求めない
+ * @property {(scope: Scope, entries: { id: string, hash: string, state: RowState|null, activityAt: number, readAt: number }[]) => Promise<{ need: string[], reads: { id: string, readAt: number }[] }>} check
+ *   並びに無い、その区切りの行を消し、足りない行と hash の違う行の id を返す。上限で消した境（olderThan）以前の、持っていない行は求めない（keepRow の行は求める）
  * @property {(scope: Scope, rows: HostRow[]) => Promise<{ skipped: string[] }>} put
  *   行をまるごと置き換える。持ち主の行の合計が上限を超えたら古い行から消す（keepRow の行は残す）。
  *   olderThan 以前の、持っていない行は受け取らず skipped に返す（keepRow の行は受け取る）
@@ -161,6 +163,7 @@ function need(ok, detail) {
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = v => Number.isSafeInteger(v) && v >= 0;
 const isText = (v, max) => typeof v === 'string' && v.length <= max && !v.includes('\0');
+const isState = v => [null, 'working', 'waiting', 'failed', 'calling'].includes(v);
 const isId = v => isText(v, LIMITS.id) && v.length > 0;
 
 function listOf(body, key, max) {
@@ -177,14 +180,14 @@ export function parseRow(input) {
   need(isObject(input) && isId(input.id), 'id');
   if (typeof input.workspaceId === 'string') throw new RowError('NO_TEAM');
   need(input.workspaceId === null, 'workspaceId');
-  need(isText(input.hash, 64) && input.hash.length > 0, 'hash');
+  need(isText(input.hash, LIMITS.hash) && input.hash.length > 0, 'hash');
   need(input.kind === 'chat' || input.kind === 'thread', 'kind');
   need(input.kind === 'thread' ? isId(input.channelId) : input.channelId === null, 'channelId');
   need(isText(input.title, LIMITS.title), 'title');
   need(input.folder === null || (isText(input.folder, LIMITS.folder) && !/[\\/]/.test(input.folder)), 'folder');
   need(typeof input.worktree === 'boolean', 'worktree');
   need(input.status === null || isText(input.status, LIMITS.status), 'status');
-  need([null, 'working', 'waiting', 'failed', 'calling'].includes(input.state), 'state');
+  need(isState(input.state), 'state');
   need(isTime(input.createdAt) && isTime(input.activityAt) && isTime(input.replyCount), 'number');
   need(input.newsAt === null || isTime(input.newsAt), 'newsAt');
   need(Array.isArray(input.botIds) && input.botIds.every(isId), 'botIds');
@@ -198,8 +201,8 @@ export function parseRow(input) {
 
 export function parseCheck(body) {
   const rows = listOf(body, 'rows', LIMITS.checkRows).map(row => {
-    need(isObject(row) && isText(row.hash, 64) && isTime(row.activityAt) && isTime(row.readAt), 'check');
-    return { id: row.id, hash: row.hash, activityAt: row.activityAt, readAt: row.readAt };
+    need(isObject(row) && isText(row.hash, LIMITS.hash) && isState(row.state) && isTime(row.activityAt) && isTime(row.readAt), 'check');
+    return { id: row.id, hash: row.hash, state: row.state, activityAt: row.activityAt, readAt: row.readAt };
   });
   needIds(rows.map(r => r.id));
   return rows;

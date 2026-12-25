@@ -137,7 +137,7 @@ export async function checkReading(t, open) {
     t.ok('既読は大きい方の時刻だけが残り、読めない人の既読は入らない', same(ids(read), ['chat']) && read[0].readAt === T0 + 2 && !isUnread(read[0]));
 
     await show([sampleRow('chat', { hash: 'renamed', title: '新しい題', activityAt: T0 + 20 })]);
-    await nextNudge(place, viewer, () => hide(['old4']));
+    t.ok('行が消えた時も合図が来る', await nextNudge(place, viewer, () => hide(['old4'])));
     const change = await mine.sync();
     t.ok('変わった行だけが、既読を保って届く', change.rows.length === 1 && change.rows[0].title === '新しい題' && change.rows[0].readAt === T0 + 2);
     t.ok('消えた行が届く', same(change.removed, [{ hostId, id: 'old4' }]));
@@ -154,7 +154,7 @@ export async function checkReading(t, open) {
 }
 
 export async function checkWriting(t, open) {
-  const entry = ({ id, hash, activityAt, readAt }) => ({ id, hash, activityAt, readAt });
+  const entry = ({ id, hash, state, activityAt, readAt }) => ({ id, hash, state, activityAt, readAt });
 
   await using(open, {}, async (ctx) => {
     const { scopes: [a, b], viewer, outside } = ctx;
@@ -229,8 +229,9 @@ export async function checkWriting(t, open) {
     t.ok('上限で消えた行も、端末から消える', await mine.matches());
 
     const gone = sampleRow('00', { activityAt: T0 + 10 });
-    const held = rows.filter(r => r.hostId === b.hostId).map(r => ({ id: r.id, hash: `h-${r.id}`, activityAt: r.activityAt, readAt: 0 }));
+    const held = rows.filter(r => r.hostId === b.hostId).map(r => ({ id: r.id, hash: `h-${r.id}`, state: r.state, activityAt: r.activityAt, readAt: 0 }));
     t.ok('境より古い行は、つなぎ直しても求めない', !(await place.check(b, [...held, entry(gone)])).need.length);
+    t.ok('境より古くても、切れている間に動き始めた行は、つなぎ直した時に求める', same((await place.check(b, [...held, { ...entry(gone), state: 'working' }])).need, ['00']));
     t.ok('境より古い行は、送られても受け取らない', same((await place.put(b, [gone])).skipped, ['00']));
     t.ok('境より古くても、動き始めた行は受け取る', !(await place.put(b, [sampleRow('00', { activityAt: T0 + 10, state: 'working' })])).skipped.length);
   });

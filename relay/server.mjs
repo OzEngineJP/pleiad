@@ -338,16 +338,16 @@ export function createRelay(opts = {}) {
     });
   }
 
-  /** 保存の失敗（ディスクの空きが無いなど）で、中継まで止めない。 */
-  function save(write) {
-    try { write(); } catch (err) { log('error', 'rows', { error: err?.code ?? err?.name }); }
+  /** 保存先の読み書きの失敗（ディスクの空きが無いなど）は記録だけして、中継まで止めない。 */
+  async function attempt(run) {
+    try { await run(); } catch (err) { log('error', 'rows', { error: err?.code ?? err?.name }); }
   }
 
   /** ホストがつながった・切れたことを残し、読んでいる端末へ知らせる。 */
   function hostSeen(hostId) {
     if (!rows || closing) return;
-    save(() => store.hostSeen(hostId, Date.now()));
-    void rows.hostChanged(hostId);
+    void attempt(() => store.hostSeen(hostId, Date.now()));
+    void attempt(() => rows.hostChanged(hostId));
   }
 
   // ── 入口 ────────────────────────────────────────────────────
@@ -638,8 +638,8 @@ export function createRelay(opts = {}) {
   function devicesChanged(h) {
     if (rows) {
       // allow・revoke は sync の前にも届く。そのときの表は一部だけなので、保存するのは sync から
-      if (h.synced) save(() => store.saveDevices(h.id, h.devices));
-      void rows.recheck();
+      if (h.synced) void attempt(() => store.saveDevices(h.id, h.devices));
+      void attempt(() => rows.recheck());
     }
     cutRevoked(h);
   }

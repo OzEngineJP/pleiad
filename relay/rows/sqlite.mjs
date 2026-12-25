@@ -1,7 +1,7 @@
 // 自前の中継の保存先（SQLite 1 ファイル）。一覧の行の置き場（contract.mjs の Place）と、端末のトークンのハッシュ。
 // 中継は 1 人の持ち物なので、行の持ち主とワークスペースは 1 つだけで、区切りはホストで足りる。
 // 誰がどのホストの行を読めるかは、端末のトークンで決まる（Viewer.hostIds）。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { canReadRow, keepRow, rowBytes } from './contract.mjs';
 
@@ -75,7 +75,8 @@ export function openRowStore({ file, capBytes }) {
   }
 
   // 変化の記録はメモリだけに持ち、epoch は開くたびに変える。保存先をバックアップから戻すには中継を止めるので、戻した後は必ず違う epoch になる
-  const epoch = randomUUID();
+  const opened = randomUUID();
+  const epochOf = viewer => createHash('sha256').update(JSON.stringify([opened, ...[...viewer.hostIds].sort()])).digest('base64url');
   const log = [];   // 変わった順の { hostId, id }。最後が seq 番
   let seq = 0;
   const watchers = new Set();
@@ -122,7 +123,7 @@ export function openRowStore({ file, capBytes }) {
         for (const entry of entries) {
           const hash = held.get(entry.id);
           held.delete(entry.id);
-          if (hash === undefined ? entry.activityAt > (olderThan ?? -1) : hash !== entry.hash) needed.push(entry.id);
+          if (hash === undefined ? entry.activityAt > (olderThan ?? -1) || keepRow(entry) : hash !== entry.hash) needed.push(entry.id);
           if (hash === undefined) continue;
           const here = readAt.get(entry.id) ?? 0;
           if (here > entry.readAt) reads.push({ id: entry.id, readAt: here });
@@ -168,11 +169,11 @@ export function openRowStore({ file, capBytes }) {
         ORDER BY r.activity_at DESC, r.host_id DESC, r.id DESC LIMIT ?`).all(...viewer.hostIds, ...(cursor ?? []), limit + 1);
       const rows = found.slice(0, limit).map(rowOf);
       const last = rows.at(-1);
-      return { epoch, seq, rows, next: found.length > limit ? [last.activityAt, last.hostId, last.id] : null, olderThan: sql.totals.get().older_than };
+      return { epoch: epochOf(viewer), seq, rows, next: found.length > limit ? [last.activityAt, last.hostId, last.id] : null, olderThan: sql.totals.get().older_than };
     },
 
-    async changes(viewer, { epoch: known, since }) {
-      if (known !== epoch || since > seq || since < seq - log.length) return { reset: true };
+    async changes(viewer, { epoch, since }) {
+      if (epoch !== epochOf(viewer) || since > seq || since < seq - log.length) return { reset: true };
       const mine = readable(viewer);
       const keys = new Map(log.slice(log.length - (seq - since)).filter(c => mine(c.hostId)).map(c => [`${c.hostId}\n${c.id}`, c]));
       const rows = [], removed = [];

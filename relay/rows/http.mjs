@@ -1,9 +1,11 @@
 // 一覧の行の口（contract.mjs）を node:http で受ける。置き場と、資格の確かめ方だけを受け取る。
-import { ERRORS, parseChanges, parseCheck, parseList, parsePut, parseRead, parseRemove, RowError } from './contract.mjs';
+import { ERRORS, LIMITS, parseChanges, parseCheck, parseList, parsePut, parseRead, parseRemove, RowError } from './contract.mjs';
 
 export const ROWS_PATH = '/v1/rows/';
 
 const MB = 1024 * 1024;
+/** check は分けて送れないので、件数の上限まで並べた本文が必ず入る大きさ（100 は 1 件の欄の名前と時刻の分） */
+const ALL_ROWS_BYTES = LIMITS.checkRows * (LIMITS.id + LIMITS.hash + 100);
 const KEEPALIVE_MS = 25_000;
 const MAX_STREAMS = 256;
 
@@ -19,9 +21,9 @@ export function createRowsHttp({ place, scopeOf, viewerOf, hostsOf, onError }) {
   const streams = new Set();
   const withHosts = async (viewer, reply) => ({ ...await reply, hosts: await hostsOf(viewer) });
   const post = {
-    check: { who: scopeOf, max: 16 * MB, run: (scope, body) => place.check(scope, parseCheck(body)) },
+    check: { who: scopeOf, max: ALL_ROWS_BYTES, run: (scope, body) => place.check(scope, parseCheck(body)) },
     put: { who: scopeOf, max: 4 * MB, run: (scope, body) => place.put(scope, parsePut(body)) },
-    remove: { who: scopeOf, max: 16 * MB, run: (scope, body) => place.remove(scope, parseRemove(body)) },
+    remove: { who: scopeOf, max: ALL_ROWS_BYTES, run: (scope, body) => place.remove(scope, parseRemove(body)) },
     list: { who: viewerOf, max: MB, run: (viewer, body) => withHosts(viewer, place.list(viewer, parseList(body))) },
     changes: { who: viewerOf, max: MB, run: (viewer, body) => withHosts(viewer, place.changes(viewer, parseChanges(body))) },
     read: { who: viewerOf, max: MB, run: (viewer, body) => place.read(viewer, parseRead(body)) },

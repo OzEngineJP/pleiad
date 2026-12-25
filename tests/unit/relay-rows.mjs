@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { checkContract, checkReading, checkWriting, sampleRow } from '../../relay/rows/conformance.mjs';
+import { LIMITS } from '../../relay/rows/contract.mjs';
 import { openRowStore, OWNER } from '../../relay/rows/sqlite.mjs';
 
 export const name = 'relay-rows';
@@ -115,6 +116,10 @@ async function checkRelay(t, dir) {
   t.ok('無い口と、形の違う本文は断る', (await call(base, 'nothing', one, {})).status === 404 && (await call(base, 'put', asHost(hostA), 'x')).status === 400);
 
   const mark = await call(base, 'list', one, {});
+  t.ok('読めるホストが増えたら、読み直しになる', (await call(base, 'changes', both, { epoch: mark.epoch, since: mark.seq })).reset === true);
+  const longest = Array.from({ length: LIMITS.checkRows }, (_, n) =>
+    ({ id: String(n).padStart(LIMITS.id, '0'), hash: 'h'.repeat(LIMITS.hash), state: 'working', activityAt: 1_800_000_000_000, readAt: 1_800_000_000_000 }));
+  t.ok('件数の上限まで並べた照合が、本文の大きさで断られない', (await call(base, 'check', asHost('d'.repeat(26)), { rows: longest })).need?.length === LIMITS.checkRows);
   const feed = await events(base, one), lostFeed = await events(base, asDevice([hostA, 'lost', lost]));
   await call(base, 'put', asHost(hostB), { rows: [sampleRow('9', { title: 'B の知らせ' })] });
   await call(base, 'put', asHost(hostA), { rows: [sampleRow('1', { hash: 'new', title: '変えた題' })] });
@@ -140,7 +145,7 @@ async function checkRelay(t, dir) {
   const back = await call(base, 'list', both, {});
   t.ok('中継を起動し直しても、ホストがつながる前から一覧と既読が出る', back.rows.length === 3 && back.rows.some(r => r.title === '変えた題' && r.readAt === 5));
   t.ok('止まっているホストは、最後につながっていた時刻つきで返る', back.hosts.length === 2 && back.hosts.every(h => !h.online && h.seenAt > 0));
-  t.ok('起動し直した後は、端末が読み直しになる', (await call(base, 'changes', both, { epoch: mark.epoch, since: mark.seq })).reset === true);
+  t.ok('起動し直した後は、端末が読み直しになる', (await call(base, 'changes', one, { epoch: mark.epoch, since: mark.seq })).reset === true);
   t.ok('取り消しは、起動し直しても戻らない', (await call(base, 'list', asDevice([hostA, 'lost', lost]), {})).status === 401);
   ws = await control(port, hostA, []);
   t.ok('つなぎ直したホストの端末一覧に無い端末は、読めなくなる', await until(async () => (await call(base, 'list', one, {})).status === 401));
@@ -152,8 +157,10 @@ async function checkBrokenStorage(t, dir) {
   const rows = await openRows({ dataDir: dir });
   const full = () => { throw Object.assign(new Error('題'), { code: 'ERR_SQLITE_ERROR' }); };
   const logs = [];
+  let unreadable = false;
+  const seenAt = hostId => (unreadable ? full() : rows.store.seenAt(hostId));
   const { relay, port, base } = await start(null, {
-    rows: { ...rows, store: { ...rows.store, saveDevices: full, hostSeen: full, put: async () => full() } }, logger: line => logs.push(JSON.stringify(line)),
+    rows: { ...rows, store: { ...rows.store, seenAt, saveDevices: full, hostSeen: full, put: async () => full() } }, logger: line => logs.push(JSON.stringify(line)),
   });
   const phone = newToken();
   const ws = await control(port, hostA, [['phone', phone]]);
@@ -161,7 +168,16 @@ async function checkBrokenStorage(t, dir) {
     await until(async () => (await call(base, 'list', asDevice([hostA, 'phone', phone]), {})).status === 200) && ws.readyState === WebSocket.OPEN);
   const put = await call(base, 'put', asHost(hostA), { rows: [sampleRow('1')] });
   t.ok('失敗は返事とログで分かり、例外の文は出ない', put.status === 500 && logs.some(l => l.includes('ERR_SQLITE_ERROR')) && !logs.some(l => l.includes('題')));
+
+  const feed = await events(base, asDevice([hostA, 'phone', phone]));
+  const errors = () => logs.filter(l => l.includes('ERR_SQLITE_ERROR')).length;
+  const before = errors();
+  unreadable = true;
   ws.close();
+  // 切れた時刻の書き込みと、知らせるための読み取りの 2 つが失敗する
+  t.ok('知らせるための読み取りに失敗しても、記録だけして中継は止まらない',
+    await until(() => errors() === before + 2) && (await fetch(`${base}/healthz`)).status === 200);
+  feed.close();
   await relay.close();
 }
 
