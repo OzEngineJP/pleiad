@@ -97,9 +97,16 @@ function errorStack(error) {
   return frames;
 }
 
+async function listMetadata(client, kind, signal) {
+  const resources = kind === 'resources';
+  const fetchPage = (cursor, options) => client[resources ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, options);
+  const pages = await listAllPages(fetchPage, { itemsOf: page => page[kind], keyOf: item => resources ? item.uri : item.name, signal });
+  return pages.flatMap(page => page[kind] ?? []);
+}
+
 // 同名ツールを捨てたログは、接続（client）ごと・ツール名ごとに 1 回だけ（一覧の更新のたびに繰り返さない）
 const duplicateLogged = new WeakMap();
-async function listServerTools(client, item, config, log = () => {}, signal) {
+async function listServerCatalog(client, item, config, log = () => {}, signal) {
   const caps = client.getServerCapabilities(), tools = [], names = new Set();
   const pages = caps?.tools ? await listAllPages((cursor, opts) => client.listTools(cursor ? { cursor } : {}, { timeout: config.timeout, signal: opts.signal }), { signal }) : [];
   for (const list of pages) for (const tool of list.tools) {
@@ -114,7 +121,12 @@ async function listServerTools(client, item, config, log = () => {}, signal) {
     names.add(tool.name);
     tools.push(tool);
   }
-  return { caps, tools };
+  const snapshot = { caps, tools };
+  // 欄なしは未取得（旧版）、[] は 0 件、null は取得失敗。失敗した分は次の実接続で再試行する。
+  await Promise.all(['resources', 'prompts'].map(async kind => {
+    if (caps?.[kind]) snapshot[kind] = await listMetadata(client, kind, signal).catch(() => null);
+  }));
+  return snapshot;
 }
 
 /**
@@ -144,7 +156,7 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
     onClient(client, transport);
     await client.connect(transport, { timeout: config.timeout });
     transport.stderr?.resume();
-    const list = () => listServerTools(client, item, config, log);
+    const list = () => listServerCatalog(client, item, config, log);
     // version: 一覧の違いがフォルダーによるものか、版が上がったためかを見分ける（core/context-connections.mjs）
     return { status: 'connected', client, ...(cached ?? await list()), version: client.getServerVersion()?.version, list, cached: !!cached };
   } catch (e) {
@@ -490,12 +502,21 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       if (!entry.caps?.[kind]) continue;
       const diagnostic = { ...request, server: entry.item.name, phase: 'list' };
       try {
-        const client = await clientOf(entry, diagnostic);
-        diagnostic.phase = 'list';
-        const listPage = (cursor, options) => client[resource ? 'listResources' : 'listPrompts'](cursor ? { cursor } : {}, options);
-        const pages = await listAllPages(listPage, { itemsOf: page => page[kind], keyOf: item => item[field], signal });
-        const listed = pages.flatMap(page => (page[kind] ?? []).map(item => ({ ...item, [field]: `pleiad-mcp:${id}:${encodeURIComponent(item[field])}` })));
-        for (const item of listed) rows.push(item);
+        const { lease } = entry;
+        let listed;
+        if (lease.result.status === 'standby') {
+          if (lease.result[kind] === undefined) {
+            // 旧版の写し。起動に伴う取り直しで両方の一覧を覚える。
+            await clientOf(entry, diagnostic);
+            diagnostic.phase = 'list';
+            await lease.entry.background;
+          }
+          listed = lease.result[kind];
+        } else {
+          listed = await listMetadata(lease.result.client, kind, signal);
+        }
+        if (!listed) throw new Error('MCP metadata unavailable');
+        for (const item of listed) rows.push({ ...item, [field]: `pleiad-mcp:${id}:${encodeURIComponent(item[field])}` });
         const failures = b.metadataFailures.get(id);
         if (failures?.delete(kind)) {
           if (!failures.size) b.metadataFailures.delete(id);

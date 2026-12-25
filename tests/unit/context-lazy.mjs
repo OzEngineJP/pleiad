@@ -46,6 +46,8 @@ export default async function (t) {
       const servers = [f.item('a123'), f.item('b456')];
       const a = await f.open(servers);
       await a.port.close(); await cool();
+      // 旧版の写しは資料の欄が無いため、一覧の要求で起動する。
+      for (const snapshot of store.map.values()) delete snapshot.resources;
       failStart = true;
       const b = await f.open(servers);
       const [row] = b.runtime.report.entries;

@@ -21,11 +21,14 @@ for await (const line of input) {
   if (process.env.MCP_TEST_LOG) fs.appendFileSync(process.env.MCP_TEST_LOG, JSON.stringify({ pid: process.pid, method: req.method, cwd: process.cwd() }) + '\n');
   if (req.method === 'initialize' && process.env.MCP_TEST_WAIT_INITIALIZE) await new Promise(() => {});
   if (req.method === 'initialize' && process.env.MCP_TEST_INIT_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.MCP_TEST_INIT_DELAY_MS))); // wait: 起動の遅い MCP の再現
-  const result = req.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: folder().version ?? '1' } }
+  const result = req.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {}, ...(process.env.MCP_TEST_METADATA ? { resources: {}, prompts: {} } : {}) }, serverInfo: { name: 'fixture', version: folder().version ?? '1' } }
     : req.method === 'tools/list' ? { tools: [...(folder().noEcho ? [] : [{ name: 'echo', description: 'Echo fixture', inputSchema: { type: 'object', properties: {} } }]), ...(folder().tools ?? []).map(toolNamed)] }
+    : req.method === 'resources/list' ? { resources: [{ uri: 'test://guide', name: folder().guide ?? 'Guide' }] }
+    : req.method === 'resources/read' ? { contents: [{ uri: req.params.uri, text: 'guide text' }] }
+    : req.method === 'prompts/list' ? { prompts: folder().empty ? [] : [{ name: 'review' }] }
     : req.method === 'tools/call' ? { content: [{ type: 'text', text: process.env.MCP_TEST_VALUE || 'stdio-result' }] }
     : {};
-  const reply = req.method === 'tools/list' && folder().failList ? { error: { code: -32603, message: 'list failed' } } : { result };
+  const reply = (req.method === 'tools/list' && folder().failList) || (req.method === 'prompts/list' && folder().failPrompts) ? { error: { code: -32603, message: 'list failed' } } : { result };
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, ...reply }) + '\n');
 }
 child?.kill();
