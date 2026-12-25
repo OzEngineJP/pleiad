@@ -1,3 +1,5 @@
+import { agentT } from './i18n.mjs';
+
 // エージェントに渡す「秘密情報と変数」の一覧の文（「AI への見せ方」）。名前・種類・メモ・サイトだけで、値は書かない（変数の値も書かない）。
 // 一覧が空なら null（何も足さない。指示の量を増やさない）。文はエージェントの言語（agentT）。
 const clip = (value, max) => (String(value ?? '').length > max ? `${String(value).slice(0, max - 1)}…` : String(value ?? ''));
@@ -32,4 +34,20 @@ export function secretsPrompt({ entries = [], logins = [], unreadable = [], brow
   }
   if (unreadable.length) lines.push(tr('unreadable', { list: unreadable.join(', ') }));
   return lines.join('\n');
+}
+
+export function shellSecretsNotice(read, lng) {
+  return read.failed ? agentT(lng, 'shell.secretsUnavailable')
+    : read.transient.length ? agentT(lng, 'shell.secretsMissing', { list: read.transient.join(', ') }) : null;
+}
+
+export function turnSecretsPrompt(read, lng, { browser = false, envFile = false } = {}) {
+  const incomplete = Boolean(read.failed || read.listFailed || read.transient.length);
+  const instructions = read.failed ? null : secretsPrompt({ entries: read.entries, logins: read.logins,
+    unreadable: read.unreadable, browser, envFile, agentT, locale: lng });
+  const unavailable = !incomplete ? null
+    : read.listFailed && !read.failed && !read.transient.length ? agentT(lng, 'secrets.prompt.listUnavailable')
+    : read.failed ? agentT(lng, 'secrets.prompt.unavailable') : agentT(lng, 'secrets.prompt.transient', { list: read.transient.join(', ') });
+  if (!Object.keys(read.vars).length && !instructions && !incomplete) return null;
+  return { env: read.vars, instructions, incomplete, unavailable };
 }

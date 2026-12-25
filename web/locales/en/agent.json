@@ -16,7 +16,10 @@
       "logins": "Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a field on the matching site; the field can be focused or specified with selector; the value is never returned to the agent): {{list}}",
       "loginItem": "{{label}} [{{id}}] · {{sites}}{{user}}{{note}}",
       "username": " · username {{name}}",
-      "unreadable": "These names could not be read and are not passed: {{list}}"
+      "unreadable": "These names could not be read and are not passed: {{list}}",
+      "unavailable": "Pleiad's secrets and variables could not be read for the moment, so they were not passed to the shell at the start of this turn (they are still registered). Running the command again may get them (pleiad_shell reads them again for every command).",
+      "listUnavailable": "The list of logins is temporarily unavailable.",
+      "transient": "These secrets and variables could not be read for the moment, so they were not passed to the shell at the start of this turn (they are still registered): {{list}}. Running the command again may get them (pleiad_shell reads them again for every command)."
     }
   },
   "browserBridge": {
@@ -745,6 +748,8 @@
     "stoppedByHuman": "(a person stopped just this command; the turn continues)",
     "exit": "(exit code {{code}}, {{seconds}} s)",
     "leftover": "(the shell exited, but a process it started is still holding the output)",
+    "secretsUnavailable": "(Secrets and variables could not be read for the moment, so this command did not get them. They are still registered. Running it again may get them.)",
+    "secretsMissing": "(These secrets and variables could not be read for the moment, so this command did not get them: {{list}}. They are still registered. Running it again may get them.)",
     "jobDone": "[Pleiad shell job finished / {{jobId}}]\n`{{command}}`, moved to the background with pleiad_shell, has finished ({{status}}).\nEnd of the output:\n{{tail}}\nRead all of it with pleiad_shell's output (jobId: {{jobId}}).",
     "statusExit": "exit code {{code}}",
     "statusStopped": "stopped",
