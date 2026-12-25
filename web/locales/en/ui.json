@@ -4168,6 +4168,14 @@
       "openSettings": "See tokens and cost in Settings →"
     }
   },
+  "rowsPrivacy": {
+    "textPlus": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by Pleiad Plus. Conversation contents, AI work results, and attachments will still be saved only on this PC.",
+    "textRelay": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by your relay server. Conversation contents, AI work results, and attachments will still be saved only on this PC.",
+    "textBoth": "So you can see your list while this PC is stopped, chat and thread titles, states, dates and times, and the last folder names will be saved in a form readable by Pleiad Plus and your relay server. Conversation contents, AI work results, and attachments will still be saved only on this PC.",
+    "link": "Privacy policy",
+    "dismiss": "Close",
+    "url": "https://pleiad.dev/en/privacy/"
+  },
   "updates": {
     "phase": {
       "idle": "You can check for updates",

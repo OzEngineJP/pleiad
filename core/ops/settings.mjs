@@ -207,6 +207,15 @@ export const settings = [
     prefKeys: ['plus'], schema: loose, default: {}, read: async (ctx) => (await prefs(ctx)).plus ?? {},
     normalize: (ctx, v) => { if (v === null) return { after: null }; if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => !['autoNoticeSeen', 'entrance'].includes(k) || typeof v[k] !== 'boolean')) throw invalid(ctx, 'plus: {autoNoticeSeen:boolean,entrance:boolean}'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('plus', v) }),
+  // 一覧の行を送り始める門。画面に案内が出た行き先だけが入る内部の記録。書き込みは足す方向にだけまとめ、共有ホストのメンバーは書けない
+  defineSetting({ key: 'rowsNoticeShown', agentHidden: true, sync: false, summary: S('rowsNoticeShown'), risk: 'write', riskReason: `Only records that the privacy notice for row syncing was shown; it does not expose conversation contents. ${WRITE_ABOUT}`,
+    schema: z.array(z.string().min(1).max(200)), default: [], read: fromPrefs('rowsNoticeShown'),
+    normalize: (ctx, v) => {
+      if (ctx.actorUid) throw invalid(ctx, 'rowsNoticeShown: owner only');
+      if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x || x.length > 200)) throw invalid(ctx, 'rowsNoticeShown: string[]');
+      return { after: [...new Set(v)] };
+    },
+    write: (ctx, v, { before }) => ctx.writes.pref('rowsNoticeShown', [...new Set([...(before ?? []), ...v])]) }),
   // 承認モードは人間だけが変える。agent には出さない
   defineSetting({ key: 'mode', sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only

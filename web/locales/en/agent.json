@@ -837,6 +837,7 @@
         "offset": "Position of the first row to read. Defaults to 0. For the next page, pass nextOffset from the previous result."
       }
     },
+    "rowsNoticeShown": "Destinations that have shown the notice before saving list rows.",
     "plus": {
       "status": {
         "summary": "Pleiad Plus state (availability, signed-in, account, reachability). Never returns tokens, email, or uid.",

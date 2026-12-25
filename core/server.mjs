@@ -1389,7 +1389,7 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     if (!remoteEmitReady) return;
     if (event.type === 'remotePairing') devicePairingNotice(event);
     if (event.type !== 'remoteStatus') return emitGlobal({ ...event, sessionId: null });
-    const status = withResident(event.status);
+    const status = { ...withResident(event.status), rowsNotice: { destinations: rowsNoticeDestinations } };
     emitGlobal({ ...event, status, sessionId: null });
     postResident({ status });
     syncPlusFromRemote(status);
@@ -1414,6 +1414,23 @@ const rowSenders = {
       { body, signal: rowsSignal(signal), headers: { 'x-pleiad-host': remote.hostInfo().hostId } }) }),
 };
 let rowsReady = false;   // 会話の一覧を読み終えたか（足りない一覧で照合すると、置き場の行が消える）
+let rowsNoticeDestinations = [];
+// 自分の中継に保存先があるかの確かめ。0 件の check は題を出さないが、そのホストの写しを消すので、
+// 案内を出す前（= まだ送っていない）の行き先にだけ送る
+const relayRowsProbe = { key: '', promise: null, storage: null };
+async function probeRelayRowsStorage() {
+  try {
+    await remote.postRelay(ROWS_PATH + 'check', { rows: [] }, rowsSignal(new AbortController().signal));
+    return true;
+  } catch (error) {
+    if (error?.status === 501 || error?.status === 404) return false;
+    return null;   // 一時的な失敗は確かめ直せるように覚えない
+  }
+}
+/** 案内が要る行き先が変わったとき、remoteStatus を取り直した画面へ届ける */
+function publishRowsNoticeStatus() {
+  void remoteStatus().then(next => emitGlobal({ type: 'remoteStatus', status: next, sessionId: null })).catch(() => {});
+}
 /**
  * つながっている行き先へ、行を送り始める・やめる。題やフォルダー名を行き先の持ち主が読めるようになるので、
  * 案内を画面に出した行き先（設定 rowsNoticeShown。自分の中継は 'relay'、Plus はアカウントの uid）にだけ送る。
@@ -1422,6 +1439,28 @@ let rowsReady = false;   // 会話の一覧を読み終えたか（足りない�
 async function syncRowSenders(status) {
   const shown = (await store.getPrefs()).rowsNoticeShown ?? [];
   const uid = plusSession.snapshot().account?.uid;
+  const needed = [];
+  if (!cloudRuntime.tenantId && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);
+  if (status.links.own.state === 'connected' && !shown.includes('relay')) {
+    const key = status.links.own.since;
+    if (relayRowsProbe.key !== key) {
+      relayRowsProbe.key = key;
+      relayRowsProbe.promise = null;
+      relayRowsProbe.storage = null;
+    }
+    if (relayRowsProbe.storage === true) needed.push('relay');
+    else if (!relayRowsProbe.promise) {
+      relayRowsProbe.promise = probeRelayRowsStorage().then(storage => {
+        relayRowsProbe.promise = null;
+        if (storage !== null) relayRowsProbe.storage = storage;
+        if (storage === true && !rowsNoticeDestinations.includes('relay')) rowsNoticeDestinations = [...rowsNoticeDestinations, 'relay'];
+        if (storage !== null) publishRowsNoticeStatus();
+      }).catch(() => { relayRowsProbe.promise = null; });
+    }
+  }
+  const before = rowsNoticeDestinations.join(' ');
+  rowsNoticeDestinations = needed;
+  if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
   const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
   rowSenders.own.connect(key(status.links.own, 'relay'));
   rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
@@ -1876,7 +1915,7 @@ plusSync.onChange(({ state, wait }) => {
 const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
 // keepRunning は設定ではなくなった（いつも常駐）。前の版の画面・端末が読むので、いつも true で載せる
 const withResident = status => ({ ...status, resident: { available: mainPort.hosted, keepRunning: true, ...residentPrefs.get() } });
-const remoteStatus = async () => withResident(await remote.status());
+const remoteStatus = async () => ({ ...withResident(await remote.status()), rowsNotice: { destinations: rowsNoticeDestinations } });
 /** 設定 › 通知の材料: この PC の設定と、スマホ（デスクトップ版の端末以外）の一覧。鍵は含まない */
 const notifyStatus = async () => ({
   pc: await notifySettings.pc(),

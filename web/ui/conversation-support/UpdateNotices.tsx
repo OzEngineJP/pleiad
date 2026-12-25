@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button } from '../components/Button';
 import { Shown, ShownButton } from '../components/Shown';
 import { useShownMotion } from '../components/useShownMotion';
@@ -7,16 +8,38 @@ export type UpdateNoticesProps = {
   notice: { visible: boolean; text: string; notesLabel: string; dismissLabel: string };
   /** stops は、今更新すると引き継げない会話が動いているときの説明（無ければ空）。文字は出さず、印の title と aria-label にだけ置く */
   prompt: { visible: boolean; text: string; stage: string; progress: number | null; progressing: boolean; applying: boolean; stops: string; viewLabel: string; laterLabel: string };
+  rows?: { visible: boolean; text: string; linkLabel: string; dismissLabel: string };
   onNotes: () => void; onDismiss: () => void; onView: () => void; onLater: () => void;
+  onRowsLink?: () => void; onRowsDismiss?: () => void; onRowsShown?: () => void;
 };
 
-export function UpdateNotices({ notice, prompt, onNotes, onDismiss, onView, onLater }: UpdateNoticesProps) {
+export function UpdateNotices({ notice, prompt, rows, onNotes, onDismiss, onView, onLater, onRowsLink, onRowsDismiss, onRowsShown }: UpdateNoticesProps) {
   const progressRef = useShownMotion<HTMLProgressElement>(prompt.progressing, { kind: 'fast' });
+  useEffect(() => {
+    if (!rows?.visible || !onRowsShown) return;
+    let done = false;
+    const check = () => {
+      if (done || document.visibilityState !== 'visible' || (typeof document.hasFocus === 'function' && !document.hasFocus())) return;
+      done = true;
+      onRowsShown();
+    };
+    const frame = requestAnimationFrame(check);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
+  }, [rows?.visible, onRowsShown]);
   return <>
     <Shown className="update-notice" id="updateNotice" shown={notice.visible}>
       <span id="updateNoticeText">{notice.text}</span>
       <Button id="viewUpdateNotes" className="btn" onClick={onNotes}>{notice.notesLabel}</Button>
       <Button id="dismissUpdateNotice" className="btn btn-icon dialog-close dialog-close-corner" aria-label={notice.dismissLabel} title={notice.dismissLabel} onClick={onDismiss}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </Button>
+    </Shown>
+    <Shown className="update-notice" id="rowsPrivacyNotice" shown={rows?.visible === true}>
+      <span id="rowsPrivacyNoticeText">{rows?.text}</span>
+      <Button id="openRowsPrivacy" className="btn" onClick={onRowsLink}>{rows?.linkLabel}</Button>
+      <Button id="dismissRowsPrivacy" className="btn btn-icon dialog-close dialog-close-corner" aria-label={rows?.dismissLabel} title={rows?.dismissLabel} onClick={onRowsDismiss}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </Button>
     </Shown>
