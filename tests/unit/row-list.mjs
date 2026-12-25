@@ -71,7 +71,7 @@ export default async function (t) {
     gate.resolve();
     await done.promise;
     const { rows } = list.snapshot();
-    t.ok('40行の後は1000行ずつ最後まで自動取得', a.pages.map(p => p.limit).join() === '40,1000,1000' &&
+    t.ok('40行の後は倍ずつ増やし、最後まで自動取得', a.pages.map(p => p.limit).join() === '40,80,160,320,640,1000' &&
       a.pages[1].cursor.join() === '1510,a,1510' && rows.some(r => r.id === '1' && r.hostId === 'a'));
     t.ok('古いページで削除・更新が戻らず重複もしない', rows.length === 1549 && !rows.some(r => r.id === '1509') &&
       rows.filter(r => r.id === '1508').length === 1 && rows[0].activityAt === 1600 && rows.at(-1).activityAt === 0);

@@ -3,6 +3,7 @@ const position = ({ activityAt, hostId, id }) => [activityAt, hostId, id];
 const identity = ({ hostId, id }) => hostId + '\0' + id;
 const desc = (a, b) => a === b ? 0 : a > b ? -1 : 1;
 const compare = (a, b) => b[0] - a[0] || desc(a[1], b[1]) || desc(a[2], b[2]);
+const FIRST = 40;
 
 /**
  * owner(hostId) は採用する読み元の key を返す。読み元を替えるときは別のオブジェクトを渡す。
@@ -84,9 +85,12 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
     data.loading = true;
     // 同時に届いた分をまとめ、次のページを反映する前に通知する。
     queueMicrotask(notify);
+    // 倍ずつ増やす。先頭がスレッドばかりで会話の行がまだ無い時も、少ない受信量で会話の行に届く
+    let limit = FIRST;
     try {
       while (data.next) {
-        const page = await s.source.list({ cursor: data.next, limit: 1000 });
+        limit = Math.min(1000, limit * 2);
+        const page = await s.source.list({ cursor: data.next, limit });
         if (s.closed || s.data !== data || s.reset) return;
         if (page.epoch !== data.epoch) {
           s.reset = true;
@@ -123,7 +127,7 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
   async function rebuild(s) {
     let data;
     do {
-      const page = await s.source.list({ cursor: data?.next ?? null, limit: data ? 1000 : 40 });
+      const page = await s.source.list({ cursor: data?.next ?? null, limit: data ? 1000 : FIRST });
       if (s.closed) return;
       data ??= { epoch: page.epoch, seq: page.seq, rows: new Map(), touched: new Set() };
       if (page.epoch !== data.epoch) throw new Error();
