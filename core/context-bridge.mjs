@@ -145,7 +145,8 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
     await client.connect(transport, { timeout: config.timeout });
     transport.stderr?.resume();
     const list = () => listServerTools(client, item, config, log);
-    return { status: 'connected', client, ...(cached ?? await list()), list, cached: !!cached };
+    // version: 一覧の違いがフォルダーによるものか、版が上がったためかを見分ける（core/context-connections.mjs）
+    return { status: 'connected', client, ...(cached ?? await list()), version: client.getServerVersion()?.version, list, cached: !!cached };
   } catch (e) {
     await client.close().catch(() => {});
     if (tracker.authRequired || e?.code === 'MCP_AUTH_REQUIRED') {
@@ -370,7 +371,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
             const key = connections.keyFor(item, resolved.config);
             keys.add(key);
             // 一覧の写しがあれば起こさず standby。無いものだけ、従来どおりこの場で 1 回つないで一覧を覚える（progress はつなぐものだけ）
-            const snapshot = connections.snapshotFor(key);
+            const snapshot = connections.snapshotFor(item, resolved.config);
             if (!snapshot) progress({ current: index + 1, total: runtime.servers.length, name: item.name });
             const lease = await connections.acquire(item, resolved, binding, restarted, { lazy: Boolean(snapshot), heldFor });
             if (signal?.aborted || binding.closed) { await lease.release(true); return; }

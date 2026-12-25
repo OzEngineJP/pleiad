@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { hash } from './context-runtime.mjs';
 import { t } from './i18n.mjs';
 import { isBootEnvName } from './boot-env.mjs';
@@ -33,15 +34,44 @@ function envKeyOf(definition, config) {
   return Object.fromEntries(referencedEnvNames(definition).map(name => [name, env[name] ?? null]));
 }
 
+const DOT_PATH = /^\.{1,2}(?:[\\/]|$)/;
+const RELATIVE_FILE = /\.(?:[cm]?js|ts|py|json|toml|ya?ml)$/i;
+
+/**
+ * 起動の仕方が作業フォルダーを指すか（相対の cwd・コマンド・引数・env の値）。
+ * 同じ定義でもフォルダーごとに別のプログラムや設定を読むので、一覧の写しを他のフォルダーと貸し借りしない
+ */
+function pointsAtFolder(definition, config) {
+  if (typeof definition?.cwd === 'string' && !path.isAbsolute(definition.cwd)) return true;
+  if (/[\\/]/.test(config.command) && !path.isAbsolute(config.command)) return true;
+  if (Object.values(definition?.env ?? {}).some(value => typeof value === 'string' && DOT_PATH.test(value))) return true;
+  return (config.args ?? []).some(arg => {
+    // オプションは = の後ろだけを見る
+    const value = typeof arg !== 'string' ? '' : arg.startsWith('-') ? arg.slice(arg.indexOf('=') + 1 || arg.length) : arg;
+    return DOT_PATH.test(value) || (RELATIVE_FILE.test(value) && !path.isAbsolute(value) && !value.includes('://'));
+  });
+}
+
+/** フォルダーで一覧が変わると分かった写しは貸さない */
+const borrowable = snapshot => snapshot?.varies ? undefined : snapshot;
+
 // 接続と一覧だけを共有する。認可・ターンの有効性は利用側の binding が持つ。
 // snapshots（core/mcp-ledger.mjs）があるとき、一覧の写しはデータ置き場にも残す。写しのある MCP は
 // ツールを snapshot で広告したまま standby にし、最初の呼び出し（wake）でプロセスを起こす（遅延起動）。
+//
+// 鍵は 2 つ。プロセス（接続）の鍵は作業フォルダーを含み、フォルダーの違う会話はプロセスを共有しない。
+// 一覧の写しは、このフォルダーの行（プロセスの鍵）が無ければ、フォルダーを含まない共有の行（stdio だけ）を借りる。
+// 借りた一覧は、起きた時にそのフォルダーの本当の一覧へ差し替える。同じ版のまま違っていたら、共有の行に varies を付けて以後は貸さない。
+// どちらの鍵にも定義と参照先の値が入るので、定義を変えた後に古い行は引かれない（行は消さず、上限で回収する）。
 export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snapshots = null } = {}) {
   const entries = new Map(), all = new Set(), cache = new Map();
   let disposed = false;
   // 鍵には、定義と、定義が参照している env の値だけを入れる（サーバーの起動ごとに変わる値が入らないように。
   // 利用者が変えうる秘密・変数（${env:…} の参照先）を変えたら、同じ MCP でも別の鍵にして起こし直す）
   const keyFor = (item, config) => `${item.id}:${hash([item.definition, { ...config, env: envKeyOf(item.definition, config), fetch: undefined }])}`;
+  /** 共有の行の鍵。HTTP はプロセスの鍵にフォルダーが入らないので要らない */
+  const sharedKeyFor = (item, config) => config.type !== 'stdio' || pointsAtFolder(item.definition, config) ? null
+    : `${item.id}:*:${hash([item.definition, { ...config, cwd: item.definition.cwd ?? null, env: envKeyOf(item.definition, config), fetch: undefined }])}`;
   const snapshotGet = key => {
     let snapshot = cache.get(key);
     if (snapshot === undefined && snapshots) {
@@ -57,6 +87,20 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     cache.set(key, snapshot);
     if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
     snapshots?.put(key, serverId, snapshot);
+  }
+  /** この接続が使う写し。このフォルダーの行、無ければ借りられる共有の行 */
+  const catalogOf = (key, sharedKey) => snapshotGet(key) ?? (sharedKey ? borrowable(snapshotGet(sharedKey)) : undefined);
+  /**
+   * 共有の行を更新する。呼ぶのは起こしたプロセスの最初の一覧だけ（使い始めた後の一覧は、その接続の状態でありうる）。
+   * 版が同じで別のフォルダーの一覧と違えば varies。版が変わったら、新しい一覧で覚え直す
+   */
+  function share(entry, { tools, caps }, version) {
+    if (!entry.sharedKey || !tools.length) return;
+    const previous = snapshotGet(entry.sharedKey);
+    const sameVersion = previous !== undefined && previous.version === version;
+    if (sameVersion && previous.varies) return;
+    const varies = sameVersion && previous.from !== entry.key && hash([previous.tools, previous.caps]) !== hash([tools, caps]);
+    remember(entry.sharedKey, entry.id, varies ? { varies: true, version } : { tools, caps, version, from: entry.key });
   }
   function close(entry) {
     if (entry.closing) return entry.closing;
@@ -104,7 +148,8 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
   function start(entry) {
     if (entry.started) return entry.started;
     entry.standby = false;
-    entry.started = connect(entry.item, { key: entry.key, name: entry.item.name, resolved: entry.resolved, cached: snapshotGet(entry.key), held: entry.held,
+    // cached は広告した写し（standby）を優先する。起きた後の取り直しが本当の一覧と比べて、違えば利用者の一覧を差し替える
+    entry.started = connect(entry.item, { key: entry.key, name: entry.item.name, resolved: entry.resolved, cached: entry.snapshot ?? catalogOf(entry.key, entry.sharedKey), held: entry.held,
       onClient: (client, transport) => { entry.client = client; entry.transport = transport; } }).then(result => {
       entry.result = result;
       // standby の行を持つ全利用者へ、起きた（または失敗した）ことを知らせる
@@ -113,22 +158,39 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
       entry.refresh = async () => {
         if (entry.refreshing) return entry.refreshing;
         entry.refreshing = result.list().then(async snapshot => {
-          if (entries.get(entry.key) === entry) remember(entry.key, entry.id, snapshot);
+          if (entries.get(entry.key) === entry) {
+            // result.cached: 写しで起こしたプロセスの、最初の一覧
+            if (result.cached && !entry.held) share(entry, snapshot, result.version);
+            remember(entry.key, entry.id, snapshot);
+          }
           const changed = hash([result.tools, result.caps]) !== hash([snapshot.tools, snapshot.caps]);
           Object.assign(result, snapshot, { cached: false });
           entry.stale = false;
           if (changed) await Promise.allSettled([...entry.users].map(b => b.refresh?.()));
           return snapshot;
-        }).catch(e => { if (entries.get(entry.key) === entry) forget(entry.key); entry.stale = true; throw e; }).finally(() => { entry.refreshing = null; });
+        }).catch(e => {
+          if (entries.get(entry.key) === entry) {
+            forget(entry.key);
+            if (entry.sharedKey && borrowable(snapshotGet(entry.sharedKey))) forget(entry.sharedKey);
+          }
+          entry.stale = true; throw e;
+        }).finally(() => { entry.refreshing = null; });
         return entry.refreshing;
       };
-      if (entries.get(entry.key) === entry) remember(entry.key, entry.id, { tools: result.tools, caps: result.caps });
+      // 写しで起こした分は、ここでは覚えない（借りた一覧を、このフォルダーの一覧として残さない）
+      if (entries.get(entry.key) === entry && !result.cached) {
+        if (!entry.held) share(entry, result, result.version);
+        remember(entry.key, entry.id, { tools: result.tools, caps: result.caps });
+      }
       return result;
     });
     return entry.started;
   }
   /** 一覧の写し（遅延起動の判定。永続化されたものだけ＝プロセスをまたいで残る写し。無ければ従来どおり接続して覚える） */
-  const snapshotFor = key => snapshots?.get(key);
+  const snapshotFor = (item, config) => {
+    const sharedKey = sharedKeyFor(item, config);
+    return snapshots?.get(keyFor(item, config)) ?? (sharedKey ? borrowable(snapshots?.get(sharedKey)) : undefined);
+  };
   async function acquire(item, resolved, user, restarted, { lazy = false, heldFor = null } = {}) {
     if (disposed) throw new Error(t('context.bridge.aborted'));
     const key = keyFor(item, resolved.config);
@@ -141,9 +203,9 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     const reused = !!entry;
     if (!entry) {
       // 前のサーバーが保持役に残した子。あれば起こさずにそれへ付く（standby にもしない）
-      const held = heldFor?.(key) ?? null;
-      entry = { key, id: item.id, cwd: user.runtime.policy.cwd, users: new Set(), retired: false, item, resolved, held,
-        standby: !held && lazy && !!snapshotFor(key), snapshot: lazy ? snapshotGet(key) : undefined };
+      const held = heldFor?.(key) ?? null, sharedKey = sharedKeyFor(item, resolved.config);
+      entry = { key, sharedKey, id: item.id, cwd: user.runtime.policy.cwd, users: new Set(), retired: false, item, resolved, held,
+        standby: !held && lazy && !!snapshotFor(item, resolved.config), snapshot: lazy ? catalogOf(key, sharedKey) : undefined };
       entries.set(key, entry); all.add(entry);
       if (!entry.standby) start(entry);
     } else if (entry.standby && !lazy) start(entry);   // standby のまま残っている entry を起こす（呼び出し駆動・一覧を持たない再接続）
@@ -205,13 +267,9 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     for (const entry of all) if (match(entry)) closing.push(close(entry));
     return Promise.allSettled(closing).then(() => closing.length);
   }
+  /** この場所の設定から外れた接続を畳む。一覧の写しは消さない（他のフォルダーの会話の行と見分けられないため） */
   function prune(keys, cwd) {
     for (const entry of entries.values()) if (entry.cwd === cwd && !keys.has(entry.key)) retire(entry);
-    for (const key of cache.keys()) {
-      // 定義変更は同じ id の旧キャッシュも消す。別の場所の登録は上限で回収する。
-      if ([...keys].some(k => k.split(':')[0] === key.split(':')[0]) && !keys.has(key)) forget(key);
-    }
-    snapshots?.prune(new Set([...keys].map(k => k.split(':')[0])), keys);
   }
   function dispose() {
     disposed = true;

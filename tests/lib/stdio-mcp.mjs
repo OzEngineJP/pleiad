@@ -11,13 +11,17 @@ const child = process.env.MCP_TEST_CHILD_PID ? spawn(process.execPath, [process.
 }) : null;
 if (child) process.once('SIGTERM', () => { child.kill(); process.exit(0); });
 const input = readline.createInterface({ input: process.stdin });
+// 作業フォルダーの mcp-fixture.json（{ version, tools: [名前] }）で、フォルダーによって版と一覧が変わる MCP になる
+const folder = () => { try { return JSON.parse(fs.readFileSync('mcp-fixture.json', 'utf8')); } catch { return {}; } };
+const toolNamed = name => ({ name, description: `${name} fixture`, inputSchema: { type: 'object', properties: {} } });
 for await (const line of input) {
   const req = JSON.parse(line);
   if (!Object.hasOwn(req, 'id')) continue;
-  if (process.env.MCP_TEST_LOG) fs.appendFileSync(process.env.MCP_TEST_LOG, JSON.stringify({ pid: process.pid, method: req.method }) + '\n');
+  if (process.env.MCP_TEST_LOG) fs.appendFileSync(process.env.MCP_TEST_LOG, JSON.stringify({ pid: process.pid, method: req.method, cwd: process.cwd() }) + '\n');
   if (req.method === 'initialize' && process.env.MCP_TEST_WAIT_INITIALIZE) await new Promise(() => {});
-  const result = req.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
-    : req.method === 'tools/list' ? { tools: [{ name: 'echo', description: 'Echo fixture', inputSchema: { type: 'object', properties: {} } }] }
+  if (req.method === 'initialize' && process.env.MCP_TEST_INIT_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.MCP_TEST_INIT_DELAY_MS))); // wait: 起動の遅い MCP の再現
+  const result = req.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: folder().version ?? '1' } }
+    : req.method === 'tools/list' ? { tools: [{ name: 'echo', description: 'Echo fixture', inputSchema: { type: 'object', properties: {} } }, ...(folder().tools ?? []).map(toolNamed)] }
     : req.method === 'tools/call' ? { content: [{ type: 'text', text: process.env.MCP_TEST_VALUE || 'stdio-result' }] }
     : {};
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result }) + '\n');

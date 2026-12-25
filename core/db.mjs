@@ -993,16 +993,6 @@ export function mcpToolCacheTable(db, { limit = 128 } = {}) {
       prepared(db, 'DELETE FROM mcp_tool_cache WHERE key NOT IN (SELECT key FROM mcp_tool_cache ORDER BY updated_at DESC, key DESC LIMIT ?)').run(limit);
     },
     delete(key) { prepared(db, 'DELETE FROM mcp_tool_cache WHERE key = ?').run(key); },
-    /** keys に無い serverIds の分を消す（定義の変更で別キーになった古い行）。消した件数を返す */
-    prune(serverIds, keys) {
-      let n = 0;
-      for (const id of serverIds) {
-        for (const row of prepared(db, 'SELECT key FROM mcp_tool_cache WHERE server_id = ?').iterate(id)) {
-          if (!keys.has(row.key)) n += Number(prepared(db, 'DELETE FROM mcp_tool_cache WHERE key = ?').run(row.key).changes);
-        }
-      }
-      return n;
-    },
     count() { return Number(prepared(db, 'SELECT COUNT(*) AS n FROM mcp_tool_cache').get().n); },
   };
 }
