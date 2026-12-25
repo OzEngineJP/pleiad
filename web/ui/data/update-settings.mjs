@@ -42,9 +42,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
   const deferred = new Set();
   let shownNotice;
   let rowsTargets = [];
-  let rowsOpen = false;
   let rowsDisplayed = [];
-  let rowsPending = null;
   const rowsWritten = new Set();
   const rowsDismissed = new Set();
   const rowsKindOf = targets => (targets.includes('relay') ? (targets.length > 1 ? 'Both' : 'Relay') : 'Plus');
@@ -88,12 +86,12 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
     // i18n-dynamic: rowsPrivacy.text
     const rowsFresh = rowsTargets.filter(destination => !rowsDismissed.has(destination));
-    if (!rowsOpen && !show && !visible && rowsFresh.length) rowsOpen = true;
-    if (rowsOpen) {
+    if (!rowsDisplayed.length && !show && !visible && rowsFresh.length) rowsDisplayed = [...rowsFresh];
+    else if (rowsDisplayed.length) {
       const additions = rowsFresh.filter(destination => !rowsDisplayed.includes(destination));
       if (additions.length) rowsDisplayed = [...rowsDisplayed, ...additions];
     }
-    rowsPending = rowsOpen && rowsDisplayed.length
+    const rowsPending = rowsDisplayed.length
       ? { targets: [...rowsDisplayed], kind: rowsKindOf(rowsDisplayed) }
       : null;
     presentNotices({
@@ -107,9 +105,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       onRowsLink: () => rowsPrivacy.openLink(t('rowsPrivacy.url')),
       onRowsDismiss: () => {
         for (const destination of rowsPending?.targets ?? []) rowsDismissed.add(destination);
-        rowsOpen = false;
         rowsDisplayed = [];
-        rowsPending = null;
         publish();
       },
       onRowsShown: () => {

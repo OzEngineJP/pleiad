@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { createRelay, openRows } from '../../relay/server.mjs';
-import { startRig, makeRoot, openPage, waitUntil } from '../lib/child-modal-rig.mjs';
+import { startRig, makeRoot, waitUntil } from '../lib/child-modal-rig.mjs';
 
 const shots = process.env.ROWS_NOTICE_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -23,9 +23,31 @@ const visible = () => page.evaluate(() => {
   return Boolean(node && !node.hidden && Number(getComputedStyle(node).opacity) > 0.9);
 });
 try {
-  await rig.client.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'rows-browser' });
+  const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const channel = await invoke('channels.create', { name: 'rows-notice' });
   await makeRoot(rig, 'echo:行の案内の会話');
-  await openPage(rig);
+  await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id), { waitUntil: 'load' });
+  await page.waitForSelector('#channelsView', { timeout: 30_000 });
+  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await rig.client.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'rows-browser' });
+  const destinations = async () => (await rig.client.cmd('remoteStatus')).rowsNotice?.destinations ?? [];
+  const coveredWrite = async label => {
+    await waitUntil(async () => await page.evaluate(() => !document.getElementById('rowsPrivacyNotice')?.hidden), `${label}: 案内の要素`);
+    await page.waitForTimeout(400);
+    assert.equal((await destinations()).includes('relay'), true, `${label}: 覆われている間は rowsNoticeShown を書かない`);
+  };
+  await waitUntil(async () => (await destinations()).includes('relay'), '中継の案内の対象');
+  await coveredWrite('チャンネル');
+  await page.locator('#settings').click();
+  await page.waitForSelector('#backToChat', { timeout: 10_000 });
+  await coveredWrite('設定');
+  await page.locator('#backToChat').click();
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(rig.url, { waitUntil: 'load' });
+  await page.waitForSelector('#prompt', { timeout: 30_000 });
+  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await waitUntil(async () => !(await destinations()).includes('relay'), 'チャットへ戻って見えたら rowsNoticeShown を書く', 15_000, 100);
   await waitUntil(visible, 'プライバシー案内が出る', 15_000, 100);
   const noticeText = await page.locator('#rowsPrivacyNoticeText').textContent();
   assert.match(noticeText, /自分の中継サーバー/);

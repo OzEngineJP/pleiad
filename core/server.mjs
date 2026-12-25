@@ -1449,7 +1449,7 @@ async function syncRowSenders(status) {
       relayRowsProbe.storage = null;
     }
     if (relayRowsProbe.storage === true) needed.push('relay');
-    else if (!relayRowsProbe.promise) {
+    else if (relayRowsProbe.storage === null && !relayRowsProbe.promise) {
       relayRowsProbe.promise = probeRelayRowsStorage().then(async storage => {
         try {
           if (storage !== null) {
