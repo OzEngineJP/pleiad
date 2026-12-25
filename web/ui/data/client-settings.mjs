@@ -169,7 +169,7 @@ export function createClientSettings(dependencies) {
     if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
       // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
       if (ev.type === 'remotePairing' && ev.phase === 'request' && runtime.osActions === true) completionNotifications.deviceWaiting(ev.request);
-      dependencies.updatesUi?.setRowsNotice(ev.status?.rowsNotice?.destinations ?? []);
+      if (ev.type === 'remoteStatus') dependencies.updatesUi?.setRowsNotice(ev.status?.rowsNotice?.destinations ?? []);
       remoteSettings.event(ev); return true;
     }
     // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
@@ -192,8 +192,13 @@ export function createClientSettings(dependencies) {
     return false;
   }
 
+  function refreshRowsNotice() {
+    void settingsOperations.remoteStatus().then(status => dependencies.updatesUi?.setRowsNotice(status?.rowsNotice?.destinations ?? [])).catch(() => {});
+  }
+
   function reconnectSettings() {
     // 開く前から承認待ちがあれば、ここでダイアログに出す
+    refreshRowsNotice();
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
     // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
@@ -231,7 +236,7 @@ export function createClientSettings(dependencies) {
         $('settings').title = available ? t('updates.settingsHasUpdate') : t('app.settings');
       },
       focusSettings: () => $('settings').focus(),
-      presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),
+      presentNotices: createUpdateNoticesPresentation($('updateNoticesHost'), $('rowsPrivacyHost')),
       rowsPrivacy: {
         openLink: url => openExternalLink(url),
         shown: destinations => { settingsOperations.setPreference('rowsNoticeShown', destinations).catch(() => {}); },
@@ -241,7 +246,7 @@ export function createClientSettings(dependencies) {
     });
     // 作る前に届いた running の分（同じ中身の放送は送り直されない。web/work-status.mjs の applyRunning が以後を置く）
     dependencies.updatesUi.setRunningTurns(state.work?.turns ?? []);
-    void settingsOperations.remoteStatus().then(status => dependencies.updatesUi.setRowsNotice(status?.rowsNotice?.destinations ?? [])).catch(() => {});
+    refreshRowsNotice();
     return { settingsConnection, deviceSettings, autoCompactionSettings };
   }
 

@@ -211,7 +211,6 @@ export const settings = [
   defineSetting({ key: 'rowsNoticeShown', agentHidden: true, sync: false, summary: S('rowsNoticeShown'), risk: 'write', riskReason: `Only records that the privacy notice for row syncing was shown; it does not expose conversation contents. ${WRITE_ABOUT}`,
     schema: z.array(z.string().min(1).max(200)), default: [], read: fromPrefs('rowsNoticeShown'),
     normalize: (ctx, v) => {
-      if (ctx.actorUid) throw invalid(ctx, 'rowsNoticeShown: owner only');
       if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x || x.length > 200)) throw invalid(ctx, 'rowsNoticeShown: string[]');
       return { after: [...new Set(v)] };
     },

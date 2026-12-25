@@ -27,7 +27,7 @@ import { fmt, t } from '../../i18n.mjs';
  * focusSettings: () => void,
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
  * openConversation?: (sessionId: string) => void,
- * rowsPrivacy?: { openLink: (url: string) => void, shown: (destinations: string[]) => void },
+ * rowsPrivacy: { openLink: (url: string) => void, shown: (destinations: string[]) => void },
  * }} options
  */
 export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', fullReleaseInfoUrl, open, lock, hasUpdate, focusSettings, presentNotices, openConversation, rowsPrivacy }) {
@@ -42,7 +42,13 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
   const deferred = new Set();
   let shownNotice;
   let rowsTargets = [];
-  let rowsHidden = false;
+  let rowsOpen = false;
+  let rowsDisplayed = [];
+  let rowsPending = null;
+  const rowsWritten = new Set();
+  const rowsDismissed = new Set();
+  const rowsKindOf = targets => (targets.includes('relay') ? (targets.length > 1 ? 'Both' : 'Relay') : 'Plus');
+  const sameRows = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
   let pageOpen = false;
   let disposed = false;
   let eventVersion = 0;
@@ -81,19 +87,38 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     const text = progressing ? `Pleiad ${state.target} · ${stage}`
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
     // i18n-dynamic: rowsPrivacy.text
-    const rowsVisible = !show && !visible && rowsTargets.length > 0 && !rowsHidden;
-    const rowsKind = rowsTargets.includes('relay') ? (rowsTargets.length > 1 ? 'Both' : 'Relay') : 'Plus';
+    const rowsFresh = rowsTargets.filter(destination => !rowsDismissed.has(destination));
+    if (!rowsOpen && !show && !visible && rowsFresh.length) rowsOpen = true;
+    if (rowsOpen) {
+      const additions = rowsFresh.filter(destination => !rowsDisplayed.includes(destination));
+      if (additions.length) rowsDisplayed = [...rowsDisplayed, ...additions];
+    }
+    rowsPending = rowsOpen && rowsDisplayed.length
+      ? { targets: [...rowsDisplayed], kind: rowsKindOf(rowsDisplayed) }
+      : null;
     presentNotices({
       notice: { visible: show, text: t('updates.updated', { version: state.version }), notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
-      rows: { visible: rowsVisible, text: t(`rowsPrivacy.text${rowsKind}`), linkLabel: t('rowsPrivacy.link'), dismissLabel: t('rowsPrivacy.dismiss') },
+      rows: { visible: Boolean(rowsPending), text: t(`rowsPrivacy.text${rowsPending?.kind ?? 'Plus'}`), linkLabel: t('rowsPrivacy.link'), dismissLabel: t('rowsPrivacy.dismiss') },
       prompt: { visible: Boolean(visible), text, stage: progressing ? stage : t('app.update.progress'),
         progress: downloading && !applying ? progress : null, progressing, applying,
         stops: progressing ? '' : updateStopsLabel(stops),
         viewLabel: t('app.update.view'), laterLabel: t('app.update.later') },
       onNotes, onDismiss: () => action('dismiss'), onView, onLater,
-      onRowsLink: () => rowsPrivacy?.openLink(t('rowsPrivacy.url')),
-      onRowsDismiss: () => { rowsHidden = true; publish(); },
-      onRowsShown: () => { if (rowsTargets.length) rowsPrivacy?.shown?.([...rowsTargets]); },
+      onRowsLink: () => rowsPrivacy.openLink(t('rowsPrivacy.url')),
+      onRowsDismiss: () => {
+        for (const destination of rowsPending?.targets ?? []) rowsDismissed.add(destination);
+        rowsOpen = false;
+        rowsDisplayed = [];
+        rowsPending = null;
+        publish();
+      },
+      onRowsShown: () => {
+        if (!rowsPending) return;
+        const unwritten = rowsPending.targets.filter(destination => !rowsWritten.has(destination));
+        if (!unwritten.length) return;
+        for (const destination of unwritten) rowsWritten.add(destination);
+        rowsPrivacy.shown(unwritten);
+      },
     });
   }
   /** @param {State} state */
@@ -171,8 +196,9 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     /** プライバシー改定の案内が要る行き先（remoteStatus.rowsNotice.destinations）。空なら出さない @param {string[]} destinations */
     setRowsNotice(destinations) {
       const next = [...new Set((Array.isArray(destinations) ? destinations : []).filter(x => typeof x === 'string' && x))];
-      if (next.join(' ') === rowsTargets.join(' ')) return;
-      rowsTargets = next; rowsHidden = false; publish();
+      if (sameRows(next, rowsTargets)) return;
+      rowsTargets = next;
+      publish();
     },
     /** running のターン（core/server.mjs の runningWork の turns）を受け、今更新すると引き継げない会話の数を置く（web/work-status.mjs の applyRunning が呼ぶ） @param {object[]} turns */
     setRunningTurns(turns, serverStops = null) {

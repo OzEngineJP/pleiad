@@ -178,7 +178,7 @@ test('the distribution channel is a pair of buttons that sends only the channel'
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) })));
   const base = { phase: 'current', enabled: true, version: '1.0.0', channel: 'stable' };
   const update = vi.fn(async (name: string, value?: unknown) => name === 'preferences' ? { ...base, channel: (value as { channel: string }).channel } : base);
-  const source = createUpdateSettings({ desktop: { update }, open: vi.fn(), hasUpdate: vi.fn(), lock: vi.fn(), presentNotices: vi.fn(), focusSettings: vi.fn() });
+  const source = createUpdateSettings({ desktop: { update }, open: vi.fn(), hasUpdate: vi.fn(), lock: vi.fn(), presentNotices: vi.fn(), focusSettings: vi.fn(), rowsPrivacy: { openLink: vi.fn(), shown: vi.fn() } });
   render(<UpdateSettings source={source} t={translate} />);
   const stable = await screen.findByRole('button', { name: '正式版' });
   expect(stable.getAttribute('aria-pressed')).toBe('true');

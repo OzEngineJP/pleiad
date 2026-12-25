@@ -1450,11 +1450,15 @@ async function syncRowSenders(status) {
     }
     if (relayRowsProbe.storage === true) needed.push('relay');
     else if (!relayRowsProbe.promise) {
-      relayRowsProbe.promise = probeRelayRowsStorage().then(storage => {
-        relayRowsProbe.promise = null;
-        if (storage !== null) relayRowsProbe.storage = storage;
-        if (storage === true && !rowsNoticeDestinations.includes('relay')) rowsNoticeDestinations = [...rowsNoticeDestinations, 'relay'];
-        if (storage !== null) publishRowsNoticeStatus();
+      relayRowsProbe.promise = probeRelayRowsStorage().then(async storage => {
+        try {
+          if (storage !== null) {
+            relayRowsProbe.storage = storage;
+            await remote.status().then(syncRowSenders).catch(() => {});
+          }
+        } finally {
+          relayRowsProbe.promise = null;
+        }
       }).catch(() => { relayRowsProbe.promise = null; });
     }
   }

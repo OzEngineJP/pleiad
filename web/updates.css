@@ -68,7 +68,8 @@
 #settings.has-update { position: relative; }
 #settings.has-update::after { content: '•'; position: absolute; top: -4px; right: 0; color: var(--ink); }
 .update-notice { position: relative; padding: 12px; background: var(--surface-2); border-radius: 14px; font-size: 12px; }
-#updateNotice > #updateNoticeText { padding-right: var(--hit); }
+#updateNotice > #updateNoticeText, #rowsPrivacyNotice > #rowsPrivacyNoticeText { padding-right: var(--hit); }
+#rowsPrivacyNotice { margin: 0 6px 10px; }
 .update-notice span { display: block; overflow-wrap: anywhere; }
 .update-notice .btn { margin-top: 8px; }
 .update-notice .sub { color: var(--ink-weak); font-size: 11px; margin-top: 2px; }

@@ -781,7 +781,11 @@ export default async function (t) {
       t.ok('ops: メンバーが自分のワークスペースの会話を名指すなら通る', !(memberOk instanceof Error), String(memberOk?.code));
       let memberHostSetting = null;
       try { await narrowFor(member, true)({ by: 'human', via: 'ui' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { memberHostSetting = e; }
-      t.ok('ops B1(b): createFixedScopeNarrow でも nonOwner の PC 全体設定変更は HOST_OWNER_ONLY', memberHostSetting?.code === 'HOST_OWNER_ONLY', String(memberHostSetting?.code));
+      let memberRowsNoticeSetting = null;
+      try { await narrowFor(member, true)({ by: 'human', via: 'ui' }, { key: 'rowsNoticeShown', value: ['relay'] }, { id: 'settings.set', risk: 'write' }); } catch (e) { memberRowsNoticeSetting = e; }
+      t.ok('ops B1(b): createFixedScopeNarrow でも nonOwner の PC 全体設定変更は HOST_OWNER_ONLY（rowsNoticeShown も同じ関所）',
+        memberHostSetting?.code === 'HOST_OWNER_ONLY' && memberRowsNoticeSetting?.code === 'HOST_OWNER_ONLY',
+        JSON.stringify({ host: memberHostSetting?.code, rowsNotice: memberRowsNoticeSetting?.code }));
       const agentNarrow = createOpsNarrow({
         workspaceOfActor: async () => TENANT, access: accessOf, sessionsFor: () => ({}), appFor: () => ({}),
         isNonOwner: async a => a.sessionId === 'in-t', locale: 'ja',
@@ -1014,6 +1018,10 @@ export default async function (t) {
       t.ok('通知の件数: オーナー・印の無い接続・ほかの知らせはそのまま',
         eventForScope(counts, { owner: true }, { countsFor }) === counts && eventForScope(counts, {}) === counts && eventForScope(counts, undefined) === counts
         && eventForScope({ type: 'sessionsChanged' }, { owner: false }).type === 'sessionsChanged');
+      const rowsStatus = { type: 'remoteStatus', status: { rowsNotice: { destinations: ['relay', UID] } } };
+      const memberRowsStatus = eventForScope(rowsStatus, { owner: false, uid: 'mem' });
+      t.ok('一覧の行の案内の行き先は、メンバーの remoteStatus イベントへ届かない（オーナーはそのまま）',
+        memberRowsStatus.status.rowsNotice.destinations.length === 0 && eventForScope(rowsStatus, { owner: true }) === rowsStatus);
     }
 
     // (e) HTTP の資源: 会話の範囲で出せるのは会話に結んだ口だけ（/file-preview・/computer-shot などは出さない）
@@ -1595,6 +1603,14 @@ async function runServerIntegration(t) {
     otherWs = await otherConn.openAppWs();
     t.ok('異なる組織のメンバーはどちらも会話専用で接続する',
       [memWs, otherWs].every(client => client.ready.browserAccess === 'conversation'));
+    const refuses = async (p) => { try { await p; return null; } catch (e) { return e.code || e.message; } };
+    const ownerRowsNotice = await admin.cmd('remoteStatus');
+    const memberRowsStatus = await refuses(memWs.cmd('remoteStatus'));
+    t.ok('一覧の行の案内: Plus の行き先はオーナーの remoteStatus に出て、メンバーは remoteStatus を読めない',
+      ownerRowsNotice.rowsNotice?.destinations?.includes(UID) === true && memberRowsStatus === 'SESSION_NOT_FOUND',
+      JSON.stringify({ owner: ownerRowsNotice.rowsNotice, member: memberRowsStatus }));
+    t.ok('一覧の行の案内: メンバーの接続からは rowsNoticeShown を書けない',
+      (await refuses(memWs.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: ['relay'] } }))) === 'SESSION_NOT_FOUND');
     const proof = plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId });
     t.ok('接続中の認証更新は同じ組織の本人に限る', await memConn.refreshProof(proof) && !(await otherConn.refreshProof(proof)));
     t.ok('認証更新の GET は転送せず拒否する', (await memConn.get(ACTOR_PROOF_PATH)).reset === RESET_CODE.FORBIDDEN);
@@ -1605,7 +1621,6 @@ async function runServerIntegration(t) {
     const sOrg = await newOrgSession(memWs);
 
     // ---- 7.1) 実サーバーの WS・HTTP 関所（メンバーは他組織・個人を断られ、オーナーは通る）
-    const refuses = async (p) => { try { await p; return null; } catch (e) { return e.code || e.message; } };
     t.ok('統合 関所: メンバーが別組織・個人の会話を loadSession すると SESSION_NOT_FOUND',
       (await refuses(memWs.cmd('loadSession', { sessionId: sOther }))) === 'SESSION_NOT_FOUND'
       && (await refuses(memWs.cmd('loadSession', { sessionId: sPersonal }))) === 'SESSION_NOT_FOUND');
