@@ -36,7 +36,7 @@ export default async function (t) {
 
     host.invoke = async (op, args) => (op === 'channels.read' && args.threadId === 'R' ? { posts } : base(op, args));
     t.ok('流れの投稿へのリンクは、その投稿へ送るだけ', await feed.revealPost('P', () => true) === null);
-    t.ok('スレッドの中の投稿へのリンクは、そのスレッドの id を返す', await feed.revealPost('R', () => true) === 'P');
+    t.ok('スレッドの中の投稿へのリンクは、そのスレッドの id を返す', (await feed.revealPost('R', () => true))?.threadId === 'P');
     t.ok('どこにも無い投稿は何も開かない', await feed.revealPost('gone', () => true) === null);
     t.ok('待つ間に別の場所へ移ったら開かない', await feed.revealPost('R', () => false) === null);
     t.ok('使用量・次の操作の読み込みを、流れからは行わない', !calls.some(({ op, args }) => op === 'channels.nextActions' && !args.threadId));

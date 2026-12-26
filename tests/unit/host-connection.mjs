@@ -4,7 +4,6 @@
 //   - 手元・土台のクラウド・ほかの PC・口を張れないホストの 4 通りの口の状態と request
 import { classifyHostState, failureOf, createHostConnections, HOST_STATES, HOST_READY } from '../../web/host-connection.mjs';
 import { HOST_STATE_WORDS, hostStateOf, isHostState } from '../../core/protocol.mjs';
-import { HOST_STATES as MERGE_STATES } from '../../web/host-scoped-merge.mjs';
 import { HOST_STATES as SEARCH_STATES } from '../../web/session-search-merge.mjs';
 
 export const name = 'host-connection';
@@ -52,7 +51,7 @@ export default async function (t) {
     t.ok('知らない名前は error', classifyHostState('plus', 'weird') === 'error' && classifyHostState('nope', 'ready') === 'error');
     t.ok('Object のもとの名前（toString など）を状態にしない', classifyHostState('plus', 'toString') === 'error' && classifyHostState('plus', '__proto__') === 'error');
     t.ok('8 分類は 8 つ', HOST_STATES.length === 8 && new Set(HOST_STATES).size === 8);
-    t.ok('一覧・検索の 8 分類は、口の 8 分類と同じ定義（3 か所に書き写さない）', MERGE_STATES === HOST_STATES && SEARCH_STATES === HOST_STATES);
+    t.ok('検索の 8 分類は、口の 8 分類と同じ定義（書き写さない）', SEARCH_STATES === HOST_STATES);
     // HostState（core/protocol.mjs）は 1 つ。画面の語は全部これに写り、ready と HostState の語以外は返らない
     t.ok('HostState は 6 語', HOST_STATE_WORDS.length === 6 && new Set(HOST_STATE_WORDS).size === 6 && HOST_STATE_WORDS.every(isHostState));
     t.ok('画面の 8 分類と ready は、全部 HostState に写る', [HOST_READY, ...HOST_STATES].every((w) => isHostState(hostStateOf(w))));
