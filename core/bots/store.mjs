@@ -204,8 +204,10 @@ export async function readOldBots(dataDir, { readText = (file) => fs.readFile(fi
 const RUN_FIELDS = ['backend', 'model', 'effort', 'mode'];
 const SETTING_FIELDS = [...RUN_FIELDS, 'routing', 'account', 'endpoint'];
 const SHARED_FIELDS = ['name', 'icon', 'color', 'persona', 'sendToOthers', 'pulse', 'memory', 'createdAt', 'updatedAt'];
-// name は、消した後の片付けで会話に残す名前（deletionPending と一緒に入れる）
-const HOST_FIELDS = ['iconImage', 'deletionPending', 'name', 'dmCreatorUid'];
+// name と workspaceId は、消した後の片付けが使う、会話に残す名前とあった場所（deletionPending と一緒に入れる）
+const HOST_FIELDS = ['iconImage', 'deletionPending', 'name', 'workspaceId', 'dmCreatorUid'];
+/** 消すのをやめた時に setLocal へ渡す物 */
+export const NOT_REMOVING = Object.freeze({ deletionPending: false, name: '', workspaceId: '' });
 const pick = (from, keys) => Object.fromEntries(keys.filter((key) => from[key] !== undefined).map((key) => [key, from[key]]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const localFieldsOf = (fields) => Object.fromEntries(Object.entries(pick(fields, HOST_FIELDS)).filter(([, value]) => value));
@@ -384,6 +386,8 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
           ...mirror.list('bot_host').filter(({ data }) => data.hostId === from).flatMap(({ id, data }) => [
             mirror.change('bot_host', id, null), mirror.change('bot_host', botHostId(data.botId, ownId), { ...data, hostId: ownId }),
           ]),
+          ...mirror.list('todo').filter(({ data }) => data.external?.followUp?.threadHostId === from).map(({ id, data }) =>
+            mirror.change('todo', id, { ...data, external: { ...data.external, followUp: { ...data.external.followUp, threadHostId: ownId } } })),
         ]);
       }
       await changeLocal(() => { hostId = ownId; });

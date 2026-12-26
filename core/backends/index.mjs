@@ -174,6 +174,17 @@ export function sessionBackend(id) {
   return enabled.get(id) ?? (backendAllowed(id) ? retired.get(id) : null) ?? null;
 }
 
+/**
+ * 承認モードの表 { id, modes } だけを引く。無効にしたエージェントのものも引ける（bot に保存したモードの強さを、次の候補のモードへ写すのに要る）。
+ * 無効のものは、要る時に初めて読み込む。この版で使えないもの・読み込めないものは null。
+ */
+export async function modeSource(id) {
+  const known = sessionBackend(id);
+  if (known || !Object.hasOwn(KNOWN, id) || !backendAllowed(id)) return known;
+  const mod = await import(KNOWN[id]).catch(() => null);
+  return mod ? { id, modes: () => mod.backend.modes() } : null;
+}
+
 /** 有効なバックエンドを、PLEIAD_BACKENDS に書かれた順で返す。 */
 export function listBackends() {
   return [...enabled.values()];

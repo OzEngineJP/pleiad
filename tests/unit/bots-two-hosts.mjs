@@ -32,7 +32,7 @@ export default async function (t) {
     const places = await testPlaces({ store });
     const sessions = {}, events = [], runs = [], timers = new Set(), cleaned = [];
     const host = {
-      getBackend: (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
+      getBackend: (name_) => BACKENDS[name_] ?? null, modeSource: async (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
       resolveModel: async (_s, model) => model ?? '', resolveEffort: async (_s, effort) => effort ?? '',
       accountPeople: () => people, accountList: async () => people.filter((p) => p.account).map((p) => ({ id: p.account, name: p.account, ready: true })),
       accountBackend: async (base, account) => { if (!people.some((p) => p.account === account)) throw Object.assign(new Error('no account'), { code: 'NO_ACCOUNT' }); return base; },
@@ -51,7 +51,7 @@ export default async function (t) {
     const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'channel' }), workspaceOf: async () => null };
     const routines = createRoutineService({ dataDir, places, hostId, channels, bots, dispatch: {}, host, emit: (e) => events.push(e), clock });
     Object.assign(routines.runner, { run: async (r, { source }) => { runs.push(`${id}:${r.name}:${source}`); return { postId: 'p', runId: 'r', state: 'done' }; }, restoreRun: async () => {}, settleLost: async () => {} });
-    places.onChange((_ws, marks) => { bots.placeChanged(marks); routines.placeChanged(marks); });
+    places.onChange((ws, marks) => { bots.placeChanged(ws, marks); routines.placeChanged(marks); });
     services.push(routines);
     return { id, places, bots, routines, sessions, events, runs, cleaned, host,
       start: async () => { await bots.start(); await routines.start(); await bots.finishRemovals(); await settle(); },
@@ -200,6 +200,47 @@ export default async function (t) {
       && left.get('channel', 'dm_bot_1').data.archivedAt && left.get('channel', 'channel_1').data.members.join() === 'bot_2' && left.get('routine', 'routine_1').data.paused, seen.join(' | '));
     t.ok('別のホストで消した bot の会話も、閲覧用になり片付く', b.sessions[thread.sessionId].bot === null && b.sessions[thread.sessionId].deletedBot?.name === 'Owl' && b.cleaned.some((bot) => bot.id === 'bot_1')
       && b.events.some((e) => e.type === 'botsChanged' && e.removed === 'bot_1'));
+
+    // ---- 消す・直す途中で、保存先を替える
+    const home = memoryStore();
+    const x = await openHost('x', home), y = await openHost('y', home);
+    await x.start(); await y.start();
+    const mirror = x.places.of(null);
+    const talk = async (botName) => {
+      const bot = await x.bots.create({ name: botName, backend: 'claude', mode: 'full' }, HUMAN);
+      return { id: bot.id, ...await x.bots.createSession({ botId: bot.id, channel, threadId: 'p', kind: 'thread' }) };
+    };
+    const kept = (made) => x.sessions[made.sessionId].bot?.botId === made.id && !x.sessions[made.sessionId].deletedBot && !x.cleaned.some((bot) => bot.id === made.id);
+    const goHome = async () => { await mirror.switchTo('home', home); await settle(); };
+    const edited = await talk('Edited');
+    const edit = x.bots.update({ botId: edited.id, persona: 'new' }, HUMAN);
+    await mirror.switchTo('next', memoryStore());
+    await Promise.allSettled([edit]); await settle();
+    t.ok('直した直後に保存先を替えても、前の保存先の bot の会話と専用の物を片付けない', kept(edited) && !await x.bots.get({ botId: edited.id }));
+    await goHome();
+    await y.bots.update({ botId: edited.id, icon: '🦉' }, HUMAN);
+    await mirror.switchTo('next', memoryStore()); await settle();
+    t.ok('ほかのホストが直した直後でも同じ', kept(edited));
+    await goHome();
+    t.ok('戻すと、また見えて使える', (await x.bots.get({ botId: edited.id })).icon === '🦉' && (await x.bots.get({ botId: edited.id })).persona === 'new');
+
+    x.host.refuseBotRemoval = () => mirror.switchTo('next', memoryStore());
+    const failed = await code(() => x.bots.remove({ botId: edited.id }, HUMAN));
+    x.host.refuseBotRemoval = null;
+    await settle();
+    await x.bots.finishRemovals();
+    t.ok('消し始めた直後に保存先を替えると、何も片付けずに断る', failed === 'BOT_NOT_FOUND' && kept(edited), failed);
+    await goHome();
+    t.ok('戻すと、消している途中の印も残らない', (await x.bots.get({ botId: edited.id })).deletionPending === undefined && Boolean(await y.bots.get({ botId: edited.id })));
+
+    const removed = await talk('Removed');
+    const { setSessionData } = x.host.store;
+    x.host.store.setSessionData = async (...args) => { x.host.store.setSessionData = setSessionData; await mirror.switchTo('next', memoryStore()); return setSessionData(...args); };
+    await y.bots.remove({ botId: removed.id }, HUMAN); await settle();
+    await x.bots.finishRemovals();
+    t.ok('片付けている間に保存先が替わったら、そこで止める', !x.cleaned.length);
+    await goHome();
+    t.ok('戻すと、ほかのホストで消した bot の続きを片付ける', x.cleaned.map((bot) => bot.id).join() === removed.id && x.sessions[removed.sessionId].deletedBot?.name === 'Removed' && kept(edited), JSON.stringify(x.cleaned));
 
     // ---- つながらない時
     await b.places.cut();

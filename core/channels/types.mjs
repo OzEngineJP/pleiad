@@ -4,12 +4,12 @@
 //
 // 置き場（<data> = AGENT_HOST_DATA）:
 //   正本の置き場（core/place/index.mjs）   チャンネル・DM の定義とスレッドの状態の組、bot・ルーティンの定義
-//   <data>/channels/host.json         オーナーの既読と、最後の投稿の時刻
+//   <data>/channels/host.json         オーナーの既読・最後の投稿の時刻・このホストでの作業フォルダー
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
 //   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
 //   <data>/bots.host.json             組み込みの bot と、bot のこのホストだけの物（顔の画像・消している途中の印）
-//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
+//   <data>/memory/index.sqlite        記憶の索引（作り直せる。記憶と変更履歴の正本は中継側の置き場）
 //   <data>/routines.host.json         ルーティンの最後の実行と、予定の数え始め
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
@@ -24,7 +24,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 /** @typedef {{
  *   id: string, kind: 'channel'|'dm'|'direct', name: string,       // dm は名前 = bot の名前（表示用。正本は bot）
  *   home?: true,                                         // 一時チャット（今の Chats の会話の置き場。1 つだけ。名前は home・画面では「一時チャット」。改名・アーカイブはできない）
- *   purpose: string,
+ *   purpose: string, cwd: string|null,                    // cwd は、このホストでの既定の作業フォルダー（ホストごとに違ってよい。正本には無い）
  *   members: string[],                                    // botId の並び（あなたは常に居る）
  *   memo: string,                                         // 「ここでの決まり」
  *   notify?: boolean,                                     // 完了・失敗・@ の通知を出すか。無い・true = 出す。false = 出さない（承認・質問の待ちと未読の印は残す）
@@ -137,7 +137,8 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印。残っていても読まない
  *   botId: string, kind: 'thread'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
- *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
+ *   memRev: number,                                       // 末尾の差分をどこまで渡したか（bot の記憶の変更履歴の番号）
+ *   memPlace?: string,                                    // memRev を数えたつなぎ先（core/place/index.mjs の key。無ければこの PC）。替わったら核の写しから渡し直す
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
  *   todoVersions?: Record<string,string>,                 // 会話の ToDo を項目ごとに最後に渡した版（差分だけ渡す。圧縮・巻き戻しで空に）
  *   botTodoVersions?: Record<string,string>,              // bot の ToDo（全スレッド共通）を最後に渡した版（同上）

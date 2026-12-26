@@ -136,6 +136,8 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
   const D = isNew ? M.newDraft({ botId: startBot?.id ?? '', channelId: startChannel?.id ?? '' }) : M.fromRoutine(routine);
   let orig = structuredClone(D);          // 保存済み（か開いた時点）の内容。取り消しの確認と、試しに動かす前の保存の要否に使う
   let current = routine;                  // サーバーが持つ今のルーティン（paused・last を出す）
+  // 動かす・webhook の秘密を作るのは、そのルーティンが動くホストだけ（定義はどのホストからでも直せる）
+  const invokeRunner = (op, args) => (current?.hostId ? invokeRoutineHost(host, current.hostId, op, args) : invokeBase(op, args));
   let modeTouched = !isNew;
   let busy = false, tried = false;
   let tempCreated = false, finalized = false;     // 試しのために一時停止で作った下書き
@@ -453,7 +455,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     if (busy) return null;
     setBusy(true);
     try {
-      const result = await invokeBase('routines.rotateSecret', { routineId: D.id });
+      const result = await invokeRunner('routines.rotateSecret', { routineId: D.id });
       return closed ? null : result.secret;
     } finally {
       setBusy(false);
@@ -600,7 +602,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     try {
       const id = await persist({ asTrial: true });
       if (closed) { dropTemp(); return; }   // 作っている間に閉じられた
-      const r = await invokeBase('routines.run', { routineId: id, dryRun: true });
+      const r = await invokeRunner('routines.run', { routineId: id, dryRun: true });
       if (!dlg.isConnected) return;
       const state = typeof r?.state === 'string' ? r.state : 'done';
       const summary = typeof r?.summary === 'string' ? r.summary : typeof r?.text === 'string' ? r.text : '';

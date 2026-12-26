@@ -18,10 +18,12 @@ export default async function (t) {
   let card;
   const calls = [];
   const workspace = createWorkspaceOperations({
+    placeStatus: () => ({ current: { kind: 'plus' } }),
     workspaceOf: async (id) => id === 'own' ? 'personal' : null,
     session: {
       status: async () => ({ signedIn, uid: 'user' }),
       client: { async request(_method, path, { body, headers }) {
+        if (path === '/v1/tenants') return { tenants: [organization, scheduled].map(id => ({ id, kind: 'organization', name: 'Org', role: 'member' })) };
         calls.push({ path, body, headers });
         if (path.endsWith('/grant') && body.workspace === nonMember) throw new PlusError({ status: 403, code: 'forbidden' });
         if (path.endsWith('/grant') && body.workspace === organization && body.op === 'writePage') throw new PlusError({ status: 403, code: 'forbidden' });
@@ -91,7 +93,7 @@ export default async function (t) {
     calls.at(-2).body.workspace === organization && !Object.hasOwn(calls.at(-1).body, 'workspaceId'));
   t.ok('An explicit non-member organization is denied without falling back to personal',
     (await registry.invoke(actor, 'workspace.search', { workspaceId: nonMember }, deps)).code === 'WORKSPACE_FORBIDDEN' &&
-    calls.at(-1).body.workspace === nonMember);
+    !calls.some(call => call.body.workspace === nonMember));
   t.ok('Plus denies an organization write when the member has only view access',
     (await registry.invoke(actor, 'workspace.writePage', { ...input, workspaceId: organization }, deps)).code === 'WORKSPACE_FORBIDDEN');
   // A workspace scheduled for deletion refuses every write, and says so as its own answer (not a conflict to retry)

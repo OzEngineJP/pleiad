@@ -13,6 +13,7 @@ import { createRegistry, defineOp, OpError } from '../../core/ops/registry.mjs';
 import { createShellBridge } from '../../core/shell-bridge.mjs';
 import { createRunner } from '../../core/routines/runner.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'bot-delete-guards';
 export const title = 'bot 削除の競合: 心拍・予約・専用要約・永続受信待ち・発行済み操作接続';
@@ -26,10 +27,10 @@ export default async function(t) {
   const closers = [];
   try {
     const backend = { id: 'fake', modes: () => ({ default: { scope: 'workspace', autonomy: 'ask' } }) };
-    const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
+    const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, modeSource: async () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
     const places = await testPlaces();
     const bots = createBotService({ dataDir: dir, places, hostId: 'h1', channels: { createDm: places.createDm }, host });
-    places.onChange((_workspaceId, marks) => bots.placeChanged(marks));
+    places.onChange(bots.placeChanged);
     await bots.start();
     const make = name => bots.create({ name, backend: 'fake' }, human);
     const pulseBot = await make('Pulse');
@@ -97,19 +98,19 @@ export default async function(t) {
     t.ok('削除後のルーティン発火で新しい会話を取り残さない', rejected && created === 1);
 
     // 生きた記憶・忘れた記憶の両方を取り消し履歴から除き、他 bot の記憶を保持。
-    let memories = createMemoryStore({ dir: path.join(dir, 'memory') });
-    await memories.init();
+    const memoryPlace = await memoryPlaces(['b_deleted', 'b_other']);
+    let memories = createMemoryStore({ dataDir: dir, places: memoryPlace });
     const add = (layer, text) => memories.add({ layer, text, by: human });
     await add('b_deleted', 'private live');
     const forgotten = await add('b_deleted', 'private forgotten');
     await memories.forget({ id: forgotten.entry.id, by: human });
     await add('b_other', 'other');
-    await memories.purgeLayer('b_deleted'); memories.close();
-    memories = createMemoryStore({ dir: path.join(dir, 'memory') });
-    closers.push(() => memories.close()); await memories.init();
+    await memoryPlace.put('bot', 'b_deleted', null); memories.close();
+    memories = createMemoryStore({ dataDir: dir, places: memoryPlace });
+    closers.push(() => memories.close());
     t.ok('再起動しても専用記憶・復元用履歴は消え、他 bot の記憶は残る', memories.entries('b_deleted').length === 0 && !memories.forgottenEntry(forgotten.entry.id)
       && memories.entries('b_other')[0]?.text === 'other'
-      && !JSON.stringify(memories.recordsSince(0)).includes('private'));
+      && !JSON.stringify(memoryPlace.all('memory_log')).includes('private'));
     await add('b_other', 'after migration');
     t.ok('移行後も他の bot の記憶を追記できる', memories.entries('b_other').length === 2);
 

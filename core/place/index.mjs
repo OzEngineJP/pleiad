@@ -3,7 +3,7 @@
 //   place.db         PC の中の正本。つなぎ先が 'pc' の時だけ読み書きする
 //   place-mirror.db  ワークスペースごとの、つなぎ先・ためた書き込み・写し。つなぎ先の設定の正はここ（替えるのと、ためた分の引き継ぎを 1 回の取引にするため）
 //
-// つなぎ先（target）の名前は、'pc' と、サーバーが provide する時に決める文字列（移行の印 closed の to と同じ）。
+// つなぎ先（target）の名前は、'pc'・'none' と、サーバーが provide する時に決める文字列（移行の印 closed の to と同じ）。
 // 置き場の資格と通信は provide する側が持ち、ここは知らない。
 import path from 'node:path';
 import { ItemError } from '../../relay/items/contract.mjs';
@@ -14,6 +14,13 @@ import { assertNotGuarded } from '../test-guard.mjs';
 
 /** つなぎ先の名前: PC の中 */
 export const PC = 'pc';
+/** 誰のデータも開いていない時（ログインの画面・入っていない組織）のつなぎ先。空で、書けない */
+export const NONE = 'none';
+const nothing = {
+  read: async () => ({ epoch: NONE, seq: 0, items: [], removed: [], more: false }),
+  write: async () => { throw new ItemError('FORBIDDEN'); },
+  watch: async () => () => {},
+};
 export const viewer = Object.freeze({ uid: OWNER });
 export const scopeOf = workspaceId => ({ workspaceId, ownerUid: OWNER });
 
@@ -49,7 +56,7 @@ export async function openPlaces({ dataDir, onError }) {
     putQueue: db.prepare('UPDATE mirrors SET queue = ? WHERE workspace = ?'),
   };
 
-  const places = new Map([[PC, pc]]);
+  const places = new Map([[PC, pc], [NONE, nothing]]);
   const mirrors = new Map();   // workspaceId → { mirror, ready }
   const listeners = new Set();
 
@@ -109,6 +116,10 @@ export async function openPlaces({ dataDir, onError }) {
     of,
     /** 一度でも of で開いた、全部のワークスペースの物 */
     all: kind => [...mirrors].flatMap(([workspaceId, { mirror }]) => mirror.list(kind).map(item => ({ workspaceId, ...item }))),
+    /** 一度でも of で開いたワークスペース（null は個人） */
+    workspaces: () => [...mirrors.keys()],
+    /** 今のつなぎ先で、確かに消された物か。手元に残した物を消す前に見る（relay/items/mirror.mjs の isRemoved） */
+    isRemoved: (workspaceId, kind, id) => of(workspaceId).isRemoved(kind, id),
     /** 全部のワークスペースの mirror.onChange をまとめて受ける @param {(workspaceId: string|null, marks: { kind: string, id: string }[]|null) => void} listener 返り値でやめる */
     onChange(listener) {
       listeners.add(listener);

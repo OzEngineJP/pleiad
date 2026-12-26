@@ -25,6 +25,7 @@ import { RunningMark } from '../components/RunningMark';
 import { BackendMark } from '../composer/AgentCard';
 import { BotFolders, FolderPicker } from './BotFolders';
 import { BotColorPicker, BotOnboarding } from './BotOnboarding';
+import { BotHostFollow, BotHostTabs } from './BotHosts';
 import { RoutingLevels } from './RoutingLevels';
 import { MemoryOrganizer, useBotsEnabled } from './MemoryOrganizer';
 import { MORE_PATH, trashIcon } from '../../icons.mjs';
@@ -94,8 +95,10 @@ type InternalBridge = {
   connChanged: () => void;
 };
 
-function ModePopover({ opener, mode, modes, onPick, onClose, container }: {
+function ModePopover({ opener, mode, modes, onPick, onClose, container, also }: {
   opener: HTMLButtonElement; mode: string; modes: Loose; onPick: (id: string) => void; onClose: () => void; container: HTMLElement | null;
+  /** 範囲を限れないモードを選ぶと、ほかのどのホストにも効くか（メインのホストの並びを変える時だけ） */
+  also?: string;
 }) {
   const rect = opener.getBoundingClientRect();
   const anchor: OverlayAnchor = { x: rect.left, y: rect.bottom + 6 };
@@ -114,6 +117,7 @@ function ModePopover({ opener, mode, modes, onPick, onClose, container }: {
           <span className="cbody">
             <span className="main">{(danger ? '⚠ ' : '') + (m.label ?? id)}</span>
             {m.note && <span className="sub">{m.note}</span>}
+            {also && M.foldersUnlimited(m) && <span className="sub bp-also">{also}</span>}
           </span>
           {id === def && <span className="tag">{DEFAULT_TAG()}</span>}
         </Button>;
@@ -151,6 +155,10 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [draftFolderOpen, setDraftFolderOpen] = useState(false);
   const [connTick, setConnTick] = useState(0);
   const [modelsRevision, setModelsRevision] = useState(0);
+  // ホストごとの動かし方。hostInfo はホストごとの答え（M.botHostTabs の info に bot と routing を足した物）、tabHost は人が選んだタブ
+  const [hostInfo, setHostInfo] = useState<Record<string, Loose>>({});
+  const [tabHost, setTabHost] = useState<string | null>(null);
+  const [runVocab, setRunVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
 
   const rootRef = useRef<HTMLElement>(null);
   const avRef = useRef<HTMLButtonElement>(null);
@@ -161,6 +169,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const memHeadRef = useRef<HTMLHeadingElement>(null);
   const modeChipRef = useRef<HTMLButtonElement>(null);
   const addFolderRef = useRef<HTMLButtonElement>(null);
+  const addCandidateRef = useRef<HTMLButtonElement>(null);
   const draftAddFolderRef = useRef<HTMLButtonElement>(null);
   const memorySlotRef = useRef<HTMLDivElement>(null);
   const openTodoRef = useRef<HTMLButtonElement>(null);
@@ -189,6 +198,13 @@ function BotPageInner({ host, mountPoints, bind }: {
     memory: null as Loose | null,
     routingData: null as Loose | null,
     topEl: null as HTMLElement | null,
+    /** 「動かし方」が向いているホスト。見ているホストなら null */
+    runHost: null as string | null,
+    runOff: false,
+    runBot: null as Loose | null,
+    hostSerial: 0,
+    /** 「このホスト専用で選ぶ」のあと、候補が選べるようになったら追加の面を開く */
+    openAdd: false,
   });
 
   stateRef.current.routingData = routingData;
@@ -248,17 +264,22 @@ function BotPageInner({ host, mountPoints, bind }: {
     });
   }, [host]);
 
-  const vocabOf = useCallback(async (backend: string, model = '', cwd = '', account = '', endpoint = '', { refresh = false } = {}) => {
+  // at は、見ているホストと違うホストの語彙を読む時だけ
+  const vocabKey = (backend: string, account: string, cwd: string, endpoint: string, at: string | null) =>
+    JSON.stringify([backend, account, cwd, endpoint, ...(at ? [at] : [])]);
+
+  const vocabOf = useCallback(async (backend: string, model = '', cwd = '', account = '', endpoint = '', { refresh = false, at = null as string | null } = {}) => {
     const S = stateRef.current;
+    const io = at ? host.forHost(() => at) : host;
     // 互換の接続先で動く bot はアカウントを使わない（サーバーは接続先を先に見る）。モデルの一覧は接続先の行が持つので取らない
     const acct = endpoint ? '' : account;
-    const key = JSON.stringify([backend, acct, cwd, endpoint]);
+    const key = vocabKey(backend, acct, cwd, endpoint, at);
     const cached = S.vocabCache.get(key);
     let v = refresh ? null : cached;
     if (!v) {
       const [modes, models] = await Promise.all([
-        cached?.modes ? Promise.resolve(cached.modes) : host.loadModes(backend).catch(() => ({})),
-        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => null),
+        cached?.modes ? Promise.resolve(cached.modes) : io.loadModes(backend).catch(() => ({})),
+        endpoint ? {} : io.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => null),
       ]);
       // 開き直しの読み直し（refresh）が失敗したときは、取れていた一覧を残す。空の一覧も前の一覧を消さない
       const keep = cached?.models && (models == null || !Object.keys(models).length);
@@ -266,7 +287,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       if (Object.keys(v.modes).length && (endpoint || Object.keys(v.models).length)) S.vocabCache.set(key, v);
     }
     if (!v.efforts.has(model)) {
-      const efforts = await host.routing.loadEfforts({
+      const efforts = await io.routing.loadEfforts({
         backend, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : acct ? { account: acct } : {}),
       }).catch(() => ({ '': { label: t('chat.next.useDefault') } }));
       v.efforts.set(model, efforts ?? {});
@@ -297,19 +318,25 @@ function BotPageInner({ host, mountPoints, bind }: {
   }, [host]);
 
   const routingModels = useCallback(async (backend: string, account = '', { refresh = false } = {}) => {
-    return (await vocabOf(backend, '', botCwd(stateRef.current.bot), account, '', { refresh })).models;
+    const S = stateRef.current;
+    return (await vocabOf(backend, '', botCwd(S.runBot), account, '', { refresh, at: S.runHost })).models;
   }, [vocabOf]);
+
+  /** 「動かし方」の操作は、選んでいるタブのホストへ */
+  const invokeAt = useCallback((at: string | null, op: string, args: Loose) => (at ? host.invokeOn(at, op, args) : host.invoke(op, args)), [host]);
 
   const refreshRouting = useCallback(async (afterUpdate = false) => {
     const S = stateRef.current;
     const id = S.id;
     const base = S.routingBase;
+    const at = S.runHost;
+    if (S.runOff) return;
     const editing = afterUpdate && S.routingData && S.routingData.settings !== base.settings;
     const serial = editing ? S.routingSerial : ++S.routingSerial;
     if (!id || S.draft || S.gone || S.bot?.plain) return;
     try {
-      const latest = await host.invoke('bots.routing', { botId: id });
-      if (id !== S.id || base !== S.routingBase) return;
+      const latest = await invokeAt(at, 'bots.routing', { botId: id });
+      if (id !== S.id || base !== S.routingBase || at !== S.runHost) return;
       // 名前などの保存で版だけ進んだら、待っているモデル編集の内容を残して版を引き継ぐ。
       if (afterUpdate && JSON.stringify(base.settings) === JSON.stringify(latest.settings)) {
         base.version = latest.version;
@@ -326,7 +353,30 @@ function BotPageInner({ host, mountPoints, bind }: {
     } catch (e) {
       if (serial === S.routingSerial && id === S.id) setRoutingStatus(t('routing.settings.loadFailed', { error: messageOf(e) }));
     }
-  }, [host, routingModels]);
+  }, [invokeAt, routingModels]);
+
+  /** ほかのホストから見た、この bot。ホストが 1 つなら何も聞かない */
+  const loadHosts = useCallback(async (cur: Loose | null) => {
+    const S = stateRef.current;
+    const id = S.id;
+    const viewHost = S.hostId;
+    const serial = ++S.hostSerial;
+    const rows = cur?.usualHostId && !cur.plain ? createHosts() : [];
+    if (rows.length < 2) { setHostInfo({}); return; }
+    const entries = await Promise.all(rows.map(async row => {
+      const view = row.id === viewHost;
+      if (!view && (!row.askable || row.state === 'cloud-stopped')) return [row.id, { state: 'off' }];
+      const at = view ? null : row.id;
+      try {
+        const answered = view ? null : await invokeAt(at, 'bots.get', { botId: id });
+        const routing = await Promise.resolve(invokeAt(at, 'bots.routing', { botId: id })).catch(() => null);
+        return [row.id, { state: 'ok', bot: answered, routing }];
+      } catch (e) {
+        return [row.id, { state: (e as Loose)?.code === 'BOT_NOT_FOUND' ? 'absent' : 'off' }];
+      }
+    }));
+    if (serial === S.hostSerial && id === S.id) setHostInfo(Object.fromEntries(entries));
+  }, [host, invokeAt]);
 
   const applyBot = useCallback((next: Loose) => {
     const S = stateRef.current;
@@ -342,16 +392,24 @@ function BotPageInner({ host, mountPoints, bind }: {
     void loadActivity(merged);
   }, [loadActivity, loadVocab]);
 
+  /** 操作の返り（そのホストから見た bot）を当てる。ほかのホストを変えた時は、そのタブの分だけ */
+  const applyAt = useCallback((at: string | null, next: Loose) => {
+    if (!at) { applyBot(next); return; }
+    setHostInfo(cur => ({ ...cur, [at]: { ...cur[at], state: 'ok', bot: { ...cur[at]?.bot, ...next } } }));
+  }, [applyBot]);
+
   const update = useCallback(async (patch: Loose) => {
     const S = stateRef.current;
     if (S.draft || !S.id) return;
     const id = S.id;
+    // 触れてよいフォルダーはホストごと。ほかの欄は bot 全体の物なので、見ているホストへ
+    const at = patch.folders ? S.runHost : null;
     setErrorText('');
     await queue(async () => {
       try {
-        const updated = await host.invoke('bots.update', { botId: id, ...patch });
+        const updated = await invokeAt(at, 'bots.update', { botId: id, ...patch });
         if (S.id !== id) return;
-        applyBot(updated);
+        applyAt(at, updated);
         await refreshRouting(true);
       } catch (e) {
         if (S.id === id) {
@@ -364,26 +422,58 @@ function BotPageInner({ host, mountPoints, bind }: {
         }
       }
     });
-  }, [applyBot, host, queue, refreshRouting]);
+  }, [applyAt, invokeAt, queue, refreshRouting]);
 
   const setMode = useCallback(async (mode: string) => {
     const S = stateRef.current;
     if (S.draft || !S.id) return;
     const id = S.id;
+    const at = S.runHost;
     setErrorText('');
     await queue(async () => {
       try {
-        const updated = await host.invoke('bots.setMode', { botId: id, mode });
-        if (S.id === id) applyBot(updated);
+        const updated = await invokeAt(at, 'bots.setMode', { botId: id, mode });
+        if (S.id !== id) return;
+        applyAt(at, updated);
+        // メインのホストの変更は、「同じ」のホストにも効く
+        void loadHosts(S.bot);
       } catch (e) {
         if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
       }
     });
-  }, [applyBot, host, queue]);
+  }, [applyAt, invokeAt, loadHosts, queue]);
+
+  /** このホストの動かし方の読み方を変える（専用にする・戻す・メインにする）。成功したら true */
+  const setHostRun = useCallback(async (patch: { own: boolean } | { main: true }) => {
+    const S = stateRef.current;
+    if (S.draft || !S.id) return false;
+    const id = S.id;
+    const at = S.runHost;
+    let done = false;
+    setErrorText('');
+    await queue(async () => {
+      try {
+        const updated = await invokeAt(at, 'bots.setHost', { botId: id, ...patch });
+        if (S.id !== id) return;
+        applyAt(at, updated);
+        if ('main' in patch && at) applyBot(await host.invoke('bots.get', { botId: id }));
+        done = true;
+        S.routingData = null;
+        setRoutingData(null);
+        S.routingBase = { version: '', settings: null };
+        await refreshRouting();
+        await loadHosts(S.bot);
+      } catch (e) {
+        if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
+      }
+    });
+    return done;
+  }, [applyAt, applyBot, host, invokeAt, loadHosts, queue, refreshRouting]);
 
   const saveRouting = useCallback((patch: Loose) => {
     const S = stateRef.current;
     const id = S.id;
+    const at = S.runHost;
     const current = S.routingData;
     if (!id || !current) return;
     // 同じ取得結果に続けた編集だけ、直前の保存で進んだ版を使う。
@@ -397,13 +487,13 @@ function BotPageInner({ host, mountPoints, bind }: {
       try {
         const { levels, tiers, efforts, contexts } = next;
         const { version } = base;
-        const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
+        const result = await invokeAt(at, 'bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
         if (routingVersion) {
           base.version = routingVersion;
           base.settings = next;
         }
-        if (S.id === id) applyBot(updatedBot);
+        if (S.id === id) { applyAt(at, updatedBot); void loadHosts(S.bot); }
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
           if (serial === S.routingSerial && S.id === id) await refreshRouting();
@@ -417,7 +507,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
     });
-  }, [applyBot, host, queue, refreshRouting]);
+  }, [applyAt, host, invokeAt, loadHosts, queue, refreshRouting]);
 
   const loadChannels = useCallback(async () => {
     const repaint = () => stateRef.current.memory?.repaint();
@@ -463,6 +553,13 @@ function BotPageInner({ host, mountPoints, bind }: {
     setNoticeText('');
     setVocab(null);
     setErrorText('');
+    S.runHost = null;
+    S.runOff = false;
+    S.openAdd = false;
+    S.hostSerial += 1;
+    setHostInfo({});
+    setTabHost(null);
+    setRunVocab(null);
 
     if (id === 'new') {
       S.bot = null;
@@ -518,6 +615,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       setPersonaDraft(fetched.persona ?? '');
       S.memory?.setBot(fetched);
       void refreshRouting();
+      void loadHosts(fetched);
       void loadActivity(fetched);
       await loadVocab(fetched);
     } catch (e: any) {
@@ -528,7 +626,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
     void loadBots();
     void loadChannels();
-  }, [closePanels, host, loadActivity, loadBots, loadChannels, loadVocab, refreshRouting]);
+  }, [closePanels, host, loadActivity, loadBots, loadChannels, loadHosts, loadVocab, refreshRouting]);
 
   const refetchSoon = useCallback(() => {
     const S = stateRef.current;
@@ -538,7 +636,12 @@ function BotPageInner({ host, mountPoints, bind }: {
       if (!id || id === 'new' || !S.visible) return;
       try {
         const fetched = await host.invoke('bots.get', { botId: id });
-        if (S.id === id) applyBot(fetched);
+        if (S.id !== id) return;
+        applyBot(fetched);
+        if (fetched.usualHostId && createHosts().length > 1) {
+          void loadHosts(fetched);
+          void refreshRouting(true);
+        }
       } catch (e: any) {
         if (S.id === id && e?.code === 'BOT_NOT_FOUND') {
           S.gone = true;
@@ -547,7 +650,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         }
       }
     }, REFETCH_MS);
-  }, [applyBot, host]);
+  }, [applyBot, host, loadHosts, refreshRouting]);
 
   const hide = useCallback(() => {
     const S = stateRef.current;
@@ -562,11 +665,16 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.routingData = null;
     S.draft = null;
     S.activitySeq++;
+    S.hostSerial += 1;
+    S.runHost = null;
+    S.runOff = false;
     S.memory?.setBot(null);
     flushSync(() => {
       setVisible(false);
       setBotId(null);
       setRoutingData(null);
+      setHostInfo({});
+      setTabHost(null);
       setDraft(null);
       setPaused(null);
     });
@@ -600,8 +708,13 @@ function BotPageInner({ host, mountPoints, bind }: {
       },
       hide,
       hostsChanged() {
-        const d = stateRef.current.draft;
-        if (!d || !currentWorkspaceId()) return;
+        const S = stateRef.current;
+        const d = S.draft;
+        if (!d) {
+          if (S.visible && S.bot) void loadHosts(S.bot);
+          return;
+        }
+        if (!currentWorkspaceId()) return;
         if (!createHosts().some(h => h.id === d.hostId)) d.hostId = host.defaultHost?.() ?? '';
         setDraft({ ...d });
       },
@@ -615,7 +728,8 @@ function BotPageInner({ host, mountPoints, bind }: {
               return;
             }
             if (ev.bot) {
-              S.bots.set(ev.bot.id, { ...S.bots.get(ev.bot.id), ...ev.bot });
+              // ほかのホストの知らせの bot は、そのホストから見た値。見ているホストの控えに混ぜず、読み直す
+              if (hostOrOwnOrNull(ev.hostId) === hostOrOwnOrNull(S.hostId)) S.bots.set(ev.bot.id, { ...S.bots.get(ev.bot.id), ...ev.bot });
               if (S.id === ev.bot.id) refetchSoon();
             }
             return;
@@ -646,10 +760,11 @@ function BotPageInner({ host, mountPoints, bind }: {
           connLoad(S.bot.backend);
           void loadVocab(S.bot);
           void refreshRouting();
+          void loadHosts(S.bot);
         }
       },
     });
-  }, [bind, connLoad, hide, host, loadActivity, loadChannels, loadVocab, mountPoints, openBot, refetchSoon, refreshRouting]);
+  }, [bind, connLoad, hide, host, loadActivity, loadChannels, loadHosts, loadVocab, mountPoints, openBot, refetchSoon, refreshRouting]);
 
   // 接続先の見え方・警告
   const connInfo = useMemo(() => {
@@ -684,16 +799,111 @@ function BotPageInner({ host, mountPoints, bind }: {
     return vocab ? resolvedModel(vocab.models, bot.model ?? '').label : '';
   }, [bot, connInfo.endpointRow, vocab]);
 
-  const modeEntry = vocab?.modes?.[bot?.mode];
-  const unlimited = M.foldersUnlimited(modeEntry);
-  const modeDanger = isDanger(modeEntry);
-  const onlyModeId = vocab ? M.onlyMode(vocab.modes) : null;
   const creating = Boolean(draft);
   const showBody = !gone && !creating && Boolean(bot);
   const colorNames = useMemo(() => COLOR_KEYS.map(key => t(key)), []);
 
   const createHosts = () => channelHosts(host, 'create');
   const createHostLabel = (item: { id: string; name: string }) => (isOwnHost(item.id) && !currentWorkspaceId() ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
+
+  // ホストごとの動かし方。tabs が空（PC 1 台だけ）なら、ここから下は今までどおり見ているホストの bot だけを出す
+  const viewHost = stateRef.current.hostId ?? '';
+  const tabs = visible && showBody && bot ? M.botHostTabs({ rows: createHosts(), viewHost, bot, info: hostInfo }) : [];
+  const each = tabs.length > 0;
+  const mainId: string = bot?.usualHostId ?? '';
+  const runId: string = each
+    ? (tabs.find(row => row.id === tabHost) ?? tabs.find(row => row.id === mainId) ?? tabs.find(row => row.id === viewHost) ?? tabs[0]).id
+    : viewHost;
+  const runHost = each && runId !== viewHost ? runId : null;
+  const off = Boolean(runHost && hostInfo[runHost]?.state !== 'ok');
+  const runBot: Loose | null = runHost ? hostInfo[runHost]?.bot ?? null : bot;
+  const nameOf = (id: string) => { const row = tabs.find(r => r.id === id); return row ? createHostLabel(row) : ''; };
+  const onOwnRun = (id: string) => {
+    const known = id === viewHost ? bot : hostInfo[id]?.bot;
+    return Boolean(known ? known.ownRun : bot?.hosts?.find((h: Loose) => h.hostId === id)?.own);
+  };
+  const isMain = each && runId === mainId;
+  const ownRun = each && !isMain && onOwnRun(runId);
+  const same = each && !isMain && !ownRun;
+  const read = same || off;
+  // 止まっているホストは聞けない。「同じ」なら、メインの並びを状態なしで見せる（専用の並びは、そのホストがつながるまで読めない）
+  const mainRouting = hostInfo[mainId]?.routing ?? (bot && !bot.ownRun ? hostInfo[viewHost]?.routing : null);
+  const shownRouting: Loose | null = !off ? routingData : same && mainRouting ? { ...mainRouting, candidates: [], usageRead: true } : null;
+  const usability = each && !off ? M.candidateUsability(routingData) : { some: false, none: false };
+  const hostTabs = tabs.map(row => {
+    const tabOff = row.id !== viewHost && hostInfo[row.id]?.state !== 'ok';
+    const data = row.id === runId ? routingData : hostInfo[row.id]?.routing;
+    return { id: row.id, name: createHostLabel(row), main: row.id === mainId, off: tabOff, dead: !tabOff && M.candidateUsability(data).none };
+  });
+  const followers = tabs.filter(row => row.id !== mainId && !onOwnRun(row.id));
+  const joinNames = (rows: { id: string }[]) => rows.map(row => nameOf(row.id)).join(t('channels:bot.hosts.nameJoin'));
+  const alsoText = () => {
+    const names = joinNames(followers);
+    // 名前が英数字で終わる時は、後ろの日本語との間を空ける
+    return t('channels:bot.hosts.also', { names: /[\x20-\x7e]$/.test(names) ? `${names} ` : names });
+  };
+
+  const shownVocab = runHost ? (off ? vocab : runVocab) : vocab;
+  const modeId: string = off ? (same && !bot?.ownRun ? bot?.mode ?? '' : '') : runBot?.mode ?? '';
+  const modeEntry = shownVocab?.modes?.[modeId];
+  const unlimited = M.foldersUnlimited(modeEntry);
+  const modeDanger = isDanger(modeEntry);
+  const onlyModeId = shownVocab && !off ? M.onlyMode(shownVocab.modes) : null;
+  const runFolders: { path: string; access: string }[] = runBot?.folders ?? [];
+  stateRef.current.runBot = runBot;
+
+  // 別のホストのタブに切り替えたら、並びと承認モードをそのホストから読み直す
+  useEffect(() => {
+    const S = stateRef.current;
+    if (!visible || !S.id || (S.runHost === runHost && S.runOff === off)) return;
+    S.runHost = runHost;
+    S.runOff = off;
+    S.routingData = null;
+    S.routingSerial += 1;
+    S.routingBase = { version: '', settings: null };
+    setRoutingData(null);
+    setRoutingStatus('');
+    setModeOpen(false);
+    setFolderPickerOpen(false);
+    void refreshRouting();
+  }, [visible, runHost, off, refreshRouting]);
+
+  const runCwd = botCwd(runBot);
+  useEffect(() => {
+    setRunVocab(null);
+  }, [runHost]);
+  useEffect(() => {
+    if (!runHost || off || !runBot?.backend) return;
+    let stale = false;
+    void vocabOf(runBot.backend, runBot.model ?? '', runCwd, runBot.account ?? '', runBot.endpoint ?? '', { at: runHost }).then(next => {
+      if (stale) return;
+      setRunVocab(next);
+      setModelsRevision(n => n + 1);
+    });
+    return () => { stale = true; };
+  }, [runHost, off, runBot?.backend, runBot?.model, runCwd, runBot?.account, runBot?.endpoint, vocabOf]);
+
+  const openAddCandidate = () => addCandidateRef.current?.click();
+  // 専用に切り替えても使える候補が無ければ、そのまま追加の面を開く
+  useEffect(() => {
+    const S = stateRef.current;
+    if (!S.openAdd || !routingData || read) return;
+    S.openAdd = false;
+    if (M.candidateUsability(routingData).none) openAddCandidate();
+  }, [routingData, read]);
+
+  const makeMain = async () => {
+    const at = stateRef.current.runHost ?? viewHost;
+    const rest = followers.filter(row => row.id !== at);
+    const tell = ownRun && rest.length > 0 ? t('channels:bot.hosts.followed', { names: joinNames(rest), main: nameOf(at) }) : '';
+    if (await setHostRun({ main: true }) && tell) host.notify?.(tell);
+  };
+
+  const otherHost = Boolean(runHost && !isOwnHost(runHost));
+  // フォルダーの一覧は、そのフォルダーがあるホストから
+  const folderHost = runId && !isOwnHost(runId) ? runId : null;
+  const listRunFolders = (path: string) => (folderHost && host.forHost ? host.forHost(() => folderHost).listDirs(path) : host.listFolders(path));
+  const runRouting = runHost && host.forHost ? host.forHost(() => runHost).routing : host.routing;
 
   // 作成フロー（3 段）
   // 下書きを直す（作るときに読む stateRef の下書きと、画面の写しの両方へ）
@@ -929,7 +1139,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           labels={{
             title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
             color: t('channels:bot.color.title'), colors: colorNames, persona: t('channels:bot.persona.label'),
-            host: t('sidebar.filter.host'),
+            host: createHosts().length > 1 ? t('channels:bot.hosts.main') : t('sidebar.filter.host'),
             personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
             next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
           }}
@@ -974,84 +1184,102 @@ function BotPageInner({ host, mountPoints, bind }: {
               onBlur={commitPersona} />
           </div>
 
-          <div className="bp-blk">
+          <div id="botRun" className={read ? 'bp-blk bp-read' : 'bp-blk'}>
             <h4 ref={runHeadRef} tabIndex={-1}>{t('channels:bot.run.title')}</h4>
-            {routingData && <RoutingLevels
-              data={routingData}
+            {each && <BotHostTabs tabs={hostTabs} selected={runId} panelId="botRun" pick={id => { closePanels(); setTabHost(id); }} />}
+            {each && !isMain && <BotHostFollow name={nameOf(runId)} own={ownRun} disabled={off}
+              change={own => { void setHostRun({ own }); }} makeMain={() => { void makeMain(); }} />}
+            {off && <p className="bp-err bp-host-warn" role="status">{t('channels:bot.hosts.offlineWarn', { name: nameOf(runId) })}</p>}
+            {usability.none && <p className="bp-err bp-host-warn" role="status">
+              <span>{t('channels:bot.hosts.dead', { name: nameOf(runId) })}</span>
+              <Button type="button" className="btn link" onClick={() => {
+                if (!same) { openAddCandidate(); return; }
+                stateRef.current.openAdd = true;
+                void setHostRun({ own: true });
+              }}>{same ? t('channels:bot.hosts.chooseOwn') : t('channels:bot.hosts.choose')}</Button>
+            </p>}
+            {shownRouting && <RoutingLevels
+              data={shownRouting}
               save={saveRouting}
               showMenu={host.showMenu}
               labelOf={backendLabel}
               modelsOf={routingModels}
-              modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
+              modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(vocabKey(backend, account, runCwd, '', runHost))?.models?.[model]?.label}
               agents={() => backends().filter(b => b.id !== 'fake').map(b => b.id)}
               agentOf={id => backends().find(b => b.id === id) ?? null}
               reloadAgents={() => host.reloadRoutingAgents?.()}
-              openAccount={host.openRoutingAccount}
-              openConns={host.openRoutingConnections}
-              recheckEndpoint={host.routing?.recheckEndpoint}
-              loadEfforts={host.routing?.loadEfforts}
+              openAccount={otherHost ? null : host.openRoutingAccount}
+              openConns={otherHost ? null : host.openRoutingConnections}
+              recheckEndpoint={runRouting?.recheckEndpoint}
+              loadEfforts={runRouting?.loadEfforts}
               announceOrder={setRoutingStatus}
               refreshUsage={refreshRouting}
-              workingDirectory={() => botCwd(bot)}
+              workingDirectory={() => runCwd}
               allowDefault
               minCandidates={1}
               portalContainer={rootRef.current}
               modelsRevision={modelsRevision}
+              readOnly={read}
+              addRef={addCandidateRef}
             />}
+            {same && usability.some && !usability.none && <p className="bp-nt bp-host-skip">{t('channels:bot.hosts.skip')}</p>}
             {routingStatus && <p className="bp-nt" role="status">{routingStatus}</p>}
 
-            <div className="bp-kvr bp-chips">
+            {modeId && <div className="bp-kvr bp-chips">
               <Button ref={modeChipRef} type="button" id="botModeChip"
                 className={modeDanger ? 'chip fieldish mode danger' : 'chip fieldish mode'}
-                data-value={bot?.mode ?? ''}
+                data-value={modeId}
                 title={modeDanger ? t('composer.mode.dangerTitle') : t('chat.composer.mode')}
                 aria-label={modeDanger
-                  ? t('composer.mode.chipAriaDanger', { mode: modeEntry?.label ?? bot?.mode ?? '' })
-                  : t('composer.mode.chipAria', { mode: modeEntry?.label ?? bot?.mode ?? '' })}
-                aria-haspopup="dialog" aria-expanded={modeOpen}
-                onClick={() => { const next = !modeOpen; closePanels(); setModeOpen(next); }}>
+                  ? t('composer.mode.chipAriaDanger', { mode: modeEntry?.label ?? modeId })
+                  : t('composer.mode.chipAria', { mode: modeEntry?.label ?? modeId })}
+                aria-haspopup="dialog" aria-expanded={modeOpen} aria-disabled={read || undefined}
+                onClick={() => { if (read) return; const next = !modeOpen; closePanels(); setModeOpen(next); }}>
                 <Glyph paths={modeDanger ? WARN : SHIELD} />
-                <span className="v"><span className="full">{modeEntry?.label ?? bot?.mode ?? ''}</span></span>
+                <span className="v"><span className="full">{modeEntry?.label ?? modeId}</span></span>
                 <Glyph paths={CARET} className="i caret" />
               </Button>
-            </div>
+            </div>}
             <p className="bp-nt bp-fact" hidden={!onlyModeId}>
-              {onlyModeId && bot ? t('channels:bot.modeOnly', { backend: backendLabel(bot.backend), mode: vocab?.modes?.[onlyModeId]?.label ?? onlyModeId }) : ''}
+              {onlyModeId && runBot ? t('channels:bot.modeOnly', { backend: backendLabel(runBot.backend), mode: shownVocab?.modes?.[onlyModeId]?.label ?? onlyModeId }) : ''}
             </p>
 
-            <h4 className="bp-h-folders">{t('channels:bot.folders.title')}</h4>
-            <div className={unlimited ? 'bp-folders all' : 'bp-folders'}>
-              <BotFolders
-                folders={(bot?.folders ?? []).map(({ path, access }: { path: string; access: string }) => {
-                  const accessLabel = access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro');
-                  return {
-                    path, accessLabel,
-                    toggleLabel: t('channels:bot.folders.toggleAria', { path, access: accessLabel }),
-                    removeLabel: t('channels:bot.folders.removeAria', { path }),
-                  };
-                })}
-                unlimited={unlimited}
-                allLabel={t('channels:bot.folders.all')}
-                emptyLabel={t('channels:bot.folders.none')}
-                toggleTitle={t('channels:bot.folders.toggle')}
-                removeTitle={t('channels:bot.folders.remove')}
-                toggle={path => { if (bot) void update({ folders: M.toggleAccess(bot.folders, path) }); }}
-                remove={path => { if (bot) void update({ folders: M.removeFolder(bot.folders, path) }); }}
-              />
-            </div>
-            <p className="bp-locknote bp-folder-note" hidden={!unlimited}>
-              {unlimited && bot ? t('channels:bot.folders.unlimited', { mode: modeEntry?.label ?? bot.mode }) : ''}
-            </p>
-            <Button ref={addFolderRef} type="button" id="botAddFolder" className="btn bp-addfolder"
-              disabled={unlimited} aria-haspopup="dialog" aria-expanded={folderPickerOpen}
-              onClick={() => {
-                if (!bot || unlimited) return;
-                const next = !folderPickerOpen;
-                closePanels();
-                setFolderPickerOpen(next);
-              }}>
-              <Glyph paths={FOLDER_ADD} />{t('channels:bot.folders.add')}
-            </Button>
+            {/* 触れてよいフォルダーはホストごと。止まっているホストの分は読めない */}
+            {!off && runBot && <>
+              <h4 className="bp-h-folders">{t('channels:bot.folders.title')}</h4>
+              <div className={unlimited ? 'bp-folders all' : 'bp-folders'}>
+                <BotFolders
+                  folders={runFolders.map(({ path, access }) => {
+                    const accessLabel = access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro');
+                    return {
+                      path, accessLabel,
+                      toggleLabel: t('channels:bot.folders.toggleAria', { path, access: accessLabel }),
+                      removeLabel: t('channels:bot.folders.removeAria', { path }),
+                    };
+                  })}
+                  unlimited={unlimited}
+                  allLabel={t('channels:bot.folders.all')}
+                  emptyLabel={t('channels:bot.folders.none')}
+                  toggleTitle={t('channels:bot.folders.toggle')}
+                  removeTitle={t('channels:bot.folders.remove')}
+                  toggle={path => { void update({ folders: M.toggleAccess(runFolders, path) }); }}
+                  remove={path => { void update({ folders: M.removeFolder(runFolders, path) }); }}
+                />
+              </div>
+              <p className="bp-locknote bp-folder-note" hidden={!unlimited || (each && !runFolders.length)}>
+                {unlimited ? t('channels:bot.folders.unlimited', { mode: modeEntry?.label ?? modeId }) : ''}
+              </p>
+              <Button ref={addFolderRef} type="button" id="botAddFolder" className="btn bp-addfolder"
+                disabled={unlimited} aria-haspopup="dialog" aria-expanded={folderPickerOpen}
+                onClick={() => {
+                  if (unlimited) return;
+                  const next = !folderPickerOpen;
+                  closePanels();
+                  setFolderPickerOpen(next);
+                }}>
+                <Glyph paths={FOLDER_ADD} />{t('channels:bot.folders.add')}
+              </Button>
+            </>}
           </div>
         </div>
 
@@ -1141,38 +1369,39 @@ function BotPageInner({ host, mountPoints, bind }: {
         pick={color => { setColorOpen(false); if (color !== bot.color) void update({ color }); }}
       />}
 
-      {modeOpen && modeChipRef.current && bot && <ModePopover
+      {modeOpen && modeChipRef.current && bot && !read && <ModePopover
         opener={modeChipRef.current}
-        mode={bot.mode ?? ''}
-        modes={vocab?.modes ?? {}}
+        mode={modeId}
+        modes={shownVocab?.modes ?? {}}
         container={rootRef.current}
         onClose={() => setModeOpen(false)}
         onPick={id => { void setMode(id); }}
+        also={isMain && followers.length ? alsoText() : undefined}
       />}
 
       {folderPickerOpen && addFolderRef.current && bot && !unlimited && <FolderPicker
         opener={addFolderRef.current}
         close={() => setFolderPickerOpen(false)}
-        chooseFolder={chooseFolder}
+        chooseFolder={folderHost ? undefined : chooseFolder}
         labels={{
           title: t('channels:bot.folders.add'), placeholder: t('channels:bot.folders.placeholder'),
           path: t('channels:bot.folders.inputLabel'), choose: t('composer.cwd.choose'),
         }}
         pick={path => {
-          if (stateRef.current.id === bot.id && stateRef.current.bot && !unlimited) {
-            void update({ folders: M.addFolder(stateRef.current.bot.folders ?? [], path) });
+          if (stateRef.current.id === bot.id && stateRef.current.runBot && !unlimited) {
+            void update({ folders: M.addFolder(stateRef.current.runBot.folders ?? [], path) });
           }
         }}
         check={async path => {
           try {
-            const result = await host.listFolders(path);
+            const result = await listRunFolders(path);
             return result.path || path;
           } catch (error: any) {
             throw Error(error.code === 'ENOENT' ? t('composer.cwd.notFound') : messageOf(error));
           }
         }}
         browse={(box, errEl, onChoose) => folderBrowser({
-          listFolders: host.listFolders, box, err: errEl, onChoose, closed: () => !folderPickerOpen,
+          listFolders: listRunFolders, box, err: errEl, onChoose, closed: () => !folderPickerOpen,
         })}
       />}
 

@@ -27,6 +27,7 @@ export function createChannelActions(request, { hostId } = {}) {
     loadModels: args => request('models', withHost(args)),
     loadSkills: (cwd, backend) => request('slashSkills', withHost({ cwd: cwd || undefined, ...(backend ? { backend } : {}) })),
     runShell: args => request('runShell', withHost(args)),
+    listDirs: path => request('listDirs', withHost({ path })),
     suggestTitle: sessionId => request('suggestTitle', withHost({ sessionId })),
     watchSession: args => request('watchSession', withHost({ slot: 'thread', ...args })),
     // スレッドの作業ログ（web/channels/thread-tools.mjs）。2 回目からは続き・末尾の窓だけを頼む（args）。提示の本文は使わないので印だけ（lazy）。

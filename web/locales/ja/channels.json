@@ -178,7 +178,9 @@
       "dm": "{{name}} にメッセージ · / でスキル",
       "send": "投稿（{{sendKeys}}）",
       "sendKeys": "{{sendKeys}} で送信",
-      "failed": "投稿できませんでした: {{error}}"
+      "failed": "投稿できませんでした: {{error}}",
+      "noSharedHost": "この組織に共有しているホストがありません",
+      "noStartHost": "ここでスレッドを始められるホストがありません"
     },
     "attach": {
       "folder": "フォルダーは添付できません。中のファイルを選んでください"
@@ -290,6 +292,25 @@
     },
     "run": {
       "title": "動かし方"
+    },
+    "hosts": {
+      "label": "ホスト",
+      "main": "メインのホスト",
+      "mainShort": "メイン",
+      "offline": "オフライン",
+      "noUsable": "使える候補がありません",
+      "nameJoin": "・",
+      "follow": "{{name}}での動かし方",
+      "same": "メインのホストと同じ",
+      "own": "このホスト専用",
+      "makeMain": "メインのホストにする",
+      "offlineWarn": "{{name}}がオフラインです",
+      "dead": "使える候補がありません。{{name}}では動きません。",
+      "chooseOwn": "このホスト専用で選ぶ",
+      "choose": "候補を選ぶ",
+      "skip": "使えない候補は飛ばして、次を試します",
+      "also": "{{names}}にも効きます",
+      "followed": "{{names}}の動かし方も、{{main}}と同じになりました"
     },
     "modeOnly": "{{backend}} では承認モードが「{{mode}}」だけです",
     "folders": {

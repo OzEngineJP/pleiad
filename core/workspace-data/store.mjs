@@ -2,9 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { restoreColumnSettings } from './column-settings.mjs';
-import { transaction } from '../db.mjs';
-import { openData } from '../data-schema.mjs';
-import { workspaceAttachmentsDir } from '../paths.cjs';
+import { transaction } from '../sqlite-transaction.mjs';
 import {
   addChildPageBlock, applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock, removeChildPageBlocks, staleChildCleanup,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument, withPath,
@@ -23,17 +21,19 @@ const conflict = (condition, message) => requireValue(condition, message, 'CONFL
 // How long a deleted page subtree can still be restored. There is no trash screen: this is the undo behind the "元に戻す" toast.
 const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-export function openWorkspaceData(dataDir, options) {
-  const handle = openData(dataDir);
-  try { return { ...workspaceData(handle.db, { ...options, dataDir }), close: handle.release }; }
-  catch (error) { handle.release(); throw error; }
-}
+// What the screen may offer on pages kept in this store, and the HTTP status of each refusal. Shared with the two places that
+// serve the store: this PC (http.mjs) and a self-hosted server (relay/pages.mjs).
+export const STORE_CAPABILITIES = Object.freeze({ groupBy: true, subItems: true, viewDelete: true });
+export const ERROR_STATUS = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
+  ['FORBIDDEN', 403], ['CAPACITY', 413], ['STOPPED', 409], ['MOVE_INCOMPLETE', 409], ['MOVE_ABANDONED', 409]]);
 
+// db has the workspace tables (schema.mjs) and attachmentsDir holds the attached files; opening them is the caller's job
+// (index.mjs on this PC).
 // actor() names the person making the current write (the created_by and updated_by columns); null leaves them as they were.
 // linkChildPages: moving, deleting and restoring a page also updates the child-page blocks in the bodies of its old and new
 // parents, so the tree and the bodies agree. Pleiad Plus's own server does not; its operations (core/plus/workspace-operations.mjs)
 // do it for Plus, so the test double that stands in for Plus turns this off.
-export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapacity = () => {},
+export function workspaceData(db, { attachmentsDir, clock = () => new Date(), checkCapacity = () => {},
   formulaLimits: formulaLimitOverrides, actor = () => null, linkChildPages = true } = {}) {
   const formulaLimits = { ...FORMULA_LIMITS, ...formulaLimitOverrides };
   const timestamp = () => clock().toISOString();
@@ -719,7 +719,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   function readAttachment(id) {
     const media = query('SELECT ' + attachmentFields + ' FROM workspace_attachments WHERE id = ?').get(id);
     requireValue(media, 'Attachment does not exist', 'NOT_FOUND');
-    const bytes = fs.readFileSync(path.join(workspaceAttachmentsDir(dataDir), media.digest));
+    const bytes = fs.readFileSync(path.join(attachmentsDir, media.digest));
     requireValue(bytes.length === media.size && digestOf(bytes) === media.digest, 'Attachment content is damaged');
     return { ...media, bytes: toBase64(bytes) };
   }
@@ -730,11 +730,10 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const content = fromBase64(bytes);
     const digest = digestOf(content);
     checkCapacity({ operation: 'addAttachment', pageId, bytes: content.length });
-    const dir = workspaceAttachmentsDir(dataDir);
-    fs.mkdirSync(dir, { recursive: true });
-    const destination = path.join(dir, digest);
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const destination = path.join(attachmentsDir, digest);
     if (!fs.existsSync(destination)) {
-      const pending = path.join(dir, '.' + randomUUID() + '.tmp');
+      const pending = path.join(attachmentsDir, '.' + randomUUID() + '.tmp');
       try {
         fs.writeFileSync(pending, content, { flag: 'wx', flush: true });
         fs.renameSync(pending, destination);

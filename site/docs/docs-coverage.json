@@ -77,6 +77,7 @@
     "ops:files": "reference/ops",
     "ops:git": "reference/ops",
     "ops:hooks": "reference/ops",
+    "ops:items": "reference/ops",
     "ops:mcp": "reference/ops",
     "ops:memory": "reference/ops",
     "ops:notifications": "reference/ops",

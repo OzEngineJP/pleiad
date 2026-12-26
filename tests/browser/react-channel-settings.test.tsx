@@ -44,7 +44,7 @@ test('チャンネルの名前・目的・作業フォルダー・メンバー�
   fireEvent.change(shown.querySelector<HTMLTextAreaElement>('textarea.cs-memo')!, { target: { value: 'rule' } });
   await submit();
   expect(host.invoke).toHaveBeenCalledWith('channels.update',
-    { channelId: 'c1', memo: 'rule', name: 'dev2', purpose: '', members: ['b1', 'b2'] });
+    { channelId: 'c1', memo: 'rule', name: 'dev2', purpose: '', cwd: null, members: ['b1', 'b2'] });
   expect(dialog()).toBeNull();
 });
 
@@ -59,6 +59,17 @@ test('チャンネルの設定は、名前から始まり、メモと通知の�
   fireEvent.click(shown.querySelector<HTMLInputElement>('.cs-check input[type=checkbox]')!);
   await submit();
   expect(host.invoke).toHaveBeenCalledWith('channels.update', expect.objectContaining({ channelId: 'c1', memo: 'old', notify: false }));
+});
+
+test('ホストが 2 台以上ある時だけ、作業フォルダーの見出しに、どのホストの設定かを添える', async () => {
+  const [HERE, THERE] = ['a', 'b'].map(c => c.repeat(26));
+  for (const [others, label] of [[{}, ''], [{ [THERE]: { name: 'Studio', online: false } }, ' · Studio']] as [Loose, string][]) {
+    const host = { ...fakeHost(), invokeOn: vi.fn(async () => ({})), ownHostId: () => HERE, localHost: () => ({ id: HERE, name: 'MacBook' }), remoteHosts: () => others };
+    act(() => { openChannelSettings(createRoot, { host, channel: { id: 'c1', kind: 'channel', name: 'dev', members: [], hostId: label ? THERE : HERE }, bots }); });
+    await settle();
+    expect(document.querySelector('#csCwdLabel')?.textContent).toBe('channels:feed.settings.cwd' + label);
+    document.body.replaceChildren();
+  }
 });
 
 test('保存に失敗したら閉じずに理由を出す', async () => {

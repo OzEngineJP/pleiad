@@ -378,6 +378,9 @@ export function renderSummary(post, ctx) {
   const s = ctx.summaryOf?.(post.id);
   const th = ctx.threadOf?.(post.id);
   const row = ctx.rowOf?.(post.id) ?? null;
+  const place = ctx.hostNameOf?.(post) ?? null;
+  if (post.away) return threadFoot({ count: s?.count ?? 0, title: row?.title || t('session.untitled'), unread: row?.unread ? unreadMark() : null,
+    status: { kind: s?.count ? 'last' : 'at', when: whenText(s?.lastAt ?? post.at), marks: [] }, chip: null, place, showEmpty: true, onOpen: () => ctx.actions.openThread(post), onChip: () => {} });
   const chip = ctx.chipOf?.(post.id) ?? null;
   const count = s?.count ?? 0;
   // 印は脇のスレッドの行と同じ状態と部品（呼ぶ側の marksOf。web/sidebar-rows.mjs の threadMarkState・web/side.mjs の threadMarkNodes）。
@@ -403,7 +406,7 @@ export function renderSummary(post, ctx) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, title: footTitle(row), last: lastReply(s?.last, ctx), unread: row?.unread ? unreadMark() : null, status, chip,
+    count, title: footTitle(row), last: lastReply(s?.last, ctx), unread: row?.unread ? unreadMark() : null, status, chip, place,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
@@ -425,6 +428,30 @@ function botPostRun(post, ctx) {
   return postRun(post, { row, bot: ctx.bots.get(post.author?.botId) });
 }
 
+/** 文を読めないスレッド（止まっているホスト）: 顔と題の位置は同じまま、名前と本文が無い */
+function fillAway(root, post, ctx) {
+  root.className = 'post away';
+  root.dataset.postId = post.id;
+  delete root.dataset.author;
+  const av = ctx.people?.()?.enabled ? el('span', 'post-av') : selfFace('post-av you');
+  av.setAttribute('aria-hidden', 'true');
+  const main = el('div', 'post-main');
+  main.append(renderSummary(post, ctx));
+  const tools = el('div', 'post-tools');
+  tools.setAttribute('role', 'toolbar');
+  tools.setAttribute('aria-label', t('channels:feed.tools'));
+  tools.append(moreButton(post, ctx));
+  root.replaceChildren(av, main, tools);
+  fitToolsOnHover(root, tools);
+  return root;
+}
+function moreButton(post, ctx) {
+  const more = iconButton('more', t('channels:feed.more'), moreIcon());
+  more.setAttribute('aria-haspopup', 'menu');
+  more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
+  return more;
+}
+
 /**
  * React が用意した行に投稿の中身を（再）描画する。
  * @param {HTMLElement} root
@@ -433,6 +460,7 @@ function botPostRun(post, ctx) {
  * @param {{ main: HTMLElement, box: HTMLElement } | null} [keep] 描き直しても動かさない提示の枠（thread.mjs の keptPresents）。root の今の .post-main の中にある
  */
 export function fillPost(root, post, ctx, keep = null) {
+  if (post.away) return fillAway(root, post, ctx);
   const info = authorInfo(post.author, ctx);
   // 使用量の上限の知らせ（Post.notice）: 値（エージェント・モデル）をロゴつきの太字にする。記録の無い・読めない知らせは今までの本文
   const notice = info.kind === 'system' && !post.deletedAt ? postNoticeParts(post, ctx) : null;
@@ -604,10 +632,7 @@ export function fillPost(root, post, ctx, keep = null) {
     const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
     copy.append(...copyGlyphs());
     copy.onclick = () => copyToClipboard(post.text ?? '', copy);
-    const more = iconButton('more', t('channels:feed.more'), moreIcon());
-    more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
-    tools.append(quick, add, copy, reply, more);
+    tools.append(quick, add, copy, reply, moreButton(post, ctx));
     root.append(tools);
     fitToolsOnHover(root, tools);
   }

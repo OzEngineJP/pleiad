@@ -85,9 +85,10 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, first, openSt
   fs.rmSync(path.join(dataDir, 'data-place.json'), { force: true });
 
   let written = 0;
+  const old = await readOldFiles(dataDir, { hostId, prefs, ownerUid });
   const store = openStore(file);
   try {
-    for (const [workspaceId, found] of await readOldFiles(dataDir, { hostId, prefs, ownerUid })) {
+    for (const [workspaceId, found] of old) {
       if (!found.length) continue;
       const scope = scopeOf(workspaceId), items = parseWrite({ items: JSON.parse(JSON.stringify(found)) }, scope), side = { place: store, scope, viewer };
       const { revs } = await store.write(scope, viewer, items);
@@ -98,7 +99,7 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, first, openSt
       written += size;
     }
   } finally { store.close(); }
-  createLedger(dataDir, first);
+  createLedger(dataDir, { ...first, teams: [...old.keys()].filter(isOrg) });
 
   const { db, release } = openData(dataDir);
   let backup;

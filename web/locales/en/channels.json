@@ -180,7 +180,9 @@
       "dm": "Message {{name}} · / for skills",
       "send": "Post ({{sendKeys}})",
       "sendKeys": "{{sendKeys}} to send",
-      "failed": "Couldn't post: {{error}}"
+      "failed": "Couldn't post: {{error}}",
+      "noSharedHost": "No hosts are shared with this organization",
+      "noStartHost": "No hosts can start a thread here"
     },
     "attach": {
       "folder": "Folders can't be attached. Pick the files inside"
@@ -293,6 +295,25 @@
     },
     "run": {
       "title": "How it runs"
+    },
+    "hosts": {
+      "label": "Host",
+      "main": "Main host",
+      "mainShort": "Main",
+      "offline": "Offline",
+      "noUsable": "No usable candidates",
+      "nameJoin": ", ",
+      "follow": "How it runs on {{name}}",
+      "same": "Same as the main host",
+      "own": "Only for this host",
+      "makeMain": "Make this the main host",
+      "offlineWarn": "{{name}} is offline",
+      "dead": "No usable candidates. It won’t run on {{name}}.",
+      "chooseOwn": "Choose for this host only",
+      "choose": "Choose candidates",
+      "skip": "Unusable candidates are skipped and the next one is tried",
+      "also": "Also applies to {{names}}",
+      "followed": "{{names}} now runs the same way as {{main}}"
     },
     "modeOnly": "{{backend}} only has the approval mode “{{mode}}”",
     "folders": {

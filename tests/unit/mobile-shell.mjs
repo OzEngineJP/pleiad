@@ -7,6 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { mock } from 'node:test';
 import { runIOSHostScript } from '../lib/ios-host-script.mjs';
+import { checkShellRows } from '../lib/shell-rows.mjs';
 import { fileURLToPath } from 'node:url';
 import { remoteInfo, badgeView, inMobileShell, shellPassesVoice, shellAllowsCallCamera, SHELL_CALL_CAMERA } from '../../web/remote-shell.mjs';
 
@@ -36,7 +37,7 @@ export default async function (t) {
   // 埋め込むスクリプトをそのまま実行して確かめる（Kotlin の $BRIDGE と $info だけ差し替える）
   const body = script.slice(script.indexOf('"""') + 3, script.lastIndexOf('"""'))
     .replaceAll('$BRIDGE', 'plyRemoteBridge').replace('$info', '{ hostId: "h", hostName: "n" }');
-  function androidRun(window) { vm.runInNewContext(body, { window }); }
+  function androidRun(window) { vm.runInNewContext(body, { window, setTimeout: () => 0 }); }   // ask の時間切れは待たない
   function androidLoad(overrides) {
     const sent = [];
     const window = { plyRemoteBridge: { postMessage: text => sent.push(JSON.parse(text)) } };
@@ -52,6 +53,11 @@ export default async function (t) {
   t.ok('window.backToHosts も同じ関数', android.window.backToHosts === android.window.pleiadRemote.backToHosts);
   androidRun(android.window);
   t.ok('再注入では公開し直さない（hello は一度だけ）', android.sent.length === 1 && android.sent[0].type === 'hello');
+  // 注入した JS は window から橋を消すので、返事を流し込めるように先に持っておく
+  const nativeSent = [], native = { postMessage: text => nativeSent.push(JSON.parse(text)) };
+  const bridged = androidLoad({ plyRemoteBridge: native });
+  const deliver = message => native.onmessage({ data: JSON.stringify(message) });
+  await checkShellRows(t, 'Android', bridged.window.pleiadRemote, nativeSent, (id, result) => deliver({ type: 'reply', id, result }), deliver);
   const androidFrame = androidLoad({ top: {} });
   t.ok('子フレームには公開しない', !androidFrame.window.pleiadRemote && !androidFrame.window.plyRemote && androidFrame.sent.length === 0);
   // システムバーの下には画面を描かない（2026-09-24）。WebView はバーとキーボードの分だけ内側に寄せ、insets を消費する（env() は 0）

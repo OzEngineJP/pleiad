@@ -63,7 +63,7 @@ async function fake(dataDir, { dmFails = false } = {}) {
     reserveAccount: async (sessionId, account) => { calls.reserved.push({ sessionId, account }); sessions[sessionId] = { ...sessions[sessionId], nextSettings: { ...sessions[sessionId]?.nextSettings, account } }; },
   };
   const service = createBotService({ dataDir, places, hostId: 'h1', channels, host, emit: (e) => calls.events.push(e), now: () => 1_000_000 });
-  places.onChange((_workspaceId, marks) => service.placeChanged(marks));
+  places.onChange(service.placeChanged);
   const approvals = [];
   const deps = {
     locale: 'ja', bots: service, audit: async () => {},

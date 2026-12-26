@@ -125,6 +125,7 @@ export default async function (t) {
           presentSteeredAttachments: async (sessionId, payload) => { steeredPresents.push({ sessionId, ...payload }); },
           // realStart: 本物の runTurn と同じく、始まったら turnExtras を呼ぶ（始まったターンは starting を受け取る）
           runTurn: async (args, _onStarted, hooks) => { started.push({ args, hooks }); if (realStart) await dRef.turnExtras({ info: { sessionId: args.sessionId, backend: sessions[args.sessionId]?.backend, model: sessions[args.sessionId]?.model, account: sessions[args.sessionId]?.claudeAccount, endpoint: sessions[args.sessionId]?.compatEndpoint }, agentLocale: 'ja', stream: {} }); return 'ok'; },
+          modeSource: async (id) => host.getBackend(id),
           lastReply: async () => '終わり',
           ...(suggest ? { suggestTitle: suggest } : {}),
         };

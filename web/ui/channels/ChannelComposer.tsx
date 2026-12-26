@@ -132,6 +132,8 @@ export type ThreadPlaceState = {
     childHostIds: string[];
     singleLocal?: boolean | null;
     mainLocked?: boolean;
+    /** ホストだけを選ぶ（フォルダーと「子にも許可」は出さない） */
+    hostOnly?: boolean;
     childDisabled?: boolean;
     explanation?: string;
     summaryNote?: string;
@@ -197,8 +199,12 @@ export type ThreadComposerOptions = {
   place?: {
     onCwd?: (path: string) => void;
     onChildHost?: (hostId: string, allowed: boolean) => void;
+    /** 始めるホストを選んだ（place.hostOnly の欄） */
+    onHost?: (hostId: string) => void;
     onOpen?: () => void;
   };
+  /** 送れない理由（始めるホストが止まっている）。書くことはできる */
+  blocked?: () => string | null;
   /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
   waitPlace?: () => string | null;
   /** この入力欄のコメントの束の scope（読むたびに聞く）。無ければ束を出さない（流れの欄など） */
@@ -210,7 +216,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope,
+  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -329,6 +335,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       on: {
         cwd: (path: string) => placeHandlers?.onCwd?.(path),
         childHost: (id: string, allowed: boolean) => placeHandlers?.onChildHost?.(id, allowed),
+        mainHost: (id: string) => { placePanel?.hide(true); placeHandlers?.onHost?.(id); },
       },
       hide: (focus?: boolean) => placePanel?.hide(focus),
       listFolders,
@@ -342,7 +349,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       ...(state.allowedFolders !== undefined ? { allowedFolders: state.allowedFolders, unlimitedFolders: Boolean(state.unlimitedFolders) } : {}),
       place: {
         ...state.place,
-        mainLocked: state.place.mainLocked ?? true,
+        mainLocked: state.place.mainLocked ?? !state.place.hostOnly,
         childDisabled: Boolean(disabled || state.disabled || state.place.childDisabled),
       },
     };
@@ -357,7 +364,8 @@ export function createThreadComposer(createRoot: MountRoot, {
       return;
     }
     const folderName = placeState.cwd ? baseName(placeState.cwd) : t('chat.composer.cwd');
-    const label = placeLabel({ hostName: omitHostInSingleLocal(placeState.place) ? '' : placeState.hostName, folderName });
+    const label = placeState.place.hostOnly && !placeState.cwd ? placeState.hostName
+      : placeLabel({ hostName: omitHostInSingleLocal(placeState.place) ? '' : placeState.hostName, folderName });
     const branch = placeState.git ? (placeState.git.branch ?? (placeState.git.head ? t('git.detached', { hash: placeState.git.head }) : '')) : '';
     els.cwdChip.hidden = false;
     els.cwdChip.disabled = Boolean(disabled || placeState.disabled);
@@ -571,7 +579,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });
   els.fileIn.onchange = () => { att.attachFiles([...els.fileIn.files]); els.fileIn.value = ''; };
 
-  function syncSend() { els.send.disabled = busy() || disabled || Boolean(att.blockReason()); }
+  const sendTitle = els.send.title;
+  function syncSend() {
+    const reason = blocked();
+    els.send.disabled = busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
+    els.send.title = reason ?? sendTitle;
+  }
 
   function paintHint() {
     nextActions?.refresh();
@@ -686,6 +699,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     c.slash?.close();
     const body = composePost();
     if (!body.text.trim() && !body.attachments.length && !hasComments()) return;
+    const held = blocked();
+    if (held) { say(held); return; }
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
     // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない。コメントが付いているときは投稿に回す）
@@ -891,7 +906,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       say(on ? reason : '', true);
       paintHint();
     },
-    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); commentTray?.sync(); c.fit(); },
+    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); syncSend(); commentTray?.sync(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
       // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
       if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
