@@ -78,10 +78,11 @@ async function seedLocal(local) {
   await invoke('channels.post', { channelId: channel.id, text: 'local channel root' });
 }
 
-// ほかのホストは、保存先のある本物の中継につなぐ（最初の画面は保存先を使わず、最後の画面だけが使う）
+// 手元とほかのホストは、同じ本物の中継を保存先にする（個人の一覧に出るのは、今の保存先の行だけ）
 const desktopDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-desktop-hosts-'));
 const desktop = await startDesktopHosts(desktopDir);
-const fixture = await startMultiHostScreenFixture({ remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join,
+const fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep },
+  remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join,
   conversations: [{ id: 'remote-kept', title: 'remote kept', text: 'remote kept body' }] }] });
 let browser;
 const failures = [];
@@ -94,6 +95,16 @@ try {
   // 手元に届いてはいけない id（ほかのホストの会話・チャンネル・worktree・同じ id の会話）
   const needles = [remoteSeed.sessionId, remoteSeed.wtSession, remoteSeed.threadSession, remoteSeed.worktree.id,
     remoteSeed.channel.id, remoteSeed.root.id, fixture.sharedId];
+  // チャンネルは保存先の物なので、そのページ（流れ・下書き・在席）は手元に聞く。スレッドと会話の分は、ここに入れない
+  const channelPage = ({ command, args }) => {
+    const id = remoteSeed.channel.id;
+    if (command === 'presence') return args.slot === 'channel' && args.sessionId === `channel:${id}::`;
+    if (command !== 'invoke') return false;
+    const { op, args: input } = args;
+    if (op === 'channels.get') return input.channelId === id;
+    if (op === 'channels.read') return input.channelId === id && input.channelFeed === true && !input.threadId && !input.around;
+    return (op === 'drafts.load' || op === 'drafts.save') && input.key === `ch:${id}`;
+  };
 
   /**
    * 1 つの場面。終わった後に、場面の間に手元へ漏れた呼び出しが無いかも確かめる。
@@ -103,7 +114,7 @@ try {
     const mark = fixture.proxy.mark();
     try {
       await fn();
-      const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES });
+      const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES }).filter(call => !channelPage(call));
       assert.deepEqual(touches, [], `手元のサーバーへ届いた: ${JSON.stringify(touches).slice(0, 600)}`);
       if (xfail) failures.push(`${label}: 既知の失敗（${xfail}）の印が残ったまま通った。直ったので印を外す`);
       else results.push(`PASS  ${label}`);
@@ -122,6 +133,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  // 保存先の読み口はデスクトップの本物。ホストへの口は、後から足す試験の代理が受け持つ（手元への漏れを数える）
+  await desktop.attach(page);
   await page.addInitScript(multiHostInitScript(fixture));
   await page.goto(fixture.url);
   await page.locator('html[data-agent-gate="off"]').waitFor(WAIT);
@@ -196,8 +209,8 @@ try {
   });
 
   // ---------------------------------------------------------------- Channels
-  // 脇の行の鍵は `c:<hostId>\0<channelId>`（区切りは NUL。CSS の属性値には書けないので前後で合わせる）
-  const channelRow = page.locator(`[data-key^="c:${hostId}"][data-key$="${remoteSeed.channel.id}"]`);
+  // チャンネルはホストに属さないので、脇の行の鍵は `c:<channelId>`
+  const channelRow = page.locator(`[data-key="c:${remoteSeed.channel.id}"]`);
   await page.locator('#faceChannels').click();
   await page.locator('#channelsBody:not([inert])').waitFor(WAIT);
 
