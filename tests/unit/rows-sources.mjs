@@ -274,6 +274,8 @@ async function checkMobileTimeout(t) {
     const [reader] = await storedRows({ mobile: { rows } });
     const result = reader.list().then(() => 'read', error => error.name);
     expire();
+    const beforeReply = await Promise.race([result, new Promise(resolve => setImmediate(() => resolve('pending')))]);
+    t.ok('アプリ: 返事が来なくても期限だけで失敗する', beforeReply === 'AbortError', beforeReply);
     reply({ status: 200, body: '{}' });
     const got = await result;
     t.ok('アプリ: 返事を待っている間に期限が切れたら、遅れて成功が届いても失敗で終わる', got === 'AbortError', got);
