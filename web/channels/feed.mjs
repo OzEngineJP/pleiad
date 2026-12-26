@@ -43,6 +43,7 @@ import { runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
 import { channelSchedules, startHostOf, startTarget } from './start-host.mjs';
@@ -1150,6 +1151,7 @@ export function createFeed(services) {
   function placeComposer() {
     if (boardOn()) { if (composer.el.parentNode !== boardCompose.slot) boardCompose.slot.append(composer.el); }
     else if (composer.el.parentNode !== root) root.insertBefore(composer.el, board.el);
+    signalComposerSurfacesChanged();
   }
   function paintDest() {
     const s = compose ? destOf(compose.group) : null;
@@ -1166,6 +1168,7 @@ export function createFeed(services) {
     paintDest();
     paintBoard();
     composer.focus();
+    signalComposerSurfacesChanged();
   }
   /** 閉じる（下書きは残す）。押した ＋（いまの行き先の ＋）へフォーカスを戻す */
   function closeCompose({ refocus = true } = {}) {
@@ -1175,10 +1178,13 @@ export function createFeed(services) {
     delete root.dataset.compose;
     if (boardCompose.el.contains(document.activeElement)) document.activeElement.blur();
     paintDest();
-    if (!refocus) { paintBoard(); return; }
-    focusNew = { group, seq: ++focusSeq };
-    paintBoard();
-    focusNew = null;
+    if (!refocus) paintBoard();
+    else {
+      focusNew = { group, seq: ++focusSeq };
+      paintBoard();
+      focusNew = null;
+    }
+    signalComposerSurfacesChanged();
   }
   /** 行き先の札: 状態の一覧（新しい状態を作る… を含む）。選ぶと行き先だけ移る */
   function destMenu(chip) {
