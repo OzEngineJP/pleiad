@@ -3,8 +3,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createChannelService } from '../../core/channels/service.mjs';
+import { createBelongingsScope } from '../../core/ops/workspace-scope.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
-import { botHostId, canReadItem, canWriteItems, CLOSED, isTeamHost, ItemError } from '../../relay/items/contract.mjs';
+import { botHostId, canReadItem, canWriteItems, CLOSED, hostMarkOf, ItemError, viewerOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { hashOf, readAll } from '../../core/place/copy.mjs';
 import { NONE, openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
@@ -23,16 +25,17 @@ const people = (...uids) => uids.map(uid => ({ uid, addedBy: null, addedAt: T0 }
 const dataset = (mark, { owner = 'a', bot = `${mark}助手` } = {}) => [
   item('channel', `${mark}-room`, { name: `${mark}の部屋`, members: [`${mark}-bot`], people: people(owner), createdBy: owner }),
   // 持ち主が入っていないチャンネルと、そのルーティン
-  item('channel', `${mark}-other`, { name: `${mark}の別室`, people: people('z'), createdBy: 'z' }), item('routine', `${mark}-r2`, { botId: `${mark}-bot`, channelId: `${mark}-other` }),
+  item('channel', `${mark}-other`, { name: `${mark}の別室`, people: people('z'), createdBy: 'z' }), item('routine', `${mark}-r2`, { hostId: mark, botId: `${mark}-bot`, channelId: `${mark}-other` }),
   item('channel', `${mark}-dm`, { kind: 'dm', name: bot, botId: `${mark}-bot`, members: [`${mark}-bot`], people: people(owner), createdBy: owner }),
   item('heading', '進行中', { order: 1 }),
   item('bot', `${mark}-bot`, { name: bot }), item('bot_host', botHostId(`${mark}-bot`, mark), { botId: `${mark}-bot`, hostId: mark }),
   item('memory', `${mark}-m`, { botId: `${mark}-bot` }), item('memory_log', `${mark}-l`, { botId: `${mark}-bot`, id: `${mark}-m` }), item('memory_use', `${mark}-m`, { botId: `${mark}-bot` }),
-  item('todo', `${mark}-t`, { botId: `${mark}-bot` }), item('routine', `${mark}-r`, { botId: `${mark}-bot`, channelId: `${mark}-room` }),
+  item('todo', `${mark}-t`, { botId: `${mark}-bot` }), item('routine', `${mark}-r`, { hostId: mark, botId: `${mark}-bot`, channelId: `${mark}-room` }),
 ];
 const hashes = items => Object.fromEntries(items.filter(({ kind }) => kind !== CLOSED).map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
 /** 移した後の形。持ち主の行は、持ち主が自分で足した物になる */
-const moved = (items, owner = 'a') => items.map(one => (one.data.people ? { ...one, data: { ...one.data, people: one.data.people.map(p => (p.uid === owner ? { ...p, addedBy: owner } : p)) } } : one));
+const moved = (items, owner = 'a') => items.map(one => (['memory', 'memory_log', 'memory_use', 'todo'].includes(one.kind)
+  ? { ...one, data: { ...one.data, h: one.data.h ?? 'x' } } : one.data.people ? { ...one, data: { ...one.data, people: one.data.people.map(p => (p.uid === owner ? { ...p, addedBy: owner } : p)) } } : one));
 
 const itemsIn = async (place, workspaceId = W) => [...(await readAll({ place, scope: scopeOf(workspaceId), viewer })).items.values()];
 const held = async (place, workspaceId) => hashes(await itemsIn(place, workspaceId));
@@ -46,20 +49,25 @@ async function put(place, items) {
 function organization(file, roles) {
   const store = openItemStore({ file });
   /** shared: そのホストを、組織に共有しているか */
-  const as = (uid, shared) => {
-    const who = () => { const role = roles[uid]; if (!role) throw new ItemError('FORBIDDEN'); return { uid, role, host: isTeamHost({ shared: shared(), role }) }; };
+  const as = (uid, shared, hostId) => {
+    const who = () => { const role = roles[uid]; if (!role) throw new ItemError('FORBIDDEN'); return viewerOf({ uid, role, shared: shared(), hostId }); };
     const all = async scope => new Map((await itemsIn(store, scope.workspaceId)).map(one => [`${one.kind}/${one.id}`, one.data]));
     return {
       async read(scope, _viewer, query) {
         if (scope.workspaceId === null) return store.read(scope, viewer, query);
-        const person = who(), now = await all(scope), page = await store.read(scope, viewer, query);
-        return { ...page, items: page.items.filter(one => canReadItem(person, one, id => now.get(`channel/${id}`))) };
+        const person = who(), now = await all(scope), page = await store.read(scope, viewer, { ...query, epoch: null });
+        const visible = one => canReadItem(person, one, id => now.get(`channel/${id}`));
+        const channels = [...now].filter(([key, data]) => key.startsWith('channel/') && visible({ kind: 'channel', data })).map(([key]) => key);
+        const epoch = JSON.stringify([page.epoch, person, channels.sort()]);
+        if (query.epoch !== null && query.epoch !== epoch) return { reset: true };
+        return { ...page, epoch, items: page.items.filter(visible) };
       },
       async write(scope, _viewer, items) {
         if (scope.workspaceId === null) return store.write(scope, viewer, items);
         const person = who(), now = await all(scope), dataOf = (kind, id) => now.get(`${kind}/${id}`);
         const hidden = items.some(({ kind, id }) => dataOf(kind, id) && !canReadItem(person, { kind, id, data: dataOf(kind, id) }, channel => dataOf('channel', channel)));
-        if (hidden || !canWriteItems(person, items, dataOf, uid => uid === 'z' || uid in roles)) throw new ItemError('FORBIDDEN');
+        const markOf = (kind, id) => hostMarkOf({ kind, data: dataOf(kind, id) });
+        if (hidden || !canWriteItems(person, items, dataOf, uid => uid === 'z' || uid in roles, markOf)) throw new ItemError('FORBIDDEN');
         return store.write(scope, viewer, items);
       },
       watch: async () => () => {},
@@ -88,7 +96,7 @@ async function openHost({ dir, id = 'h', org, uid = 'a', shared = true, noticed 
   };
   const link = () => {
     if (!state.uid) return;
-    const place = org.as(state.uid, () => state.shared), online = fn => async (...args) => { if (state.down) throw new TypeError('fetch failed'); return fn(...args); };
+    const place = org.as(state.uid, () => state.shared, id), online = fn => async (...args) => { if (state.down) throw new TypeError('fetch failed'); return fn(...args); };
     places.provide(`plus:${state.uid}`, { read: online(place.read), write: online(place.write), watch: place.watch });
   };
   link();
@@ -126,10 +134,12 @@ export default async function run(t) {
     return host;
   };
   try {
+    await checkThread(t, { filled, org });
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn });
     await checkTwoHosts(t, { filled, org });
     await checkMember(t, { filled, org });
+    await checkLeft(t, { filled, hostIn, org });
     await checkPeople(t, { filled, hostIn, org });
     await checkUnknownOwner(t, { filled });
   } finally {
@@ -138,7 +148,29 @@ export default async function run(t) {
   }
 }
 
-const why = host => `${host.target} ${host.state.errors.map(error => error.stack.split('\n').slice(0, 3).join(' ')).join(' / ')}`;
+const why = host => host.state.errors.map(error => error.code ?? 'Error').join(' / ');
+
+async function checkThread(t, { filled, org }) {
+  const channelId = 'c_00000000room0', author = { kind: 'human', uid: 'z' };
+  const host = await filled({ org: org({ a: 'member' }), noticed: false, items: [item('channel', channelId, { people: people('z'), createdBy: 'z' })] });
+  await host.data.catchUp();
+  await host.places.of(W).connect(host.main);
+  const service = createChannelService({ dir: path.join(host.dir, 'channels'), places: host.places, listBots: async () => [] });
+  try {
+    await service.start();
+    const root = await service.post({ channelId, text: '1' }, author);
+    await service.post({ channelId, threadId: root.id, text: '2' }, author);
+    const opens = async memberUid => {
+      const scope = createBelongingsScope({ workspaceId: W, memberUid, enforce: true, belongings: {} });
+      const room = (await service.list()).find(c => c.id === channelId);
+      return scope.channelVisible(room) && (await service.read({ channelId, threadId: root.id })).posts.length === 2;
+    };
+    t.ok('移行前は参加者が既存のスレッドを開ける', await opens('z'));
+    host.state.noticed = true;
+    await host.data.refresh();
+    t.ok('Plus へ切り替えても残ったチャンネルの既存スレッドを参加者だけが開ける', host.target === 'plus:a' && await opens('z') && !await opens('b'));
+  } finally { await service.close(); }
+}
 
 async function checkWhole(t, { filled }) {
   const host = await filled({ noticed: false }), { org } = host, items = dataset('x');
@@ -209,6 +241,17 @@ async function checkCrashes(t, { filled, hostIn }) {
 }
 
 async function checkTwoHosts(t, { filled, org }) {
+  const together = async (...hosts) => {
+    const { promise, resolve } = Promise.withResolvers();
+    let waiting = 0;
+    for (const host of hosts) host.state.beforeWrite = async (hold) => {
+      if (hold === PC) return;
+      host.state.beforeWrite = null;
+      if (++waiting === hosts.length) resolve();
+      await promise;
+    };
+    await Promise.all(hosts.map(host => host.data.catchUp()));
+  };
   {
     const both = org(), shared = item('bot', 'both-bot', { name: '共通' });
     const one = await filled({ org: both, mark: 'x', items: [...dataset('x', { bot: '助手' }), shared] }), two = await filled({ org: both, mark: 'y', items: [...dataset('y', { bot: '助手' }), shared] });
@@ -218,17 +261,24 @@ async function checkTwoHosts(t, { filled, org }) {
     await two.data.catchUp();
     const all = await itemsIn(both.store), bots = all.filter(({ kind }) => kind === 'bot'), names = Object.fromEntries(bots.map(({ id, data }) => [id, data.name]).sort());
     t.ok('2 台が同時に送っても、同じ id は 1 つで、どちらの物も全部ある', [one, two].every(host => host.target === 'plus:a') && bots.length === 3 && all.length === 2 * dataset('x').length - 1 + 1, `${all.length} ${why(two)}`);
-    t.ok('同じ名前の bot には、後の方に番号が付き、DM の名前も合う', same(names, { 'both-bot': '共通', 'x-bot': '助手', 'y-bot': '助手-2' }) && all.find(({ id }) => id === 'y-dm').data.name === '助手-2', JSON.stringify(names));
+    t.ok('同じ名前の bot には、後の方に番号が付き、DM の名前も合う', same(names, { 'both-bot': '共通', 'x-bot': '助手', 'y-bot': '助手-2' }) && all.find(({ id }) => id === 'y-dm').data.name === '助手-2');
   }
   {
     // 名前が同じで id の違う bot は、書いた時にぶつからない。書いた後に見つけて直す
     const both = org(), one = await filled({ org: both, mark: 'x', items: [item('bot', 'x-bot', { name: '助手' })] }), two = await filled({ org: both, mark: 'y', items: [item('bot', 'y-bot', { name: '助手' })] });
-    let waiting = 0, open;
-    const met = new Promise((resolve) => { open = resolve; });
-    for (const host of [one, two]) host.state.beforeWrite = async (hold) => { if (hold === PC) return; host.state.beforeWrite = null; if (++waiting === 2) open(); await met; };
-    await Promise.all([one, two].map(host => host.data.catchUp()));
+    await together(one, two);
     const names = (await itemsIn(both.store)).filter(({ kind }) => kind === 'bot').map(({ data }) => data.name).sort();
-    t.ok('同時に書いた同じ名前の bot も、片方だけに番号が付く', same(names, ['助手', '助手-2']), `${names} ${why(one)} ${why(two)}`);
+    t.ok('同時に書いた同じ名前の bot も、片方だけに番号が付く', same(names, ['助手', '助手-2']), `${why(one)} ${why(two)}`);
+  }
+  {
+    const both = org({ a: 'member' });
+    const one = await filled({ org: both }), two = await filled({ org: both, mark: 'y' });
+    await together(one, two);
+    await Promise.all([one, two].map(host => host.data.catchUp()));
+    const all = await itemsIn(both.store);
+    t.ok('メンバーの共有 PC 2 台が同時に移しても共通の見出しは 1 件で、両方の記憶が残る',
+      [one, two].every(host => host.target === 'plus:a') && all.length === 2 * (dataset('x').length - 2) - 1
+      && same(all.filter(one => one.kind === 'memory').map(hostMarkOf).sort(), ['x', 'y']) && all.filter(one => one.kind === 'heading').length === 1);
   }
   {
     // 同じ bot と自分の DM が、もう組織にある
@@ -237,7 +287,7 @@ async function checkTwoHosts(t, { filled, org }) {
     const items = dataset('x').map(({ kind, id, data }) => (id === 'x-dm' ? item(kind, 'y-dm', data) : item(kind, id, data)));
     const two = await filled({ org: both, mark: 'y', items });
     await two.data.catchUp();
-    t.ok('自分の DM は 1 つに寄せ、スレッドの付け替えを頼む', same(await held(both.store), hashes(moved(dataset('x')))) && same(two.state.moved, [{ 'y-dm': 'x-dm' }]), JSON.stringify(two.state.moved));
+    t.ok('自分の DM は 1 つに寄せ、スレッドの付け替えを頼む', same(await held(both.store), hashes(moved(dataset('x')))) && same(two.state.moved, [{ 'y-dm': 'x-dm' }]));
     const theirs = dataset('x').map(({ kind, id, data }) => (id === 'x-dm' ? item(kind, 'z-dm', { ...data, people: people('b'), createdBy: 'b' }) : item(kind, id, data)));
     const three = await filled({ org: both, mark: 'z', items: theirs });
     await three.data.catchUp();
@@ -246,18 +296,26 @@ async function checkTwoHosts(t, { filled, org }) {
 }
 
 async function checkMember(t, { filled, org }) {
-  const both = org({ a: 'member' }), host = await filled({ org: both }), before = await held(host.main);
+  const both = org({ a: 'member', b: 'member' });
+  const items = [...dataset('x'), item('channel', 'pair', { kind: 'direct', people: people('z', 'b') })];
+  const host = await filled({ org: both, items }), before = await held(host.main);
   await host.data.catchUp();
-  const sent = Object.keys(await held(both.store)), { moved: there, left } = await host.team();
-  t.ok('普通のメンバーのホストは、本人として書ける物だけを足す', host.target === 'plus:a' && there && same(sent, ['bot/x-bot', 'channel/x-dm', 'channel/x-room']), `${sent} ${why(host)}`);
-  t.ok('受け取られない物は PC に残り、種類ごとの件数が状態に出る', same(await held(host.main), before)
-    && same(left, { channel: 1, routine: 2, heading: 1, bot_host: 1, memory: 1, memory_log: 1, memory_use: 1, todo: 1 }), JSON.stringify(left));
+  const { moved: there, left } = await host.team();
+  const sent = moved(items.filter(one => !['x-other', 'x-r2', 'pair'].includes(one.id)));
+  t.ok('普通のメンバーの共有ホストは本人の物と自分の印の物を履歴・使用時刻まで移す', host.target === 'plus:a' && there && same(await held(both.store), hashes(sent)), why(host));
+  t.ok('参加していないチャンネルとそのルーティン、人どうしの DM は PC に残り、種類ごとに数える', same(await held(host.main), before)
+    && same(left, { channel: 2, routine: 1 }) && host.seen('channel').length === 4 && host.seen('routine').length === 2, JSON.stringify(left));
   const { writes } = host.state;
   await host.data.catchUp();
   t.ok('受け取られない物を、何度も送らない', host.state.writes === writes);
   both.roles.a = 'admin';
   await host.data.refresh();
-  t.ok('役割が上がると、残りも全部入る', same(await held(both.store), hashes(moved(dataset('x')))) && same((await host.team()).left, {}), why(host));
+  t.ok('役割が上がると、残りも全部入る', same(await held(both.store), hashes(moved(items))) && same((await host.team()).left, {}), why(host));
+
+  const partial = org({ a: 'member' }), resume = await filled({ org: partial });
+  await put(partial.store, moved(dataset('x')).filter(one => ['bot', 'memory'].includes(one.kind) || one.data.kind === 'dm'));
+  await resume.data.catchUp();
+  t.ok('Plus に先にある記憶の印で、残りの履歴と使用時刻を書ける', same(await held(partial.store), hashes(sent)), why(resume));
 
   // 途中で切れた後に中身が変わった物を、古いまま残さない
   const late = org({ a: 'member' }), cut = await filled({ org: late });
@@ -268,6 +326,51 @@ async function checkMember(t, { filled, org }) {
   await put(cut.main, [{ kind: 'channel', id: 'x-room', base: old.rev, data: { ...old.data, name: '替えた名前' } }]);
   await cut.data.catchUp();
   t.ok('途中で切れた後に変わった物は、今の中身になる', cut.target === 'plus:a' && (await itemsIn(late.store)).find(({ id }) => id === 'x-room').data.name === '替えた名前', why(cut));
+}
+
+async function checkLeft(t, { filled, hostIn, org }) {
+  const both = org({ a: 'member', b: 'member' });
+  const first = await filled({ org: both });
+  await first.data.catchUp();
+  await first.close();
+  const host = await hostIn({ org: both, dir: first.dir, id: 'x' });
+  host.state.known = false;
+  await host.data.catchUp();
+  const room = () => host.places.of(W).get('channel', 'x-other');
+  t.ok('再起動直後も同じ持ち主は PC に残った物を読める', room()?.data.createdBy === 'z');
+  host.state.known = true;
+  await host.login('b');
+  t.ok('別の人には PC に残った物を見せない', !room() && !host.seen('channel').includes('x-other'));
+  await host.login('a');
+  t.ok('元の人に戻すと PC に残った物を読める', room()?.data.createdBy === 'z');
+  await put(both.store, [item('channel', 'x-other', { people: people('a'), createdBy: 'a' })]);
+  const sync = () => host.places.of(W).connect(host.places.placeOf('plus:a'));
+  await sync();
+  t.ok('同じ id が Plus に入れば新しい参加者を採り、二重に並べない', room()?.data.createdBy === 'a'
+    && host.seen('channel').filter(id => id === 'x-other').length === 1 && !(await host.team()).left.channel);
+  await put(both.store, [{ ...item('channel', 'x-other', { people: people('b'), createdBy: 'b' }), base: room().rev }]);
+  await sync();
+  t.ok('Plus で読めなくなった時に PC の古い参加者を復活させない', !room());
+
+  const foreign = dataset('x').map(one => one.kind === 'memory' ? { ...one, data: { ...one.data, h: 'y' } } : one);
+  const other = await filled({ org: org({ a: 'member' }), items: foreign });
+  await other.data.catchUp();
+  const memory = ['memory', 'memory_log', 'memory_use'];
+  t.ok('別のホストの記憶にはその印を使い、履歴も使用時刻も送らない', memory.every(kind => other.places.of(W).list(kind)[0]?.data.h === 'y')
+    && !(await itemsIn(other.org.store)).some(one => memory.includes(one.kind)));
+  const privateHost = await filled({ org: org({ a: 'member' }), shared: false });
+  await privateHost.data.catchUp();
+  t.ok('共有していないホストは印による権限を持たない', (await itemsIn(privateHost.org.store)).every(one => !hostMarkOf(one)) && (await privateHost.team()).left.memory === 1);
+
+  const retry = await filled({ org: org({ a: 'member' }) });
+  retry.state.fault = (_n, what) => what === 'switch' ? 'before' : null;
+  await retry.data.catchUp();
+  await retry.close();
+  retry.org.roles.a = 'admin';
+  const admin = await hostIn({ org: retry.org, dir: retry.dir, id: 'x' });
+  await admin.data.catchUp();
+  t.ok('切り替え直前に落ち、管理者として再開しても先に送った物を失わない', admin.target === 'plus:a'
+    && same(await held(retry.org.store), hashes(moved(dataset('x')))), why(admin));
 }
 
 async function checkPeople(t, { filled, hostIn, org }) {
