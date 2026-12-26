@@ -249,7 +249,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   }
 
   async function call(binding, name, args, { locale, signal }) {
-    const owner = await binding.owner();
+    const owner = await binding.owner({ secrets: name === 'run' || name === 'start' });
     const invoke = () => callOwned(owner, name, args, { locale, signal });
     return name === 'run' || name === 'start' ? withSessionWrite(owner.sessionId, invoke) : invoke();
   }

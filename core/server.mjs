@@ -1034,6 +1034,8 @@ function refreshClaudeAccountCatalog(accountId, { warm = false } = {}) {
 for (const b of listBackends()) {
   if (accountKind(b) === 'token') b.onModelsChanged?.(() => emitGlobal({ type: 'claudeAccountsChanged', sessionId: null }));
 }
+// secretsGen は秘密情報・変数・API キーの使い道が変わるたびに増える世代（readSecretsEnvIfChanged）
+let secretsGen = 0;
 // 互換の接続先（Claude Code の Anthropic 互換 / Codex の Responses 互換。会話ごとに選ぶ。core/compat-endpoints.mjs）。
 // キーは Claude のアカウント・MCP と同じ暗号化の置き場。前の起動で消し損ねたフラグ設定のファイル（キーを含む）は起動時に片付ける
 const compatSecrets = createSecretStore({ file: path.join(store.dataDir, 'compat-endpoint-secrets.json'), cipher: secretCipher });
@@ -1042,7 +1044,7 @@ compatSecrets.migrate().catch(() => {});
 // 古い置き場からも登録済みのキーを引き継ぐ。
 const voiceSecrets = createSecretStore({ file: path.join(store.dataDir, 'voice-secrets.json'), cipher: secretCipher });
 voiceSecrets.migrate().catch(() => {});
-const apiKeySecrets = createSecretStore({ file: path.join(store.dataDir, 'api-key-secrets.json'), cipher: secretCipher });
+const apiKeySecrets = createSecretStore({ file: path.join(store.dataDir, 'api-key-secrets.json'), cipher: secretCipher, onWrite: () => { secretsGen++; } });
 apiKeySecrets.migrate().catch(() => {});
 // Plus のモデルの券の口はターンの配線の所で作る。API キーの口からは遅れて参照する（起動中は null）
 let pleiadAgentPlus = null;
@@ -1056,10 +1058,9 @@ const apiKeys = createApiKeys({
 const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys, managed: Boolean(managedBackendIds) });
 // 秘密情報と変数（設定 › 秘密情報と変数。core/secrets.mjs）。登録しただけでは渡さず、使い道（環境変数・サイトでの入力）を選んだものだけを使う。
 // 値は secret-values.json（API キー・MCP と同じ暗号化）。API キーの使い道（環境変数）も台帳の keyUses に id で持つ
-const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'secret-values.json'), cipher: secretCipher });
+const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'secret-values.json'), cipher: secretCipher, onWrite: () => { secretsGen++; } });
 secretValueStore.migrate().catch(() => {});
-// secretsGen は秘密情報・変数・API キーの使い道が変わるたびに増える世代（readSecretsEnvIfChanged）
-let secretsRefresh = Promise.resolve(), secretsTurnsReady = false, secretsGen = 0;
+let secretsRefresh = Promise.resolve(), secretsTurnsReady = false;
 // cwd の git の本体のフォルダー（worktree なら元のリポジトリ。git 管理外は null）。秘密情報と変数を渡す場所の判定がターン・シェルの
 // コマンドのたびに呼ぶので、git を起こさずにファイルを読む（core/git-root.mjs の readRepoInfo）
 const repoMainFolder = async cwd => mainFolderOf(await readRepoInfo(cwd));
@@ -3716,16 +3717,18 @@ const shellBridge = createShellBridge({
 /** pleiad_shell の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openShellPort(entry, token) {
   return shellBridge.open({ origin: localOrigin(), locale: entry.locale, token, elapsed: elapsedOf(entry),
-    owner: async () => {
+    owner: async ({ secrets: needsSecrets = true } = {}) => {
       const live = runtime.turns.get(entry.key);
       if (!live) throw new Error(agentT(entry.locale, 'delegation.notRunning'));
       await live.setup;
       const sessionId = live.info.sessionId;
       if (!sessionId) throw new Error(agentT(entry.locale, 'delegation.idPending'));
+      const base = { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal };
+      if (!needsSecrets) return { ...base, env: {}, notice: null };
       const read = await readTurnSecrets(live);
       // 一時的に渡せなかったことは、コマンドの結果に書く（書かないと、エージェントは「鍵が無い」と読んで止まる）
       const notice = shellSecretsNotice(read, entry.locale);
-      return { sessionId, cwd: live.info.cwd, mode: modePosition(live.backend.modes()[live.info.mode]), signal: live.ac.signal, env: { ...(entry.shellEnv ?? {}), ...read.vars }, notice };
+      return { ...base, env: { ...(entry.shellEnv ?? {}), ...read.vars }, notice };
     } });
 }
 /** エージェントのシェルのツール（設定 shellTool）: 'native'（エージェントのもの）か 'ply'（pleiad_shell だけ） */

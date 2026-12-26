@@ -434,6 +434,15 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
         virtual: [{ id: PLUS_KEY_ID, provider: 'plus', label: 'Pleiad Plus', virtual: true, uses: await usersOf(PLUS_KEY_ID) }],
       };
     },
+    /** 会話の環境変数用。設定画面の一覧（暗号化の状態や使い先）を作らず、登録済みのキーだけを読む */
+    async envSnapshot() {
+      await ensure();
+      const get = secrets.snapshot ? await secrets.snapshot() : key => secrets.get(key);
+      return async id => {
+        const key = known(id);
+        return key && { label: key.label || key.provider, value: (await get(SECRET_PREFIX + id))?.key };
+      };
+    },
     /** 値（無ければ null）。接続先の送信・確認が使う。暗号化された値を読めない起動は SECRET_LOCKED を投げる */
     async keyValue(id) { await ensure(); return keyValue(String(id ?? '')); },
     /** 使う側（自動選択・wait_until の問い）が送るときのキー。「使わない」・未登録は null（何も送らない） */
