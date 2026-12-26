@@ -181,8 +181,9 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     } while (cursor);
     return found;
   }
-  /** 自分のサーバーの一覧は端末の資格でしか読めないので、このホストの分だけを数える */
+  /** サーバーのほかのホストの分は端末の資格で画面側が数える。未取得を 0 としない */
   async function countRows(hold) {
+    if (hold.startsWith('server:')) return { ...await rowsHere(), otherHosts: null };
     if (!hold.startsWith('plus:')) return rowsHere();
     const last = counted.get(hold);
     if (last && Date.now() - last.at < COUNT_MS) return last.found;
@@ -193,7 +194,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
         return found;
       } catch (error) { failed(error); }
     }
-    return last?.found ?? rowsHere();
+    if (hold !== data.at) throw new ItemError('OFFLINE');
+    return { ...await rowsHere(), otherHosts: null };
   }
 
   // ── 組織 ──────────────────────────────────────────────────────

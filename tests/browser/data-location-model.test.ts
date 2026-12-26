@@ -26,6 +26,8 @@ describe('ログイン・契約・接続の直後に聞くこと', () => {
   const cases: [string, DataLocationState, string | null][] = [
     ['この PC にデータが無い・行き先にも無い', afterPlus({ current: { contents: EMPTY } }), null],
     ['この PC にデータが無い・行き先にある', afterPlus({ current: { contents: EMPTY }, left: [plusData] }), null],
+    ['この PC に記憶だけある', afterPlus({ current: { contents: { ...EMPTY, memories: 1 } } }), 'move'],
+    ['行き先の読み取りを待っている', afterPlus({ unreadable: ['plus'] }), null],
     ['この PC にある・行き先に無い', afterPlus({}), 'move'],
     ['この PC にある・行き先にもある', afterPlus({ left: [plusData] }), 'add'],
     ['自分のサーバーを使用中・行き先に無い', afterPlus({ current: { kind: 'server', name: SERVER.name }, server: SERVER }), 'move'],
@@ -73,8 +75,8 @@ describe('ログイン・契約・接続の直後に聞くこと', () => {
     expect(own.requiredVersion).toBeNull();
   });
   test('サーバーの版が古ければ、まとめる前に更新を案内する', () => {
-    const plan = planOf(windowFor(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.50' }, left: [macBook] }), null));
-    expect(plan.requiredVersion).toBe('0.50');
+    const plan = planOf(windowFor(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.49.5' }, left: [macBook] }), null));
+    expect(plan.requiredVersion).toBe('0.49.5');
   });
 });
 
@@ -202,6 +204,14 @@ describe('人が開いた窓', () => {
     expect(plan.stays).toEqual([{ kind: 'other-hosts', count: 12 }]);
     expect(plan.note).toBe('plan-continues');
     expect(planOf(windowFor(state({ account: PLUS, current: { kind: 'plus' }, left: [thisPc] }), choose('pc', true))).request.kind).toBe('add');
+  });
+  test('サーバーから戻すときは手元の件数を減らさず、他の PC の件数が不明なら 0 と出さない', () => {
+    const plan = (otherHostSessions: number | null) => planOf(windowFor(state({
+      server: SERVER, current: { kind: 'server', otherHostSessions },
+    }), choose('pc', true)));
+    expect(plan(2).moves.sessions).toBe(128);
+    expect(plan(2).stays).toEqual([{ kind: 'other-hosts', count: 2 }]);
+    expect(plan(null).stays).toEqual([]);
   });
   test('クラウドで始めた分の行は、契約が終わってから移す時だけ', () => {
     const stays = (plan: 'active' | 'grace', choice: 'server' | 'pc') => planOf(windowFor(state({

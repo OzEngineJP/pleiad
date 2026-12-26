@@ -285,7 +285,7 @@ async function checkMoves(t, root) {
   try {
     await host.start();
     const start = await used(host), { current } = await host.status();
-    t.ok('ログインする前は、この PC の正本', current.id === 'pc' && current.kind === 'this-pc' && same(itemsOf(current.contents), { channels: 1, bots: 1, pages: 1 }) && start.length >= 8, `${JSON.stringify(current)} ${start.join(' ')}`);
+    t.ok('ログインする前は、この PC の正本', current.id === 'pc' && current.kind === 'this-pc' && same(itemsOf(current.contents), { channels: 1, bots: 1, pages: 1, memories: 1 }) && start.length >= 8, `${JSON.stringify(current)} ${start.join(' ')}`);
     const kept = async (what, id) => {
       const now = await host.at(id, what), names = await used(host);
       t.ok(`${what}: 一覧・チャンネル・bot・記憶・ルーティン・見出し・ページが同じ`, same(names, start) && same(itemsOf(now.current.contents), itemsOf(current.contents)), `${JSON.stringify(now.current)} ${names.join(' ')}`);

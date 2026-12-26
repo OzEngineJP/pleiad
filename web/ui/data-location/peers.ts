@@ -1,8 +1,42 @@
 import type { LeftData, Move, MoveRequest } from './model';
 import type { PlaceState } from './source';
 
+type ServerRows = {
+  list(target: string): Promise<{ selected: boolean; via: string; key: string; hostIds?: string[] }[]>;
+  call(key: string, method: 'list', args: { cursor: string | null; limit: number }): Promise<{
+    ok: boolean; result?: { rows: { hostId: string }[]; next: string | null };
+  }>;
+};
+type Desktop = {
+  rowStores: ServerRows;
+  hosts: { list(): Promise<{ hosts: { via: string; cloud?: boolean; hostId: string; name: string }[] }> };
+};
+
+async function pairedHosts(desktop: Desktop, target: string, here: string) {
+  const store = (await desktop.rowStores.list(target)).find(row => row.via === 'own' && row.selected);
+  if (!store?.hostIds) return null;
+  const { hosts } = await desktop.hosts.list();
+  const ids = new Set(store.hostIds);
+  const pcs: Host[] = hosts.filter(h => h.via === 'own' && !h.cloud && ids.has(h.hostId) && h.hostId !== here)
+    .map(h => ({ kind: 'pc', id: h.hostId, name: h.name, mine: true }));
+  return { key: store.key, pcs };
+}
+
+/** 端末にペアリングした本人の PC に限る。途中のページで失敗したら部分的な数も出さない。 */
+async function countOthers(rows: ServerRows, key: string, pcs: Host[]) {
+  const ids = new Set(pcs.map(pc => pc.id));
+  let count = 0, cursor: string | null = null;
+  do {
+    const page = await rows.call(key, 'list', { cursor, limit: 5000 });
+    if (!page.ok || !page.result) return null;
+    for (const row of page.result.rows) if (ids.has(row.hostId)) count++;
+    cursor = page.result.next;
+  } while (cursor);
+  return count;
+}
+
 type Host = {
-  id: string; name: string; kind: string; mine?: boolean; shared?: boolean;
+  id: string; name: string; kind: string; status?: string; mine?: boolean; shared?: boolean;
   workspaces?: { shared: boolean }[];
 };
 type Connection = {
@@ -14,21 +48,23 @@ type Connection = {
 };
 export type Peers = {
   list(): Promise<{ workspaceId?: string; hosts: Host[] }>;
+  desktop?: Desktop | null;
+  here?(): string | null;
   connect(id: string): Connection | null;
 };
-type Row = { data: LeftData; from: string; connection: Connection };
+type Row = { data: LeftData; source: string; from: string; connection: Connection };
 
 /** 個人の名簿は手元の PC を含まない。古い名簿では mine が無く、共有していないことと接続先の uid で確かめる。 */
 function personal(host: Host) {
-  return host.kind === 'pc' && host.mine !== false && !host.shared && !host.workspaces?.some(w => w.shared)
-    && (host.mine === true || host.workspaces?.some(w => w.shared === false));
+  return host.kind === 'pc' && (host.mine === true || (host.mine === undefined && !host.shared
+    && !host.workspaces?.some(w => w.shared) && host.workspaces?.some(w => w.shared === false)));
 }
 
 export function currentContents(state: PlaceState) {
   const contents = { ...state.current.contents };
   if (state.current.kind === 'this-pc') {
     for (const item of state.left) if (item.kind === 'this-pc') {
-      for (const key of Object.keys(contents) as (keyof typeof contents)[]) contents[key] += item.contents[key];
+      for (const key of Object.keys(item.contents) as (keyof typeof contents)[]) contents[key] = (contents[key] ?? 0) + (item.contents[key] ?? 0);
     }
   }
   return contents;
@@ -41,11 +77,19 @@ function pcData(state: PlaceState) {
   return Object.values(contents).some(Boolean) ? { contents, id: 'current', stoppedBots: local?.stoppedBots ?? 0 } : null;
 }
 
-export function createPeers(peers: Peers, owner: () => string | null, paint: () => void,
+export function createPeers(peers: Peers, owner: () => string | null, server: () => string | null, onServer: () => boolean, paint: () => void,
   refresh: () => void, report: (error: unknown) => void) {
   const rows = new Map<string, Row>();
+  // まだ一度も中身を読めていない PC。本人の名簿にある名前だけを使う。
+  const offline = new Map<string, LeftData>();
+  const checked = new Set<string>();
   let generation = 0;
   let visible = false;
+  let checking = false;
+  let otherSessions: number | null = null;
+  let paired: boolean | null = null;
+  const matches = (uid: string | null, account: { signedIn: boolean; uid?: string }) =>
+    uid === '' ? account.signedIn === false && !account.uid : account.signedIn && account.uid === uid;
   const off: (() => void)[] = [];
   let active: Row | null = null;
   let move: Move | null = null;
@@ -58,20 +102,43 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
   function reset() {
     stop();
     clearTimeout(timer);
+    paired = null;
+    otherSessions = null;
+    checking = false;
+    offline.clear();
+    checked.clear();
     rows.clear();
     active = move = null;
   }
   async function load() {
     stop();
     const uid = owner(), ticket = generation;
-    if (!visible || !uid) return;
-    const catalog = await peers.list().catch(() => null);
+    if ((!visible && !checking) || uid === null) return;
+    const target = server();
+    const here = peers.here?.();
+    const [catalog, store] = await Promise.all([
+      uid ? peers.list().catch(() => null) : { hosts: [] as Host[], workspaceId: undefined },
+      target && here && peers.desktop ? pairedHosts(peers.desktop, target, here).catch(() => null) : null,
+    ]);
     if (ticket !== generation || owner() !== uid) return;
-    if (!catalog) {
+    const others = new Set(catalog?.hosts.filter(host => host.mine === false).map(host => host.id));
+    const own = store?.pcs.filter(host => !others.has(host.id)) ?? [];
+    paired = own.length > 0;
+    otherSessions = null;
+    if (visible && onServer() && store && peers.desktop && own.length) {
+      void countOthers(peers.desktop.rowStores, store.key, own).catch(() => null).then(count => {
+        if (ticket !== generation || owner() !== uid || target !== server()) return;
+        otherSessions = count;
+        paint();
+      });
+    }
+    if (!catalog && !own.length) {
       for (const row of rows.values()) row.data = { ...row.data, online: false };
       return paint();
     }
-    const hosts = catalog.workspaceId ? [] : catalog.hosts.filter(personal);
+    const hosts = Array.from(new Map([...own, ...(catalog?.workspaceId ? [] : catalog?.hosts ?? [])]
+      .filter(personal).map(host => [host.id, host])).values());
+    offline.clear();
     for (const id of rows.keys()) if (!hosts.some(h => key(h) === id)) rows.delete(id);
     paint();
     for (const host of hosts) {
@@ -82,25 +149,32 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
         const attempt = ++version;
         const valid = () => ticket === generation && attempt === version && owner() === uid;
         const old = rows.get(id);
+        const disconnected = () => {
+          if (old) old.data = { ...old.data, online: false };
+          else if (host.mine === true && !checked.has(id)) offline.set(id, { id, name: host.name, kind: 'pc',
+            online: false, unknown: true, stoppedBots: 0, contents: { sessions: 0, channels: 0, bots: 0, pages: 0 } });
+        };
         if (connection?.state !== 'ready') {
-          if (connection?.state === 'no-access') rows.delete(id);
-          else if (old) old.data = { ...old.data, online: false };
+          if (connection?.state === 'no-access') { rows.delete(id); offline.delete(id); }
+          else if (!connection || connection.state === 'offline' || host.status === 'offline' || old) disconnected();
           return paint();
         }
         try {
           const account = await connection.request('plus.status');
           if (!valid()) return;
-          const state = account.signedIn && account.uid === uid ? await connection.request('place.status', {}) : null;
+          const state = matches(uid, account) ? await connection.request('place.status', {}) : null;
           if (!valid()) return;
+          checked.add(id);
+          offline.delete(id);
           const pc = state && pcData(state);
           if (!pc) rows.delete(id);
-          else rows.set(id, { connection, from: pc.id, data: { id, kind: 'pc', name: host.name,
+          else rows.set(id, { connection, source: pc.id === 'current' ? state?.current.id ?? 'pc' : pc.id, from: pc.id, data: { id, kind: 'pc', name: host.name,
             contents: pc.contents, stoppedBots: pc.stoppedBots, online: true } });
         } catch (error) {
           if (!valid()) return;
           const failure = error as { state?: string; noReply?: boolean };
-          if (old && (failure.state === 'offline' || failure.noReply)) old.data = { ...old.data, online: false };
-          else rows.delete(id);
+          if (failure.state === 'offline' || failure.noReply) disconnected();
+          else { rows.delete(id); offline.delete(id); }
         }
         paint();
       }
@@ -121,13 +195,13 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
   async function run(action: string, request?: MoveRequest) {
     const row = request ? rows.get(request.from) : active;
     const uid = owner();
-    if (!row || !uid || (request && (!row.data.online || active))) return;
+    if (!row || uid === null || (request && (!row.data.online || active))) return;
     active = row;
     clearTimeout(timer);
     try {
       const account = await row.connection.request('plus.status');
       if (active !== row || owner() !== uid) return;
-      if (!account.signedIn || account.uid !== uid) {
+      if (!matches(uid, account)) {
         rows.delete(row.data.id);
         active = move = null;
         return paint();
@@ -136,7 +210,10 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
         active = null;
         return paint();
       }
-      const result = await row.connection.request('place.' + action, request ? { ...request, from: row.from } : {});
+      const dest = request?.to === 'server' ? server() : request?.to === 'plus' && uid ? 'plus:' + uid : null;
+      const peer = dest && { uid: uid || null, dest, source: row.source };
+      if (request && !peer) { active = null; return; }
+      const result = await row.connection.request('place.' + action, request ? { ...request, from: row.from, peer } : {});
       if (active !== row || owner() !== uid) return;
       move = result.move && { ...result.move, from: { kind: 'pc', name: row.data.name } };
       if (move?.status === 'running') timer = setTimeout(() => void run('status'), 1000);
@@ -154,17 +231,50 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
     paint();
   }
   return {
+    get otherSessions() { return otherSessions; },
+    get paired() { return paired; },
+    check(value: boolean) {
+      if (checking === value) return;
+      checking = value;
+      if (checking) void load();
+      else if (!visible) stop();
+    },
+    // 押した後でつながった PC を含めない。手元が済んでから、行き先への書き込みを 1 台ずつ待つ。
+    prepare(to: MoveRequest['to']) {
+      const uid = owner(), dest = to === 'plus' ? 'plus:' + uid : server();
+      const selected = [...rows.values()].filter(row => row.data.online);
+      return async () => {
+        if (uid === null || !dest) return;
+        for (const row of selected) {
+          const valid = () => owner() === uid && (to !== 'server' || dest === server()) && row.connection.state === 'ready';
+          if (!valid() || !rows.get(row.data.id)?.data.online) continue;
+          try {
+            const account = await row.connection.request('plus.status');
+            if (!valid() || !matches(uid, account)) continue;
+            const peer = { uid: uid || null, source: row.source, dest };
+            let result = await row.connection.request('place.start', { kind: 'add', from: row.from, to, peer });
+            while (valid() && result.move?.status === 'running' && !result.move.startedOn) {
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              if (!valid()) break;
+              result = await row.connection.request('place.status', {});
+            }
+            if (valid() && result.move?.status === 'done' && result.move.to.kind === to) rows.delete(row.data.id);
+          } catch { /* 未移行の行からやり直せる */ }
+        }
+      };
+    },
     remove(id: string) {
+      if (offline.delete(id)) checked.add(id);
       if (rows.get(id)?.data.online === false) rows.delete(id);
       paint();
     },
     watch() {
       visible = true;
       void load();
-      return () => { visible = false; stop(); };
+      return () => { visible = false; if (!checking) stop(); };
     },
     reset, load, run,
     get move() { return move; },
-    left: () => owner() ? Array.from(rows.values(), row => row.data) : [],
+    left: () => owner() !== null ? [...Array.from(rows.values(), row => row.data), ...offline.values()] : [],
   };
 }

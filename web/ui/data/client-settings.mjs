@@ -1,3 +1,4 @@
+import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
 import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
@@ -292,6 +293,7 @@ export function createClientSettings(dependencies) {
         invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
           list: () => requestHost('workspaceHosts', {}),
+          desktop: desktopBridge(window), here: ownHostIdOrNull,
           connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
         },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
