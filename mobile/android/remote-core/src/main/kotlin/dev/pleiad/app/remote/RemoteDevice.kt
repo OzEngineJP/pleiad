@@ -185,10 +185,23 @@ class FileDeviceStore(val dir: File, private val cipher: SecretCipher = PlainCip
         if (secrets.remove(pendingKeyOf(hostId)) != null) writeSecrets(secrets)
     }
 
+    private fun credsOf(h: HostRecord, secrets: JSONObject): HostCreds? {
+        val token = secrets.optJSONObject(secretKeyOf(h.hostId, h.via))?.optString("token")?.takeIf { it.isNotEmpty() } ?: return null
+        return HostCreds(h.hostId, PairingCodec.b64urlDecode(h.hostPublicKey), h.relayUrl, h.deviceId, token, h.hostName, h.via, h.uid, h.cloudTenantId)
+    }
+
     fun credentials(hostId: String, via: String = "own"): HostCreds? = synchronized(lock) {
         val h = readHosts().find { it.hostId == hostId && it.via == via } ?: return null
-        val token = readSecrets().optJSONObject(secretKeyOf(hostId, via))?.optString("token")?.takeIf { it.isNotEmpty() } ?: return null
-        HostCreds(h.hostId, PairingCodec.b64urlDecode(h.hostPublicKey), h.relayUrl, h.deviceId, token, h.hostName, via, h.uid, h.cloudTenantId)
+        credsOf(h, readSecrets())
+    }
+
+    /** Every record, and the credentials of the ones on [via], from one read of each file. */
+    fun hostsWithCredentials(via: String = "own"): Pair<List<HostRecord>, List<HostCreds>> = synchronized(lock) {
+        val hosts = readHosts()
+        val matching = hosts.filter { it.via == via }
+        if (matching.isEmpty()) return hosts to emptyList()
+        val secrets = readSecrets()
+        hosts to matching.mapNotNull { credsOf(it, secrets) }
     }
 
     /** The device key used for that host's record (deviceKey when the record has none). Null when there is no record. */

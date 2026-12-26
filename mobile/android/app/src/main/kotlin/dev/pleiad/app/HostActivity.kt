@@ -171,6 +171,12 @@ class HostActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
     }.toTypedArray()
     private val plus get() = (application as PleiadApp).plus
+    // The rows stores for this window. Calls go to their own threads, so a slow store does not hold up [worker];
+    // the event streams are opened and closed on one thread, which keeps a close behind its open.
+    private val rowsBridge by lazy { RowsBridge(application as PleiadApp, hostId) { route } }
+    private val rowsCalls = Executors.newCachedThreadPool { r -> Thread(r, "rows-calls").also { it.isDaemon = true } }
+    private val rowsStreams = Executors.newSingleThreadExecutor { r -> Thread(r, "rows-streams").also { it.isDaemon = true } }
+    private val rowsEvents = HashMap<Int, java.io.Closeable>() // only on rowsStreams
     private val statusListener: (String, LinkStatus) -> Unit = { id, s -> if (id == hostId) runOnUiThread { pushStatus(s) } }
     private val plusListener: () -> Unit = { runOnUiThread { pushAccount() } }
 
@@ -494,6 +500,22 @@ class HostActivity : ComponentActivity() {
         runOnUiThread { try { reply?.postMessage(JSONObject().put("type", "reply").put("id", id).put("result", result).toString()) } catch (_: Exception) {} }
     }
 
+    private fun closeRowsStreams() = rowsStreams.execute {
+        rowsEvents.values.forEach { it.close() }
+        rowsEvents.clear()
+    }
+
+    /** A rows event-stream message. [piece] carries event/status from RowsBridge; credentials never enter it. */
+    private fun postRowsEvent(id: Int, piece: JSONObject) {
+        runOnUiThread {
+            try {
+                val out = JSONObject().put("type", "rows-event").put("id", id)
+                for (key in piece.keys()) out.put(key, piece.get(key))
+                reply?.postMessage(out.toString())
+            } catch (_: Exception) {}
+        }
+    }
+
     /** Where a link goes on this device (LinkPolicy). Web pages open in the device's browser, localhost only tells why not. */
     private fun linkTarget(u: Uri): LinkTarget =
         LinkPolicy.classify(u.scheme, u.host, u.port, u.path, u.userInfo != null, proxy?.port ?: -1, proxy?.isolatedPort ?: -1)
@@ -586,7 +608,8 @@ class HostActivity : ComponentActivity() {
             val type = msg?.optString("type").orEmpty()
             val reqId = msg?.optInt("id") ?: 0
             when (type) {
-                "hello" -> { reply = replyProxy; pushStatus(px.link.status); pushAccount(); pushGestureInsets() }
+                // a page that says hello again is a new page: the streams of the one before are not listened to
+                "hello" -> { reply = replyProxy; closeRowsStreams(); pushStatus(px.link.status); pushAccount(); pushGestureInsets() }
                 "retry" -> px.retryNow()
                 "theme" -> applyTheme(message.data)
                 "back" -> backToList()
@@ -683,6 +706,16 @@ class HostActivity : ComponentActivity() {
                         replyTo(reqId, PlusProfile.result { plus.profileSet(plus.currentUid(), typed) })
                     }
                 }
+                // The rows stores (Plus and own relays). The page passes only a store key and a rows path; RowsBridge adds credentials.
+                "rows.stores" -> rowsCalls.execute {
+                    replyTo(reqId, JSONObject().put("stores", try { rowsBridge.keys() } catch (_: Exception) { org.json.JSONArray() }))
+                }
+                "rows.post" -> rowsCalls.execute { replyTo(reqId, rowsBridge.post(msg?.optString("store"), msg?.optString("path"), msg?.optString("body"))) }
+                "rows.events" -> rowsStreams.execute {
+                    rowsEvents.remove(reqId)?.close()
+                    rowsEvents[reqId] = rowsBridge.events(msg?.optString("store"), msg?.optString("path")) { piece -> postRowsEvent(reqId, piece) }
+                }
+                "rows.events.close" -> rowsStreams.execute { rowsEvents.remove(reqId)?.close() }
                 "pair.open" -> runOnUiThread {
                     startActivity(
                         Intent(this, MainActivity::class.java)
@@ -735,12 +768,20 @@ class HostActivity : ComponentActivity() {
   let lastAccount = null;
   let gestureInsets = null;
   const waiting = new Map();
+  const rowEventListeners = new Map();
   let nextId = 0;
   bridge.onmessage = (e) => {
     let m; try { m = JSON.parse(e.data); } catch (_) { return; }
     if (m && m.type === 'status') { last = m.status; for (const fn of listeners) { try { fn(last); } catch (_) {} } }
     else if (m && m.type === 'account') { lastAccount = m.state; for (const fn of accountListeners) { try { fn(lastAccount); } catch (_) {} } }
     else if (m && m.type === 'gesture-insets') gestureInsets = m;
+    else if (m && m.type === 'rows-event') {
+      const fn = rowEventListeners.get(m.id);
+      if (fn) {
+        if (m.event === 'end' || m.event === 'error') rowEventListeners.delete(m.id);
+        try { fn(m); } catch (_) {}
+      }
+    }
     else if (m && m.type === 'reply' && waiting.has(m.id)) { const done = waiting.get(m.id); waiting.delete(m.id); done(m.result); }
   };
   const post = (type, extra) => bridge.postMessage(JSON.stringify(Object.assign({ type }, extra || {})));
@@ -758,6 +799,23 @@ class HostActivity : ComponentActivity() {
     update: (patch) => ask('notify.update', { patch: patch || {} }),
     openSettings: () => post('notify.openSettings'),
     dismiss: () => post('notify.dismiss'),
+  });
+  // The rows stores. post() answers { status, body }; events() calls back with open/data/end/error and returns close().
+  const rows = Object.freeze({
+    stores: () => ask('rows.stores').then(r => (r && r.stores) || []),
+    post: (store, path, body) => ask('rows.post', { store, path, body }),
+    events: (store, path, onEvent) => {
+      const id = ++nextId;
+      rowEventListeners.set(id, onEvent);
+      post('rows.events', { id, store, path });
+      let closed = false;
+      return Object.freeze({ close: () => {
+        if (closed) return;
+        closed = true;
+        rowEventListeners.delete(id);
+        post('rows.events.close', { id });
+      } });
+    },
   });
   const account = Object.freeze({
     state: () => lastAccount ? Promise.resolve(lastAccount) : ask('account.state'),
@@ -800,6 +858,7 @@ class HostActivity : ComponentActivity() {
     setTheme: (dark, colors) => post('theme', { dark: dark === true, top: String((colors && colors.top) || ''), bottom: String((colors && colors.bottom) || '') }),
     notify,
     account,
+    rows,
     openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
   Object.defineProperty(window, 'pleiadRemote', { value: api, writable: false, configurable: false, enumerable: false });
@@ -861,6 +920,9 @@ class HostActivity : ComponentActivity() {
         (application as PleiadApp).hostWindowOpen = false
         plus.removeChangedListener(plusListener)
         device.offStatus(statusListener)
+        closeRowsStreams()
+        rowsStreams.shutdown()
+        rowsCalls.shutdown()
         closePopup()
         web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         web = null
