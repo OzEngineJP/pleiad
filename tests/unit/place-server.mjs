@@ -534,6 +534,62 @@ async function checkMoves(t, root) {
   }
 }
 
+/** 2 台が同じ自分のサーバーを使う。片方が保存先を移しても、もう片方で始めたチャットは、いつもその PC の一覧にある */
+async function checkTwoPcs(t, root) {
+  const relay = await openRelay(path.join(root, 'relay')), plus = await startFakePlus(), serverId = `server:${relay.url}`;
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  const [one, two] = ['one', 'two'].map(name => hostOn({ dataDir: path.join(root, name), plus, capture: path.join(root, `${name}.log`), relayUrl: relay.url }));
+  try {
+    for (const [name, host] of [['one', one], ['two', two]]) {
+      await oldHome(path.join(root, name));
+      await host.start();
+      await host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName: name });
+      await until(async () => (await host.status()).ask === 'server', 'サーバーを使うかを聞く');
+    }
+    const chats = [(await importChat(two.invoke, '一つ目')).sessionId];
+    const listed = async () => { const ids = (await two.cmd('listSessions')).map(row => row.id); return chats.every(id => ids.includes(id)); };
+    const share = async () => {
+      await one.move({ kind: 'move', from: 'current', to: 'server' });
+      await two.move({ kind: 'add', from: 'current', to: 'server' });
+      await two.at(serverId, 'もう 1 台も同じサーバー');
+    };
+    await share();
+    chats.push((await importChat(two.invoke, '二つ目')).sessionId);
+    const back = await one.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const left = await until(async () => { const now = await two.status(); return now.current.kind === 'this-pc' && now; }, 'もう 1 台が付いていく');
+    t.ok('1 台が自分の PC に戻しても、もう 1 台で始めたチャットは、開いたままの一覧に残る', back?.status === 'done' && await listed() && left.current.contents.sessions >= 2, `${JSON.stringify(left.current)} ${two.log()}`);
+    await two.stop();
+    await two.start();
+    await two.at(left.current.id, '起動し直す');
+    t.ok('起動し直しても同じ', await listed());
+
+    // サーバーから Plus へ。もう 1 台は止まっていて、次の起動でログインの期限が切れている
+    await share();
+    for (const host of [one, two]) await host.signIn(ANA);
+    await until(async () => (await two.status()).ask === 'plus', 'Plus へ移すかを聞く');
+    await two.stop();
+    const toPlus = await one.move({ kind: 'move', from: 'current', to: 'plus' });
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await two.start();
+    await until(async () => (await two.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
+    await two.at(serverId, '前の保存先のまま待つ');
+    await sleep(500);
+    t.ok('起動した時にログインの期限が切れていれば、移り先が Plus でも、替えずに待つ', toPlus?.status === 'done' && (await two.status()).current.id === serverId && await listed(), `${JSON.stringify((await two.status()).current)} ${two.log()}`);
+    plus.state.refreshError = null;
+    await two.signIn(ANA);
+    await two.at(`plus:${ANA}`, 'ログインし直すと Plus を開く');
+    t.ok('ログインし直すと Plus が開き、チャットも付いていく', await listed());
+  } finally {
+    await one.stop();
+    await two.stop();
+    await relay.close();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
 async function openTitles(dir) {
   const store = openWorkspaceStore(dir);
   try { return store.listPages({ all: true }).map(({ title }) => title); } finally { store.close(); }
@@ -589,5 +645,6 @@ export default async function (t) {
     await checkMember(t, path.join(root, 'member'));
     await checkMainLater(t, root);
     await checkMoves(t, root);
+    await checkTwoPcs(t, path.join(root, 'two-pcs'));
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }

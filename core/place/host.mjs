@@ -62,6 +62,7 @@ export function openAllPages(dataDir) {
  * @param {string} o.appVersion
  * @param {Function} o.localRows 組に属するこのホストの会話の件数とスレッドのあるチャンネル
  * @param {() => { run: (operation: string, input: object) => Promise<any> }|null} o.serverPages つながっている自分のサーバーのページ
+ * @param {(url: string) => Promise<boolean>} o.usesServer その中継を自分のサーバーとして使う設定か。つながっていなくても答える
  * @param {() => Promise<string|null>} o.personalTenant ログイン中の人の、Plus の個人のワークスペース
  * @param {() => Promise<string|null>} o.cloudHostId ログイン中の人の、個人のクラウドのホスト
  * @param {() => Promise<void>} o.confirmShared このホストを入れている組織を読み終える
@@ -72,7 +73,7 @@ export function openAllPages(dataDir) {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(code: string) => void} o.onError 続けて同じなら 1 回だけ
  */
-export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, apiBase, appVersion, localRows, serverPages, personalTenant, cloudHostId,
+export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, apiBase, appVersion, localRows, serverPages, usesServer, personalTenant, cloudHostId,
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let plusUid = null;         // 置き場を渡してある人
@@ -207,7 +208,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   }
 
   const data = createDataPlace({
-    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, teams, hostName, onMoved, onChange, onError: failed,
+    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, usesServer, teams, hostName, onMoved, onChange, onError: failed,
     server: () => (serverUrl ? { id: serverUrl, name: relayHost(serverUrl) } : null),
     noticed: uid => noticedUids.includes(uid),
     dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },   // wait: ほかのプログラムが読んでいる最中のファイル（Windows）

@@ -92,10 +92,10 @@ function outside(dir) {
  * 1 台のホスト。fault は外へ出る呼び出し 1 回ごとに聞かれ、'before'・'after'（済んだが返事を失う）で落とす。
  * dieAt 番目で落ちると、以後の全部が失敗する（プロセスが落ちたのと同じ）
  */
-async function openHost({ dir, id = 'h', world, account = null, server = null, first = {}, fault = null }) {
+async function openHost({ dir, id = 'h', world, account = null, server = null, first = {}, fault = null, chats = [], down = [] }) {
   fs.mkdirSync(dir, { recursive: true });
   createLedger(dir, first);
-  const state = { account, server, down: new Set(), calls: 0, fault, moved: [], errors: [], beforeWrite: null };
+  const state = { account, server, chats, usesServer: null, down: new Set(down), calls: 0, fault, moved: [], errors: [], beforeWrite: null };
   const guard = (hold, port) => Object.fromEntries(Object.entries(port).map(([op, fn]) => [op, typeof fn !== 'function' || op === 'watch' || op === 'close' ? fn : async (...args) => {
     if (state.down.has(hold)) throw new TypeError('fetch failed');
     const where = state.fault?.(++state.calls, `${hold} ${op}`);
@@ -120,9 +120,9 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   const data = createDataPlace({
     dataDir: dir, hostId: () => id, places: seen, openStore, now: () => T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
-    countRows: async (_, owns) => ({ sessions: 0, cloud: 0, otherHosts: 0,
+    countRows: async (_, owns) => ({ sessions: state.chats.filter(owns).length, cloud: 0, otherHosts: 0,
       ...(state.thread && owns(state.thread) && { sessions: 1, roots: new Map([['pc-room', 1]]) }) }),
-    plus: () => state.account, server: () => state.server, teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
+    plus: () => state.account, server: () => (state.down.has(`server:${state.server?.id}`) ? null : state.server), usesServer: async server => server === (state.usesServer ?? state.server?.id), teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
     onMoved: async moved => { const where = state.fault?.(++state.calls, 'onMoved'); if (where) throw new Error('落ちた'); state.moved.push(moved); },
     dropPages: async hold => { world.pages(pageKey(hold)).pages.clear(); }, onChange() {}, onError: error => state.errors.push(error),
   });
@@ -170,6 +170,7 @@ export default async function run(t) {
     await checkAdd(t, { filled, world });
     await checkPeople(t, { filled, hostIn, world });
     await checkTwoHosts(t, { filled, hostIn, world });
+    await checkFollowedChats(t, { filled, hostIn, world, space });
     await checkOnboarding(t, { filled, hostIn, world });
     await checkServer(t, { filled, world });
     await checkFailures(t, { filled });
@@ -460,6 +461,120 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     const other = await two.data.status();
     t.ok('1 台が自分の PC に戻すと、ほかの PC は空の自分の保存先になり、前の一覧を出し続けない', home.current.kind === 'this-pc' && other.current.kind === 'this-pc' && QUIET(other) && await closedIn(two.place(two.data.at)) === null && (await closedIn(all.store('plus:a'))).to === `${one.data.at}@h1`, why(two, other));
   }
+}
+
+// ── ほかの PC が移した時の、この PC のチャット ────────────────────────────────────
+
+async function checkFollowedChats(t, { filled, hostIn, world, space }) {
+  const S = { id: 's', name: 'home' };
+  /** 2 台とも Plus を使っている。two のチャットは、最初の版の物と Plus で作った物 */
+  const pair = async ({ dir = space() } = {}) => {
+    const all = world(), one = await filled({ world: all, id: 'h1' });
+    await one.move(TO_PLUS);
+    const two = await hostIn({ world: all, dir, id: 'h2', account: A, first: { user: 'a' } });
+    await two.data.refresh();
+    two.state.chats = [PC, 'plus:a'];
+    return { all, one, two };
+  };
+  const sees = async host => (await host.data.status()).current.contents.sessions;
+  const connect = async (host) => { host.state.server = S; host.state.down.clear(); host.link(); await host.data.refresh(); };
+  const toServer = async (one) => { await connect(one); return one.move({ kind: 'move', from: 'current', to: 'server' }); };
+  const toPc = one => one.move({ kind: 'move', from: 'current', to: 'this-pc' });
+  {
+    const { one, two } = await pair();
+    await toPc(one);
+    await two.data.catchUp();
+    const now = await two.data.status(), at = two.data.at;
+    t.ok('ほかの PC が自分の PC に戻しても、この PC で作ったチャットは残って見える', now.current.kind === 'this-pc' && now.current.contents.sessions === 2 && now.current.contents.channels === 0, why(two, now));
+    two.state.chats = [...two.state.chats, at];
+    await connect(two);
+    const asked = await two.data.status();
+    t.ok('その後この PC で作ったチャットがあれば、動かさずに聞く', two.data.at === at && asked.ask === 'server' && asked.current.contents.sessions === 3, why(two, asked));
+    await two.move({ kind: 'add', from: 'current', to: 'server' });
+    t.ok('追加すると、3 つとも付いていく', two.data.at === 'server:s' && await sees(two) === 3);
+  }
+  {
+    const { one, two } = await pair();
+    await toServer(one);
+    await two.data.catchUp();
+    t.ok('この PC が使っていないサーバーへ移った時も、チャットは残って見える', (await two.data.status()).current.kind === 'this-pc' && await sees(two) === 2);
+    await connect(two);
+    t.ok('そのサーバーにつなぐと、聞かずに開き、チャットも付いていく', two.data.at === 'server:s' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+  {
+    // ログアウト中のサーバーから、Plus へ
+    const all = world(), one = await filled({ world: all, id: 'h1', account: null, first: {}, server: S });
+    await one.data.refresh();
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    const two = await hostIn({ world: all, id: 'h2', server: S });
+    await two.data.refresh();
+    two.state.chats = [PC, 'server:s'];
+    await one.login('a');
+    await one.move(TO_PLUS);
+    await two.data.catchUp();
+    t.ok('ログインしていない PC では、移り先の Plus を開けないので、この PC に残る', (await two.data.status()).current.kind === 'this-pc' && await sees(two) === 2);
+    await two.login('a');
+    t.ok('ログインすると Plus が開き、チャットも付いていく', two.data.at === 'plus:a' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+
+  // 行き先は分かっていて、まだ用意ができていない
+  for (const [what, before] of [
+    ['起動の途中（ログインを読む前）', () => {}],
+    ['ログインの期限切れ', async (host) => { host.state.account = { uid: 'a', plan: 'unknown' }; await host.data.refresh(); }],
+  ]) {
+    const all = world(), dir = space(), one = await hostIn({ world: all, id: 'h1', account: { uid: 'a', plan: 'none' }, server: S, first: { user: 'a' } }), two = await hostIn({ world: all, dir, id: 'h2', account: A, server: S, first: { user: 'a' } });
+    await put(two.main, [item('bot', 'x')]);
+    await two.data.refresh();
+    await two.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.close();
+    await one.data.refresh();
+    await one.login('a');
+    await one.move(TO_PLUS);
+    const back = await hostIn({ world: all, dir, id: 'h2', server: S, chats: ['server:s'], down: ['plus:a'] });
+    await back.data.catchUp();
+    await before(back);
+    await back.data.catchUp();
+    const waiting = await back.data.status(), saved = JSON.parse(fs.readFileSync(path.join(dir, 'data-place.json'), 'utf8'));
+    t.ok(`${what}: 移り先を開けるようになるまで、替えずに待つ`, back.data.at === 'server:s' && waiting.current.contents.sessions === 1 && !Object.keys(saved.holds).some(hold => hold.startsWith('pc:')), why(back, waiting));
+    back.state.account = A;
+    back.state.down.clear();
+    back.link();
+    await back.data.refresh();
+    t.ok(`${what}: 開けるようになると付いていき、チャットも見える`, back.data.at === 'plus:a' && await sees(back) === 1, why(back, await back.data.status()));
+  }
+  {
+    const { one, two } = await pair();
+    two.state.usesServer = 's';
+    await toServer(one);
+    await two.data.catchUp();
+    t.ok('使っているサーバーにつながらない間は、替えずに待つ', two.data.at === 'plus:a' && await sees(two) === 2);
+    await connect(two);
+    t.ok('サーバーにつながると付いていき、チャットも見える', two.data.at === 'server:s' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+
+  // 付いていく途中で落ちる
+  const lost = [];
+  let cases = 0;
+  for (const to of [toPc, toServer]) for (const where of ['before', 'after']) for (let at = 1; ; at++) {
+    const dir = space(), { all, one, two } = await pair({ dir });
+    await to(one);
+    let dead = false;
+    two.state.calls = 0;
+    two.state.fault = (call) => { if (dead) return 'before'; if (call !== at) return null; dead = true; return where; };
+    if (to === toServer) await connect(two); else await two.data.catchUp();
+    const { chats } = two.state;
+    await two.close();
+    if (!dead) break;
+    cases++;
+    const back = await hostIn({ world: all, dir, id: 'h2', account: A, server: to === toServer ? S : null, chats });
+    if (await sees(back) !== 2) lost.push(`${to.name} ${where} ${at} 起動`);
+    await back.data.catchUp();
+    await back.data.refresh();
+    if (await sees(back) !== 2 || await closedIn(back.place(back.data.at)) !== null) lost.push(`${to.name} ${where} ${at} 片付け`);
+    await back.close();
+    await one.close();
+  }
+  t.ok('付いていく途中のどこで落ちても、この PC のチャットはいつも今の保存先にある', cases > 4 && !lost.length, `${cases} か所 ${lost.join(' / ')}`);
 }
 
 // ── 直後に聞く窓 ───────────────────────────────────────────────────

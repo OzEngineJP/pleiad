@@ -1184,6 +1184,11 @@ export function createRemoteHost({
       return apply();
     },
     status,
+    /** この中継を使う設定か。つながっていなくても、起動の途中でも、保存した設定で答える */
+    async usesServer(url) {
+      const { enabled, relayUrl } = await store.settings(), saved = relayUrl || env.PLEIAD_RELAY_URL;
+      return Boolean(enabled && saved) && normalizeRelayUrl(saved) === url;
+    },
     /** ファイルのページと隔離の port（{ main, pages, isolated }。server がリスナーを立てた後に呼ぶ）。
      *  スマホの道で /_pleiad/ と隔離へ通す。null で無効に戻す */
     setPagePorts(ports) {
