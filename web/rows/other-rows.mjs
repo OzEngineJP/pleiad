@@ -7,7 +7,7 @@
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
 import { createRowList } from '../row-list.mjs';
 import { hostAccessLost } from '../host-connection.mjs';
-import { isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
+import { hasNoOwnHost, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
 
 /** ほかの人の投稿だけの行（返信も状態も作業も無く、投稿そのものが新しい動き。core/channels/service.mjs の threadRows）。チャンネルの未読に使い、脇には出さない */
@@ -141,7 +141,8 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     await workspaceReady();   // 組織の画面に、個人の行を一瞬でも出さない
     const workspace = workspaceId();
     const sources = workspace ? [] : await stores().catch(() => []);
-    if (mine !== turn || !ownHostIdOrNull()) return;
+    // 自分の ID がまだ分からない間は読まない（自分の行が、ほかのホストの行として二重に出る）。自分のホストが無い画面は待たない
+    if (mine !== turn || (!ownHostIdOrNull() && !hasNoOwnHost())) return;
     const key = JSON.stringify([workspace, ...sources.map(s => s.key)]);
     if (now?.key === key && now.stored[0]?.target === sources[0]?.target) update(now);
     else {

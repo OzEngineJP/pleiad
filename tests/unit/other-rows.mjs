@@ -97,6 +97,28 @@ export default async function (t) {
     await tick();
     t.ok('読み終えて空なら 0', side.other.countOthers('server:t') === 0);
   }
+  // 自分のホストの ID が無い画面（web/host-ref.mjs の hasNoOwnHost）
+  {
+    let ownless = false, own = '';
+    setOwnHostSource(() => own, () => ownless);
+    const store = shelf([row(A, 'A1')], { [A]: true });
+    const side = openSide({ stores: [['plus', store]], links: { [A]: link([]) } });
+    await side.other.sync();
+    await tick();
+    t.ok('自分の ID がまだ分からない間は、行を読まない', store.lists === 0 && !side.titles(), side.titles());
+    ownless = true;
+    await side.other.sync();
+    await tick();
+    t.ok('自分のホストが無い画面は、ID を待たずに PC の行を出す', side.titles() === 'A1', side.titles());
+    ownless = false; own = OWN;
+    store.rows = [row(A, 'A1'), row(OWN, '起こしたホストの行')];
+    store.signal();
+    await side.other.sync();
+    await tick();
+    t.ok('後で自分のホストが決まったら、その行はここに出さず、PC の行は残る', side.titles() === 'A1', side.titles());
+    side.other.dispose();
+    setOwnHostSource(() => OWN);
+  }
   {
     const store = shelf([row(OWN, '手元'), row(A, 'A1')], { [OWN]: true, [A]: true, [B]: true });
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });

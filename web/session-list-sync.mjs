@@ -13,7 +13,7 @@ import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
-import { isOtherHost, isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
+import { hasNoOwnHost, isOtherHost, isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 import { activityForHost } from './host-activity.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
@@ -507,6 +507,13 @@ export function mountSessionSidebar(ports) {
   const offWorkspace = onCurrentWorkspace(syncStores);
   // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
   const offAccount = remoteBridge(globalThis)?.account?.onState?.(syncStores);
+  // 自分のホストの有無は、ホストの一覧が届いた後の土台の状態で決まる。変わったら読み元を調べ直す
+  let ownless = hasNoOwnHost();
+  const offOwnless = ports.plusHost?.subscribeStatus?.(() => {
+    if (hasNoOwnHost() === ownless) return;
+    ownless = !ownless;
+    void otherRows.sync();
+  });
   const otherRowActions = createOtherRowActions({
     carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
@@ -575,6 +582,7 @@ export function mountSessionSidebar(ports) {
     dispose() {
       offWorkspace();
       offAccount?.();
+      offOwnless?.();
       otherRows.dispose();
       side.dispose();
       threadIndex.dispose();
