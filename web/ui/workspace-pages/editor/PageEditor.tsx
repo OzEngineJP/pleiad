@@ -221,9 +221,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     lineage.unshift(item);
     at = item.parentId;
   }
-  const home = options.workspaceName ?? team ?? t('workspacePages.pages.workspace');
+  const home = team ? options.workspaceName ?? team : undefined;
   const crumbs = [
-    { id: '', label: home, icon: null },
+    ...(home ? [{ id: '', label: home, icon: null }] : []),
     ...lineage.map(page => ({ id: page.id, label: pageName(page), icon: <Icon name={page.kind === 'database' ? 'table' : 'page'} /> })),
     { id, label: pageName(doc), icon: <Icon name={doc.kind === 'database' ? 'table' : 'page'} /> },
   ];
