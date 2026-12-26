@@ -1,7 +1,7 @@
 // データの保存先（この PC・自分のサーバー・Pleiad Plus）のどれでも、保存先を直に読む口の無い画面で、一覧と操作が同じに動く。
 // 本物のサーバー・本物の中継・ビルドした画面と、偽の Plus。画面は 2 つ:
 //   ブラウザー   … PC のサーバーの画面を直接開いた人。チャンネル・bot・ルーティン・状態を、画面から作る・変える・並べ替える・消す
-//   古いアプリ   … ストアにある Android 0.2.0。組にした端末から中継を通して開き、チャット・チャンネル・bot・ページを使う
+//   古いアプリ   … 配ってある 0.2.0 と 0.3.1。組にした端末から中継を通して開き、チャット・チャンネル・bot・ページを使う
 // 前提: ビルド済みの web/generated（npm run build:web）。実行: node tests/browser/place-screens.mjs
 // PLACE_SCREENS_SHOTS=<dir> を付けると、面ごとの画像を書き出す。
 import '../lib/source-read-guard.cjs';
@@ -93,9 +93,25 @@ async function openScreen(browser, url, options, init) {
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(12_000);
   page.on('pageerror', error => errors.push(error.message));
+  // 頼んだ操作の返事を待つ口
+  const waiting = [], sent = new Map();
+  page.on('websocket', socket => {
+    const read = ({ payload }) => { try { return JSON.parse(payload); } catch { return {}; } };
+    socket.on('framesent', frame => { const { id, args } = read(frame); if (args?.op) sent.set(id, args.op); });
+    socket.on('framereceived', frame => {
+      const { kind, id } = read(frame);
+      if (kind === 'response') for (const item of waiting) if (item.op === sent.get(id)) item.done();
+    });
+  });
+  const answered = async (op, act) => {
+    const reply = new Promise(done => waiting.push({ op, done }));
+    await act();
+    await reply;
+    await page.evaluate(() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+  };
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.dataset.agentGate === 'off');
-  return { page, context, errors };
+  return { page, context, errors, answered };
 }
 const row = (page, key) => page.locator(`#groups [data-key="${key}"][role="treeitem"]`);
 const shoot = (page, name) => shots && page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
@@ -103,7 +119,7 @@ const shoot = (page, name) => shots && page.screenshot({ path: path.join(shots, 
 /** ブラウザーで直接開いた画面 */
 async function checkBrowser(browser, place) {
   const { host, org, bot, channel, kind } = place;
-  const { page, context, errors } = await openScreen(browser, `http://127.0.0.1:${host.port}/?token=${host.token}`, { viewport: { width: 1280, height: 900 } });
+  const { page, context, errors, answered } = await openScreen(browser, `http://127.0.0.1:${host.port}/?token=${host.token}`, { viewport: { width: 1280, height: 900 } });
   const menu = page.locator('.shared-popover[role=menu]:not(.shared-menu-child)');
   const pick = label => menu.getByText(label, { exact: true }).click();
   const dots = async target => { await target.hover(); await target.locator('.row-more').first().click(); };
@@ -183,7 +199,8 @@ async function checkBrowser(browser, place) {
 
     // bot の設定
     await dots(row(page, `b:${bot.id}`));
-    await pick('bot の設定');
+    // 読み終える前に打った名前は、届いた名前で戻る
+    await answered('bots.get', () => pick('bot の設定'));
     await page.locator('#botName').fill('Fox');
     await page.locator('#botPersona').fill('短く答える');
     await page.locator('#botName').focus();
@@ -219,24 +236,40 @@ async function checkBrowser(browser, place) {
   finally { await context.close(); }
 }
 
-/** Android 0.2.0（31f1bb777）の HostActivity が画面に渡す物の全部。保存先を読む口（rows）は無い */
-function oldAppBridge({ hostId, relay }) {
-  const status = { state: 'connected' };
+/**
+ * 配ってあるアプリの殻が画面に渡す物の全部。どれも保存先を読む口（rows）は無い。
+ * 0.2.0 は Android（31f1bb777）、0.3.1 も Android（android-v0.3.1-8805）の形。iOS の 0.3.1 は、その一部だけを渡す
+ */
+function oldAppBridge({ version, hostId, relay }) {
+  const status = { state: 'connected' }, none = () => Promise.resolve(null);
+  // 自分の中継でつないだ PC の窓には、アカウントの uid とメールを渡さない
+  const account = { plus: 'on', login: 'in', status: 'plus', provider: null, error: null };
+  const later = version === '0.3.1' && {
+    voice: true, call: 2, openPair: () => Promise.resolve(),
+    account: Object.freeze({
+      state: () => Promise.resolve(account), onState: listener => { listener(account); setTimeout(() => listener(account), 1000); return () => {}; },
+      login: none, logout: none, openAccount: none, billingAction: none, openBilling: none,
+      avatar: Object.freeze({ image: none, set: none, google: none, remove: none }), profile: Object.freeze({ set: none }),
+    }),
+  };
   const api = Object.freeze({
     hostId, hostName: 'desk', relay, device: 'phone', shell: 'mobile',
     gestureInsets: () => ({}), status: () => Promise.resolve(status),
     onStatus: listener => { setTimeout(() => listener(status)); return () => {}; },
     retry: () => Promise.resolve(), backToHosts() {}, closeWindow() {}, setTheme() {},
-    notify: Object.freeze({ state: () => Promise.resolve(null), enable: () => Promise.resolve(null), dismiss() {} }),
+    notify: Object.freeze({ state: none, enable: none, dismiss() {}, ...(later && { takeCall: none, update: none, openSettings() {} }) }),
+    ...later,
   });
+  if (later) Object.defineProperty(window, 'pleiadRemote', { value: api });
   Object.defineProperty(window, 'plyRemote', { value: api });
   Object.defineProperty(window, 'backToHosts', { value: api.backToHosts });
 }
 
-/** ストアにある古いスマホのアプリ */
-async function checkOldApp(browser, place) {
+/** 配ってある古いスマホのアプリ */
+async function checkOldApp(browser, place, version) {
   const { host, bot, channel, kind } = place;
-  const device = createRemoteDevice({ dir: path.join(place.root, 'phone'), platform: 'android', name: 'phone' });
+  const device = createRemoteDevice({ dir: path.join(place.root, version), platform: 'android', name: version });
+  const message = `スマホから送る ${version}`, post = `スマホの投稿 ${version}`;
   let screen;
   try {
     const from = host.client.mark(), pairing = device.pair((await host.cmd('remotePairingStart')).payload);
@@ -244,7 +277,7 @@ async function checkOldApp(browser, place) {
     const { request } = await host.client.waitFor(event => event.type === 'remotePairing' && event.phase === 'request', { from, ms: 10_000 });
     await host.cmd('remotePairingApprove', { id: request.id });
     const { hostId } = await pairing;
-    screen = await openScreen(browser, (await device.open(hostId)).url, { viewport: { width: 360, height: 800 }, hasTouch: true }, [oldAppBridge, { hostId, relay: place.relayUrl }]);
+    screen = await openScreen(browser, (await device.open(hostId)).url, { viewport: { width: 360, height: 800 }, hasTouch: true }, [oldAppBridge, { version, hostId, relay: place.relayUrl }]);
     const { page, errors } = screen;
     await page.locator('html.remote-mobile').waitFor({ state: 'attached' });
     // Plus を契約していてデータが PC にある人には、スマホで開いた時に 1 度だけ、データのある PC を開く道を出す
@@ -266,11 +299,12 @@ async function checkOldApp(browser, place) {
     await isOpen(false);
     await page.locator('#log').getByText('echo:前からあるチャット', { exact: true }).waitFor();
     await page.locator('#prompt').click();
-    await page.keyboard.type('echo:スマホから送る');
+    await page.keyboard.type(`echo:${message}`);
     await page.locator('#send').click();
-    await until(async () => JSON.stringify(await host.invoke('sessions.get', { sessionId: place.sessionId })).includes('スマホから送る')
-      || await page.locator('#log').getByText('スマホから送る').count() >= 2, 'チャットの返事');
-    await shoot(page, `${kind}-app-chat`);
+    // 送った字と、その返事
+    await page.locator('#log').getByText(message, { exact: true }).waitFor();
+    await page.locator('#log').getByText(`echo:${message}`, { exact: true }).waitFor();
+    await shoot(page, `${kind}-${version}-chat`);
 
     // チャンネル
     await openList();
@@ -278,30 +312,30 @@ async function checkOldApp(browser, place) {
     await row(page, `c:${channel.id}`).waitFor();
     await row(page, `b:${bot.id}`).waitFor();
     assert.equal(await page.locator('#sidebar').getByText('つながりません').count(), 0, `${kind}: 一覧が読める`);
-    await shoot(page, `${kind}-app-channels`);
+    await shoot(page, `${kind}-${version}-channels`);
     await row(page, `c:${channel.id}`).click();
     await isOpen(false);
     await page.locator('#chFeedPrompt').click();
-    await page.keyboard.type('スマホの投稿');
+    await page.keyboard.type(post);
     await page.locator('#chFeedPrompt').press('Control+Enter');
-    await page.locator('#chFeed .post', { hasText: 'スマホの投稿' }).waitFor();
-    assert.ok((await host.invoke('channels.read', { channelId: channel.id, limit: 20 })).posts.some(({ text }) => text === 'スマホの投稿'));
+    await page.locator('#chFeed .post', { hasText: post }).waitFor();
+    assert.ok((await host.invoke('channels.read', { channelId: channel.id, limit: 20 })).posts.some(({ text }) => text === post));
 
     // bot
     await openList();
     await row(page, `b:${bot.id}`).click();
     await isOpen(false);
     await page.locator('#channelsView .top h2', { hasText: (await host.invoke('bots.get', { botId: bot.id })).name }).waitFor();
-    await shoot(page, `${kind}-app-bot`);
+    await shoot(page, `${kind}-${version}-bot`);
 
     // ページ
     await openList();
     await page.locator('#facePages').click();
     await page.getByRole('treeitem', { name: place.pageTitle, exact: true }).locator('> .wp-tree-row').click();
     await page.locator('.wp-blocks').getByText('案内を送る', { exact: true }).waitFor();
-    await shoot(page, `${kind}-app-page`);
+    await shoot(page, `${kind}-${version}-page`);
     assert.deepEqual(errors, []);
-  } catch (error) { if (screen) await shoot(screen.page, `${kind}-app-failed`); throw error; }
+  } catch (error) { if (screen) await shoot(screen.page, `${kind}-${version}-failed`); throw error; }
   finally {
     await screen?.context.close();
     await device.closeAll();
@@ -315,8 +349,10 @@ try {
     try {
       await checkBrowser(browser, place);
       console.log(`OK ${kind}: ブラウザーで直接開いた画面`);
-      await checkOldApp(browser, place);
-      console.log(`OK ${kind}: 古いスマホのアプリ`);
+      for (const version of ['0.2.0', '0.3.1']) {
+        await checkOldApp(browser, place, version);
+        console.log(`OK ${kind}: スマホのアプリ ${version}`);
+      }
     } finally { await place.close(); }
   }
 } finally { await browser.close(); }
