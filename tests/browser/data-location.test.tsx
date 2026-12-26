@@ -76,7 +76,10 @@ test('Plus のログアウト後と契約終了後は一覧を隠し、この PC
 
 test('期限切れで契約情報と接続が消えても、Plus だけログインを促す', async () => {
   const expired = { signedIn: false, error: { code: 'relogin' } };
-  await fromHost(state({ current: { kind: 'plus', link: 'down' } }), expired);
+  const app = await fromHost(state({ current: { kind: 'plus', link: 'down' } }), expired);
+  expect(app.sendNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'ログインの期限が切れたため、送信は止まっています。', text: '', actionLabel: 'ログイン',
+  }));
   expect(screen.getByText('ログインの期限が切れました')).toBeTruthy();
   for (const kind of ['this-pc', 'server'] as const) {
     cleanup();
@@ -155,7 +158,11 @@ test.each([state({ workspace: 'team', current: { kind: 'plus' } }), state({ curr
 test.each(['pc', 'phone', 'browser'] as const)('%s は契約終了後30日の間だけ個人の Plus の送信を止める', async device => {
   const grace = { ...paid, account: { status: 'free', personalAccess: { mode: 'read_only', readOnlyUntil: '2027-01-22' } } };
   const app = await fromHost(state({ device, current: { kind: 'plus' } }), grace);
-  expect(app.sendNotice).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'placeGrace', title: expect.stringContaining('1月22日') }));
+  expect(screen.getByText(/契約が終了しました。1月22日まで読めます/)).toBeTruthy();
+  expect(app.sendNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+    id: 'placeGrace', title: '契約が終了したため、送信は止まっています。', text: '',
+    secondary: expect.objectContaining({ label: 'Pleiad Plus を再開' }),
+  }));
   await app.setAccount(paid);
   expect(app.sendNotice).toHaveBeenLastCalledWith(null);
 });

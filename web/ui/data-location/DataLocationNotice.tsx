@@ -17,7 +17,7 @@ export function DataLocationNotice({ location }: { location: DataLocation }) {
   if (!state || !kind) return null;
   const { text, note, buttons } = contentOf(kind, state, location);
   const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;
-  return <div className="update-notice dl-notice">
+  return <div className="update-notice dl-notice" data-notice={kind}>
     <div className={dismiss ? 'update-line dl-notice-line' : 'update-line'}>
       <span role="status" aria-live="polite">{text}{note && <span className="dl-nowrap">{note}</span>}</span>
     </div>

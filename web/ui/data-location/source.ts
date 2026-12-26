@@ -192,9 +192,12 @@ export function createLocationSource(input: Inputs) {
     const state = location.getSnapshot().state!;
     const id = !team && personalWriteBlock(state.current.kind, account.login === 'expired', account.plan);
     input.sendNotice?.(!id ? null : id === 'placeExpired' ? {
-      id, title: t('dataLocation.notice.loginExpired'), text: t('app.hostNotice.placeExpired.body'),
+      id, title: t('app.hostNotice.placeExpired.body'), text: '',
       action: 'login', actionLabel: t('dataLocation.action.login'), run: () => location.actions.login({ ask: false }),
-    } : graceNotice(state, location));
+    } : {
+      ...graceNotice(state, location),
+      title: account.paymentFailed ? t('dataLocation.notice.paymentReadOnly') : t('dataLocation.notice.personalReadOnly'),
+    });
   }
 
   const pending = () => ['waiting', 'finishing'].includes(plus.status?.login?.phase ?? '');
