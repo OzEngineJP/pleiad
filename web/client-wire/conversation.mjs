@@ -55,7 +55,7 @@ export function wireConversation() {
   // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
   app.hostAgents = createHostAgents({
     request: (command, args) => app.requestHost(command, args),
-    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); },
+    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); app.channelsUi?.hostAgentsChanged(); },
   });
   app.state = {
     // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13）。{ sessionId, model, from, turnLive }。
