@@ -120,6 +120,9 @@ export function createFeed(services) {
   function startPlace() {
     const at = start();
     if (!at?.hosts.length) return null;
+    if (at.blocked && !at.hosts.some(row => row.id === at.id)) {
+      return { hostName: at.name, cwd: '', place: { hosts: at.hosts, mainHostId: '', childHostIds: [], hostOnly: true } };
+    }
     const { bots, cwd } = infoAt(startTarget(at));
     const bot = bots.get(calledBot()?.id);
     if (bot) startPlaces.warm([bot]);
@@ -141,6 +144,8 @@ export function createFeed(services) {
     place: { chosenHost: () => chosenHost, onHost: (hostId) => { chosenHost = hostId; composer.saveDraft(); composer.refresh(); } },
     placeState: () => startPlace(),
     blocked: () => start()?.blocked ?? null,
+    hostNotice: () => start()?.notice,
+    openSharing: () => host.openSharing?.(),
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
     kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
     prefix: 'chFeed',
@@ -324,9 +329,7 @@ export function createFeed(services) {
     if (!ch) return;
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄の案内と同じ決まり）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
-    const none = start()?.none;
-    if (none) composer.setPlaceholder(none);
-    else if (ch.kind === 'direct') composer.setPlaceholder(t('channels:feed.directMessage', { name: ch.name }) + keys);
+    if (ch.kind === 'direct') composer.setPlaceholder(t('channels:feed.directMessage', { name: ch.name }) + keys);
     else if (ch.kind === 'dm') composer.setPlaceholder(t('channels:feed.composer.dm', { name: ch.name }) + keys);
     else if (narrow()) composer.setPlaceholder(t('channels:feed.composer.shortPlaceholder', { name: ch.name }));
     else composer.setPlaceholder(t('channels:feed.composer.placeholder', { name: ch.name }) + keys);
@@ -1700,7 +1703,7 @@ export function createFeed(services) {
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,
     /** ホストの一覧が変わった: 始めるホストのチップと、送れるかを描き直す */
-    hostsChanged: paintStart,
+    hostsChanged() { startSig = ''; paintStart(); },
     reconnected() { if (boardOn()) void loadRows(); },
     hostReady() { retryLoad?.(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
