@@ -219,7 +219,7 @@ export const childOfBot = kind => ['bot_host', 'memory', 'memory_log', 'memory_u
 
 const MARK_FIELDS = { bot_host: 'hostId', routine: 'hostId', memory: 'h', memory_log: 'h', memory_use: 'h', todo: 'h' };
 /** ホストの印。その物がどのホストの物か。印の無い物と、印を持たない種類は undefined */
-export const hostMarkOf = ({ kind, data }) => data?.[MARK_FIELDS[kind]];
+export const hostMarkOf = ({ kind, data }) => (Object.hasOwn(MARK_FIELDS, kind) ? data?.[MARK_FIELDS[kind]] : undefined);
 
 /** 中身の大きさ（上限の数え方。UTF-8 の JSON） */
 export const itemBytes = json => new TextEncoder().encode(json).length;
@@ -299,7 +299,7 @@ export const canReadChannel = (viewer, channel) => channel.people.some(p => p.ui
  * 記憶・記憶の履歴・bot 全体の ToDo・bot のホストごとの設定（フォルダーのパス）は、組織の owner と admin だけ。
  * 共有しているホストは、自分の印が付いた物も読める。viewer.host のホストは全部を読み、つないできた人への絞りは今までどおりホストがする。
  * @param {Viewer} viewer
- * @param {{ kind: string, data: object|null, hostId?: string }} item 消えた物は、残しておいた印を hostId に渡す（data は、ルーティンなら { channelId }、ほかは null）
+ * @param {{ kind: string, data: object|null, hostId?: string }} item 消えた物は、残しておいた印を hostId に渡す（data は、ルーティンなら最後の { channelId }、チャンネルなら最後の { people }、ほかは null）
  * @param {(channelId: string) => ChannelData|undefined} channelOf
  */
 export function canReadItem(viewer, { kind, data, hostId = hostMarkOf({ kind, data }) }, channelOf) {
@@ -336,20 +336,21 @@ function canChangeChannel(viewer, before, data, isMember) {
   if (data === null) return before.kind === 'channel' && before.archivedAt !== undefined && removes;
   if (!['kind', 'botId', 'createdBy', 'createdAt'].every(field => before[field] === data[field])) return false;
   if (before.kind === 'dm') return equal(before.people, data.people);
-  const next = new Map(data.people.map(p => [p.uid, p]));
+  const next = new Map(data.people.map(p => [p.uid, p])), known = new Set(before.people.map(p => p.uid));
   return before.people.every(p => (next.has(p.uid) ? equal(p, next.get(p.uid)) : removes || p.uid === viewer.uid))
-    && data.people.every(p => before.people.some(old => old.uid === p.uid) || joins(viewer, p, isMember));
+    && data.people.every(p => known.has(p.uid) || joins(viewer, p, isMember));
 }
 
 /** 自分のホストの物として書けるか。足す物の印と、前からある（消した物を戻す時も含む）物の印が、どれも自分であること */
-function canWriteMarked(viewer, { kind, id, base, data }, { writes, dataOf, markOf }) {
+function canWriteMarked(viewer, { kind, id, base, data }, { dataOf, markOf, addedMemories, canPostTo }) {
   const mine = mark => isMine(viewer, mark);
   const before = dataOf(kind, id);
   if (viewer.hostId === undefined || !Object.hasOwn(MARK_FIELDS, kind) || (!data && !before)) return false;
   if ((data && !mine(hostMarkOf({ kind, data }))) || ((before || base !== 0) && !mine(markOf(kind, id)))) return false;
-  if (kind === 'routine') return [before, data].every(at => !at || canReadItem(viewer, { kind, data: { channelId: at.channelId } }, channelId => dataOf('channel', channelId)));
+  // 投稿先を読めなくなったルーティンも、消すことだけはできる（止めも消しもできない物を残さない）
+  if (kind === 'routine') return !data || [before, data].every(at => !at || canPostTo(at.channelId));
   // 履歴と使った時刻は、自分の印の記憶の分だけ（記憶は、同じ write で足す物でもよい）
-  const isMyMemory = memory => mine(markOf('memory', memory)) || writes.some(w => w.kind === 'memory' && w.id === memory && w.base === 0 && mine(hostMarkOf(w)));
+  const isMyMemory = memory => mine(markOf('memory', memory)) || addedMemories.has(memory);
   if (kind === 'memory_log') return base === 0 && isMyMemory(data.id);
   return kind !== 'memory_use' || isMyMemory(id);
 }
@@ -363,7 +364,8 @@ function canWriteMarked(viewer, { kind, id, base, data }, { writes, dataOf, mark
  * - bot の DM: bot と同じ write で、自分だけのものとして作る。人は足せない
  * - bot: 作るのはメンバー（使用量による選び方と、心拍の投稿先は入れられない）。直す・消すのは owner と admin
  * - 記憶・使った時刻・bot 全体の ToDo・bot のホストごとの設定: owner と admin。記憶の履歴は足すだけ
- * - 自分のホストの印が付いた物（canWriteMarked）: 共有しているホスト。ほかのホストの印は付けられず、印は替えられない
+ * - 自分のホストの印が付いた物（canWriteMarked）: 共有しているホスト。ほかのホストの印は付けられず、印は替えられない。
+ *   ルーティンを足す・直すのは、投稿先を持ち主が読める時だけ。消すのは、読めなくなった後もできる
  * - 見出し: 共有しているホスト。全員で 1 つの組なので、印を付けずに、どれでも直せる
  * - 移行の印: viewer.host のホストだけ
  * viewer.host のホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
@@ -376,12 +378,20 @@ function canWriteMarked(viewer, { kind, id, base, data }, { writes, dataOf, mark
 export function canWriteItems(viewer, writes, dataOf, isMember, markOf) {
   if (viewer.host) return true;
   if (!works(viewer)) return false;
-  const createsBot = id => !dataOf('bot', id) && writes.some(w => w.kind === 'bot' && w.id === id && w.data !== null);
+  // 1 件ごとに全部を探すと件数の 2 乗になるので、先に 1 回だけ集める
+  const idsOf = (kind, test) => new Set(writes.filter(w => w.kind === kind && test(w)).map(w => w.id));
+  const writtenBots = idsOf('bot', w => w.data !== null), addedMemories = idsOf('memory', w => w.base === 0 && isMine(viewer, hostMarkOf(w)));
+  const createsBot = id => writtenBots.has(id) && !dataOf('bot', id);
+  const postable = new Map();
+  const canPostTo = (channelId) => {
+    if (!postable.has(channelId)) postable.set(channelId, canReadItem(viewer, { kind: 'routine', data: { channelId } }, id => dataOf('channel', id)));
+    return postable.get(channelId);
+  };
   return writes.every((write) => {
     const { kind, id, base, data } = write;
     const before = dataOf(kind, id);
     if (kind === 'heading') return viewer.hostId !== undefined;
-    if (canWriteMarked(viewer, write, { writes, dataOf, markOf })) return true;
+    if (canWriteMarked(viewer, write, { dataOf, markOf, addedMemories, canPostTo })) return true;
     // 消した物を同じ id で戻すのは、作るのとは違う（今の操作に無い）
     if (!before && (base !== 0 || data === null)) return false;
     if (kind === 'channel') return before ? canChangeChannel(viewer, before, data, isMember) : canCreateChannel(viewer, data, isMember, createsBot);
