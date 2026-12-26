@@ -153,10 +153,10 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     try {
       server = await startServer({ dataDir, timeoutMs: 30_000, env: { ...env, PLEIAD_PLUS_API: plus.url, PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_ROOT: runtime } });
       client = await open({ port: server.port, token: server.token });
-      const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
+      const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args }), log = () => server.tail(30);
       const first = await early({ cmd, invoke });
       main = await connectMain(dataDir);
-      await late({ cmd, invoke }, first);
+      await late({ cmd, invoke, log }, first);
       client.close();
       main.postMessage({ type: 'shutdown', stopHeld: true });
       await until(() => server.child.exitCode !== null, 'サーバーの終了');
@@ -173,8 +173,17 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     ...(await invoke('routines.list')).routines.map(routine => [routine.id, routine.runsHere])].filter(([, here]) => here !== undefined).map(row => row.join('=')).sort().join();
   /** 止まっていた間のルーティンの実行（部屋のもの） */
   const runs = async ({ invoke }) => (await invoke('channels.read', { channelId: 'c_room0001' })).posts.filter(post => post.routine).map(({ routine }) => `${routine.routineId}=${routine.missed ?? routine.reason}`).sort().join();
-  const readyState = async () => (await until(() => (fs.existsSync(path.join(dataDir, 'place-host.json')) && !saved('data-place.json').unread
-    && saved('place-host.json').people[saved('place-host.json').now].was.length === 0 ? saved('place-host.json') : null), '鍵とログインを読む'));
+  /** ログインしていれば、このホストの鍵ができて、その番号に替わるまで待つ */
+  const readyState = async (stable, log) => {
+    let host, unread;
+    const read = () => {
+      ({ unread } = saved('data-place.json'));
+      host = fs.existsSync(path.join(dataDir, 'place-host.json')) ? saved('place-host.json') : null;
+      const one = host?.people[host.now];
+      return !unread && one && !one.was.length && (!login || one.id !== stable) ? host : null;
+    };
+    return until(read, '鍵とログインを読む').catch((error) => { throw new Error(`${error.message} unread=${unread} ${JSON.stringify(host)} stable=${stable}\n${log()}`); });
+  };
   let id, works, mine, another;
 
   await boot(async (host) => {
@@ -186,7 +195,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     return { names, stable };
   }, async (host, { names, stable }) => {
     if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
-    const { now, people } = await readyState();
+    const { now, people } = await readyState(stable, host.log);
     ({ id } = people[now]);
     const { hostId } = await host.cmd('remoteStatus'), ledger = saved('data-place.json');
     t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)} stable=${stable} ${hostId}`);
