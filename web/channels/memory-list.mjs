@@ -198,7 +198,9 @@ export function createMemoryList(host, { lookup, openSource }) {
       const folder = folderOf(entry);
       const prefix = folder === 'idle' && entry.forgetAt ? t('channels:memory.forgetAt', { date: dayMonth(entry.forgetAt) })
         : folder === 'dated' && entry.expires ? t('channels:memory.until', { date: dateMonth(entry.expires) }) : '';
-      toggle.append(el('span', 'mem-origin', [prefix, origin].filter(Boolean).join(' · ')));
+      // 別のホストで覚えた記憶にだけ、覚えたホストの名前を同じ薄い行に足す（1 台だけなら何も足さない）
+      const learned = entry.otherHost ? t('channels:memory.learnedOn', { name: entry.otherHost.name ?? t('channels:memory.otherHost', { id: entry.otherHost.id }) }) : '';
+      toggle.append(el('span', 'mem-origin', [prefix, learned, origin].filter(Boolean).join(' · ')));
       toggle.onclick = () => {
         detail = detail === entry.id ? null : entry.id;
         paint({ row: entry.id });

@@ -9,7 +9,7 @@
    web/ の JS・TS から、次を見つけたら落ちる（コメントは数えない）:
      - 文字列 'local' / "local"（`?? 'local'`・`=== 'local'`・`return 'local'` を含む）。設定の値の出どころの印（kind: 'local'）は ID ではないので通す
      - 消した仕組みの名前: normalizeHost（宛先の推測）・onUnrouted（宛先の無い返事を記録だけして捨てる経路）
-     - 脇の一覧で、ホストの絞り込みの候補以外に接続状態を出す呼び出し
+     - 脇の一覧で、ホストの絞り込みの候補と、つながっていないホストの行の「オフライン」以外に、接続状態を出す呼び出し
    許す所は EXCEPTIONS に、ファイルと形と理由で固定する（増やさない）。
    npm test からは tests/unit/host-ref-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 import '../tests/lib/source-read-guard.cjs';
@@ -71,7 +71,7 @@ export function listFiles(root = ROOT) {
     .map((file) => path.relative(root, file).replace(/\\/g, '/')).sort();
 }
 
-// 属性のない文や複数行の呼び出しも対象にする。hostHint 自体も候補の hint に限る。
+// 属性のない文や複数行の呼び出しも対象にする。hostHint 自体も候補の hint に限る。行に出してよい状態は、固定の「オフライン」だけ。
 function sidebarStateLines(source) {
   const tree = ts.createSourceFile('side.mjs', source, ts.ScriptTarget.Latest, true);
   const lines = [];
@@ -79,8 +79,9 @@ function sidebarStateLines(source) {
     if (ts.isFunctionDeclaration(node)) inHint = node.name?.text === 'hostHint';
     if (ts.isCallExpression(node)) {
       const name = node.expression.getText(tree);
+      const offline = node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'offline';
       const option = ts.isPropertyAssignment(node.parent) && node.parent.name.getText(tree) === 'hint';
-      if (name === 'hostStateWord' || (name === 'hostStatusText' && !inHint) || (name === 'hostHint' && !option)) {
+      if (name === 'hostStateWord' || (name === 'hostStatusText' && !inHint && !offline) || (name === 'hostHint' && !option)) {
         lines.push(tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1);
       }
     }
@@ -98,7 +99,7 @@ export function lintRepo(root = ROOT) {
     const source = readFileSync(path.join(root, file), 'utf8');
     if (file === 'web/side.mjs') {
       for (const line of sidebarStateLines(source)) {
-        problems.push({ file, line, message: `${file}:${line}: ホストの接続状態は絞り込みの候補の hint にだけ出す（hostHint）` });
+        problems.push({ file, line, message: `${file}:${line}: ホストの接続状態は絞り込みの候補の hint（hostHint）と、行の「オフライン」にだけ出す` });
       }
     }
     for (const hit of findAliases(source, file)) {
@@ -115,6 +116,7 @@ export function selftest() {
   const names = (text, file = 'web/x.mjs') => findAliases(text, file).map((hit) => hit.rule);
   const alias = RULES[0].name;
   check('絞り込みの候補', sidebarStateLines('function hostHint(h) { return hostStatusText(h.state); } const o = { hint: hostHint(h) };'), []);
+  check('行のオフライン', sidebarStateLines('row(hostStatusText("offline"));'), []);
   check('一覧の状態表示', sidebarStateLines('empty(hostStateWord(s));\nrow(hostStatusText(s));\nrow(hostHint(h));'), [1, 2, 3]);
   check("?? 'local'", names("const h = router.hostOfSession(id) ?? 'local';"), [alias]);
   check("return 'local'", names("if (!id) return 'local';"), [alias]);
