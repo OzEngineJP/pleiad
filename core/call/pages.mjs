@@ -262,6 +262,15 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
       return out;
     },
 
+    /** ページの id が替わった（保存先を移した）。moved は 元 → 今 */
+    adoptPages: (moved) => serial(async () => {
+      await load();
+      const to = (id) => moved[id] ?? id;
+      data.parent = data.parent && to(data.parent);
+      for (const entry of Object.values(data.calls)) entry.pageId = to(entry.pageId);
+      await save();
+    }),
+
     flush: () => queue,
   };
 }

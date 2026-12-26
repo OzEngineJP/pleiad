@@ -14,6 +14,10 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 export { PlusError };
 
 const STORE_KEY = 'plus:session';
+/** 期限が切れたログインの { uid }。もう一度ログインするかログアウトするまで、誰のデータを開いているかをこれで覚える */
+const EXPIRED_KEY = 'plus:expired';
+/** 更新の拒否のうち、同じ人がログインし直せば続けられる物 */
+const EXPIRED_GRANTS = ['TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN'];
 const GRANT_ERRORS = ['TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN'];
 const b64url = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -81,6 +85,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   let idToken = null, idTokenExpiresAt = 0;
   let account = null;           // 最後に読めた account
   let reachable = true;
+  let read = false;             // 保管してあるログインを読み終えたか。読めなかった時は error に残る
+  let expired = null;           // { uid }。期限が切れて、まだログインし直していない人
   let error = null;             // { code: 'relogin' | 'locked' | 'undecryptable' | 'save_failed' } | null
   let host = null;              // B4 が埋める（この PC の登録の結果）
   let loginPhase = 'idle';      // 'idle' | 'waiting' | 'finishing' | 'failed'
@@ -143,9 +149,15 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   /** 保管とメモリを消す（relogin・更新の拒否・ログアウト）。知らせは signedOut */
   async function clearSession(err) {
     generation++;
+    if (err?.code === 'relogin') expired = stored?.uid ? { uid: stored.uid } : expired;
+    else {
+      expired = null;
+      if (error?.code === 'relogin') error = null;
+    }
     stored = null; idToken = null; idTokenExpiresAt = 0; account = null; accountReadAt = 0;
     stopAccountPoll();
     if (err) error = err;
+    await (expired ? secrets.set(EXPIRED_KEY, expired) : secrets.delete(EXPIRED_KEY)).catch(() => {});
     await secrets.delete(STORE_KEY).catch(() => {});
     emit('signedOut');
   }
@@ -166,6 +178,10 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     await secrets.set(STORE_KEY, value);
     checkSession(session);
     stored = value;
+    if (expired) {
+      expired = null;
+      await secrets.delete(EXPIRED_KEY).catch(() => {});
+    }
   }
 
   // ---- /v1/auth/config と tokenProjectId の照合 -----------------------------------------------------------
@@ -205,7 +221,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     if (res.status === 400) {
       const message = String(body?.error?.message ?? '');
       if (GRANT_ERRORS.some(code => message.startsWith(code))) {
-        await clearSession();
+        await clearSession(EXPIRED_GRANTS.some(code => message.startsWith(code)) ? { code: 'relogin' } : undefined);
         throw new PlusError({ status: 400, code: 'unauthenticated', message: t('plus.signedOut') });
       }
       throw new PlusError({ status: 400, code: 'bad_request', message: 'refresh rejected' });
@@ -419,13 +435,20 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     return statusShape();
   }
 
+  /** 保管してあるログインと、期限が切れた人を読む。読めなければ投げる */
+  async function readSaved() {
+    stored = (await secrets.get(STORE_KEY)) ?? null;
+    expired = stored ? null : (await secrets.get(EXPIRED_KEY)) ?? null;
+    error = expired ? { code: 'relogin' } : null;
+  }
+
   // ---- 外に出す口 -------------------------------------------------------------------------------------------
 
   return {
     client,
     /** 起動時に 1 回。保管を読み、config を読み、tokenProjectId を照合し、ログイン中なら account を読む */
     async init() {
-      try { stored = (await secrets.get(STORE_KEY)) ?? null; }
+      try { await readSaved(); }
       catch (e) {
         if (e?.code === 'SECRET_LOCKED' || e?.code === 'SECRET_FILE_BROKEN') lockSession();
         else if (e?.code === 'SECRET_UNDECRYPTABLE') {
@@ -434,6 +457,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
           log('plus: SECRET_UNDECRYPTABLE (could not decrypt saved login)');
         } else throw e;
       }
+      read = true;
       await loadConfig();
       emit('config');
       if (signedIn()) { startAccountPoll(); void fetchAccount(); }
@@ -442,9 +466,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     /** 保管を読めずに locked にしたなら、読み直す（暗号化の口が答えを返せるようになったとき）。読めなければ locked のまま */
     async retryLocked() {
       if (error?.code !== 'locked') return statusShape();
-      try { stored = (await secrets.get(STORE_KEY)) ?? null; }
+      try { await readSaved(); }
       catch { return statusShape(); }
-      error = null;
       await loadConfig().catch(() => {});
       emit('config');
       if (signedIn()) { startAccountPoll(); void fetchAccount(); }
@@ -511,6 +534,10 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       return statusShape();
     },
     getIdToken,
+    /** 保管してあるログインが分かっているか。読む前と、鍵を読めない間は偽（ログアウト中とは限らない） */
+    known: () => read && !['locked', 'undecryptable'].includes(error?.code),
+    /** ログイン中の人。期限が切れただけの人も、ログアウトするまでは同じ人として返す。誰もいない・known が偽の間は null */
+    owner: () => (stored?.uid ? { uid: stored.uid, expired: false } : expired ? { uid: expired.uid, expired: true } : null),
     /**
      * 今の状態。{ refresh: true } で account を読み直す（30 秒に 1 回まで）。
      * まだ 1 度も読めていない（account が null）ときは、間引かずに読み、読み終えてから返す（設定 › Pleiad Plus のプランの「再試行」）。

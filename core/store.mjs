@@ -219,6 +219,15 @@ function save(changes) {
 }
 const saveOne = (id, patch) => save([[id, patch]])[0];
 
+/** 会話の表を、ほかに読み書きさせずに fn（同期）が書き換える。終わったら、メモリの記録を合わせる */
+export async function rewriteSessions(fn) {
+  return exclusive(async () => {
+    const all = await load();
+    fn();
+    for (const [id, entry] of Object.entries(table.loadAll({ without: ON_DEMAND_FIELDS }))) if (Object.hasOwn(all, id)) Object.assign(all[id], entry);
+  });
+}
+
 /** デスクトップの終了で呼ぶ。WAL を本体へ戻す（書き込みはその場で済んでいる） */
 export function flushNow() {
   if (!handle) return;

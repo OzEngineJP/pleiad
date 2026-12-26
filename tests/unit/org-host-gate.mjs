@@ -113,7 +113,7 @@ async function threadGate(t) {
   const team = 'c_000000000aaaaaa';
   await seedChannels(dir, [{ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
     people: [{ uid: PLUS_ACCOUNT.uid, addedBy: null, addedAt: Date.now() }], createdAt: Date.now() }]);
-  const server = await startPlusHost({ env: ENV, dataDir: dir });
+  const server = await startPlusHost({ env: ENV, dataDir: dir, plusOptions: { tenants: [{ id: TEAM, kind: 'organization', name: 'team', role: 'member', own: false }] } });
   const client = await open({ port: server.port, token: server.token });
   try {
     const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message, text: e.message }));
@@ -145,6 +145,8 @@ async function threadGate(t) {
     t.ok('分岐も新しいスレッドなので始めない', refused(branch), JSON.stringify(branch));
     const { result } = await invoke('channels.read', { channelId: team });
     t.ok('断った時は何も書かない', result?.posts?.length === 1 && result.posts[0].id === root.result?.id, JSON.stringify(result?.posts?.map(p => p.id)));
+    const reads = server.plus.state.calls.filter(({ path: at }) => at === '/v1/tenants').length;
+    t.ok('組織の一覧は、ログインや共有が変わった時だけ読む', reads > 0 && reads < 15, String(reads));
   } finally {
     client.close();
     await server.stop();

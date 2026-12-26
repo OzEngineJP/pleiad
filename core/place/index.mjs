@@ -32,9 +32,9 @@ const SCHEMA = `
 
 /**
  * 開いて、PC の中の正本を読み終えてから返す。ほかのつなぎ先は、前に読んだ写しのまま返り、provide されてから追いつく。
- * @param {{ dataDir: string, onError: (code: string) => void }} o onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
+ * @param {{ dataDir: string, teams?: string[], onError: (code: string) => void }} o teams: PC に物がある組織。まだ開いたことが無くても、ここで開く。onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
  */
-export async function openPlaces({ dataDir, onError }) {
+export async function openPlaces({ dataDir, teams = [], onError }) {
   assertNotGuarded(dataDir, 'open the place in');
   const { DatabaseSync } = loadSqlite();
   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
@@ -174,7 +174,7 @@ export async function openPlaces({ dataDir, onError }) {
 
   try {
     open(null);
-    for (const { workspace } of sql.all.all()) if (workspace !== '') open(workspace);
+    for (const workspace of new Set([...sql.all.all().map(row => row.workspace), ...teams])) if (workspace !== '') open(workspace);
     for (const { mirror, ready } of mirrors.values()) if (mirror.key === PC && !await ready) throw new Error('place: could not read place.db');
   } catch (error) {
     close();

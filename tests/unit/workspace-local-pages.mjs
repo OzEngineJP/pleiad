@@ -177,7 +177,7 @@ async function signedInTests(t, dir, { page }) {
     placeStatus: async () => ({ current }), local: () => openWorkspaceStore(dir) }) };
   const create = place => approved(own, 'workspace.edit', { place, action: { operation: 'createPage', title: 'あとで', requestId: randomUUID() } }, deps);
   const created = await create();
-  const screen = makeWorkspaceDataHttp(dir, { authorize: () => true, local: true });
+  const screen = makeWorkspaceDataHttp(dir, { authorize: () => true, local: () => openWorkspaceStore(dir) });
   const rows = await httpCall(screen, 'listPages', { place: 'pc' });
   t.ok('契約があっても「あとで」なら AI の新しいページは画面のこの PC の一覧にある',
     created.ok && rows.body.some(row => row.id === created.result.id) && !calls.length);
@@ -469,7 +469,7 @@ async function httpTests(t, pcDir) {
   const asked = [];
   const backend = { async run(operation, input) { asked.push([operation, input]); return { from: 'plus' }; } };
   const call = httpCall;
-  const both = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: true });
+  const both = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: () => openWorkspaceStore(pcDir) });
   const created = await call(both, 'createPage', { place: 'pc', title: '画面で作ったページ', requestId: randomUUID() });
   t.ok('画面の place: pc は、Plus につながるホストでもこの PC に書く', created.status === 200 && asked.length === 0 &&
     titled(pcDir, '画面で作ったページ').length === 1);
@@ -489,7 +489,7 @@ async function httpTests(t, pcDir) {
   t.ok('ページを置かないホストの place: pc は 404、知らない place は 400',
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&
     (await call(both, 'listPages', { place: 'usb' })).status === 400);
-  const ownServer = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: true,
+  const ownServer = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: () => openWorkspaceStore(pcDir),
     ownPages: () => ({ run: async (operation, input) => ({ operation, input }) }) });
   const response = await call(ownServer, 'createPage', { place: 'server', title: 'サーバーだけ' });
   t.ok('画面の server は自分のサーバーへ送り、接続先が無ければ断る', response.body.operation === 'createPage' &&
@@ -511,7 +511,7 @@ async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
   const clock = { at: Date.now() };
   const host = createVoiceHost({ dataDir, endpoint: async () => null, getPrefs: async () => ({}), uiLang: () => 'ja', t: key => key,
     resolveThread: async () => null, env: { PLEIAD_VOICE_MODEL: 'off' }, now: () => clock.at,
-    voicesReferenced: async () => withStore(pcDir, store => voicesReferenceCheckOf(store)) });
+    voicesReferenced: async () => withStore(pcDir, store => voicesReferenceCheckOf([store])) });
   try {
     const voicesDir = path.join(dataDir, 'notetaker-voices');
     const voices = createVoicesStore({ dir: voicesDir });
@@ -586,7 +586,7 @@ async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
     t.ok('Plus に届かないときは移らず、ページはこの PC に残る', failed instanceof Error && titled(pcDir, 'Plus に届かないときに移すページ').length === 1);
 
     emptyTrash();
-    const check = await withStore(pcDir, store => voicesReferenceCheckOf(store));
+    const check = await withStore(pcDir, store => voicesReferenceCheckOf([store]));
     const verdicts = Object.fromEntries(Object.entries({ moved, blockOut, unreached, stays, copied, orphan, plusOwned, otherTenant, ownerless })
       .map(([label, ref]) => [label, check({ ref, owner: voicesOwner(JSON.parse(fs.readFileSync(path.join(voicesDir, `${ref}.json`), 'utf8')).owner) })]));
     t.ok('整理の判定: この PC のページが指していれば true、pin したもの・Plus やほかのワークスペースで書いたもの・owner の無いものは null、誰も指していない pc のものだけ false',
@@ -608,7 +608,7 @@ async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
     const raw = openData(pcDir);
     try { raw.db.prepare('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)').run(randomUUID(), new Date().toISOString(), 'not a payload'); }
     finally { raw.release(); }
-    const partial = await withStore(pcDir, store => voicesReferenceCheckOf(store));
+    const partial = await withStore(pcDir, store => voicesReferenceCheckOf([store]));
     clock.at += SWEEP_GRACE_MS + 1000;
     await host.sweepVoices();
     clock.at += SWEEP_GRACE_MS;

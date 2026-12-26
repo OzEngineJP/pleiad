@@ -8,7 +8,6 @@ import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { botHostId, CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { ensureDataSchema } from '../../core/data-schema.mjs';
-import { createTodos } from '../../core/todos.mjs';
 import { createPageDocument, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { toBase64 } from '../../core/workspace-data-core/validation.mjs';
@@ -22,7 +21,7 @@ import { createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
-import { writeOldMemory } from '../lib/old-memory.mjs';
+import { oldHome } from '../lib/old-home.mjs';
 
 export const name = 'place-move';
 export const title = 'データの保存先の移行・追加・戻す・やめる・作り変え: どこで落ちても失わず、別の人のデータを見せない';
@@ -634,49 +633,17 @@ async function checkPages(t, space) {
 
 // ── 前の版からの作り変え ────────────────────────────────────────────────
 
-/** 前の版が残したファイルの一式。個人と、チーム w・見出しだけのチーム v */
-async function oldHome(dir) {
-  await ensureDataSchema(dir);
-  const json = (name, value) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), JSON.stringify(value)); };
-  const by = { kind: 'human' }, room = { kind: 'channel', purpose: '', memo: '', members: [], createdAt: 100, lastPostAt: 900 };
-  const bot = { icon: '', persona: '', backend: 'claude', model: '', effort: '', mode: 'full', folders: [], sendToOthers: true, createdAt: 1, updatedAt: 1 };
-  const routine = { name: '朝', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: 'full', approvalTimeoutMin: 5, notify: 'all', paused: false, createdBy: by, createdAt: 1 };
-  json('data-schema.json', { schema: PLACE_SCHEMA - 1 });
-  json('channels/index.json', { version: 1, channels: [
-    { ...room, id: 'c_home', name: 'home', home: true }, { ...room, id: 'c_room', name: '部屋', members: ['b_owl'], cwd: '/work' },
-    { ...room, id: 'c_dm', kind: 'dm', name: 'Owl', botId: 'b_owl', members: ['b_owl'] },
-    { ...room, id: 'c_team', name: '組の部屋', workspaceId: 'w' }, { ...room, id: 'c_teamdm', kind: 'dm', name: 'Fox', botId: 'b_fox', members: ['b_fox'] },
-  ] });
-  json('channels/thread-statuses.json', { version: 1, threadStatuses: { c_room: [{ id: 's1', name: 'レビュー' }] } });
-  const memory = id => ({ id: `m_${id.slice(2)}001`, text: `${id} の覚え`, at: 5, updatedAt: 5, by });
-  await writeOldMemory(dir, {
-    bots: [{ ...bot, id: 'b_owl', name: 'Owl' }, { ...bot, id: 'b_fox', name: 'Fox' }, { ...bot, id: 'b_plain', name: 'Agent', plain: true }],
-    layers: Object.fromEntries(['b_owl', 'b_fox', 'b_gone'].map(id => [id, [memory(id)]])), uses: { m_owl001: 7 },
-    records: ['b_owl', 'b_fox', 'b_gone'].map((layer, n) => ({ rev: n + 1, at: 5, op: 'add', layer, id: `m_${layer.slice(2)}001`, text: `${layer} の覚え`, by })),
-  });
-  json('bots.workspaces.json', { version: 1, bots: { b_fox: 'w' } });
-  json('statuses.json', { 進行中: { icon: '' }, 済み: {} });
-  json('statuses.workspaces.json', { version: 2, workspaces: { w: { 組の見出し: {} }, v: { 別の組: {} } } });
-  json('routines.json', { version: 1, routines: [
-    { ...routine, id: 'r_own', botId: 'b_owl', channelId: 'c_room' }, { ...routine, id: 'r_plain', botId: 'b_plain', channelId: 'c_room' },
-    { ...routine, id: 'r_team', botId: 'b_fox', channelId: 'c_team' }, { ...routine, id: 'r_teamplain', botId: 'b_plain', channelId: 'c_team' },
-  ] });
-  const todos = createTodos({ dataDir: dir });
-  for (const id of ['b_owl', 'b_fox', 'b_gone']) todos.add({ kind: 'bot', id }, { entries: [{ id: `t_${id}`, title: id }], by });
-  todos.close?.();
-  return dir;
-}
 /** ToDo と変更履歴の id は決められないので、bot の id で比べる */
 const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' || kind === 'memory_log' ? `${kind}/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
 const OLD_HOST = 'h'.repeat(26);
-const OLD_PERSONAL = 'bot/b_owl bot_host/b_owl:' + OLD_HOST + ' channel/c_dm channel/c_home channel/c_room heading/済み heading/進行中 memory/m_owl001 memory_log/b_owl memory_use/m_owl001 routine/r_own routine/r_plain todo/b_owl';
-const OLD_TEAM = 'bot/b_fox bot_host/b_fox:' + OLD_HOST + ' channel/c_team channel/c_teamdm heading/組の見出し memory/m_fox001 memory_log/b_fox routine/r_team routine/r_teamplain todo/b_fox';
+const OLD_PERSONAL = 'bot/b_owl00001 bot_host/b_owl00001:' + OLD_HOST + ' channel/c_dmowl001 channel/c_home0001 channel/c_room0001 heading/済み heading/進行中 memory/m_owl00001 memory_log/b_owl00001 memory_use/m_owl00001 routine/r_own00001 routine/r_plain001 todo/b_owl00001';
+const OLD_TEAM = 'bot/b_fox00001 bot_host/b_fox00001:' + OLD_HOST + ' channel/c_team0001 channel/c_teamdm01 heading/組の見出し memory/m_fox00001 memory_log/b_fox00001 routine/r_team0001 routine/r_teampl01 todo/b_fox00001';
 
 async function checkFirstRun(t, { space, hostIn, world }) {
   const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
   const template = await oldHome(space());
   const old = () => { const dir = space(); fs.cpSync(template, dir, { recursive: true }); return dir; };
-  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: OLD_HOST, prefs: {}, ownerUid: 'a', first: { user: 'a', split: null }, openStore, ...over });
+  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: OLD_HOST, prefs: {}, ownerUid: 'a', openStore, ...over });
   const inside = async (dir) => {
     const store = openStore(path.join(dir, 'place.db'));
     try { return await Promise.all([null, 'w', 'v'].map(async id => (await readAll({ place: store, scope: scopeOf(id), viewer })).items)); } finally { store.close(); }
@@ -686,7 +653,7 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   const dir = old(), before = fs.readFileSync(path.join(dir, 'bots.json'), 'utf8'), result = await go(dir), [own, team, headings] = await inside(dir);
   t.ok('前のファイルの全部が正本に入り、チームの物は、ルーティン・ToDo・DM・記憶まで分かれる。もう無い bot の分は入らない', oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM && oldKeys(headings) === 'heading/別の組'
     && result.written === own.size + team.size + headings.size, `${oldKeys(own)} | ${oldKeys(team)} | ${oldKeys(headings)}`);
-  t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team')?.data.people?.[0]?.uid === 'a');
+  t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room0001')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team0001')?.data.people?.[0]?.uid === 'a');
   t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && ['bots.json', 'pleiad.db', 'channels/index.json'].every(name => fs.existsSync(path.join(result.backup, name))) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === before);
   fs.writeFileSync(path.join(dir, 'bots.json'), '{ 壊れた');
   t.ok('2 回目の起動では、前のファイルを読まない', await go(dir) === null);
@@ -700,9 +667,24 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   await host.close();
   t.ok('個人の移行は、チームの物を変えない', same((await stored(dir))[1], teamBefore));
 
-  const signedOut = old();
-  await go(signedOut, { ownerUid: null, first: {} });
-  t.ok('ログアウト中でも、チームの物を落とさず、起動を止めない', oldKeys((await inside(signedOut))[1]) === OLD_TEAM);
+  // 作り変えの時は、誰がログインしているかをまだ読めない
+  const waiting = old();
+  await go(waiting, { ownerUid: null });
+  t.ok('誰の物か分からない間も、チームの物を落とさず、起動を止めない', oldKeys((await inside(waiting))[1]) === OLD_TEAM);
+  const ledgerOf = at => JSON.parse(fs.readFileSync(path.join(at, 'data-place.json'), 'utf8'));
+  const signedIn = space(), signedOut = space();
+  for (const copy of [signedIn, signedOut]) fs.cpSync(waiting, copy, { recursive: true });
+  const early = await hostIn({ dir: signedIn, world: all, account: null });
+  await early.data.catchUp();
+  t.ok('ログインを読む前から、この PC の物とチームの物が開いている', early.places.targetOf(null) === PC && early.places.targetOf('w') === PC && ledgerOf(signedIn).unread === true);
+  await early.login('a');
+  await early.close();
+  const [, teamOwned] = await stored(signedIn), owned = ledgerOf(signedIn);
+  t.ok('ログインを読めたら、初めから分かっていた時と同じ形で、その人の物になる', same(teamOwned, teamBefore) && owned.user === 'a' && !owned.unread && Object.keys(owned.people).join() === 'a'
+    && owned.people.a.at === PC && owned.people.a.asking === null && [owned.holds.pc, owned.teams.w].every(({ owner }) => owner === 'a'), JSON.stringify(owned));
+  const nobody = await hostIn({ dir: signedOut, world: all, account: null }), out = await nobody.login(null);
+  await nobody.close();
+  t.ok('ログアウト中だったら、持ち主のいないまま、この PC の物を使える', out.current.id === PC && ledgerOf(signedOut).holds.pc.owner === null && !ledgerOf(signedOut).unread, JSON.stringify(out.current));
 
   // 1 段ずつ落とす
   const steps = [], damage = (name, text) => (at) => {

@@ -398,6 +398,7 @@ export const EVENTS = new Set([
   "status",       // 状態が変わった
   "read",         // { reads: [[sessionId, readAt], ...] } 完了を確認した。どの端末・窓からの確認も全接続へ（sessionId は null）
   "group",        // { ungrouped } fork のグループから外れた / 戻った
+  "placeChanged", // 個人のデータの保存先・移行の様子が変わった（sessionId は null。持ち主の画面だけに届く）。中身は place.status で取り直す
   "statusIcon",   // { status, icon } 状態の見出しが変わった（作成・改名・削除・アイコン。sessionId は null。全部が替わった時は status が null）
   "title",        // タイトルが変わった
   "fork",         // 分岐した

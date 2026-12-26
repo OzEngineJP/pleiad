@@ -26,7 +26,7 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
-  return { plus, dir, secrets, clock, opened, session, events, logs };
+  return { plus, dir, config, secrets, clock, opened, session, events, logs };
 }
 
 /** 外のブラウザーの代わり: ログインのページを開き、302 の戻り先（ループバック）を叩く */
@@ -229,13 +229,39 @@ export default async function (t) {
     await plus.close();
   }
 
+  {
+    const { plus, config, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await session.getIdToken({ force: true }).catch(() => {});
+    const { uid } = session.owner();
+    let locked = true;
+    const again = createPlusSession({ config, secrets: { ...secrets, get: async (key) => { if (locked) throw Object.assign(new Error('locked'), { code: 'SECRET_LOCKED' }); return secrets.get(key); } }, appVersion: '0.0.0' });
+    const before = again.known();
+    await again.init();
+    const during = again.known();
+    locked = false;
+    await again.retryLocked();
+    t.ok('鍵を読めない間は、ログアウト中と区別できる。後から読めたら、期限が切れた人も分かる', !before && !during && again.known() && again.owner()?.uid === uid && again.owner().expired, JSON.stringify([before, during, again.owner()]));
+    await plus.close();
+  }
+
   // ---- 5. 更新の拒否（TOKEN_EXPIRED など）→ 保管が消えて未ログイン -----------
   {
     const { plus, secrets, session } = await signedInSession();
     plus.state.refreshError = 'TOKEN_EXPIRED';
     const err = await session.getIdToken({ force: true }).then(() => null, e => e);
     const st = await session.status();
-    t.ok('TOKEN_EXPIRED → 未ログイン', err?.code === 'unauthenticated' && st.signedIn === false && (await secrets.get('plus:session')) === undefined);
+    t.ok('TOKEN_EXPIRED → 期限切れ。誰のログインだったかは覚えている', err?.code === 'unauthenticated' && st.signedIn === false && st.error?.code === 'relogin' && (await secrets.get('plus:session')) === undefined
+      && session.owner()?.expired === true && (await secrets.get('plus:expired'))?.uid === session.owner().uid);
+    await session.logout();
+    t.ok('ログアウトすると、期限切れの人も忘れる', session.owner() === null && (await session.status()).error === null && !await secrets.get('plus:expired'));
+    await plus.close();
+  }
+  {
+    const { plus, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'USER_NOT_FOUND';
+    await session.getIdToken({ force: true }).catch(() => {});
+    t.ok('もう無いアカウントは、期限切れではなくログアウトになる', session.owner() === null && (await session.status()).error === null && !await secrets.get('plus:expired'));
     await plus.close();
   }
 

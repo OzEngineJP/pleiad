@@ -34,10 +34,10 @@ const CURSOR_LIMIT = 2_048;
 /**
  * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
  * backend の誤りは WorkspaceError（status・quota を持てる）で返す。
- * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
- * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
+ * local は、この PC のページの店（openWorkspaceStore）を開く関数。あれば、入力の place が 'pc' の呼び出しは backend があってもそこへ回す（個人の
+ * ワークスペースのこの PC の分。サインインしていなくても使える）。今の保存先がこの PC でなければ、local が WorkspaceError で断る。place を省くと今までどおり（backend があればそこ）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, ownPages }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local, ownPages }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -179,7 +179,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
         return send(res, 404, { code: 'NOT_FOUND' });
       }
       // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）
-      data = openWorkspaceData(dataDir, actor && { actor });
+      data = place === 'pc' && local ? local() : openWorkspaceData(dataDir, actor && { actor });
       return send(res, 200, data[operation](rest));
     } catch (error) {
       if (error instanceof WorkspaceError) {
