@@ -6,6 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createRelay } from '../../relay/server.mjs';
+import { connectDevice, pairDevice } from '../lib/remote-device.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -16,7 +19,7 @@ import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 export const name = 'org-host-gate';
 export const title = '組織の会話の関所: 新しく確かめた共有先は Plus を待たず、古ければ読み直し、読めなければ断る。中継越しの端末の新しい会話は選んでいる所に作る';
 
-const TEAM = 'tenant-a';
+const TEAM = randomUUID();
 const FRESH_MS = 1500;   // 共有先の見直しの間隔（PLEIAD_SHARED_RECHECK_MS）。これより新しい確かめは使い回す
 const ROUND_TRIP_MS = 400;   // Plus との往復を装う遅れ
 const ENV = { PLEIAD_BACKENDS: 'fake', PLEIAD_BIND: '127.0.0.1', PLEIAD_SHARED_RECHECK_MS: String(FRESH_MS) };
@@ -104,6 +107,38 @@ async function sendGate(t) {
   }
 }
 
+async function pairedTarget(t, client, dir) {
+  const enrollSecret = randomBytes(32).toString('base64url');
+  const relay = createRelay({ enrollSecret, logger: () => {} });
+  let device;
+  try {
+    const { port } = await relay.listen(0, '127.0.0.1');
+    await client.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${port}`, enrollSecret, enabled: true });
+    await client.cmd('sharedHostPolicySet', { tenantId: TEAM, folders: [dir], secrets: [] });
+    const { payload } = await client.cmd('remotePairingStart'), from = client.mark();
+    const pairing = pairDevice({ payload, platform: 'android' });
+    const { request } = await client.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from });
+    await client.cmd('remotePairingApprove', { id: request.id });
+    device = await connectDevice(await pairing.result);
+    const socket = await device.ws('/ws');
+    async function command(command) {
+      const id = randomUUID();
+      await socket.send(JSON.stringify({ kind: 'command', command, id, args: {} }));
+      for (;;) {
+        const reply = JSON.parse(await socket.next());
+        if (reply.id === id) return reply;
+      }
+    }
+    const { result, code } = await command('workspaceHosts');
+    t.ok('ペアリング端末のチーム投稿先は接続中の PC だけ', result?.workspaceId === TEAM &&
+      result.localShared && result.localAccepts && !result.localNeedsFolder && result.hosts.length === 0, code);
+    t.ok('ペアリング端末に共有設定の変更を許さない', (await command('sharedHostPolicySet')).code === 'host_only');
+  } finally {
+    device?.close();
+    await relay.close();
+  }
+}
+
 // チームのチャンネルのスレッドは、共有していて持ち主が同意したホストでだけ始める
 async function threadGate(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-thread-'));
@@ -137,6 +172,7 @@ async function threadGate(t) {
       res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: PLUS_ACCOUNT.uid, role: 'member' }] }));
     });
     const root = await post(team);
+    await pairedTarget(t, client, dir);
     t.ok('共有していて同意もあれば、普通のメンバーの PC でも、持ち主の入っているチャンネルで始められる', Boolean(root.result?.id), JSON.stringify(root));
     await consent(false);
     const reply = await post(team, { threadId: root.result?.id });
@@ -174,6 +210,8 @@ async function cloudThreadGate(t, role) {
   const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
   try {
     const post = channelId => client.cmd('invoke', { op: 'channels.post', args: { channelId, text: 'hello' } }).then(r => (r?.id ? 'started' : r), e => e.code ?? e.message);
+    t.ok('共有ホストを利用する別のメンバーにはホスト一覧を返さない',
+      await client.cmd('workspaceHosts').then(() => false, () => true));
     return [await post(mine), await post(others)];
   } finally {
     client.close();

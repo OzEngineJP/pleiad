@@ -16158,8 +16158,20 @@ wss.on("connection", (ws, req) => {
         case 'plusCloudStoppedRead':
           return await viaOp('plus.cloudStoppedRead');
         case 'workspaceHosts': {
+          // ペアリングした持ち主の端末は、接続中の PC で投稿できるかだけを読む。
+          // Plus のブラウザー接続（共有先のメンバーを含む）には、この PC の情報を渡さない。
+          if (!local && (browserScope || !via)) return reply(false, t('remote.hostOnly'), 'host_only');
           const workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: true });
           if (!plusSession.snapshot().signedIn) return reply(true, { workspaceId, hosts: [], localShared: false });
+          if (!local) {
+            if (workspaceId) await plusHost.confirmWorkspaces();
+            const localShared = Boolean(workspaceId && sharedTurns.isShared(workspaceId));
+            const localAccepts = localShared && sharedHostOn();
+            return reply(true, {
+              workspaceId, hosts: [], localShared, localAccepts,
+              localNeedsFolder: localAccepts && !sharedHostCloud && !sharedHostPolicy.workspace(workspaceId).folders.length,
+            });
+          }
           const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant();
           if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) throw new Error('workspace unavailable');
           const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
