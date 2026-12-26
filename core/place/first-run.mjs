@@ -5,11 +5,19 @@
 // （間に前の版で使われていても、その分まで入る）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { ItemError, parseWrite } from '../../relay/items/contract.mjs';
+import { isOrg } from '../../web/workspace-key.mjs';
+import { readChannelFile } from '../channels/store.mjs';
 import { openData } from '../data-schema.mjs';
+import { OWNER } from '../rows/place.mjs';
 import { createSchemaBackup, writeSchemaFile } from '../schema-migration.mjs';
-import { childOfBot, ItemError, parseWrite } from '../../relay/items/contract.mjs';
 import { checkItems, hashOf, readAll } from './copy.mjs';
 import { scopeOf, viewer } from './index.mjs';
+import * as bot from './kinds/bot.mjs';
+import * as channel from './kinds/channel.mjs';
+import * as heading from './kinds/heading.mjs';
+import * as routine from './kinds/routine.mjs';
+import * as todo from './kinds/todo.mjs';
 import { createLedger } from './ledger.mjs';
 
 /** この番号から、正本は place.db にある */
@@ -17,7 +25,7 @@ export const PLACE_SCHEMA = 11;
 
 /** 正本が移る前のファイル。形式の控えに一緒に残す */
 const OLD_FILES = ['channels/index.json', 'channels/thread-statuses.json', 'statuses.json', 'statuses.workspaces.json', 'status-renames.json',
-  'bots.json', 'bots.workspaces.json', 'routines.json'];
+  'bots.json', 'bots.workspaces.json', 'bots.memory-seeded', 'routines.json', 'memory/log.jsonl'];
 const MEMORY_DIR = 'memory/bots';
 function oldFiles(dataDir) {
   const memory = path.join(dataDir, MEMORY_DIR);
@@ -26,17 +34,46 @@ function oldFiles(dataDir) {
 
 const removeDb = file => { for (const end of ['', '-wal', '-shm']) fs.rmSync(file + end, { force: true }); };
 
+/** 前のファイルに物がある、個人のほかのワークスペース。ルーティン・ToDo・記憶は、bot かチャンネルに従う */
+async function teamsOf(dataDir) {
+  const json = (name) => {
+    try { return JSON.parse(fs.readFileSync(path.join(dataDir, name), 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }   // 壊れたファイルをどう扱うかは、種類ごとの readOld が決める
+  };
+  const index = await readChannelFile(path.join(dataDir, 'channels'), 'index.json');
+  const rows = [...index?.channels ?? [], ...json('bots.json')?.bots ?? []].map(row => row?.workspaceId);
+  const tables = ['statuses.json', 'statuses.workspaces.json'].flatMap(name => Object.keys(json(name)?.workspaces ?? {}));
+  return [...new Set([...rows, ...Object.values(json('bots.workspaces.json')?.bots ?? {}), ...tables])].filter(isOrg);
+}
+
+/** 前のファイルの全部を、ワークスペースごとに読む */
+async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
+  await channel.upgradeOld(dataDir);
+  const found = new Map(), rooms = new Map();
+  for (const workspaceId of [null, ...await teamsOf(dataDir)]) {
+    const channels = await channel.readOld(dataDir, { workspaceId, ownerUid: ownerUid ?? OWNER });
+    for (const { id } of channels) rooms.set(id, workspaceId);
+    found.set(workspaceId, channels);
+  }
+  // 組み込みの bot のルーティンは投稿先のチャンネルに従うので、チャンネルを全部読んでから
+  const channelWorkspace = id => rooms.get(id);
+  for (const [workspaceId, writes] of found) {
+    for (const { readOld } of [heading, bot, routine, todo]) writes.push(...await readOld(dataDir, { hostId, workspaceId, prefs, channelWorkspace }));
+  }
+  return found;
+}
+
 /**
  * @param {object} o
  * @param {string} o.dataDir
  * @param {string} o.hostId
- * @param {((dataDir: string, o: { hostId: string, workspaceId: string|null }) => Promise<import('../../relay/items/contract.mjs').Write[]>)[]} o.readers core/place/kinds/ の readOld
- * @param {string[]} o.workspaceIds このホストに物がある、個人のほかのワークスペース
+ * @param {object} o.prefs 今の設定。bot ごとになる前の、記憶の自動整理の設定を読む
+ * @param {string|null} o.ownerUid ホストの持ち主。チームのチャンネルの見える人に入る。ログアウト中は null
  * @param {{ user: string|null, split: 'plus'|'server'|null }} o.first 最初の持ち主（ログイン中の人）と、まとめる先
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore
- * @returns {Promise<{ backup: string, written: number, skipped: number }|null>} 作り変えた時だけ。skipped は、もう無い bot に残っていた物の数
+ * @returns {Promise<{ backup: string, written: number }|null>} 作り変えた時だけ
  */
-export async function firstRun({ dataDir, hostId, readers, workspaceIds, first, openStore, now = () => new Date() }) {
+export async function firstRun({ dataDir, hostId, prefs, ownerUid, first, openStore, now = () => new Date() }) {
   const { schema } = JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8'));
   if (schema >= PLACE_SCHEMA) {
     createLedger(dataDir, first);
@@ -46,17 +83,12 @@ export async function firstRun({ dataDir, hostId, readers, workspaceIds, first, 
   for (const name of [file, path.join(dataDir, 'place-mirror.db')]) removeDb(name);
   fs.rmSync(path.join(dataDir, 'data-place.json'), { force: true });
 
-  let written = 0, skipped = 0;
+  let written = 0;
   const store = openStore(file);
   try {
-    for (const workspaceId of [null, ...workspaceIds]) {
-      const scope = scopeOf(workspaceId), found = [];
-      for (const readOld of readers) found.push(...await readOld(dataDir, { hostId, workspaceId }));
-      const bots = new Set(found.filter(({ kind }) => kind === 'bot').map(({ id }) => id));
-      const kept = found.filter(({ kind, data }) => !childOfBot(kind) || bots.has(data.botId));
-      skipped += found.length - kept.length;
-      if (!kept.length) continue;
-      const items = parseWrite({ items: JSON.parse(JSON.stringify(kept)) }, scope), side = { place: store, scope, viewer };
+    for (const [workspaceId, found] of await readOldFiles(dataDir, { hostId, prefs, ownerUid })) {
+      if (!found.length) continue;
+      const scope = scopeOf(workspaceId), items = parseWrite({ items: JSON.parse(JSON.stringify(found)) }, scope), side = { place: store, scope, viewer };
       const { revs } = await store.write(scope, viewer, items);
       if (!revs) throw new ItemError('CONFLICT');
       await checkItems(side, items.map(({ kind, id, data }, n) => ({ kind, id, hash: hashOf(data), rev: revs[n] })));
@@ -71,5 +103,5 @@ export async function firstRun({ dataDir, hostId, readers, workspaceIds, first, 
   let backup;
   try { backup = createSchemaBackup(dataDir, db, { from: schema, now: now(), files: oldFiles(dataDir) }); } finally { release(); }
   writeSchemaFile(dataDir, PLACE_SCHEMA);
-  return { backup, written, skipped };
+  return { backup, written };
 }
