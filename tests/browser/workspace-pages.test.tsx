@@ -19,6 +19,30 @@ vi.mock('../../web/i18n.mjs', async importOriginal => ({
 
 afterEach(cleanup);
 
+test.each([
+  ['personal', 1, undefined, '仕入れ先のメモ'],
+  ['personal', 2, '個人', '資料/仕入れ先のメモ'],
+  ['organization', 1, undefined, '制作チーム/仕入れ先のメモ'],
+  ['personal', 6, undefined, '資料/…/詳細/仕入れ先のメモ'],
+] as const)('page path in %s at depth %i', async (group, depth, workspaceName, expected) => {
+  const titles = ['資料', '国内', '東京', '部品', '詳細'].slice(0, depth - 1).concat('仕入れ先のメモ');
+  const pages = titles.map((title, i) => item(title, titles[i - 1] ?? null, 0));
+  const state = { current: 'w', items: [{ id: 'w', group, name: '制作チーム' }] };
+  const store = createPagesStore({
+    request: async () => pages,
+    workspaces: { subscribe: () => () => {}, getState: () => state },
+  } as unknown as WorkspaceClient);
+  await store.loadTree();
+  const doc = { ...pages[depth - 1], blocks: [] };
+  const view = render(<PageEditor store={store} doc={doc} options={{ workspaceName }} open={vi.fn()} renderRowPage={() => null} />);
+  const path = view.container.querySelector('.wp-crumbs')!;
+  expect(path.textContent).toBe(expected);
+  if (depth === 6) {
+    fireEvent.click(view.getByText('…'));
+    expect(path.textContent).toBe(titles.join('/'));
+  }
+});
+
 const item = (id: string, parentId: string | null, position: number): Page =>
   ({ id, parentId, position, title: id, kind: 'page', inline: false, generation: 1, revision: 0, createdAt: '', updatedAt: '' });
 

@@ -124,6 +124,25 @@ test('Esc while renaming leaves the title as it was', async () => {
   expect(request).not.toHaveBeenCalledWith('updatePage', expect.anything());
 });
 
+test.each(['personal', 'organization'])('trash locations in %s', async group => {
+  const state = { current: 'w', items: [{ id: 'w', group, name: '制作チーム' }] };
+  const rows = [page('x', 'メモ'), page('y', '会議', 'a'), page('z', '資料')];
+  const store = createPagesStore({
+    workspaces: { subscribe: () => () => {}, getState: () => state },
+    request: async (op: string) => op === 'listPages' ? [page('a', '企画')] : rows.map(row => ({
+      ...row, deletionId: row.id, pageIds: row.id === 'z' ? ['z', 'child'] : [row.id],
+    })),
+  } as unknown as WorkspaceClient);
+  await store.loadTree();
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
+  const dialog = await screen.findByRole('dialog');
+  await within(dialog).findByText('メモ');
+  const places = [...dialog.querySelectorAll('.wp-trash-item')].map(row => row.querySelector('small')?.textContent);
+  const root = group === 'personal' ? undefined : 'workspacePages.pages.workspace';
+  expect(places).toEqual([root, '企画', (root ? root + ' · ' : '') + 'workspacePages.trash.withChildren:{"count":1}']);
+});
+
 test('the trash list reads the deleted pages and restores one from its row', async () => {
   const { store, request } = host();
   render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
