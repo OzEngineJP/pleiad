@@ -6,6 +6,7 @@
 // 旧版（ホストを選び直して読み込み直す仕組み）の鍵 pleiad.plusHosts.v1 は、読み書きのときに消す。
 
 import { ROWS_CACHE_KEY } from './rows/sources.mjs';
+import { ITEMS_CACHE_KEY } from './items/cache-key.mjs';
 
 const KEY = 'pleiad.plusWindows.v1';
 const OLD_KEY = 'pleiad.plusHosts.v1';
@@ -83,7 +84,7 @@ export function createHostMemory({ storage = defaultStorage() } = {}) {
     /** ログアウト。覚えていることと、端末に残した一覧の控えを、すべて消す */
     clear() {
       fallback = {};
-      try { for (const key of [KEY, OLD_KEY, ROWS_CACHE_KEY]) storage?.removeItem(key); } catch { /* 消せなくても、次のログインは別のアカウントの欄を読む */ }
+      try { for (const key of [KEY, OLD_KEY, ROWS_CACHE_KEY, ITEMS_CACHE_KEY]) storage?.removeItem(key); } catch { /* 消せなくても、次のログインは別のアカウントの欄を読む */ }
     },
   };
 }
