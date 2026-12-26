@@ -189,6 +189,28 @@ final class InteropTests: XCTestCase {
         XCTFail("state \(want) not reached (now \(device.proxy(hostId)?.link.state ?? "none"))")
     }
 
+    /// The rows store of the real relay takes what RowsBridge sends for this device, and tells when a row changes.
+    private func rowsOfTheRelay(_ rec: HostRecord, _ creds: HostCreds) throws {
+        let store = try XCTUnwrap(Rows.stores(window: rec, via: "own", own: [creds], plusApi: "https://api.invalid",
+                                              uid: nil, plusUsable: false).first)
+        let got = BlockingQueue<String>()
+        let stream = try RowsEventStream(url: store.url(Rows.eventsPath), headers: store.headers(),
+                                         onOpen: { got.put("open \($0)") }, onEvent: { if $0 { got.put("data") } }, onClose: { _ in })
+        defer { stream.cancel() }
+        XCTAssertEqual("open 200", got.poll(15_000))
+        InteropTests.send("turn echo:rows-interop")
+        let sessionId = try XCTUnwrap(try InteropTests.event("turn")["sessionId"]?.string)
+        XCTAssertEqual("data", got.poll(30_000), "a change is told")
+        func list() throws -> RowsHttp.Reply {
+            try RowsHttp.post(store.url("/v1/rows/list"), headers: store.headers(), body: "{\"cursor\":null}")
+        }
+        let end = Date(timeIntervalSinceNow: 30)
+        while try !list().body.contains(sessionId), Date() < end { Thread.sleep(forTimeInterval: 0.2) }
+        let reply = try list()
+        XCTAssertEqual(200, reply.status)
+        XCTAssertTrue(reply.body.contains(sessionId), "the conversation is listed: \(reply.body)")
+    }
+
     func testPairOpenProxyWsResumeAndRevoke() throws {
         let device = InteropTests.device!
         // ---- pairing (auto-approved by the host; the code matches the host's)
@@ -202,6 +224,8 @@ final class InteropTests: XCTestCase {
         let creds = try XCTUnwrap(try device.store.credentials(rec.hostId))
         let hostsJson = try String(contentsOf: InteropTests.dir!.appendingPathComponent("hosts.json"), encoding: .utf8)
         XCTAssertFalse(hostsJson.contains(creds.token), "hosts.json has no token")
+
+        try rowsOfTheRelay(rec, creds)
 
         // ---- open the proxy
         let px = try device.open(rec.hostId)

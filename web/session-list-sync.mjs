@@ -7,7 +7,7 @@ import { createOtherRows } from './rows/other-rows.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
 import { createNoticeCarry } from './rows/notice-carry.mjs';
 import { storedRows } from './rows/sources.mjs';
-import { desktopBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
@@ -476,7 +476,7 @@ export function mountSessionSidebar(ports) {
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
-    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost }),
+    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) }),
     hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
     isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),

@@ -10,15 +10,94 @@ export const ROWS_CACHE_KEY = 'pleiad-rows';
 /**
  * 保存先（自分の中継・Pleiad Plus）の読み元。つながっていなくても、控えの鍵にできるように返す。
  * ホストやログインが変わったら呼び直す。key が同じなら同じ読み元（key は、つなぎ先と、アカウントか読めるホストの組で決まる）
- * @param {{ desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null }} o
- *   desktop: デスクトップの橋（web/shell-bridge.mjs）。plusHost: ブラウザー版の Plus（web/plus-host-transport.mjs）
+ * @param {{ desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null, mobile?: { rows?: object } | null }} o
+ *   desktop: デスクトップの橋（web/shell-bridge.mjs）。plusHost: ブラウザー版の Plus（web/plus-host-transport.mjs）。mobile: アプリの殻（window.pleiadRemote）
  * @returns {Promise<{ key: string, plus: boolean, list: Function, changes: Function, read: Function, watch: Function }[]>}
  */
-export async function storedRows({ desktop = null, plusHost = null }) {
+export async function storedRows({ desktop = null, plusHost = null, mobile = null }) {
   const bridge = desktop?.rowStores;
   if (bridge) return (await bridge.list()).map(({ key, plus }) => ({ ...bridged(bridge, key), plus }));
   const store = plusHost?.rowStore;
-  return store ? [{ key: store.key, plus: true, ...createRowsClient(store.send) }] : [];
+  if (store) return [{ key: store.key, plus: true, ...createRowsClient(store.send) }];
+  const rows = mobile?.rows;
+  if (typeof rows?.stores === 'function' && typeof rows?.post === 'function' && typeof rows?.events === 'function') {
+    return (await rows.stores()).map(({ key, plus }) => ({ key, plus, ...createRowsClient(mobileSend(rows, key)) }));
+  }
+  return [];
+}
+
+/** createRowsClient の Response として足りる形を、アプリの橋の post/events から作る（資格は殻だけが持つ） */
+function mobileSend(rows, key) {
+  const encode = new TextEncoder();
+  const responseOf = (status, text, body) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    body,
+    async json() { return JSON.parse(text || '{}'); },
+    async text() { return text || ''; },
+  });
+  return (path, init) => {
+    if (path.endsWith('/events')) return mobileEvents(rows, key, path, init.signal, responseOf, encode);
+    if (init.signal.aborted) return Promise.reject(init.signal.reason);
+    return untilAbort(rows.post(key, path, init.body), init.signal).then(reply => {
+      if (!reply?.status) throw new Error('mobile rows unreachable');
+      return responseOf(reply.status, reply.body || '', null);
+    });
+  };
+}
+
+/** 殻への依頼は途中でやめられないので、合図が切れたら待つのをやめる（遅れて来た返事は捨てる） */
+function untilAbort(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+/**
+ * 合図の線。殻は { event: 'open', status }・'data'・'alive'（置き場の空の行。client.mjs は黙った線を切るので、ここにも流す）・
+ * 'end'・'error' を順に知らせる。こちらからやめると、殻はもう何も知らせないので、待っている側はここで終わらせる
+ */
+function mobileEvents(rows, key, path, signal, responseOf, encode) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    let controller, handle = null, opened = false, closed = false;
+    const body = new ReadableStream({
+      start(next) { controller = next; },
+      cancel() { close(); },
+    });
+    function close() {
+      if (closed) return false;
+      closed = true;
+      signal?.removeEventListener('abort', abort);
+      handle?.close();
+      return true;
+    }
+    function fail(error) {
+      if (opened) controller.error(error);
+      else reject(error);
+    }
+    function abort() {
+      if (close()) fail(signal.reason);
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+    handle = rows.events(key, path, ({ event, status }) => {
+      if (closed) return;
+      if (event === 'open') {
+        opened = true;
+        resolve(responseOf(status, '', body));
+        if (status < 200 || status >= 300) close();
+      } else if (event === 'data' || event === 'alive') {
+        controller.enqueue(encode.encode(event === 'data' ? 'data: {}\n\n' : ': \n\n'));
+      } else {
+        close();
+        if (event === 'end' && opened) controller.close();
+        else fail(new Error('mobile rows events disconnected'));
+      }
+    });
+    if (closed) handle.close();
+  });
 }
 
 /** 資格を持つ main（desktop/row-stores.cjs）が送る */

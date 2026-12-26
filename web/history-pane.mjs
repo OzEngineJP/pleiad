@@ -154,16 +154,18 @@ export function createHistoryPane(hooks) {
 
   /**
    * 読み返している位置を、画面の基準の行（historyAnchor）で覚える。返す関数は、描き替えた後に同じ行が同じ高さに来るよう #log を動かす。
-   * 基準の行が外れていたら同じ添字の行、それも無ければ元の scrollTop
+   * 基準の行が外れていたら同じ添字の行、それも無ければ元の scrollTop。
+   * repaintKey は描き直す行の添字。手前に AI の発言が入ると上の見出しが無くなって縮むので、この行が基準なら下端で覚える
    */
-  function holdReading() {
+  function holdReading(repaintKey) {
     const anchor = historyAnchor();
-    const top = anchor?.getBoundingClientRect().top;
     const key = anchor?.dataset.key;
+    const edge = repaintKey && key === repaintKey ? 'bottom' : 'top';
+    const at = anchor?.getBoundingClientRect()[edge];
     const scrollAt = log.scrollTop;
     return () => {
       const row = anchor?.isConnected ? anchor : key ? [...thread.children].find(x => x.dataset.key === key) : null;
-      if (row) log.scrollTop += row.getBoundingClientRect().top - top;
+      if (row) log.scrollTop += row.getBoundingClientRect()[edge] - at;
       else log.scrollTop = scrollAt;
     };
   }
@@ -659,7 +661,10 @@ export function createHistoryPane(hooks) {
    * いまある先頭の行が AI の発言なら描き直す（手前の発言が AI なら「続き」の形が変わる）。読んでいる位置は変えない
    */
   function paintOlder(joined, oldBase, oldPresentBase) {
-    const restore = atBottom() ? () => { log.scrollTop = log.scrollHeight; } : holdReading();
+    // 末尾に合わせるのは、本当に末尾にいるときだけ。「末尾と見なす」幅（40px）で決めると、巻ける量がそれより短い窓では、
+    // 一番上まで巻いて手前を読んだ人を末尾へ引き戻す
+    const atEnd = atBottom() && log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
+    const restore = atEnd ? () => { log.scrollTop = log.scrollHeight; } : holdReading(`m:${oldBase}`);
     log.style.overflowAnchor = 'none';
     hideOlder();
     const firstRow = thread.querySelector(`:scope > .mw[data-key="m:${oldBase}"]`);
@@ -710,7 +715,7 @@ export function createHistoryPane(hooks) {
     prepareHistoryHeights({ sync: true });
     restore();
     log.style.overflowAnchor = '';
-    hooks.rememberHeight?.();
+    hooks.rememberHeight?.(atEnd);
     if (log.scrollHeight <= log.clientHeight + 1) requestAnimationFrame(maybeLoadOlder);
   }
 
