@@ -1,6 +1,6 @@
 import { carryItems } from './carry.mjs';
 import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
-import { hostItems, storedOperation, unreachable } from '../items/screen.mjs';
+import { storedOperation, unreachable } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
@@ -645,7 +645,7 @@ export function mountClientChannels(ports) {
     account: plusHost ? () => plusHost.rowStore?.key : undefined,
     hostId: plusHost ? undefined : () => ownHostIdOrNull() ?? remoteBridge(globalThis)?.hostId,
     status: plusHost ? undefined : () => transport.request('invoke', { op: 'place.status', args: {} }),
-    throughHost: !plusHost && !bridge?.rowStores ? (id, workspaceId, target) => hostItems(transport, id, workspaceId, target) : undefined,
+    mobile: Boolean(remoteBridge(globalThis)?.rows),
     places: target => storedPlaces({ desktop: bridge, plusHost, target, mobile: remoteBridge(globalThis) }),
     workspaceId: currentWorkspaceId,
     storage: (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),

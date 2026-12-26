@@ -179,8 +179,6 @@ async function checkMobile(t, dir) {
       headers: { authorization: `Bearer ${a.token}`, 'x-pleiad-host': a.hostId, 'x-pleiad-device': a.deviceId } }));
     const [reader] = await storedRows({ mobile: bridge });
     const mobile = { rows: { ...bridge.rows, stores: async () => [{ key: 'p', via: 'plus' }, { key: 'o', via: 'own' }] } };
-    const old = await storedRows({ mobile: { rows: { ...bridge.rows, stores: async () => [{ key: 'p', plus: true }, { key: 'o', plus: false }] } } });
-    t.ok('旧アプリの Plus だけを選ぶ', old[0].plus && !old[1].plus);
     const [plus, own] = await storedRows({ mobile });
     t.ok('アプリの一覧でも Plus と自分の中継を区別する', plus.plus && !own.plus);
     const put = id => fetch(`http://127.0.0.1:${port}/v1/rows/put`, { method: 'POST', body: JSON.stringify({ rows: [sampleRow(id)] }), headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': hostA } });

@@ -58,7 +58,6 @@ export const rowOps = [
     input: z.object({ on: z.boolean().describe(D('watch', 'on')) }),
     output: z.object({}),
     surfaces,
-    // 正本（core/ops/items.mjs）の変化も同じ合図で知らせる
-    handler: async (ctx, { on }) => { await view(ctx).watch(on); await ctx.items?.view(ctx.actorWorkspaceId ?? null).watch(on); return {}; },
+    handler: async (ctx, { on }) => { await view(ctx).watch(on); return {}; },
   }),
 ];

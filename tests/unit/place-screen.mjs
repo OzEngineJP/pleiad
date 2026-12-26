@@ -143,7 +143,7 @@ export default async function (t) {
           if (!online) throw new Error('offline');
           return { current: { kind: 'plus', id: 'plus:u1' } };
         },
-        throughHost: () => { throw new Error('unexpected host read'); },
+        mobile: true,
       };
       const live = screen(options);
       await live.sync();
@@ -168,6 +168,11 @@ export default async function (t) {
       await none.sync();
       t.ok('保存先が無ければ list は null で、状態の一覧は渡したまま', none.list('channel') === null && none.withHeadings(counted) === counted);
       t.ok('保存先が無ければ、書き換えは頼まれない', await none.update('channel', 'c1', { name: 'x' }) === false && await none.renameHeading('a', 'b') === false);
+      for (const current of [{ kind: 'server', id: 'server:http://127.0.0.1:1' }, { kind: 'plus', id: 'plus:u1' }]) {
+        const plain = screen({ places: target => storedPlaces({ target }), hostId: () => 'pc', status: async () => ({ current }), storage: memoryStorage() });
+        await plain.sync();
+        t.ok(`保存先を直に読めない画面は、保存先が ${current.kind} でも、つないでいるホストだけに聞く`, plain.localOnly() && !plain.pending() && plain.list('channel') === null && plain.sourceKey() === null);
+      }
     }
     {
       const api = server(await newStore());
@@ -239,7 +244,7 @@ export default async function (t) {
     workspace = null;
 
     // ── つながらない時は控え ──
-    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')[JSON.stringify(['plus:u1', null, null])]?.copy?.items?.length > 0);
+    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')[JSON.stringify(['plus:u1', null])]?.copy?.items?.length > 0);
     await new Promise(resolve => setTimeout(resolve, 1200));
     items.close();
     api.down = true;
@@ -264,38 +269,6 @@ export default async function (t) {
       t.ok('ログインが変わった瞬間に前の写しを使えなくする', !live.current());
       await live.sync();
       t.ok('同じ画面で空のアカウントに切り替えても前の人の物が出ない', await until(() => names(live, 'channel') === ''));
-    }
-
-    {
-      const mobileStore = await newStore(filled());
-      let online = true;
-      const options = { storage: memoryStorage(), places: async () => [], hostId: () => 'mobile-host',
-        status: async () => {
-          if (!online) throw new Error('offline');
-          return { current: { kind: 'plus', id: 'plus:u1' } };
-        },
-        throughHost: () => ({ key: 'mobile-host:u1', place: {
-          read: async (...args) => {
-            if (!online) throw new Error('offline');
-            return mobileStore.read(...args);
-          }, watch: async () => () => {},
-        } }),
-      };
-      const unread = screen({ ...options, storage: null, throughHost: () => ({ key: 'unread', place: {
-        read: async () => { throw new Error('offline'); }, watch: async () => () => {},
-      } }) });
-      await unread.sync();
-      t.ok('未取得の写しを空の一覧にしない', unread.list('channel') === null && unread.list('bot') === null && !!unread.pending?.());
-      unread.close();
-      const phone = screen(options);
-      await phone.sync();
-      t.ok('スマホは接続中のホストの指定を使う', await until(() => phone.list('channel')?.length > 0));
-      t.ok('ホスト経由の読み取りでも旧アプリに一覧の種類を渡す', phone.rowKind?.() === 'plus');
-      phone.close();
-      online = false;
-      const restarted = screen(options);
-      await restarted.sync();
-      t.ok('ホストに届かず再起動したスマホは最後の指定と控えを使う', restarted.list('channel')?.length > 0);
     }
 
     // ── 移った先がある保存先は使わない ──

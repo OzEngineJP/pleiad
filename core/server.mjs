@@ -218,9 +218,8 @@ import { createBotTodos } from './place/kinds/todo.mjs';
 import { firstRun, needsFirstRun } from './place/first-run.mjs';
 import { createPlaceHost, openAllPages } from './place/host.mjs';
 import { openThisHost, savedHostId } from './place/this-host.mjs';
-import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
+import { openPlaces } from './place/index.mjs';
 import { openLedger } from './place/ledger.mjs';
-import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
 import { createRowConnection, createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
@@ -348,10 +347,6 @@ const rowPlace = ({ workspaceId = null, uid = null, visible } = {}) => createHos
 const hostPlace = rowPlace();
 /** つながっている画面が、このホストに直接聞く行（core/ops/rows.mjs） */
 const rowViews = createRowViews({ hostId: () => ownHostIdNow(), open: who => (who.workspaceId === null && !who.uid ? hostPlace : rowPlace(who)) });
-const itemViews = createItemViews({ open(workspaceId) {
-  const target = places.targetOf(workspaceId);
-  return target.startsWith(PC) ? { place: places.placeOf(target), scope: scopeOf(workspaceId), viewer } : null;
-} });
 function touchRows() { hostPlace.touch(); rowViews.touch(); }
 function touchThreadRows(channelId) { hostPlace.touchThreads(channelId); rowViews.touchThreads(channelId); }
 /** 一覧の行が変わりうる出来事 */
@@ -15852,7 +15847,6 @@ wss.on("connection", (ws, req) => {
   ws.on("close", () => {
     detach(ws);
     rowViews.release(ws);
-    itemViews.release(ws);
     notifyPresence.clear(ws);
     // 見ていた Chrome の窓の映像は、見る端末がいなくなれば止める
     const viewer = screencastClients.get(ws);
@@ -16947,7 +16941,6 @@ wss.on("connection", (ws, req) => {
           const notifyRows = () => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'rowsChanged', sessionId: null } })); };
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate,
             rows: rowViews.for(ws, notifyRows),
-            items: isNonOwnerScope(browserScope) ? null : itemViews.for(ws, notifyRows),
             call: { v2: calls, actor: screenActor, connectionId: callConnId, hostInstance, turn: callTurn, records: callRecords } });
           // メンバーの画面が読めたチャンネルを覚える（people から外れたら、そのチャンネルの「消えた」だけを送るため）
           if (r.ok && isNonOwnerScope(browserScope)) memberChannelFeed.remember(ws, msg.args?.op, msg.args?.args, r.result);

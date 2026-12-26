@@ -44,8 +44,9 @@ export async function storedPlaces({ desktop = null, plusHost = null, mobile = n
 /**
  * 個人は手元のホストが選んだ保存先（ブラウザー版は Plus）、組織は Plus のその組織。
  * 同時に購読するのは表示中の 1 つだけ。控えは接続先・アカウント・組織ごとに分ける。
+ * mobile は、保存先を殻が読むアプリ。ホストが全台停止していても開き、裏に回る間は線が切れる。
  */
-export function createScreenItems({ places, status, hostId = () => null, account, throughHost,
+export function createScreenItems({ places, status, hostId = () => null, account, mobile = false,
   workspaceId = () => null, storage = null, onError = () => {} }) {
   const listeners = new Set();
   let uid;
@@ -61,7 +62,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
   function active() {
     if (!matches()) return null;
     const { mirror, workspace } = entry;
-    if (throughHost && entry.stopped) return null;
+    if (mobile && entry.stopped) return null;
     if (mirror.get(CLOSED, CLOSED)?.data.to) return null;
     // 組織で一度も書き込みがない間だけホストの答えを使う。移行の印だけでも番号が進む。
     if (!mirror.initialized || (workspace && !mirror.seq)) return null;
@@ -92,11 +93,8 @@ export function createScreenItems({ places, status, hostId = () => null, account
     const selected = current ?? (known?.identity === identity ? known.current : null);
     const target = workspace || !status ? plus?.target : selected?.id;
     let source = workspace ? plus : found.find(p => target && p.target === target);
-    if (!workspace && !source && !selected && (!status || throughHost)) source = plus ?? found[0];
-    if (!source && host && throughHost && (workspace || selected && selected.kind !== 'this-pc')) {
-      source = { ...throughHost(host, workspace, target), rowKind: workspace ? 'plus' : selected.kind };
-    }
-    const key = source && JSON.stringify([source.key, workspace, throughHost ? uid : null]);
+    if (!workspace && !source && !selected && (!status || mobile)) source = plus ?? found[0];
+    const key = source && JSON.stringify([source.key, workspace]);
     const switching = entry?.key !== key || entry?.stopped;
     if (switching) drop();
     const all = readDisk();
@@ -108,11 +106,11 @@ export function createScreenItems({ places, status, hostId = () => null, account
       if (current && (all.last?.identity !== identity || all.last?.current?.id !== current.id) || Object.keys(keep).length !== Object.keys(all).length) save(keep);
     }
     if (!switching) {
-      if (entry && throughHost && !entry.mirror.online) void entry.mirror.connect(source.place);
+      if (entry && mobile && !entry.mirror.online) void entry.mirror.connect(source.place);
       return;
     }
     if (source) {
-      const disk = !storage || throughHost && workspace && !uid ? null : {
+      const disk = storage && {
         load: () => all[key],
         save(state) {
           if (entry?.key !== key) return;
@@ -131,7 +129,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
           }
           onError(error);
         } });
-      entry = { key, target, sourceKey: source.key, rowKind: source.rowKind, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
+      entry = { key, target, sourceKey: source.key, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
       void mirror.connect(source.place);
     }
     notify();
@@ -164,9 +162,8 @@ export function createScreenItems({ places, status, hostId = () => null, account
     workspaceId,
     pending,
     rowTarget: () => matches() ? entry.target : null,
-    rowKind: () => matches() ? entry.rowKind : null,
-    sourceKey: () => matches() && (active() || pending() || entry.rowKind) ? entry.sourceKey : null,
-    localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending() && !(matches() && entry.rowKind),
+    sourceKey: () => matches() && (active() || pending()) ? entry.sourceKey : null,
+    localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending(),
 
     /** 使っている写し。使う保存先が無ければ null。細かい書き込みは mirror.write を使う */
     current: active,

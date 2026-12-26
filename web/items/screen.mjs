@@ -13,28 +13,6 @@ const WRITES = {
   'bots.update': { kind: 'bot', key: 'botId', fields: ['name', 'icon', 'color', 'persona'] },
 };
 
-/** スマホはつないでいるホストの資格で読む。合図は一覧の行と同じ。 */
-export function hostItems(transport, hostId, workspaceId, target) {
-  const call = (op, args) => transport.request('invoke', { op, args, workspaceId });
-  return {
-    key: JSON.stringify([hostId, target]),
-    place: {
-      read: (_scope, _viewer, query) => call('items.read', query),
-      write: (_scope, _viewer, items) => call('items.write', { items }),
-      async watch(_scope, _viewer, change) {
-        const off = transport.subscribe(frame => {
-          if (frame.kind === 'event' && frame.event?.type === 'rowsChanged') change();
-        });
-        void call('rows.watch', { on: true }).then(change, () => {});
-        return () => {
-          off();
-          void call('rows.watch', { on: false }).catch(() => {});
-        };
-      },
-    },
-  };
-}
-
 const byId = rows => new Map(rows.map(row => [row.id, row]));
 
 /**

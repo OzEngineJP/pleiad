@@ -492,13 +492,7 @@ export function mountSessionSidebar(ports) {
       if (!key) return [];
       const target = items.rowTarget?.();
       const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) });
-      const selected = sources.map(source => ({ ...source, target }));
-      const kind = items.rowKind?.();
-      if (kind) {
-        const legacy = selected.filter(source => source.legacy && source.plus === (kind === 'plus'));
-        return legacy.length === 1 ? legacy : [];
-      }
-      return selected.filter(source => source.key === key);
+      return sources.filter(source => source.key === key).map(source => ({ ...source, target }));
     },
     hosts: () => screenItems()?.localOnly?.() ? [] : searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),

@@ -53,8 +53,14 @@ async function serve(dataDir, fn) {
 
 /** 画面が読む操作で見える、個人の物の名前 */
 async function seen(invoke) {
-  const { items } = await invoke('items.read', { kinds: ['channel', 'bot', 'heading', 'routine', 'todo'] });
-  return items.map(({ kind, id }) => `${kind}/${id}`).sort();
+  const names = [], add = (kind, rows) => { for (const { id } of rows) names.push(`${kind}/${id}`); };
+  add('channel', (await invoke('channels.list')).channels);
+  const bots = (await invoke('bots.list')).bots.filter(bot => !bot.plain);
+  add('bot', bots);
+  for (const { id } of bots) add('todo', (await invoke('todos.list', { botId: id })).items);
+  add('routine', (await invoke('routines.list')).routines);
+  add('heading', (await invoke('statuses.list')).map(({ status }) => ({ id: status })));
+  return names.sort();
 }
 
 /** API キーの読み込みは、作り変えの間に終わる（前に起動したことのあるデータでは、後になることがある） */
@@ -268,7 +274,7 @@ const ANA = PLUS_ACCOUNT.uid, BEN = 'user-2';
 const grace = { ...PLUS_ACCOUNT, personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-22' } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-async function until(ok, what, ms = 20_000) {
+export async function until(ok, what, ms = 20_000) {
   let last;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
     last = await ok();
@@ -278,7 +284,7 @@ async function until(ok, what, ms = 20_000) {
 }
 
 /** 本物の中継。onWrite は、正本への書き込みを 1 回受けるたびに、入れた後で呼ぶ */
-async function openRelay(dir) {
+export async function openRelay(dir) {
   const rows = await openRows({ dataDir: dir }), hooks = { onWrite: null }, { read, write } = rows.items;
   rows.items.read = async (...args) => {
     await hooks.beforeRead?.(args[2]);

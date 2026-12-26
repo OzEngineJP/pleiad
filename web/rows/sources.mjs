@@ -19,15 +19,14 @@ export async function storedRows({ desktop = null, plusHost = null, mobile = nul
   if (bridge) return (await bridge.list()).map(({ key, via }) => ({ ...bridged(bridge, key), plus: via === 'plus' }));
   const store = plusHost?.rowStore;
   if (store) return [{ key: store.key, plus: true, ...createRowsClient(store.send) }];
-  return (await mobileStores(mobile)).map(({ key, send, via, legacy }) => ({ key, legacy, plus: via === 'plus', ...createRowsClient(send) }));
+  return (await mobileStores(mobile)).map(({ key, send, via }) => ({ key, plus: via === 'plus', ...createRowsClient(send) }));
 }
 
-/** 一覧と正本の共通の送信口。旧アプリは key と plus を返す。 */
+/** 一覧と正本の共通の送信口 */
 export async function mobileStores(mobile, target) {
   const rows = mobile?.rows;
   if (typeof rows?.stores === 'function' && typeof rows?.post === 'function' && typeof rows?.events === 'function') {
-    return (await rows.stores(target)).map(({ key, items, via, selected, plus }) => ({
-      key, items, via: via ?? (plus ? 'plus' : 'own'), legacy: !via && typeof plus === 'boolean', selected, send: mobileSend(rows, key) }));
+    return (await rows.stores(target)).map(({ key, items, via, selected }) => ({ key, items, via, selected, send: mobileSend(rows, key) }));
   }
   return [];
 }

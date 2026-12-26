@@ -2246,19 +2246,6 @@
       "removeLeft": {"summary": "Take a place that can no longer be reached off the list of data not moved yet. The data there is not deleted. A screen tool.", "id": "An id from left in place.status."},
       "deletePrevious": {"summary": "Delete the data left in the previous place after a move. A screen tool."}
     },
-    "items": {
-      "read": {
-        "summary": "Returns what changed in the stored data (channels, bots, memory, headings, routines, bot ToDos) since the last read. Screen sync.",
-        "kinds": "Kinds to read. All when omitted.",
-        "epoch": "epoch of the previous result. Omit the first time.",
-        "since": "seq of the previous result. 0 the first time.",
-        "limit": "How many to return at once."
-      },
-      "write": {
-        "summary": "Writes stored data together. Writes nothing if any version is stale. Screen operation.",
-        "items": "Items to write: kind, id, the version read (base) and data (null deletes)."
-      }
-    },
     "rows": {
       "list": {"summary": "Return the list rows (title, status, times and folder name of chats and threads), newest first. A screen tool.", "cursor": "The next of the previous page.", "limit": "How many to return at once."},
       "changes": {"summary": "Return the rows that changed or were removed since the last read, or reset when it cannot continue from there. A screen tool.", "epoch": "The epoch of the previous result.", "since": "The seq of the previous result."},
