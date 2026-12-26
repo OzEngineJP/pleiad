@@ -71,6 +71,7 @@ export function normalizeRoutine(raw, now = Date.now()) {
     paused: raw.paused === true,
     createdBy: isAuthor(raw.createdBy) ? raw.createdBy : { kind: 'human' },
     createdAt,
+    ...(Number.isFinite(raw.movedAt) ? { movedAt: raw.movedAt } : {}),
     ...(Number.isFinite(raw.armedAt) ? { armedAt: raw.armedAt } : {}),
     ...(last ? { last } : {}),
   };
@@ -106,9 +107,9 @@ export async function readOldRoutines(dataDir) {
   return routines;
 }
 
-const PLACE_FIELDS = ['name', 'botId', 'channelId', 'hostId', 'prompt', 'trigger', 'mode', 'approvalTimeoutMin', 'notify', 'paused', 'createdBy', 'createdAt'];
+const PLACE_FIELDS = ['name', 'botId', 'channelId', 'hostId', 'prompt', 'trigger', 'mode', 'approvalTimeoutMin', 'notify', 'paused', 'createdBy', 'createdAt', 'movedAt'];
 /** 正本に置く欄だけ @returns {import('../../relay/items/contract.mjs').RoutineData} */
-export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.map((key) => [key, routine[key]]));
+export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.filter((key) => routine[key] !== undefined).map((key) => [key, routine[key]]));
 /** 予定の数え始めを決める中身。変わったら、変える前の予定で「取りこぼし」を数えないよう、数え直す */
 const scheduleOf = (routine) => JSON.stringify([routine.trigger, routine.paused]);
 

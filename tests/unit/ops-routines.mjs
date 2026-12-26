@@ -52,7 +52,7 @@ export default async function (t) {
     await service.start();
     const approvals = [];
     const deps = {
-      locale: 'ja', routines: service, audit: async () => {},
+      locale: 'ja', routines: service, audit: async () => {}, hostNameOf: (id) => (id === 'h2' ? '居間の PC' : id),
       botOfSession: async (sessionId) => (sessionId === 's_bot' ? { botId: 'b_owl', kind: 'thread', channelId: ch.id, threadId: 'p_x' } : null),
       modeOf: async (id) => (id === 'plan' ? MODES.plan : id === 'bypass' ? MODES.bypass : ASK),
       approve: async (request) => { approvals.push(request); return { pending: true, requestId: `r${approvals.length}` }; },
@@ -137,6 +137,13 @@ export default async function (t) {
     t.ok('resume は承認カード（まだ動かない）', resume.pending === true && (await service.get({ routineId })).paused === true && approvals.at(-1).change.rows.some((r) => r.path === 'resume'));
     await approvals.at(-1).proceed();
     t.ok('許可すると再開する', (await service.get({ routineId })).paused === false);
+    const move = await call(asking, 'routines.update', { routineId, hostId: 'h2' });
+    t.ok('AI が動かすホストを替えるのは承認（カードにはホストの名前が出る）', move.pending === true && (await service.get({ routineId })).hostId === 'h1'
+      && approvals.at(-1).change.rows.some((r) => r.path === 'host' && r.before === 'h1' && r.after === '居間の PC'), JSON.stringify(approvals.at(-1)?.change));
+    const moved = await call(human, 'routines.update', { routineId, hostId: 'h2' });
+    t.ok('人は承認なしで替えられ、このホストからは今すぐ動かせなくなる', moved.ok && !moved.pending && moved.result.hostId === 'h2' && Number.isFinite(moved.result.movedAt)
+      && (await call(human, 'routines.run', { routineId })).code === 'ROUTINE_OTHER_HOST');
+    await call(human, 'routines.update', { routineId, hostId: 'h1' });
     const run = await call(asking, 'routines.run', { routineId, reason: '今すぐ見たい' });
     t.ok('run は承認カード（走るのは許可の後）・dryRun でも承認', run.pending === true && approvals.at(-1).reason === '今すぐ見たい' && (await channels.read({ channelId: ch.id })).posts.length === 0
       && (await call(asking, 'routines.run', { routineId, dryRun: true })).pending === true && approvals.at(-1).change.rows.some((r) => r.path === 'dryRun'));

@@ -181,6 +181,22 @@ export default async function (t) {
     await call('routines.delete', { routineId: every.id });
     t.ok('ルーティンを消しても、実行の履歴（根の投稿のスレッド）は残る', (await roots()).length === sizeBefore && (await call('routines.list', {})).routines.every((r) => r.id !== every.id));
 
+    // ---- 動かすホストを替える
+    const moving = await call('routines.create', { name: 'echo:引っ越し', botId: owl.id, channelId: ops.id, prompt: '集計して', trigger: { kind: 'weekly', days: [1], at: '09:00' } });
+    await call('routines.update', { routineId: moving.id, hostId: 'b'.repeat(26) });
+    await call('routines.update', { routineId: moving.id, hostId: moving.hostId });
+    const { postId: stuckId } = await call('routines.run', { routineId: moving.id });
+    await settled({ id: stuckId }, 'failed');
+    t.ok('ホストを替えたルーティンは、替えた先で bot のフォルダーが選ばれていなければ、始めずに理由をスレッドに残す',
+      (await read(stuckId)).posts.some((p) => p.author.kind === 'system' && p.text.includes('フォルダー')) && !(await read(stuckId)).threads[0]?.sessions?.[owl.id], JSON.stringify((await read(stuckId)).posts.map((p) => p.text)));
+    t.ok('試しの実行も同じ理由で断る', await call('routines.run', { routineId: moving.id, dryRun: true }).then(() => null, (e) => e.code) === 'BOT_NEEDS_FOLDER');
+    await call('bots.update', { botId: owl.id, folders: [{ path: tmp, access: 'rw' }] });
+    const { postId: movedId } = await call('routines.run', { routineId: moving.id });
+    await settled({ id: movedId });
+    const movedSession = (await read(movedId)).threads[0].sessions[owl.id];
+    t.ok('フォルダーを選ぶと、そこで動く', path.resolve((await c.cmd('listSessions')).find((s) => s.id === movedSession).cwd) === path.resolve(tmp));
+    await call('bots.update', { botId: owl.id, folders: [] });
+
     const early = await call('routines.create', { name: 'undelivered', botId: owl.id, channelId: ops.id, prompt: '集計して', trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false } });
     await setClock(early.nextAt);
     const earlyRoot = await until(async () => (await roots(early.id))[0], { label: '送信前に失敗する日次実行' });

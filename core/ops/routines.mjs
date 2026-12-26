@@ -7,6 +7,7 @@
 //   routines.create          write。AI が作るときは riskOf で guarded（承認カード。モードの行つき。弱くないモードなら loosens）
 //   routines.update          write。広げる向き（頻度を上げる・モードを強くする・対象を広げる。出来事・webhook は回数に上限が無いので、時刻のトリガから変えるのも頻度を上げる向き）と、
 //                            AI が指示（prompt）を変える（人格と同じ: 無人で動く指示を外から来た文に書き換えられる足場になる）のと、
+//                            AI が動かすホスト（hostId）を替える（別の PC で無人で動き出す）のと、
 //                            AI が実行の知らせ（notify）を静かな向きへ変える（人に知らせずに動く足場になる）のは guarded。それ以外は write
 //   routines.pause           write（狭める向き）
 //   routines.resume / run    guarded（動き出す。run は dryRun でも承認カードを出す）
@@ -30,7 +31,7 @@ async function run(ctx, fn) {
   try { return await fn(); }
   catch (err) {
     if (err instanceof ItemError && err.code === 'OFFLINE') throw new OpError('OFFLINE', agentT(ctx.locale, 'ops.errors.PLACE_OFFLINE'));
-    if (err.code === 'MANAGED_BACKEND_DENIED') throw new OpError(err.code, err.message);
+    if (err.code === 'MANAGED_BACKEND_DENIED' || err.code === 'BOT_NEEDS_FOLDER') throw new OpError(err.code, err.message);
     if (err instanceof RoutineError) throw new OpError(err.code, agentT(ctx.locale, `ops.errors.${err.code}`, err.params));
     if (err instanceof RoutineStoreError && err.code === 'ROUTINE_NOT_FOUND') throw new OpError('ROUTINE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.ROUTINE_NOT_FOUND', { id: err.id ?? '' }));
     if (err instanceof RoutineStoreError && err.code === 'ROUTINE_INVALID') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: err.message }));
@@ -51,16 +52,17 @@ const trigger = z.discriminatedUnion('kind', [
 const lastShape = z.object({ at: z.number(), runId: z.string(), state: z.string(), postId: z.string().optional() });
 const routineRow = z.object({
   id: z.string(), name: z.string(), botId: z.string(), channelId: z.string(), prompt: z.string(), trigger: z.unknown(),
-  hostId: z.string(),   // 動かすホスト（作ったホスト）。armedAt・last は、そのホストに聞いた時だけ付く
+  hostId: z.string(),   // 動かすホスト。armedAt・last は、そのホストに聞いた時だけ付く
   mode: z.string(), approvalTimeoutMin: z.number(), notify: z.enum(ROUTINE_NOTIFY), paused: z.boolean(), createdBy: z.unknown(), createdAt: z.number(),
+  movedAt: z.number().optional(),   // 最後に hostId を替えた時刻
   armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(), timeZone: z.string().nullable(),
 });
 
 const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
 /** 承認の受領証の元になる「前の値」。走るたびに変わる last・armedAt は入れない（入れると、承認のあとの実行で毎回聞き直しになる） */
-const stable = (r) => (r ? { id: r.id, name: r.name, botId: r.botId, channelId: r.channelId, prompt: r.prompt, trigger: r.trigger, mode: r.mode, approvalTimeoutMin: r.approvalTimeoutMin, notify: r.notify, paused: r.paused } : null);
-/** AI が承認を要する変更か（指示を書き換える・知らせを静かな向きへ変える。ROUTINE_NOTIFY は静かになる順） */
-const agentGuarded = (ctx, plan) => ctx.principal?.by === 'agent' && plan.rows.some((r) => r.path === 'prompt'
+const stable = (r) => (r ? { id: r.id, name: r.name, botId: r.botId, channelId: r.channelId, hostId: r.hostId, prompt: r.prompt, trigger: r.trigger, mode: r.mode, approvalTimeoutMin: r.approvalTimeoutMin, notify: r.notify, paused: r.paused } : null);
+/** AI が承認を要する変更か（指示を書き換える・動かすホストを替える・知らせを静かな向きへ変える。ROUTINE_NOTIFY は静かになる順） */
+const agentGuarded = (ctx, plan) => ctx.principal?.by === 'agent' && plan.rows.some((r) => r.path === 'prompt' || r.path === 'host'
   || (r.path === 'notify' && ROUTINE_NOTIFY.indexOf(r.after) > ROUTINE_NOTIFY.indexOf(r.before)));
 
 export const routineOps = [
@@ -132,7 +134,7 @@ export const routineOps = [
   defineOp({
     whenStopped: 'wake',
     id: 'routines.update', summary: D('update', 'summary'), risk: 'write',
-    riskReason: 'Changing the name, the bot, the channel, the wait for approval or the notifications, or narrowing the trigger (fewer runs), the mode or the scope, only changes a definition. Raising the frequency, strengthening the mode or widening the conversations an event trigger watches is raised to guarded by riskOf, and so is an AI rewriting the instruction (it runs unattended, and text from outside could rewrite it) or making the notifications quieter (it could then run without a person hearing of it)',
+    riskReason: 'Changing the name, the bot, the channel, the wait for approval or the notifications, or narrowing the trigger (fewer runs), the mode or the scope, only changes a definition. Raising the frequency, strengthening the mode or widening the conversations an event trigger watches is raised to guarded by riskOf, and so is an AI rewriting the instruction (it runs unattended, and text from outside could rewrite it), moving the routine to another host (it would start running unattended there) or making the notifications quieter (it could then run without a person hearing of it)',
     input: z.object({
       routineId: routineId('update'),
       name: z.string().trim().min(1).max(NAME_MAX).optional().describe(D('update', 'name')),
@@ -143,6 +145,7 @@ export const routineOps = [
       mode: z.string().max(40).optional().describe(D('update', 'mode')),   // 空は「変えない」
       approvalTimeoutMin: z.number().int().min(1).max(APPROVAL_TIMEOUT_MAX_MIN).optional().describe(D('update', 'approvalTimeoutMin')),
       notify: z.enum(ROUTINE_NOTIFY).optional().describe(D('update', 'notify')),
+      hostId: z.string().min(1).max(100).optional().describe(D('update', 'hostId')),
       reason: z.string().max(500).optional().describe(D('update', 'reason')),
     }),
     output: routineRow,
@@ -152,7 +155,8 @@ export const routineOps = [
     },
     confirm: async (ctx, args) => {
       const plan = await run(ctx, () => ctx.routines.planUpdate(args));
-      return { before: stable(plan.routine), rows: plan.rows, loosens: plan.loosens || agentGuarded(ctx, plan) };
+      const rows = plan.rows.map((r) => (r.path === 'host' ? { ...r, before: ctx.hostNameOf(r.before), after: ctx.hostNameOf(r.after) } : r));
+      return { before: stable(plan.routine), rows, loosens: plan.loosens || agentGuarded(ctx, plan) };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'update'], positional: ['routineId'] } },
     handler: (ctx, { reason: _reason, ...input }) => run(ctx, async () => ctx.routines.update(input, await authorOf(ctx))),

@@ -108,7 +108,7 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
       try {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         const mode = await modeFor(routine, bot);
-        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id,
+        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id, needsFolder: Boolean(routine.movedAt),
           onSession: async (sessionId) => {
             entry.sessionId = sessionId;
             bySession.set(sessionId, entry);
@@ -236,7 +236,7 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     const modes = backend?.modes() ?? {};
     const plan = modes.plan?.scope === 'readonly' ? 'plan' : Object.entries(modes).find(([, m]) => m?.scope === 'readonly' || m?.scope === 'none')?.[0];
     if (!plan) throw new RunnerError('NO_READONLY_MODE', `${backend?.id ?? bot.backend} has no read-only (plan) approval mode, so a dry run cannot be made safely`);
-    const made = await bots.createSession({ botId: bot.id, channel, threadId: null, kind: 'routine', routineId: routine.id, rootText: agentT(locale(), 'routine.dryRunTitle', { name: routine.name }), selection });
+    const made = await bots.createSession({ botId: bot.id, channel, threadId: null, kind: 'routine', routineId: routine.id, rootText: agentT(locale(), 'routine.dryRunTitle', { name: routine.name }), selection, needsFolder: Boolean(routine.movedAt) });
     await host.store.setMode(made.sessionId, plan);
     const runId = newRunId(clock.now());
     // 本番の実行と同じ記録で承認待ちの期限を付ける（期限は本番より短い。running には入れない: 本番の実行を止めない）

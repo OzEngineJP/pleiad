@@ -754,14 +754,14 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
       return sessions.retarget(sessionId, { ...selection, bot });
     },
 
-    async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection }) {
+    async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection, needsFolder = false }) {
       if (!sessions) throw new Error('bots: createSession needs the host');
       return withActivity(botId, () => {
         const bot = getBot(botId);
-        // メインでないホストでは、範囲を限るモードなのにフォルダーが選ばれていなければ始めない（ホームなどの、選んでいない場所で動かさない）
+        // メインでないホストの範囲を限るモードと、ホストを替えたルーティン（needsFolder）は、フォルダーが選ばれていなければ始めない（ホームなどの、選んでいない場所で動かさない）
         const modes = selection?.target?.backend.modes() ?? modesOf(bot.backend);
         const entry = modes?.[selection?.target?.mode ?? modeFor(modes, bot.mode)];
-        if (!bot.plain && !bot.onMainHost && !cwd && !bot.folders.length && !unrestrictedMode(entry)) {
+        if (!bot.plain && !cwd && !channel?.cwd && !bot.folders.length && (needsFolder || (!bot.onMainHost && !unrestrictedMode(entry)))) {
           throw new BotError('BOT_NEEDS_FOLDER', agentT(host.currentLocale?.() ?? 'ja', 'guide.bot.needsFolder', { bot: bot.name }), { id: bot.id });
         }
         return sessions.create({ bot, channel, threadId, kind, routineId, rootText, backend, cwd, selection });
