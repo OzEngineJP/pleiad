@@ -27,6 +27,21 @@ export default async function (t) {
   const placesOf = (name) => { if (!opened.has(name)) opened.set(name, memoryPlaces()); return opened.get(name); };
   const makeService = (name, options) => { const service = createChannelService({ dir: path.join(tmp, name, 'channels'), places: placesOf(name), ...options }); services.push(service); return service; };
   try {
+    {
+      let at = 'pc';
+      const svc = makeService('owned', { chats: { origin: () => at, ownsChats: (origin = 'pc') => origin === at, get at() { return at; } } });
+      await svc.start();
+      const { id: channelId } = await svc.create({ name: 'owned' }, HUMAN);
+      const root = await svc.post({ channelId, text: 'abc' }, HUMAN);
+      const threadId = root.id;
+      await svc.post({ channelId, threadId, text: 'def' }, HUMAN);
+      await svc.threads.update(channelId, threadId, { title: 'one' });
+      at = 'plus:b';
+      t.ok('別の人には投稿・状態・一覧を返さない', !await svc.getPost({ channelId, postId: threadId })
+        && !await svc.threads.get(channelId, threadId) && !(await svc.threadRows()).get(channelId).length);
+      at = 'pc';
+      t.ok('元の人にはスレッドが戻る', (await svc.threadRows()).get(channelId).length === 1);
+    }
     // ---- 畳み込み（純粋）
     const post = (id, over = {}) => ({ op: 'post', post: { id, channelId: 'c_a', threadId: null, author: HUMAN, text: `本文 ${id}`, mentions: [], at: 1000, reactions: {}, ...over } });
     const folded = foldLines([

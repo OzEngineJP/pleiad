@@ -14,6 +14,7 @@ import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
+import { chatPlace } from '../place/ledger.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
 import { openStoppedPlaces } from './places.mjs';
 import {
@@ -193,8 +194,16 @@ export function createStoppedReader({
     }
 
     const db = opened.db;
-    let places;
+    let places, chats;
     try {
+      const file = readBufferOptionalSync(dataDir, path.join(dataDir, 'data-place.json'), READ_INDEX_CAP);
+      if (file) {
+        const ledger = JSON.parse(file.toString('utf8'));
+        const person = ledger.people[ledger.user ?? ''];
+        const at = person?.asking ?? person?.at;
+        const owner = ledger.user ?? ledger.holds[at]?.owner;
+        chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && chatPlace(ledger, origin) === at };
+      }
       places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP) });
     } catch (e) {
       opened.release();
@@ -203,7 +212,7 @@ export function createStoppedReader({
     }
     const botsRef = { service: null };
     const channels = createChannelService({
-      dir: path.join(dataDir, 'channels'),
+      dir: path.join(dataDir, 'channels'), chats,
       now,
       ownerUid: () => activeOwnerUid,
       listBots: async () => botsRef.service.list(),
@@ -224,7 +233,13 @@ export function createStoppedReader({
     let entries, scope;
     try {
       entries = db ? conversationTable(db).loadAll() : {};
-      scope = conversationScope(entries);
+      const holds = new Map();
+      if (chats && db) {
+        for (const row of db.prepare("SELECT session_id, value FROM session_fields WHERE field = 'hold'").iterate()) {
+          holds.set(row.session_id, JSON.parse(row.value));
+        }
+      }
+      scope = conversationScope(entries, chats && ((origin, id) => chats.ownsChats(origin ?? holds.get(id))));
       await channels.start();
       await bots.start();
     } catch (e) {
@@ -277,7 +292,7 @@ export function createStoppedReader({
           extra,
           workspaceId,
           workspaceOf: workspaceOfSession,
-          loadSidecar,
+          loadSidecar: () => Object.fromEntries(Object.entries(loadSidecar()).filter(([id]) => sessionAccess(workspaceId)(id))),
           loadStatusEntries: (ws) => headingEntries(places.of(ws)),
         });
       },

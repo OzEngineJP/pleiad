@@ -25,6 +25,7 @@ const VERSION = 1;
  * @property {string|null} user              ログイン中の人
  * @property {Record<string, Person>} people
  * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
+ * @property {Record<string, string>} [chats] 会話の作成時の組 → 現在の組。移行していない組は省く
  * @property {object|null} move              終わっていない移行（move.mjs）
  * @property {object[]} leftovers            やめた移行が行き先に残した物。つながった時に外す
  * @property {Record<string, Team>} teams    組織ごとの、この PC の中の物（team.mjs）
@@ -64,6 +65,17 @@ export function openLedger(dataDir) {
       state = next;
     },
   };
+}
+
+/** 印の無い会話は最初の PC の組。移行を何度繰り返しても 1 回で引けるよう、移った元も一緒に更新する。 */
+export const chatPlace = (state, origin = PC) => state.chats?.[origin] ?? origin;
+
+export function moveChats(state, from, to) {
+  if (from === to) return;
+  const chats = state.chats ??= {};
+  for (const [origin, at] of Object.entries(chats)) if (at === from) chats[origin] = to;
+  chats[from] = to;
+  delete chats[to];
 }
 
 /** まだ無ければ作る */

@@ -16,7 +16,7 @@ import { createPlusWorkspacePages, listWorkspaceTenants } from '../plus/workspac
 import { openWorkspaceStore } from '../workspace-data/index.mjs';
 import { blocksOf, createPageDocument } from '../workspace-data/document.mjs';
 import { fromBase64, WorkspaceError } from '../workspace-data-core/validation.mjs';
-import { PC, viewer } from './index.mjs';
+import { PC } from './index.mjs';
 import { createDataPlace } from './move.mjs';
 import { plusPages, storePages } from './pages.mjs';
 
@@ -59,7 +59,7 @@ export function openAllPages(dataDir) {
  * @param {ReturnType<import('../plus/session.mjs').createPlusSession>} o.session
  * @param {string} o.apiBase
  * @param {string} o.appVersion
- * @param {ReturnType<import('../rows/place.mjs').createHostPlace>} o.rows このホストの、個人の一覧
+ * @param {Function} o.localRows 組に属するこのホストの会話の件数とスレッドのあるチャンネル
  * @param {() => { run: (operation: string, input: object) => Promise<any> }|null} o.serverPages つながっている自分のサーバーのページ
  * @param {() => Promise<string|null>} o.personalTenant ログイン中の人の、Plus の個人のワークスペース
  * @param {() => Promise<string|null>} o.cloudHostId ログイン中の人の、個人のクラウドのホスト
@@ -71,7 +71,7 @@ export function openAllPages(dataDir) {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(code: string) => void} o.onError 続けて同じなら 1 回だけ
  */
-export function createPlaceHost({ dataDir, hostId, places, openStore, session, apiBase, appVersion, rows, serverPages, personalTenant, cloudHostId,
+export function createPlaceHost({ dataDir, hostId, places, openStore, session, apiBase, appVersion, localRows, serverPages, personalTenant, cloudHostId,
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let plusUid = null;         // 置き場を渡してある人
@@ -157,21 +157,13 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
     });
   }
 
-  async function rowsHere() {
-    let sessions = 0, cursor = null;
-    do {
-      const page = await rows.list(viewer, { cursor, limit: LIMITS.listMax });
-      sessions += page.rows.length;
-      cursor = page.next;
-    } while (cursor);
-    return { ...NO_ROWS, sessions };
-  }
   async function rowsOnPlus(uid) {
     const client = createRowsClient(sendAs(uid)), cloud = await cloudHostId(), found = { ...NO_ROWS };
     let cursor = null;
     do {
       const page = await client.list({ cursor, limit: LIMITS.listMax });
       for (const row of page.rows) {
+        if (row.hostId === hostId()) continue;
         found.sessions++;
         if (row.hostId === cloud) found.cloud++;
         else if (row.hostId !== hostId()) found.otherHosts++;
@@ -181,18 +173,20 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
     return found;
   }
   /** 自分のサーバーの一覧は端末の資格でしか読めないので、このホストの分だけを数える */
-  async function countRows(hold) {
-    if (!hold.startsWith('plus:')) return rowsHere();
+  async function countRows(hold, owns, channels) {
+    const local = await localRows(owns, channels);
+    if (!hold.startsWith('plus:')) return { ...NO_ROWS, ...local };
+    const combined = remote => ({ ...remote, ...local, sessions: remote.sessions + local.sessions });
     const last = counted.get(hold);
-    if (last && Date.now() - last.at < COUNT_MS) return last.found;
+    if (last && Date.now() - last.at < COUNT_MS) return combined(last.found);
     if (hold === `plus:${plusUid}`) {
       try {
         const found = await rowsOnPlus(plusUid);
         counted.set(hold, { at: Date.now(), found });
-        return found;
+        return combined(found);
       } catch (error) { failed(error); }
     }
-    return last?.found ?? rowsHere();
+    return combined(last?.found ?? NO_ROWS);
   }
 
   // ── 組織 ──────────────────────────────────────────────────────

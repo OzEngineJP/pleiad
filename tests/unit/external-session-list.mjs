@@ -21,12 +21,12 @@ function fakeAgent(id, rows) {
   };
 }
 
-async function build(backend, { managed = [], side = {}, pause } = {}) {
+async function build(backend, { managed = [], side = {}, ownsChats, pause } = {}) {
   const backends = new Map([[backend.id, backend]]);
   let changed = 0;
   let notify;
   const view = createSessionList({
-    backends: [...backends.values()],
+    ownsChats, backends: [...backends.values()],
     backendOf: id => backends.get(id),
     compose: (b, info = {}, meta, id) => ({ id, backend: b.id, title: info.title ?? null, lastModified: info.lastModified ?? null, origin: info.origin, place: null }),
     isInternal: () => false,
@@ -42,6 +42,21 @@ async function build(backend, { managed = [], side = {}, pause } = {}) {
 }
 
 export default async function (t) {
+  {
+    let at = 'plus:b';
+    const { view } = await build(fakeAgent('x', []), {
+      ownsChats: (origin = 'pc') => origin === at,
+      managed: [
+        ['old', { backend: 'x', info: {}, nativeId: 'native' }],
+        ['now', { backend: 'x', hold: 'plus:b', info: {} }],
+        ['team', { backend: 'x', info: { workspaceId: 'ws-team' } }],
+      ],
+    });
+    assert.deepEqual(view.list().map(r => r.id).sort(), ['now', 'team']);
+    assert.ok(!view.get('old') && !view.canSee('native') && !view.canSee('external'));
+    at = 'pc';
+    assert.ok(view.get('old') && view.canSee('native') && !view.get('now'));
+  }
   // 5 件ごとに Pleiad の会話（印なし）・7 件ごとに自動で走った会話・残りは人が外で作った会話
   const kind = i => (i % 5 === 0 ? 'pleiad' : i % 7 === 3 ? 'automated' : 'external');
   const rows = Array.from({ length: TOTAL }, (_, i) => ({

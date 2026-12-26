@@ -252,13 +252,13 @@ function checkText(text, { allowEmpty = false } = {}) {
 /** 置き場に 1 つしか無いチャンネル（一時チャット・bot との DM・人どうしの DM）の id。決まった値にして、2 つのホストが同時に作っても 1 つにする */
 const singleId = (...of) => `c_${crypto.createHash('sha256').update(JSON.stringify(of)).digest('hex').slice(0, 24)}`;
 
-export function createChannelService({ dir, places, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
+export function createChannelService({ dir, places, chats, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
   const adopted = new Map();   // 付け替えたチャンネル（元 → 今）。走っているターンは元の id を持ったまま書きに来る
   const idNow = (id) => { while (adopted.has(id)) id = adopted.get(id); return id; };
-  const store = createChannelStore({ dir, places, readOnly, readFile, idNow });
+  const store = createChannelStore({ dir, places, chats, readOnly, readFile, idNow });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
-  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel, readOnly, db, idNow }));
+  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, chats, canSee: store.canSee, beforeWrite: requireWritableChannel, readOnly, db, idNow }));
   const personReads = createPersonReads({ dataDir: path.dirname(dir), readOnly, db });
   const refuseWrite = () => { if (readOnly) throw new Error('channel service is read-only'); };
   const hostUid = () => { try { const uid = ownerUid?.(); return typeof uid === 'string' && uid ? uid : null; } catch { return null; } };
@@ -600,6 +600,19 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
 
   const service = {
     directPeople: store.directPeople,
+    // 移行の件数は今の一覧に出ていない組についても調べる。本文は返さない。
+    async localRoots(channels, owns) {
+      const counts = new Map();
+      for (const channel of channels) {
+        if (channel.archivedAt) continue;
+        const posts = await store.snapshot(channel.id, owns);
+        const states = new Map((await threadStore.list(channel.id, owns)).map(t => [t.threadId, t]));
+        const viewer = viewerOf();
+        const count = threadsIn(posts, id => states.get(id), post => !viewer.self(post, channel)).length;
+        if (count) counts.set(channel.id, count);
+      }
+      return counts;
+    },
     idNow,
     /** このホストのスレッドを、チャンネル from から to へ付け替える。rewrite が、投稿と表の保存を書き換える */
     adopt: (from, to, rewrite) => store.rewrite([from, to], () => threadStore.rewrite(async () => {

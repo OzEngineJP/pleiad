@@ -18,7 +18,7 @@ const OPEN_GAP_MS = 60_000;
 
 // workspaceOf(id) … 会話のワークスペース（個人は null）。一覧の行に載せ、search(input, { workspaceId }) がそのワークスペースの会話だけを探す
 export function createHostSessionSearch({
-  file = ':memory:', listSessions, resolveBackend, onError = () => {}, workspaceOf = () => null,
+  file = ':memory:', listSessions, resolveBackend, onError = () => {}, workspaceOf = () => null, canSee = () => true,
   responseMs = 1500, createWorker = options => new Worker(new URL('./session-search-worker.mjs', import.meta.url), options),
   openDelayMs = OPEN_DELAY_MS, openGapMs = OPEN_GAP_MS, now = Date.now,
 }) {
@@ -232,8 +232,8 @@ export function createHostSessionSearch({
     async search(input, scope = {}) {
       normalizeInput(input);
       const result = await read('search', scope.workspaceId === undefined ? [input] : [input, { workspaceId: scope.workspaceId }], emptySearch);
-      const sessions = result.sessions.filter(row => !deleted.has(row.sessionId));
-      return sessions.length === result.sessions.length ? result : { ...result, sessions, partial: true };
+      const sessions = result.sessions.filter(row => !deleted.has(row.sessionId) && canSee(row.sessionId));
+      return sessions.length === result.sessions.length ? result : { sessions, total: sessions.length, partial: true };
     },
     start() { open(); return Promise.resolve(); },
     status: () => status,

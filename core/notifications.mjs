@@ -124,14 +124,24 @@ export function notificationRecipient(data) {
 }
 const uidOf = (uid) => (typeof uid === 'string' && uid && uid.length <= 128 ? uid : null);
 
-export function createNotifications({ dataDir, emit = () => {}, now = Date.now } = {}) {
+export function createNotifications({ dataDir, channelHold, visible = () => true, restricted = () => false, emit = () => {}, now = Date.now } = {}) {
   let handle = null, table = null;
   const open = () => { if (!table) { handle = openData(dataDir); table = notificationTable(handle.db); } return table; };
   const changed = () => {
     try { emit({ type: 'notificationsChanged', ...counts() }); } catch { /* 画面への知らせの失敗で保存を戻さない */ }
   };
   // 受け手を渡さなければホストのオーナー（ほかの人宛ての @ の行は数えない。画面のベルの数は今までと同じ）
-  function counts(recipientUid = null) { const { unread, waiting } = open().counts(uidOf(recipientUid)); return { unread, waiting }; }
+  const allowed = row => row && (!restricted() || visible(row));
+  const listed = options => restricted() ? open().list({ ...options, limit: -1 }).filter(visible) : open().list(options);
+  function counts(recipientUid = null) {
+    const uid = uidOf(recipientUid);
+    if (restricted()) return {
+      unread: listed({ recipientUid: uid, unread: true }).length,
+      waiting: open().openWaits(uid).filter(visible).length,
+    };
+    const { unread, waiting } = open().counts(uid);
+    return { unread, waiting };
+  }
 
   const publicRow = (r) => ({
     id: r.id, seq: r.seq, kind: r.kind, at: r.at, unread: r.readAt == null,
@@ -188,8 +198,9 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       const when = Number.isFinite(at) ? at : t;
       if (when < t - NOTIFICATION_KEEP_MS) return null;
       const kept = keptData(data);
+      if (channelId && channelHold) kept.hold = channelHold(channelId);
       if (kept.reply === true && channelId) {
-        const rows = open().unreadReplies(channelId, kept.threadId ?? null);
+        const rows = open().unreadReplies(channelId, kept.threadId ?? null).filter(allowed);
         if (rows.some((row) => row.dedupeKey === dedupeKey)) return null;
         const row = rows[0];
         if (row) {
@@ -235,7 +246,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       const kinds = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : null;
       const size = Math.min(Math.max(Math.trunc(limit) || NOTIFICATION_PAGE, 1), NOTIFICATION_PAGE_MAX);
       const uid = uidOf(recipientUid);
-      const rows = open().list({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid, unread: unread === true, terms: searchTerms(q) });
+      const rows = listed({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid, unread: unread === true, terms: searchTerms(q) });
       return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts(uid) };
     },
     counts,
@@ -244,7 +255,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
      * waiting は items の数（counts().waiting と同じ数え方）
      */
     waits({ recipientUid = null } = {}) {
-      const items = open().openWaits(uidOf(recipientUid)).map(publicRow);
+      const items = open().openWaits(uidOf(recipientUid)).filter(allowed).map(publicRow);
       return { items, waiting: items.length };
     },
     /**
@@ -256,12 +267,12 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       const out = [];
       for (const id of Array.isArray(ids) ? ids.slice(0, 100) : []) {
         const r = typeof id === 'string' && id ? open().get(id) : null;
-        if (r && r.kind === 'wait' && r.resolvedAt != null && notificationRecipient(r.data) === uid) out.push(publicRow(r));
+        if (allowed(r) && r.kind === 'wait' && r.resolvedAt != null && notificationRecipient(r.data) === uid) out.push(publicRow(r));
       }
       return out;
     },
     /** id の行（内部の形）。無ければ null */
-    row(id) { return typeof id === 'string' && id ? open().get(id) : null; },
+    row(id) { const row = typeof id === 'string' && id ? open().get(id) : null; return allowed(row) ? row : null; },
     /** dedupeKey の行（内部の形）。無ければ null */
     rowByKey(dedupeKey) { return typeof dedupeKey === 'string' && dedupeKey ? open().byDedupeKey(dedupeKey) : null; },
     /** dedupeKey が prefix で始まる行（内部の形。古い順） */
@@ -269,6 +280,11 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 
     markRead({ ids = null, all = false, recipientUid = null } = {}) {
       const t = now();
+      if (restricted()) {
+        ids = all ? listed({ recipientUid: uidOf(recipientUid), unread: true }).map(row => row.id)
+          : Array.isArray(ids) ? ids.filter(id => api.row(id)) : [];
+        all = false;
+      }
       const n = all ? open().markAll(t, uidOf(recipientUid)) : open().markIds(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [], t);
       if (n) changed();
       return { changed: n };

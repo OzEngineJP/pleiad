@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
-import { openLedger, person } from './ledger.mjs';
+import { chatPlace, moveChats, openLedger, person } from './ledger.mjs';
 import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
@@ -43,7 +43,7 @@ class Busy extends Error {
  * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore この PC のファイル 1 つを開く
  * @param {(hold: string) => import('./pages.mjs').Pages|null} o.pagesOf その保存先のページ。つながらなければ null
- * @param {(hold: string) => Promise<{ sessions: number, cloud: number, otherHosts: number }>} o.countRows その保存先の、個人の一覧の行の数。つながらなければ、最後に読めた数
+ * @param {(hold: string, owns: Function, channels: object[]) => Promise<{ sessions: number, cloud: number, otherHosts: number, roots?: Map }>} o.countRows その保存先の、個人の一覧の行の数。つながらなければ、最後に読めた数
  * @param {() => { uid: string, plan: 'unknown'|'none'|'active'|'grace'|'ended' }|null} o.plus ログイン中のアカウントと、個人の契約
  * @param {() => { id: string, name: string }|null} o.server つながっている自分のサーバー
  * @param {() => { workspaceId: string, shared: boolean, role: string|null }[]|null} o.teams このホストが今入っている組織と、持ち主の役割。まだ分からなければ null
@@ -138,14 +138,14 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     pageCounts.set(hold, pages);
     return pages;
   }
-  /** この PC のチャットに持ち主の印は無い。別の人の組がある PC では、後から作った組の分には数えない */
-  function ownsChats(hold) {
-    const { holds } = ledger.state, owner = holds[hold]?.owner;
-    return !isPc(hold) || hold === PC || Object.entries(holds).every(([other, held]) => !isPc(other) || held.owner === null || held.owner === owner);
+  function ownsChats(origin, hold = here()) {
+    const { user, holds } = ledger.state;
+    const owner = holds[hold]?.owner;
+    return Boolean(hold) && (!user || !owner || owner === user) && chatPlace(ledger.state, origin) === hold;
   }
   async function count(hold, items, pages) {
     const of = kind => items.filter(item => item.kind === kind).map(({ id, data }) => ({ id, ...data }));
-    const rows = ownsChats(hold) ? await countRows(hold) : { sessions: 0, cloud: 0, otherHosts: 0 }, bots = of('bot'), routines = of('routine').filter(({ paused }) => !paused);
+    const rows = await countRows(hold, origin => ownsChats(origin, hold), of('channel')), bots = of('bot'), routines = of('routine').filter(({ paused }) => !paused);
     return {
       contents: { sessions: rows.sessions, channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: bots.length, pages },
       activeBots: bots.filter(bot => bot.pulse.on !== false || routines.some(({ botId }) => botId === bot.id)).length,
@@ -322,6 +322,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
+      moveChats(state, move.source, move.dest);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
       add(one.answered, 'plus', 'server');
@@ -416,6 +417,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     else ({ channels } = additions(await readAll(side(at)), await readAll(side(next))));
     await change((state) => {
       const one = me(state);
+      if (!elsewhere) moveChats(state, at, next);
       Object.assign(one, { at: next, asking: null });
       add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
     });
@@ -516,6 +518,8 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
   /** ログイン・ログアウト。データは動かさず、開く物だけを替える */
   function switchUser(state, uid, loose) {
     const before = openOf(me(state));
+    // 案内への返事の前に切り替えても、使っていた組を次の人の未所属の組にしない。
+    claim(state, before, state.user);
     state.user = uid;
     if (uid === null) {
       // 保存先が Plus なら、ログインの画面へ。ほかは変わらない
@@ -545,7 +549,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     const live = [];
     for (const [hold, { owner }] of Object.entries(ledger.state.holds)) if (isPc(hold) && await isLive(hold)) live.push({ hold, owner });
     const empty = hold => !live.some(item => item.hold === hold);
-    const loose = live.find(({ owner }) => owner === null)?.hold ?? null;
+    const loose = live.find(({ hold, owner }) => owner === null && !(ledger.state.user && uid !== ledger.state.user && hold === here()))?.hold ?? null;
     const split = await splitNow(account, live);
     const to = serverHold(), connected = to && places.placeOf(to);
     // 前の人のデータを閉じてから、次の人の物を開く（開けなくても、前の人の物が残らない）
@@ -578,7 +582,12 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
   const then = fn => async (...args) => { await inTurn(() => fn(...args)); return status(); };
 
   return {
-    status, catchUp, refresh,
+    status, catchUp, refresh, ownsChats,
+    get user() { return ledger.state.user; },
+    get restricted() {
+      const state = ledger.state;
+      return here() !== PC || Boolean(state.chats) || Object.keys(state.holds).length > 1 || Object.keys(state.people).length > 1;
+    },
     /** 今の保存先の名前。まだ選んでいなければ null */
     get at() { return here(); },
     /** 今の保存先と、つながっているか。件数は数えない */
@@ -627,11 +636,29 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     /** ［この PC に保存して始める］。この PC に未移行のデータがあれば、それを開く */
     startHere: then(async () => {
       const [live] = await livePcs();
+      // ログアウト後の新規開始では、前の人の Plus の物は引き継がない。
+      const from = ledger.state.user && here() === plusHold() ? here() : null;
+      let dest = live, channels = {};
+      if (from && places.targetOf(null) === from) {
+        // 本文がこの PC にあるスレッドを開くためのチャンネルだけ、手元の写しから補う。
+        const cached = places.of(null).list('channel');
+        const { roots } = await countRows(from, ownsChats, cached.map(({ id, data }) => ({ id, ...data })));
+        if (roots?.size) {
+          if (!dest) {
+            ledger.update(state => { dest = newPc(state); });
+            openPc(dest);
+          }
+          const items = new Map(cached.filter(c => roots.has(c.id)).map(c => ['channel\n' + c.id, { ...c, kind: 'channel' }]));
+          ({ channels } = await copyItems({ items }, side(dest), { before() {} }));
+        }
+      }
       await change((state) => {
         const one = state.people[userOf(state)] ??= person();
-        Object.assign(one, { at: live ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
+        Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
+        if (from) moveChats(state, from, one.at);
       });
+      if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),
     /** つながらない保存先の行を外す。つながる物は外さない */
     removeLeft: then(async id => change((state) => {

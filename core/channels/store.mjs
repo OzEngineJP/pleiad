@@ -46,6 +46,8 @@ export function gatherable(posts, rootId = null) {
   return all.filter((post) => post.threadId === null && !post.routine && (post.id === rootId || !roots.has(post.id)));
 }
 
+const origin = Symbol('hold');
+
 /** 畳み込みの 1 手。投稿の無い id への編集・削除・リアクションは何もしない（先の行が壊れて飛ばされたときも安全） */
 export function foldOp(posts, op) {
   if (!op || typeof op !== 'object') return null;
@@ -54,6 +56,7 @@ export function foldOp(posts, op) {
     if (!p || typeof p.id !== 'string' || posts.has(p.id)) return null;
     const post = { ...p, reactions: p.reactions && typeof p.reactions === 'object' ? p.reactions : {}, mentions: Array.isArray(p.mentions) ? p.mentions : [] };
     post.text = postText(post.author, post.text);
+    if (op.hold) post[origin] = op.hold;
     posts.set(post.id, post);
     return post;
   }
@@ -161,7 +164,7 @@ export async function readChannelFile(dir, name, readText = (file) => fs.readFil
 /**
  * idNow は、付け替えたチャンネルの id を今の id にする（service.mjs の adopt）
  * @param {{ dir: string, idNow?: (id: string) => string, places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] } }} o */
-export function createChannelStore({ dir, places, readOnly = false, readFile = null, idNow = (id) => id } = {}) {
+export function createChannelStore({ dir, places, chats, readOnly = false, readFile = null, idNow = (id) => id } = {}) {
   if (!dir || !places) throw new Error('createChannelStore: dir and places are required');
   const readText = (file, kind) => (readFile ? readFile(file, kind) : fs.readFile(file, 'utf8'));
   const refuseWrite = () => { if (readOnly) throw new Error('channel store is read-only'); };
@@ -216,6 +219,14 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     folded.set(channelId, entry);
     return entry;
   }
+  // 印はログの操作に置く。投稿の写しを配る時にアカウントやサーバー名を出さない。
+  const visible = (entry, post, owns) => !post.withdrawnAt && (!owns || owns((post.threadId ? entry.posts.get(post.threadId) : post)?.[origin]));
+  const filterOf = id => {
+    if (!chats) return null;
+    const channel = find(id);
+    if (!channel) return () => false;
+    return channel.workspaceId ? null : chats.ownsChats;
+  };
   async function endsWithNewline(file) {
     const st = await fs.stat(file).catch(() => null);
     if (!st || st.size === 0) return true;
@@ -284,6 +295,12 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       if (!find(channelId)) throw new Error(`channel is missing: ${channelId}`);
       const entry = await loadLog(channelId);
       if (typeof op === 'function') op = op(entry.posts);
+      const owns = filterOf(channelId);
+      if (owns) {
+        const target = op.op === 'post' ? op.post.threadId : op.id;
+        if (target && entry.posts.has(target) && !visible(entry, entry.posts.get(target), owns)) throw new Error('post not found');
+        if (op.op === 'post' && !target) op = { ...op, hold: chats.origin() };
+      }
       if (given !== channelId) op = JSON.parse(JSON.stringify(op).replaceAll(given, channelId));
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
@@ -295,16 +312,26 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     // 候補と bot の投稿が同じ間は、直前の問い合わせの答えだけを再利用する。
     lastBot: (given, candidates) => logged(given, async (channelId) => {
       const entry = await loadLog(channelId);
-      const key = JSON.stringify([...candidates]);
+      const owns = filterOf(channelId);
+      const key = JSON.stringify([owns && chats.at, ...candidates]);
       if (entry.lastBot?.key === key) return entry.lastBot.id;
       let id = null;
       for (const p of entry.posts.values()) {
-        if (!p.withdrawnAt && !p.deletedAt && p.author?.kind === 'bot' && candidates.has(p.author.botId)) id = p.author.botId;
+        if (visible(entry, p, owns) && !p.deletedAt && p.author?.kind === 'bot' && candidates.has(p.author.botId)) id = p.author.botId;
       }
       entry.lastBot = { key, id };
       return id;
     }),
-    snapshot: (given) => logged(given, async (channelId) => [...(await loadLog(channelId)).posts.values()].filter((p) => !p.withdrawnAt)),
+    snapshot: (given, owns) => logged(given, async (channelId) => {
+      const entry = await loadLog(channelId), filter = owns ?? filterOf(channelId);
+      return [...entry.posts.values()].filter(p => visible(entry, p, filter));
+    }),
+    canSee: (id, threadId, hold) => {
+      const owns = filterOf(idNow(id));
+      if (!owns) return true;
+      const root = folded.get(idNow(id))?.posts.get(threadId);
+      return owns(root ? root[origin] : hold);
+    },
     stats: (given) => logged(given, async (channelId) => { const e = await loadLog(channelId); return { posts: e.posts.size, skipped: e.skipped }; }),
     /** 2 つのチャンネルの記録と host.json を、ほかに読み書きさせずに fn が書き換える。終わったら読み直す */
     rewrite: (ids, fn) => serial(`log:${ids[0]}`, () => serial(`log:${ids[1]}`, () => serial('host', async () => {

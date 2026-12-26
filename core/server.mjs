@@ -289,7 +289,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex, startConversationCompression, settleConversationWrites, handoffFileName, ensureHandoffFile } from "./conversations.mjs";
+import { switchBackend, createConversation, setConversationHold, conversationForCreation as findCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, conversationMeta, subscribeConversationIndex, startConversationCompression, settleConversationWrites, handoffFileName, ensureHandoffFile } from "./conversations.mjs";
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -321,10 +321,13 @@ const secretStream = createStreamMasker(secretMasker, { ordered: ev => streamEve
 
 // 一覧の行（docs/specs/remote-relay.md）。変化は emitOne（rowsObserve）・会話の保存・人の待ちから伝わる
 /** 外で作った会話を、エージェントごとに何件まで行にするか。画面の一覧が初めに頼む件数（web/session-list-sync.mjs の EXTERNAL_PAGE）と同じ */
+import { listedSessions } from '../web/rows/session-row.mjs';
 const EXTERNAL_ROWS = 20;
+let sessionVisible;
 let rowsWork = runningProjection(null);   // 走っている会話と、裏の作業を待つ会話（broadcastRunning が更新する）
 const rowPlace = ({ workspaceId = null, uid = null, visible } = {}) => createHostPlace({
   workspaceId, uid,
+  scope: () => workspaceId || !placeHost ? null : JSON.stringify([plusSession.owner()?.uid, placeHost.data.user, placeHost.data.at]),
   hostId: () => ownHostIdNow(),
   sessions: () => sessionList({ workspaceId, track: false, externalLimit: EXTERNAL_ROWS, externalWait: false }),
   threads: async channelIds => await botHost?.opsDeps().channels.threadRows(channelIds, { visible, uid }) ?? new Map(),
@@ -989,6 +992,7 @@ async function scopedOrUnavailable(backend, accountId) {
   }
 }
 async function resolveBackendForSession(sessionId) {
+  if (!canSeeSession(sessionId)) return null;
   const b = await rawBackendForSession(sessionId);
   if (!accountKind(b)) return b;
   const meta = await store.get(sessionId);
@@ -1510,14 +1514,43 @@ const places = await openPlaces({ dataDir: store.dataDir, onError: code => conso
 // 個人のデータの保存先（Plus・自分のサーバー・この PC）。組織のクラウドは 1 人の物ではないので持たない
 const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   dataDir: store.dataDir, hostId: () => placeHostId, places, openStore, session: plusSession, apiBase: plusConfig.apiBase, appVersion: APP_VERSION,
-  rows: hostPlace, serverPages: () => remote.ownPages(), personalTenant: cloudPersonalTenant,
+  async localRows(owns, channels) {
+    await startSessionView();
+    const chats = listedSessions(sessionView.list({ workspaceId: null, owns, externalLimit: EXTERNAL_ROWS }));
+    const roots = await botHost?.opsDeps().channels.localRoots(channels, owns) ?? new Map();
+    return { roots, sessions: chats.length + [...roots.values()].reduce((n, count) => n + count, 0) };
+  },
+  serverPages: () => remote.ownPages(), personalTenant: cloudPersonalTenant,
   cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
   confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
   pinVoices: value => { voiceHost.pinVoicesIn(value); },
   hostName: id => (id === placeHostId ? remote.hostInfo()?.hostName ?? os.hostname() : plusHostsCache?.hosts.find(host => host.hostId === id)?.name ?? ''),
-  onMoved: movedPlace, onChange: () => emitGlobal({ type: 'placeChanged', sessionId: null }),
+  onMoved: movedPlace, onChange: placeChanged,
   onError: code => console.error(`  place: ${code}`),
 });
+function placeChanged() {
+  touchThreadRows(null);
+  emitGlobal({ type: 'placeChanged', sessionId: null });
+  emitGlobal({ type: 'sessionsChanged', sessionId: null });
+  emitGlobal({ type: 'notificationsChanged', sessionId: null });
+}
+
+function chatOrigin(channelId) {
+  if (!placeHost || (channelId && places.all('channel').some(c => c.id === channelId && c.workspaceId))) return undefined;
+  const at = placeHost.data.at;
+  if (!at || !ownsChat(at)) throw new OpError('SESSION_NOT_FOUND', t('session.notFound'));
+  return at;
+}
+function ownsChat(origin) {
+  if (!placeHost) return true;
+  const uid = plusSession.owner()?.uid;
+  return (!uid || uid === placeHost.data.user) && placeHost.data.ownsChats(origin);
+}
+setConversationHold(chatOrigin);
+async function conversationForCreation(requestId) {
+  const previous = await findCreation(requestId);
+  return previous && canSeeSession(previous.id) ? previous : null;
+}
 /** 保存先を移って id が替わった物（元 → 今）に、このホストのスレッド・予約・待っているカード・通話のページを付け替える。何度呼ばれてもよい */
 async function movedPlace({ channels, pages }) {
   const moved = Object.entries(channels).filter(([from, to]) => from !== to);
@@ -1851,7 +1884,12 @@ const pushNotifier = createPushNotifier({
 });
 // 通知の一覧（ベルのボタン）。DB の notifications 表。書く側は core/notification-sources.mjs（ターンの完了・承認・チャンネルの出来事から行を作る）。
 // 件数が変わったら notificationsChanged を全画面へ（リモートの端末にも届く）
-const inbox = createNotifications({ dataDir: store.dataDir, emit: event => emitGlobal({ ...event, sessionId: null }) });
+const inbox = createNotifications({ dataDir: store.dataDir,
+  channelHold: () => placeHost?.data.at,
+  visible: row => canSeeSession(row.sessionId) && (!row.channelId ||
+    places.all('channel').some(c => c.id === row.channelId && (c.workspaceId || ownsChat(row.data.hold)))),
+  restricted: () => placeHost?.data.restricted ?? false,
+  emit: event => emitGlobal({ ...event, sessionId: null }) });
 // スレッドの入力欄の書きかけのサーバーの写し（drafts.*）
 const threadDrafts = createDrafts({ dataDir: store.dataDir });
 // 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
@@ -1882,7 +1920,7 @@ async function clearTodoHumanWaiting(refs, by) {
 // 会話ごとの、止まったターンの最後の AI の発言（文字の質問の askedIn。core/notification-sources.mjs）。メモリだけ（再起動の後は場所で答えを待つ）
 const lastTurnUuid = new Map();
 // 操作（notifications.*）に渡す受信箱。「答えずに外す」だけは ToDo の返事待ちも外すので、行を書く側（inboxSources.dismiss）を通す
-const inboxForOps = { ...inbox, dismiss: id => inboxSources.dismiss(id) };
+const inboxForOps = { ...inbox, dismiss: id => inbox.row(id) ? inboxSources.dismiss(id) : false };
 const inboxSources = createNotificationSources({
   // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない）
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
@@ -1938,7 +1976,8 @@ function scheduleTodoWaits() {
 async function sendTodoWaits(ws) {
   if (ws.readyState !== ws.OPEN) return;
   const scope = browserConnections.get(ws);
-  let items = todoWaitItems;
+  let items = todoWaitItems.map(item => ({ ...item, sessionIds: item.sessionIds.filter(canSeeSession) }))
+    .filter((item, i) => item.sessionIds.length || !todoWaitItems[i].sessionIds.length);
   if (scope && browserLevel(scope) !== 'remote') {
     items = (await Promise.all(items.map(async ({ botId, ...it }) => {
       const visible = await Promise.all(it.sessionIds.map(id => browserCanUseSession(scope, id).catch(() => false)));
@@ -3992,7 +4031,7 @@ async function knownCwd(cwd, sessionId = null) {
   const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
   if (await worktreeHost.worktrees.byPath(cwd).catch(() => null)) return true;
   if (sessionId) { const reserved = (await store.get(sessionId).catch(() => null))?.nextSettings?.cwd; if (reserved && same(reserved, cwd)) return true; }
-  const known = Object.values(await store.getAll().catch(() => ({}))).flatMap(s => [s.cwd, ...(s.history ?? []).filter(h => h.field === 'cwd').map(h => h.to)]).filter(Boolean);
+  const known = Object.values(await visibleSessions().catch(() => ({}))).flatMap(s => [s.cwd, ...(s.history ?? []).filter(h => h.field === 'cwd').map(h => h.to)]).filter(Boolean);
   return known.some(k => same(k, cwd));
 }
 /** worktree の問い合わせの cwd。明示があれば（知っている場所なら）それ、無ければ会話の cwd */
@@ -4316,7 +4355,7 @@ function sendBrowserSessionFrame(ws, sessionId, text) {
 }
 
 async function browserCanUseSession(scope, id) {
-  return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
+  return canSeeSession(id) && (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
 }
 
 const voiceScreens = createVoiceScreens();
@@ -4459,6 +4498,7 @@ handleRequest = async (req, res) => {
     res.writeHead(401, { "content-type": "text/plain; charset=utf-8" });
     return res.end(t('auth.tokenRequired'));
   }
+  if (!canSeeSession(url.searchParams.get('sessionId'))) return sendStatus(req, res, 404, 'not found');
   if (browserResource === 'conversation' &&
       !(await browserCanUseSession(browserScope, url.searchParams.get('sessionId')).catch(() => false))) {
     return sendStatus(req, res, 404, 'not found');
@@ -4496,7 +4536,7 @@ handleRequest = async (req, res) => {
   }
   try {
     if (url.pathname === "/local-file" || url.pathname === '/file-preview') {
-      const sessions = await store.getAll();
+      const sessions = await visibleSessions();
       const roots = fileRoots(sessions);
       const access = fileAccessFor(url.searchParams.get('sessionId'));
       if (url.pathname === '/file-preview') {
@@ -4887,6 +4927,7 @@ async function isExistingDirectory(dirPath) {
 // 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
 let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
+  ownsChats: ownsChat,
   backends: sessionBackends(),
   backendOf: sessionBackend,
   compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
@@ -4900,7 +4941,7 @@ const LIST_FIELDS = new Set([
   'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'contextWindow', 'compacted', 'autoCompactionOff',
   'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'contextLimit', 'nextSettings', 'autoPick',
   'worktreePending', 'claudeAccount', 'compatEndpoint', 'agentLocale', 'unsent', 'bot', 'deletedBot', 'draft',
-  'history', 'cwd', 'lastModified', 'createdAt',
+  'history', 'cwd', 'lastModified', 'createdAt', 'hold',
 ]);
 store.onSessionSaved((id, meta, patch) => {
   if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) {
@@ -4909,6 +4950,13 @@ store.onSessionSaved((id, meta, patch) => {
   }
 });
 
+sessionVisible = sessionView.canSee;
+async function visibleSessions() {
+  return Object.fromEntries(Object.entries(await store.getAll()).filter(([id]) => canSeeSession(id)));
+}
+function canSeeSession(id) {
+  return !id || Boolean(sessionVisible?.(id));
+}
 let sessionViewReady;
 function startSessionView() {
   sessionViewReady ??= store.getAll().then(all => sessionView.initialize(all, subscribeConversationIndex));
@@ -4924,6 +4972,7 @@ async function refreshSessionView() {
 async function conversationTitleOf(sessionId) {
   try {
     await startSessionView();
+    if (!canSeeSession(sessionId)) return '';
     const cached = sessionView.get(sessionId);
     if (cached) return cached.title === '(no title)' ? '' : cached.title;
     const side = await store.get(sessionId);
@@ -4973,7 +5022,7 @@ const sessionSearch = createHostSessionSearch({
   file: path.join(store.dataDir, SEARCH_INDEX_FILE),
   listSessions: () => sessionList({ limit: 500, track: false }),
   resolveBackend: resolveBackendForSession,
-  workspaceOf: id => sessionView.workspaceOf(id),
+  workspaceOf: id => sessionView.workspaceOf(id), canSee: canSeeSession,
   onError: (id, err) => console.error(`  セッション検索の読み込みに失敗${id ? ` (${id})` : ''}:`, String(err?.message ?? err)),
 });
 
@@ -5387,6 +5436,7 @@ function sendTo(frame, waiting, { replay = false } = {}) {
   // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
+  if (!canSeeSession(event?.sessionId)) return true;
   let sent = false;
   const channelId = event?.channelId ?? event?.channel?.id;
   const channels = channelId && botHost?.opsDeps().channels;
@@ -5588,6 +5638,7 @@ const completionNotices = createCompletionNotices({
   // 落ち着いた時点で、画面が居なくてもスマホへ 1 回（委譲の子の完了は endTurn が渡さない。依頼元の完了に含む）
   // quiet（チャンネルの通知を切った・ルーティンの notify で止めた）なら受信箱・スマホへ出さない。イベントのトリガ（onSessionDone）は止めない
   ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet, loginExpired }) => {
+    if (!canSeeSession(sessionId)) return;
     if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost, loginExpired });
     if (channelPost) {
       if (quiet) return;
@@ -6442,6 +6493,8 @@ function makeEmit(turn) {
     // （差し替えると sidecar に "null" キーの行が生える）。
     if (event?.type === "session" && event.sessionId && !turn.info.sessionId) {
       turn.info.sessionId = event.sessionId;
+      // 旧来の直接送信はここで初めて id が決まる。保存の完了を待たず最初の通知にも使う。
+      if (turn.hold) sessionView.saved(event.sessionId, { hold: turn.hold });
       if (turn.browserRelayId && turn.browserRelayId !== event.sessionId) chromeProfiles?.rebind(turn.browserRelayId, event.sessionId);
       if (turn.browserRelayId && turn.browserRelayId !== event.sessionId) { agentBrowserEndpoints?.rebind(turn.browserRelayId, event.sessionId); turn.browserRelayId = event.sessionId; }
       turn.compactionRevision = compactionScheduler.revision(event.sessionId);
@@ -6462,7 +6515,7 @@ function makeEmit(turn) {
       turn.setup = Promise.all([
         // turnStartedAt: 走っている印。終わり（endTurn）で片付ける。起動時に残っていれば落ちたターン（store.recoverInterruptedTurns）
         store.setMeta(sessionId, {
-          backend: turn.backend.id, cwd, createdAt: turn.info.startedAt, lastModified: Date.now(),
+          hold: turn.hold, backend: turn.backend.id, cwd, createdAt: turn.info.startedAt, lastModified: Date.now(),
           turnStartedAt: turn.startedAtMs, interrupted: null,
         }),
         store.setMode(sessionId, mode),
@@ -7251,7 +7304,7 @@ const opsApp = {
   // workspaceId を渡すと、ターン・委譲はそのワークスペースの会話の分だけを並べる（題を出さない）。count・waiting はこの PC 全体の数のまま
   running: async (_input = {}, workspaceId = undefined) => {
     const work = await runningWork();
-    const inScope = (id) => workspaceId === undefined || (id ? sessionView.workspaceOf(id) : null) === workspaceId;
+    const inScope = (id) => canSeeSession(id) && (workspaceId === undefined || (id ? sessionView.workspaceOf(id) : null) === workspaceId);
     return {
       count: work.count,
       turns: await Promise.all(work.turns.filter((turn) => inScope(turn.sessionId)).map(async (turn) => ({ sessionId: turn.sessionId ?? null, backend: turn.backend ?? null,
@@ -8081,7 +8134,7 @@ const publicSender = (sentBy) => {
 
 /** 完了を確認した印（readAt）を付け、変わった分を全画面へ知らせる（WS の markRead・sessions.markRead） */
 async function markReads(reads) {
-  const changed = await store.markRead(reads);
+  const changed = await store.markRead(reads.filter(([id]) => canSeeSession(id)));
   if (changed.length) emitGlobal({ type: "read", sessionId: null, reads: changed });
   // 通知の一覧: 会話の既読が進んだ分の完了・失敗の通知も既読にする
   try { for (const [id, readAt] of changed) inbox.markSession(id, readAt); } catch (e) { console.error('  通知の一覧: 既読にできなかった:', String(e?.message ?? e)); }
@@ -8337,6 +8390,7 @@ const opsStatusesFor = (workspaceId = null) => ({
       if (cache.get(th.channelId) === storedWorkspace(workspaceId)) extra.push({ status: th.status, at: th.updatedAt });
     }
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
+      loadSidecar: visibleSessions,
       workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id), loadStatusEntries: (ws) => headingEntries(headingsOf(ws)) });
   },
   rename: (from, to, actor) => renameStatusGroup({ from, to }, actor, workspaceId),
@@ -10141,9 +10195,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
+      narrow: createFixedScopeNarrow({ canSeeSession, workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner,
         actorUid: browserUid ?? (nonOwner ? actor?.actorUid ?? null : hostOwnerUid()), canManageBots: orgOperationAllowed, locale: lng }) } : {
-      narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
+      narrow: createOpsNarrow({ canSeeSession, locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
         delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner, isOrgBotTurn: opsActorIsOrgBotTurn, canManageBots: opsActorCanManageBots,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
@@ -10441,7 +10495,7 @@ function waitingInput(w) {
 }
 
 function waitingSnapshot(resolutions = []) {
-  const cards = [...runtime.waiting].map(([id, w]) => {
+  const cards = [...runtime.waiting].filter(([, w]) => canSeeSession(w.payload.sessionId)).map(([id, w]) => {
     const { kind, sessionId, targetSessionId, toolName, input, toolUseID, title, conversationTitle,
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
       browserHandoff, chromeWait, remoteOrigin, thread } = w.payload;
@@ -10598,7 +10652,7 @@ function announcePermissionOpened({ id, payload, askedAt, detached = false, via 
   if (payload.sessionId) {
     conversationTitleOf(payload.sessionId).then(title => {
       const cur = runtime.waiting.get(id);
-      if (!cur) return;
+      if (!cur || !canSeeSession(payload.sessionId)) return;
       if (title && !cur.payload.conversationTitle) cur.payload.conversationTitle = title;
       pushNotifier.approval({ id, sessionId: payload.sessionId, kind: payload.kind, title });
       if (deferNotice) notifyNewWaiting(id);
@@ -10623,9 +10677,9 @@ function screenWork({ permissions, ...work }) {
     return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
   };
   return { ...work,
-    turns: work.turns.map(row => withChannel(row, row.sessionId)),
-    background: work.background.map(row => withChannel(row, row.sessionId)),
-    tasks: work.tasks.map(row => withChannel(row, row.parentSessionId)),
+    turns: work.turns.filter(row => canSeeSession(row.sessionId)).map(row => withChannel(row, row.sessionId)),
+    background: work.background.filter(row => canSeeSession(row.sessionId)).map(row => withChannel(row, row.sessionId)),
+    tasks: work.tasks.filter(row => canSeeSession(row.parentSessionId)).map(row => withChannel(row, row.parentSessionId)),
   };
 }
 
@@ -12603,6 +12657,7 @@ function makeBotHost() {
     // 同意は動いている間に変わるので、呼ぶたびに見る
     listPeople: async channel => (sharedHostOn() ? channelDirectoryNames(channel?.workspaceId) : []),
     requireThreadHost,
+    chats: placeHost && { ownsChats: ownsChat, origin: chatOrigin, get at() { return placeHost.data.at; } },
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
@@ -13071,6 +13126,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     emitGlobal({ type: 'contextRefreshed', sessionId, names, count: changed.length });
   }
   const turn = {
+    hold: sessionId ? undefined : chatOrigin(),
     stream: {
       ...structuredClone(baseline),
       user: hooks.internal || hooks.compact ? null : { role: "user", text: String(prompt ?? ""), at: new Date().toISOString(), backend: backend.id,
@@ -15468,7 +15524,7 @@ wss.on("connection", (ws, req) => {
   if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
   const watchWindows = createWindowWatch(ids => setWatchWindows(ws, ids),
-    browserScope ? id => browserCanUseSession(browserScope, id) : null);
+    browserScope ? id => browserCanUseSession(browserScope, id) : async id => canSeeSession(id));
   // 切替後の画面だけが要求する。ブラウザーの券や別ホストの接続には適用しない。
   const switched = !browserScope && new URL(req.url, 'http://localhost').searchParams.has('workspaceEvents');
   const selection = latestWorkspaceSwitch;
@@ -15708,6 +15764,7 @@ wss.on("connection", (ws, req) => {
     });
     let browserTarget = null;
     try {
+      if (await firstOutsideSession(args, canSeeSession)) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
       if (browserScope) {
         if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) {
           reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
@@ -16516,7 +16573,7 @@ wss.on("connection", (ws, req) => {
           const hostAction = msg.command !== 'resolvePath';
           if (hostAction && !local) return reply(false, t('files.remoteOnly'));
           try {
-            const sessions = await store.getAll();
+            const sessions = await visibleSessions();
             const roots = fileRoots(sessions);
             const args = msg.args ?? {};
             const resolved = await resolveSessionFile({ path: args.path, sessionId: args.sessionId, at: args.at, base: args.base }, sessions, roots);
