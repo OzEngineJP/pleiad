@@ -725,7 +725,6 @@ import { createPageWatch } from './page-watch.mjs';
 import { PAGES_PATH, mainCookieOk, pageRequestOk, pagesCookie } from './page-auth.mjs';
 import { makeWorkspaceDataHttp, WORKSPACE_DATA_PATH } from './workspace-data/http.mjs';
 import { openWorkspaceStore } from './workspace-data/index.mjs';
-import { createPageMoves } from './plus/page-moves.mjs';
 import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
@@ -4117,9 +4116,7 @@ const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PAT
 // place: 'pc' を付けた呼び出しは、この PC に置くページ（個人のワークスペースのこの PC の分）へ。クラウドのホストには PC が無い
 const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspaceStore(store.dataDir);
 // Plus へ送る操作の入力に、この PC のノートテイカーの声の特徴の ref があれば、送る前に pin する（整理が消さない。core/voice/notes-voices.mjs）。
-// ページを Plus へ移す・Plus のページへブロックを書く（画面・AI）のどれも、この 3 つの中継を通る
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
-const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
 // 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
 const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
 const callPages = localPages ? createCallPages({
@@ -4227,7 +4224,7 @@ async function desktopWorkspaceId({ wait = false } = {}) {
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  local: Boolean(localPages), moves: pageMoves,
+  local: Boolean(localPages), server: remote.pages,
   backend: workspacePagesBackend,
 });
 const browserConnections = new WeakMap();
@@ -8018,7 +8015,8 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
+  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, server: remote.pages,
+  placeStatus: () => opsDeps().place.status(), onPlusWrite: pinVoicesForPlus,
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;

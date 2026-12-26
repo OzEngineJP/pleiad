@@ -5,19 +5,18 @@ import { inspectFile, readBounded } from '../file-preview.mjs';
 import { OpError, stableStringify } from '../ops/registry.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants, relayErrorOf } from './workspace-pages.mjs';
-import { scheduledForDeletion, workspaceItem } from './workspace-operations.mjs';
-import { isPersonalKind, ownPersonalTenant } from '../../web/workspace-key.mjs';
+import { workspaceItem } from './workspace-operations.mjs';
+import { isPersonalKind } from '../../web/workspace-key.mjs';
 import { localAgent, localScreen, PLUS_ONLY_SCREEN } from '../workspace-data/agent.mjs';
 import { isKnownBlock } from '../workspace-data/document.mjs';
 import { writeMarkdown } from '../workspace-data/markdown.mjs';
 import { REUSED } from '../workspace-data/move.mjs';
 
 const TEAM_ONLY = 'This conversation is restricted to its organization.';
-const PC_PERSONAL = 'Pages on this PC belong to the personal workspace. Choose it, or leave the workspace out.';
 const NO_PC = 'This host keeps no pages on this PC.';
-const PLUS_ONLY = 'Comments, sharing, people and storage are on Pleiad Plus only. Move the page to Plus to use them.';
-const READ_ONLY = 'This workspace can only be read: its Pleiad Plus contract ended. Move its pages to this PC to keep editing them.';
-// The screen operations that list a whole workspace: with no place given, they list both places
+const PLUS_ONLY = 'Comments, sharing, people and storage are on Pleiad Plus only.';
+const READ_ONLY = 'This workspace can only be read: its Pleiad Plus contract ended.';
+// The list operations return the location with each entry.
 const LISTS = new Set(['listPages', 'listDatabases']);
 // addAttachment の path で読むファイルの上限（会話への添付と同じ 100 MB）と、拡張子から決める種類
 const ATTACHMENT_FILE_LIMIT = 100 * 1024 * 1024;
@@ -37,9 +36,6 @@ const agentError = error => {
   return code ? new OpError(code, relay.detail ?? relay.message) : error;
 };
 
-// The page, database or row an action works on (a new page: the page it goes under)
-const targetOf = ({ operation, ...action }) => operation === 'createPage' || operation === 'createDatabase'
-  ? action.parentId ?? undefined : action.pageId ?? action.databaseId ?? action.id ?? undefined;
 const tagged = (items, place) => Array.isArray(items) ? items.map(item => ({ ...item, place })) : items;
 
 function pcUserName() {
@@ -47,18 +43,16 @@ function pcUserName() {
 }
 
 /**
- * The AI's workspace operations. A personal conversation reaches the pages kept on this PC (local, the place 'pc') and the
- * personal workspace on Plus ('plus'); a team conversation reaches its organization on Plus only.
+ * Personal operations use the current page location. Organizations always use Plus.
  *
  * local        — () => an open store (openWorkspaceStore), closed after each call; leave it out where the host keeps no pages
- * moves        — the page moves of this host (core/plus/page-moves.mjs), for workspace.movePages
+ * placeStatus — the same status() used by place.status. server — the host’s createPagesClient.
  * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
  */
-export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, moves, onPlusWrite, fileAccess, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, placeStatus, server, onPlusWrite, fileAccess, clock = () => new Date() }) {
   const relays = new Map();
-  const pcGrant = { place: 'pc', tenantId: 'personal', uid: null };
 
   async function request(path, body, expectedUid, headers) {
     try {
@@ -88,18 +82,6 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     const data = local();
     try { return fn(data); } catch (error) { throw agentError(error); } finally { data.close(); }
   }
-  // Whether a page, database or row with this ID (or a deletion that can be undone) is kept on this PC
-  function onThisPc({ target, deletion }) {
-    if (!local || (!target && !deletion)) return false;
-    return withLocal(data => {
-      if (deletion) return data.transfer.inTrash(deletion);
-      try { data.transfer.page(target); return true; } catch (error) {
-        if (error?.code === 'NOT_FOUND' || error?.code === 'INVALID') return false;
-        throw error;
-      }
-    });
-  }
-
   // ---- Plus ----
   async function conversation(sessionId, selectedWorkspace) {
     const conversationWorkspace = await workspaceOf(sessionId);
@@ -130,53 +112,40 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     return { uid, items, selected };
   }
 
-  /**
-   * The personal workspace on Plus, when this account has one to use: a Plus member's, or one whose contract ended and
-   * that can still be read until Plus removes it (tenant null when signed out or without Plus). unreachable: Plus could
-   * not be asked, so a page that is not on this PC may still be there.
-   */
-  async function plusPersonal() {
-    const status = await session.status({ refresh: false });
-    if (!status.signedIn || !status.uid) return { tenant: null };
-    let tenants;
-    try { tenants = await listWorkspaceTenants(session.client, status.uid); } catch (error) {
-      if (agentError(error)?.code === 'WORKSPACE_UNAVAILABLE') return { tenant: null, unreachable: true };
-      throw agentError(error);
+  async function personalPlace() {
+    let current;
+    try { ({ current } = await placeStatus()); }
+    catch { throw new OpError('WORKSPACE_UNAVAILABLE', 'Cannot read the current page location.'); }
+    const place = current?.kind === 'this-pc' ? 'pc' : current?.kind;
+    if (!['this-pc', 'server', 'plus'].includes(current?.kind) || (current.link && current.link !== 'ok')
+      || (place === 'pc' && !local) || (place === 'server' && !server)) {
+      throw new OpError('WORKSPACE_UNAVAILABLE', 'The current page location is unavailable.');
     }
-    const tenant = ownPersonalTenant(tenants);
-    const usable = tenant && (!status.account || status.account.status === 'plus' || scheduledForDeletion(tenant));
-    return { tenant: usable ? tenant : null };
+    return place;
   }
 
-  /**
-   * Where one call goes: 'pc', 'plus', or 'both' (a read that lists both places).
-   * An ID kept on this PC goes to this PC; a new page with no parent goes to the default place; the rest goes to Plus
-   * when there is a personal workspace there, else to this PC.
-   */
-  async function route(sessionId, selectedWorkspace, place, { target, deletion, merge = false, create = false } = {}) {
-    const conversationWorkspace = await conversation(sessionId, selectedWorkspace);
-    if (conversationWorkspace !== 'personal') {
-      if (place === 'pc') throw new OpError('WORKSPACE_FORBIDDEN', TEAM_ONLY);
-      return 'plus';
+  async function route(sessionId, selectedWorkspace, requested) {
+    const workspace = await conversation(sessionId, selectedWorkspace);
+    let personal = workspace === 'personal';
+    if (personal && selectedWorkspace && selectedWorkspace !== 'personal') {
+      if (!(await session.status({ refresh: false })).signedIn) {
+        throw new OpError('WORKSPACE_FORBIDDEN', 'Workspace is unavailable to this account.');
+      }
+      const { selected } = await list(sessionId, selectedWorkspace);
+      if (!selected) throw new OpError('WORKSPACE_FORBIDDEN', 'Workspace is unavailable to this account.');
+      personal = isPersonalKind(selected.kind);
     }
-    // A workspace picked by its Plus ID is the personal one when it is this account's personal workspace
-    let personal;
-    const found = async () => (personal ??= await plusPersonal());
-    const isPersonal = async () => !selectedWorkspace || selectedWorkspace === 'personal' || (await found()).tenant?.id === selectedWorkspace;
-    if (place === 'pc') {
-      if (!local) throw new OpError('WORKSPACE_UNAVAILABLE', NO_PC);
-      if (!await isPersonal()) throw new OpError('WORKSPACE_FORBIDDEN', PC_PERSONAL);
-      return 'pc';
+    const place = personal ? await personalPlace() : 'plus';
+    if (requested && requested !== place) {
+      throw new OpError('WORKSPACE_FORBIDDEN', 'The current page location is ' + place + '.');
     }
-    if (place === 'plus' || !local) return 'plus';
-    if (onThisPc({ target, deletion })) return 'pc';
-    if (!await isPersonal()) return 'plus';
-    const { tenant, unreachable } = await found();
-    // Offline, what is not on this PC may be on Plus: a list shows this PC alone, the rest says Plus cannot be reached
-    // (place 'pc' writes here anyway)
-    if (!tenant) return !unreachable ? 'pc' : merge ? 'both' : 'plus';
-    if (merge) return 'both';
-    return 'plus';
+    return { place, personal };
+  }
+
+  async function checkLocation(grant) {
+    if (grant.personal && await personalPlace() !== grant.place) {
+      throw new OpError('WORKSPACE_UNAVAILABLE', 'The page location changed. Try again.');
+    }
   }
 
   async function plusScreen(sessionId, selectedWorkspace) {
@@ -195,20 +164,11 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     return { ...grant, uid };
   }
 
-  // A read of both places goes on with this PC alone while Plus cannot be reached
-  async function orThisPc(place, prepare) {
-    if (place !== 'both') return { ...await prepare(), place };
-    try { return { ...await prepare(), place }; } catch (error) {
-      if (error?.code !== 'WORKSPACE_UNAVAILABLE') throw error;
-      return { ...pcGrant, plusUnavailable: true };
-    }
-  }
-
   // 作ったページ・読んだページを画面で開くリンク（Plus はワークスペースも添える。画面の住所と同じ形）
   function withLink(page, grant) {
     if (!page?.id) return page;
     const hash = '#pleiad/pages/' + page.id;
-    return { ...page, link: grant.place === 'pc' ? hash : '?workspace=' + encodeURIComponent(grant.tenantId) + hash };
+    return { ...page, link: grant.place !== 'plus' ? hash : '?workspace=' + encodeURIComponent(grant.tenantId) + hash };
   }
 
   // 親のあるページを作ったら、画面で作るときと同じに、親の本文の blockAt（省くと末尾）へ子ページのブロックを置く。
@@ -304,49 +264,42 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     async list(sessionId) {
       const conversationWorkspace = await conversation(sessionId);
       const status = await session.status({ refresh: false });
+      const place = conversationWorkspace === 'personal' ? await personalPlace() : 'plus';
       let items = [];
       let plusUnavailable = false;
       if (!status.signedIn || !status.uid) {
-        if (!local || conversationWorkspace !== 'personal') throw new OpError('WORKSPACE_SIGN_IN_REQUIRED', 'Sign in to use workspace operations.');
+        if (place === 'plus') throw new OpError('WORKSPACE_SIGN_IN_REQUIRED', 'Sign in to use workspace operations.');
       } else {
         try { ({ items } = await list(sessionId)); } catch (error) {
-          // Offline, the pages kept on this PC are still there
-          if (!local || conversationWorkspace !== 'personal' || error?.code !== 'WORKSPACE_UNAVAILABLE') throw error;
+          // Plus may be offline even when the personal location is available.
+          if (place === 'plus' || error?.code !== 'WORKSPACE_UNAVAILABLE') throw error;
           plusUnavailable = true;
         }
       }
-      const tenant = items.find(item => isPersonalKind(item.kind));
-      const onPlus = Boolean(tenant) && (!status.account || status.account.status === 'plus' || Boolean(tenant.deleteAt));
-      items = items.map(item => !isPersonalKind(item.kind) ? { ...item, places: ['plus'] }
-        : { ...item, writable: local ? true : item.writable, places: [...(local ? ['pc'] : []), ...(onPlus ? ['plus'] : [])] })
-        .filter(item => item.places.length);
-      if (conversationWorkspace === 'personal' && local && !items.some(item => isPersonalKind(item.kind))) {
+      items = items.map(item => isPersonalKind(item.kind)
+        ? { ...item, writable: place !== 'plus' || item.writable, places: [place] }
+        : { ...item, places: ['plus'] });
+      if (place !== 'plus' && !items.some(item => isPersonalKind(item.kind))) {
         items.unshift({ ...workspaceItem({ id: 'personal', name: pcUserName() + "'s workspace", kind: 'personal', role: 'owner', own: true }),
-          places: ['pc'] });
+          places: [place] });
       }
       const personal = items.find(item => isPersonalKind(item.kind));
       const current = conversationWorkspace === 'personal' ? personal?.id ?? null
         : items.find(item => item.id === conversationWorkspace)?.id ?? null;
-      const place = conversationWorkspace !== 'personal' || !local ? 'plus'
-        : !onPlus ? 'pc' : 'plus';
       return { items, current, defaultPlace: place, ...(plusUnavailable && { plusUnavailable }) };
     },
     async prepareScreen(sessionId, selectedWorkspace, place, action = {}) {
       const { operation } = action;
-      const where = await route(sessionId, selectedWorkspace, place, {
-        target: targetOf(action), deletion: operation === 'restorePage' ? action.deletionId : undefined,
-        merge: LISTS.has(operation), create: (operation === 'createPage' || operation === 'createDatabase') && !action.parentId,
-      });
-      if (where === 'pc') {
-        if (PLUS_ONLY_SCREEN.has(operation)) throw new OpError('PLUS_REQUIRED', PLUS_ONLY);
-        return pcGrant;
-      }
-      return orThisPc(where, () => plusScreen(sessionId, selectedWorkspace));
+      const location = await route(sessionId, selectedWorkspace, place);
+      if (location.place === 'plus') return { ...await plusScreen(sessionId, selectedWorkspace), ...location };
+      if (PLUS_ONLY_SCREEN.has(operation)) throw new OpError('PLUS_REQUIRED', PLUS_ONLY);
+      return { ...location, tenantId: 'personal', uid: null };
     },
     async runScreen(operation, input, grant, { sessionId } = {}) {
       const one = async (name, args) => {
+        await checkLocation(grant);
         if (grant.place === 'pc') return withLocal(data => localScreen(data, name, args));
-        try { return await relayOf(grant).run(name, args); } catch (error) { throw agentError(error); }
+        try { return await (grant.place === 'server' ? server : relayOf(grant)).run(name, args); } catch (error) { throw agentError(error); }
       };
       if (operation === 'addAttachment') return one(operation, await attachmentInput(input, sessionId));
       if (operation === 'createPage') {
@@ -361,48 +314,25 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
       }
       if (operation === 'getPage') return withLink(await one(operation, input), grant);
       const result = await one(operation, input);
-      if (!LISTS.has(operation)) return result;
-      if (grant.place !== 'both') return tagged(result, grant.place === 'pc' ? 'pc' : 'plus');
-      return [...tagged(withLocal(data => localScreen(data, operation, input)), 'pc'), ...tagged(result, 'plus')];
+      return LISTS.has(operation) ? tagged(result, grant.place) : result;
     },
     async prepare(sessionId, op, input, selectedWorkspace, place) {
-      const where = await route(sessionId, selectedWorkspace, place, { target: input.pageId ?? input.databaseId, merge: op === 'search' });
-      if (where === 'pc') return pcGrant;
-      return orThisPc(where, () => plusPrepare(sessionId, op, input, selectedWorkspace));
+      const location = await route(sessionId, selectedWorkspace, place);
+      if (location.place === 'plus') return { ...await plusPrepare(sessionId, op, input, selectedWorkspace), ...location };
+      return { ...location, tenantId: 'personal', uid: null };
     },
     async execute(op, input, grant) {
-      const onPc = () => withLocal(data => localAgent(data, { clock })[op](input));
-      if (grant.place === 'pc') {
-        if (op !== 'search') return onPc();
-        const { pages, more } = onPc();
-        return { pages: tagged(pages, 'pc'), more, ...(grant.plusUnavailable && { plusUnavailable: true }) };
+      await checkLocation(grant);
+      let result;
+      if (grant.place === 'pc') result = withLocal(data => localAgent(data, { clock })[op](input));
+      else if (grant.place === 'server') {
+        try { result = await server.run('agent-' + op, input); } catch (error) { throw agentError(error); }
+      } else {
+        result = await request('/v1/tenants/' + encodeURIComponent(grant.tenantId) + '/workspace-agent/' + op,
+          input, grant.uid, { 'x-pleiad-workspace-grant': grant.ticket });
+        if (op === 'readPage') return { ...result, markdown: await plusMarkdown(grant, result) };
       }
-      const result = await request('/v1/tenants/' + encodeURIComponent(grant.tenantId) + '/workspace-agent/' + op,
-        input, grant.uid, { 'x-pleiad-workspace-grant': grant.ticket });
-      if (op === 'readPage') return { ...result, markdown: await plusMarkdown(grant, result) };
-      if (op !== 'search') return result;
-      if (grant.place !== 'both') return { ...result, pages: tagged(result.pages, 'plus') };
-      const pc = onPc();
-      const limit = input.limit ?? 25;
-      const pages = [...tagged(pc.pages, 'pc'), ...tagged(result.pages, 'plus')];
-      return { pages: pages.slice(0, limit), more: pc.more || result.more || pages.length > limit };
-    },
-    /** For workspace.movePages: a move belongs to a personal conversation */
-    async prepareMove(sessionId, selectedWorkspace) {
-      if (!moves) throw new OpError('WORKSPACE_UNAVAILABLE', NO_PC);
-      if (await conversation(sessionId, selectedWorkspace) !== 'personal') throw new OpError('WORKSPACE_FORBIDDEN', TEAM_ONLY);
-      const { signedIn, uid } = await session.status({ refresh: false });
-      if (!signedIn || !uid) throw new OpError('WORKSPACE_SIGN_IN_REQUIRED', 'Sign in to move pages between this PC and Pleiad Plus.');
-      if (selectedWorkspace && selectedWorkspace !== 'personal' && (await plusPersonal()).tenant?.id !== selectedWorkspace) {
-        throw new OpError('WORKSPACE_FORBIDDEN', PC_PERSONAL);
-      }
-      return { uid };
-    },
-    async planMove(input) {
-      try { return await moves.plan(input); } catch (error) { throw agentError(error); }
-    },
-    async move(input) {
-      try { return await moves.move(input); } catch (error) { throw agentError(error); }
+      return op === 'search' ? { ...result, pages: tagged(result.pages, grant.place) } : result;
     },
   };
 }

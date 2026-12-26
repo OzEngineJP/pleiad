@@ -77,6 +77,13 @@ test('failed location read neither lists nor writes to a fallback', async () => 
   expect(request).not.toHaveBeenCalled();
 });
 
+test('a disconnected server never sends an edit to another place', async () => {
+  const { client, request } = host('server');
+  const store = createPagesStore(client, async () => ({ current: { kind: 'server', link: 'down' } }));
+  await expect(store.client.request('createPage', {})).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+});
+
 test('a direct link waits for the location and never probes Plus for a local page', async () => {
   const { store, request } = host('this-pc');
   await store.openPage('pc-1');

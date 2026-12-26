@@ -321,7 +321,6 @@ export const STOPPED_OPS = {
   'workspace.edit': 'wake',
   'workspace.get': 'unavailable',
   'workspace.listWorkspaces': 'background',
-  'workspace.movePages': 'wake',
   'workspace.queryDatabase': 'unavailable',
   'workspace.readPage': 'unavailable',
   'workspace.search': 'unavailable',

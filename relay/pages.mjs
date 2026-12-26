@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { localAgent } from '../core/workspace-data/agent.mjs';
 import { WORKSPACE_SCHEMA } from '../core/workspace-data/schema.mjs';
 import { ERROR_STATUS, STORE_CAPABILITIES, workspaceData } from '../core/workspace-data/store.mjs';
 import { workspaceTransfer } from '../core/workspace-data/transfer.mjs';
@@ -32,7 +33,7 @@ const OPERATIONS = new Set([
   'addComment', 'listComments', 'resolveComment', 'search', 'backlinks', 'addAttachment', 'getAttachment',
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView', 'createRow', 'getRow', 'updateRow',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv',
-  'capabilities',
+  'capabilities', 'agent-search', 'agent-readPage', 'agent-writePage', 'agent-createTask', 'agent-queryDatabase',
 ]);
 
 /**
@@ -63,7 +64,7 @@ export function createPagesHttp({ dir, scopeOf, viewerOf, onError }) {
       const data = workspaceData(db, { attachmentsDir: path.join(home, 'attachments') });
       const operations = { ...data, ...workspaceTransfer(data), capabilities: () => STORE_CAPABILITIES };
       const changed = db.prepare('SELECT total_changes() AS n');
-      store = { db, operations, changes: () => changed.get().n };
+      store = { db, operations, agent: localAgent(data), changes: () => changed.get().n };
     } catch (error) {
       db.close();
       throw error;
@@ -119,7 +120,7 @@ export function createPagesHttp({ dir, scopeOf, viewerOf, onError }) {
         const input = await bodyOf(req);
         const store = storeOf(owner);
         const before = store.changes();
-        const result = store.operations[name](input);
+        const result = name.startsWith('agent-') ? store.agent[name.slice(6)](input) : store.operations[name](input);
         if (store.changes() !== before) nudge(owner);
         sendJson(res, 200, result);
       } catch (error) {

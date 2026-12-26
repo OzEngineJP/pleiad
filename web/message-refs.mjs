@@ -606,6 +606,7 @@ async function readThumb(at, attachmentId) {
 }
 
 /** ページの置き場所の名前（ほかの PC のページはその PC の名前） */
+// i18n-dynamic: ui:workspacePages.places.
 const pagePlaceName = (where, via) => (via ? ports.hostName(via.hostId) || t('workspacePages.places.pc') : t(`workspacePages.places.${where}`));
 
 /** ページのリンクの置き場所（読む前にリンクから分かる。読み込み中のカードにも先に出す）。where: pc・plus */

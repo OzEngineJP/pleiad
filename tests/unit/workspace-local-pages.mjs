@@ -7,7 +7,6 @@ import { Readable } from 'node:stream';
 import { registry } from '../../core/ops/index.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
-import { createPageMoves } from '../../core/plus/page-moves.mjs';
 import { relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
@@ -91,7 +90,7 @@ async function signedOutTests(t, dir) {
     client: { async request(_method, p) { calls.push(p); throw new PlusError({ status: 401, code: 'unauthenticated' }); } },
   };
   const workspaceOf = async id => id === 'own' ? 'personal' : id === 'team' ? team : null;
-  const operations = () => createWorkspaceOperations({ session, workspaceOf, local: () => openWorkspaceStore(dir) });
+  const operations = () => createWorkspaceOperations({ session, workspaceOf, placeStatus: () => ({ current: { kind: 'this-pc' } }), local: () => openWorkspaceStore(dir) });
   let deps = { workspace: operations(), modeOf: mode };
 
   const listed = await registry.invoke(own, 'workspace.listWorkspaces', {}, deps);
@@ -173,32 +172,37 @@ async function signedInTests(t, dir, { page }) {
       throw new PlusError({ status: 404, code: 'not_found' });
     } },
   };
-  const deps = { modeOf: mode, workspace: createWorkspaceOperations({ session, workspaceOf: async id => id === 'own' ? 'personal' : null,
-    local: () => openWorkspaceStore(dir) }) };
+  let current = { kind: 'this-pc', link: 'ok' };
+  const deps = { modeOf: mode, workspace: createWorkspaceOperations({ session, workspaceOf: async () => 'personal',
+    placeStatus: async () => ({ current }), local: () => openWorkspaceStore(dir) }) };
+  const create = place => approved(own, 'workspace.edit', { place, action: { operation: 'createPage', title: 'あとで', requestId: randomUUID() } }, deps);
+  const created = await create();
+  const screen = makeWorkspaceDataHttp(dir, { authorize: () => true, local: true });
+  const rows = await httpCall(screen, 'listPages', { place: 'pc' });
+  t.ok('契約があっても「あとで」なら AI の新しいページは画面のこの PC の一覧にある',
+    created.ok && rows.body.some(row => row.id === created.result.id) && !calls.length);
+  const local = await registry.invoke(own, 'workspace.readPage', { pageId: page.id, workspaceId: personal }, deps);
+  t.ok('個人の ID で指定しても今の保存先から読む', local.ok && local.result.title === '手元のメモ');
+  current = { kind: 'plus', link: 'ok' };
   const listed = await registry.invoke(own, 'workspace.listWorkspaces', {}, deps);
-  t.ok('Plus の人の個人のワークスペースは、この PC と Plus の両方に置ける', listed.ok && listed.result.current === personal &&
-    JSON.stringify(listed.result.items[0].places) === '["pc","plus"]' && listed.result.defaultPlace === 'plus');
-  calls.length = 0;
-  const local = await registry.invoke(own, 'workspace.readPage', { pageId: page.id }, deps);
-  t.ok('この PC にある ID は、サインインしていてもこの PC で読む（Plus に許可を取りに行かない）',
-    local.ok && local.result.title === '手元のメモ' && !calls.some(p => p.endsWith('/grant')));
-  const remote = await registry.invoke(own, 'workspace.readPage', { pageId: plusPage }, deps);
-  t.ok('この PC に無い ID は Plus で読む', remote.ok && remote.result.title === 'Plus のメモ');
-  const both = await registry.invoke(own, 'workspace.search', {}, deps);
-  t.ok('検索は両方の場所をまとめ、どこにあるかを印で返す', both.ok &&
-    both.result.pages.some(hit => hit.pageId === page.id && hit.place === 'pc') &&
-    both.result.pages.some(hit => hit.pageId === plusPage && hit.place === 'plus'));
-  const limited = await registry.invoke(own, 'workspace.search', { limit: 1 }, deps);
-  t.ok('まとめた検索も limit を守り、続きがあると言う', limited.ok && limited.result.pages.length === 1 && limited.result.more);
+  t.ok('個人の保存先は Plus だけ', listed.ok && listed.result.current === personal &&
+    JSON.stringify(listed.result.items[0].places) === '["plus"]' && listed.result.defaultPlace === 'plus');
+  const hits = await registry.invoke(own, 'workspace.search', {}, deps);
+  t.ok('未移行のページはこの PC に残り、Plus の検索に混ざらない', hits.ok && hits.result.pages.length === 1 &&
+    hits.result.pages[0].pageId === plusPage && hits.result.pages[0].place === 'plus' && allPages(dir).some(row => row.id === page.id));
+  const wrong = await create('pc');
+  t.ok('別の保存先を指定したら今の保存先を伝える', wrong.code === 'WORKSPACE_FORBIDDEN' && wrong.error.includes('plus'));
+  current = { kind: 'this-pc', link: 'ok' };
+  const grant = await deps.workspace.prepareScreen('own', undefined, undefined, { operation: 'createPage' });
+  current = { kind: 'plus', link: 'ok' };
+  await assert.rejects(deps.workspace.runScreen('createPage', { title: 'あとで' }, grant), code('WORKSPACE_UNAVAILABLE'));
   reachable = false;
-  const offline = await registry.invoke(own, 'workspace.search', {}, deps);
-  t.ok('Plus につながらない間、検索はこの PC の分だけ返し、そのことを伝える', offline.ok && offline.result.plusUnavailable &&
-    offline.result.pages.length > 0 && offline.result.pages.every(hit => hit.place === 'pc'));
-  const offlineList = await registry.invoke(own, 'workspace.listWorkspaces', {}, deps);
-  t.ok('Plus につながらない間も、個人のワークスペース（この PC）は一覧に出る', offlineList.ok && offlineList.result.plusUnavailable &&
-    JSON.stringify(offlineList.result.items[0].places) === '["pc"]');
-  t.ok('Plus につながらない間、この PC に無いページは Plus につながらないと言う（この PC にあると言わない）',
-    (await registry.invoke(own, 'workspace.readPage', { pageId: plusPage }, deps)).code === 'WORKSPACE_UNAVAILABLE');
+  t.ok('Plus に届かなくてもこの PC を検索しない', (await registry.invoke(own, 'workspace.search', {}, deps)).code === 'WORKSPACE_UNAVAILABLE');
+  calls.length = 0;
+  for (current of [null, { kind: 'unknown' }, { kind: 'plus', link: 'down' }, { kind: 'this-pc', link: 'checking' }]) {
+    assert.equal((await create()).code, 'WORKSPACE_UNAVAILABLE');
+  }
+  t.ok('保存先が不明・切断中のときはどこにも書かない', !calls.length && titled(dir, 'あとで').length === 1);
 }
 
 /**
@@ -249,7 +253,7 @@ function tree(dir, label) {
 async function moveTests(t, pcDir, plusDir) {
   const plus = fakePlus(plusDir);
   const running = new Set();
-  // One mover over a store opened for it, closed when the (async) call ends, as the host does (core/plus/page-moves.mjs)
+  // One mover over a store opened for it, closed when the (async) call ends
   const withMover = async fn => {
     const local = openWorkspaceStore(pcDir);
     try { return await fn(createPageMover({ local, remote: plus.remote, running })); } finally { local.close(); }
@@ -459,76 +463,8 @@ async function moveTests(t, pcDir, plusDir) {
     droppedResult.state === 'abandoned' && droppedAgain.code === 'MOVE_ABANDONED' && plus.log.length === 0 &&
     titled(plusDir, 'やめて残すページ').length === 0 && titled(pcDir, 'やめて残すページ').length === 1 && pendingMoves().length === 0);
 
-  // ---- the host's moves (core/plus/page-moves.mjs) with its Plus client, from the screen and from the AI ----
-  let member = true;
-  const client = createPlusClient({ config: { apiBase: 'https://plus.test' }, getIdToken: async () => 'token', fetchFn: async url =>
-    new URL(url).pathname !== '/v1/tenants' ? reply(404, { error: { code: 'not_found', message: 'not_found' } })
-      : member ? reply(200, { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }) : notPlus() });
-  const session = { status: async () => ({ signedIn: true, uid: 'user' }), client };
-  const hostMoves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir) });
-  const screen = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend: { async run() { return {}; } }, local: true, moves: hostMoves });
-  const screenRerun = await httpCall(screen, 'movePages', { pageIds: [given.root.id], to: 'pc', requestId: givenKey });
-  t.ok('画面から呼び直しても、やめた移動は 409 MOVE_ABANDONED', screenRerun.status === 409 &&
-    screenRerun.body.code === 'MOVE_ABANDONED' && titled(pcDir, 'やめるページ').length === 0);
-  const screenStatus = await httpCall(screen, 'moveStatus', {});
-  t.ok('画面の移動の状態に、両方に残ったページ（kept）が出る', screenStatus.status === 200 && screenStatus.body.running === null &&
-    screenStatus.body.pending.length === 0 && screenStatus.body.kept.length === 1 && screenStatus.body.kept[0].requestId === keptKey &&
-    screenStatus.body.kept[0].readOnly === true);
-  const deps = { modeOf: mode, workspace: createWorkspaceOperations({ session, moves: hostMoves, local: () => openWorkspaceStore(pcDir),
-    workspaceOf: async id => id === 'own' ? 'personal' : null }) };
-  const aiRerun = await approved(own, 'workspace.movePages', { pageIds: [dropped.root.id], to: 'plus', requestId: droppedKey }, deps);
-  t.ok('AI が呼び直しても、やめた移動は MOVE_ABANDONED で断る', aiRerun.code === 'MOVE_ABANDONED' && Boolean(aiRerun.card) &&
-    titled(pcDir, 'やめて残すページ').length === 1 && titled(plusDir, 'やめて残すページ').length === 0);
-  member = false;
-  const notMember = await approved(own, 'workspace.movePages', { pageIds: [dropped.root.id], to: 'plus', requestId: randomUUID() }, deps);
-  const screenNotMember = await httpCall(screen, 'movePages', { pageIds: [dropped.root.id], to: 'plus', requestId: randomUUID() });
-  t.ok('Plus が not_plus で断ると、AI の移動は PLUS_REQUIRED、画面は 403 FORBIDDEN（何も移さない）', notMember.code === 'PLUS_REQUIRED' &&
-    screenNotMember.status === 403 && screenNotMember.body.code === 'FORBIDDEN' && screenNotMember.body.message === 'not_plus' &&
-    titled(pcDir, 'やめて残すページ').length === 1 && titled(plusDir, 'やめて残すページ').length === 0);
 }
 
-async function moveOpTests(t, pcDir, plusDir) {
-  const plus = fakePlus(plusDir);
-  const running = new Set();
-  const withMover = fn => {
-    const local = openWorkspaceStore(pcDir);
-    return Promise.resolve().then(() => fn(createPageMover({ local, remote: plus.remote, running }))).finally(() => local.close());
-  };
-  const moves = { plan: input => withMover(mover => mover.plan(input)), move: input => withMover(mover => mover.move(input)) };
-  let signedIn = true;
-  const team = randomUUID();
-  const session = { status: async () => signedIn ? { signedIn: true, uid: 'user' } : { signedIn: false },
-    client: { async request() { return { tenants: [] }; } } };
-  const deps = { modeOf: mode, workspace: createWorkspaceOperations({ session, moves, local: () => openWorkspaceStore(pcDir),
-    workspaceOf: async id => id === 'own' ? 'personal' : id === 'team' ? team : null }) };
-  const page = tree(pcDir, 'カードで移すページ');
-  const input = { pageIds: [page.root.id], to: 'plus', requestId: randomUUID() };
-  const result = await approved(own, 'workspace.movePages', input, deps);
-  const rows = Object.fromEntries(result.card?.change.rows.map(row => [row.path, JSON.parse(row.after)]) ?? []);
-  t.ok('AI の移動は承認のカードに、移し先と移る数を出してから移す', result.ok && rows['workspace.move.to'] === 'plus' &&
-    rows['workspace.move.pages'] === page.count && rows['workspace.move.attachments'] === 1 &&
-    titled(plusDir, 'カードで移すページ').length === 1 && titled(pcDir, 'カードで移すページ').length === 0);
-  const other = tree(pcDir, '別のページ');
-  const again = await approved(own, 'workspace.movePages', { ...input, pageIds: [other.root.id] }, deps);
-  t.ok('AI の移動も、同じ requestId の違う移動は REQUEST_ID_REUSED', again.code === 'REQUEST_ID_REUSED' &&
-    titled(pcDir, '別のページ').length === 1);
-  const late = tree(pcDir, '戻れない点を知らせるページ');
-  let passed = 0;
-  await withMover(mover => mover.move({ pageIds: [late.root.id], to: 'plus', requestId: randomUUID(), unstoppable: () => { passed++; } }));
-  const early = tree(pcDir, '戻れない点の前で止まるページ');
-  const earlyStop = new AbortController();
-  earlyStop.abort();
-  let passedEarly = 0;
-  await assert.rejects(withMover(mover => mover.move({ pageIds: [early.root.id], to: 'plus', requestId: randomUUID(),
-    signal: earlyStop.signal, unstoppable: () => { passedEarly++; } })), code('STOPPED'));
-  t.ok('移動は、元を消し始める戻れない点を過ぎるときに一度だけ知らせ、止められた移動は知らせない', passed === 1 && passedEarly === 0 &&
-    titled(plusDir, '戻れない点を知らせるページ').length === 1 && titled(pcDir, '戻れない点の前で止まるページ').length === 1);
-  t.ok('組織の会話からは移せない', (await approved(teamActor, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_FORBIDDEN');
-  signedIn = false;
-  t.ok('サインインしていなければ移せない', (await approved(own, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_SIGN_IN_REQUIRED');
-}
-
-/** The screen's POST /workspace-data/<operation> with place */
 async function httpTests(t, pcDir) {
   const asked = [];
   const backend = { async run(operation, input) { asked.push([operation, input]); return { from: 'plus' }; } };
@@ -553,101 +489,15 @@ async function httpTests(t, pcDir) {
   t.ok('ページを置かないホストの place: pc は 404、知らない place は 400',
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&
     (await call(both, 'listPages', { place: 'usb' })).status === 400);
-  t.ok('移動の口は moves を渡したホストだけ', (await call(both, 'moveStatus', {})).status === 404);
-}
-
-/**
- * Stopping a move through the host (core/plus/page-moves.mjs): before the pages leave their first place the move ends with
- * everything where it was; after it, stop says it cannot stop and the move is finished
- */
-async function hostStopTests(t, pcDir, plusDir) {
-  const plus = fakePlus(plusDir);
-  // A step of the move can be held where the test wants to ask the host to stop (match picks the operation; the first one is held)
-  let gate = null;
-  const hold = match => {
-    let reached;
-    let release;
-    const arrived = new Promise(resolve => { reached = resolve; });
-    const open = new Promise(resolve => { release = resolve; });
-    let taken = false;
-    gate = async operation => { if (taken || !match(operation)) return; taken = true; reached(); await open; };
-    return { arrived, release };
-  };
-  const session = { status: async () => ({ signedIn: true, uid: 'user' }),
-    client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }; } } };
-  const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir),
-    relayOf: () => ({ run: async (operation, input) => { await gate?.(operation); return plus.remote(operation, input); } }) });
-
-  const before = tree(pcDir, '地点の前で止めるページ');
-  const beforeKey = randomUUID();
-  const early = hold(() => true);
-  const earlyMove = moves.move({ pageIds: [before.root.id], to: 'plus', requestId: beforeKey }).catch(error => error);
-  await early.arrived;
-  const earlyRunning = moves.status().running;
-  const earlyAnswer = moves.stop({ requestId: beforeKey });
-  early.release();
-  const earlyOutcome = await earlyMove;
-  t.ok('ホストの中止は、戻れない点の前なら止まり（stopping: true）、ページは元の所に残って Plus には何も残らない',
-    earlyRunning?.stoppable === true && earlyAnswer.stopping === true && earlyAnswer.stoppable === true &&
-    earlyOutcome.code === 'STOPPED' && titled(pcDir, '地点の前で止めるページ').length === 1 &&
-    titled(plusDir, '地点の前で止めるページ').length === 0 && moves.status().running === null);
-
-  const after = tree(plusDir, '地点の後で止められないページ');
-  const afterKey = randomUUID();
-  const late = hold(operation => operation === 'deletePage');
-  const lateMove = moves.move({ pageIds: [after.root.id], to: 'pc', requestId: afterKey }).catch(error => error);
-  await late.arrived;
-  const lateRunning = moves.status().running;
-  const lateAnswer = moves.stop({ requestId: afterKey });
-  late.release();
-  const lateOutcome = await lateMove;
-  t.ok('ホストの中止は、戻れない点を過ぎたら止められないと返し（stopping: false, stoppable: false）、移動は最後まで終わる',
-    lateRunning?.stoppable === false && lateAnswer.stopping === false && lateAnswer.stoppable === false &&
-    lateOutcome.to === 'pc' && titled(pcDir, '地点の後で止められないページ').length === 1 &&
-    titled(plusDir, '地点の後で止められないページ').length === 0 && moves.status().running === null);
-  assert.throws(() => moves.stop({ requestId: afterKey }), code('NOT_FOUND'));
-
-  // A move to this PC that stopped with its copy written here (Plus could not be changed) and is run again: only taking the
-  // pages from Plus is left, so it cannot be stopped from the start
-  const written = tree(plusDir, '写しを書いたあとに再開するページ');
-  const writtenKey = randomUUID();
-  plus.fail.set('deletePage', () => offline());
-  const interrupted = await moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
-  plus.reset();
-  const resumed = hold(operation => operation === 'deletePage');
-  const resumedMove = moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
-  await resumed.arrived;
-  const resumedRunning = moves.status().running;
-  const resumedAnswer = moves.stop({ requestId: writtenKey });
-  resumed.release();
-  const resumedOutcome = await resumedMove;
-  t.ok('写しを書いたあとで止まった移動を再開すると、すぐ止められなくなり、中止は stoppable: false で断り、最後まで終わる',
-    interrupted.code === 'MOVE_INCOMPLETE' && resumedRunning?.stoppable === false &&
-    resumedAnswer.stopping === false && resumedAnswer.stoppable === false && resumedOutcome.to === 'pc' &&
-    titled(pcDir, '写しを書いたあとに再開するページ').length === 1 && titled(plusDir, '写しを書いたあとに再開するページ').length === 0);
-
-  // While a move runs, a second move and a give-up are refused with CONFLICT and leave the running move as it is
-  const busy = tree(plusDir, '走っている間に割り込まれるページ');
-  const other = tree(plusDir, '割り込もうとするページ');
-  const busyKey = randomUUID();
-  plus.fail.set('deletePage', () => offline());
-  const stopped = await moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
-  plus.reset();
-  const running = hold(operation => operation === 'deletePage');
-  const busyMove = moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
-  await running.arrived;
-  const second = await moves.move({ pageIds: [other.root.id], to: 'pc', requestId: randomUUID() }).catch(error => error);
-  const gaveUp = await moves.abandon({ requestId: busyKey }).catch(error => error);
-  const still = moves.status().running;
-  const busyOutcome = (running.release(), await busyMove);
-  t.ok('走っている間の 2 つ目の移動とやめるは CONFLICT（Another move is running）で断られ、走っている移動は書き換わらない',
-    stopped.code === 'MOVE_INCOMPLETE' && second.code === 'CONFLICT' && /Another move is running/.test(second.message) &&
-    gaveUp.code === 'CONFLICT' && /Another move is running/.test(gaveUp.message) &&
-    still?.requestId === busyKey && still.to === 'pc' && busyOutcome.to === 'pc' &&
-    still.pageIds?.length === 1 && still.pageIds[0] === busy.root.id &&
-    moves.status().finished?.requestId === busyKey && moves.status().finished.result === busyOutcome &&
-    titled(pcDir, '走っている間に割り込まれるページ').length === 1 && titled(plusDir, '割り込もうとするページ').length === 1 &&
-    titled(pcDir, '割り込もうとするページ').length === 0 && moves.status().running === null);
+  const ownServer = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: true,
+    server: { run: async (operation, input) => ({ operation, input }) } });
+  const response = await call(ownServer, 'createPage', { place: 'server', title: 'サーバーだけ' });
+  t.ok('画面の server は自分のサーバーへ送り、接続先が無ければ断る', response.body.operation === 'createPage' &&
+    response.body.input.title === 'サーバーだけ' && !Object.hasOwn(response.body.input, 'place') &&
+    (await call(both, 'createPage', { place: 'server', title: 'サーバーだけ' })).status === 503);
+  for (const operation of ['movePlan', 'movePages', 'moveStatus', 'moveStop', 'moveAbandon']) {
+    assert.equal((await call(both, operation, {})).status, 404);
+  }
 }
 
 /**
@@ -712,9 +562,12 @@ async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
         return plus.remote(operation, input);
       } };
     };
-    const session = { status: async () => ({ signedIn: true, uid: 'user' }),
-      client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }; } } };
-    const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir), relayOf, onPlusWrite });
+    const moves = { async move(input) {
+      const local = openWorkspaceStore(pcDir);
+      const relay = relayOf({ onWrite: onPlusWrite });
+      try { return await createPageMover({ local, remote: relay.run }).move(input); }
+      finally { local.close(); }
+    } };
 
     await moves.move({ pageIds: [movedPage.id], to: 'plus', requestId: randomUUID() });
     t.ok('PC から Plus へ移すとき、移動は Plus の中継に onPlusWrite を渡し、ブロックが指す声の特徴のファイルを書く前に pin する（owner を外す）',
@@ -772,8 +625,6 @@ export default async function (t) {
     const made = await signedOutTests(t, pc);
     await signedInTests(t, pc, made);
     await moveTests(t, dir('moves-pc'), dir('moves-plus'));
-    await moveOpTests(t, dir('op-pc'), dir('op-plus'));
-    await hostStopTests(t, dir('stop-pc'), dir('stop-plus'));
     await httpTests(t, dir('http-pc'));
     await voiceSweepTests(t, dir('voice-pc'), dir('voice-plus'), dir('voice-data'));
   } finally {

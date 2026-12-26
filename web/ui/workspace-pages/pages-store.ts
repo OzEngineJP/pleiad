@@ -51,7 +51,7 @@ export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefin
 
 const askedList = { all: true, showInternal: true };
 
-export type PageLocation = () => Promise<{ current: { kind: KeptOn } }>;
+export type PageLocation = () => Promise<{ current: { kind: KeptOn; link?: string } }>;
 
 export function createPagesStore(base: WorkspaceClient, location?: PageLocation) {
   const store = createWorkspaceUiStore<State>({
@@ -68,7 +68,8 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       if (current.group !== 'personal') return 'plus';
     }
     if (!location) throw new Error('Page location unavailable');
-    const kind = (await location()).current.kind;
+    const { kind, link } = (await location()).current;
+    if (link && link !== 'ok') throw new Error('Page location unavailable');
     if (kind !== 'this-pc' && kind !== 'plus' && kind !== 'server') throw new Error('Unknown page location');
     return kind;
   }
