@@ -78,6 +78,25 @@ async function checkFirstRun(t, dir) {
   t.ok('次の起動でも同じ物が見える', JSON.stringify(first) === JSON.stringify(second), second.join());
 }
 
+/** 前の版の物が、置き場の合計の上限（50 MB）と 1 件の上限（256 KB）を超えていても起動する */
+async function checkBigData(t, dir) {
+  await oldHome(dir);
+  const line = n => `- ${n} ${'x'.repeat(200_000)}\n`;
+  // 記憶と、その履歴で 50 MB を超える。最後の 1 行は、1 件の上限より大きい
+  fs.appendFileSync(path.join(dir, 'memory', 'bots', 'b_owl00001.md'), Array.from({ length: 140 }, (_, n) => line(n)).join('') + `- 秘密の覚え ${'y'.repeat(300_000)}\n`);
+  const boot = () => serve(dir, async ({ server, invoke }) => {
+    const names = await seen(invoke);
+    const made = await invoke('channels.create', { name: `after-${names.length}` }).then(() => 'ok', error => error.code ?? error.message);
+    return { names, made, news: server.lines(/memory \d/).map(({ line: text }) => text.trim()) };
+  }).catch(error => ({ error: error.message.slice(-600) }));
+  const first = await boot();
+  t.ok('上限を超える前の版のデータでも起動し、続けて書ける', !first.error && first.names.includes('bot/b_owl00001') && first.made === 'ok' && schemaOf(dir) === PLACE_SCHEMA, first.error ?? `${first.names.join()} ${first.made}`);
+  if (first.error) return;
+  t.ok('残した物は、種類と件数を記録に出し、中身と名前は出さない', first.news.length === 1 && /memory 1, memory_log 1/.test(first.news[0]) && !/秘密|yyy|b_owl/.test(first.news[0]), first.news.join(' / '));
+  const second = await boot();
+  t.ok('次の起動も同じように動く', !second.error && second.made === 'ok' && !second.news.length, second.error ?? second.made);
+}
+
 // ── 移行 ──────────────────────────────────────────────────────
 
 /** OS の鍵のふり。main が居なければ、誰も開けない */
@@ -620,6 +639,7 @@ export default async function (t) {
   try {
     await checkBootNews(t, path.join(root, 'news'));
     await checkFirstRun(t, path.join(root, 'old'));
+    await checkBigData(t, path.join(root, 'big'));
     await checkMember(t, path.join(root, 'member'));
     await checkMainLater(t, root);
     await checkMoves(t, root);

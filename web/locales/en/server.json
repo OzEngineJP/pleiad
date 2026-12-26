@@ -1276,6 +1276,7 @@
     "schemaTooOld": "This saved data was written by a version older than Pleiad {{version}}, which this version can no longer upgrade. Install Pleiad {{version}} once and start it so it upgrades the data, then update to this version. The data was not changed.",
     "migrationFailed": "Could not migrate the saved data to the new format ({{reason}}). Startup has stopped. Preserve the data folder and the pre-migration copy, then resolve the cause and restart or contact support.",
     "migrated": "Migrated the saved data to the new format (SQLite). A copy from before the migration is in {{backup}}.",
+    "migrationLeft": "Items that are too large or malformed were not migrated; they remain in the files from before the migration (kind and count: {{items}}).",
     "settingScopesMigrated": "Saved the settings by scope (account: {{account}}, this PC: {{host}}, folders: {{folders}}). The values in effect are unchanged.",
     "settingScopesImported": "Imported the settings changed by an earlier version as settings for this PC.",
     "settingScopesFailed": "Could not save the settings by scope. Starting with the current settings; will retry at the next start:",

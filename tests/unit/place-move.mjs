@@ -17,6 +17,7 @@ import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
 import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
 import { createLedger } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
+import { createTodos } from '../../core/todos.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
 import { Readable } from 'node:stream';
 import { registry } from '../../core/ops/index.mjs';
@@ -567,12 +568,22 @@ async function checkFailures(t, { filled }) {
     t.ok('［もう一度］で終わる', (await host.done()).move.status === 'done' && host.data.at === 'plus:a');
     t.ok('結果の窓を閉じると、移行は出なくなる', (await host.data.closeMove()).move === null);
   }
-  for (const [code, label] of [['FULL', '行き先の上限を超える時'], ['NO_STORAGE', 'サーバーが古い時']]) {
+  for (const [code, label, failure] of [['FULL', '行き先の上限を超える時', 'full'], ['NO_STORAGE', 'サーバーが古い時', 'other']]) {
     const host = await filled(), whole = await held(host.main);
     const real = host.places.placeOf('plus:a');
     host.places.provide('plus:a', { ...real, ...(code === 'FULL' ? {} : { read: async () => { throw new ItemError(code); } }), write: async () => { throw new ItemError(code); } });
     const failed = await host.move(TO_PLUS);
-    t.ok(`${label}は、元のまま書ける`, failed.move.failure === 'other' && await closedIn(host.main) === null && same(await held(host.main), whole));
+    t.ok(`${label}は、元のまま書ける`, failed.move.failure === failure && await closedIn(host.main) === null && same(await held(host.main), whole), failed.move.failure);
+  }
+  {
+    // この PC には合計の上限が無い。1 回で送れる大きさ（64 MB）を超える量は、送らずに断る
+    const host = await filled(), text = 'x'.repeat(200_000);
+    const added = await put(host.main, Array.from({ length: 340 }, (_, n) => item('memory', `big-${n}`, { botId: 'pc-bot', text }))).then(() => 'ok', error => error.code);
+    t.ok('この PC の保存には、合計の上限を掛けない', added === 'ok', added);
+    let sent = 0;
+    host.state.beforeWrite = (hold, items) => { if (hold === 'plus:a') sent += items.length; };
+    const failed = await host.move(TO_PLUS);
+    t.ok('行き先に入りきらない量は、行き先へ書かずに「入りきらない」で断り、この PC のまま使える', failed.move.failure === 'full' && sent === 0 && host.data.at === PC && await closedIn(host.main) === null, `${failed.move.failure} ${sent}`);
   }
   {
     // 行き先が、書いた物を 1 件だけ変えて返す・1 件だけ落とす
@@ -928,8 +939,34 @@ async function checkFirstRun(t, { space, hostIn, world }) {
     if (!failed || !kept || oldKeys(now) !== OLD_PERSONAL.replace('heading/済み heading/進行中', 'heading/新しい見出し heading/進行中') || oldKeys(group) !== OLD_TEAM) steps.push(`${label} ${failed} ${kept} ${oldKeys(now)}`);
   }
   t.ok('どの段で落ちても番号は上がらず、次の起動で、その時の中身で作り直す', !steps.length, steps.join(' / '));
-  const broken = old();
-  damage('channels/index.json', JSON.stringify({ version: 1, channels: [{ id: 'c', kind: 'channel', name: '秘密の名前', createdAt: 'x' }] }))(broken);
-  const code = await go(broken).then(() => '', error => error.message);
-  t.ok('形の合わない物は、黙って捨てずに止める。文には欄の名前だけが入る', code === 'INVALID: channel.createdAt' && schemaOf(broken) === PLACE_SCHEMA - 1, code);
+  await checkLeftBehind(t, { old, go, inside, schemaOf });
+}
+
+/** 1 件の形・大きさが置き場に合わない物は、前のファイルに残して起動を続ける */
+async function checkLeftBehind(t, { old, go, inside, schemaOf }) {
+  const dir = old(), huge = 'x'.repeat(300_000), room = { kind: 'channel', name: '残る部屋', purpose: '', memo: '', members: [], createdAt: 100 };
+  const edit = (name, change) => {
+    const file = path.join(dir, name), data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    change(data);
+    fs.writeFileSync(file, JSON.stringify(data));
+  };
+  edit('bots.json', data => data.bots.push(null, { ...data.bots[0], id: 'b_big00001', name: '大きい bot', persona: huge }));
+  edit('channels/index.json', data => data.channels.push(null, data.channels.find(channel => channel.id === 'c_room0001'),
+    { ...room, id: 'c_dmbig001', kind: 'dm', botId: 'b_big00001', members: ['b_big00001'] }, { ...room, id: 'c_odd00001', createdAt: 'x' }));
+  edit('routines.json', data => data.routines.push({ ...data.routines[0], id: 'r_big00001', botId: 'b_big00001' }, { ...data.routines[0], id: 'r_odd00001', channelId: 'c_odd00001' }));
+  fs.writeFileSync(path.join(dir, 'memory', 'bots', 'b_big00001.md'), '- 大きい bot の覚え\n');
+  fs.appendFileSync(path.join(dir, 'memory', 'bots', 'b_owl00001.md'), `- ${huge}\n`);
+  const todos = createTodos({ dataDir: dir });
+  todos.add({ kind: 'bot', id: 'b_big00001' }, { entries: [{ title: '大きい bot の用事' }], by: { kind: 'human' } });
+  todos.add({ kind: 'bot', id: 'b_owl00001' }, { entries: [{ text: huge }], by: { kind: 'human' } });
+  todos.close?.();
+  const files = () => ['bots.json', 'channels/index.json', 'routines.json', 'memory/bots/b_owl00001.md'].map(name => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n');
+  const before = files();
+
+  const result = await go(dir).catch(error => error);
+  if (result instanceof Error) return t.ok('大きすぎる物・形の合わない物があっても、作り変えが終わる', false, result.message);
+  const [own, team] = await inside(dir);
+  t.ok('大きすぎる物・形の合わない物と、それに付く物だけを残して、ほかは全部入る', schemaOf(dir) === PLACE_SCHEMA && oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM, `${oldKeys(own)} | ${oldKeys(team)}`);
+  t.ok('残した物は、種類ごとの件数だけを返し、前のファイルはそのまま', same(Object.entries(result.left).sort(), Object.entries({ bot: 1, bot_host: 1, channel: 3, routine: 2, memory: 2, memory_log: 2, todo: 2 }).sort())
+    && files() === before, JSON.stringify(result.left));
 }
