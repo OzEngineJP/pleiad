@@ -21,6 +21,13 @@ export function hostBlocked(host, hostId) {
   return row ? blockedBy(row) : null;
 }
 
+/** 組織に始められるホストが 1 つも無い理由。組織のホストの一覧をまだ読めていない間（id が無い）は null */
+function noHostReason(scope) {
+  if (!scope?.id) return null;
+  const shared = scope.localAccepts || scope.hosts?.some((h) => h.workspaces?.some((w) => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()));
+  return t(shared ? 'channels:feed.composer.noStartHost' : 'channels:feed.composer.noSharedHost');
+}
+
 /**
  * @param {object} host チャンネルの部品の host
  * @param {object} channel 始める先のチャンネル・DM
@@ -28,20 +35,22 @@ export function hostBlocked(host, hostId) {
  * @param {string|null} o.at 今見ているチャンネルの読み先のホスト
  * @param {string|null} o.chosen 人が選んだホスト
  * @param {string|null} [o.usual] 呼ぶ bot のメインのホスト
- * @returns {{ hosts: object[], id: string|null, name: string, blocked: string|null } | null} blocked は送れない理由。始めるホストが読み先の 1 つだけなら null
+ * @returns {{ hosts: object[], id: string|null, name: string, blocked: string|null, none: string|null } | null} blocked は送れない理由。
+ *   none はそのうち、始められるホストが 1 つも無い理由。始めるホストが読み先の 1 つだけなら null
  */
 export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const listed = threadHosts(host, channel, usual ?? host.defaultHost?.() ?? null);
   const hosts = withStopped(host, listed.hosts);
   // 組織では、読み先が共有ホストでなければ、1 つでもそこで始める
-  if (workspaceScope(host.workspace?.()) ? hosts.length === 1 && hosts[0].id === at : hosts.length < 2) return null;
+  const scope = workspaceScope(host.workspace?.());
+  if (scope ? hosts.length === 1 && hosts[0].id === at : hosts.length < 2) return null;
   const picked = hosts.find((row) => row.id === chosen);
   const first = hosts.find((row) => row.id === listed.id);
   const row = picked ?? (first?.available === false ? hosts.find((h) => h.available !== false) : null) ?? first;
   // 選んだ後に切れた時は、黙って別のホストに替えない
-  const blocked = !row ? hosts.find((h) => h.tip)?.tip ?? t('channels:bot.hostUnavailable')
-    : blockedBy(row);
-  return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked };
+  const none = hosts.length ? null : noHostReason(scope);
+  const blocked = row ? blockedBy(row) : none ?? hosts.find((h) => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
+  return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked, none };
 }
 
 /** 操作の宛先にするホスト。自分のホストは null */

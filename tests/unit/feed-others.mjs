@@ -178,7 +178,15 @@ function starting(t) {
   t.ok('共有ホストが読み先の 1 つだけなら選ばない。読み先と違えば、そこで始める', startHostOf(org(cloud, own), channel, { at: CLOUD, chosen: null }) === null
     && startHostOf(org(cloud, own), channel, { at: HERE, chosen: null }).id === CLOUD);
   const none = startHostOf(org(own), channel, { at: HERE, chosen: null });
-  t.ok('共有ホストが無ければ送れない', none.id === null && Boolean(none.blocked), JSON.stringify(none));
+  t.ok('組織に共有ホストが無ければ送れず、その理由を出す', none.id === null && none.blocked === none.none && none.none.includes('共有しているホストがありません'), JSON.stringify(none));
+  const member = (host) => ({ ...host, workspaces: [{ tenantId: 'ORG', shared: true, ownerRole: 'member', ownerUid: 'u2' }] });
+  const closed = startHostOf(org(member(pc), member(cloud)), channel, { at: HERE, chosen: null });
+  t.ok('共有ホストの持ち主が誰もチャンネルに居なければ、ここで始められるホストが無いと出す', closed.id === null && closed.blocked === closed.none
+    && closed.none.includes('始められるホストがありません'), JSON.stringify(closed));
+  t.ok('持ち主がチャンネルに居れば、そのメンバーの PC とクラウドで始められる',
+    startHostOf(org(member(pc), member(cloud)), { ...channel, people: [{ uid: 'u2' }] }, { at: HERE, chosen: null }).hosts.length === 2);
+  const unread = startHostOf(at({ workspace: () => ({ name: 'Acme', localShared: false, hosts: [] }) }), channel, { at: HERE, chosen: null });
+  t.ok('組織のホストの一覧を読めるまでは、送れないだけで「無い」とは言わない', Boolean(unread.blocked) && unread.none === null, JSON.stringify(unread));
 }
 
 export default async function (t) {

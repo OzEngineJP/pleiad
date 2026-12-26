@@ -324,7 +324,9 @@ export function createFeed(services) {
     if (!ch) return;
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄の案内と同じ決まり）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
-    if (ch.kind === 'direct') composer.setPlaceholder(t('channels:feed.directMessage', { name: ch.name }) + keys);
+    const none = start()?.none;
+    if (none) composer.setPlaceholder(none);
+    else if (ch.kind === 'direct') composer.setPlaceholder(t('channels:feed.directMessage', { name: ch.name }) + keys);
     else if (ch.kind === 'dm') composer.setPlaceholder(t('channels:feed.composer.dm', { name: ch.name }) + keys);
     else if (narrow()) composer.setPlaceholder(t('channels:feed.composer.shortPlaceholder', { name: ch.name }));
     else composer.setPlaceholder(t('channels:feed.composer.placeholder', { name: ch.name }) + keys);
@@ -919,6 +921,7 @@ export function createFeed(services) {
     const sig = JSON.stringify(start());
     if (sig === startSig) return;
     startSig = sig;
+    paintPlaceholder();
     composer.refresh();
   }
   composer.input.addEventListener('input', paintStart);
