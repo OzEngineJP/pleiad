@@ -219,7 +219,7 @@ export function createStoppedReader({
         chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && chatPlace(ledger, origin) === at };
       }
       before = opened.schema < PLACE_SCHEMA ? { ownerUid } : null;
-      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP), before });
+      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, before ? READ_INDEX_CAP : READ_DB_CAP), before });
     } catch (e) {
       opened.release();
       if (e instanceof ReadTooLargeError) return { ok: false, tooLarge: true };
