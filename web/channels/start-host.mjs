@@ -19,9 +19,13 @@ export function unshared(host, hostId) {
   const scope = workspaceScope(host.workspace?.());
   if (!scope?.id || !scope.hosts) return null;
   const id = hostId || host.ownHostId?.();
-  if (!id || (id === host.ownHostId?.() && scope.localAccepts)) return null;
-  const shared = scope.hosts.find(h => h.id === id)?.workspaces?.some(w => w.shared && w.tenantId?.toLowerCase() === scope.id.toLowerCase());
-  return shared ? null : t('session.menu.carryUnshared');
+  // 既存スレッドでは持ち主の同意は不要。ブラウザーの土台は他人の PC のこともある。
+  if (!id || (id === host.ownHostId?.() && scope.localAccepts !== undefined && !host.plusBrowser?.())) return null;
+  const row = scope.hosts.find(h => h.id === id);
+  const team = row?.workspaces?.find(w => w.tenantId?.toLowerCase() === scope.id.toLowerCase());
+  // Plus のブラウザーの一覧は他人の行にだけ mine: false が残る（hostSummary）。
+  const mine = row?.mine === true || (host.plusBrowser?.() && row && row.mine !== false);
+  return team && (team.shared || mine) ? null : t('session.menu.carryUnshared');
 }
 
 /** 流れの予定は全ホスト分、返信はそのスレッドのホストの分だけ。 */
@@ -55,10 +59,10 @@ export function hostBlocked(host, hostId) {
 }
 
 /** 組織に始められるホストが 1 つも無い理由。組織のホストの一覧をまだ読めていない間（id が無い）は null */
-function noHostReason(scope) {
+function noHostReason(scope, hasShared) {
   if (!scope?.id) return null;
-  const shared = scope.localAccepts || scope.hosts?.some((h) => h.workspaces?.some((w) => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()));
-  return shared ? t('channels:feed.composer.noStartHost') : t('channels:feed.composer.noSharedHost');
+  if (scope.localNeedsFolder) return t('channels:feed.composer.noFolder');
+  return hasShared ? t('channels:feed.composer.noStartHost') : t('channels:feed.composer.noSharedHost');
 }
 
 /**
@@ -68,7 +72,7 @@ function noHostReason(scope) {
  * @param {string|null} o.at 今見ているチャンネルの読み先のホスト
  * @param {string|null} o.chosen 人が選んだホスト
  * @param {string|null} [o.usual] 呼ぶ bot のメインのホスト
- * @returns {{ hosts: object[], id: string|null, name: string, blocked: string|null, none: string|null } | null} blocked は送れない理由。
+ * @returns {{ hosts: object[], id: string|null, name: string, blocked: string|null, none: string|null, notice?: object } | null} blocked は送れない理由。
  *   none はそのうち、始められるホストが 1 つも無い理由。始めるホストが読み先の 1 つだけなら null
  */
 export function startHostOf(host, channel, { at, chosen, usual = null }) {
@@ -76,14 +80,27 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const hosts = withStopped(host, listed.hosts);
   // 組織では、読み先が共有ホストでなければ、1 つでもそこで始める
   const scope = workspaceScope(host.workspace?.());
-  if (scope ? hosts.length === 1 && hosts[0].id === at : hosts.length < 2) return null;
   const picked = hosts.find((row) => row.id === chosen);
+  const removed = scope?.id && chosen && !picked;
+  if (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2) return null;
   const first = hosts.find((row) => row.id === listed.id);
-  const row = picked ?? (first?.available === false ? hosts.find((h) => h.available !== false) : null) ?? first;
+  const alternative = hosts.find(h => h.available !== false);
+  const row = picked ?? (first?.available === false ? alternative ?? first : first) ?? hosts[0];
   // 選んだ後に切れた時は、黙って別のホストに替えない
-  const none = hosts.length ? null : noHostReason(scope);
-  const blocked = row ? blockedBy(row) : none ?? hosts.find((h) => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
-  return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked, none };
+  const none = hosts.length ? null : noHostReason(scope, listed.hasShared);
+  let blocked = none;
+  if (!blocked && removed) blocked = t('session.menu.carryUnshared');
+  if (!blocked) blocked = row ? blockedBy(row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
+  let notice;
+  if (scope?.id && blocked) {
+    const canShare = host.openSharing && !host.plusBrowser?.() && !scope.pcNotAllowed && (!scope.localAccepts || scope.localNeedsFolder);
+    const text = alternative ? t('channels:feed.composer.otherHost')
+      : canShare ? (scope.localNeedsFolder ? t('channels:feed.composer.addFolder') : t('channels:feed.composer.sharePC'))
+        : t('channels:feed.composer.needSharedHost');
+    notice = { title: blocked, text, ...(canShare && !alternative && { actionLabel: t('channels:feed.composer.openSharing') }) };
+  }
+  if (removed) return { hosts, id: chosen, name: t('channels:feed.composer.chooseHost'), blocked, none, notice };
+  return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked, none, notice };
 }
 
 /** 操作の宛先にするホスト。自分のホストは null */

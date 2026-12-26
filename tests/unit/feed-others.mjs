@@ -1,11 +1,11 @@
 import { createStore } from 'zustand/vanilla';
 import { createHostActivity } from '../../web/host-activity.mjs';
 import { renderOutbox } from '../../web/generated/react.mjs';
-import { withPage } from '../lib/channels-page.mjs';
+import { withChannel, withPage } from '../lib/channels-page.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { ownHostIdOrNull } from '../../web/host-ref.mjs';
 import { createFeedOthers } from '../../web/channels/feed-others.mjs';
-import { channelSchedules, startHostOf } from '../../web/channels/start-host.mjs';
+import { channelSchedules, startHostOf, unshared, hostBlocked } from '../../web/channels/start-host.mjs';
 
 export const name = 'feed-others';
 export const title = 'チャンネルの流れに、ホストの違うスレッドが日時の順に並ぶ。止まっているホストの分は題・返信の数・日時だけになり、操作は投稿のあるホストへ届く';
@@ -114,10 +114,39 @@ async function screen(t) {
       openThread: (channelId, threadId, opts) => opened.push([threadId, opts?.hostId ?? null]),
       showChannelMenu: (_at, items) => menus.push(items),
     };
+    let settings = 0;
+    const scope = { id: 'org', localShared: true, localAccepts: false, hosts: [] };
+    host.workspace = () => scope;
+    host.openSharing = () => settings++;
     const feed = createFeed(host);
     document.body.classList.add('channels');
     await feed.show({ kind: 'channel', id: 'c1' });
-    await wait(0);
+    const submit = document.querySelector('#chFeedSend');
+    const notice = () => document.querySelector('#chFeedComposer .conn-note[data-kind=host]');
+    composer.input.value = '確認をお願いします';
+    await wait(30);
+    notice()?.querySelector('button')?.click();
+    t.ok('共有を切った PC では理由と共有の設定への入口が残る', submit.disabled && settings === 1 && notice()?.textContent.includes('この PC を共有'));
+    host.plusBrowser = () => true;
+    feed.hostsChanged();
+    await wait(30);
+    t.ok('ブラウザー版では共有の説明だけを出す', submit.disabled && notice()?.textContent.includes('共有') && !notice().querySelector('button'));
+    host.plusBrowser = () => false;
+    scope.localAccepts = true;
+    scope.localNeedsFolder = true;
+    feed.hostsChanged();
+    await wait(30);
+    t.ok('共有をオンにしたらフォルダーの登録を案内', submit.disabled && notice()?.textContent.includes('フォルダー'));
+    scope.localNeedsFolder = false;
+    feed.hostsChanged();
+    await wait(30);
+    t.ok('フォルダー登録後は書きかけをそのまま送れる', !submit.disabled && composer.input.value === '確認をお願いします');
+    submit.click();
+    await wait(30);
+    t.ok('開き直さずに元の文で投稿できる', calls.some(c => c.op === 'channels.post' && c.hostId === null && c.args.text === '確認をお願いします'));
+    calls.length = 0;
+    host.workspace = () => null;
+    feed.hostsChanged();
     composer.edit.begin({ id: 'A', time: '10:02', tail: { save: true } }, { text: '修正', attached: [] });
     store.setState({ connectionNotice: { id: 'placeExpired', kind: 'hidden' } });
     await composer.edit.send();
@@ -287,6 +316,20 @@ function starting(t) {
   const cloud = { id: CLOUD, name: 'Cloud', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org', shared: true }] };
   const pc = { id: MAC, name: 'Mac', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org', shared: true }] };
   const own = { id: HERE, name: 'Here', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org', shared: false }] };
+  const owner = at({ workspace: () => ({ id: 'org', localShared: true, localAccepts: false, hosts: [{ ...own, id: MAC, mine: true }] }) });
+  t.ok('共有を切っても持ち主は手元のスレッドを開き返信できる', !unshared(owner, null) && !hostBlocked(owner, HERE));
+  t.ok('自分の別の PC の既存スレッドも開き返信できる', !unshared(owner, MAC) && !hostBlocked(owner, MAC));
+  const other = { ...org({ ...own, mine: false }), plusBrowser: () => true };
+  t.ok('ブラウザー版の接続先が他人の PC なら共有解除後は開けない', !!unshared(other, null) && !!hostBlocked(other, HERE));
+  t.ok('ほかのメンバーは共有を切った PC や名簿から消えた PC を開けない', !!unshared(org({ ...own, id: MAC, mine: false }), MAC) && !!unshared(org(), MAC));
+  const denied = { ...org(pc), openSharing() {}, hostStateOf: () => 'no-access' };
+  const stale = startHostOf(denied, channel, { at: MAC, chosen: null });
+  t.ok('一覧に利用権を失った PC だけが残っても共有の案内を出す', stale?.blocked && stale.notice?.actionLabel && stale.notice.title.includes('共有しているホストがありません'));
+  const down = startHostOf({ ...org(pc), openSharing() {}, otherRows: () => ({ offline: () => true }) }, channel, { at: MAC, chosen: null });
+  t.ok('読み先の PC が停止中なら共有の設定を開ける', down?.blocked && !!down.notice?.actionLabel);
+  const lost = startHostOf(org(cloud), channel, { at: CLOUD, chosen: MAC });
+  t.ok('選んだホストが外れたら別のホストに送らない', lost?.id === MAC && !!lost.blocked && lost.hosts[0].id === CLOUD);
+  t.ok('自動選択なら共有中の別のホストへ替える', startHostOf(org(cloud), channel, { at: HERE, chosen: null, usual: MAC }).id === CLOUD);
   const team = startHostOf(org(cloud, pc, own), channel, { at: CLOUD, chosen: null });
   t.ok('組織では共有ホストだけから選び、共有していないこの PC は出さない', team.hosts.map((h) => h.id).join() === `${CLOUD},${MAC}` && team.id === CLOUD, JSON.stringify(team));
   t.ok('共有ホストが読み先の 1 つだけなら選ばない。読み先と違えば、そこで始める', startHostOf(org(cloud, own), channel, { at: CLOUD, chosen: null }) === null
@@ -305,6 +348,17 @@ function starting(t) {
 
 export default async function (t) {
   starting(t);
+  await withChannel(async ({ calls, composers }) => {
+    const reply = composers.at(-1).view;
+    t.ok('共有を切っても手元のスレッドの本文が出る', document.querySelector('#chThread').textContent.includes('公開日を確認します'));
+    reply.input.value = '金曜日でお願いします';
+    document.querySelector('#chThread .composer button[type=submit]')?.click();
+    await wait(30);
+    t.ok('共有を切った後も元のスレッドに返信する', calls.some(c => c.op === 'channels.post' && c.args.threadId === 'P'));
+  }, {
+    services: { ownHostId: ownHostIdOrNull, workspace: () => ({ id: 'org', localShared: true, localAccepts: false, hosts: [] }) },
+    posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
+  });
   await paging(t);
   await screen(t);
 }
