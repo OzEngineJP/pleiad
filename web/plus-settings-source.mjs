@@ -14,6 +14,8 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
   let status = null;
   /** 「つなぎ直す」の確かめ中か・操作中か・画面に出す失敗 */
   let confirming = false, busy = false, message = '';
+  /** ログアウトの返事が戻るまでの約束 */
+  let loggingOut = null;
   /** ログインで委譲と通話に plus が自動で選ばれた案内を出す（閉じたら prefs.plus.autoNoticeSeen に書いて二度と出さない） */
   let autoNotice = false;
   /** 同期の状態（plus.syncStatus 操作と plusSyncStatus 出来事）・同期の操作の失敗 */
@@ -129,12 +131,16 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
   }
 
   async function send(command) {
+    // ログインの入口は、ログアウトの返事より先に届く状態の知らせで出る。そこで押した［ログイン］は捨てず、返事の後に始める
+    if (command === 'plusLogin' && loggingOut) await loggingOut;
     if (busy) return;
     if (command === 'plusLogout') {
       const confirmation = confirmLogout();
       if (confirmation && !(await confirmation)) return;
     }
     busy = true; message = '';
+    let settled;
+    if (command === 'plusLogout') loggingOut = new Promise(resolve => { settled = resolve; });
     if (command === 'plusHostRebind') confirming = false;
     paint();
     try {
@@ -144,7 +150,7 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     } catch (e) {
       // plusHostRebind は B4 が作る。B4 が入る前の「知らないコマンド」は何も出さない
       if (command !== 'plusHostRebind') message = e.message;
-    } finally { busy = false; paint(); }
+    } finally { busy = false; loggingOut = null; settled?.(); paint(); }
   }
 
   /** プランの「再試行」: アカウントを読み直す（まだ読めていないときは 30 秒の間引きを越えて読み、読み終えるまで待つ） */
