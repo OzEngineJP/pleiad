@@ -100,7 +100,7 @@ export function wireHosts({ protocolVersion }) {
   } : null;
 
   app.ownHostId = ownHostId;
-  setOwnHostSource(ownHostId);
+  setOwnHostSource(ownHostId, () => Boolean(app.plusHost?.status?.freshCloud || app.plusHost?.status?.readOnly));
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
     async read(hostId, kind, params, signal) {

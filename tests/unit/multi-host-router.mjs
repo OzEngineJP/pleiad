@@ -517,6 +517,9 @@ export default async function (t) {
       const settingsBefore = await router.requestHost('listSessions', {}).then(() => null, e => e);
       t.ok('hello 前（自分の ID が分からない）は、自分の一覧にある会話も宛先無しの操作も NO_HOST で失敗し、送らない',
         beforeHello?.code === NO_HOST && settingsBefore?.code === NO_HOST && calls.length === 0 && router.currentHostId === null);
+      own = 'cloud:new';
+      t.ok('クラウドを起動していないブラウザー版の仮の ID は、今のホストとして返さない（脇が鍵にすると NO_HOST で描画が落ちる）',
+        router.currentHostId === null);
       own = OWN;
       await router.requestHost('sendMessage', { sessionId: 's-own', prompt: 'y' });
       t.ok('hello の後は、自分の一覧にある会話は自分のホストの実 ID に解決して手元の口へ送る',

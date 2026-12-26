@@ -62,7 +62,7 @@ export const CHANNEL_EVENTS = new Set([
 
 import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
-import { hostOrOwnOrNull, isOtherHost, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
+import { hasNoOwnHost, hostOrOwnOrNull, isOtherHost, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
 import { todoWaitShown } from '../work-status.mjs';
 import { activityForHost } from '../host-activity.mjs';
 
@@ -253,6 +253,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       onClick: () => { if (tabs.tab === 'channels') void checkAccess(button); },
     });
   }
+  const hostsLoading = status => status?.state === 'idle' || status?.state === 'loading-hosts';
+  const hostsLoaded = () => new Promise(resolve => {
+    const off = host.plusHost.subscribeStatus(status => { if (!hostsLoading(status)) { off(); resolve(); } });
+    signal.addEventListener('abort', off, { once: true });
+  });
   async function checkAccess(button) {
     if (!host.botEnablement || access?.checking) return;
     const attempt = access = { checking: true };
@@ -261,19 +266,24 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     retryOnHosts = null;
     hold(true);
     let answer;
+    // ブラウザー版は、Plus のホストの一覧が届くまで聞く相手（自分のホストの有無）が決まらない。届いてから確かめる
+    if (hostsLoading(host.plusHost?.status)) await hostsLoaded();
+    if (!current()) return;
     const target = requestedView?.target?.hostId ?? host.defaultHost?.();
     const organization = host.workspace?.();
     const stored = host.items?.current() && (!target || unreachable(hostRows, target));
-    if (organization && !stored && (!target || host.blockedHost?.(target))) {
+    // 自分のホストが無い画面は、設定を聞く相手がいない。確かめを作成の確定まで延ばし、行き先は開く
+    const ownless = hasNoOwnHost();
+    if (organization && !stored && !ownless && (!target || host.blockedHost?.(target))) {
       attempt.checking = false;
       retryOnHosts = button;
       cancelRequestedView();
       hold(false);
       return;
     }
-    const enablement = organization && !stored ? host.botEnablementOn(target) : host.botEnablement;
+    const enablement = organization && !stored && !ownless ? host.botEnablementOn(target) : host.botEnablement;
     // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
-    try { answer = stored || creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
+    try { answer = ownless || stored || creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
       if (!current()) return;
@@ -376,7 +386,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
           return false;
         }
       }
-      if (view.kind === 'channel' && view.id && isOtherHost(view.hostId)) {
+      // 自分のホストにそのチャンネルがあれば、そちらから読む。自分のホストが無い画面では聞かない（宛先が無い）
+      if (view.kind === 'channel' && view.id && isOtherHost(view.hostId) && ownHostIdOrNull()) {
         if (sidebar.hasChannel?.(null, view.id) === false) {
           const revision = ++displayRevision;
           await sidebar.callChannel(null, view.id);
@@ -405,6 +416,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (revision !== displayRevision || signal.aborted) return false;
         // 住所の無い開き方は「bot の面へ切り替えた」。その既定の面を開くだけなので、狭い画面の脇は開いたままにする
         if (destination) keepDrawerFor = destination;
+        // 自分のホストが無い画面は、PC がつながるまで一覧が空。届いてから既定の面を開く（待たせないと、空のまま残る）
+        else if (hasNoOwnHost()) void sidebar.openDefault({ current: () => revision === displayRevision && tabs.tab === 'channels', onDestination: (opened) => { keepDrawerFor = opened; } });
         return destination ? api.show(destination) : true;
       }
       const keepDrawer = sameView(keepDrawerFor, view);

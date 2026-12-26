@@ -7,7 +7,7 @@
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
-import { hostAccessLost } from '../host-connection.mjs';
+import { HOST_READY, hostAccessLost } from '../host-connection.mjs';
 import { replyIcon, gearIcon, trashIcon } from '../icons.mjs';
 import { personFace } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
@@ -27,7 +27,7 @@ import { requestBotAccess } from '../bot-enablement.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hasNoOwnHost, hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -336,9 +336,9 @@ export function createSidebar(host, getTabs) {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
     // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
     const merged = host.items?.pending?.() ? { channels: [], bots: [] } : storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
-    // 保存先のチャンネルと bot は、どのホストからも開ける
-    const everywhere = host.items?.current() && S.hosts.length ? S.hosts.map(h => h.id) : null;
-    if (everywhere) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
+    // 保存先のチャンネルと bot は、どのホストからも開ける。まだ作っていないクラウドの仮の行は ID を持たないので数えない
+    const everywhere = host.items?.current() ? S.hosts.map(h => h.id).filter(isHostId) : [];
+    if (everywhere.length) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
     awayCounts = awayUnread();
     S.channels = withRowCounts(merged.channels, awayCounts.rows);
     const hostKey = ({ hostId }) => hostId;
@@ -665,6 +665,12 @@ export function createSidebar(host, getTabs) {
       { defaultHost: host.defaultHost?.() ?? ownHostIdOrNull(), blockedHost: (id) => Boolean(host.blockedHost?.(id)) }, 'channel').hostId;
     S.createHost = currentWorkspaceId() || (deferredEnablement && wanted === host.defaultHost?.()) || S.hosts.some(h => h.id === wanted && h.askable !== false)
       ? wanted : ownHostIdOrNull();
+    // 保存先のチャンネルはホストに属さず、人はホストを選ばない。個人では、決めた先がつながっていなければ
+    // つながっているホストに頼む（止まっているクラウドは、ほかに無い時だけ起こす）
+    if (!currentWorkspaceId() && host.items?.current()) {
+      const ready = channelHosts(host, 'create').filter(h => h.askable && h.state === HOST_READY);
+      if (ready.length && !ready.some(h => h.id === S.createHost)) S.createHost = ready[0].id;
+    }
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
@@ -838,8 +844,10 @@ export function createSidebar(host, getTabs) {
   function defaultHost() {
     return currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
   }
+  // 既定の行き先に選ぶ行。自分のホストが無い画面では、どのホストの物でも、開く先のホストが分かる行を選ぶ
+  const inDefault = (row, at) => (!at && hasNoOwnHost() ? isHostId(row.hostId) : onHost(row, at));
   function defaultChannel(at) {
-    const local = row => onHost(row, at);
+    const local = row => inDefault(row, at);
     return S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
       ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
       ?? S.channels.find(c => c.kind === 'direct');
@@ -856,13 +864,16 @@ export function createSidebar(host, getTabs) {
   function defaultDestination() {
     const at = defaultHost();
     const detail = at && !isOwnHost(at) ? { hostId: at } : {};
-    const local = row => onHost(row, at);
+    const botView = (bot, view) => (at ? { ...view, ...detail } : viewAt(bot, view));
+    const local = row => inDefault(row, at);
     const first = S.bots.find((b) => !b.plain && local(b));
     const channel = defaultChannel(at);
     if (!first && !channel && S.unreached.some(row => row.hostId === at)) return;
-    return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
+    // 一覧はあるのに開く先のホストがまだ分からない（答えを待っている・全部の PC が止まっている）。作る画面へは移さない
+    if (!first && !channel && !at && hasNoOwnHost() && (S.channels.length || S.bots.some(b => !b.plain))) return;
+    return first?.dmChannelId ? botView(first, { kind: 'channel', id: first.dmChannelId })
       : channel ? viewAt(channel, { kind: 'channel', id: channel.id })
-        : first ? { kind: 'bot', id: first.id, ...detail } : { kind: 'bot', id: 'new' };
+        : first ? botView(first, { kind: 'bot', id: first.id }) : { kind: 'bot', id: 'new' };
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();

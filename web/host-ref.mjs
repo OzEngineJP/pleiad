@@ -83,13 +83,25 @@ export function parsePlaceKey(key) {
 // この画面が最初につないだホスト（自分のホスト）の ID の出どころ。hello が届くまで空
 /** @type {() => string} */
 let ownSource = () => '';
+/** @type {() => boolean} */
+let absentSource = () => false;
 
 /**
  * 画面の入口が、自分のホストの ID の出どころ（hello の hostId・Plus の土台のホスト）を渡す
  * @param {(() => string) | null | undefined} source
+ * @param {(() => boolean) | null} [absent] この画面には自分のホストが無い、と分かっているか
  */
-export function setOwnHostSource(source) {
+export function setOwnHostSource(source, absent) {
   ownSource = typeof source === 'function' ? source : () => '';
+  absentSource = typeof absent === 'function' ? absent : () => false;
+}
+
+/**
+ * この画面には自分のホストが無いか。ブラウザー版で、クラウドのホストをまだ作っていない・停止中のディスクを読むだけの間。
+ * 自分の ID がまだ分からないだけの間（hello の前・読み込みの途中）は偽
+ */
+export function hasNoOwnHost() {
+  return absentSource();
 }
 
 /** 自分のホストの ID。まだ分からなければ null */
