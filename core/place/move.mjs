@@ -19,7 +19,7 @@ import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putC
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
 
-const COUNTED = ['channel', 'bot', 'routine', CLOSED];
+const COUNTED = ['channel', 'bot', 'routine', 'memory', CLOSED];
 const NOTHING = Object.freeze({ sessions: 0, channels: 0, bots: 0, pages: 0 });
 const RETRY_MS = 10_000;
 /** 待てばつながるかもしれない断り。通信の失敗には、決まった code が無い */
@@ -147,7 +147,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     const of = kind => items.filter(item => item.kind === kind).map(({ id, data }) => ({ id, ...data }));
     const rows = ownsChats(hold) ? await countRows(hold) : { sessions: 0, cloud: 0, otherHosts: 0 }, bots = of('bot'), routines = of('routine').filter(({ paused }) => !paused);
     return {
-      contents: { sessions: rows.sessions, channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: bots.length, pages },
+      contents: { sessions: rows.sessions, channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: bots.length, pages, memories: of('memory').length },
       activeBots: bots.filter(bot => bot.pulse.on !== false || routines.some(({ botId }) => botId === bot.id)).length,
       cloudSessions: rows.cloud, otherHostSessions: rows.otherHosts,
     };
@@ -203,7 +203,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       } catch (error) {
         unavailable.set(hold, error?.code);
         if (isPc(hold)) onError(error);
-        online = kindOf(hold) === 'plus';
+        online = false;
       }
       if (!known) continue;
       if (!isPc(hold)) seen[hold] = known;
@@ -244,11 +244,15 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
     const closed = settled ? places.of(null).get(CLOSED, CLOSED)?.data : null;
     const unavailable = new Map(), left = await leftOf(state, unavailable), serverId = serverHold();
+    const ask = askOf(one, at, contents);
+    const unreadable = [];
+    if (ready() && unavailable.has(plusHold())) unreadable.push('plus');
+    if (serverId && unavailable.has(serverId) && unavailable.get(serverId) !== 'NO_STORAGE') unreadable.push('server');
     const checkServer = one.split === 'check' && isPc(at) && !!serverId && isMine(serverId) && (!plus() || plus().plan === 'none');
     return {
       serverId, checkServer, outdated: unavailable.get(serverId) === 'NO_STORAGE',
       current: { ...currentOf(at), contents, ...rest },
-      left, split: splitOf(one), ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
+      left, unreadable, split: splitOf(one), ask: unreadable.includes(ask) ? null : ask, restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && closed.by !== hostId() ? moveOf(closed) : null),
       previous: await previousOf(one), dismissed: one.dismissed, teams: team().status(),
     };

@@ -26,6 +26,8 @@ describe('ログイン・契約・接続の直後に聞くこと', () => {
   const cases: [string, DataLocationState, string | null][] = [
     ['この PC にデータが無い・行き先にも無い', afterPlus({ current: { contents: EMPTY } }), null],
     ['この PC にデータが無い・行き先にある', afterPlus({ current: { contents: EMPTY }, left: [plusData] }), null],
+    ['この PC に記憶だけある', afterPlus({ current: { contents: { ...EMPTY, memories: 1 } } }), 'move'],
+    ['行き先の読み取りを待っている', afterPlus({ unreadable: ['plus'] }), null],
     ['この PC にある・行き先に無い', afterPlus({}), 'move'],
     ['この PC にある・行き先にもある', afterPlus({ left: [plusData] }), 'add'],
     ['自分のサーバーを使用中・行き先に無い', afterPlus({ current: { kind: 'server', name: SERVER.name }, server: SERVER }), 'move'],

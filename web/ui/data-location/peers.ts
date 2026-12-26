@@ -29,7 +29,7 @@ export function currentContents(state: PlaceState) {
   const contents = { ...state.current.contents };
   if (state.current.kind === 'this-pc') {
     for (const item of state.left) if (item.kind === 'this-pc') {
-      for (const key of Object.keys(contents) as (keyof typeof contents)[]) contents[key] += item.contents[key];
+      for (const key of Object.keys(item.contents) as (keyof typeof contents)[]) contents[key] = (contents[key] ?? 0) + (item.contents[key] ?? 0);
     }
   }
   return contents;

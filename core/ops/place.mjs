@@ -12,7 +12,7 @@ const surfaces = { ui: true, mcp: false, cli: false };
 const count = z.number().int().nonnegative();
 const kind = z.enum(['this-pc', 'server', 'plus']);
 const place = z.object({ kind, name: z.string() });
-const stored = place.extend({ contents: z.object({ sessions: count, channels: count, bots: count, pages: count }) });
+const stored = place.extend({ contents: z.object({ sessions: count, channels: count, bots: count, pages: count, memories: count.optional() }) });
 const target = z.enum(['plus', 'server']);
 const notice = z.enum(['split', 'left']);
 
@@ -22,6 +22,7 @@ export const placeState = z.object({
   current: stored.extend({ id: z.string().nullable(), link: z.enum(['ok', 'checking', 'down']), activeBots: count, cloudSessions: count, otherHostSessions: count }),
   left: z.array(stored.extend({ id: z.string(), online: z.boolean(), stoppedBots: count })),
   serverId: z.string().nullable().optional(), checkServer: z.boolean().optional(), outdated: z.boolean().optional(),
+  unreadable: z.array(target).optional(),
   split: target.nullable(),
   ask: target.nullable(),
   restore: stored.shape.contents.nullable(),

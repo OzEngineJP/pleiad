@@ -185,7 +185,7 @@ export default async function run(t) {
 async function checkWhole(t, { filled }) {
   const host = await filled(), before = await held(host.main);
   const asked = await host.data.status();
-  t.ok('ログインの直後、行き先が空なら移行を聞く。件数は正本とページから数える', asked.ask === 'plus' && asked.current.kind === 'this-pc' && same(asked.current.contents, { sessions: 0, channels: 1, bots: 1, pages: 1 }), JSON.stringify(asked.current));
+  t.ok('ログインの直後、行き先が空なら移行を聞く。件数は正本とページから数える', asked.ask === 'plus' && asked.current.kind === 'this-pc' && same(asked.current.contents, { sessions: 0, channels: 1, bots: 1, pages: 1, memories: 1 }), JSON.stringify(asked.current));
   const after = await host.move(TO_PLUS), plus = host.place('plus:a');
   t.ok('移行すると、全部の件数と中身が行き先にある', after.move.status === 'done' && same(await held(plus), before) && same([...host.pages('plus:a').values()], ['議事録']), why(host, after));
   t.ok('今の保存先が替わり、元は以前の保存先になる。未移行のデータには出ない', after.current.kind === 'plus' && after.previous?.kind === 'this-pc' && after.previous.whole && !after.left.length && after.ask === null);
@@ -286,6 +286,18 @@ async function checkBlips(t, { filled }) {
 
 async function checkAdd(t, { filled, world }) {
   const all = world(), host = await filled({ world: all }), plus = all.store('plus:a');
+  const only = await filled();
+  const remote = only.place('plus:a');
+  await put(remote, dataset('remote'));
+  only.places.provide('plus:a', null);
+  t.ok('行き先を読めない間は移行も追加も聞かない', (await only.data.status()).ask === null);
+  // 新規の書き込みには親 bot が必要。読み取り結果だけを記憶のみの組にする。
+  only.places.provide('plus:a', { ...remote, async read(...args) {
+    const page = await remote.read(...args);
+    return { ...page, items: page.items.filter(row => row.kind === 'memory') };
+  } });
+  const again = await only.data.status();
+  t.ok('読めた行き先に記憶だけがあれば追加を聞く', again.ask === 'plus' && again.left[0]?.contents.memories === 1);
   const cloud = dataset('cloud');
   await put(plus, [...cloud, item('memory', 'pc-m-other', { botId: 'cloud-bot' })]);
   const asked = await host.data.status();

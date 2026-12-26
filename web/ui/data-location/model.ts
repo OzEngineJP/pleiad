@@ -11,7 +11,7 @@ export interface Place {
 }
 export interface Contents { sessions: number; channels: number; bots: number; pages: number }
 interface StoredData extends Place {
-  contents: Contents;
+  contents: Contents & { memories?: number };
 }
 
 export interface CurrentPlace extends StoredData {
@@ -87,6 +87,7 @@ export interface DataLocationState {
   left: LeftData[];
   /** 前からの利用者で、まだ 1 つにまとめていない時の、まとめる先 */
   split: 'plus' | 'server' | null;
+  unreadable?: ('plus' | 'server')[];
   /** ログイン・契約（'plus'）、サーバーへの接続（'server'）、新しい版の最初の起動（まとめる先）の直後で、まだ答えていない */
   ask: 'plus' | 'server' | null;
   /** つなぎ直したサーバーが空で、この PC に写しがある時の、写しの件数 */
@@ -262,7 +263,7 @@ function planMerge(state: DataLocationState, split: 'plus' | 'server'): MovePlan
 /** ログイン・契約・接続の直後に聞くこと。聞かなくてよければ null */
 function planAsk(state: DataLocationState): MovePlan | null {
   const { account, ask, current, device, split } = state;
-  if (!ask || device !== 'pc' || current.link !== 'ok') return null;
+  if (!ask || state.unreadable?.includes(ask) || device !== 'pc' || current.link !== 'ok') return null;
   if (split) return planMerge(state, split);
   if (ask === 'plus' ? current.kind === 'plus' || account.login !== 'in' || account.plan !== 'active' : current.kind !== 'this-pc') return null;
   if (Object.values(current.contents).every(count => count === 0)) return null;
@@ -307,8 +308,9 @@ function serverProblem(server: ServerLink | null): ServerProblem | null {
 }
 
 /** 選んだ先へ進むのに、次に要ること */
-function nextStep({ account, server }: DataLocationState, choice: Choice, go: boolean): Pick<ChooseView, 'next' | 'problem'> {
+function nextStep({ account, server, unreadable }: DataLocationState, choice: Choice, go: boolean): Pick<ChooseView, 'next' | 'problem'> {
   if (choice === 'pc') return { next: 'next', problem: null };
+  if (unreadable?.includes(choice) && (choice === 'plus' ? account.plan === 'active' : server?.status === 'connected')) return { next: 'connecting', problem: null };
   if (choice === 'server') {
     if (server?.status === 'connected') return { next: 'next', problem: null };
     if (server?.status === 'connecting') return { next: 'connecting', problem: null };
@@ -327,7 +329,7 @@ function chooseWindow(state: DataLocationState, { choice, go }: Extract<OpenWind
   const step = choice === inUse ? { next: 'in-use' as const, problem: null } : nextStep(state, choice, go);
   if (go && step.next === 'next') return { type: 'confirm', plan: planChoice(state, choice), back: true };
   return {
-    type: 'choose', choice, ...step, form: choice === 'server' && step.next !== 'next' && step.next !== 'in-use',
+    type: 'choose', choice, ...step, form: choice === 'server' && state.server?.status !== 'connected' && step.next !== 'next' && step.next !== 'in-use',
     options: (['plus', 'server', 'pc'] as const).filter(item => item !== 'pc' || state.pc)
       .map(item => ({ choice: item, place: item === inUse ? state.current : placeOf(state, item), inUse: item === inUse })),
   };

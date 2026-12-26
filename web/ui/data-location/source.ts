@@ -4,7 +4,7 @@ import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'> & {
+export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'> & {
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
@@ -150,6 +150,7 @@ export function createLocationSource(input: Inputs) {
       if (action !== 'status') input.report(error);
     }
     if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
+    else if (data?.unreadable?.length) poll = setTimeout(refresh, 10000);
   }
   function refresh() { return run('status'); }
 

@@ -192,6 +192,7 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
         return found;
       } catch (error) { failed(error); }
     }
+    if (hold !== data.at) throw new ItemError('OFFLINE');
     return last?.found ?? rowsHere();
   }
 
