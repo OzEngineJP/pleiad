@@ -159,7 +159,7 @@ export function wireFrame() {
       readOnly: await deletionScheduled(app.plusBrowser) || personalAccess()?.readOnly,
       personalCleanup: personalAccess()?.readOnly,
     }) });
-  } : undefined);
+  } : undefined, () => app.requestHost('invoke', { op: 'place.status', args: {} }));
   if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {

@@ -1,3 +1,4 @@
+import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -92,6 +93,24 @@ export default async function (t) {
   let relay = await serve(serverDir);
   let local;
   try {
+    const server = relay.clientOf('agent');
+    const workspace = createWorkspaceOperations({ session: { status: async () => ({ signedIn: false }) },
+      workspaceOf: async () => 'personal', server, placeStatus: () => ({ current: { kind: 'server', link: 'ok' } }) });
+    const screen = async (operation, input) => workspace.runScreen(operation, input,
+      await workspace.prepareScreen('own', undefined, 'server', { operation }));
+    const agent = async (op, input) => workspace.execute(op, input, await workspace.prepare('own', op, input));
+    const created = await screen('createPage', { title: 'サーバーのページ', requestId: ROOT });
+    const initial = await agent('readPage', { pageId: created.id });
+    await agent('writePage', { pageId: created.id, baseVersion: initial.version, requestId: BLOCK,
+      change: { kind: 'appendBlocks', blocks: [paragraph('追記')] } });
+    const found = await agent('search', { query: 'サーバー' });
+    const removed = await screen('deletePage', { id: created.id, ifRevision: (await server.run('getPage', { id: created.id })).revision });
+    const empty = await server.run('listPages');
+    await screen('restorePage', { deletionId: removed.deletionId });
+    const list = await workspace.list('own');
+    t.ok('AI の作成・読み書き・検索・削除・復元は自分のサーバーだけを使う', list.defaultPlace === 'server' &&
+      list.items[0].places.join() === 'server' && initial.title === created.title && found.pages[0].place === 'server' &&
+      !empty.length && (await agent('readPage', { pageId: created.id })).markdown.includes('追記'));
     const alice = relay.clientOf('alice'), bob = relay.clientOf('bob');
 
     // ---- PC のストアと同じ結果

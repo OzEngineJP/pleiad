@@ -12,6 +12,7 @@
 //   使われるたびと 4 分ごとに中継へ置き直し、端末を台数と回数の上限の中で自動で登録する。招待の記録は秘密の置き場にあり、
 //   CLI（core/review-invite.mjs）が作る・取り消す。ホストは記録を読み直して、消えた・切れた・作り直された招待で入った端末を取り消す
 // - 既定は無効。有効にするまで何もつながない（鍵も作らない）
+import { createPagesClient } from '../workspace-data/client.mjs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -1311,6 +1312,11 @@ export function createRemoteHost({
       notifyPersisted.set(deviceId, at);
       store.setNotify(deviceId, { lastSentAt: iso }).catch(() => {}).finally(queueStatus);
     },
+
+    pages: createPagesClient({
+      url: route => links.own.provider.url(route),
+      headers: () => links.own.provider.headers(),
+    }),
 
     /** 自分の中継の HTTP の口へ、ホストの資格で送る（登録用の秘密は外に出さない）。断られたら status の付いた例外を投げる */
     async postRelay(route, body, signal) {

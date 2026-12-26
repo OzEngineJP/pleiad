@@ -136,7 +136,6 @@ import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/workspace-client';
-import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
 import { openExternalLink } from '../link-open.mjs';
 import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
@@ -932,10 +931,9 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
  * ページの一覧の「Plus でできること」の案内が出す 2 つの入口: ログイン（ホストの Plus へのログイン）と、Plus の支払いの画面。
  * ログインはデスクトップ版だけ（フレームがアカウントの操作を持つとき）。支払いは、設定の Plus の節の登録があればそれ、無ければ既定のリンク
  */
-function plusEntrance(store: Store): PlusEntrance {
+function plusEntrance(store: Store) {
   const frame = () => store.getState().frame;
   return {
-    signIn: () => { frame().accountActions?.signIn?.(); },
     billing: () => {
       const sections = frame().plusSections;
       if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
@@ -969,7 +967,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
       return { ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
     });
     return transport;
-  }) {
+  }, location?: import('./workspace-pages/pages-store').PageLocation) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）。読み込みに失敗したら次の呼び出しでやり直す
   let transport: Promise<WorkspaceTransport> | undefined;
   let client: Promise<WorkspaceClient> | undefined;
@@ -995,7 +993,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
     // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
-    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database });
+    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, location, plusEntrance: plusEntrance(store), ...database });
   });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();

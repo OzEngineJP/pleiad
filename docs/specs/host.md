@@ -308,7 +308,6 @@ AI が会話から覚えた記憶と bot が書いた記憶には、覚えたホ
 - 本文は `getPage` の `blocks`（Plus がページの外に置くビューも含む並び）と `revision` を読み、`editBlocks` で番号を指して変える。断るときは場所（`edits[1]` など）と入れられる番号を返す。データベースの列とビューは `getDatabase` で読み、変えた `properties` と `views` をまとめて `saveDatabase` に渡す。行はページとして `deletePage`、`restorePage` で消し、戻す。
 - 親を指した `createPage` と `inline` の `createDatabase` は、画面と同じに親の `blockAt`（省くと末尾）へ置く。作ったページと `getPage` は画面で開くリンクを返す。`addAttachment` は `bytes` か、画面で開けるファイルと同じ決まりで読む `path` を受ける。
 - `appendMarkdown` は注意書き（`> [!NOTE]`）と折りたたみ（details）を書け、`readPage` は同じ書き方で、子ページ・ビュー・ファイルを今の名前で、コードを言語付きで返す（Plus のページも）。
-- 個人のワークスペースは、この PC のページ（ホストの `pleiad.db` と添付の置き場）と Plus のページを持つ。サインインや契約が無くても、個人の会話は `places: ['pc']` でページとデータベースを読み書きできる。各操作の `place`（`pc`・`plus`）を省くと、この PC にある識別子はこの PC、ほかは Plus へ回す。検索は両方を合わせて `place` を付けて返し、Plus に届かなければ `plusUnavailable` を付ける。コメントと共有は Plus のページだけにある。新しい最上位ページの置き場所の既定（`defaultPlace`）はホストが 1 つだけ覚え、画面と AI の操作（`workspace.listWorkspaces` が返す）が同じ値を読む。未設定なら Plus。
-- 組織の会話とワークスペースからは、この PC のページを読み書きしない（`WORKSPACE_FORBIDDEN`）。
-- `workspace.movePages` は、ページを子ページ・データベース・行・本文が指す添付ごと、この PC と Plus の間で移す。承認カードに行き先と件数を出す。同じ `requestId` は 1 回だけ移して同じ結果を返し、別の中身なら断る。Plus へは全部を書いてから元を消し、失敗すれば書いた分を消して元を残す。この PC へは全部を書いてから Plus の分を消し、消す前に止まればやり直しで続きを消すか、やめて写しを消す（やめた `requestId` は呼び直しても断る）。Plus が読むだけなら元を残して返す。両方に残ったページがあるうちは、同じページを移し直さない。移したページは識別子が変わり、元と新の対応を返す。コメントは移さない。
+- 個人のページは画面も AI も `place.status` の `current.kind` が示す保存先だけで一覧・検索・読み書き・削除・復元を行う。未移行のページは混ぜない。保存先を確認できないときや接続できないときは、ほかの場所へ書き込まずにエラーを返す。
+- `workspace.listWorkspaces` の `defaultPlace` と、各ワークスペースの `places` の唯一の値は、この PC なら `pc`、自分のサーバーなら `server`、Pleiad Plus なら `plus`。組織は常に `plus`。操作で `place` に違う値を指定すると、今の保存先を知らせて断る（`WORKSPACE_FORBIDDEN`）。
 - この PC のページはデータ置き場の写し（`scripts/copy-data-dir.mjs`）と書き出しの ZIP に入る。
