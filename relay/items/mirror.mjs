@@ -15,6 +15,13 @@ const WRITE_TRIES = 5; // wait: ほかの書き手と食い違い続けた時に
 const RETRY_MS = { min: 1000, max: 60_000 };
 const SAVE_COPY_MS = 1000;
 
+/** 後から解ける約束（Promise.withResolvers は、古い端末のブラウザーに無い） */
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 const keyOf = ({ kind, id }) => `${kind}\n${id}`;
 const markOf = ({ kind, id }) => ({ kind, id });
 
@@ -145,7 +152,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   /** つながりを替える。前のつながりで動いている読み書きが終わってから動き出す */
   function relink(place) {
     const last = link;
-    const on = link = { place, online: false, tail: last?.tail ?? Promise.resolve(), first: Promise.withResolvers(), nudged: Promise.withResolvers() };
+    const on = link = { place, online: false, tail: last?.tail ?? Promise.resolve(), first: deferred(), nudged: deferred() };
     last?.nudged.resolve();
     if (place) void follow(on); else on.first.resolve();
     return on;
@@ -226,7 +233,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     let stop = null, wait = RETRY_MS.min;
     while (on === link) {
       let timer;
-      on.nudged = Promise.withResolvers();
+      on.nudged = deferred();
       try {
         stop ??= await on.place.watch(scope, viewer, () => on.nudged.resolve());
         await inTurn(on, async () => {
@@ -316,6 +323,11 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       const { rev, data } = see(kind, id);
       return data ? { id, rev, data } : undefined;
     },
+    /**
+     * 今のつなぎ先で、確かに消された物か。見つからないだけ（読めていない・つなぎ先を替えた・見える人から外れた）なら false。
+     * 手元に残した物を消してよいかは、get が無いことではなく、これで決める
+     */
+    isRemoved: (kind, id) => copy.gone.has(keyOf({ kind, id })) && !see(kind, id).data,
     /** write へ渡す 1 件。data が null なら消す */
     change: (kind, id, data) => ({ kind, id, base: see(kind, id).rev, data }),
 

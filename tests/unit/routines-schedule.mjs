@@ -278,6 +278,13 @@ export default async function (t) {
       const arch = await w.service.run({ routineId: r.id }, { kind: 'human' });
       t.ok('チャンネルがアーカイブされていれば投稿できないので、投稿なしで last だけ skipped（reason は channelArchived）', arch.state === 'skipped' && arch.reason === 'channelArchived' && arch.postId === null && (await w.roots()).length === 1);
       await w.channels.archive({ channelId: w.channel.id, on: false }, { kind: 'human' });
+      const { post } = w.channels;
+      w.channels.post = async () => { throw new Error('this host is not shared'); };
+      const unwritten = await w.service.run({ routineId: r.id }, { kind: 'human' }).then(() => null, e => e.message);
+      w.channels.post = post;
+      const last = (await w.service.get({ routineId: r.id })).last;
+      t.ok('始まりの投稿を書けなければ理由を返し、投稿なしで last に failed を残す', unwritten === 'this host is not shared' && last.state === 'failed' && !last.postId
+        && !w.service.isRunning(r.id) && (await w.roots()).length === 1, JSON.stringify({ unwritten, last }));
       // 会話を作れなかった: 根の投稿は failed・スレッドに理由
       const w2 = await world();
       await w2.service.start();

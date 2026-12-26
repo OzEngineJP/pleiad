@@ -456,7 +456,7 @@ export default async function (t) {
     };
     // チャンネルの設定（DM）の保存は今の表示にかかわらず、その DM のホストへ送る
     {
-      const dmForm = (channel) => ({ name: channel.name, purpose: '', members: [], memo: channel.memo, notify: true });
+      const dmForm = (channel) => ({ name: channel.name, purpose: '', cwd: '', members: [], memo: channel.memo, notify: true });
       const localDm = { id: 'dm1', kind: 'dm', name: 'Owl', hostId: OWN, memo: '' };
       await saveChannelSettings(host, localDm, channelSettingsArgs(localDm, dmForm(localDm)));
       viewHostId = null;

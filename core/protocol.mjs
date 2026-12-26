@@ -85,7 +85,7 @@ export const COMMANDS = new Set([
   'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
   'plusProfileSet',       // { displayName: string | null } -> { displayName }。表示名を変える（null・空で初期値に戻す）。人だけ
   'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces }
-  'workspaceHosts',       // {} -> { workspaceId, localShared, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
+  'workspaceHosts',       // {} -> { workspaceId, localShared, localAccepts, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
   'sharedHostPolicy',     // {} -> { cloud, consented, consentAt, workspacesError, workspaces: [{ id, name, folders, secrets }] }（設定 › 共有。ホストの画面の人だけ）
   'sharedHostPolicySet',  // { consent? } | { tenantId, folders, secrets } -> sharedHostPolicy と同じ形。同意と、ワークスペースごとに使ってよい作業フォルダー・秘密情報の id
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
