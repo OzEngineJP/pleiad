@@ -121,6 +121,7 @@ const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.lengt
   ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
   if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
+  if (notice?.kind === 'noCandidate' && typeof notice.botId === 'string' && notice.botId) return { kind: 'noCandidate', botId: notice.botId };
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
   // ログイン切れで失敗した知らせ（bot の失敗の投稿）。切れた接続先の id と表示名を持つ
@@ -629,12 +630,14 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       return Promise.all(channels.map(async (channel) => {
         const check = unreadOf(channel);
         const unreadThreads = new Set();
-        let unread = 0, directUnread = 0, mentions = 0;
+        const unreadRoots = new Set();
+        let unreadPosts = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || viewer.self(p, channel)) continue;
           const state = check(p);
           if (state.unread) {
-            unread++;
+            if (channel.home) unreadPosts++;
+            else unreadRoots.add(p.threadId ?? p.id);
             if (!p.threadId) directUnread++;
             else unreadThreads.add(p.threadId);
           }
@@ -648,7 +651,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
             homeUnread.set(status, (homeUnread.get(status) ?? 0) + 1);
           }
         }
-        return { ...channel, unread, directUnread,
+        return { ...channel, unread: channel.home ? unreadPosts : unreadRoots.size, directUnread,
           unreadThreads: unreadThreads.size, ...(channel.home && { homeUnread: [...homeUnread] }), mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
     },

@@ -3138,13 +3138,23 @@ function botSlotBlocked(backend, model, account) {
 async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
   const settings = botRoutingSettings(bot);
   const candidates = botCandidates(settings);
-  if (bot.plain || candidates.length < 2) return undefined;
+  if (bot.plain) return undefined;
+  if (!candidates.length) return null;
   const primary = candidates[0];
   const parse = candidate => parseCandidate(candidate, { allowDefault: true });
   const pinned = candidates.includes(meta?.bot?.routingCandidate) ? meta.bot.routingCandidate : primary;
-  const endpointStates = await routingEndpoints(candidates.map(c => parse(c)?.endpoint).filter(Boolean));
-  const usage = routingUsage.snapshot();
   const original = parse(pinned);
+  const installed = original && getBackend(original.backend) && installation(original.backend).installed;
+  const single = candidates.length === 1;
+  if (single && original && !installed) return null;
+  if (single && original?.endpoint) {
+    // routingStates は一覧を読めない時も空になる。削除を確認できた時だけ止める。
+    const rows = await compatEndpoints.lookup(original.endpoint).catch(() => null);
+    return rows && !rows.some(row => row.id === original.endpoint && row.agent === original.backend)
+      ? { unavailable: t('accounts.deleted') } : undefined;
+  }
+  const endpointStates = single ? [] : await routingEndpoints(candidates.map(c => parse(c)?.endpoint).filter(Boolean));
+  const usage = routingUsage.snapshot();
   const checked = original && original.model == null && meta?.backend === original.backend && meta.model
     && (meta.claudeAccount ?? '') === (original.account ?? '') && (meta.compatEndpoint ?? '') === (original.endpoint ?? '')
     ? candidateId(original.backend, meta.model, original.account, original.endpoint) : pinned;
@@ -3152,11 +3162,12 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const expired = (b, a) => Boolean(loginExpired) && b === loginExpired.backend && (a ?? '') === (loginExpired.account ?? '');
   const blocked = (b, m, a) => (expired(b, a) ? { reason: 'login_expired' } : null) ?? botSlotBlocked(b, m, a ?? limitAccount(b, ''));
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
-  // 断られた記録は後回しにするだけ（候補からは外さない）。今の候補に記録が無く使えるならそのまま使う。
-  // 記録がある・使えない（ログイン切れを含む）・今回のターンが上限かログイン切れで断られたときは、候補を選び直す（全部に記録があれば段の順の先頭）
-  const hitLimit = !getBackend(original?.backend) || limited || !state.ok || Boolean(state.deferred);
-  if (!hitLimit) {
-    const keep = !!original && meta?.backend === original.backend;
+  // 使用量のログイン切れだけでは会話が失敗するとは限らない。1 件ならターン側の案内に任せる。
+  if (single) return ['disabled', 'not_installed', 'no_account', 'no_token'].includes(state.detail) ? null : undefined;
+  // 上限の記録があれば後回しにし、ログイン切れなら次を試す。
+  // 確認の例外だけで今の候補を変えない。明確に使えない時は null が返る。
+  if (installed && state.ok && !limited && !state.deferred && await confirmRoutingTarget(original, cwd).catch(() => true)) {
+    const keep = meta?.backend === original.backend;
     if (keep && pinned !== primary) {
       const mode = resolveBotRoutingMode(bot.mode, await modeSource(bot.backend), getBackend(meta.backend));
       if (!mode) throw new Error('The selected bot candidate no longer supports the approval mode');
@@ -3196,6 +3207,7 @@ async function pickBotCandidate(settings, { rejected, blocked, endpointStates, u
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
+      if (!installation(target.backend).installed) throw new Error('Candidate unavailable');
       const confirmed = await confirmRoutingTarget(target, cwd, { usePreferences: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;

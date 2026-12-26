@@ -315,7 +315,7 @@ export default async function (t) {
     for (const [uid, who] of readers) {
       const feedAt = await service.readPosition({ channelId, uid });
       const initial = await counts(uid);
-      t.ok(who + 'は読む前に最初の投稿と返信が未読でメンションが1件', initial.unread === 2 && initial.directUnread === 1 && initial.mentions === 1);
+      t.ok(who + 'は読む前に最初の投稿と返信で未読スレッド1件・メンション1件', initial.unread === 1 && initial.directUnread === 1 && initial.mentions === 1);
       await service.markRead({ channelId, threadId, uid, at: clock });
       const read = await counts(uid);
       t.ok(who + 'がボードでスレッドを読むと最初の投稿も既読になる', read.unread === 0 && read.directUnread === 0 && read.mentions === 0);

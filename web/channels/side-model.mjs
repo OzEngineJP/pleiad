@@ -18,14 +18,14 @@ export function withRowCounts(channels, rows) {
   const counts = new Map();
   for (const row of rows) {
     if (!rowUnread(row)) continue;
-    const count = counts.get(row.channelId) ?? { unread: 0, mentions: 0 };
-    count.unread++;
-    if (row.mentionAt > (row.readAt ?? 0)) count.mentions++;
+    const count = counts.get(row.channelId) ?? { unread: new Set(), mentions: new Set() };
+    count.unread.add(row.id);
+    if (row.mentionAt > (row.readAt ?? 0)) count.mentions.add(row.id);
     counts.set(row.channelId, count);
   }
   return channels.map((c) => {
     const count = counts.get(c.id);
-    return count ? { ...c, unread: (c.unread ?? 0) + count.unread, mentions: (c.mentions ?? 0) + count.mentions } : c;
+    return count ? { ...c, unread: (c.unread ?? 0) + count.unread.size, mentions: (c.mentions ?? 0) + count.mentions.size } : c;
   });
 }
 
