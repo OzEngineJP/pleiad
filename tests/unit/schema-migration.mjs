@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureDataSchema, ensureDataSchemaSync, openData, DATA_SCHEMA, MIN_SUPPORTED } from '../../core/data-schema.mjs';
+import { ensureDataSchema, ensureDataSchemaSync, openData, DATA_SCHEMA, FILES_SCHEMA, MIN_SUPPORTED } from '../../core/data-schema.mjs';
 import { pruneSchemaBackups } from '../../core/schema-migration.mjs';
 import { LOCK_DB_FILE } from '../../core/data-lock.mjs';
 import { dbPath, loadSqlite } from '../../core/db.mjs';
@@ -60,7 +60,7 @@ export default async function (t) {
       await ensureDataSchema(dir);
       await fs.writeFile(path.join(dir, 'data-schema.json'), `{"schema":${MIN_SUPPORTED.dataSchema}}\n`);
       const result = await ensureDataSchema(dir);
-      t.ok(`形式 ${MIN_SUPPORTED.dataSchema}（最低の対応版）は今の形式まで上がり、移行前の写しを残す`, !!result?.backup && (await schemaOf(dir)) === DATA_SCHEMA
+      t.ok(`形式 ${MIN_SUPPORTED.dataSchema}（最低の対応版）は、正本を作り変える手前まで上がり、移行前の写しを残す`, !!result?.backup && (await schemaOf(dir)) === FILES_SCHEMA
         && (await fs.readdir(dir)).some(n => n.startsWith('backup-schema6-')), JSON.stringify(result));
       t.ok('上がった後の起動は何もしない', (await ensureDataSchema(dir)) === null);
     }
@@ -72,7 +72,7 @@ export default async function (t) {
       await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":8}\n');
       await fs.mkdir(path.join(dir, 'conversations'));
       await fs.writeFile(path.join(dir, 'conversations', 'a.json'), '{"messages":[]}');
-      t.ok('形式 8 は番号だけを上げる（写しを作らない・会話のファイルに触らない）', (await ensureDataSchema(dir)) === null && (await schemaOf(dir)) === DATA_SCHEMA
+      t.ok('形式 8 は番号だけを上げる（写しを作らない・会話のファイルに触らない）', (await ensureDataSchema(dir)) === null && (await schemaOf(dir)) === FILES_SCHEMA
         && !(await names(dir)).includes('backup') && (await read(path.join(dir, 'conversations', 'a.json'))) === '{"messages":[]}', await names(dir));
       const bad = await tmp('conversation-files-bad-db');
       await fs.writeFile(path.join(bad, 'data-schema.json'), '{"schema":8}\n');
@@ -208,10 +208,10 @@ export default async function (t) {
       // 片付けの呼び出しは、この行を出す処理より前に済んでいる
       await boot(/MCP gate opened/);
       const first = await backups();
-      t.ok('変換が走った起動では、古い控えを消さない', first.length === 3 && olds.every(n => first.includes(n)) && (await schemaOf(dir)) === DATA_SCHEMA, first.join());
+      t.ok('変換が走った起動では、古い控えを消さない', first.length === 4 && olds.every(n => first.includes(n)) && (await schemaOf(dir)) === DATA_SCHEMA, first.join());
       await boot(/古い更新前の控えを消した/);
       const second = await backups();
-      t.ok('次の起動で、最新の控え（直前の変換の前の写し）だけを残して消す', second.length === 1 && second[0] === first.at(-1) && second[0].startsWith('backup-schema7-'), second.join());
+      t.ok('次の起動で、最新の控え（直前の変換の前の写し）だけを残して消す', second.length === 1 && first.includes(second[0]) && second[0].startsWith(`backup-schema${FILES_SCHEMA}-`), second.join());
     }
 
     // 同じプロセスで変換した置き場は、呼んでも消さない

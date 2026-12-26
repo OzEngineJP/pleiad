@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
+import { ensureDataSchemaSync, FILES_SCHEMA } from '../../core/data-schema.mjs';
 import { createDb, dbPath, memoryStateTable, openRaw, personReadTable, sessionTable, threadTable, todoTable, wakeTable, brainTable } from '../../core/db.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 import { createChannelStore, foldLines } from '../../core/channels/store.mjs';
@@ -118,7 +118,7 @@ export default async function (t) {
     {
       const posts = await postsOf(dir);
       const at = Object.fromEntries(posts.map((p) => [p.id, p.threadId]));
-      t.ok('形式は今の番号になる', (await schemaOf(dir)) === DATA_SCHEMA && result.counts.dms === 1 && result.counts.conversations === 2);
+      t.ok('形式は今の番号になる', (await schemaOf(dir)) === FILES_SCHEMA && result.counts.dms === 1 && result.counts.conversations === 2);
       t.ok('投稿の記録は書き直さず、末尾に 1 行だけ足す', (await read(dir)).startsWith(before.raw) && (await read(dir)).slice(before.raw.length).trim().split('\n').length === 1);
       t.ok('投稿の数と中身（本文・添付・リアクション・編集・状態）は、スレッドと宛先のほか 1 つも変わらない',
         posts.length === before.posts.size && posts.every((p) => isDeepStrictEqual(without(p), without(before.posts.get(p.id)))));
@@ -200,7 +200,7 @@ export default async function (t) {
     // ================================================================ 端の場面
     {
       const empty = await seed(root, 'empty', { sessions: {}, dmSessionId: null });
-      t.ok('空の DM: スレッドも控えも作らず、番号だけ', ensureDataSchemaSync(empty) === null && !(await read(empty)) && !Object.keys(threadsOf(empty)).length && !(await backupsOf(empty)).length && (await schemaOf(empty)) === DATA_SCHEMA);
+      t.ok('空の DM: スレッドも控えも作らず、番号だけ', ensureDataSchemaSync(empty) === null && !(await read(empty)) && !Object.keys(threadsOf(empty)).length && !(await backupsOf(empty)).length && (await schemaOf(empty)) === FILES_SCHEMA);
 
       const silent = await seed(root, 'silent');
       ensureDataSchemaSync(silent);

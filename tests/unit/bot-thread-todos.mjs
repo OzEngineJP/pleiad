@@ -13,7 +13,7 @@ import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { parseBeat } from '../../core/brain/answer.mjs';
 import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
-import { ensureDataSchemaSync, DATA_SCHEMA, openData } from '../../core/data-schema.mjs';
+import { ensureDataSchemaSync, FILES_SCHEMA, openData } from '../../core/data-schema.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 
 export const name = 'bot-thread-todos';
@@ -288,7 +288,7 @@ export default async function (t) {
       const d = await seed('migrate-ok');
       const before = await readTodos(d);
       const result = ensureDataSchemaSync(d);
-      t.ok('形式 6 の置き場を現行形式へ移す（番号が上がる）', await schemaOf(d) === DATA_SCHEMA, String(await schemaOf(d)));
+      t.ok('形式 6 の置き場を現行形式へ移す（番号が上がる）', await schemaOf(d) === FILES_SCHEMA, String(await schemaOf(d)));
       t.ok('移す前の DB と番号の写しを backup-schema6-* に残す', /backup-schema6-/.test(result?.backup ?? '') && await schemaOf(result.backup) === 6,
         String(result?.backup ?? null));
       const after = await readTodos(d);
@@ -330,7 +330,7 @@ export default async function (t) {
         !!error && await schemaOf(failed) === 6 && failedRows.thread.length === 0 && failedRows.all === before.all,
         `${await schemaOf(failed)} / ${failedRows.thread.length} / ${failedRows.all}`);
       ensureDataSchemaSync(failed);
-      t.ok('原因が無くなれば移し直せる', await schemaOf(failed) === DATA_SCHEMA && (await readTodos(failed)).thread.length === 3);
+      t.ok('原因が無くなれば移し直せる', await schemaOf(failed) === FILES_SCHEMA && (await readTodos(failed)).thread.length === 3);
     }
 
     // ================================================================ agent（sessionId を省いたとき）も同じ変換

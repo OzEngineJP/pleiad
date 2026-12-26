@@ -15,7 +15,7 @@ const VERSION = 1;
  * @property {string|null} at        今の保存先。null は、まだ選んでいない（ログインの画面を出す）
  * @property {string|null} asking    答えるまで代わりに開いている、この PC の持ち主のいないデータ
  * @property {string[]} answered     もう聞かないこと（'plus'・'server'・'restore:<保存先>'）
- * @property {'plus'|'server'|null} split
+ * @property {'plus'|'server'|'check'|null} split  データが分かれている時の、まとめる先。'check' は、前の版から上げた後、まだ調べていない
  * @property {{ hold: string, whole: boolean }|null} previous
  * @property {string[]} dismissed
  * @property {Record<string, object>} seen  つながらない間に出す、最後に読めた件数

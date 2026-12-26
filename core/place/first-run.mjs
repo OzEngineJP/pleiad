@@ -64,20 +64,25 @@ async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
   return found;
 }
 
+const schemaOf = dataDir => JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8')).schema;
+
+/** 前のファイルが残っているか、保存先を覚えるファイルがまだ無い。どちらでもなければ firstRun は要らない */
+export const needsFirstRun = dataDir => schemaOf(dataDir) < PLACE_SCHEMA || !fs.existsSync(path.join(dataDir, 'data-place.json'));
+
 /**
  * @param {object} o
  * @param {string} o.dataDir
  * @param {string} o.hostId
  * @param {object} o.prefs 今の設定。bot ごとになる前の、記憶の自動整理の設定を読む
  * @param {string|null} o.ownerUid ホストの持ち主。チームのチャンネルの見える人に入る。ログアウト中は null
- * @param {{ user: string|null, split: 'plus'|'server'|null }} o.first 最初の持ち主（ログイン中の人）と、まとめる先
+ * @param {string|null} o.user 最初の持ち主（ログイン中の人）
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore
  * @returns {Promise<{ backup: string, written: number }|null>} 作り変えた時だけ
  */
-export async function firstRun({ dataDir, hostId, prefs, ownerUid, first, openStore, now = () => new Date() }) {
-  const { schema } = JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8'));
+export async function firstRun({ dataDir, hostId, prefs, ownerUid, user, openStore, now = () => new Date() }) {
+  const schema = schemaOf(dataDir);
   if (schema >= PLACE_SCHEMA) {
-    createLedger(dataDir, first);
+    createLedger(dataDir, { user });
     return null;
   }
   const file = path.join(dataDir, 'place.db');
@@ -99,7 +104,7 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, first, openSt
       written += size;
     }
   } finally { store.close(); }
-  createLedger(dataDir, { ...first, teams: [...old.keys()].filter(isOrg) });
+  createLedger(dataDir, { user, split: 'check', teams: [...old.keys()].filter(isOrg) });
 
   const { db, release } = openData(dataDir);
   let backup;

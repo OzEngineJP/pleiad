@@ -172,7 +172,7 @@ import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRem
 import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
-import { createPlusSession } from './plus/session.mjs';
+import { createPlusSession, savedUid } from './plus/session.mjs';
 import { createPlusReachWatch } from './plus/reach-watch.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createPlusProfile } from './plus/profile.mjs';
@@ -212,6 +212,7 @@ import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
 import { createBotTodos } from './place/kinds/todo.mjs';
+import { firstRun, needsFirstRun } from './place/first-run.mjs';
 import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
 import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
@@ -497,9 +498,6 @@ if (EARLY_LISTEN && !portTaken) portDeadline = Date.now() + PORT_WAIT_MS;
 const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
-// bot・チャンネル・記憶などの正本（core/place/）。使う側を組み立てる前に、PC の中の分を読み終える
-const places = await openPlaces({ dataDir: store.dataDir, onError: code => console.error(`  place: ${code}`) });
-bootStage('place');
 if (!EARLY_LISTEN) beginListen(PORT_WAIT_MS);   // main が起こしたのでなければ、鍵とスキーマの後に待ち受ける（上の「早い待ち受け」）
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
 // 設定の範囲（アカウント・この PC・フォルダー）の層を 1 回だけ作り（印で 1 回きり）、起動のたびに前の版が頂だけを書いた差分を
@@ -1381,7 +1379,7 @@ const taskLinks = createTaskLinkHandler({
     : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
 });
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
-  providePlace: places.provide,
+  providePlace: (target, place) => places.provide(target, place),
   taskLink: taskLinks.handle,
   // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
   actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
@@ -1494,6 +1492,19 @@ const ownStableHostId = (() => {
 const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 // 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）
 const placeHostId = (await remote.store.peekIdentity().catch(() => null))?.hostId ?? ownStableHostId;
+// bot・チャンネル・記憶などの正本（core/place/）。前の版のファイルからの作り変えと、PC の中の分の読み込みを、使う側を組み立てる前に終える。
+// 作り変えに失敗したら起動を止める。番号は上がらず前のファイルも残るので、次の起動が最初からやり直す
+const { openItemStore } = await import('../relay/items/sqlite.mjs');   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
+const openStore = file => openItemStore({ file });
+if (needsFirstRun(store.dataDir)) {
+  const user = cloudRuntime.tenantId ? null : await savedUid(plusSecrets);
+  const converted = await retryTransient(async () => firstRun({ dataDir: store.dataDir, hostId: placeHostId, prefs: await store.getPrefs(),
+    ownerUid: user ?? cloudRuntime.uid ?? null, user, openStore }))
+    .catch(error => { throw new Error(t('data.migrationFailed', { reason: String(error?.message ?? error) }), { cause: error }); });
+  if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
+}
+const places = await openPlaces({ dataDir: store.dataDir, onError: code => console.error(`  place: ${code}`) });
+bootStage('place');
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ

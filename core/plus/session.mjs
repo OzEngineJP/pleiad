@@ -14,6 +14,8 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 export { PlusError };
 
 const STORE_KEY = 'plus:session';
+/** 保管してあるログインの uid。ログインしていない・今は読めないなら null */
+export const savedUid = async secrets => (await secrets.get(STORE_KEY).catch(() => null))?.uid ?? null;
 const GRANT_ERRORS = ['TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN'];
 const b64url = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 

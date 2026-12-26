@@ -17,7 +17,11 @@ import { migrateSchema9To10 } from './dm-threads-migration.mjs';
 //    （core/viz-bundle.mjs）が参照を見つけられずに消すので、起動を拒否する。DB は変えないので番号だけを書き、写しは作らない（平文のファイルも読める）。
 // 10: bot との DM を、チャンネルと同じ「投稿ごとにスレッド」にする（core/dm-threads-migration.mjs）。旧版は DM の会話を bots.json の dmSessionId で引き、
 //    スレッドの外で続けるので、起動を拒否する。
-export const DATA_SCHEMA = 10;
+// 11: bot・チャンネル・見出し・記憶・ルーティン・bot の ToDo の正本を place.db に置く。10 からの作り変えは、ログイン中の人とホストの番号が要るので、
+//    ここではなくサーバーの起動（core/place/first-run.mjs）がする。旧版は前のファイルを読み書きするので、起動を拒否する。
+export const DATA_SCHEMA = 11;
+/** ここの移行で上がる所まで。残りはサーバーの起動が上げる */
+export const FILES_SCHEMA = 10;
 
 /**
  * 最低の対応版（宣言はここ 1 か所）。version の版が書いたデータ置き場（形式番号が dataSchema）から上がれる。
@@ -126,9 +130,9 @@ export function ensureDataSchemaSync(directory, options = {}) {
   if (schema !== undefined && schema > DATA_SCHEMA) throw new Error(t('data.schemaMismatch'));
   // 最低の対応版より前の形式（1 以下を含む）は移行せず止める。形式番号が無くても、形式 1 の JSON が残っていれば同じ
   if (schema !== undefined ? schema < MIN_SUPPORTED.dataSchema : legacyFiles(directory).length) throw new Error(t('data.schemaTooOld', { version: MIN_SUPPORTED.version }));
-  if (schema === DATA_SCHEMA) return verifyCurrent(directory);
+  if (schema >= FILES_SCHEMA) return verifyCurrent(directory);
 
-  // 形式番号が無い置き場（新しい置き場）は作る。MIN_SUPPORTED.dataSchema 以上で現行より古い置き場は、現行まで移す
+  // 形式番号が無い置き場（新しい置き場）は、作り変える物が無いので今の形式で作る。MIN_SUPPORTED.dataSchema 以上の古い置き場は、FILES_SCHEMA まで移す
   const unlock = acquireDataLock(directory);
   try {
     if (schema === undefined) { createFresh(directory); return null; }

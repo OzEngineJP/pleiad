@@ -12,7 +12,7 @@ import { createTodos } from '../../core/todos.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
-import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
+import { ensureDataSchemaSync, FILES_SCHEMA } from '../../core/data-schema.mjs';
 
 export const name = 'routine-thread-parity';
 export const title = 'ルーティンのスレッドの会話は普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8';
@@ -195,7 +195,7 @@ export default async function (t) {
       const result = ensureDataSchemaSync(d);
       const got = await read(d);
       t.ok('形式 7 の置き場を現行形式へ移す。移す前の写しを backup-schema7-* に残す',
-        await schemaOf(d) === DATA_SCHEMA && /backup-schema7-/.test(result?.backup ?? '') && await schemaOf(result.backup) === 7, String(result?.backup));
+        await schemaOf(d) === FILES_SCHEMA && /backup-schema7-/.test(result?.backup ?? '') && await schemaOf(result.backup) === 7, String(result?.backup));
       t.ok('ルーティンのスレッドの会話ごとの ToDo が、同じスレッドの持ち主へ移る（既にある項目の後ろに続く。行の id はそのまま・件数は変わらない）',
         JSON.stringify(got.thread) === JSON.stringify([['todo_th_a', 1], ['todo_rt_a', 2], ['todo_rt_b', 3]]) && got.rt === 0 && got.all === 5, JSON.stringify(got));
       t.ok('試しの実行（スレッドの無い）・DM の ToDo は会話ごとのまま', got.dry === 1 && got.dm === 1);
@@ -211,7 +211,7 @@ export default async function (t) {
       t.ok('移行の途中で失敗したら番号は 7 のまま・行の持ち主も変えない',
         Boolean(error) && await schemaOf(failed) === 7 && failedRows.rt === 2 && failedRows.thread.length === 1, JSON.stringify(failedRows));
       ensureDataSchemaSync(failed);
-      t.ok('原因が無くなれば移し直せる', await schemaOf(failed) === DATA_SCHEMA && (await read(failed)).thread.length === 3);
+      t.ok('原因が無くなれば移し直せる', await schemaOf(failed) === FILES_SCHEMA && (await read(failed)).thread.length === 3);
     }
   } finally {
     for (const todos of opened) { try { todos.close?.(); } catch { /* 片付け */ } }
