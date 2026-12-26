@@ -1,7 +1,7 @@
 // bot の定義の保存と操作（S2）。core/ops/bots.mjs の handler は `ctx.bots` としてこれを呼ぶ。
 // 形の正本は core/channels/types.mjs の Bot。bot の会話を作る部分・人格の文・フォルダーの渡し方は core/bots/sessions.mjs。
 //
-// createBotService({ dataDir, places, hostId, channels, host, emit, now }) → BotService
+// createBotService({ dataDir, places, hostId, isThisHost, channels, host, emit, now }) → BotService
 //   dataDir … <data>（このホストに残す物の置き場）
 //   places  … 中継側の正本の写し（bot の定義と、ホストごとの動かし方）。hostId はこのホストの id。返す Bot は「このホストから見た bot」（store.mjs）
 //   channels … ChannelService（bot を作ると DM のチャンネルを作る。createDm({ bot })。まだ無い・失敗なら dmChannelId は空のままで、
@@ -77,8 +77,8 @@ const invalid = (detail) => new BotError('INVALID', detail, { detail });
 /** モードの強さの順（範囲 → 自律）。backend を変えたとき、承認モードが強くなるかの判定に使う */
 const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
-export function createBotService({ dataDir = '', places, hostId, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
-  const store = createBotStore({ dataDir, places, hostId, people: host?.accountPeople, readOnly, readFile });
+export function createBotService({ dataDir = '', places, hostId, isThisHost, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
+  const store = createBotStore({ dataDir, places, hostId, isThisHost, people: host?.accountPeople, readOnly, readFile });
   const refuseWrite = () => { if (readOnly) throw new Error('bot service is read-only'); };
   const sessions = host ? createBotSessions({ host, now }) : null;
   const locks = new Map();          // 同じ bot への DM の作成を重ねない
@@ -327,7 +327,6 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
     async start() {
       if (!await service.load()) return;
       if (readOnly) return;
-      await store.rehost().catch((e) => log('could not move the settings to the new host id yet:', String(e?.code ?? e?.message ?? e)));
       for (const bot of store.list()) {
         if (bot.plain) continue;
         if (!bot.usualHostId) apply(bot.id);

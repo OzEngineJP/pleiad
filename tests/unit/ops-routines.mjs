@@ -47,7 +47,7 @@ export default async function (t) {
     const dm = await channels.createDm({ bot: botList[0] });
     const host = { currentLocale: () => 'ja', getBackend: () => ({ modes: () => MODES }), modeSource: async () => ({ modes: () => MODES }), store: { get: async () => ({}), setMode: async () => {} }, runtime: { turns: new Map() }, runTurn: async () => 'ok', abortSessions: async () => {} };
     const never = { now: () => Date.UTC(2026, 9, 5, 1, 0, 30), setTimer: () => ({}), clearTimer: () => {} };
-    const service = createRoutineService({ dataDir: dir, places, hostId: 'h1', channels, bots, dispatch: { wake: async () => {} }, host, emit: () => {}, clock: never });
+    const service = createRoutineService({ dataDir: dir, places, hostId: () => 'h1', channels, bots, dispatch: { wake: async () => {} }, host, emit: () => {}, clock: never });
     places.onChange((_workspaceId, marks) => service.placeChanged(marks));
     await service.start();
     const approvals = [];

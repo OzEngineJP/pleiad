@@ -178,7 +178,7 @@ export default async function (t) {
         store: { getAll: async () => metas, get: async (id) => metas[id] ?? {}, setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {} },
       };
       const places = await testPlaces();
-      const svc = createBotService({ dataDir: scratch, places, hostId: 'h1', host, channels: { createDm: places.createDm } });
+      const svc = createBotService({ dataDir: scratch, places, hostId: () => 'h1', host, channels: { createDm: places.createDm } });
       await svc.start();
       const made = await svc.create({ name: 'Manager', backend: 'fake' }, { kind: 'human' });
       metas.th = { bot: { botId: made.id, channelId: 'c_1', threadId: 'p_1', kind: 'thread' } };

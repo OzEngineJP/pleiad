@@ -8,7 +8,7 @@
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）
 //     sessionReplaced(oldSessionId, newSessionId)（bot の会話が新しい会話で置き換えられたとき。置き換えを待っている知らせの配り先を見直す合図。省略可）
 //     getBackend(id), listBackends(), resolveModel, resolveEffort, agentLocaleFor(sessionId), agentT, currentLocale(),
-//     hostId（正本の中で、このホストを指す id）,
+//     hostId()・isThisHost(id)・onHostIdChange(listener)（正本の中で、このホストを指す id。動いている間に変わる。core/place/this-host.mjs）,
 //     accountPeople(backendId)（このホストのアカウントと持ち主 [{ account, org?, email? }]。同期。別の PC で選んだアカウントを、同じ人のこの PC の登録に当てる）、
 //     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う）、
 //     endpointHas(backendId, id)（そのエージェントに登録した互換の接続先か。bots.setAccount の検査）・endpointRow(id)（一覧の行。キー無し。段の確かめ）・
@@ -66,7 +66,7 @@ import { OpError } from './ops/registry.mjs';
 import { agentT } from './i18n.mjs';
 
 export function createBotHost(deps) {
-  const { store, dataDir, emitGlobal, places, hostId } = deps;
+  const { store, dataDir, emitGlobal, places, hostId, isThisHost } = deps;
   let nextActions;
   const emit = (event) => {
     nextActions?.observe(event);
@@ -182,7 +182,7 @@ export function createBotHost(deps) {
     return true;
   };
   // ---- bots（S2）
-  const bots = createBotService({ dataDir, places, hostId, channels, host, emit });
+  const bots = createBotService({ dataDir, places, hostId, isThisHost, channels, host, emit });
   const suggestionsEnabled = async () => await enablement.allowed() && (await store.getPrefs()).composerSuggestions !== false;
   nextActions = createBotNextActions({
     snapshot: (scope) => channels.nextActionContext(scope).catch(() => null),
@@ -200,7 +200,7 @@ export function createBotHost(deps) {
     if (await dispatch.deletionBlocked(botId)) throw new OpError('CANNOT_DELETE', agentT(deps.currentLocale?.() ?? 'ja', 'server:session.deleteQueued'));
   };
   // ---- routines（R1）
-  const routines = createRoutineService({ dataDir, places, hostId, channels, bots, dispatch, host, emit, clock: routinesClock });
+  const routines = createRoutineService({ dataDir, places, hostId, isThisHost, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
   const learner = createMemoryLearner({ dataDir, channels, bots, memory, brain, host, clock: routinesClock });
   // ---- 心拍（bot ごとの設定で未設定なら ON。PLEIAD_PULSE_FLOOR_MS・PLEIAD_PULSE_TICK_MS・PLEIAD_PULSE_EVERY_MS は開発中の確かめ用で、間隔の下限・確かめる間隔・既定の間隔を縮める。docs/dev-verification.md）
@@ -225,6 +225,8 @@ export function createBotHost(deps) {
     await host.botRemoved(botId);
   };
   places.onChange((workspaceId, marks) => { bots.placeChanged(workspaceId, marks); routines.placeChanged(marks); });
+  // このホストを指す id が変わると、メインのホストか・動かすルーティンはどれかが、どの物でも変わりうる
+  deps.onHostIdChange?.(() => { bots.placeChanged(null, null); routines.placeChanged(null); });
 
   const services = [channels, bots, memory, dispatch, routines, webhook, learner, pulse, wakes];
   // つなぎ目は、bot の側の失敗でターン・承認・起動を巻き込まない

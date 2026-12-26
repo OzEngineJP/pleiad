@@ -24,8 +24,8 @@ export default async function (t) {
   const cloudDir = path.join(dir, 'cloud');
   await fs.mkdir(cloudDir);
   await seedPlaces(cloudDir, async ({ places, hostId }) => {
-    await createBotStore({ dataDir: cloudDir, places, hostId }).put(normalizeBot({ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }));
-    await createRoutineStore({ dataDir: cloudDir, places, hostId }).put(normalizeRoutine({ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
+    await createBotStore({ dataDir: cloudDir, places, hostId: () => hostId }).put(normalizeBot({ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }));
+    await createRoutineStore({ dataDir: cloudDir, places, hostId: () => hostId }).put(normalizeRoutine({ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
       prompt: 'echo:unexpected', trigger: { kind: 'daily', at: '09:00' }, paused: true }), null);
   });
   const pc = await startServer({ dataDir: path.join(dir, 'pc'), env: { PLEIAD_BACKENDS: 'fake' } });

@@ -23,7 +23,7 @@ export default async function (t) {
     const events = [];
     const places = await testPlaces();
     const sessions = { s1: { bot: { botId: 'b_x', kind: 'thread' } }, s2: {} };
-    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, places, hostId: 'h1', emitGlobal: (e) => events.push(e) });
+    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, places, hostId: () => 'h1', emitGlobal: (e) => events.push(e) });
     hosts.push(host);
 
     // ---- 空のつなぎ目: 何も返さず・何も出さない
@@ -51,7 +51,7 @@ export default async function (t) {
       const routine = { name: 'r', botId: 'b_1', channelId: 'c_1', hostId: 'h1', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: '', approvalTimeoutMin: 5, notify: 'all', paused: true, createdBy: { kind: 'human' }, createdAt: 1 };
       for (const place of [other, there]) { await place.channel('c_1'); await place.put('routine', 'r_1', routine); }
       const cleaning = Promise.withResolvers();
-      const switching = createBotHost({ store: { get: async () => ({}), getAll: async () => ({}), getPrefs: async () => ({}) }, dataDir: path.join(dir, 'switching'), places: here, hostId: 'h1', emitGlobal: () => {},
+      const switching = createBotHost({ store: { get: async () => ({}), getAll: async () => ({}), getPrefs: async () => ({}) }, dataDir: path.join(dir, 'switching'), places: here, hostId: () => 'h1', emitGlobal: () => {},
         deleteChannelSessions: async () => { await here.of(null).switchTo('next', next); cleaning.resolve(); } });
       hosts.push(switching);
       await switching.start();
@@ -63,7 +63,7 @@ export default async function (t) {
     }
 
     // ---- つなぎ目は bot の側の失敗でターンを巻き込まない
-    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, places, hostId: 'h1', emitGlobal: () => {} });
+    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, places, hostId: () => 'h1', emitGlobal: () => {} });
     hosts.push(broken);
     t.ok('botOfSession は store が落ちても null', (await broken.opsDeps().botOfSession('s1')) === null);
 

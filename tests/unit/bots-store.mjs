@@ -19,7 +19,7 @@ export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bots-store-'));
   try {
     const place = memoryStore();
-    const open = async (dataDir, options = {}) => createBotStore({ dataDir, places: await testPlaces({ store: place, ...options }), hostId: 'h1' });
+    const open = async (dataDir, options = {}) => createBotStore({ dataDir, places: await testPlaces({ store: place, ...options }), hostId: () => 'h1' });
     const fresh = (dataDir) => open(dataDir, { store: memoryStore() });
     const store = await open(dir);
     await store.load();
@@ -98,7 +98,7 @@ export default async function (t) {
     const unreadable = path.join(dir, 'unreadable');
     await fs.mkdir(path.join(unreadable, 'bots.host.json'), { recursive: true });
     const { createBotService } = await import('../../core/bots/service.mjs');
-    const svc = createBotService({ dataDir: unreadable, places: await testPlaces(), hostId: 'h1' });
+    const svc = createBotService({ dataDir: unreadable, places: await testPlaces(), hostId: () => 'h1' });
     await svc.start();
     t.ok('S-7: bots サービスは起動で読めなくても落ちず、problem を出し、作成を断る', svc.problem?.code === 'BOTS_UNREADABLE'
       && await svc.create({ name: 'Owl', backend: 'fake' }).then(() => false, (e) => e.code === 'BOTS_UNREADABLE') && (await fs.stat(path.join(unreadable, 'bots.host.json'))).isDirectory());

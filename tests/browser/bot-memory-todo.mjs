@@ -37,7 +37,7 @@ try {
   const now = Date.parse('2026-12-03T12:08:00+09:00');
   await setClock(now);
   const { id: botId } = await seedPlaces(dataDir, async ({ places, hostId }) => {
-    const bots = createBotService({ dataDir, places, hostId });
+    const bots = createBotService({ dataDir, places, hostId: () => hostId });
     await bots.start();
     return bots.create({ name: botName, backend: 'fake' });
   });
