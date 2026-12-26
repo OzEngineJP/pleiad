@@ -178,7 +178,7 @@ function shellBridge(send) {
   return {
     passed, lines,
     rows: {
-      stores: async () => [{ key: 'k' }],
+      stores: async () => [{ key: 'k', plus: true }],
       post: async (key, route, body) => {
         const response = await send(route, { method: 'POST', body }).catch(() => null);
         const reply = response ? { status: response.status, body: await response.text() } : { status: 0, body: '' };
@@ -217,6 +217,7 @@ async function checkMobile(t, dir) {
     const bridge = shellBridge((route, init) => fetch(`http://127.0.0.1:${port}${route}`, { ...init,
       headers: { authorization: `Bearer ${a.token}`, 'x-pleiad-host': a.hostId, 'x-pleiad-device': a.deviceId } }));
     const [reader] = await storedRows({ mobile: bridge });
+    t.ok('アプリの保存先も、Plus かどうかを読み元に付ける', reader.plus === true);
     const put = id => fetch(`http://127.0.0.1:${port}/v1/rows/put`, { method: 'POST', body: JSON.stringify({ rows: [sampleRow(id)] }), headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': hostA } });
     await put('first');
     const list = await reader.list({ limit: 40 });
