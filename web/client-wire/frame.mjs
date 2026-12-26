@@ -14,7 +14,7 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { currentPagesWorkspace, mountPlusEntrance, mountPcAppHandoffView, mountStorageBanner, readLinkedAttachment, readLinkedPage, refreshWorkspaces, registerPlusBrowserSettings,
+import { mountPlusEntrance, mountPcAppHandoffView, mountStorageBanner, readLinkedAttachment, readLinkedPage, readPageTarget, refreshWorkspaces, registerPlusBrowserSettings,
   registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
@@ -26,7 +26,7 @@ import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
 import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
-import { currentWorkspaceId } from '../current-workspace.mjs';
+import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
@@ -88,8 +88,9 @@ export function wireFrame() {
   app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
   // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）
   const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull();
-  // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む
-  const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, place: 'pc', action }, hostId: at.hostId });
+  // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む。
+  // その PC の個人のページ（workspaceId: 'personal'）を、どこから読むかはその PC が決める。チームの会話からは読めない
+  const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, workspaceId: 'personal', action }, hostId: at.hostId });
   // 組織のリンクに載せる持ち主のホストの実 ID（手元のホストは ownHostId。ほかのホストを見ている間はそのホストの id）
   const linkHost = (target) => {
     return (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull();
@@ -114,7 +115,8 @@ export function wireFrame() {
     },
     hostName: (hostId) => app.state?.work?.remoteHosts?.[hostId]?.name
       ?? (app.plusHost?.status?.hosts ?? []).find((h) => h?.id === hostId)?.name ?? null,
-    pagesWorkspace: async () => plusWorkspace ?? await currentPagesWorkspace(),
+    pageTarget: (workspaceId) => readPageTarget(workspaceId, plusWorkspace),
+    enterPersonal: () => enterWorkspace(null),
     openPage: (pageId, blockId) => { void app.frame?.navigate({ area: 'pages', path: blockId ? [pageId, blockId] : [pageId] })?.catch(console.error); },
     openRoute: (route) => { void app.frame?.navigate(route)?.catch(console.error); },
     viewAddress: ({ uuid, postId }) => {

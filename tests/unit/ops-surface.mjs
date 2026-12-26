@@ -382,6 +382,7 @@ export default async function (t) {
     prepareScreen: async () => ({}),
     runScreen: async () => ({ pages: [], ...secret }),
     prepare: async () => ({ ticket: MARKER }),
+    read: async (sessionId, op, input) => deps.workspace.execute(op, input),
     execute: async (op, input) => ({
       search: { pages: [], more: false },
       readPage: { pageId: input.pageId, title: 'Page', version: '1:0', markdown: '', blocks: [] },

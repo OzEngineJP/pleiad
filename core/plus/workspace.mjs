@@ -8,6 +8,7 @@ import { createPlusWorkspacePages, listWorkspaceTenants, relayErrorOf } from './
 import { workspaceItem } from './workspace-operations.mjs';
 import { isPersonalKind } from '../../web/workspace-key.mjs';
 import { localAgent, localScreen, PLUS_ONLY_SCREEN } from '../workspace-data/agent.mjs';
+import { readMoved } from '../workspace-data/moved.mjs';
 import { isKnownBlock } from '../workspace-data/document.mjs';
 import { writeMarkdown } from '../workspace-data/markdown.mjs';
 import { REUSED } from '../workspace-data/move.mjs';
@@ -50,8 +51,9 @@ function pcUserName() {
  * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
+ * movedPageIds — id => the ids a personal page from before a move has now (core/place/move.mjs). Reads by the old id follow them
  */
-export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, placeStatus, ownPages, onPlusWrite, fileAccess, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, placeStatus, ownPages, onPlusWrite, fileAccess, movedPageIds, clock = () => new Date() }) {
   const relays = new Map();
 
   async function request(path, body, expectedUid, headers) {
@@ -312,9 +314,15 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
         const created = await one(operation, input);
         return created?.page ? { ...created, page: withLink(created.page, grant) } : created;
       }
-      if (operation === 'getPage') return withLink(await one(operation, input), grant);
-      const result = await one(operation, input);
+      const result = await readMoved(operation, input, args => one(operation, args), grant.personal ? movedPageIds : null);
+      if (operation === 'getPage') return withLink(result, grant);
       return LISTS.has(operation) ? tagged(result, grant.place) : result;
+    },
+    // A read by an id from before a move. The Plus grant is bound to the id, so each try takes its own
+    async read(sessionId, op, input, selectedWorkspace, place) {
+      const { personal } = await route(sessionId, selectedWorkspace, place);
+      return readMoved(op, input, async args => this.execute(op, args, await this.prepare(sessionId, op, args, selectedWorkspace, place)),
+        personal ? movedPageIds : null);
     },
     async prepare(sessionId, op, input, selectedWorkspace, place) {
       const location = await route(sessionId, selectedWorkspace, place);

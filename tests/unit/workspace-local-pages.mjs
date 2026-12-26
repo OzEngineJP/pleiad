@@ -194,9 +194,41 @@ async function signedInTests(t, dir, { page }) {
     assert.equal((await create()).code, 'WORKSPACE_UNAVAILABLE');
   }
   t.ok('保存先が不明・切断中のときはどこにも書かない', !calls.length && titled(dir, 'あとで').length === 1);
+
+  // 会話の中のページのリンクのカードは、ほかの PC には保存先を言わず、その PC の個人のページとして聞く（web/client-wire/frame.mjs）
+  current = { kind: 'server', link: 'ok' };
+  const server = { run: async operation => ({ from: 'server', operation }) };
+  const asked = of => createWorkspaceOperations({ session, workspaceOf: async () => of, placeStatus: async () => ({ current }),
+    local: () => openWorkspaceStore(dir), ownPages: () => server });
+  const host = asked('personal'), action = { operation: 'getPage', id: page.id };
+  const read = await host.runScreen('getPage', { id: page.id }, await host.prepareScreen('own', 'personal', undefined, action));
+  t.ok('保存先を言わない個人の読みは、そのホストの今の保存先へ行く', read.from === 'server');
+  await assert.rejects(asked(randomUUID()).prepareScreen('own', 'personal', undefined, action), code('WORKSPACE_FORBIDDEN'));
+  t.ok('チームの会話からは、個人のページを読めない', true);
 }
 
 /** The replies of Plus, read by the host's Plus client and relay */
+// 移行の前の id を AI が読むとき、Plus の許可（grant）は id ごとなので、許可から取り直す
+async function plusMovedTests(t, dir) {
+  const personalId = randomUUID(), before = randomUUID(), after = randomUUID(), sent = [];
+  const session = {
+    status: async () => ({ signedIn: true, uid: 'u1' }),
+    client: { request: async (method, url, { body } = {}) => {
+      if (url === '/v1/workspace-agent/grant') {
+        sent.push('grant ' + body.targetId);
+        if (body.targetId === before) throw new PlusError({ status: 404, code: 'not_found', message: 'Not found' });
+        return { tenantId: personalId, ticket: 't', expiresAt: Date.now() + 1000 };
+      }
+      if (url.endsWith('/workspace-agent/queryDatabase')) { sent.push('query ' + body.databaseId); return { properties: [], rows: [], nextOffset: null }; }
+      throw new Error(url);
+    } },
+  };
+  const workspace = createWorkspaceOperations({ session, dataDir: dir, workspaceOf: async () => 'personal',
+    placeStatus: () => ({ current: { kind: 'plus' } }), movedPageIds: id => (id === before ? [after] : []) });
+  const found = await registry.invoke(own, 'workspace.queryDatabase', { databaseId: before }, { workspace, modeOf: mode });
+  t.ok('Plus の AI の読みは、前の id が無ければ、今の id の許可を取り直して読む', found.ok !== false && sent.join(', ') === ['grant ' + before, 'grant ' + after, 'query ' + after].join(', '), JSON.stringify([found, sent]));
+}
+
 async function plusErrorTests(t) {
   const errors = await Promise.all([readOnlyError(), readOnlyRest(), reusedOnPlus(), changedOnPlus(), offline(), plusAnswer(notPlus)]);
   t.ok('Plus の本番の応答の形を、ホストの Plus の口と中継が読み分ける（読むだけ 2 つの形・使い回し・編集の重なり・つながらない・not_plus）',
@@ -331,6 +363,7 @@ export default async function (t) {
     const made = await signedOutTests(t, pc);
     await signedInTests(t, pc, made);
     await plusErrorTests(t);
+    await plusMovedTests(t, pc);
     await httpTests(t, dir('http-pc'));
     await voiceSweepTests(t, dir('voice-pc'), dir('voice-plus'), dir('voice-data'));
   } finally {

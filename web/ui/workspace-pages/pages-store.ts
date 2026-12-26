@@ -3,6 +3,7 @@ import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import type { WorkspaceClient } from './workspace-client';
+import { personalLocation, placeOfKind } from './page-location';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection, type TrashEntry,
   moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
@@ -17,6 +18,8 @@ type State = {
   /** Where the pages of the list are kept (place.status for personal workspaces). */
   keptOn?: KeptOn;
   docs: Record<string, PageDocument>; comments: Record<string, Comment[]>;
+  /** Ids from before a move, and the id the host answered them with: the screen goes there (index.tsx Document). */
+  moved: Record<string, string | undefined>;
   /** Pages in the trash whose deletion this screen knows. Kept while the deleted page stays open, until undo or purge. */
   trashed: Record<string, Deletion | undefined>;
   errors: Record<string, string | undefined>; pending: Record<string, number>;
@@ -55,7 +58,7 @@ export type PageLocation = () => Promise<{ current: { kind: KeptOn; id?: string 
 
 export function createPagesStore(base: WorkspaceClient, location?: PageLocation) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, trashed: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
+    pages: [], treeReady: false, docs: {}, moved: {}, comments: {}, trashed: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
   });
   // Bind all operations, including direct links, search and trash, to the same workspace.
   // A failed status read must never redirect a write to a different store.
@@ -67,10 +70,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       if (!current) throw new Error('Workspace unavailable');
       if (current.group !== 'personal') return 'plus';
     }
-    if (!location) throw new Error('Page location unavailable');
-    const { kind, link, id } = (await location()).current;
-    if (link && link !== 'ok') throw new Error('Page location unavailable');
-    if (kind !== 'this-pc' && kind !== 'plus' && kind !== 'server') throw new Error('Unknown page location');
+    const { kind, id } = await personalLocation(location);
     lastPlace = id ?? kind;
     return kind;
   }
@@ -110,7 +110,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   const client: WorkspaceClient = !base.places ? base : Object.assign(Object.create(base) as WorkspaceClient, {
     async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
       const kind = reads.has('location') ? await destination() : store.getState().keptOn ?? await destination();
-      return base.request<T>(operation, { ...input, place: kind === 'this-pc' ? 'pc' : kind }, options);
+      return base.request<T>(operation, { ...input, place: placeOfKind(kind) }, options);
     },
   });
   /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
@@ -176,6 +176,11 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     return readOnce(id, async () => {
       const input = { id, includeEmptyText: true };
       let doc = await client.request<PageDocument>('getPage', input);
+      // A link from before a move: the host answered with the page it is now. Nothing is kept or written under the old id
+      if (doc.id !== id) {
+        set(state => ({ moved: { ...state.moved, [id]: doc.id } }));
+        return doc;
+      }
       if (doc.blocks.some(block => !block.attrs?.blockId)) {
         await client.request('editBlocks', { id, ifRevision: doc.revision, edits: [{ type: 'ensureBlockIds' }] });
         doc = await client.request<PageDocument>('getPage', input);
@@ -216,7 +221,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
 
   async function showPage(id: string) {
     try {
-      await loadPage(id);
+      if ((await loadPage(id)).id !== id) return;
       await loadComments(id);
     } catch (error) {
       fail(id, error);

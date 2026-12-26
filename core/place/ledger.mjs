@@ -29,6 +29,7 @@ const VERSION = 1;
  * @property {Record<string, string>} [chats] 会話の作成時の組 → 現在の組。移行していない組は省く
  * @property {Record<string, number>} [chatJoined] 作成時の組ごとに、今の保存先へ移った時刻
  * @property {object|null} move              終わっていない移行（move.mjs）
+ * @property {{ source: string, dest: string, requestId: string }[]} [moves] ページを移した、済んだ移行（済んだ順）。前のリンクをたどる（move.mjs の movedPageIds）
  * @property {object[]} leftovers            やめた移行が行き先に残した物。つながった時に外す
  * @property {Record<string, Team>} teams    組織ごとの、この PC の中の物（team.mjs）
  */

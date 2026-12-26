@@ -13,7 +13,7 @@ export interface FrameSectionProps {
   /** 左の一覧の面（'chats' か 'channels'）。一覧の部品を面の間で共有するため、どちらの面かを渡す */
   face?: 'chats' | 'channels';
   /** target.hostId は、会話の行を開くとき持ち主のホストを決めて渡す（無ければ会話の持ち主の表で決まる） */
-  navigate: (path: readonly string[], target?: { hostId?: string }) => void;
+  navigate: (path: readonly string[], target?: { hostId?: string; replace?: boolean }) => void;
   closeList: () => void;
   listOpener?: ReactNode;
 }

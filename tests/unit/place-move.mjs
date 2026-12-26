@@ -18,6 +18,11 @@ import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
 import { createLedger } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
+import { Readable } from 'node:stream';
+import { registry } from '../../core/ops/index.mjs';
+import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
+import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -175,6 +180,7 @@ export default async function run(t) {
     await checkServer(t, { filled, world });
     await checkFailures(t, { filled });
     await checkPages(t, space);
+    await checkOldLinks(t, { space, filled, hostIn, world });
     await checkFirstRun(t, { space, hostIn, world });
   } finally {
     for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
@@ -695,6 +701,148 @@ async function checkPages(t, space) {
     t.ok('Plus へ書く途中のどこで切れても、入れた分だけを名指しして外せる', cases > 10 && !bad.length, `${cases} か所 ${bad.join(' / ')}`);
   } finally {
     for (const store of stores) store.close();
+    fake.close();
+    await cloud.close();
+  }
+}
+
+// ── 移行の前のページのリンク ────────────────────────────────────────
+
+/** ページを本物のストアで持つ保存先。pc:<id> は移行のたびに増えるので、作った器を写して足す */
+async function realPages(space) {
+  const template = space(), made = new Map();
+  await ensureDataSchema(template);
+  const of = (key) => {
+    if (!made.has(key)) {
+      const dir = space();
+      fs.cpSync(template, dir, { recursive: true });
+      made.set(key, openWorkspaceStore(dir));
+    }
+    return made.get(key);
+  };
+  return { of, port: key => storePages(async (operation, input) => of(key)[operation](input)), close() { for (const store of made.values()) store.close(); } };
+}
+
+/** 画面の POST /workspace-data/<operation> */
+async function post(handle, operation, body) {
+  const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+  req.method = 'POST';
+  req.headers = { 'content-type': 'application/json' };
+  let status, text = '';
+  await handle(req, { writeHead(code) { status = code; }, end(value) { text = value ?? ''; }, setHeader() {} }, `/workspace-data/${operation}`);
+  return { status, body: text ? JSON.parse(text) : null };
+}
+
+async function checkOldLinks(t, { space, filled, hostIn, world }) {
+  const real = await realPages(space);
+  const server = { id: 's', name: 'home' };
+  const all = { ...world(), pages: key => ({ pages: new Map(), port: real.port(key) }) };
+  try {
+    const host = await filled({ world: all, server });
+    await host.data.refresh();
+    const mine = () => real.of(`h/${host.data.at}`);
+    const top = mine().createPage({ title: '親' }), child = mine().createPage({ title: '子', parentId: top.id });
+    const table = mine().createDatabase({ title: '表' }).database;
+    let calls = 0, down = false;
+    const serverClient = { run: async (operation, input) => {
+      calls++;
+      if (down) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'offline'), { status: 503 });
+      return real.of('server:s')[operation](input);
+    } };
+    const local = () => Object.create(mine(), { close: { value() {} } });
+    const ownPages = () => (host.data.at === 'server:s' ? serverClient : null);
+    const movedPageIds = id => host.data.movedPageIds(id);
+    const http = makeWorkspaceDataHttp(host.dir, { authorize: () => true, local, ownPages, movedPageIds });
+    const workspace = createWorkspaceOperations({ dataDir: host.dir, session: { status: async () => ({ signedIn: false }) },
+      workspaceOf: async () => 'personal', local, ownPages, placeStatus: () => ({ current: host.data.current }), movedPageIds });
+    const ai = async (op, input) => (await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 'own' }, op, input, { workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }) })).result;
+    const place = () => (host.data.at === 'server:s' ? 'server' : 'pc');
+    const open = async (id) => { const { status, body } = await post(http, 'getPage', { id, place: place() }); return status === 200 ? body : status; };
+
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    const mid = { top: (await open(top.id)).id, child: (await open(child.id)).id };
+    t.ok('この PC から自分のサーバーへ移した後、前のリンクは今の id のページとして開く', mid.top !== undefined && mid.top !== top.id && (await open(top.id)).title === '親' && (await open(child.id)).parentId === mid.top, JSON.stringify(mid));
+
+    await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const now = await open(top.id), between = await open(mid.top);
+    t.ok('2 回移した後、最初のリンクも途中のリンクも、同じ今のページを開く', now.title === '親' && between.id === now.id && now.id !== mid.top, JSON.stringify([now.id, between.id]));
+    t.ok('下のページのリンクも、今の親の下のページを開く', (await open(child.id)).parentId === now.id && (await open(mid.child)).title === '子');
+    const db = await open(table.id);
+    t.ok('データベースのリンクも開く', db.kind === 'database' && db.title === '表' && db.id !== table.id);
+
+    const got = await ai('workspace.get', { action: { operation: 'getPage', id: top.id } });
+    const read = await ai('workspace.readPage', { pageId: mid.top });
+    const rows = await ai('workspace.queryDatabase', { databaseId: table.id });
+    t.ok('AI の道具（get・readPage・queryDatabase）も、前の id で今のページを読む', got.id === now.id && read.pageId === now.id && Array.isArray(rows.rows), JSON.stringify([got, read, rows]).slice(0, 300));
+
+    // ほんとうに消したページ
+    mine().deletePage({ id: now.id, ifRevision: mine().getPage({ id: now.id }).revision });
+    t.ok('消したページのリンクは、前の id でも開かない', await open(top.id) === 404 && await open(mid.top) === 404);
+
+    // 決まらなかった移行は覚えない
+    const kept = mine().createPage({ title: '残る' });
+    host.state.fault = (_call, what) => (what === 'server:s import' ? 'before' : null);
+    const failed = await host.move({ kind: 'move', from: 'current', to: 'server' });
+    host.state.fault = null;
+    await host.data.catchUp();
+    const moves = () => JSON.parse(fs.readFileSync(path.join(host.dir, 'data-place.json'), 'utf8')).moves;
+    t.ok('やめた移行は覚えず、ページは前の id のまま開く', failed.move.status === 'failed' && moves().length === 2 && (await open(kept.id)).id === kept.id, JSON.stringify([failed.move, moves()]));
+
+    // つながらない時は、ほかの id を探さない
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    down = true;
+    calls = 0;
+    const offline = await open(top.id);
+    t.ok('つながらない時は、そのまま断り、ほかの id を探さない', offline === 503 && calls === 1, `${offline} ${calls}`);
+    down = false;
+    calls = 0;
+    await open((await open(kept.id)).id);
+    t.ok('今の id はそのまま 1 回で読む', calls === 3, String(calls));
+
+    // 別の人のログイン
+    await host.login('b');
+    t.ok('別の人がログインすると、前の人のリンクはたどらない', host.data.at !== 'server:s' && !host.data.movedPageIds(top.id).length, `${host.data.at} ${host.data.movedPageIds(top.id)}`);
+  } finally {
+    real.close();
+  }
+
+  // 共有の保存先をほかのホストが移す: 付いていく側も、移った先の id をたどれる
+  {
+    const shared = world();
+    const one = await filled({ world: shared, id: 'h1' });
+    await one.move(TO_PLUS);
+    const [before] = one.pages('plus:a').keys();
+    const two = await hostIn({ world: shared, id: 'h2', account: A, first: { user: 'a' } });
+    await two.data.refresh();
+    for (const host of [one, two]) { host.state.server = server; host.link(); await host.data.refresh(); }
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.data.catchUp();
+    const found = two.data.movedPageIds(before);
+    t.ok('1 台が移すと、付いていったホストも前の id から今の id を引ける', two.data.at === 'server:s' && found.length === 1 && shared.pages('server:s').pages.has(found[0]) && one.data.movedPageIds(before)[0] === found[0], `${two.data.at} ${found}`);
+  }
+
+  // Plus へ移す
+  const cloud = await startFakePlus(), fake = installFakePlusWorkspace(cloud);
+  try {
+    const relay = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: createPlusClient({ config: { apiBase: cloud.url }, getIdToken: async () => 'id-token' }) } });
+    const base = world(), mirrorPages = await realPages(space);
+    const both = { ...base, pages: key => ({ pages: new Map(), port: key === 'plus:a' ? plusPages((operation, input) => relay.run(operation, input)) : mirrorPages.port(key) }) };
+    try {
+      const host = await filled({ world: both });
+      const page = mirrorPages.of('h/pc').createPage({ title: 'Plus へ行くページ' });
+      await host.move(TO_PLUS);
+      const http = makeWorkspaceDataHttp(host.dir, { authorize: () => true, backend: relay, movedPageIds: id => host.data.movedPageIds(id) });
+      const open = await post(http, 'getPage', { id: page.id, place: 'plus' });
+      t.ok('Plus へ移した後も、前のリンクは今の id のページとして開く', open.status === 200 && open.body.title === 'Plus へ行くページ' && open.body.id !== page.id, JSON.stringify(open).slice(0, 300));
+      let tries = 0;
+      const teamRelay = { personal: async () => false, run: async () => { tries++; throw new WorkspaceError('NOT_FOUND', 'Page does not exist'); } };
+      const team = makeWorkspaceDataHttp(host.dir, { authorize: () => true, backend: teamRelay, movedPageIds: id => host.data.movedPageIds(id) });
+      const missing = await post(team, 'getPage', { id: page.id, place: 'plus' });
+      t.ok('チームを開いている時は、個人の移行の記録でたどらない', missing.status === 404 && tries === 1, `${missing.status} ${tries}`);
+    } finally {
+      mirrorPages.close();
+    }
+  } finally {
     fake.close();
     await cloud.close();
   }
