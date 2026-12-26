@@ -239,7 +239,7 @@ export default async function (t) {
       && botState({ id: 'b_x', rowState: 'working', elsewhere: ['idle'] }, {}) === 'working' && botState({ id: 'b_x', elsewhere: ['idle'] }, {}) === 'idle');
     const row = (channelId, newsAt, readAt, mentionAt = null) => ({ channelId, newsAt, readAt, mentionAt });
     const counted = withRowCounts([{ id: 'c_1', unread: 1, mentions: 0 }, { id: 'c_2', unread: 0, mentions: 0 }],
-      [row('c_1', 5, null), row('c_1', 5, 4, 5), row('c_1', 5, 5, 5), row('c_2', null, null)]);
+      [{ ...row('c_1', 5, null), id: 'a' }, { ...row('c_1', 5, null), id: 'a' }, { ...row('c_1', 5, 4, 5), id: 'b' }, row('c_1', 5, 5, 5), row('c_2', null, null)]);
     t.ok('答えの無いホストの未読は、行の未読のスレッドの数。@ は読んでいない物だけ',
       JSON.stringify(counted.map((c) => [c.unread, c.mentions])) === '[[3,1],[0,0]]', JSON.stringify(counted));
   }
