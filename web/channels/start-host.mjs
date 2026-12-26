@@ -25,7 +25,7 @@ export function hostBlocked(host, hostId) {
 function noHostReason(scope) {
   if (!scope?.id) return null;
   const shared = scope.localAccepts || scope.hosts?.some((h) => h.workspaces?.some((w) => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()));
-  return t(shared ? 'channels:feed.composer.noStartHost' : 'channels:feed.composer.noSharedHost');
+  return shared ? t('channels:feed.composer.noStartHost') : t('channels:feed.composer.noSharedHost');
 }
 
 /**
