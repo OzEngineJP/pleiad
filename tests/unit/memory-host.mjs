@@ -12,6 +12,8 @@ import { hostBound } from '../../core/memory/tail.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 import { memoryPlaces } from '../lib/memory-places.mjs';
+import { readOld } from '../../core/place/kinds/memory.mjs';
+import { writeOldMemory } from '../lib/old-memory.mjs';
 
 export const name = 'memory-host';
 export const title = '覚えたホストの印: 1 台だけなら渡る文は変わらない・別のホストの分は見出しの下・作業場所と学び直しで混ぜない';
@@ -62,6 +64,14 @@ export default async function (t) {
     t.ok('人が直しても元の印が残る', (await one.edit({ id: botLine.id, text: 'ビルドの前に型の検査と lint を流す' }, HUMAN, {})).hostId === MINE);
     t.ok('正本には h で持つ（人の行には無い）', places.all('memory').filter(({ data }) => data.h === MINE).length === 2 && !('h' in places.of(null).get('memory', human.id).data));
     const before = { start: await start(one), delta: await since(one, 0), fit: await one.coreFit({ layer: BOT, workspace: repo }) };
+    const legacy = path.join(root, 'legacy');
+    await writeOldMemory(legacy, { bots: [{ id: BOT }], layers: { [BOT]: one.store.entries(BOT) },
+      records: one.store.recordsSince(0, BOT).map(({ key, rev, ...record }, i) => ({ ...record, rev: i + 1 })) });
+    const migrated = await memoryPlaces([BOT]);
+    const writes = await readOld(legacy, { hostId: MINE });
+    await migrated.of(null).write(() => writes);
+    const moved = await open(legacy, { places: migrated, hostId: MINE });
+    t.ok('移した後も会話の始まりと差分の文が 1 文字も変わらない', await start(moved) === before.start && await since(moved, 0) === before.delta);
     one.stop();
     // 印を知らない（hostId を渡さない）service は、印を付ける前と同じ出し方。今の文と 1 文字も違わないことを比べる
     const blind = await open(dir, { places });
@@ -90,7 +100,12 @@ export default async function (t) {
     const rev = two.store.rev(BOT);
     await add('別の PC で増えた記憶');
     await add('このホストで増えた記憶', { hostId: MINE });
+    const get = two.store.get;
+    const reads = new Map();
+    two.store.get = (id) => { reads.set(id, (reads.get(id) ?? 0) + 1); return get(id); };
     const delta = await since(two, rev);
+    two.store.get = get;
+    t.ok('差分の見出しは表示判定で読んだ印を再利用する', reads.size === 2 && [...reads.values()].every(n => n === 1));
     t.ok('差分も見出しで分ける。件数の上限の案内は出ない', delta.indexOf('このホストで増えた記憶') < delta.indexOf(heading)
       && delta.indexOf(heading) < delta.indexOf('別の PC で増えた記憶') && !delta.includes('memory.search'), delta);
     for (let i = 0; i < 25; i++) await add(`別の PC の追加 ${i}`);
@@ -113,6 +128,20 @@ export default async function (t) {
     const text = JSON.stringify(viaOps);
     t.ok('道具の結果には hostId の生の値を出さない', viaOps.ok !== false && text.includes('"otherHost":{"id":"bbbb","name":"Windows PC"}') && !text.includes(OTHER) && !text.includes(MINE) && !text.includes('"hostId"'), text.slice(0, 600));
     t.ok('別のホストの作業場所の記憶は、同じ場所を指定した検索でも返さない', !(await two.search({ query: '作業場所の決まり', layer: BOT, workspace: repo })).some((e) => e.id === foreignWs.id));
+    const localTool = await add('zebra-tool は /local/zebra にある', { hostId: MINE, tier: 'standard' });
+    const clues = await two.related({ layer: BOT, text: 'zebra-tool の場所は' });
+    t.ok('場所の自動選択はこのホストの手がかりだけを拾う', clues.some(e => e.id === localTool.id) && !clues.some(e => e.text.includes('/opt/zebra')));
+    const ws = foreignWs.workspace;
+    const copy = () => two.write({ layer: BOT, text: foreignWs.text, tier: 'workspace', workspace: ws }, HUMAN);
+    const written = await copy();
+    const duplicate = await copy().catch(e => e.code);
+    t.ok('同じ作業場所の同じ本文はホストごとに 1 件だけ書ける', written.id !== foreignWs.id && written.hostId === MINE && duplicate === 'MEMORY_REJECTED');
+    const claimed = await add('claimzebra は /opt/claimzebra にある', { tier: 'workspace', workspace: ws });
+    const query = { layer: BOT, text: 'claimzebra' };
+    const contains = async () => (await two.related(query)).some(e => e.id === claimed.id);
+    const hidden = !(await contains());
+    const edited = await two.edit({ id: claimed.id, tier: 'workspace', workspace: ws }, HUMAN);
+    t.ok('人が同じ作業場所を選び直すと印だけが変わり、検索にも反映する', hidden && edited.hostId === MINE && edited.updatedAt === claimed.updatedAt && await contains());
     two.stop();
 
     // ---- 学び直しで分ける基準

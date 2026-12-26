@@ -7,6 +7,7 @@ import { createMemoryStore, fingerprintOf, oneLine, tierOfUse, MEMORY_TIERS } fr
 import { memoryPlaces } from '../lib/memory-places.mjs';
 import { memoryStore } from '../lib/places.mjs';
 import { until } from '../lib/computer-harness.mjs';
+import { openPlaces, PC } from '../../core/place/index.mjs';
 
 export const name = 'memory-store';
 export const title = '記憶の読み書き: 正本の写し・墓石・履歴・ラベル・使った時刻・2 台のホスト・切れている間';
@@ -38,7 +39,7 @@ export default async function (t) {
 
     // ---- 追加
     const a = await store.add({ layer: OTHER, text: 'PR は小さく、テストを先に書く', why: '何度も言われた', sources: [{ kind: 'message', sessionId: 's1', messageId: 'u1', quote: 'PR は小さく', at: 5 }], by: HUMAN });
-    const b = await store.add({ layer: BOT, text: 'acme-web の本番は金曜に出さない', by: BOT_AUTHOR, via: 's9' });
+    const b = await store.add({ layer: BOT, text: 'acme-web の本番は金曜に出さない', by: BOT_AUTHOR, via: 's9', hostId: 'a'.repeat(26) });
     t.ok('層ごとに分かれ、足した順に並ぶ', textsOf(store, OTHER).join() === a.entry.text && textsOf(store, BOT).join() === b.entry.text);
     t.ok('履歴に op・by・本文・指紋・書いた会話が残る', (() => {
       const [one] = store.recordsSince(0, OTHER), [two] = store.recordsSince(0, BOT);
@@ -66,6 +67,9 @@ export default async function (t) {
     const back = await store.unforget({ id: b.entry.id, by: HUMAN });
     t.ok('unforget は中身ごと戻し、墓石を外す', back.entry.text === held.text && back.entry.why === held.why && !store.isTombstoned(fp) && store.entries(BOT).length === 1);
     t.ok('戻したものを重ねて戻せない', await store.unforget({ id: b.entry.id, by: HUMAN }) === null);
+    const history = places.all('memory_log').filter(({ data }) => data.id === b.entry.id);
+    t.ok('追加・編集・忘れる・戻すの履歴は覚えたホストの印を引き継ぐ', history.length === 4
+      && history.every(({ data }) => data.h === b.entry.hostId) && !('h' in store.recordsSince(0, OTHER)[0]));
 
     // ---- 同時・開き直し
     const mark = store.rev(OTHER);
@@ -150,6 +154,7 @@ export default async function (t) {
     store.markUsed([id, 'm_nothing0001'], base);
     t.ok('使った時刻は、書き終える前から読める。無い id は数えない', store.usedAt().get(id) === base && !store.usedAt().has('m_nothing0001'));
     await until(() => usedInPlace() === base);
+    t.ok('使った時刻にも覚えたホストの印が付く', places.of(null).get('memory_use', id).data.h === b.entry.hostId);
     store.markUsed([id], base + 60_000);
     t.ok('同じ日の 2 回目は書かない', store.usedAt().get(id) === base);
     store.markUsed([id], base + DAY);
@@ -158,6 +163,29 @@ export default async function (t) {
     t.ok('数え始めた時刻は初めて聞かれたときの 1 回だけ残る', store.usedSince(5_000) === 5_000 && store.usedSince(9_000) === 5_000);
     await store.forget({ id, by: { kind: 'system' }, tombstone: false });
     t.ok('消した記憶の使った時刻は残さない', !store.usedAt().has(id) && !usedInPlace());
+
+    // 正本へ届かなかった分は、写しから再送する。
+    const dataDir = path.join(root, 'offline');
+    await fs.mkdir(dataDir);
+    const disk = await openPlaces({ dataDir, onError: () => {} });
+    const mirror = disk.of(null);
+    await mirror.write(m => [m.change('bot', BOT, places.of(null).get('bot', BOT).data)]);
+    const offline = createMemoryStore({ dataDir, places: disk, now });
+    let pending;
+    try {
+      await mirror.connect({ ...disk.placeOf(PC), write: async () => { throw new Error('切断'); } });
+      pending = (await offline.add({ layer: BOT, text: '切断中の記憶', by: HUMAN })).entry;
+      t.ok('切断中は手元で読め、履歴は未送信', offline.get(pending.id)?.text === pending.text
+        && !mirror.online && !offline.recordsSince(0, BOT).length);
+    } finally { offline.close(); disk.close(); }
+    const again = await openPlaces({ dataDir, onError: () => {} });
+    const reader = createMemoryStore({ dataDir, places: again, now });
+    try {
+      await again.of(null).connect(again.placeOf(PC));
+      const logs = reader.recordsSince(0, BOT);
+      t.ok('再起動してつなぎ直しても記憶と追加履歴は 1 件ずつ', reader.entries(BOT).length === 1
+        && logs.length === 1 && logs[0].id === pending.id && logs[0].text === pending.text && reader.get(pending.id)?.text === pending.text);
+    } finally { reader.close(); again.close(); }
 
     // ---- 純関数
     t.ok('oneLine は連続の空白と改行を畳む', oneLine('  a \n\n b\t c ') === 'a b c');

@@ -129,12 +129,15 @@ try {
   const adoptedEntry = (await memory.list({ layer: OWL })).find((entry) => entry.text.includes('要点を三つ'));
   assert.deepEqual(adoptedEntry.sources.map((source) => source.kind), ['message', 'message']);
   assert.notEqual(adoptedEntry.sources[0].messageId, adoptedEntry.sources[1].messageId);
-  await channels.post({ channelId: channel.id, text: '週次の報告は月曜の朝に送る。' }, { kind: 'bot', botId: OWL });
-  await channels.post({ channelId: channel.id, text: '今後はその案を採用します。', mentions: [OWL] }, { kind: 'human' });
+  const weekly = await channels.create({ name: 'weekly' }, { kind: 'human' });
+  await channels.post({ channelId: weekly.id, text: '週次の報告は月曜の朝に送る。' }, { kind: 'bot', botId: OWL });
+  await channels.post({ channelId: weekly.id, text: '今後はその案を採用します。', mentions: [OWL] }, { kind: 'human' });
+  await assert.rejects(fs.access(path.join(channels.dir, 'index.json')), { code: 'ENOENT' });
   const sixth = await learner.runNow();
   assert.equal(sixth.changed, 1);
   const channelAdoption = (await memory.list({ layer: OWL })).find((entry) => entry.text.includes('週次の報告'));
   assert.deepEqual(channelAdoption.sources.map((source) => source.kind), ['post', 'post']);
+  assert.ok(channelAdoption.sources.every((source) => source.channelId === weekly.id));
   assert.notEqual(channelAdoption.sources[0].postId, channelAdoption.sources[1].postId);
   const restarted = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, readPrefs: () => host.store.getPrefs(),
     readMessages: async (id) => fake.getMessages(id), listSessions });

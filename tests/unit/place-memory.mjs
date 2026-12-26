@@ -53,7 +53,7 @@ export default async function (t) {
       record(7, 'edit', OWL, 'm_full001', full.text, { by: BOT, runId: 'run1', reason: '整理', migration: 'sort:x', place: { from: {}, to: { tier: 'workspace', workspace: 'D:/dev/x' } }, before: undoable, after: { ...full, layer: OWL } }),
       ...['m_ai00001', 'm_past001', 'm_here001'].map((id, n) => record(8 + n, 'add', OWL, id, rows[OWL][2 + n].text)),
     ];
-    const asIs = { bots: [{ id: OWL }, { id: CAT }, { id: 'b_plain123', plain: true }], layers: rows, records, uses: { m_plain01: 5000.7, m_cat0001: 6000, m_dead001: 7000 }, ownHosts: [MINE, PAST] };
+    const asIs = { bots: [{ id: OWL }, { id: CAT }, { id: 'b_plain123', plain: true }], layers: rows, records, uses: { m_full001: 4000, m_plain01: 5000.7, m_cat0001: 6000, m_dead001: 7000 }, ownHosts: [MINE, PAST] };
     const dir = await old(asIs);
     const before = await printOf(dir);
     const moved = await read(dir);
@@ -68,7 +68,9 @@ export default async function (t) {
       && same(edit.after, moved.memory.m_full001) && same(edit.before, { ...moved.memory.m_full001, text: '直す前' }));
     const forgot = moved.log.find((r) => r.op === 'forget');
     t.ok('忘れた記録は、戻せる中身と墓石（fp）を持つ', forgot.entry.text === '忘れた物' && forgot.entry.botId === OWL && forgot.fp === fingerprintOf('忘れた物'));
-    t.ok('使った時刻は、今ある記憶の分だけ移る', same(moved.use, { m_plain01: { botId: OWL, at: 5000 }, m_cat0001: { botId: CAT, at: 6000 } }));
+    t.ok('履歴は覚えたホストの印を持ち、忘れた分は最後の写しから取る', moved.log.every(r =>
+      r.id === 'm_dead001' ? r.h === MINE : r.h === moved.memory[r.id].h) && !('h' in moved.log[0]));
+    t.ok('使った時刻は、今ある記憶の分だけ移る', same(moved.use, { m_full001: { botId: OWL, at: 4000, h: OTHER }, m_plain01: { botId: OWL, at: 5000 }, m_cat0001: { botId: CAT, at: 6000 } }));
     t.ok('もう無い bot の分は返さない', !JSON.stringify(moved.writes).includes(GONE));
     t.ok('元のファイルを変えない', same(before, await printOf(dir)));
     t.ok('何度読んでも同じ', same(moved.writes, (await read(dir)).writes));
@@ -82,6 +84,15 @@ export default async function (t) {
     const { revs } = await places.of(null).write(() => all);
     t.ok('bot と一緒の 1 回で書け、全部が入る', revs.length === all.length && ['memory', 'memory_log', 'memory_use'].every((kind) => places.all(kind).length === moved.writes.filter((w) => w.kind === kind).length));
     t.ok('置き場の番号も、履歴の古い順に付く', same(places.all('memory_log').sort((a, b) => a.rev - b.rev).map((r) => r.data.oldRev), moved.log.map((r) => r.oldRev)));
+
+    const originalTexts = ['全角　空白と  半角', 'か\u3099 と が ☕️ 👩‍💻', '引用 <!-- 本文 --> と "記号" & `コード`'];
+    const exact = await old({ bots: [{ id: OWL }], layers: { [OWL]: originalTexts.map((text, i) => row('m_exact00' + i, text)) } });
+    const target = await testPlaces();
+    const batch = [...await readOldBots(exact, { hostId: MINE }), ...await readOld(exact, { hostId: MINE })];
+    await target.of(null).write(() => batch);
+    t.ok('移行後の本文と追加履歴は空白・結合文字・記号まで元の文と一致する', originalTexts.every((text, i) =>
+      target.of(null).get('memory', 'm_exact00' + i)?.data.text === text
+      && target.all('memory_log').find(({ data }) => data.id === 'm_exact00' + i)?.data.text === text));
 
     // ---- ワークスペースごと
     const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] } });

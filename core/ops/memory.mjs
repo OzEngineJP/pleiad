@@ -440,7 +440,7 @@ export const memoryOps = [
     handler: async (ctx, { change }) => change ? ctx.memoryLearner.undoChange(change) : ctx.memoryLearner.sortUndo(),
   }),
 
-  // 忘れた直後の「元に戻す」。画面の「元に戻す」の帯と、AI・CLI の両方に出す（全機能は AI も使える）。誰が戻したかは log.jsonl の by に残る
+  // 忘れた直後の「元に戻す」。画面の「元に戻す」の帯と、AI・CLI の両方に出す（全機能は AI も使える）。誰が戻したかは変更履歴（memory_log）の by に残る
   defineOp({
     whenStopped: 'wake',
     id: 'memory.unforget',

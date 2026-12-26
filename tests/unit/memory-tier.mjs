@@ -1,4 +1,4 @@
-// 記憶の段と作業場所（tier / workspace。記憶の段 2 の実装単位 1）: markdown の読み書き（tier / ws）・作業場所の canonical（git の本体・worktree は本体・git の外は null）・
+// 記憶の段と作業場所（tier / workspace。記憶の段 2 の実装単位 1）: markdown の移行（tier / ws）・作業場所の canonical（git の本体・worktree は本体・git の外は null）・
 // service の既定（人は always・bot/AI は会話の cwd に git の本体があれば workspace）・明示 tier=workspace で場所不明は MEMORY_REJECTED・
 // 段・作業場所だけの直しは updatedAt を進めない（null で外す）・memory.edit の承認（人の行の段・作業場所を AI が変えるときは guarded）。
 // 実装単位 3（末尾の段と作業場所の配送）: 会話の cwd → 核の写し・差分・関係する記憶・memory.search・入りきらない件数（coreFit）。
@@ -7,7 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryError } from '../../core/memory/guard.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
-import { createMemoryStore, parseLayer, renderLayer, isWorkspace, WORKSPACE_MAX } from '../../core/memory/store.mjs';
+import { createMemoryStore, isWorkspace, WORKSPACE_MAX } from '../../core/memory/store.mjs';
+import { migrateMarkdown } from '../lib/old-memory.mjs';
 import { canonicalWorkspace, GIT_IO, slashPath } from '../../core/git-root.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { SEARCH_MAX, SEARCH_TOTAL_TOKENS } from '../../core/memory/tail.mjs';
@@ -55,7 +56,7 @@ export default async function (t) {
     t.ok('isWorkspace: スラッシュ形・末尾なし・500 字まで', isWorkspace('D:/dev/app') && isWorkspace('/home/u/app') && isWorkspace('/') && !isWorkspace('D:\\dev\\app') && !isWorkspace('/a/b/') && !isWorkspace('')
       && !isWorkspace(`/${'a'.repeat(WORKSPACE_MAX)}`) && isWorkspace(`/${'a'.repeat(WORKSPACE_MAX - 1)}`) && !isWorkspace(null));
 
-    // ---- store: markdown の読み書き
+    // ---- markdown の移行
     const FUTURE = '- 古い形の行 <!-- {"id":"m_0old000000001","at":1,"up":1,"by":{"kind":"human"},"src":[]} -->';
     const MD = [
       `<!-- pleiad-memory v1 layer=${BOT} -->`, '# あなたについて', '',
@@ -64,30 +65,28 @@ export default async function (t) {
       '- 正しくない段・場所の行 <!-- {"id":"m_0tier0000002","at":3,"up":3,"by":{"kind":"human"},"src":[],"tier":"everything","ws":"D:\\\\dev\\\\app\\\\"} -->',
       '',
     ].join('\n');
-    const parsed = parseLayer(MD, BOT);
+    const { places, parsed, again } = await migrateMarkdown(root, BOT, MD);
     t.ok('tier / ws の無い古い行は未振り分けのまま読める', !('tier' in parsed[0]) && !('workspace' in parsed[0]));
     t.ok('tier / ws を tier / workspace として読む（extraMeta には入れない）', parsed[1].tier === 'workspace' && parsed[1].workspace === 'D:/dev/app' && parsed[1].extraMeta.future.x === 1 && !('tier' in parsed[1].extraMeta) && !('ws' in parsed[1].extraMeta));
     t.ok('正しくない段・\\ や末尾 / の作業場所は無いものとして読む', !('tier' in parsed[2]) && !('workspace' in parsed[2]));
-    const rendered = renderLayer(BOT, parsed, 'あなたについて');
-    t.ok('書き直しても tier / ws と知らないキーが残る', rendered.includes('"tier":"workspace"') && rendered.includes('"ws":"D:/dev/app"') && rendered.includes('"future":{"x":1}'));
-    const again = parseLayer(rendered, BOT);
+    t.ok('正本に tier / workspace と知らないキーが残る', again[1].tier === 'workspace' && again[1].workspace === 'D:/dev/app' && again[1].extraMeta.future.x === 1);
+    t.ok('書き込んだ全行を読み戻すと同じ', JSON.stringify(again) === JSON.stringify(parsed));
     t.ok('書き直した形を読み戻すと同じ', again[1].tier === 'workspace' && again[1].workspace === 'D:/dev/app' && !('tier' in again[0]));
 
     // ---- store: add / edit
     const dir = path.join(root, 'store');
     let clock = 1_000;
-    const store = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' });
-    await store.init();
+    const store = createMemoryStore({ dataDir: dir, places, now: () => ++clock });
     const added = await store.add({ layer: BOT, text: '段つきで足す行', by: HUMAN, tier: 'workspace', workspace: 'D:/dev/app' });
-    t.ok('add は tier / workspace を入れて、markdown にも残す', added.entry.tier === 'workspace' && added.entry.workspace === 'D:/dev/app' && (await fs.readFile(path.join(dir, 'bots', `${BOT}.md`), 'utf8')).includes('"ws":"D:/dev/app"'));
+    t.ok('add は tier / workspace を入れて、正本 にも残す', added.entry.tier === 'workspace' && added.entry.workspace === 'D:/dev/app' && places.of(null).get('memory', added.entry.id).data.workspace === 'D:/dev/app');
     const plainAdd = await store.add({ layer: BOT, text: '段なしで足す行', by: HUMAN });
     t.ok('tier を渡さない add は段なし（未振り分け）のまま', !('tier' in plainAdd.entry) && !('workspace' in plainAdd.entry));
     const before = store.get(added.entry.id);
     const placed = await store.edit({ id: added.entry.id, tier: 'archive', by: BOT_AUTHOR });
     t.ok('tier だけの edit は updatedAt を進めず、by も替えない', placed.entry.tier === 'archive' && placed.entry.updatedAt === before.updatedAt && placed.entry.by.kind === 'human' && !placed.entry.origBy);
-    t.ok('tier だけの edit も log.jsonl に edit として残る', store.recordsSince(0, BOT).at(-1).op === 'edit' && store.recordsSince(0, BOT).at(-1).id === added.entry.id);
+    t.ok('tier だけの edit も 履歴 に edit として残る', store.recordsSince(0, BOT).at(-1).op === 'edit' && store.recordsSince(0, BOT).at(-1).id === added.entry.id);
     const cleared = await store.edit({ id: added.entry.id, workspace: null, by: HUMAN });
-    t.ok('workspace は null で外れる（updatedAt は進まない）', !('workspace' in cleared.entry) && cleared.entry.tier === 'archive' && cleared.entry.updatedAt === before.updatedAt && !(await fs.readFile(path.join(dir, 'bots', `${BOT}.md`), 'utf8')).includes('"ws"'));
+    t.ok('workspace は null で外れる（updatedAt は進まない）', !('workspace' in cleared.entry) && cleared.entry.tier === 'archive' && cleared.entry.updatedAt === before.updatedAt && !('workspace' in places.of(null).get('memory', added.entry.id).data));
     const both = await store.edit({ id: added.entry.id, tier: null, by: HUMAN });
     t.ok('tier は null で外れて未振り分けに戻る', !('tier' in both.entry));
     const withText = await store.edit({ id: added.entry.id, tier: 'always', text: '本文も変える', by: HUMAN });
@@ -98,12 +97,13 @@ export default async function (t) {
       const e = await store.add({ layer: BOT, text: '正しくない段の行', by: HUMAN, tier: 'nope', workspace: 'D:\\dev' });
       return !('tier' in e.entry) && !('workspace' in e.entry);
     })());
-    const reopened = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' });
-    await reopened.init();
+    store.close();
+    const reopened = createMemoryStore({ dataDir: dir, places, now: () => ++clock });
     t.ok('再起動しても tier / workspace が残る', reopened.get(added.entry.id).tier === 'always' && reopened.get(plainAdd.entry.id).tier === undefined);
     const hash = reopened.hash();
     await reopened.edit({ id: plainAdd.entry.id, tier: 'always', by: HUMAN });
     t.ok('tier だけの直しでも索引の印（hash）は変わる（search に新しい段を出すため）', reopened.hash() !== hash);
+    reopened.close();
 
     // ---- service: 既定・検査
     const svc = createMemoryService({ dataDir: path.join(root, 'svc'), places: await memoryPlaces([BOT, 'b_other12345']), channels, now: (() => { let c = 5_000; return () => ++c; })() });
@@ -142,8 +142,9 @@ export default async function (t) {
     const clock0 = svc.store.get(h.id).updatedAt;
     const moved = await svc.edit({ id: h.id, tier: 'workspace', workspace: 'D:/dev/app/' }, HUMAN, {});
     t.ok('edit: tier + workspace の振り分け（場所は正規化。updatedAt は進まない）', moved.tier === 'workspace' && moved.workspace === 'D:/dev/app' && moved.updatedAt === clock0);
+    const movedRev = svc.store.rev(BOT);
     const noop = await svc.edit({ id: h.id, tier: 'workspace', workspace: 'D:/dev/app' }, HUMAN, {});
-    t.ok('edit: 何も変わらない振り分けは記録を足さない', noop.updatedAt === clock0 && svc.store.rev(BOT) === svc.store.rev(BOT) && svc.store.recordsSince(0, BOT).filter((r) => r.id === h.id && r.op === 'edit').length === 1);
+    t.ok('edit: 何も変わらない振り分けは記録を足さない', noop.updatedAt === clock0 && svc.store.rev(BOT) === movedRev && svc.store.recordsSince(0, BOT).filter((r) => r.id === h.id && r.op === 'edit').length === 1);
     const toAlways = await svc.edit({ id: h.id, tier: 'always' }, HUMAN, {});
     t.ok('edit: workspace の段から always へ（場所は残してよいが、段は always）', toAlways.tier === 'always' && toAlways.updatedAt === clock0);
     t.ok('edit: workspace の段にするとき場所が決まらなければ MEMORY_REJECTED。会話の cwd があればそれを使う',
@@ -168,8 +169,8 @@ export default async function (t) {
 
     // ---- 起動時に 11/28 の移行だけを戻す
     const migrationDir = path.join(root, 'migration');
-    const seed = createMemoryStore({ dir: path.join(migrationDir, 'memory'), now: () => ++clock });
-    await seed.init();
+    const migrationPlaces = await memoryPlaces([BOT]);
+    const seed = createMemoryStore({ dataDir: migrationDir, places: migrationPlaces, now: () => ++clock });
     const system = { kind: 'system' };
     const oldMigration = 'memory-importance';
     const revert = 'memory-importance-revert';
@@ -195,7 +196,7 @@ export default async function (t) {
     await demote(unplaced);
     seed.close();
 
-    const restored = createMemoryService({ dataDir: migrationDir, places: await memoryPlaces([BOT, 'b_other12345']), now: () => ++clock });
+    const restored = createMemoryService({ dataDir: migrationDir, places: migrationPlaces, now: () => ++clock });
     const [snapshot] = await Promise.all([
       restored.turnContext({ bot: { id: BOT }, session: { snapshotDue: true }, cwd: sub }),
       restored.start(),
@@ -218,7 +219,7 @@ export default async function (t) {
       && noWorkspace.delivered.includes(global.id) && !noWorkspace.delivered.includes(local.id));
     const restoredRev = restored.store.rev(BOT);
     restored.stop();
-    const restarted = createMemoryService({ dataDir: migrationDir, places: await memoryPlaces([BOT, 'b_other12345']) });
+    const restarted = createMemoryService({ dataDir: migrationDir, places: migrationPlaces });
     await restarted.start();
     t.ok('二度目の起動で復元記録は増えない', restarted.store.rev(BOT) === restoredRev);
     restarted.stop();

@@ -222,7 +222,7 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
     return out;
   }
 
-  /** 差分の記録のうち、この会話（visible: visibleIn(作業場所)）へ見せない id（hidden）と、id ごとの覚えたホスト（hosts。変更の記録は印を持たない）。今が保存だけ・ほかの作業場所の記憶と、そのまま忘れた記憶
+  /** 差分の記録のうち、この会話（visible: visibleIn(作業場所)）へ見せない id（hidden）と、id ごとの覚えたホスト（hosts。表示判定に使った記憶の印を使う）。今が保存だけ・ほかの作業場所の記憶と、そのまま忘れた記憶
    *  （段を付けただけの記録が差分に出ないように。ほかの作業場所の記憶は、その場所の会話にだけ届ける） */
   const hiddenIds = (records, visible) => {
     const hidden = new Set();

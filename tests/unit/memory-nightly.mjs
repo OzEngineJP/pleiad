@@ -83,7 +83,8 @@ export default async function (t) {
       roots.push(dir);
       const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
       await channels.start();
-      const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, 'b_other']), channels });
+      const places = await memoryPlaces([OWL, 'b_other']);
+      const memory = createMemoryService({ dataDir: dir, places, channels });
       await memory.start();
       const sessions = new Map();
       let serial = 0;
@@ -105,15 +106,42 @@ export default async function (t) {
           return { text: JSON.stringify(answer), usage: null, callId: `call-${prompts.length}` };
         },
       };
-      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false, ...bot } : null), ...(bot ? { list: async () => [{ id: OWL, ...bot }] } : {}) }, memory, host, clock, ...(bot ? {} : { readPrefs: () => host.store.getPrefs() }),
+      const openLearner = () => createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false, ...bot } : null), ...(bot ? { list: async () => [{ id: OWL, ...bot }] } : {}) }, memory, host, clock, ...(bot ? {} : { readPrefs: () => host.store.getPrefs() }),
         readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified, bot: { botId: OWL, kind: 'dm' } })),
         workspaceOf: (cwd) => cwd });
+      let learner = openLearner();
+      const restart = () => { learner.close(); learner = openLearner(); return learner; };
       stack.push(async () => { learner.close(); memory.stop(); await channels.close(); });
       const add = (text, extra = {}) => memory.store.add({ layer: OWL, text, by: LEARNER, ...extra }).then((r) => r.entry);
       const byId = async (id) => (await memory.list({})).find((x) => x.id === id);
       const sentOf = (prompt) => JSON.parse(line(prompt, 'Existing memories: ') ?? '[]');
-      return { dir, memory, learner, prompts, sortPrompts, say, add, byId, sentOf };
+      return { dir, places, restart, memory, learner, prompts, sortPrompts, say, add, byId, sentOf };
     }
+
+    // 2 件目を書こうとした所で落ち、読み終えた位置を保存できなかった回を再開する。
+    const texts = ['週報は金曜に送る', '日報は箇条書きにする'];
+    const crash = await fixture('restart', { call: () => ({ memories: texts.map(text => ({ action: 'add', layer: OWL, kind: 'pref', text, sourceIndexes: [0] })) }) });
+    crash.say('s_alpha', '今後、週報は金曜に送る。日報は箇条書きにする。');
+    const mirror = crash.places.of(null);
+    const write = mirror.write;
+    let count = 0;
+    mirror.write = build => write(view => {
+      const items = build(view);
+      if (items.some(item => item.kind === 'memory_log') && ++count === 2) throw new Error('interrupted');
+      return items;
+    });
+    const failure = await crash.learner.runNow().catch(e => e.message);
+    mirror.write = write;
+    const consistent = n => {
+      const rows = mirror.list('memory'), logs = mirror.list('memory_log');
+      return rows.length === n && logs.length === n && rows.every(({ id, data }) =>
+        logs.some(({ data: log }) => log.id === id && log.runId && log.after.text === data.text && log.text === data.text));
+    };
+    t.ok('整理が中断しても完了した記憶と履歴だけが残る', failure === 'interrupted' && consistent(1), JSON.stringify(failure));
+    const resumed = crash.restart();
+    const next = await resumed.runNow();
+    t.ok('再開時に未完の 1 件だけを足し、次回は読み直さない', next.changed === 1 && consistent(2)
+      && texts.every(text => mirror.list('memory').some(row => row.data.text === text)) && (await resumed.runNow()).read === 0);
 
     // ---- 1 回の流れ: 選んだ分だけ渡す・段を付け直す・人の記憶と約束は触らない・全件で重複を調べる
     const alpha = { kind: 'message', sessionId: 's_alpha', messageId: 'x1', quote: 'pnpm を使う', at: 5 };
