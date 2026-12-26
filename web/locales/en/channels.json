@@ -387,7 +387,7 @@
     "forgetAt": "forgotten on {{date}}",
     "until": "until {{date}}",
     "learnedOn": "Learned on {{name}}",
-    "otherHost": "another host ({{id}})",
+    "otherHost": "an unknown host",
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",
