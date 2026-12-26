@@ -30,6 +30,8 @@ export const placeState = z.object({
   }).nullable(),
   previous: stored.extend({ whole: z.boolean() }).nullable(),
   dismissed: z.array(notice),
+  /** 今入っている組織ごとに、このホストにあった物をもう Plus へ移したか。left は、受け取られずにこの PC に残っている物の数（種類 → 件数） */
+  teams: z.array(z.object({ workspaceId: z.string(), moved: z.boolean(), left: z.record(z.string(), count) })),
 });
 
 /** 個人のデータは持ち主だけの物。共有しているホストのほかの人には、あることも見せない */

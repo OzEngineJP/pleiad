@@ -1,4 +1,4 @@
-// 個人のデータの保存先を、人（Plus のアカウント。ログアウト中は ''）ごとに覚えるファイル（<data>/data-place.json）。
+// 個人のデータの保存先を、人（Plus のアカウント。ログアウト中は ''）ごとに覚えるファイル（<data>/data-place.json）。チームの物を Plus へ移す途中の記録も持つ。
 // 設定（prefs）には置かない。設定は画面へ配られるので、別の人のデータがあることが見えてしまう。
 // つなぎ先・持ち主・移行の途中の記録を、1 回の置き換えで一緒に替える。
 //
@@ -27,13 +27,24 @@ const VERSION = 1;
  * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
  * @property {object|null} move              終わっていない移行（move.mjs）
  * @property {object[]} leftovers            やめた移行が行き先に残した物。つながった時に外す
+ * @property {Record<string, Team>} teams    組織ごとの、この PC の中の物（team.mjs）
+ */
+/**
+ * @typedef {object} Team
+ * @property {string|null} owner                          この PC の中の物の持ち主。null は、ログアウト中に作り変えた物
+ * @property {{ kind: string, id: string, hash: string }[]} wrote   途中の移行が、行き先に書いた物
+ * @property {{ kind: string, id: string }[]} left        受け取られずに、この PC に残っている物
+ * @property {Record<string, string>} channels            まだ付け替えていないチャンネル（元 → 今）
  */
 
 export const person = () => ({ at: null, asking: null, answered: [], split: null, previous: null, dismissed: [], seen: {} });
 
-/** 初めて作る中身。user は、今ログインしている人 */
-export const firstLedger = ({ user = null, split = null } = {}) => ({
+export const team = owner => ({ owner, wrote: [], left: [], channels: {} });
+
+/** 初めて作る中身。user は、今ログインしている人。teams は、この PC に物がある組織 */
+export const firstLedger = ({ user = null, split = null, teams = [] } = {}) => ({
   version: VERSION, user, holds: { [PC]: { owner: user } }, move: null, leftovers: [],
+  teams: Object.fromEntries(teams.map(id => [id, team(user)])),
   people: { [user ?? '']: { ...person(), at: PC, split } },
 });
 

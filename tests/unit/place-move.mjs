@@ -122,7 +122,7 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
     dataDir: dir, hostId: id, places: seen, openStore, now: () => T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
     countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }),
-    plus: () => state.account, server: () => state.server, hostName: host => `PC ${host}`,
+    plus: () => state.account, server: () => state.server, teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
     onMoved: async moved => { const where = state.fault?.(++state.calls, 'onMoved'); if (where) throw new Error('落ちた'); state.moved.push(moved); },
     dropPages: async hold => { world.pages(pageKey(hold)).pages.clear(); }, onChange() {}, onError: error => state.errors.push(error),
   });

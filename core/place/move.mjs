@@ -13,18 +13,12 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
-import { PC, scopeOf, viewer } from './index.mjs';
+import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { openLedger, person } from './ledger.mjs';
 import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
+import { createTeamPlaces } from './team.mjs';
 
-/** 誰のデータも開いていない時（ログインの画面）のつなぎ先。空で、書けない */
-const NONE = 'none';
-const nothing = {
-  read: async () => ({ epoch: NONE, seq: 0, items: [], removed: [], more: false }),
-  write: async () => { throw new ItemError('FORBIDDEN'); },
-  watch: async () => () => {},
-};
 const COUNTED = ['channel', 'bot', 'routine', CLOSED];
 const NOTHING = Object.freeze({ sessions: 0, channels: 0, bots: 0, pages: 0 });
 const RETRY_MS = 10_000;
@@ -52,6 +46,8 @@ class Busy extends Error {
  * @param {(hold: string) => Promise<{ sessions: number, cloud: number, otherHosts: number }>} o.countRows その保存先の、個人の一覧の行の数
  * @param {() => { uid: string, plan: 'unknown'|'none'|'active'|'grace'|'ended' }|null} o.plus ログイン中のアカウントと、個人の契約
  * @param {() => { id: string, name: string }|null} o.server つながっている自分のサーバー
+ * @param {() => { workspaceId: string, shared: boolean, role: string|null }[]|null} o.teams このホストが今入っている組織と、持ち主の役割。まだ分からなければ null
+ * @param {(uid: string) => boolean} o.noticed Plus へ保存するお知らせを、もう見せたか
  * @param {(hostId: string) => string} o.hostName
  * @param {(moved: { channels: Record<string, string>, pages: Record<string, string> }) => Promise<void>} o.onMoved
  *   id が替わった物（元 → 今）。このホストのスレッドを付け替える。落ちた時は同じ物でもう一度呼ぶ
@@ -59,8 +55,9 @@ class Busy extends Error {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(error: unknown) => void} o.onError 続けられる失敗。文に中身は入らない
  */
-export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, countRows, plus, server, hostName, onMoved, dropPages, onChange, onError, now = Date.now }) {
+export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, countRows, plus, server, teams, noticed, hostName, onMoved, dropPages, onChange, onError, now = Date.now }) {
   const ledger = openLedger(dataDir);
+  const team = createTeamPlaces({ places, ledger, hostId, teams, noticed, onMoved, onError, now });
   const stores = new Map();
   let shown = null;       // 画面に出す移行
   let request = null;     // ［もう一度］でやり直す頼み
@@ -96,7 +93,6 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     await dropPages(hold);
   }
   for (const hold of Object.keys(ledger.state.holds)) if (isPc(hold) && hold !== PC) openPc(hold);
-  places.provide(NONE, nothing);
 
   function side(hold) {
     const place = places.placeOf(hold);
@@ -231,7 +227,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
     if (!at) {
       return { current: { kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
-        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [] };
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team.status() };
     }
     const mirror = places.of(null), settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
@@ -240,7 +236,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       current: { ...placeOf(at), link: settled && mirror.online ? 'ok' : 'down', contents, ...rest },
       left: await leftOf(state), split: one.split, ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && closed.by !== hostId ? moveOf(closed) : null),
-      previous: await previousOf(one), dismissed: one.dismissed,
+      previous: await previousOf(one), dismissed: one.dismissed, teams: team.status(),
     };
   }
 
@@ -422,6 +418,10 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     timer.unref?.();
   }
 
+  async function moveTeams() {
+    if (!await team.catchUp()) retryLater();
+  }
+
   /** 起動した時・つながった時・今の保存先に印が付いた時に呼ぶ。途中の移行を片付け、ほかの端末が移した先に付いていく */
   const catchUp = () => inTurn(async () => {
     try {
@@ -434,6 +434,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       onError(error);
       retryLater();
     }
+    await moveTeams();
     changed();
   });
 
@@ -519,7 +520,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     }
   }
 
-  /** ログイン・ログアウト・契約・サーバーへの接続が変わった時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
+  /** ログイン・ログアウト・契約・サーバーへの接続・入っている組織と役割が変わった時と、お知らせを見せた時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
   const refresh = () => inTurn(async () => {
     const account = plus(), uid = account?.uid ?? null, known = account && account.plan !== 'unknown';
     const live = [];
@@ -530,6 +531,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     // 前の人のデータを閉じてから、次の人の物を開く（開けなくても、前の人の物が残らない）
     if (uid !== ledger.state.user) {
       await places.switchTo(null, NONE);
+      await team.closeAll();
       shown = request = null;
     }
     await change((state) => {
@@ -548,6 +550,8 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       else if (known && !ready()) claim(state, one.at, uid);
     });
     await follow();
+    await moveTeams();
+    changed();
   }).catch((error) => { onError(error); retryLater(); });
 
   const then = fn => async (...args) => { await inTurn(() => fn(...args)); return status(); };
