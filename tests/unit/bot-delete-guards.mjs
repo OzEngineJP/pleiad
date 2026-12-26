@@ -12,6 +12,7 @@ import { createWakes } from '../../core/brain/wakes.mjs';
 import { createRegistry, defineOp, OpError } from '../../core/ops/registry.mjs';
 import { createShellBridge } from '../../core/shell-bridge.mjs';
 import { createRunner } from '../../core/routines/runner.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bot-delete-guards';
 export const title = 'bot 削除の競合: 心拍・予約・専用要約・永続受信待ち・発行済み操作接続';
@@ -26,13 +27,15 @@ export default async function(t) {
   try {
     const backend = { id: 'fake', modes: () => ({ default: { scope: 'workspace', autonomy: 'ask' } }) };
     const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
-    const bots = createBotService({ dataDir: dir, channels: { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }), archive: async () => {} }, host });
+    const places = await testPlaces();
+    const bots = createBotService({ dataDir: dir, places, hostId: 'h1', channels: { createDm: places.createDm }, host });
+    places.onChange((_workspaceId, marks) => bots.placeChanged(marks));
     await bots.start();
     const make = name => bots.create({ name, backend: 'fake' }, human);
     const pulseBot = await make('Pulse');
     const brain = createBrainStore({ dataDir: dir });
     closers.push(() => brain.close());
-    host.cleanupBot = async id => { brain.purgeBot(id); };
+    host.cleanupBot = async ({ id }) => { brain.purgeBot(id); };
     // homeOf の await 中を止める。取得前から最後の setState まで活動を保持する。
     let entered = deferred(), unblock = deferred();
     const pulse = createPulse({ dataDir: dir, brain, bots, host, clock: { now: Date.now },
@@ -57,7 +60,7 @@ export default async function(t) {
     const tick = wakes.tick(); await entered.promise;
     t.ok('予約のチャンネル取得中から配りまで削除を拒否', await fails(() => bots.remove({ botId: wakeBot.id })));
     unblock.resolve(); await tick;
-    host.cleanupBot = async id => { brain.purgeBot(id); wakes.clear(id); };
+    host.cleanupBot = async ({ id }) => { brain.purgeBot(id); wakes.clear(id); };
     await bots.remove({ botId: wakeBot.id }); await wakes.tick();
     t.ok('削除後の tick が予約を復活させない', wakes.list(wakeBot.id).length === 0);
 
@@ -73,7 +76,7 @@ export default async function(t) {
     await dispatch.inbox.remove([item.id]);
     await dispatch.inbox.add({ botId: queuedBot.id, sessionId: 's', channelId: 'c', postId: 'p', reaction: { quiet: true } });
     host.refuseBotRemoval = async id => { if (await dispatch.deletionBlocked(id)) throw new OpError('CANNOT_DELETE', 'queued'); };
-    host.cleanupBot = id => dispatch.cleanupBot(id);
+    host.cleanupBot = ({ id }) => dispatch.cleanupBot(id);
     await bots.remove({ botId: queuedBot.id });
     t.ok('静かな通知だけなら削除でき、内部通知も片付く', (await dispatch.inbox.list()).length === 0);
 

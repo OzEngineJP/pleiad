@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ChannelError, createChannelService, THREADS_PER_CHANNEL } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { applyThreadPatch, emptyThread, threadTitle } from '../../core/channels/threads.mjs';
 import { footTitle } from '../../web/channels/foot-title.mjs';
 
@@ -45,7 +46,9 @@ export default async function (t) {
   let clock = 1_000;
   const events = [];
   const member = { uid: 'u_member', name: '花子' };
+  const places = memoryPlaces();
   const service = createChannelService({
+    places,
     dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e),
     listBots: () => bots, listPeople: () => [member], ownerUid: () => 'u_owner',
   });
@@ -233,7 +236,7 @@ export default async function (t) {
       (await readFeed({ feedThrough: newest.nextBefore })).posts.map(p => p.id).join() === [roots[4], roots[5]].join());
     await service.threads.update(a, roots[6], { state: 'working', live: { b_owl: 'working' } });
     t.ok('アーカイブ内で作業を再開しても所属が変わらない', (await grouped()).get('archive').includes(roots[6]));
-    const reader = createChannelService({ dir: path.join(tmp, 'channels') });
+    const reader = createChannelService({ places, dir: path.join(tmp, 'channels') });
     try {
       await reader.start();
       const saved = (await reader.list()).find(channel => channel.id === a);

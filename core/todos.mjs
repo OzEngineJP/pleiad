@@ -1,6 +1,7 @@
 // 会話の ToDo。会話ごとの「やること」の並びと、項目の間の「先に終える」関係（after）、成果物のリンク。
 // 画面（人）と AI（pleiad_control の todos.*）が同じ道具で読み書きする。保存は pleiad.db の todos・todo_scopes（core/db.mjs の todoTable）。
-//   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, humanWaits, adoptWait, close }
+// bot 全体の分だけは正本（botTodos。core/place/kinds/todo.mjs）に置き、add・update・remove・releaseThread は約束を返す（ほかの持ち主は同期のまま）。
+//   createTodos({ dataDir, now, onChange, botTodos }) → { list, add, update, remove, checkLinks, humanWaits, adoptWait, close }
 //   書く操作は持ち主（scope）の版（rev）を 1 つ上げ、onChange({ scope, rev, items, changed, by }) を呼ぶ（サーバーが画面へ配る）。
 //   ifRev を渡すと、今の版と違えば CONFLICT で断る（画面の編集が、AI の書き込みを知らずに上書きしない）。
 // 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
@@ -201,14 +202,20 @@ function touchedOf(before, after) {
   return { touched, removed: before.filter(t => !kept.has(t.id)).map(t => t.id) };
 }
 
-export function createTodos({ dataDir, now = Date.now, onChange = () => {}, taskOf = () => null, exists = p => fs.existsSync(p) } = {}) {
+export function createTodos({ dataDir, now = Date.now, onChange = () => {}, taskOf = () => null, exists = p => fs.existsSync(p), botTodos = null } = {}) {
   let table = null, handle = null;
   const open = () => { if (!table) { handle = openData(dataDir); table = todoTable(handle.db); } return table; };
   const scopeOf = ({ kind = 'session', id }) => {
     if (typeof id !== 'string' || !id) throw invalid('scope id is required');
     return { kind, id };
   };
-  const read = scope => { const t = open(); return { rev: t.rev(scope.kind, scope.id), items: t.list(scope.kind, scope.id).map(fromStored) }; };
+  /** bot 全体の分は、bot が正本に居れば正本 */
+  const shared = scope => scope.kind === 'bot' && Boolean(botTodos?.has(scope.id));
+  const read = scope => {
+    if (shared(scope)) return { rev: botTodos.rev(scope.id), items: botTodos.list(scope.id) };
+    const t = open();
+    return { rev: t.rev(scope.kind, scope.id), items: t.list(scope.kind, scope.id).map(fromStored) };
+  };
   const guard = (scope, ifRev) => {
     const current = read(scope);
     if (ifRev !== undefined && ifRev !== null && ifRev !== current.rev) throw new TodoError('CONFLICT', `the list changed (rev ${current.rev}, expected ${ifRev})`, { rev: current.rev });
@@ -227,10 +234,35 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     announce(scope, out, changed, by);
     return { ...out, ...touchedOf(view(previous), out.items) };
   };
-  const save = (scope, items, removed) => {
+  const refuseCycle = items => {
     const cycle = cycleIn(items);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
+  };
+  const save = (scope, items, removed) => {
+    refuseCycle(items);
     return open().replace(scope.kind, scope.id, items.map(toStored), removed);
+  };
+  /** 今の並びに plan(並び) → { next, removed, changed } を当てて書き、commit と同じ形を返す（bot の分は約束） */
+  const edit = (scope, ifRev, plan, by) => {
+    if (shared(scope)) return editShared(scope, ifRev, plan);
+    const { rev, items } = guard(scope, ifRev);
+    const { next, removed, changed } = plan(items);
+    if (!changed.length) return { rev, items: view(items), touched: [], removed: [] };
+    return commit(scope, items, next, removed, changed, by);
+  };
+  // 食い違えば並びを読み直して plan をもう一度当てる。画面へは botTodos の変化から配る（ほかのホストの変更と同じ道）
+  const editShared = async (scope, ifRev, plan) => {
+    let previous;
+    await botTodos.write(scope.id, () => {
+      previous = guard(scope, ifRev).items;
+      const { next, removed, changed } = plan(previous);
+      if (!changed.length) return null;
+      refuseCycle(next);
+      return { items: next, removed };
+    });
+    const { rev, items } = read(scope);
+    const out = { rev, items: view(items) };
+    return { ...out, ...touchedOf(view(previous), out.items) };
   };
   const announce = (scope, { rev, items }, changed, by) => {
     let eventScope = scope;
@@ -315,7 +347,11 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     return { next, changed };
   }
 
+  botTodos?.onChange((botId, { rev, items, changed, by }) => announce({ kind: 'bot', id: botId }, { rev, items: view(items) }, changed, by));
+
   return {
+    /** bot 全体の ToDo の正本（core/brain/follow-ups.mjs が同じ物を読み書きする） */
+    botTodos,
     bindConcern(scope, item, taskId) {
       if (scope.kind !== 'thread' || !taskOf(taskId)) return false;
       try { setDetails(item, { taskId }, taskChecker(scope)); }
@@ -341,7 +377,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     },
     /**
      * 始まらなかったスレッドの、終わっていない項目を bot の ToDo（全スレッド共通）へ移す。消える会話・スレッドを指す欄は外す。
-     * 外すのと足すのは 1 つのトランザクション（途中で落ちても、項目はどちらかの一覧に必ずある）
+     * 途中で落ちても、項目はどちらかの一覧に必ずある: 表の中は 1 つのトランザクション、正本へは足してから外す（同じ id は足し直さない）
      */
     releaseThread(id) {
       const from = scopeOf({ kind: 'thread', id });
@@ -350,7 +386,6 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const all = read(from).items;
       const open_ = all.filter(t => t.status !== 'done');
       if (!open_.length) return;
-      const kept = read(to).items;
       const moved = open_.map(({ external, ...t }) => {
         const { origin: _origin, followUp, ...rest } = external ?? {};
         const sources = followUp?.sources?.map(({ threadId: at, sessionId: _session, ...source }) => (at === threadId ? source : { ...source, ...(at ? { threadId: at } : {}) }));
@@ -358,13 +393,21 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         return { ...t, after: t.after.filter(after => open_.some(o => o.id === after)), ...(Object.keys(next).length ? { external: next } : {}) };
       });
       const rest = all.filter(t => t.status === 'done');
-      const next = [...kept, ...moved];
-      renumber(next);
-      const [fromRev, toRev] = open().atomic(() => [save(from, rest, open_.map(t => t.id)), save(to, next, [])]);
-      announce(from, { rev: fromRev, items: view(rest) }, open_.map(t => ({ id: t.id, action: 'removed' })), null);
+      const join = kept => {
+        const held = new Set(kept.map(t => t.id));
+        const next = [...kept, ...moved.filter(t => !held.has(t.id)).map(t => ({ ...t }))];
+        renumber(next);
+        return next;
+      };
+      const removed = open_.map(t => t.id);
+      const left = rev => announce(from, { rev, items: view(rest) }, removed.map(id => ({ id, action: 'removed' })), null);
+      if (shared(to)) return botTodos.write(to.id, () => ({ items: join(read(to).items), removed: [] })).then(() => left(save(from, rest, removed)));
+      const next = join(read(to).items);
+      const [fromRev, toRev] = open().atomic(() => [save(from, rest, removed), save(to, next, [])]);
+      left(fromRev);
       announce(to, { rev: toRev, items: view(next) }, moved.map(t => ({ id: t.id, action: 'added' })), null);
     },
-    /** bot を消すときに、bot の ToDo と、その bot のスレッドの ToDo を消す（持ち主を引く会話がもう無くなる） */
+    /** bot を消すときに、表の bot の ToDo と、その bot のスレッドの ToDo を消す（持ち主を引く会話がもう無くなる。正本の分は bot と一緒に消える） */
     removeBot(botId) {
       open().removeBot(scopeOf({ kind: 'bot', id: botId }).id);
     },
@@ -406,32 +449,33 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     add(scope, { entries, before = null, ifRev, by, origin = null }) {
       const s = scopeOf(scope);
       if (!Array.isArray(entries) || !entries.length) throw invalid('items is empty');
-      const { items } = guard(s, ifRev);
-      const at = now();
-      const known = new Map(items.map(t => [t.id, t.id]));
-      const fresh = entries.map((e, i) => {
-        const id = newTodoId(at + i);
-        if (typeof e.ref === 'string' && e.ref) { if (known.has(e.ref)) throw invalid(`ref ${e.ref} is used twice`); known.set(e.ref, id); }
-        known.set(id, id);
-        return { id, entry: e };
-      });
-      const added = fresh.map(({ id, entry }) => {
-        const item = { id, text: cleanBody(entry.text), title: cleanTitle(entry.title), status: cleanStatus(entry.status ?? 'todo'),
-          after: afterIds(entry.after ?? [], known, id), links: cleanLinks(entry.links ?? []), order: 0, by, updatedBy: by, createdAt: at, updatedAt: at,
-          ...(typeof origin === 'string' && origin ? { external: { origin: { sessionId: origin } } } : {}) };
-        requireContent(item);
-        return item;
-      });
-      for (let i = 0; i < added.length; i++) {
-        setDetails(added[i], fresh[i].entry, taskChecker(s), at);
-        syncItem(s, added[i]);
-      }
-      const next = [...items];
-      const index = before ? next.findIndex(t => t.id === before) : -1;
-      if (before && index < 0) throw new TodoError('NOT_FOUND', `no item ${before}`, { id: before });
-      next.splice(index < 0 ? next.length : index, 0, ...added);
-      renumber(next);
-      return commit(s, items, next, [], added.map(t => ({ id: t.id, action: 'added' })), by);
+      return edit(s, ifRev, items => {
+        const at = now();
+        const known = new Map(items.map(t => [t.id, t.id]));
+        const fresh = entries.map((e, i) => {
+          const id = newTodoId(at + i);
+          if (typeof e.ref === 'string' && e.ref) { if (known.has(e.ref)) throw invalid(`ref ${e.ref} is used twice`); known.set(e.ref, id); }
+          known.set(id, id);
+          return { id, entry: e };
+        });
+        const added = fresh.map(({ id, entry }) => {
+          const item = { id, text: cleanBody(entry.text), title: cleanTitle(entry.title), status: cleanStatus(entry.status ?? 'todo'),
+            after: afterIds(entry.after ?? [], known, id), links: cleanLinks(entry.links ?? []), order: 0, by, updatedBy: by, createdAt: at, updatedAt: at,
+            ...(typeof origin === 'string' && origin ? { external: { origin: { sessionId: origin } } } : {}) };
+          requireContent(item);
+          return item;
+        });
+        for (let i = 0; i < added.length; i++) {
+          setDetails(added[i], fresh[i].entry, taskChecker(s), at);
+          syncItem(s, added[i]);
+        }
+        const next = [...items];
+        const index = before ? next.findIndex(t => t.id === before) : -1;
+        if (before && index < 0) throw new TodoError('NOT_FOUND', `no item ${before}`, { id: before });
+        next.splice(index < 0 ? next.length : index, 0, ...added);
+        renumber(next);
+        return { next, removed: [], changed: added.map(t => ({ id: t.id, action: 'added' })) };
+      }, by);
     },
 
     /**
@@ -441,11 +485,11 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     update(scope, { changes, ifRev, by }) {
       const s = scopeOf(scope);
       if (!Array.isArray(changes) || !changes.length) throw invalid('items is empty');
-      const { rev, items } = guard(s, ifRev);
-      const { next, changed } = applyChanges(s, items.map(t => ({ ...t })), changes, by);
-      if (!changed.length) return { rev, items: view(items), touched: [], removed: [] };
-      renumber(next);
-      return commit(s, items, next, [], changed, by);
+      return edit(s, ifRev, items => {
+        const { next, changed } = applyChanges(s, items.map(t => ({ ...t })), changes, by);
+        renumber(next);
+        return { next, removed: [], changed };
+      }, by);
     },
 
     /**
@@ -457,14 +501,15 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const s = scopeOf(scope);
       if (!Array.isArray(ids) || !ids.length) throw invalid('ids is empty');
       if (!Array.isArray(changes)) throw invalid('items must be an array');
-      const { items } = guard(s, ifRev);
-      for (const id of ids) if (!items.some(t => t.id === id)) throw new TodoError('NOT_FOUND', `no item ${id}`, { id });
-      const gone = new Set(ids);
-      const at = now();
-      const rest = items.filter(t => !gone.has(t.id)).map(t => (t.after.some(id => gone.has(id)) ? { ...t, after: t.after.filter(id => !gone.has(id)), updatedAt: at } : { ...t }));
-      const { next, changed } = applyChanges(s, rest, changes, by);
-      renumber(next);
-      return commit(s, items, next, [...gone], [...[...gone].map(id => ({ id, action: 'removed' })), ...changed], by);
+      return edit(s, ifRev, items => {
+        for (const id of ids) if (!items.some(t => t.id === id)) throw new TodoError('NOT_FOUND', `no item ${id}`, { id });
+        const gone = new Set(ids);
+        const at = now();
+        const rest = items.filter(t => !gone.has(t.id)).map(t => (t.after.some(id => gone.has(id)) ? { ...t, after: t.after.filter(id => !gone.has(id)), updatedAt: at } : { ...t }));
+        const { next, changed } = applyChanges(s, rest, changes, by);
+        renumber(next);
+        return { next, removed: [...gone], changed: [...[...gone].map(id => ({ id, action: 'removed' })), ...changed] };
+      }, by);
     },
 
     /** 成果物のリンクのうち、ファイル・フォルダーが今あるか（url は見ない） */
@@ -501,7 +546,11 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         if (scope.kind === 'bot' && typeof origin?.sessionId === 'string' && origin.sessionId) return [origin.sessionId];
         return [];
       };
-      return open().humanWaiting().map(fromStored).map(t => {
+      const waiting = open().humanWaiting().filter(t => !shared(t.scope)).map(fromStored);
+      for (const { botId, item } of botTodos?.all() ?? []) {
+        if (item.external?.humanWaiting && Number.isFinite(item.external.humanWaitingAt) && item.status !== 'done') waiting.push({ ...item, scope: { kind: 'bot', id: botId } });
+      }
+      return waiting.map(t => {
         const origin = t.external?.origin ?? null;
         return { scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status, origin, updatedAt: t.updatedAt ?? null,
           waitingAt: t.external?.humanWaitingAt ?? null, sessionIds: sessionsOf(t.scope, origin) };
@@ -515,10 +564,14 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
      * 項目の変更から載った行で、項目がまだ返事待ちなら、行の時刻を項目に写す（版は上げない。画面に出す欄でない）。ほかは true（行は今の決まりで決着させる）
      */
     adoptWait({ scope, id, at }) {
-      const row = scope?.kind && scope?.id && id ? open().item(scope.kind, scope.id, id) : null;
+      const known = scope?.kind && scope?.id && id;
+      const inPlace = known && shared(scope);
+      const row = !known ? null : inPlace ? botTodos.list(scope.id).find(item => item.id === id) : open().item(scope.kind, scope.id, id);
       if (!row || Number.isFinite(row.external?.humanWaitingAt)) return true;
       if (!Number.isFinite(at) || at > (row.updatedAt ?? 0) + TODO_WAIT_ADOPT_MS) return false;
-      if (row.external?.humanWaiting === true && row.status !== 'done') open().setWaitingSince(row.id, at);
+      if (row.external?.humanWaiting !== true || row.status === 'done') return true;
+      if (inPlace) void botTodos.stage(scope.id, { items: [{ ...row, external: { ...row.external, humanWaitingAt: at } }] });
+      else open().setWaitingSince(row.id, at);
       return true;
     },
 

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 
 export const name = 'channels-deliveries';
 export const title = 'エージェントに渡した原文: 投稿を運んだ発言を生の本文で・bot ごと・聞こえた投稿の印・DM・人だけ';
@@ -16,7 +17,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-deliveries-'));
   try {
     let clock = 5000;
-    const channels = createChannelService({ dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
     await channels.start();
     const dev = await channels.create({ name: 'dev', members: ['b_owl', 'b_lynx'] }, { kind: 'human' });
     const root = await channels.post({ channelId: dev.id, text: '@Owl 調べて' }, { kind: 'human' });

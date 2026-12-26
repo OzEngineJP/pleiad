@@ -175,49 +175,10 @@ export const unfinished = record => record.state === 'written'
   || (record.state !== 'done' && record.state !== 'abandoned' && Boolean(record.planned?.length));
 
 /**
- * running — the request IDs of the moves going on now, shared by every mover of one data folder: one move at a time,
- * so two moves never copy the same pages twice
+ * Reads and writes page bundles on Plus, one operation at a time (Plus takes no whole bundle).
+ * pageLimit — the most pages (subpages and rows included) one read carries
  */
-export function createPageMover({ local, remote, clock = () => new Date(), running = new Set() }) {
-  const moves = local.transfer.moves;
-
-  // ---- this PC ----
-  // Whether a page is on this PC (not in its trash)
-  const here = id => {
-    if (!isId(id)) return false;
-    try { local.transfer.page(id); return true; } catch (error) { if (gone(error)) return false; throw error; }
-  };
-  // A page and the pages above it
-  const above = id => {
-    const ids = [];
-    for (let at = id; at !== null; at = local.transfer.page(at).parentId) ids.push(at);
-    return ids;
-  };
-  // Whether two sets of pages on this PC share a page with their subpages
-  const overlap = (ours, theirs) => {
-    const up = new Set(ours.flatMap(above));
-    return theirs.some(id => up.has(id) || above(id).some(at => ours.includes(at)));
-  };
-
-  function localBundle(pageIds) {
-    for (const id of pageIds) {
-      const page = local.transfer.page(id);
-      if (page.kind === 'row' || page.inline) throw notMovable();
-      for (let parent = page.parentId; parent !== null; parent = local.transfer.page(parent).parentId) {
-        if (pageIds.includes(parent)) throw new WorkspaceError('INVALID', 'A page to move is inside another page to move');
-      }
-    }
-    const bundle = local.exportWorkspace({ pageIds });
-    if (bundle.pages.length > MOVE_PAGE_LIMIT) throw tooMany();
-    return bundle;
-  }
-  // What the moved pages are now, to see that nothing was written to them while they were being copied
-  const localStamp = pageIds => {
-    const { attachments: _attachments, ...rest } = local.exportWorkspace({ pageIds });
-    return digest(rest);
-  };
-
-  // ---- Plus ----
+export function plusSide({ remote, clock = () => new Date(), pageLimit = MOVE_PAGE_LIMIT }) {
   // send is remote, or remote that first sees whether the move was stopped (only before the pages are taken away)
   async function plusTree(pageIds, send) {
     const tree = await send('listPages', {});
@@ -239,7 +200,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
       const queue = [page];
       for (let n = 0; n < queue.length; n++) {
         queue.push(...(children.get(queue[n].id) ?? []));
-        if (picked.length + queue.length > MOVE_PAGE_LIMIT) throw tooMany();
+        if (picked.length + queue.length > pageLimit) throw tooMany();
       }
       picked.push(...queue);
     }
@@ -266,12 +227,12 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     }
     const databases = [];
     const rows = [];
+    // Attachment → the pages that point at it. Plus gives a file only by the page that holds it, and another page can point at it too
     const wanted = new Map();
+    const want = (id, pageId) => { wanted.set(id, (wanted.get(id) ?? new Set()).add(pageId)); };
     for (const page of picked) {
       for (const block of nested(blocksOfPage.get(page.id))) {
-        if (['image', 'file'].includes(block.type) && block.attrs?.attachmentId && !wanted.has(block.attrs.attachmentId)) {
-          wanted.set(block.attrs.attachmentId, page.id);
-        }
+        if (['image', 'file'].includes(block.type) && block.attrs?.attachmentId) want(block.attrs.attachmentId, page.id);
       }
       if (page.kind === 'database') {
         const { id, properties, views } = await send('getDatabase', { id: page.id });
@@ -290,20 +251,20 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
         if (value == null || (isObject(row.values?.[property.id]) && row.values[property.id].error)) continue;
         cells[property.id] = value;
         if (property.kind === 'file' && Array.isArray(value)) {
-          for (const id of value) if (typeof id === 'string' && !wanted.has(id)) wanted.set(id, page.id);
+          for (const id of value) if (typeof id === 'string') want(id, page.id);
         }
       }
       rows.push({ id: page.id, databaseId: page.parentId, version: row.version, cells });
     }
     const attachments = [];
-    let attachmentCount = 0;
-    for (const [id, pageId] of wanted) {
-      attachmentCount++;
-      if (!withBytes) continue;
-      try {
-        const item = await send('getAttachment', { id, pageId });
-        attachments.push({ id, pageId, name: item.name, mediaType: item.mediaType || 'application/octet-stream', bytes: item.bytes });
-      } catch (error) { if (!gone(error)) throw error; }
+    for (const [id, pageIdsOf] of withBytes ? wanted : []) {
+      for (const pageId of pageIdsOf) {
+        try {
+          const item = await send('getAttachment', { id, pageId });
+          attachments.push({ id, pageId, name: item.name, mediaType: item.mediaType || 'application/octet-stream', bytes: item.bytes });
+          break;
+        } catch (error) { if (!gone(error)) throw error; }
+      }
     }
     const pages = picked.map(page => {
       const doc = createPageDocument();
@@ -321,7 +282,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     });
     const revisions = Object.fromEntries(picked.map(page => [page.id, page.revision]));
     return { bundle: { format: 'pleiad-workspace', version: 1, pages, databases, rows, comments: [], attachments, externalIds: [] },
-      revisions, attachmentCount, inSet };
+      revisions, attachmentCount: wanted.size, inSet };
   }
 
   /**
@@ -478,6 +439,53 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     }
     return { pageIds: Object.fromEntries([...[...ids].filter(([id]) => !rows.has(id)), ...rowIds]) };
   }
+
+  return { plusBundle, removeFromPlus, writeToPlus };
+}
+
+/**
+ * running — the request IDs of the moves going on now, shared by every mover of one data folder: one move at a time,
+ * so two moves never copy the same pages twice
+ */
+export function createPageMover({ local, remote, clock = () => new Date(), running = new Set() }) {
+  const moves = local.transfer.moves;
+  const { plusBundle, removeFromPlus, writeToPlus } = plusSide({ remote, clock });
+
+  // ---- this PC ----
+  // Whether a page is on this PC (not in its trash)
+  const here = id => {
+    if (!isId(id)) return false;
+    try { local.transfer.page(id); return true; } catch (error) { if (gone(error)) return false; throw error; }
+  };
+  // A page and the pages above it
+  const above = id => {
+    const ids = [];
+    for (let at = id; at !== null; at = local.transfer.page(at).parentId) ids.push(at);
+    return ids;
+  };
+  // Whether two sets of pages on this PC share a page with their subpages
+  const overlap = (ours, theirs) => {
+    const up = new Set(ours.flatMap(above));
+    return theirs.some(id => up.has(id) || above(id).some(at => ours.includes(at)));
+  };
+
+  function localBundle(pageIds) {
+    for (const id of pageIds) {
+      const page = local.transfer.page(id);
+      if (page.kind === 'row' || page.inline) throw notMovable();
+      for (let parent = page.parentId; parent !== null; parent = local.transfer.page(parent).parentId) {
+        if (pageIds.includes(parent)) throw new WorkspaceError('INVALID', 'A page to move is inside another page to move');
+      }
+    }
+    const bundle = local.exportWorkspace({ pageIds });
+    if (bundle.pages.length > MOVE_PAGE_LIMIT) throw tooMany();
+    return bundle;
+  }
+  // What the moved pages are now, to see that nothing was written to them while they were being copied
+  const localStamp = pageIds => {
+    const { attachments: _attachments, ...rest } = local.exportWorkspace({ pageIds });
+    return digest(rest);
+  };
 
   function recorded(requestId, to, pageIds) {
     const record = moves.get(requestId);

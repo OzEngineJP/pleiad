@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createBotService } from '../../core/bots/service.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bot-delete';
 export const title = 'bot 削除: 受付との排他・片付け失敗の再試行・会話の永続的な閲覧専用保護';
@@ -34,10 +35,12 @@ export default async function(t) {
       cleanupBot: async () => { if (failCleanup) throw new Error('disk unavailable'); },
       deleteHidden: async id => { if (failHidden) return false; delete sessions[id]; return true; },
     };
-    const channels = { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }), archive: async () => {} };
+    const places = await testPlaces();
+    const channels = { createDm: places.createDm };
     const dataDir = path.join(scratch, 'unit');
     await fs.mkdir(dataDir);
-    const bots = createBotService({ dataDir, channels, host });
+    const bots = createBotService({ dataDir, places, hostId: 'h1', channels, host });
+    places.onChange((_workspaceId, marks) => bots.placeChanged(marks));
     await bots.start();
     const bot = await bots.create({ name: 'Owl', backend: 'fake' }, human);
     holdCreate = deferred();

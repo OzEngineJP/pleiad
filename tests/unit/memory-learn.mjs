@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly, openCount } from '../../core/db.mjs';
@@ -21,7 +22,7 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-'));
 const keepAlive = setInterval(() => {}, 1000);
 try {
   const side = new Map();
-  const channels = createChannelService({ dir: path.join(dir, 'channels') });
+  const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
   await channels.start();
   const memory = createMemoryService({ dataDir: dir, channels });
   await memory.start();

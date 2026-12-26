@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import { blocksOf, createPageDocument, insertBlock, snapshotOf, validateDocument, validateRange } from './document.mjs';
 import { field, cellValue, normalizeProperty, normalizeView, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { parseMarkdown, writeMarkdown } from './markdown.mjs';
+import { derivedId } from './move.mjs';
 import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique, WorkspaceError } from '../workspace-data-core/validation.mjs';
 
 const packageFormat = 'pleiad-workspace';
@@ -327,10 +328,11 @@ export function workspaceTransfer(service) {
       comments: bundle.comments.length, attachments: bundle.attachments.length, attachmentBytes: bytes, dangling: [...dangling] };
   }
 
+  /** With a request ID the new page IDs come from it (derivedId), so a caller that lost the answer can still name what it wrote. */
   function importWorkspace({ bundle, parentId = null, requestId }) {
     return store.once(requestId, 'importWorkspace', { bundle, parentId }, () => {
       const { pages, databases, rows, dangling } = inventory(bundle);
-      const pageIds = new Map(pages.map(page => [page.id, randomUUID()]));
+      const pageIds = new Map(pages.map(page => [page.id, requestId === undefined ? randomUUID() : derivedId(requestId, page.id)]));
       const attachmentIds = new Map(bundle.attachments.map(item => [item.id, randomUUID()]));
       const outside = new Map([...dangling].map(id => [id, randomUUID()]));
       const pageLinks = new Map([...outside, ...pageIds]);

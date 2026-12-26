@@ -1,11 +1,36 @@
 import { createHash } from 'node:crypto';
 import { brainTable, memoryStateTable, todoTable, transaction, wakeTable } from '../db.mjs';
 import { threadTodoScopeId, todoScopeOf } from '../bots/todo-scope.mjs';
+import { fromStored, toStored } from '../todos.mjs';
 
-/** Compatibility views for the heartbeat and reservation scheduler over the ToDo rows. */
+/**
+ * Compatibility views for the heartbeat and reservation scheduler over the ToDo rows.
+ * bot-wide rows live in the shared place (service.botTodos). They are visible to readers at once and sent in the background;
+ * the host record about such a change is written only after the ToDo write went through.
+ */
 export function followUpTable(db, now, service) {
   const todos = todoTable(db);
   const states = memoryStateTable(db);
+  const botTodos = service?.botTodos ?? null;
+  const shared = scope => scope.kind === 'bot' && Boolean(botTodos?.has(scope.id));
+  const rowsOf = scope => (shared(scope) ? botTodos.list(scope.id).map(toStored) : todos.list(scope.kind, scope.id));
+  const revOf = scope => (shared(scope) ? botTodos.rev(scope.id) : todos.rev(scope.kind, scope.id));
+  /** Returns a promise of success for shared scopes, null when already written. */
+  const replace = (scope, items, removed = []) => {
+    if (shared(scope)) return botTodos.stage(scope.id, { items: items.map(fromStored), removed });
+    todos.replace(scope.kind, scope.id, items, removed);
+    return null;
+  };
+  const after = (written, record) => {
+    if (written?.then) void written.then(ok => { if (ok) record(); }).catch(() => { /* the database was closed meanwhile */ });
+    else record();
+  };
+  const followUps = (type, botId) => [
+    ...todos.followUps(type, botId).filter(item => !shared(item.scope)),
+    ...(botTodos?.all() ?? [])
+      .filter(({ item }) => item.external?.followUp?.type === type && (botId == null || item.external.followUp.botId === botId))
+      .map(row => ({ ...toStored(row.item), scope: { kind: 'bot', id: row.botId } })),
+  ];
   const scopeOf = value => {
     const threadId = value.sources?.find(source => source.threadId)?.threadId;
     if (threadId) return { kind: 'thread', id: threadTodoScopeId(value.botId, threadId) };
@@ -23,7 +48,7 @@ export function followUpTable(db, now, service) {
     if (Number.isFinite(data.wakeOn?.at) || (!eventWake && Number.isFinite(data.due))) return 'time';
     return 'own';
   };
-  const read = (type, botId) => todos.followUps(type, botId).map(item => {
+  const read = (type, botId) => followUps(type, botId).map(item => {
     const { type: _type, id, status, ...data } = item.external.followUp;
     const active = type === 'concern' ? 'open' : 'pending';
     return { item, value: { ...data, ...(item.external.taskId ? { taskId: item.external.taskId } : {}), id, todoId: item.id, status: status === 'expired' ? status : item.status === 'done' ? (status === active ? (type === 'concern' ? 'resolved' : 'cancelled') : status) : active,
@@ -35,18 +60,28 @@ export function followUpTable(db, now, service) {
     const moving = previous && (previous.kind !== scope.kind || previous.id !== scope.id);
     const { text, note, taskId, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, turn: _turn, ...data } = value;
     const id = existing?.id ?? 'todo_' + createHash('sha256').update(JSON.stringify([type, value.botId, value.id])).digest('hex').slice(0, 24);
-    const order = existing && !moving ? existing.order : (todos.list(scope.kind, scope.id).at(-1)?.order ?? 0) + 1;
+    const order = existing && !moving ? existing.order : (rowsOf(scope).at(-1)?.order ?? 0) + 1;
+    const { scope: _scope, ...held } = existing ?? {};
     const item = {
-      ...existing, id, order, text: text ?? note ?? '', createdAt, updatedAt,
+      ...held, id, order, text: text ?? note ?? '', createdAt, updatedAt,
       status: ['open', 'pending', 'expired'].includes(value.status) ? existing?.status === 'doing' ? 'doing' : 'todo' : 'done',
       external: { ...existing?.external, followUp: { type, ...data } },
       by: existing?.by ?? value.author ?? { kind: 'agent', botId: value.botId },
       updatedBy: { kind: 'agent', botId: value.botId },
     };
     if (taskId && taskId !== existing?.external?.taskId && !service?.bindConcern(scope, item, taskId)) return false;
-    if (moving) todos.replace(previous.kind, previous.id, [], [existing.id]);
-    todos.replace(scope.kind, scope.id, [item]);
-    return true;
+    // 表から正本へ移す時は、書けるまで元を残す。逆向きも行き先を先に保存する。
+    if (moving && shared(scope)) {
+      const written = replace(scope, [item]);
+      after(written, () => replace(previous, [], [existing.id]));
+      return written;
+    }
+    if (moving && shared(previous)) {
+      replace(scope, [item]);
+      return replace(previous, [], [existing.id]);
+    }
+    if (moving) replace(previous, [], [existing.id]);
+    return replace(scope, [item]) ?? true;
   });
   if (states.get('todo.followUpMigration', 'v1') == null) transaction(db, () => {
     if (states.get('todo.followUpMigration', 'v1') != null) return;
@@ -60,16 +95,20 @@ export function followUpTable(db, now, service) {
   const find = (type, botId, id) => read(type, botId).find(row => row.value.id === id);
   const remove = (type, botId, matches = () => true) => transaction(db, () => {
     const rows = read(type, botId).filter(({ value }) => matches(value));
-    for (const { item } of rows) todos.replace(item.scope.kind, item.scope.id, [], [item.id]);
+    for (const { item } of rows) replace(item.scope, [], [item.id]);
     return rows.length;
   });
   const changeKind = runId => `memory.follow-up:${runId}`;
   const applyChange = (runId, type, row, value, reason) => transaction(db, () => {
-    put(type, value, now(), row.item);
-    const after = find(type, value.botId, value.id).item;
-    const previous = states.get(changeKind(runId), row.item.id);
-    states.save([[changeKind(runId), row.item.id, { type, before: previous?.before ?? row.item, after, reason,
-      scopeRev: todos.rev(after.scope.kind, after.scope.id) }]]);
+    after(put(type, value, now(), row.item), () => {
+      const written = find(type, value.botId, value.id)?.item;
+      if (!written) return;
+      const previous = states.get(changeKind(runId), row.item.id);
+      states.save([
+        [changeKind(runId), row.item.id, { type, before: previous?.before ?? row.item, after: written, reason, scopeRev: revOf(written.scope) }],
+        ...(value.status === 'expired' ? [['memory.follow-up', 'lastExpiry', runId]] : []),
+      ]);
+    });
   });
   const undoable = change => {
     const item = find(change.type, change.after.external.followUp.botId, change.after.external.followUp.id)?.item;
@@ -88,7 +127,6 @@ export function followUpTable(db, now, service) {
         applyChange(runId, 'concern', row, { ...value, status: 'expired' }, value.due != null ? 'deadlineElapsed' : 'trackingElapsed');
         changed.add(value.botId);
       }
-      if (changed.size) states.save([['memory.follow-up', 'lastExpiry', runId]]);
       return [...changed];
     },
     lastExpiry: () => states.get('memory.follow-up', 'lastExpiry'),
@@ -104,12 +142,12 @@ export function followUpTable(db, now, service) {
       return transaction(db, () => {
         const change = states.get(changeKind(runId), id);
         if (!change || change.scopeRev !== rev || !undoable(change)) return null;
-        const { before, after } = change;
+        const { before, after: current } = change;
         const followUp = change.after.external.followUp.status === 'expired'
           ? { ...before.external.followUp, expiryUndone: true } : before.external.followUp;
-        todos.replace(after.scope.kind, after.scope.id, [{ ...before, order: after.order, external: { ...before.external, followUp },
-          updatedAt: now(), updatedBy: { kind: 'human' } }]);
-        states.save([[changeKind(runId), id, { ...change, undone: true }]]);
+        const { scope: _scope, ...held } = before;
+        after(replace(current.scope, [{ ...held, order: current.order, external: { ...before.external, followUp }, updatedAt: now(), updatedBy: { kind: 'human' } }]),
+          () => states.save([[changeKind(runId), id, { ...change, undone: true }]]));
         return before.external.followUp.botId;
       });
     },
