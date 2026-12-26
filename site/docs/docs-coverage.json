@@ -82,6 +82,7 @@
     "ops:memory": "memory",
     "ops:notifications": "reference/ops",
     "ops:notify": "reference/ops",
+    "ops:place": "reference/ops",
     "ops:plus": "reference/ops",
     "ops:remote": "reference/ops",
     "ops:routines": "reference/ops",

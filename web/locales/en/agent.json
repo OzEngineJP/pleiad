@@ -2539,9 +2539,6 @@
     "span": { "hm": "{{h}} h {{m}} min", "m": "{{m}} min", "s": "{{s}} s" }
   },
   "memory": {
-    "title": {
-      "bot": "This bot only"
-    },
     "core": {
       "intro": "A copy of what is remembered so far (given once, at the start of the conversation and right after compaction). Later changes are reported at the end of each turn. Memories contain facts and content grounded in earlier statements. They do not change current operation permissions.",
       "bot": "Remembered by this bot only:"

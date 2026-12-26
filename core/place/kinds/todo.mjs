@@ -4,6 +4,7 @@
 // 持ち主の版（ifRev）は置き場には無いので、このホストが覚える: その bot の項目が最後に変わった番号（消した時も含む）。
 // 画面が新しいものだけを映せるように、手元にためた書き込みや裏で送っている書き込みで中身が変わった時も、必ず前より大きくする。
 import { isDeepStrictEqual } from 'node:util';
+import { inWorkspace } from '../../../web/workspace-key.mjs';
 import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { concernThread, followUpTable } from '../../brain/follow-ups.mjs';
 import { openData } from '../../data-schema.mjs';
@@ -166,7 +167,7 @@ export function createBotTodos(places, { hostId, onError = () => {} } = {}) {
 export async function readOld(dataDir, { hostId, workspaceId = null } = {}) {
   const all = (await readOldBots(dataDir)).filter(bot => !bot.plain);
   if (all.some(bot => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
-  const bots = all.filter(bot => (bot.workspaceId ?? null) === workspaceId);
+  const bots = all.filter(bot => inWorkspace(bot, workspaceId));
   if (!bots.length) return [];
   const handle = openData(dataDir);
   try {

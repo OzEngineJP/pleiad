@@ -6,7 +6,7 @@ import { childOfBot, CLOSED, ItemError, LIMITS, parseWrite } from '../../relay/i
 
 /** 移す種類。印は含まない */
 const KINDS = ['channel', 'heading', 'bot', 'bot_host', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'];
-const TRIES = 5;
+const TRIES = 5; // wait: 別のホストが書き続けても、移行の読み直しが終わらない状態を防ぐ
 export const keyOf = ({ kind, id }) => `${kind}\n${id}`;
 
 /** 欄の並び順を問わない要約値（保存先が並びを変えることがある） */

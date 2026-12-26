@@ -428,23 +428,6 @@ function botPostRun(post, ctx) {
   return postRun(post, { row, bot: ctx.bots.get(post.author?.botId) });
 }
 
-/** 文を読めないスレッド（止まっているホスト）: 顔と題の位置は同じまま、名前と本文が無い */
-function fillAway(root, post, ctx) {
-  root.className = 'post away';
-  root.dataset.postId = post.id;
-  delete root.dataset.author;
-  const av = ctx.people?.()?.enabled ? el('span', 'post-av') : selfFace('post-av you');
-  av.setAttribute('aria-hidden', 'true');
-  const main = el('div', 'post-main');
-  main.append(renderSummary(post, ctx));
-  const tools = el('div', 'post-tools');
-  tools.setAttribute('role', 'toolbar');
-  tools.setAttribute('aria-label', t('channels:feed.tools'));
-  tools.append(moreButton(post, ctx));
-  root.replaceChildren(av, main, tools);
-  fitToolsOnHover(root, tools);
-  return root;
-}
 function moreButton(post, ctx) {
   const more = iconButton('more', t('channels:feed.more'), moreIcon());
   more.setAttribute('aria-haspopup', 'menu');
@@ -460,22 +443,28 @@ function moreButton(post, ctx) {
  * @param {{ main: HTMLElement, box: HTMLElement } | null} [keep] 描き直しても動かさない提示の枠（thread.mjs の keptPresents）。root の今の .post-main の中にある
  */
 export function fillPost(root, post, ctx, keep = null) {
-  if (post.away) return fillAway(root, post, ctx);
+  const main = el('div', 'post-main');
+  root.dataset.postId = post.id;
+  // 止まっているホストのスレッドは顔と題の位置を保ち、名前と本文を出さない。
+  if (post.away) {
+    root.className = 'post away';
+    delete root.dataset.author;
+    const av = ctx.people?.()?.enabled ? postFace() : selfFace('post-av you');
+    main.append(renderSummary(post, ctx));
+    return mountPost(root, post, ctx, av, main);
+  }
   const info = authorInfo(post.author, ctx);
   // 使用量の上限の知らせ（Post.notice）: 値（エージェント・モデル）をロゴつきの太字にする。記録の無い・読めない知らせは今までの本文
   const notice = info.kind === 'system' && !post.deletedAt ? postNoticeParts(post, ctx) : null;
   // システム側の投稿（Pleiad の知らせ）は、Chats のシステム側の行と同じく小さく中立に出す（道具・リアクションは無い）。
   // 切り替えた知らせ（trace）はチャットの設定の跡と同じ小さい行で、時刻は右端
   root.className = `post${post.deletedAt ? ' deleted' : ''}${info.you ? ' mine' : ''}${info.kind === 'system' ? ' sys' : ''}${notice?.kind === 'limitSwitched' ? ' trace' : ''}`;
-  root.dataset.postId = post.id;
   root.dataset.author = info.kind;
   // 顔: bot は定義のアイコン、人は人の顔の部品（画像があれば画像、無ければ名前の 1 字。見た目は今の .post-av.you）。
   // 人の顔は前に描いた器を渡して同じ根で描き直す（読んだ画像を捨てない）
   const av = info.kind === 'bot' ? botIcon(ctx.bots.get(post.author.botId), 'post-av')
     : info.kind === 'human' ? personFace({ uid: info.uid ?? undefined, name: info.name, avatarVersion: info.avatarVersion, className: 'post-av you' }, root.firstElementChild)
-      : el('span', 'post-av', info.avatar);
-  av.setAttribute('aria-hidden', 'true');
-  const main = el('div', 'post-main');
+      : postFace(info.avatar);
 
   const head = el('div', 'post-head');
   head.append(el('b', 'post-name', info.name));
@@ -605,6 +594,15 @@ export function fillPost(root, post, ctx, keep = null) {
     if (summary) main.append(summary);
   }
 
+  return mountPost(root, post, ctx, av, main, keep, body);
+}
+
+function postFace(text) {
+  return el('span', 'post-av', text);
+}
+
+function mountPost(root, post, ctx, av, main, keep, body) {
+  av.setAttribute('aria-hidden', 'true');
   if (keep?.main.parentNode === root) {
     // 提示（iframe の可視化）を含む枠は動かさない。DOM の中で動かすと iframe が読み直され、枠の中のスクロールと［広げる］が失われる。
     // 古い .post-main の提示以外を捨て、新しい中身を提示の前後に差し込む（本文までを前、状態・リアクションなどを後ろ）
@@ -618,21 +616,24 @@ export function fillPost(root, post, ctx, keep = null) {
     box.after(...fresh.slice(split));
     oldAvatar.replaceWith(av);
   } else root.replaceChildren(av, main);
-  if (!post.deletedAt) {
+  if (post.away || !post.deletedAt) {
     const tools = el('div', 'post-tools');
     tools.setAttribute('role', 'toolbar');
     tools.setAttribute('aria-label', t('channels:feed.tools'));
-    const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
-    quick.onclick = () => ctx.actions.quick(post, '👍');
-    const add = addReactionButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
-    // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
-    const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
-    reply.onclick = () => ctx.actions.openThread(post, reply);
-    // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
-    const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
-    copy.append(...copyGlyphs());
-    copy.onclick = () => copyToClipboard(post.text ?? '', copy);
-    tools.append(quick, add, copy, reply, moreButton(post, ctx));
+    if (!post.away) {
+      const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
+      quick.onclick = () => ctx.actions.quick(post, '👍');
+      const add = addReactionButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
+      // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
+      const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
+      reply.onclick = () => ctx.actions.openThread(post, reply);
+      // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
+      const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
+      copy.append(...copyGlyphs());
+      copy.onclick = () => copyToClipboard(post.text ?? '', copy);
+      tools.append(quick, add, copy, reply);
+    }
+    tools.append(moreButton(post, ctx));
     root.append(tools);
     fitToolsOnHover(root, tools);
   }

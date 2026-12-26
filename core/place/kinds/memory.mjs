@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { inWorkspace } from '../../../web/workspace-key.mjs';
 import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
@@ -169,7 +170,7 @@ export async function readOld(dataDir, { hostId, workspaceId = null }) {
     out.push({ kind: 'memory_log', id: `l_${crypto.createHash('sha256').update(JSON.stringify([layer, record])).digest('hex').slice(0, 24)}`, base: 0,
       data: { ...rest, id, botId: layer, at: timeOf(rest.at), ...(Number.isInteger(rev) ? { oldRev: rev } : {}), ...snapshots, ...(h ? { h } : {}) } });
   };
-  const wanted = new Set(bots.filter((bot) => (bot.workspaceId ?? null) === workspaceId).map((bot) => bot.id));
+  const wanted = new Set(bots.filter((bot) => inWorkspace(bot, workspaceId)).map((bot) => bot.id));
   for (const layer of wanted) for (const [id, row] of layers.get(layer).rows) {
     const data = dataOf(layer, row, host);
     marks.set(id, data.h);
