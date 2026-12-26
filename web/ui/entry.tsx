@@ -817,9 +817,8 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
-export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0]) => {
+export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0], first?: HTMLElement | null) => {
   const source = createLocationSource(input);
-  const first = document.getElementById('onboardingPlace');
   root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} />
     {first && createPortal(<FirstLocation location={source.location} />, first)}</>);
   return source;

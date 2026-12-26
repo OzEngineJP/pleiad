@@ -868,11 +868,9 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (node) stripWatch.observe(node);
     }
   }
-  const noteHost = form.querySelector<HTMLElement>('#connNoteHost');
+  const noteHost = els.connNoteHost;
   const connectionRoot = connection && noteHost ? createRoot(new DocumentFragment()) : null;
   if (connection && noteHost) {
-    noteHost.removeAttribute('id');
-    noteHost.replaceChildren();
     connectionRoot?.render(<ConnectionNotice {...connection} noteHost={noteHost} recheck={() => {}} leave={() => {}} />);
     syncSend();
   }

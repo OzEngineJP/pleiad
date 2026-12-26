@@ -1,6 +1,5 @@
-import { createPortal } from 'react-dom';
-import '../frame/plus-entrance.css';
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { PlusEntranceLayer } from '../frame/PlusEntrance';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { CloseIcon } from '../frame/icons';
@@ -34,12 +33,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
   const pc = state.openPc && state.pc?.name;
   const stopped = state.account.login === 'stopped';
   const ended = !pc && state.account.login === 'in';
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.classList.add('plus-entrance-open');
-    return () => root.classList.remove('plus-entrance-open');
-  }, []);
-  return createPortal(<div className="plus-entrance">
+  return <PlusEntranceLayer>
     <section className="plus-entrance-panel">
       <h1>Pleiad</h1>
       <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.ended') : t('plusEntrance.login')}</p>
@@ -55,7 +49,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
         {ended && <Button className="btn" onClick={actions.logout}>{t('plusEntrance.logout')}</Button>}
       </div>
     </section>
-  </div>, document.body);
+  </PlusEntranceLayer>;
 }
 
 function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLocation): { text: string; note?: string; buttons: ReactNode } {

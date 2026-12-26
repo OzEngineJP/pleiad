@@ -328,7 +328,7 @@ export function createClientSettings(dependencies) {
           if (link === 'support') return openExternalLink(t('rowsPrivacy.url') + '#:~:text=pleiad-info');
           settingsConnection.openSettings('workspace');
         },
-      });
+      }, $('onboardingPlace'));
       const { location: place } = dataLocation;
       place.subscribe(() => {
         const state = place.getSnapshot().state;
