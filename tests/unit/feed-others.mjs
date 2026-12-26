@@ -2,6 +2,7 @@ import { withPage } from '../lib/channels-page.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { ownHostIdOrNull } from '../../web/host-ref.mjs';
 import { createFeedOthers } from '../../web/channels/feed-others.mjs';
+import { startHostOf } from '../../web/channels/start-host.mjs';
 
 export const name = 'feed-others';
 export const title = 'チャンネルの流れに、ホストの違うスレッドが日時の順に並ぶ。止まっているホストの分は題・返信の数・日時だけになり、操作は投稿のあるホストへ届く';
@@ -155,7 +156,33 @@ async function screen(t) {
   });
 }
 
+/** 始めるホスト。個人は一覧のホスト、組織は共有ホストだけ（web/workspace-hosts.mjs の threadHosts） */
+function starting(t) {
+  const [HERE, CLOUD] = ['h', 'c'].map((c) => c.repeat(26));
+  const at = (more) => ({ ownHostId: () => HERE, localHost: () => ({ name: 'Here' }), workspace: () => null, remoteHosts: () => ({}), ...more });
+  const channel = { id: 'c1', people: [] };
+  const off = { offline: (id) => id === MAC };
+  const two = { remoteHosts: () => ({ [MAC]: { name: 'Mac', online: true } }) };
+  t.ok('個人でホストが 1 つなら選ばない', startHostOf(at(), channel, { at: HERE, chosen: null }) === null);
+  t.ok('bot のメインのホストで始める', startHostOf(at(two), channel, { at: HERE, chosen: null, usual: MAC }).id === MAC);
+  const stopped = startHostOf(at({ ...two, otherRows: () => off }), channel, { at: HERE, chosen: null, usual: MAC });
+  t.ok('メインのホストが止まっていれば、つながっているホストを最初に選ぶ', stopped.id === HERE && !stopped.blocked
+    && stopped.hosts.find((h) => h.id === MAC).available === false, JSON.stringify(stopped));
+  t.ok('人が選んだ後に止まったら、替えずに送れなくする', (({ id, blocked }) => id === MAC && Boolean(blocked))(startHostOf(at({ ...two, otherRows: () => off }), channel, { at: HERE, chosen: MAC })));
+  const org = (...hosts) => at({ ...two, workspace: () => ({ id: 'org', name: 'Acme', localShared: false, hosts }) });
+  const cloud = { id: CLOUD, name: 'Cloud', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org', shared: true }] };
+  const pc = { id: MAC, name: 'Mac', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org', shared: true }] };
+  const own = { id: HERE, name: 'Here', kind: 'pc', status: 'online', workspaces: [{ tenantId: 'org', shared: false }] };
+  const team = startHostOf(org(cloud, pc, own), channel, { at: CLOUD, chosen: null });
+  t.ok('組織では共有ホストだけから選び、共有していないこの PC は出さない', team.hosts.map((h) => h.id).join() === `${CLOUD},${MAC}` && team.id === CLOUD, JSON.stringify(team));
+  t.ok('共有ホストが読み先の 1 つだけなら選ばない。読み先と違えば、そこで始める', startHostOf(org(cloud, own), channel, { at: CLOUD, chosen: null }) === null
+    && startHostOf(org(cloud, own), channel, { at: HERE, chosen: null }).id === CLOUD);
+  const none = startHostOf(org(own), channel, { at: HERE, chosen: null });
+  t.ok('共有ホストが無ければ送れない', none.id === null && Boolean(none.blocked), JSON.stringify(none));
+}
+
 export default async function (t) {
+  starting(t);
   await paging(t);
   await screen(t);
 }

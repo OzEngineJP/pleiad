@@ -41,7 +41,8 @@ import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs
 import { runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isOtherHost } from '../host-ref.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { currentWorkspaceId } from '../current-workspace.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
 import { startHostOf, startTarget } from './start-host.mjs';
@@ -89,7 +90,7 @@ export function createFeed(services) {
   showJump(false);
   // ---- 投稿を始めるホスト。入力欄の道具（添付・スキル・起こす前の確かめ）も、このホストへ向ける
   let chosenHost = null;   // 人が選んだホスト。チャンネルを替えると外れる
-  const botsOn = new Map();   // ほかのホスト → そのホストでの bot（動くフォルダーがホストごとに違う）
+  const infoOn = new Map();   // ほかのホスト → そのホストでの bot とチャンネルの作業フォルダー（どちらもホストごとに違う）
   const startAt = hostAt(services, () => startTarget(start()) ?? S.hostId);
   const startPlaces = createWorkPlaces({ host: startAt, onReady: () => composer.refresh() });
   /** 書いている文で最初に呼んでいる bot。DM はその bot */
@@ -98,25 +99,31 @@ export function createFeed(services) {
     const text = composer.input.value;
     return mentionableBots().map((bot) => ({ bot, at: text.indexOf(`@${bot.name}`) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.bot ?? null;
   }
-  /** ホストが 1 つの間は null。自分のホストが知らないチャンネルは、そのチャンネルのホストで始める */
+  /** 選ぶホストが無い間は null。個人で自分のホストが知らないチャンネルは、そのチャンネルのホストで始める */
   function start() {
-    if (!S.channel || S.hostId) return null;
-    return startHostOf(host, { chosen: chosenHost, usual: calledBot()?.usualHostId ?? null });
+    if (!S.channel || (S.hostId && !currentWorkspaceId())) return null;
+    return startHostOf(host, S.channel, { at: S.hostId ?? ownHostIdOrNull(), chosen: chosenHost, usual: calledBot()?.usualHostId ?? null });
   }
-  function botAt(hostId, bot) {
-    if (!hostId || !bot) return bot;
-    if (!botsOn.has(hostId)) {
-      botsOn.set(hostId, null);
-      host.invokeOn(hostId, 'bots.list').then((got) => { botsOn.set(hostId, new Map((got?.bots ?? []).map((b) => [b.id, b]))); composer.refresh(); }, () => botsOn.delete(hostId));
+  /** そのホストでの bot（読めるまで空）と、チャンネルの作業フォルダー */
+  function infoAt(hostId) {
+    if (!hostId || hostId === S.hostId) return { bots: S.bots, cwd: S.channel.cwd ?? null };
+    const key = `${hostId}:${S.id}`;
+    if (!infoOn.has(key)) {
+      infoOn.set(key, { bots: new Map(), cwd: null });
+      Promise.all([host.invokeOn(hostId, 'bots.list'), host.invokeOn(hostId, 'channels.get', { channelId: S.id })]).then(([got, channel]) => {
+        infoOn.set(key, { bots: new Map((got?.bots ?? []).map((b) => [b.id, b])), cwd: channel?.cwd ?? null });
+        composer.refresh();
+      }, () => infoOn.delete(key));
     }
-    return botsOn.get(hostId)?.get(bot.id) ?? null;
+    return infoOn.get(key);
   }
   function startPlace() {
     const at = start();
-    if (!at) return null;
-    const bot = botAt(startTarget(at), calledBot());
+    if (!at?.hosts.length) return null;
+    const { bots, cwd } = infoAt(startTarget(at));
+    const bot = bots.get(calledBot()?.id);
     if (bot) startPlaces.warm([bot]);
-    return { hostName: at.name, cwd: (bot ? startPlaces.of(bot, S.channel.cwd ?? null).cwd : S.channel.cwd) ?? '',
+    return { hostName: at.name, cwd: (bot ? startPlaces.of(bot, cwd).cwd : cwd) ?? '',
       place: { hosts: at.hosts, mainHostId: at.id ?? '', childHostIds: [], hostOnly: true } };
   }
   // 「/」のスキル候補: 宛先の bot（@ した bot。居なければメンバー。DM は DM の bot）が動く場所のスキル（web/channels/feed-skills.mjs）
