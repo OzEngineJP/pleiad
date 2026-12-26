@@ -8,7 +8,7 @@ import { Menu, type MenuItem } from '../components/Menu';
 import { SettingRow } from '../patterns/SettingRow';
 import type { DataLocation } from './location';
 import { choiceOf, settingsFor, type Account, type DataLocationState, type LeftRow, type SettingsView } from './model';
-import { CheckButton, dayText, Details, nameInText, PlaceIcon, placeName, ServiceRow, sizeText, spaced } from './parts';
+import { CheckButton, dayText, Details, nameInText, PlaceIcon, placeName, sizeText, spaced } from './parts';
 import './data-location.css';
 
 /** 設定 ›「データの保存先」の中身。見出しは設定の枠が出す */
@@ -19,10 +19,6 @@ export function DataLocationSettings({ location }: { location: DataLocation }) {
   const view = settingsFor(state);
   return <section className="hs-section">
     <CurrentRow location={location} state={state} view={view} />
-    {view.services.length > 0 && <div className="hs-sub">
-      <div className="hs-sub-head"><h4>{t('dataLocation.row.services')}</h4></div>
-      {view.services.map(service => <ServiceRow key={service.id} service={service} location={location} />)}
-    </div>}
     {view.left.length > 0 && <div className="hs-sub">
       <div className="hs-sub-head"><h4>{t('dataLocation.row.left')}</h4>
         {view.merge && <Button className="btn" onClick={location.merge}>{t('dataLocation.action.merge')}</Button>}

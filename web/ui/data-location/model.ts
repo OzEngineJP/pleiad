@@ -12,8 +12,6 @@ export interface Place {
 export interface Contents { sessions: number; channels: number; bots: number; pages: number }
 interface StoredData extends Place {
   contents: Contents;
-  /** 移した後につなぎ直す外部サービスの名前 */
-  services: string[];
 }
 
 export interface CurrentPlace extends StoredData {
@@ -68,8 +66,6 @@ export interface Move {
   renamedBots?: { from: string; to: string }[];
 }
 
-export interface ServiceSetup { id: string; name: string; status: 'todo' | 'connecting' | 'done' }
-
 export interface PreviousData extends StoredData {
   /** 保存先を丸ごと移した控え。追加した分・まとめた分の控えは false（元に戻せない） */
   whole: boolean;
@@ -95,8 +91,6 @@ export interface DataLocationState {
   restore: Contents | null;
   /** この端末で始めた移行と、始めようとして先に進んでいた移行 */
   move: Move | null;
-  /** 移した後に再設定が要る外部サービス */
-  services: ServiceSetup[];
   previous: PreviousData | null;
   /** × で消した知らせ */
   dismissed: DismissibleNotice[];
@@ -128,7 +122,6 @@ export interface DataLocationActions {
   /** ask が false なら、終わっても ask を立てない（選ぶ窓の続きへ進む） */
   login(options: { ask: boolean }): void;
   cancelLogin(): void;
-  connectService(id: string): void;
   /** 無くした・もう使わない PC の行を外す */
   removeLeft(id: string): void;
   deletePrevious(): void;
@@ -180,7 +173,6 @@ export type Stay =
   | { kind: 'chat'; host: Place | null }
   | { kind: 'other-hosts'; count: number }
   | { kind: 'cloud'; count: number }
-  | { kind: 'services'; names: string[] }
   | { kind: 'offline'; place: Place; count: number }
   | { kind: 'pc-settings'; place: Place };
 
@@ -216,7 +208,6 @@ function noteFor(state: DataLocationState, from: PlaceKind, to: PlaceKind): Move
 }
 const isPc = (place: Place) => place.kind === 'this-pc' || place.kind === 'pc';
 const chatStay = (from: Place): Stay => ({ kind: 'chat', host: isPc(from) ? { kind: from.kind, name: from.name } : null });
-const serviceStay = (names: string[]): Stay[] => names.length ? [{ kind: 'services', names }] : [];
 
 /** 今の保存先を、選んだ先へ移す。行き先にもうデータがあれば「追加」になる */
 function planChoice(state: DataLocationState, choice: Choice, asked = false): MovePlan {
@@ -231,7 +222,6 @@ function planChoice(state: DataLocationState, choice: Choice, asked = false): Mo
     stays: [
       ...(choice !== 'pc' ? [chatStay(current)] : away ? [{ kind: 'other-hosts' as const, count: away }] : []),
       ...(current.kind === 'plus' && state.account.plan === 'grace' && current.cloudSessions ? [{ kind: 'cloud' as const, count: current.cloudSessions }] : []),
-      ...serviceStay(current.services),
     ],
     // 「追加」はどう答えても行き先が開くので、答えるまでこの PC の bot が止まる
     stoppingBots: asked && add && current.kind === 'this-pc' ? current.activeBots : 0,
@@ -244,7 +234,7 @@ function planLeft(state: DataLocationState, data: LeftData): MovePlan {
   const { current } = state;
   return {
     request: { kind: 'add', from: data.id, to: current.kind }, asked: false, from: data, to: current,
-    moves: data.contents, sources: [], stays: [chatStay(data), ...serviceStay(data.services)],
+    moves: data.contents, sources: [], stays: [chatStay(data)],
     stoppingBots: 0, note: noteFor(state, data.kind, current.kind), requiredVersion: null,
   };
 }
@@ -385,7 +375,6 @@ export interface SettingsView {
   down: boolean;
   /** 自分のサーバーにつながらない時だけ: 新しいサーバーへのつなぎ直し */
   reconnect: boolean;
-  services: ServiceSetup[];
   left: LeftRow[];
   /** 未移行のデータの見出しの［まとめる］。出ている間、行の［追加する］は出さない */
   merge: boolean;
@@ -413,7 +402,6 @@ export function settingsFor(state: DataLocationState): SettingsView {
   const previousPlan = previous && planNote(account, previous.kind);
   return {
     plan: planNote(account, current.kind), down, reconnect: down && current.kind === 'server',
-    services: state.services.filter(service => service.status !== 'done'),
     left, merge: state.split !== null && left.length > 0,
     previous: previous && {
       data: previous, plan: previousPlan,

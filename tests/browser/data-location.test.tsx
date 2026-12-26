@@ -39,7 +39,7 @@ const plusData = left('plus', 'plus');
 function open(input: DataLocationState | null) {
   const actions = {
     start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
-    connectService: vi.fn(), removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
+    removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
   if (input) location.update(input);
@@ -64,7 +64,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     invoke, team: () => '', device: 'pc', peers,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
-    report: vi.fn(), openLink: vi.fn(), connectService: vi.fn(),
+    report: vi.fn(), openLink: vi.fn(),
   });
   await source.refresh();
   if (peers) expect(peers.list).not.toHaveBeenCalled();
@@ -250,9 +250,9 @@ test('この PC の未移行分だけを現在の件数に足し、別の人に�
 });
 
 test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
-  const { actions } = open(state({ ask: 'plus', account: PLUS, current: { services: ['Slack'] } }));
+  const { actions } = open(state({ ask: 'plus', account: PLUS }));
   const dialog = within(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に移行しますか' }));
-  for (const text of ['会話の一覧', 'チャンネル', 'bot と記憶', 'ページ', 'チャットとスレッドの中身・添付', 'この PC に残り、この PC がつながっている時に開けます', '外部サービス 1 件', '移るものは Pleiad Plus のサーバーに保存されます。']) {
+  for (const text of ['会話の一覧', 'チャンネル', 'bot と記憶', 'ページ', 'チャットとスレッドの中身・添付', 'この PC に残り、この PC がつながっている時に開けます', '移るものは Pleiad Plus のサーバーに保存されます。']) {
     expect(dialog.getByText(text, { exact: false })).toBeTruthy();
   }
   press('移行する');
@@ -363,17 +363,11 @@ test('移行している間は閉じられず、失敗したら元のまま使�
   expect(actions.closeMove).toHaveBeenCalledTimes(1);
 });
 
-test('終わった窓には、再設定が必要な物と、名前が変わった bot だけを出す', () => {
+test('終わった窓には、名前が変わった bot だけを出す', () => {
   const move: Move = { kind: 'add', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'done', renamedBots: [{ from: 'レポート係', to: 'レポート係 2' }] };
-  const { actions, update } = open(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'todo' }] }));
+  const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, move }));
   const dialog = within(screen.getByRole('dialog', { name: 'Pleiad Plus に追加しました' }));
   expect(dialog.getByText('同じ名前の bot「レポート係」は「レポート係 2」になりました。')).toBeTruthy();
-  press('Slack を接続', dialog);
-  expect(actions.connectService).toHaveBeenCalledWith('slack');
-  update(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'done' }] }));
-  expect(dialog.getByText('接続済み')).toBeTruthy();
-  update(state({ account: PLUS, current: { kind: 'plus' }, move: { ...move, renamedBots: [] } }));
-  expect(dialog.queryByText('再設定が必要')).toBeNull();
   press('完了', dialog);
   expect(actions.closeMove).toHaveBeenCalledTimes(1);
 });

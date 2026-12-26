@@ -11,9 +11,9 @@ const EMPTY = { sessions: 0, channels: 0, bots: 0, pages: 0 };
 export function dataLocationState({ current, account, ...patch }: StatePatch = {}): DataLocationState {
   return {
     device: 'pc', workspace: 'personal', server: null, pc: { kind: 'this-pc', name: '' }, left: [], split: null, ask: null, restore: null,
-    move: null, services: [], previous: null, dismissed: [], ...patch,
+    move: null, previous: null, dismissed: [], ...patch,
     current: {
-      kind: 'this-pc', name: '', contents: { sessions: 128, channels: 4, bots: 6, pages: 24 }, services: [], link: 'ok',
+      kind: 'this-pc', name: '', contents: { sessions: 128, channels: 4, bots: 6, pages: 24 }, link: 'ok',
       activeBots: 0, cloudSessions: 0, otherHostSessions: 0, ...current,
     },
     account: { login: 'none', loggingIn: false, plan: 'none', paymentFailed: false, endsAt: null, readableUntil: null, team: '', ...account },
@@ -21,7 +21,7 @@ export function dataLocationState({ current, account, ...patch }: StatePatch = {
 }
 
 export const leftData = (id: string, kind: LeftData['kind'], patch: Patch<LeftData> = {}): LeftData =>
-  ({ id, kind, name: '', contents: { ...EMPTY, sessions: 18, pages: 3 }, services: [], online: true, stoppedBots: 0, ...patch });
+  ({ id, kind, name: '', contents: { ...EMPTY, sessions: 18, pages: 3 }, online: true, stoppedBots: 0, ...patch });
 
 export const previousData = (kind: PreviousData['kind'], patch: Patch<PreviousData> = {}): PreviousData =>
-  ({ kind, name: '', contents: { sessions: 128, channels: 4, bots: 6, pages: 24 }, services: [], whole: true, ...patch });
+  ({ kind, name: '', contents: { sessions: 128, channels: 4, bots: 6, pages: 24 }, whole: true, ...patch });

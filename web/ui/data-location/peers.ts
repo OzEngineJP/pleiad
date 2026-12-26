@@ -95,7 +95,7 @@ export function createPeers(peers: Peers, owner: () => string | null, paint: () 
           const pc = state && pcData(state);
           if (!pc) rows.delete(id);
           else rows.set(id, { connection, from: pc.id, data: { id, kind: 'pc', name: host.name,
-            contents: pc.contents, stoppedBots: pc.stoppedBots, services: [], online: true } });
+            contents: pc.contents, stoppedBots: pc.stoppedBots, online: true } });
         } catch (error) {
           if (!valid()) return;
           const failure = error as { state?: string; noReply?: boolean };

@@ -296,7 +296,6 @@ export function createClientSettings(dependencies) {
         },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
         report: error => notify(error.message),
-        connectService: id => settingsConnection.openSettings('services', [id]),
         openLink(link) {
           if (link === 'privacy') return openExternalLink(t('rowsPrivacy.url'));
           const status = plusSettings.status;

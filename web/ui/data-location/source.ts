@@ -4,11 +4,7 @@ import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed'> & {
-  current: Omit<State['current'], 'services'>;
-  left: Omit<State['left'][number], 'services'>[];
-  previous: Omit<NonNullable<State['previous']>, 'services'> | null;
-};
+export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'>;
 type Status = {
   uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
@@ -27,7 +23,6 @@ type Inputs = {
     subscribe(fn: () => void): unknown;
   };
   openLink: DataLocationActions['openLink'];
-  connectService: DataLocationActions['connectService'];
   report(error: unknown): void;
 };
 
@@ -98,13 +93,12 @@ export function createLocationSource(input: Inputs) {
       await refresh();
     },
     openLink: input.openLink,
-    connectService: input.connectService,
   }, peers?.watch);
 
   function paint() {
     if (!data) return;
     const team = input.team();
-    const { current, left, previous } = data;
+    const { current, left } = data;
     const contents = currentContents(data);
     location.update({
       ...data, move: peers?.move ?? data.move, device: input.device, workspace: team ? 'team' : 'personal',
@@ -112,10 +106,9 @@ export function createLocationSource(input: Inputs) {
       ask: skipAsk && data.ask === 'plus' ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
       server: connecting ?? serverOf(remote.status),
-      current: { ...current, contents, services: [] },
-      left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc').map(item => ({ ...item, services: [] })),
+      current: { ...current, contents },
+      left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
-      previous: previous && { ...previous, services: [] }, services: [],
     });
   }
 
