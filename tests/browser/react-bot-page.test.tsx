@@ -251,10 +251,12 @@ test('a failed PC-wide organization shows its line and the retry button under th
 
 test('only a memory learned on another host names that host on its origin line', async () => {
   const { host } = fakeHost(bot());
+  host.ownHostId = () => OWN;
+  host.remoteHosts = () => ({ [STUDIO]: { name: 'Windows PC', online: true } });
   const base = host.invoke;
   const entry = (id: string, extra: Loose = {}) => ({ id, layer: 'b1', text: id, sources: [], at: 1, updatedAt: 1, by: { kind: 'bot', botId: 'b1' }, use: 'rule', ...extra });
   host.invoke = vi.fn(async (op: string, args: Loose) => (op === 'memory.list'
-    ? [entry('here'), entry('there', { otherHost: { id: 'abcd', name: 'Windows PC' } })]
+    ? [entry('here'), entry('there', { otherHost: { id: STUDIO, name: 'Windows PC' } })]
     : base(op, args)));
   const page = createBotPage(createRoot, host, {
     body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,

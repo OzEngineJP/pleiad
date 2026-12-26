@@ -46,7 +46,7 @@ export default async function (t) {
     for (const s of STORES) {
       const places = await testPlaces();
       for (const id of IDS) await places.put(s.kind, id, s.item(id));
-      const create = (file) => s.create({ dataDir: path.dirname(file), places, hostId: 'h1' });
+      const create = (file) => s.create({ dataDir: path.dirname(file), places, hostId: () => 'h1' });
       const keptIds = (store) => idsOf(store.list().filter(s.kept));
       // ---- 1. 保存の途中（mkdir を待っている間）に load が入る。ファイルが無い場合
       {

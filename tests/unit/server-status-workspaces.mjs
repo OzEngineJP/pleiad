@@ -2,6 +2,7 @@
 // 偽の Plus（tests/lib/fake-plus.mjs）で個人と 2 つの組織を選び直し、会話・スレッド・空の器・アイコンをそれぞれに置く。
 import { parseRead } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,11 +26,13 @@ export const title = '状態グループのワークスペース: 改名・器�
 const ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'google.com', status: 'plus', plan: { name: 'Pleiad Plus' },
   limits: { hosts: 3, creditsPerMonth: 500, syncBytes: 100 }, usage: { credits: 120, resetAt: '2026-11-01T00:00:00+09:00' }, sync: { enabled: false } };
 const PERSONAL = 'tenant-personal';
-const TEAM_A = 'tenant-team-a';
-const TEAM_B = 'tenant-team-b';
+const TEAM_A = randomUUID();
+const TEAM_B = randomUUID();
 
 export default async function (t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-status-ws-server-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-status-ws-server-'));
+  const dir = path.join(root, 'data'), cwd = path.join(root, 'work');
+  await fs.mkdir(cwd);
   const capture = path.join(dir, 'external.log');
   const selectionFile = path.join(dir, 'plus-workspace.json');
   const plus = await startFakePlus();
@@ -68,7 +71,7 @@ export default async function (t) {
     await until(async () => (await client.cmd('plusStatus')).signedIn === true, 10_000);
   };
   const makeConversation = async (status) => {
-    const sessionId = (await client.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    const sessionId = (await client.cmd('newSession', { backend: 'fake', cwd })).sessionId;
     await client.cmd('setStatus', { sessionId, status });
     return sessionId;
   };
@@ -95,7 +98,7 @@ export default async function (t) {
     return { channelId: root.channelId, threadId: root.id };
   };
   const controlToken = async (sessionId) => {
-    await client.runTurn({ sessionId, cwd: dir, backend: 'fake', mode: 'bypass', prompt: 'control-info' }, { ms: 30_000 });
+    await client.runTurn({ sessionId, cwd, backend: 'fake', mode: 'bypass', prompt: 'control-info' }, { ms: 30_000 });
     const loaded = await client.cmd('loadSession', { sessionId });
     return JSON.parse(loaded.messages.at(-1).text).token;
   };
@@ -119,6 +122,8 @@ export default async function (t) {
     let ownHost = null;
     await until(() => (ownHost = Object.values(plus.state.hosts).find((host) => host.uid === ACCOUNT.uid) ?? null), 10_000);
     if (!ownHost) throw new Error('この PC が Plus に登録されない');
+    await client.cmd('sharedHostPolicySet', { consent: true });
+    for (const tenantId of [TEAM_A, TEAM_B]) await client.cmd('sharedHostPolicySet', { tenantId, folders: [cwd], secrets: [] });
     ownHost.workspaces = [TEAM_A, TEAM_B].map((tenantId) => ({ tenantId, kind: 'organization', shared: true }));
 
     // 個人・A・B に同じ状態を付け、器とアイコンも別々に作る
@@ -272,6 +277,6 @@ export default async function (t) {
     client?.close?.();
     await server?.stop().catch(() => {});
     await plus.close();
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 }
