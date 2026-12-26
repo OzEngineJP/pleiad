@@ -254,7 +254,7 @@ async function openRelay(dir) {
 }
 
 /** 止めて起こし直しても、同じデータと同じ Plus につながるホスト 1 台 */
-function hostOn({ dataDir, plus, capture, relayUrl }) {
+export function hostOn({ dataDir, plus, capture, relayUrl }) {
   let server, client;
   const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
   const status = () => invoke('place.status');

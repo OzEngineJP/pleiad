@@ -1,3 +1,4 @@
+import { browserPerson } from './person-storage.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
@@ -125,6 +126,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       }
       const requested = query.get('workspace') ?? query.get('tenant');
       const uid = account.uid ?? account.accountId ?? '';
+      const screenOwner = browserPerson(uid, workspaceStorage, PLUS_WORKSPACE_KEY);
       let savedWorkspace = null;
       try {
         const raw = JSON.parse(workspaceStorage()?.getItem(PLUS_WORKSPACE_KEY) ?? 'null');
@@ -140,7 +142,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       if (uid && tenant?.id) {
         try { workspaceStorage()?.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid, tenantId: tenant.id })); } catch {}
       }
-      return { manifest, account, tenant };
+      return { manifest, account, tenant, screenOwner };
     })().catch(error => { session = undefined; throw error; });
     return session;
   }

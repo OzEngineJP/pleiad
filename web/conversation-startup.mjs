@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { remoteInfo } from './remote-shell.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
@@ -102,12 +103,12 @@ export function createConversationBootTitle(ports) {
     const value = JSON.stringify({ id, title });
     if (value === ports.rememberedTitle) return;
     ports.rememberedTitle = value;
-    try { localStorage.setItem(BOOT_TITLE_KEY, value); } catch {}
+    try { personStorage().setItem(BOOT_TITLE_KEY, value); } catch {}
   }
   function readBootTitle() {
     try {
       const saved = initialNativeRoute?.area === 'chats' ? initialNativeAddress?.sessionId : null;
-      const rec = JSON.parse(localStorage.getItem(BOOT_TITLE_KEY) ?? "null");
+      const rec = JSON.parse(personStorage().getItem(BOOT_TITLE_KEY) ?? "null");
       return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
     } catch { return null; }
   }

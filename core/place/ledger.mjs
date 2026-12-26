@@ -23,6 +23,7 @@ const VERSION = 1;
 /**
  * @typedef {object} Ledger
  * @property {string|null} user              ログイン中の人
+ * @property {string} [firstOwner]           最初の PC の組を消した後も、印の無い画面の記録はこの人の物
  * @property {true} [unread]                 前の版から上げた後、保管してあるログインをまだ読めていない。読めたら、この PC の物をその人の物にする（ownFirst）
  * @property {Record<string, Person>} people
  * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
