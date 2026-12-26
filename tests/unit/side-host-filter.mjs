@@ -841,8 +841,9 @@ export default async function (t) {
     await new Promise((r) => setTimeout(r, 20));
     const anchor = new N('div'); anchor.id = 'newChannel';
     await secCh.startCreate(anchor, () => {});
-    const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
-    t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
+    const createLine = find(secCh, (n) => n.classList.contains('cs-new-line'));
+    t.ok('ホストが 2 つあっても、チャンネルを作る欄は名前だけ（ホストを聞かない）', Boolean(createLine)
+      && !find(createLine, (n) => n.tagName === 'BUTTON') && !createLine.textContent.includes('Cloud box'), createLine?.textContent);
     chSide.dispose();
     // 一覧の取得中にワークスペースが決まったら、完了後に状態を読み直す。
     {
@@ -919,8 +920,12 @@ export default async function (t) {
           try {
             await sidebar.loadFresh();
             await secCh.startCreate(anchor, () => {});
-            const button = find(secCh, n => n.classList.contains('cs-new-host'));
-            t.ok(ownName + ' で組織のクラウドを選んで表示する', button?.textContent === 'Agent' && button.dataset.host === host.defaultHost(), button?.textContent);
+            const input = find(secCh, n => n.classList.contains('cs-new-input'));
+            input.value = 'design';
+            input.dispatchEvent({ type: 'keydown', key: 'Enter', stopPropagation() {}, preventDefault() {} });
+            await new Promise(resolve => setTimeout(resolve, 10));
+            t.ok(ownName + ' で作ったチャンネルは組織のクラウドへ送る', calls.filter(c => c[1] === 'channels.create').map(c => c[0]).join() === host.defaultHost(),
+              JSON.stringify(calls.filter(c => c[1] === 'channels.create')));
             for (const op of ['channels.list', 'bots.list', 'routines.list', 'statuses.list', 'statuses.renames']) {
               if (op.startsWith('statuses.')) {
                 t.ok(ownName + ' から ' + op + ' に選択中の組織を添える', calls.filter(c => c[1] === op).every(c => c[2]?.workspaceId === 'org'));

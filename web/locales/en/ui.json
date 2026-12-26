@@ -4030,7 +4030,6 @@
       "host": "Host",
       "allHosts": "All hosts",
       "thisPc": "This PC",
-      "hostCreate": "Create in {{host}}",
       "display": "Display",
       "fullNames": "Show long names in full"
     },
