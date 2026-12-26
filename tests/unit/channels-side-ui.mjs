@@ -980,6 +980,22 @@ export default async function (t) {
     } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
   });
 
+  // 止まったまま読み込んだチャンネルの住所は、接続できなかった時の始め方でも開く（チャットに置き換えない）
+  await withPage(async () => {
+    const { createUiStore } = await import('../../web/generated/store.mjs');
+    const { setupFrame } = await import('../../web/frame-bridge.mjs');
+    location.hash = '#pleiad/channels/channel/c_first';
+    const applied = [];
+    const frame = setupFrame(createUiStore(), {
+      getSettings: () => ({ isOpen: () => false, close() {} }),
+      getNativeNavigation: () => ({ applyRoute: async route => { applied.push(route.path.join('/')); return route; }, invalidate() {} }),
+    });
+    frame.start({ nativeAlreadyRestored: true });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    t.ok('接続できずに始めても、住所のチャンネルは開き、チャットに置き換えない',
+      applied.includes('channel/c_first') && location.hash === '#pleiad/channels/channel/c_first', JSON.stringify({ applied, hash: location.hash }));
+  });
+
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
   {
     await withPage(async () => {
