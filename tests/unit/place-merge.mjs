@@ -313,6 +313,26 @@ export default async function (t) {
       line.beforeWrite = () => other.write(push('todo', task, 'links', link('a')));
       await todos.update(bot, { changes: [{ id: task, addLinks: [{ url: link('b').url }] }], by: AGENT });
       t.ok('同時にリンクを足して成功が返ったら、両方が残っている', urls() === 'a,b' && other.get('todo', task).data.links.length === 2, urls());
+
+      // 2 台が別々の項目の待つ順を足して、輪になった
+      const [one, two] = items.map(item => item.id), at = id => todos.list(bot).items.find(item => item.id === id);
+      await todos.update(bot, { changes: [one, two].map(id => ({ id, status: 'todo' })), by: HUMAN });
+      line.fail = 'before';
+      await todos.update(bot, { changes: [{ id: one, after: [two] }], by: HUMAN });
+      await other.write(m => [set(m, 'todo', two, { after: [one] })]);
+      line.fail = null;
+      places.provide('server', line.place);
+      await until(() => places.of(null).online);
+      t.ok('合わせる時に、輪のどちらかを勝手に捨てない', at(one).after.join() === two && at(two).after.join() === one && at(one).waiting && at(two).waiting);
+      const tried = async run => { try { return await run() && 'ok'; } catch (error) { return error.code; } };
+      const change = (id, over) => tried(() => todos.update(bot, { changes: [{ id, ...over }], by: HUMAN }));
+      t.ok('輪が残っていても、項目を足せる', await tried(() => todos.add(bot, { entries: [{ title: '四', after: [one] }, { title: '五' }], by: HUMAN })) === 'ok');
+      const [four, five] = todos.list(bot).items.slice(-2).map(item => item.id);
+      t.ok('輪が残っていても、題・リンク・ほかの待つ順を変えられる', await change(one, { title: '直した題', addLinks: [{ url: link('c').url }] }) === 'ok' && await change(one, { after: [two, five] }) === 'ok');
+      t.ok('輪が残っていても、別の新しい輪は断る', await change(five, { after: [four] }) === 'CYCLE' && !at(five).after.length);
+      t.ok('輪が残っていても、項目を消せる', await tried(() => todos.remove(bot, { ids: [five], by: HUMAN })) === 'ok' && at(one).after.join() === two);
+      t.ok('輪の中の項目も完了にでき、待っていた項目を始められるようになる', await change(one, { status: 'done' }) === 'ok' && !at(two).waiting && !at(four).waiting);
+      t.ok('輪をほどけて、ほどいた後に同じ輪は作れない', await change(one, { after: [] }) === 'ok' && await change(one, { after: [two] }) === 'CYCLE');
       memories.close();
       todos.close();
       places.close();

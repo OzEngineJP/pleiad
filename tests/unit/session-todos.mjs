@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createTodos, normalizeLink, cycleIn, waitingOf, TodoError } from '../../core/todos.mjs';
+import { createTodos, normalizeLink, newCycleIn, waitingOf, TodoError } from '../../core/todos.mjs';
 import { dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
 import { openData, ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -62,7 +62,22 @@ export default async function (t) {
     // ---- 輪・自分の後
     t.ok('輪になる after は CYCLE で断る', throwsCode(() => store.update(s1, { changes: [{ id: i1.id, after: [test.id] }], by: user }), 'CYCLE'));
     t.ok('自分の後は INVALID', throwsCode(() => store.update(s1, { changes: [{ id: i1.id, after: [i1.id] }], by: user }), 'INVALID'));
-    t.ok('cycleIn は輪の上の id を返す・輪が無ければ null', cycleIn([{ id: 'a', after: ['b'] }, { id: 'b', after: ['a'] }]) !== null && cycleIn([{ id: 'a', after: [] }, { id: 'b', after: ['a'] }]) === null);
+    const ring = (...pairs) => pairs.map(([id, ...after]) => ({ id, after }));
+    t.ok('newCycleIn は、足した after を通る輪の上の id を返す・輪が無ければ null', newCycleIn(ring(['a'], ['b', 'a']), ring(['a', 'b'], ['b', 'a'])) === 'a'
+      && newCycleIn([], ring(['a', 'c'], ['b', 'a'], ['c', 'b'])) !== null && newCycleIn([], ring(['a'], ['b', 'a'])) === null);
+    t.ok('newCycleIn は、元からある輪を数えず、そこへつながるだけの after も通す', newCycleIn(ring(['a', 'b'], ['b', 'a'], ['c']), ring(['a', 'b'], ['b', 'a'], ['c', 'a'])) === null
+      && newCycleIn(ring(['a', 'b'], ['b', 'a'], ['c', 'a']), ring(['a', 'b'], ['b', 'a', 'c'], ['c', 'a'])) === 'b');
+    {
+      const s = { kind: 'session', id: 'ring' }, handle = openData(dir);
+      const [p, q, r] = store.add(s, { entries: [{ text: 'p' }, { text: 'q' }, { text: 'r' }], by: user }).items.map(x => x.id);
+      const table = todoTable(handle.db), after = { [p]: [q], [q]: [p], [r]: [] };
+      table.replace('session', s.id, table.list('session', s.id).map(x => ({ ...x, after: after[x.id] })));
+      handle.release();
+      const done = store.update(s, { changes: [{ id: p, status: 'done' }], by: user });
+      t.ok('会話の ToDo でも、元からある輪では断らず、完了にすると次の項目を始められる', !done.items.find(x => x.id === q).waiting && store.add(s, { entries: [{ text: 'x' }], by: user }).items.length === 4);
+      t.ok('会話の ToDo でも、輪が残っている間の新しい輪は断る', throwsCode(() => store.update(s, { changes: [{ id: r, after: [q] }, { id: q, after: [p, r] }], by: user }), 'CYCLE'));
+      t.ok('会話の ToDo でも、輪をほどける', store.update(s, { changes: [{ id: p, after: [] }], by: user }).items.find(x => x.id === p).after.length === 0);
+    }
     t.ok('waitingOf: 進行中は待ちにしない', !waitingOf({ status: 'doing', after: ['x'] }, new Map([['x', { status: 'todo' }]])));
 
     // ---- ifRev
