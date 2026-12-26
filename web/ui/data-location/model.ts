@@ -37,7 +37,7 @@ export interface LeftData extends StoredData {
 }
 
 export interface Account {
-  login: 'none' | 'in' | 'expired' | 'stopped';
+  login: 'unknown' | 'none' | 'in' | 'expired' | 'stopped';
   /** ブラウザーでのログインを待っている。契約の有無が分かってから false にする */
   loggingIn: boolean;
   /** 個人の契約。'grace' は終わってから 30 日以内、'ended' はその後 */
@@ -75,6 +75,7 @@ export interface PreviousData extends StoredData {
 
 /** つなぐ側が渡す状態。別の人のデータは、件数も含めてどこにも入れない */
 export interface DataLocationState {
+  openPc?: () => void;
   device: 'pc' | 'phone' | 'browser';
   /** 個人とチームのどちらを開いているか */
   workspace: 'personal' | 'team';
@@ -105,10 +106,12 @@ export interface MoveRequest {
   from: string;
   to: PlaceKind;
 }
-export type DataLocationLink = 'support' | 'resume' | 'subscribe' | 'billing' | 'privacy';
+export type DataLocationLink = 'support' | 'resume' | 'subscribe' | 'billing' | 'privacy' | 'export';
 
 /** 画面が呼び返す操作。どれも結果は待たず、次の状態で受け取る */
 export interface DataLocationActions {
+  startHere(): void;
+  logout(): void;
   /** ［移行する］［追加する］［まとめる］［この PC の写しから戻す］。聞いていた窓なら、答えたことになる */
   start(request: MoveRequest): void;
   /** 失敗した窓の［もう一度］ */
@@ -141,8 +144,8 @@ export type DismissibleNotice = Extract<NoticeKind, 'split' | 'left'>;
 const leftVisible = ({ account, current, split }: DataLocationState) => account.login !== 'none' || current.kind === 'server' || split === 'server';
 
 /** 全画面の案内（ログイン・停止・契約の終了・Plus の案内）が出ていて、個人の画面が無い */
-const coveredByEntrance = ({ account, current }: DataLocationState) => current.kind === 'plus'
-  && (account.login === 'none' || account.login === 'stopped' || account.plan === 'none' || account.plan === 'ended');
+export const coveredByEntrance = ({ account, current, workspace }: DataLocationState) => current.kind === 'plus'
+  && (account.login === 'none' || account.login === 'stopped' || (account.login === 'in' && workspace === 'personal' && account.plan === 'ended'));
 
 /** 隅に出す順と、出す条件。上にある物を 1 つだけ出す。解約の予定は設定にだけ出す */
 const NOTICES: readonly (readonly [NoticeKind, (state: DataLocationState) => boolean])[] = [

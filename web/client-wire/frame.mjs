@@ -182,6 +182,7 @@ export function enterPlus() {
   return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
     present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter().then(session => {
     setPersonalAccess(session);
+    app.clientSettings.browserLocation(session);
     // A stopped disk has no local WebSocket snapshot. Start the sidebar with an empty local list.
     if (personalAccess()?.readOnly) {
       const stop = app.plusHost.subscribeStatus(status => {

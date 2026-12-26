@@ -8,12 +8,15 @@ export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' 
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
-  uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
+  state?: string | null; uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
 type Inputs = {
   peers?: Peers;
+  hostName?(): string;
+  hostId?(): string;
+  openPc?(id: string): void;
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
   team(): string;
@@ -36,7 +39,8 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
   const ended = access?.mode === 'blocked' && access.reason !== 'never_used';
   const expired = status?.error?.code === 'relogin';
   return {
-    login: expired ? 'expired' : !status?.signedIn ? 'none' : account?.status === 'disabled' ? 'stopped' : 'in',
+    login: expired ? 'expired' : status?.signedIn ? (account?.status === 'disabled' ? 'stopped' : 'in')
+      : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
     plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
     paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
@@ -52,6 +56,12 @@ function serverOf(status: Inputs['remote']['status']): ServerLink | null {
     : state === 'connecting' ? 'connecting' : 'unreachable' };
 }
 
+function emptyPlus(): PlaceState {
+  const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
+    activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
+  return { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+}
+
 /** place.status はこの人の分だけを返す。閉じた控えは previous 専用で、left に混ぜない。 */
 export function createLocationSource(input: Inputs) {
   const { plus, remote } = input;
@@ -64,10 +74,29 @@ export function createLocationSource(input: Inputs) {
   let identity = plus.status?.uid;
   let batch: (() => Promise<void>) | undefined;
   let adding = false;
-  const owner = () => !input.team() && plus.status?.signedIn === false && !identity && data?.serverId ? '' : plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
-    && plus.status.account?.status !== 'disabled' ? identity || null : null;
+  let browserStatus: Status | null = null;
+  function owner() {
+    const team = input.team();
+    if (team) return null;
+    const { login } = accountOf(plus.status, false, team);
+    if (login === 'none' && !identity && data?.serverId) return '';
+    return login === 'in' ? identity || null : null;
+  }
   const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, () => data?.current.kind === 'server', paint, refresh, input.report);
+  // 同じホストにつないだ別端末には伝えない。保存が禁止された画面でも、開いている間は覚える。
+  const hidden = new Set<string>();
+  type Notice = State['dismissed'][number];
+  const noticeKey = (notice: Notice) => 'pleiad-place:' + JSON.stringify([
+    input.device, input.hostId?.(), identity, data?.current.kind, notice, notice === 'split' ? data?.split : null,
+  ]);
+  function dismissed(notice: Notice) {
+    const key = noticeKey(notice);
+    if (hidden.has(key)) return true;
+    try { return globalThis.localStorage?.getItem(key) === '1'; } catch { return false; }
+  }
   const location = createDataLocation({
+    startHere: () => run('startHere'),
+    logout: () => { void plus.send('plusLogout'); },
     start(request) {
       if (request.from.startsWith('other:')) return peers?.run('start', request);
       batch = request.kind === 'merge' ? peers?.prepare(request.to) : undefined;
@@ -78,7 +107,12 @@ export function createLocationSource(input: Inputs) {
     decline: () => run('decline', location.getSnapshot().state?.split === 'server' ? { merge: true } : {}),
     removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
     deletePrevious: () => run('deletePrevious'),
-    dismissNotice: notice => run('dismiss', { notice }),
+    dismissNotice(notice) {
+      const key = noticeKey(notice);
+      hidden.add(key);
+      try { globalThis.localStorage?.setItem(key, '1'); } catch { /* この画面だけ */ }
+      paint();
+    },
     check() { connecting = null; void remote.refresh(); void refresh(); },
     login(options) {
       login = options;
@@ -103,6 +137,8 @@ export function createLocationSource(input: Inputs) {
     openLink: input.openLink,
   }, peers?.watch);
 
+  let opened = false;
+  let browserPc: { name: string; id: string } | null = null;
   function paint() {
     if (!data) return;
     const team = input.team();
@@ -112,13 +148,26 @@ export function createLocationSource(input: Inputs) {
     const waiting = data.checkServer && peers && peers.paired === null;
     const server = connecting ?? serverOf(remote.status);
     const move = data.move;
+    const account = accountOf(browserStatus ?? plus.status, !!login, team);
+    const name = input.device === 'phone' ? input.hostName?.() : browserPc?.name;
+    const offer = !opened && name && !team && account.login === 'in' && account.plan === 'active'
+      && current.kind === 'this-pc' && current.link === 'ok' && !split && !waiting && !data.move && !left.some(item => item.kind === 'plus');
     location.update({
       ...data, split, move: adding && move ? { ...move, status: 'running' } : peers?.move ?? move, device: input.device, workspace: team ? 'team' : 'personal',
-      account: accountOf(plus.status, !!login, team),
+      account, dismissed: (['split', 'left'] as const).filter(notice =>
+        (notice === 'split' ? split : left.some(item => item.kind === 'this-pc')) && dismissed(notice)),
+      openPc: offer ? () => {
+        opened = true;
+        if (browserPc) input.openPc?.(browserPc.id);
+        paint();
+      } : undefined,
       ask: waiting || (skipAsk && data.ask === 'plus') || (data.outdated && !split) ? null : data.ask,
-      pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
+      pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : name ? { kind: 'pc', name } : null,
       server: data.outdated && server ? { ...server, status: 'outdated', requiredVersion: '0.49.5' } : server,
-      current: { ...current, contents, otherHostSessions: current.kind === 'server' && current.id === data.serverId
+      // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
+      current: { ...current, ...(browserPc && { kind: 'pc' as const }), contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link,
+
+        otherHostSessions: current.kind === 'server' && current.id === data.serverId
         ? peers?.otherSessions ?? null : current.otherHostSessions },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
@@ -157,11 +206,11 @@ export function createLocationSource(input: Inputs) {
     if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
     else if (data?.unreadable?.length) poll = setTimeout(refresh, 10000);
   }
-  function refresh() { return run('status'); }
+  function refresh() { return input.device === 'browser' ? Promise.resolve() : run('status'); }
 
   let status = plus.status;
   plus.subscribe(() => {
-    if (status === plus.status) return;
+    if (input.device === 'browser' || status === plus.status) return;
     status = plus.status;
     if (owner() === null) peers?.reset();
     if (identity !== status?.uid) {
@@ -169,8 +218,13 @@ export function createLocationSource(input: Inputs) {
       batch = undefined;
       identity = status?.uid;
       if (!login) skipAsk = false;
+      const hide = data?.current.kind === 'plus' && !status?.signedIn && status?.error?.code !== 'relogin';
       data = null;
       location.reset(!!login);
+      if (hide) {
+        data = emptyPlus();
+        paint();
+      }
     }
     if (!status?.signedIn && !pending()) login = null;
     void peers?.load();
@@ -183,5 +237,14 @@ export function createLocationSource(input: Inputs) {
     server = next;
     if (!connecting) void refresh();
   });
-  return { location, refresh, refreshPeers: () => peers?.load() };
+  function browser(status: Status, host: typeof browserPc, state: PlaceState | null) {
+    browserStatus = status;
+    const local = state && !state.split && !state.move && state.current.link === 'ok'
+      && !state.left.some(item => item.kind === 'plus');
+    browserPc = local ? host : null;
+    data = emptyPlus();
+    if (local && host) data.current = { ...state.current, name: host.name };
+    paint();
+  }
+  return { location, refresh, refreshPeers: () => peers?.load(), browser };
 }

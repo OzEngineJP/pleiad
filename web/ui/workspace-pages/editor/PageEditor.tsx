@@ -33,7 +33,7 @@ import { Popover } from './Popover';
 import { showLinkTarget } from './target-highlight';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
-import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
+import { StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
 import { TrashBanner } from '../TrashBanner';
 import { copyPageLink } from '../page-link';
 import { refreshStorageUsage } from '../../storage/usage-store';
@@ -1127,7 +1127,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       onRename={readOnly ? undefined : () => store.setState({ focusTitle: id })}
       onCopyLink={copyLink}
       onDelete={onDelete && (() => onDelete(id))} />}
-    {!row && <PersonalBanner />}
+
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
     {trash && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
     {withoutContract && <div className="wp-contract-blocked">

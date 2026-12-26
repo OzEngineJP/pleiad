@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { DataLocationNotice } from '../../web/ui/data-location/DataLocationNotice';
-import { DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
+import { FirstLocation, DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
 import { DataLocationWindows } from '../../web/ui/data-location/DataLocationWindows';
 import { createDataLocation, type DataLocation } from '../../web/ui/data-location/location';
 import { createLocationSource } from '../../web/ui/data-location/source';
@@ -38,7 +38,7 @@ const plusData = left('plus', 'plus');
 
 function open(input: DataLocationState | null) {
   const actions = {
-    start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
     removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
@@ -52,6 +52,99 @@ const corner = () => screen.getByRole('complementary', { name: '隅' });
 const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
 
 type Inputs = Parameters<typeof createLocationSource>[0];
+test.each([
+  ['状態未着', null], ['設定未着', { signedIn: false, state: null }],
+  ...['locked', 'undecryptable', 'save_failed'].map(code => [code, { signedIn: false, state: 'on', error: { code } }] as const),
+] as const)('%s の間はログアウトの画面を出さない', async (_, status) => {
+  await fromHost(state({ current: { kind: 'plus' } }), status);
+  expect(document.querySelector('.plus-entrance')).toBeNull();
+});
+test('Plus のログアウト後と契約終了後は一覧を隠し、この PC で始められる', async () => {
+  const { invoke, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), { signedIn: false, state: 'on' });
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
+  expect(screen.getByText('Pleiad Plus にログイン')).toBeTruthy();
+  press('この PC に保存して始める');
+  expect(invoke).toHaveBeenCalledWith('place.startHere', {});
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'ended' } } });
+  expect(screen.getByText('Pleiad Plus の契約が終了しています')).toBeTruthy();
+  press('この PC に保存して始める');
+  await setAccount(paid);
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);
+});
+
+test('期限切れで契約情報と接続が消えても、Plus だけログインを促す', async () => {
+  const expired = { signedIn: false, error: { code: 'relogin' } };
+  await fromHost(state({ current: { kind: 'plus', link: 'down' } }), expired);
+  expect(screen.getByText('ログインの期限が切れました')).toBeTruthy();
+  for (const kind of ['this-pc', 'server'] as const) {
+    cleanup();
+    await fromHost(state({ current: { kind } }), expired);
+    expect(screen.queryByText('ログインの期限が切れました')).toBeNull();
+  }
+});
+
+test('停止された Plus は一覧を覆い、問い合わせと別アカウントと PC 開始を出す', async () => {
+  await fromHost(state({ current: { kind: 'plus' } }), { ...paid, account: { status: 'disabled' } });
+  expect(screen.getByText('アカウントが停止されています')).toBeTruthy();
+  for (const name of ['お問い合わせ', '別のアカウントでログイン', 'この PC に保存して始める']) {
+    expect(screen.getByRole('button', { name })).toBeTruthy();
+  }
+});
+
+test('最初の案内の変更からログインと自分のサーバーを選べ、ログイン後は Plus を示す', () => {
+  const { location, update } = open(state());
+  const row = render(<FirstLocation location={location} />).container;
+  expect(row.textContent).toContain('この PC');
+  press('変更', within(row));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('自分のサーバー')).toBeTruthy();
+  fireEvent.click(dialog.getByText('Pleiad Plus'));
+  expect(dialog.getByRole('button', { name: 'ログイン' })).toBeTruthy();
+  update(state({ current: { kind: 'plus' }, account: PLUS }));
+  expect(row.textContent).toContain('Pleiad Plus');
+});
+
+test('スマホとブラウザーでは Plus が空なら保存中の PC を開ける', () => {
+  for (const device of ['phone', 'browser'] as const) {
+    const openPc = vi.fn();
+    const { update } = open({ ...state({ account: PLUS, current: { kind: 'this-pc' } }), device, openPc, pc: { kind: 'pc', name: 'Windows PC' } });
+    expect(screen.getByText('データは Windows PC に保存されています')).toBeTruthy();
+    press('Windows PC を開く');
+    expect(openPc).toHaveBeenCalledOnce();
+    update({ ...state({ account: PLUS, left: [plusData] }), device });
+    expect(screen.queryByText('データは Windows PC に保存されています')).toBeNull();
+    cleanup();
+  }
+});
+
+test('ブラウザーでは設定と隅に期限を出し、移行や変更は出さない', () => {
+  const { update } = open(state({ device: 'browser', current: { kind: 'plus' },
+    account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' } }));
+  expect(settings().getByText('Pleiad Plus')).toBeTruthy();
+  expect(settings().queryByText('変更')).toBeNull();
+  expect(within(corner()).getByRole('status').textContent).toContain('1月11日まで読めます');
+  expect(screen.queryByText('移行')).toBeNull();
+  expect(screen.getByText('書き出す')).toBeTruthy();
+  update(state({ device: 'browser', current: { kind: 'plus' }, account: { ...PLUS, paymentFailed: true } }));
+  expect(within(corner()).getAllByRole('status')).toHaveLength(1);
+  expect(within(corner()).getByText('支払い方法を更新')).toBeTruthy();
+});
+
+test('× は端末ごとに記憶し、ホストに残る古い印は他の端末に反映しない', async () => {
+  localStorage.clear();
+  const place = state({ current: { kind: 'plus' }, left: [left('mine', 'this-pc')], dismissed: ['left'] });
+  const pc = await fromHost(place);
+  press('閉じる');
+  expect(pc.snapshot().dismissed).toEqual(['left']);
+  expect(pc.invoke).not.toHaveBeenCalledWith('place.dismiss', expect.anything());
+  cleanup();
+  expect((await fromHost(place)).snapshot().dismissed).toEqual(['left']);
+  cleanup();
+  expect((await fromHost({ ...place, device: 'phone' })).snapshot().dismissed).toEqual([]);
+  expect(screen.getByText('この PC に未移行のデータがあります')).toBeTruthy();
+  localStorage.clear();
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};
@@ -61,7 +154,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: 'pc', peers,
+    invoke, team: () => '', device: initial.device, peers,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),

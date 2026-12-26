@@ -17,7 +17,7 @@ import { SearchPalette } from './SearchPalette';
 import { TrashBanner } from './TrashBanner';
 import { copyPageLink } from './page-link';
 import { personalAccess } from '../../plus-personal-access.mjs';
-import { PersonalBanner, StorageBanner } from '../storage/StorageBanner';
+import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
@@ -94,7 +94,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       onCopyLink={() => copyLink(id)} onCopyRowLink={rowId => copyLink(rowId)}
-      banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}<PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
+      banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
   if (!doc) return null;
@@ -247,7 +247,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
       sharing={capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>{search}</>;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
-      <PersonalBanner />
+
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => navigate([store.create(null).id])}>

@@ -303,6 +303,18 @@ async function checkMoves(t, root) {
       t.ok(`${what}: 一覧・チャンネル・bot・記憶・ルーティン・見出し・ページが同じ`, same(names, start) && same(itemsOf(now.current.contents), itemsOf(current.contents)), `${JSON.stringify(now.current)} ${names.join(' ')}`);
     };
 
+    async function checkLocalSend(kind) {
+      plus.state.refreshError = 'TOKEN_EXPIRED';
+      await host.stop();
+      await host.start();
+      await until(async () => (await host.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
+      await until(async () => (await host.status()).current.kind === kind, kind);
+      const { sessionId } = await host.cmd('newSession', { backend: 'fake', cwd: dataDir });
+      const result = await host.cmd('sendMessage', { sessionId, messageId: randomUUID(), prompt: 'echo:local' });
+      t.ok('期限切れでも画面から送れる ' + kind, Boolean(result));
+      plus.state.refreshError = null;
+      await host.signIn(ANA);
+    }
     const said = await host.invoke('channels.post', { channelId: 'c_home0001', text: 'ana のひとこと' });
     const posts = async () => (await host.invoke('channels.read', { channelId: 'home' })).posts.map(({ text }) => text).join();
 
@@ -335,6 +347,7 @@ async function checkMoves(t, root) {
     const home = (await host.status()).current.id;
     await kept('この PC へ戻した後', home);
 
+    await checkLocalSend('this-pc');
     // 自分のサーバーへ。最初の書き込みの直後に落ちる
     await host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName: 'desk' });
     const linked = () => until(async () => (await host.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
@@ -351,6 +364,8 @@ async function checkMoves(t, root) {
     await kept('自分のサーバーへ移した後', serverId);
     t.ok('画面が、サーバーのページを読む', same(await titlesOn(host, 'server'), ['日誌']) && await titlesOn(host, 'pc') === 503);
 
+    await checkLocalSend('server');
+    await linked();
     // 画面が作る名前（desktop/row-stores.cjs）
     const offer = await host.cmd('remotePairingStart'), from = host.client.mark();
     const pairing = pairDevice({ payload: offer.payload, name: 'laptop' });
@@ -442,6 +457,15 @@ async function checkMoves(t, root) {
     await kept('元の人でログインし直した後', `plus:${ANA}`);
     t.ok('この PC にあるスレッドは、何度移しても、人が替わっても残る', said.id && await posts() === 'ana のひとこと', await posts());
 
+    await host.cmd('authLogin', { backend: 'fake' });
+    await host.cmd('completeSetup', { backend: 'fake' });
+    await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const bot = await host.invoke('bots.create', { name: 'Night', backend: 'fake' });
+    const room = await host.invoke('channels.create', { name: 'night', members: [bot.id] });
+    const routine = await host.invoke('routines.create', { name: 'night', prompt: 'echo:night', paused: true,
+      botId: bot.id, channelId: room.id, trigger: { kind: 'cron', expr: '* * * * *' } });
+    await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    const beforeExpiry = await used(host);
     // 期限切れは、ログアウトではない
     plus.state.refreshError = 'TOKEN_EXPIRED';
     await host.stop();
@@ -449,7 +473,25 @@ async function checkMoves(t, root) {
     await until(async () => (await host.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
     await sleep(300);
     const expired = await host.status();
-    t.ok('ログインの期限が切れても、写しが読める', expired.current.id === `plus:${ANA}` && same(await used(host), start), JSON.stringify(expired.current));
+    const { sessionId } = await host.cmd('newSession', { backend: 'fake', cwd: dataDir });
+    const rejected = async request => request.then(() => false, e => e.message);
+    const refusal = await rejected(host.cmd('sendMessage', { sessionId, messageId: randomUUID(), prompt: 'person' }));
+    t.ok('Plus 期限切れで画面の発言を断る', Boolean(refusal), String(refusal));
+    for (const channelId of ['home', 'c_home0001', 'c_dmowl001', 'c_room0001']) {
+      const reason = await rejected(host.invoke('channels.post', { channelId, text: 'person' }));
+      t.ok('Plus 期限切れで人の投稿を断る ' + channelId, refusal && reason === refusal, String(reason));
+    }
+    t.ok('ログインの期限が切れても、写しが読める', expired.current.id === `plus:${ANA}` && same(await used(host), beforeExpiry), JSON.stringify(expired.current));
+    const reply = await rejected(host.invoke('channels.post', { channelId: 'c_home0001', threadId: said.id, text: 'person' }));
+    t.ok('Plus 期限切れでスレッドの返信を断る', reply === refusal);
+    const run = prompt => host.client.runTurn({ backend: 'fake', cwd: dataDir, prompt }, { ms: 15000 });
+    const call = (name, args) => JSON.stringify({ name, arguments: args });
+    const sent = await run('control:' + call('call_op', { op: 'sessions.send', args: { sessionId, text: 'echo:night' } }));
+    t.ok('期限切れでも sessions.send を受け付ける', sent.events.some(e => e.type === 'tool.result' && e.text.includes('messageId')), JSON.stringify(sent.events.filter(e => e.type === 'tool.result')));
+    await run('ply:' + call('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title: 'night', task: 'echo:child' }));
+    t.ok('期限切れでも委譲した子が完了する', await until(async () => (await host.cmd('agentTasks')).some(row => row.status === 'completed'), '子の会話'));
+    await host.invoke('routines.run', { routineId: routine.id });
+    t.ok('期限切れでもルーティンが bot のターンを完了する', await until(async () => (await host.invoke('routines.get', { routineId: routine.id })).last?.state === 'done', 'ルーティン'));
   } finally {
     device?.close();
     await host.stop();

@@ -210,6 +210,13 @@ export default async function (t) {
       && orgButton?.children?.[0]?.className === 'nm' && orgButton?.children?.[0]?.textContent === 'Oz Engine のクラウド'
       && orgButton?.children?.[1]?.className === 'st',
     JSON.stringify({ row: orgRow?.className, button: orgButton?.className, name: orgButton?.children?.[0]?.textContent }));
+  const expired = await runShell({ clouds: cloudRows });
+  await expired.emitPlus({ plus: 'on', login: 'out', error: 'relogin' });
+  const cached = expired.nodes.get('clouds');
+  t.ok('期限切れでは最後に読んだ一覧を残し、再ログインまで開けない',
+    cached.children.length === cloudRows.length && cached.children.every(row => row.children[0].disabled));
+  await expired.emitPlus({ plus: 'on', login: 'out' });
+  t.ok('明示的なログアウトでは一覧を残さない', !cached.children.length);
   orgButton?.click();
   await r.flush();
   t.ok('組織の行を開くと、その tenant で起こしてよい印付きの券取得・接続へ進む',

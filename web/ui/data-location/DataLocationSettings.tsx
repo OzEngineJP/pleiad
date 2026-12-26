@@ -11,6 +11,20 @@ import { choiceOf, settingsFor, type Account, type DataLocationState, type LeftR
 import { CheckButton, dayText, Details, nameInText, PlaceIcon, placeName, sizeText, spaced } from './parts';
 import './data-location.css';
 
+export function FirstLocation({ location }: { location: DataLocation }) {
+  const { state } = useSyncExternalStore(location.subscribe, location.getSnapshot);
+  if (!state || state.device !== 'pc') return null;
+  const { current } = state;
+  return <div role="group" aria-label={t('dataLocation.title')}>
+    <div className="onboarding-cwd-label">{t('dataLocation.title')}</div>
+    <div className="onboarding-cwd-row">
+      <PlaceIcon place={current} />
+      <span className="onboarding-cwd-path">{placeName(current)}</span>
+      <Button className="btn" onClick={() => location.show({ type: 'choose', choice: choiceOf(current.kind), go: false })}>{t('dataLocation.action.change')}</Button>
+    </div>
+  </div>;
+}
+
 /** 設定 ›「データの保存先」の中身。見出しは設定の枠が出す */
 export function DataLocationSettings({ location }: { location: DataLocation }) {
   useEffect(() => location.watchSettings?.(), [location]);
@@ -31,13 +45,15 @@ export function DataLocationSettings({ location }: { location: DataLocation }) {
 
 function CurrentRow({ location, state, view }: { location: DataLocation; state: DataLocationState; view: SettingsView }) {
   const { account, current } = state;
+  const browser = state.device === 'browser';
   const description = view.down ? t('dataLocation.row.down') : <Details parts={view.plan === 'grace' ? [
-    account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver'),
-    account.readableUntil && t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }),
-  ] : [sizeText(current.contents), view.plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })]} />;
+    !browser && (account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver')),
+    account.readableUntil && (browser ? t('plusEntrance.grace', { date: dayText(account.readableUntil) })
+      : t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) })),
+  ] : [browser ? account.paymentFailed && t('dataLocation.notice.paymentFailed') : sizeText(current.contents), view.plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })]} />;
   return <>
     <SettingRow icon={<PlaceIcon place={current} />} label={placeName(current)} description={description}>
-      {view.down ? <CheckButton location={location} state={state} />
+      {browser ? null : view.down ? <CheckButton location={location} state={state} />
         : <Button className="btn" onClick={() => location.show({ type: 'choose', choice: choiceOf(current.kind), go: false })}>{t('dataLocation.action.change')}</Button>}
     </SettingRow>
     {view.reconnect && <SettingRow icon={<Glyph markup={undoIcon} />} label={t('dataLocation.row.rebuilt')} description={t('dataLocation.row.rebuiltHint')}>

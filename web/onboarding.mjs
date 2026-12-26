@@ -116,6 +116,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     $('onboardingSubtitle').textContent = none ? t('dialog.onboarding.noneSubtitle') : t('dialog.onboarding.subtitle');
     // 作業ディレクトリと「会話を始める」は最初の案内だけ。再び出る案内は、使えるものができたら自分で閉じる
     $('onboardingCwd').hidden = none;
+    $('onboardingPlace').hidden = none;
     document.querySelector('.onboarding-actions').hidden = none;
     welcome.classList.toggle('none', none);   // 下に続く欄が無いので、一覧の下の余白を詰める
     welcome.classList.remove('leaving');

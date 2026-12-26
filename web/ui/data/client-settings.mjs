@@ -12,6 +12,7 @@ import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountDataLocation } from '../../generated/react.mjs';
+import { personalAccess } from '../../plus-personal-access.mjs';
 import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { billingContracts, managementLink, plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
@@ -288,7 +289,23 @@ export function createClientSettings(dependencies) {
       },
     });
     mountPlusApproval(plusSettings);
-    if (!plusBrowser) {
+    if (plusBrowser) {
+      dataLocation = mountDataLocation($('dataLocationHost'), {
+        device: 'browser', team: currentWorkspaceName, plus: plusSettings, remote: remoteSettings,
+        report: error => notify(error.message),
+        openLink(link) {
+          const access = personalAccess();
+          if (!access) return;
+          if (link === 'export') return location.assign(access.download);
+          const path = link === 'billing' || access.unpaid ? '/billing/manage' : '/billing/plans';
+          location.assign(new URL(path, access.accountUrl).href);
+        },
+        async openPc(hostId) {
+          await frame.navigate({ area: 'chats', path: [] });
+          await dependencies.startNew({ hostId, lazy: true, keepDrawer: true });
+        },
+      });
+    } else {
       dataLocation = mountDataLocation($('dataLocationHost'), {
         invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
@@ -297,6 +314,8 @@ export function createClientSettings(dependencies) {
           connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
         },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
+        hostId: () => dependencies.runtime.hostCaps?.hostId || remoteBridge(window)?.hostId,
+        hostName: () => dependencies.runtime.hostName || remoteBridge(window)?.hostName,
         report: error => notify(error.message),
         openLink(link) {
           if (link === 'privacy') return openExternalLink(t('rowsPrivacy.url'));
@@ -308,12 +327,64 @@ export function createClientSettings(dependencies) {
           }
           const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
           if (url) return plusSettings.openBilling(url);
-          settingsConnection.openSettings(link === 'support' ? 'plus' : 'workspace');
+          if (link === 'support') return openExternalLink(t('rowsPrivacy.url') + '#:~:text=pleiad-info');
+          settingsConnection.openSettings('workspace');
         },
+      }, $('onboardingPlace'));
+      const { location: place } = dataLocation;
+      place.subscribe(() => {
+        const state = place.getSnapshot().state;
+        const stopped = state?.workspace === 'personal' && state.current.kind === 'plus' && state.account.login === 'expired';
+        dependencies.connStatus.setLoginRequired(stopped ? () => place.actions.login({ ask: false }) : null);
       });
       onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });
     }
     return { remoteSettings, plusSettings };
+  }
+
+  // ブラウザーからは許可済みの本人の PC だけを読む。共有や別の人に切り替わった接続は使わない。
+  function browserLocation({ account, tenant }) {
+    const { plusHost, hostConnections } = dependencies;
+    const uid = account.uid ?? account.accountId;
+    const status = { signedIn: true, uid, account: { status: 'plus', personalAccess: tenant?.own ? account.personalAccess : undefined } };
+    dataLocation.browser(status, null, null);
+    if (!tenant?.own || !plusHost) return;
+    let detach, generation = 0;
+    function check({ hosts, accountId, tenant: active }) {
+      const ticket = ++generation;
+      detach?.();
+      detach = null;
+      dataLocation.browser(status, null, null);
+      if (!uid || uid !== accountId || active?.id !== tenant.id || account.personalAccess?.mode === 'read_only') return;
+      const pc = hosts.find(h => h.kind === 'pc' && h.mine !== false && h.approved && h.status !== 'offline'
+        && !h.workspaces?.some(w => w.shared));
+      if (!pc) return;
+      const connection = hostConnections.hostConnection(pc.id);
+      let version = 0;
+      async function read() {
+        const epoch = ++version;
+        const valid = () => ticket === generation && epoch === version;
+        if (connection.state !== 'ready') return dataLocation.browser(status, null, null);
+        try {
+          const owner = await connection.request('plus.status');
+          const place = valid() && owner.signedIn && owner.uid === uid ? await connection.request('place.status', {}) : null;
+          if (valid()) dataLocation.browser(status, pc, place?.current.kind === 'this-pc' ? place : null);
+        } catch {
+          if (valid()) dataLocation.browser(status, null, null);
+        }
+      }
+      const off = connection.onState(read);
+      const events = connection.subscribe(({ event }) => {
+        if (event?.type === 'placeChanged' || event?.type === 'plusStatus') void read();
+      });
+      detach = () => { off(); events(); };
+      void read();
+    }
+    plusHost.subscribeStatus(check);
+    check(plusHost.status);
+    void plusHost.personalHosts({ account, tenant }).then(info => {
+      if (info && plusHost.status.state === 'idle') check(info);
+    }).catch(() => { /* 一覧を確認できないときは PC の案内を出さない */ });
   }
 
   function startDesktopSources() {
@@ -418,7 +489,7 @@ export function createClientSettings(dependencies) {
   return {
     onboarding, openMemorySettings, loginMemory, openSettings, preferencesEvent,
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
-    startSettingsSources, startDesktopSources,
+    startSettingsSources, startDesktopSources, browserLocation,
     registerSettings
   };
 }
