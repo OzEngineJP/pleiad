@@ -52,8 +52,8 @@ function seed(store) {
   return { top: top.id, child: child.id, weekly: weekly.id, database: database.id };
 }
 
-// ブラウザーが /session/... に出す、ページの中身の口（web/transport.mjs が使う全部）
-const forwarded = /^\/session\/(?:workspace-data\/[A-Za-z]+|workspace-page-sync\/(?:authorize|exchange)|tenants\/[^/]+\/workspace|tenants\/[^/]+\/workspaces\/[^/]+\/pages\/[^/]+\/sharing\/attachments)$/;
+// ブラウザーが /session/... に出す、ページの中身の口（web/transport.mjs・web/ui/data/plus-workspace.mjs が使う全部）
+const forwarded = /^\/session\/(?:workspace-data-v2\/[A-Za-z]+|workspace-page-sync\/(?:authorize|exchange)|tenants\/[^/]+\/workspace|tenants\/[^/]+\/storage\/(?:usage|restore)|tenants\/[^/]+\/workspaces\/[^/]+\/databases\/[^/]+\/connection-ticket|tenants\/[^/]+\/workspaces\/[^/]+\/pages\/[^/]+\/(?:sharing\/attachments(?:\/[^/]+\/release)?|attachments\/[^/]+))$/;
 
 // ws が送れる閉じの番号（1005・1006 などは送れない）。それ以外は理由を付けずに閉じる
 const sendableClose = code => code === 1000 || (code >= 3000 && code < 5000) ? code : undefined;
@@ -96,7 +96,11 @@ try {
     // 画面の配布: ビルドした画面を 1 つの版として置き、この利用者だけに配る
     const run = async (...args) => (await promisify(execFile)(process.execPath, [
       path.join(plusRoot, 'services', 'api', 'scripts', 'app-release.mjs'), ...args])).stdout.trim();
-    const release = await run('build', path.resolve(webDir), releases, 'c'.repeat(40));
+    const bundled = path.join(work, 'web');
+    const settings = path.join(work, 'settings.json');
+    await fs.cp(path.resolve(webDir), bundled, { recursive: true });
+    await promisify(execFile)(process.execPath, [path.join(plusRoot, 'services', 'api', 'scripts', 'settings-bundle.mjs'), bundled, settings]);
+    const release = await run('build', bundled, releases, 'c'.repeat(40), settings);
     const policy = path.join(work, 'policy.json');
     await fs.writeFile(policy, JSON.stringify({ schema: 1, release, userIds: [shell.uid], workspaceIds: [] }));
     await run('rollout', releases, policy);
@@ -118,7 +122,8 @@ try {
         const request = route.request();
         const headers = await request.allHeaders();
         const real = await shell.call(shell.app, 'GET', '/session', { headers: { cookie: headers.cookie ?? '' } });
-        if (real.status !== 200 || !real.json?.csrf || headers['x-csrf-token'] !== real.json.csrf || headers.authorization !== undefined) {
+        const write = !['GET', 'HEAD'].includes(request.method());
+        if (real.status !== 200 || !real.json?.csrf || (write && headers['x-csrf-token'] !== real.json.csrf) || headers.authorization !== undefined) {
           checked.rejected += 1;
           return route.fulfill({ status: 403, contentType: 'application/json',
             body: JSON.stringify({ error: { code: 'FORBIDDEN', message: 'csrf' } }) });
@@ -192,9 +197,9 @@ try {
         await list().getByRole('button', { name: '新規ページを追加', exact: true }).click();
         await titleBox().waitFor();
         await titleBox().fill(name);
+        await titleBox().press('Enter');
         // 360 では一覧（ドロワー）が閉じて本文が開く。並んだかどうかは、広い画面でだけ目で確かめる
         if (width === 1280) await list().getByRole('treeitem', { name, exact: true }).waitFor();
-        await titleBox().press('Enter');
         const field = page.locator('.wp-blocks').getByRole('textbox', { name: 'テキスト', exact: true });
         await field.waitFor();
         await field.pressSequentially('保存の確認用の本文です。');
