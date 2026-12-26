@@ -1604,12 +1604,16 @@ const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   onMoved: movedPlace, onChange: placeChanged,
   onError: code => console.error(`  place: ${code}`),
 });
+let inboxRestricted = placeHost?.data.restricted;
 function placeChanged() {
   if (rowsReady) void remote.status().then(syncRowSenders).catch(console.error);
   touchThreadRows(null);
   emitGlobal({ type: 'placeChanged', sessionId: null });
   emitGlobal({ type: 'sessionsChanged', sessionId: null });
-  emitGlobal({ type: 'notificationsChanged', sessionId: null });
+  // 保存先によって見える通知が変わり得る間だけ、今の持ち主の件数を送り直す。
+  const restricted = placeHost.data.restricted;
+  if (inboxRestricted || restricted) inbox.changed();
+  inboxRestricted = restricted;
 }
 
 function chatOrigin(channelId) {

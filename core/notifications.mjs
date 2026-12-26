@@ -249,7 +249,7 @@ export function createNotifications({ dataDir, channelHold, visible = () => true
       const rows = listed({ kinds, before: Number.isFinite(before) ? before : null, limit: size + 1, recipientUid: uid, unread: unread === true, terms: searchTerms(q) });
       return { items: rows.slice(0, size).map(publicRow), hasMore: rows.length > size, ...counts(uid) };
     },
-    counts,
+    counts, changed,
     /**
      * 決着していないあなた待ちの全部（入力欄の上の一覧・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。新しいものが先。
      * waiting は items の数（counts().waiting と同じ数え方）
