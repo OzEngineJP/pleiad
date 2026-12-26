@@ -652,7 +652,7 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   const dir = old(), before = fs.readFileSync(path.join(dir, 'bots.json'), 'utf8'), result = await go(dir), [own, team, headings] = await inside(dir);
   t.ok('前のファイルの全部が正本に入り、チームの物は、ルーティン・ToDo・DM・記憶まで分かれる。もう無い bot の分は入らない', oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM && oldKeys(headings) === 'heading/別の組'
     && result.written === own.size + team.size + headings.size, `${oldKeys(own)} | ${oldKeys(team)} | ${oldKeys(headings)}`);
-  t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team')?.data.people?.[0]?.uid === 'a');
+  t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room0001')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team0001')?.data.people?.[0]?.uid === 'a');
   t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && ['bots.json', 'pleiad.db', 'channels/index.json'].every(name => fs.existsSync(path.join(result.backup, name))) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === before);
   fs.writeFileSync(path.join(dir, 'bots.json'), '{ 壊れた');
   t.ok('2 回目の起動では、前のファイルを読まない', await go(dir) === null);

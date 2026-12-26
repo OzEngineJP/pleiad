@@ -569,7 +569,8 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
       else if (known && !ready()) claim(state, one.at, uid);
     });
-    await follow();
+    // 個人の保存先につながらなくても、チームの物は開く
+    try { await follow(); } catch (error) { onError(error); retryLater(); }
     await moveTeams();
     changed();
   }).catch((error) => { onError(error); retryLater(); });

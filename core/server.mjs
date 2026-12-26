@@ -1716,7 +1716,7 @@ const plusHost = createPlusHost({
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
-  onWorkspacesChanged: current => { sharedTurns.syncShared(current); placeHost?.teamsChanged(); },
+  onWorkspacesChanged: current => { sharedTurns.syncShared(current); placeHost?.sharedChanged(); },
   capabilities: () => (sharedHostOn() ? SHARED_HOST_CAPABILITIES_ON : {}),
   // 登録中・登録済みの状態変化は中継リンクの条件へ反映する。ここから再登録を始めると onHostState と循環する。
   onHostState: s => { remote.setPlusHostState(s); syncPlusLink({ registerHost: false }); },
@@ -4219,6 +4219,7 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, d
     // ルーティンの一覧も所で絞る（routines.list）。欄の無い知らせは、受け口（web/channels/routine-store.mjs）が一覧を読み直すだけ
     emitGlobal({ type: 'routinesChanged' });
     relearnWorkspaceKind();
+    placeHost?.teamsChanged();
   },
   // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。接続先はブラウザー版と同じ collab.pleiad.dev
   // （app.pleiad.dev は WebSocket を受けない）。Origin もブラウザー版と同じ（collab が許す所）

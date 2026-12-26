@@ -1538,7 +1538,7 @@ async function runServerIntegration(t) {
   relay = createRelay({ enrollSecret: crypto.randomBytes(32).toString('base64url'), trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
   const relayAddr = await relay.listen(0, '127.0.0.1');
   const relayUrl = `http://127.0.0.1:${relayAddr.port}`;
-  plus = await startFakePlus({ relayUrl });
+  plus = await startFakePlus({ relayUrl, tenants: [{ id: TENANT, kind: 'organization', name: 'team', role: 'owner', own: false }] });
   plusRef = plus;
   const account = { uid: UID, email: 'owner@example.com', provider: 'test', status: 'plus', plan: { name: 'Plus' },
     limits: { hosts: 4, devicesPerHost: 8, sessionsPerHost: 4 }, usage: { devices: 0, sessions: 0 }, sync: { enabled: false } };

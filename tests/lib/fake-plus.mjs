@@ -69,7 +69,7 @@ const B64U32_RX = /^[A-Za-z0-9_-]{43}$/;
 const TICKET_TYP = 'pleiad-ticket+jwt';
 const REAUTH_SECONDS = 300;
 
-export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', taskLink } = {}) {
+export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', taskLink, tenants = null } = {}) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = 'test-key-1';
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
@@ -85,6 +85,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     minClient: { desktop: '0.0.0', android: '0.0.0', ios: '0.0.0' },
     nextLogin: null,          // { uid, email } | { error: 'access_denied' }
     accounts: {},             // uid -> account の欄
+    tenants,                  // GET /v1/tenants の行（{ id, kind, name, role, own }）。null なら、その口が無い
     refreshError: null,       // 'TOKEN_EXPIRED' など
     rotateRefresh: false,     // 真なら refresh_token を替える
     passwordUsers: {},        // email -> { password, uid }。POST /v1/accounts:signInWithPassword（Firebase の signInWithPassword の代わり。審査用ホストの自動ログイン）
@@ -411,6 +412,9 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       : null;
     if (cloudTicketMatch) {
       return cloudTicketRoute(req, res, cloudTicketMatch);
+    }
+    if (url.pathname === '/v1/tenants' && req.method === 'GET' && state.tenants) {
+      return uidOf(req) ? json(res, 200, { tenants: state.tenants }) : json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
     }
     // ホストの登録（GET /v1/hosts・POST /v1/hosts/challenge・PUT/PATCH/DELETE /v1/hosts/{hostId}。Plus の利用者だけ）
     if (url.pathname === '/v1/hosts' || url.pathname.startsWith('/v1/hosts/')) {

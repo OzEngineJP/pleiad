@@ -23,6 +23,8 @@ import { plusPages, storePages } from './pages.mjs';
 const PC_PAGES = /^place-([0-9a-f]{8})$/;
 /** 状態を続けて読む間は、Plus の一覧を数え直さない */
 const COUNT_MS = 10_000;
+/** 組織の一覧を読めなかった後、読み直すまで。一覧が分からない間は、新しく入った組織の物を開けない */
+const TEAMS_RETRY_MS = 30_000;
 const NO_ROWS = Object.freeze({ sessions: 0, cloud: 0, otherHosts: 0 });
 
 /** アカウントの個人の契約（web/ui/data-location/source.ts の accountOf と同じ見分け） */
@@ -218,9 +220,18 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
   /** ログインの保管が読めない間は、誰か分からない。ログアウトとはみなさず、前の人のまま待つ */
   const known = () => started && !['locked', 'undecryptable'].includes(session.snapshot().error?.code);
 
-  let teamsSeen = 'null';
+  let teamsSeen = 'null', teamsTimer = null;
   async function followTeams() {
-    try { await readTeams(); } catch (error) { failed(error); }
+    clearTimeout(teamsTimer);
+    try { await readTeams(); } catch (error) {
+      failed(error);
+      clearTimeout(teamsTimer);
+      teamsTimer = setTimeout(() => { if (known()) void followTeams(); }, TEAMS_RETRY_MS);
+      teamsTimer.unref();
+    }
+    await applyTeams();
+  }
+  async function applyTeams() {
     const now = JSON.stringify(teams());
     if (now === teamsSeen || !known()) return;
     teamsSeen = now;
@@ -273,8 +284,10 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
       noticedUids = uids;
       if (known()) void data.refresh();
     },
-    /** このホストを入れている組織が変わった */
+    /** 使う組織を切り替えた。作ったばかり・入ったばかりの組織のこともあるので、一覧を読み直す */
     teamsChanged() { if (known()) void followTeams(); },
+    /** このホストを入れている組織が変わった（isShared の答えが変わった）。読み直しの中からも来るので、ここでは読まない */
+    sharedChanged() { void applyTeams(); },
     /** 今の保存先がこの PC の時だけ、そのページを開く。ほかの保存先の人に、この PC に残る控えや別の人の物を見せない */
     openPages() {
       const { at } = data;
@@ -285,6 +298,8 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
     ownPages: () => (serverUrl && data.at === `server:${serverUrl}` ? serverPages() : null),
     async close() {
       for (const stop of stops) stop?.();
+      started = false;
+      clearTimeout(teamsTimer);
       await data.close();
     },
   };
