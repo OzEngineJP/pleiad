@@ -8,6 +8,7 @@ import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { botHostId, CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { ensureDataSchema } from '../../core/data-schema.mjs';
+import { createTodos } from '../../core/todos.mjs';
 import { createPageDocument, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { toBase64 } from '../../core/workspace-data-core/validation.mjs';
@@ -172,7 +173,7 @@ export default async function run(t) {
     await checkServer(t, { filled, world });
     await checkFailures(t, { filled });
     await checkPages(t, space);
-    await checkFirstRun(t, space);
+    await checkFirstRun(t, { space, hostIn, world });
   } finally {
     for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
@@ -632,49 +633,97 @@ async function checkPages(t, space) {
 
 // ── 前の版からの作り変え ────────────────────────────────────────────────
 
-async function checkFirstRun(t, space) {
-  const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
-  const old = async () => {
-    const dir = space();
-    await ensureDataSchema(dir);
-    fs.writeFileSync(path.join(dir, 'data-schema.json'), JSON.stringify({ schema: PLACE_SCHEMA - 1 }));
-    fs.writeFileSync(path.join(dir, 'bots.json'), '{"old":true}');
-    return dir;
-  };
-  let source = dataset('old');
-  const team = item('channel', 'team', { people: SAMPLES.channel.people });
-  const readers = [
-    async (_dir, { workspaceId }) => (workspaceId === 'w' ? [team] : source.filter(({ kind }) => kind === 'channel' || kind === 'heading')),
-    async (_dir, { workspaceId }) => (workspaceId ? [] : [...source.filter(({ kind }) => kind !== 'channel' && kind !== 'heading'), item('memory', 'orphan', { botId: 'gone' })]),
-  ];
-  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', readers, workspaceIds: ['w'], first: { user: 'a', split: null }, openStore, ...over });
-  const stored = async (dir) => { const store = openStore(path.join(dir, 'place.db')); try { return { personal: await held(store), team: (await readAll({ place: store, scope: scopeOf('w'), viewer })).items.size }; } finally { store.close(); } };
+/** 前の版が残したファイルの一式。個人と、チーム w・見出しだけのチーム v */
+async function oldHome(dir) {
+  await ensureDataSchema(dir);
+  const json = (name, value) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), JSON.stringify(value)); };
+  const by = { kind: 'human' }, room = { kind: 'channel', purpose: '', memo: '', members: [], createdAt: 100, lastPostAt: 900 };
+  const bot = { icon: '', persona: '', backend: 'claude', model: '', effort: '', mode: 'full', folders: [], sendToOthers: true, createdAt: 1, updatedAt: 1 };
+  const routine = { name: '朝', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: 'full', approvalTimeoutMin: 5, notify: 'all', paused: false, createdBy: by, createdAt: 1 };
+  json('data-schema.json', { schema: PLACE_SCHEMA - 1 });
+  json('channels/index.json', { version: 1, channels: [
+    { ...room, id: 'c_home', name: 'home', home: true }, { ...room, id: 'c_room', name: '部屋', members: ['b_owl'], cwd: '/work' },
+    { ...room, id: 'c_dm', kind: 'dm', name: 'Owl', botId: 'b_owl', members: ['b_owl'] },
+    { ...room, id: 'c_team', name: '組の部屋', workspaceId: 'w' }, { ...room, id: 'c_teamdm', kind: 'dm', name: 'Fox', botId: 'b_fox', members: ['b_fox'] },
+  ] });
+  json('channels/thread-statuses.json', { version: 1, threadStatuses: { c_room: [{ id: 's1', name: 'レビュー' }] } });
+  json('bots.json', { version: 1, bots: [{ ...bot, id: 'b_owl', name: 'Owl' }, { ...bot, id: 'b_fox', name: 'Fox' }, { ...bot, id: 'b_plain', name: 'Agent', plain: true }] });
+  json('bots.workspaces.json', { version: 1, bots: { b_fox: 'w' } });
+  json('statuses.json', { 進行中: { icon: '' }, 済み: {} });
+  json('statuses.workspaces.json', { version: 2, workspaces: { w: { 組の見出し: {} }, v: { 別の組: {} } } });
+  json('routines.json', { version: 1, routines: [
+    { ...routine, id: 'r_own', botId: 'b_owl', channelId: 'c_room' }, { ...routine, id: 'r_plain', botId: 'b_plain', channelId: 'c_room' },
+    { ...routine, id: 'r_team', botId: 'b_fox', channelId: 'c_team' }, { ...routine, id: 'r_teamplain', botId: 'b_plain', channelId: 'c_team' },
+  ] });
+  const todos = createTodos({ dataDir: dir });
+  for (const id of ['b_owl', 'b_fox', 'b_gone']) todos.add({ kind: 'bot', id }, { entries: [{ id: `t_${id}`, title: id }], by });
+  todos.close?.();
+  return dir;
+}
+/** ToDo の id は決められないので、bot の名前で比べる */
+const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' ? `todo/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
+const OLD_PERSONAL = 'bot/b_owl bot_host/b_owl:h channel/c_dm channel/c_home channel/c_room heading/済み heading/進行中 routine/r_own routine/r_plain todo/b_owl';
+const OLD_TEAM = 'bot/b_fox bot_host/b_fox:h channel/c_team channel/c_teamdm heading/組の見出し routine/r_team routine/r_teamplain todo/b_fox';
 
-  const dir = await old(), result = await go(dir), now = await stored(dir);
-  t.ok('前のファイルの全部が、件数も中身も同じで正本に入り、チームの物は分かれる', same(now.personal, hashes(source)) && now.team === 1 && result.written === source.length + 1, JSON.stringify(result));
-  t.ok('もう無い bot に残っていた物は入れず、件数を返す', result.skipped === 1);
-  t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && fs.existsSync(path.join(result.backup, 'bots.json')) && fs.existsSync(path.join(result.backup, 'pleiad.db')) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === '{"old":true}');
-  t.ok('2 回目の起動では何もしない', await go(dir, { readers: [async () => { throw new Error('読んだ'); }] }) === null);
+async function checkFirstRun(t, { space, hostIn, world }) {
+  const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
+  const template = await oldHome(space());
+  const old = () => { const dir = space(); fs.cpSync(template, dir, { recursive: true }); return dir; };
+  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', prefs: {}, ownerUid: 'a', first: { user: 'a', split: null }, openStore, ...over });
+  const inside = async (dir) => {
+    const store = openStore(path.join(dir, 'place.db'));
+    try { return await Promise.all([null, 'w', 'v'].map(async id => (await readAll({ place: store, scope: scopeOf(id), viewer })).items)); } finally { store.close(); }
+  };
+  const stored = async dir => (await inside(dir)).map(items => hashes([...items.values()]));
+
+  const dir = old(), before = fs.readFileSync(path.join(dir, 'bots.json'), 'utf8'), result = await go(dir), [own, team, headings] = await inside(dir);
+  t.ok('前のファイルの全部が正本に入り、チームの物は、ルーティン・ToDo・DM まで分かれる', oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM && oldKeys(headings) === 'heading/別の組'
+    && result.written === own.size + team.size + headings.size, `${oldKeys(own)} | ${oldKeys(team)} | ${oldKeys(headings)}`);
+  t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team')?.data.people?.[0]?.uid === 'a');
+  t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && ['bots.json', 'pleiad.db', 'channels/index.json'].every(name => fs.existsSync(path.join(result.backup, name))) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === before);
+  fs.writeFileSync(path.join(dir, 'bots.json'), '{ 壊れた');
+  t.ok('2 回目の起動では、前のファイルを読まない', await go(dir) === null);
+
+  // 作り変えた物を、そのまま Plus へ移し、PC へ戻す
+  const [ownBefore, teamBefore] = await stored(dir), all = world(), host = await hostIn({ dir, world: all, account: A });
+  const there = await host.move(TO_PLUS);
+  t.ok('作り変えた物の全部が、同じ中身で Plus に移り、チームの物は渡らない', there.move.status === 'done' && same(await held(all.store('plus:a')), ownBefore), why(host, there));
+  const back = await host.move({ kind: 'move', from: 'current', to: 'this-pc' }), after = await held(host.place(host.data.at));
+  t.ok('PC へ戻しても、同じ物が全部ある', back.move.status === 'done' && same(after, ownBefore), why(host, back));
+  await host.close();
+  t.ok('個人の移行は、チームの物を変えない', same((await stored(dir))[1], teamBefore));
+
+  const signedOut = old();
+  await go(signedOut, { ownerUid: null, first: {} });
+  t.ok('ログアウト中でも、チームの物を落とさず、起動を止めない', oldKeys((await inside(signedOut))[1]) === OLD_TEAM);
 
   // 1 段ずつ落とす
-  const steps = [];
-  for (const [label, over] of [
-    ['読む間', { readers: [readers[0], async () => { throw new Error('落ちた'); }] }],
+  const steps = [], damage = (name, text) => (at) => {
+    const file = path.join(at, name), kept = fs.readFileSync(file);
+    fs.writeFileSync(file, text);
+    return () => fs.writeFileSync(file, kept);
+  };
+  for (const [label, over, hurt] of [
+    ['チャンネルを読む間', {}, damage('channels/index.json', '{')],
+    ['ルーティンを読む間', {}, damage('routines.json', '{')],
+    ['bot の持ち主が分からない', {}, damage('bots.workspaces.json', '{')],
     ['書く前', { openStore: file => ({ ...openStore(file), write: async () => { throw new Error('落ちた'); } }) }],
     ['書いた後', { openStore: (file) => { const store = openStore(file); return { ...store, async write(...args) { await store.write(...args); throw new Error('落ちた'); } }; } }],
     ['中身が合わない', { openStore: (file) => { const store = openStore(file); return { ...store, async read(...args) { const page = await store.read(...args); return { ...page, items: page.items.slice(1) }; } }; } }],
     ['番号を上げる直前', { now: () => { throw new Error('落ちた'); } }],
   ]) {
-    const at = await old();
+    const at = old(), heal = hurt?.(at);
     const failed = await go(at, over).then(() => false, () => true), kept = schemaOf(at) === PLACE_SCHEMA - 1;
+    heal?.();
     // 間に前の版で使って、中身が変わった
-    source = dataset('old').map(entry => (entry.kind === 'heading' ? { ...entry, data: { ...entry.data, order: 9 } } : entry));
+    fs.writeFileSync(path.join(at, 'statuses.json'), JSON.stringify({ 進行中: { icon: '' }, 新しい見出し: {} }));
     await go(at);
-    if (!failed || !kept || !same((await stored(at)).personal, hashes(source))) steps.push(label);
-    source = dataset('old');
+    const [now, group] = await inside(at);
+    if (!failed || !kept || oldKeys(now) !== OLD_PERSONAL.replace('heading/済み heading/進行中', 'heading/新しい見出し heading/進行中') || oldKeys(group) !== OLD_TEAM) steps.push(`${label} ${failed} ${kept} ${oldKeys(now)}`);
   }
   t.ok('どの段で落ちても番号は上がらず、次の起動で、その時の中身で作り直す', !steps.length, steps.join(' / '));
-  const broken = await old();
-  const code = await go(broken, { readers: [async () => [item('bot', 'b', { name: '' })]] }).then(() => '', error => error.message);
-  t.ok('形の合わない物は、黙って捨てずに止める。文には欄の名前だけが入る', code === 'INVALID: bot.name' && schemaOf(broken) === PLACE_SCHEMA - 1, code);
+  const broken = old();
+  damage('channels/index.json', JSON.stringify({ version: 1, channels: [{ id: 'c', kind: 'channel', name: '秘密の名前', createdAt: 'x' }] }))(broken);
+  const code = await go(broken).then(() => '', error => error.message);
+  t.ok('形の合わない物は、黙って捨てずに止める。文には欄の名前だけが入る', code === 'INVALID: channel.createdAt' && schemaOf(broken) === PLACE_SCHEMA - 1, code);
 }
