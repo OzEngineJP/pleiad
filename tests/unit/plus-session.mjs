@@ -152,6 +152,7 @@ export default async function (t) {
     const back = await browse(opened, { state: 'wrong-state' });
     await tick();
     t.ok('state が違う → failed', back.status === 400 && (await session.status()).login.phase === 'failed');
+    t.ok('state が違う失敗は、人がやめた印を付けない', !(await session.status()).login.abandoned);
     t.ok('失敗ページの文', /Couldn't sign in|ログインできませんでした/.test(back.text));
 
     plus.state.nextLogin = { error: 'access_denied' };
@@ -159,6 +160,7 @@ export default async function (t) {
     await browse(opened);
     await tick();
     t.ok('error が来る → failed', (await session.status()).login.phase === 'failed');
+    t.ok('ログインの画面で取り消した（access_denied）は、人がやめた印を付ける', (await session.status()).login.abandoned === true);
     await plus.close();
   }
   {
@@ -168,7 +170,7 @@ export default async function (t) {
     plus.state.nextLogin = { uid: 'user-1' };
     await session.login();
     await clock.advance(61);
-    t.ok('期限を過ぎる → failed', (await session.status()).login.phase === 'failed');
+    t.ok('期限を過ぎる → failed（戻って来なかったので、人がやめた印が付く）', (await session.status()).login.phase === 'failed' && (await session.status()).login.abandoned === true);
     await plus.close();
   }
 
