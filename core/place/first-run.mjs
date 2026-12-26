@@ -74,15 +74,14 @@ export const needsFirstRun = dataDir => schemaOf(dataDir) < PLACE_SCHEMA || !fs.
  * @param {string} o.dataDir
  * @param {string} o.hostId
  * @param {object} o.prefs 今の設定。bot ごとになる前の、記憶の自動整理の設定を読む
- * @param {string|null} o.ownerUid ホストの持ち主。チームのチャンネルの見える人に入る。ログアウト中は null
- * @param {string|null} o.user 最初の持ち主（ログイン中の人）
+ * @param {string|null} o.ownerUid ホストの持ち主。チームのチャンネルの見える人に入る。まだ分からなければ null（ログインを読めた時に move.mjs が入れる）
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore
  * @returns {Promise<{ backup: string, written: number }|null>} 作り変えた時だけ
  */
-export async function firstRun({ dataDir, hostId, prefs, ownerUid, user, openStore, now = () => new Date() }) {
+export async function firstRun({ dataDir, hostId, prefs, ownerUid, openStore, now = () => new Date() }) {
   const schema = schemaOf(dataDir);
   if (schema >= PLACE_SCHEMA) {
-    createLedger(dataDir, { user });
+    createLedger(dataDir, { unread: true });
     return null;
   }
   const file = path.join(dataDir, 'place.db');
@@ -104,7 +103,7 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, user, openSto
       written += size;
     }
   } finally { store.close(); }
-  createLedger(dataDir, { user, split: 'check', teams: [...old.keys()].filter(isOrg) });
+  createLedger(dataDir, { unread: true, split: 'check', teams: [...old.keys()].filter(isOrg) });
 
   const { db, release } = openData(dataDir);
   let backup;

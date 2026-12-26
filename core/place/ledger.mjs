@@ -23,6 +23,7 @@ const VERSION = 1;
 /**
  * @typedef {object} Ledger
  * @property {string|null} user              ログイン中の人
+ * @property {true} [unread]                 前の版から上げた後、保管してあるログインをまだ読めていない。読めたら、この PC の物をその人の物にする（ownFirst）
  * @property {Record<string, Person>} people
  * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
  * @property {object|null} move              終わっていない移行（move.mjs）
@@ -41,12 +42,22 @@ export const person = () => ({ at: null, asking: null, answered: [], split: null
 
 export const team = owner => ({ owner, wrote: [], left: [], channels: {} });
 
-/** 初めて作る中身。user は、今ログインしている人。teams は、この PC に物がある組織 */
-export const firstLedger = ({ user = null, split = null, teams = [] } = {}) => ({
-  version: VERSION, user, holds: { [PC]: { owner: user } }, move: null, leftovers: [],
+/** 初めて作る中身。user は、今ログインしている人。まだ分からなければ unread。teams は、この PC に物がある組織 */
+export const firstLedger = ({ user = null, unread = false, split = null, teams = [] } = {}) => ({
+  version: VERSION, user, ...(unread && { unread }), holds: { [PC]: { owner: user } }, move: null, leftovers: [],
   teams: Object.fromEntries(teams.map(id => [id, team(user)])),
   people: { [user ?? '']: { ...person(), at: PC, split } },
 });
+
+/** 前の版から上げた時の物を、その時からログインしている人の物にする。null は、ログアウト中だった */
+export function ownFirst(state, uid) {
+  delete state.unread;
+  if (uid === null) return;
+  state.user = uid;
+  state.people = { [uid]: state.people[''] };
+  for (const held of [...Object.values(state.holds), ...Object.values(state.teams)]) held.owner = uid;
+  if (state.move) state.move.person = uid;
+}
 
 /** 読めない・新しい版のファイルなら、作り直さずに投げる（作り直すと、別の人のデータが見えてしまう） */
 export function openLedger(dataDir) {

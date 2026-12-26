@@ -10,6 +10,7 @@ import { planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from '../../
 import { createThreadStore } from '../../channels/threads.mjs';
 import { channelWorkspaceId } from '../../channels/types.mjs';
 import { openData } from '../../data-schema.mjs';
+import { OWNER } from '../../rows/place.mjs';
 import { transaction } from '../../db.mjs';
 import { replaceFileSync } from '../../schema-migration.mjs';
 
@@ -81,6 +82,14 @@ export async function readOld(dataDir, { workspaceId = null, ownerUid = null }) 
     }
     return { kind: 'channel', id, base: 0, data };
   });
+}
+
+/** 持ち主が分からない間に readOld で作った中身へ、持ち主を入れる。入れる所が無ければ null */
+export function withOwner(data, uid) {
+  const { people = [], createdBy } = data;
+  if (createdBy !== OWNER && !people.some(person => person.uid === OWNER)) return null;
+  const others = people.some(person => person.uid === uid) ? people.filter(person => person.uid !== OWNER) : people;
+  return { ...data, createdBy: createdBy === OWNER ? uid : createdBy, people: others.map(person => (person.uid === OWNER ? { ...person, uid } : person)) };
 }
 
 /** 一時チャットの id が入っている列。id は時刻と乱数でできていて、ほかの物とは重ならない。鍵が to の物とぶつかる行（両方の下書きなど）は、to の方を残す */

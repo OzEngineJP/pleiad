@@ -16,11 +16,6 @@ export { PlusError };
 const STORE_KEY = 'plus:session';
 /** 期限が切れたログインの { uid }。もう一度ログインするかログアウトするまで、誰のデータを開いているかをこれで覚える */
 const EXPIRED_KEY = 'plus:expired';
-/** 保管してあるログイン（期限切れも）の uid。ログインしていない・今は読めないなら null */
-export const savedUid = async (secrets) => {
-  const read = key => secrets.get(key).catch(() => null);
-  return (await read(STORE_KEY) ?? await read(EXPIRED_KEY))?.uid ?? null;
-};
 /** 更新の拒否のうち、同じ人がログインし直せば続けられる物 */
 const EXPIRED_GRANTS = ['TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN'];
 const GRANT_ERRORS = ['TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN'];

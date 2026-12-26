@@ -172,7 +172,7 @@ import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRem
 import { createSharedHostPolicy, folderAllowedViaWorktree, SharedHostPolicyError } from './remote/shared-host-policy.mjs';
 import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
-import { createPlusSession, savedUid } from './plus/session.mjs';
+import { createPlusSession } from './plus/session.mjs';
 import { createPlusReachWatch } from './plus/reach-watch.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createPlusProfile } from './plus/profile.mjs';
@@ -1496,13 +1496,13 @@ const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 // 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）
 const placeHostId = (await remote.store.peekIdentity().catch(() => null))?.hostId ?? ownStableHostId;
 // bot・チャンネル・記憶などの正本（core/place/）。前の版のファイルからの作り変えと、PC の中の分の読み込みを、使う側を組み立てる前に終える。
-// 作り変えに失敗したら起動を止める。番号は上がらず前のファイルも残るので、次の起動が最初からやり直す
+// 作り変えに失敗したら起動を止める。番号は上がらず前のファイルも残るので、次の起動が最初からやり直す。
+// ログインはここでは読まない（鍵は main がつながるまで開かず、main はこの後の待ち受けにつなぐ）。誰の物かは、読めた時に placeHost が決める
 const { openItemStore } = await import('../relay/items/sqlite.mjs');   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
 const openStore = file => openItemStore({ file });
 if (needsFirstRun(store.dataDir)) {
-  const user = cloudRuntime.tenantId ? null : await savedUid(plusSecrets);
   const converted = await retryTransient(async () => firstRun({ dataDir: store.dataDir, hostId: placeHostId, prefs: await store.getPrefs(),
-    ownerUid: user ?? cloudRuntime.uid ?? null, user, openStore }))
+    ownerUid: cloudRuntime.uid ?? null, openStore }))
     .catch(error => { throw new Error(t('data.migrationFailed', { reason: String(error?.message ?? error) }), { cause: error }); });
   if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
 }
@@ -17212,6 +17212,8 @@ async function stopHeldChildren() {
  */
 /** 終了のとき、Chrome の専用窓を閉じ終えるのを待つ締め切り（ms）。守るもの: 返事をしない Chrome の前で、アプリの終了が止まらないこと。窓は同時に閉じるので、通常はこれより前に終わる */
 const CHROME_SHUTDOWN_CLOSE_WAIT_MS = 1500;
+/** 終了のとき、保存先を替える途中の操作を待つ締め切り（ms）。守るもの: つながらない保存先の前で、アプリの終了が止まらないこと。途中の移行は、次の起動が片付ける */
+const PLACE_SHUTDOWN_WAIT_MS = 3000;
 let shuttingDown = null;
 function shutdownServer({ stopHeld = false } = {}) {
   shuttingDown ??= (async () => {
@@ -17256,8 +17258,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     htmlKeys.close();
     pageWatch.close();
     await mainLink?.close?.().catch(error => console.error('main link shutdown failed:', error?.code ?? error?.message ?? error));
-    // つながらない保存先を待ち続けない。途中の移行は、次の起動が片付ける
-    if (placeHost) await Promise.race([placeHost.close(), new Promise(resolve => setTimeout(resolve, 3000))]).catch(error => console.error('  place: could not close:', error?.code ?? error?.name));
+    if (placeHost) await Promise.race([placeHost.close(), new Promise(resolve => setTimeout(resolve, PLACE_SHUTDOWN_WAIT_MS))]).catch(error => console.error('  place: could not close:', error?.code ?? error?.name));
     // bot の DB（別のファイル）とデータ置き場の DB の接続を閉じてから、ロックを放す（次のサーバーが取ってすぐ開く）
     await botHost?.close?.();
     // 内部呼出しの journal（memory_state）の書き込みを待って離す。既存の hooks.internal の注入ターンとは別の経路

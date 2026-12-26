@@ -642,7 +642,7 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
   const template = await oldHome(space());
   const old = () => { const dir = space(); fs.cpSync(template, dir, { recursive: true }); return dir; };
-  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', prefs: {}, ownerUid: 'a', user: 'a', openStore, ...over });
+  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', prefs: {}, ownerUid: 'a', openStore, ...over });
   const inside = async (dir) => {
     const store = openStore(path.join(dir, 'place.db'));
     try { return await Promise.all([null, 'w', 'v'].map(async id => (await readAll({ place: store, scope: scopeOf(id), viewer })).items)); } finally { store.close(); }
@@ -666,9 +666,24 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   await host.close();
   t.ok('個人の移行は、チームの物を変えない', same((await stored(dir))[1], teamBefore));
 
-  const signedOut = old();
-  await go(signedOut, { ownerUid: null, user: null });
-  t.ok('ログアウト中でも、チームの物を落とさず、起動を止めない', oldKeys((await inside(signedOut))[1]) === OLD_TEAM);
+  // 作り変えの時は、誰がログインしているかをまだ読めない
+  const waiting = old();
+  await go(waiting, { ownerUid: null });
+  t.ok('誰の物か分からない間も、チームの物を落とさず、起動を止めない', oldKeys((await inside(waiting))[1]) === OLD_TEAM);
+  const ledgerOf = at => JSON.parse(fs.readFileSync(path.join(at, 'data-place.json'), 'utf8'));
+  const signedIn = space(), signedOut = space();
+  for (const copy of [signedIn, signedOut]) fs.cpSync(waiting, copy, { recursive: true });
+  const early = await hostIn({ dir: signedIn, world: all, account: null });
+  await early.data.catchUp();
+  t.ok('ログインを読む前から、この PC の物とチームの物が開いている', early.places.targetOf(null) === PC && early.places.targetOf('w') === PC && ledgerOf(signedIn).unread === true);
+  await early.login('a');
+  await early.close();
+  const [, teamOwned] = await stored(signedIn), owned = ledgerOf(signedIn);
+  t.ok('ログインを読めたら、初めから分かっていた時と同じ形で、その人の物になる', same(teamOwned, teamBefore) && owned.user === 'a' && !owned.unread && Object.keys(owned.people).join() === 'a'
+    && owned.people.a.at === PC && owned.people.a.asking === null && [owned.holds.pc, owned.teams.w].every(({ owner }) => owner === 'a'), JSON.stringify(owned));
+  const nobody = await hostIn({ dir: signedOut, world: all, account: null }), out = await nobody.login(null);
+  await nobody.close();
+  t.ok('ログアウト中だったら、持ち主のいないまま、この PC の物を使える', out.current.id === PC && ledgerOf(signedOut).holds.pc.owner === null && !ledgerOf(signedOut).unread, JSON.stringify(out.current));
 
   // 1 段ずつ落とす
   const steps = [], damage = (name, text) => (at) => {

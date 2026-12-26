@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
-import { openLedger, person } from './ledger.mjs';
+import { withOwner } from './kinds/channel.mjs';
+import { openLedger, ownFirst, person } from './ledger.mjs';
 import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
@@ -428,8 +429,9 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     timer.unref?.();
   }
 
+  /** 誰の物か分からない間は、閉じずにそのまま使う */
   async function moveTeams() {
-    if (!await team().catchUp()) retryLater();
+    if (!ledger.state.unread && !await team().catchUp()) retryLater();
   }
 
   /** 起動した時・つながった時・今の保存先に印が付いた時に呼ぶ。途中の移行を片付け、ほかの端末が移した先に付いていく */
@@ -530,6 +532,19 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     }
   }
 
+  /** 前の版から上げた後、初めてログインを読めた時。中身へ先に入れるので、途中で落ちても次の起動でやり直せる */
+  async function ownAll(uid) {
+    if (uid !== null) {
+      for (const workspaceId of Object.keys(ledger.state.teams)) {
+        await places.of(workspaceId).write(mirror => mirror.list('channel').flatMap(({ id, data }) => {
+          const owned = withOwner(data, uid);
+          return owned ? [mirror.change('channel', id, owned)] : [];
+        }));
+      }
+    }
+    ledger.update(state => ownFirst(state, uid));
+  }
+
   /** 前の版から上げた後の 1 回だけ、この PC と Plus に分かれているかを調べる。読めなければ、次につながった時に調べる */
   async function splitNow(account, live) {
     const { split, at } = me();
@@ -542,6 +557,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
   /** ログイン・ログアウト・契約・サーバーへの接続・入っている組織と役割が変わった時と、お知らせを見せた時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
   const refresh = () => inTurn(async () => {
     const account = plus(), uid = account?.uid ?? null, known = account && account.plan !== 'unknown';
+    if (ledger.state.unread) await ownAll(uid);
     const live = [];
     for (const [hold, { owner }] of Object.entries(ledger.state.holds)) if (isPc(hold) && await isLive(hold)) live.push({ hold, owner });
     const empty = hold => !live.some(item => item.hold === hold);

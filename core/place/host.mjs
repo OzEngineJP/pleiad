@@ -212,7 +212,7 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
     dataDir, hostId, places, openStore, pagesOf, countRows, plus, teams, hostName, onMoved, onChange, onError: failed,
     server: () => (serverUrl ? { id: serverUrl, name: relayHost(serverUrl) } : null),
     noticed: uid => noticedUids.includes(uid),
-    dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },
+    dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },   // wait: ほかのプログラムが読んでいる最中のファイル（Windows）
   });
 
   // ── 追いつく ────────────────────────────────────────────────────

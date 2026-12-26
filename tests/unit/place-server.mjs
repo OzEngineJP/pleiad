@@ -13,6 +13,7 @@ import { MAIN_COOKIE } from '../../core/page-auth.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { PLACE_SCHEMA } from '../../core/place/first-run.mjs';
+import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { oldHome } from '../lib/old-home.mjs';
@@ -59,6 +60,54 @@ async function checkFirstRun(t, dir) {
 
 // ── 移行 ──────────────────────────────────────────────────────
 
+/** main のふり。秘密の問い合わせに「使えない（平文）」と答える */
+async function connectMain(dataDir) {
+  const { pipe, secret } = readLinkInfo(dataDir), main = createServerLink({ pipe, secret, appVersion: '0.0.1' });
+  main.on('message', ({ type, id, op, value }) => {
+    if (type === 'secret') main.postMessage({ type, id, ok: true, value: op === 'status' ? { available: false, backend: 'test', reason: 'test' } : value });
+  });
+  await main.connect();
+  return main;
+}
+
+/** デスクトップ版の起こし方。鍵を開ける main は、サーバーの待ち受けが始まってからつながる */
+async function checkMainLater(t, root) {
+  const before = path.join(root, 'before'), dataDir = path.join(root, 'later'), plus = await startFakePlus();
+  fs.mkdirSync(before);
+  const cloud = installPlusPlace(plus, before);
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  const signedIn = hostOn({ dataDir: before, plus, capture: path.join(root, 'later.log') });
+  let server, client, main;
+  try {
+    await signedIn.start();
+    await signedIn.signIn(ANA);
+    await signedIn.stop();
+    await oldHome(dataDir);
+    fs.copyFileSync(path.join(before, 'plus-secrets.json'), path.join(dataDir, 'plus-secrets.json'));
+    server = await startServer({ dataDir, timeoutMs: 60_000, env: { ...env, PLEIAD_PLUS_API: plus.url, PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_ROOT: path.join(root, 'runtime') } });
+    client = await open({ port: server.port, token: server.token });
+    const invoke = (op, args = {}) => client.cmd('invoke', { op, args }), first = await seen(invoke);
+    t.ok('main がつながる前に作り変えが終わり、前の版の物が見える', schemaOf(dataDir) === PLACE_SCHEMA && first.includes('channel/c_room0001') && (await invoke('place.status')).current.id === 'pc', first.join());
+    main = await connectMain(dataDir);
+    const ledger = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'data-place.json'), 'utf8'));
+    await until(() => ledger().user === ANA, '保管してあるログインを読む');
+    const now = await until(async () => { const found = await invoke('place.status'); return found.ask === 'plus' && found; }, 'Plus へ移すかを聞く');
+    t.ok('main がつながると、この PC の物は、前からログインしていた人の物になる', now.current.id === 'pc' && !now.left.length && ledger().holds.pc.owner === ANA && same(await seen(invoke), first), JSON.stringify(now));
+    client.close();
+    main.postMessage({ type: 'shutdown', stopHeld: true });
+    await until(() => server.child.exitCode !== null, 'サーバーの終了');
+    t.ok('main から終わらせると、保存先を閉じてから終わる', server.child.exitCode === 0 && !server.lines(/could not close|後片付けに失敗/).length, server.tail(10));
+  } finally {
+    client?.close();
+    main?.leave();
+    await server?.stop();
+    await cleanupTestHolder(dataDir, path.join(root, 'runtime'));
+    await plus.close();
+    cloud.close();
+  }
+}
+
+const { createServerLink, readLinkInfo } = createRequire(import.meta.url)('../../desktop/server-link.cjs');
 const { createRowStores } = createRequire(import.meta.url)('../../desktop/row-stores.cjs');
 const ANA = PLUS_ACCOUNT.uid, BEN = 'user-2';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -346,6 +395,7 @@ export default async function (t) {
   try {
     await checkFirstRun(t, path.join(root, 'old'));
     await checkMember(t, path.join(root, 'member'));
+    await checkMainLater(t, root);
     await checkMoves(t, root);
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }
