@@ -427,6 +427,17 @@ test('PC だけ・空の PC・チームの席だけでは聞かない', async ()
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('ログインの後にアカウントを読めないときは、待つ窓を残さない', async () => {
+  const { setAccount, snapshot, location } = await fromHost(state(), { signedIn: false });
+  await act(async () => {
+    location.show({ type: 'choose', choice: 'plus', go: true });
+    location.actions.login({ ask: false });
+  });
+  await setAccount({ signedIn: true, uid: paid.uid, reachable: false });
+  expect(snapshot().account.loggingIn).toBe(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 test('選択からのログインでは契約の判明まで待ち、確認を重ねない', async () => {
   const { setAccount, snapshot, location } = await fromHost(state({ ask: 'plus' }), { signedIn: false });
   await act(async () => {

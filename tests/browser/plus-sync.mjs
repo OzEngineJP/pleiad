@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installPlusPlace } from '../lib/plus-place.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
@@ -30,6 +31,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-plus-sync-'));
 const captureFile = path.join(dataDir, 'external.log');
 const plus = await startFakePlus();
+const place = installPlusPlace(plus, dataDir);
 plus.state.noTickets = true;
 let server, browser, failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
@@ -270,11 +272,9 @@ try {
     { const c = await openWs({ port: server.port, token: server.token });
       try { await c.cmd('plusLogout'); } finally { c.ws.close(); } }
     try {
-      await openTab(page2, 'plusTab');
-      await page2.waitForSelector('#plusPanel:not([hidden])', { timeout: 15_000 });
-      // ログインし直す（外のブラウザーで開く → 偽の Plus の /login → 戻る）
-      await page2.waitForSelector('#plusPanel button:has-text("Sign in")', { timeout: 15_000 });
-      await page2.locator('#plusPanel button:has-text("Sign in")').first().click();
+      // Plus を保存先にしたログアウトは、設定の中に残らずログインの入口へ戻る。入口から入り直す
+      await page2.waitForSelector('.plus-entrance-panel :text("Sign in to Pleiad Plus")', { timeout: 15_000 });
+      await page2.locator('.plus-entrance-panel').getByRole('button', { name: 'Sign in', exact: true }).click();
       const deadline = Date.now() + 30_000;
       let done = false;
       while (!done && Date.now() < deadline) {
@@ -304,6 +304,7 @@ try {
   await browser?.close().catch(() => {});
   await server?.stop().catch(() => {});
   await plus.close().catch(() => {});
+  place.close();
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
 }
 if (failures) { console.error(`\n失敗 ${failures} 件`); process.exit(1); }

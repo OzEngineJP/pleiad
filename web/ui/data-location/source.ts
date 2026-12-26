@@ -12,7 +12,7 @@ export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' 
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
-  state?: string | null; loginKnown?: boolean; uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
+  state?: string | null; loginKnown?: boolean; uid?: string | null; signedIn?: boolean; reachable?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
@@ -223,7 +223,11 @@ export function createLocationSource(input: Inputs) {
         return refresh();
       }
       if (!next.move) batch = undefined;
-      if (plus.status?.signedIn && plus.status.account?.status && !pending()) login = null;
+      if (plus.status?.signedIn && !pending()) {
+        if (plus.status.account?.status) login = null;
+        // 読み取りに失敗すると契約は分からないまま。待つ窓と下の選択の窓を閉じ、設定の「読み込めませんでした」「再試行」に任せる
+        else if (login && plus.status.reachable === false) { login = null; location.show(null); }
+      }
       paint();
     } catch (error) {
       if (ticket !== sequence) return;
