@@ -12,9 +12,12 @@ import { createItemsClient } from '../../relay/items/client.mjs';
 import { change, checkContract, checkPlace } from '../../relay/items/conformance.mjs';
 import { parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { registry } from '../../core/ops/index.mjs';
+import { createItemViews } from '../../core/ops/items.mjs';
+import { browserCommandTarget, resolveStatusWorkspace, CLAIMED_WORKSPACE_OPS } from '../../core/remote/browser-workspace.mjs';
 
 export const name = 'relay-items';
-export const title = '中継側の正本: 口の決まり・SQLite の置き場・HTTP の往復・端末のトークンと取り消し・再起動・保存先なし';
+export const title = '中継側の正本: 口の決まり・SQLite の置き場・HTTP の往復・端末のトークンと取り消し・再起動・保存先なし・画面の操作';
 
 const scope = { workspaceId: null, ownerUid: 'owner' }, viewer = { uid: 'owner' };
 const SECRET = crypto.randomBytes(32).toString('base64url'), OTHER_SECRET = crypto.randomBytes(32).toString('base64url');
@@ -229,6 +232,49 @@ async function checkClient(t, root) {
   await running.relay.close();
 }
 
+/** PC の中の置き場を、画面の操作（items.read・items.write と rows.watch の合図）で使う */
+async function checkOps(t, root) {
+  const place = openItemStore({ file: path.join(root, 'place.db') });
+  const views = createItemViews({ open: workspaceId => (workspaceId === null ? { place, scope, viewer } : null) });
+  const connection = {};
+  let nudges = 0;
+  const deps = {
+    items: views.for(connection, () => { nudges++; }),
+    rows: { view: () => ({ watch: async () => {} }) },
+  };
+  const invoke = (op, args, more) => registry.invoke({ by: 'human', via: 'ui', local: true }, op, args, { ...deps, ...more });
+  try {
+    await invoke('rows.watch', { on: true });
+    const written = await invoke('items.write', { items: [change('heading', '画面から', 0)] });
+    const read = await invoke('items.read', {});
+    t.ok('画面の操作で書いて読める', written.ok && written.result.revs.length === 1 && read.ok && read.result.items[0]?.id === '画面から' && read.result.items[0].data.order === 1);
+    t.ok('一覧の行の合図の頼みで、正本の変化も届く', await until(() => nudges === 1));
+    await place.write(scope, viewer, writeOf(change('heading', 'ほかから', 0)));
+    const next = await invoke('items.read', { epoch: read.result.epoch, since: read.result.seq });
+    t.ok('ほかから書かれた分は、合図の後の続きで読める', await until(() => nudges === 2) && next.ok && next.result.items.map(i => i.id).join() === 'ほかから');
+    const stale = await invoke('items.write', { items: [change('heading', '画面から', 0, { order: 9 })] });
+    t.ok('古い版への書き込みは、食い違いが返る', stale.ok && stale.result.conflicts[0].id === '画面から');
+    const bad = await invoke('items.write', { items: [change('heading', '題', 0, { order: '中身' })] });
+    t.ok('置き場の断りは code で返り、文に中身と id を入れない', !bad.ok && bad.code === 'INVALID' && !/題|中身/.test(bad.error));
+    const elsewhere = await invoke('items.read', {}, { actorWorkspaceId: 'org' });
+    t.ok('置き場の無いワークスペースは「保存先が無い」', !elsewhere.ok && elsewhere.code === 'NO_STORAGE');
+    t.ok('置き場の無いワークスペースでも、一覧の行の合図は頼める', (await invoke('rows.watch', { on: true }, { actorWorkspaceId: 'org' })).ok);
+    await invoke('rows.watch', { on: true });
+    views.release(connection);
+    await invoke('items.write', { items: [change('heading', '放した後', 0)] });
+    t.ok('接続を放したら、合図は来ない', nudges === 2);
+    const agent = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 's1' }, 'items.read', {}, deps);
+    t.ok('AI からは呼べない', !agent.ok);
+    t.ok('共有ホストのメンバーの接続からは呼べない',
+      ['items.read', 'items.write'].every(op => browserCommandTarget('invoke', { op, args: {} }, 'conversation') === undefined));
+    t.ok('別の PC の画面からは、名指したワークスペースの置き場を読み書きする',
+      ['items.read', 'items.write'].every(op => CLAIMED_WORKSPACE_OPS.has(op)) && resolveStatusWorkspace({ claimed: 'org' }).workspaceId === 'org');
+  } finally {
+    views.release(connection);
+    place.close();
+  }
+}
+
 export default async function (t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-relay-items-'));
   try {
@@ -257,6 +303,7 @@ export default async function (t) {
     await checkPlace({ ok: (label, pass) => t.ok(`HTTP: ${label}`, pass) }, openOverHttp(dir));
     await checkCredentials(t, dir);
     await checkClient(t, dir);
+    await checkOps(t, dir);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

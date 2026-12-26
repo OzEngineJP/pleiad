@@ -309,6 +309,7 @@ export default async function (t) {
     // bot・Channels・ルーティン（docs/specs/host.md）。read の操作を足すパッケージが、自分の領域の返り（秘密の目印を入れたもの）をここに足し、
     // 必須の引数がある操作は下の samples にも足す。足したパッケージの区画以外は触らない
     // 入力欄の書きかけのサーバーの写し（drafts.*）
+    items: { view: () => ({ read: async () => ({ reset: true }), watch: async () => {} }) },
     rows: { view: () => ({ list: async () => ({ epoch: 'e', seq: 1, rows: [], next: null, olderThan: null, hosts: [] }), changes: async () => ({ reset: true, hosts: [] }), watch: async () => {} }) },
     drafts: { load: () => ({ text: 'こんにちは', at: 1 }), save: () => ({ saved: true, at: 1 }) },
     todos: {

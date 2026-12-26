@@ -4,6 +4,7 @@
 import { CLAIMED_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
 import { statusOps } from '../../core/ops/statuses.mjs';
 import { rowOps } from '../../core/ops/rows.mjs';
+import { itemOps } from '../../core/ops/items.mjs';
 import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -69,8 +70,8 @@ async function body(t) {
     && same(resolveStatusWorkspace({ claimed: undefined }), { ok: true, workspaceId: null }));
 
   // ---- 2) 対象の操作と配線
-  const ids = [...statusOps, ...rowOps].map((op) => op.id);
-  t.ok('statuses.*・rows.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
+  const ids = [...statusOps, ...rowOps, ...itemOps].map((op) => op.id);
+  t.ok('statuses.*・rows.*・items.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
     ids.length >= 5 && ids.every((id) => CLAIMED_WORKSPACE_OPS.has(id)) && [...CLAIMED_WORKSPACE_OPS].every((id) => ids.includes(id)), JSON.stringify({ ids, set: [...CLAIMED_WORKSPACE_OPS] }));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える

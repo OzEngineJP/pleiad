@@ -182,6 +182,8 @@ export const STOPPED_OPS = {
   'hooks.setRow': 'wake',
   'hooks.toggle': 'wake',
   'hooks.unifyPreview': 'unavailable',
+  'items.read': 'background',
+  'items.write': 'wake',
   'mcp.authStatus': 'background',
   'mcp.delete': 'wake',
   'mcp.import': 'wake',
