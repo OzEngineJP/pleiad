@@ -11,16 +11,13 @@ import { createTransport } from '../../web/transport.mjs';
 import { announceWorkspaceSwitch, wireWorkspaceReconnect } from '../../web/workspace-switch.mjs';
 import { holdWorkspaceSwitch, resetWorkspaceSwitch, SWITCH_SETTLE_LIMIT_MS } from '../../web/workspace-switch-gate.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
-import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
-afterEach(() => { cleanup(); setOwnHostSource(() => ''); });
+afterEach(cleanup);
 
-/** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
-const OWN = 'ownhostownhostownhoqgp5zic';
 const personal: WorkspaceItem = { id: 'me', name: 'Personal', kind: 'personal', role: 'owner', group: 'personal', writable: true };
 const acme: WorkspaceItem = { id: 'acme', name: 'Acme', kind: 'organization', role: 'member', group: 'organization', writable: true };
 const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization', role: 'guest', group: 'shared', writable: false };
@@ -813,7 +810,7 @@ test('the rail stops listening to the window when it goes away', async () => {
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test('a rail that started while Plus was unreachable tries again when the network comes back (no window focus), and the fanout held meanwhile goes to the workspace written locally', async () => {
+test('a rail that started while Plus was unreachable tries again when the network comes back (no window focus), and only new status writes use the recovered workspace', async () => {
   const localAnswer = { key: 'local', current: 'me', items: [personal] };
   let reachable = false;
   const transport = {
@@ -826,21 +823,17 @@ test('a rail that started while Plus was unreachable tries again when the networ
   };
   const store = createWorkspaceSwitcher(transport);
   const stop = watchCurrentWorkspace(store);
-  setOwnHostSource(() => OWN);
   try {
     const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
     const actions = createSidebarActions((command: string, args: Record<string, unknown>) => {
       calls.push({ command, args });
-      // 手元の直接コマンドは、実際に書いたワークスペースを返す（この場面では個人）
-      return Promise.resolve(args.hostId ? {} : { workspaceId: null });
-    }, () => [{ id: OWN }, { id: 'peer', workspaces: [{ tenantId: 'acme' }] }]);
+      return Promise.resolve({});
+    });
     const view = rail(store);
     await act(async () => { await store.ready(); });
     expect(store.getState()).toMatchObject({ fallback: 'unreachable', current: 'me' });
     await act(async () => { await actions.createStatus('器'); });
-    const localCall = calls.find(call => call.command === 'createStatus' && !call.args.hostId);
-    expect(localCall?.args).not.toHaveProperty('workspaceId');
-    expect(calls.some(call => call.args.hostId)).toBe(false);
+    expect(calls).toEqual([{ command: 'createStatus', args: { status: '器' } }]);
 
     // 窓の focus ではなく、ネットワークの復帰だけで読み直して ready に戻る
     reachable = true;
@@ -848,9 +841,12 @@ test('a rail that started while Plus was unreachable tries again when the networ
       window.dispatchEvent(new Event('online'));
       await vi.waitFor(() => expect(store.getState()).toMatchObject({ current: 'acme', fallback: undefined }));
     });
-    // 貯めた fanout は、手元に書いたワークスペース（個人の null）へ送る
-    await vi.waitFor(() => expect(calls.filter(call => call.args.hostId).map(call => [call.command, call.args.workspaceId, call.args.hostId]))
-      .toEqual([['createStatus', null, 'peer']]));
+    // 復帰前の変更は送り直さず、次の変更だけを選択中の組織に送る。
+    await act(async () => { await actions.createStatus('次'); });
+    expect(calls).toEqual([
+      { command: 'createStatus', args: { status: '器' } },
+      { command: 'createStatus', args: { status: '次', workspaceId: 'acme' } },
+    ]);
     view.unmount();
   } finally {
     stop();
