@@ -154,6 +154,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   by: Author,                                           // 今の本文を書いた者
  *   tier?: 'always'|'workspace'|'archive',                // 段（core/memory/store.mjs。無いものは未振り分けで、従来どおり渡る）。markdown のキーは tier
  *   workspace?: string,                                   // 作業場所（git の本体。スラッシュ形・末尾なし・500 字まで）。markdown のキーは ws
+ *   hostId?: string,                                      // 覚えたホストの hostId（markdown のキーは h。無いものはこのホストと同じに扱う）
  *   origBy?: Author }} MemoryEntry */                    // 書き手が替わる直し（人の行を AI が直すなど）のとき、元の書き手（最初の者）
 
 /** @typedef {{
