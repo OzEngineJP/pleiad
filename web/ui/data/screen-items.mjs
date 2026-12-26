@@ -33,9 +33,8 @@ export async function storedPlaces({ desktop = null, plusHost = null, mobile = n
     });
   }
   const key = plusHost?.rowStore?.key;
-  if (!key) return (await mobileStores(mobile)).filter(s => s.items)
-    .sort((a, b) => Number(b.plus) - Number(a.plus))
-    .map(({ key, send, plus }) => ({ key, via: plus ? 'plus' : 'server', target: key, place: createItemsClient(send) }));
+  if (!key) return (await mobileStores(mobile, target)).filter(s => s.items)
+    .map(({ key, send, via, selected }) => ({ key, via, target: selected ? target : null, place: createItemsClient(send) }));
   // つなぎ直すと send は作り直される。別のアカウントに替わったら、前の人の読み元としては送らない
   const send = async (route, init) => {
     const store = plusHost.rowStore;

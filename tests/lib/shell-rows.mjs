@@ -15,11 +15,11 @@ export async function checkShellRows(t, label, api, sent, reply, push) {
   t.ok(`${label}: rows は stores・post・events を持つ凍結した口で、資格を受け取る引数は無い`,
     Object.isFrozen(rows) && Object.keys(rows).join() === 'stores,post,events');
 
-  const stores = rows.stores();
+  const stores = rows.stores('server:example');
   const asked = last();
-  const storesOfWindow = [{ key: 'k1', items: true, plus: false }];
+  const storesOfWindow = [{ key: 'k1', items: true, via: 'own', selected: true }];
   reply(asked.id, { stores: storesOfWindow });
-  t.ok(`${label}: stores は鍵・正本の対応・Plus かどうかを返す`, asked.type === 'rows.stores' && JSON.stringify(await stores) === JSON.stringify(storesOfWindow));
+  t.ok(`${label}: stores は鍵・正本の対応・Plus かどうかを返す`, asked.type === 'rows.stores' && asked.target === 'server:example' && JSON.stringify(await stores) === JSON.stringify(storesOfWindow));
 
   const posted = rows.post('k1', '/v1/rows/list', '{"cursor":null}');
   const call = last();

@@ -114,8 +114,8 @@ export default async function (t) {
       !empty.length && (await agent('readPage', { pageId: created.id })).markdown.includes('追記'));
     const grant = await workspace.prepareScreen('own', undefined, 'server', { operation: 'listPages' });
     connected = relay.clientOf('agent');
-    const stale = await workspace.runScreen('listPages', {}, grant).catch(error => error.code);
-    t.ok('再接続前に許可した操作を新しい接続へ送らない', stale === 'WORKSPACE_UNAVAILABLE');
+    const reconnectError = await workspace.runScreen('listPages', {}, grant).catch(error => error.code);
+    t.ok('再接続前に許可した操作を新しい接続へ送らない', reconnectError === 'WORKSPACE_UNAVAILABLE');
     const alice = relay.clientOf('alice'), bob = relay.clientOf('bob');
 
     // ---- PC のストアと同じ結果

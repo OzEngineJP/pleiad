@@ -114,9 +114,10 @@ export default async function (t) {
       const api = server(first), other = server(await newStore([change('channel', 'c2', 0, { name: '別室' })]));
       const mobile = shellBridge((route, init) => api.send(route, { ...init, headers: { authorization: 'Bearer device-test' } }));
       t.ok('一覧だけの旧アプリでは正本を使わない', !(await storedPlaces({ mobile })).length);
-      mobile.rows.stores = async () => [{ key: 'a', items: true, plus: true }];
+      mobile.rows.stores = async target => [{ key: 'a', items: true, via: 'plus', selected: target === 'plus:u1' }];
       const storage = memoryStorage();
-      const app = screen({ places: () => storedPlaces({ mobile }), storage });
+      const app = screen({ places: target => storedPlaces({ mobile, target }), storage });
+      const cachedA = () => Object.values(JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')).find(v => v.source === 'a');
       await app.sync();
       t.ok('アプリで全台停止中もチャンネル・bot・見出しが出る', await until(() => names(app, 'channel') === '相談')
         && names(app, 'bot') === '助手' && app.list('heading').some(h => h.id === '調査'));
@@ -131,14 +132,31 @@ export default async function (t) {
       t.ok('一覧の合図で正本も読み直す', await until(() => app.list('channel')?.some(x => x.id === 'c3')));
       t.ok('殻の資格は保存先だけに届く', api.requests.every(r => r.authorization === 'Bearer device-test')
         && !JSON.stringify([mobile.passed, storage.getItem(ITEMS_CACHE_KEY)]).includes('device-test'));
-      t.ok('切り替え前の控えが保存された', await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY))?.a));
-      const next = shellBridge(other.send);
-      next.rows.stores = async () => [{ key: 'b', items: true, plus: true }];
-      mobile.rows = next.rows;
-      await app.sync();
-      t.ok('別のアカウントでは前の一覧・控え・購読を残さない', await until(() => names(app, 'channel') === '別室')
-        && !app.list('bot').length && !app.list('heading').length && !JSON.parse(storage.getItem(ITEMS_CACHE_KEY)).a && !api.streams());
+      t.ok('切り替え前の控えが保存された', await until(() => cachedA()?.copy?.items?.length));
       app.close();
+      let online = true;
+      const options = { places: target => storedPlaces({ mobile, target }), storage, hostId: () => 'phone',
+        status: async () => {
+          if (!online) throw new Error('offline');
+          return { current: { kind: 'plus', id: 'plus:u1' } };
+        },
+        throughHost: () => { throw new Error('unexpected host read'); },
+      };
+      const live = screen(options);
+      await live.sync();
+      t.ok('ホストが指定した保存先をアプリから直接読む', await until(() => names(live, 'bot') === '書記'));
+      live.close();
+      online = false;
+      const restarted = screen(options);
+      await restarted.sync();
+      t.ok('全台停止中も最後に選んだ保存先を直接読む', await until(() => names(restarted, 'bot') === '書記'));
+      const next = shellBridge(other.send);
+      next.rows.stores = async () => [{ key: 'b', items: true, via: 'plus' }];
+      mobile.rows = next.rows;
+      await restarted.sync();
+      t.ok('別のアカウントでは前の一覧・控え・購読を残さない', await until(() => names(restarted, 'channel') === '別室')
+        && !restarted.list('bot').length && !restarted.list('heading').length && !cachedA() && !api.streams());
+      restarted.close();
     });
 
     // ── 保存先が無い時は今までどおり ──
@@ -218,7 +236,7 @@ export default async function (t) {
     workspace = null;
 
     // ── つながらない時は控え ──
-    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')[JSON.stringify(['plus:u1', null])]?.copy?.items?.length > 0);
+    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')[JSON.stringify(['plus:u1', null, null])]?.copy?.items?.length > 0);
     await new Promise(resolve => setTimeout(resolve, 1200));
     items.close();
     api.down = true;

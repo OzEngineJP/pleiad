@@ -28,9 +28,10 @@ class RowsBridge(private val app: PleiadApp, private val hostId: String, private
 
     private fun store(key: String?): Rows.Store? = stores().firstOrNull { it.key == key }
 
-    fun keys(): JSONArray {
+    fun keys(target: String?): JSONArray {
         val out = JSONArray()
-        for (store in stores()) out.put(JSONObject().put("key", store.key).put("items", true).put("plus", store.plus))
+        for (store in stores()) out.put(JSONObject().put("key", store.key).put("items", true).put("via", if (store.plus) "plus" else "own")
+            .put("selected", store.matches(target)))
         return out
     }
 

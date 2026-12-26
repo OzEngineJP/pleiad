@@ -36,7 +36,7 @@
   });
   // 行の保存先。post() は { status, body }、events() は open/data/end/error を受けて close を返す。
   const rows = Object.freeze({
-    stores: () => ask('rows.stores').then(r => (r && r.stores) || []),
+    stores: target => ask('rows.stores', { target }).then(r => (r && r.stores) || []),
     post: (store, path, body) => ask('rows.post', { store, path, body }),
     events: (store, path, onEvent) => {
       const id = ++nextId;
