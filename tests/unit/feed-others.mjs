@@ -405,6 +405,32 @@ function starting(t) {
     startHostOf(org(member(pc), member(cloud)), { ...channel, people: [{ uid: 'u2' }] }, { at: HERE, chosen: null }).hosts.length === 2);
   const unread = startHostOf(at({ workspace: () => ({ name: 'Acme', localShared: false, hosts: [] }) }), channel, { at: HERE, chosen: null });
   t.ok('組織のホストの一覧を読めるまでは、送れないだけで「無い」とは言わない', Boolean(unread.blocked) && unread.none === null, JSON.stringify(unread));
+  // 個人: 使っていないクラウドを自動で選ばない
+  const down2 = { offline: (id) => id === MAC };
+  const first = (host, more = {}) => startHostOf(host, channel, { at: null, chosen: null, ...more });
+  const ownless = (more) => ({ ownHostId: () => 'cloud:new', localHost: () => ({ name: 'Pleiad Cloud' }), workspace: () => null,
+    remoteHosts: () => ({}), defaultHost: () => 'cloud:new', hostStateOf: () => undefined,
+    plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }], ...more });
+  t.ok('まだ作っていないクラウドは、PC があれば最初の値にしない', first(ownless()).id === MAC);
+  const onlyDown = first(ownless({ otherRows: () => down2 }));
+  t.ok('PC が全部止まっていれば、その PC のまま送れなくする', onlyDown.id === MAC && onlyDown.blocked === 'Mac がオフラインです', JSON.stringify(onlyDown));
+  const picked = first(ownless({ otherRows: () => down2 }), { chosen: 'cloud:new' });
+  t.ok('人がクラウドを選べば送れる', picked.id === 'cloud:new' && !picked.blocked, JSON.stringify(picked));
+  t.ok('PC を持たない人は、まだ作っていないクラウドのまま', first(ownless({ plusHosts: () => [] })) === null);
+  const second = first(ownless({ otherRows: () => down2,
+    plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, { id: HERE, name: 'Win', kind: 'pc', status: 'online' }] }));
+  t.ok('つながっている PC があれば、それを最初の値にする', second.id === HERE && !second.blocked, JSON.stringify(second));
+  const sleeping = { id: CLOUD, name: 'Cloud', kind: 'cloud', status: 'stopped' };
+  const beside = first(ownless({ otherRows: () => down2, plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, sleeping] }),
+    { usual: MAC });
+  t.ok('一覧の止まっているクラウドへは自動で替えない', beside.id === MAC && Boolean(beside.blocked), JSON.stringify(beside));
+  const base = (state) => at({ ...two, localHost: () => ({ name: 'Cloud' }), otherRows: () => down2,
+    hostConnections: { hostConnection: (id) => (id === HERE ? { cloud: true, state } : null) } });
+  const asleepBase = first(base('cloud-stopped'), { usual: MAC });
+  t.ok('土台のクラウドが止まっていれば、そこへは自動で替えない', asleepBase.id === MAC && Boolean(asleepBase.blocked), JSON.stringify(asleepBase));
+  t.ok('土台のクラウドがつながっていれば、そこへ替える', first(base('ready'), { usual: MAC }).id === HERE);
+  t.ok('bot のメインが止まっているクラウドなら、そのクラウドで始める', (({ id, blocked }) => id === HERE && !blocked)(first(base('cloud-stopped'), { usual: HERE })));
+  t.ok('組織の既定は、止まっていてもクラウド', startHostOf(org({ ...cloud, status: 'stopped' }, pc), channel, { at: HERE, chosen: null }).id === CLOUD);
 }
 
 export default async function (t) {

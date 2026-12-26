@@ -66,6 +66,15 @@ function noHostReason(scope, hasShared) {
   return { title: t('channels:feed.composer.noSharedHost'), noSharedHost: true };
 }
 
+/** 自動では振り替え先にしないクラウド（まだ作っていない仮の行と、止まっている物）。人が選べば送る時に起こす */
+function asleep(host, row) {
+  if (row.id.startsWith('cloud:')) return true;
+  // この画面の土台の行は、一覧の状態がいつも ready なので口を見る
+  const base = row.id === host.ownHostId?.() ? host.hostConnections?.hostConnection(row.id) : null;
+  if (base) return base.cloud && base.state === 'cloud-stopped';
+  return (host.hostStateOf?.(row.id) ?? (row.cloudStopped ? 'cloud-stopped' : null)) === 'cloud-stopped';
+}
+
 /**
  * @param {object} host チャンネルの部品の host
  * @param {object} channel 始める先のチャンネル・DM
@@ -87,7 +96,7 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const dead = hosts.length > 0 && hosts.every(h => h.available === false);
   if (!dead && (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2)) return null;
   const first = hosts.find((row) => row.id === listed.id);
-  const alternative = hosts.find(h => h.available !== false);
+  const alternative = hosts.find(h => h.available !== false && (scope || !asleep(host, h)));
   const row = picked ?? (first?.available === false ? alternative ?? first : first) ?? hosts[0];
   // 選んだ後に切れた時は、黙って別のホストに替えない
   const reason = hosts.length ? null : noHostReason(scope, listed.hasShared);
