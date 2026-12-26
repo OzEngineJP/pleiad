@@ -1,5 +1,6 @@
 // 偽の Plus（fake-plus.mjs）に、正本（/v1/items/）と個人の一覧の行（/v1/rows/）の口を足す。個人の中身はアカウントごとに分け、組織の中身は 1 つにまとめる。
 // 組織の誰に見せるか・誰が書けるかは確かめない（決まりは relay/items/contract.mjs、見本は team-place.mjs）。
+import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { createItemsHttp } from '../../relay/items/http.mjs';
@@ -15,6 +16,7 @@ function uidOf(req) {
 
 /** rows はアカウントごとの一覧の行。hooks.beforeRead で Plus の応答待ちを再現できる。 */
 export function installPlusPlace(plus, dir) {
+  fs.mkdirSync(dir, { recursive: true });
   const stores = new Map(), rows = {}, hooks = {};
   function storeOf(uid) {
     if (!stores.has(uid)) stores.set(uid, openItemStore({ file: path.join(dir, `plus-${uid}.db`) }));

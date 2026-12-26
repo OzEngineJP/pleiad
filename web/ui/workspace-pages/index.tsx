@@ -173,7 +173,12 @@ export function createPagesArea(options: PagesAreaOptions): {
       const refresh = () => { void store.refreshLocation(); };
       if (store.getState().keptOn || store.getState().treeError) refresh();
       window.addEventListener('pleiad:place-changed', refresh);
-      return () => window.removeEventListener('pleiad:place-changed', refresh);
+      // Switching workspaces reconnects the socket, and until it is back the screen cannot ask where the personal pages are kept
+      document.addEventListener('pleiad:workspace-switched', refresh);
+      return () => {
+        window.removeEventListener('pleiad:place-changed', refresh);
+        document.removeEventListener('pleiad:workspace-switched', refresh);
+      };
     }, [store]);
     return current;
   }

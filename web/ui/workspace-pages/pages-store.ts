@@ -96,7 +96,8 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     await loadTree();
     refreshViews();
     for (const [id, entry] of lives) {
-      if (entry.refs && !queues.has(id)) void showPage(id);
+      // Read again like "retry": a failure from before the place was back no longer applies
+      if (entry.refs && !queues.has(id)) { clearError(id); void showPage(id); }
     }
   }
 

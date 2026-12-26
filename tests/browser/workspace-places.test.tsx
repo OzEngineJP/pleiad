@@ -100,6 +100,20 @@ test('a disconnected server never sends an edit to another place', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
+test('a direct link opened while the storage is down loads once it is back, without the old error', async () => {
+  const { client, location } = host('plus');
+  const current = { kind: 'plus' as const, link: 'down' };
+  location.mockImplementation(async () => ({ current, left: [] }));
+  const store = createPagesStore(Object.assign(client, { live: {} as WorkspaceClient['live'] }), location);
+  await Promise.all([store.loadTree(), store.openPage('plus-1')]);
+  expect(store.getState().errors['plus-1']).toBeTruthy();
+  current.link = 'ok';
+  await store.refreshLocation();
+  await vi.waitFor(() => expect(store.getState().docs['plus-1']?.title).toBe('Plus のページ'));
+  expect(store.getState().errors['plus-1']).toBeUndefined();
+  store.closePage('plus-1');
+});
+
 test('a direct link waits for the location and never probes Plus for a local page', async () => {
   const { store, request } = host('this-pc');
   await store.openPage('pc-1');
