@@ -28,7 +28,6 @@ export default async function (t) {
     const { id: channelId } = await channels.create({ name: 'team', members: [bot.id], workspaceId }, member);
     const human = { role: 'user', uid: 'owner', postId: 'p_first', text: 'OK', carriedBy: 'impostor', at: 100 };
     const reply = { role: 'assistant', botId: bot.id, postId: 'p_second', text: 'reply', at: 200 };
-    await assert.rejects(send(channelId, [human, { ...human, uid: 'outsider' }]));
     await assert.rejects(send(channelId, [human, { ...reply, botId: 'b_fake' }]));
     await assert.rejects(send(channelId, [human], { ...ctx, actorUid: null, ownerUid: () => null }));
     assert.equal((await channels.read({ channelId })).posts.length, 0);
@@ -56,8 +55,10 @@ export default async function (t) {
     assert.equal(rows[1].unread, rows[2].unread);
     t.ok('枝と同じ未読数の増分、同じ投稿時刻と並び順', (await unread()) - afterBranch === delta);
 
+    const left = await send(channelId, [human, { ...human, uid: 'left' }]);
+    t.ok('抜けた人の発言があっても引き継げる', (await channels.read({ channelId, threadId: left.threadId })).posts[1].author.uid === 'left');
+
     const dm = await channels.createDm({ bot });
-    await assert.rejects(send(dm.id, [{ ...human, uid: 'member' }]));
     const start = Date.now();
     const times = ['bad', {}, -1, Date.now() + 60000];
     const made = await send(dm.id, times.map((at, i) => ({ ...human, at, postId: 'p_bad' + i })), { ...ctx, actorUid: 'owner' });

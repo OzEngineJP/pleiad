@@ -1216,7 +1216,7 @@ export function createThread(host) {
     carried.hidden = !uid;
     if (uid) {
       const self = getSelfPerson();
-      const name = S.personOf?.(uid)?.name || (uid === self.uid && self.name) || uid;
+      const name = S.personOf?.(uid)?.name || (uid === self.uid && self.name) || t('channels:feed.unknownPerson');
       carried.textContent = t('channels:thread.carriedBy', { name });
     }
     firstPost.show({ posts: first ? [first] : [] });

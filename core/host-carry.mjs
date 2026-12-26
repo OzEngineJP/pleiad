@@ -2,7 +2,6 @@
 // 1 回の要求を小さくし、大きな会話でも画面のほかの通信を塞がない。
 import { z } from 'zod';
 import { t } from './i18n.mjs';
-import { channelHasPerson } from './ops/workspace-scope.mjs';
 import { newId } from './channels/types.mjs';
 
 const message = z.object({ role: z.enum(['user', 'assistant']), text: z.string(), at: z.union([z.number(), z.string()]).optional() });
@@ -78,15 +77,11 @@ async function importThread(ctx, channel, { messages, title, botIds }, requestId
   const channelId = channel.id;
   const threadId = 'p_' + requestId.replaceAll('-', '');
   if (!botIds?.length || (channel.kind === 'dm' && botIds.some(id => id !== channel.botId)) || !messages.every(m => m.postId)) throw conflict();
-  // 発言者は写しの情報。写した人だけは受け側で認証済みの主体から決める。
-  const owner = ctx.ownerUid?.();
-  const carriedBy = ctx.actorWorkspaceId ? ctx.actorUid || owner : null;
+  // 発言者は写しの情報で、受け側では確かめられない（抜けた人の発言も写す）。写した人だけは受け側で認証済みの主体から決める。
+  const carriedBy = ctx.actorWorkspaceId ? ctx.actorUid || ctx.ownerUid?.() : null;
   if (ctx.actorWorkspaceId && !carriedBy) throw conflict();
   const bots = new Set(botIds);
-  for (const m of messages) {
-    if (m.uid !== undefined && !(ctx.actorWorkspaceId ? channelHasPerson(channel, m.uid) : owner && m.uid === owner)) throw conflict();
-    if (m.botId !== undefined && (!bots.has(m.botId) || m.uid !== undefined)) throw conflict();
-  }
+  if (messages.some(m => m.botId !== undefined && (!bots.has(m.botId) || m.uid !== undefined))) throw conflict();
   const existing = await ctx.channels.threads.get(channelId, threadId);
   if (existing && await ctx.channels.getPost({ channelId, postId: threadId }).catch(() => null)) return { threadId };
   const now = Date.now();
