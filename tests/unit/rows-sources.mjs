@@ -1,5 +1,6 @@
-// 画面が使う一覧の行の読み元（web/rows/sources.mjs・web/rows/client.mjs・desktop/row-stores.cjs）。
+// 画面が使う一覧の行の読み元（web/rows/sources.mjs・web/rows/client.mjs・desktop/row-stores.cjs。アプリの殻の橋は形をまねる）。
 // 保存先の読み元は、SQLite の置き場を持つ本物の中継に HTTP で話して、置き場と同じ共通の試験（checkReading）に通す。LLM は使わない。
+import { shellBridge, withoutNewerSignals } from '../lib/mobile-stores.mjs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -168,6 +169,70 @@ async function checkStores(t, dir) {
   }
 }
 
+async function checkMobile(t, dir) {
+  const { relay, port } = await openRelay(path.join(dir, 'mobile'));
+  let stop;
+  try {
+    const a = await pair(port, hostA);
+    const bridge = shellBridge((route, init) => fetch(`http://127.0.0.1:${port}${route}`, { ...init,
+      headers: { authorization: `Bearer ${a.token}`, 'x-pleiad-host': a.hostId, 'x-pleiad-device': a.deviceId } }));
+    const [reader] = await storedRows({ mobile: bridge });
+    const put = id => fetch(`http://127.0.0.1:${port}/v1/rows/put`, { method: 'POST', body: JSON.stringify({ rows: [sampleRow(id)] }), headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': hostA } });
+    await put('first');
+    const list = await reader.list({ limit: 40 });
+    t.ok('アプリ: 殻の橋を通して、保存先の一覧が読める', reader.key === 'k' && list.rows[0].id === 'first' && list.hosts[0].hostId === hostA, JSON.stringify(list));
+
+    let nudges = 0;
+    stop = reader.watch(() => { nudges++; });
+    await until(() => nudges === 1, 'つながった合図');
+    await put('second');
+    await until(() => nudges === 2, '変化の合図');
+    bridge.lines.at(-1).say({ event: 'alive' });
+    await sleep(100);
+    t.ok('アプリ: 置き場の空の行は、変化とは数えない', nudges === 2);
+    bridge.lines.at(-1).say({ event: 'error' });
+    await until(() => nudges === 3, 'つなぎ直しの合図');
+    t.ok('アプリ: 線が切れたら、つなぎ直す', bridge.lines.length === 2);
+    stop();
+    await until(() => bridge.lines.at(-1).closed, '線を閉じる');
+    t.ok('アプリ: やめると、殻の線も閉じる', bridge.lines.length === 2);
+    t.ok('アプリ: 資格は画面へ渡らない', !JSON.stringify(bridge.passed).includes(a.token));
+
+    const code = status => storedRows({ mobile: { rows: { ...bridge.rows, post: async () => ({ status, body: '' }) } } })
+      .then(([r]) => r.list()).then(() => 'read', error => error.code ?? error.message);
+    const codes = [await code(401), await code(501), await code(0)];
+    t.ok('アプリ: 断りは rows の code になり、届かなかった時は code を持たない失敗', codes.join() === 'UNAUTHORIZED,NO_STORAGE,mobile rows unreachable', codes.join());
+    t.ok('橋を持たない古いアプリでは、保存先の読み元を出さない', (await storedRows({ mobile: { shell: 'mobile' } })).length === 0
+      && (await storedRows({ mobile: undefined })).length === 0);
+  } finally {
+    stop?.();
+    await relay.close();
+  }
+}
+
+/** 返事の来ない post は、呼び出しの期限（client.mjs の 30 秒。ここでは縮める）で失敗にする */
+async function checkMobileTimeout(t) {
+  const real = globalThis.setTimeout;
+  let reply, expire;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 30_000) expire = fn;
+    return real(fn, ms, ...args);
+  };
+  try {
+    const rows = { stores: async () => [{ key: 'k' }], post: () => new Promise(resolve => { reply = resolve; }), events: () => ({ close() {} }) };
+    const [reader] = await storedRows({ mobile: { rows } });
+    const result = reader.list().then(() => 'read', error => error.name);
+    expire();
+    const beforeReply = await Promise.race([result, new Promise(resolve => setImmediate(() => resolve('pending')))]);
+    t.ok('アプリ: 返事が来なくても期限だけで失敗する', beforeReply === 'AbortError', beforeReply);
+    reply({ status: 200, body: '{}' });
+    const got = await result;
+    t.ok('アプリ: 返事を待っている間に期限が切れたら、遅れて成功が届いても失敗で終わる', got === 'AbortError', got);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+
 async function checkHost(t, dir) {
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(dir, 'data'), timeoutMs: 30_000 });
   const frames = new Set(), states = new Set();
@@ -218,6 +283,10 @@ export default async function (t) {
   try {
     await checkReading(t, openStored(dir));
     await checkStores(t, dir);
+    await withoutNewerSignals(async () => {
+      await checkMobile(t, dir);
+      await checkMobileTimeout(t);
+    });
     await checkStopped(t);
     await checkHost(t, dir);
   } finally {

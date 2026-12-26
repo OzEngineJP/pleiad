@@ -35,21 +35,29 @@ async function refusal(response) {
 export function createItemsClient(send) {
   async function call(name, { workspaceId }, value) {
     const body = JSON.stringify(workspaceId === null ? value : { ...value, workspaceId });
-    const response = await send(PATH + name, {
-      method: 'POST', body, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS + Math.ceil(body.length / SLOW_UPLOAD)),
-    });
-    if (!response.ok) throw await refusal(response);
-    return response.json();
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS + Math.ceil(body.length / SLOW_UPLOAD));
+    try {
+      const response = await send(PATH + name, {
+        method: 'POST', body, headers: { 'content-type': 'application/json' }, signal: limit.signal,
+      });
+      if (!response.ok) throw await refusal(response);
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** 合図の線を 1 本読む。切れたら返るか投げる */
   async function follow(signal, onChange, opened) {
-    const quiet = new AbortController();
+    const cut = new AbortController();   // やめる指示と、黙った線の期限のどちらでも切る
+    const quit = () => cut.abort();
+    signal.addEventListener('abort', quit);
     let timer;
-    const alive = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), SILENT_MS); };
+    const alive = () => { clearTimeout(timer); timer = setTimeout(quit, SILENT_MS); };
     alive();
     try {
-      const response = await send(EVENTS_PATH, { method: 'GET', headers: { accept: 'text/event-stream' }, signal: AbortSignal.any([signal, quiet.signal]) });
+      const response = await send(EVENTS_PATH, { method: 'GET', headers: { accept: 'text/event-stream' }, signal: cut.signal });
       if (!response.ok) throw await refusal(response);
       opened();
       const text = new TextDecoder();
@@ -64,6 +72,7 @@ export function createItemsClient(send) {
       }
     } finally {
       clearTimeout(timer);
+      signal.removeEventListener('abort', quit);
     }
   }
 

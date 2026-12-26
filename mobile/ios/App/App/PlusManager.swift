@@ -273,6 +273,10 @@ final class PlusManager {
     /// 持っている ID トークンを期限ぎりぎりまで使う口（画面の呼び出しが 401 のあと currentIdToken を聞く）。
     func idToken() -> String? { session.idToken(config?.refreshUrl) }
 
+    func idTokenForUid(_ uid: String, force: Bool = false) throws -> String? {
+        try session.idTokenForUid(config?.refreshUrl, uid: uid, force: force)
+    }
+
     // 中継とホストの券。ここでは期限ぎりぎりまで使い（接続のたびに券を取るので）、
     // 401 なら新しくしてもう一度だけ聞く。
     private lazy var tickets = PlusTicketIssuer(
@@ -327,7 +331,7 @@ final class PlusManager {
         func token(force: Bool) throws -> String {
             let value: String?
             if let expectedUid {
-                value = try session.idTokenForUid(config?.refreshUrl, uid: expectedUid, force: force)
+                value = try idTokenForUid(expectedUid, force: force)
             } else {
                 value = force ? currentIdToken() : idToken()
             }

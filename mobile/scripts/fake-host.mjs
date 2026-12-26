@@ -32,7 +32,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const { createRelay } = await import(new URL('file:' + path.join(ROOT, 'relay', 'server.mjs').replaceAll('\\', '/')).href);
+const { createRelay, openRows } = await import(new URL('file:' + path.join(ROOT, 'relay', 'server.mjs').replaceAll('\\', '/')).href);
 const { startServer } = await import(new URL('file:' + path.join(ROOT, 'tests', 'lib', 'server.mjs').replaceAll('\\', '/')).href);
 const { open } = await import(new URL('file:' + path.join(ROOT, 'tests', 'lib', 'ws-client.mjs').replaceAll('\\', '/')).href);
 
@@ -48,7 +48,8 @@ const scratch = arg('--data') ?? await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad
 let relay = null;
 let relayUrl = external;
 if (!external) {
-  relay = createRelay({ enrollSecret: secret, trustProxy: false, logger: () => {} });
+  // the local relay also keeps the rows of the host's conversations (/v1/rows/*)
+  relay = createRelay({ enrollSecret: secret, trustProxy: false, logger: () => {}, rows: await openRows({ dataDir: path.join(scratch, 'rows') }) });
   const addr = await relay.listen(relayPort, '127.0.0.1');
   relayUrl = `http://127.0.0.1:${addr.port}`;
 }
@@ -78,6 +79,8 @@ const c = await open({ port: server.port, token: server.token, onEvent: ev => {
 let from = c.mark();
 await c.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'fake-host' });
 await c.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from, ms: 20_000 });
+// rows are sent only after the notice about it was shown on a screen (docs/specs/remote-relay.md): say it was
+await c.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: ['relay'] } });
 const st = await c.cmd('remoteStatus');
 out({ event: 'ready', relayUrl, hostUrl: `http://127.0.0.1:${server.port}/?token=${server.token}`, hostId: st.hostId });
 

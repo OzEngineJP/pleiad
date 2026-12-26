@@ -1,5 +1,6 @@
 // 画面の読み元（web/ui/data/screen-items.mjs・relay/items/client.mjs・desktop/row-stores.cjs の正本の口）。置き場は SQLite の実装をそのまま使い、
 // HTTP の口だけを fetch の代わりで置く。ホストは 1 台も要らない（保存先だけで読めて、名前を変えられる）。
+import { shellBridge, withoutNewerSignals } from '../lib/mobile-stores.mjs';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -97,6 +98,38 @@ export default async function (t) {
   const counted = [{ status: '実装', count: 3, currentCount: 2, kept: true, icon: 'old' }, { status: '雑談', count: 1, currentCount: 1, kept: true, icon: null }];
 
   try {
+    await withoutNewerSignals(async () => {
+      const first = await newStore(filled());
+      const api = server(first), other = server(await newStore([change('channel', 'c2', 0, { name: '別室' })]));
+      const mobile = shellBridge((route, init) => api.send(route, { ...init, headers: { authorization: 'Bearer device-test' } }));
+      t.ok('一覧だけの旧アプリでは正本を使わない', !(await storedPlaces({ mobile })).length);
+      mobile.rows.stores = async () => [{ key: 'a', items: true, plus: true }];
+      const storage = memoryStorage();
+      const app = screen({ places: () => storedPlaces({ mobile }), storage });
+      await app.sync();
+      t.ok('アプリで全台停止中もチャンネル・bot・見出しが出る', await until(() => names(app, 'channel') === '相談')
+        && names(app, 'bot') === '助手' && app.list('heading').some(h => h.id === '調査'));
+      await app.update('channel', 'c1', { name: '会議' });
+      await app.update('bot', 'b1', { name: '書記' });
+      await app.renameHeading('調査', '確認');
+      const saved = (await first.read(personal, viewer, parseRead({}))).items;
+      t.ok('アプリで変えた 3 つの名前が正本に届く', saved.some(x => x.kind === 'channel' && x.data.name === '会議')
+        && saved.some(x => x.kind === 'bot' && x.data.name === '書記') && saved.some(x => x.kind === 'heading' && x.id === '確認'));
+      await first.write(personal, viewer, parseWrite({ items: [change('channel', 'c3', 0, { name: '追加' })] }, personal));
+      api.poke();
+      t.ok('一覧の合図で正本も読み直す', await until(() => app.list('channel')?.some(x => x.id === 'c3')));
+      t.ok('殻の資格は保存先だけに届く', api.requests.every(r => r.authorization === 'Bearer device-test')
+        && !JSON.stringify([mobile.passed, storage.getItem(ITEMS_CACHE_KEY)]).includes('device-test'));
+      t.ok('切り替え前の控えが保存された', await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY))?.a));
+      const next = shellBridge(other.send);
+      next.rows.stores = async () => [{ key: 'b', items: true, plus: true }];
+      mobile.rows = next.rows;
+      await app.sync();
+      t.ok('別のアカウントでは前の一覧・控え・購読を残さない', await until(() => names(app, 'channel') === '別室')
+        && !app.list('bot').length && !app.list('heading').length && !JSON.parse(storage.getItem(ITEMS_CACHE_KEY)).a && !api.streams());
+      app.close();
+    });
+
     // ── 保存先が無い時は今までどおり ──
     {
       const none = screen({ places: () => storedPlaces({}) });

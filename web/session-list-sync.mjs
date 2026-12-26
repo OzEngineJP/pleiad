@@ -7,7 +7,7 @@ import { createOtherRows } from './rows/other-rows.mjs';
 import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
 import { storedRows } from './rows/sources.mjs';
-import { desktopBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
@@ -480,7 +480,7 @@ export function mountSessionSidebar(ports) {
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
-    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost }),
+    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) }),
     hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
     isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),
@@ -492,6 +492,8 @@ export function mountSessionSidebar(ports) {
     storage: localStorage,
   });
   onCurrentWorkspace(syncStores);
+  // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
+  remoteBridge(globalThis)?.account?.onState?.(syncStores);
   const otherRowActions = createOtherRowActions({
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
