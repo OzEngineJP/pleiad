@@ -3,12 +3,15 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
+import { startFakePlus } from '../lib/fake-plus.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { createChannelStore } from '../../core/channels/store.mjs';
 import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 
 export const name = 'org-host-gate';
 export const title = '組織の会話の関所: 新しく確かめた共有先は Plus を待たず、古ければ読み直し、読めなければ断る。中継越しの端末の新しい会話は選んでいる所に作る';
@@ -144,6 +147,37 @@ async function threadGate(t) {
   }
 }
 
+// 組織のクラウドも、持ち主の役割で決める（人のサインインは無いので、持ち主は起動の時に渡され、役割はホストの資格で読む）。
+// メンバーの画面から、持ち主との DM と、持ち主の入っていない DM で始めてみた結果を返す
+async function cloudThreadGate(t, role) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-cloud-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const [mine, others] = ['c_000000000aaaaaa', 'c_000000000bbbbbb'];
+  const store = createChannelStore({ dir: path.join(dir, 'channels') });
+  const direct = (id, uids) => store.saveChannel({ id, kind: 'direct', name: '', workspaceId: TEAM, members: [], people: uids.map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now() });
+  await direct(mine, ['cloud-owner', 'user-x']);
+  await direct(others, ['user-x', 'user-y']);
+  const plus = await startFakePlus();
+  plus.route('POST', '/v1/cloud-runtime/directory', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: 'cloud-owner', role }] }));
+  });
+  const handle = path.join(dir, 'browser-handle');
+  const server = await startServer({ dataDir: dir, entry: fileURLToPath(new URL('../lib/cloud-browser-server.mjs', import.meta.url)), env: { ...ENV,
+    TEST_BROWSER_HANDLE: handle, TEST_BROWSER_SCOPE: JSON.stringify({ uid: 'user-x', owner: false, workspaceRole: 'member', cloudShared: true }),
+    PLEIAD_PLUS_API: plus.url, PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: TEAM,
+    PLEIAD_CLOUD_HOST_ID: 'cloud-a', PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: 'cloud-owner' } });
+  const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
+  try {
+    const post = channelId => client.cmd('invoke', { op: 'channels.post', args: { channelId, text: 'hello' } }).then(r => (r?.id ? 'started' : r), e => e.code ?? e.message);
+    return [await post(mine), await post(others)];
+  } finally {
+    client.close();
+    await server.stop();
+    await plus.close();
+  }
+}
+
 // 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
 async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
@@ -175,5 +209,8 @@ export default async function (t) {
   ledgerRules(t);
   await sendGate(t);
   await threadGate(t);
+  const [member, admin] = [await cloudThreadGate(t, 'member'), await cloudThreadGate(t, 'admin')];
+  t.ok('普通のメンバーのクラウドでは、持ち主の入っている所だけで始められる', member.join() === 'started,HOST_NOT_IN_WORKSPACE', JSON.stringify(member));
+  t.ok('管理者のクラウドでは、持ち主の入っていない所でも始められる', admin.join() === 'started,started', JSON.stringify(admin));
   await remoteNewSession(t);
 }
