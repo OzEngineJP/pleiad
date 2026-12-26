@@ -179,7 +179,7 @@ export function daysUntil(day: string, now = new Date()) {
 export type Stay =
   /** チャットとスレッドの中身。host が null なら、始めたホスト（まとめる時はそれぞれの PC）に残る */
   | { kind: 'chat'; host: Place | null }
-  | { kind: 'other-hosts'; count: number }
+  | { kind: 'other-hosts'; count: number | null }
   | { kind: 'cloud'; count: number }
   | { kind: 'offline'; place: Place; count?: number }
   | { kind: 'pc-settings'; place: Place };
@@ -222,13 +222,13 @@ function planChoice(state: DataLocationState, choice: Choice, asked = false): Mo
   const { current } = state;
   const to = placeOf(state, choice);
   const add = state.left.some(data => data.kind === to.kind && (data.kind !== 'pc' || data.name === to.name));
-  const away = choice === 'pc' ? current.otherHostSessions : 0;
+  const away = choice === 'pc' ? current.otherHostSessions ?? null : 0;
   return {
     request: { kind: add ? 'add' : 'move', from: 'current', to: to.kind }, asked, from: current, to,
     moves: { ...current.contents, sessions: current.contents.sessions - (current.kind === 'plus' && away ? away : 0) },
     sources: [],
     stays: [
-      ...(choice !== 'pc' ? [chatStay(current)] : away ? [{ kind: 'other-hosts' as const, count: away }] : []),
+      ...(choice !== 'pc' ? [chatStay(current)] : away !== 0 ? [{ kind: 'other-hosts' as const, count: away }] : []),
       ...(current.kind === 'plus' && state.account.plan === 'grace' && current.cloudSessions ? [{ kind: 'cloud' as const, count: current.cloudSessions }] : []),
     ],
     // 「追加」はどう答えても行き先が開くので、答えるまでこの PC の bot が止まる

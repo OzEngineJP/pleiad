@@ -147,7 +147,7 @@ test('× は端末ごとに記憶し、ホストに残る古い印は他の端�
 });
 
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
-async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
+async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers'], otherRows?: Inputs['otherRows']) {
   let changed = () => {};
   let saved = initial;
   const invoke = vi.fn(async (op: string, _args?: object) => {
@@ -155,7 +155,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: initial.device, peers,
+    invoke, team: () => '', device: initial.device, peers, otherRows,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),
@@ -248,18 +248,25 @@ function serverPeers() {
   return { desktop: { rowStores: { list, call }, hosts: { list: async () => ({ hosts }) } }, here: () => 'pc1', list: vi.fn(), connect: () => null };
 }
 
-test('自分のサーバーの全ページから本人の別の PC の分だけ数え、途中で失敗したら件数を出さない', async () => {
+test('この PC に戻すときは一覧の件数を使い、読み終わると窓の中でも更新する', async () => {
   const peers = serverPeers();
-  const initial = { ...state({ current: { id: 'server:s', kind: 'server', otherHostSessions: null } }), serverId: 'server:s' };
-  const { snapshot } = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
-  await waitFor(() => expect(snapshot().current.otherHostSessions).toBe(2));
-  expect(snapshot().left.map(row => row.name)).toEqual(['pc2']);
-  cleanup();
-  const { call } = peers.desktop.rowStores;
-  call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'));
-  const again = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
-  await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
-  expect(again.snapshot().current.otherHostSessions).toBeNull();
+  const contents = { sessions: 1, channels: 1, bots: 1, pages: 1 };
+  const initial = { ...state({ current: { id: 'server:s', kind: 'server', contents, otherHostSessions: null } }), serverId: 'server:s' };
+  let count: number | null = null;
+  let changed = () => {};
+  const rows = { countOthers: (id: string) => id === 'server:s' ? count : null,
+    subscribe(fn: () => void) { changed = fn; return () => {}; } };
+  const { snapshot, location, invoke } = await fromHost(initial, { signedIn: false, state: 'on' }, peers, () => rows);
+  await waitFor(() => expect(snapshot().left.map(row => row.name)).toEqual(['pc2']));
+  invoke.mockResolvedValue({ ...initial, current: { ...initial.current, contents: { ...contents, channels: 2, bots: 2, pages: 2 } } });
+  await act(async () => location.show({ type: 'choose', choice: 'pc', go: true }));
+  expect(screen.getByText('ほかのホストで始めた会話')).toBeTruthy();
+  expect(snapshot().current.contents).toMatchObject({ channels: 2, bots: 2, pages: 2 });
+  act(() => { count = 2; changed(); });
+  expect(screen.getByText('ほかのホストで始めた 2 件')).toBeTruthy();
+  act(() => { count = 0; changed(); });
+  expect(screen.queryByText(/ほかのホストで始めた/)).toBeNull();
+  expect(peers.desktop.rowStores.call).not.toHaveBeenCalled();
 });
 
 test('Plus なしでも同じサーバーにペアリングした PC があればまとめる。保存できない版は更新を案内する', async () => {

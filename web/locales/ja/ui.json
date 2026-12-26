@@ -6869,6 +6869,7 @@
       "chatHosts": "始めたホストに残り、そのホストがつながっている時に開けます",
       "chatPcs": "それぞれの PC に残り、その PC がつながっている時に開けます",
       "otherHosts_other": "ほかのホストで始めた {{count}} 件",
+      "otherHostsUnknown": "ほかのホストで始めた会話",
       "otherHostsEffect": "一覧から外れます",
       "otherHostsHint": "中身はそのホストに残ります",
       "cloud_other": "クラウドで始めた {{count}} 件の中身",

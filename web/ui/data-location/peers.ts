@@ -4,9 +4,6 @@ import type { PlaceState } from './source';
 
 type ServerRows = {
   list(target: string): Promise<{ selected: boolean; via: string; key: string; hostIds?: string[] }[]>;
-  call(key: string, method: 'list', args: { cursor: string | null; limit: number }): Promise<{
-    ok: boolean; result?: { rows: { hostId: string }[]; next: string | null };
-  }>;
 };
 type Desktop = {
   rowStores: ServerRows;
@@ -20,20 +17,7 @@ async function pairedHosts(desktop: Desktop, target: string, here: string) {
   const ids = new Set(store.hostIds);
   const pcs: Host[] = hosts.filter(h => h.via === 'own' && !h.cloud && ids.has(h.hostId) && h.hostId !== here)
     .map(h => ({ kind: 'pc', id: h.hostId, name: h.name, mine: true }));
-  return { key: store.key, pcs };
-}
-
-/** 端末にペアリングした本人の PC に限る。途中のページで失敗したら部分的な数も出さない。 */
-async function countOthers(rows: ServerRows, key: string, pcs: Host[]) {
-  const ids = new Set(pcs.map(pc => pc.id));
-  let count = 0, cursor: string | null = null;
-  do {
-    const page = await rows.call(key, 'list', { cursor, limit: 5000 });
-    if (!page.ok || !page.result) return null;
-    for (const row of page.result.rows) if (ids.has(row.hostId)) count++;
-    cursor = page.result.next;
-  } while (cursor);
-  return count;
+  return pcs;
 }
 
 type Host = {
@@ -78,7 +62,7 @@ function pcData(state: PlaceState) {
   return Object.values(contents).some(Boolean) ? { contents, id: 'current', stoppedBots: local?.stoppedBots ?? 0 } : null;
 }
 
-export function createPeers(peers: Peers, owner: () => string | null, server: () => string | null, onServer: () => boolean, paint: () => void,
+export function createPeers(peers: Peers, owner: () => string | null, server: () => string | null, paint: () => void,
   refresh: () => void, report: (error: unknown) => void) {
   const rows = new Map<string, Row>();
   // まだ一度も中身を読めていない PC。本人の名簿にある名前だけを使う。
@@ -87,7 +71,6 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
   let generation = 0;
   let visible = false;
   let checking = false;
-  let otherSessions: number | null = null;
   let paired: boolean | null = null;
   const matches = (uid: string | null, account: { signedIn: boolean; uid?: string }) =>
     uid === '' ? account.signedIn === false && !account.uid : account.signedIn && account.uid === uid;
@@ -104,7 +87,6 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     stop();
     clearTimeout(timer);
     paired = null;
-    otherSessions = null;
     checking = false;
     offline.clear();
     checked.clear();
@@ -123,16 +105,8 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     ]);
     if (ticket !== generation || owner() !== uid) return;
     const others = new Set(catalog?.hosts.filter(host => host.mine === false).map(host => host.id));
-    const own = store?.pcs.filter(host => !others.has(host.id)) ?? [];
+    const own = store?.filter(host => !others.has(host.id)) ?? [];
     paired = own.length > 0;
-    otherSessions = null;
-    if (visible && onServer() && store && peers.desktop && own.length) {
-      void countOthers(peers.desktop.rowStores, store.key, own).catch(() => null).then(count => {
-        if (ticket !== generation || owner() !== uid || target !== server()) return;
-        otherSessions = count;
-        paint();
-      });
-    }
     if (!catalog && !own.length) {
       for (const row of rows.values()) row.data = { ...row.data, online: false };
       return paint();
@@ -233,7 +207,6 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     paint();
   }
   return {
-    get otherSessions() { return otherSessions; },
     get paired() { return paired; },
     check(value: boolean) {
       if (checking === value) return;

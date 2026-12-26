@@ -38,6 +38,11 @@ function sideRow(row, homes) {
  * @param {Storage} o.storage この端末の控え（個人の行だけ。200 行まで）
  */
 export function createOtherRows({ stores, hosts, connectionOf, workspaceId, workspaceReady, isHome, onChange, storage }) {
+  const listeners = new Set();
+  function changed() {
+    onChange();
+    for (const listener of listeners) listener();
+  }
   const nothing = { rows: [], offline: new Set(), outdated: new Set() };
   const edits = new Map();          // 行 → { fields, base }: 先に見せている変更。base は、済んだ時の行（変わったら外す）
   let shapes = new WeakMap();
@@ -115,7 +120,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
           at.plusReady = true;
           update(at);
         }
-        onChange();
+        changed();
       },
       ...(workspace ? {} : { cacheKey, storage: {
         get: () => cache,
@@ -138,12 +143,12 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const sources = workspace ? [] : await stores().catch(() => []);
     if (mine !== turn || !ownHostIdOrNull()) return;
     const key = JSON.stringify([workspace, ...sources.map(s => s.key)]);
-    if (now?.key === key) update(now);
+    if (now?.key === key && now.stored[0]?.target === sources[0]?.target) update(now);
     else {
       now?.list.stop();
       open(key, sources, workspace);
     }
-    onChange();
+    changed();
   }
 
   // ---- 行
@@ -178,6 +183,12 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     sync,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
     view: current,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    countOthers(target) {
+      if (!target || now?.stored[0]?.target !== target || now.workspace || workspaceId()) return null;
+      const snapshot = now.list.snapshot();
+      return snapshot.complete && !snapshot.errors.size ? current().rows.length : null;
+    },
     countHost(hostId) {
       return now && !now.workspace && !workspaceId() ? now.list.snapshot().rows.filter(r => r.hostId === hostId && !isPostOnly(r)).length : 0;
     },

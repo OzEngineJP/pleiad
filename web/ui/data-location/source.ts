@@ -15,6 +15,7 @@ type Status = {
 };
 type Inputs = {
   peers?: Peers;
+  otherRows?(): { countOthers(target: string): number | null; subscribe(fn: () => void): () => void } | undefined;
   hostName?(): string;
   hostId?(): string;
   openPc?(id: string): void;
@@ -83,7 +84,7 @@ export function createLocationSource(input: Inputs) {
     if (login === 'none' && !identity && data?.serverId) return '';
     return login === 'in' ? identity || null : null;
   }
-  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, () => data?.current.kind === 'server', paint, refresh, input.report);
+  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, paint, refresh, input.report);
   // 同じホストにつないだ別端末には伝えない。保存が禁止された画面でも、開いている間は覚える。
   const hidden = new Set<string>();
   type Notice = State['dismissed'][number];
@@ -139,7 +140,15 @@ export function createLocationSource(input: Inputs) {
       await refresh();
     },
     openLink: input.openLink,
-  }, peers?.watch);
+  }, peers?.watch, watchReturn);
+
+  let returning = false;
+  function watchReturn() {
+    const off = input.otherRows?.()?.subscribe(paint);
+    returning = true;
+    void refresh();
+    return () => { returning = false; off?.(); };
+  }
 
   let opened = false;
   let browserPc: { name: string; id: string } | null = null;
@@ -171,8 +180,8 @@ export function createLocationSource(input: Inputs) {
       // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
       current: { ...current, ...(browserPc && { kind: 'pc' as const }), contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link,
 
-        otherHostSessions: current.kind === 'server' && current.id === data.serverId
-        ? peers?.otherSessions ?? null : current.otherHostSessions },
+        otherHostSessions: current.kind === 'server'
+          ? (current.id ? input.otherRows?.()?.countOthers(current.id) ?? null : null) : current.otherHostSessions },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });
@@ -211,6 +220,7 @@ export function createLocationSource(input: Inputs) {
       if (action !== 'status') input.report(error);
     }
     if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
+    else if (returning) poll = setTimeout(() => { if (returning) void refresh(); }, 5000);
     else if (data?.unreadable?.length) poll = setTimeout(refresh, 10000);
   }
   function refresh() { return input.device === 'browser' ? Promise.resolve() : run('status'); }

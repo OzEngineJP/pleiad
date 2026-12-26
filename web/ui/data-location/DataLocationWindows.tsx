@@ -231,7 +231,7 @@ function StayLine({ stay, merging }: { stay: Stay; merging: boolean }) {
   switch (stay.kind) {
     case 'chat': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.chat')} hint={stay.host ? spaced(t('dataLocation.confirm.chatHost', { host: nameInText(stay.host) }))
       : merging ? t('dataLocation.confirm.chatPcs') : t('dataLocation.confirm.chatHosts')} />;
-    case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
+    case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={stay.count === null ? t('dataLocation.confirm.otherHostsUnknown') : t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
     case 'cloud': return <Line icon={<ContentIcon name="cloud" />} label={t('dataLocation.confirm.cloud', { count: stay.count })} value={t('dataLocation.confirm.cloudEffect')} />;
     case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={stay.count === undefined ? placeName(stay.place) : spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
     case 'pc-settings': return <Line icon={<ContentIcon name="settings" />} label={spaced(t('dataLocation.confirm.settings', { name: placeName(stay.place) }))} value={t('dataLocation.confirm.settingsEffect')} />;
@@ -255,6 +255,9 @@ function PlanNotes({ plan, account, location }: { plan: MovePlan; account: Accou
 
 function ConfirmBody({ plan, account, location, no }: { plan: MovePlan; account: Account; location: DataLocation; no: ReactNode }) {
   const { actions } = location, { request, requiredVersion, sources, stays } = plan, merging = request.kind === 'merge';
+  useEffect(() => {
+    if (request.from === 'current' && request.to === 'this-pc') return location.watchReturn?.();
+  }, [location, request.from, request.to]);
   return <>
     <div className={merging ? 'dl-columns dl-columns-even' : 'dl-columns'}>
       {merging ? <Column title={t('dataLocation.confirm.sources')}>

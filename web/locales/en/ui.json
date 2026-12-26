@@ -7004,6 +7004,7 @@
       "chatPcs": "Stay on each PC and open while that PC is connected",
       "otherHosts_one": "{{count}} started on another host",
       "otherHosts_other": "{{count}} started on other hosts",
+      "otherHostsUnknown": "Conversations started on other hosts",
       "otherHostsEffect": "Leave the list",
       "otherHostsHint": "Their messages stay on that host",
       "cloud_one": "Messages in {{count}} conversation started in the cloud",

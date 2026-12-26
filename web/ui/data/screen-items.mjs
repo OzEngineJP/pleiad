@@ -134,7 +134,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
           }
           onError(error);
         } });
-      entry = { key, sourceKey: source.key, rowKind: source.rowKind, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
+      entry = { key, target, sourceKey: source.key, rowKind: source.rowKind, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
       void mirror.connect(source.place);
     }
     notify();
@@ -161,6 +161,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     },
     workspaceId,
     pending,
+    rowTarget: () => matches() ? entry.target : null,
     rowKind: () => matches() ? entry.rowKind : null,
     sourceKey: () => matches() && (active() || pending() || entry.rowKind) ? entry.sourceKey : null,
     localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending() && !(matches() && entry.rowKind),
