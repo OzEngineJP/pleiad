@@ -52,12 +52,21 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
   /** つながっているか。口か保存先のどちらかで分かればよい。口がつなぎ始めたばかりの間は、保存先が切れていると言わない限り、つながっているとみなす */
   const linked = h => h.state === 'ready' || (now.online.get(h.id) ?? h.state === 'connecting');
 
+  /** 止まっている間に開いた口は、ホストが戻っても自分ではつなぎ直さない。保存先がオンラインと言った時に 1 回だけ張り直す */
+  const reconnect = hostId => {
+    if (readable().find(h => h.id === hostId)?.state === 'offline') connectionOf(hostId)?.retry?.();
+  };
+
   const cached = () => { try { return JSON.parse(storage.getItem(STORE_KEY)); } catch { return null; } };
 
   // ---- 読み元
   function stored(at, source) {
     const note = reply => {
-      for (const { hostId, online } of reply.hosts ?? []) at.online.set(hostId, online);
+      for (const { hostId, online } of reply.hosts ?? []) {
+        const was = at.online.get(hostId);
+        at.online.set(hostId, online);
+        if (at === now && online && was !== true) reconnect(hostId);
+      }
       if (source.plus) {
         let switched = false;
         for (const { hostId } of reply.rows ?? []) {
