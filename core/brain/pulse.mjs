@@ -41,6 +41,7 @@ import { capabilityValue } from '../backends/capability-marks.mjs';
 import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
 import { limitOf } from '../backends/limit-error.mjs';
 import { botInternalBilling } from '../plus/turn-billing.mjs';
+import { concernThread } from './follow-ups.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
 import { BEAT_SCHEMA, parseBeat } from './answer.mjs';
 
@@ -69,7 +70,6 @@ const isOwnDone = (post, botId) => post.author?.kind === 'bot' && post.author.bo
 /** 人・他の bot の、書き上がった投稿（返事・新しい出来事として数える） */
 const fromOthers = (post, botId) => !post.deletedAt && !post.withdrawnAt && !['working', 'failed', 'waiting'].includes(post.state)
   && (post.author?.kind === 'human' || post.author?.kind === 'bot' && post.author.botId !== botId);
-const concernThread = (loop) => loop.wakeOn?.thread ?? loop.sources?.find((source) => source.threadId)?.threadId ?? null;
 const concernChannel = (loop, threadId) => loop.sources?.find((source) => source.threadId === threadId)?.channelId;
 /** 自分の番の気がかり（人の返事待ち・子の作業待ち・時刻待ちでないもの） */
 const isOwnTurn = (loop) => (loop.turn ?? 'own') === 'own';
@@ -113,8 +113,8 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const locale = () => host?.currentLocale?.() ?? 'ja';
   /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（PLEIAD_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
-  // スレッドの気がかりは、そのスレッドのあるホストにだけある。スレッドの無いもの（bot 全体の ToDo）は、メインのホストだけが見る
-  const openLoops = (bot) => workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.filter((loop) => bot.onMainHost !== false || concernThread(loop));
+  // 時刻・投稿による前倒しも、モデルに渡す気がかりも、このホストの担当だけ。
+  const openLoops = (bot) => workNotesContext({ loops: brain.loops(bot.id, 'open', { onMainHost: bot.onMainHost !== false }) }).loops;
 
   // ------------------------------------------------------------ 材料
 

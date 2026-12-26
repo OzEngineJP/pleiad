@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
 import { createHeading, headingEntries, readOld, renameHeading, setHeadingIcon } from '../../core/place/kinds/heading.mjs';
-import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'statuses-workspaces';
 export const title = '状態の見出し: ワークスペースごとの作成・アイコン・改名と、前の形のファイルからの移し元';
@@ -13,7 +14,7 @@ export const title = '状態の見出し: ワークスペースごとの作成�
 const A = 'tenant-a', B = 'tenant-b';
 
 export default async function (t) {
-  const store = memoryPlace();
+  const store = memoryStore();
   const workspaces = [null, A, B];
   const places = await testPlaces({ store, workspaces });
   const other = await testPlaces({ store, workspaces });
