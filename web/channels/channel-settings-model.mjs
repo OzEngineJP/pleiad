@@ -6,11 +6,11 @@
  * 通知は変えたときだけ送る（送らなければ今のまま）。人（第 2 段 A5。uid の並び）も、変えたときだけ送る
  * （送らなければ今のまま。同意の無い PC では人の欄が無いので送らない）
  * @param {object} channel Channel
- * @param {{ name: string, purpose: string, cwd: string, members: Iterable<string>, memo: string, notify: boolean,
+ * @param {{ name: string, purpose: string, members: Iterable<string>, memo: string, notify: boolean,
  *   people?: Iterable<string>|null, peopleBefore?: Iterable<string>|null }} form
  */
 export function channelSettingsArgs(channel, form) {
-  const args = { channelId: channel.id, memo: form.memo, name: form.name.trim() || channel.name, purpose: form.purpose, cwd: form.cwd || null, members: [...form.members] };
+  const args = { channelId: channel.id, memo: form.memo, name: form.name.trim() || channel.name, purpose: form.purpose, members: [...form.members] };
   if (form.notify !== (channel.notify !== false)) args.notify = form.notify;
   if (form.people && peopleChanged(form.peopleBefore ?? [], form.people)) args.people = [...new Set(form.people)];
   return args;

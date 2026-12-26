@@ -1,0 +1,62 @@
+// 個人のデータの保存先を、人（Plus のアカウント。ログアウト中は ''）ごとに覚えるファイル（<data>/data-place.json）。
+// 設定（prefs）には置かない。設定は画面へ配られるので、別の人のデータがあることが見えてしまう。
+// つなぎ先・持ち主・移行の途中の記録を、1 回の置き換えで一緒に替える。
+//
+// 保存先の名前（index.mjs の「つなぎ先」と同じ）: 'pc'・'pc:<id>'（この PC のファイル 1 組）・'server:<id>'（自分のサーバー）・'plus:<uid>'
+import fs from 'node:fs';
+import path from 'node:path';
+import { replaceFileSync } from '../schema-migration.mjs';
+import { PC } from './index.mjs';
+
+const FILE = 'data-place.json';
+const VERSION = 1;
+/**
+ * @typedef {object} Person
+ * @property {string|null} at        今の保存先。null は、まだ選んでいない（ログインの画面を出す）
+ * @property {string|null} asking    答えるまで代わりに開いている、この PC の持ち主のいないデータ
+ * @property {string[]} answered     もう聞かないこと（'plus'・'server'・'restore:<保存先>'）
+ * @property {'plus'|'server'|null} split
+ * @property {{ hold: string, whole: boolean }|null} previous
+ * @property {string[]} dismissed
+ * @property {Record<string, object>} seen  つながらない間に出す、最後に読めた件数
+ */
+/**
+ * @typedef {object} Ledger
+ * @property {string|null} user              ログイン中の人
+ * @property {Record<string, Person>} people
+ * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
+ * @property {object|null} move              終わっていない移行（move.mjs）
+ * @property {object[]} leftovers            やめた移行が行き先に残した物。つながった時に外す
+ */
+
+export const person = () => ({ at: null, asking: null, answered: [], split: null, previous: null, dismissed: [], seen: {} });
+
+/** 初めて作る中身。user は、今ログインしている人 */
+export const firstLedger = ({ user = null, split = null } = {}) => ({
+  version: VERSION, user, holds: { [PC]: { owner: user } }, move: null, leftovers: [],
+  people: { [user ?? '']: { ...person(), at: PC, split } },
+});
+
+/** 読めない・新しい版のファイルなら、作り直さずに投げる（作り直すと、別の人のデータが見えてしまう） */
+export function openLedger(dataDir) {
+  const file = path.join(dataDir, FILE);
+  let state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (state.version !== VERSION) throw new Error('data-place.json was written by another version');
+  return {
+    /** 書き換えない */
+    get state() { return state; },
+    /** 書き切ってから、今の値を替える @param {(state: Ledger) => void} change */
+    update(change) {
+      const next = structuredClone(state);
+      change(next);
+      replaceFileSync(file, `${JSON.stringify(next)}\n`);
+      state = next;
+    },
+  };
+}
+
+/** まだ無ければ作る */
+export function createLedger(dataDir, first) {
+  const file = path.join(dataDir, FILE);
+  if (!fs.existsSync(file)) replaceFileSync(file, `${JSON.stringify(firstLedger(first))}\n`);
+}

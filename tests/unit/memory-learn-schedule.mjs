@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly } from '../../core/db.mjs';
@@ -26,7 +27,7 @@ export default async function (t) {
     const timers = [];
     const clock = { now: () => at, setTimer: (fn) => { timers.push(fn); return fn; }, clearTimer: () => {} };
     const side = new Map();
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, channels, now: () => at });
     await memory.start();
@@ -152,7 +153,7 @@ export default async function (t) {
 
     // ---- 読む量の上限: 最後まで読んだ会話は読み直さない・読む範囲より古い発言は読まない・1 回の呼び出しに 40 件、1 回の実行は 5 回（200 件）まで
     const dir2 = path.join(dir, 'limits');
-    const channels2 = createChannelService({ dir: path.join(dir2, 'channels') });
+    const channels2 = createChannelService({ places: memoryPlaces(), dir: path.join(dir2, 'channels') });
     await channels2.start();
     const memory2 = createMemoryService({ dataDir: dir2, channels: channels2, now: () => at });
     await memory2.start();

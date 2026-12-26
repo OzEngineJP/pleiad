@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'ops-bots';
 export const title = 'bots.* の操作: 作成と DM・human-only は承認モードとアカウント・広げる向きは承認・モードが 1 つだけのバックエンド・削除・一覧の状態';
@@ -23,7 +24,8 @@ const CLAUDE_MODES = {
 };
 
 /** 身代わり: バックエンド 3 つ（Claude はトークン・Codex は資格情報のアカウント・Antigravity は無し）・会話の保存・チャンネルの口・実行中のターン・登録したアカウント */
-function fake(dataDir, { dmFails = false } = {}) {
+async function fake(dataDir, { dmFails = false } = {}) {
+  const places = await testPlaces({ workspaces: [null, 'tenant-a', 'tenant-1', 'org-1'] });
   const sessions = {};
   let n = 0;
   const backends = {
@@ -33,12 +35,11 @@ function fake(dataDir, { dmFails = false } = {}) {
     // ここでは「モードが 1 つだけのバックエンド」の経路（既定・他を断る・強くなる向きの承認）を確かめるために 1 つのままにする
     antigravity: { id: 'antigravity', modes: () => ({ yolo: { scope: 'full', autonomy: 'never' } }) },
   };
-  const calls = { dm: [], archive: [], update: [], conversations: [], events: [], reserved: [] };
+  const calls = { dm: [], update: [], conversations: [], events: [], reserved: [] };
   const channels = {
-    createDm: async ({ bot }) => { if (dmFails) throw new Error('channels.createDm is not implemented yet'); calls.dm.push(bot.id); return { id: `c_dm_${bot.id}`, kind: 'dm', name: bot.name, cwd: null }; },
+    createDm: async ({ bot }) => { if (dmFails) throw new Error('channels.createDm is not implemented yet'); calls.dm.push(bot.id); return places.createDm({ bot }); },
     get: async ({ channelId }) => (String(channelId).startsWith('c_none') ? null : { id: channelId, kind: String(channelId).startsWith('c_room') ? 'channel' : 'dm', name: 'dm', cwd: null }),
     update: async (args, author) => { calls.update.push({ ...args, author }); },
-    archive: async (args) => { calls.archive.push(args); },
   };
   const host = {
     getBackend: (id) => backends[id] ?? null, listBackends: () => Object.values(backends),
@@ -61,7 +62,8 @@ function fake(dataDir, { dmFails = false } = {}) {
     })[backendId] ?? [],
     reserveAccount: async (sessionId, account) => { calls.reserved.push({ sessionId, account }); sessions[sessionId] = { ...sessions[sessionId], nextSettings: { ...sessions[sessionId]?.nextSettings, account } }; },
   };
-  const service = createBotService({ dataDir, channels, host, emit: (e) => calls.events.push(e), now: () => 1_000_000 });
+  const service = createBotService({ dataDir, places, hostId: 'h1', channels, host, emit: (e) => calls.events.push(e), now: () => 1_000_000 });
+  places.onChange((_workspaceId, marks) => service.placeChanged(marks));
   const approvals = [];
   const deps = {
     locale: 'ja', bots: service, audit: async () => {},
@@ -69,7 +71,7 @@ function fake(dataDir, { dmFails = false } = {}) {
     approve: async (request) => { approvals.push(request); return { pending: true, requestId: `r${approvals.length}` }; },
   };
   const call = (principal, op, args) => registry.invoke(principal, op, args, deps);
-  return { service, host, sessions, calls, approvals, call, backends };
+  return { places, service, host, sessions, calls, approvals, call, backends };
 }
 
 export default async function (t) {
@@ -87,13 +89,13 @@ export default async function (t) {
       ['bots.list:read', 'bots.get:read', 'bots.create:write', 'bots.update:write', 'bots.delete:guarded', 'bots.setMode:human-only', 'bots.setAccount:human-only'].every((s) => registry.get(s.split(':')[0]).risk === s.split(':')[1]));
     t.ok('setAccount は画面（人）にだけ出る（MCP・CLI の口を持たない）', ids(human).includes('bots.setAccount') && registry.get('bots.setAccount').surfaces.mcp === false && registry.get('bots.setAccount').surfaces.cli === false);
 
-    const f = fake(dir);
+    const f = await fake(dir);
     await f.service.start();
     const { call, calls, approvals, sessions } = f;
 
     // ---- 作成: 既定の弱いモード・DM のチャンネル・名前の一意
     const made = await call(human, 'bots.create', { name: 'Owl', icon: '🦉', persona: 'のんびり屋', backend: 'claude' });
-    t.ok('人が作ると通り、DM のチャンネルができる', made.ok && made.result.dmChannelId === `c_dm_${made.result.id}` && calls.dm.length === 1, JSON.stringify(made));
+    t.ok('人が作ると通り、DM のチャンネルができる', made.ok && made.result.dmChannelId === `dm_${made.result.id}` && calls.dm.length === 1, JSON.stringify(made));
     t.ok('承認モードは会話の始まりと同じ Bypass・フォルダーなし・他の会話へ送るは既定で ON', made.result.mode === 'bypass' && made.result.folders.length === 0 && made.result.sendToOthers === true);
     t.ok('返りに状態が付く。bot 専用の使用量（usage）は付けない', made.result.usage === undefined && made.result.state === 'idle');
     t.ok('botsChanged が出る', calls.events.some((e) => e.type === 'botsChanged' && e.bot?.name === 'Owl'));
@@ -108,7 +110,7 @@ export default async function (t) {
 
     // ---- 心拍の投稿先（pulse.channelId）: 無い部屋は CHANNEL_NOT_FOUND（ほかの所の部屋と同じ断り）。DM は INVALID のまま
     const pulseNone = await call(human, 'bots.update', { botId: owl, pulse: { channelId: 'c_none_such' } });
-    const pulseDm = await call(human, 'bots.update', { botId: owl, pulse: { channelId: `c_dm_${owl}` } });
+    const pulseDm = await call(human, 'bots.update', { botId: owl, pulse: { channelId: `dm_${owl}` } });
     const pulseRoom = await call(human, 'bots.update', { botId: owl, pulse: { channelId: 'c_room_1' } });
     t.ok('bots.update: pulse.channelId が無い部屋なら CHANNEL_NOT_FOUND・DM は INVALID・部屋は通る',
       !pulseNone.ok && pulseNone.code === 'CHANNEL_NOT_FOUND' && pulseNone.error.includes('c_none_such') && !pulseDm.ok && pulseDm.code === 'INVALID' && pulseRoom.ok, JSON.stringify([pulseNone, pulseDm, pulseRoom]));
@@ -136,7 +138,7 @@ export default async function (t) {
     t.ok('読み取りモードの会話は作れない', (await call({ ...agent('plan'), mode: MODES.plan }, 'bots.create', { name: 'Nope' })).code === 'READ_ONLY_MODE');
 
     // ---- 承認モードは人だけ
-    const dmThread = (at, botId, threadId = 'p_dm') => at.service.createSession({ botId, channel: { id: `c_dm_${botId}`, kind: 'dm', name: '', cwd: null }, threadId, kind: 'thread' });
+    const dmThread = (at, botId, threadId = 'p_dm') => at.service.createSession({ botId, channel: { id: `dm_${botId}`, kind: 'dm', name: '', cwd: null }, threadId, kind: 'thread' });
     const sess = await dmThread(f, owl);
     t.ok('DM のスレッドの会話ができ、sidecar に bot の印が付く', sessions[sess.sessionId].bot.botId === owl && sessions[sess.sessionId].bot.kind === 'thread'
       && sessions[sess.sessionId].bot.threadId === 'p_dm' && sessions[sess.sessionId].bot.snapshotDue === true);
@@ -313,7 +315,7 @@ export default async function (t) {
     const reset = await call(human, 'bots.update', { botId: owl, icon: '', iconImage: null });
     t.ok('既存の更新操作で未設定へ戻せる', reset.ok && reset.result.icon === '' && !reset.result.iconImage);
     await call(human, 'bots.update', { botId: owl, icon: '🦉' });
-    t.ok('名前を変えると DM のチャンネルの表示名も揃える', calls.update.some((u) => u.channelId === `c_dm_${owl}` && u.name === 'NightOwl'));
+    t.ok('名前を変えると DM のチャンネルの表示名も揃える', calls.update.some((u) => u.channelId === `dm_${owl}` && u.name === 'NightOwl'));
     t.ok('モデル・エフォートの変更が今ある会話に反映される', sessions[sess.sessionId].model === 'm-x' && sessions[sess.sessionId].effort === 'high');
     t.ok('ほかの bot の名前への変更は BOT_NAME_TAKEN', (await call(asking, 'bots.update', { botId: owl, name: 'fox' })).code === 'BOT_NAME_TAKEN');
     t.ok('何も変えない update は何も書かない（承認も要らない）', (await call(asking, 'bots.update', { botId: owl, name: 'NightOwl' })).ok && approvals.length === before);
@@ -353,7 +355,7 @@ export default async function (t) {
     t.ok('チャンネルの cwd が bot のフォルダーの外なら、bot の先頭のフォルダー', outside.cwd === folderA, outside.cwd);
 
     // ---- 一覧: 状態（bot 専用の使用量は出さない）
-    const g = fake(path.join(dir, 'g'));
+    const g = await fake(path.join(dir, 'g'));
     await g.service.start();
     const gBot = (await g.call(human, 'bots.create', { name: 'Metered', backend: 'claude' })).result;
     const gSess = await dmThread(g, gBot.id);
@@ -368,7 +370,7 @@ export default async function (t) {
     t.ok('無い bot の get は BOT_NOT_FOUND', (await g.call(human, 'bots.get', { botId: 'b_nope' })).code === 'BOT_NOT_FOUND');
 
     // ---- DM のチャンネルを作れない間（S1 より前）も bot は作れ、後から作る
-    const early = fake(path.join(dir, 'early'), { dmFails: true });
+    const early = await fake(path.join(dir, 'early'), { dmFails: true });
     await early.service.start();
     const e1 = await early.call(human, 'bots.create', { name: 'Early', backend: 'claude' });
     t.ok('チャンネルの口が使えなくても bot は作れる（dmChannelId は空）', e1.ok && e1.result.dmChannelId === '');
@@ -379,7 +381,7 @@ export default async function (t) {
     t.ok('AI の削除は承認（まだ消えない）', delAsk.pending === true && (await f.service.get({ botId: owl })) !== null && approvals.length === dp + 1);
     t.ok('承認カードに消す bot が出る', approvals.at(-1).change.rows[0].before.includes('Owl') && approvals.at(-1).change.rows[0].after === null);
     const del = await call(human, 'bots.delete', { botId: owl });
-    t.ok('人が消すと消え、DM のチャンネルは archive', del.ok && (await f.service.get({ botId: owl })) === null && calls.archive.some((a) => a.channelId === `c_dm_${owl}` && a.on === true));
+    t.ok('人が消すと消え、DM のチャンネルは archive', del.ok && (await f.service.get({ botId: owl })) === null && f.places.of(null).get('channel', `dm_${owl}`).data.archivedAt > 0);
     t.ok('会話は消さず、bot の印だけ外す（Chats の一覧に戻る）', sessions[sess.sessionId] !== undefined && sessions[sess.sessionId].bot === null && sessions[thread.sessionId].bot === null);
     t.ok('botsChanged（removed）が出る', calls.events.some((e) => e.type === 'botsChanged' && e.removed === owl));
     t.ok('もう一度は BOT_NOT_FOUND', (await call(human, 'bots.delete', { botId: owl })).code === 'BOT_NOT_FOUND');

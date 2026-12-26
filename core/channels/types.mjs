@@ -3,13 +3,14 @@
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
 // 置き場（<data> = AGENT_HOST_DATA）:
-//   <data>/channels/index.json        チャンネル・DM の定義と既読
+//   正本の置き場（core/place/index.mjs）   チャンネル・DM の定義とスレッドの状態の組、bot・ルーティンの定義
+//   <data>/channels/host.json         オーナーの既読と、最後の投稿の時刻
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
 //   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
-//   <data>/bots.json                  bot の定義
+//   <data>/bots.host.json             組み込みの bot と、bot のこのホストだけの物（顔の画像・消している途中の印）
 //   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
-//   <data>/routines.json              ルーティン
+//   <data>/routines.host.json         ルーティンの最後の実行と、予定の数え始め
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
 import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INNER_TAG, ROUTINE_PAYLOAD_TAG, splitLeadingNotes } from '../system-messages.mjs';
@@ -23,15 +24,16 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
 /** @typedef {{
  *   id: string, kind: 'channel'|'dm'|'direct', name: string,       // dm は名前 = bot の名前（表示用。正本は bot）
  *   home?: true,                                         // 一時チャット（今の Chats の会話の置き場。1 つだけ。名前は home・画面では「一時チャット」。改名・アーカイブはできない）
- *   purpose: string, cwd: string|null,                    // 既定の作業フォルダー
+ *   purpose: string,
  *   members: string[],                                    // botId の並び（あなたは常に居る）
  *   memo: string,                                         // 「ここでの決まり」
  *   notify?: boolean,                                     // 完了・失敗・@ の通知を出すか。無い・true = 出す。false = 出さない（承認・質問の待ちと未読の印は残す）
  *   botId?: string,                                       // dm のときだけ
- *   workspaceId?: string,                                 // 持ち主のワークスペース（無ければ個人）。dm は bot の持ち主に従い（既存の dm には書かれていない）、一時チャットは常に個人。古い版も欄を残す（{...c, ...patch} で書き戻す）ので DATA_SCHEMA は上げない
- *   people?: ChannelPerson[],                             // 招いた人（Plus の uid。第 2 段 A3）。無い = [ホストのオーナー]（channelPeople）。workspaceId と同じく古い版も欄を残す
+ *   workspaceId?: string,                                 // 持ち主のワークスペース（無ければ個人）。どの置き場にあるかで決まる
+ *   people?: ChannelPerson[],                             // 入っている人（Plus の uid）。組織の物には、ホストのオーナーも含めて必ず全員を書く。個人の物には無い（channelPeople がオーナーを返す）
  *   createdBy?: string,                                   // 作った人の uid（無い = ホストのオーナー）
- *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
+ *   threadStatuses?: object[],                            // スレッドの状態の組（web/channels/thread-statuses.mjs。正本の statuses）。一時チャット・人どうしの DM には無い
+ *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */   // lastPostAt は、このホストの投稿の時刻
 /** @typedef {{ uid: string, addedBy: string|null, addedAt: number, notify?: PersonNotify }} ChannelPerson   // addedBy: 招いた人の uid（null = ホストのオーナー・分からない）。notify は通知の 3 段（第 2 段 A4。無い = personNotify の既定） */
 /** @typedef {'all'|'mentions'|'off'} PersonNotify   // all = ほかの人・bot の投稿すべて / mentions = @（本人・everyone・here）と、書いたスレッドへの返信だけ / off = 受け取らない */
 
@@ -124,6 +126,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memory.backend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
  *   memory: { autoLearn: boolean, paused: boolean, at: string, backend: string, since: number },   // 記憶の自動整理（bot ごと。以前は全体の memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。既定は止めたまま。at = HH:MM（既定 02:00）、backend = 整理に使うエージェント（空なら会話の既定）、since = 入れた時刻（ms。これより前の発言は読まない）
  *   dmChannelId: string,
+ *   usualHostId?: string|null, onMainHost?: boolean, ownRun?: boolean,   // メインのホスト・このホストがメインか・このホスト専用の動かし方か。組み込みの bot には無い
  *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない
  *   createdAt: number, updatedAt: number }} Bot */
 
@@ -154,10 +157,12 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   by: Author,                                           // 今の本文を書いた者
  *   tier?: 'always'|'workspace'|'archive',                // 段（core/memory/store.mjs。無いものは未振り分けで、従来どおり渡る）。markdown のキーは tier
  *   workspace?: string,                                   // 作業場所（git の本体。スラッシュ形・末尾なし・500 字まで）。markdown のキーは ws
+ *   hostId?: string,                                      // 覚えたホストの hostId（markdown のキーは h。無いものはこのホストと同じに扱う）
  *   origBy?: Author }} MemoryEntry */                    // 書き手が替わる直し（人の行を AI が直すなど）のとき、元の書き手（最初の者）
 
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
+ *   hostId: string,                                       // 動かすホスト。armedAt・last はこのホストにだけある
  *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
  *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。web/channels/routine-schedule.mjs の zoneOf）
  *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く
@@ -273,7 +278,7 @@ export function normalizePeople(value, { max = 50 } = {}) {
 }
 /**
  * チャンネルに入っている人。欄が無い（今までのチャンネル）・空なら [ホストのオーナー]。ownerUid が分からない（Plus でない）ときは
- * オーナーを uid: null で返す。欄に並ぶ人にオーナーが居なくても、オーナーは常に入っているものとして頭に足す
+ * オーナーを uid: null で返す。個人の物は、並びにオーナーが居なくても頭に足す。組織の物は並びが全員なので足さない（ほかのホストのオーナーが作った、自分の入っていないチャンネルがある）
  * @returns {{ uid: string|null, addedBy: string|null, addedAt: number }[]}
  */
 export function channelPeople(channel, ownerUid = null) {
@@ -281,7 +286,9 @@ export function channelPeople(channel, ownerUid = null) {
     .filter((p) => typeof p?.uid === 'string' && p.uid)
     .map((p) => ({ uid: p.uid, addedBy: p.addedBy ?? null, addedAt: Number.isFinite(p.addedAt) ? p.addedAt : 0 }));
   if (channel?.kind === 'direct') return listed;
-  const owner = listed.find((p) => ownerUid && p.uid === ownerUid) ?? { uid: ownerUid ?? null, addedBy: null, addedAt: channel?.createdAt ?? 0 };
+  const found = listed.find((p) => ownerUid && p.uid === ownerUid);
+  if (!found && ownerUid && channel?.workspaceId && listed.length) return listed;
+  const owner = found ?? { uid: ownerUid ?? null, addedBy: null, addedAt: channel?.createdAt ?? 0 };
   return [owner, ...listed.filter((p) => p !== owner)];
 }
 /** チャンネルを作った人の uid（無ければホストのオーナー = ownerUid。分からなければ null） */
@@ -303,7 +310,7 @@ export function canRemovePeople(channel, { uid = null, ownerUid = null, role = n
 }
 /**
  * 人の並びを uid の並びで置き換える（channels.update の people）。今居る人は欄（addedBy・addedAt・notify）をそのまま残し、
- * 新しい人は by（足した人。null = オーナー）と at で足す。ホストのオーナーは並びに書かない（channelPeople が頭に足す）
+ * 新しい人は by（足した人。null = オーナー）と at で足す。ホストのオーナーはここでは扱わない（今の欄を呼び出し側が残す）
  */
 export function mergePeople(current, uids, { by = null, at, ownerUid = null } = {}) {
   const had = new Map((Array.isArray(current) ? current : []).filter((p) => typeof p?.uid === 'string' && p.uid).map((p) => [p.uid, p]));

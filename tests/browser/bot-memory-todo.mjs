@@ -11,6 +11,7 @@ import { createBotService } from '../../core/bots/service.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
+import { seedPlaces } from '../lib/test-places.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-bot-memory-todo-'));
@@ -35,9 +36,11 @@ async function until(read, label) {
 try {
   const now = Date.parse('2026-12-03T12:08:00+09:00');
   await setClock(now);
-  const bots = createBotService({ dataDir });
-  await bots.start();
-  const { id: botId } = await bots.create({ name: botName, backend: 'fake' });
+  const { id: botId } = await seedPlaces(dataDir, async ({ places, hostId }) => {
+    const bots = createBotService({ dataDir, places, hostId });
+    await bots.start();
+    return bots.create({ name: botName, backend: 'fake' });
+  });
   // 会話の情報が無く、bot の一覧に保存された予約をサーバーの起動前に用意する。
   const data = openData(dataDir);
   try {

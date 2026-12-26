@@ -1,6 +1,6 @@
 // 既読の入口。「未読か」の元は、指す先の既読の位置だけにする（通知の行・脇の印・チャットの一覧が、それぞれの決め方を持たない）:
 //   会話           … 会話の readAt（completedAt > readAt が未読。core/store.mjs の markRead・web/unread.mjs の isUnreadCompletion）
-//   投稿一覧・スレッド … チャンネルの既読（core/channels/service.mjs の readPosition・markRead。オーナーは index.json の reads と
+//   投稿一覧・スレッド … チャンネルの既読（core/channels/service.mjs の readPosition・markRead。オーナーは host.json の reads と
 //                     channel_threads.read_at、ほかの人は reads-by.mjs）。脇の印は list の unread・threadIndex の unread
 //   通知の行        … 指す先（会話・投稿一覧・スレッド）がある行は、その先の既読の位置が行の時刻（at）に届いていれば既読。行の readAt はその写し。
 //                     指す先の無い行（同期・端末のあなた待ちなど）と、あなた待ち・メンションのように先の未読の印に出ない行だけが、自分の readAt を持つ

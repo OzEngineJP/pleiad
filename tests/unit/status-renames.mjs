@@ -1,11 +1,10 @@
 // 状態グループの改名の記録（core/store.mjs の status-renames.json）。複数のホストの画面が、届かなかったホストの旧名を直すのに使う。
-// 古い版は statuses.json の最上位のキーを全部「状態の名前」として読むので、記録は別のファイルに置く（statuses.json は触らない）
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 export const name = 'status-renames';
-export const title = '状態グループの改名の記録: 人の操作だけ・90 日と 200 件で落とす・statuses.json（古い版が読む）に混ざらない';
+export const title = '状態グループの改名の記録: 人の操作だけ・90 日と 200 件で落とす';
 
 const DAY = 24 * 60 * 60 * 1000;
 let instance = 0;
@@ -55,13 +54,7 @@ export default async function (t) {
       scopedA.some((r) => r.to === 'A新') && !scopedA.some((r) => r.to === 'B新') && !scopedPersonal.some((r) => r.to === 'A新' || r.to === 'B新'),
       JSON.stringify({ scopedA, scopedPersonal }));
 
-    // 古い版との互換: statuses.json には何も足さない（最上位のキーが全部グループ名として読まれるため）
-    const names = await fs.readdir(dir);
-    t.ok('記録は status-renames.json に置く', names.includes('status-renames.json'), names.join());
-    const statusesRaw = await fs.readFile(path.join(dir, 'statuses.json'), 'utf8').catch(() => null);
-    t.ok('statuses.json に renames を足さない（古い版が空のグループとして読まない）',
-      statusesRaw === null || !Object.hasOwn(JSON.parse(statusesRaw), 'renames'), String(statusesRaw));
-    t.ok('古い版が読む一覧にも出ない', !Object.hasOwn(await store.getStatusEntries(), 'renames'));
+    t.ok('記録は status-renames.json に置く', (await fs.readdir(dir)).includes('status-renames.json'));
 
     // 保持: 90 日を過ぎたものは読むときに出ない・書くときに落ちる
     await store.recordStatusRename({ from: '古い', to: '古い2', at: iso(now - 91 * DAY), now });

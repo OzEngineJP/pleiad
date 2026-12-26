@@ -1,6 +1,8 @@
 // bot の定義（S2）の操作（`bots.*`）。操作の一覧の正本。id・危険度・口・引数と返りの形の契約は docs/specs/host.md。
 // handler は `ctx.bots`（core/bots-host.mjs の BotHost.opsDeps → core/bots/service.mjs）を呼ぶ。直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //
+// どの操作も、呼ばれたホストから見た bot を返し、そのホストの動かし方を変える。ほかのホストの動かし方は、そのホストに対して呼ぶ。
+//
 // 危険度（human-only は承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリングの 5 つだけ）:
 //   bots.list / get      read
 //   bots.create          write。agent（AI）が作るときは riskOf で guarded（承認カード。作られる承認モードの行つき。backend の既定が弱くなければ loosens）
@@ -9,21 +11,25 @@
 //                        名前・アイコン・人の人格の変更・モデル・エフォート・狭める向きは write
 //   bots.setMode         human-only。承認モード。AI には存在しないのと同じに見える
 //   bots.setAccount      human-only。bot の接続先（アカウント・互換の接続先）。bots.update では変えられない。AI には存在しないのと同じに見える
+//   bots.setHost         human-only。このホストでの動かし方（専用にする・メインのホストと同じに戻す・メインのホストにする）。承認モードと接続先が替わるため
 //   bots.delete          guarded（消す操作）。bot の会話は残り（Chats の一覧に戻る）、DM のチャンネルは archive
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { BotStoreError } from '../bots/store.mjs';
+import { ItemError } from '../../relay/items/contract.mjs';
 
 const D = (id, key) => `agent:ops.bots.${id}.${key}`;
 
 /** BotStoreError を OpError にする（保存の側の失敗の code を、辞書にある code に写す）。ほかの例外はそのまま投げる */
 function asOpError(ctx, err) {
+  if (err instanceof ItemError && err.code === 'OFFLINE') return new OpError('OFFLINE', agentT(ctx.locale, 'ops.errors.PLACE_OFFLINE'));
   if (!(err instanceof BotStoreError)) return err;
   if (err.code === 'CANNOT_DELETE') return new OpError('CANNOT_DELETE', err.message);
   if (err.code === 'BOT_NOT_FOUND') return new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: err.id ?? '' }));
   if (err.code === 'CHANNEL_NOT_FOUND') return new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id: err.id ?? '' }));
   if (err.code === 'BOT_NAME_TAKEN') return new OpError('BOT_NAME_TAKEN', agentT(ctx.locale, 'ops.errors.BOT_NAME_TAKEN', { name: err.name ?? '' }));
+  if (err.code === 'BOT_FOLLOWS_MAIN') return new OpError('BOT_FOLLOWS_MAIN', agentT(ctx.locale, 'ops.errors.BOT_FOLLOWS_MAIN'));
   if (err.code === 'STALE_SETTINGS') return new OpError('STALE_SETTINGS', agentT(ctx.locale, 'server:routing.settings.stale'));
   return new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: err.detail ?? err.message }));
 }
@@ -45,6 +51,9 @@ const botShape = {
   createdAt: z.number(), updatedAt: z.number(),
   plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」）
   deletionPending: z.boolean().optional(),
+  usualHostId: z.string().nullable().optional(),   // メインのホスト（組み込みの bot には無い。下の 2 つも同じ）
+  onMainHost: z.boolean().optional(),              // このホストがメインか
+  ownRun: z.boolean().optional(),                  // このホスト専用の動かし方か。どちらも false なら、メインのホストと同じ
   workspaceId: z.string().optional(),   // 作ったワークスペース（組織・共有された所の tenant の id。個人は無し）
 };
 const botRow = z.object({
@@ -52,6 +61,8 @@ const botRow = z.object({
   state: z.enum(['idle', 'working', 'waiting']),
   // 脇の Bots の行の状態（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
   rowState: z.enum(['idle', 'working', 'waiting']).optional(),
+  // bots.get だけ。この bot の設定のあるホストと、メインのホスト・このホスト。main と own のどちらでもないホストは、メインのホストと同じ
+  hosts: z.array(z.object({ hostId: z.string(), main: z.boolean(), own: z.boolean() })).optional(),
   deletion: z.object({ conversations: z.number(), routines: z.number(), blockedReason: z.string().nullable() }).optional(),
 });
 
@@ -244,6 +255,24 @@ export const botOps = [
     surfaces: { ui: true, mcp: false, cli: false },
     handler: guarded(async (ctx, { botId, mode }) => {
       const bot = await ctx.bots.setMode({ botId, mode }, { kind: 'human' });
+      return (await ctx.bots.overview({ botId: bot.id }))[0];
+    }),
+  }),
+
+  // このホストでの動かし方。own: true は専用（初めてなら今のメインの写しから。前に専用だったなら、その時の物）、false はメインのホストと同じ。main: true でこのホストをメインにする
+  defineOp({
+    whenStopped: 'wake',
+    id: 'bots.setHost',
+    summary: 'agent:ops.bots.setHost.summary',
+    risk: 'human-only',
+    input: z.object({
+      botId: z.string().min(1).max(100).describe(D('setHost', 'botId')),
+      own: z.boolean().optional().describe(D('setHost', 'own')),
+      main: z.literal(true).optional().describe(D('setHost', 'main')),
+    }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: guarded(async (ctx, args) => {
+      const bot = await ctx.bots.setHost(args);
       return (await ctx.bots.overview({ botId: bot.id }))[0];
     }),
   }),

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { createSlotLimits } from '../../core/slot-limits.mjs';
@@ -29,7 +30,7 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
   let memory = null;
   try {
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
-    channels = createChannelService({ dir: path.join(dir, 'channels') });
+    channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
     memory = createMemoryService({ dataDir: dir, channels });
     await memory.start();

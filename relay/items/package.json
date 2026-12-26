@@ -1,0 +1,15 @@
+{
+  "name": "@pleiad/items",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./contract.mjs": "./contract.mjs",
+    "./conformance.mjs": "./conformance.mjs"
+  },
+  "files": [
+    "contract.mjs",
+    "conformance.mjs"
+  ]
+}

@@ -6,7 +6,10 @@ import { createRelay } from '../../relay/server.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { createRemoteAgentService } from '../../core/remote/agent-service.mjs';
 import { route } from '../../core/delegation-routing.mjs';
+import { createBotStore, normalizeBot } from '../../core/bots/store.mjs';
+import { createRoutineStore, normalizeRoutine } from '../../core/routines/store.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { seedPlaces } from '../lib/test-places.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'managed-host';
@@ -20,13 +23,11 @@ export default async function (t) {
   const device = createRemoteDevice({ dir: path.join(dir, 'device'), app: 'test', name: 'cloud-test' });
   const cloudDir = path.join(dir, 'cloud');
   await fs.mkdir(cloudDir);
-  await fs.writeFile(path.join(cloudDir, 'bots.json'), JSON.stringify({
-    version: 1, bots: [{ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }],
-  }));
-  await fs.writeFile(path.join(cloudDir, 'routines.json'), JSON.stringify({
-    version: 1, routines: [{ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
-      prompt: 'echo:unexpected', trigger: { kind: 'daily', at: '09:00' }, paused: true }],
-  }));
+  await seedPlaces(cloudDir, async ({ places, hostId }) => {
+    await createBotStore({ dataDir: cloudDir, places, hostId }).put(normalizeBot({ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }));
+    await createRoutineStore({ dataDir: cloudDir, places, hostId }).put(normalizeRoutine({ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
+      prompt: 'echo:unexpected', trigger: { kind: 'daily', at: '09:00' }, paused: true }), null);
+  });
   const pc = await startServer({ dataDir: path.join(dir, 'pc'), env: { PLEIAD_BACKENDS: 'fake' } });
   const cloud = await startServer({
     dataDir: cloudDir,
