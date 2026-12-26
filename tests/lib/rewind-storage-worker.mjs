@@ -364,16 +364,12 @@ const unblockIndex = async () => { await fs.rm(convDir, { force: true }); await 
     "記録を切ってから印を置くまでの間に読む": async () => {
       const native = claudeLike();
       const { backend, id, users } = await start(native);
-      const mkdir = fs.mkdir;
-      let reading;
-      fs.mkdir = async (...args) => {
-        fs.mkdir = mkdir;
-        reading = backend.getMessages(id);
-        await new Promise(resolve => setImmediate(resolve));   // 待たされない読みなら、ここまでに終わる
-        return mkdir(...args);
-      };
-      try { await backend.rewind(id, { beforeMessageId: users[1] }); } finally { fs.mkdir = mkdir; }
-      assert.ok(reading, "巻き戻しの保存の途中で読んだ");
+      let done = false;
+      const rewinding = backend.rewind(id, { beforeMessageId: users[1] }).finally(() => { done = true; });
+      while (!done && (await conversation(id)).messages.length > 2) await new Promise(resolve => setImmediate(resolve));
+      assert.equal((await store.get(id)).rewind, undefined, "記録は切れていて、保留の印はまだ無い");
+      const reading = backend.getMessages(id);
+      await rewinding;
       assert.equal((await reading).length, 2);
       return { backend, id };
     },
