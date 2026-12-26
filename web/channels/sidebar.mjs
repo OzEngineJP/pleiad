@@ -7,7 +7,7 @@
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
-import { hostAccessLost } from '../host-connection.mjs';
+import { HOST_READY, hostAccessLost } from '../host-connection.mjs';
 import { replyIcon, gearIcon, trashIcon } from '../icons.mjs';
 import { personFace } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
@@ -665,6 +665,12 @@ export function createSidebar(host, getTabs) {
       { defaultHost: host.defaultHost?.() ?? ownHostIdOrNull(), blockedHost: (id) => Boolean(host.blockedHost?.(id)) }, 'channel').hostId;
     S.createHost = currentWorkspaceId() || (deferredEnablement && wanted === host.defaultHost?.()) || S.hosts.some(h => h.id === wanted && h.askable !== false)
       ? wanted : ownHostIdOrNull();
+    // 保存先のチャンネルはホストに属さず、人はホストを選ばない。個人では、決めた先がつながっていなければ
+    // つながっているホストに頼む（止まっているクラウドは、ほかに無い時だけ起こす）
+    if (!currentWorkspaceId() && host.items?.current()) {
+      const ready = channelHosts(host, 'create').filter(h => h.askable && h.state === HOST_READY);
+      if (ready.length && !ready.some(h => h.id === S.createHost)) S.createHost = ready[0].id;
+    }
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
