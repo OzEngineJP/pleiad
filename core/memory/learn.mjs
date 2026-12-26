@@ -731,13 +731,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (full()) break;
     }
     if (!full()) {
-      let channelIndex = channelList;
-      if (!channelIndex) {
-        if (channels.dir) {
-          try { channelIndex = JSON.parse(await fs.readFile(path.join(channels.dir, 'index.json'), 'utf8')).channels; }
-          catch (e) { if (e.code !== 'ENOENT') throw e; channelIndex = []; }
-        } else channelIndex = await channels.list();
-      }
+      const channelIndex = channelList ?? await channels.list({ metadataOnly: true });
       for (const channel of channelIndex) {
         if (channel.kind === 'direct') continue;
         if (channelScope && !channelScope.has(channel.id)) continue;
@@ -1309,14 +1303,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           let cachedChannels = null;
           const getAllSessions = async () => (allSessions ??= await sessionRows());
           const getSessions = async () => (scope && !scope.sessionIds?.length ? [] : getAllSessions());
-          const getChannels = async () => {
-            if (cachedChannels) return cachedChannels;
-            if (channels.dir) {
-              try { cachedChannels = JSON.parse(await fs.readFile(path.join(channels.dir, 'index.json'), 'utf8')).channels; }
-              catch (e) { if (e.code !== 'ENOENT') throw e; cachedChannels = []; }
-            } else cachedChannels = await channels.list();
-            return cachedChannels;
-          };
+          const getChannels = async () => (cachedChannels ??= await channels.list({ metadataOnly: true }));
           const waits = state.status.groupLimits ??= {};
           for (const key of Object.keys(waits)) if (!resolved.groups.has(key)) delete waits[key];
           const active = [...resolved.groups.values()].map(g => ({

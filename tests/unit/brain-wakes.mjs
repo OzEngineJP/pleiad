@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createWakes, WakeError, WAKE_PENDING_MAX, WAKE_TICK_MS } from '../../core/brain/wakes.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
@@ -23,7 +24,7 @@ export default async function (t) {
   // DM だけの bot（入っているチャンネルが無い = 家のチャンネルが無い）
   const loner = { id: 'b_loner', name: 'ポラ', icon: '🐧', persona: '', backend: 'fake', model: '', pulse: normalizePulse(null) };
   const bots = { list: async () => [bot, loner], get: async ({ botId }) => [bot, loner].find((b) => b.id === botId) ?? null };
-  const channels = createChannelService({ dir: path.join(dir, 'channels'), now, listBots: bots.list });
+  const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), now, listBots: bots.list });
   await channels.start();
   const brain = createBrainStore({ dataDir: dir, now });
   const calls = [];

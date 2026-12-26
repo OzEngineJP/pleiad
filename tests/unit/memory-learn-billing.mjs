@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openData } from '../../core/data-schema.mjs';
@@ -79,7 +80,7 @@ export default async function (t) {
       { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
     ];
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
     await memory.start();
@@ -625,7 +626,7 @@ async function pleiadAgentManagedFailures(t) {
       get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
       list: async () => rows.map((b) => structuredClone(b)),
     };
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
     await memory.start();
@@ -726,7 +727,7 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null, now, de
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
     list: async () => (signal?.aborted ? [] : rows.map((b) => structuredClone(b))),
   };
-  const channels = createChannelService({ dir: path.join(dir, 'channels'), ...(now ? { now } : {}) });
+  const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels'), ...(now ? { now } : {}) });
   await channels.start();
   const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
   await memory.start();
