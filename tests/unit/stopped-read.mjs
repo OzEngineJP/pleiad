@@ -81,8 +81,8 @@ async function withStoppedReadWorld(check) {
     await bot('dove', as(DAN, ORG_B), { name: 'Dove' });                        // 組織 B の bot（メンバーの Dan が作った）
     alias((await bots.ensurePlain()).id, 'b_plain');                            // 組み込みの bot（全員に）
     const channel = async (label, ctx, input) => { const c = await call('channels.create', ctx, input); alias(c.id, `c_${label}`); return c; };
-    await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（people の欄なし）
-    await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（people = Alice）
+    await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（参加者はオーナー）
+    await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（参加者はオーナーと Alice）
     // 招待時刻（addedAt）は op が Date.now() を直接読む。招待ごとに一度だけ進め、処理中は固定する。
     const invite = async (ctx, channelId, people) => {
       const realNow = Date.now;
@@ -195,12 +195,12 @@ export default async function (t) {
 
     const peopleOf = (readerId, label) => byReader[readerId].people[realId.get(label)];
     const sharedPeople = peopleOf('alice@org_a', 'c_shared');
-    assert.deepEqual(sharedPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [ALICE, ALICE], [BOB, ALICE]]);
+    assert.deepEqual(sharedPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, ALICE], [ALICE, ALICE], [BOB, ALICE]]);
     assert.deepEqual(sharedPeople.candidates.map(({ uid }) => uid), [CARL]);
     assert.equal(sharedPeople.canRemove, true);
     assert.equal(sharedPeople.viewerUid, ALICE);
     const betaPeople = peopleOf('bob@org_a', 'c_beta');
-    assert.deepEqual(betaPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [BOB, OWNER]]);
+    assert.deepEqual(betaPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, OWNER], [BOB, OWNER]]);
     assert.deepEqual(betaPeople.candidates.map(({ uid }) => uid), [ALICE, CARL]);
     assert.equal(betaPeople.canRemove, false);
     const directPeople = peopleOf('alice@org_a', 'c_direct_alice_bob');
@@ -209,7 +209,7 @@ export default async function (t) {
       canRemove: directPeople.canRemove, ownerUid: directPeople.ownerUid, viewerUid: directPeople.viewerUid,
     }, { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null });
     const hubPeople = peopleOf('dan@org_b', 'c_hub');
-    assert.deepEqual(hubPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [DAN, OWNER]]);
+    assert.deepEqual(hubPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, OWNER], [DAN, OWNER]]);
     assert.deepEqual(hubPeople.candidates, []);
     for (const [readerId, label] of [
       ['carl@org_a', 'c_general'], ['bob@org_a', 'c_alpha'], ['bob@org_a', 'c_dm_fox'],
