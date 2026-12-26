@@ -126,7 +126,12 @@ export class ItemError extends Error {
  * @property {number} [archivedAt]
  */
 /** id は見出しの名前（同じ名前は 1 つになる）。改名は、消すのと足すのを 1 回で書く @typedef {{ icon: string, order: number }} HeadingData */
-/** bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object }} BotRun */
+/**
+ * bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす。
+ * accounts は、使うアカウントの番号 → 持ち主の目印（組織とメールから作った SHA-256 の 16 進）。番号はホストごとに違うので、別のホストは、
+ * 目印の同じ自分のアカウントへ読み替える。bot はチームの全員が読めるので、メールや組織の名前そのものは断る。
+ * @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object, accounts?: Record<string, string> }} BotRun
+ */
 /**
  * @typedef {object} BotData
  * @property {string} name
@@ -174,7 +179,8 @@ const isIds = v => Array.isArray(v) && v.every(isId);
 const optional = check => v => v === undefined || check(v);
 const nullable = check => v => v === null || check(v);
 const oneOf = (...values) => v => values.includes(v);
-const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing);
+const isAccounts = v => isObject(v) && Object.entries(v).every(([id, owner]) => isId(id) && isString(owner) && /^[0-9a-f]{64}$/.test(owner));
+const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing) && optional(isAccounts)(v.accounts);
 const isPerson = v => isObject(v) && isId(v.uid) && nullable(isId)(v.addedBy) && isTime(v.addedAt) && optional(oneOf('all', 'mentions', 'off'))(v.notify);
 const isPeople = v => Array.isArray(v) && v.every(isPerson) && new Set(v.map(p => p.uid)).size === v.length;
 const isFolder = v => isObject(v) && isString(v.path) && v.path.length > 0 && oneOf('ro', 'rw')(v.access);

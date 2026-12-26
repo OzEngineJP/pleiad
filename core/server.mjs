@@ -1649,17 +1649,17 @@ async function requireWorkspaceHost(workspaceId) {
 }
 /**
  * 組織のチャンネル・DM のスレッドを始めてよいホストか。組織に共有していても、持ち主が同意していない PC は
- * ほかの人の接続を断る（題だけ見えて開けないスレッドになる）ので始めない。普通のメンバーの PC は、持ち主が入っている所だけ
- * （中身がその PC に残る。relay/items/contract.mjs の isTeamHost）
+ * ほかの人の接続を断る（題だけ見えて開けないスレッドになる）ので始めない。普通のメンバーのホスト（PC・クラウド）は、
+ * 持ち主が入っている所だけ（持ち主がそのホストの中身を読める。relay/items/contract.mjs の isTeamHost）
  */
 async function requireThreadHost(workspaceId, channel) {
   if (!workspaceId) return;
   if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
   await requireWorkspaceHost(workspaceId);
-  const uid = hostOwnerUid();
+  const uid = hostOwnerUid() ?? cloudRuntime.uid;   // クラウドには人のサインインが無い
   if (channel.kind === 'dm' ? channelCreatedBy(channel, uid) === uid : channelPeople(channel, uid).some(p => p.uid === uid)) return;
-  const role = sharedHostCloud ? null : await orgRoles.roleOf(workspaceId, uid);
-  if (!isTeamHost({ shared: true, cloud: sharedHostCloud, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
+  const role = await orgRoles.roleOf(workspaceId, uid);
+  if (!isTeamHost({ shared: true, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,

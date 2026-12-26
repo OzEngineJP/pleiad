@@ -244,6 +244,9 @@ export function checkContract(t) {
   t.ok('どの種類も、見本の中身が通る', Object.keys(SAMPLES).every(kind => !refused(change(kind, idOf(kind, 'x'), 0))));
   t.ok('知らない種類と、形の違う中身は断る', refused({ kind: 'later', id: 'x', base: 0, data: {} }) && refused({ kind: 'bot', id: 'x', base: 0 }) && refused(change('bot', 'x', 0, { name: 1 }))
     && refused(change('bot', '', 0)) && refused(change('bot', 'x', -1)) && refused(change('bot_host', 'x', 0)) && refused(change(CLOSED, 'x', 0)));
+  const withOwner = owner => [change('bot', 'x', 0, { run: { ...RUN, accounts: { 'acct-1': owner } } }), change('bot_host', idOf('bot_host'), 0, { run: { ...RUN, accounts: { 'acct-1': owner } } })];
+  t.ok('アカウントの持ち主は、要約値の目印でだけ書ける。メールと組織の名前は断る', withOwner('0a'.repeat(32)).every(item => !refused(item))
+    && ['user@example.com', 'Example Inc.', '', null].every(owner => withOwner(owner).every(item => refused(item))));
   t.ok('1 件の大きさの上限を超えたら断る', refused(change('bot', 'x', 0, { persona: 'x'.repeat(LIMITS.itemBytes) })));
   t.ok('1 回に同じ物を 2 つは書けない', refused([change('heading', 'x', 0), change('heading', 'x', 0)]));
   t.ok('断りの文に、中身と id を入れない', (() => {

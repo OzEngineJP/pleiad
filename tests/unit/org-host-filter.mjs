@@ -141,8 +141,8 @@ export default async function (t) {
     const personal = threadHosts(at(null), room, 'direct');
     t.ok('個人では今までどおり全部から選べる', ids(personal) === 'pc-own,direct' && personal.id === 'direct' && threadHosts(at(null), room).id === 'pc-own', personal);
     const owned = (id, kind, ownerUid, ownerRole) => row(id, kind, true, { workspaces: [{ tenantId: 'org-1', shared: true, ownerUid, ownerRole }] });
-    const roles = threadHosts(desk({}, [owned('cloud', 'cloud', 'other', 'member'), owned('pc-admin', 'pc', 'other', 'admin'), owned('pc-mate', 'pc', 'mate', 'member'), owned('pc-other', 'pc', 'other', 'member')]), room);
-    t.ok('普通のメンバーの PC は、持ち主が入っているチャンネルでだけ選べる。管理者の PC とクラウドはいつでも選べる', ids(roles) === 'cloud,pc-admin,pc-mate', roles);
+    const roles = threadHosts(desk({}, [owned('cloud-other', 'cloud', 'other', 'member'), owned('cloud-admin', 'cloud', 'other', 'owner'), owned('pc-admin', 'pc', 'other', 'admin'), owned('pc-mate', 'pc', 'mate', 'member'), owned('pc-other', 'pc', 'other', 'member')]), room);
+    t.ok('普通のメンバーの PC・クラウドは、持ち主が入っているチャンネルでだけ選べる。所有者・管理者の物はいつでも選べる', ids(roles) === 'cloud-admin,pc-admin,pc-mate', roles);
   }
   // ---- defaultMainHost
   {
