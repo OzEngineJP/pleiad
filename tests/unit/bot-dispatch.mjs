@@ -1912,7 +1912,9 @@ export default async function (t) {
         await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[2] });   // 始めている間に 2 通目: 途中送信できず pending のまま
         t.ok('F-1: 前提: 1 通目が始まる前に 2 通目は pending（まだ配れない）', calls.length === 1 && (await w.d.inbox.list({ status: 'pending' })).some((i) => i.postId === 'p_3'));
         reject(new Error('cwd missing'));
-        await tick();
+        // 失敗の後と onFree の後の配りは、呼んだ側が終わりを待てない。途中の受信箱の保存（rename）は、ほかの書き込みと重なると数秒かかる。
+        // 時間で待たずに、次のターンが始まったことを待つ（下の F-2〜F-5 も同じ）
+        await until(() => calls.length === 2, { label: 'F-1: たまっていた出来事の配り直し' });
         t.ok('F-1: 始められなかった後、たまっていた出来事は配り直される（次の @ まで取り残さない）。失敗した 1 通目は結果不明のまま送り直さない', calls.length === 2 && calls[1].prompt.includes('post="p_3"')
           && (await w.d.inbox.list({})).find((i) => i.postId === 'p_2')?.status === 'unknown', JSON.stringify([calls.length, await w.d.inbox.list({})]));
         const notStartedPost = w.posts.find((p) => p.state === 'failed' && p.turn);
@@ -1931,7 +1933,7 @@ export default async function (t) {
         blocked = false;
         w.d.onFree('s1');
         w.d.onFree('s1');
-        await tick();
+        await until(() => w.started.length, { label: 'F-3: 会話が空いた後の配り' });
         t.ok('F-3: 会話が空いた出来事で、取り残されていた出来事が 1 回だけ配られる（二重に配らない）', w.started.length === 1 && w.started[0].args.prompt.includes('post="p_2"'), String(w.started.length));
         await tick();
         t.ok('F-3: 配った後は時間では配り直さない', w.started.length === 1);
@@ -1947,7 +1949,7 @@ export default async function (t) {
         t.ok('F-4: 更新中は見送り、見送ったことが分かる', w.started.length === 0 && w.d.isUpdateDeferred('s1'));
         updating = false;
         w.d.onFree();
-        await tick();
+        await until(() => w.started.length, { label: 'F-4: 更新が終わった後の配り' });
         t.ok('F-4: 更新が終わった出来事で配られる', w.started.length === 1 && !w.d.isUpdateDeferred('s1'), String(w.started.length));
       }
 
@@ -1964,7 +1966,7 @@ export default async function (t) {
           w.posts.push(extra);
           await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: extra });   // 始めている間にたまる
           rejects[round](new Error('cwd missing'));
-          await tick();
+          await until(() => w.started.length === round + 2, { label: `F-5: ${round + 1} 回目の失敗の後の配り直し` });
         }
         t.ok('F-5: 失敗が 5 回続いても、そのたびにたまった出来事が配り直される', w.started.length === 6 && w.started[5].args.prompt.includes('post="p_x4"'), String(w.started.length));
       }
@@ -1997,7 +1999,7 @@ export default async function (t) {
         await tick();
         t.ok('F-2: 戻された後は、解放の出来事（onFree）が来るまで待つ（時間では配り直さない）', calls.length === 1, String(calls.length));
         w.d.onFree('s1');
-        await tick();
+        await until(() => calls.length === 2, { label: 'F-2: 会話が空いた後の配り直し' });
         t.ok('F-2: 配り直しで新しいターンが始まり、同じ出来事を渡す', calls.length === 2 && calls[1].prompt.includes('post="p_2"'), String(calls.length));
         // 終わりが届かなかった記録（次のターンの turnExtras が片付ける）の途中送信（渡った合図待ち）も、delivering のまま固まらず、次のターンで送り直す
         const c = world('confirm');
