@@ -1,5 +1,13 @@
-// Plus のアカウントの表示名（GET /session の user.displayName、PATCH /session/profile）。
+// Plus のアカウントの読み方。個人の契約の見分けと、表示名（GET /session の user.displayName、PATCH /session/profile）。
 // Plus の本文が保存に成功したあと ctx.profileChanged({ displayName }) で知らせてくる値は、ここで検査してから使う。
+
+/** 個人の契約の見分け。grace は読むだけの猶予中、ended は契約が終わった、active は契約中、none は契約なし */
+export function personalPlan(account) {
+  const { personalAccess: access, billing, status } = account ?? {};
+  if (access?.mode === 'read_only') return 'grace';
+  if (access?.mode === 'blocked' && access.reason !== 'never_used') return 'ended';
+  return status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none';
+}
 
 /** 表示名の長さの上限（Plus の PATCH /session/profile と同じ 1〜40 文字。サロゲートペアは 1 文字と数える） */
 export const DISPLAY_NAME_MAX = 40;

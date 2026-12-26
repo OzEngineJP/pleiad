@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { relayModules } from '../../scripts/packaged-relay.mjs';
 import { SERVED_UI_MODULES, publishedWebFile, copiedToStandalone } from '../../core/published-web.mjs';
 import { startServer } from '../lib/server.mjs';
 
@@ -46,6 +47,9 @@ export default async function (t) {
   // 配布物（electron-builder は files の順に評価し、後ろの正の行が前の除外を取り消す）
   const files = parse(fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8')).files ?? [];
   const exclude = files.indexOf('!web/ui/**');
+  const needed = relayModules(ROOT), packed = files.filter(file => file.startsWith('relay/')).sort();
+  t.ok('配布物: ホスト・画面・デスクトップが読む relay のファイルを過不足なく配る',
+    needed.length > 0 && JSON.stringify(needed) === JSON.stringify(packed), JSON.stringify({ needed, packed }));
   t.ok('配布物: web/ui を外す行の後ろに、例外のファイルを 1 本ずつ書く（過不足なし）', exclude >= 0
     && JSON.stringify(SERVED_UI_MODULES.map(f => `web/${f}`).sort()) === JSON.stringify(files.slice(exclude + 1).filter(f => f.startsWith('web/ui/')).sort()),
     JSON.stringify(files.slice(exclude)));

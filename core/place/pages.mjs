@@ -79,10 +79,10 @@ export const storePages = run => pagesOver(run, {
 
 /** @param {(operation: string, input: object) => Promise<any>} run 個人のワークスペースの操作（core/plus/workspace-pages.mjs の run） */
 export function plusPages(run) {
-  const { plusBundle, writeToPlus } = plusSide({ remote: run, pageLimit: Infinity });
+  const { plusBundle, writeToPlus } = plusSide({ remote: run });
 
   async function read(pageIds) {
-    const { bundle } = await plusBundle(pageIds, { withBytes: true });
+    const bundle = await plusBundle(pageIds);
     const comments = [];
     for (const page of bundle.pages) {
       const found = await run('listComments', { pageId: page.id });
@@ -99,7 +99,7 @@ export function plusPages(run) {
   async function write(bundle, requestId) {
     const { bundle: sent } = cutBundle({ ...bundle, attachments: usedAttachments(bundle) }, 'plus');
     const ids = new Map(sent.pages.filter(({ kind }) => kind !== 'row').map(({ id }) => [id, importedId(requestId, id)]));
-    const { pageIds } = await writeToPlus(sent, ids, requestId, run, () => {});
+    const { pageIds } = await writeToPlus(sent, ids, requestId);
     const pages = new Map(sent.pages.map(page => [page.id, page])), threads = new Map();
     for (const { id, pageId, threadId, blockId, range, body, resolvedAt } of [...sent.comments].sort((a, b) => Number(a.threadId !== null) - Number(b.threadId !== null))) {
       // 指していた文字やブロックがもう無ければ、ページへのコメントにする

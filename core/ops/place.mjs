@@ -15,7 +15,6 @@ const kind = z.enum(['this-pc', 'server', 'plus']);
 const place = z.object({ kind, name: z.string() });
 const stored = place.extend({ contents: z.object({ sessions: count, channels: count, bots: count, pages: count, memories: count.optional() }) });
 const target = z.enum(['plus', 'server']);
-const notice = z.enum(['split', 'left']);
 
 /** web/ui/data-location/model.ts の DataLocationState のうち、このホストが知っている欄 */
 export const placeState = z.object({
@@ -29,11 +28,10 @@ export const placeState = z.object({
   restore: stored.shape.contents.nullable(),
   move: z.object({
     kind: z.enum(['move', 'add', 'merge', 'restore']), from: place, to: place, status: z.enum(['running', 'failed', 'done']),
-    startedOn: z.string().optional(), failure: z.enum(['unreachable', 'other']).optional(),
+    startedOn: z.string().optional(), failure: z.enum(['unreachable', 'full', 'other']).optional(),
     renamedBots: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
   }).nullable(),
   previous: stored.extend({ whole: z.boolean() }).nullable(),
-  dismissed: z.array(notice),
   /** 今入っている組織ごとに、このホストにあった物をもう Plus へ移したか。left は、受け取られずにこの PC に残っている物の数（種類 → 件数） */
   teams: z.array(z.object({ workspaceId: z.string(), moved: z.boolean(), left: z.record(z.string(), count) })),
 });
@@ -92,5 +90,4 @@ export const placeOps = [
       throw new OpError(error.code, agentT(ctx.locale, 'ops.errors.PLACE_NOT_DELETED'));
     }
   }),
-  write('dismiss', 'Hides one notice on this host. No data changes.', { notice: notice.describe(D('dismiss', 'notice')) }, (data, args) => data.dismiss(args.notice)),
 ];

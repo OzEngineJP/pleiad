@@ -1,8 +1,9 @@
 // 記憶の読み書き（層は bot ごとだけ）。正本は中継側の置き場で、ここはその写し（core/place/index.mjs の places）の見え方を作る。docs/specs/host.md
 //   memory      今の記憶。1 件 1 つ。中身は下の entryOf が読む欄と、覚えたホストの印 h（公開の欄は hostId）。知らない欄は、書き直しでもそのまま残す
 //               （新しい版が足した欄を古い版が書き直しても消さないため）
-//   memory_log  変更履歴。変更 1 つにつき 1 つで、記憶と必ず同じ回に書く。{ op: 'add'|'edit'|'forget'|'unforget', id, text, fp, by, via?, entry?, h? }
+//   memory_log  変更履歴。変更 1 つにつき 1 つで、記憶と必ず同じ回に書く。{ op: 'add'|'edit'|'forget'|'unforget'|'kept', id, text, fp, by, via?, entry?, h? }
 //     forget は entry（消した記憶の中身）と fp（墓石。正規化した本文の sha256 の先頭 16 字）を残す。unforget は forget の entry から戻し、墓石を外す。
+//     ほかの端末が先に同じ欄を変えていて当てなかった本文は、unapplied: { op, text } に残る。何も当たらなかった変更（取りやめた forget も）は op が 'kept'（relay/items/merge.mjs）。
 //     via は書いた会話の sessionId（その会話の末尾の差分には同じ記憶を重ねて出さないため）。
 //     edit で段・作業場所が変わったときは place: { from, to }（それぞれ { tier?, workspace? }）も残す。コードの一括移行（既存の約束を保存だけにするなど）は
 //     migration: '<名前>' を付け、by は { kind: 'system' }。段を外せば元に戻り、同じ名前の移行は同じ id にやり直さない（migrated(name)）。
@@ -17,6 +18,7 @@ import crypto from 'node:crypto';
 import { openData } from '../data-schema.mjs';
 import { memoryStateTable } from '../db.mjs';
 import { localDay } from '../local-day.mjs';
+import { sourceKey } from '../../relay/items/merge.mjs';
 import { newId, isId, isAuthor, authorKey } from '../channels/types.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 
@@ -24,8 +26,6 @@ export const MEMORY_TEXT_MAX = 300;
 const OWN_HOST_KIND = 'memory.ownHost';
 const USE_SINCE_KIND = 'memory.use-since';
 const USE_SINCE_ID = 'since';
-/** 出どころ 1 件の同一判定の鍵（発言・投稿の場所と引用） */
-const sourceKey = (s) => JSON.stringify([s?.kind, s?.sessionId, s?.messageId, s?.channelId, s?.postId, s?.quote]);
 
 /** 段。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
 export const MEMORY_TIERS = ['always', 'workspace', 'standard', 'archive'];
@@ -164,7 +164,7 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
 
   /**
    * 1 件の変更と履歴を、1 回で書く。plan() は { id, data, record } を返す（data が null なら消す。書かないなら null）。
-   * ほかの書き手と食い違うたびに、今の中身からもう一度呼ばれる
+   * ほかの書き手と食い違うたびに、今の中身からもう一度呼ばれる。返りは実際に入った中身（ほかの端末が本文を直していて、忘れなかった時は null）
    */
   async function commit(layer, plan) {
     if (!look().homes.has(layer)) return null;
@@ -186,7 +186,10 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
         ...history,
       ];
     });
-    return done && { entry: entryOf(done.id, done.data ?? done.record.entry) };
+    if (!done) return null;
+    const live = liveEntry(done.id);
+    if (!done.data) return live ? null : { entry: entryOf(done.id, done.record.entry) };
+    return { entry: live ? copy(live) : entryOf(done.id, done.data) };
   }
   const liveEntry = (id) => look().byId.get(id);
   const copy = (entry) => ({ ...entry });

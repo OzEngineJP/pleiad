@@ -3,7 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { withChannel } from '../lib/channels-page.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
@@ -19,8 +21,13 @@ import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
 import { openPlaces } from '../../core/place/index.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
+import { openLedger } from '../../core/place/ledger.mjs';
+import { openStoppedPlaces } from '../../core/stopped-read/places.mjs';
 import { createHeading } from '../../core/place/kinds/heading.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+import { oldHome } from '../lib/old-home.mjs';
 
 const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
 const ORG_A = 'org_a', ORG_B = 'org_b';
@@ -168,7 +175,98 @@ const DIRECT_CHANNEL_STOPPED_KEYS = new Set([...CHANNEL_STOPPED_KEYS, 'people', 
 const PERSON_STOPPED_KEYS = new Set(['uid', 'name']);
 const extraKeys = (row, allowed) => Object.keys(row).filter(key => !allowed.has(key));
 
+const OLD_OWNER = { uid: 'a', owner: true, workspaceId: null };
+
+/** その人に見える物の全部。今の形と突き合わせる */
+async function everything(dataDir, scratchDir) {
+  const reader = createStoppedReader({ dataDir, scratchDir });
+  const answers = {};
+  // 新しい読み手は bot の並びで組み込みの bot を先に出し、前の版はファイルの順だった。並びは比べない
+  const plain = value => JSON.parse(JSON.stringify(value, (key, v) => (key === 'bots' && Array.isArray(v) ? [...v].sort((a, b) => a.id.localeCompare(b.id)) : v)));
+  const readers = [OLD_OWNER, { ...OLD_OWNER, workspaceId: 'w' }, { ...OLD_OWNER, workspaceId: 'v' }, { uid: 'm', owner: false, workspaceId: 'w' }];
+  try {
+    for (const who of readers) {
+      const ask = async (key, q) => { answers[`${who.uid}@${who.workspaceId} ${key}`] = plain(await reader.handle({ ...who, ...q })); };
+      await ask('lists', { kind: 'lists' });
+      for (const op of ['bots.list', 'channels.list', 'statuses.list']) await ask(op, { op });
+      for (const channelId of ['c_home0001', 'c_room0001', 'c_dmowl001', 'c_team0001', 'c_teamdm01']) {
+        for (const op of ['channels.get', 'channels.people']) await ask(`${op} ${channelId}`, { op, args: { channelId } });
+      }
+    }
+  } finally { await reader.close(); }
+  return answers;
+}
+
+/** 起動した時のサーバーと同じく、今の形へ作り変えて、置き場を一度開く */
+async function toCurrentForm(dataDir) {
+  await firstRun({ dataDir, hostId: 'h'.repeat(26), prefs: {}, ownerUid: 'a', openStore: file => openItemStore({ file, capBytes: Infinity }) });
+  (await openPlaces({ dataDir, teams: Object.keys(openLedger(dataDir).state.teams), onError: () => {} })).close();
+}
+
+/** 形式 6（組織の前）: bot と見出しを組織に分けるファイルが無く、チャンネルもワークスペースを持たない */
+async function toSchema6(dataDir) {
+  for (const name of ['bots.workspaces.json', 'statuses.workspaces.json']) await fs.rm(path.join(dataDir, name));
+  const file = path.join(dataDir, 'channels', 'index.json');
+  const index = JSON.parse(await fs.readFile(file, 'utf8'));
+  await json(file, { ...index, channels: index.channels.map(({ workspaceId: _, ...channel }) => channel) });
+}
+
+/** 正本が移る前の版のまま止まったホスト（place.db が無い）も、今の形と同じ物が見える。元の置き場には書かない */
+async function checkBeforePlace(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-before-'));
+  const scratchDir = path.join(tmp, 'scratch');
+  await fs.mkdir(scratchDir);
+  try {
+    for (const schema of [6, 8, PLACE_SCHEMA - 1]) {
+      const dataDir = await oldHome(path.join(tmp, `data${schema}`));
+      if (schema === 6) await toSchema6(dataDir);
+      await json(path.join(dataDir, 'data-schema.json'), { schema });
+      const before = await snapshot(dataDir);
+      const old = await everything(dataDir, scratchDir);
+      const seen = who => [...(old[`${who} lists`].bots ?? []).filter(bot => !bot.plain), ...(old[`${who} lists`].channels ?? [])].map(row => row.id).sort().join(' ');
+      const visible = [seen('a@null'), seen('a@w')].join(' | ');
+      t.ok(`形式 ${schema} のまま止まったホストでも、bot・チャンネル・見出しが見える`,
+        visible === (schema === 6 ? 'b_fox00001 b_owl00001 c_dmowl001 c_home0001 c_room0001 c_team0001 c_teamdm01 | '
+          : 'b_owl00001 c_dmowl001 c_home0001 c_room0001 | b_fox00001 c_team0001 c_teamdm01')
+        && ['進行中', '済み'].every(name => old['a@null statuses.list'].result?.some(row => row.status === name)), visible);
+      t.ok(`形式 ${schema}: 元の置き場には書かず、一時コピーも残らない`, isDeepStrictEqual(await snapshot(dataDir), before) && !(await fs.readdir(scratchDir)).length);
+      const current = path.join(tmp, `current${schema}`);
+      await fs.cp(dataDir, current, { recursive: true });
+      await toCurrentForm(current);
+      const now = await everything(current, scratchDir);
+      const differ = Object.keys(now).filter(key => !isDeepStrictEqual(now[key], old[key]));
+      t.ok(`形式 ${schema}: 今の形へ作り変えた後と、返事の中身が同じ`, !differ.length, differ.length ? `${differ[0]} ${JSON.stringify([old[differ[0]], now[differ[0]]]).slice(0, 600)}` : '');
+    }
+
+    // 今の形も、読み込むのは返事に出る種類だけ
+    const stocked = path.join(tmp, `current${PLACE_SCHEMA - 1}`);
+    const opened = await openStoppedPlaces(stocked, { scratchDir, copyFile: (from, to) => { if (!existsSync(from)) return false; copyFileSync(from, to); return true; } });
+    const loaded = ['channel', 'bot', 'bot_host', 'heading', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'].filter(kind => opened.all(kind).length);
+    opened.release();
+    t.ok('今の形も、記憶・ToDo・ルーティンは読み込まない', loaded.join() === 'channel,bot,bot_host,heading', loaded.join());
+
+    // 読むのは、返事に出る物の前のファイルだけ。記憶や会話の DB は写さず、置き場も作らない
+    const dataDir = path.join(tmp, `data${PLACE_SCHEMA - 1}`), copied = [];
+    const copyFile = (from, to) => {
+      copied.push(path.relative(dataDir, from).split(path.sep).join('/'));
+      if (!existsSync(from)) return false;
+      copyFileSync(from, to);
+      return true;
+    };
+    const places = await openStoppedPlaces(dataDir, { scratchDir, copyFile, before: { ownerUid: 'a' } });
+    const kept = await fs.readdir(scratchDir);
+    const kinds = ['channel', 'bot', 'heading', 'memory', 'todo', 'routine'].filter(kind => places.all(kind).length);
+    places.release();
+    t.ok('前の形は、チャンネル・bot・見出しのファイルだけを読み、置き場を作らない',
+      copied.sort().join() === 'bots.json,bots.memory-seeded,bots.workspaces.json,channels/index.json,statuses.json,statuses.workspaces.json'
+      && !kept.length && kinds.join() === 'channel,bot,heading', `${copied.join()} | ${kept.join()} | ${kinds.join()}`);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
 export default async function (t) {
+  await checkBeforePlace(t);
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host' }).dataDir, 'host');
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
@@ -476,17 +574,18 @@ export default async function (t) {
       sessionTable(opened.db).writeAll('terminal', { title: 'terminal', backend });
       opened.release();
       const ledger = path.join(dataDir, 'data-place.json');
-      const listed = async (people) => {
-        await json(ledger, { version: 1, user: owner, people, holds: { pc: { owner: null } }, move: null, leftovers: [], teams: {} });
+      const listed = async (more) => {
+        await json(ledger, { version: 1, user: owner, people: { [owner]: { at } }, holds: { pc: { owner: null } }, move: null, leftovers: [], teams: {}, ...more });
         const r = createStoppedReader(options);
         try { return ids((await r.handle({ ...ownerA, workspaceId: null, kind: 'lists' })).sessions).join(); } finally { await r.close(); }
       };
-      const mine = await listed({ '': { at: 'pc' }, [owner]: { at } }), others = await listed({ first: { at: 'pc' }, [owner]: { at } });
+      const mine = [await listed({ firstOwner: owner }), await listed({ holds: { pc: { owner } } }), await listed({})].join('|');
+      const others = [await listed({ firstOwner: 'first' }), await listed({ holds: { pc: { owner: 'first' } } })].join('|');
       await fs.rm(ledger);
       const { db: again, release: done } = acquire(dataDir);
       sessionTable(again).remove('terminal');
       done();
-      t.ok('止まっていても、外で始めた会話は、この PC の持ち主が今開いている保存先の一覧にだけ出る', mine === 'terminal' && others === '', `${mine} / ${others}`);
+      t.ok('止まっていても、外で始めた会話は、この PC の持ち主が今開いている保存先の一覧にだけ出る', mine === 'terminal|terminal|terminal' && others === '|', `${mine} / ${others}`);
     }
 
     // 会話のファイルの形（core/conversation-file.mjs）: 圧縮した形も同じに読む。壊れたもの・展開すると大きすぎるものは、展開せずに断る

@@ -187,6 +187,7 @@
       "sendKeys": "{{sendKeys}} で送信",
       "failed": "投稿できませんでした: {{error}}",
       "noSharedHost": "この組織に共有しているホストがありません",
+      "reattach": "送り先が変わりました。「{{name}}」を外して添付し直してください。",
       "noStartHost": "ここでスレッドを始められるホストがありません"
     },
     "attach": {

@@ -39,6 +39,13 @@ export function createOpenRemoteSession({ request, changed }) {
   return {
     rowOf,
     patch,
+    /** 停止中に開いた会話だけを再接続時に読み直す。古い応答は rowOf の entry の照合で捨てる */
+    retry(hostId) {
+      if (!held || held.hostId !== hostId || held.row) return;
+      const { id } = held;
+      held = null;
+      rowOf(id, hostId);
+    },
     /** 持っている行（同期。読まない） */
     peek: (sessionId, hostId = held?.hostId) => (held?.id === sessionId && held.hostId === hostId ? held.row : null),
     forget() { held = null; },

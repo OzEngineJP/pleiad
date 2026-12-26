@@ -27,7 +27,10 @@
 .dl-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 var(--sp-5); }
 .dl-columns-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dl-columns .wp-move-section { margin-block: 0 var(--sp-3); }
-.dl-columns .wp-move-line { padding-block: 3px; }
+.wp-move-section h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-ui); }
+.wp-move-line { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); padding-block: 3px; }
+.wp-move-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wp-move-line strong { font-weight: 500; white-space: nowrap; }
 .dl-columns .wp-move-line small { display: block; font-size: var(--fs-meta); color: var(--ink-weak); }
 .dl-window .wp-move-line > .dl-line-icon { flex: none; display: inline-grid; place-items: center; color: var(--ink-weak); }
 .dl-line-icon svg { width: var(--icon-s); height: var(--icon-s); }

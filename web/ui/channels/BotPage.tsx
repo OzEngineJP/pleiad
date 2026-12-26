@@ -206,6 +206,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     runOff: false,
     runBot: null as Loose | null,
     hostSerial: 0,
+    hostSignature: '',
     /** 「このホスト専用で選ぶ」のあと、候補が選べるようになったら追加の面を開く */
     openAdd: false,
   });
@@ -363,12 +364,15 @@ function BotPageInner({ host, mountPoints, bind }: {
   }, [invokeAt, routingModels]);
 
   /** ほかのホストから見た、この bot。ホストが 1 つなら何も聞かない */
-  const loadHosts = useCallback(async (cur: Loose | null) => {
+  const loadHosts = useCallback(async (cur: Loose | null, onlyChanged = false) => {
     const S = stateRef.current;
     const id = S.id;
     const viewHost = S.hostId;
-    const serial = ++S.hostSerial;
     const rows = cur?.usualHostId && !cur.plain ? createHosts() : [];
+    const signature = JSON.stringify(rows.map(row => [row.id, row.name, row.askable, row.state]));
+    if (onlyChanged && S.hostSignature === signature) return;
+    S.hostSignature = signature;
+    const serial = ++S.hostSerial;
     if (rows.length < 2) { setHostInfo({}); return; }
     const entries = await Promise.all(rows.map(async row => {
       const view = row.id === viewHost;
@@ -719,7 +723,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const S = stateRef.current;
         const d = S.draft;
         if (!d) {
-          if (S.visible && S.bot) void loadHosts(S.bot);
+          if (S.visible && S.bot) void loadHosts(S.bot, true);
           return;
         }
         if (!currentWorkspaceId()) return;

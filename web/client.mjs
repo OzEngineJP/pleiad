@@ -1,14 +1,11 @@
 // 画面の入口。部品の生成と配線は client-wire/*.mjs に分け、ここは「順序」を決める所だけを持つ:
 //   - 起動の順（各部品を呼ぶ順。元の最上位の文の順のまま）・ホストの接続と受信・イベントの配送順・ページ離脱・最初の画面
 //   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
-// 最先頭に置く: 旧名の localStorage / sessionStorage キーを 1 回だけ新名へ写す（web/legacy-storage.mjs）
-import './legacy-storage.mjs';
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
 import { createClientTransport } from './transport.mjs';
 import { createPlusHostLink } from './plus-host-link.mjs';
-import { plusSettingsNavigation } from './plus-settings-destination.mjs';
 import { t } from './i18n.mjs';
 import { savedEvent } from './saved-text.mjs';
 import { reloadForVersion } from './connection-status.mjs';
@@ -16,7 +13,7 @@ import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
 import { subscribeRuntimeHost, wireRuntime } from './client-wire/runtime.mjs';
 import { handleOtherHostSessionEvent, wireHosts } from './client-wire/hosts.mjs';
-import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
+import { startForPerson, openPlusFrame, wireFrame, socketUrl } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
 import { wireSession, wireWorkspaceConnection } from './client-wire/session.mjs';
@@ -33,56 +30,56 @@ const PROTOCOL = 4;
   message: key => t(`app.${key}`), protocolVersion: PROTOCOL,
   canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 }));
-wireHosts({ protocolVersion: PROTOCOL });
-Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
-wireComposer();
-wireRuntime();
-wireFrame();
-wireConversation();
-wireHistory();
-wireSession();
-wireWork();
-wirePanels();
-addEventListener('pagehide', event => {
-  void app.saveDraft().catch(() => {});
-  if (event.persisted) return;
-  app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
-  app.hostTree.dispose(); app.notificationNavigation.dispose();
-  app.unregisterPlusBrowserSettings?.();
-  unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
-});
-const unsubscribeCloud = wireLists();
+let personChanged, workspace, plusLink;
+startForPerson(startClient);
 
-// ---------------------------------------------------------------- 接続
+function startClient({ changed, session, socket }) {
+  personChanged = changed;
+  wireHosts({ protocolVersion: PROTOCOL });
+  Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
+  wireComposer();
+  wireRuntime();
+  wireFrame();
+  wireConversation();
+  wireHistory();
+  wireSession();
+  wireWork();
+  wirePanels();
+  addEventListener('pagehide', event => {
+    if (!personChanged()) void app.saveDraft().catch(() => {});
+    if (event.persisted) return;
+    app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
+    app.hostTree.dispose(); app.notificationNavigation.dispose();
+    app.unregisterPlusBrowserSettings?.();
+    unsubscribeHost(); unsubscribeCloud?.(); app.composerWait.unwatchConnect(); plusLink?.dispose();
+  });
+  const unsubscribeCloud = wireLists();
 
-// Plus のブラウザーは、ホストへの接続を plusHost が張る（web/plus-host-link.mjs）。ここで張るのはデスクトップ・リモートの WebSocket
-const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, connStatus: app.connStatus,
-  offline() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.frame.start({ nativeAlreadyRestored: true }); },
-  online() { app.thread.classList.remove("activity-offline"); },
-  versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
+  // ---------------------------------------------------------------- 接続
 
-const workspace = wireWorkspaceConnection(!plusLink && !browserEmbedded);
-const unsubscribeHost = subscribeRuntimeHost(onHostMessage);
-wireSettings();
-wireStartup();
-// 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
-app.composerWait.busy("connect"); app.composerWait.watchConnect(app.plusHost);
-app.bootHold = app.inMobileShell() ? app.readBootTitle() : null;
-if (app.bootHold) {
-  app.syncTitleControls();
-  app.beginHistoryWait({ id: ++app.historyWaitId, sessionId: null, startedAt: performance.now() });
+  // Plus のブラウザーは、ホストへの接続を plusHost が張る（web/plus-host-link.mjs）。ここで張るのはデスクトップ・リモートの WebSocket
+  plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, connStatus: app.connStatus,
+    offline() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.frame.start({ nativeAlreadyRestored: true }); },
+    online() { app.thread.classList.remove("activity-offline"); },
+    versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
+
+  workspace = wireWorkspaceConnection(!plusLink && !browserEmbedded);
+  const unsubscribeHost = subscribeRuntimeHost(onHostMessage);
+  wireSettings();
+  wireStartup();
+  // 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
+  app.composerWait.busy("connect"); app.composerWait.watchConnect(app.plusHost);
+  app.bootHold = app.inMobileShell() ? app.readBootTitle() : null;
+  if (app.bootHold) {
+    app.syncTitleControls();
+    app.beginHistoryWait({ id: ++app.historyWaitId, sessionId: null, startedAt: performance.now() });
+  }
+  app.side.skeleton();
+  if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
+  if (app.plusBrowser) {
+    openPlusFrame(session, connect);
+  } else connect(socket);
 }
-app.side.skeleton();
-if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
-if (app.plusBrowser) {
-  // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
-  const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
-  void enterPlus().then(session => { // ログインしていなければ入口の画面で止まる（終わらない）。web/plus-entrance.mjs
-    app.frame.plus({ signedIn: true, uid: session.account.uid, account: { email: session.account.email, displayName: session.account.displayName, operator: Boolean(session.account.billingAdminUrl), avatarVersion: session.account.avatarVersion, googlePhoto: session.account.googlePhoto } }, // 画像の版は古い Plus では undefined（画像の入口を出さない）
-      plusSettingsNavigation(session));
-    return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
-  }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
-} else connect();
 
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type === 'todosChanged') app.openWaits?.onTodoChanged(ev, sourceHost);
@@ -206,9 +203,9 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   }
 }
 
-function connect() {
+function connect(socket = null) {
   if (plusLink) return plusLink.enter();
-  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}${workspace.query}`), {
+  app.transport.attach(socket ?? createHostSocket(socketUrl(workspace.query)), {
     open() { app.thread.classList.remove("activity-offline"); app.connStatus.opened(); },
     close() {
       workspace.disconnected();
@@ -220,6 +217,7 @@ function connect() {
 }
 
 function onHostMessage(m) {
+    if (!app.plusBrowser && personChanged(m.kind === 'ready' ? m.screenOwner : m.event?.screenOwner)) return;
     if (m.kind === "ready") {
       // Plus reads the current screen grant from the transport.
       app.runtime.receiveVoice(m); app.voiceUi.refresh();

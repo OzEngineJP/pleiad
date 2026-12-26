@@ -6,6 +6,7 @@ import path from 'node:path';
 import { isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
 import { createHeading, headingEntries, readOld, renameHeading, setHeadingIcon } from '../../core/place/kinds/heading.mjs';
 import { memoryStore } from '../lib/places.mjs';
+import { headingChange, headingRenames, renamedStatus } from '../../relay/items/headings.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'statuses-workspaces';
@@ -59,6 +60,20 @@ export default async function (t) {
 
   t.ok('状態の作成・アイコン・改名は共有ホストのメンバーには閉じたまま',
     ['statuses.create', 'statuses.setIcon', 'statuses.rename'].every((id) => isHostWideWriteOp({ id, risk: 'write' })) && !isHostWideWriteOp({ id: 'statuses.list', risk: 'read' }));
+
+  const second = other.of(A);
+  const firstWrite = headingChange(of(A), '改めた', '先');
+  const competing = headingChange(second, '改めた', '後');
+  await of(A).write(firstWrite);
+  await second.write(competing);
+  await second.connect(store);
+  const changes = headingRenames(second);
+  const final = renamedStatus(changes, '共有状態', 0);
+  t.ok('同じ名前から別々に改名すると、先に確定した名前だけが残り、再適用しても動かない',
+    final?.to === '先' && !renamedStatus(changes, final.to, final.at)
+    && headingEntries(second)['先'] && !headingEntries(second)['後'] && !entries(A)['後']);
+  t.ok('後から同じ名前を付けた会話は残り、90 日を超えた記録は適用しない',
+    !renamedStatus(changes, '共有状態', final.at + 1) && !headingRenames(second, final.at + 91 * 86400000).length);
 
   // ── 前の形のファイル ──
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-headings-old-'));

@@ -1,8 +1,9 @@
+import { personStorage } from './person-storage.mjs';
 import { syncServerClock } from './server-clock.mjs';
 
-/** @returns {Storage | undefined} */
+/** @returns {Pick<Storage, 'getItem'|'setItem'|'removeItem'> | undefined} */
 export function readLocalStorage() {
-  try { return globalThis.localStorage; } catch { return undefined; }
+  try { return personStorage(); } catch { return undefined; }
 }
 
 // Plus reads the current screen connection directly. A late ready message cannot restore an old grant.

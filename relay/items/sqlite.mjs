@@ -80,10 +80,16 @@ export function openItemStore({ file, capBytes = LIMITS.placeBytes, now = Date.n
       const workspace = workspaceOf(scope);
       const last = sql.lastOf.get(workspace).rev;
       if ((known !== null && known !== epoch) || since > last) return { reset: true };
-      const found = db.prepare(`SELECT kind, id, rev, data FROM items WHERE workspace = ? AND rev > ?
-        ${kinds ? `AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY rev LIMIT ?`).all(workspace, since, ...(kinds ?? []), limit + 1);
-      const more = found.length > limit;
-      const page = found.slice(0, limit);
+      const rows = db.prepare(`SELECT kind, id, rev, bytes, data FROM items WHERE workspace = ? AND rev > ?
+        ${kinds ? `AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY rev LIMIT ?`).iterate(workspace, since, ...(kinds ?? []), limit + 1);
+      const page = [];
+      let more = false, bytes = 0;
+      for (const row of rows) {
+        bytes += row.bytes;
+        more = page.length === limit || (page.length > 0 && bytes > LIMITS.readBytes);
+        if (more) break;
+        page.push(row);
+      }
       return {
         epoch,
         seq: more ? page.at(-1).rev : last,

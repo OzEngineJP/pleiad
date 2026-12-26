@@ -20,7 +20,7 @@ import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
-import { hostBlocked, unshared } from './start-host.mjs';
+import { channelSchedules, hostBlocked, unshared } from './start-host.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
@@ -198,7 +198,7 @@ export function createThread(host) {
     session: () => receiverSession(),
     sessionOf: (bot) => sessionOf(bot),
     skills: threadSkills,
-    schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
+    schedules: () => channelSchedules(host, S.channelId, S.threadId),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
     // 編集して再送信・再送信と、その場で直す「編集」（tail.save。was は下書きから戻すときの保存した形か、今の見立て）が同じ帯を使う

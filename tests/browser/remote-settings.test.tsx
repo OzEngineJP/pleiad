@@ -55,10 +55,11 @@ test('removing a lost PC confirms its chat and thread count and keeps rows if Pl
   const catalog = async () => ({ ok: true, hosts: [host], plus: { uid: 'owner', status: 'plus', hosts: [{ ...host, online: false }] } });
   const remove = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
   vi.stubGlobal('pleiadDesktop', { hosts: { init: catalog, list: catalog, onChange: vi.fn(), onCode: vi.fn(), remove } });
+  let count: number | null = null;
   const forgetHost = vi.fn();
   const source = createRemoteSettings({
     request: async (key: string) => key === 'plusStatus' ? { signedIn: true, uid: 'owner' } : base,
-    otherRows: () => ({ countHost: () => 12, forgetHost }),
+    otherRows: () => ({ countHost: () => count, forgetHost }),
   } as unknown as Parameters<typeof createRemoteSettings>[0]);
   source.setHostScreen(true);
   render(<RemoteSettings source={source} t={(key, values) => {
@@ -68,9 +69,16 @@ test('removing a lost PC confirms its chat and thread count and keeps rows if Pl
   }} />);
   fireEvent.click(await screen.findByLabelText('settings.remote.hosts.detachTitle Notebook'));
   expect(screen.getByText('Notebook を外す')).toBeDefined();
+  expect(screen.getByText('settings.remote.hosts.detachUnknown')).toBeDefined();
+  const confirm = () => fireEvent.click(within(screen.getByRole('dialog')).getByText('settings.remote.relays.detach'));
+  count = 0;
+  confirm();
+  await screen.findByText('settings.remote.hosts.detachEmpty');
+  count = 12;
+  confirm();
+  await screen.findByText(/12 件も/);
   expect(screen.getByText('Notebook で始めたチャットとスレッド 12 件も、一覧から消えます。')).toBeDefined();
   expect(remove).not.toHaveBeenCalled();
-  const confirm = () => fireEvent.click(within(screen.getByRole('dialog')).getByText('settings.remote.relays.detach'));
   confirm();
   await screen.findByText('settings.remote.failed');
   expect(remove).toHaveBeenCalledWith('lost', 'plus', 'owner');

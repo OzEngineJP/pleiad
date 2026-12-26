@@ -11,6 +11,7 @@ export const SERVED_UI_MODULES = [
   'ui/side-tools/panel-host.mjs',
   'ui/data/frame-presentation.mjs',
   'ui/data/client-settings.mjs',
+  'ui/data-location/status.mjs',
   // conversation-panels.mjs が出し隠しの口として import する（配らないと 404 で画面が半分しか出ない）
   'ui/shown-state.mjs',
   // web/context-strip.mjs（conversation-context.mjs が読む）が、段に「あなた待ち」の札が出ているかを読む（何も読み込まない）

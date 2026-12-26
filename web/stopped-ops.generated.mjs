@@ -221,7 +221,6 @@ export const STOPPED_OPS = {
   'place.closeMove': 'unavailable',
   'place.decline': 'unavailable',
   'place.deletePrevious': 'unavailable',
-  'place.dismiss': 'unavailable',
   'place.removeLeft': 'unavailable',
   'place.retry': 'unavailable',
   'place.start': 'unavailable',

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isAutomatedOrigin } from './external-origin.mjs';
-import { OUTSIDE, originOf } from './place/ledger.mjs';
+import { chatOrigin, OUTSIDE } from './place/ledger.mjs';
 import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const NORMAL_LIMIT = 100;
@@ -77,9 +77,10 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
   }
 
   // ネイティブ id を名指されても、元の会話と同じ判定
+  const recordOf = id => managed.get(id) ?? managed.get(owners.get(id));
+  const originOf = id => chatOrigin(recordOf(id), side.get(owners.get(id) ?? id)?.hold);
   function canSee(id, owns = ownsChats) {
-    const record = managed.get(id) ?? managed.get(owners.get(id));
-    return Boolean(storedWorkspace(record?.info?.workspaceId)) || owns(originOf(record, side.get(owners.get(id) ?? id)?.hold));
+    return Boolean(storedWorkspace(recordOf(id)?.info?.workspaceId)) || owns(originOf(id));
   }
 
   /** 読み込んだ記録の行に刻まれた作成元（外で作った・自動で走った会話だけが持つ。Pleiad の会話は持たない） */
@@ -401,7 +402,7 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
       }
       return rows;
     },
-    workspaceOf, canSee,
+    workspaceOf, canSee, originOf,
     /**
      * 画面の一覧。externalLimit: 外で作った会話を、エージェントごとに新しい方から何件まで出すか（Pleiad の会話の 100 件とは別に数える）。
      * automated: 人が打たずに走った会話（codex exec・claude -p など）も、その数に入れて出す。limit が NORMAL_LIMIT より大きければ、読み込んだ全部

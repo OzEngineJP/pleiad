@@ -240,7 +240,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       }}>
       {sheet && <div ref={grabZone} className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
       {titleText && <div className={wraps ? 'head wrap' : 'head'}>{titleText}</div>}
-      {picker ? <HostPickerList {...picker} mainHostId="" childHostIds={[]} open
+      {picker ? <HostPickerList {...picker} actionMenu mainHostId="" childHostIds={[]} open
         onOpenChange={() => setPicker(undefined)} onSelectMain={id => { onChoose(); picker.onSelectMain?.(id); }} /> : items.map((item, index) => {
         const key = activeKey(item, index);
         if ('sep' in item) return <div key={key} role="separator" className="sep" />;

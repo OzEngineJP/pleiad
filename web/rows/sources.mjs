@@ -19,14 +19,15 @@ export async function storedRows({ desktop = null, plusHost = null, mobile = nul
   if (bridge) return (await bridge.list()).map(({ key, via }) => ({ ...bridged(bridge, key), plus: via === 'plus' }));
   const store = plusHost?.rowStore;
   if (store) return [{ key: store.key, plus: true, ...createRowsClient(store.send) }];
-  return (await mobileStores(mobile)).map(({ key, send, via }) => ({ key, plus: via === 'plus', ...createRowsClient(send) }));
+  return (await mobileStores(mobile)).map(({ key, send, via, legacy }) => ({ key, legacy, plus: via === 'plus', ...createRowsClient(send) }));
 }
 
-/** 一覧と正本の共通の送信口。正本に対応する前の殻は key だけを返す。 */
+/** 一覧と正本の共通の送信口。旧アプリは key と plus を返す。 */
 export async function mobileStores(mobile, target) {
   const rows = mobile?.rows;
   if (typeof rows?.stores === 'function' && typeof rows?.post === 'function' && typeof rows?.events === 'function') {
-    return (await rows.stores(target)).map(({ key, items, via, selected }) => ({ key, items, via, selected, send: mobileSend(rows, key) }));
+    return (await rows.stores(target)).map(({ key, items, via, selected, plus }) => ({
+      key, items, via: via ?? (plus ? 'plus' : 'own'), legacy: !via && typeof plus === 'boolean', selected, send: mobileSend(rows, key) }));
   }
   return [];
 }
@@ -105,13 +106,16 @@ function mobileEvents(rows, key, path, signal, responseOf, encode) {
   });
 }
 
+/** main に 1 回頼む（web/ui/data/screen-items.mjs も使う） */
+export const bridgeCall = (bridge, key) => async (name, body) => {
+  const reply = await bridge.call(key, name, body);
+  if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
+  return reply.result;
+};
+
 /** 資格を持つ main（desktop/row-stores.cjs）が送る */
 function bridged(bridge, key) {
-  const call = async (name, body) => {
-    const reply = await bridge.call(key, name, body);
-    if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
-    return reply.result;
-  };
+  const call = bridgeCall(bridge, key);
   return {
     key,
     list: query => call('list', query),

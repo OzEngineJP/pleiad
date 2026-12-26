@@ -85,5 +85,3 @@ export function migrateLegacyStorage({ local = null, session = null } = {}) {
   return copyMissing(ls, LEGACY_LOCAL_STORAGE_KEYS) + copyMissing(ss, LEGACY_SESSION_STORAGE_KEYS)
     + copyMissingPrefixed(ss, LEGACY_SESSION_STORAGE_PREFIXES);
 }
-
-migrateLegacyStorage();

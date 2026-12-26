@@ -66,11 +66,7 @@ export function normalizeAfter(items, deps) {
   const ids = new Set(items.map(i => i.id));
   const clean = new Map(items.map(i => [i.id, [...new Set((deps.get(i.id) ?? []).filter(d => ids.has(d) && d !== i.id))]]));
   const ordered = topoOrder(items, clean);
-  const cnt = new Map();
-  for (const d of clean.values()) for (const x of d) cnt.set(x, (cnt.get(x) ?? 0) + 1);
-  const roots = ordered.filter(i => !clean.get(i.id).length).length;
-  const chain = ordered.length < 2 || (roots === 1 && ordered.every(i => clean.get(i.id).length <= 1 && (cnt.get(i.id) ?? 0) <= 1));
-  return { order: ordered.map(i => i.id), after: chain ? new Map(ordered.map(i => [i.id, []])) : clean };
+  return { order: ordered.map(i => i.id), after: isOrderChain(ordered, clean) ? new Map(ordered.map(i => [i.id, []])) : clean };
 }
 
 /** a は b を（間を挟んでも）先に必要とするか */
@@ -83,6 +79,15 @@ export function reaches(a, b, deps) {
     return (deps.get(x) ?? []).some(go);
   };
   return go(a);
+}
+
+/** id を消した後の依存の表。id を待っていた項目は、id が待っていた項目を待つ（循環になる分はつながない） */
+export function afterWithout(items, deps, id) {
+  const next = new Map(items.filter(i => i.id !== id).map(i => [i.id, (deps.get(i.id) ?? []).filter(d => d !== id)]));
+  for (const [x, own] of next) if (deps.get(x)?.includes(id)) {
+    for (const d of deps.get(id) ?? []) if (!own.includes(d) && !reaches(d, x, next)) own.push(d);
+  }
+  return next;
 }
 
 /** 印の種類。待ち（先の項目が残っている）はフローのときだけ */
@@ -208,7 +213,7 @@ function completedStacks(order, deps) {
     let tail = id;
     while (children.get(tail)?.length === 1) {
       const [child] = children.get(tail);
-      if (!done.has(child) || folded.has(child) || depsOf(child).length !== 1) break;
+      if (child === id || !done.has(child) || folded.has(child) || depsOf(child).length !== 1) break;
       chain.push(child);
       tail = child;
     }
@@ -220,7 +225,7 @@ function completedStacks(order, deps) {
 /** つながった項目を最長路で段に分け、親の位置の平均で段の中を並べる */
 function dependencyRows(nodes, W, K, cardHeight, stacks, edges) {
   const lay = new Map();
-  for (const n of nodes) lay.set(n.id, n.deps.length ? 1 + Math.max(...n.deps.map(d => lay.get(d) ?? 0)) : 0);
+  for (const n of nodes) lay.set(n.id, n.deps.length ? 1 + Math.max(...n.deps.map(d => lay.get(d) ?? -1)) : 0);
   const nL = Math.max(0, ...lay.values()) + 1, Ls = Array.from({ length: nL }, () => []), par = new Map();
   for (const n of nodes) { par.set(n.id, []); Ls[lay.get(n.id)].push({ id: n.id }); }
   for (const n of nodes) for (const [index, d] of n.deps.entries()) {
@@ -267,7 +272,7 @@ export function layoutFlow(items, deps, W, K, rowH, expand = false) {
   for (const { id: itemId } of order) {
     const id = folded.get(itemId) ?? itemId;
     if (nodes.has(id)) continue;
-    const parents = id === '#done' ? [] : (deps.get(itemId) ?? []).map(d => folded.get(d) ?? d);
+    const parents = id === '#done' ? [] : (deps.get(itemId) ?? []).map(d => folded.get(d) ?? d).filter(d => d !== id);
     nodes.set(id, { id, deps: [...new Set(parents)] });
   }
   const connected = new Set();

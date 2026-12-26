@@ -483,7 +483,7 @@ async function resolveFrom(sessionId, entry, field, to, backend) {
  * `from` を渡さない（または null の）場合は直前の値をこちらで補う。
  * `backend` はバックエンドのオブジェクト。from の復元と、行がどこのものかの記録に使う。
  */
-export async function recordChange(sessionId, { by, via, bySession, byDevice, field, from, to, reason, reasonKey, reasonParams, backend }) {
+export async function recordChange(sessionId, { by, via, bySession, byDevice, field, from, to, reason, reasonKey, reasonParams, backend, statusChangedAt }) {
   return exclusive(async () => {
     const all = await load();
     const entry = all[sessionId] ?? { history: [] };
@@ -510,7 +510,7 @@ export async function recordChange(sessionId, { by, via, bySession, byDevice, fi
     if (backend?.id) patch.backend = backend.id;
     // ネイティブに持てるバックエンドでも sidecar に写す。
     // 正本がどちらであれ、一覧はここだけを読んでも組めるようにしておく（§2.4）。
-    if (field === "status") { patch.status = to ?? null; patch.statusChangedAt = at; }
+    if (field === "status") { patch.status = to ?? null; patch.statusChangedAt = statusChangedAt ?? at; }
     if (field === "title") patch.title = to ?? null;
     if (field === "parent") patch.parent = to;
     if (field === "cwd") patch.cwd = to ?? null;

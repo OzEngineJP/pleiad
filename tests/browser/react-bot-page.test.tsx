@@ -987,6 +987,19 @@ async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, mode =
   return { page, host, calls, sent, tab, run, folderPaths };
 }
 
+test('work updates do not reload unchanged hosts but a disconnected host is reflected', async () => {
+  const { page, host, sent } = await openedOnTwoHosts();
+  await vi.waitFor(() => expect(sent.some(([, op]) => op === 'bots.routing')).toBe(true));
+  sent.length = 0;
+  page.hostsChanged?.();
+  page.hostsChanged?.();
+  expect(sent).toEqual([]);
+  host.remoteHosts = () => ({});
+  page.hostsChanged?.();
+  await vi.waitFor(() => expect(body.querySelector('.bp-hosts')).toBeNull());
+  page.dispose();
+});
+
 test('one PC shows no host controls and asks no other host', async () => {
   const { host, page } = await opened(bot({ usualHostId: OWN, onMainHost: true, ownRun: false }));
   host.invokeOn = vi.fn();

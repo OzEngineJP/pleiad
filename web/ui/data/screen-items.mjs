@@ -3,10 +3,11 @@
 // relay/ の写しを読むので束の側に置く（素のまま配る web/*.mjs は web/ の外を読めない）。画面の側は generated/react.mjs から受ける。
 // 記憶と履歴は読まない（記憶のページはホストに聞く）。未読の数と最後の投稿は正本に無いので、ホストの答えを使う。
 import { CLOSED } from '../../../relay/items/contract.mjs';
+import { headingChange, RENAME_LOG } from '../../../relay/items/headings.mjs';
 import { createMirror } from '../../../relay/items/mirror.mjs';
 import { ITEMS_CACHE_KEY } from '../../items/cache-key.mjs';
 import { createItemsClient } from '../../../relay/items/client.mjs';
-import { bridgeWatch, mobileStores } from '../../rows/sources.mjs';
+import { bridgeCall, bridgeWatch, mobileStores } from '../../rows/sources.mjs';
 
 export { ITEMS_CACHE_KEY };
 export const SCREEN_KINDS = Object.freeze(['channel', 'heading', 'bot', 'bot_host', 'todo', 'routine']);
@@ -20,11 +21,7 @@ export async function storedPlaces({ desktop = null, plusHost = null, mobile = n
   if (bridge) {
     const found = await bridge.list(target);
     return found.map(({ key, selected, via }) => {
-      const call = async (name, body) => {
-        const reply = await bridge.call(key, name, body);
-        if (!reply.ok) throw Object.assign(new Error(`items: ${reply.code}`), { code: reply.code });
-        return reply.result;
-      };
+      const call = bridgeCall(bridge, key);
       return { key, target: selected ? target : null, via, place: {
         read: ({ workspaceId }, _viewer, value) => call('itemsRead', { workspaceId, value }),
         write: ({ workspaceId }, _viewer, value) => call('itemsWrite', { workspaceId, value }),
@@ -59,13 +56,15 @@ export function createScreenItems({ places, status, hostId = () => null, account
     try { storage?.setItem(ITEMS_CACHE_KEY, JSON.stringify(all)); } catch (error) { onError(error); }
   }
 
+  const matches = () => entry && entry.workspace === workspaceId() && entry.account === account?.() && entry.host === hostId();
+  const pending = () => matches() && !entry.mirror.initialized ? (entry.failed ? 'down' : 'loading') : null;
   function active() {
-    if (!entry || entry.workspace !== workspaceId() || entry.account !== account?.() || entry.host !== hostId()) return null;
+    if (!matches()) return null;
     const { mirror, workspace } = entry;
     if (throughHost && entry.stopped) return null;
     if (mirror.get(CLOSED, CLOSED)?.data.to) return null;
     // 組織で一度も書き込みがない間だけホストの答えを使う。移行の印だけでも番号が進む。
-    if (workspace && !mirror.seq) return null;
+    if (!mirror.initialized || (workspace && !mirror.seq)) return null;
     return mirror;
   }
 
@@ -95,7 +94,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     let source = workspace ? plus : found.find(p => target && p.target === target);
     if (!workspace && !source && !selected && (!status || throughHost)) source = plus ?? found[0];
     if (!source && host && throughHost && (workspace || selected && selected.kind !== 'this-pc')) {
-      source = throughHost(host, workspace, target);
+      source = { ...throughHost(host, workspace, target), rowKind: workspace ? 'plus' : selected.kind };
     }
     const key = source && JSON.stringify([source.key, workspace, throughHost ? uid : null]);
     const switching = entry?.key !== key || entry?.stopped;
@@ -124,6 +123,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
       };
       const mirror = createMirror({ key, scope: { workspaceId: workspace, ownerUid: 'owner' }, viewer: VIEWER,
         kinds: SCREEN_KINDS, disk, onError(error) {
+          if (entry?.mirror === mirror && !mirror.initialized) { entry.failed = true; notify(); }
           if (entry?.mirror === mirror && ABSENT.has(error?.code)) {
             entry.stopped = true;
             void mirror.connect(null);
@@ -131,7 +131,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
           }
           onError(error);
         } });
-      entry = { key, sourceKey: source.key, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
+      entry = { key, target, sourceKey: source.key, rowKind: source.rowKind, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
       void mirror.connect(source.place);
     }
     notify();
@@ -143,6 +143,11 @@ export function createScreenItems({ places, status, hostId = () => null, account
     if (!mirror) return false;
     await mirror.write(build);
     return true;
+  }
+
+  function renameHeading(from, to) {
+    const mirror = active();
+    return mirror ? writeHeadings(headingChange(mirror, from, to)) : false;
   }
 
   return {
@@ -157,8 +162,11 @@ export function createScreenItems({ places, status, hostId = () => null, account
       return sync().catch(onError);
     },
     workspaceId,
-    sourceKey: () => active() ? entry.sourceKey : null,
-    localOnly: () => !workspaceId() && Boolean(status) && !active(),
+    pending,
+    rowTarget: () => matches() ? entry.target : null,
+    rowKind: () => matches() ? entry.rowKind : null,
+    sourceKey: () => matches() && (active() || pending() || entry.rowKind) ? entry.sourceKey : null,
+    localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending() && !(matches() && entry.rowKind),
 
     /** 使っている写し。使う保存先が無ければ null。細かい書き込みは mirror.write を使う */
     current: active,
@@ -168,7 +176,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
      * @returns {(object & { id: string })[]|null} null は使う保存先が無い（今までどおりホストに聞く）
      */
     list(kind) {
-      return active()?.list(kind).map(({ id, data }) => ({ ...data, id })) ?? null;
+      return active()?.list(kind).filter(h => kind !== 'heading' || h.id !== RENAME_LOG).map(({ id, data }) => ({ ...data, id })) ?? null;
     },
 
     /** @param {() => void} listener 読み元の中身が変わった時。返り値でやめる */
@@ -195,15 +203,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     },
 
     /** 見出しの改名。行き先の見出しがあれば、そちらに寄せる @returns {Promise<boolean>} */
-    renameHeading: (from, to) => writeHeadings(seen => {
-      const at = from === to ? null : seen.get('heading', from);
-      if (!at) return [];
-      const target = seen.get('heading', to)?.data;
-      const createdAt = [at.data.createdAt, target?.createdAt].filter(Boolean).sort()[0];
-      const data = target ? { ...at.data, ...target, icon: target.icon || at.data.icon,
-        order: Math.min(at.data.order, target.order), ...(createdAt && { createdAt }) } : at.data;
-      return [seen.change('heading', from, null), seen.change('heading', to, data)];
-    }),
+    renameHeading,
 
     /** @returns {Promise<boolean>} */
     setHeadingIcon: (name, icon) => writeHeadings(seen => {
@@ -215,7 +215,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     addHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [] : [seen.change('heading', name, { icon: '', order: Date.now(), createdAt: new Date().toISOString() })])),
 
     /** @returns {Promise<boolean>} */
-    removeHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [seen.change('heading', name, null)] : [])),
+    removeHeading: name => renameHeading(name, null),
 
     /**
      * ホストの状態の一覧（listStatuses の行）に、保存先の見出しを重ねる。順・アイコン・器が残るかは保存先が決め、件数はホストの物。
@@ -225,7 +225,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     withHeadings(statuses) {
       const mirror = active();
       if (!mirror) return statuses;
-      const headings = mirror.list('heading').sort((a, b) => a.data.order - b.data.order || (a.id < b.id ? -1 : 1));
+      const headings = mirror.list('heading').filter(h => h.id !== RENAME_LOG).sort((a, b) => a.data.order - b.data.order || (a.id < b.id ? -1 : 1));
       const counted = new Map(statuses.map(row => [row.status, row]));
       const named = new Set(headings.map(h => h.id));
       return [

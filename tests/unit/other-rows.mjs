@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.stores.map(([key, s]) => ({ key, target: key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -81,6 +81,22 @@ const sorted = titles => titles.split(',').sort().join();
 
 export default async function (t) {
   setOwnHostSource(() => OWN);
+  {
+    const store = shelf([row(OWN, '手元'), row(A, '別1'), row(B, '別2')]);
+    let release;
+    store.gate = new Promise(resolve => { release = resolve; });
+    const side = openSide({ stores: [['server:s', store]], links: { [A]: link([]), [B]: link([]) } });
+    await side.other.sync();
+    t.ok('一覧を読み終わる前は不明', side.other.countOthers('server:s') === null);
+    release();
+    await tick();
+    t.ok('一覧にある別ホストだけを数える', side.other.countOthers('server:s') === 2 && store.lists === 1);
+    t.ok('保存先が違えば不明', side.other.countOthers('server:t') === null);
+    side.stores = [['server:t', shelf([])]];
+    await side.other.sync();
+    await tick();
+    t.ok('読み終えて空なら 0', side.other.countOthers('server:t') === 0);
+  }
   {
     const store = shelf([row(OWN, '手元'), row(A, 'A1')], { [OWN]: true, [A]: true, [B]: true });
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });
@@ -188,6 +204,7 @@ export default async function (t) {
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
     await side.other.sync();
     await tick();
+    t.ok('組織の一覧から個人の解除件数は分からない', side.other.countHost(A) === null);
     t.ok('組織ではどのホストからも直接、その組織の行を読む', sorted(side.titles()) === sorted('クラウド,組織のA') &&
       side.links[A].calls.every(([, workspace]) => workspace === 'org') && store.watched() === 0, side.titles());
     side.other.dispose();

@@ -12,10 +12,10 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
+import { CLOSED, ItemError, itemBytes, LIMITS } from '../../relay/items/contract.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { withOwner } from './kinds/channel.mjs';
-import { chatPlace, moveChats, openLedger, openOf, OUTSIDE, ownFirst, person, showsOutside } from './ledger.mjs';
+import { chatPlace, firstOwnerOf, moveChats, openLedger, openOf, OUTSIDE, ownFirst, person, showsOutside } from './ledger.mjs';
 import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
@@ -25,7 +25,14 @@ const NOTHING = Object.freeze({ sessions: 0, channels: 0, bots: 0, pages: 0 });
 const RETRY_MS = 10_000;
 /** 待てばつながるかもしれない断り。通信の失敗には、決まった code が無い */
 const UNREACHABLE = ['OFFLINE', 'UNAVAILABLE','UNAUTHORIZED', 'LIMIT', 'FAILED'];
-const failureOf = error => (typeof error?.code !== 'string' || UNREACHABLE.includes(error.code) || /^E[A-Z]+$/.test(error.code) ? 'unreachable' : 'other');
+const failureOf = error => (['FULL', 'TOO_LARGE'].includes(error?.code) ? 'full'
+  : typeof error?.code !== 'string' || UNREACHABLE.includes(error.code) || /^E[A-Z]+$/.test(error.code) ? 'unreachable' : 'other');
+/** 1 回で送れる大きさを超える量は、Plus にも自分のサーバーにも入らない。送ると途中で切れて「つながらない」に見えるので、書く前に断る */
+function fitsOneWrite(items) {
+  let bytes = 0;
+  for (const item of items.values()) bytes += itemBytes(JSON.stringify(item));
+  return bytes <= LIMITS.writeBytes;
+}
 
 const isPc = hold => hold.startsWith('pc');
 const kindOf = hold => (isPc(hold) ? 'this-pc' : hold.slice(0, hold.indexOf(':')));
@@ -35,6 +42,19 @@ const add = (list, ...values) => { for (const value of values) if (!list.include
 /** ほかの端末が先に始めた移行 */
 class Busy extends Error {
   constructor(closed) { super('another move is running'); this.closed = closed; }
+}
+
+/** 新しい移行の分から順に、移った元の id を今の保存先 at の id へ。何度も移した分は、行き先が次の移る元につながる順にたどる */
+function movedIds(moves, at, id) {
+  const found = [];
+  for (let start = moves.length - 1; start >= 0; start--) {
+    let { dest, requestId } = moves[start], next = importedId(requestId, id);
+    for (const move of moves.slice(start + 1)) {
+      if (move.source === dest) { next = importedId(move.requestId, next); dest = move.dest; }
+    }
+    if (dest === at) found.push(next);
+  }
+  return found;
 }
 
 /**
@@ -233,7 +253,12 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   const currentOf = at => ({ id: at, ...placeOf(at), link: places.targetOf(null) === at && places.of(null).online ? 'ok' : 'down' });
 
   /** ほかの端末が進めている移行 */
-  const moveOf = ({ by, kind, toward }) => ({ kind: kind ?? 'move', from: placeOf(here()), to: { kind: toward ?? 'plus', name: '' }, status: 'running', startedOn: hostName(by) });
+  function moveOf({ by, kind, toward, serverName }) {
+    const startedOn = hostName(by);
+    const to = toward === 'this-pc' ? { kind: 'pc', name: startedOn }
+      : { kind: toward ?? 'plus', name: toward === 'server' && typeof serverName === 'string' ? serverName.trim() : '' };
+    return { kind: kind ?? 'move', from: placeOf(here()), to, status: 'running', startedOn };
+  }
 
   /** 読む間に保存先が替わったら、前と後が混ざらないように読み直す */
   async function status() {
@@ -247,7 +272,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
     if (!at) {
       return { current: { id: null, kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
-        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team.status() };
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, teams: team.status() };
     }
     const settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
@@ -263,7 +288,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       current: { ...currentOf(at), contents, ...rest },
       left, unreadable, split: splitOf(one), ask: unreadable.includes(ask) ? null : ask, restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && !isThisHost(closed.by) ? moveOf(closed) : null),
-      previous: await previousOf(one), dismissed: one.dismissed, teams: team.status(),
+      previous: await previousOf(one), teams: team.status(),
     };
   }
 
@@ -288,7 +313,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const from = pagesOf(move.source), to = pagesOf(move.dest);
     if (!from || !to) throw new ItemError('OFFLINE');
     const bundle = await from.export(), requestId = randomUUID();
-    const pages = { old: replace ? await to.roots() : [], wrote: rootIdsOf(bundle.pages).map(id => importedId(requestId, id)), ids: {} };
+    // requestId は、前のリンクをたどるために残す（ページの新しい id は importedId(requestId, 元の id)。0 件なら残さない）
+    const pages = { old: replace ? await to.roots() : [], wrote: rootIdsOf(bundle.pages).map(id => importedId(requestId, id)), ids: {},
+      ...(bundle.pages.length && { requestId }) };
     saveMove({ pages });
     if (bundle.pages.length) saveMove({ pages: { ...pages, ids: await to.import(bundle, requestId) } });
     return async () => { if (bundleHash(await from.export()) !== bundleHash(bundle)) throw new ItemError('CONFLICT', 'pages'); };
@@ -307,17 +334,23 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         wrote: [], retired: there.closed, pages: null, channels: {}, renamed: [], moved: false };
     });
     const mark = { at: now(), by: hostId(), to: null, token, kind, toward: kindOf(dest) };
+    // 見ている端末の接続先とは限らない。移行中は行き先の表示名だけを伝える。
+    if (mark.toward === 'server') mark.serverName = placeOf(dest).name;
     const rev = await putClosed(from, 0, mark);
     if (rev === null) throw new Busy((await readClosed(from))?.data);
     const all = await readAll(from);
+    if (!isPc(dest) && !fitsOneWrite(all.items)) throw new ItemError('FULL');
     if (replace && await putClosed(to, there.closed.rev, null) === null) throw new ItemError('CONFLICT');
     const { wrote, channels, renamed } = await copyItems(all, to, { replace, before: items => saveMove({ wrote: items }) });
     await checkItems(to, wrote);
     const checkSource = await copyPages(ledger.state.move, replace);
     saveMove({ channels, renamed });
     await checkSource();
-    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
-    markMoved();
+    // 付いていくほかのホストも前のリンクをたどれるように、ページの requestId を印に添える
+    const { requestId } = ledger.state.move.pages;
+    const joinedAt = now();
+    if (await putClosed(from, rev, { ...mark, at: joinedAt, to: isPc(dest) ? `${dest}@${hostId()}` : dest, ...(requestId && { requestId }) }) === null) throw new ItemError('CONFLICT', 'closed');
+    markMoved(joinedAt);
   }
 
   /** 無くしたサーバーの代わりに、手元の写しを新しいサーバーへ入れる。元には触れない */
@@ -334,12 +367,18 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     markMoved();
   }
 
+  /** 前のリンクをたどるための、済んだ移行の記録。済んだ順に足す */
+  const notePages = (state, source, dest, requestId) => {
+    if (requestId) (state.moves ??= []).push({ source, dest, requestId });
+  };
+
   /** 決まった後。つなぎ先・持ち主・控えを 1 回で替える */
-  function markMoved() {
+  function markMoved(joinedAt = now()) {
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
-      moveChats(state, move.source, move.dest);
+      moveChats(state, move.source, move.dest, joinedAt);
+      notePages(state, move.source, move.dest, move.pages?.requestId);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
       add(one.answered, 'plus', 'server');
@@ -418,7 +457,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         await undo(closed);
         return false;
       }
-      markMoved();
+      markMoved(closed.data.at);
     }
     await finish();
     return true;
@@ -439,7 +478,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     if (!at || !places.placeOf(at)) return;
     const closed = await readClosed(side(at));
     if (!closed) return;
-    const { to, by } = closed.data;
+    const { to, by, requestId } = closed.data;
     if (to === null) {
       if (isThisHost(by)) await putClosed(side(at), closed.rev, null);
       return;
@@ -454,7 +493,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const { channels } = elsewhere ? { channels: {} } : additions(await readAll(side(at)), await readAll(side(mine)));
     await change((state) => {
       const one = me(state), next = elsewhere ? newPc(state) : mine;
-      moveChats(state, at, next);
+      moveChats(state, at, next, closed.data.at);
+      // 移り先をまだ開けなくても、後で開いた時に前のリンクをたどれるように残す
+      notePages(state, at, mine, requestId);
       Object.assign(one, { at: next, asking: null });
       add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
     });
@@ -558,6 +599,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   /** ログイン・ログアウト。データは動かさず、開く物だけを替える */
   function switchUser(state, uid, loose) {
+    // 空の PC から直接 Plus に入ると、元の組には持ち主が付かない。
+    state.firstOwner ??= firstOwnerOf(state) ?? state.user ?? uid ?? undefined;
     const before = openOf(me(state));
     // 案内への返事の前に切り替えても、使っていた組を次の人の未所属の組にしない。
     claim(state, before, state.user);
@@ -629,7 +672,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       const next = unused && ready() && !one.answered.includes('plus') ? `plus:${uid}`
         : unused && connected && isMine(to, state) && !one.answered.includes('server') ? to : null;
       if (next) {
-        moveChats(state, one.at, next);
+        moveChats(state, one.at, next, now());
         one.at = next;
       }
       // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
@@ -645,7 +688,27 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   return {
     status, catchUp, refresh, ownsChats,
+    // 時刻のない旧台帳は、以前から参加していたものとして停止中の変更を拾う。
+    chatJoinedAt(workspaceId, origin = PC) {
+      const { chatJoined: joined = {} } = ledger.state;
+      // 外で始めた会話は、最初の組と一緒に移るほか、［あとで］で行き先だけを開いた時にも移る
+      if (!workspaceId) return origin === OUTSIDE ? Math.max(joined[PC] ?? 0, joined[OUTSIDE] ?? 0) : joined[origin] ?? 0;
+      return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
+    },
+    /** 移行の前のページの id が、今の保存先で何という id になったか（候補。無ければ空） */
+    movedPageIds: id => movedIds(ledger.state.moves ?? [], here(), id),
     get user() { return ledger.state.user; },
+    // ログアウト中も、この PC で開いている組には同じ人の下書きを使う。
+    // 保存先を選べないログイン画面では、誰の下書きも読まない。
+    get screenOwner() {
+      const { user, holds } = ledger.state, first = firstOwnerOf(ledger.state);
+      const at = here();
+      if (!user && !at) return null;
+      const uid = user ?? holds[at]?.owner;
+      // ログアウト後に新しく始めた PC の組にも、最初の人の記録は出さない。
+      if (!uid) return at === PC || !first ? '' : 'hold:' + at;
+      return uid === (first ?? uid) ? '' : 'user:' + uid;
+    },
     get restricted() {
       const state = ledger.state;
       return here() !== PC || Boolean(state.chats) || Object.keys(state.holds).length > 1 || Object.keys(state.people).length > 1;
@@ -692,7 +755,10 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         if (merge && ask === 'server') next.split = ask;
         add(next.answered, ask);
         claim(state, at, state.user);
-        if (opens) Object.assign(next, { at: dest });
+        if (opens) {
+          next.at = dest;
+          (state.chatJoined ??= {})[OUTSIDE] = now();
+        }
         next.asking = null;
       });
     }),
@@ -719,7 +785,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         const one = state.people[userOf(state)] ??= person();
         Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
-        if (from) moveChats(state, from, one.at);
+        if (from) moveChats(state, from, one.at, now());
       });
       if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),
@@ -746,7 +812,6 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       ledger.update((state) => { me(state).previous = null; });
       changed();
     }),
-    dismiss: then(async notice => change((state) => { add(me(state).dismissed, notice); })),
 
     async close() {
       clearTimeout(timer);

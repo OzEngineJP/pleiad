@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // 脇のパネル（セッション一覧）。
 //
 // 別画面にすると「今どれが自分の番か」を見るのに会話から離れることになる（設計メモ §2.1）。
@@ -190,9 +191,9 @@ function pendingLabel(text, queued = false) {
   return label;
 }
 
-const STORE_KEY = "pleiad-side";
+const displayKey = 'pleiad-side-display';
 const UNDO_MS = 12000;       // 「元に戻す」の一行が出ている時間。押さなければ静かに消える
-const RECENT_SEARCH_KEY = "pleiad-side-recent";   // 最近の検索（結果を開いた語だけ。端末ごと）
+const RECENT_SEARCH_KEY = "pleiad-side-recent";   // 最近の検索（結果を開いた語だけ。持ち主ごと）
 const RECENT_SEARCH_MAX = 5;
 const EXTERNAL_END_PX = 160; // 一覧の終わりまでこの距離になったら、Pleiad の外の古い会話を読み足す
 const SEARCH_WAIT_MS = 120;// 打ってから本文まで探す問い合わせを送るまでの待ち。題・状態・場所の一致はその間に手元で出す
@@ -241,6 +242,8 @@ const shortDir = (d) => String(d ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).fi
 function loadPrefs(workspaceId = null) {
   const p = readSidePrefs();
   const scopedStatus = statusPrefsOf(p, workspaceId);
+  // 状態名を含む絞り込みと畳みは人ごと。名前を持たない表示の設定は端末で共有する。
+  try { Object.assign(p, JSON.parse(localStorage.getItem(displayKey) ?? '{}')); } catch {}
   return {
     filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: scopedStatus.status,
       period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
@@ -260,7 +263,7 @@ function loadPrefs(workspaceId = null) {
 
 function loadRecentSearches() {
   try {
-    const a = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) ?? "[]");
+    const a = JSON.parse(personStorage().getItem(RECENT_SEARCH_KEY) ?? "[]");
     return Array.isArray(a) ? a.filter((x) => typeof x === "string" && x.trim()).slice(0, RECENT_SEARCH_MAX) : [];
   } catch { return []; }
 }
@@ -509,7 +512,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const existing = readSidePrefs();
       const personal = statusPrefsOf(existing, null);
       const inPersonal = storedWorkspace(statusWorkspace) === null;
-      const filterOut = { backends: filter.backends, dir: filter.dir, ...(filter.period ? { period: filter.period } : {}),
+      const filterOut = { dir: filter.dir, backends: filter.backends, ...(filter.period ? { period: filter.period } : {}),
         ...(filter.origin ? { origin: filter.origin } : {}),
         ...(filter.host === undefined ? {} : { host: filter.host }) };
       const statusForLegacy = inPersonal ? filter.status : personal.status;
@@ -525,7 +528,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         // 消えたセッションの id は溜めない（一覧を受け取る前は間引かない）
         expanded: own.length ? [...expanded].filter((id) => own.some((s) => s.id === id)) : [...expanded],
       }, statusWorkspace, { status: filter.status, collapsed: [...collapsed] });
-      localStorage.setItem(SIDE_STORE_KEY, JSON.stringify(out));
+      personStorage().setItem(SIDE_STORE_KEY, JSON.stringify(out));
+      const { sort, chCollapsed: folded, expanded: opened, fullNames: full = false } = out;
+      localStorage.setItem(displayKey, JSON.stringify({ sort, chCollapsed: folded, expanded: opened, fullNames: full }));
     } catch { /* 保存できなくても動く */ }
   };
 
@@ -1077,6 +1082,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function buildPlaces(wanted) {
     if (face !== "channels") {
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
+      return;
+    }
+    if (directory.pending) {
+      addTo(wanted, emptyRow(t(directory.pending === "down" ? "dataLocation.row.down" : "channels:side.loading")));
       return;
     }
     const filtered = filtering();
@@ -1933,7 +1942,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 一致の範囲に下線と太字（会話の中の検索と同じ印） */
   function openResult(r) {
     const q = searchBox.value.trim();
-    if (q) { recentSearches = pushRecentSearch(recentSearches, q, RECENT_SEARCH_MAX); try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* 保存できなくても動く */ } }
+    if (q) { recentSearches = pushRecentSearch(recentSearches, q, RECENT_SEARCH_MAX); try { personStorage().setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* 保存できなくても動く */ } }
     if (r.channelId) { channelsLink?.open(r); frame?.closeList(); return; }
     const hit = r.hit?.uuid ? r.hit : null;
     openRow(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null, r.hostId ?? null);
@@ -2386,7 +2395,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       };
     },
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */
-    setDirectory({ attention = directory.attention, lookupChannel = directory.lookupChannel, cachedChannel = directory.cachedChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], hosts = directory.hosts ?? [],
+    setDirectory({ pending = directory.pending, attention = directory.attention, lookupChannel = directory.lookupChannel, cachedChannel = directory.cachedChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
       // 個人の PC 版では、チャンネルの読み込み中も検索と同じ最新のホストで絞り込む。
       if (desktopBridge(globalThis) && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
@@ -2396,7 +2405,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const shown = channels.map((c) => (c.home ? { ...c, name: t("channels:side.home") } : c));
       const byPlace = (rows) => new Map(rows.map((row) => [dirKey(row.hostId, row.id), row]));
       const byHosts = (rows) => new Map(rows.flatMap((row) => hostsOf(row).map((hostId) => [dirKey(hostId, row.id), row])));
-      directory = { attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: byPlace(shown), channelsAt: byHosts(shown),
+      directory = { pending, attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: byPlace(shown), channelsAt: byHosts(shown),
         bots: byPlace(bots), botsAt: byHosts(bots),
         hosts, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;

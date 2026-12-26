@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // いま見ている場所のアドレス（会話・チャンネル・スレッド・投稿・bot のページ・ルーティン）を 1 つの形にまとめる。
 // 開く口（通知の一覧・脇の検索・脇の行・スレッドの開閉）はここの go() を通し、見ている場所は note() で控えて
 // 再読み込みでも戻れるように URL へ残す。前の版で localStorage に保存した場所は起動時の候補にする。
@@ -167,7 +168,7 @@ export function createClientNativeRoutes(ports) {
   const getStorage = () => {
     if (typeof ports.storage === 'function') return ports.storage();
     if (ports.storage) return ports.storage;
-    try { return globalThis.localStorage ?? null; } catch { return null; }
+    try { return personStorage() ?? null; } catch { return null; }
   };
   const workspaceIdOf = () => {
     if (typeof ports.workspaceId === 'function') return ports.workspaceId();

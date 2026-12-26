@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
+import { renamedStatus } from '../../relay/items/headings.mjs';
 import { botHostId, CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { ensureDataSchema } from '../../core/data-schema.mjs';
@@ -16,7 +17,13 @@ import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
 import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
 import { createLedger, OUTSIDE } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
+import { createTodos } from '../../core/todos.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
+import { Readable } from 'node:stream';
+import { registry } from '../../core/ops/index.mjs';
+import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
+import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -119,7 +126,7 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   link();
   const pageKey = hold => (hold.startsWith('pc') ? `${id}/${hold}` : hold);
   const data = createDataPlace({
-    dataDir: dir, hostId: () => id, places: seen, openStore, now: () => T0,
+    dataDir: dir, hostId: () => id, places: seen, openStore, now: () => state.time ?? T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
     countRows: async (_, owns) => ({ sessions: state.chats.filter(owns).length, cloud: 0, otherHosts: 0,
       ...(state.thread && owns(state.thread) && { sessions: 1, roots: new Map([['pc-room', 1]]) }) }),
@@ -169,13 +176,14 @@ export default async function run(t) {
     await checkCrashes(t, { filled, hostIn, world, space });
     await checkBlips(t, { filled });
     await checkAdd(t, { filled, world });
-    await checkPeople(t, { filled, hostIn, world });
+    await checkPeople(t, { filled, hostIn, world, space });
     await checkTwoHosts(t, { filled, hostIn, world });
     await checkFollowedChats(t, { filled, hostIn, world, space });
     await checkOnboarding(t, { filled, hostIn, world });
     await checkServer(t, { filled, world });
     await checkFailures(t, { filled });
     await checkPages(t, space);
+    await checkOldLinks(t, { space, filled, hostIn, world });
     await checkFirstRun(t, { space, hostIn, world });
   } finally {
     for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
@@ -341,7 +349,7 @@ async function checkAdd(t, { filled, world }) {
 
 const QUIET = state => state.move === null && !state.left.length && state.previous === null && state.ask === null && Object.values(state.current.contents).every(count => count === 0);
 
-async function checkPeople(t, { filled, hostIn, world }) {
+async function checkPeople(t, { filled, hostIn, world, space }) {
   // Pleiad の外で始めた会話
   const outside = async (host) => { const { current, left } = await host.data.status(); return `${host.data.ownsChats(OUTSIDE)} ${current.contents.sessions} ${left.length}`; };
   {
@@ -381,6 +389,28 @@ async function checkPeople(t, { filled, hostIn, world }) {
     await host.login('b');
     t.ok('そのあとの別の人には出さない', host.data.at === 'plus:b' && await outside(host) === 'false 0 0', await outside(host));
   }
+  {
+    // この PC の持ち主。外の会話と、印の無い画面の記録は、いつも同じ人に出す
+    const answers = async (user, over) => {
+      const dir = space(), all = world();
+      createLedger(dir, { user });
+      const file = path.join(dir, 'data-place.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const people = Object.fromEntries((over.people ?? [user ?? '']).map(uid => [uid, { ...saved.people[user ?? ''], at: uid === user ? over.at ?? PC : PC }]));
+      fs.writeFileSync(file, JSON.stringify({ ...saved, ...over.ledger, people, holds: { ...saved.holds, ...over.holds } }));
+      const host = await hostIn({ world: all, dir, account: user && { uid: user, plan: 'active' } });
+      return `${host.data.ownsChats(OUTSIDE)} ${host.data.screenOwner === ''}`;
+    };
+    const plusB = { at: 'plus:b', holds: { [PC]: { owner: 'a' }, 'plus:b': { owner: 'b' } } };
+    const none = [await answers(null, {}), await answers('a', {}), await answers('a', { at: 'plus:a', holds: { [PC]: { owner: null }, 'plus:a': { owner: 'a' } } })];
+    t.ok('持ち主の記録が無い台帳でも、誰もログインしていない PC と、最初からログイン中の人には出る', none.every(now => now === 'true true'), none.join(' / '));
+    const old = await answers('b', plusB);
+    t.ok('持ち主の記録が無くても、最初の組が別の人の物なら出さない', old === 'false false', old);
+    const orders = [];
+    for (const people of [['a', 'b'], ['b', 'a']]) {
+      orders.push(await answers('b', { ...plusB, people, ledger: { firstOwner: 'a' } }), await answers('b', { ...plusB, people, ledger: { firstOwner: 'b' } }));
+    }
+    t.ok('台帳の人の並び順に左右されず、記録した持ち主に従う', orders.join() === 'false false,true true,false false,true true', orders.join());
+  }
   const names = host => ['channel', 'bot', 'memory', 'heading'].flatMap(kind => host.places.of(null).list(kind));
   {
     const host = await filled();
@@ -388,16 +418,21 @@ async function checkPeople(t, { filled, hostIn, world }) {
     const mine = await held(host.main);
     t.ok('［この PC のまま使う］の後は、もう聞かない', (await host.data.status()).ask === null && (await host.login('a')).ask === null && host.data.at === PC);
     const out = await host.login(null);
+    t.ok('元の PC の人には印の無い画面の記録を使う', host.data.screenOwner === '');
     t.ok('保存先がこの PC なら、ログアウトしても変わらない', out.current.kind === 'this-pc' && out.current.contents.bots === 1);
     const other = await host.login('b');
+    const otherOwner = host.data.screenOwner;
+    t.ok('別の人には画面の記録も分ける', Boolean(otherOwner));
     t.ok('別の人は印の無い会話も前の人の会話も開けない', !host.data.ownsChats() && !host.data.ownsChats(PC) && host.data.ownsChats('plus:b'));
     t.ok('別の人がログインすると、前の人のデータは件数も出ず、写しにも残らない', QUIET(other) && host.data.at === 'plus:b' && !names(host).length, JSON.stringify(other));
     await put(host.place('plus:b'), dataset('b'));
     const moved = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
     t.ok('別の人がこの PC に戻しても、前の人のデータと混ざらない', moved.move.status === 'done' && host.data.at !== PC && same(await held(host.place(host.data.at)), hashes(dataset('b'))) && same(await held(host.main), mine));
     const second = host.data.at;
+    t.ok('保存先だけを替えても画面の持ち主は変わらない', host.data.screenOwner === otherOwner);
     t.ok('Plus から PC へ移した会話だけを開く', host.data.ownsChats('plus:b') && host.data.ownsChats(second) && !host.data.ownsChats());
     const back = await host.login('a');
+    t.ok('最初の人が戻ると印の無い画面の記録を使う', host.data.screenOwner === '');
     t.ok('前の人には古い会話が戻る', host.data.ownsChats() && !host.data.ownsChats(second) && !host.data.ownsChats('plus:b'));
     t.ok('前の人がログインし直すと、そのまま戻る', host.data.at === PC && back.current.contents.bots === 1 && back.ask === null && !back.left.length && same(await held(host.main), mine) && names(host).every(({ id, data }) => id !== 'b-bot' && data.botId !== 'b-bot'));
   }
@@ -412,9 +447,15 @@ async function checkPeople(t, { filled, hostIn, world }) {
   }
   {
     const host = await filled();
+    t.ok('参加時刻のない台帳は以前から参加していたものとする', host.data.chatJoinedAt(null, PC) === 0);
     await host.move(TO_PLUS);
     t.ok('移した先で古い会話を開ける', host.data.ownsChats());
+    const applied = (origin, from, at) => renamedStatus([{ from, to: from === '完了' ? null : '確認', at }],
+      from, T0 - 100, host.data.chatJoinedAt(null, origin));
+    t.ok('移行前の改名・削除は古い会話にも当てない', !applied(PC, '調査', T0 - 1) && !applied(undefined, '完了', T0));
+    t.ok('停止中の改名と削除は追いつく', applied(PC, '調査', T0 + 1)?.to === '確認' && applied(PC, '完了', T0 + 1)?.to === null);
     const out = await host.login(null);
+    t.ok('ログインの画面では下書きを開かない', host.data.screenOwner === null);
     t.ok('ログアウトしても Plus の会話は PC に戻らない', !host.data.ownsChats() && !host.data.ownsChats('plus:a'));
     t.ok('保存先が Plus なら、ログアウトで、控えも件数も出さずにログインの画面になる', QUIET(out) && host.data.at === null && !names(host).length);
     const other = await host.login('b');
@@ -423,6 +464,8 @@ async function checkPeople(t, { filled, hostIn, world }) {
     const started = await host.data.startHere();
     t.ok('［この PC に保存して始める］は空の 1 組から始まり、前の人の控えを開かない', started.current.kind === 'this-pc' && QUIET(started) && ![null, PC].includes(host.data.at));
     const loose = host.data.at;
+    host.state.time = T0 + 20;
+    t.ok('ログアウトして新しく始めた組に最初の人の下書きを出さない', Boolean(host.data.screenOwner));
     await put(host.place(loose), dataset('loose'));
     const asked = await host.login('a');
     t.ok('ログアウト中に作った分は、次にログインした人に追加を聞く', asked.ask === 'plus' && host.data.at === loose && asked.current.contents.bots === 1 && asked.left.some(({ kind }) => kind === 'plus'), JSON.stringify(asked));
@@ -432,6 +475,10 @@ async function checkPeople(t, { filled, hostIn, world }) {
     t.ok('［あとで］を選んだ人の物になり、別の人には見せない', QUIET(third));
     await host.login('a');
     const added = await host.move({ kind: 'add', from: loose, to: 'plus' });
+    t.ok('ログアウト中に作って追加した会話には追加前の操作を当てない',
+      !applied(loose, '完了', T0 + 10) && applied(loose, '調査', T0 + 21)?.to === '確認');
+    t.ok('復帰後も元からいた会話はログアウト中の操作に追いつく',
+      applied(PC, '完了', T0 + 10)?.to === null && applied('plus:a', '調査', T0 + 10)?.to === '確認');
     t.ok('未移行のデータの行から追加できる', added.move.status === 'done' && !added.left.length && added.current.contents.bots === 2);
   }
   {
@@ -476,6 +523,13 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     t.ok('終わると、2 台とも同じ保存先を開く', one.data.at === 'server:s' && two.data.at === 'server:s');
   }
   {
+    const { all, two } = await pair();
+    await putClosed(sideOf(all.store('plus:a')), 0, { at: T0, by: 'h1', to: null, token: 'back', kind: 'move', toward: 'this-pc' });
+    await two.data.refresh();
+    const { move } = await two.data.status();
+    t.ok('別の PC に戻す先は見ている PC ではなく始めた PC', move?.to.kind === 'pc' && move.to.name === 'PC h1', JSON.stringify(move));
+  }
+  {
     const { all, one, two, whole } = await pair(), plus = all.store('plus:a');
     let dead = false;
     one.state.fault = (_call, what) => { if (dead) return 'before'; if (what !== 'server:s write') return null; dead = true; return 'after'; };
@@ -484,6 +538,7 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     const seen = async () => { for (let tries = 0; tries < 500; tries++) { const now = await two.data.status(); if (now.move) return now; await new Promise(resolve => setTimeout(resolve, 5)); } return two.data.status(); };
     const waiting = await seen();
     t.ok('始めたホストが戻らない間、ほかの端末には始めた PC の名前が出る', waiting.move?.status === 'running' && waiting.move.startedOn === 'PC h1' && waiting.move.to.kind === 'server');
+    t.ok('始めた PC が選んだサーバーの名前を伝える', waiting.move?.to.name === 'home');
     const freed = await two.data.cancelMove();
     await put(plus, [item('heading', '続き')]);
     t.ok('「移行をやめる」で、また書ける', await closedIn(plus) === null && freed.current.kind === 'plus');
@@ -642,8 +697,6 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
     await put(all.store('plus:a'), dataset('cloud'));
     const later = await host.data.decline();
     t.ok('2 台目の PC は、［あとで］でも Plus が開き、この PC の分は未移行のデータに残る', later.current.kind === 'plus' && later.ask === null && same(later.left.map(({ id }) => id), [PC]));
-    await host.data.dismiss('left');
-    t.ok('× で消した知らせを覚える', same((await host.data.status()).dismissed, ['left']));
   }
   {
     const all = world(), host = await hostIn({ world: all, account: A, first: { user: 'a', split: 'plus' } });
@@ -709,12 +762,22 @@ async function checkFailures(t, { filled }) {
     t.ok('［もう一度］で終わる', (await host.done()).move.status === 'done' && host.data.at === 'plus:a');
     t.ok('結果の窓を閉じると、移行は出なくなる', (await host.data.closeMove()).move === null);
   }
-  for (const [code, label] of [['FULL', '行き先の上限を超える時'], ['NO_STORAGE', 'サーバーが古い時']]) {
+  for (const [code, label, failure] of [['FULL', '行き先の上限を超える時', 'full'], ['NO_STORAGE', 'サーバーが古い時', 'other']]) {
     const host = await filled(), whole = await held(host.main);
     const real = host.places.placeOf('plus:a');
     host.places.provide('plus:a', { ...real, ...(code === 'FULL' ? {} : { read: async () => { throw new ItemError(code); } }), write: async () => { throw new ItemError(code); } });
     const failed = await host.move(TO_PLUS);
-    t.ok(`${label}は、元のまま書ける`, failed.move.failure === 'other' && await closedIn(host.main) === null && same(await held(host.main), whole));
+    t.ok(`${label}は、元のまま書ける`, failed.move.failure === failure && await closedIn(host.main) === null && same(await held(host.main), whole), failed.move.failure);
+  }
+  {
+    // この PC には合計の上限が無い。1 回で送れる大きさ（64 MB）を超える量は、送らずに断る
+    const host = await filled(), text = 'x'.repeat(200_000);
+    const added = await put(host.main, Array.from({ length: 340 }, (_, n) => item('memory', `big-${n}`, { botId: 'pc-bot', text }))).then(() => 'ok', error => error.code);
+    t.ok('この PC の保存には、合計の上限を掛けない', added === 'ok', added);
+    let sent = 0;
+    host.state.beforeWrite = (hold, items) => { if (hold === 'plus:a') sent += items.length; };
+    const failed = await host.move(TO_PLUS);
+    t.ok('行き先に入りきらない量は、行き先へ書かずに「入りきらない」で断り、この PC のまま使える', failed.move.failure === 'full' && sent === 0 && host.data.at === PC && await closedIn(host.main) === null, `${failed.move.failure} ${sent}`);
   }
   {
     // 行き先が、書いた物を 1 件だけ変えて返す・1 件だけ落とす
@@ -848,6 +911,148 @@ async function checkPages(t, space) {
   }
 }
 
+// ── 移行の前のページのリンク ────────────────────────────────────────
+
+/** ページを本物のストアで持つ保存先。pc:<id> は移行のたびに増えるので、作った器を写して足す */
+async function realPages(space) {
+  const template = space(), made = new Map();
+  await ensureDataSchema(template);
+  const of = (key) => {
+    if (!made.has(key)) {
+      const dir = space();
+      fs.cpSync(template, dir, { recursive: true });
+      made.set(key, openWorkspaceStore(dir));
+    }
+    return made.get(key);
+  };
+  return { of, port: key => storePages(async (operation, input) => of(key)[operation](input)), close() { for (const store of made.values()) store.close(); } };
+}
+
+/** 画面の POST /workspace-data/<operation> */
+async function post(handle, operation, body) {
+  const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+  req.method = 'POST';
+  req.headers = { 'content-type': 'application/json' };
+  let status, text = '';
+  await handle(req, { writeHead(code) { status = code; }, end(value) { text = value ?? ''; }, setHeader() {} }, `/workspace-data/${operation}`);
+  return { status, body: text ? JSON.parse(text) : null };
+}
+
+async function checkOldLinks(t, { space, filled, hostIn, world }) {
+  const real = await realPages(space);
+  const server = { id: 's', name: 'home' };
+  const all = { ...world(), pages: key => ({ pages: new Map(), port: real.port(key) }) };
+  try {
+    const host = await filled({ world: all, server });
+    await host.data.refresh();
+    const mine = () => real.of(`h/${host.data.at}`);
+    const top = mine().createPage({ title: '親' }), child = mine().createPage({ title: '子', parentId: top.id });
+    const table = mine().createDatabase({ title: '表' }).database;
+    let calls = 0, down = false;
+    const serverClient = { run: async (operation, input) => {
+      calls++;
+      if (down) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'offline'), { status: 503 });
+      return real.of('server:s')[operation](input);
+    } };
+    const local = () => Object.create(mine(), { close: { value() {} } });
+    const ownPages = () => (host.data.at === 'server:s' ? serverClient : null);
+    const movedPageIds = id => host.data.movedPageIds(id);
+    const http = makeWorkspaceDataHttp(host.dir, { authorize: () => true, local, ownPages, movedPageIds });
+    const workspace = createWorkspaceOperations({ dataDir: host.dir, session: { status: async () => ({ signedIn: false }) },
+      workspaceOf: async () => 'personal', local, ownPages, placeStatus: () => ({ current: host.data.current }), movedPageIds });
+    const ai = async (op, input) => (await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 'own' }, op, input, { workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }) })).result;
+    const place = () => (host.data.at === 'server:s' ? 'server' : 'pc');
+    const open = async (id) => { const { status, body } = await post(http, 'getPage', { id, place: place() }); return status === 200 ? body : status; };
+
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    const mid = { top: (await open(top.id)).id, child: (await open(child.id)).id };
+    t.ok('この PC から自分のサーバーへ移した後、前のリンクは今の id のページとして開く', mid.top !== undefined && mid.top !== top.id && (await open(top.id)).title === '親' && (await open(child.id)).parentId === mid.top, JSON.stringify(mid));
+
+    await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const now = await open(top.id), between = await open(mid.top);
+    t.ok('2 回移した後、最初のリンクも途中のリンクも、同じ今のページを開く', now.title === '親' && between.id === now.id && now.id !== mid.top, JSON.stringify([now.id, between.id]));
+    t.ok('下のページのリンクも、今の親の下のページを開く', (await open(child.id)).parentId === now.id && (await open(mid.child)).title === '子');
+    const db = await open(table.id);
+    t.ok('データベースのリンクも開く', db.kind === 'database' && db.title === '表' && db.id !== table.id);
+
+    const got = await ai('workspace.get', { action: { operation: 'getPage', id: top.id } });
+    const read = await ai('workspace.readPage', { pageId: mid.top });
+    const rows = await ai('workspace.queryDatabase', { databaseId: table.id });
+    t.ok('AI の道具（get・readPage・queryDatabase）も、前の id で今のページを読む', got.id === now.id && read.pageId === now.id && Array.isArray(rows.rows), JSON.stringify([got, read, rows]).slice(0, 300));
+
+    // ほんとうに消したページ
+    mine().deletePage({ id: now.id, ifRevision: mine().getPage({ id: now.id }).revision });
+    t.ok('消したページのリンクは、前の id でも開かない', await open(top.id) === 404 && await open(mid.top) === 404);
+
+    // 決まらなかった移行は覚えない
+    const kept = mine().createPage({ title: '残る' });
+    host.state.fault = (_call, what) => (what === 'server:s import' ? 'before' : null);
+    const failed = await host.move({ kind: 'move', from: 'current', to: 'server' });
+    host.state.fault = null;
+    await host.data.catchUp();
+    const moves = () => JSON.parse(fs.readFileSync(path.join(host.dir, 'data-place.json'), 'utf8')).moves;
+    t.ok('やめた移行は覚えず、ページは前の id のまま開く', failed.move.status === 'failed' && moves().length === 2 && (await open(kept.id)).id === kept.id, JSON.stringify([failed.move, moves()]));
+
+    // つながらない時は、ほかの id を探さない
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    down = true;
+    calls = 0;
+    const offline = await open(top.id);
+    t.ok('つながらない時は、そのまま断り、ほかの id を探さない', offline === 503 && calls === 1, `${offline} ${calls}`);
+    down = false;
+    calls = 0;
+    await open((await open(kept.id)).id);
+    t.ok('今の id はそのまま 1 回で読む', calls === 3, String(calls));
+
+    // 別の人のログイン
+    await host.login('b');
+    t.ok('別の人がログインすると、前の人のリンクはたどらない', host.data.at !== 'server:s' && !host.data.movedPageIds(top.id).length, `${host.data.at} ${host.data.movedPageIds(top.id)}`);
+  } finally {
+    real.close();
+  }
+
+  // 共有の保存先をほかのホストが移す: 付いていく側も、移った先の id をたどれる
+  {
+    const shared = world();
+    const one = await filled({ world: shared, id: 'h1' });
+    await one.move(TO_PLUS);
+    const [before] = one.pages('plus:a').keys();
+    const two = await hostIn({ world: shared, id: 'h2', account: A, first: { user: 'a' } });
+    await two.data.refresh();
+    for (const host of [one, two]) { host.state.server = server; host.link(); await host.data.refresh(); }
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.data.catchUp();
+    const found = two.data.movedPageIds(before);
+    t.ok('1 台が移すと、付いていったホストも前の id から今の id を引ける', two.data.at === 'server:s' && found.length === 1 && shared.pages('server:s').pages.has(found[0]) && one.data.movedPageIds(before)[0] === found[0], `${two.data.at} ${found}`);
+  }
+
+  // Plus へ移す
+  const cloud = await startFakePlus(), fake = installFakePlusWorkspace(cloud);
+  try {
+    const relay = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: createPlusClient({ config: { apiBase: cloud.url }, getIdToken: async () => 'id-token' }) } });
+    const base = world(), mirrorPages = await realPages(space);
+    const both = { ...base, pages: key => ({ pages: new Map(), port: key === 'plus:a' ? plusPages((operation, input) => relay.run(operation, input)) : mirrorPages.port(key) }) };
+    try {
+      const host = await filled({ world: both });
+      const page = mirrorPages.of('h/pc').createPage({ title: 'Plus へ行くページ' });
+      await host.move(TO_PLUS);
+      const http = makeWorkspaceDataHttp(host.dir, { authorize: () => true, backend: relay, movedPageIds: id => host.data.movedPageIds(id) });
+      const open = await post(http, 'getPage', { id: page.id, place: 'plus' });
+      t.ok('Plus へ移した後も、前のリンクは今の id のページとして開く', open.status === 200 && open.body.title === 'Plus へ行くページ' && open.body.id !== page.id, JSON.stringify(open).slice(0, 300));
+      let tries = 0;
+      const teamRelay = { personal: async () => false, run: async () => { tries++; throw new WorkspaceError('NOT_FOUND', 'Page does not exist'); } };
+      const team = makeWorkspaceDataHttp(host.dir, { authorize: () => true, backend: teamRelay, movedPageIds: id => host.data.movedPageIds(id) });
+      const missing = await post(team, 'getPage', { id: page.id, place: 'plus' });
+      t.ok('チームを開いている時は、個人の移行の記録でたどらない', missing.status === 404 && tries === 1, `${missing.status} ${tries}`);
+    } finally {
+      mirrorPages.close();
+    }
+  } finally {
+    fake.close();
+    await cloud.close();
+  }
+}
+
 // ── 前の版からの作り変え ────────────────────────────────────────────────
 
 /** ToDo と変更履歴の id は決められないので、bot の id で比べる */
@@ -928,8 +1133,34 @@ async function checkFirstRun(t, { space, hostIn, world }) {
     if (!failed || !kept || oldKeys(now) !== OLD_PERSONAL.replace('heading/済み heading/進行中', 'heading/新しい見出し heading/進行中') || oldKeys(group) !== OLD_TEAM) steps.push(`${label} ${failed} ${kept} ${oldKeys(now)}`);
   }
   t.ok('どの段で落ちても番号は上がらず、次の起動で、その時の中身で作り直す', !steps.length, steps.join(' / '));
-  const broken = old();
-  damage('channels/index.json', JSON.stringify({ version: 1, channels: [{ id: 'c', kind: 'channel', name: '秘密の名前', createdAt: 'x' }] }))(broken);
-  const code = await go(broken).then(() => '', error => error.message);
-  t.ok('形の合わない物は、黙って捨てずに止める。文には欄の名前だけが入る', code === 'INVALID: channel.createdAt' && schemaOf(broken) === PLACE_SCHEMA - 1, code);
+  await checkLeftBehind(t, { old, go, inside, schemaOf });
+}
+
+/** 1 件の形・大きさが置き場に合わない物は、前のファイルに残して起動を続ける */
+async function checkLeftBehind(t, { old, go, inside, schemaOf }) {
+  const dir = old(), huge = 'x'.repeat(300_000), room = { kind: 'channel', name: '残る部屋', purpose: '', memo: '', members: [], createdAt: 100 };
+  const edit = (name, change) => {
+    const file = path.join(dir, name), data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    change(data);
+    fs.writeFileSync(file, JSON.stringify(data));
+  };
+  edit('bots.json', data => data.bots.push(null, { ...data.bots[0], id: 'b_big00001', name: '大きい bot', persona: huge }));
+  edit('channels/index.json', data => data.channels.push(null, data.channels.find(channel => channel.id === 'c_room0001'),
+    { ...room, id: 'c_dmbig001', kind: 'dm', botId: 'b_big00001', members: ['b_big00001'] }, { ...room, id: 'c_odd00001', createdAt: 'x' }));
+  edit('routines.json', data => data.routines.push({ ...data.routines[0], id: 'r_big00001', botId: 'b_big00001' }, { ...data.routines[0], id: 'r_odd00001', channelId: 'c_odd00001' }));
+  fs.writeFileSync(path.join(dir, 'memory', 'bots', 'b_big00001.md'), '- 大きい bot の覚え\n');
+  fs.appendFileSync(path.join(dir, 'memory', 'bots', 'b_owl00001.md'), `- ${huge}\n`);
+  const todos = createTodos({ dataDir: dir });
+  todos.add({ kind: 'bot', id: 'b_big00001' }, { entries: [{ title: '大きい bot の用事' }], by: { kind: 'human' } });
+  todos.add({ kind: 'bot', id: 'b_owl00001' }, { entries: [{ text: huge }], by: { kind: 'human' } });
+  todos.close?.();
+  const files = () => ['bots.json', 'channels/index.json', 'routines.json', 'memory/bots/b_owl00001.md'].map(name => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n');
+  const before = files();
+
+  const result = await go(dir).catch(error => error);
+  if (result instanceof Error) return t.ok('大きすぎる物・形の合わない物があっても、作り変えが終わる', false, result.message);
+  const [own, team] = await inside(dir);
+  t.ok('大きすぎる物・形の合わない物と、それに付く物だけを残して、ほかは全部入る', schemaOf(dir) === PLACE_SCHEMA && oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM, `${oldKeys(own)} | ${oldKeys(team)}`);
+  t.ok('残した物は、種類ごとの件数だけを返し、前のファイルはそのまま', same(Object.entries(result.left).sort(), Object.entries({ bot: 1, bot_host: 1, channel: 3, routine: 2, memory: 2, memory_log: 2, todo: 2 }).sort())
+    && files() === before, JSON.stringify(result.left));
 }

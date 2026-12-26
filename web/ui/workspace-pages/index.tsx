@@ -42,7 +42,7 @@ const noScope = () => undefined;
 const noSubscription = () => () => {};
 
 function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, onDelete, sharing, active = true }: {
-  id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[]) => void;
+  id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[], target?: { replace?: boolean }) => void;
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean; sharing?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
@@ -60,6 +60,11 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       store.closePage(id);
     };
   }, [active, id, options, store]);
+  // A link from before a move: go to the id the page has now, in place of the old address (going back must not land on it again)
+  const moved = useStore(store, state => state.moved[id]);
+  useEffect(() => {
+    if (moved && active && !row) navigate(routeBlock ? [moved, routeBlock] : [moved], { replace: true });
+  }, [moved, active]);
   const [share, setShare] = useState(false);
   const listed = useStore(store, state => state.pages.find(page => page.id === id));
   const Database = options.DatabasePage;
@@ -84,7 +89,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   // A row is a page kept in the place of its database
-  const copyLink = (pageId: string) => void copyPageLink({ id: pageId }, onPc ? undefined : workspace?.current).then(copied => {
+  const copyLink = (pageId: string) => void copyPageLink(pageId, onPc ? undefined : workspace?.current).then(copied => {
     if (copied) options.notify?.(t('chat.message.linkCopied'));
   }).catch(() => {});
   const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
@@ -162,6 +167,14 @@ export function createPagesArea(options: PagesAreaOptions): {
       };
       current = { snapshot, store: createPagesStore(scoped, options.location), version: (current?.version ?? 0) + 1 };
     }
+    const { store } = current;
+    useEffect(() => {
+      if (!client.places) return;
+      const refresh = () => { void store.refreshLocation(); };
+      if (store.getState().keptOn || store.getState().treeError) refresh();
+      window.addEventListener('pleiad:place-changed', refresh);
+      return () => window.removeEventListener('pleiad:place-changed', refresh);
+    }, [store]);
     return current;
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {

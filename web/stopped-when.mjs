@@ -14,7 +14,6 @@
 //   { human, background, backgroundWhen }           同じ op を、裏で回す形と人が押す形で呼び分けるもの。backgroundWhen に当たる呼び方だけ background の扱い
 //     backgroundWhen: { option: 'background' }      transport の options（op の入力には出ない）に background: true がある
 //     backgroundWhen: { absent: 'uid' }             引数 uid が無い（uid なし = 開いたときの候補の一覧）
-//     backgroundWhen: { is: ['repair', true] }      引数 repair が true（届かなかったホストへの旧名の修復）
 // 扱いを決める道は、この 1 つの欄だけ。op の名前の表を web/ に持たない。
 
 export const STOPPED_TREATMENTS = ['read', 'wake', 'unavailable', 'background', 'cloudWake'];
@@ -36,16 +35,13 @@ function whenOf(value) {
     const keys = Object.keys(rule);
     if (keys.length === 1 && keys[0] === 'option' && rule.option === 'background') return { kind: 'option' };
     if (keys.length === 1 && keys[0] === 'absent' && typeof rule.absent === 'string' && rule.absent) return { kind: 'absent', arg: rule.absent };
-    if (keys.length === 1 && keys[0] === 'is' && Array.isArray(rule.is) && rule.is.length === 2 && typeof rule.is[0] === 'string') {
-      return { kind: 'is', arg: rule.is[0], equals: rule.is[1] };
-    }
   }
   return null;
 }
 
 /**
  * whenStopped の欄の検査。問題があればその説明を、無ければ null を返す。
- * argNames は op の入力の引数名（absent・is が指す引数がそこにあることを確かめる。省けば確かめない）
+ * argNames は op の入力の引数名（absent が指す引数がそこにあることを確かめる。省けば確かめない）
  */
 export function whenStoppedProblem(value, argNames) {
   if (isTreatment(value)) return null;
@@ -53,7 +49,7 @@ export function whenStoppedProblem(value, argNames) {
   if (!isTreatment(value.human) || !isTreatment(value.background)) return 'human and background must each be one of ' + STOPPED_TREATMENTS.join(' / ');
   if (value.human === value.background) return 'human and background must differ (otherwise write the one treatment)';
   const when = whenOf(value);
-  if (!when) return 'backgroundWhen must be { option: "background" } | { absent: <arg> } | { is: [<arg>, <value>] }';
+  if (!when) return 'backgroundWhen must be { option: "background" } | { absent: <arg> }';
   if (when.arg && argNames && !argNames.includes(when.arg)) return `backgroundWhen names ${when.arg}, which is not an input of the op`;
   return null;
 }
@@ -62,9 +58,7 @@ export function whenStoppedProblem(value, argNames) {
 export function treatmentOf(value, args, options) {
   if (typeof value === 'string') return value;
   const when = whenOf(value);
-  const background = when.kind === 'option' ? options?.background === true
-    : when.kind === 'absent' ? !args?.[when.arg]
-      : args?.[when.arg] === when.equals;
+  const background = when.kind === 'option' ? options?.background === true : !args?.[when.arg];
   return background ? value.background : value.human;
 }
 

@@ -308,7 +308,7 @@ export function createClientSettings(dependencies) {
       });
     } else {
       dataLocation = mountDataLocation($('dataLocationHost'), {
-        invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
+        otherRows: dependencies.otherRows, invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
           list: () => requestHost('workspaceHosts', {}),
           desktop: desktopBridge(window), here: ownHostIdOrNull,

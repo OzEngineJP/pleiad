@@ -19,6 +19,30 @@ vi.mock('../../web/i18n.mjs', async importOriginal => ({
 
 afterEach(cleanup);
 
+test.each([
+  ['personal', 1, undefined, '仕入れ先のメモ'],
+  ['personal', 2, '個人', '資料/仕入れ先のメモ'],
+  ['organization', 1, undefined, '制作チーム/仕入れ先のメモ'],
+  ['personal', 6, undefined, '資料/…/詳細/仕入れ先のメモ'],
+] as const)('page path in %s at depth %i', async (group, depth, workspaceName, expected) => {
+  const titles = ['資料', '国内', '東京', '部品', '詳細'].slice(0, depth - 1).concat('仕入れ先のメモ');
+  const pages = titles.map((title, i) => item(title, titles[i - 1] ?? null, 0));
+  const state = { current: 'w', items: [{ id: 'w', group, name: '制作チーム' }] };
+  const store = createPagesStore({
+    request: async () => pages,
+    workspaces: { subscribe: () => () => {}, getState: () => state },
+  } as unknown as WorkspaceClient);
+  await store.loadTree();
+  const doc = { ...pages[depth - 1], blocks: [] };
+  const view = render(<PageEditor store={store} doc={doc} options={{ workspaceName }} open={vi.fn()} renderRowPage={() => null} />);
+  const path = view.container.querySelector('.wp-crumbs')!;
+  expect(path.textContent).toBe(expected);
+  if (depth === 6) {
+    fireEvent.click(view.getByText('…'));
+    expect(path.textContent).toBe(titles.join('/'));
+  }
+});
+
 const item = (id: string, parentId: string | null, position: number): Page =>
   ({ id, parentId, position, title: id, kind: 'page', inline: false, generation: 1, revision: 0, createdAt: '', updatedAt: '' });
 
@@ -66,14 +90,6 @@ test('does not turn a list item with text or nested content into a paragraph', (
   expect(emptyListItemExit({ type: 'bulletList', attrs: { blockId: 'list' }, content: [nested] }, [0, 0], 0)).toBeUndefined();
 });
 
-test('numbers a top-level edge drop within the target place only (each place counts from 0)', () => {
-  const kept = (place: 'pc' | 'plus', page: Page): Page => ({ ...page, place });
-  const pages = [kept('pc', item('p0', null, 0)), kept('plus', item('q0', null, 0)), kept('pc', item('p1', null, 1)),
-    kept('plus', item('q1', null, 1)), kept('pc', item('p2', null, 2)), kept('plus', item('q2', null, 2))];
-  expect(moveTarget(pages, 'p2', 'p1', 'before')).toEqual({ parentId: null, position: 1 });
-  expect(moveTarget(pages, 'p0', 'p2', 'after')).toEqual({ parentId: null, position: 2 });
-  expect(moveTarget(pages, 'q2', 'q0', 'before')).toEqual({ parentId: null, position: 0 });
-});
 
 test('opens a blank page immediately and queues typing until the id is saved', async () => {
   let finish!: (page: Page) => void;
@@ -309,7 +325,7 @@ test('an edit sent as an operation while the restored live copy refreshes is not
 });
 
 test('a page kept on this PC stays editable after it is deleted and restored while open', async () => {
-  const page = { ...item('pc-a', null, 0), place: 'pc' as const };
+  const page = item('pc-a', null, 0);
   let pages = [page];
   const request = vi.fn(async (operation: string, input: { id?: string; ifRevision?: number; deletionId?: string; place?: string } = {}) => {
     if (operation === 'listPages') return input.place === 'pc' ? pages : [];

@@ -59,11 +59,21 @@ export function DataLocationWindows({ location }: { location: DataLocation }) {
         <Foot><Button className="btn btn-primary" onClick={() => actions.start({ kind: 'restore', from: 'current', to: 'server' })}>{t('dataLocation.restore.start')}</Button></Foot>
       </Window>;
     case 'moving': {
-      const { move } = view, close = closing(() => actions.closeMove());
-      return <Window key={round} step={move.status} title={move.status === 'done' ? doneTitle(move) : movingTitle(move)} onClose={move.status === 'running' ? undefined : close}>
+      // 旧ホストの this-pc は移行を始めた側から見た名前。
+      const move: Move = view.move.startedOn !== undefined && view.move.to.kind === 'this-pc'
+        ? { ...view.move, to: { kind: 'pc', name: view.move.startedOn } } : view.move;
+      const close = closing(() => actions.closeMove());
+      const host = move.status === 'running' ? move.startedOn : undefined;
+      const watch = closing(() => { if (host !== undefined) show({ type: 'watch', host }); });
+      if (host !== undefined && open?.type === 'cancel-move') return <ConfirmDialog key={round}
+        title={t('dataLocation.progress.cancelTitle')} message={t('dataLocation.progress.cancelMessage')}
+        confirmLabel={t('dataLocation.progress.cancel')} onClose={dismiss}
+        onConfirm={() => { watch(); actions.cancelMove(); }} />;
+      return <Window key={round} step={move.status} title={move.status === 'done' ? doneTitle(move) : movingTitle(move)} onClose={host !== undefined ? watch : move.status === 'running' ? undefined : close}>
         {move.status === 'running' ? <Waiting>{move.kind === 'restore' ? t('dataLocation.progress.restoring') : t('dataLocation.progress.moving')}</Waiting>
           : move.status === 'failed' ? <Foot problem={failureText(move)}><Button className="btn btn-primary" onClick={() => actions.retry()}>{t('dataLocation.action.again')}</Button></Foot>
             : <DoneBody move={move} onClose={close} />}
+        {host !== undefined && <Foot><Button className="btn" onClick={() => show({ type: 'cancel-move', host })}>{t('dataLocation.progress.cancel')}</Button></Foot>}
       </Window>;
     }
   }
@@ -224,7 +234,7 @@ function StayLine({ stay, merging }: { stay: Stay; merging: boolean }) {
   switch (stay.kind) {
     case 'chat': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.chat')} hint={stay.host ? spaced(t('dataLocation.confirm.chatHost', { host: nameInText(stay.host) }))
       : merging ? t('dataLocation.confirm.chatPcs') : t('dataLocation.confirm.chatHosts')} />;
-    case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
+    case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={stay.count === null ? t('dataLocation.confirm.otherHostsUnknown') : t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
     case 'cloud': return <Line icon={<ContentIcon name="cloud" />} label={t('dataLocation.confirm.cloud', { count: stay.count })} value={t('dataLocation.confirm.cloudEffect')} />;
     case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={stay.count === undefined ? placeName(stay.place) : spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
     case 'pc-settings': return <Line icon={<ContentIcon name="settings" />} label={spaced(t('dataLocation.confirm.settings', { name: placeName(stay.place) }))} value={t('dataLocation.confirm.settingsEffect')} />;
@@ -237,9 +247,10 @@ function PlanNotes({ plan, account, location }: { plan: MovePlan; account: Accou
     {stoppingBots > 0 && <p className="wp-sharing-note">{t('dataLocation.confirm.botsStop', { count: stoppingBots })}</p>}
     {note && <p className="wp-sharing-note">
       {note === 'plan-continues' ? t('dataLocation.confirm.planContinues')
-        : note === 'plan-ended' ? account.endsAt && account.readableUntil
+        : note === 'plan-ended' ? !account.paymentFailed && account.endsAt && account.readableUntil
           ? t('dataLocation.confirm.planEnded', { ended: dayText(account.endsAt), until: dayText(account.readableUntil) })
-          : account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver')
+          : account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) })
+            : account.paymentFailed ? t('dataLocation.notice.paymentFailed') : t('dataLocation.row.planOver')
           : <>{t('dataLocation.confirm.storedOnPlus')}{' '}<Button className="dl-link" onClick={() => location.actions.openLink('privacy')}>{t('dataLocation.confirm.privacy')}</Button></>}
     </p>}
   </>;
@@ -247,6 +258,9 @@ function PlanNotes({ plan, account, location }: { plan: MovePlan; account: Accou
 
 function ConfirmBody({ plan, account, location, no }: { plan: MovePlan; account: Account; location: DataLocation; no: ReactNode }) {
   const { actions } = location, { request, requiredVersion, sources, stays } = plan, merging = request.kind === 'merge';
+  useEffect(() => {
+    if (request.from === 'current' && request.to === 'this-pc') return location.watchReturn?.();
+  }, [location, request.from, request.to]);
   return <>
     <div className={merging ? 'dl-columns dl-columns-even' : 'dl-columns'}>
       {merging ? <Column title={t('dataLocation.confirm.sources')}>
@@ -291,7 +305,10 @@ function doneTitle({ kind, to }: Move) {
 function failureText({ failure, from, kind, to }: Move) {
   const place: Place = to.kind === 'this-pc' ? from : to;
   if (failure === 'unreachable') return spaced(t('dataLocation.progress.unreachable', { place: nameInText(place) }));
-  return kind === 'restore' ? t('dataLocation.progress.restoreFailed') : t('dataLocation.progress.failed');
+  if (kind === 'restore') return t('dataLocation.progress.restoreFailed');
+  // この PC には上限が無い。この PC へ戻す時に元が一杯なら、理由を言わない
+  if (failure === 'full' && to.kind !== 'this-pc') return spaced(t('dataLocation.progress.full', { place: nameInText(to) }));
+  return t('dataLocation.progress.failed');
 }
 
 function DoneBody({ move, onClose }: { move: Move; onClose: () => void }) {

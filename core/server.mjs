@@ -212,6 +212,7 @@ import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { adoptHome } from './place/kinds/channel.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
+import { headingRenames, renamedStatus, RENAME_LOG } from '../relay/items/headings.mjs';
 import { createBotTodos } from './place/kinds/todo.mjs';
 import { firstRun, needsFirstRun } from './place/first-run.mjs';
 import { createPlaceHost, openAllPages } from './place/host.mjs';
@@ -1568,12 +1569,15 @@ const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 // 作り変えに失敗したら起動を止める。番号は上がらず前のファイルも残るので、次の起動が最初からやり直す。
 // ログインはここでは読まない（鍵は main がつながるまで開かず、main はこの後の待ち受けにつなぐ）。誰の物かは、読めた時に placeHost が決める
 const { openItemStore } = await import('../relay/items/sqlite.mjs');   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
-const openStore = file => openItemStore({ file });
+// この PC の保存には合計の上限を掛けない（上限は Plus と自分のサーバーの物。前の版の物が超えていても起動する）
+const openStore = file => openItemStore({ file, capBytes: Infinity });
 if (needsFirstRun(store.dataDir)) {
   const converted = await retryTransient(async () => firstRun({ dataDir: store.dataDir, hostId: await savedHostId(store.dataDir) ?? ownStableHostId, prefs: await store.getPrefs(),
     ownerUid: cloudRuntime.uid ?? null, openStore }))
     .catch(error => { throw new Error(t('data.migrationFailed', { reason: String(error?.message ?? error) }), { cause: error }); });
   if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
+  const left = Object.entries(converted?.left ?? {}).map(([kind, count]) => `${kind} ${count}`).join(', ');
+  if (left) console.warn(`  ${t('data.migrationLeft', { items: left })}`);
 }
 const places = await openPlaces({ dataDir: store.dataDir, teams: Object.keys(openLedger(store.dataDir).state.teams), onError: code => console.error(`  place: ${code}`) });
 // 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）。
@@ -1605,10 +1609,18 @@ const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   onError: code => console.error(`  place: ${code}`),
 });
 let inboxRestricted = placeHost?.data.restricted;
+// 画面を配る時・接続時・保存先が変わった時に同じ印を渡す。ログインの途中はまだ決めない。
+function screenOwner() {
+  if (!placeHost) return '';
+  const uid = plusSession.owner()?.uid;
+  if (uid && uid !== placeHost.data.user) return null;
+  const owner = placeHost.data.screenOwner;
+  return owner ? crypto.createHash('sha256').update(owner).digest('hex') : owner;
+}
 function placeChanged() {
   if (rowsReady) void remote.status().then(syncRowSenders).catch(console.error);
   touchThreadRows(null);
-  emitGlobal({ type: 'placeChanged', sessionId: null });
+  emitGlobal({ type: 'placeChanged', sessionId: null, screenOwner: screenOwner() });
   emitGlobal({ type: 'sessionsChanged', sessionId: null });
   // 保存先によって見える通知が変わり得る間だけ、今の持ち主の件数を送り直す。
   const restricted = placeHost.data.restricted;
@@ -1994,7 +2006,7 @@ const inbox = createNotifications({ dataDir: store.dataDir,
   restricted: () => placeHost?.data.restricted ?? false,
   emit: event => emitGlobal({ ...event, sessionId: null }) });
 // スレッドの入力欄の書きかけのサーバーの写し（drafts.*）
-const threadDrafts = createDrafts({ dataDir: store.dataDir });
+const threadDrafts = createDrafts({ dataDir: store.dataDir, owner: screenOwner });
 // 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
 const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
@@ -4094,7 +4106,7 @@ const staticRevision = staticBuild ?? crypto.randomBytes(12).toString('hex');
 const staticCacheControl = staticBuild ? 'private, max-age=31536000, immutable' : 'no-store';
 
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/specs/desktop.md） */
-async function stampBuild(body, withPreloads = false) {
+async function stampBuild(body, withPreloads = false, owner = undefined) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
   const preloads = withPreloads ? await fs.readFile(path.join(WEB, 'generated', 'startup.links'), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -4102,6 +4114,7 @@ async function stampBuild(body, withPreloads = false) {
   }) : '';
   return Buffer.from(String(body)
     .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`)
+    .replace('</head>', () => owner === undefined ? '</head>' : `<meta name="pleiad-person" content="${owner ?? 'pending'}"></head>`)
     .replace('<!-- pleiad-react-styles -->', () => styles)
     .replace('</head>', () => preloads ? preloads + '\n</head>' : '</head>'));
 }
@@ -4446,7 +4459,9 @@ async function desktopWorkspaceId({ wait = false } = {}) {
   }
   return desktopWorkspaceNow();
 }
+const movedPageIds = placeHost ? id => placeHost.data.movedPageIds(id) : undefined;
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
+  movedPageIds,
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
   local: localPages ?? undefined, ownPages,
@@ -4805,7 +4820,7 @@ handleRequest = async (req, res) => {
     if (versionedStatic && !type) return sendStatus(req, res, 404, 'not found');
     let body = await fs.readFile(file);
     // 画面を配った版（stampBuild）
-    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion);
+    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion, screenOwner());
     if (tokenOk(viaQuery)) {
       // HttpOnly なので JS からは読めない。SameSite=Strict で他サイトからは送られない
       res.setHeader("set-cookie", `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`);
@@ -7347,10 +7362,23 @@ async function resumeAfterSettings(sessionId, actor = null) {
 
 /** 状態の見出し（正本）の、そのワークスペースの写し */
 const headingsOf = (workspaceId) => places.of(storedWorkspace(workspaceId));
+// 自分で書いた時も写しの通知が来る。操作と追いつきを直列にして、同じ行を二重に動かさない。
+let headingQueue = Promise.resolve();
+const appliedHeadings = new WeakSet();
+function queueHeadings(run) {
+  const result = headingQueue.then(run);
+  headingQueue = result.catch(() => {});
+  return result;
+}
+function catchUpHeadings(workspaceId) {
+  return queueHeadings(() => applyHeadings(workspaceId)).catch(() => console.error('状態の見出しの反映に失敗しました'));
+}
 // 画面への知らせは写しの変化から出す（ほかのホストが変えた見出しも同じ通知で出る）。全部が替わった時は status が null
 places.onChange((workspaceId, marks) => {
   for (const { kind, id } of marks ?? [{ kind: 'heading', id: null }]) {
     if (kind !== 'heading') continue;
+    if (remoteEmitReady && (id === RENAME_LOG || id === null)) void catchUpHeadings(workspaceId);
+    if (id === RENAME_LOG) continue;
     const icon = (id && places.of(workspaceId).get('heading', id)?.data.icon) || null;
     emitGlobal({ type: "statusIcon", sessionId: null, status: id, icon, workspaceId });
   }
@@ -8110,11 +8138,37 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   const { from, to } = args ?? {};
   if (typeof from !== "string" || !from) throw new Error(t('statuses.renameFromRequired'));
   const next = typeof to === "string" ? to.trim() : "";
+  if (from === next) return { moved: 0 };
+  return queueHeadings(async () => {
+    await renameHeading(headingsOf(workspaceId), from, next || null);
+    return applyHeadings(workspaceId, actor, { from, next });
+  });
+}
+
+async function applyHeadings(workspaceId, actor, request) {
+  const mirror = headingsOf(workspaceId);
+  const log = mirror.get('heading', RENAME_LOG)?.data;
+  // 手元での書き込み直後に届く同じ写しの通知では、全会話をもう一度読まない。
+  if (!log || appliedHeadings.has(log)) return { moved: 0 };
+  const rows = headingRenames(mirror);
+  if (!rows.length) return { moved: 0 };
+  const groups = new Map();
+  function collect(item, since, kind, origin) {
+    if (!item.status) return;
+    const change = renamedStatus(rows, item.status, since, placeHost?.data.chatJoinedAt(workspaceId, origin));
+    if (!change) return;
+    const key = JSON.stringify([item.status, change.at]);
+    if (!groups.has(key)) groups.set(key, { from: item.status, next: change.to ?? '', at: change.at, hit: [], threadHits: [] });
+    groups.get(key)[kind].push(item);
+  }
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
-  const hit = (await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })).filter((x) => (x.status ?? "") === from);
+  for (const x of await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })) {
+    const created = typeof x.createdAt === 'number' ? x.createdAt : Date.parse(x.createdAt);
+    collect(x, Date.parse(x.statusChangedAt) || created || 0, 'hit', sessionView.originOf(x.id));
+  }
   const channels = botHost?.opsDeps().channels;
   // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はチャンネルごとの別の組で、会話の状態とは混ぜない）
-  const threadRows = (await (channels?.threads.withChatStatus ?? channels?.threads.list)?.().catch(() => [])) ?? [];
+  const threadRows = await channels?.threads.withChatStatus() ?? [];
   const threadWorkspace = new Map();
   const workspaceOfChannel = async (channelId) => {
     if (!threadWorkspace.has(channelId)) {
@@ -8122,34 +8176,47 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
     }
     return threadWorkspace.get(channelId);
   };
-  const threadHits = [];
   for (const th of threadRows) {
-    if (th.status === from && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) threadHits.push(th);
+    if (th.status && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) {
+      collect(th, th.statusAt ?? 0, 'threadHits', channels.threads.originOf(th.channelId, th.threadId));
+    }
   }
+  let result = { moved: 0 };
+  let failed = false;
+  for (const group of groups.values()) {
+    const own = request?.from === group.from && request.next === group.next;
+    const moved = await moveStatusRows(group, channels, workspaceId, own ? actor : null);
+    if (moved.failed) failed = true;
+    if (own) result = moved;
+  }
+  if (!failed && channels) appliedHeadings.add(log);
+  return result;
+}
+
+async function moveStatusRows({ from, next, at, hit, threadHits }, channels, workspaceId, actor) {
   const total = hit.length + threadHits.length;
   let done = 0;
   for (const x of hit) {
+    if (Date.parse(store.peek(x.id)?.statusChangedAt) > at) continue;
     const backend = getBackend(x.backend);
     const nativeSaved = backend?.capabilities?.tag && backend.setTag
       && await backend.setTag(x.id, next || null).then(() => true, () => false);
     await store.recordChange(x.id, {
       ...changeBy(actor), field: "status", from, to: next || null, backend,
+      statusChangedAt: new Date(at).toISOString(),
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
     if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
   }
-  // チャンネルのスレッドの状態（channels.setThreadStatus）も statuses.list で数えるので一緒に移す。
-  // 書けなかったスレッドは数えず、1 件でも残れば旧名の器を残して failed を返す（会話側の失敗で途中で止まる動きとそろえる）
+  // 書けなかったスレッドは次の同期でもう一度試す。
   let failed = 0;
   for (const th of threadHits) {
-    const saved = await channels.threads.update(th.channelId, th.threadId, { status: next || null }).then(() => true, () => false);
+    const saved = await channels.threads.update(th.channelId, th.threadId, current =>
+      current.status === from && !(current.statusAt > at) ? { status: next || null, statusAt: next ? at : null } : {}
+    ).then(() => true, () => false);
     if (!saved) { failed += 1; continue; }
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
-  }
-  if (!failed) {
-    // 状態の見出し（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
-    await renameHeading(headingsOf(workspaceId), from, next || null);
   }
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: done, workspaceId,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
@@ -8267,6 +8334,7 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
+  movedPageIds,
   session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, ownPages,
   placeStatus: () => ({ current: placeHost?.data.current }), onPlusWrite: pinVoicesForPlus,
   fileAccess: fileAccessFor,
@@ -10306,7 +10374,13 @@ const opsBelongings = {
   routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
-function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null, windowOwner } = {}) {
+  // 前の窓の pagehide から遅れて来る書き込みも、次の人の物にはしない。
+  const draftOwner = () => {
+    if (nonOwner) return browserUid ? 'member:' + browserUid : null;
+    const current = screenOwner();
+    return windowOwner === undefined || windowOwner === current ? current : null;
+  };
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
   // 画面は withDeps で sessions・app を上書きするので、先に狭めた値を渡す（関所で重ねると上書きが消える）
@@ -10405,11 +10479,13 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     notifications: nonOwner ? inboxForRecipient(inboxForOps, actor?.actorUid) : inboxForOps,
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
-      load: args => threadDrafts.load(args),
+      load: args => threadDrafts.load(args, draftOwner()),
       async save(args) {
+        const owner = draftOwner();
+        if (owner === null) return { saved: false, at: args.at ?? Date.now() };
         const channelId = /^(?:th|ch):([^:]+)/.exec(args.key)?.[1];
-        if (!channelId) return threadDrafts.save(args);
-        return (await botHost.opsDeps().channels.saveDraft(channelId, () => threadDrafts.save(args)))
+        if (!channelId) return threadDrafts.save(args, owner);
+        return (await botHost.opsDeps().channels.saveDraft(channelId, () => owner === draftOwner() ? threadDrafts.save(args, owner) : null))
           ?? { saved: false, at: args.at ?? Date.now() };
       },
     },
@@ -15705,10 +15781,12 @@ wss.on("connection", (ws, req) => {
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
+  const windowOwner = screenOwner();
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
     kind: P.READY,
+    screenOwner: windowOwner,
     ...(switched && selection && switchOwner && switchOwner === connectedUid && workspaceSelection.get(connectedUid) === selection.workspaceId
       ? { workspaceSwitch: selection } : {}),
     protocolVersion: P.PROTOCOL_VERSION,
@@ -15874,7 +15952,7 @@ wss.on("connection", (ws, req) => {
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
       if (workspaceId === undefined) workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: id === 'sessions.new' });
-      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid };
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
     };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;
@@ -17563,6 +17641,7 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
+  for (const workspaceId of places.workspaces()) void catchUpHeadings(workspaceId);
   void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();

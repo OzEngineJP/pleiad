@@ -125,6 +125,9 @@ export default async function (t) {
       await app.update('bot', 'b1', { name: '書記' });
       await app.renameHeading('調査', '確認');
       const saved = (await first.read(personal, viewer, parseRead({}))).items;
+      t.ok('端末からの改名は保存先に記録を残し、記録は見出しに出さない',
+        saved.some(x => x.kind === 'heading' && x.data.renames?.some(r => r.from === '調査' && r.to === '確認'))
+        && app.list('heading').every(h => !h.renames));
       t.ok('アプリで変えた 3 つの名前が正本に届く', saved.some(x => x.kind === 'channel' && x.data.name === '会議')
         && saved.some(x => x.kind === 'bot' && x.data.name === '書記') && saved.some(x => x.kind === 'heading' && x.id === '確認'));
       await first.write(personal, viewer, parseWrite({ items: [change('channel', 'c3', 0, { name: '追加' })] }, personal));
@@ -179,7 +182,7 @@ export default async function (t) {
       await old.sync();
       await until(() => api.requests.length > 0);
       await new Promise(resolve => setTimeout(resolve, 1300));
-      t.ok('口の無い古い保存先は、聞き直し続けない', api.requests.length <= 3 && old.list('bot')?.length === 0, String(api.requests.length));
+      t.ok('口の無い古い保存先は、聞き直し続けない', api.requests.length <= 3 && old.list('bot') === null && old.pending() === 'down', String(api.requests.length));
     }
 
     // ── ホストが 1 台も無くても読めて、名前を変えられる（ブラウザー版の Plus） ──
@@ -248,7 +251,7 @@ export default async function (t) {
     offline.close();
     const other = screen({ places: () => storedPlaces({ plusHost: browserPlus(api, 'u2') }), storage });
     await other.sync();
-    t.ok('別のアカウントには前の人の控えを出さず、残しもしない', other.list('channel')?.length === 0 && !storage.getItem(ITEMS_CACHE_KEY).includes('雑談部屋'), storage.getItem(ITEMS_CACHE_KEY));
+    t.ok('別のアカウントには前の人の控えを出さず、残しもしない', other.list('channel') === null && other.pending() && !storage.getItem(ITEMS_CACHE_KEY).includes('雑談部屋'), storage.getItem(ITEMS_CACHE_KEY));
     other.close();
 
     {
@@ -260,7 +263,7 @@ export default async function (t) {
       connection.rowStore = browserPlus(server(await newStore()), 'u2').rowStore;
       t.ok('ログインが変わった瞬間に前の写しを使えなくする', !live.current());
       await live.sync();
-      t.ok('同じ画面で空のアカウントに切り替えても前の人の物が出ない', names(live, 'channel') === '');
+      t.ok('同じ画面で空のアカウントに切り替えても前の人の物が出ない', await until(() => names(live, 'channel') === ''));
     }
 
     {
@@ -278,9 +281,16 @@ export default async function (t) {
           }, watch: async () => () => {},
         } }),
       };
+      const unread = screen({ ...options, storage: null, throughHost: () => ({ key: 'unread', place: {
+        read: async () => { throw new Error('offline'); }, watch: async () => () => {},
+      } }) });
+      await unread.sync();
+      t.ok('未取得の写しを空の一覧にしない', unread.list('channel') === null && unread.list('bot') === null && !!unread.pending?.());
+      unread.close();
       const phone = screen(options);
       await phone.sync();
       t.ok('スマホは接続中のホストの指定を使う', await until(() => phone.list('channel')?.length > 0));
+      t.ok('ホスト経由の読み取りでも旧アプリに一覧の種類を渡す', phone.rowKind?.() === 'plus');
       phone.close();
       online = false;
       const restarted = screen(options);

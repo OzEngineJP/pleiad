@@ -12,6 +12,7 @@ import { useStore } from 'zustand';
 import { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
 import { PageLoading } from './workspace-pages/PageLoading';
+import { linkedPageTarget, type PagePlace } from './workspace-pages/page-location';
 import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { ScheduledOutbox } from './history/ScheduledOutbox';
@@ -955,6 +956,7 @@ function plusEntrance(store: Store) {
 
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
 let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
+let pageLocation: import('./workspace-pages/pages-store').PageLocation | undefined;
 
 function pagesArea(translate: (key: string) => string, options: Omit<FrameArea, 'id' | 'label' | 'icon'>): FrameArea {
   return { ...options, id: 'pages', get label() { return translate('app.frame.pages'); }, icon: <SolidRailIcon name="pages" /> };
@@ -991,6 +993,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     return client;
   };
   loadWorkspaceClient = loadClient;
+  pageLocation = location;
   const openStorage = createStorageOpener(store, notify);
   const openPolicy = createWorkspaceSettingsOpener(store, notify);
   const loadArea = () => Promise.all([
@@ -1068,34 +1071,25 @@ export function mountPcAppHandoffView(host: HTMLElement, browser: () => void) {
   return () => root.unmount();
 }
 
-/**
- * 会話の中のページのリンクのカード（web/message-refs.mjs）が、ページの画面と同じ client でページ 1 つを読む。
- * place: この PC（'pc'）か Plus（'plus'）。この PC のページを持たない画面（Plus のブラウザー版）では NOT_HERE で断る
- */
-async function linkedClient(place: 'pc' | 'plus') {
+/** 会話の中のページのリンクのカード（web/message-refs.mjs）は、ページの画面と同じ client と保存先の決め方で読む */
+async function linkedClient() {
   if (!loadWorkspaceClient) throw Object.assign(new Error('The pages are not registered'), { code: 'NOT_READY' });
-  const client = await loadWorkspaceClient();
-  if (place === 'pc' && !client.places) throw Object.assign(new Error('This screen has no pages of this PC'), { code: 'NOT_HERE' });
-  return client;
+  return loadWorkspaceClient();
 }
 
-export async function readLinkedPage(id: string, place: 'pc' | 'plus') {
-  const client = await linkedClient(place);
+/** リンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
+export async function readPageTarget(workspaceId: string | null, browserWorkspace: string | null) {
+  return linkedPageTarget(await linkedClient(), pageLocation, workspaceId, browserWorkspace);
+}
+
+export async function readLinkedPage(id: string, place: PagePlace) {
+  const client = await linkedClient();
   return client.request('getPage', client.places ? { id, place } : { id });
 }
 
-export async function readLinkedAttachment(id: string, pageId: string, place: 'pc' | 'plus') {
-  const client = await linkedClient(place);
+export async function readLinkedAttachment(id: string, pageId: string, place: PagePlace) {
+  const client = await linkedClient();
   return client.request('getAttachment', client.places ? { id, pageId, place } : { id, pageId });
-}
-
-/** ページの画面が今開いている Plus のワークスペースの id（分からない・Plus の一覧でない（この PC だけの一覧）ときは null） */
-export async function currentPagesWorkspace(): Promise<string | null> {
-  if (!loadWorkspaceClient) return null;
-  const client = await loadWorkspaceClient();
-  await client.workspaces?.ready();
-  const state = client.workspaces?.getState();
-  return state?.status === 'ready' && !state.local ? state.current ?? null : null;
 }
 
 /** Plus の設定でワークスペースの名前や削除予定が変わったとき、左の列と設定の見出しのワークスペース一覧を読み直す */
