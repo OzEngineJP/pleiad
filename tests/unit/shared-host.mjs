@@ -1523,6 +1523,11 @@ async function runServerIntegration(t) {
     id: callChannel, kind: 'channel', name: 'shared-call', workspaceId: TENANT,
     members: [], people: [MEMBER, callee].map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now(),
   });
+  const othersDm = 'c_000000000bbbbbb';   // 持ち主の入っていない、メンバーどうしの DM
+  await createChannelStore({ dir: path.join(dataDir, 'channels') }).saveChannel({
+    id: othersDm, kind: 'direct', name: '', workspaceId: TENANT,
+    members: [], people: [MEMBER, callee].map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now(),
+  });
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
@@ -1874,6 +1879,9 @@ async function runServerIntegration(t) {
       JSON.stringify(b1bOwnSet));
 
     // ---- 7.2c) B1-2: 組織の member が始めたターンの AI は、bot の設定・削除を ORG_ADMIN_ONLY で断られる（役割は Plus の名簿）
+    const startInDm = () => memWs.cmd('invoke', { op: 'channels.post', args: { channelId: othersDm, text: 'hi' } });
+    const beforeRole = await refuses(startInDm());
+    t.ok('持ち主が管理者と分からない PC では、持ち主の入っていない DM のスレッドを始めない', beforeRole === 'HOST_NOT_IN_WORKSPACE', beforeRole);
     const directoryCalls = [];
     plus.route('GET', /^\/v1\/tenants\/([^/]+)\/directory$/, (req, res, url, m) => {
       directoryCalls.push({ tenant: m[1], auth: Boolean(req.headers.authorization) });
@@ -1895,6 +1903,8 @@ async function runServerIntegration(t) {
     t.ok('統合 B1-2: 同じターンでも bots.list（読むだけ）は断られない', b12List?.code !== 'ORG_ADMIN_ONLY', JSON.stringify(b12List));
     t.ok('統合 B1-2: 役割はホストのオーナーのサインインで Plus の名簿（GET /v1/tenants/{id}/directory）から引き、覚えて 1 回だけ読む',
       directoryCalls.length === 1 && directoryCalls[0].tenant === TENANT && directoryCalls[0].auth, JSON.stringify(directoryCalls));
+
+    t.ok('持ち主が組織の所有者の PC では、持ち主の入っていない DM のスレッドも始められる', Boolean((await startInDm())?.id));
 
     const memberOp = (op, args = {}) => memWs.cmd('invoke', { op, args });
     const enabled = await createBotEnablement(memberOp).read();

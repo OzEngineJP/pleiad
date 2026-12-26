@@ -9,7 +9,7 @@ import { mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { workspaceHosts, channelHosts, pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { workspaceHosts, channelHosts, pickerHosts, threadHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
@@ -118,6 +118,31 @@ export default async function (t) {
     t.ok('workspaceHostsFromPlus は mine: false だけを残す', org.hosts[0].mine === false && !('mine' in org.hosts[1]), org);
     t.ok('他人のクラウドが先頭でも、自分のクラウドを既定にする',
       defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: org }), { localId: 'x', workspace: org }) === 'own');
+  }
+  // ---- スレッドを始めるホスト
+  {
+    const row = (id, kind, shared, more = {}) => ({ id, name: id, kind, status: kind === 'cloud' ? 'ready' : 'online', workspaces: [{ tenantId: 'org-1', shared }], ...more });
+    const listed = [row('cloud-mine', 'cloud', false), row('cloud-team', 'cloud', true, { mine: false, ownerName: '田中' }), row('pc-team', 'pc', true)];
+    const at = (workspace, own = 'pc-own') => ({ workspace: () => workspace, ownHostId: () => own, localHost: () => ({ name: 'Own' }), remoteHosts: () => ({ direct: { name: 'Direct' } }) });
+    const desk = (more, hosts = listed) => at({ id: 'org-1', name: 'Acme', localShared: true, hosts, ...more });
+    const ids = r => r.hosts.map(h => h.id).join();
+    const room = { people: [{ uid: 'me' }, { uid: 'mate' }] };
+    const open = threadHosts(desk({ localAccepts: true }), room);
+    t.ok('チームのスレッドは共有ホストだけで始める。共有していない自分のクラウドと直接つないだ PC は出さない', ids(open) === 'pc-own,cloud-team,pc-team', open);
+    t.ok('残るホストの名前と持ち主が分かる', open.hosts[1].name === 'cloud-team' && open.hosts[1].ownerName === '田中', open.hosts);
+    const closed = threadHosts(desk({ localAccepts: false }), room);
+    t.ok('持ち主が同意していないこの PC では始めない', ids(closed) === 'cloud-team,pc-team', closed);
+    t.ok('最初に選ぶのは渡したホスト。始められないホストなら共有ホストから選ぶ',
+      threadHosts(desk({}), room, 'pc-team').id === 'pc-team' && threadHosts(desk({}), room, 'cloud-mine').id === 'cloud-team', threadHosts(desk({}), room, 'cloud-mine'));
+    const none = threadHosts(desk({}, [listed[0]]), room);
+    t.ok('共有ホストが無ければ何も選ばない', none.hosts.length === 0 && none.id === null, none);
+    const browser = own => threadHosts(at(workspaceHostsFromPlus({ workspaceId: 'org-1', hosts: listed, localId: own }), own), room);
+    t.ok('ブラウザー版も同じ。土台が共有していない自分のクラウドでも出さない', ids(browser('cloud-mine')) === 'cloud-team,pc-team' && ids(browser('pc-team')) === 'pc-team,cloud-team', browser('cloud-mine'));
+    const personal = threadHosts(at(null), room, 'direct');
+    t.ok('個人では今までどおり全部から選べる', ids(personal) === 'pc-own,direct' && personal.id === 'direct' && threadHosts(at(null), room).id === 'pc-own', personal);
+    const owned = (id, kind, ownerUid, ownerRole) => row(id, kind, true, { workspaces: [{ tenantId: 'org-1', shared: true, ownerUid, ownerRole }] });
+    const roles = threadHosts(desk({}, [owned('cloud', 'cloud', 'other', 'member'), owned('pc-admin', 'pc', 'other', 'admin'), owned('pc-mate', 'pc', 'mate', 'member'), owned('pc-other', 'pc', 'other', 'member')]), room);
+    t.ok('普通のメンバーの PC は、持ち主が入っているチャンネルでだけ選べる。管理者の PC とクラウドはいつでも選べる', ids(roles) === 'cloud,pc-admin,pc-mate', roles);
   }
   // ---- defaultMainHost
   {

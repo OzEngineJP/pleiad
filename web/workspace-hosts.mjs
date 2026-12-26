@@ -200,6 +200,24 @@ export function channelHosts(host, purpose = 'directory') {
 }
 
 /**
+ * チャンネル・DM のスレッドを始めるホスト。組織では、ほかの人も開ける共有ホスト（共有したクラウドを含む）だけで、
+ * 自分だけの PC と共有していない自分のクラウドは出さない。普通のメンバーの PC は、持ち主がこのチャンネルに入っている時だけ出す。
+ * 始めてよいかの最後の判定はホスト（core/server.mjs の requireThreadHost）。
+ * @param {object} host チャンネルの部品の host
+ * @param {{ people?: readonly { uid: string }[] }} channel 始める先のチャンネル・DM
+ * @param {string|null} [usual] 最初に選ぶホスト（bot との DM は bot のメインのホスト、人どうしの DM は前に使ったホスト）
+ * @returns {{ hosts: object[], id: string|null }} hosts は pickerHosts の行（name・ownerName・available・tip）。id は最初に選ぶ行で、始められるホストが無ければ null
+ */
+export function threadHosts(host, channel, usual = null) {
+  const scope = workspaceScope(host.workspace?.());
+  const opened = h => h.workspaces?.some(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()
+    && (h.kind === 'cloud' || w.ownerRole !== 'member' || channel.people?.some(p => p.uid === w.ownerUid)));
+  const workspace = scope && { ...scope, localShared: scope.localAccepts === true, hosts: (scope.hosts ?? []).filter(opened) };
+  const hosts = channelHosts(Object.assign(Object.create(host), { workspace: () => workspace }), 'place');
+  return { hosts, id: defaultMainHost(hosts, { localId: host.ownHostId?.() ?? '', workspace, preferred: usual }) };
+}
+
+/**
  * ブラウザー版の組織のホスト（Plus の /session/hosts の行から組む。デスクトップは core/server.mjs の workspaceHosts が同じ形を返す）。
  * Plus の行は既に今の組織で絞られている。workspaces の無い行は組織のものと見なさない（古い Plus 向けの分岐は持たない）
  */
@@ -216,7 +234,8 @@ export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], loc
 }
 
 /**
- * @typedef {{ name: string, localShared: boolean, pcNotAllowed?: boolean,
+ * localAccepts はデスクトップだけ: この PC を組織に共有していて、持ち主が 設定 › 共有 で同意している
+ * @typedef {{ id?: string, name: string, localShared: boolean, localAccepts?: boolean, pcNotAllowed?: boolean,
  *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean, ownerName?: string, mine?: boolean }[] }} WorkspaceHosts
  */
 

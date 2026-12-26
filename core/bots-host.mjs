@@ -149,7 +149,7 @@ export function createBotHost(deps) {
     dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
     // 人の表示名（組織の名簿）。同意の無い PC ではホストが空を返す（人の @ は解かない）
     listPeople: deps.listPeople ?? null,
-    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, personRead: (read) => deps.personRead?.(read),
+    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, requireThreadHost: deps.requireThreadHost, personRead: (read) => deps.personRead?.(read),
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
         if (!await enablement.allowed()) return;
         noteBrain(args[0], args[1]); return dispatch.onPosted(...args);
