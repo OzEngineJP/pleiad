@@ -53,7 +53,7 @@ function seed(store) {
 }
 
 // ブラウザーが /session/... に出す、ページの中身の口（web/transport.mjs・web/ui/data/plus-workspace.mjs が使う全部）
-const forwarded = /^\/session\/(?:workspace-data-v2\/[A-Za-z]+|workspace-page-sync\/(?:authorize|exchange)|tenants\/[^/]+\/workspace|tenants\/[^/]+\/storage\/(?:usage|restore)|tenants\/[^/]+\/workspaces\/[^/]+\/databases\/[^/]+\/connection-ticket|tenants\/[^/]+\/workspaces\/[^/]+\/pages\/[^/]+\/(?:sharing\/attachments(?:\/[^/]+\/release)?|attachments\/[^/]+))$/;
+const forwarded = /^\/session\/(?:workspace-data(?:-v2)?\/[A-Za-z]+|workspace-page-sync\/(?:authorize|exchange)|tenants\/[^/]+\/workspace|tenants\/[^/]+\/storage\/(?:usage|restore)|tenants\/[^/]+\/workspaces\/[^/]+\/databases\/[^/]+\/connection-ticket|tenants\/[^/]+\/workspaces\/[^/]+\/pages\/[^/]+\/(?:sharing\/attachments(?:\/[^/]+\/release)?|attachments\/[^/]+))$/;
 
 // ws が送れる閉じの番号（1005・1006 などは送れない）。それ以外は理由を付けずに閉じる
 const sendableClose = code => code === 1000 || (code >= 3000 && code < 5000) ? code : undefined;
