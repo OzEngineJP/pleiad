@@ -4,6 +4,8 @@ import path from 'node:path';
 import { createBotService } from '../../core/bots/service.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bot-delete';
 export const title = 'bot 削除: 受付との排他・片付け失敗の再試行・会話の永続的な閲覧専用保護';
@@ -34,10 +36,13 @@ export default async function(t) {
       cleanupBot: async () => { if (failCleanup) throw new Error('disk unavailable'); },
       deleteHidden: async id => { if (failHidden) return false; delete sessions[id]; return true; },
     };
-    const channels = { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }), archive: async () => {} };
+    const store = memoryStore();
+    const places = await testPlaces({ store });
+    const channels = { createDm: places.createDm };
     const dataDir = path.join(scratch, 'unit');
     await fs.mkdir(dataDir);
-    const bots = createBotService({ dataDir, channels, host });
+    const bots = createBotService({ dataDir, places, hostId: 'h1', channels, host });
+    places.onChange(bots.placeChanged);
     await bots.start();
     const bot = await bots.create({ name: 'Owl', backend: 'fake' }, human);
     holdCreate = deferred();
@@ -54,15 +59,20 @@ export default async function(t) {
     t.ok('既存会話の削除拒否理由を再利用', await fails(() => bots.remove({ botId: bot.id }), 'CANNOT_DELETE'));
     sessions[made.sessionId].busy = false;
     sessions.hidden = { bot: { botId: bot.id, kind: 'pulse' } };
-    t.ok('隠れた会話を消せなければ完了扱いにしない', await fails(() => bots.remove({ botId: bot.id })));
-    t.ok('失敗後も本体と削除開始の印が永続化されている', (await bots.get({ botId: bot.id }))?.deletionPending === true);
-    t.ok('削除失敗後の新規作成・設定変更を拒否', await fails(() => bots.createSession({ botId: bot.id }), 'CANNOT_DELETE') && await fails(() => bots.update({ botId: bot.id, persona: 'new' }), 'CANNOT_DELETE'));
+    await places.cut();
+    t.ok('つながらなければ、会話に触らずに断る', await fails(() => bots.remove({ botId: bot.id }), 'OFFLINE') && sessions[made.sessionId].bot?.botId === bot.id && !(await bots.get({ botId: bot.id })).deletionPending);
+    await places.of(null).connect(store);
+    const pending = async () => JSON.parse(await fs.readFile(path.join(dataDir, 'bots.host.json'), 'utf8')).bots[bot.id]?.deletionPending === true;
+    await bots.remove({ botId: bot.id });
+    t.ok('隠れた会話を消せなければ、本体が消えても片付けの続きの印を残す', !await bots.get({ botId: bot.id }) && Boolean(sessions.hidden) && await pending());
+    t.ok('片付けの途中でも、新規作成・設定変更を拒否', await fails(() => bots.createSession({ botId: bot.id }), 'BOT_NOT_FOUND') && await fails(() => bots.update({ botId: bot.id, persona: 'new' }), 'BOT_NOT_FOUND'));
     t.ok('先に保護した会話の本文と由来を保持', sessions[made.sessionId].deletedBot?.name === 'Owl' && sessions[made.sessionId].bot === null);
     failHidden = false;
-    t.ok('専用情報の片付け失敗でも再試行対象を残す', await fails(() => bots.remove({ botId: bot.id })) && Boolean(await bots.get({ botId: bot.id })));
+    await bots.finishRemovals();
+    t.ok('専用情報の片付け失敗でも再試行対象を残す', !sessions.hidden && await pending());
     failCleanup = false;
-    await bots.remove({ botId: bot.id });
-    t.ok('再試行で隠れた会話と本体を片付ける', !sessions.hidden && !await bots.get({ botId: bot.id }));
+    await bots.finishRemovals();
+    t.ok('続きを最後まで片付けると、印も消える', !await pending());
 
     server = await startServer({ dataDir: path.join(scratch, 'server'), env: { PLEIAD_BACKENDS: 'fake' } });
     client = await open({ port: server.port, token: server.token });

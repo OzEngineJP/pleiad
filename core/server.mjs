@@ -211,6 +211,7 @@ import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.m
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
+import { openPlaces } from './place/index.mjs';
 import { createRowViews } from './rows/views.mjs';
 import { createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
@@ -286,7 +287,7 @@ import { switchBackend, createConversation, conversationForCreation, deleteUnsen
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
-  getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
+  getBackend, sessionBackend, modeSource, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
   sessionBackends,
 } from "./backends/index.mjs";
 import { backend as pleiadAgentBackend } from './backends/pleiad-agent.mjs';
@@ -491,6 +492,9 @@ if (EARLY_LISTEN && !portTaken) portDeadline = Date.now() + PORT_WAIT_MS;
 const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
+// bot・チャンネル・記憶などの正本（core/place/）。使う側を組み立てる前に、PC の中の分を読み終える
+const places = await openPlaces({ dataDir: store.dataDir, onError: code => console.error(`  place: ${code}`) });
+bootStage('place');
 if (!EARLY_LISTEN) beginListen(PORT_WAIT_MS);   // main が起こしたのでなければ、鍵とスキーマの後に待ち受ける（上の「早い待ち受け」）
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
 // 設定の範囲（アカウント・この PC・フォルダー）の層を 1 回だけ作り（印で 1 回きり）、起動のたびに前の版が頂だけを書いた差分を
@@ -1483,6 +1487,8 @@ const ownStableHostId = (() => {
   try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
 })();
 const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
+// 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）
+const placeHostId = (await remote.store.peekIdentity().catch(() => null))?.hostId ?? ownStableHostId;
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -2895,6 +2901,7 @@ const routingUsage = createUsageMonitor({
   claudeIdentities: () => claudeAccounts.identities(),
   onChange: () => {
     emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null });
+    void botHost?.opsDeps().bots.notePeople();
   },
 });
 // 取り始めるのは待ち受けてから（announce）。onChange が画面へ配るので、runtime ができる前に呼ばない。
@@ -3068,14 +3075,14 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   if (!hitLimit) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
-      const mode = resolveBotRoutingMode(bot.mode, sessionBackend(bot.backend), getBackend(meta.backend));
+      const mode = resolveBotRoutingMode(bot.mode, await modeSource(bot.backend), getBackend(meta.backend));
       if (!mode) throw new Error('The selected bot candidate no longer supports the approval mode');
       if (meta.mode !== mode) await store.setMode(sessionId, mode);
     }
     return { candidate: pinned, keep, target: null };
   }
 
-  const parent = sessionBackend(bot.backend);
+  const parent = await modeSource(bot.backend);
   if (!parent?.modes()) return null;
   // 上限で断られた枠だけを選び直しで外す（記録があるだけの枠は routeFromLevel が後回しにする。ログイン切れは checkCandidate が外す）
   const rejected = Object.create(null);
@@ -12515,7 +12522,7 @@ worktreeSweepSoon();
 // bot・Channels・ルーティン。保持役からターンを付け直す前に組み立てる
 function makeBotHost() {
   return createBotHost({
-    store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
+    store, dataDir: store.dataDir, places, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
     threadTasks: (botId, threads) => {
       const parent = id => store.peek(id)?.bot;
       return agentTasks.rowsWhere(row => {
@@ -12553,8 +12560,9 @@ function makeBotHost() {
       const gist = suggestionGist([{ role: 'user', text: request.text }, { role: 'assistant', text: reply.text }]);
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
-    getBackend, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession, botSlots, routingHistory, accountRows,
+    getBackend, modeSource, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
+    hostId: placeHostId, routeBotSession, botSlots, routingHistory, accountRows,
+    accountPeople: backendId => (routingUsage.snapshot()?.[backendId]?.accounts ?? []).map(({ account, identity }) => ({ account, ...identity })),
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
     origin: () => { try { return localOrigin(); } catch { return null; } },
     // 夜の整理が止まった（halted）知らせ。続いている状態のあなた待ち（名前 memoryLearn）に 1 行だけ。null で消す
@@ -17183,6 +17191,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     await routingHistory.flush();
     await settleConversationWrites();
     store.closeStore();
+    places.close();
     closeDataDb(store.dataDir);
     releaseDataLock();
     console.log(`  [exit] released the data lock at=${Date.now()}${stopHeld ? ' (requested held child shutdown)' : ''}`);

@@ -17,6 +17,7 @@ import { botInstructions, folderPlan, pickCwd, defaultMode, cautiousMode, modeFo
 import { createBotHost } from '../../core/bots-host.mjs';
 import { SILENT_MARK } from '../../core/bots/silence.mjs';
 import { agentT } from '../../core/i18n.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bot-instructions';
 export const title = 'bot の人格とフォルダーを 3 つのバックエンドへ: 人格は毎ターン同じバイト列・最後に置く・全部自動のモードだけ「すべてのフォルダー」・agy は人格のハッシュで起こし直す';
@@ -195,7 +196,7 @@ export default async function (t) {
   ok('bot でない会話・bot が消えた会話・会話の id が無いターンは null',
     (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-plain' } } })) === null
     && (await botTurnSetup({ host, bots: { get: async () => null }, turn: { info: { sessionId: 's-bot' } } })) === null && (await botTurnSetup({ host, bots, turn: { info: {} } })) === null);
-  const real = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: path.join(os.tmpdir(), 'bot-instructions-none'), emitGlobal: () => {}, getBackend: (id) => backends[id] ?? null, currentLocale: () => 'ja' });
+  const real = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: path.join(os.tmpdir(), 'bot-instructions-none'), places: await testPlaces(), hostId: 'h1', emitGlobal: () => {}, getBackend: (id) => backends[id] ?? null, currentLocale: () => 'ja' });
   ok('bots-host の turnExtras は、bot の会話でなければ空（人格なし・フォルダーなし）', await (async () => {
     const e = await real.turnExtras({ info: { sessionId: 's-plain' } });
     return e.botInstructions === null && e.notes.length === 0 && e.folders === null;

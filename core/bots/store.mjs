@@ -1,19 +1,34 @@
-// bot の定義の保存（<data>/bots.json。`{ version: 1, bots: Bot[] }`）。形の正本は core/channels/types.mjs の Bot。
-// 保存は core/atomic-file.mjs の writeAtomic、書き込みは全体で 1 本の直列化キュー。読めない版・壊れた JSON は読み込まずに止める
-// （`BotStoreError`。上書きして消さない。hooks.json の parseConfig と同じ方針）。
-// bot の workspaceId は bots.json の行と、隣の bots.workspaces.json の控えの両方に持つ（旧版の書き直しで消えても戻す）。
+// bot の定義の出し入れ。正本は中継側（relay/items/contract.mjs の `bot` と、ホストごとの動かし方の `bot_host`）で、ここは写しから同期で読む。
+// 返すのは「このホストから見た bot」（core/channels/types.mjs の Bot）: bot の欄に、このホストの動かし方・フォルダーと、このホストに残す欄を重ねた平らな形。
 //
-//   createBotStore({ file }) → BotStore
-//     load(): Promise<void>                … 読む（無ければ空）。読めなければ BotStoreError を投げ、以後の書き込みも断る
+// 動かし方（候補の並び・承認モード・接続先）は、次のどれか 1 つから読む。
+//   メインのホスト（usualHostId がこのホスト）… bot.run と、このホストの行の account・endpoint
+//   このホスト専用（行の own）              … このホストの行の run・account・endpoint
+//   メインのホストと同じ（既定）             … bot.run と、メインのホストの行の account・endpoint。写しは作らず、ここからは変えられない（BOT_FOLLOWS_MAIN）
+// アカウントの登録の番号は PC ごとに違うので、同じ人（組織とメールが一致）の、このホストの番号に読み替える。分からなければ番号をそのまま残し、
+// 候補選びが「無いアカウント」として飛ばす（別のアカウントでは動かさない）。書き戻す時は元の番号に戻す。
+//
+// このホストに残す物（<data>/bots.host.json）: 組み込みの bot（plain）・顔の画像・消している途中の印・DM を作った人。
+//
+//   createBotStore({ dataDir, places, hostId, people }) → BotStore
+//     load(): Promise<void>                … このホストに残す物を読む。読めなければ BotStoreError を投げ、以後の書き込みも断る
+//     rehost(): Promise<void>              … このホストの id が変わっていたら、正本の行を付け替える
 //     list(): Bot[]・get(id): Bot|null・byName(name): Bot|null（名前は nameKey で比べる）
-//     put(bot): Promise<Bot>               … 追加か置き換え（id で）
-//     update(id, fn): Promise<Bot>         … fn(現在の bot の写し) が返した bot で置き換える。直列化の中で読み直すので、競合しない
-//     seedMemory(memory): Promise<number>  … 記憶の自動整理の設定（memory）を持たずに読んだ bot へ、全体の設定の写しを入れる（1 回だけ）。入れた数を返す
-//     remove(id): Promise<Bot|null>
+//     put(bot): Promise<Bot>               … 足す（plain はこのホストだけに置く）
+//     update(id, fn): Promise<Bot>         … fn(今の bot の写し) が返した bot に変える。食い違えば読み直して fn をもう一度呼ぶ
+//     claim(id)                            … メインのホストが決まっていない bot の、メインのホストになる
+//     setHost(id, { own, main })           … このホストの動かし方の読み方を変える
+//     hosts(id): { hostId, main, own }[]   … この bot を動かしたことのあるホスト
+//     setLocal(id, patch)                  … このホストに残す欄だけを変える。patch が null なら捨てる
+//     remove(id, also): Promise<void>      … bot と、also(mirror) が返した物を 1 回で書く
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { botHostId } from '../../relay/items/contract.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
+import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
+import { candidateId, parseCandidate } from '../delegation-routing.mjs';
 import { validateBotRouting } from './routing.mjs';
 
 export const BOTS_VERSION = 1;
@@ -27,6 +42,9 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class BotStoreError extends Error {
   constructor(code, message, extra = {}) { super(message); this.name = 'BotStoreError'; this.code = code; Object.assign(this, extra); }
 }
+
+/** 「メインのホストと同じ」のホストで、動かし方を変えようとした */
+export const followsMain = (id) => new BotStoreError('BOT_FOLLOWS_MAIN', 'this host uses the settings of the main host', { id });
 
 /** 名前の比較キー（NFKC・大小を区別しない。@ の解析と同じ規則）。名前はチャンネルを通して一意 */
 export const nameKey = (name) => String(name ?? '').normalize('NFKC').trim().toLowerCase();
@@ -112,7 +130,7 @@ export function normalizeBot(raw, now = Date.now()) {
   const routing = raw.routing ? validateBotRouting(raw.routing) : null;
   return {
     id: raw.id, name: raw.name, icon: str(raw.icon), iconImage: str(raw.iconImage), persona: str(raw.persona),
-    // 顔の色（1〜8。無い行は load が作った順に補う。色だけを選べ、絵文字・画像は残っていても画面では読まない）
+    // 顔の色（1〜8。色だけを選べ、絵文字・画像は残っていても画面では読まない）
     color: colorValue(raw.color),
     backend: str(raw.backend), model: str(raw.model), effort: str(raw.effort), mode: str(raw.mode),
     // bot のエージェントのアカウントの id（'' = ログイン中のアカウント）。人だけが bots.setAccount で変える。capabilities.accounts を持たない backend では使わない
@@ -131,187 +149,334 @@ export function normalizeBot(raw, now = Date.now()) {
     // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない）
     ...(raw.plain === true ? { plain: true } : {}),
     ...(raw.deletionPending === true ? { deletionPending: true } : {}),
-    // 属するワークスペース（Plus の tenant の id）。無ければ個人。古い版が書き直すと消えるので、
-    // 隣の bots.workspaces.json にも控え、読むときに戻す（createBotStore の load）
     ...(typeof raw.dmCreatorUid === 'string' && raw.dmCreatorUid ? { dmCreatorUid: raw.dmCreatorUid } : {}),
+    // 属するワークスペース（Plus の tenant の id）。無ければ個人
     ...(typeof raw.workspaceId === 'string' && raw.workspaceId ? { workspaceId: raw.workspaceId } : {}),
   };
 }
 
-export function createBotStore({ file, readOnly = false, readFile = null } = {}) {
-  if (!file) throw new Error('createBotStore: file is required');
-  const readText = (target) => (readFile ? readFile(target, 'index') : fs.readFile(target, 'utf8'));
-  const refuseWrite = () => { if (readOnly) throw new Error('bot store is read-only'); };
-  let bots = [];
-  let loaded = false;           // load() が一度成功したか。まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
-  let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
-  let unseeded = new Set();     // 読んだとき memory（記憶の自動整理の設定）を持たなかった bot の id
-  const seededMarker = path.join(path.dirname(file), 'bots.memory-seeded');   // 全体の設定を bot へ写し終えた印（bots.json の外。旧版が bots.json を書き直しても残る）
-  // bot の workspaceId の控え（`{ version: 1, bots: { [botId]: workspaceId } }`）。bots.json の外に置くのは、旧版が bots.json を
-  // 書き直すと normalizeBot に無い欄が消えるため。読むとき、workspaceId の無い行へ控えから戻す。控えが読めなければ戻さない（個人のまま）
-  const workspaceFile = path.join(path.dirname(file), 'bots.workspaces.json');
-  let workspaceSaved = '';      // 最後に書いた（読んだ）控えの中身。同じなら書かない
-  const workspaceMap = () => Object.fromEntries(bots.filter((b) => b.workspaceId).map((b) => [b.id, b.workspaceId]));
-  const saveWorkspaces = async () => {
-    const map = workspaceMap();
-    const text = JSON.stringify(map);
-    if (text === workspaceSaved) return;
-    try {
-      if (!Object.keys(map).length) await fs.rm(workspaceFile, { force: true });
-      else await writeAtomic(workspaceFile, `${JSON.stringify({ version: 1, bots: map }, null, 2)}\n`);
-      workspaceSaved = text;
-    } catch (e) { console.error(`  bots: could not save the bot workspaces (${e.code ?? e.message}): ${workspaceFile}`); }
-  };
-  // 控えが読めなかった（無い以外の失敗）間は、workspaceId の無い行が個人かどうか分からない。AI の料金の払い先を個人へ寄せないよう、
-  // 返す写しに workspaceUnavailable を立てる（保存する行には載せない。normalizeBot が通さない）
-  let workspaceUnreadable = false;
-  const readWorkspaces = async () => {
-    try {
-      const data = JSON.parse(await readText(workspaceFile));
-      const map = data?.version === 1 && data.bots && typeof data.bots === 'object' ? data.bots : {};
-      workspaceUnreadable = false;
-      return Object.fromEntries(Object.entries(map).filter(([id, ws]) => id && typeof ws === 'string' && ws));
-    } catch (e) {
+/** 読んだ JSON の `{ version: 1, [key]: [] }`。無ければ null。読めなければ BotStoreError */
+async function readRows(file, key, readText) {
+  const name = path.basename(file);
+  let text;
+  for (let attempt = 0; ; attempt++) {
+    try { text = await readText(file); break; }
+    catch (e) {
       if (e?.code === 'UNSAFE_PATH' || e?.code === 'TOO_LARGE') throw e;
-      workspaceUnreadable = e?.code !== 'ENOENT';
-      return {};
+      if (e.code === 'ENOENT') return null;
+      if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
+      // 読めなかっただけで「0 件」と見なさない（次の保存で空の一覧を上書きしてしまう）。読み直すには再起動する
+      throw new BotStoreError('BOTS_UNREADABLE', `${name} could not be read (${e.code ?? e.message}); check whether another program has it open: ${file}`);
     }
+  }
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new BotStoreError('BOTS_CORRUPT', `${name} is not valid JSON: ${file}`); }
+  if (data?.version !== BOTS_VERSION || !data[key] || typeof data[key] !== 'object') {
+    throw new BotStoreError('BOTS_UNSUPPORTED_VERSION', `${name} has an unsupported version (${data?.version}): ${file}`);
+  }
+  return data;
+}
+
+/**
+ * 前の形のファイル（bots.json と、workspaceId の控え bots.workspaces.json）の bot。無ければ []。
+ * learning は、記憶の自動整理の設定を持たない行へ入れる値（bot ごとの設定になる前の、全体の設定）
+ */
+export async function readOldBots(dataDir, { readText = (file) => fs.readFile(file, 'utf8'), learning = null } = {}) {
+  const data = await readRows(path.join(dataDir, 'bots.json'), 'bots', readText);
+  if (!data) return [];
+  // 控えが読めないと、組織の bot か個人の bot かが分からない。行に印を付け、中身を決めつけない
+  let owners = {}, unreadable = false;
+  try { owners = JSON.parse(await readText(path.join(dataDir, 'bots.workspaces.json')))?.bots ?? {}; }
+  catch (e) { unreadable = e?.code !== 'ENOENT'; }
+  // 1 度写した後に設定の消えた行（古い版が書き直した）は、止めたままにする
+  const seeded = await readText(path.join(dataDir, 'bots.memory-seeded')).then(() => true, () => false);
+  const rows = Array.isArray(data.bots) ? data.bots : [];
+  const bots = rows.map((raw) => normalizeBot({ ...raw, workspaceId: raw?.workspaceId || owners[raw?.id], memory: raw?.memory ?? (seeded ? null : learning) })).filter(Boolean);
+  if (bots.length < rows.length) console.error(`  bots: ${rows.length - bots.length} row(s) of bots.json have no id or name and were dropped`);
+  // 色を持たない前の版の bot には、作った順の色を付ける
+  const byCreation = bots.filter((b) => !b.plain).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  byCreation.forEach((b, i) => { if (!colorValue(b.color)) b.color = (i % BOT_COLOR_COUNT) + 1; });
+  if (unreadable) for (const b of byCreation) if (!b.workspaceId) b.workspaceUnavailable = true;
+  return bots;
+}
+
+const RUN_FIELDS = ['backend', 'model', 'effort', 'mode'];
+const SETTING_FIELDS = [...RUN_FIELDS, 'routing', 'account', 'endpoint'];
+const SHARED_FIELDS = ['name', 'icon', 'color', 'persona', 'sendToOthers', 'pulse', 'memory', 'createdAt', 'updatedAt'];
+// name と workspaceId は、消した後の片付けが使う、会話に残す名前とあった場所（deletionPending と一緒に入れる）
+const HOST_FIELDS = ['iconImage', 'deletionPending', 'name', 'workspaceId', 'dmCreatorUid'];
+/** 消すのをやめた時に setLocal へ渡す物 */
+export const NOT_REMOVING = Object.freeze({ deletionPending: false, name: '', workspaceId: '' });
+const pick = (from, keys) => Object.fromEntries(keys.filter((key) => from[key] !== undefined).map((key) => [key, from[key]]));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const localFieldsOf = (fields) => Object.fromEntries(Object.entries(pick(fields, HOST_FIELDS)).filter(([, value]) => value));
+const localPartOf = ({ iconImage, deletionPending, dmCreatorUid }) => localFieldsOf({ iconImage, deletionPending, dmCreatorUid });
+
+/** 平らな bot を、正本の 2 つの物に分ける @returns {{ bot: import('../../relay/items/contract.mjs').BotData, host: import('../../relay/items/contract.mjs').BotHostData }} */
+export function placeBot(bot, hostId) {
+  const run = { ...pick(bot, RUN_FIELDS), ...(bot.routing ? { routing: bot.routing } : {}) };
+  return {
+    bot: { ...pick(bot, SHARED_FIELDS), run, usualHostId: hostId },
+    host: { botId: bot.id, hostId, own: false, run: null, account: bot.account, endpoint: bot.endpoint, folders: bot.folders },
   };
+}
+
+/** アカウントの持ち主の目印（組織とメールの両方が分かる時だけ）。中身を置き場へ出さないため、要約値にする */
+const personKey = ({ org, email } = {}) => (org && email ? crypto.createHash('sha256').update(`${org}\n${email.toLowerCase()}`).digest('hex') : null);
+
+/** 動かし方の中のアカウントを、全部 swap(エージェント, 番号) に変える */
+function swapAccounts({ run, account }, swap) {
+  const candidate = (id) => {
+    const parsed = parseCandidate(id, { allowDefault: true });
+    return parsed && !parsed.endpoint ? candidateId(parsed.backend, parsed.model, swap(parsed.backend, parsed.account ?? '')) : id;
+  };
+  const byLevel = (levels) => Object.fromEntries(Object.entries(levels).map(([level, values]) => [level, Object.fromEntries(Object.entries(values).map(([id, value]) => [candidate(id), value]))]));
+  const { routing } = run;
+  return {
+    account: swap(run.backend, account),
+    run: routing ? { ...run, routing: {
+      ...routing,
+      tiers: Object.fromEntries(Object.entries(routing.tiers).map(([level, ids]) => [level, [...new Set(ids.map(candidate))]])),
+      efforts: byLevel(routing.efforts),
+      ...(routing.contexts ? { contexts: byLevel(routing.contexts) } : {}),
+    } } : run,
+  };
+}
+
+/**
+ * @param {object} o
+ * @param {{ of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] }} o.places
+ * @param {string} o.hostId
+ * @param {(backend: string) => { account: string, org?: string, email?: string }[]} [o.people] このホストのアカウント（'' はログイン中）と、その持ち主
+ */
+export function createBotStore({ dataDir, places, hostId: ownId, people = () => [], readOnly = false, readFile = null }) {
+  const file = path.join(dataDir, 'bots.host.json');
+  const readText = (target) => (readFile ? readFile(target, 'index') : fs.readFile(target, 'utf8'));
+  // このホストの id。リモートを有効にする・鍵を作り直すと変わるので、正本の行を付け替える（rehost）までは前の id のまま動く
+  let hostId = ownId;
+  let plain = [];               // 組み込みの bot
+  let local = {};               // bot の id → HOST_FIELDS
+  let loaded = false;           // まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
+  let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
-  const copy = (b) => {
-    const c = structuredClone(b);
-    if (workspaceUnreadable && !c.workspaceId) c.workspaceUnavailable = true;
-    return c;
-  };
-  const guard = () => { if (broken) throw broken; };
-  // 書き込みの前に、まだ読んでいなければ読む（キューの中で呼ぶ）。起動の load より先に来た作成が、ファイルの既存の行を上書きして消さない
-  const ready = async () => { if (!loaded && !broken) await load(); guard(); };
-  // 名前はチャンネルを通して一意。直列化の中で確かめるので、同時の作成でも重ならない
-  const taken = (bot) => {
-    if (bot.plain) return;   // 組み込みの bot は名前で呼ばれない（人の bot と同じ名前でもよい）
-    if (bots.some((x) => x.id !== bot.id && !x.plain && nameKey(x.name) === nameKey(bot.name))) throw new BotStoreError('BOT_NAME_TAKEN', `the name is already used: ${bot.name}`, { name: bot.name });
-  };
-  const save = async () => {
-    refuseWrite();
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, bots }, null, 2)}\n`);
-    await saveWorkspaces();
+
+  async function load() {
+    try {
+      const data = await readRows(file, 'bots', readText);
+      // 初めて開く時だけ、前の形のファイルからこのホストに残す物を取る
+      const old = data ? null : await readOldBots(dataDir, { readText });
+      hostId = data?.hostId ?? ownId;
+      plain = old ? old.filter((b) => b.plain) : (data.plain ?? []).map((b) => normalizeBot(b)).filter(Boolean);
+      local = old ? Object.fromEntries(old.filter((b) => !b.plain).map((b) => [b.id, localPartOf(b)]).filter(([, fields]) => Object.keys(fields).length)) : data.bots;
+      broken = null;
+      loaded = true;
+      if (old?.length && !readOnly) await save();
+    } catch (e) {
+      if (e instanceof BotStoreError) broken = e;
+      throw e;
+    }
+  }
+  const save = () => writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, hostId, plain, bots: local }, null, 2)}\n`);
+  /** このホストに残す物を変える。保存に失敗したら戻す */
+  const changeLocal = (fn) => serial(async () => {
+    if (readOnly) throw new Error('bot store is read-only');
+    if (!loaded && !broken) await load();
+    if (broken) throw broken;
+    const before = { hostId, plain, local };
+    const result = fn();
+    try { await fs.mkdir(dataDir, { recursive: true }); await save(); } catch (e) { ({ hostId, plain, local } = before); throw e; }
+    return result;
+  });
+  const setLocal = (id, patch) => changeLocal(() => {
+    const { [id]: now, ...rest } = local;
+    const fields = patch && localFieldsOf({ ...now, ...patch });
+    local = fields && Object.keys(fields).length ? { ...rest, [id]: fields } : rest;
+  });
+
+  const hostRow = (mirror, id, host) => mirror.get('bot_host', botHostId(id, host))?.data;
+  /** 動かし方をどこから読むか。{ run, account, endpoint } は置き場の番号のまま */
+  function sourceOf(mirror, id, data) {
+    const mine = hostRow(mirror, id, hostId);
+    const main = data.usualHostId === hostId;
+    const own = !main && Boolean(mine?.own && mine.run);
+    const row = main || own ? mine : data.usualHostId ? hostRow(mirror, id, data.usualHostId) : null;
+    return { mine, main, own, run: own ? mine.run : data.run, account: row?.account ?? '', endpoint: row?.endpoint ?? '' };
+  }
+  const registered = (backend, account) => people(backend).some((row) => row.account === account);
+  /** 置き場の番号 → このホストの番号 */
+  const toLocal = (run) => (backend, account) => {
+    if (!account || registered(backend, account)) return account;
+    const key = run.accounts?.[account];
+    return (key && people(backend).find((row) => personKey(row) === key)?.account) ?? account;
   };
 
-  // 読み込みも書き込みと同じ直列化キューに並べる。キューの外で走ると、起動中に作られた行（put が mkdir を待っている間）や、読んでいる間に作られた行を、読み込みの結果で丸ごと置き換えて消す
-  const load = async () => {
-    let text;
-    for (let attempt = 0; ; attempt++) {
-      try { text = await readText(file); break; }
-      catch (e) {
-        if (e?.code === 'UNSAFE_PATH' || e?.code === 'TOO_LARGE') throw e;
-        if (e.code === 'ENOENT') { bots = []; broken = null; loaded = true; workspaceSaved = JSON.stringify(await readWorkspaces()); return; }
-        if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
-        // 読めなかっただけで「bot が 0 件」と見なさない（次の保存で bots.json を空の一覧で上書きしてしまう）。読み直すには再起動する
-        broken = new BotStoreError('BOTS_UNREADABLE', `bots.json could not be read (${e.code ?? e.message}); check whether another program has it open: ${file}`);
-        throw broken;
-      }
+  function view({ workspaceId, id, data }) {
+    const mirror = places.of(workspaceId);
+    const source = sourceOf(mirror, id, data);
+    const { run, account } = swapAccounts(source, toLocal(source.run));
+    const dm = mirror.list('channel').find((c) => c.data.kind === 'dm' && c.data.botId === id);
+    return {
+      ...normalizeBot({
+        ...local[id], ...pick(data, SHARED_FIELDS), id, ...pick(run, [...RUN_FIELDS, 'routing']), account, endpoint: source.endpoint, folders: source.mine?.folders,
+        dmChannelId: dm?.id, workspaceId,
+      }),
+      usualHostId: data.usualHostId, onMainHost: source.main, ownRun: source.own,
+    };
+  }
+
+  /** 平らな bot の変更を、正本の書き込みにする。変わった物だけ */
+  function changes(mirror, item, before, next) {
+    const source = sourceOf(mirror, item.id, item.data);
+    const runs = source.main || source.own;
+    if (!runs && !same(pick(next, SETTING_FIELDS), pick(before, SETTING_FIELDS))) {
+      throw followsMain(item.id);
     }
-    let data;
-    try { data = JSON.parse(text); }
-    catch { broken = new BotStoreError('BOTS_CORRUPT', `bots.json is not valid JSON: ${file}`); throw broken; }
-    if (data?.version !== BOTS_VERSION || !Array.isArray(data.bots)) {
-      broken = new BotStoreError('BOTS_UNSUPPORTED_VERSION', `bots.json has an unsupported version (${data?.version}): ${file}`);
-      throw broken;
+    let bot = { ...item.data, ...pick(next, SHARED_FIELDS) };
+    let host = { ...(source.mine ?? { botId: item.id, hostId, own: false, run: null, account: '', endpoint: '' }), folders: next.folders };
+    if (runs) {
+      // 読み替えて見せた番号を、置き場の番号へ戻す
+      const raw = new Map();
+      swapAccounts(source, (backend, account) => { raw.set(`${backend}\n${toLocal(source.run)(backend, account)}`, account); return account; });
+      const accounts = {};
+      const back = swapAccounts({ run: { ...pick(next, RUN_FIELDS), ...(next.routing ? { routing: next.routing } : {}) }, account: next.account }, (backend, account) => {
+        const id = raw.get(`${backend}\n${account}`) ?? account;
+        const key = personKey(people(backend).find((row) => row.account === id)) ?? source.run.accounts?.[id];
+        if (id && key) accounts[id] = key;
+        return id;
+      });
+      const run = { ...back.run, ...(Object.keys(accounts).length ? { accounts } : {}) };
+      host = { ...host, account: back.account, endpoint: next.endpoint, ...(source.own ? { run } : {}) };
+      if (source.main) bot = { ...bot, run };
     }
-    broken = null;
-    loaded = true;
-    bots = data.bots.map((b) => normalizeBot(b)).filter(Boolean);
-    // 旧版が書き直して workspaceId が消えた行へ、控えから戻す（メモリで埋めるだけ。次の保存で bots.json にも残る）
-    const savedWorkspaces = await readWorkspaces();
-    workspaceSaved = JSON.stringify(savedWorkspaces);
-    for (const b of bots) if (!b.workspaceId && Object.hasOwn(savedWorkspaces, b.id)) b.workspaceId = savedWorkspaces[b.id];
-    // 記憶の自動整理の設定を持たない行（前の版が書いた行・前の版が書き直して消えた行）。seedMemory が全体の設定から写す
-    unseeded = new Set(data.bots.filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && !(b.memory && typeof b.memory === 'object')).map((b) => b.id));
-    // 色を持たない前の版の bot には、作った順の色を付ける。メモリで埋めるだけでここでは書かないが、
-    // 次の保存でそのまま残るので、消した bot の分で既存の bot の色がずれない
-    const byCreation = [...bots].filter((b) => !b.plain).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    byCreation.forEach((b, i) => { if (!colorValue(b.color)) b.color = (i % BOT_COLOR_COUNT) + 1; });
-    // id か name が無い行は読み込まれず、次の保存で消える。黙って消さずにログへ残す
-    if (bots.length < data.bots.length) console.error(`  bots: ${data.bots.length - bots.length} row(s) of bots.json have no id or name and were dropped: ${file}`);
+    return [
+      ...(same(bot, item.data) ? [] : [mirror.change('bot', item.id, bot)]),
+      ...(same(host, source.mine) || (!source.mine && !runs && !host.folders.length) ? [] : [mirror.change('bot_host', botHostId(item.id, hostId), host)]),
+    ];
+  }
+
+  const items = () => places.all('bot');
+  const find = (id) => items().find((item) => item.id === id);
+  const get = (id) => { const row = plain.find((b) => b.id === id) ?? null; const item = row ? null : find(id); return item ? view(item) : structuredClone(row); };
+  const missing = (id) => new BotStoreError('BOT_NOT_FOUND', `no such bot: ${id}`, { id });
+  // 名前はチャンネルを通して一意（組み込みの bot は名前で呼ばれないので、重なってよい）
+  const checkName = ({ id, name }) => {
+    if (items().some((item) => item.id !== id && nameKey(item.data.name) === nameKey(name))) throw new BotStoreError('BOT_NAME_TAKEN', `the name is already used: ${name}`, { name });
   };
+  async function write(workspaceId, build) {
+    if (readOnly) throw new Error('bot store is read-only');
+    if (broken) throw broken;
+    const mirror = places.of(workspaceId);
+    if (build(mirror).length) await mirror.write(build);
+  }
 
   return {
     file,
     /** 読めなかった理由（BotStoreError）。読めているなら null。画面へ出して止める材料 */
     get problem() { return broken; },
     load: () => serial(load),
-    list: () => bots.map(copy),
-    get: (id) => { const b = bots.find((x) => x.id === id); return b ? copy(b) : null; },
-    byName: (name) => { const key = nameKey(name); const b = key ? bots.find((x) => !x.plain && nameKey(x.name) === key) : null; return b ? copy(b) : null; },
-    put(bot) {
-      return serial(async () => {
-        refuseWrite();
-        await ready();
-        const next = normalizeBot(bot, bot?.createdAt);
-        if (!next) throw new BotStoreError('BOT_INVALID', 'bot needs id and name');
-        taken(next);
-        const i = bots.findIndex((x) => x.id === next.id);
-        const before = bots;
-        bots = i < 0 ? [...bots, next] : bots.map((x, j) => (j === i ? next : x));
-        try { await save(); } catch (e) { bots = before; throw e; }
-        return copy(next);
-      });
+    /** このホストの id が変わっていたら、正本の「このホスト」の行を今の id へ付け替える */
+    async rehost() {
+      const from = hostId;
+      if (from === ownId) return;
+      for (const workspaceId of new Set(items().map((item) => item.workspaceId))) {
+        await write(workspaceId, (mirror) => [
+          ...mirror.list('bot').filter(({ data }) => data.usualHostId === from).map(({ id, data }) => mirror.change('bot', id, { ...data, usualHostId: ownId })),
+          ...mirror.list('bot_host').filter(({ data }) => data.hostId === from).flatMap(({ id, data }) => [
+            mirror.change('bot_host', id, null), mirror.change('bot_host', botHostId(data.botId, ownId), { ...data, hostId: ownId }),
+          ]),
+        ]);
+      }
+      await changeLocal(() => { hostId = ownId; });
     },
-    update(id, fn) {
-      return serial(async () => {
-        refuseWrite();
-        await ready();
-        const i = bots.findIndex((x) => x.id === id);
-        if (i < 0) throw new BotStoreError('BOT_NOT_FOUND', `no such bot: ${id}`);
-        const next = normalizeBot(await fn(copy(bots[i])), bots[i].createdAt);
+    list: () => [...plain.map((b) => structuredClone(b)), ...items().map(view)],
+    get,
+    byName: (name) => { const key = nameKey(name); const item = key && items().find((x) => nameKey(x.data.name) === key); return item ? view(item) : null; },
+    async put(bot) {
+      const next = normalizeBot(bot, bot?.createdAt);
+      if (!next) throw new BotStoreError('BOT_INVALID', 'bot needs id and name');
+      if (next.plain) return changeLocal(() => { plain = [...plain.filter((b) => b.id !== next.id), next]; return structuredClone(next); });
+      const fields = localPartOf(next);
+      if (Object.keys(fields).length) await setLocal(next.id, fields);
+      const parts = placeBot(next, hostId);
+      try {
+        await write(storedWorkspace(recordWorkspace(next)), (mirror) => {
+          checkName(next);
+          return [mirror.change('bot', next.id, parts.bot), mirror.change('bot_host', botHostId(next.id, hostId), parts.host)];
+        });
+      } catch (e) { if (local[next.id]) await setLocal(next.id, null).catch(() => {}); throw e; }
+      return get(next.id);
+    },
+    async update(id, fn) {
+      const item = find(id);
+      if (!item) throw missing(id);
+      let next;
+      await write(item.workspaceId, (mirror) => {
+        const now = mirror.get('bot', id);
+        if (!now) throw missing(id);
+        const before = view({ ...now, workspaceId: item.workspaceId });
+        next = normalizeBot(fn(structuredClone(before)), before.createdAt);
         if (!next || next.id !== id) throw new BotStoreError('BOT_INVALID', 'update must keep the bot id');
-        taken(next);
-        const before = bots;
-        bots = bots.map((x, j) => (j === i ? next : x));
-        try { await save(); } catch (e) { bots = before; throw e; }
-        return copy(next);
+        checkName(next);
+        return changes(mirror, now, before, next);
+      });
+      if (next.iconImage !== (local[id]?.iconImage ?? '')) await setLocal(id, { iconImage: next.iconImage });
+      return get(id);
+    },
+    /** 空いているメインのホストになる。先に決まっていれば何もしない */
+    async claim(id) {
+      const item = find(id);
+      await write(item.workspaceId, (mirror) => {
+        const data = mirror.get('bot', id)?.data;
+        return data && !data.usualHostId ? [mirror.change('bot', id, { ...data, usualHostId: hostId })] : [];
       });
     },
-    /**
-     * 記憶の自動整理の設定を持たない bot（読んだとき memory が無かった行）へ、全体の設定の写しを 1 回だけ入れる。
-     * 「写した」印は bots.json の外（隣の bots.memory-seeded）に持つ。前の版が bots.json を書き直して memory を消しても、
-     * 新しい版へ戻ったとき、まだ残っている古い全体の設定を再び写さない（止めた bot が ON に戻らない）。印があるときに memory の無い行は、止めたまま入れる。
-     * memory が null（全体の設定を読めなかった）なら何もしない（印も付けず、次の起動でやり直す）。返りは入れた bot の数
-     */
-    seedMemory(memory) {
-      return serial(async () => {
-        refuseWrite();
-        await ready();
-        if (!memory) return 0;
-        const marked = await fs.access(seededMarker).then(() => true, () => false);
-        const targets = bots.filter((x) => unseeded.has(x.id) && !x.plain);
-        unseeded = new Set();
-        if (targets.length) {
-          const seeded = normalizeBotMemory(marked ? { ...memory, autoLearn: false, paused: false, since: 0 } : memory);
-          const before = bots;
-          bots = bots.map((x) => (targets.includes(x) ? { ...x, memory: seeded } : x));
-          try { await save(); } catch (e) { bots = before; unseeded = new Set(targets.map((x) => x.id)); throw e; }
+    async setHost(id, { own, main }, at) {
+      const item = find(id);
+      if (!item) throw missing(id);
+      await write(item.workspaceId, (mirror) => {
+        const now = mirror.get('bot', id);
+        if (!now) throw missing(id);
+        const { data } = now;
+        const source = sourceOf(mirror, id, data);
+        const row = source.mine ?? { botId: id, hostId, own: false, run: null, account: '', endpoint: '', folders: [] };
+        const current = { run: source.run, account: source.account, endpoint: source.endpoint };
+        const put = (host, value) => mirror.change('bot_host', botHostId(id, host), value);
+        if (main) {
+          if (source.main) return [];
+          const old = data.usualHostId;
+          const oldRow = old && hostRow(mirror, id, old);
+          return [
+            mirror.change('bot', id, { ...data, run: current.run, usualHostId: hostId, updatedAt: at }),
+            put(hostId, { ...row, own: false, account: current.account, endpoint: current.endpoint }),
+            // 専用の動かし方でメインになる時は、前のメインが今のまま動くように、その動かし方を専用として残す
+            ...(source.own && oldRow ? [put(old, { ...oldRow, own: true, run: data.run })] : []),
+          ];
         }
-        if (!marked) {
-          await fs.mkdir(path.dirname(file), { recursive: true });
-          await writeAtomic(seededMarker, `${JSON.stringify({ at: Date.now() })}\n`);
-        }
-        return marked ? 0 : targets.length;
+        if (source.main) throw new BotStoreError('INVALID', 'own: this is the main host; its settings are the shared ones');
+        if (own === row.own) return [];
+        // 前に専用にしたことがあれば、その時の物へ戻す。初めてなら、今のメインの写しから始める
+        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId, { ...row, ...(own && !row.run ? current : {}), own })];
       });
+      return get(id);
     },
-    remove(id) {
-      return serial(async () => {
-        refuseWrite();
-        await ready();
-        const found = bots.find((x) => x.id === id);
-        if (!found) return null;
-        const before = bots;
-        bots = bots.filter((x) => x.id !== id);
-        try { await save(); } catch (e) { bots = before; throw e; }
-        return copy(found);
-      });
+    hosts(id) {
+      const item = find(id);
+      if (!item) return [];
+      const { usualHostId } = item.data;
+      const rows = places.of(item.workspaceId).list('bot_host').filter((row) => row.data.botId === id).map((row) => row.data);
+      return [...new Set([usualHostId, hostId, ...rows.map((row) => row.hostId)])].filter(Boolean)
+        .map((host) => ({ hostId: host, main: host === usualHostId, own: host !== usualHostId && Boolean(rows.find((row) => row.hostId === host)?.own) }));
+    },
+    /** このホストに残した欄（bot が消えた後の片付けが読む） */
+    localOf: (id) => structuredClone(local[id] ?? {}),
+    pendingRemovals: () => Object.entries(local).filter(([, fields]) => fields.deletionPending).map(([id]) => id),
+    setLocal,
+    async remove(id, also) {
+      const item = find(id);
+      if (!item) throw missing(id);
+      await write(item.workspaceId, (mirror) => (mirror.get('bot', id) ? [mirror.change('bot', id, null), ...also(mirror)] : []));
     },
   };
 }

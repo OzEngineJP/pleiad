@@ -1,7 +1,7 @@
 // ルーティン（P2 の R1）。core/ops/routines.mjs の handler は `ctx.routines` としてこれを呼ぶ。
-// 形の正本は core/channels/types.mjs の Routine。式・次の発火・イベントの選び方・1 回の実行は core/routines/{cron,schedule,events,runner}.mjs、保存は store.mjs（<data>/routines.json）。
+// 形の正本は core/channels/types.mjs の Routine。式・次の発火・イベントの選び方・1 回の実行は core/routines/{cron,schedule,events,runner}.mjs、保存は store.mjs（定義は正本の置き場、このホストだけの物は <data>/routines.host.json）。
 //
-// createRoutineService({ dataDir, channels, bots, dispatch, host, emit, now, clock }) → RoutineService
+// createRoutineService({ dataDir, places, hostId, channels, bots, dispatch, host, emit, now, clock }) → RoutineService
 //   emit  … routinesChanged（{ routine? , removed? }）を出す
 //   clock … { now, setTimer, clearTimer }（既定は core/routines/clock.mjs。テストは tests/lib/routines-clock-loader.mjs で差し替える）。now を渡すと時刻だけ差し替わる
 //
@@ -9,6 +9,7 @@
 //   start(): Promise<void>                … 保存を読み、Pleiad が止まって終わりを記録できなかった実行を stopped にし、有効なルーティンを予約する。
 //                                           最後に動いた後で今より前の予定があれば、最新の 1 回だけ走らせる（根の投稿に routine.missed）
 //   stop(): void
+//   placeChanged(marks|null): void        … 正本が変わった（自分の書き込みでも、ほかのホストの書き込みでも）。予約し直し、routinesChanged を出す
 //   list(): Promise<(Routine & { nextAt: number|null })[]>・get({ routineId }): Promise<(Routine & { nextAt })|null>
 //   workspaceOf(routine): Promise<string|null>   … ルーティンのワークスペース（動かす bot の持ち主。plain なら投稿先のチャンネルの持ち主。個人は null）。関所と、イベントのトリガが使う
 //   create(input, author) / update({ routineId, ...patch }, author) / pause / resume / remove({ routineId }, author)
@@ -22,6 +23,7 @@
 //   noticeQuiet({ channelId, threadId, kind, routineId? }): Promise<boolean>   … 実行のスレッドの知らせを、ルーティンの notify で止めるか（core/routines/notice.mjs）。
 //                                         routineId を省くと根の投稿の routine から引く。ルーティンのスレッドでない・読めなければ false（知らせを止めない）
 //
+// 動かすのは、定義の hostId がこのホストのルーティンだけ（予約・取りこぼし・イベント・webhook・手での実行のどれも）。定義はどのホストからでも直せる。
 // 予約: ルーティンごとにタイマー 1 本。発火の時刻は baselineOf（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ）から nextFireAt で決める。
 // 発火のたびに armedAt を今にして次を予約してから走らせる（走るのが遅くても次の予約が遅れない）。
 import path from 'node:path';
@@ -44,7 +46,7 @@ import { MAX_TIMER_MS } from '../timer-limit.mjs';
 const log = (...a) => console.error('  routines:', ...a);
 const errText = (e) => String(e?.message ?? e);
 
-/** code: INVALID（params.detail に理由）・ROUTINE_NOT_FOUND・BOT_NOT_FOUND・CHANNEL_NOT_FOUND・CHANNEL_ARCHIVED。ops が OpError にする（辞書 agent:ops.errors.<code>） */
+/** code: INVALID（params.detail に理由）・ROUTINE_NOT_FOUND・ROUTINE_OTHER_HOST・BOT_NOT_FOUND・CHANNEL_NOT_FOUND・CHANNEL_ARCHIVED。ops が OpError にする（辞書 agent:ops.errors.<code>） */
 export class RoutineError extends Error {
   constructor(code, params = {}, message) {
     super(message ?? `${code} ${JSON.stringify(params)}`);
@@ -71,10 +73,10 @@ export function describeTrigger(trigger) {
 
 const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
 
-export function createRoutineService({ dataDir, channels, bots, dispatch, host, emit = () => {}, now, clock } = {}) {
+export function createRoutineService({ dataDir = '', places, hostId, channels, bots, dispatch, host, emit = () => {}, now, clock }) {
   const clk = clock ?? (now ? { ...defaultClock, now } : defaultClock);
-  const store = createRoutineStore({ file: path.join(dataDir ?? '', 'routines.json') });
-  const secrets = createSecretStore({ file: path.join(dataDir ?? '', 'webhook-secrets.json'), cipher: defaultCipher() });
+  const store = createRoutineStore({ dataDir, places, hostId });
+  const secrets = createSecretStore({ file: path.join(dataDir, 'webhook-secrets.json'), cipher: defaultCipher() });
   const timers = new Map();       // routineId → { handle, at }
   let closed = true;
   let retryStart;
@@ -86,7 +88,8 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
   // timeZone: トリガの時刻を読む時刻帯（持たない昔のルーティンはこのホストの OS の時刻帯）。画面が「次は …」を同じ時刻帯で数えるために返す
   const withNext = (r) => ({
     ...r,
-    nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, baselineOf(r)),
+    // ほかのホストが最後に動かした時刻は分からないので、今から数える
+    nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, store.isOwn(r) ? baselineOf(r) : clk.now()),
     timeZone: isTimed(r.trigger) ? zoneOf(r.trigger) : null,
   });
   const send = (event) => { try { emit(event); } catch (e) { log('emit failed:', errText(e)); } };
@@ -105,6 +108,13 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     if (!r) throw new RoutineError('ROUTINE_NOT_FOUND', { id: String(routineId) });
     return r;
   };
+  /** 動かす・webhook の秘密を作るのは、定義の hostId のホストだけ */
+  const needOwn = (routineId) => {
+    const r = need(routineId);
+    if (!store.isOwn(r)) throw new RoutineError('ROUTINE_OTHER_HOST', { id: r.id });
+    return r;
+  };
+  const ownRoutines = () => store.list().filter(store.isOwn);
 
   async function needBot(botId) {
     const bot = typeof botId === 'string' && botId ? await bots.get({ botId }).catch(() => null) : null;
@@ -119,11 +129,11 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     if (channel.kind !== 'channel') throw invalid('channelId: a routine posts to a channel, not to a DM');
     return channel;
   }
-  /** bot の backend が持つ承認モードの表（modes() の宣言）。引けなければ null */
-  const modesOf = (bot) => host?.getBackend?.(bot.backend)?.modes?.() ?? bots.modesOf?.(bot.backend) ?? null;
+  /** bot の先頭の候補の backend が持つ承認モードの表（modes() の宣言）。引けなければ null */
+  const modesOf = async (bot) => (await host.modeSource(bot.backend))?.modes() ?? null;
 
   async function resolveMode(bot, mode) {
-    const modes = modesOf(bot);
+    const modes = await modesOf(bot);
     if (mode === undefined || mode === null || mode === '') {
       const approval = await bots.approvalOf?.({ botId: bot.id });
       return approval?.mode ?? bot.mode ?? '';
@@ -137,15 +147,13 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
   /** Routine.last への書き込み（runner が呼ぶ） */
   async function record(routineId, patch) {
     try {
-      const updated = await store.update(routineId, (r) => {
-        if (patch.at !== undefined) return { ...r, last: { at: patch.at, runId: patch.runId, state: patch.state, ...(patch.postId ? { postId: patch.postId } : {}) } };
-        if (r.last?.runId !== patch.runId) return null;
-        return { ...r, last: { ...r.last, state: patch.state } };
+      if (!store.get(routineId)) return;
+      const updated = await store.setLast(routineId, (last) => {
+        if (patch.at !== undefined) return { at: patch.at, runId: patch.runId, state: patch.state, ...(patch.postId ? { postId: patch.postId } : {}) };
+        return last?.runId === patch.runId ? { ...last, state: patch.state } : null;
       });
-      changed(updated);
-    } catch (e) {
-      if (!(e instanceof RoutineStoreError && e.code === 'ROUTINE_NOT_FOUND')) log('could not record a run:', errText(e));
-    }
+      if (updated) changed(updated);
+    } catch (e) { log('could not record a run:', errText(e)); }
   }
 
   const runner = createRunner({ channels, bots, dispatch, host, clock: clk, record, agentT });
@@ -163,7 +171,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     disarm(routineId);
     if (closed || !enabled()) return;
     const r = store.get(routineId);
-    if (!r || r.paused || !isTimed(r.trigger)) return;
+    if (!r || !store.isOwn(r) || r.paused || !isTimed(r.trigger)) return;
     const at = nextFireAt(r.trigger, baselineOf(r));
     if (at === null) return;
     const delay = Math.max(0, at - clk.now());
@@ -174,12 +182,32 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
   function onTimer(routineId, at) {
     if (closed || !enabled() || at < (gate?.since() ?? 0)) return;
     const r = store.get(routineId);
-    if (!r || r.paused || !isTimed(r.trigger)) return;
+    if (!r || !store.isOwn(r) || r.paused || !isTimed(r.trigger)) return;
     if (clk.now() < at) { arm(routineId); return; }    // 長い待ちの途中・時計のずれ。もう一度予約する
-    store.update(routineId, (cur) => ({ ...cur, armedAt: clk.now() }))
-      .then((cur) => { arm(routineId); changed(cur); if (at >= (gate?.since() ?? 0)) return runner.run(cur, { source: 'schedule' }); })
+    store.fired(routineId, clk.now())
+      .then((cur) => { if (!cur) return; arm(routineId); changed(cur); if (at >= (gate?.since() ?? 0)) return runner.run(cur, { source: 'schedule' }); })
       .catch((e) => log(`could not run ${r.name}:`, errText(e)));
   }
+
+  // ------------------------------------------------------------ 正本の変化
+
+  const applying = new Map();   // routineId → 反映の約束（操作は、反映まで終えてから返す）
+  function apply(routineId) {
+    const task = (async () => {
+      const r = store.get(routineId);
+      if (!r) {
+        disarm(routineId);
+        await store.forget(routineId);
+        send({ type: 'routinesChanged', removed: routineId });
+        return;
+      }
+      if (store.isOwn(r)) await store.adopt(routineId, clk.now());
+      arm(routineId);
+      changed(store.get(routineId) ?? r);
+    })().catch((e) => log('could not apply a change:', errText(e))).finally(() => { if (applying.get(routineId) === task) applying.delete(routineId); });
+    applying.set(routineId, task);
+  }
+  const applied = async (routineId) => { await applying.get(routineId); return withNext(need(routineId)); };
 
   // ------------------------------------------------------------ 検査
 
@@ -205,7 +233,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     await gate?.requireEnabled();
     const bot = await needBot(input.botId);
     const mode = await resolveMode(bot, input.mode);
-    const entry = modesOf(bot)?.[mode];
+    const entry = (await modesOf(bot))?.[mode];
     return { mode, label: entry?.label ?? mode, loosens: entry ? looserThanDefault(entry) : false };
   }
 
@@ -252,13 +280,13 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     }
     // モード: 指定が無くても、bot を替えて今のモードがそのバックエンドに無ければ、新しい bot のモードにそろえる
     if (bot) {
-      const modes = modesOf(bot);
+      const modes = await modesOf(bot);
       let mode = next.mode;
       if (input.mode !== undefined && input.mode !== '') mode = await resolveMode(bot, input.mode);
       else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
       if (mode !== cur.mode) {
         const curBot = await bots.get({ botId: cur.botId }).catch(() => null);
-        const was = (curBot ? modesOf(curBot) : null)?.[cur.mode];
+        const was = (curBot ? await modesOf(curBot) : null)?.[cur.mode];
         const now_ = modes?.[mode];
         next.mode = mode;
         change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
@@ -276,7 +304,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     const meta = await host?.store?.get?.(sessionId).catch(() => null);
     if (!meta || meta.delegation || fromBotSide(meta.bot) || generation !== gate?.generation()) return;
     // ルーティンと同じワークスペースの会話だけを対象にする（scope: 'all' でも、ほかのワークスペースの会話の完了では動かない）
-    const candidates = matchingRoutines(store.list(), { on, sessionId });
+    const candidates = matchingRoutines(ownRoutines(), { on, sessionId });
     if (!candidates.length) return;
     const sessionWorkspace = (await Promise.resolve(host?.sessionWorkspaceId?.(sessionId)).catch(() => null)) ?? null;
     const owners = new Map();
@@ -302,8 +330,10 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     recover() {
       return recovery ??= (async () => {
         try { await store.load(); }
-        catch (e) { log('routines.json could not be loaded; routines are off until it is fixed:', errText(e)); return false; }
-        for (const r of store.list()) {
+        catch (e) { log('routines.host.json could not be loaded; routines are off until it is fixed:', errText(e)); return false; }
+        await store.rehost().catch((e) => log('could not move the routines to the new host id yet:', errText(e)));
+        for (const r of ownRoutines()) {
+          await store.adopt(r.id).catch((e) => log('could not read the schedule again:', errText(e)));
           await runner.restoreRun(r).catch((e) => log('could not recover a run:', errText(e)));
           await runner.settleLost(r).catch((e) => log('could not settle a run that was cut off:', errText(e)));
         }
@@ -326,7 +356,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       if (closed || !enabled()) return;
       const generation = gate?.generation();
       const missed = [];
-      for (const r of store.list()) {
+      for (const r of ownRoutines()) {
         if (r.paused || !isTimed(r.trigger)) continue;
         const at = nextFireAt(r.trigger, baselineOf(r));
         if (at !== null && at <= clk.now()) missed.push(r.id);
@@ -334,12 +364,13 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       // 止まっていた間の分は最新の 1 回だけ（根の投稿に routine.missed）。起動を待たせないよう、走らせるのは待たない
       for (const id of missed) {
         try {
-          const cur = await store.update(id, (r) => ({ ...r, armedAt: clk.now() }));
+          const cur = await store.fired(id, clk.now());
+          if (!cur) continue;
           arm(id);
           if (generation === gate?.generation()) runner.run(cur, { source: 'missed', missed: true }).catch((e) => log(`could not run ${cur.name} (missed):`, errText(e)));
         } catch (e) { log('could not start a missed routine:', errText(e)); }
       }
-      for (const r of store.list()) if (!timers.has(r.id)) arm(r.id);
+      for (const r of ownRoutines()) if (!timers.has(r.id)) arm(r.id);
     },
 
     rearm() {
@@ -352,6 +383,16 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       retryStart = null;
       for (const id of [...timers.keys()]) disarm(id);
       runner.stop();
+    },
+
+    placeChanged(marks) {
+      if (marks) {
+        for (const { kind, id } of marks) if (kind === 'routine') apply(id);
+        return;
+      }
+      // つなぎ先が替わった。前のつなぎ先のルーティンは消えたのではないので、最後に動いた時刻は捨てない
+      for (const id of [...timers.keys()]) if (!store.get(id)) disarm(id);
+      for (const r of store.list()) apply(r.id);
     },
 
     workspaceOf,
@@ -374,58 +415,47 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       const mode = await resolveMode(bot, input?.mode);
       const t = clk.now();
       await gate?.requireEnabled();
-      const routine = await store.put({
-        id: newId('routine', t), name: name.trim(), botId: bot.id, channelId: channel.id, prompt: input.prompt, trigger, mode,
+      const id = newId('routine', t);
+      await store.put({
+        id, name: name.trim(), botId: bot.id, channelId: channel.id, prompt: input.prompt, trigger, mode,
         approvalTimeoutMin: input.approvalTimeoutMin ?? APPROVAL_TIMEOUT_DEFAULT_MIN, notify: input.notify ?? ROUTINE_NOTIFY_DEFAULT, paused: input.paused === true,
-        createdBy: author ?? { kind: 'human' }, createdAt: t, armedAt: t,
-      });
-      arm(routine.id);
-      changed(routine);
-      return withNext(routine);
+        createdBy: author ?? { kind: 'human' }, createdAt: t,
+      }, await workspaceOf({ botId: bot.id, channelId: channel.id }));
+      return applied(id);
     },
 
     async update(input, _author) {
       const plan = await planUpdate(input);
       if (!plan.rows.length) return withNext(plan.routine);
-      const triggerChanged = plan.rows.some((row) => row.path === 'trigger');
-      const updated = await wrap(() => store.update(plan.routine.id, (r) => ({
+      await wrap(() => store.update(plan.routine.id, (r) => ({
         ...r, name: plan.next.name, botId: plan.next.botId, channelId: plan.next.channelId, prompt: plan.next.prompt,
         trigger: plan.next.trigger, mode: plan.next.mode, approvalTimeoutMin: plan.next.approvalTimeoutMin, notify: plan.next.notify,
-        // トリガを変えたら、変える前の予定で「取りこぼし」を数えないよう、今を基準にし直す
-        ...(triggerChanged ? { armedAt: clk.now() } : {}),
       })));
-      arm(updated.id);
-      changed(updated);
-      return withNext(updated);
+      return applied(plan.routine.id);
     },
 
     async pause({ routineId }) {
       need(routineId);
-      const updated = await wrap(() => store.update(routineId, (r) => (r.paused ? null : { ...r, paused: true })));
-      disarm(routineId);
-      changed(updated);
-      return withNext(updated);
+      await wrap(() => store.update(routineId, (r) => (r.paused ? null : { ...r, paused: true })));
+      return applied(routineId);
     },
 
     async resume({ routineId }) {
       await needBot(need(routineId).botId);
-      // 止めていた間の予定は数えない（再開した時刻から数え直す）
-      const updated = await wrap(() => store.update(routineId, (r) => ({ ...r, paused: false, armedAt: clk.now() })));
-      arm(routineId);
-      changed(updated);
-      return withNext(updated);
+      // 止めていた間の予定は数えない（adopt が、再開した時刻から数え直す）
+      await wrap(() => store.update(routineId, (r) => (r.paused ? { ...r, paused: false } : null)));
+      return applied(routineId);
     },
 
     async remove({ routineId }) {
       need(routineId);
-      disarm(routineId);
       await store.remove(routineId);
-      send({ type: 'routinesChanged', removed: routineId });
+      await applying.get(routineId);
     },
 
     async run({ routineId, dryRun = false }, _author) {
       await gate?.requireEnabled();
-      const r = need(routineId);
+      const r = needOwn(routineId);
       if (dryRun) {
         try { return { postId: null, ...(await runner.dryRun(r)), dryRun: true }; }
         catch (e) {
@@ -439,13 +469,13 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
 
     /** 外から起こす入口（webhook など）。一時停止中は走らせない */
     async fire(routineId, { source = 'webhook', note = '' } = {}) {
-      const r = need(routineId);
+      const r = needOwn(routineId);
       if (r.paused) return { postId: null, runId: null, state: 'skipped', reason: 'paused' };
       return runner.run(r, { source, note });
     },
 
     async rotateSecret({ routineId }) {
-      const r = need(routineId);
+      const r = needOwn(routineId);
       if (r.trigger.kind !== 'webhook') throw invalid('trigger must be webhook');
       const secret = crypto.randomBytes(32).toString('hex');
       await secrets.set(r.trigger.hookId, secret);

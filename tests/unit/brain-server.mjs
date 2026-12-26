@@ -12,6 +12,7 @@ import { createBotService } from '../../core/bots/service.mjs';
 import { findLeaks } from '../../core/brain/inner.mjs';
 import { dbPath, openRaw, openReadOnly } from '../../core/db.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'brain-server';
 export const title = '心拍を入れた bot: 設定・今すぐの心拍・引き継ぎ（話す・黙る）・予算の欄が無い・独り言が漏れない・呼ばれたターンの末尾・隠れた会話の書き込みの拒否';
@@ -29,7 +30,7 @@ export default async function (t) {
   try {
     // ================================================================ bots.update の pulse（サーバー無し）
     {
-      const bots = createBotService({ dataDir: path.join(tmp, 'plain'), channels: null });
+      const bots = createBotService({ dataDir: path.join(tmp, 'plain'), places: await testPlaces(), hostId: 'h1', channels: null });
       await bots.start();
       const bot = await bots.create({ name: 'Owl', backend: 'fake' }, { kind: 'human' });
       t.ok('新しい bot の自発的な活動は既定 ON（10 分・モデルと送信先は未設定）', JSON.stringify(bot.pulse) === JSON.stringify({ on: true, everyMin: 10, backend: '', model: '', channelId: '' }));

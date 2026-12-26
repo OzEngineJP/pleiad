@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from '../lib/ws-client.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 
 export const name = 'bot-edited-marks';
@@ -29,6 +30,7 @@ export default async function (t) {
   const turns = new Map();
   let d = null;
   const channels = createChannelService({
+    places: memoryPlaces(),
     dir: path.join(tmp, 'channels'), listBots: async () => BOTS,
     hooks: {
       posted: (...a) => d.onPosted(...a), reacted: (...a) => d.onReacted(...a),

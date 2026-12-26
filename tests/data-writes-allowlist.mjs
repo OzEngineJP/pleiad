@@ -437,24 +437,24 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
-  { file: 'core/bots/store.mjs', sites: 3, targets: [
-    { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
-    { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
-    { name: 'bots.workspaces.json（bots.json の隣の控え）', limit: '組織の bot 1 件につき 1 行（bot の id と tenant の id）。組織の bot が無ければファイルごと消す', reason: 'bot のワークスペースの控え。旧版が bots.json を書き直して欄が消えても、読むときに戻す。bots.json と同じく利用者の操作に比例する' },
+  { file: 'core/bots/store.mjs', sites: 1, targets: [
+    { name: 'bots.host.json', limit: 'このホストに残す bot の物（組み込みの bot 1 件と、bot ごとの顔の画像の場所・消している途中の印・DM を作った人の id）。人が 1 件ずつ作る bot の数だけ', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },
   ] },
   { file: 'core/routines/store.mjs', sites: 1, targets: [
-    { name: 'routines.json', limit: 'ルーティンの定義と最後に動いた時刻（last）。人が 1 件ずつ作る（1 件は NAME_MAX=80 字・PROMPT_MAX=12000 字。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。発火のたびに last を書き直すが、行は定義の数しか無い' },
+    { name: 'routines.host.json', limit: 'このホストが動かすルーティンごとに、最後に動いた時刻（last）と予定を数え始める時刻。人が 1 件ずつ作るルーティンの数だけで、ルーティンを消すと消える', reason: '設定の台帳。発火のたびに last を書き直すが、行は定義の数しか無い' },
   ] },
   { file: 'core/bots/inbox.mjs', sites: 1, targets: [
     { name: 'channels/inbox.json', limit: '送り終えた（sent）・結果不明（unknown）は新しい KEEP_DONE=100 件だけ。pending・delivering は配り終えると sent になる一時のもの', reason: 'bot へ届ける前の出来事の保存（保存できなければ受け付けない）。件数は一時の数と 100 に収まる' },
   ] },
-  { file: 'core/channels/store.mjs', sites: 3, targets: [
-    { name: 'channels/index.json', limit: 'チャンネル・DM の定義と既読の印（channels と reads）。チャンネルを作るのは人と AI で、件数の上限はコードに無いが、通常は数個から数十', reason: '設定の台帳。投稿は入れない（投稿は下の追記ログ）' },
-    { name: 'channels/thread-statuses.json', limit: 'チャンネルごとのスレッドの状態の組（チャンネルの数。組の中の状態は 100 個まで）と、前の版のワークスペースごとの組（読むだけ）と、読み替えの印の数 1 つ', reason: '設定の台帳。チャンネルの数に比例し、チャンネルを消すと組も消す。index.json の外に置く（前の版が index.json を書き直しても消えないように）。変更のときだけ丸ごと書く' },
+  { file: 'core/channels/store.mjs', sites: 2, targets: [
+    { name: 'channels/host.json', limit: 'オーナーの既読・最後の投稿の時刻・作業フォルダー（チャンネルの数）と、片付け中のチャンネルの id', reason: 'このホストに残す印の台帳。定義は正本の置き場（place.db）にある。チャンネルの数に比例し、チャンネルを消すと消える' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
+  ] },
+  { file: 'core/place/kinds/channel.mjs', sites: 1, targets: [
+    { name: 'channels/thread-statuses.json', limit: '前の形の状態の組（チャンネルの数）。移す時に 1 回だけ（2 度書く）', reason: '前の版のフォルダーが残っている置き場を、正本へ移す前に状態の組へ直す。途中で落ちてもやり直せるように、組を先に、済んだ印を後に書く' },
   ] },
   { file: 'core/memory/store.mjs', sites: 2, targets: [
     { name: 'memory/bots/<botId>.md', limit: '層ごとの記憶の件数（1 件は MEMORY_TEXT_MAX=300 字。層の件数の上限はコードに無い）', reason: '記憶の正本は人が読んで直せる markdown（全 bot 共通の層は無くした）。変更のたびに 1 層を丸ごと書く。DB の行へ移すと、人が直せる形をやめることになるので、別の決定が要る', unbounded: true },

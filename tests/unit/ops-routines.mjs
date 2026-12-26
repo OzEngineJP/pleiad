@@ -6,6 +6,7 @@ import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createRoutineService } from '../../core/routines/service.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'ops-routines';
 export const title = 'routines.* の操作: 口の出し分け・危険度・AI が作ると承認・広げる向きの update は承認・resume / run / delete は承認・試しの実行・失敗の code';
@@ -36,15 +37,18 @@ export default async function (t) {
     const bots = {
       get: async ({ botId }) => botList.find((b) => b.id === botId) ?? null, list: async () => botList, modesOf: () => MODES,
       approvalOf: async ({ botId }) => { const b = botList.find((x) => x.id === botId); return b ? { id: b.id, mode: b.mode, label: b.mode, entry: MODES[b.mode] } : null; },
+      routeSession: async () => undefined,
       createSession: async () => ({ sessionId: 'sess-dry', backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: 'default' }),
     };
-    const channels = createChannelService({ dir: path.join(dir, 'channels'), emit: () => {}, hooks: {}, listBots: async () => botList });
+    const places = await testPlaces();
+    const channels = createChannelService({ places, dir: path.join(dir, 'channels'), emit: () => {}, hooks: {}, listBots: async () => botList });
     await channels.start();
     const ch = await channels.create({ name: 'ops' }, { kind: 'human' });
     const dm = await channels.createDm({ bot: botList[0] });
-    const host = { currentLocale: () => 'ja', getBackend: () => ({ modes: () => MODES }), store: { get: async () => ({}), setMode: async () => {} }, runtime: { turns: new Map() }, runTurn: async () => 'ok', abortSessions: async () => {} };
+    const host = { currentLocale: () => 'ja', getBackend: () => ({ modes: () => MODES }), modeSource: async () => ({ modes: () => MODES }), store: { get: async () => ({}), setMode: async () => {} }, runtime: { turns: new Map() }, runTurn: async () => 'ok', abortSessions: async () => {} };
     const never = { now: () => Date.UTC(2026, 9, 5, 1, 0, 30), setTimer: () => ({}), clearTimer: () => {} };
-    const service = createRoutineService({ dataDir: dir, channels, bots, dispatch: { wake: async () => {} }, host, emit: () => {}, clock: never });
+    const service = createRoutineService({ dataDir: dir, places, hostId: 'h1', channels, bots, dispatch: { wake: async () => {} }, host, emit: () => {}, clock: never });
+    places.onChange((_workspaceId, marks) => service.placeChanged(marks));
     await service.start();
     const approvals = [];
     const deps = {

@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openData } from '../../core/data-schema.mjs';
@@ -87,7 +88,7 @@ export default async function (t) {
     async function fixture(label, { call, prefs: initial = {}, at = null } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-sort-${label}-`));
       roots.push(dir);
-      const channels = createChannelService({ dir: path.join(dir, 'channels') });
+      const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
       await channels.start();
       const now = at ? () => at.value : undefined;
       const memory = createMemoryService({ dataDir: dir, channels, ...(now ? { now } : {}) });
