@@ -31,6 +31,7 @@ export type HostPickerListProps = {
   mainHostId: string;
   childHostIds: readonly string[];
   onSelectMain?: (hostId: string) => void;
+  /** 無ければ「子にも許可」の列を出さない。 */
   onToggleChildHost?: (hostId: string, allowed: boolean) => void;
   /** 行の connect を押した。 */
   onConnect?: (hostId: string) => void;
@@ -169,7 +170,7 @@ export function HostPickerList({
     <div className="host-picker-scroll">
       <div className="host-picker-grid" role="group" aria-label={t('pattern.hostPicker.groupLabel')}>
         <span className="chead">{t('pattern.hostPicker.mainHeading')}</span>
-        <span className="chead host-picker-child-cell">{t('pattern.hostPicker.childHeading')}</span>
+        <span className="chead host-picker-child-cell">{onToggleChildHost && t('pattern.hostPicker.childHeading')}</span>
         {hosts.map(item => {
           const isMain = item.id === mainHostId;
           const permitted = item.permitted !== false;
@@ -220,6 +221,8 @@ export function HostPickerList({
                 <Button className="btn" aria-label={item.connect.aria} aria-describedby={statusId}
                   onClick={() => onConnect(item.id)}>{item.connect.label}</Button>
               </span>
+            ) : !onToggleChildHost ? (
+              <span className="host-picker-child-cell" />
             ) : (
               <Checkbox className="host-picker-child-cell"
                 checked={permitted && childSet.has(item.id)}

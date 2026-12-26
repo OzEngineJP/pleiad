@@ -601,10 +601,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   }
 
   /**
-   * 投稿の並びをスレッドにまとめる。返信か状態を持つ根と、進行中の通話の開始の投稿だけ（everyRoot なら返信も状態も無い根も）。
+   * 投稿の並びをスレッドにまとめる。返信か状態を持つ根と、進行中の通話の開始の投稿だけ。返信も状態も無い根は、alsoRoot が真の物も入れる。
    * newsAt は最後の返信か完了（既読がこれより前なら未読。返信が無ければ 0）
    */
-  function threadsIn(posts, stateOf, { everyRoot = false } = {}) {
+  function threadsIn(posts, stateOf, alsoRoot = () => false) {
     const repliesOf = new Map();
     for (const p of posts) {
       if (p.deletedAt || !p.threadId) continue;
@@ -618,8 +618,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const replies = repliesOf.get(root.id) ?? [];
       // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
       const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
-      // システムの知らせ（Pleiad の投稿）はスレッドにしない
-      if (!replies.length && !th && !liveCall && (!everyRoot || root.author?.kind === 'system')) continue;
+      if (!replies.length && !th && !liveCall && !alsoRoot(root)) continue;
       let repliedAt = 0, completedAt = 0;
       for (const p of replies) {
         repliedAt = Math.max(repliedAt, p.at);
@@ -847,6 +846,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       await ensureStatuses();
       const { sets } = await store.statusSets();
       const threads = [], totals = {}, statusTotals = {};
+      // システムの知らせ（Pleiad の投稿）はスレッドにしない
+      const alsoRoot = root => everyRoot && Boolean(channelId) && root.author?.kind !== 'system';
       for (const channel of channels) {
         const all_ = await store.snapshot(channel.id);
         const statusful = usesStatusSet(channel);
@@ -854,7 +855,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const channelRead = personal ? personReadFloor(channel, person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
         const threadReadOf = (th, rootId) => (personal ? personal.threads?.[threadKey(channel.id, rootId)] ?? 0 : th?.readAt ?? 0);
         const rows = [];
-        for (const { root, th, count, lastAt, completedAt, newsAt } of threadsIn(all_, id => byKey.get(threadKey(channel.id, id)), { everyRoot: everyRoot && Boolean(channelId) })) {
+        for (const { root, th, count, lastAt, completedAt, newsAt } of threadsIn(all_, id => byKey.get(threadKey(channel.id, id)), alsoRoot)) {
           if (selected && !selected.has(root.id)) continue;
           const readAt = Math.max(channelRead, threadReadOf(th, root.id));
           // autoTitle: 根の投稿の 1 行目から作る題。流れの投稿の下は、題がこれと違うときだけ題を出す（web/channels/foot-title.mjs）
@@ -893,7 +894,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
     /**
      * 一覧の行（core/rows/place.mjs）の元。見えるチャンネル（visible は threadIndex と同じ形を受ける。省けば個人の物）のスレッドを、
-     * チャンネルの id ごとに全部返す。channelIds を渡せばそのチャンネルだけ。uid を渡せばその人の既読と @ で返す。アーカイブしたチャンネルは返さない
+     * チャンネルの id ごとに全部返す。channelIds を渡せばそのチャンネルだけ。uid を渡せばその人の既読と @ で返す。アーカイブしたチャンネルは返さない。
+     * 自分以外が書いた根の投稿（Pleiad の知らせも）は、返信も状態も無くても返す。返信の無い間は、その投稿が新しい動き（newsAt）で、既読は投稿一覧の未読（list）と同じ位置
      */
     async threadRows(channelIds = null, { visible = channel => !channel.workspaceId, uid } = {}) {
       await ensureStatuses();
@@ -906,7 +908,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         if (channel.archivedAt || (channelIds && !channelIds.has(channel.id)) || !visible(owned(shown(channel), titleBots))) continue;
         const set = usesStatusSet(channel) ? setIn(sets, channel) : null;
         const channelRead = personal ? personReadFloor(channel, viewer.person) : reads[channel.id]?.legacyThreadReadAt ?? reads[channel.id]?.readAt ?? 0;
-        out.set(channel.id, threadsIn(await store.snapshot(channel.id), id => byKey.get(threadKey(channel.id, id))).map(({ root, th, replies, count, lastAt, newsAt }) => {
+        const feedRead = personal ? Math.max(channelRead, personal.channels?.[channel.id]?.readAt ?? 0) : reads[channel.id]?.readAt ?? 0;
+        const fromOther = post => !viewer.self(post, channel);
+        out.set(channel.id, threadsIn(await store.snapshot(channel.id), id => byKey.get(threadKey(channel.id, id)), fromOther).map(({ root, th, replies, count, lastAt, newsAt }) => {
           const statusId = set ? statusIdOf(th, set) : '';
           const botIds = new Set(Object.keys(th?.sessions ?? {}));
           const openCalls = new Set();
@@ -920,8 +924,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           return {
             channelId: channel.id, threadId: root.id, title: th?.title || autoTitle(root, titleBots),
             status: (set ? statusId === ARCHIVE_STATUS ? ARCHIVE_STATUS : set.find((s) => s.id === statusId)?.name : th?.status) || null,
-            createdAt: root.at, activityAt: lastAt, newsAt: newsAt || null, count, botIds: [...botIds], mentionAt: mentionAt || null,
-            readAt: Math.max(channelRead, (personal ? personal.threads?.[threadKey(channel.id, root.id)] : th?.readAt) ?? 0), cwd: th?.initialCwd || null,
+            createdAt: root.at, activityAt: lastAt, newsAt: (count || !fromOther(root) ? newsAt : Math.max(root.at, root.completedAt ?? 0)) || null, count, botIds: [...botIds], mentionAt: mentionAt || null,
+            readAt: Math.max(count ? channelRead : feedRead, (personal ? personal.threads?.[threadKey(channel.id, root.id)] : th?.readAt) ?? 0), cwd: th?.initialCwd || null,
             state: th?.state, live: th?.live, sessions: th?.sessions, failed: Boolean(th?.stopped) || th?.state === 'failed', calling: openCalls.size > 0,
           };
         }));

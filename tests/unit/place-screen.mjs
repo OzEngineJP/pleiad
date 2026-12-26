@@ -1,0 +1,263 @@
+// 画面の読み元（web/ui/data/screen-items.mjs・relay/items/client.mjs・desktop/row-stores.cjs の正本の口）。置き場は SQLite の実装をそのまま使い、
+// HTTP の口だけを fetch の代わりで置く。ホストは 1 台も要らない（保存先だけで読めて、名前を変えられる）。
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { change, SAMPLES } from '../../relay/items/conformance.mjs';
+import { CLOSED, ERRORS, parseRead, parseWrite } from '../../relay/items/contract.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { storedDirectory, storedHeadingActions, storedOperation } from '../../web/items/screen.mjs';
+import { channelSettingsArgs } from '../../web/channels/channel-settings-model.mjs';
+import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/ui/data/screen-items.mjs';
+
+const { createRowStores } = createRequire(import.meta.url)('../../desktop/row-stores.cjs');
+
+export const name = 'place-screen';
+export const title = '画面の読み元（保存先の写し）: ホスト無しで読めて名前を変えられる・Plus が先・移った先と保存先の無い時は今までどおり・資格は画面へ出ない';
+
+const personal = { workspaceId: null, ownerUid: 'owner' }, viewer = { uid: 'owner' };
+
+async function until(check) {
+  for (const end = Date.now() + 5000; !check();) {
+    if (Date.now() > end) return false;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  return true;
+}
+
+const memoryStorage = () => {
+  const map = new Map();
+  return { map, getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)), removeItem: key => map.delete(key) };
+};
+
+/** 保存先の HTTP の口の代わり。down の間は届かず、absent は口の無い古い中継 */
+function server(store, state = {}) {
+  const listeners = new Set();
+  const poke = () => { for (const listener of listeners) listener(); };
+  return Object.assign(state, {
+    requests: [], streams: () => listeners.size, poke,
+    async send(route, init) {
+      state.requests.push({ route, authorization: init.headers?.authorization });
+      if (state.down) throw new TypeError('fetch failed');
+      if (state.absent) return new Response('not found', { status: 404 });
+      if (route.endsWith('/events')) {
+        let push;
+        const body = new ReadableStream({
+          start(controller) {
+            push = () => controller.enqueue(new TextEncoder().encode('data: {}\n\n'));
+            listeners.add(push);
+            init.signal.addEventListener('abort', () => { listeners.delete(push); try { controller.error(init.signal.reason); } catch { /* 閉じ済み */ } });
+            push();
+          },
+          cancel() { listeners.delete(push); },
+        });
+        return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+      }
+      const body = JSON.parse(init.body);
+      try {
+        const result = route.endsWith('/read')
+          ? await store.read(personal, viewer, parseRead(body))
+          : await store.write(personal, viewer, parseWrite(body, personal));
+        if (route.endsWith('/write') && result.revs) poke();
+        return Response.json(result);
+      } catch (error) {
+        return Response.json({ error: error.code }, { status: ERRORS[error.code] ?? 500 });
+      }
+    },
+  });
+}
+
+/** ブラウザー版の Plus の口（web/plus-host-transport.mjs の rowStore）の代わり */
+const browserPlus = (api, account = 'u1') => ({ rowStore: { key: `plus:${account}`, send: (route, init) => api.send(route, init) } });
+
+export default async function (t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-place-screen-'));
+  const stores = [], opened = [];
+  const newStore = async (items = []) => {
+    const store = openItemStore({ file: path.join(dir, `place-${stores.length}.db`) });
+    stores.push(store);
+    if (items.length) await store.write(personal, viewer, parseWrite({ items }, personal));
+    return store;
+  };
+  const filled = () => [
+    change('channel', 'c1', 0, { name: '相談' }),
+    change('bot', 'b1', 0, { name: '助手' }),
+    change('heading', '調査', 0, { icon: 'search', order: 2 }),
+    change('heading', '実装', 0, { icon: '', order: 1 }),
+    change('memory', 'm1', 0, {}),
+  ];
+  const screen = (options) => {
+    const items = createScreenItems(options);
+    opened.push(items);
+    return items;
+  };
+  const names = (items, kind) => items.list(kind)?.map(x => x.name).sort().join() ?? null;
+  const counted = [{ status: '実装', count: 3, currentCount: 2, kept: true, icon: 'old' }, { status: '雑談', count: 1, currentCount: 1, kept: true, icon: null }];
+
+  try {
+    // ── 保存先が無い時は今までどおり ──
+    {
+      const none = screen({ places: () => storedPlaces({}) });
+      await none.sync();
+      t.ok('保存先が無ければ list は null で、状態の一覧は渡したまま', none.list('channel') === null && none.withHeadings(counted) === counted);
+      t.ok('保存先が無ければ、書き換えは頼まれない', await none.update('channel', 'c1', { name: 'x' }) === false && await none.renameHeading('a', 'b') === false);
+    }
+    {
+      const api = server(await newStore());
+      const empty = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }) });
+      await empty.sync();
+      await until(() => api.requests.some(r => r.route.endsWith('/read')));
+      t.ok('中身の無い保存先は使わない', empty.list('bot') === null && empty.withHeadings(counted) === counted);
+    }
+    {
+      const api = server(await newStore(), { absent: true });
+      const old = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }) });
+      await old.sync();
+      await until(() => api.requests.length > 0);
+      await new Promise(resolve => setTimeout(resolve, 1300));
+      t.ok('口の無い古い保存先は、聞き直し続けない', api.requests.length <= 3 && old.list('bot') === null, String(api.requests.length));
+    }
+
+    // ── ホストが 1 台も無くても読めて、名前を変えられる（ブラウザー版の Plus） ──
+    const store = await newStore(filled());
+    const api = server(store);
+    const storage = memoryStorage();
+    let workspace = null;
+    const items = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }), storage, workspaceId: () => workspace });
+    let changes = 0;
+    items.onChange(() => changes++);
+    await items.sync();
+    t.ok('チャンネル・bot・見出しが出る', await until(() => names(items, 'channel') === '相談') && names(items, 'bot') === '助手' && items.list('heading').length === 2 && changes > 0);
+    t.ok('記憶は読まない', items.current().list('memory').length === 0);
+    t.ok('ブラウザー版はセッションの口（/v1/items/）へ送る', api.requests.some(r => r.route === '/v1/items/read'));
+
+    const merged = items.withHeadings(counted);
+    t.ok('見出しは保存先の順とアイコンで、件数はホストの物', merged.slice(0, 2).map(s => `${s.status}:${s.count}:${s.icon}:${s.kept}`).join() === '実装:3::true,調査:0:search:true'.replace('実装:3::', '実装:3:null:'), JSON.stringify(merged));
+    t.ok('保存先に無い状態は、使っている間だけの見出し', merged[2].status === '雑談' && merged[2].kept === false);
+
+    const hosts = () => [{ id: 'pc', state: 'offline' }];
+    const invoke = (op, args) => storedOperation(items, hosts, 'pc', op, args);
+    const directory = storedDirectory(items, { channels: [], bots: [] });
+    const [room] = directory.channels;
+    t.ok('全台停止中も脇の一覧と bot の編集画面で読める', room.name === '相談' && directory.bots[0].name === '助手'
+      && (await invoke('bots.get', { botId: 'b1' })).name === '助手');
+    const args = channelSettingsArgs(room, { name: '雑談部屋', purpose: room.purpose, memo: room.memo,
+      members: room.members, cwd: '', notify: room.notify !== false });
+    t.ok('PC に固有の設定は正本へ送らない', invoke('channels.update', { ...args, cwd: '/local' }) === null);
+    t.ok('接続中はホストで保存する', storedOperation(items, () => [{ id: 'pc', state: 'ready' }], 'pc', 'channels.update', args) === null);
+    t.ok('チャンネルと bot の名前を変えられる', (await invoke('channels.update', args)).name === '雑談部屋'
+      && (await invoke('bots.update', { botId: 'b1', name: '番頭' })).name === '番頭'
+      && names(items, 'channel') === '雑談部屋' && names(items, 'bot') === '番頭');
+    t.ok('保存先の正本が変わり、ほかの欄は残る', await (async () => {
+      const page = await store.read(personal, viewer, parseRead({ kinds: ['bot'] }));
+      return page.items[0].data.name === '番頭' && page.items[0].data.color === SAMPLES.bot.color && page.items[0].data.updatedAt !== SAMPLES.bot.updatedAt;
+    })());
+    t.ok('保存先に無い物の書き換えは false', await items.update('channel', 'nope', { name: 'x' }) === false);
+
+    await storedHeadingActions({}, () => items, () => true).renameStatus('調査', '下調べ');
+    await items.setHeadingIcon('下調べ', 'book');
+    await items.setHeadingIcon('新しい', 'star');
+    t.ok('見出しの改名・アイコン・追加', items.withHeadings([]).map(s => `${s.status}:${s.icon}`).join() === '実装:null,下調べ:book,新しい:star', JSON.stringify(items.withHeadings([])));
+    await items.renameHeading('新しい', '実装');
+    t.ok('行き先の見出しがある改名は、そちらに寄せる', items.withHeadings([]).map(s => s.status).join() === '実装,下調べ');
+
+    // ほかで変わった分は合図で追いつく
+    const [bot] = (await store.read(personal, viewer, parseRead({ kinds: ['bot'] }))).items;
+    await store.write(personal, viewer, parseWrite({ items: [{ kind: 'bot', id: 'b1', base: bot.rev, data: { ...bot.data, name: '別の端末の名前' } }] }, personal));
+    api.poke();
+    t.ok('ほかで変わった名前が届く', await until(() => names(items, 'bot') === '別の端末の名前'));
+
+    workspace = 'team-1';
+    t.ok('チームのワークスペースでは使わない', items.list('bot') === null && items.withHeadings(counted) === counted);
+    workspace = null;
+
+    // ── つながらない時は控え ──
+    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')['plus:u1']?.copy?.items?.length > 0);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    items.close();
+    api.down = true;
+    const offline = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }), storage });
+    await offline.sync();
+    t.ok('保存先につながらなくても、最後に読んだ一覧が出る', names(offline, 'channel') === '雑談部屋' && names(offline, 'bot') === '別の端末の名前');
+    const refused = await offline.update('channel', 'c1', { name: 'x' }).catch(error => error.code);
+    t.ok('つながらない間の書き換えは OFFLINE', refused === 'OFFLINE', String(refused));
+    offline.close();
+    const other = screen({ places: () => storedPlaces({ plusHost: browserPlus(api, 'u2') }), storage });
+    await other.sync();
+    t.ok('別のアカウントには前の人の控えを出さず、残しもしない', other.list('channel') === null && !storage.getItem(ITEMS_CACHE_KEY).includes('雑談部屋'), storage.getItem(ITEMS_CACHE_KEY));
+    other.close();
+
+    // ── 移った先がある保存先は使わない ──
+    {
+      const moved = server(await newStore([...filled(), change(CLOSED, CLOSED, 0, { to: 'plus' })]));
+      const after = screen({ places: () => storedPlaces({ plusHost: browserPlus(moved) }) });
+      await after.sync();
+      await until(() => moved.requests.length > 1);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      t.ok('移り先のある保存先は使わない', after.list('channel') === null);
+    }
+
+    // ── デスクトップ: 資格を持つ main が送る ──
+    {
+      const own = server(await newStore([change('channel', 'c1', 0, { name: '中継の部屋' }), change('bot', 'b1', 0, {})]));
+      const plus = server(await newStore([change('channel', 'c2', 0, { name: 'Plus の部屋' })]));
+      let signedIn = false;
+      const rowStores = createRowStores({
+        device: async () => ({ store: { hosts: async () => [{ hostId: 'a'.repeat(26), deviceId: 'd1', relayUrl: 'http://127.0.0.1:1', via: 'own' }],
+          credentials: async () => ({ hostId: 'a'.repeat(26), deviceId: 'd1', relayUrl: 'http://127.0.0.1:1', token: 'SECRET-TOKEN' }) } }),
+        usesPlus: () => signedIn,
+        workerRequest: async () => ({ uid: 'u1', apiBase: 'http://plus.test', ok: true, idToken: 'SECRET-ID' }),
+        fetch: (url, init) => {
+          const at = new URL(url);
+          return (at.hostname === '127.0.0.1' ? own : plus).send(at.pathname, init);
+        },
+      });
+      const handlers = new Map(), sender = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+      const passed = [], listeners = new Set();
+      sender.send = (_channel, key) => { passed.push(key); for (const listener of listeners) listener(key); };
+      rowStores.attach({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, trust: { check() {} } });
+      const invoke = async (channel, ...args) => {
+        const value = structuredClone(await handlers.get(channel)({ sender }, ...args));
+        passed.push(value);
+        return value;
+      };
+      const bridge = { list: () => invoke('pleiad:row-stores'), call: (...args) => invoke('pleiad:row-store-call', ...args),
+        watch: (...args) => invoke('pleiad:row-store-watch', ...args), onChange: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
+
+      const desk = screen({ places: () => storedPlaces({ desktop: { rowStores: bridge } }) });
+      await desk.sync();
+      t.ok('中継の正本が読める', await until(() => names(desk, 'channel') === '中継の部屋'));
+      t.ok('main が資格を付けて送り、画面へは出さない', own.requests.some(r => r.route === '/v1/items/read' && r.authorization === 'Bearer SECRET-TOKEN')
+        && !JSON.stringify(passed).includes('SECRET'));
+      t.ok('名前を変えられる', await desk.update('channel', 'c1', { name: '改名' }) && names(desk, 'channel') === '改名');
+
+      signedIn = true;
+      await desk.sync();
+      t.ok('Plus に中身があれば Plus が先', await until(() => names(desk, 'channel') === 'Plus の部屋'), String(names(desk, 'channel')));
+
+      // 一覧の行と同じ線を分け合う。片方がやめても、もう片方には届き続ける
+      signedIn = false;
+      await desk.sync();
+      const [{ key }] = await bridge.list();
+      let calls = 0;
+      const off = bridge.onChange(changed => { if (changed === key) calls++; });
+      await bridge.watch(key, true);
+      t.ok('後から頼んだ方にも、つながった合図が出る', await until(() => calls > 0));
+      t.ok('合図の線は 1 本', own.streams() === 1, String(own.streams()));
+      await bridge.watch(key, false);
+      const before = calls;
+      own.poke();
+      t.ok('片方がやめても、もう片方には届く', own.streams() === 1 && await until(() => calls > before));
+      off();
+      desk.close();
+      t.ok('全部がやめると線を閉じる', await until(() => own.streams() === 0), String(own.streams()));
+      t.ok('知らない呼び名は断る', (await bridge.call(key, 'constructor', {})).code === 'NOT_FOUND');
+    }
+  } finally {
+    for (const items of opened) items.close();
+    for (const store of stores) store.close?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}

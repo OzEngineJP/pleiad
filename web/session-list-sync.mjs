@@ -4,6 +4,7 @@ import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
+import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
 import { storedRows } from './rows/sources.mjs';
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
@@ -410,7 +411,11 @@ export function mountSessionSidebar(ports) {
   const surface = () => { try { return ports.channelsUi.tab; } catch { return 'chats'; } };
   /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
   // 状態の見出しの作成・改名・アイコンを、届くほかのホストにも同じく届ける（U-4-3。ports.hostTargets は client-wire/session.mjs）
-  const sidebarActions = createSidebarActions(requestHost, ports.hostTargets);
+  // 見出しの名前・アイコンは、手元のホストに届かない時だけ保存先へ直接書く（web/items/screen.mjs）
+  const screenItems = () => ports.channelsUi?.items;
+  const sidebarActions = storedHeadingActions(createSidebarActions(requestHost, ports.hostTargets), screenItems,
+    () => unreachable(() => searchHosts.hosts(), null));
+  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); };
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
@@ -429,7 +434,7 @@ export function mountSessionSidebar(ports) {
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
-    onHostsChanged: () => void otherRows.sync(),
+    onHostsChanged: () => syncStores(),
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: openRow,
     onNavigate: address => ports.nativeNavigation.open(address),
@@ -486,7 +491,7 @@ export function mountSessionSidebar(ports) {
     },
     storage: localStorage,
   });
-  onCurrentWorkspace(() => void otherRows.sync());
+  onCurrentWorkspace(syncStores);
   const otherRowActions = createOtherRowActions({
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
@@ -528,10 +533,11 @@ export function mountSessionSidebar(ports) {
     const first = cloud?.host?.kind === 'cloud' && ports.firstSend;
     const draft = first && !first.sessionId && !state.draft?.created && !state.current
       ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
+    const statuses = ports.sidebarWrites.visibleStatuses();
     paintSidebar({
       stoppedRetry: listLoaded.stoppedRetry,
       stopped: ownHostIdOrNull() ? ports.remoteConnection?.(ownHostIdOrNull())?.canReadStopped : undefined,
-      draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
+      draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: screenItems()?.withHeadings(statuses) ?? statuses,
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? null, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,

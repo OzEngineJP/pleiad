@@ -9,11 +9,14 @@ import { hostAccessLost } from '../host-connection.mjs';
 import { isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
 
+/** ほかの人の投稿だけの行（返信も状態も作業も無く、投稿そのものが新しい動き。core/channels/service.mjs の threadRows）。チャンネルの未読に使い、脇には出さない */
+const isPostOnly = row => row.kind === 'thread' && !row.replyCount && row.newsAt !== null && !row.status && !row.state && !row.folder;
+
 /** 一覧の行（relay/rows/contract.mjs の Row）→ 脇の行の形（web/sidebar-rows.mjs の行と同じ名前の欄）。cwd はフォルダーの末尾の名前だけ */
 function sideRow(row, homes) {
   const { hostId, title, status, state, folder, channelId } = row;
   const place = { cwd: folder, worktree: row.worktree ? { origin: folder } : null };
-  const times = { createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.newsAt, readAt: row.readAt };
+  const times = { createdAt: row.createdAt, lastModified: row.activityAt, completedAt: row.kind === 'chat' || row.replyCount ? row.newsAt : null, readAt: row.readAt };
   if (row.kind === 'chat') return { id: row.id, hostId, title, status, state, backend: row.agent, ...place, ...times };
   return {
     id: `thread:${channelId}:${row.id}`, hostId, title, status, state, ...place, ...times,
@@ -159,7 +162,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     seen = edits.size ? {} : { snapshot, sig };
     const ids = new Set(known.map(h => h.id));
     return view = {
-      rows: snapshot.rows.filter(row => ids.has(row.hostId)).map(shape),
+      rows: snapshot.rows.filter(row => ids.has(row.hostId) && !isPostOnly(row)).map(shape),
       offline: new Set(known.filter(h => !linked(h)).map(h => h.id)),
       outdated: new Set([...snapshot.errors].filter(([, code]) => code === 'UPDATE_REQUIRED').map(([key]) => key)),
     };
@@ -173,6 +176,15 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     view: current,
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
+    /** チャンネルのスレッドの行を、ほかのホストごとに返す（つながっているホストは、行が無くても入る。投稿だけの行も入る）。省くと全部のチャンネル */
+    channel(channelId) {
+      const { offline } = current();
+      const hosts = new Map(now?.workspace === workspaceId() ? readable().map(({ id }) => [id, { hostId: id, offline: offline.has(id), rows: [] }]) : []);
+      if (hosts.size) for (const row of now.list.snapshot().rows) {
+        if (row.kind === 'thread' && (channelId === undefined || row.channelId === channelId)) hosts.get(row.hostId)?.rows.push({ ...row, ...edits.get(placeKey(row.hostId, shape(row).id))?.fields });
+      }
+      return [...hosts.values()];
+    },
     /**
      * 止まっている PC の既読を、保存先と手元の行へ書く（PC は、戻った時に保存先から取り込む）。
      * それ以外のホストなら何もせず false を返す（既読はそのホストへ送る）

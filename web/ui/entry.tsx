@@ -311,7 +311,7 @@ export function personFace(props: PersonFaceProps, reuse?: Element | null): HTML
 
 /** 流れの根の投稿の足元（返信の要約と状態の札）。器は .post-foot の行。要約も札も無ければ null */
 export function threadFoot(props: ComponentProps<typeof ThreadFoot>) {
-  if (!props.count && !props.chip) return null;
+  if (!props.count && !props.chip && !props.showEmpty) return null;
   const host = plainHost();
   host.className = 'post-foot';
   flushSync(() => createRoot(host).render(<ThreadFoot {...props} />));
@@ -475,6 +475,7 @@ export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const openChannelSettings = mountChannelSettings.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export { createSidebarActions } from './data/sidebar-actions.mjs';
+export { createScreenItems, storedPlaces } from './data/screen-items.mjs';
 export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typeof createUiStore>) =>
   configureSidebarViewport(createRoot(document.createDocumentFragment()), scroll, store);
 export function createMessageOverlays() {

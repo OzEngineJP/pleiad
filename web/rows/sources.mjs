@@ -112,13 +112,16 @@ function bridged(bridge, key) {
     list: query => call('list', query),
     changes: query => call('changes', query),
     read: async reads => { await call('read', reads); },
-    watch(onChange) {
-      const off = bridge.onChange(changed => { if (changed === key) onChange(); });
-      void bridge.watch(key, true);
-      return () => { off(); void bridge.watch(key, false); };
-    },
+    watch: bridgeWatch(bridge, key),
   };
 }
+
+/** main に変化の合図を頼む watch。同じ保存先を読む物は、1 本の線を分け合う（web/ui/data/screen-items.mjs も使う） */
+export const bridgeWatch = (bridge, key) => (onChange) => {
+  const off = bridge.onChange(changed => { if (changed === key) onChange(); });
+  void bridge.watch(key, true);
+  return () => { off(); void bridge.watch(key, false); };
+};
 
 /**
  * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行と、保存先の無い中継のホストの行を読む。
