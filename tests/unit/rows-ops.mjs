@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createHostPlace } from '../../core/rows/place.mjs';
@@ -30,7 +31,7 @@ async function checkTeam(t, dir) {
     readChat: async () => { chatReads.push(uid); },
     readThread: (channelId, threadId, at) => service.markRead({ channelId, threadId, at, ...(uid ? { uid } : {}) }),
   }) });
-  const service = createChannelService({ dir: path.join(dir, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, onEvent: () => {} });
+  const service = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, onEvent: () => {} });
   await service.start();
   const screens = new Map([OWNER, MEMBER, OTHER].map(uid => [uid, { nudges: 0 }]));
   const ask = async (uid, op, args = {}, workspaceId = 'w1') => {
@@ -102,7 +103,7 @@ async function checkTeam(t, dir) {
 /** 返信の無い投稿の行。未読の数は、チャンネルの一覧（channels.list）の数と比べる */
 async function checkPosts(t, dir) {
   let clock = 1000;
-  const service = createChannelService({ dir: path.join(dir, 'posts', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+  const service = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'posts', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
   await service.start();
   const everywhere = { visible: () => true };
   const human = uid => ({ kind: 'human', uid }), bot = { kind: 'bot', botId: 'b1' };

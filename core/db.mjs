@@ -1019,7 +1019,7 @@ export function mcpProcessTable(db, { limit = 256 } = {}) {
 }
 
 // ---- 人ごとの既読（ホストのオーナー以外。第 2 段 A3。core/channels/reads-by.mjs）------------------
-// オーナーの既読は今までどおり channels/index.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
+// オーナーの既読は channels/host.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
 // 欠けても失った記録は無い（無ければ招かれた時から読む）ので後から足す表。形式番号は上げない。既読は進める向きにだけ動く
 export function personReadTable(db, { ensure = true } = {}) {
   if (ensure) ensureLateTables(db);

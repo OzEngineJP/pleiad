@@ -1,4 +1,4 @@
-// チャンネルの保存（core/channels/store.mjs・threads.mjs・service.mjs）: index.json・追記だけの .jsonl と畳み込み・壊れた最後の行・
+// チャンネルの保存（core/channels/store.mjs・threads.mjs・service.mjs）: 定義の正本・host.json・追記だけの .jsonl と畳み込み・壊れた最後の行・
 // 既読・threads.json・サービスの投稿/編集/削除/リアクション/スレッド/検索と出来事。実ファイルを一時ディレクトリに置いて確かめる（サーバーは立てない）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -6,11 +6,12 @@ import path from 'node:path';
 import { createChannelStore, foldLines, foldOp } from '../../core/channels/store.mjs';
 import { createThreadStore } from '../../core/channels/threads.mjs';
 import { ChannelError, createChannelService, isSingleEmoji, normalizeChannelName } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { channelMemoOf, channelMuted, newId } from '../../core/channels/types.mjs';
 import { openReadOnly, openRaw, dbPath } from '../../core/db.mjs';
 
 export const name = 'channels-store';
-export const title = 'チャンネルの保存: index.json・.jsonl の追記と畳み込み・壊れた行・既読・threads.json・投稿とリアクションと出来事';
+export const title = 'チャンネルの保存: 定義の正本・host.json・.jsonl の追記と畳み込み・壊れた行・既読・threads.json・投稿とリアクションと出来事';
 
 const HUMAN = { kind: 'human' };
 const BOT = { kind: 'bot', botId: 'b_owl' };
@@ -21,7 +22,10 @@ const exists = (p) => fs.stat(p).then(() => true, () => false);
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-store-'));
   const services = [], threadStores = [];
-  const makeService = (name, options) => { const service = createChannelService({ dir: path.join(tmp, name, 'channels'), ...options }); services.push(service); return service; };
+  // 同じ名前で開き直すと、同じ正本を見る
+  const opened = new Map();
+  const placesOf = (name) => { if (!opened.has(name)) opened.set(name, memoryPlaces()); return opened.get(name); };
+  const makeService = (name, options) => { const service = createChannelService({ dir: path.join(tmp, name, 'channels'), places: placesOf(name), ...options }); services.push(service); return service; };
   try {
     // ---- 畳み込み（純粋）
     const post = (id, over = {}) => ({ op: 'post', post: { id, channelId: 'c_a', threadId: null, author: HUMAN, text: `本文 ${id}`, mentions: [], at: 1000, reactions: {}, ...over } });
@@ -61,22 +65,27 @@ export default async function (t) {
     const damaged = foldLines(`${JSON.stringify(post('p_a'))}\nこれは JSON ではない\n${JSON.stringify(post('p_b'))}\n[1,2]\n{"op":"post","post":{"id":"p_c","tex`);
     t.ok('壊れた行（途中で切れた最後の行・JSON でない行）は飛ばして数え、前後の行は読む', [...damaged.posts.keys()].join() === 'p_a,p_b' && damaged.skipped === 3, `${[...damaged.posts.keys()]} ${damaged.skipped}`);
 
-    // ---- ChannelStore: index.json
+    // ---- ChannelStore: 定義は正本、既読はこのホストの host.json
     const dirA = path.join(tmp, 'a');
-    const store = createChannelStore({ dir: dirA });
-    t.ok('index.json が無ければ空', (await store.channels()).length === 0 && !(await exists(path.join(dirA, 'index.json'))));
-    const ch = { id: newId('channel'), kind: 'channel', name: 'general', purpose: '', cwd: null, members: [], memo: '', createdAt: 1, lastPostAt: 1 };
-    await store.saveChannel(ch);
-    await store.saveChannel({ ...ch, name: 'general2' });
-    t.ok('saveChannel は同じ id なら置き換える。index.json に version: 1 で書く', (await store.channels()).length === 1 && (await store.channel(ch.id)).name === 'general2'
-      && JSON.parse(await fs.readFile(path.join(dirA, 'index.json'), 'utf8')).version === 1);
+    const store = createChannelStore({ dir: dirA, places: placesOf('a') });
+    t.ok('何も無ければ空（ファイルも作らない）', (await store.channels()).length === 0 && !(await exists(path.join(dirA, 'host.json'))));
+    const ch = { id: newId('channel'), kind: 'channel', name: 'general', purpose: '', members: [], memo: '', threadStatuses: [], createdAt: 1 };
+    await store.put(null, () => ch);
+    const change = (fn) => store.put(null, (all) => fn(all.find((c) => c.id === ch.id)));
+    t.ok('put は同じ id なら置き換える。index.json は作らない', (await change((c) => ({ ...c, name: 'general2' }))).name === 'general2' && (await store.channels()).length === 1
+      && (await store.channel(ch.id)).name === 'general2' && !(await exists(path.join(dirA, 'index.json'))));
+    let marks = 0;
+    const unwatch = placesOf('a').onChange(() => { marks += 1; });
+    await change((c) => c);
+    unwatch();
+    t.ok('受け取った物をそのまま返せば書かない', marks === 0);
     const copy = await store.channel(ch.id);
     copy.name = '書き換え';
     t.ok('返りは写し（呼び出し側が直しても保存の状態は変わらない）', (await store.channel(ch.id)).name === 'general2');
-    t.ok('updateChannel は 1 か所だけ直す。無い id は null', (await store.updateChannel(ch.id, (c) => ({ ...c, memo: 'm' }))).memo === 'm' && (await store.updateChannel('c_nope000', (c) => c)) === null);
+    t.ok('知らない欄を落とさずに、直した所だけを変える', (await change((c) => ({ ...c, later: 1 }))).later === 1 && (await change((c) => ({ ...c, memo: 'm' }))).later === 1);
     t.ok('既読は進める向きにだけ動く', (await store.setReadState(ch.id, { readAt: 500, mentionAt: 400 })).readAt === 500
       && (await store.setReadState(ch.id, { readAt: 100, mentionAt: 900 })).readAt === 500 && (await store.readState(ch.id)).mentionAt === 900 && (await store.readState('c_none0000')).readAt === 0);
-    const reopened = createChannelStore({ dir: dirA });
+    const reopened = createChannelStore({ dir: dirA, places: placesOf('a') });
     t.ok('開き直しても定義と既読が残る', (await reopened.channel(ch.id)).memo === 'm' && (await reopened.readState(ch.id)).readAt === 500);
 
     // ---- ChannelStore: .jsonl（追記・順序・壊れた最後の行）
@@ -88,12 +97,12 @@ export default async function (t) {
     const edited = await store.append(ch.id, { op: 'edit', id: 'p_03', text: '直し', at: 5000 });
     t.ok('append は対象の投稿（写し）を返す。snapshot は追記の順の畳んだ並び', edited.text === '直し' && (await store.snapshot(ch.id)).length === 20 && (await store.snapshot(ch.id))[3].text === '直し');
     await fs.appendFile(log, '{"op":"post","post":{"id":"p_cut","te'); // クラッシュで切れた最後の行（改行なし）
-    const afterCrash = createChannelStore({ dir: dirA });
+    const afterCrash = createChannelStore({ dir: dirA, places: placesOf('a') });
     t.ok('最後の行が切れていても、それまでを読み、飛ばした数を出す', (await afterCrash.snapshot(ch.id)).length === 20 && (await afterCrash.stats(ch.id)).skipped === 1);
     await afterCrash.append(ch.id, { op: 'post', post: { ...base, id: 'p_after', text: '壊れた後', at: 9000 } });
     const raw = await fs.readFile(log, 'utf8');
     t.ok('次の追記は先に改行を足し、壊れた行を単独の行にとどめる（新しい操作を巻き込まない）', /te\n\{"op":"post",.*"id":"p_after"/.test(raw), raw.slice(-120));
-    const again = createChannelStore({ dir: dirA });
+    const again = createChannelStore({ dir: dirA, places: placesOf('a') });
     t.ok('開き直すと、壊れた行 1 つを飛ばして新しい投稿まで読める', (await again.snapshot(ch.id)).at(-1).id === 'p_after' && (await again.stats(ch.id)).skipped === 1);
     t.ok('投稿が無いチャンネルは空（ファイルも作らない）', (await store.snapshot('c_empty000')).length === 0 && !(await exists(path.join(dirA, 'c_empty000.jsonl'))));
     t.ok('不正なチャンネル id は拒む（パスにならない）', (await store.append('../evil', { op: 'post', post: { ...base, id: 'p_x' } }).then(() => 'ok', () => 'rejected')) === 'rejected');
@@ -106,15 +115,32 @@ export default async function (t) {
     await again.append(ch.id, { op: 'delete', id: 'fox', at: 10000 });
     t.ok('投稿の削除後は候補が同じでも選び直す', await lastBot('owl', 'fox') === 'owl');
 
-    // ---- index.json の壊れ・読めない版は上書きせずに投げる
+    t.ok('定義の無いチャンネルには追記しない', (await store.append('c_empty000', { op: 'post', post: { ...base, id: 'p_x' } }).then(() => 'ok', () => 'rejected')) === 'rejected' && !(await exists(path.join(dirA, 'c_empty000.jsonl'))));
+
+    // ---- host.json の壊れ・読めない版は上書きせずに投げる
     const dirB = path.join(tmp, 'b');
+    const hostB = path.join(dirB, 'host.json');
+    const messageOf = (run) => run().then(() => 'ok', (e) => e.message);
     await fs.mkdir(dirB, { recursive: true });
-    await fs.writeFile(path.join(dirB, 'index.json'), '{壊れた');
-    const brokenStore = createChannelStore({ dir: dirB });
-    t.ok('壊れた index.json は読めずに投げ、ファイルを書き換えない', (await brokenStore.channels().then(() => 'ok', (e) => e.message)).includes('index.json') && (await fs.readFile(path.join(dirB, 'index.json'), 'utf8')) === '{壊れた');
-    t.ok('保存も投げて、壊れたファイルを新しい状態で消さない', (await brokenStore.saveChannel(ch).then(() => 'ok', () => 'rejected')) === 'rejected' && (await fs.readFile(path.join(dirB, 'index.json'), 'utf8')) === '{壊れた');
-    await fs.writeFile(path.join(dirB, 'index.json'), JSON.stringify({ version: 2, channels: [] }));
-    t.ok('知らない版は読み込まない', (await createChannelStore({ dir: dirB }).channels().then(() => 'ok', (e) => e.message)).includes('version 2'));
+    await fs.writeFile(hostB, '{壊れた');
+    const brokenStore = createChannelStore({ dir: dirB, places: placesOf('a') });
+    t.ok('壊れた host.json は読めずに投げ、既読の保存でも書き換えない', (await messageOf(() => brokenStore.channels())).includes('host.json')
+      && (await messageOf(() => brokenStore.setReadState(ch.id, { readAt: 1 }))) !== 'ok' && (await fs.readFile(hostB, 'utf8')) === '{壊れた');
+    await fs.writeFile(hostB, JSON.stringify({ version: 2 }));
+    t.ok('知らない版は読み込まない', (await messageOf(() => createChannelStore({ dir: dirB, places: placesOf('a') }).channels())).includes('version 2'));
+
+    // ---- 前の形の index.json からは、既読と最後の投稿の時刻だけを取る
+    const dirC = path.join(tmp, 'c');
+    const oldIndex = JSON.stringify({ version: 1, channels: [{ id: ch.id, name: '前の名前', lastPostAt: 70 }], reads: { [ch.id]: { readAt: 60, mentionAt: 50 } } });
+    await fs.mkdir(dirC, { recursive: true });
+    await fs.writeFile(path.join(dirC, 'index.json'), oldIndex);
+    const moved = createChannelStore({ dir: dirC, places: placesOf('a') });
+    const seen = await moved.channel(ch.id);
+    await moved.posted(ch.id, 80);
+    await moved.setReadState(ch.id, { readAt: 65 });
+    t.ok('前の index.json から既読と時刻を引き継ぎ、定義は取らない。index.json は書き換えない', seen.name === 'general2' && seen.lastPostAt === 70
+      && (await moved.channel(ch.id)).lastPostAt === 80 && (await moved.readState(ch.id)).readAt === 65 && (await moved.readState(ch.id)).mentionAt === 50
+      && (await fs.readFile(path.join(dirC, 'index.json'), 'utf8')) === oldIndex);
 
     // ---- ThreadStore（SQLite の channel_threads）
     const dirT = path.join(tmp, 't', 'channels');
@@ -164,10 +190,10 @@ export default async function (t) {
       && [' ', '#', 'a\nb', 'x'.repeat(61)].every((n) => { try { normalizeChannelName(n); return false; } catch (e) { return e.code === 'INVALID'; } }));
     t.ok('絵文字は 1 つだけ（複合の絵文字も 1 つ。文字・2 つ・空白つきは断る）', ['👍', '🎉', '👨‍👩‍👧', '🇯🇵', '❤️'].every(isSingleEmoji) && ['', 'a', '👍👍', '👍 ', ' 👍', 'ok', null].every((v) => !isSingleEmoji(v)));
 
-    const general = await svc.create({ name: '#general', purpose: '雑談', cwd: process.platform === 'win32' ? 'C:\\work' : '/work', members: ['b_owl'] }, HUMAN);
-    t.ok('create: id は c_・名前は # を除く・channelsChanged が出る', general.id.startsWith('c_') && general.name === 'general' && general.kind === 'channel' && types('channelsChanged').length === 1 && types('channelsChanged')[0].channel.id === general.id);
+    const general = await svc.create({ name: '#general', purpose: '雑談', members: ['b_owl'] }, HUMAN);
+    t.ok('create: id は c_・名前は # を除く・channelsChanged が出る', general.id.startsWith('c_') && general.name === 'general' && general.kind === 'channel' && types('channelsChanged').filter((e) => e.channel).map((e) => e.channel.id).join() === general.id);
     t.ok('同じ名前（大文字小文字・全角半角を区別しない）は CHANNEL_NAME_TAKEN', (await codeOf(() => svc.create({ name: 'GENERAL' }, HUMAN))) === 'CHANNEL_NAME_TAKEN' && (await codeOf(() => svc.create({ name: 'ｇｅｎｅｒａｌ' }, HUMAN))) === 'CHANNEL_NAME_TAKEN');
-    t.ok('知らない bot をメンバーにはできない・相対パスの cwd は断る', (await codeOf(() => svc.create({ name: 'x1', members: ['b_nobody'] }, HUMAN))) === 'INVALID' && (await codeOf(() => svc.create({ name: 'x2', cwd: 'rel/path' }, HUMAN))) === 'INVALID');
+    t.ok('知らない bot をメンバーにはできない', (await codeOf(() => svc.create({ name: 'x1', members: ['b_nobody'] }, HUMAN))) === 'INVALID');
     const dm = await svc.createDm({ bot: { id: 'b_owl', name: 'Owl', dmChannelId: newId('channel') } });
     t.ok('createDm は bot ごとに 1 つ（もう一度呼んでも同じ。名前が変わっていれば直す）', dm.kind === 'dm' && dm.botId === 'b_owl' && (await svc.createDm({ bot: { id: 'b_owl', name: 'Owl' } })).id === dm.id
       && (await svc.createDm({ bot: { id: 'b_owl', name: 'Owl2' } })).name === 'Owl2' && (await svc.list()).filter((c) => c.kind === 'dm').length === 1);
@@ -374,11 +400,11 @@ export default async function (t) {
     t.ok('markRead: 数でない at は INVALID', (await codeOf(() => unreadSvc.markRead({ channelId: uc.id, at: 'x' }))) === 'INVALID');
 
     const legacy = await unreadSvc.post({ channelId: uc.id, threadId: mine.id, text: '以前の返信' }, HUMAN);
-    const legacyStore = createChannelStore({ dir: path.join(tmp, 'unread', 'channels') });
-    const indexPath = path.join(tmp, 'unread', 'channels', 'index.json');
-    const legacyIndex = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-    legacyIndex.reads[uc.id] = { readAt: legacy.at, mentionAt: legacy.at };
-    await fs.writeFile(indexPath, JSON.stringify(legacyIndex));
+    const legacyStore = createChannelStore({ dir: path.join(tmp, 'unread', 'channels'), places: placesOf('unread') });
+    const hostPath = path.join(tmp, 'unread', 'channels', 'host.json');
+    const legacyHost = JSON.parse(await fs.readFile(hostPath, 'utf8'));
+    legacyHost.reads[uc.id] = { readAt: legacy.at, mentionAt: legacy.at };
+    await fs.writeFile(hostPath, JSON.stringify(legacyHost));
     const scoped = makeService('unread', { emit: (e) => events.push(e), now: () => (clock += 10), listBots: async () => botList });
     const a = await scoped.post({ channelId: uc.id, text: '先のスレッド' }, HUMAN);
     await scoped.post({ channelId: uc.id, threadId: a.id, text: '@あなた 先の返信' }, BOT);

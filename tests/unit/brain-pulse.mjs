@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse, PULSE_FLOOR_MS, SELF_HANDOFF_GAP_MS } from '../../core/brain/pulse.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
@@ -25,7 +26,7 @@ export default async function (t) {
   const idle = { id: 'b_idle', name: 'ネム', icon: '🐱', persona: '', backend: 'fake', model: '', pulse: normalizePulse({ on: false }) };
   const kai = { id: 'b_kai', name: 'カイ', icon: '🐻', persona: '', backend: 'fake', model: '', pulse: normalizePulse(null) };
   const bots = { list: async () => [bot, idle, kai], get: async ({ botId }) => [bot, idle, kai].find((b) => b.id === botId) ?? null };
-  const channels = createChannelService({ dir: path.join(dir, 'channels'), now, listBots: bots.list });
+  const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), now, listBots: bots.list });
   await channels.start();
   const brain = createBrainStore({ dataDir: dir, now });
   const host = { currentLocale: () => 'ja', store: { getPrefs: async () => ({}) } };

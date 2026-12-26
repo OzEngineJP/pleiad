@@ -1,5 +1,6 @@
 // 共有ホストに別々のメンバーとして入り、通話と会話を行き来する。
 import { createChannelStore } from '../../core/channels/store.mjs';
+import { memoryPlaces, seedChannels } from '../lib/places.mjs';
 import { POLICY_FILE } from '../../core/remote/shared-host-policy.mjs';
 // 共有は、デスクトップの口（plyDesktop.callShare）と getDisplayMedia を試験の中で差し替える（キャンバスの映像）。
 // 実行: node tests/browser/channel-call.mjs   （CHANNEL_CALL_SHOTS=<ディレクトリ> で 1280・360 のライトとダーク を撮る。PW_CORE・PW_CHROMIUM で替えられる）
@@ -85,14 +86,14 @@ const pageErrors = [];
 try {
   const tenant = '07e2684e-5f8e-4a90-831a-2f63cc0d9823';
   const dataDir = path.join(scratch, 'data');
-  const store = () => createChannelStore({ dir: path.join(dataDir, 'channels') });
+  const store = () => createChannelStore({ dir: path.join(dataDir, 'channels'), places: memoryPlaces() });
   fs.mkdirSync(dataDir);
   fs.writeFileSync(path.join(dataDir, POLICY_FILE), JSON.stringify({ v: 1, consent: { at: new Date().toISOString() },
     workspaces: { [tenant]: { folders: [scratch], secrets: [] } } }));
   const channel = 'c_000000000aaaaaa', other = 'c_000000000bbbbbb', dm = 'c_000000000cccccc';
   for (const [id, name] of [[channel, 'design'], [other, 'random'], [dm, 'DM']]) {
-    const people = ['alice', 'bob', 'carol'].slice(0, id === dm ? 2 : 3).map(uid => ({ uid, addedAt: Date.now() }));
-    await store().saveChannel({ id, name, kind: id === dm ? 'direct' : 'channel', workspaceId: tenant, people, members: [], createdAt: Date.now() });
+    const people = ['alice', 'bob', 'carol'].slice(0, id === dm ? 2 : 3).map(uid => ({ uid, addedBy: null, addedAt: Date.now() }));
+    await seedChannels(dataDir, [{ id, name, kind: id === dm ? 'direct' : 'channel', workspaceId: tenant, people, createdAt: Date.now() }]);
   }
   server = await startServer({ entry: path.join(ROOT, 'tests/lib/call-members.mjs'), env: { TEST_TENANT: tenant, PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: reply, PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir, timeoutMs: 60_000 });
   admin = await open({ port: server.port, token: server.token });
