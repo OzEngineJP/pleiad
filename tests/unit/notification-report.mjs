@@ -9,12 +9,13 @@ import { notificationOps } from '../../core/ops/notifications.mjs';
 import { narrowNotifications } from '../../core/ops/workspace-scope.mjs';
 import { botInstructions } from '../../core/bots/sessions.mjs';
 import { describeNotification, notificationTarget } from '../../web/notification-inbox.mjs';
-import { t as tr, setLanguage } from '../../web/i18n.mjs';
+import { lang as webLang, t as tr, setLanguage } from '../../web/i18n.mjs';
 
 export const name = 'notification-report';
 export const title = '無人の実行の問題報告: 種類付きで受信箱に載る・同じ問題はまとまる・ルーティンの実行に結ぶ・ルーティンの指示にだけ 1 行・受信箱の文と飛び先（日本語・英語）';
 
 export default async function (t) {
+  const previousLanguage = webLang;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notification-report-'));
   let clock = new Date(2026, 11, 16, 9, 0, 0).getTime();
   const inbox = createNotifications({ dataDir: dir, now: () => clock });
@@ -79,6 +80,7 @@ export default async function (t) {
     t.ok('押すと、実行のスレッド（チャンネル・根の投稿）を開く。会話の指定は外す', (() => { const to = notificationTarget(linked); return to.channelId === 'c1' && to.threadId === 'p1' && !to.sessionId; })());
     t.ok('実行に結ばない報告は会話を開く', notificationTarget(inbox.list().items.find((x) => x.id === plain.id)).sessionId === 's-chat');
   } finally {
+    await setLanguage(previousLanguage);
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
