@@ -61,8 +61,9 @@ export function hostBlocked(host, hostId) {
 /** 組織に始められるホストが 1 つも無い理由。組織のホストの一覧をまだ読めていない間（id が無い）は null */
 function noHostReason(scope, hasShared) {
   if (!scope?.id) return null;
-  if (scope.localNeedsFolder) return t('channels:feed.composer.noFolder');
-  return hasShared ? t('channels:feed.composer.noStartHost') : t('channels:feed.composer.noSharedHost');
+  if (scope.localNeedsFolder) return { title: t('channels:feed.composer.noFolder') };
+  if (hasShared) return { title: t('channels:feed.composer.noStartHost') };
+  return { title: t('channels:feed.composer.noSharedHost'), noSharedHost: true };
 }
 
 /**
@@ -87,7 +88,8 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const alternative = hosts.find(h => h.available !== false);
   const row = picked ?? (first?.available === false ? alternative ?? first : first) ?? hosts[0];
   // 選んだ後に切れた時は、黙って別のホストに替えない
-  const none = hosts.length ? null : noHostReason(scope, listed.hasShared);
+  const reason = hosts.length ? null : noHostReason(scope, listed.hasShared);
+  const none = reason?.title ?? null;
   let blocked = none;
   if (!blocked && removed) blocked = t('session.menu.carryUnshared');
   if (!blocked) blocked = row ? blockedBy(row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
@@ -96,7 +98,7 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
     const canShare = host.openSharing && !host.plusBrowser?.() && !scope.pcNotAllowed && (!scope.localAccepts || scope.localNeedsFolder);
     const text = alternative ? t('channels:feed.composer.otherHost')
       : canShare ? (scope.localNeedsFolder ? t('channels:feed.composer.addFolder') : t('channels:feed.composer.sharePC'))
-        : t('channels:feed.composer.needSharedHost');
+        : reason?.noSharedHost ? undefined : t('channels:feed.composer.needSharedHost');
     notice = { title: blocked, text, ...(canShare && !alternative && { actionLabel: t('channels:feed.composer.openSharing') }) };
   }
   if (removed) return { hosts, id: chosen, name: t('channels:feed.composer.chooseHost'), blocked, none, notice };

@@ -130,7 +130,7 @@ async function screen(t) {
     host.plusBrowser = () => true;
     feed.hostsChanged();
     await wait(30);
-    t.ok('ブラウザー版では共有の説明だけを出す', submit.disabled && notice()?.textContent.includes('共有') && !notice().querySelector('button'));
+    t.ok('ブラウザー版では共有ホストが無い見出しだけを出す', submit.disabled && notice()?.textContent === 'チームに共有しているホストがありません' && !notice().querySelector('button'));
     host.plusBrowser = () => false;
     scope.localAccepts = true;
     scope.localNeedsFolder = true;
@@ -336,10 +336,12 @@ function starting(t) {
     && startHostOf(org(cloud, own), channel, { at: HERE, chosen: null }).id === CLOUD);
   const none = startHostOf(org(own), channel, { at: HERE, chosen: null });
   t.ok('組織に共有ホストが無ければ送れず、その理由を出す', none.id === null && none.blocked === none.none && none.none.includes('共有しているホストがありません'), JSON.stringify(none));
+  const restricted = startHostOf(at({ openSharing() {}, workspace: () => ({ id: 'org', hosts: [], pcNotAllowed: true }) }), channel, { at: HERE, chosen: null });
+  t.ok('管理者が PC の共有を禁じた時も見出しだけを出す', restricted.notice.title === none.none && !restricted.notice.text && !restricted.notice.actionLabel);
   const member = (host) => ({ ...host, workspaces: [{ tenantId: 'ORG', shared: true, ownerRole: 'member', ownerUid: 'u2' }] });
   const closed = startHostOf(org(member(pc), member(cloud)), channel, { at: HERE, chosen: null });
   t.ok('共有ホストの持ち主が誰もチャンネルに居なければ、ここで始められるホストが無いと出す', closed.id === null && closed.blocked === closed.none
-    && closed.none.includes('始められるホストがありません'), JSON.stringify(closed));
+    && closed.none.includes('始められるホストがありません') && closed.notice.text.includes('共有しているホストが必要'), JSON.stringify(closed));
   t.ok('持ち主がチャンネルに居れば、そのメンバーの PC とクラウドで始められる',
     startHostOf(org(member(pc), member(cloud)), { ...channel, people: [{ uid: 'u2' }] }, { at: HERE, chosen: null }).hosts.length === 2);
   const unread = startHostOf(at({ workspace: () => ({ name: 'Acme', localShared: false, hosts: [] }) }), channel, { at: HERE, chosen: null });
