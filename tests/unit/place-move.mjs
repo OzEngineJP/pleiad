@@ -520,6 +520,44 @@ async function checkPeople(t, { filled, hostIn, world, space }) {
     t.ok('未移行のデータの行から追加できる', added.move.status === 'done' && !added.left.length && added.current.contents.bots === 2);
   }
   {
+    // Pleiad の外で始めた会話は、開いている保存先と一緒に移る
+    const all = world(), host = await filled({ world: all }), joined = () => host.data.chatJoinedAt(null, OUTSIDE);
+    await host.move(TO_PLUS);
+    await host.login(null);
+    await host.data.startHere();
+    const loose = host.data.at;
+    await put(host.place(loose), dataset('loose'));
+    host.state.server = { id: 's', name: 'home' };
+    host.link();
+    host.state.time = T0 + 20;
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    const renames = at => renamedStatus([{ from: '調査', to: '確認', at }], '調査', T0 - 100, joined());
+    t.ok('後から作った組と一緒に移った時も、行き先に加わる前の改名は、外の会話に当てない', loose.startsWith('pc:') && host.data.at === 'server:s' && !renames(T0 + 10) && renames(T0 + 21)?.to === '確認', `${host.data.at} ${joined() - T0}`);
+  }
+  {
+    // 開いていない組の追加と、別の人の移行では、外の会話は動かない
+    const all = world(), host = await filled({ world: all }), joined = () => host.data.chatJoinedAt(null, OUTSIDE);
+    await put(all.store('plus:a'), [item('bot', 'there')]);
+    await host.data.refresh();
+    host.state.time = T0 + 10;
+    await host.data.decline();
+    host.state.time = T0 + 20;
+    const added = await host.move({ kind: 'add', from: PC, to: 'plus' });
+    const mine = joined();
+    await host.login('b');
+    await put(host.place('plus:b'), dataset('b'));
+    const other = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    t.ok('開いていない組を追加しても、別の人が移しても、外の会話の加わった時刻は変わらない', added.move.status === 'done' && other.move.status === 'done' && mine === T0 + 10 && joined() === mine, `${mine - T0} ${joined() - T0}`);
+  }
+  {
+    const dir = space();
+    createLedger(dir, { user: 'a' });
+    const file = path.join(dir, 'data-place.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, chatJoined: { [PC]: T0 } }));
+    const host = await hostIn({ world: world(), dir, account: A });
+    t.ok('外の会話の時刻が無い前の台帳では、最初の組が移った時刻を使う', host.data.chatJoinedAt(null, OUTSIDE) === T0 && host.data.chatJoinedAt(null, 'plus:a') === 0);
+  }
+  {
     const host = await hostIn({ world: world() });
     await put(host.main, dataset('pc'));
     const offline = await host.login('c', 'none');

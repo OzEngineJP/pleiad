@@ -378,7 +378,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
-      moveChats(state, move.source, move.dest, joinedAt);
+      moveChats(state, move.source, move.dest, joinedAt, move.person);
       notePages(state, move.source, move.dest, move.pages?.requestId);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
@@ -704,8 +704,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     // 時刻のない旧台帳は、以前から参加していたものとして停止中の変更を拾う。
     chatJoinedAt(workspaceId, origin = PC) {
       const { chatJoined: joined = {} } = ledger.state;
-      // 外で始めた会話は、最初の組と一緒に移るほか、［あとで］で行き先だけを開いた時にも移る
-      if (!workspaceId) return origin === OUTSIDE ? Math.max(joined[PC] ?? 0, joined[OUTSIDE] ?? 0) : joined[origin] ?? 0;
+      // 外で始めた会話の時刻が無い前の台帳では、最初の組と一緒に移ったものとする
+      if (!workspaceId) return joined[origin] ?? (origin === OUTSIDE ? joined[PC] : null) ?? 0;
       return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
     },
     /** 移行の前のページの id が、今の保存先で何という id になったか（候補。無ければ空） */
@@ -768,6 +768,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         if (merge && ask === 'server') next.split = ask;
         add(next.answered, ask);
         claim(state, at, state.user);
+        // この PC の会話は残し、外で始めた会話だけが行き先に移る
         if (opens) {
           next.at = dest;
           (state.chatJoined ??= {})[OUTSIDE] = now();
@@ -795,10 +796,10 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         }
       }
       await change((state) => {
-        const one = state.people[userOf(state)] ??= person();
-        Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
+        const one = state.people[userOf(state)] ??= person(), next = dest ?? newPc(state);
+        if (from) moveChats(state, from, next, now());
+        Object.assign(one, { at: next, asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
-        if (from) moveChats(state, from, one.at, now());
       });
       if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),
