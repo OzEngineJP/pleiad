@@ -366,7 +366,7 @@ async function checkCloudServer(t, dir, kind) {
     } });
   plusRef = server.plus;
   const host = await open({ port: server.port, token: server.token });
-  const { store } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
+  const { store, items } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
   const calls = [];
   const refuse = kind === 'organization' ? [] : [503];   // 最初の確かめだけ一時的に失敗させる
   for (const name of ['check', 'put', 'remove']) {
@@ -424,7 +424,8 @@ async function checkCloudServer(t, dir, kind) {
     host.close();
     await server.stop().catch(() => {});
     await officialRelay.close();
-    store.close?.();
+    await store.close();
+    items.close();
   }
 }
 
