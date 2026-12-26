@@ -93,6 +93,7 @@ export function wireComposer() {
     get requestHost() { return app.requestHost; },
     get hostAgents() { return app.hostAgents; },
     get openRemote() { return app.openRemote; },
+    get otherRows() { return app.otherRows; },
     get mainHostId() { return app.mainHostId; },
     get placeHold() { return app.placeHold; },
     ownHostId: () => app.ownHostId?.() ?? '',
