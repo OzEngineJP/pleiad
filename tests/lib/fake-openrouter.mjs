@@ -7,6 +7,7 @@
 //                               受けたモデル・キー・問い・画像の種類と大きさを records.decisions に残す
 // 台本: transcripts は (request, index, wav) => text | { status, retryAfter } を返す関数か、順に返す文字の配列（尽きたら最後を繰り返す）。
 import http from 'node:http';
+import { listenLocal } from './listen-local.mjs';
 
 const wavInfo = (bytes) => {
   const rate = bytes.length >= 28 ? bytes.readUInt32LE(24) : 16000;
@@ -75,8 +76,7 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       res.writeHead(404).end();
     });
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
+  const port = await listenLocal(server);
   return { url: `http://127.0.0.1:${port}`, port, records, close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }) };
 }
 

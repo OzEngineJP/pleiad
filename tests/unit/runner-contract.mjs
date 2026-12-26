@@ -22,6 +22,7 @@ import { ArgError, DEFAULT_JOBS, parseArgs, extractSuiteName, extractSuiteTraits
 import { snapshotGlobals, restoreGlobals, formatReport, createGlobalGuard, defaultTargets, globalsModeFromEnv, KEEP_GLOBALS, KEEP_ENV, RUNNER_OWNED_GLOBALS } from "../lib/global-restore.mjs";
 import { RESTART_GLOBAL_KEY } from "../lib/restart.mjs";
 import { ownAlive, ownPid, ownPidsIn, stopOwn } from "../lib/own-process.mjs";
+import { BLOCKED_PORTS, listenLocal } from "../lib/listen-local.mjs";
 
 export const name = "runner-contract";
 export const title = "テストランナー: 引数・登録・分割・worker・異常系・環境の隔離・global の戻し（--jobs / --shard）";
@@ -884,7 +885,7 @@ export default async function (t) {
       judge("PLEIAD_TEST_GLOBALS がおかしな値なら、何も走らせず終了コード 2（黙って既定に戻さない）", badMode.code === 2 && !badMode.stdout.includes("── fx-") && badMode.stderr.includes("PLEIAD_TEST_GLOBALS"), `${badMode.code} ${badMode.stderr.slice(0, 200)}`);
     }
 
-    // ---- 後片付け（own-process） ---------------------------------------------------------------
+    // ---- 後片付け（own-process）と、偽のサーバーの番号（listen-local） ---------------------------------------------------------------
     {
       const idle = () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
       const mine = idle(), other = idle();
@@ -903,6 +904,13 @@ export default async function (t) {
         t.ok("使い回された pid の相手（覚えた時刻より後に作られたプロセス）は、生きていると数えず、止めない", fromFile === other.pid && !reused.includes(true) && other.exitCode === null && other.signalCode === null && alive(other.pid), JSON.stringify(reused));
         t.ok("覚えていない pid・無い pid・無いファイルは、何もしない", !stopOwn(bystander.pid) && !stopOwn(undefined) && !stopOwn(ownPid(null)) && !ownPidsIn(path.join(tmp, "none.txt")).length && alive(bystander.pid));
       } finally { for (const child of [mine, other]) child.kill("SIGKILL"); }
+    }
+    {
+      const ports = [6667, 10080, 50123], closed = [];
+      const server = { once() {}, off() {}, listen: (_port, _host, done) => done(), address: () => ({ port: ports[0] }), close: (done) => { closed.push(ports.shift()); done(); } };
+      t.ok("偽のサーバーは、fetch が断る番号に当たったら取り直す", await listenLocal(server) === 50123 && same(closed, [6667, 10080]), closed.join());
+      const causes = await Promise.all([...BLOCKED_PORTS].map((port) => fetch(`http://127.0.0.1:${port}/`).then(() => "", (e) => e.cause?.message)));
+      t.ok("取り直す番号は、どれも fetch が断る", causes.every((cause) => cause === "bad port"), causes.join());
     }
 
     // ---- 不正な引数・登録は、何も走らせない -------------------------------------------------------------------------------------

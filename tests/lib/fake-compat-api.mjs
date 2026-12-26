@@ -17,6 +17,7 @@
 //   status      推論の要求に返す HTTP（既定 200）
 //   redirect    true なら全部 307
 import http from 'node:http';
+import { listenLocal } from './listen-local.mjs';
 
 export async function startFakeCompatApi(options = {}) {
   const state = { keys: [], auth: 'any', messages: true, responses: true, chat: true, models: ['fake-large', 'vendor/fake-small'], knownModels: [], status: 200, redirect: false, ...options };
@@ -95,9 +96,9 @@ export async function startFakeCompatApi(options = {}) {
     }
     json(res, 404, { error: { message: 'not found' } });
   });
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const port = await listenLocal(server);
   return {
-    url: `http://127.0.0.1:${server.address().port}`,
+    url: `http://127.0.0.1:${port}`,
     requests,
     set(patch) { Object.assign(state, patch); },
     close: () => new Promise(done => { server.close(() => done()); server.closeAllConnections?.(); }),

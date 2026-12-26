@@ -54,6 +54,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { generateKeyPair, dh, hkdfLabel, hostIdFor } from '../../core/remote/noise.mjs';
+import { listenLocal } from './listen-local.mjs';
 
 const PROJECT_ID = 'test-project';
 const API_KEY = 'test-api-key';
@@ -1209,10 +1210,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     return json(res, 200, out);
   }
 
-  const origin = await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(`http://127.0.0.1:${server.address().port}`); });
-  });
+  const origin = `http://127.0.0.1:${await listenLocal(server)}`;
 
   return {
     url: origin,

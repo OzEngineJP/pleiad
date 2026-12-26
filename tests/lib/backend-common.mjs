@@ -34,6 +34,7 @@ import { backend as grok } from '../../core/backends/grok.mjs';
 import { backend as copilot } from '../../core/backends/copilot.mjs';
 import { opencodeRelay } from '../../core/opencode-relay.mjs';
 import { agyHooksFile, grokHooksFile } from '../../core/hooks-plan.mjs';
+import { listenLocal } from './listen-local.mjs';
 import { ownPid, stopOwn } from './own-process.mjs';
 
 const node = (file) => `node "${path.join(ROOT, 'tests/lib', file)}"`;
@@ -322,8 +323,7 @@ async function withEnv(vars, fn) {
 
 async function listen(handler) {
   const server = http.createServer(handler);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, origin: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { server, origin: `http://127.0.0.1:${await listenLocal(server)}`, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 /** OpenCode の中継（core/opencode-relay.mjs）を、Pleiad のサーバーの代わりにこのプロセスで受ける */
