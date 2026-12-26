@@ -231,7 +231,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     ? [crumbs[0], { id: 'more', label: '…', icon: null }, ...crumbs.slice(-2)] : crumbs;
 
   function copyLinkOf(pageId: string) {
-    void copyPageLink({ id: pageId, place }, workspace?.current).then(copied => {
+    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current).then(copied => {
       if (copied) options.notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }
