@@ -6,6 +6,7 @@
 // 中身は作り直さない（スクロール位置・下書き・入力欄の位置が保たれる）。隠れている板は visibility で隠すだけで、DOM も下書きも残す。
 import { el } from '../dom.mjs';
 import { mountDeckRatio } from './deck-ratio.mjs';
+import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 
 /** メインの幅がこれ未満なら、流れを出さずスレッドだけを全幅で出す */
 export const SOLO_BELOW = 900;
@@ -117,6 +118,7 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {}, 
     play(before, after);
     if (!animating()) last = after;
     onState(next, prev);
+    signalComposerSurfacesChanged(document);
   }
 
   new ResizeObserver(() => sync()).observe(deck);
@@ -127,6 +129,7 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {}, 
     deck.hidden = feed.hidden;
     if (!feed.hidden) { if (top.parentNode !== feed) feed.prepend(top); } else if (top.parentNode !== view) view.prepend(top);
     sync();
+    signalComposerSurfacesChanged(document);
   };
   new MutationObserver(placeTop).observe(feed, { attributes: true, attributeFilter: ['hidden'] });
   settle('feed');

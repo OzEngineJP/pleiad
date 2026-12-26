@@ -113,7 +113,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
     // i18n-dynamic: rowsPrivacy.text
     const rowsFresh = rowsTargets.filter(destination => !rowsDismissed.has(destination));
-    if (!rowsDisplayed.length && !show && !visible && rowsFresh.length) rowsDisplayed = [...rowsFresh];
+    if (!rowsDisplayed.length && rowsFresh.length) rowsDisplayed = [...rowsFresh];
     else if (rowsDisplayed.length) {
       const additions = rowsFresh.filter(destination => !rowsDisplayed.includes(destination));
       if (additions.length) rowsDisplayed = [...rowsDisplayed, ...additions];
