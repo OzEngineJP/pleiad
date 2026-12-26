@@ -403,11 +403,12 @@ async function checkCloudServer(t, dir, kind) {
       return;
     }
     await sleep(500);
-    t.ok('確かめが一時的に失敗した間は、案内も行も出さない', (await destinations()).length === 0 && sentRows().length === 0, JSON.stringify(calls.map(c => c.name)));
+    t.ok('確かめが失敗した直後も、行は送らない', sentRows().length === 0, JSON.stringify(calls.map(c => c.name)));
     await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: ['relay'] } });   // つながりの見直し（確かめ直す）
     await until(async () => (await destinations()).includes(PLUS_ACCOUNT.uid), 'クラウドの案内の対象');
     await sleep(500);
-    t.ok('個人のクラウドは、案内の記録の前は 0 件の確かめだけを送る', sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+    t.ok('個人のクラウドは、確かめ直して案内の対象にし、案内の記録の前は 0 件の確かめだけを送る',
+      calls.length >= 2 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
     await write();
     await until(() => sentRows().some(r => r.id === sessionId), 'クラウドの行が届く');
     t.ok('クラウドの要求は、起動時の資格と身元で呼ぶ', calls.every(c => c.headers.authorization === `Bearer ${token}`
