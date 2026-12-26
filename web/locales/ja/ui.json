@@ -6490,6 +6490,8 @@
     }
   },
   "plusEntrance": {
+    "other": "別のアカウントでログイン",
+    "stopped": "アカウントが停止されています",
     "startHere": "この PC に保存して始める",
     "over": "Pleiad Plus の契約が終了しています",
     "label": "ログイン",

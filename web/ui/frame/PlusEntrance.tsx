@@ -7,7 +7,7 @@ import './plus-entrance.css';
 
 /** web/plus-entrance.mjs が決める、いま出す画面。契約が必要な画面には plans と logout を渡す。 */
 export interface EntranceScreen {
-  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'workspaceMissing' | 'mismatch' | 'sso' | 'denied';
+  kind: 'stopped' | 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'workspaceMissing' | 'mismatch' | 'sso' | 'denied';
   /** 設定のリンクが開けなかったとき、「アプリに戻る」を出す */
   back?: boolean;
   plans?: string;
@@ -44,7 +44,11 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
       </Button>
       <Button className="btn btn-quiet" disabled={state === 'busy'} onClick={() => void start()}>{t('plusEntrance.logout')}</Button>
     </div>}
-    {screen.login && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
+    {screen.kind === 'stopped' && <div className="plus-entrance-actions">
+      <Button className="btn btn-primary" onClick={() => window.open(t('rowsPrivacy.url') + '#:~:text=pleiad-info', '_blank', 'noopener')}>{t('dataLocation.action.support')}</Button>
+      <Button className="btn" disabled={state === 'busy'} onClick={() => void start()}>{t('plusEntrance.other')}</Button>
+    </div>}
+    {screen.login && screen.kind !== 'stopped' && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
       {t('plusEntrance.loginButton')}
     </Button>}
     {screen.open && <Button className="btn btn-primary" onClick={screen.open}>{t('plusEntrance.openOwn')}</Button>}

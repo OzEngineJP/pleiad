@@ -76,6 +76,14 @@ test('期限切れで契約情報と接続が消えても、Plus だけログイ
   }
 });
 
+test('停止された Plus は一覧を覆い、問い合わせと別アカウントと PC 開始を出す', async () => {
+  await fromHost(state({ current: { kind: 'plus' } }), { ...paid, account: { status: 'disabled' } });
+  expect(screen.getByText('アカウントが停止されています')).toBeTruthy();
+  for (const name of ['お問い合わせ', '別のアカウントでログイン', 'この PC に保存して始める']) {
+    expect(screen.getByRole('button', { name })).toBeTruthy();
+  }
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};

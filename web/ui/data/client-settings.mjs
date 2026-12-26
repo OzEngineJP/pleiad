@@ -306,7 +306,8 @@ export function createClientSettings(dependencies) {
           }
           const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
           if (url) return plusSettings.openBilling(url);
-          settingsConnection.openSettings(link === 'support' ? 'plus' : 'workspace');
+          if (link === 'support') return openExternalLink(t('rowsPrivacy.url') + '#:~:text=pleiad-info');
+          settingsConnection.openSettings('workspace');
         },
       });
       onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });

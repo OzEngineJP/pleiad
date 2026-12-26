@@ -6618,6 +6618,8 @@
     }
   },
   "plusEntrance": {
+    "other": "Sign in with another account",
+    "stopped": "Your account is suspended",
     "startHere": "Start saving on this PC",
     "over": "Your Pleiad Plus subscription has ended",
     "label": "Sign in",
