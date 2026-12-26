@@ -11,7 +11,7 @@ import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { applyThreadPatch } from '../../core/channels/threads.mjs';
-import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
+import { createDispatcher as buildDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
 import { createCallBots } from '../../core/bots/call-turn.mjs';
 import { i18n } from '../../core/i18n.mjs';
@@ -27,6 +27,19 @@ const until = async (fn, { ms = 20_000, label = '' } = {}) => {
   while (Date.now() < end) { last = await fn(); if (last) return last; await sleep(40); }
   throw new Error(`timeout: ${label} ${JSON.stringify(last ?? null)?.slice(0, 600)}`);
 };
+
+// 身代わりの世界では、配りの途中で時間がかかりうるのは受信箱の読み書きだけ。その保存（rename）は、ほかの書き込みと重なると数秒かかる。
+// 時間だけで区切ると、始まり切っていないターンを終わらせたり、配り終わる前に数えたりするので、読み書きが残っていないことまで待つ
+let inboxBusy = 0;
+const createDispatcher = (options) => {
+  const d = buildDispatcher(options);
+  for (const op of ['load', 'add', 'list', 'mark', 'remove', 'recover']) {
+    const run = d.inbox[op];
+    d.inbox[op] = async (...args) => { inboxBusy++; try { return await run(...args); } finally { inboxBusy--; } };
+  }
+  return d;
+};
+const tick = () => until(async () => { await sleep(80); return !inboxBusy; }, { label: '受信箱の読み書きが残っている' });
 
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-dispatch-'));
@@ -142,7 +155,6 @@ export default async function (t) {
         return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, steeredPresents, turn, turns, control, channel, channels, host, setAccept: (f) => { accept = f; } };
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
-      const tick = () => sleep(60);
 
       // 通話の入口から本物の配達・投稿確定までつなぐ。音声とモデルだけは固定する。
       {
@@ -1818,7 +1830,6 @@ export default async function (t) {
       const botPost = (id, mentions, over = {}) => ({ id, channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx やって', mentions, state: 'done', at: 5000, reactions: {}, ...over });
       const sysTexts = (w) => w.posts.filter((p) => p.turn === undefined && /起こしていません/.test(p.text));
       const startedFor = (w, sessionId) => w.started.some((s) => s.args.sessionId === sessionId);
-      const tick = () => sleep(80);
 
       // S-2: bot の返事の @ は、動くモードが自分より強い bot を起こさない（起こさなかったことをスレッドで知らせる）。同じか弱い bot は起こす
       {
@@ -1912,7 +1923,8 @@ export default async function (t) {
         await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: w.posts[2] });   // 始めている間に 2 通目: 途中送信できず pending のまま
         t.ok('F-1: 前提: 1 通目が始まる前に 2 通目は pending（まだ配れない）', calls.length === 1 && (await w.d.inbox.list({ status: 'pending' })).some((i) => i.postId === 'p_3'));
         reject(new Error('cwd missing'));
-        await tick();
+        // 失敗の後と onFree の後の配りは、呼んだ側が終わりを待てない。次のターンが始まったことを待つ（下の F-2〜F-5 も同じ）
+        await until(() => calls.length === 2, { label: 'F-1: たまっていた出来事の配り直し' });
         t.ok('F-1: 始められなかった後、たまっていた出来事は配り直される（次の @ まで取り残さない）。失敗した 1 通目は結果不明のまま送り直さない', calls.length === 2 && calls[1].prompt.includes('post="p_3"')
           && (await w.d.inbox.list({})).find((i) => i.postId === 'p_2')?.status === 'unknown', JSON.stringify([calls.length, await w.d.inbox.list({})]));
         const notStartedPost = w.posts.find((p) => p.state === 'failed' && p.turn);
@@ -1931,7 +1943,7 @@ export default async function (t) {
         blocked = false;
         w.d.onFree('s1');
         w.d.onFree('s1');
-        await tick();
+        await until(() => w.started.length, { label: 'F-3: 会話が空いた後の配り' });
         t.ok('F-3: 会話が空いた出来事で、取り残されていた出来事が 1 回だけ配られる（二重に配らない）', w.started.length === 1 && w.started[0].args.prompt.includes('post="p_2"'), String(w.started.length));
         await tick();
         t.ok('F-3: 配った後は時間では配り直さない', w.started.length === 1);
@@ -1947,7 +1959,7 @@ export default async function (t) {
         t.ok('F-4: 更新中は見送り、見送ったことが分かる', w.started.length === 0 && w.d.isUpdateDeferred('s1'));
         updating = false;
         w.d.onFree();
-        await tick();
+        await until(() => w.started.length, { label: 'F-4: 更新が終わった後の配り' });
         t.ok('F-4: 更新が終わった出来事で配られる', w.started.length === 1 && !w.d.isUpdateDeferred('s1'), String(w.started.length));
       }
 
@@ -1964,7 +1976,7 @@ export default async function (t) {
           w.posts.push(extra);
           await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: 'p_root', post: extra });   // 始めている間にたまる
           rejects[round](new Error('cwd missing'));
-          await tick();
+          await until(() => w.started.length === round + 2, { label: `F-5: ${round + 1} 回目の失敗の後の配り直し` });
         }
         t.ok('F-5: 失敗が 5 回続いても、そのたびにたまった出来事が配り直される', w.started.length === 6 && w.started[5].args.prompt.includes('post="p_x4"'), String(w.started.length));
       }
@@ -1997,7 +2009,7 @@ export default async function (t) {
         await tick();
         t.ok('F-2: 戻された後は、解放の出来事（onFree）が来るまで待つ（時間では配り直さない）', calls.length === 1, String(calls.length));
         w.d.onFree('s1');
-        await tick();
+        await until(() => calls.length === 2, { label: 'F-2: 会話が空いた後の配り直し' });
         t.ok('F-2: 配り直しで新しいターンが始まり、同じ出来事を渡す', calls.length === 2 && calls[1].prompt.includes('post="p_2"'), String(calls.length));
         // 終わりが届かなかった記録（次のターンの turnExtras が片付ける）の途中送信（渡った合図待ち）も、delivering のまま固まらず、次のターンで送り直す
         const c = world('confirm');
@@ -2933,7 +2945,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
           return w;
         };
         const begin = async (w) => (await w.d.turnExtras({ ...w.turn, info: { sessionId: 's1' } })).notes;
-        const deliver = async (w) => { w.d.onTurnEvent(w.turn, { type: 'text.delta', text: 'はい' }); await w.d.onTurnEnd(w.turn, { outcome: 'ok' }); await sleep(60); };
+        const deliver = async (w) => { w.d.onTurnEvent(w.turn, { type: 'text.delta', text: 'はい' }); await w.d.onTurnEnd(w.turn, { outcome: 'ok' }); await tick(); };
         const w = mk('antigravity');
         const owl = await w.d.bots.get({ botId: 'b_1' });
         owl.persona = '一つ目';
@@ -2999,6 +3011,9 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     const threadOf = async (root) => (await read(dev.id, root.id)).threads[0];
     const settled = (root) => until(async () => { const th = await threadOf(root); return th.state === 'idle' ? th : null; }, { label: 'thread idle' });
     const turnEnds = (sessionId, from = 0) => c.since(from).filter((e) => e.type === 'turnEnd' && e.sessionId === sessionId);
+    // @ の無い人の投稿は、宛先の bot の返事の後に、スレッドのほかの bot へも聞こえた投稿として届き、黙って 1 ターン走る。
+    // 宛先の終わりでスレッドはいったん idle になるので、idle だけを待つと、この黙ったターンより先に進んでしまう
+    const heardTurn = (thread, bot, from) => until(() => turnEnds(thread.sessions[bot.id], from).length === 1, { label: `${bot.name} の聞こえた投稿のターンの終わり` });
     const history = async (sessionId) => (await c.cmd('loadSession', { sessionId })).messages;
 
     // ---- A: チャンネルに @Owl やって → Owl の会話がターンを走らせ、返事がスレッドの投稿になる
@@ -3198,11 +3213,12 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       await until(async () => botPost(await read(dev.id, rootT.id), lynx, 'done').length === 1, { label: 'to で流れから Lynx' });
       t.ok('to: 流れの @ の無い投稿でも、宛先の bot がその投稿を根に返事をする', botPost(await read(dev.id, rootT.id), owl).length === 0);
       await settled(rootT);
+      const mT = c.mark();
       await call('channels.post', { channelId: dev.id, threadId: rootT.id, text: 'echo:Owl へ', to: owl.id });
       const tRead = await until(async () => { const r = await read(dev.id, rootT.id); return botPost(r, owl, 'done').length === 1 ? r : null; }, { label: 'to でスレッドの Owl' });
       t.ok('to: スレッドでは、最後に話した bot（Lynx）より宛先（Owl）が受ける', botPost(tRead, owl, 'done')[0].text === 'Owl へ', JSON.stringify(tRead.posts.map((p) => [p.author.botId, p.text])));
+      await heardTurn(tRead.threads[0], lynx, mT);
       await settled(rootT);
-      await sleep(300);
       const owlBefore = botPost(await read(dev.id, rootT.id), owl, 'done').length;
       await call('channels.post', { channelId: dev.id, threadId: rootT.id, text: '@Lynx echo:@ が先', to: owl.id });
       await until(async () => botPost(await read(dev.id, rootT.id), lynx, 'done').length === 2, { label: 'to より @ が先' });
@@ -3228,12 +3244,11 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       const mG = c.mark();
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: 'echo:G3' });
       const g2 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done').length === 2 ? r : null; }, { label: 'G @ なしで Lynx が返事' });
+      await heardTurn(g2.threads[0], owl, mG);
       await settled(rootG);
-      await sleep(300);
       const g3 = await read(dev.id, rootG.id);
       const owlSession = g3.threads[0].sessions[owl.id];
       const lynxSession = g3.threads[0].sessions[lynx.id];
-      await until(async () => turnEnds(owlSession, mG).length === 1, { label: 'G Owl が聞こえた投稿で 1 ターン' });
       const ends = c.since(mG).filter((e) => e.type === 'turnEnd');
       const lynxReply = botPost(g3, lynx, 'done').at(-1);
       t.ok('@ の無い人の投稿は最後に話した Lynx が返事をし、スレッドにいる Owl にも、Lynx のターンが終わってから聞こえた投稿として届く',
@@ -3256,9 +3271,11 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       t.ok('聞こえた bot の返事は誰も起こさない', await (async () => { await settled(rootG); await sleep(300); return turnEnds(lynxSession, mH).length === 1 && turnEnds(owlSession, mH).length === 1; })());
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx echo:準備' });
       await until(async () => botPost(await read(dev.id, rootG.id), lynx, 'done').length === 4, { label: 'G Lynx を最後の話し手に戻す' });
+      await settled(rootG);
       await call('channels.post', { channelId: dev.id, threadId: rootG.id,
         text: `chime-steps:${JSON.stringify({ steps: [{ text: '先に一言' }, { tool: 'fake_shell', ms: 1 }] })}` });
       const g5 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, owl, 'done').length === 4 ? r : null; }, { label: 'G 聞こえたターンの道具前の文章' });
+      await settled(rootG);
       t.ok('聞こえたターンも道具前の短い文章を投稿に残す', botPost(g5, owl, 'done').at(-1).text === '先に一言', JSON.stringify(g5.posts.slice(-3).map((p) => [p.author.botId, p.text])));
     }
     // 自分への @ は数えない・bot の返事の @ は同じ規則（Owl が自分に @Owl と書いても起きない）
@@ -3306,11 +3323,18 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       await sleep(300);
       t.ok('DM で別の bot を @ すると、その bot だけが同じスレッドで答える', botPost(helped, lynx, 'done')[0].text === '手伝って' && helped.threads[0].sessions[lynx.id] !== one.session
         && turnEnds(one.session, mL).length === 0 && (await read(lynx.dmChannelId)).posts.length === 0);
+      const mBack = c.mark();
       const back = await say('echo:戻って', root);
       t.ok('その後の @ なしの返信は、また DM の bot が受ける', back.session === one.session && back.reply.text === '戻って');
+      await heardTurn(helped.threads[0], lynx, mBack);
     }
 
     // ---- G: 末尾（記憶の核の写しは始まりだけ・毎ターン時刻・差分）と圧縮の後の取り直し
+    // ほかのスレッドの一覧は、状態か題が変わるたびに変わった行を渡す。前の場面のスレッドが落ち着いてから始める
+    await until(async () => {
+      const joined = (await Promise.all([dev.id, owl.dmChannelId].map((id) => read(id)))).flatMap((r) => r.threads).filter((th) => th.sessions?.[lynx.id]);
+      return joined.length && joined.every((th) => !['working', 'waiting'].includes(th.state) && th.titleSource !== 'pending');
+    }, { label: 'Lynx のいるスレッドの状態と題が落ち着く' });
     await call('memory.write', { layer: lynx.id, text: 'PR は小さく、テストを先に書く', tier: 'always', sources: [] });
     const rootG = await call('channels.post', { channelId: dev.id, text: '@Lynx notes:' });
     const g1 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[0] ?? null; }, { label: 'G 1 回目' });
@@ -3443,8 +3467,9 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     }
 
     // ---- H: 途中送信できないとき（Antigravity と同じ形。ここでは承認待ちの間）はたまり、ターンの終わりにまとめて新しいターンで渡る
+    const mAsk = c.mark();
     const rootH = await call('channels.post', { channelId: dev.id, text: '@Owl ask' });
-    const ask = await c.waitFor((e) => e.type === 'permission' && e.sessionId && e.sessionId !== sessionA, { from: c.mark() - 1, ms: 20_000 }).catch(() => null);
+    const ask = await c.waitFor((e) => e.type === 'permission' && e.sessionId && e.sessionId !== sessionA, { from: mAsk, ms: 20_000 }).catch(() => null);
     t.ok('承認待ちが出る（bot の会話の承認は普通の承認カード。Chats からもスレッドからも同じ resolvePermission）', ask?.toolName === 'fake_write', JSON.stringify(ask));
     const hWait = await until(async () => { const r = await read(dev.id, rootH.id); return botPost(r, owl, 'waiting').length && r.threads[0].state === 'waiting' ? r : null; }, { label: '承認待ちの状態' });
     t.ok('承認待ちの間は、ターンの投稿もスレッドも waiting', hWait.threads[0].state === 'waiting');
@@ -3452,9 +3477,10 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     const lst = (await c.cmd('listSessions')).find((s) => s.id === sessionH);
     t.ok('Chats には承認待ちのときだけ出る材料: 一覧の行に bot、running の承認待ちにその会話', lst.bot.botId === owl.id && c.waitingCards.some((p) => p.sessionId === sessionH), JSON.stringify(c.waitingCards));
     const queued = await call('channels.post', { channelId: dev.id, threadId: rootH.id, text: 'echo:たまった投稿' });
+    const queuedItem = async () => JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'inbox.json'), 'utf8')).items.find((i) => i.sessionId === sessionH && i.postId === queued.id);
+    await until(queuedItem, { label: 'H たまった投稿の保存' });
     await sleep(500);
-    const pend = JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'inbox.json'), 'utf8')).items.filter((i) => i.sessionId === sessionH);
-    t.ok('途中送信できない間は pending のまま（新しいターンは走らない）', pend.some((i) => i.postId === queued.id && i.status === 'pending') && turnEnds(sessionH).length === 0);
+    t.ok('途中送信できない間は pending のまま（新しいターンは走らない）', (await queuedItem()).status === 'pending' && turnEnds(sessionH).length === 0);
     await c.cmd('resolvePermission', { id: ask.id, allow: true });
     const h2 = await until(async () => { const r = await read(dev.id, rootH.id); return botPost(r, owl, 'done').length === 2 && r.threads[0].state === 'idle' ? r : null; }, { label: 'ターンの終わりにまとめて渡る' });
     t.ok('ターンが終わると、たまった投稿が新しいターンで渡り、返事が出る', botPost(h2, owl, 'done')[0].text.startsWith('許可された') && botPost(h2, owl, 'done')[1].text === 'たまった投稿' && turnEnds(sessionH).length === 2);
@@ -3647,11 +3673,9 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     // ================================================================ 再起動での戻し
     // J: 承認待ちのまま落とす → 作業中の印は stopped に・たまっていた出来事は起動後に配り直される
     const rootJ = await call('channels.post', { channelId: dev.id, text: '@Owl ask' });
-    const askJ = await c.waitFor((e) => e.type === 'permission', { from: c.mark(), ms: 20_000 }).catch(() => null);
     const jRead = await until(async () => { const r = await read(dev.id, rootJ.id); return botPost(r, owl, 'waiting').length ? r : null; }, { label: 'J 承認待ち' });
     const pendingJ = await call('channels.post', { channelId: dev.id, threadId: rootJ.id, text: 'echo:落とす前にたまった投稿' });
     await until(async () => JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'inbox.json'), 'utf8')).items.some((i) => i.postId === pendingJ.id && i.status === 'pending'), { label: 'J pending' });
-    void askJ;
     c.terminate();
     await server.stop();
     const second = await boot(dataDir);
