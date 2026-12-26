@@ -2,10 +2,11 @@
 // 読むのは写しから同期で、書くのは置き場へ。ほかで変わった物は、合図のたびに続きを読んで写しへ重ねる。ワークスペースごとに 1 つ作る。
 //
 // ためた書き込み（disk を渡した時だけ）: 置き場へ書けない間（つながらない・移行中）の記憶と bot 全体の ToDo は、手元に残してから成功を返し、書けるようになったら順に送る。
-//   1 回の write を 1 件のまま持つ。返事を受け取れなかった分が届いていたかは、その回に新しく作った物（記憶なら必ず履歴がある）が置き場にあるかで見分ける。
-//   送る時は今の写しに合わせ直す（settle）。物が残っていれば今の番号で書き、確かに消されていれば捨て、見つからないだけなら届くまで残す。
+//   1 回の write を、変える前の中身と一緒に 1 件のまま持つ。返事を受け取れなかった分が届いていたかは、その回に新しく作った物（記憶なら必ず履歴がある）が置き場にあるかで見分ける。
+//   送る時は今の写しに合わせ直す（settle）。物が残っていれば変えた欄だけを今の中身に当て（merge.mjs）、確かに消されていれば捨て、見つからないだけなら届くまで残す。
 // ためた分は、つなぎ先（key）を付けて残す。別のつなぎ先へ送られることは無い。
 import { childOfBot, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
+import { mergeWrite } from './merge.mjs';
 
 /** 置き場へ書けない間も、手元にためて成功にする種類 */
 const HELD_KINDS = new Set(['memory', 'memory_log', 'memory_use', 'todo']);
@@ -58,23 +59,22 @@ function put(copy, { kind, id, rev, data = null }, marks) {
   }
 }
 
-/** 続きを最後まで読み、copy へ重ねる。最初から読むしかなければ、別の写しに読む @returns {Promise<object>} 使う写し */
-async function readInto(copy, { place, scope, viewer, kinds, marks }) {
-  let into = copy;
+/** 続きを最後まで読み、reading.copy へ重ねる。最初から読むしかなければ、別の写しに替えて読む。投げた時は、読めた所までが reading.copy に残る */
+async function readInto(reading, { place, scope, viewer, kinds, marks }) {
   for (let more = true; more;) {
-    const page = await place.read(scope, viewer, parseRead({ kinds, epoch: into.epoch, since: into.seq, limit: LIMITS.readMax }));
-    if (page.reset) { into = emptyCopy(); continue; }
-    for (const item of page.items) put(into, item, marks);
-    for (const mark of page.removed) put(into, mark, marks);
-    into.epoch = page.epoch;
-    into.seq = page.seq;
+    const { epoch, seq } = reading.copy;
+    const page = await place.read(scope, viewer, parseRead({ kinds, epoch, since: seq, limit: LIMITS.readMax }));
+    if (page.reset) { reading.copy = emptyCopy(); continue; }
+    for (const item of page.items) put(reading.copy, item, marks);
+    for (const mark of page.removed) put(reading.copy, mark, marks);
+    reading.copy.epoch = page.epoch;
+    reading.copy.seq = page.seq;
     more = page.more;
   }
-  return into;
 }
 
 // ── ためた分 ──────────────────────────────────────────────────────
-// 1 回の write ごとに { key, items: Write[], made, bots }。made はその回に新しく作った物の鍵、bots は items と同じ順の bot の id（消す物は、消す前の物の bot）
+// 1 回の write ごとに { key, items: Write[], was }。was は items と同じ順の、変える前の中身（無ければ null）
 
 /**
  * ためた 1 回分を、今の置き場に合わせて、送る形にする。もう届いているか、書く物が残っていなければ items は空。
@@ -83,23 +83,28 @@ async function readInto(copy, { place, scope, viewer, kinds, marks }) {
  * @param {(kind: string, id: string) => boolean} isRemoved
  * @returns {{ items: import('./contract.mjs').Write[], waits: boolean }}
  */
-function settle({ items, made, bots }, see, isRemoved) {
-  const isMade = item => made.includes(keyOf(item));
+function settle({ items, was }, see, isRemoved) {
+  // 使った時刻は、どのホストが作っても同じ id なので、届いたかの目印にしない
+  const made = new Set(items.filter(({ kind, data }, n) => data && !was[n] && kind !== 'memory_use').map(keyOf));
+  const isMade = item => made.has(keyOf(item));
   // 新しく作った物に、ためた時と違う番号が付いている = この回はもう届いている
   if (items.some(item => isMade(item) && ![0, item.base].includes(see(item.kind, item.id).rev))) return { items: [], waits: false };
   /** その 1 件を書くのに、先に在るはずの物 */
-  const needs = (item, at) => [
-    ...(bots[at] ? [['bot', bots[at]]] : []),
-    ...(item.kind === 'memory_use' ? (made.includes(keyOf({ kind: 'memory', id: item.id })) ? [] : [['memory', item.id]]) : bots[at] && !isMade(item) ? [[item.kind, item.id]] : []),
-  ];
+  const needs = (item, n) => {
+    const botId = (item.data ?? was[n])?.botId;
+    return [
+      ...(botId ? [['bot', botId]] : []),
+      ...(item.kind === 'memory_use' ? (isMade({ kind: 'memory', id: item.id }) ? [] : [['memory', item.id]]) : botId && !isMade(item) ? [[item.kind, item.id]] : []),
+    ];
+  };
   const removedMemories = new Set(items.filter(item => item.kind === 'memory' && item.data && !isMade(item) && isRemoved('memory', item.id)).map(item => item.id));
-  const left = items.map((item, at) => ({ item, needs: needs(item, at) })).filter(({ item: { kind, id, data }, needs }) => {
+  const left = items.map((item, n) => ({ item, was: was[n], needs: needs(item, n) })).filter(({ item: { kind, id, data }, needs }) => {
     if (needs.some(need => isRemoved(...need))) return false;
     if (kind === 'memory_log') return !removedMemories.has(data?.id);
     return kind !== 'memory_use' || !(see(kind, id).data?.at >= data?.at);
   });
   return {
-    items: left.map(({ item }) => ({ ...item, base: see(item.kind, item.id).rev })),
+    items: mergeWrite(left.map(({ item }) => ({ ...item, base: see(item.kind, item.id).rev })), left.map(({ was }) => was), see),
     waits: left.some(({ needs }) => needs.some(need => !see(...need).data)),
   };
 }
@@ -120,6 +125,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   let key = saved?.key ?? firstKey, queue = saved?.queue ?? [], copy = saved?.copy ? unpacked(saved.copy) : emptyCopy();
   let pending = new Map();   // ためた分を重ねた見え方。鍵 → { kind, id, rev, data|null }
   let link = null, saveTimer = null;
+  let partial = null;        // 最初から読んでいて途中で切れた写し。{ key, copy }。追いつくまでは見せない
   const listeners = new Set();
 
   const seeCopy = (kind, id) => look(copy, kind, id);
@@ -187,14 +193,26 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     on.nudged.resolve();
   }
 
+  /** 置き場を最後まで読む。途中で切れた続きがあればそこから、無ければ start から。切れたら、読めた所までを残して投げる */
+  async function readAll(place, forKey, start, marks = []) {
+    const reading = partial?.key === forKey ? partial : { key: forKey, copy: start };
+    if (reading === partial) partial = null;
+    try {
+      await readInto(reading, { ...from, place, marks });
+    } catch (error) {
+      if (reading.copy !== copy) partial = reading;
+      throw error;
+    }
+    return reading.copy;
+  }
+
   async function pull(on) {
-    const marks = [], into = copy.epoch === null ? emptyCopy() : copy;
-    const first = !copy.seq;
+    const marks = [], first = !copy.seq;
     let next;
     try {
-      next = await readInto(into, { ...from, place: on.place, marks });
+      next = await readAll(on.place, key, copy.epoch === null ? emptyCopy() : copy, marks);
     } catch (error) {
-      if (into === copy) changed(marks);   // 切れる前に読めた所までは入っている
+      if (partial?.key !== key) changed(marks);   // 切れる前に読めた所までは入っている
       throw error;
     }
     if (next === copy) return changed(first && next.seq && !marks.length ? null : marks);
@@ -279,37 +297,38 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   const behind = items => queue.some(entry => entry.key === key && entry.items.some(a => items.some(b => keyOf(a) === keyOf(b))));
 
   /** 手元に残せたら成功 */
-  function hold(items, code, cause) {
+  function hold(items, was, code, cause) {
     if (!holdable(items)) throw Object.assign(new ItemError(code), { cause });
-    // 使った時刻は、どのホストが作っても同じ id なので、届いたかの目印にしない
-    const made = items.filter(({ kind, id, data }) => data && kind !== 'memory_use' && !see(kind, id).data).map(keyOf);
-    const bots = items.map(({ kind, id, data }) => (data ?? see(kind, id).data)?.botId);
-    setQueue([...queue, { key, items, made, bots }]);
+    setQueue([...queue, { key, items, was }]);
     notify(items.map(markOf));
     return {};
   }
 
   async function send(on, build) {
+    const seen = new Map();   // 最初に見た中身。食い違ってやり直す時に、その後にほかで変わった欄を見分ける
     for (let tries = 0; tries < WRITE_TRIES; tries++) {
       const wanted = build(mirror);
       if (!wanted.length) return { revs: [] };
       // 置き場を通った後と同じ形（undefined の欄が無い）にし、呼んだ側の物とも切り離す
       const items = parseWrite({ items: JSON.parse(JSON.stringify(wanted)) }, scope);
-      if (!on.online) return hold(items, 'OFFLINE');
-      if (closed() && items.some(({ kind }) => kind !== CLOSED)) return hold(items, 'CLOSED');
-      if (holdable(items) && behind(items)) return hold(items);
+      for (const item of items) if (!seen.has(keyOf(item))) seen.set(keyOf(item), see(item.kind, item.id).data);
+      const was = items.map(item => seen.get(keyOf(item)));
+      if (!on.online) return hold(items, was, 'OFFLINE');
+      if (closed() && items.some(({ kind }) => kind !== CLOSED)) return hold(items, was, 'CLOSED');
+      if (holdable(items) && behind(items)) return hold(items, was);
+      const sent = tries ? mergeWrite(items, was, see) : items;
       let result;
       try {
-        result = await on.place.write(scope, viewer, items);
+        result = await on.place.write(scope, viewer, sent);
       } catch (error) {
         if (REFUSED.has(error?.code)) throw error;
         // 届いたかは分からない。build をやり直さず同じ物をためれば、届いていても 1 回になる
         cutOff(on);
-        return hold(items, 'OFFLINE', error);
+        return hold(items, was, 'OFFLINE', error);
       }
       if (result.revs) {
         const marks = [];
-        items.forEach((item, n) => put(copy, { ...item, rev: result.revs[n] }, marks));
+        sent.forEach((item, n) => put(copy, { ...item, rev: result.revs[n] }, marks));
         changed(marks);
         return { revs: result.revs };
       }
@@ -349,6 +368,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
 
     /**
      * 書く。食い違ったら続きを読み、build をもう一度呼ぶ（何度呼ばれてもよい形にする）。書く物が無ければ空の配列を返す。
+     * 記憶と bot 全体の ToDo は、同じ欄をほかの端末が先に変えていれば、そちらが残る（merge.mjs）。実際に入った中身は get で読む。
      * 断りは ItemError。contract.mjs の ERRORS のほかに、OFFLINE（つながらない）・CLOSED（移行中）・CONFLICT（何度やり直しても食い違う）
      * @param {(mirror: object) => import('./contract.mjs').Write[]} build
      * @returns {Promise<{ revs?: number[] }>} revs は、手元にためた時は無い
@@ -382,7 +402,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
      * 元が移行中・移行済みなら、ためた分も持っていく。違えば、元のつなぎ先へ戻った時に送る
      */
     async switchTo(nextKey, place) {
-      const next = await readInto(emptyCopy(), { ...from, place, marks: [] });
+      const next = await readAll(place, nextKey, emptyCopy());
       const swap = () => {
         // 前にも使った置き場なら、そこで消えた物の番号が残っている。作った物は、そこから続ける
         const moved = (item) => { const at = look(next, item.kind, item.id); return { ...item, base: at.data ? 0 : at.rev }; };
@@ -391,6 +411,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
         key = nextKey;
         queue = carried;
         copy = next;
+        partial = null;
         overlay();
         relink(place);
       };

@@ -32,6 +32,7 @@ files:
   - relay/items/contract.mjs
   - relay/items/client.mjs
   - relay/items/mirror.mjs
+  - relay/items/merge.mjs
   - relay/items/sqlite.mjs
   - relay/rows/contract.mjs
   - relay/rows/http.mjs
