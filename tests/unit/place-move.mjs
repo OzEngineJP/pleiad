@@ -635,8 +635,8 @@ async function checkPages(t, space) {
 
 /** ToDo と変更履歴の id は決められないので、bot の id で比べる */
 const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' || kind === 'memory_log' ? `${kind}/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
-const OLD_PERSONAL = 'bot/b_owl bot_host/b_owl:h channel/c_dm channel/c_home channel/c_room heading/済み heading/進行中 memory/m_owl001 memory_log/b_owl memory_use/m_owl001 routine/r_own routine/r_plain todo/b_owl';
-const OLD_TEAM = 'bot/b_fox bot_host/b_fox:h channel/c_team channel/c_teamdm heading/組の見出し memory/m_fox001 memory_log/b_fox routine/r_team routine/r_teamplain todo/b_fox';
+const OLD_PERSONAL = 'bot/b_owl00001 bot_host/b_owl00001:h channel/c_dmowl001 channel/c_home0001 channel/c_room0001 heading/済み heading/進行中 memory/m_owl00001 memory_log/b_owl00001 memory_use/m_owl00001 routine/r_own00001 routine/r_plain001 todo/b_owl00001';
+const OLD_TEAM = 'bot/b_fox00001 bot_host/b_fox00001:h channel/c_team0001 channel/c_teamdm01 heading/組の見出し memory/m_fox00001 memory_log/b_fox00001 routine/r_team0001 routine/r_teampl01 todo/b_fox00001';
 
 async function checkFirstRun(t, { space, hostIn, world }) {
   const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;

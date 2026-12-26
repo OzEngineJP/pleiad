@@ -210,9 +210,11 @@ import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.m
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
+import { adoptHome } from './place/kinds/channel.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
 import { createBotTodos } from './place/kinds/todo.mjs';
 import { firstRun, needsFirstRun } from './place/first-run.mjs';
+import { createPlaceHost, openAllPages } from './place/host.mjs';
 import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
 import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
@@ -337,8 +339,10 @@ const rowPlace = ({ workspaceId = null, uid = null, visible } = {}) => createHos
 const hostPlace = rowPlace();
 /** つながっている画面が、このホストに直接聞く行（core/ops/rows.mjs） */
 const rowViews = createRowViews({ hostId: () => ownHostIdNow(), open: who => (who.workspaceId === null && !who.uid ? hostPlace : rowPlace(who)) });
-const itemViews = createItemViews({ open: workspaceId => places.targetOf(workspaceId) === PC
-  ? { place: places.placeOf(PC), scope: scopeOf(workspaceId), viewer } : null });
+const itemViews = createItemViews({ open(workspaceId) {
+  const target = places.targetOf(workspaceId);
+  return target.startsWith(PC) ? { place: places.placeOf(target), scope: scopeOf(workspaceId), viewer } : null;
+} });
 function touchRows() { hostPlace.touch(); rowViews.touch(); }
 function touchThreadRows(channelId) { hostPlace.touchThreads(channelId); rowViews.touchThreads(channelId); }
 /** 一覧の行が変わりうる出来事 */
@@ -732,7 +736,6 @@ import { loadPageSecrets, movedPageUrl } from './isolated-origins.mjs';
 import { createPageWatch } from './page-watch.mjs';
 import { PAGES_PATH, mainCookieOk, pageRequestOk, pagesCookie } from './page-auth.mjs';
 import { makeWorkspaceDataHttp, WORKSPACE_DATA_PATH } from './workspace-data/http.mjs';
-import { openWorkspaceStore } from './workspace-data/index.mjs';
 import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
@@ -1141,9 +1144,9 @@ const voiceHost = createVoiceHost({
   // Plus で書いたファイル・owner の無いファイルは消さない（Plus のゴミ箱は読めない。Plus へ出ていく ref は pinVoicesForPlus が pin する）
   voicesReferenced: async () => {
     if (!localPages) return null;
-    const local = localPages();
-    try { return voicesReferenceCheckOf(local, (line, fields) => console.log(`  ${line} ${JSON.stringify(fields)}`)); }
-    finally { local.close(); }
+    const stores = openAllPages(store.dataDir);
+    try { return voicesReferenceCheckOf(stores, (line, fields) => console.log(`  ${line} ${JSON.stringify(fields)}`)); }
+    finally { for (const pages of stores) pages.close(); }
   },
 });
 const mcpOAuth = createMcpOAuth({ secrets: mcpSecrets, lockDir: path.join(store.dataDir, 'mcp-locks'),
@@ -1379,7 +1382,7 @@ const taskLinks = createTaskLinkHandler({
     : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
 });
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
-  providePlace: (target, place) => places.provide(target, place),
+  providePlace: (target, place) => (placeHost ? placeHost.provideServer(target, place) : places.provide(target, place)),
   taskLink: taskLinks.handle,
   // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
   actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
@@ -1504,6 +1507,32 @@ if (needsFirstRun(store.dataDir)) {
   if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
 }
 const places = await openPlaces({ dataDir: store.dataDir, onError: code => console.error(`  place: ${code}`) });
+// 個人のデータの保存先（Plus・自分のサーバー・この PC）。組織のクラウドは 1 人の物ではないので持たない
+const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
+  dataDir: store.dataDir, hostId: () => placeHostId, places, openStore, session: plusSession, apiBase: plusConfig.apiBase, appVersion: APP_VERSION,
+  rows: hostPlace, serverPages: () => remote.ownPages(), personalTenant: cloudPersonalTenant,
+  cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
+  confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
+  pinVoices: value => { voiceHost.pinVoicesIn(value); },
+  hostName: id => (id === placeHostId ? remote.hostInfo()?.hostName ?? os.hostname() : plusHostsCache?.hosts.find(host => host.hostId === id)?.name ?? ''),
+  onMoved: movedPlace, onChange: () => emitGlobal({ type: 'placeChanged', sessionId: null }),
+  onError: code => console.error(`  place: ${code}`),
+});
+/** 保存先を移って id が替わった物（元 → 今）に、このホストのスレッド・予約・待っているカード・通話のページを付け替える。何度呼ばれてもよい */
+async function movedPlace({ channels, pages }) {
+  const moved = Object.entries(channels).filter(([from, to]) => from !== to);
+  for (const [from, to] of moved) {
+    await botHost.adoptChannel(from, to, () => store.rewriteSessions(() => adoptHome(store.dataDir, { from, to })));
+    await schedule.rewrite(row => (row.channelId === from ? { ...row, channelId: to } : row));
+    for (const { payload } of runtime.waiting.values()) if (payload.thread?.channelId === from) payload.thread = { ...payload.thread, channelId: to };
+  }
+  if (moved.length) {
+    touchThreadRows(null);
+    await refreshSessionView();
+    waitingChanged();
+  }
+  if (callPages && Object.keys(pages).length) await callPages.adoptPages(pages);
+}
 bootStage('place');
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
@@ -1687,7 +1716,7 @@ const plusHost = createPlusHost({
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
-  onWorkspacesChanged: current => sharedTurns.syncShared(current),
+  onWorkspacesChanged: current => { sharedTurns.syncShared(current); placeHost?.teamsChanged(); },
   capabilities: () => (sharedHostOn() ? SHARED_HOST_CAPABILITIES_ON : {}),
   // 登録中・登録済みの状態変化は中継リンクの条件へ反映する。ここから再登録を始めると onHostState と循環する。
   onHostState: s => { remote.setPlusHostState(s); syncPlusLink({ registerHost: false }); },
@@ -4154,7 +4183,8 @@ watchMcpContacts();
 const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH, WORKSPACE_DATA_PATH];
 // ページ・データベースの画面の呼び出しは、このホストの Plus ログインで Plus へ中継する（core/plus/workspace-pages.mjs）。
 // place: 'pc' を付けた呼び出しは、この PC に置くページ（個人のワークスペースのこの PC の分）へ。クラウドのホストには PC が無い
-const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspaceStore(store.dataDir);
+const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => placeHost.openPages();
+const ownPages = () => placeHost?.ownPages() ?? null;
 // Plus へ送る操作の入力に、この PC のノートテイカーの声の特徴の ref があれば、送る前に pin する（整理が消さない。core/voice/notes-voices.mjs）。
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
 // 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
@@ -4264,7 +4294,7 @@ async function desktopWorkspaceId({ wait = false } = {}) {
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  local: Boolean(localPages), ownPages: remote.ownPages,
+  local: localPages ?? undefined, ownPages,
   backend: workspacePagesBackend,
 });
 const browserConnections = new WeakMap();
@@ -5386,7 +5416,7 @@ function sendTo(frame, waiting, { replay = false } = {}) {
     if (browserConnections.has(ws)) {
       if (event?.sessionId) {
         if (wanted(ws, event)) scoped.push(ws);
-      } else if (!waiting && (isBrowserRemote(ws) ||
+      } else if (!waiting && ((isBrowserRemote(ws) && !(event?.type === 'placeChanged' && isNonOwnerScope(browserConnections.get(ws)))) ||
           (event?.type === 'notificationsChanged' && isNonOwnerScope(browserConnections.get(ws))))) {
         sent = true;
         // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは、その人宛ての数にして送る（持ち主の PC の通知を数で漏らさない。第 2 段 B1-5）。
@@ -5661,6 +5691,7 @@ function prefsSaved(prefs, { quiet = false } = {}) {
   void pageRequests?.env({ lang: locale.lang });
   // デスクトップ版の main（ダイアログ・通知・更新のエラー文）にも知らせる（desktop/main.cjs）
   mainPort.postMessage({ type: "locale", locale: locale.lang });
+  placeHost?.noticed(prefs.rowsNoticeShown ?? []);
   // quiet は起動時の移行など、利用者の操作でない保存（画面へ流さない）
   if (!quiet) {
     emitGlobal({ type: "prefs", sessionId: null, prefs, locale });
@@ -8060,8 +8091,8 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, ownPages: remote.ownPages,
-  placeStatus: () => opsDeps().place.status(), onPlusWrite: pinVoicesForPlus,
+  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, ownPages,
+  placeStatus: () => ({ current: placeHost?.data.current }), onPlusWrite: pinVoicesForPlus,
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
@@ -10098,6 +10129,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // メンバーの画面の今の証の札（投稿・リアクションの時点の証を、起きる bot のターンに結び付ける。B1-3）
     actorProofRef: actor?.actorProofRef ?? null,
     ownerUid: hostOwnerUid,
+    // 個人のデータの保存先（core/ops/place.mjs）
+    place: placeHost?.data ?? null,
     // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストが効いているか（同意した PC・クラウド）と、組織の名簿（{ uid, role, name }[]。読めなければ null）
     sharedHost: sharedHostOn(),
     directory: ws => cardRoster.list(ws),
@@ -17222,6 +17255,8 @@ function shutdownServer({ stopHeld = false } = {}) {
     htmlKeys.close();
     pageWatch.close();
     await mainLink?.close?.().catch(error => console.error('main link shutdown failed:', error?.code ?? error?.message ?? error));
+    // つながらない保存先を待ち続けない。途中の移行は、次の起動が片付ける
+    if (placeHost) await Promise.race([placeHost.close(), new Promise(resolve => setTimeout(resolve, 3000))]).catch(error => console.error('  place: could not close:', error?.code ?? error?.name));
     // bot の DB（別のファイル）とデータ置き場の DB の接続を閉じてから、ロックを放す（次のサーバーが取ってすぐ開く）
     await botHost?.close?.();
     // 内部呼出しの journal（memory_state）の書き込みを待って離す。既存の hooks.internal の注入ターンとは別の経路
@@ -17296,6 +17331,7 @@ async function announce() {
   void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
+  void placeHost?.start({ signIn: plusBoot, noticed: (await store.getPrefs()).rowsNoticeShown ?? [] }).catch(error => console.error('  place:', error?.code ?? error?.name));
   remote.start().catch(() => {});
   taskLinks.start();
   // 更新のあとの最初の起動で、既存のアカウントの専用フォルダを準備する（共有へのリンク・退避。作れなければ理由を画面に出す。前の版のトークンも消す）。

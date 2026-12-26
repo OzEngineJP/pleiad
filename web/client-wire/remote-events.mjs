@@ -37,6 +37,7 @@ const POLICY_GROUPS = {
     'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
     'botEnablementChanged',
     'rowsChanged',   // 一覧の行の合図は、読み元が口のフレームを直接読む（web/rows/sources.mjs）
+    'placeChanged',   // ほかの PC の保存先は、読み元が口のフレームを直接読む（web/ui/data-location/peers.ts）
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）
     'memoryChanged', 'brainChanged', 'todoListChanged', 'worktreesChanged', 'statusIcon',
   ],

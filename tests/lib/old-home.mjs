@@ -15,26 +15,26 @@ export async function oldHome(dir) {
   const routine = { name: '朝', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: 'full', approvalTimeoutMin: 5, notify: 'all', paused: false, createdBy: by, createdAt: 1 };
   json('data-schema.json', { schema: PLACE_SCHEMA - 1 });
   json('channels/index.json', { version: 1, channels: [
-    { ...room, id: 'c_home', name: 'home', home: true }, { ...room, id: 'c_room', name: '部屋', members: ['b_owl'], cwd: '/work' },
-    { ...room, id: 'c_dm', kind: 'dm', name: 'Owl', botId: 'b_owl', members: ['b_owl'] },
-    { ...room, id: 'c_team', name: '組の部屋', workspaceId: 'w' }, { ...room, id: 'c_teamdm', kind: 'dm', name: 'Fox', botId: 'b_fox', members: ['b_fox'] },
+    { ...room, id: 'c_home0001', name: 'home', home: true }, { ...room, id: 'c_room0001', name: '部屋', members: ['b_owl00001'], cwd: '/work' },
+    { ...room, id: 'c_dmowl001', kind: 'dm', name: 'Owl', botId: 'b_owl00001', members: ['b_owl00001'] },
+    { ...room, id: 'c_team0001', name: '組の部屋', workspaceId: 'w' }, { ...room, id: 'c_teamdm01', kind: 'dm', name: 'Fox', botId: 'b_fox00001', members: ['b_fox00001'] },
   ] });
-  json('channels/thread-statuses.json', { version: 1, threadStatuses: { c_room: [{ id: 's1', name: 'レビュー' }] } });
-  const memory = id => ({ id: `m_${id.slice(2)}001`, text: `${id} の覚え`, at: 5, updatedAt: 5, by });
+  json('channels/thread-statuses.json', { version: 1, threadStatuses: { c_room0001: [{ id: 's1', name: 'レビュー' }] } });
+  const memory = id => ({ id: `m_${id.slice(2)}`, text: `${id} の覚え`, at: 5, updatedAt: 5, by });
   await writeOldMemory(dir, {
-    bots: [{ ...bot, id: 'b_owl', name: 'Owl' }, { ...bot, id: 'b_fox', name: 'Fox' }, { ...bot, id: 'b_plain', name: 'Agent', plain: true }],
-    layers: Object.fromEntries(['b_owl', 'b_fox', 'b_gone'].map(id => [id, [memory(id)]])), uses: { m_owl001: 7 },
-    records: ['b_owl', 'b_fox', 'b_gone'].map((layer, n) => ({ rev: n + 1, at: 5, op: 'add', layer, id: `m_${layer.slice(2)}001`, text: `${layer} の覚え`, by })),
+    bots: [{ ...bot, id: 'b_owl00001', name: 'Owl' }, { ...bot, id: 'b_fox00001', name: 'Fox' }, { ...bot, id: 'b_plain001', name: 'Agent', plain: true }],
+    layers: Object.fromEntries(['b_owl00001', 'b_fox00001', 'b_gone0001'].map(id => [id, [memory(id)]])), uses: { m_owl00001: 7 },
+    records: ['b_owl00001', 'b_fox00001', 'b_gone0001'].map((layer, n) => ({ rev: n + 1, at: 5, op: 'add', layer, id: `m_${layer.slice(2)}`, text: `${layer} の覚え`, by })),
   });
-  json('bots.workspaces.json', { version: 1, bots: { b_fox: 'w' } });
+  json('bots.workspaces.json', { version: 1, bots: { b_fox00001: 'w' } });
   json('statuses.json', { 進行中: { icon: '' }, 済み: {} });
   json('statuses.workspaces.json', { version: 2, workspaces: { w: { 組の見出し: {} }, v: { 別の組: {} } } });
   json('routines.json', { version: 1, routines: [
-    { ...routine, id: 'r_own', botId: 'b_owl', channelId: 'c_room' }, { ...routine, id: 'r_plain', botId: 'b_plain', channelId: 'c_room' },
-    { ...routine, id: 'r_team', botId: 'b_fox', channelId: 'c_team' }, { ...routine, id: 'r_teamplain', botId: 'b_plain', channelId: 'c_team' },
+    { ...routine, id: 'r_own00001', botId: 'b_owl00001', channelId: 'c_room0001' }, { ...routine, id: 'r_plain001', botId: 'b_plain001', channelId: 'c_room0001' },
+    { ...routine, id: 'r_team0001', botId: 'b_fox00001', channelId: 'c_team0001' }, { ...routine, id: 'r_teampl01', botId: 'b_plain001', channelId: 'c_team0001' },
   ] });
   const todos = createTodos({ dataDir: dir });
-  for (const id of ['b_owl', 'b_fox', 'b_gone']) todos.add({ kind: 'bot', id }, { entries: [{ id: `t_${id}`, title: id }], by });
+  for (const id of ['b_owl00001', 'b_fox00001', 'b_gone0001']) todos.add({ kind: 'bot', id }, { entries: [{ id: `t_${id}`, title: id }], by });
   todos.close?.();
   return dir;
 }

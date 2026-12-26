@@ -251,10 +251,11 @@ export function createRemoteHost({
     ownStorage = null;
     if (previous) providePlace?.(previous.name, null);
     if (!connected) return;
-    const name = 'server:' + cfg.relayUrl;
+    // 端末は、ペアリングで受け取った形（pairingPayload）で同じ名前を作る。環境変数の URL はそろっていないことがある
+    const { relayUrl } = cfg, name = 'server:' + normalizeRelayUrl(relayUrl);
     const { url, headers } = links.own.provider;
     const check = () => {
-      if (ownStorage !== current || name !== 'server:' + cfg.relayUrl) throw new Error('Relay disconnected');
+      if (ownStorage !== current || relayUrl !== cfg.relayUrl) throw new Error('Relay disconnected');
     };
     const current = { name, pages: createPagesClient({ url, headers: () => { check(); return headers(); } }) };
     ownStorage = current;
