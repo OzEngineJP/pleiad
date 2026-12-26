@@ -5,7 +5,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createMemoryIndex, queryTerms, relatedTerms, rankSearch } from '../../core/memory/index.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
+import { createMemoryStore } from '../../core/memory/store.mjs';
 import { memoryPlaces } from '../lib/memory-places.mjs';
+import { memoryPlace } from '../lib/test-places.mjs';
+import { until } from '../lib/computer-harness.mjs';
 
 export const name = 'memory-index';
 export const title = '記憶の索引: FTS5 と走査が同じ結果・node:sqlite が無くても検索できる・壊れた索引の作り直し';
