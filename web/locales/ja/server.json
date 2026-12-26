@@ -1673,6 +1673,7 @@
     "unreachable": "サーバーへの接続に失敗しました",
     "unavailable": "Pleiad Plus は今は使えません",
     "notSignedIn": "ログインしていません",
+    "personalReadOnly": "契約が終了したため、送信は止まっています。",
     "signedOut": "ログインしていません"
   }
 ,

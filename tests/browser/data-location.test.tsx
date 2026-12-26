@@ -147,6 +147,18 @@ test('× は端末ごとに記憶する', async () => {
 });
 
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
+test.each([state({ workspace: 'team', current: { kind: 'plus' } }), state({ current: { kind: 'this-pc' } }), state({ current: { kind: 'server' } })])(
+  '契約終了後も $workspace の $current.kind には送れる', async initial => {
+    const app = await fromHost(initial, { ...paid, account: { personalAccess: { mode: 'read_only' } } });
+    expect(app.sendNotice).toHaveBeenLastCalledWith(null);
+  });
+test.each(['pc', 'phone', 'browser'] as const)('%s は契約終了後30日の間だけ個人の Plus の送信を止める', async device => {
+  const grace = { ...paid, account: { status: 'free', personalAccess: { mode: 'read_only', readOnlyUntil: '2027-01-22' } } };
+  const app = await fromHost(state({ device, current: { kind: 'plus' } }), grace);
+  expect(app.sendNotice).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'placeGrace', title: expect.stringContaining('1月22日') }));
+  await app.setAccount(paid);
+  expect(app.sendNotice).toHaveBeenLastCalledWith(null);
+});
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers'], otherRows?: Inputs['otherRows']) {
   let changed = () => {};
   let saved = initial;
@@ -154,18 +166,20 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     if (op === 'place.decline') saved = state({ current: { kind: 'plus' }, left: [left('local', 'this-pc')] });
     return saved;
   });
+  const sendNotice = vi.fn();
   const source = createLocationSource({
-    invoke, team: () => '', device: initial.device, peers, otherRows,
+    invoke, team: () => initial.workspace === 'team' ? 'Team' : '', device: initial.device, peers, otherRows, sendNotice,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),
   });
+  if (initial.device === 'browser') source.browser(status!, null, null);
   await source.refresh();
   if (peers && !initial.split) expect(peers.list).not.toHaveBeenCalled();
   const { location } = source;
   render(<><DataLocationSettings location={location} /><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
-  return { location, invoke, refresh: source.refresh,
-    setAccount: (next: typeof status) => act(async () => { status = next; changed(); }),
+  return { location, invoke, refresh: source.refresh, sendNotice,
+    setAccount: (next: typeof status) => act(async () => { status = next; changed(); if (initial.device === 'browser') source.browser(next!, null, null); }),
     snapshot: () => location.getSnapshot().state!,
   };
 }

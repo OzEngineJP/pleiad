@@ -40,6 +40,7 @@ export function createChildComposer(ports) {
     slot: ports.$('workComposerSlot'),
     mountContextMeterMenu: ports.mountContextMeterMenu,
     mountCommentTray: ports.mountCommentTray,
+    mountSendNotice: ports.mountSendNotice,
     previewComments: ports.previewComments,
     slashSkills: ports.conversationRequests.slashSkills,
     editQueued: (id, messageId) => ports.conversationRequests.messageAction(id, messageId, 'cancel'),

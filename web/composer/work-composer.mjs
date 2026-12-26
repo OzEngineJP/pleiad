@@ -62,6 +62,7 @@ export function createWorkComposer(h) {
   form.classList.add('wk-composer');
   form.noValidate = true;
   const els = composerEls(PREFIX, form);
+  const unmountNotice = h.mountSendNotice?.(els.connNoteHost);
   // まだ文書に付いていない（付ける前）ので、hide は動かさずにその場で隠すだけ
   for (const part of UNUSED) if (els[part]) hide(els[part]);
   hide(form);
@@ -322,6 +323,7 @@ export function createWorkComposer(h) {
     return rest;
   };
   const scheduleActions = {
+    get sendBlocked() { return h.connStatus?.sendBlocked; },
     now: async (entry) => { await h.outbox.sendScheduledNow(entry.id); },
     cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id); },
     edit: async (entry) => {
@@ -383,7 +385,7 @@ export function createWorkComposer(h) {
    */
   async function submit({ at = null, retry = false } = {}) {
     const id = childId;
-    if (!id || h.connStatus?.loginRequired || h.submitting.has(id)) return;
+    if (!id || h.connStatus?.sendBlocked || h.submitting.has(id)) return;
     if (!retry) {
       if (c.wait.held) { c.wait.point(); return; }
       const blocked = att.blockReason();
@@ -509,7 +511,7 @@ export function createWorkComposer(h) {
   /** 送信ボタンなどを今に合わせる */
   function sync() {
     if (!childId) return;
-    els.send.disabled = h.connStatus?.loginRequired || h.submitting.has(childId) || c.wait.blocksSend() || Boolean(att.blockReason());
+    els.send.disabled = h.connStatus?.sendBlocked || h.submitting.has(childId) || c.wait.blocksSend() || Boolean(att.blockReason());
     els.sendMore.disabled = els.send.disabled || !(input.value.trim() || att.items.length || notesOf(childId).length);
     h.onSync?.(els, childId);
   }
@@ -606,7 +608,7 @@ export function createWorkComposer(h) {
         els.resume.title = label;
         els.resume.setAttribute('aria-label', label);
       }
-      els.resume.disabled = Boolean(r.disabled);
+      els.resume.disabled = Boolean(r.disabled || h.connStatus?.sendBlocked);
       // 薄れる間は中身を残し、隠れてから空にする（出し直されていたら空にしない）
       if (r.note) {
         if (els.resumeNote.textContent !== r.note) els.resumeNote.textContent = r.note;
@@ -648,6 +650,7 @@ export function createWorkComposer(h) {
       commentTray?.sync();
       commentTray?.destroy?.();
       unwatchComments?.();
+      unmountNotice?.();
       clearTimeout(noteTimer);
       document.removeEventListener('pointerdown', outsideMeter);
       document.removeEventListener('focusin', outsideMeter);

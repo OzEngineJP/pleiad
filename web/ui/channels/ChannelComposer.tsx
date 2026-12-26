@@ -504,12 +504,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const mountResendBand = ((note: HTMLElement, row: HTMLElement, actions: WakeActions) =>
     (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
-  const expired = () => connection?.store.getState().connectionNotice.id === 'placeExpired';
+  const sendBlocked = () => Boolean(connection?.store.getState().connectionNotice.sendBlocked);
   const edit = c.useEdit({
     mountBand: mountResendBand,
     kind: 'reply', texts: { running: t('channels:thread.resend.running'), editorLabel: labels ? t(labels.input) : undefined }, announce: (text: string) => announce(text),
     host: {
-      blocked: expired,
+      blocked: sendBlocked,
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
       write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
       send: (ctx: Loose) => editHost.send(ctx), branch: (ctx: Loose) => editHost.branch(ctx),
@@ -566,6 +566,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     ? host.invokeOn(entry.hostId, op, { id: entry.id })
     : host.invoke(op, { id: entry.id });
   const scheduleActions = {
+    get sendBlocked() { return sendBlocked(); },
     now: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.sendScheduledNow'); },
     cancel: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.cancelSchedule'); },
     edit: async (entry: Loose) => {
@@ -593,7 +594,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const sendTitle = els.send.title;
   function syncSend() {
     const reason = blocked();
-    els.send.disabled = expired() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
+    els.send.disabled = sendBlocked() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
     els.send.title = reason ?? sendTitle;
   }
 
@@ -706,8 +707,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     return answerTo ? { ...body, answerTo } : body;
   }
   async function submit({ at = null }: { at?: number | null } = {}) {
+    if (sendBlocked()) return;
     if (edit.active) return edit.send();
-    if (expired() || busy() || disabled || pendingWake) return;
+    if (busy() || disabled || pendingWake) return;
     if (c.shell?.active) return runShell();
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
@@ -886,7 +888,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncSend();
   }
   const unsubscribe = connection?.store.subscribe((next, prev) => {
-    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); }
+    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); paintSchedules(); }
   });
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);

@@ -26,6 +26,20 @@ export function nameInText(place: Place) {
 }
 export const dayText = (day: string | null) => day ? fmt.dateTime(day, { month: 'long', day: 'numeric' }) : '';
 
+/** 隅と入力欄で同じ期限・移行先と再開の操作を案内する。 */
+export function graceNotice({ account, device, pc }: DataLocationState, location: DataLocation) {
+  const browser = device === 'browser';
+  return {
+    id: 'placeGrace', title: account.paymentFailed ? t('dataLocation.notice.paymentFailed')
+      : account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
+    text: '', action: 'move', actionLabel: browser ? t('plusEntrance.export') : t('dataLocation.notice.move'),
+    run: () => browser ? location.actions.openLink('export') : location.show({ type: 'choose', choice: pc ? 'pc' : 'server', go: false }),
+    secondary: account.paymentFailed
+      ? { label: t('dataLocation.action.updatePayment'), run: () => location.actions.openLink('billing') }
+      : { label: t('dataLocation.action.resume'), run: () => location.actions.openLink('resume') },
+  };
+}
+
 export function sizeText({ sessions, pages }: Contents) {
   const values = { sessions: fmt.number(sessions), pages: fmt.number(pages) };
   return pages ? t('dataLocation.contents.size', values) : t('dataLocation.contents.sizeSessions', values);

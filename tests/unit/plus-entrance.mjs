@@ -299,6 +299,14 @@ export default async function (t) {
   const loaded = await make().loadSession({ quiet: true });
   assert.equal(loaded.tenant.id, tenant);
   assert.equal(loaded.account.csrf, 'x');
+  const browser = make();
+  const account = { ...loaded.account, accountId: 'one', personalAccess: { mode: 'read_only' } };
+  reply = () => json(200, account);
+  const original = await browser.loadSession({ quiet: true });
+  reply = () => json(200, { ...account, accountId: 'two', personalAccess: { mode: 'active' } });
+  t.ok('別の人の契約では再開しない', !await browser.refreshPersonalAccess() && original.account.personalAccess.mode === 'read_only');
+  reply = () => json(200, { ...account, personalAccess: null });
+  t.ok('契約の再開は開き直さず接続にも反映する', await browser.refreshPersonalAccess() && !original.account.personalAccess);
   const sessionInit = sent.filter(request => request.path === '/session').at(-1).init;
   assert.equal('X-Pleiad-Personal-Access' in (sessionInit.headers ?? {}), false);
   t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えず、/session に互換の印を付けない', true);

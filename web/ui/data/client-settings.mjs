@@ -13,7 +13,7 @@ import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountDataLocation } from '../../generated/react.mjs';
-import { personalAccess } from '../../plus-personal-access.mjs';
+import { personalAccess, setPersonalAccess } from '../../plus-personal-access.mjs';
 import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { billingContracts, managementLink, plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
@@ -292,6 +292,7 @@ export function createClientSettings(dependencies) {
     mountPlusApproval(plusSettings);
     if (plusBrowser) {
       dataLocation = mountDataLocation($('dataLocationHost'), {
+        sendNotice: dependencies.connStatus.setSendNotice,
         device: 'browser', team: currentWorkspaceName, plus: plusSettings, remote: remoteSettings,
         report: error => notify(error.message),
         openLink(link) {
@@ -299,7 +300,7 @@ export function createClientSettings(dependencies) {
           if (!access) return;
           if (link === 'export') return location.assign(access.download);
           const path = link === 'billing' || access.unpaid ? '/billing/manage' : '/billing/plans';
-          location.assign(new URL(path, access.accountUrl).href);
+          openExternalLink(new URL(path, access.accountUrl).href);
         },
         async openPc(hostId) {
           await frame.navigate({ area: 'chats', path: [] });
@@ -308,6 +309,7 @@ export function createClientSettings(dependencies) {
       });
     } else {
       dataLocation = mountDataLocation($('dataLocationHost'), {
+        sendNotice: dependencies.connStatus.setSendNotice,
         otherRows: dependencies.otherRows, invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
           list: () => requestHost('workspaceHosts', {}),
@@ -332,12 +334,6 @@ export function createClientSettings(dependencies) {
           settingsConnection.openSettings('workspace');
         },
       }, $('onboardingPlace'));
-      const { location: place } = dataLocation;
-      place.subscribe(() => {
-        const state = place.getSnapshot().state;
-        const stopped = state?.workspace === 'personal' && state.current.kind === 'plus' && state.account.login === 'expired';
-        dependencies.connStatus.setLoginRequired(stopped ? () => place.actions.login({ ask: false }) : null);
-      });
       onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });
     }
     return { remoteSettings, plusSettings };
@@ -350,6 +346,24 @@ export function createClientSettings(dependencies) {
     const status = { signedIn: true, uid, account: { status: 'plus', personalAccess: tenant?.own ? account.personalAccess : undefined } };
     dataLocation.browser(status, null, null);
     if (!tenant?.own || !plusHost) return;
+    if (account.personalAccess?.mode === 'read_only') {
+      let checking = false;
+      async function checkRenewal() {
+        if (checking) return;
+        checking = true;
+        try {
+          if (!await plusBrowser.refreshPersonalAccess()) return;
+          window.removeEventListener('focus', checkRenewal);
+          setPersonalAccess({ account, tenant });
+          status.account.personalAccess = account.personalAccess;
+          dataLocation.browser(status, null, null);
+          await plusHost.retry();
+        } catch {
+          // オフラインなら次に戻った時に再確認する。
+        } finally { checking = false; }
+      }
+      window.addEventListener('focus', checkRenewal);
+    }
     let detach, generation = 0;
     function check({ hosts, accountId, tenant: active }) {
       const ticket = ++generation;

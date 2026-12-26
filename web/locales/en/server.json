@@ -1682,6 +1682,7 @@
     "unreachable": "Couldn't reach the server",
     "unavailable": "Pleiad Plus is not available",
     "notSignedIn": "Not signed in",
+    "personalReadOnly": "Sending is paused because your plan ended.",
     "signedOut": "Not signed in"
   }
 ,

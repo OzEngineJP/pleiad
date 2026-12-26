@@ -9,6 +9,12 @@ export function personalPlan(account) {
   return status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none';
 }
 
+/** 人が画面から個人の保存先へ送れない理由。チームや PC・自分のサーバーには掛けない。 */
+export function personalWriteBlock(kind, expired, plan) {
+  if (kind !== 'plus') return null;
+  return expired ? 'placeExpired' : plan === 'grace' ? 'placeGrace' : null;
+}
+
 /** 表示名の長さの上限（Plus の PATCH /session/profile と同じ 1〜40 文字。サロゲートペアは 1 文字と数える） */
 export const DISPLAY_NAME_MAX = 40;
 

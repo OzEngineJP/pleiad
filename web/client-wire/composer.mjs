@@ -1,7 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 入力欄・送信・メッセージの編集・声・シェル・添付の部品を、共有の口（composerPorts）つきで作る。
 // 元の client.mjs（分ける前）の L98–349 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { notify } from '../file-actions.mjs';
-import { connectSummaryPicker, mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace, mountCommentTray, previewComments } from '../generated/react.mjs';
+import { mountConnectionNotice, connectSummaryPicker, mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace, mountCommentTray, previewComments } from '../generated/react.mjs';
 import { createChatOutbox } from '../outbox.mjs';
 import { createMainComposer } from '../composer/main-composer.mjs';
 import { createMessageEditing } from '../composer/message-editing.mjs';
@@ -86,6 +86,7 @@ export function wireComposer() {
     get mountAgentCard() { return mountAgentCard; },
     get mountWorkspacePlace() { return mountWorkspacePlace; },
     get mountCommentTray() { return mountCommentTray; },
+    mountSendNotice: noteHost => mountConnectionNotice({ store: app.uiStore, noteHost, act: app.connStatus.hostAction, recheck() {}, leave() {} }),
     get previewComments() { return previewComments; },
     get commentTray() { return app.commentTray; },
     get hostConnections() { return app.hostConnections; },

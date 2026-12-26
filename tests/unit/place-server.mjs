@@ -497,6 +497,40 @@ async function checkMoves(t, root) {
     const routine = await host.invoke('routines.create', { name: 'night', prompt: 'echo:night', paused: true,
       botId: bot.id, channelId: room.id, trigger: { kind: 'cron', expr: '* * * * *' } });
     await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    const grace = { ...PLUS_ACCOUNT, personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-22' } };
+    const changePlan = async account => {
+      plus.state.accounts[ANA] = account;
+      await host.cmd('plusBillingRefresh');
+    };
+    const chat = await host.cmd('newSession', { backend: 'fake', cwd: dataDir });
+    const send = () => host.cmd('sendMessage', { sessionId: chat.sessionId, messageId: randomUUID(), prompt: 'echo:person' });
+    const planned = await host.invoke('sessions.scheduleSend', { sessionId: chat.sessionId, prompt: 'echo:later', at: Date.now() + 600000 });
+    await changePlan(grace);
+    const blocked = await send().then(() => null, e => e.message);
+    t.ok('契約終了後の30日間は人の送信を断る', Boolean(blocked), String(blocked));
+    for (const [op, args] of [
+      ['channels.post', { channelId: 'home', text: 'person' }],
+      ['channels.post', { channelId: 'c_dmowl001', text: 'person' }],
+      ['channels.edit', { channelId: 'c_home0001', postId: said.id, text: 'edit' }],
+      ['channels.schedulePost', { channelId: room.id, clientId: randomUUID(), text: 'person', at: Date.now() + 600000 }],
+      ['sessions.scheduleSend', { sessionId: chat.sessionId, prompt: 'person', at: Date.now() + 600000 }],
+      ['sessions.resume', { sessionId: chat.sessionId }],
+      ['sessions.sendScheduledNow', { id: planned.id }],
+    ]) {
+      const error = await host.invoke(op, args).then(() => null, e => e.message);
+      t.ok('読むだけの間は画面から断る ' + op, blocked && error === blocked, String(error));
+    }
+    await changePlan(PLUS_ACCOUNT);
+    await host.invoke('sessions.cancelSchedule', { id: planned.id });
+    t.ok('契約を再開すると開き直さず送れる', Boolean(await send()));
+    for (const to of ['this-pc', 'server']) {
+      await changePlan(grace);
+      const moved = await host.move({ kind: 'move', from: 'current', to });
+      t.ok('読むだけの間も移行できる ' + to, moved?.status === 'done' && (await host.status()).current.kind === to, JSON.stringify(moved));
+      t.ok('契約を再開せず移行後すぐ送れる ' + to, Boolean(await send()));
+      await changePlan(PLUS_ACCOUNT);
+      await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    }
     const beforeExpiry = await used(host);
     // 期限切れは、ログアウトではない
     plus.state.refreshError = 'TOKEN_EXPIRED';

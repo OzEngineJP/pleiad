@@ -119,7 +119,7 @@ async function screen(t) {
     await feed.show({ kind: 'channel', id: 'c1' });
     await wait(0);
     composer.edit.begin({ id: 'A', time: '10:02', tail: { save: true } }, { text: '修正', attached: [] });
-    store.setState({ connectionNotice: { id: 'placeExpired', kind: 'hidden' } });
+    store.setState({ connectionNotice: { id: 'placeExpired', sendBlocked: true, kind: 'hidden' } });
     await composer.edit.send();
     t.ok('ログイン期限切れの間は編集を保存できない', edits === 0 && composer.edit.active);
     store.setState({ connectionNotice: { kind: 'hidden' } });

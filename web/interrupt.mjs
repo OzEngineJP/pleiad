@@ -318,7 +318,7 @@ export function createClientInterrupt(dependencies) {
       button.setAttribute('aria-label', label);
     }
     // 上限で止まった会話も、解除前から押せる（先回りして待たせない。まだ上限ならもう一度止まるだけ）
-    button.disabled = disabled;
+    button.disabled = disabled || Boolean(dependencies.connStatus?.sendBlocked);
     const note = dependencies.$('resumeNote');
     // 保留があれば、送った指示は保留の後ろに並ぶ（サーバーが保留を先に送り直す。sendMessage）
     // 薄れる間は中身を残し、隠れてから空にする（出し直されていたら空にしない）
@@ -348,6 +348,7 @@ export function createClientInterrupt(dependencies) {
    * 中断の印はここでは下ろさない。ターンが始まれば applyRunning と turnEnd が下ろす。それまでボタンは押せない
    */
   async function resumeSession(sessionId) {
+    if (dependencies.connStatus?.sendBlocked) return;
     try { return await resume.start(sessionId); }
     finally { dependencies.renderSessions(); }
   }
