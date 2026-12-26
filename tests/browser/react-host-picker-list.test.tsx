@@ -37,7 +37,7 @@ function picker(extra = {}) {
 }
 
 test('the closed row summarizes the main host and allowed children, then opens with focus', () => {
-  render(picker());
+  render(picker({ onToggleChildHost: vi.fn() }));
   const summary = screen.getByRole('button', { name: /ホスト.*この PC.*子にも 1 台/ });
   expect(summary.getAttribute('aria-expanded')).toBe('false');
   summary.focus();
@@ -45,6 +45,13 @@ test('the closed row summarizes the main host and allowed children, then opens w
   expect(screen.getByText('メインのホスト')).toBeTruthy();
   expect(screen.getByText('子にも許可')).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'ホストの一覧を閉じる' }));
+});
+
+test('without a child action the list only chooses the main host', () => {
+  render(picker({ defaultOpen: true }));
+  expect(screen.getAllByRole('radio').length).toBeGreaterThan(1);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByText('子にも許可')).toBeNull();
 });
 
 test('changing the main host also removes it from the child allowance', () => {
@@ -93,7 +100,7 @@ test('locked and permission states are exposed without a main radio when fixed',
 
 test('twelve hosts stay in one scrollable group with a child control for every non-main host', () => {
   const many = Array.from({ length: 12 }, (_, index) => ({ id: `h${index}`, name: `Host ${index + 1}`, status: 'オンライン' }));
-  const { container } = render(<HostPickerList hosts={many} mainHostId="h0" childHostIds={[]} defaultOpen />);
+  const { container } = render(<HostPickerList hosts={many} mainHostId="h0" childHostIds={[]} defaultOpen onToggleChildHost={vi.fn()} />);
   expect(screen.getAllByRole('radio')).toHaveLength(12);
   expect(screen.getAllByRole('checkbox')).toHaveLength(11);
   expect(container.querySelector('.host-picker-scroll')).not.toBeNull();

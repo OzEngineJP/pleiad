@@ -27,6 +27,8 @@ object Rows {
     class Store internal constructor(val key: String, val uid: String?, private val baseUrl: String, private val hosts: List<HostCreds>) {
         val plus: Boolean get() = uid != null
 
+        fun matches(target: String?): Boolean = target == (uid?.let { "plus:$it" } ?: "server:$baseUrl")
+
         fun url(path: String): String = if (plus) baseUrl.trimEnd('/') + path else httpUrl(baseUrl, path)
 
         /** [plusToken] is the ID token for the Plus store; an own relay takes the device tokens. */

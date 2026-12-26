@@ -1360,12 +1360,13 @@ export function createFeed(services) {
   ];
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
-    // 止まっているホストのスレッド: 開くことと ID のコピーだけ（脇の行と同じ。web/rows/other-row-actions.mjs）
-    if (p.away) {
+    function show(items, title, opts) {
+      // 開いている間は押した投稿に色を残し、シートに隠れるなら上へ送る
       node?.classList.add('menu-open');
-      host.showChannelMenu({ x, y, alignRight }, awayItems(p), rowOf(p.id)?.title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { reveal: node });
-      return;
+      host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { ...opts, reveal: node });
     }
+    // 止まっているホストのスレッドは、開くことと ID のコピーだけ。
+    if (p.away) return show(awayItems(p), rowOf(p.id)?.title);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
     const fix = postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
@@ -1381,9 +1382,7 @@ export function createFeed(services) {
         openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
     });
-    // 開いている間は押した投稿に色を残し、シートに隠れるなら上へ送る
-    node?.classList.add('menu-open');
-    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { ...opts, reveal: node });
+    show(items, title, opts);
   }
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）

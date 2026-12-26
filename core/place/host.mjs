@@ -53,7 +53,8 @@ export function openAllPages(dataDir) {
 /**
  * @param {object} o
  * @param {string} o.dataDir
- * @param {() => string} o.hostId
+ * @param {() => string} o.hostId 今のこのホストの id（this-host.mjs）
+ * @param {(id: string) => boolean} o.isThisHost
  * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
  * @param {(file: string) => object} o.openStore この PC のファイル 1 つを開く
  * @param {ReturnType<import('../plus/session.mjs').createPlusSession>} o.session
@@ -71,7 +72,7 @@ export function openAllPages(dataDir) {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(code: string) => void} o.onError 続けて同じなら 1 回だけ
  */
-export function createPlaceHost({ dataDir, hostId, places, openStore, session, apiBase, appVersion, rows, serverPages, personalTenant, cloudHostId,
+export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, apiBase, appVersion, rows, serverPages, personalTenant, cloudHostId,
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let plusUid = null;         // 置き場を渡してある人
@@ -174,7 +175,7 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
       for (const row of page.rows) {
         found.sessions++;
         if (row.hostId === cloud) found.cloud++;
-        else if (row.hostId !== hostId()) found.otherHosts++;
+        else if (!isThisHost(row.hostId)) found.otherHosts++;
       }
       cursor = page.next;
     } while (cursor);
@@ -209,7 +210,7 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
   }
 
   const data = createDataPlace({
-    dataDir, hostId, places, openStore, pagesOf, countRows, plus, teams, hostName, onMoved, onChange, onError: failed,
+    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, teams, hostName, onMoved, onChange, onError: failed,
     server: () => (serverUrl ? { id: serverUrl, name: relayHost(serverUrl) } : null),
     noticed: uid => noticedUids.includes(uid),
     dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },   // wait: ほかのプログラムが読んでいる最中のファイル（Windows）

@@ -30,7 +30,7 @@ export default async function (t) {
   try {
     // ================================================================ bots.update の pulse（サーバー無し）
     {
-      const bots = createBotService({ dataDir: path.join(tmp, 'plain'), places: await testPlaces(), hostId: 'h1', channels: null });
+      const bots = createBotService({ dataDir: path.join(tmp, 'plain'), places: await testPlaces(), hostId: () => 'h1', channels: null });
       await bots.start();
       const bot = await bots.create({ name: 'Owl', backend: 'fake' }, { kind: 'human' });
       t.ok('新しい bot の自発的な活動は既定 ON（10 分・モデルと送信先は未設定）', JSON.stringify(bot.pulse) === JSON.stringify({ on: true, everyMin: 10, backend: '', model: '', channelId: '' }));

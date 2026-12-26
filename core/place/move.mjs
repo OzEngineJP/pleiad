@@ -40,7 +40,8 @@ class Busy extends Error {
 /**
  * @param {object} o
  * @param {string} o.dataDir
- * @param {() => string} o.hostId 今の、このホストの番号
+ * @param {() => string} o.hostId 今のこのホストの id（this-host.mjs）
+ * @param {(id: string) => boolean} [o.isThisHost]
  * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore この PC のファイル 1 つを開く
  * @param {(hold: string) => import('./pages.mjs').Pages|null} o.pagesOf その保存先のページ。つながらなければ null
@@ -56,9 +57,9 @@ class Busy extends Error {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(error: unknown) => void} o.onError 続けられる失敗。文に中身は入らない
  */
-export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, countRows, plus, server, teams, noticed, hostName, onMoved, dropPages, onChange, onError, now = Date.now }) {
+export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hostId(), places, openStore, pagesOf, countRows, plus, server, teams, noticed, hostName, onMoved, dropPages, onChange, onError, now = Date.now }) {
   const ledger = openLedger(dataDir);
-  const team = () => createTeamPlaces({ places, ledger, hostId: hostId(), teams, noticed, onMoved, onError, now });
+  const team = createTeamPlaces({ places, ledger, hostId, teams, noticed, onMoved, onError, now });
   const stores = new Map();
   let shown = null;       // 画面に出す移行
   let request = null;     // ［もう一度］でやり直す頼み
@@ -238,7 +239,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
     if (!at) {
       return { current: { id: null, kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
-        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team().status() };
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team.status() };
     }
     const settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
@@ -246,8 +247,8 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     return {
       current: { ...currentOf(at), contents, ...rest },
       left: await leftOf(state), split: splitOf(one), ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
-      move: shown ?? (closed?.to === null && closed.by !== hostId() ? moveOf(closed) : null),
-      previous: await previousOf(one), dismissed: one.dismissed, teams: team().status(),
+      move: shown ?? (closed?.to === null && !isThisHost(closed.by) ? moveOf(closed) : null),
+      previous: await previousOf(one), dismissed: one.dismissed, teams: team.status(),
     };
   }
 
@@ -406,10 +407,11 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     if (!closed) return;
     const { to, by } = closed.data;
     if (to === null) {
-      if (by === hostId()) await putClosed(side(at), closed.rev, null);
+      if (isThisHost(by)) await putClosed(side(at), closed.rev, null);
       return;
     }
-    const mine = to.endsWith(`@${hostId()}`) ? to.slice(0, to.lastIndexOf('@')) : to;
+    const end = to.lastIndexOf('@');
+    const mine = end >= 0 && isThisHost(to.slice(end + 1)) ? to.slice(0, end) : to;
     // 移り先が別の PC か、この PC がつないでいないサーバーなら、開ける物が無い。空の 1 組から始める（サーバーは、つないだ時に refresh が開く）
     const elsewhere = !places.placeOf(mine) || !isMine(mine);
     let next = mine, channels = {};
@@ -431,7 +433,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
 
   /** 誰の物か分からない間は、閉じずにそのまま使う */
   async function moveTeams() {
-    if (!ledger.state.unread && !await team().catchUp()) retryLater();
+    if (!ledger.state.unread && !await team.catchUp()) retryLater();
   }
 
   /** 起動した時・つながった時・今の保存先に印が付いた時に呼ぶ。途中の移行を片付け、ほかの端末が移した先に付いていく */
@@ -567,7 +569,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     // 前の人のデータを閉じてから、次の人の物を開く（開けなくても、前の人の物が残らない）
     if (uid !== ledger.state.user) {
       await places.switchTo(null, NONE);
-      await team().closeAll();
+      await team.closeAll();
       shown = request = null;
     }
     await change((state) => {

@@ -120,7 +120,7 @@ export function wirePanels() {
     commandMsg: app.commandMsg, showMenu: app.showMenu, get closeMenu() { return app.closeMenu; }, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,
     // ほかのホストの Channels・bot の一覧と操作（U-4-3）
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
-    get hostActivity() { return app.hostActivity; },
+    get hostActivity() { return app.hostActivity; }, get hostAgents() { return app.hostAgents; },
     readOffline: (hostId, reads) => app.otherRows.readOffline(hostId, reads),
     otherRows: () => app.otherRows,
     conversationHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),   // Chats で開いている会話のホスト

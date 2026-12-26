@@ -41,7 +41,7 @@ export default async function(t) {
     const channels = { createDm: places.createDm };
     const dataDir = path.join(scratch, 'unit');
     await fs.mkdir(dataDir);
-    const bots = createBotService({ dataDir, places, hostId: 'h1', channels, host });
+    const bots = createBotService({ dataDir, places, hostId: () => 'h1', channels, host });
     places.onChange(bots.placeChanged);
     await bots.start();
     const bot = await bots.create({ name: 'Owl', backend: 'fake' }, human);

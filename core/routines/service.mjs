@@ -1,7 +1,7 @@
 // ルーティン（P2 の R1）。core/ops/routines.mjs の handler は `ctx.routines` としてこれを呼ぶ。
 // 形の正本は core/channels/types.mjs の Routine。式・次の発火・イベントの選び方・1 回の実行は core/routines/{cron,schedule,events,runner}.mjs、保存は store.mjs（定義は正本の置き場、このホストだけの物は <data>/routines.host.json）。
 //
-// createRoutineService({ dataDir, places, hostId, channels, bots, dispatch, host, emit, now, clock }) → RoutineService
+// createRoutineService({ dataDir, places, hostId, isThisHost, channels, bots, dispatch, host, emit, now, clock }) → RoutineService
 //   emit  … routinesChanged（{ routine? , removed? }）を出す
 //   clock … { now, setTimer, clearTimer }（既定は core/routines/clock.mjs。テストは tests/lib/routines-clock-loader.mjs で差し替える）。now を渡すと時刻だけ差し替わる
 //
@@ -74,9 +74,9 @@ export function describeTrigger(trigger) {
 
 const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
 
-export function createRoutineService({ dataDir = '', places, hostId, channels, bots, dispatch, host, emit = () => {}, now, clock }) {
+export function createRoutineService({ dataDir = '', places, hostId, isThisHost, channels, bots, dispatch, host, emit = () => {}, now, clock }) {
   const clk = clock ?? (now ? { ...defaultClock, now } : defaultClock);
-  const store = createRoutineStore({ dataDir, places, hostId, isThisHost: host?.isThisHost });
+  const store = createRoutineStore({ dataDir, places, hostId, isThisHost });
   const secrets = createSecretStore({ file: path.join(dataDir, 'webhook-secrets.json'), cipher: defaultCipher() });
   const timers = new Map();       // routineId → { handle, at }
   let closed = true;
@@ -252,7 +252,7 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
       next.name = input.name.trim(); change('name', cur.name, next.name);
     }
     // このホストの id は 1 つに揃えて残す（画面が使う id は、リモートを切ると変わる）
-    const target = input.hostId === undefined || (store.isOwn(cur) && store.isOwn(input)) ? cur.hostId : store.isOwn(input) ? hostId : input.hostId;
+    const target = input.hostId === undefined || (store.isOwn(cur) && store.isOwn(input)) ? cur.hostId : store.isOwn(input) ? hostId() : input.hostId;
     if (target !== cur.hostId) {
       next.hostId = target; next.movedAt = clk.now(); change('host', cur.hostId, next.hostId);
     }
@@ -340,7 +340,6 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
       return recovery ??= (async () => {
         try { await store.load(); }
         catch (e) { log('routines.host.json could not be loaded; routines are off until it is fixed:', errText(e)); return false; }
-        await store.rehost().catch((e) => log('could not move the routines to the new host id yet:', errText(e)));
         for (const r of store.list()) {
           if (store.isOwn(r)) await store.adopt(r.id).catch((e) => log('could not read the schedule again:', errText(e)));
           // 走らせた後で、動かすホストを替えられた物も、このホストの実行は終わらせる

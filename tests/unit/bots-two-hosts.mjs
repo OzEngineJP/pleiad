@@ -7,6 +7,7 @@ import { botCandidates, botRoutingSettings } from '../../core/bots/routing.mjs';
 import { createRoutineService } from '../../core/routines/service.mjs';
 import { readOld as readOldBots } from '../../core/place/kinds/bot.mjs';
 import { readOld as readOldRoutines } from '../../core/place/kinds/routine.mjs';
+import { openThisHost } from '../../core/place/this-host.mjs';
 import { memoryStore } from '../lib/places.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
 
@@ -28,11 +29,14 @@ export default async function (t) {
   const services = [];
 
   /** 1 台のホスト。bot とルーティンの定義は store の 1 つを見る */
-  async function openHost(id, store, people = [], hostId = id, isThisHost = undefined) {
+  async function openHost(id, store, people = [], keyId = id, alias = null) {
     const places = await testPlaces({ store });
+    const dataDir = dirs[id] ?? path.join(root, id);
+    await fs.mkdir(dataDir, { recursive: true });
+    const thisHost = await openThisHost({ dataDir, places, person: () => null, keyId: async () => keyId, stableId: id });
+    const marks = { hostId: thisHost.hostId, isThisHost: (mark) => thisHost.isThisHost(mark) || mark === alias };
     const sessions = {}, events = [], runs = [], timers = new Set(), cleaned = [];
     const host = {
-      isThisHost,
       getBackend: (name_) => BACKENDS[name_] ?? null, modeSource: async (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
       resolveModel: async (_s, model) => model ?? '', resolveEffort: async (_s, effort) => effort ?? '',
       accountPeople: () => people, accountList: async () => people.filter((p) => p.account).map((p) => ({ id: p.account, name: p.account, ready: true })),
@@ -46,16 +50,15 @@ export default async function (t) {
         setSessionData: async (sid, key, value) => { sessions[sid] = { ...sessions[sid], [key]: value }; },
       },
     };
-    const dataDir = dirs[id] ?? path.join(root, id);
-    const bots = createBotService({ dataDir, places, hostId, channels: { createDm: places.createDm }, host, emit: (e) => events.push(e), now: () => now });
+    const bots = createBotService({ dataDir, places, ...marks, channels: { createDm: places.createDm }, host, emit: (e) => events.push(e), now: () => now });
     const clock = { now: () => now, setTimer: (fn, delay) => { const timer = { fn, at: now + delay }; timers.add(timer); return timer; }, clearTimer: (timer) => timers.delete(timer) };
     const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'channel' }), workspaceOf: async () => null };
-    const routines = createRoutineService({ dataDir, places, hostId, channels, bots, dispatch: {}, host, emit: (e) => events.push(e), clock });
+    const routines = createRoutineService({ dataDir, places, ...marks, channels, bots, dispatch: {}, host, emit: (e) => events.push(e), clock });
     Object.assign(routines.runner, { run: async (r, { source }) => { runs.push(`${id}:${r.name}:${source}`); return { postId: 'p', runId: 'r', state: 'done' }; }, restoreRun: async () => {}, settleLost: async () => {} });
     places.onChange((ws, marks) => { bots.placeChanged(ws, marks); routines.placeChanged(marks); });
     services.push(routines);
     return { id, places, bots, routines, sessions, events, runs, cleaned, host,
-      start: async () => { await bots.start(); await routines.start(); await bots.finishRemovals(); await settle(); },
+      start: async () => { await thisHost.follow(); await bots.start(); await routines.start(); await bots.finishRemovals(); await settle(); },
       tick: async () => { for (const timer of [...timers]) if (timer.at <= now) { timers.delete(timer); timer.fn(); } await settle(); } };
   }
 
@@ -249,7 +252,7 @@ export default async function (t) {
     const shared = memoryStore();
     now = at(2, 8);
     let p = await openHost('p', shared);
-    const q = await openHost('q', shared, [], 'q', (id) => id === 'q' || id === 'q-remote');
+    const q = await openHost('q', shared, [], 'q', 'q-remote');
     await p.start(); await q.start();
     const nine = await p.bots.create({ name: 'Nine', backend: 'claude', mode: 'full' }, HUMAN);
     const { id: routineId } = await p.routines.create({ name: 'nine', botId: nine.id, channelId: 'channel_1', prompt: 'x', trigger: { kind: 'daily', at: '09:00' } }, HUMAN);

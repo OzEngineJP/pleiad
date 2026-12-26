@@ -10,6 +10,7 @@ import { EVENTS } from '../../core/protocol.mjs';
 import { scriptOf } from '../../core/backends/fake.mjs';
 import { channelEnvelope, memoryCoreEnvelope } from '../../core/channels/types.mjs';
 import { readUsage } from '../lib/data-store.mjs';
+import { memoryStore } from '../lib/places.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bots-host';
@@ -22,7 +23,7 @@ export default async function (t) {
     const events = [];
     const places = await testPlaces();
     const sessions = { s1: { bot: { botId: 'b_x', kind: 'thread' } }, s2: {} };
-    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, places, hostId: 'h1', emitGlobal: (e) => events.push(e) });
+    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, places, hostId: () => 'h1', emitGlobal: (e) => events.push(e) });
     hosts.push(host);
 
     // ---- 空のつなぎ目: 何も返さず・何も出さない
@@ -43,8 +44,26 @@ export default async function (t) {
     t.ok('空の一覧・検索を返す（落ちない）', (await host.opsDeps().channels.list()).length === 0 && (await host.opsDeps().bots.list()).length === 0
       && (await host.opsDeps().memory.search()).length === 0 && (await host.opsDeps().routines.list()).length === 0);
 
+    // ---- ほかのホストで消されたチャンネルの片付けの途中で、保存先が替わる
+    {
+      const home = memoryStore(), next = memoryStore();
+      const [here, other, there] = [await testPlaces({ store: home }), await testPlaces({ store: home }), await testPlaces({ store: next })];
+      const routine = { name: 'r', botId: 'b_1', channelId: 'c_1', hostId: 'h1', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: '', approvalTimeoutMin: 5, notify: 'all', paused: true, createdBy: { kind: 'human' }, createdAt: 1 };
+      for (const place of [other, there]) { await place.channel('c_1'); await place.put('routine', 'r_1', routine); }
+      const cleaning = Promise.withResolvers();
+      const switching = createBotHost({ store: { get: async () => ({}), getAll: async () => ({}), getPrefs: async () => ({}) }, dataDir: path.join(dir, 'switching'), places: here, hostId: () => 'h1', emitGlobal: () => {},
+        deleteChannelSessions: async () => { await here.of(null).switchTo('next', next); cleaning.resolve(); } });
+      hosts.push(switching);
+      await switching.start();
+      await other.of(null).write((m) => [m.change('channel', 'c_1', null), m.change('routine', 'r_1', null)]);
+      await cleaning.promise;
+      await new Promise((resolve) => setTimeout(resolve, 200));   // 片付けの残りが走る間を置く
+      await switching.close();
+      t.ok('片付けの途中で保存先が替わっても、替えた先のルーティンとチャンネルを消さない', Boolean(here.of(null).get('routine', 'r_1')) && Boolean(there.of(null).get('channel', 'c_1')) && !other.of(null).get('routine', 'r_1'));
+    }
+
     // ---- つなぎ目は bot の側の失敗でターンを巻き込まない
-    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, places, hostId: 'h1', emitGlobal: () => {} });
+    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, places, hostId: () => 'h1', emitGlobal: () => {} });
     hosts.push(broken);
     t.ok('botOfSession は store が落ちても null', (await broken.opsDeps().botOfSession('s1')) === null);
 

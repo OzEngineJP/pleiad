@@ -160,7 +160,7 @@ export function followUpTable(db, now, service) {
         if (onMainHost === undefined) return true;
         if (!concernThread(value)) return onMainHost;
         if (!shared(item.scope)) return true;
-        return value.threadHostId ? value.threadHostId === botTodos.hostId : onMainHost;
+        return value.threadHostId ? botTodos.isThisHost(value.threadHostId) : onMainHost;
       })
       .map(row => row.value).sort((a, b) => a.updatedAt - b.updatedAt),
     loop: (botId, id) => find('concern', botId, id)?.value ?? null,

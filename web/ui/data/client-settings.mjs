@@ -279,7 +279,7 @@ export function createClientSettings(dependencies) {
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
-      confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size, dependencies.unsentCount()),
+      confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size),
       refreshBilling(reconcile) {
         const command = 'plusBillingRefresh';
         const args = { reconcile };

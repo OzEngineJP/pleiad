@@ -25,6 +25,10 @@ public enum Rows {
 
         public var plus: Bool { uid != nil }
 
+        public func matches(_ target: String?) -> Bool {
+            target == (uid.map { "plus:" + $0 } ?? "server:" + baseUrl)
+        }
+
         public func url(_ path: String) throws -> String {
             guard plus else { return try Rows.httpUrl(relayUrl: baseUrl, path: path) }
             return (baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl) + path

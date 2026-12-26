@@ -1326,7 +1326,10 @@ export function createThread(host) {
       retryLoad = () => load(around);
       // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
       const row = host.offlineText?.(err) ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
-      if (row) head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
+      if (row) {
+        head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
+        composer.setPlaceholder(t('channels:thread.composer.placeholder'));
+      }
       firstPost.show({ error: { message: host.offlineText?.(err) ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: retryLoad } });
     }

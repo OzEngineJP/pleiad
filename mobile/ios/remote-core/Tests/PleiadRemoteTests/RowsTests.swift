@@ -78,6 +78,9 @@ final class RowsTests: XCTestCase {
 
     func testAPlusWindowOfTheSignedInAccountGetsEveryStore() throws {
         let all = stores(window(hostA, "https://relay.plus", "plus", "user-1"), "plus")
+        XCTAssertEqual([false, false, true], all.map { $0.matches("plus:user-1") })
+        XCTAssertEqual([false, true, false], all.map { $0.matches("server:wss://relay.two") })
+        XCTAssertFalse(all.contains { $0.matches("plus:user-2") || $0.matches(nil) })
         XCTAssertEqual([false, false, true], all.map(\.plus))
         XCTAssertEqual("user-1", all.last?.uid)
         XCTAssertEqual("https://api.example/v1/rows/list", try all.last?.url("/v1/rows/list"))

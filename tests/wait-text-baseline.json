@@ -701,6 +701,38 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:dataLocation.action.checking": {
+      "kind": "state",
+      "reason": "保存先への接続を確認している間、確認ボタンが押せない理由を示す"
+    },
+    "ui:dataLocation.action.connecting": {
+      "kind": "state",
+      "reason": "接続要求の送信後、接続ボタンから同じ要求を重ねて送れないことを示す"
+    },
+    "ui:dataLocation.choose.inUse": {
+      "kind": "state",
+      "reason": "候補のうち現在使っている保存先を区別する"
+    },
+    "ui:dataLocation.progress.moving": {
+      "kind": "state",
+      "reason": "移行の進捗画面で、保存先を切り替える作業と復元を区別する"
+    },
+    "ui:dataLocation.progress.restoring": {
+      "kind": "state",
+      "reason": "復元の進捗画面で、PC の控えからデータを戻していることを示す"
+    },
+    "ui:dataLocation.row.accountStopped": {
+      "kind": "state",
+      "reason": "アカウントが停止されていて保存先を利用できないことを示す"
+    },
+    "ui:dataLocation.row.botsStopped": {
+      "kind": "state",
+      "reason": "その保存先の bot が停止していることを示す"
+    },
+    "ui:dataLocation.row.subscribed": {
+      "kind": "state",
+      "reason": "Plus の契約の有無を示す"
+    },
     "ui:dialog.tasks.status.cancelling": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

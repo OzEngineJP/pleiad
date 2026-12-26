@@ -5,6 +5,8 @@ description: What bots remember, the three ways a memory is given to the AI (Eve
 
 Bots hold memories — short factual notes grounded in things you said — and receive them at the start of a conversation. You can see them on the bot page under "Memory". Each bot keeps its own memories — there is no memory shared across all bots. Each line can be edited or forgotten.
 
+Memories move to the same storage location as the bot. Your original Markdown files (`memory/bots/<botId>.md`) stay on disk. After the move, editing those files no longer updates the bot’s memories. To edit a memory, open “See memories” on the bot page and select the entry, or use `memory.edit`.
+
 Memory settings live under "Memory" in Settings › "Bots".
 
 Use "Turn on bots" in Settings › "Bots" to turn bot replies, proactive activity, and nightly memory organizing on or off together. Bots are off on a new installation. You can still open saved memories with "See memories" when bots are off.

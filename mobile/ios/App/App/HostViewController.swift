@@ -431,8 +431,9 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             onOpenPair?()
         // The rows stores (Plus and own relays). The page passes only a store key and a rows path; RowsBridge adds credentials.
         case "rows.stores":
+            let target = m["target"] as? String
             HostViewController.rowsCalls.async { [weak self, rows] in
-                let stores = rows.keys()
+                let stores = rows.keys(target)
                 DispatchQueue.main.async { self?.replyTo(reqId, ["stores": .array(stores)]) }
             }
         case "rows.post":
@@ -730,7 +731,10 @@ private final class RowsBridge {
 
     private func store(_ key: String?) -> Rows.Store? { stores().first { $0.key == key } }
 
-    func keys() -> [JSON] { stores().map { ["key": .string($0.key), "items": .bool(true), "plus": .bool($0.plus)] } }
+    func keys(_ target: String?) -> [JSON] {
+        stores().map { ["key": .string($0.key), "items": .bool(true),
+                        "via": .string($0.plus ? "plus" : "own"), "selected": .bool($0.matches(target))] }
+    }
 
     /// POST one rows endpoint. The result is always { status, body }; a transport failure is status 0.
     func post(_ key: String?, _ path: String?, _ body: String) -> JSON {

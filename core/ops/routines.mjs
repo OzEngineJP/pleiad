@@ -31,6 +31,7 @@ async function run(ctx, fn) {
   try { return await fn(); }
   catch (err) {
     if (err instanceof ItemError && err.code === 'OFFLINE') throw new OpError('OFFLINE', agentT(ctx.locale, 'ops.errors.PLACE_OFFLINE'));
+    if (err instanceof ItemError && err.code === 'FORBIDDEN') throw new OpError(err.code, agentT(ctx.locale, 'ops.errors.ROUTINE_FORBIDDEN'));
     if (err.code === 'MANAGED_BACKEND_DENIED' || err.code === 'BOT_NEEDS_FOLDER') throw new OpError(err.code, err.message);
     if (err instanceof RoutineError) throw new OpError(err.code, agentT(ctx.locale, `ops.errors.${err.code}`, err.params));
     if (err instanceof RoutineStoreError && err.code === 'ROUTINE_NOT_FOUND') throw new OpError('ROUTINE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.ROUTINE_NOT_FOUND', { id: err.id ?? '' }));

@@ -1,12 +1,12 @@
 // 正本の置き場の選び方（docs/specs/remote-relay.md）。ワークスペースごとに写し（relay/items/mirror.mjs）を 1 つ持ち、今のつなぎ先へつなぐ。
 //
-//   place.db         PC の中の正本。つなぎ先が 'pc' の時だけ読み書きする
+//   place.db         PC の中の正本。移行後も受け取られなかった物だけ読む
 //   place-mirror.db  ワークスペースごとの、つなぎ先・ためた書き込み・写し。つなぎ先の設定の正はここ（替えるのと、ためた分の引き継ぎを 1 回の取引にするため）
 //
 // つなぎ先（target）の名前は、'pc'・'none' と、サーバーが provide する時に決める文字列（移行の印 closed の to と同じ）。
 // 置き場の資格と通信は provide する側が持ち、ここは知らない。
 import path from 'node:path';
-import { ItemError } from '../../relay/items/contract.mjs';
+import { childOfBot, ItemError } from '../../relay/items/contract.mjs';
 import { createMirror } from '../../relay/items/mirror.mjs';
 import { loadSqlite } from '../db.mjs';
 import { OWNER } from '../rows/place.mjs';
@@ -85,11 +85,81 @@ export async function openPlaces({ dataDir, onError }) {
         said = code;
       },
     });
-    mirror.onChange((marks) => {
+    // 移行で残った物は、書き込みの基準や Plus の写しには混ぜない。
+    let local;
+    const active = () => local?.target === mirror.key;
+    const view = Object.create(mirror);
+    view.get = (kind, id) => mirror.get(kind, id) ?? (active() ? local.items.get(kind)?.get(id) : undefined);
+    view.list = (kind) => {
+      const list = mirror.list(kind);
+      if (active()) for (const item of local.items.get(kind)?.values() ?? []) {
+        if (!mirror.get(kind, item.id)) list.push(item);
+      }
+      return list;
+    };
+    function forget(source, marks) {
+      source.onTaken(marks);
+      for (const { kind, id } of marks) source.items.get(kind).delete(id);
+    }
+    view.write = async build => {
+      if (!active()) return mirror.write(build);
+      const source = local;
+      let removed;
+      const result = await mirror.write(() => {
+        if (!active() || local !== source) throw new ItemError('CONFLICT');
+        // 食い違いで作り直すたびに、今も PC だけにある削除対象を分ける。
+        removed = [];
+        return build(view).filter(({ kind, id, data }, index) => {
+          if (data !== null || !source.items.get(kind)?.has(id) || mirror.get(kind, id)) return true;
+          removed.push({ kind, id, index });
+          return false;
+        });
+      });
+      // 一緒に送る変更が断られた時は、PC の物も残す。
+      if (removed.length) {
+        const marks = removed.map(({ kind, id }) => ({ kind, id }));
+        // Plus と同じく bot の子も消す。返す版の数は明示された変更の分だけ。
+        const bots = new Set(marks.filter(m => m.kind === 'bot').map(m => m.id));
+        if (bots.size) {
+          const explicit = new Set(marks.map(({ kind, id }) => source.items.get(kind).get(id)));
+          for (const [kind, items] of source.items) {
+            if (!childOfBot(kind)) continue;
+            for (const item of items.values()) {
+              if (bots.has(item.data.botId) && !explicit.has(item)) marks.push({ kind, id: item.id });
+            }
+          }
+        }
+        forget(source, marks);
+        if (active() && local === source) changed(marks);
+        // Plus に無い物の版は 0。返す番号の並びを要求に合わせる。
+        for (const { index } of removed) result.revs?.splice(index, 0, 0);
+      }
+      return result;
+    };
+    function changed(marks) {
+      // 一度 Plus に入った物は、以後見えなくなっても古い参加者の並びなどを復活させない。
+      if (active()) {
+        const taken = [];
+        for (const [kind, items] of local.items) for (const { id, data } of items.values()) {
+          if (mirror.get(kind, id)?.rev > 0 || mirror.isRemoved(kind, id)
+            || (childOfBot(kind) && mirror.isRemoved('bot', data.botId))) taken.push({ kind, id });
+        }
+        if (taken.length) forget(local, taken);
+      }
       said = null;
       for (const listener of listeners) listener(workspaceId, marks);
-    });
-    const entry = { mirror, ready: mirror.connect(places.get(mirror.key) ?? null) };
+    }
+    mirror.onChange(changed);
+    function setLeft(target, left, onTaken) {
+      const items = new Map();
+      for (const { kind, id, rev, data } of left) {
+        if (!items.has(kind)) items.set(kind, new Map());
+        items.get(kind).set(id, { id, rev, data, localOnly: true });
+      }
+      local = left.length ? { target, items, onTaken } : null;
+      if (mirror.key === target) changed(null);
+    }
+    const entry = { mirror: view, setLeft, ready: mirror.connect(places.get(mirror.key) ?? null) };
     mirrors.set(workspaceId, entry);
     return entry;
   }
@@ -114,6 +184,10 @@ export async function openPlaces({ dataDir, onError }) {
   return {
     /** そのワークスペースの写し（null は個人）。初めてのワークスペースは空で始まり、読めたら onChange(null) が来る */
     of,
+    /** 元の持ち主が同じ組織を開いている間だけ、PC に残った物を補う */
+    setLeft(workspaceId, target, items, onTaken) {
+      (mirrors.get(workspaceId) ?? open(workspaceId)).setLeft(target, items, onTaken);
+    },
     /** 一度でも of で開いた、全部のワークスペースの物 */
     all: kind => [...mirrors].flatMap(([workspaceId, { mirror }]) => mirror.list(kind).map(item => ({ workspaceId, ...item }))),
     /** 一度でも of で開いたワークスペース（null は個人） */

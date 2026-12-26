@@ -301,6 +301,29 @@ export async function checkTeamPlace(t, open) {
     const [lost, only] = await both();
     t.ok('bot と一緒に消えた物も、その印のホストにだけ届く', same(lost.sort(), ['bot/b2', 'memory/b2-memory']) && same(only, ['bot/b2']));
 
+    const marked = { undefined: one.hostId, h: one.hostId, hostId: one.hostId };
+    await put('admin', change('channel', 'marked', 0, { ...marked, people: [person(one), person(two)] }));
+    await put('admin', now('channel', 'marked', { ...marked, people: [person(two)] }));
+    await both();
+    t.ok('チャンネルにホストの id を書いておいても、外された後は読めない', !first.data('channel', 'marked') && Boolean(second.data('channel', 'marked')));
+
+    await put('admin', ...['left', 'dead'].map(id => change('channel', id, 0, { people: [person(one)] })));
+    await put('one', ...['left', 'dead'].map(id => change('routine', id, 0, { hostId: one.hostId, channelId: id })));
+    await put('admin', now('channel', 'left', { people: [person(two)] }), now('channel', 'dead', null), change('routine', 'others', 0, { hostId: two.hostId, channelId: 'left' }));
+    const deadFor = async who => (await place.read(scope, await as(who), parseRead({ kinds: ['channel'] }))).removed.some(({ id }) => id === 'dead');
+    t.ok('消えたチャンネルは、最後の並びに居た人にだけ届く', await deadFor('one') && !await deadFor('two'));
+    const kept = [];
+    for (const id of ['left', 'dead']) {
+      const over = { hostId: one.hostId, channelId: id };
+      kept.push(await refused('one', now('routine', id, { ...over, name: '新' })), await refused('one', now('routine', id, { ...over, paused: true })), await refused('one', now('routine', id, { ...over, channelId: 'both' })));
+    }
+    t.ok('投稿先を読めなくなったルーティンは、直せず、止められず、投稿先も替えられない', kept.every(Boolean));
+    t.ok('ほかのホストの印のルーティンは、消せもしない', await refused('one', now('routine', 'others', null)));
+    await put('one', ...['left', 'dead'].map(id => now('routine', id, null)));
+    await both();
+    t.ok('自分の印のルーティンは、投稿先を読めなくなっても消せる。消した後は戻せない', !first.data('routine', 'left') && !first.data('routine', 'dead')
+      && await refused('one', now('routine', 'left', { hostId: one.hostId, channelId: 'left' })));
+
     await put('admin', now('memory', 'm1', { h: two.hostId }));
     const [left, came] = await both();
     t.ok('管理者が印を替えると、前のホストからは消え、新しいホストに現れる', same(left, ['memory/m1']) && !first.data('memory', 'm1') && same(came, ['memory/m1']) && Boolean(second.data('memory', 'm1')));
@@ -360,6 +383,11 @@ export function checkContract(t) {
   const host1 = viewerOf({ uid: 'c', role: 'member', hostId: 'h1', shared: true });
   t.ok('ホストの id は、共有していて、持ち主が組織で働いている時だけ付く', host1.hostId === 'h1' && !host1.host && viewerOf({ uid: 'z', role: 'admin', hostId: 'h1', shared: true }).host
     && [{ shared: false }, { role: 'guest' }, { role: null }, { hostId: undefined }].every(over => !('hostId' in viewerOf({ uid: 'c', role: 'member', hostId: 'h1', shared: true, ...over }))));
+  t.ok('印を持たない種類と、知らない種類からは、印を読まない', ['channel', 'bot', 'heading', CLOSED, 'constructor', 'toString', '__proto__', undefined].every((kind) => {
+    const data = { ...channels.open, h: 'h1', hostId: 'h1', undefined: 'h1', [String({}[kind])]: 'h1' };
+    return hostMarkOf({ kind, data }) === undefined && (kind !== 'channel' || !sees(host1, kind, data));
+  }));
+  t.ok('消えたチャンネルは、最後の人の並びで決まる', Object.values(channels).every(({ people }) => sees(a, 'channel', { people }) && !sees(host1, 'channel', { people }) && sees(host, 'channel', { people })));
   t.ok('印が自分のホストの物は、どの種類も読める。消えた物は、残した印で決まる', ['memory', 'memory_log', 'memory_use', 'todo', 'bot_host', 'routine'].every((kind) => {
     const data = { ...SAMPLES[kind], [kind === 'bot_host' || kind === 'routine' ? 'hostId' : 'h']: 'h1' }, dead = kind === 'routine' ? { channelId: 'dm' } : null;
     return hostMarkOf({ kind, data }) === 'h1' && sees(host1, kind, data) && !sees({ ...host1, hostId: 'h2' }, kind, data) && !sees(memberHost, kind, data)

@@ -21,7 +21,7 @@ export default async function (t) {
   rows.child.delegation = { parentSessionId: 'bot-send-sender' };
   const modes = { 'bot-send-sender': ASK, strong: FULL };
   const host = { store: { getAll: async () => rows, get: async (id) => rows[id] }, getBackend: () => ({ modes: () => ({ default: ASK }) }) };
-  const bots = createBotService({ dataDir, places: await testPlaces(), hostId: 'h1', host });
+  const bots = createBotService({ dataDir, places: await testPlaces(), hostId: () => 'h1', host });
   await bots.start();
   const bot = await bots.create({ name: 'Owl', icon: '🦉', backend: 'fake' }, HUMAN);
   const binding = { botId: bot.id, kind: 'thread' };

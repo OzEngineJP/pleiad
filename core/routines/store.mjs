@@ -2,7 +2,7 @@
 // 最後に動いた時刻（last）と、予定を数え始める時刻（armedAt）は、動かすホストの <data>/routines.host.json に置く。
 // 返すのは 2 つを重ねた Routine（形の正本は core/channels/types.mjs）。
 //
-//   createRoutineStore({ dataDir, places, hostId }) → RoutineStore
+//   createRoutineStore({ dataDir, places, hostId, isThisHost }) → RoutineStore
 //     load(): Promise<void>               … このホストに残す物を読む。読めなければ RoutineStoreError を投げ、以後の書き込みも断る
 //     list(): Routine[]・get(id): Routine|null・isOwn(routine) … このホストが動かすルーティンか
 //     put(routine, workspaceId) / update(id, fn) / remove(id)   … 定義を正本へ書く
@@ -114,14 +114,13 @@ export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.filter(
 const scheduleOf = (routine) => JSON.stringify([routine.trigger, routine.paused]);
 
 /**
- * @param {{ dataDir: string, hostId: string,
- *   isThisHost?: (id: string) => boolean,   // 画面やほかのホストが、このホストを指して使う id か（リモートを有効にした直後は hostId と違う）
+ * @param {{ dataDir: string,
+ *   hostId: () => string,                   // 今のこのホストの id（core/place/this-host.mjs）
+ *   isThisHost?: (id: string) => boolean,   // このホストを指す id か（付け替えが済んでいない前の id と、画面やほかのホストが使う id も）
  *   places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, rev: number, data: object }[] } }} o
  */
-export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost = (id) => id === ownId }) {
+export function createRoutineStore({ dataDir, places, hostId, isThisHost = (id) => id === hostId() }) {
   const file = path.join(dataDir, 'routines.host.json');
-  // このホストの id。変わった時は、正本の行を付け替える（rehost）までは前の id のまま動く（core/bots/store.mjs と同じ）
-  let hostId = ownId;
   let local = {};               // ルーティンの id → { armedAt?, last?, schedule }
   let loaded = false;           // まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
   let broken = null;            // 読めなかった理由（RoutineStoreError）。立っている間は書かない
@@ -131,7 +130,6 @@ export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost 
   async function load() {
     try {
       const saved = await readRows(file);
-      hostId = saved?.hostId ?? ownId;
       // 初めて開く時だけ、前の形のファイルからこのホストに残す物を取る
       const old = saved ? [] : await readOldRoutines(dataDir);
       local = saved?.routines ?? Object.fromEntries(old.map((r) => [r.id, { armedAt: r.armedAt ?? r.createdAt, ...(r.last ? { last: r.last } : {}), schedule: scheduleOf(r) }]));
@@ -143,14 +141,14 @@ export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost 
       throw e;
     }
   }
-  const save = () => writeAtomic(file, `${JSON.stringify({ version: ROUTINES_VERSION, hostId, routines: local }, null, 2)}\n`);
+  const save = () => writeAtomic(file, `${JSON.stringify({ version: ROUTINES_VERSION, routines: local }, null, 2)}\n`);
 
   const view = ({ id, data }) => normalizeRoutine({ ...data, id, armedAt: local[id]?.armedAt, last: local[id]?.last });
   const items = () => places.all('routine');
   const find = (id) => items().find((item) => item.id === id);
   const get = (id) => { const item = find(id); return item ? view(item) : null; };
   const missing = (id) => new RoutineStoreError('ROUTINE_NOT_FOUND', `no such routine: ${id}`, { id });
-  const isOwn = (routine) => routine.hostId === hostId || isThisHost(routine.hostId);
+  const isOwn = (routine) => isThisHost(routine.hostId);
 
   /** このホストに残す欄を変える。fn(今の欄) が null を返したら書かない */
   const setLocal = (id, fn) => serial(async () => {
@@ -169,26 +167,12 @@ export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost 
     file,
     get problem() { return broken; },
     load: () => serial(load),
-    /** このホストの id が変わっていたら、このホストが動かすルーティンを今の id へ付け替える */
-    async rehost() {
-      const from = hostId;
-      if (broken || from === ownId) return;
-      for (const workspaceId of new Set(items().map((item) => item.workspaceId))) {
-        const build = (mirror) => mirror.list('routine').filter(({ data }) => data.hostId === from).map(({ id, data }) => mirror.change('routine', id, { ...data, hostId: ownId }));
-        const mirror = places.of(workspaceId);
-        if (build(mirror).length) await mirror.write(build);
-      }
-      await serial(async () => {
-        hostId = ownId;
-        try { await save(); } catch (e) { hostId = from; throw e; }
-      });
-    },
     list: () => items().map(view).filter(Boolean),
     get,
     isOwn,
     async put(routine, workspaceId) {
       if (broken) throw broken;
-      const next = normalizeRoutine({ ...routine, hostId }, routine?.createdAt);
+      const next = normalizeRoutine({ ...routine, hostId: hostId() }, routine?.createdAt);
       if (!next) throw new RoutineStoreError('ROUTINE_INVALID', 'routine is missing a required field or has an unreadable trigger');
       await places.of(workspaceId).write((mirror) => [mirror.change('routine', next.id, placeRoutine(next))]);
       return get(next.id);

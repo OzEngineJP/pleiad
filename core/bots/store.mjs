@@ -10,9 +10,8 @@
 //
 // このホストに残す物（<data>/bots.host.json）: 組み込みの bot（plain）・顔の画像・消している途中の印・DM を作った人。
 //
-//   createBotStore({ dataDir, places, hostId, people }) → BotStore
+//   createBotStore({ dataDir, places, hostId, isThisHost, people }) → BotStore（hostId・isThisHost は core/place/this-host.mjs）
 //     load(): Promise<void>                … このホストに残す物を読む。読めなければ BotStoreError を投げ、以後の書き込みも断る
-//     rehost(): Promise<void>              … このホストの id が変わっていたら、正本の行を付け替える
 //     list(): Bot[]・get(id): Bot|null・byName(name): Bot|null（名前は nameKey で比べる）
 //     put(bot): Promise<Bot>               … 足す（plain はこのホストだけに置く）
 //     update(id, fn): Promise<Bot>         … fn(今の bot の写し) が返した bot に変える。食い違えば読み直して fn をもう一度呼ぶ
@@ -247,14 +246,13 @@ function swapAccounts({ run, account }, swap) {
 /**
  * @param {object} o
  * @param {{ of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] }} o.places
- * @param {string} o.hostId
+ * @param {() => string} o.hostId 今のこのホストの id。物に付けるのはこれ
+ * @param {(id: string) => boolean} [o.isThisHost] このホストを指す id か（付け替えが済んでいない前の id も）
  * @param {(backend: string) => { account: string, org?: string, email?: string }[]} [o.people] このホストのアカウント（'' はログイン中）と、その持ち主
  */
-export function createBotStore({ dataDir, places, hostId: ownId, people = () => [], readOnly = false, readFile = null }) {
+export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => id === hostId(), people = () => [], readOnly = false, readFile = null }) {
   const file = path.join(dataDir, 'bots.host.json');
   const readText = (target) => (readFile ? readFile(target, 'index') : fs.readFile(target, 'utf8'));
-  // このホストの id。リモートを有効にする・鍵を作り直すと変わるので、正本の行を付け替える（rehost）までは前の id のまま動く
-  let hostId = ownId;
   let plain = [];               // 組み込みの bot
   let local = {};               // bot の id → HOST_FIELDS
   let loaded = false;           // まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
@@ -267,7 +265,6 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       const data = await readRows(file, 'bots', readText);
       // 初めて開く時だけ、前の形のファイルからこのホストに残す物を取る
       const old = data ? null : await readOldBots(dataDir, { readText });
-      hostId = data?.hostId ?? ownId;
       plain = old ? old.filter((b) => b.plain) : (data.plain ?? []).map((b) => normalizeBot(b)).filter(Boolean);
       local = old ? Object.fromEntries(old.filter((b) => !b.plain).map((b) => [b.id, localPartOf(b)]).filter(([, fields]) => Object.keys(fields).length)) : data.bots;
       broken = null;
@@ -278,15 +275,15 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       throw e;
     }
   }
-  const save = () => writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, hostId, plain, bots: local }, null, 2)}\n`);
+  const save = () => writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, plain, bots: local }, null, 2)}\n`);
   /** このホストに残す物を変える。保存に失敗したら戻す */
   const changeLocal = (fn) => serial(async () => {
     if (readOnly) throw new Error('bot store is read-only');
     if (!loaded && !broken) await load();
     if (broken) throw broken;
-    const before = { hostId, plain, local };
+    const before = { plain, local };
     const result = fn();
-    try { await fs.mkdir(dataDir, { recursive: true }); await save(); } catch (e) { ({ hostId, plain, local } = before); throw e; }
+    try { await fs.mkdir(dataDir, { recursive: true }); await save(); } catch (e) { ({ plain, local } = before); throw e; }
     return result;
   });
   const setLocal = (id, patch) => changeLocal(() => {
@@ -296,10 +293,15 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
   });
 
   const hostRow = (mirror, id, host) => mirror.get('bot_host', botHostId(id, host))?.data;
+  /** このホストの行。まだ付け替えていない前の id の行も、今の id の行として読む */
+  function ownRow(mirror, id) {
+    const row = hostRow(mirror, id, hostId()) ?? mirror.list('bot_host').find(({ data }) => data.botId === id && isThisHost(data.hostId))?.data;
+    return row && { ...row, hostId: hostId() };
+  }
   /** 動かし方をどこから読むか。{ run, account, endpoint } は置き場の番号のまま */
   function sourceOf(mirror, id, data) {
-    const mine = hostRow(mirror, id, hostId);
-    const main = data.usualHostId === hostId;
+    const mine = ownRow(mirror, id);
+    const main = data.usualHostId !== null && isThisHost(data.usualHostId);
     const own = !main && Boolean(mine?.own && mine.run);
     const row = main || own ? mine : data.usualHostId ? hostRow(mirror, id, data.usualHostId) : null;
     return { mine, main, own, run: own ? mine.run : data.run, account: row?.account ?? '', endpoint: row?.endpoint ?? '' };
@@ -322,7 +324,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
         ...local[id], ...pick(data, SHARED_FIELDS), id, ...pick(run, [...RUN_FIELDS, 'routing']), account, endpoint: source.endpoint, folders: source.mine?.folders,
         dmChannelId: dm?.id, workspaceId,
       }),
-      usualHostId: data.usualHostId, onMainHost: source.main, ownRun: source.own,
+      usualHostId: source.main ? hostId() : data.usualHostId, onMainHost: source.main, ownRun: source.own,
     };
   }
 
@@ -334,7 +336,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       throw followsMain(item.id);
     }
     let bot = { ...item.data, ...pick(next, SHARED_FIELDS) };
-    let host = { ...(source.mine ?? { botId: item.id, hostId, own: false, run: null, account: '', endpoint: '' }), folders: next.folders };
+    let host = { ...(source.mine ?? { botId: item.id, hostId: hostId(), own: false, run: null, account: '', endpoint: '' }), folders: next.folders };
     if (runs) {
       // 読み替えて見せた番号を、置き場の番号へ戻す
       const raw = new Map();
@@ -352,7 +354,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
     }
     return [
       ...(same(bot, item.data) ? [] : [mirror.change('bot', item.id, bot)]),
-      ...(same(host, source.mine) || (!source.mine && !runs && !host.folders.length) ? [] : [mirror.change('bot_host', botHostId(item.id, hostId), host)]),
+      ...(same(host, source.mine) || (!source.mine && !runs && !host.folders.length) ? [] : [mirror.change('bot_host', botHostId(item.id, hostId()), host)]),
     ];
   }
 
@@ -376,29 +378,6 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
     /** 読めなかった理由（BotStoreError）。読めているなら null。画面へ出して止める材料 */
     get problem() { return broken; },
     load: () => serial(load),
-    /** このホストの id が変わっていたら、正本の「このホスト」の行を今の id へ付け替える */
-    async rehost() {
-      const from = hostId;
-      if (from === ownId) return;
-      for (const workspaceId of new Set(items().map((item) => item.workspaceId))) {
-        await write(workspaceId, (mirror) => [
-          ...mirror.list('bot').filter(({ data }) => data.usualHostId === from).map(({ id, data }) => mirror.change('bot', id, { ...data, usualHostId: ownId })),
-          ...mirror.list('bot_host').filter(({ data }) => data.hostId === from).flatMap(({ id, data }) => [
-            mirror.change('bot_host', id, null), mirror.change('bot_host', botHostId(data.botId, ownId), { ...data, hostId: ownId }),
-          ]),
-          ...mirror.list('todo').flatMap(({ id, data }) => {
-            const { external } = data;
-            const thread = external?.followUp?.threadHostId === from;
-            if (!thread && data.h !== from) return [];
-            return [mirror.change('todo', id, {
-              ...data, ...(data.h === from ? { h: ownId } : {}),
-              ...(thread ? { external: { ...external, followUp: { ...external.followUp, threadHostId: ownId } } } : {}),
-            })];
-          }),
-        ]);
-      }
-      await changeLocal(() => { hostId = ownId; });
-    },
     list: () => [...plain.map((b) => structuredClone(b)), ...items().map(view)],
     get,
     byName: (name) => { const key = nameKey(name); const item = key && items().find((x) => nameKey(x.data.name) === key); return item ? view(item) : null; },
@@ -408,11 +387,11 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       if (next.plain) return changeLocal(() => { plain = [...plain.filter((b) => b.id !== next.id), next]; return structuredClone(next); });
       const fields = localPartOf(next);
       if (Object.keys(fields).length) await setLocal(next.id, fields);
-      const parts = placeBot(next, hostId);
       try {
         await write(storedWorkspace(recordWorkspace(next)), (mirror) => {
           checkName(next);
-          return [mirror.change('bot', next.id, parts.bot), mirror.change('bot_host', botHostId(next.id, hostId), parts.host)];
+          const parts = placeBot(next, hostId());
+          return [mirror.change('bot', next.id, parts.bot), mirror.change('bot_host', botHostId(next.id, parts.host.hostId), parts.host)];
         });
       } catch (e) { if (local[next.id]) await setLocal(next.id, null).catch(() => {}); throw e; }
       return get(next.id);
@@ -438,7 +417,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       const item = find(id);
       await write(item.workspaceId, (mirror) => {
         const data = mirror.get('bot', id)?.data;
-        return data && !data.usualHostId ? [mirror.change('bot', id, { ...data, usualHostId: hostId })] : [];
+        return data && !data.usualHostId ? [mirror.change('bot', id, { ...data, usualHostId: hostId() })] : [];
       });
     },
     async setHost(id, { own, main }, at) {
@@ -449,7 +428,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
         if (!now) throw missing(id);
         const { data } = now;
         const source = sourceOf(mirror, id, data);
-        const row = source.mine ?? { botId: id, hostId, own: false, run: null, account: '', endpoint: '', folders: [] };
+        const row = source.mine ?? { botId: id, hostId: hostId(), own: false, run: null, account: '', endpoint: '', folders: [] };
         const current = { run: source.run, account: source.account, endpoint: source.endpoint };
         const put = (host, value) => mirror.change('bot_host', botHostId(id, host), value);
         if (main) {
@@ -457,8 +436,8 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
           const old = data.usualHostId;
           const oldRow = old && hostRow(mirror, id, old);
           return [
-            mirror.change('bot', id, { ...data, run: current.run, usualHostId: hostId, updatedAt: at }),
-            put(hostId, { ...row, own: false, account: current.account, endpoint: current.endpoint }),
+            mirror.change('bot', id, { ...data, run: current.run, usualHostId: hostId(), updatedAt: at }),
+            put(hostId(), { ...row, own: false, account: current.account, endpoint: current.endpoint }),
             // 専用の動かし方でメインになる時は、前のメインが今のまま動くように、その動かし方を専用として残す
             ...(source.own && oldRow ? [put(old, { ...oldRow, own: true, run: data.run })] : []),
           ];
@@ -466,16 +445,17 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
         if (source.main) throw new BotStoreError('INVALID', 'own: this is the main host; its settings are the shared ones');
         if (own === row.own) return [];
         // 前に専用にしたことがあれば、その時の物へ戻す。初めてなら、今のメインの写しから始める
-        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId, { ...row, ...(own && !row.run ? current : {}), own })];
+        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId(), { ...row, ...(own && !row.run ? current : {}), own })];
       });
       return get(id);
     },
     hosts(id) {
       const item = find(id);
       if (!item) return [];
-      const { usualHostId } = item.data;
-      const rows = places.of(item.workspaceId).list('bot_host').filter((row) => row.data.botId === id).map((row) => row.data);
-      return [...new Set([usualHostId, hostId, ...rows.map((row) => row.hostId)])].filter(Boolean)
+      const now = (host) => (host !== null && isThisHost(host) ? hostId() : host);
+      const usualHostId = now(item.data.usualHostId);
+      const rows = places.of(item.workspaceId).list('bot_host').filter((row) => row.data.botId === id).map((row) => ({ ...row.data, hostId: now(row.data.hostId) }));
+      return [...new Set([usualHostId, hostId(), ...rows.map((row) => row.hostId)])].filter(Boolean)
         .map((host) => ({ hostId: host, main: host === usualHostId, own: host !== usualHostId && Boolean(rows.find((row) => row.hostId === host)?.own) }));
     },
     /** このホストに残した欄（bot が消えた後の片付けが読む） */

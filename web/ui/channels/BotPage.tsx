@@ -83,6 +83,7 @@ export type BotPageHandle = {
   hide: () => void;
   onEvent: (ev: Loose) => void;
   hostsChanged?: () => void;
+  hostAgentsChanged?: () => void;
   connChanged: () => void;
   dispose: () => void;
 };
@@ -92,6 +93,7 @@ type InternalBridge = {
   hide: () => void;
   onEvent: (ev: Loose) => void;
   hostsChanged?: () => void;
+  hostAgentsChanged?: () => void;
   connChanged: () => void;
 };
 
@@ -154,6 +156,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [draftFolderOpen, setDraftFolderOpen] = useState(false);
   const [connTick, setConnTick] = useState(0);
+  const [, setAgentsTick] = useState(0);
   const [modelsRevision, setModelsRevision] = useState(0);
   // ホストごとの動かし方。hostInfo はホストごとの答え（M.botHostTabs の info に bot と routing を足した物）、tabHost は人が選んだタブ
   const [hostInfo, setHostInfo] = useState<Record<string, Loose>>({});
@@ -210,7 +213,10 @@ function BotPageInner({ host, mountPoints, bind }: {
   stateRef.current.routingData = routingData;
 
   const backends = () => (host.state?.backends ?? []) as Loose[];
-  const backendLabel = (id: string) => backends().find(b => b.id === id)?.label ?? id;
+  const ownView = (hostId: string | null) => !hostId || isOwnHost(hostId);
+  /** そのホストのエージェント。ほかのホストの分がまだ読めていなければ空（手元の一覧で代わりにしない） */
+  const agentsOn = (hostId: string | null): Loose[] => (ownView(hostId) ? backends() : host.hostAgents?.listOn(hostId) ?? []);
+  const agentLabel = (hostId: string | null, id: string) => agentsOn(hostId).find(b => b.id === id)?.label ?? id;
   const caps = (backend: string) => backends().find(b => b.id === backend)?.capabilities ?? {};
   const takesConn = (backend: string) => Boolean(caps(backend).accounts || caps(backend).compatEndpoints);
   const botCwd = (b: Loose | null) => b?.folders?.[0]?.path ?? '';
@@ -256,7 +262,8 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const connLoad = useCallback((backend: string | undefined) => {
     const S = stateRef.current;
-    if (!host.conn || !backend || !takesConn(backend) || S.connAsked.has(backend)) return;
+    // 接続先の控え（host.conn）は手元のホストの物。ほかのホストの bot には使わない
+    if (!host.conn || !ownView(S.hostId) || !backend || !takesConn(backend) || S.connAsked.has(backend)) return;
     S.connAsked.add(backend);
     Promise.resolve(host.conn.load(backend)).catch(() => {}).finally(() => {
       S.connDone.add(backend);
@@ -348,7 +355,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       setRoutingData(latest);
       setRoutingStatus('');
       await Promise.all((latest.candidates ?? []).filter((c: Loose) => c.backend && !c.endpoint)
-        .map((c: Loose) => routingModels(c.backend, c.account).catch(() => null)));
+        .map((c: Loose) => routingModels(c.backend, c.scoped ? c.account : '').catch(() => null)));
       if (serial === S.routingSerial && id === S.id) setModelsRevision(n => n + 1);
     } catch (e) {
       if (serial === S.routingSerial && id === S.id) setRoutingStatus(t('routing.settings.loadFailed', { error: messageOf(e) }));
@@ -718,6 +725,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         if (!createHosts().some(h => h.id === d.hostId)) d.hostId = host.defaultHost?.() ?? '';
         setDraft({ ...d });
       },
+      hostAgentsChanged() { if (stateRef.current.visible) setAgentsTick(n => n + 1); },
       onEvent(ev: Loose) {
         const S = stateRef.current;
         switch (ev?.type) {
@@ -769,7 +777,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   // 接続先の見え方・警告
   const connInfo = useMemo(() => {
     void connTick;
-    if (!bot || bot.plain || !host.conn) return { name: '', warning: '', endpointRow: null as Loose | null };
+    if (!bot || bot.plain || !host.conn || !ownView(stateRef.current.hostId)) return { name: '', warning: '', endpointRow: null as Loose | null };
     if (!stateRef.current.connDone.has(bot.backend)) return { name: '', warning: '', endpointRow: null as Loose | null };
     const plain = (o: Loose) => ({ ...o, isDefault: false });
     const rawAccounts = host.conn.accounts(bot.backend, bot.endpoint ? '' : bot.account ?? '');
@@ -829,6 +837,8 @@ function BotPageInner({ host, mountPoints, bind }: {
   // 止まっているホストは聞けない。「同じ」なら、メインの並びを状態なしで見せる（専用の並びは、そのホストがつながるまで読めない）
   const mainRouting = hostInfo[mainId]?.routing ?? (bot && !bot.ownRun ? hostInfo[viewHost]?.routing : null);
   const shownRouting: Loose | null = !off ? routingData : same && mainRouting ? { ...mainRouting, candidates: [], usageRead: true } : null;
+  // 並びを読んだホスト。エージェントの一覧・名前・できることも、そのホストの物を使う
+  const shownFrom = !off ? runId : hostInfo[mainId]?.routing ? mainId : viewHost;
   const usability = each && !off ? M.candidateUsability(routingData) : { some: false, none: false };
   const hostTabs = tabs.map(row => {
     const tabOff = row.id !== viewHost && hostInfo[row.id]?.state !== 'ok';
@@ -1034,7 +1044,11 @@ function BotPageInner({ host, mountPoints, bind }: {
   const learnAt = bot?.memory?.at || '02:00';
   const learnAtOptions = useMemo(() => [...new Set([...HOURS, learnAt])].sort(), [learnAt]);
   const learnBackend = bot?.memory?.backend ?? '';
-  const learnBackendOptions = backends().filter(b => b.id !== 'fake' || b.id === learnBackend || backends().length === 1);
+  // 保存先は見ているホストなので、選べるのもそのホストのエージェント
+  const learnAgents = agentsOn(viewHost);
+  const learnBackendOptions = learnAgents.filter(b => b.id !== 'fake' || b.id === learnBackend || learnAgents.length === 1);
+  // 値は全ホストで 1 つ。このホストに無い（まだ読めていない）エージェントなら「自動」に見せず、今の値を残す
+  if ((each || !ownView(viewHost)) && learnBackend && !learnBackendOptions.some(b => b.id === learnBackend)) learnBackendOptions.push({ id: learnBackend });
 
   const routineHostId = hostOrOwnOrNull(stateRef.current.hostId);
   // ほかのホストの bot なら、そのホストの ID（手元・まだ分からないときは null）
@@ -1111,8 +1125,8 @@ function BotPageInner({ host, mountPoints, bind }: {
         <div className="bp-id">
           <div className="bp-sub">
             {bot?.backend && <>
-              <BackendMark id={bot.backend} label={backendLabel(bot.backend)} />
-              <span>{`${backendLabel(bot.backend)}${modelText ? ` · ${modelText}` : ''}`}</span>
+              <BackendMark id={bot.backend} label={agentLabel(viewHost, bot.backend)} />
+              <span>{`${agentLabel(viewHost, bot.backend)}${modelText ? ` · ${modelText}` : ''}`}</span>
               {connInfo.name && <><span> · </span><span className="conn-sub">{connInfo.name}</span></>}
             </>}
             {bot && <>
@@ -1199,15 +1213,16 @@ function BotPageInner({ host, mountPoints, bind }: {
               }}>{same ? t('channels:bot.hosts.chooseOwn') : t('channels:bot.hosts.choose')}</Button>
             </p>}
             {shownRouting && <RoutingLevels
+              key={runId}
               data={shownRouting}
               save={saveRouting}
               showMenu={host.showMenu}
-              labelOf={backendLabel}
+              labelOf={id => agentLabel(shownFrom, id)}
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(vocabKey(backend, account, runCwd, '', runHost))?.models?.[model]?.label}
-              agents={() => backends().filter(b => b.id !== 'fake').map(b => b.id)}
-              agentOf={id => backends().find(b => b.id === id) ?? null}
-              reloadAgents={() => host.reloadRoutingAgents?.()}
+              agents={() => agentsOn(shownFrom).filter(b => b.id !== 'fake').map(b => b.id)}
+              agentOf={id => agentsOn(shownFrom).find(b => b.id === id) ?? null}
+              reloadAgents={() => (ownView(shownFrom) ? host.reloadRoutingAgents?.() : host.hostAgents?.reloadList(shownFrom))}
               openAccount={otherHost ? null : host.openRoutingAccount}
               openConns={otherHost ? null : host.openRoutingConnections}
               recheckEndpoint={runRouting?.recheckEndpoint}
@@ -1241,7 +1256,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               </Button>
             </div>}
             <p className="bp-nt bp-fact" hidden={!onlyModeId}>
-              {onlyModeId && runBot ? t('channels:bot.modeOnly', { backend: backendLabel(runBot.backend), mode: shownVocab?.modes?.[onlyModeId]?.label ?? onlyModeId }) : ''}
+              {onlyModeId && runBot ? t('channels:bot.modeOnly', { backend: agentLabel(runId, runBot.backend), mode: shownVocab?.modes?.[onlyModeId]?.label ?? onlyModeId }) : ''}
             </p>
 
             {/* 触れてよいフォルダーはホストごと。止まっているホストの分は読めない */}
@@ -1442,6 +1457,7 @@ export function createBotPage(createRoot: MountRoot, host: Loose, mountPoints: B
     show: view => bridge?.show(view),
     hide: () => bridge?.hide(),
     hostsChanged: () => bridge?.hostsChanged?.(),
+    hostAgentsChanged: () => bridge?.hostAgentsChanged?.(),
     onEvent: ev => bridge?.onEvent(ev),
     connChanged: () => bridge?.connChanged(),
     dispose: () => { bridge?.hide(); root.unmount(); wrapper.remove(); },

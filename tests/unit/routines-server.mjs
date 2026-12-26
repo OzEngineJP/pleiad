@@ -181,6 +181,21 @@ export default async function (t) {
     await call('routines.delete', { routineId: every.id });
     t.ok('ルーティンを消しても、実行の履歴（根の投稿のスレッド）は残る', (await roots()).length === sizeBefore && (await call('routines.list', {})).routines.every((r) => r.id !== every.id));
 
+    // ---- 投稿先のチャンネルを消す
+    const doomed = await call('channels.create', { name: 'doomed' });
+    const inDoomed = await call('routines.create', { name: 'echo:消える', botId: owl.id, channelId: doomed.id, prompt: '集計して', trigger: { kind: 'weekly', days: [1], at: '09:00' } });
+    await call('channels.post', { channelId: doomed.id, text: 'slow', to: owl.id });
+    await until(async () => (await call('bots.get', { botId: owl.id })).state === 'working', { label: '会話が動き出す' });
+    const slowId = (await call('channels.read', { channelId: doomed.id })).threads[0].sessions[owl.id];
+    await call('channels.archive', { channelId: doomed.id, on: true });
+    const busyCode = await call('channels.deleteChannel', { channelId: doomed.id }).then(() => null, (e) => e.code);
+    t.ok('動いている会話があるチャンネルは、何も消さずに断る', busyCode === 'CANNOT_DELETE' && (await call('channels.read', { channelId: doomed.id })).posts.length > 0
+      && Boolean(await call('routines.get', { routineId: inDoomed.id })), busyCode);
+    await c.cmd('abort', { sessionId: slowId });
+    await until(async () => call('channels.deleteChannel', { channelId: doomed.id }).then(() => true, () => null), { label: '止めた後のチャンネルの削除' });
+    t.ok('チャンネルを消すと、そこへ投稿するルーティンも会話も消える', await call('routines.get', { routineId: inDoomed.id }).then(() => null, (e) => e.code) === 'ROUTINE_NOT_FOUND'
+      && !(await c.cmd('listSessions')).some((s) => s.id === slowId) && !(await fs.readdir(path.join(dataDir, 'channels'))).includes(`${doomed.id}.jsonl`));
+
     // ---- 動かすホストを替える
     const moving = await call('routines.create', { name: 'echo:引っ越し', botId: owl.id, channelId: ops.id, prompt: '集計して', trigger: { kind: 'weekly', days: [1], at: '09:00' } });
     await call('routines.update', { routineId: moving.id, hostId: 'b'.repeat(26) });

@@ -1,4 +1,4 @@
-// 覚えたホストの印（正本の h）: AI・bot が書いた記憶にだけ付く・1 台だけの人に渡る文は変わらない（hostId がリモートの入切で変わっても）・
+// 覚えたホストの印（正本の h）: チームの権限と表示の区別・1 台だけの人に渡る文は変わらない（hostId がリモートの入切で変わっても）・
 // 別のホストの分は見出しの下にまとめる・別のホストの作業場所は同じ場所とみなさない・学び直しで環境の事実を混ぜない（好み・決まりはまとめる）。
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -11,6 +11,10 @@ import { hostBound } from '../../core/memory/tail.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 import { memoryPlaces } from '../lib/memory-places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
+import { until } from '../lib/computer-harness.mjs';
+import { canReadItem, canWriteItems, hostMarkOf, ItemError, viewerOf } from '../../relay/items/contract.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { readOld } from '../../core/place/kinds/memory.mjs';
 import { writeOldMemory } from '../lib/old-memory.mjs';
 
@@ -33,7 +37,7 @@ export default async function (t) {
     roots.push(root);
     const repo = path.join(root, 'repo');
     await fs.mkdir(path.join(repo, '.git'), { recursive: true });
-    const channels = createChannelService({ places: await memoryPlaces([BOT]), dir: path.join(root, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), dir: path.join(root, 'channels') });
     await channels.start();
     stack.push(() => channels.close());
     const channel = await channels.create({ name: 'work' }, HUMAN);
@@ -69,7 +73,7 @@ export default async function (t) {
     const migrated = await memoryPlaces([BOT]);
     const writes = await readOld(legacy, { hostId: MINE });
     await migrated.of(null).write(() => writes);
-    const moved = await open(legacy, { places: migrated, hostId: MINE });
+    const moved = await open(legacy, { places: migrated, hostId: () => MINE });
     t.ok('移した後も会話の始まりと差分の文が 1 文字も変わらない', await start(moved) === before.start && await since(moved, 0) === before.delta);
     one.stop();
     // 印を知らない（hostId を渡さない）service は、印を付ける前と同じ出し方。今の文と 1 文字も違わないことを比べる
@@ -84,9 +88,49 @@ export default async function (t) {
       && (await changed.list({ layer: BOT })).every((e) => !e.otherHost));
     changed.stop();
 
+    // ---- チーム。管理者の時に届いた写しを持ったまま一般メンバーに変わる
+    const teamId = 'tenant-a';
+    const teamPlaces = await testPlaces({ workspaces: [null, teamId] });
+    await teamPlaces.put('bot', BOT, places.of(null).get('bot', BOT).data, teamId);
+    const teamMirror = teamPlaces.of(teamId);
+    let teamHost = MINE;
+    const team = await open(path.join(root, 'team'), { places: teamPlaces, hostId: () => teamHost, hostNameOf: () => '別の端末' });
+    const common = '原稿の見本は /docs/sample に置く';
+    const remoteHuman = (await team.store.add({ layer: BOT, text: common, by: HUMAN, tier: 'always', hostId: OTHER })).entry;
+    await team.store.add({ layer: BOT, text: '端末限定のメモ', by: BOT_AUTHOR, tier: 'always', hostId: OTHER });
+    const headingOfOther = '別の端末 で覚えたこと';
+    const grouped = text => text.includes(common) && text.indexOf(common) < text.indexOf(headingOfOther)
+      && text.indexOf(headingOfOther) < text.indexOf('端末限定のメモ');
+    t.ok('チームでも人が書いた場所指定のない記憶は共通で、別の端末の bot の記憶だけ見出しで分ける',
+      grouped(await start(team)) && grouped(await since(team, 0))
+      && !(await team.list({ layer: BOT })).find(e => e.id === remoteHuman.id).otherHost);
+    const repeat = await team.write({ layer: BOT, text: common }, HUMAN).catch(e => e.code);
+    t.ok('人が書いた共通の記憶は本文にパスがあっても別の端末で重複しない', repeat === 'MEMORY_REJECTED');
+    const member = () => viewerOf({ uid: 'member', role: 'member', shared: true, hostId: teamHost });
+    const write = teamMirror.write;
+    teamMirror.write = build => write(view => {
+      const items = build(view);
+      const data = (kind, id) => view.get(kind, id)?.data;
+      if (!canWriteItems(member(), items, data, () => true, (kind, id) => hostMarkOf({ kind, data: data(kind, id) }))) throw new ItemError('FORBIDDEN');
+      return items;
+    });
+    const denied = await team.edit({ id: remoteHuman.id, tier: 'workspace', workspace: repo }, HUMAN).catch(e => e.code);
+    t.ok('一般メンバーの印の付け替えは断られ、元の記憶と履歴が残る', denied === 'FORBIDDEN'
+      && team.store.get(remoteHuman.id).hostId === OTHER && !team.store.get(remoteHuman.id).workspace && teamMirror.list('memory_log').length === 2);
+    for (const host of [MINE, NEXT]) {
+      teamHost = host;
+      const saved = await team.write({ layer: BOT, text: '次の週報は ' + (host === MINE ? '火曜' : '水曜') }, HUMAN);
+      team.store.markUsed([saved.id], AT);
+      await until(() => teamMirror.get('memory_use', saved.id));
+      const items = ['memory', 'memory_use', 'memory_log'].map(kind => ({ kind, data: kind === 'memory_log'
+        ? teamMirror.list(kind).find(r => r.data.id === saved.id).data : teamMirror.get(kind, saved.id).data }));
+      t.ok('拒否の後もその時の番号で人の記憶・使用時刻・履歴を書いて読める', items.every(item =>
+        hostMarkOf(item) === host && canReadItem(member(), item) && !canReadItem({ ...member(), hostId: OTHER }, item)));
+    }
+
     // ---- 2 台: 別のホストの記憶が混ざった
     const names = { [OTHER]: 'Windows PC' };
-    const two = await open(path.join(root, 'two'), { hostId: MINE, hostNameOf: (id) => names[id] ?? id });
+    const two = await open(path.join(root, 'two'), { hostId: () => MINE, hostNameOf: (id) => names[id] ?? id });
     const add = (text, extra = {}) => two.store.add({ layer: BOT, text, by: BOT_AUTHOR, tier: 'always', hostId: OTHER, ...extra }).then((r) => r.entry);
     const foreignPath = await add('ffmpeg は C:\\tools\\ffmpeg にある');
     const foreignWs = await add('別の PC のこの作業場所の決まり', { tier: 'workspace', workspace: repo.replaceAll('\\', '/') });
@@ -155,7 +199,7 @@ export default async function (t) {
     // ---- 学び直し（fake の internalCall・要約の ask）
     async function fixture(label, answerOf) {
       const at = path.join(root, label);
-      const memory = await open(at, { hostId: MINE });
+      const memory = await open(at, { hostId: () => MINE });
       const prompts = [];
       const prefs = { backend: 'fake', memoryAutoLearn: true, memoryLearnFrom: 1000, memoryEpisodeSummary: true };
       const host = {

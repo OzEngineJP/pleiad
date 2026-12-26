@@ -635,14 +635,15 @@ async function checkPages(t, space) {
 
 /** ToDo と変更履歴の id は決められないので、bot の id で比べる */
 const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' || kind === 'memory_log' ? `${kind}/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
-const OLD_PERSONAL = 'bot/b_owl00001 bot_host/b_owl00001:h channel/c_dmowl001 channel/c_home0001 channel/c_room0001 heading/済み heading/進行中 memory/m_owl00001 memory_log/b_owl00001 memory_use/m_owl00001 routine/r_own00001 routine/r_plain001 todo/b_owl00001';
-const OLD_TEAM = 'bot/b_fox00001 bot_host/b_fox00001:h channel/c_team0001 channel/c_teamdm01 heading/組の見出し memory/m_fox00001 memory_log/b_fox00001 routine/r_team0001 routine/r_teampl01 todo/b_fox00001';
+const OLD_HOST = 'h'.repeat(26);
+const OLD_PERSONAL = 'bot/b_owl00001 bot_host/b_owl00001:' + OLD_HOST + ' channel/c_dmowl001 channel/c_home0001 channel/c_room0001 heading/済み heading/進行中 memory/m_owl00001 memory_log/b_owl00001 memory_use/m_owl00001 routine/r_own00001 routine/r_plain001 todo/b_owl00001';
+const OLD_TEAM = 'bot/b_fox00001 bot_host/b_fox00001:' + OLD_HOST + ' channel/c_team0001 channel/c_teamdm01 heading/組の見出し memory/m_fox00001 memory_log/b_fox00001 routine/r_team0001 routine/r_teampl01 todo/b_fox00001';
 
 async function checkFirstRun(t, { space, hostIn, world }) {
   const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
   const template = await oldHome(space());
   const old = () => { const dir = space(); fs.cpSync(template, dir, { recursive: true }); return dir; };
-  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', prefs: {}, ownerUid: 'a', openStore, ...over });
+  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: OLD_HOST, prefs: {}, ownerUid: 'a', openStore, ...over });
   const inside = async (dir) => {
     const store = openStore(path.join(dir, 'place.db'));
     try { return await Promise.all([null, 'w', 'v'].map(async id => (await readAll({ place: store, scope: scopeOf(id), viewer })).items)); } finally { store.close(); }
@@ -658,7 +659,7 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   t.ok('2 回目の起動では、前のファイルを読まない', await go(dir) === null);
 
   // 作り変えた物を、そのまま Plus へ移し、PC へ戻す
-  const [ownBefore, teamBefore] = await stored(dir), all = world(), host = await hostIn({ dir, world: all, account: A });
+  const [ownBefore, teamBefore] = await stored(dir), all = world(), host = await hostIn({ dir, id: OLD_HOST, world: all, account: A });
   const there = await host.move(TO_PLUS);
   t.ok('作り変えた物の全部が、同じ中身で Plus に移り、チームの物は渡らない', there.move.status === 'done' && same(await held(all.store('plus:a')), ownBefore), why(host, there));
   const back = await host.move({ kind: 'move', from: 'current', to: 'this-pc' }), after = await held(host.place(host.data.at));
