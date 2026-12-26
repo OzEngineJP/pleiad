@@ -16,6 +16,7 @@ import { scopeOf, viewer } from './index.mjs';
 import * as bot from './kinds/bot.mjs';
 import * as channel from './kinds/channel.mjs';
 import * as heading from './kinds/heading.mjs';
+import * as memory from './kinds/memory.mjs';
 import * as routine from './kinds/routine.mjs';
 import * as todo from './kinds/todo.mjs';
 import { createLedger } from './ledger.mjs';
@@ -58,7 +59,7 @@ async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
   // 組み込みの bot のルーティンは投稿先のチャンネルに従うので、チャンネルを全部読んでから
   const channelWorkspace = id => rooms.get(id);
   for (const [workspaceId, writes] of found) {
-    for (const { readOld } of [heading, bot, routine, todo]) writes.push(...await readOld(dataDir, { hostId, workspaceId, prefs, channelWorkspace }));
+    for (const { readOld } of [heading, bot, memory, routine, todo]) writes.push(...await readOld(dataDir, { hostId, workspaceId, prefs, channelWorkspace }));
   }
   return found;
 }
