@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { openWorkspaceData } from './index.mjs';
+import { ERROR_STATUS, STORE_CAPABILITIES } from './store.mjs';
 import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { PLUS_ONLY_SCREEN } from './agent.mjs';
@@ -32,8 +33,6 @@ const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePre
 const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace', 'createWorkspace']);
 // 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
 const CURSOR_LIMIT = 2_048;
-const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
-  ['FORBIDDEN', 403], ['CAPACITY', 413], ['STOPPED', 409], ['MOVE_INCOMPLETE', 409], ['MOVE_ABANDONED', 409]]);
 
 /**
  * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
@@ -173,7 +172,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       }
       if (!onThisPc) return send(res, 200, await backend.run(operation, rest));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
-      if (operation === 'capabilities') return send(res, 200, { groupBy: true, subItems: true, viewDelete: true });
+      if (operation === 'capabilities') return send(res, 200, STORE_CAPABILITIES);
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）。
       // ただし place: 'pc' で聞かれたら、この PC のユーザー名の個人のワークスペース 1 つを答える（サインインしていない画面の左の列の名前）
       if (operation === 'workspaces') {
@@ -192,7 +191,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       return send(res, 200, data[operation](rest));
     } catch (error) {
       if (error instanceof WorkspaceError) {
-        return send(res, error.status ?? errorStatus.get(error.code) ?? 400,
+        return send(res, error.status ?? ERROR_STATUS.get(error.code) ?? 400,
           { code: error.code, message: error.message, ...(error.quota && { quota: error.quota }), ...(error.detail && { detail: error.detail }) });
       }
       log(operation + ': ' + String(error?.code ?? error?.name ?? 'error'));
