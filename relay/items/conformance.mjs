@@ -1,7 +1,7 @@
 // 正本の置き場の共通の試験。どの置き場も、同じ試験に通す。
 // 試験の枠に依存しない（t は { ok(説明, 条件) } だけ）ので、このパッケージを取り込んだ先からも流せる。
 //
-//   checkContract(t)     口の決まりそのもの（検証と、チームで見える範囲）。置き場には依らない
+//   checkContract(t)     口の決まりそのもの（検証と、チームで見える範囲・書ける範囲）。置き場には依らない
 //   checkPlace(t, open)  読む・書く・食い違い・送り直し・bot の削除・移行・上限・復元。すべての置き場
 //
 // open({ capBytes }) は空の置き場を作り、次を Promise で返す。
@@ -11,7 +11,7 @@
 //   reopen()   閉じて同じ保存先を開き直し、新しい place を返す
 //   rollback(write)  バックアップを取り、write(place) を行ってから、その置き場の手順でバックアップへ戻し、新しい place を返す
 //   close()
-import { botHostId, canReadItem, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
+import { botHostId, canReadItem, canWriteItems, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
 
 const T0 = 1_800_000_000_000;
 const RUN = { backend: 'claude', model: '', effort: '', mode: '' };
@@ -256,4 +256,66 @@ export function checkContract(t) {
   t.ok('チームのチャンネルと、人どうしの DM は、並びに居る人だけが読める', Object.values(channels).every(c => sees(a, 'channel', c) && !sees(admin, 'channel', c) && sees(host, 'channel', c)));
   t.ok('ルーティンは、投稿先のチャンネルを読める人だけが読める', ['open', 'dm'].every(channelId => sees(a, 'routine', { channelId }) && !sees(admin, 'routine', { channelId })) && !sees(a, 'routine', { channelId: '無い' }));
   t.ok('bot は全員、その記憶とホストごとの設定は管理する人だけが読める', sees(a, 'bot', SAMPLES.bot) && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(a, kind, SAMPLES[kind]) && sees(admin, kind, SAMPLES[kind])));
+  checkTeamWrites(t);
+}
+
+/** チームで書ける範囲。a と b は普通のメンバー、z は管理者、gone は組織に居ない人 */
+function checkTeamWrites(t) {
+  const by = (uid, addedBy, over) => ({ uid, addedBy, addedAt: T0, ...over });
+  const [a, b, c, z] = [{ uid: 'a', role: 'member' }, { uid: 'b', role: 'member' }, { uid: 'c', role: 'member' }, { uid: 'z', role: 'admin' }];
+  const host = { ...b, host: true };
+  const people = [by('a', 'a'), by('b', 'a', { notify: 'off' })];
+  const shared = { ...SAMPLES.channel, createdBy: 'a', people };
+  const held = {
+    channel: {
+      room: shared, managed: { ...shared, people: [...people, by('z', 'a')] }, archived: { ...shared, archivedAt: T0 },
+      pair: { ...SAMPLES.channel, kind: 'direct', people }, dm: { ...shared, kind: 'dm', botId: 'b1', people: [by('a', 'a')] },
+    },
+    ...Object.fromEntries(['bot', 'bot_host', 'memory', 'memory_log', 'memory_use', 'todo'].map(kind => [kind, { [kind === 'bot' ? 'b1' : idOf(kind, 'x')]: SAMPLES[kind] }])),
+  };
+  const writes = (viewer, ...items) => canWriteItems(viewer, items, (kind, id) => held[kind]?.[id], uid => ['a', 'b', 'c', 'z'].includes(uid));
+  /** 今ある物の一部を変える。over が null なら消す */
+  const edit = (viewer, kind, id, over) => writes(viewer, { kind, id, base: 1, data: over && { ...held[kind][id], ...over } });
+  const make = (viewer, over, ...more) => writes(viewer, change('channel', 'new', 0, { createdBy: viewer.uid, people: [by(viewer.uid, viewer.uid)], ...over }), ...more);
+  const room = (viewer, over) => edit(viewer, 'channel', 'room', over);
+
+  t.ok('チームのチャンネルは、並びに居る人なら直せ、居ない人は管理者でも直せない', [{ name: '新' }, { memo: '新' }, { members: ['b1'] }, { statuses: [] }, { archivedAt: T0 }]
+    .every(over => room(a, over) && room(b, over) && !room(z, over) && !room(c, over)));
+  t.ok('並びに自分を足して、チャンネルや DM に入ることはできない', ['room', 'pair', 'dm'].every(id => [z, c].every(viewer => [[...held.channel[id].people, by(viewer.uid, viewer.uid)], [people[0], by(viewer.uid, viewer.uid)], [by(viewer.uid, 'a')]]
+    .every(next => !edit(viewer, 'channel', id, { people: next })))));
+  t.ok('並びに居る人は、組織に居る人を、自分の名前で足せる', room(b, { people: [...people, by('c', 'b')] }) && !room(b, { people: [...people, by('gone', 'b')] })
+    && !room(b, { people: [...people, by('c', 'a')] }) && !room(b, { people: [...people, by('c', 'b', { notify: 'off' })] }));
+  t.ok('人を外せるのは作った人と管理者だけ。自分が抜けるのは誰でもできる', room(a, { people: [people[0]] }) && room(b, { people: [people[0]] }) && !room(b, { people: [people[1]] })
+    && edit(z, 'channel', 'managed', { people: [by('z', 'a')] }));
+  t.ok('いま居る人の欄と、作った人・種類・作った時刻は書き換えられない', !room(a, { people: [people[0], by('b', 'a')] }) && !room(b, { people: [by('a', 'b'), people[1]] })
+    && !room(b, { createdBy: 'b' }) && !room(b, { createdBy: 'b', people: [people[1]] }) && !room(a, { createdAt: T0 + 1 }) && !room(a, { kind: 'direct' }) && !room(a, { kind: 'dm', botId: 'b1' }));
+  t.ok('欄の並び順が違うだけなら、同じ人とみなす', room(b, { name: '新', people: people.map(p => Object.fromEntries(Object.entries(p).reverse())) }));
+  t.ok('チャンネルを消せるのは、アーカイブした後の、作った人と管理者だけ', edit(a, 'channel', 'archived', null) && !edit(b, 'channel', 'archived', null) && !edit(z, 'channel', 'archived', null)
+    && edit({ ...b, role: 'owner' }, 'channel', 'archived', null) && !room(a, null));
+  t.ok('人どうしの DM は、当事者でも、作った後は変えられない', [a, b, z].every(viewer => [{ name: '新' }, { archivedAt: T0 }, { people: [people[0], by('c', 'a')] }, null].every(over => !edit(viewer, 'channel', 'pair', over))));
+  t.ok('bot の DM は、本人がアーカイブできるが、人は足せない', edit(a, 'channel', 'dm', { archivedAt: T0 }) && !edit(a, 'channel', 'dm', { people: [by('a', 'a'), by('b', 'a')] }) && !edit(z, 'channel', 'dm', { archivedAt: T0 }));
+
+  t.ok('チャンネルは、メンバーなら自分の名前で作れる', make(a) && make(a, { people }) === false && make(a, { people: [by('a', 'a'), by('b', 'a')] }) && !make(a, { createdBy: 'b' }) && !make(a, { createdBy: undefined })
+    && !make(a, { people: [by('b', 'a')] }) && !make(a, { people: [by('a', 'a'), by('gone', 'a')] }));
+  const direct = { kind: 'direct', createdBy: undefined };
+  t.ok('人どうしの DM は、当事者だけが開ける', make(a, { ...direct, people: [by('a', 'a'), by('b', 'a')] }) && !make(a, { ...direct, people: [by('b', 'a'), by('c', 'a')] })
+    && !make(a, { ...direct, people: [by('a', 'a'), by('gone', 'a')] }) && !make(a, { ...direct, people: [by('a', 'b'), by('b', 'b')] }));
+  const dm = { kind: 'dm', botId: 'b2' }, bot = change('bot', 'b2', 0);
+  t.ok('bot の DM は、bot と一緒に、自分だけのものとして作る', make(a, dm, bot) && !make(a, dm) && !make(a, { ...dm, botId: 'b1' }) && !make(a, { ...dm, people: [by('a', 'a'), by('b', 'a')] }, bot));
+  t.ok('消した物を同じ id で戻すのは、作るのとは違う', [a, z].every(viewer => !writes(viewer, change('channel', 'gone', 5, { createdBy: viewer.uid, people: [by(viewer.uid, viewer.uid)] })) && !writes(viewer, change('bot', 'gone', 5))));
+
+  t.ok('bot は、メンバーなら作れ、直す・消すのは管理する人だけ', writes(a, bot) && !writes(a, change('bot', 'b2', 0, { run: { ...RUN, routing: {} } })) && !writes(a, change('bot', 'b2', 0, { pulse: { channelId: 'pair' } }))
+    && !edit(a, 'bot', 'b1', { persona: '新' }) && !edit(a, 'bot', 'b1', null) && edit(z, 'bot', 'b1', { persona: '新' }) && edit(z, 'bot', 'b1', null));
+  t.ok('記憶・ToDo・ホストごとの設定は、読める人だけが書ける。履歴は足すだけ', ['bot_host', 'memory', 'memory_log', 'memory_use', 'todo'].every((kind) => {
+    const id = idOf(kind, 'x');
+    return !writes(a, change(kind, 'new', 0)) && !writes(a, bot, change(kind, 'new', 0, { botId: 'b2' })) && writes(z, change(kind, 'new', 0))
+      && !edit(a, kind, id, { later: 1 }) && edit(z, kind, id, { later: 1 }) === (kind !== 'memory_log');
+  }));
+  t.ok('見出し・ルーティン・移行の印は、共有ホストだけが書ける', ['heading', 'routine', CLOSED].every((kind) => {
+    const item = change(kind, idOf(kind, 'new'), 0);
+    return !writes(a, item) && !writes({ ...z, role: 'owner' }, item) && writes(host, item);
+  }));
+  t.ok('書く中身に役割を書いても、組織での役割は変わらない', !edit(a, 'bot', 'b1', { role: 'owner' }) && !edit(b, 'channel', 'room', { people: [{ ...people[1], role: 'owner' }] }));
+  t.ok('組織での役割が無い人は、何も書けない', [undefined, null, 'later'].every(role => !edit({ uid: 'a', role }, 'channel', 'room', { name: '新' }) && !make({ uid: 'a', role }) && !writes({ uid: 'a', role }, bot)));
+  t.ok('1 件でも書けなければ、その回の全部が書けない', !writes(a, bot, change('heading', '新', 0)));
 }

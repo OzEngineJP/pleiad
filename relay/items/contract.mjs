@@ -23,7 +23,8 @@
 //
 // ── 誰が何をできるか ───────────────────────────────────────────────
 // 個人: 資格の合った持ち主のホストと端末が、全部を読み書きできる。
-// チーム: canReadItem が真の物だけを返す。絞るのは置き場で、受け取った側では絞らない。
+// チーム: canReadItem が真の物だけを返し、canWriteItems が真の write だけを書く。絞るのは置き場で、受け取った側では絞らない。
+//   人が直接書けるのは、今ホストの操作でできることだけ。種類ごとの決まりは canWriteItems にある。
 // 中身と名前を、ログ・例外の文・要求の path・監査の記録に入れない（見出しは id が名前なので、id も入れない）。
 
 export const LIMITS = Object.freeze({
@@ -90,6 +91,8 @@ export class ItemError extends Error {
  *   読む間に変わった物は、後ろの rev で届く。epoch が違うか、since が今の番号より進んでいれば reset
  * @property {(scope: Scope, viewer: Viewer, items: Write[]) => Promise<{ seq: number, revs: number[] } | { conflicts: Mark[] }>} write
  *   1 回の取引で全部を書くか、何も書かない。revs は items と同じ並び。conflicts の rev は今の番号（一度も無ければ 0）。
+ *   チームでは、同じ取引の中で次の順に見る: 今ある物が canReadItem で偽なら FORBIDDEN（番号を返さない）→ 版の食い違いを conflicts で返す
+ *   → 中身が今と同じ物を除いた残りが、canWriteItems で偽なら FORBIDDEN。
  *   bot を消すと、その bot の子（childOfBot）も同じ取引で消える。無い bot の子は書けない（conflicts に、その bot が返る）
  * @property {(scope: Scope, viewer: Viewer, onChange: () => void) => Promise<() => void>} watch
  *   変わるたびに、書き込みが済んでから知らせる（まとめてよい）。返り値でやめる
@@ -243,6 +246,9 @@ export function parseRead(body) {
 
 // ── チームで見える範囲 ───────────────────────────────────────────────
 
+/** 組織の bot を管理する人か */
+const manages = viewer => ['owner', 'admin'].includes(viewer.role);
+
 /** そのチャンネルを読める人か。人の並びだけで決める（役割では広げない。人どうしの DM は当事者の 2 人だけになる） */
 export const canReadChannel = (viewer, channel) => channel.people.some(p => p.uid === viewer.uid);
 
@@ -262,5 +268,64 @@ export function canReadItem(viewer, { kind, data }, channelOf) {
     const channel = channelOf(data.channelId);
     return Boolean(channel) && canReadChannel(viewer, channel);
   }
-  return !childOfBot(kind) || ['owner', 'admin'].includes(viewer.role);
+  return !childOfBot(kind) || manages(viewer);
+}
+
+// ── チームで書ける範囲 ───────────────────────────────────────────────
+
+/** 欄の並び順を問わない比べ方（保存先が並びを変えることがある） */
+function equal(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
+const joins = (viewer, person, isMember) => isMember(person.uid) && person.addedBy === viewer.uid && person.notify === undefined;
+
+function canCreateChannel(viewer, data, isMember, createsBot) {
+  if (!canReadChannel(viewer, data) || !data.people.every(p => joins(viewer, p, isMember))) return false;
+  if (data.kind === 'direct') return data.createdBy === undefined || data.createdBy === viewer.uid;
+  return data.createdBy === viewer.uid && (data.kind === 'channel' || (data.people.length === 1 && createsBot(data.botId)));
+}
+
+function canChangeChannel(viewer, before, data, isMember) {
+  // 変える前の並びで見る。書く中身の並びに自分を足しても、書けるようにはならない
+  if (!canReadChannel(viewer, before) || before.kind === 'direct') return false;
+  const removes = manages(viewer) || before.createdBy === viewer.uid;
+  if (data === null) return before.kind === 'channel' && before.archivedAt !== undefined && removes;
+  if (!['kind', 'botId', 'createdBy', 'createdAt'].every(field => before[field] === data[field])) return false;
+  if (before.kind === 'dm') return equal(before.people, data.people);
+  const next = new Map(data.people.map(p => [p.uid, p]));
+  return before.people.every(p => (next.has(p.uid) ? equal(p, next.get(p.uid)) : removes || p.uid === viewer.uid))
+    && data.people.every(p => before.people.some(old => old.uid === p.uid) || joins(viewer, p, isMember));
+}
+
+/**
+ * チームの 1 回の write を、その人が書いてよいか。1 件でも書けなければ偽で、何も書かない。個人の物には使わない。
+ * - チャンネル: 作るのはメンバー（作った人は自分。入れるのは組織に居る人だけ）。直すのは、変える前の並びに居る人。
+ *   人を外す・アーカイブした物を消すのは、並びに居る人のうち、作った人と owner・admin。自分が抜けるのは誰でもできる。
+ *   いま居る人の欄・作った人・種類は書き換えられない
+ * - 人どうしの DM: 作るのは当事者。作った後は変えられない
+ * - bot の DM: bot と同じ write で、自分だけのものとして作る。人は足せない
+ * - bot: 作るのはメンバー（使用量による選び方と、心拍の投稿先は入れられない）。直す・消すのは owner と admin
+ * - 記憶・使った時刻・bot 全体の ToDo・bot のホストごとの設定: 読める人（owner と admin）。記憶の履歴は足すだけ
+ * - 見出し・ルーティン・移行の印: 共有ホストだけ
+ * 共有ホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
+ * @param {Viewer} viewer
+ * @param {Write[]} writes 中身が今と変わる物だけ
+ * @param {(kind: string, id: string) => object|undefined} dataOf 書く前の中身。無い物と消した物は undefined
+ * @param {(uid: string) => boolean} isMember その組織に今居る人か
+ */
+export function canWriteItems(viewer, writes, dataOf, isMember) {
+  if (viewer.host) return true;
+  if (!manages(viewer) && viewer.role !== 'member') return false;
+  const createsBot = id => !dataOf('bot', id) && writes.some(w => w.kind === 'bot' && w.id === id && w.data !== null);
+  return writes.every(({ kind, id, base, data }) => {
+    const before = dataOf(kind, id);
+    // 消した物を同じ id で戻すのは、作るのとは違う（今の操作に無い）
+    if (!before && (base !== 0 || data === null)) return false;
+    if (kind === 'channel') return before ? canChangeChannel(viewer, before, data, isMember) : canCreateChannel(viewer, data, isMember, createsBot);
+    if (kind === 'bot') return manages(viewer) || (!before && data.run.routing === undefined && !data.pulse.channelId);
+    return childOfBot(kind) && manages(viewer) && (kind !== 'memory_log' || !before);
+  });
 }
