@@ -772,9 +772,7 @@ export default async function (t) {
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').runningIds.has('away')
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').stopping.has('away'), JSON.stringify(sent));
     } finally {
-      app.otherRows?.dispose();
-      app.side?.dispose();
-      app.threadIndex?.dispose();
+      app.sessionSidebar?.dispose();
       app.hostConnections?.closeAll();
       installHostMedia(before.hostRouter);
       for (const key of Object.keys(app)) if (!Object.hasOwn(before, key)) delete app[key];
@@ -801,12 +799,13 @@ export default async function (t) {
       createBotPage: () => ({}), noteNativeAddress() {}, renderSessions() {}, channelPresence: { report() {} },
       openLightbox(src, caption, path, origin, options) { opened = { path, origin, ...options }; },
     });
-    await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
-    const image = document.querySelector('.post-body .msg-att-zoom img');
-    image?.click();
-    t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
-      opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
-    channelsUi.hide();
+    try {
+      await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
+      const image = document.querySelector('.post-body .msg-att-zoom img');
+      image?.click();
+      t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
+        opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
+    } finally { channelsUi.dispose(); }
   });
 
   await withPage(async ui => {
@@ -868,11 +867,13 @@ export default async function (t) {
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
       navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
-    faces.querySelector('[data-face="channels"]').click();
-    await new Promise(resolve => setImmediate(resolve));
-    await new Promise(resolve => setImmediate(resolve));
-    t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
-      channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
+    try {
+      faces.querySelector('[data-face="channels"]').click();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
+        channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
+    } finally { channels.dispose(); }
   });
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）

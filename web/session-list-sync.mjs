@@ -510,9 +510,9 @@ export function mountSessionSidebar(ports) {
     },
     storage: localStorage,
   });
-  onCurrentWorkspace(syncStores);
+  const offWorkspace = onCurrentWorkspace(syncStores);
   // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
-  remoteBridge(globalThis)?.account?.onState?.(syncStores);
+  const offAccount = remoteBridge(globalThis)?.account?.onState?.(syncStores);
   const otherRowActions = createOtherRowActions({
     carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
@@ -578,6 +578,13 @@ export function mountSessionSidebar(ports) {
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
     loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
+    dispose() {
+      offWorkspace();
+      offAccount?.();
+      otherRows.dispose();
+      side.dispose();
+      threadIndex.dispose();
+    },
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }
