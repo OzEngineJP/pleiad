@@ -599,7 +599,7 @@ export function mountClientChannels(ports) {
   });
   // 保存先のチャンネル・bot・見出し。届いたら Chats の一覧の見出しも描き直す（脇の bot の面は自分で受ける）
   const items = createScreenItems({
-    places: () => storedPlaces({ desktop: desktopBridge(globalThis), plusHost }),
+    places: () => storedPlaces({ desktop: desktopBridge(globalThis), plusHost, mobile: remoteBridge(globalThis) }),
     workspaceId: currentWorkspaceId,
     storage: (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
   });

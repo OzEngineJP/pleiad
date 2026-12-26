@@ -30,18 +30,18 @@ class RowsBridge(private val app: PleiadApp, private val hostId: String, private
 
     fun keys(): JSONArray {
         val out = JSONArray()
-        for (store in stores()) out.put(JSONObject().put("key", store.key))
+        for (store in stores()) out.put(JSONObject().put("key", store.key).put("items", true).put("plus", store.plus))
         return out
     }
 
     private fun plusReply(store: Rows.Store, path: String, body: String): RowsReply {
         val signedOut = RowsReply(401, "{\"error\":\"UNAUTHORIZED\"}")
         // another account signed in since the page took the key: never send as them
-        if (app.plus.currentUid() != store.uid) return signedOut
-        val reply = http.post(store.url(path), store.headers(app.plus.idToken() ?: return signedOut), body)
+        val uid = store.uid ?: return signedOut
+        val token = app.plus.idTokenForUid(uid) ?: return signedOut
+        val reply = http.post(store.url(path), store.headers(token), body)
         if (reply.status != 401) return reply
-        val again = app.plus.currentIdToken()
-        if (again == null || app.plus.currentUid() != store.uid) return reply
+        val again = app.plus.idTokenForUid(uid, force = true) ?: return reply
         return http.post(store.url(path), store.headers(again), body)
     }
 
@@ -81,8 +81,7 @@ class RowsBridge(private val app: PleiadApp, private val hostId: String, private
                 else -> {
                     var token: String? = null
                     if (store.plus) {
-                        if (app.plus.currentUid() != store.uid) return refuse(401)
-                        token = (if (staleToken) app.plus.currentIdToken() else app.plus.idToken()) ?: return refuse(401)
+                        token = app.plus.idTokenForUid(store.uid ?: return refuse(401), staleToken) ?: return refuse(401)
                         staleToken = false
                     }
                     http.events(store.url(path), store.headers(token),

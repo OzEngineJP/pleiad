@@ -17,14 +17,21 @@ export async function checkShellRows(t, label, api, sent, reply, push) {
 
   const stores = rows.stores();
   const asked = last();
-  reply(asked.id, { stores: [{ key: 'k1' }] });
-  t.ok(`${label}: stores は鍵の並びを返す`, asked.type === 'rows.stores' && JSON.stringify(await stores) === '[{"key":"k1"}]');
+  const storesOfWindow = [{ key: 'k1', items: true, plus: false }];
+  reply(asked.id, { stores: storesOfWindow });
+  t.ok(`${label}: stores は鍵・正本の対応・Plus かどうかを返す`, asked.type === 'rows.stores' && JSON.stringify(await stores) === JSON.stringify(storesOfWindow));
 
   const posted = rows.post('k1', '/v1/rows/list', '{"cursor":null}');
   const call = last();
   reply(call.id, { status: 200, body: '{}' });
   t.ok(`${label}: post は鍵・path・本文を渡し、状態と本文を受ける`, call.type === 'rows.post' && call.store === 'k1' && call.path === '/v1/rows/list'
     && call.body === '{"cursor":null}' && (await posted).status === 200);
+
+  const write = rows.post('k1', '/v1/items/write', '{"items":[]}');
+  const sentWrite = last();
+  reply(sentWrite.id, { status: 413, body: '{"error":"TOO_LARGE"}' });
+  t.ok(label + ': 正本の書き込みも同じ口で送り、断りの状態が届く', sentWrite.type === 'rows.post'
+    && sentWrite.path === '/v1/items/write' && sentWrite.body === '{"items":[]}' && (await write).status === 413);
 
   const got = [];
   const first = rows.events('k1', '/v1/rows/events', message => got.push(message.event));

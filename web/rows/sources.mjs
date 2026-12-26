@@ -19,9 +19,14 @@ export async function storedRows({ desktop = null, plusHost = null, mobile = nul
   if (bridge) return (await bridge.list()).map(({ key }) => bridged(bridge, key));
   const store = plusHost?.rowStore;
   if (store) return [{ key: store.key, ...createRowsClient(store.send) }];
+  return (await mobileStores(mobile)).map(({ key, send }) => ({ key, ...createRowsClient(send) }));
+}
+
+/** 一覧と正本の共通の送信口。正本に対応する前の殻は key だけを返す。 */
+export async function mobileStores(mobile) {
   const rows = mobile?.rows;
   if (typeof rows?.stores === 'function' && typeof rows?.post === 'function' && typeof rows?.events === 'function') {
-    return (await rows.stores()).map(({ key }) => ({ key, ...createRowsClient(mobileSend(rows, key)) }));
+    return (await rows.stores()).map(({ key, items, plus }) => ({ key, items, plus, send: mobileSend(rows, key) }));
   }
   return [];
 }

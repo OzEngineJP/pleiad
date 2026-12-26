@@ -14,7 +14,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 object Rows {
     const val EVENTS_PATH = "/v1/rows/events"
-    private val POST_PATHS = setOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read")
+    private val POST_PATHS = setOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read", "/v1/items/read", "/v1/items/write")
+
+    // relay/items/contract.mjs and client.mjs: UTF-8 bytes for the cap, UTF-16 units for upload time.
+    const val WRITE_BYTES = 64 * 1024 * 1024
+    fun timeoutMs(length: Int) = 30_000L + (length + 99L) / 100
 
     fun postPath(path: String?): Boolean = path in POST_PATHS
     fun eventsPath(path: String?): Boolean = path == EVENTS_PATH
@@ -101,8 +105,14 @@ class RowsHttp(client: OkHttpClient = Http.client) {
 
     /** POST and return the status and body even for a refusal (the page maps the status to the rows error code). */
     fun post(url: String, headers: Map<String, String>, body: String): RowsReply {
-        val req = request(url, headers).post(body.toRequestBody(json)).build()
-        calls.newCall(req).execute().use { res -> return RowsReply(res.code, res.body?.string().orEmpty()) }
+        val content = body.toRequestBody(json)
+        val client = if (url.endsWith("/v1/items/write")) {
+            if (content.contentLength() > Rows.WRITE_BYTES) return RowsReply(413, "{\"error\":\"TOO_LARGE\"}")
+            val ms = Rows.timeoutMs(body.length)
+            calls.newBuilder().writeTimeout(ms, TimeUnit.MILLISECONDS).callTimeout(ms, TimeUnit.MILLISECONDS).build()
+        } else calls
+        val req = request(url, headers).post(content).build()
+        client.newCall(req).execute().use { res -> return RowsReply(res.code, res.body?.string().orEmpty()) }
     }
 
     /**

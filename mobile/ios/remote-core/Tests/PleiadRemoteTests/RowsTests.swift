@@ -134,10 +134,13 @@ final class RowsTests: XCTestCase {
     }
 
     func testOnlyTheRowsPathsPass() {
-        XCTAssertTrue(["/v1/rows/list", "/v1/rows/changes", "/v1/rows/read"].allSatisfy { Rows.postPath($0) })
-        for path in [nil, "", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts"] as [String?] {
+        XCTAssertTrue(["/v1/rows/list", "/v1/rows/changes", "/v1/rows/read", "/v1/items/read", "/v1/items/write"].allSatisfy { Rows.postPath($0) })
+        for path in [nil, "", "/v1/items/put", "/v1/items/remove", "/v1/items/write?x", "/v1/items/read/../write", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts"] as [String?] {
             XCTAssertFalse(Rows.postPath(path), path ?? "nil")
         }
+        XCTAssertEqual(30_002, Rows.timeoutMs(101))
+        XCTAssertEqual(701_089, Rows.timeoutMs(Rows.writeBytes))
+        XCTAssertFalse(Rows.eventsPath("/v1/items/events"))
         XCTAssertTrue(Rows.eventsPath("/v1/rows/events"))
         XCTAssertFalse(Rows.eventsPath("/v1/rows/list"))
     }

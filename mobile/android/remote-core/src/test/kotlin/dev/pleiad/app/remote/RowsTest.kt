@@ -73,8 +73,11 @@ class RowsTest {
     }
 
     @Test fun onlyTheRowsPathsPass() {
-        assertTrue(listOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read").all(Rows::postPath))
-        assertTrue(listOf(null, "", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts").none(Rows::postPath))
+        assertTrue(listOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read", "/v1/items/read", "/v1/items/write").all(Rows::postPath))
+        assertTrue(listOf(null, "", "/v1/items/put", "/v1/items/remove", "/v1/items/write?x", "/v1/items/read/../write", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts").none(Rows::postPath))
+        assertEquals(30_002L, Rows.timeoutMs(101))
+        assertEquals(701_089L, Rows.timeoutMs(Rows.WRITE_BYTES))
+        assertFalse(Rows.eventsPath("/v1/items/events"))
         assertTrue(Rows.eventsPath("/v1/rows/events"))
         assertFalse(Rows.eventsPath("/v1/rows/list"))
     }

@@ -6,7 +6,7 @@ import { CLOSED } from '../../../relay/items/contract.mjs';
 import { createMirror } from '../../../relay/items/mirror.mjs';
 import { ITEMS_CACHE_KEY } from '../../items/cache-key.mjs';
 import { createItemsClient } from '../../../relay/items/client.mjs';
-import { bridgeWatch } from '../../rows/sources.mjs';
+import { bridgeWatch, mobileStores } from '../../rows/sources.mjs';
 
 export { ITEMS_CACHE_KEY };
 export const SCREEN_KINDS = Object.freeze(['channel', 'heading', 'bot', 'bot_host', 'todo', 'routine']);
@@ -24,10 +24,10 @@ const placeOf = ({ read, write, watch }) => ({
 
 /**
  * 保存先の置き場。Pleiad Plus を先に並べる。変化の合図は一覧の行と同じ線
- * @param {{ desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null }} o web/rows/sources.mjs の storedRows と同じ
+ * @param {{ mobile?: { rows?: object } | null, desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null }} o web/rows/sources.mjs の storedRows と同じ
  * @returns {Promise<{ key: string, place: object }[]>}
  */
-export async function storedPlaces({ desktop = null, plusHost = null }) {
+export async function storedPlaces({ desktop = null, plusHost = null, mobile = null }) {
   const bridge = desktop?.rowStores;
   if (bridge) {
     const found = await bridge.list();
@@ -41,7 +41,9 @@ export async function storedPlaces({ desktop = null, plusHost = null }) {
     });
   }
   const key = plusHost?.rowStore?.key;
-  if (!key) return [];
+  if (!key) return (await mobileStores(mobile)).filter(s => s.items)
+    .sort((a, b) => Number(b.plus) - Number(a.plus))
+    .map(({ key, send }) => ({ key, place: createItemsClient(send) }));
   // つなぎ直すと send は作り直される。別のアカウントに替わったら、前の人の読み元としては送らない
   const send = async (route, init) => {
     const store = plusHost.rowStore;

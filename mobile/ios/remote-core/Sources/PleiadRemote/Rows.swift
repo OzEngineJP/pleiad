@@ -7,7 +7,11 @@ import FoundationNetworking
 // HTTP calls to them. Credentials are added here and never go to the page. The Swift port of remote-core's Rows.kt.
 public enum Rows {
     public static let eventsPath = "/v1/rows/events"
-    private static let postPaths: Set<String> = ["/v1/rows/list", "/v1/rows/changes", "/v1/rows/read"]
+    private static let postPaths: Set<String> = ["/v1/rows/list", "/v1/rows/changes", "/v1/rows/read", "/v1/items/read", "/v1/items/write"]
+
+    // relay/items/contract.mjs and client.mjs: UTF-8 bytes for the cap, UTF-16 units for upload time.
+    static let writeBytes = 64 * 1024 * 1024
+    static func timeoutMs(_ length: Int) -> Int { 30_000 + (length + 99) / 100 }
 
     public static func postPath(_ path: String?) -> Bool { path.map(postPaths.contains) == true }
     public static func eventsPath(_ path: String?) -> Bool { path == eventsPath }
@@ -141,6 +145,9 @@ public enum RowsHttp {
     /// POST and return the status and body even for a refusal (the page maps the status to the rows error code).
     /// Blocking: call it off the main thread.
     public static func post(_ url: String, headers: [String: String], body: String, timeout: TimeInterval = 35) throws -> Reply {
+        let writing = url.hasSuffix("/v1/items/write")
+        if writing && body.utf8.count > Rows.writeBytes { return Reply(status: 413, body: "{\"error\":\"TOO_LARGE\"}") }
+        let timeout = writing ? Double(Rows.timeoutMs(body.utf16.count)) / 1000 : timeout
         var req = try request(url, headers: headers, timeout: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")

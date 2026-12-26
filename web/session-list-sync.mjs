@@ -492,6 +492,8 @@ export function mountSessionSidebar(ports) {
     storage: localStorage,
   });
   onCurrentWorkspace(syncStores);
+  // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
+  remoteBridge(globalThis)?.account?.onState?.(syncStores);
   const otherRowActions = createOtherRowActions({
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
