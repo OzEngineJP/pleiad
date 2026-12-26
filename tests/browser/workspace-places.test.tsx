@@ -106,12 +106,23 @@ test('a direct link opened while the storage is down loads once it is back, with
   location.mockImplementation(async () => ({ current, left: [] }));
   const store = createPagesStore(Object.assign(client, { live: {} as WorkspaceClient['live'] }), location);
   await Promise.all([store.loadTree(), store.openPage('plus-1')]);
-  expect(store.getState().errors['plus-1']).toBeTruthy();
+  // Nothing was written: the body says the read failed, not that a change was lost
+  expect(store.getState().errors['plus-1']).toBe('settings.plus.loadFailed');
   current.link = 'ok';
   await store.refreshLocation();
   await vi.waitFor(() => expect(store.getState().docs['plus-1']?.title).toBe('Plus のページ'));
   expect(store.getState().errors['plus-1']).toBeUndefined();
   store.closePage('plus-1');
+});
+
+test('a change that could not be saved keeps saying so, also when the page is opened again', async () => {
+  const { store, request } = host('this-pc');
+  await store.openPage('pc-1');
+  request.mockImplementation(async () => { throw new Error('connection lost'); });
+  void store.insert('pc-1', { type: 'paragraph' }).saved;
+  await vi.waitFor(() => expect(store.getState().errors['pc-1']).toBe('workspacePages.pages.saveFailed'));
+  await store.openPage('pc-1');
+  expect(store.getState().errors['pc-1']).toBe('workspacePages.pages.saveFailed');
 });
 
 test('a direct link waits for the location and never probes Plus for a local page', async () => {
