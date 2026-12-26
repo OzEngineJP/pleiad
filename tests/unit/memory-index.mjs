@@ -7,7 +7,7 @@ import { createMemoryIndex, queryTerms, relatedTerms, rankSearch } from '../../c
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryStore } from '../../core/memory/store.mjs';
 import { memoryPlaces } from '../lib/memory-places.mjs';
-import { memoryPlace } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
 import { until } from '../lib/computer-harness.mjs';
 
 export const name = 'memory-index';
@@ -138,7 +138,7 @@ export default async function (t) {
       const data = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-service-'));
       try {
         const events = [];
-        const place = memoryPlace();
+        const place = memoryStore();
         const svc = createMemoryService({ dataDir: data, places: await memoryPlaces([OTHER, 'b_owl12345'], { store: place }), emit: (e) => events.push(e), ...(loadSqlite ? { loadSqlite } : {}) });
         await svc.start();
         t.ok(`${label}: 起動しただけでは索引のファイルを作らない`, await fs.access(path.join(data, 'memory', 'index.sqlite')).then(() => false, () => true));

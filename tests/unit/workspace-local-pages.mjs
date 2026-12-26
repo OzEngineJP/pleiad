@@ -490,7 +490,7 @@ async function httpTests(t, pcDir) {
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&
     (await call(both, 'listPages', { place: 'usb' })).status === 400);
   const ownServer = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: true,
-    server: { run: async (operation, input) => ({ operation, input }) } });
+    ownPages: () => ({ run: async (operation, input) => ({ operation, input }) }) });
   const response = await call(ownServer, 'createPage', { place: 'server', title: 'サーバーだけ' });
   t.ok('画面の server は自分のサーバーへ送り、接続先が無ければ断る', response.body.operation === 'createPage' &&
     response.body.input.title === 'サーバーだけ' && !Object.hasOwn(response.body.input, 'place') &&

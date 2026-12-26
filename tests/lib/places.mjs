@@ -7,13 +7,13 @@ import { openItemStore } from '../../relay/items/sqlite.mjs';
 /** 置き場 1 つ。2 つのホストで同じ物を見せる時は、同じ store を 2 つの memoryPlaces へ渡す */
 export const memoryStore = () => openItemStore({ file: ':memory:' });
 
-export function memoryPlaces(store = memoryStore()) {
+export function memoryPlaces(store = memoryStore(), key = 'test') {
   const mirrors = new Map();
   const listeners = new Set();
   const of = (workspaceId) => {
     const known = mirrors.get(workspaceId);
     if (known) return known;
-    const mirror = createMirror({ key: 'test', scope: { workspaceId, ownerUid: 'owner' }, viewer: { uid: 'owner' }, onError: (error) => { throw error; } });
+    const mirror = createMirror({ key, scope: { workspaceId, ownerUid: 'owner' }, viewer: { uid: 'owner' }, onError: (error) => { throw error; } });
     mirrors.set(workspaceId, mirror);
     mirror.onChange((marks) => { for (const listener of listeners) listener(workspaceId, marks); });
     void mirror.connect(store);

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { BotStoreError } from '../../core/bots/store.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, narrowNotifications } from '../../core/ops/workspace-scope.mjs';
@@ -53,7 +53,7 @@ export default async function (t) {
     };
     let clock = 1000;
     const channelsDir = path.join(tmp, 'channels');
-    const places = memoryPlaces();
+    const places = channelPlaces();
     const channels = createChannelService({ dir: channelsDir, places, ownerUid: () => 'u_owner', now: () => (clock += 10), listBots: async () => bots });
     await channels.start();
     const dm = await channels.createDm({ bot: bots[1] });

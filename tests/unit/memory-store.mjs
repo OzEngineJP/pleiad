@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createMemoryStore, fingerprintOf, oneLine, tierOfUse, MEMORY_TIERS } from '../../core/memory/store.mjs';
 import { memoryPlaces } from '../lib/memory-places.mjs';
-import { memoryPlace } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
 import { until } from '../lib/computer-harness.mjs';
 
 export const name = 'memory-store';
@@ -24,7 +24,7 @@ export default async function (t) {
   try {
     let clock = 1_000;
     const now = () => ++clock;
-    const place = memoryPlace();
+    const place = memoryStore();
     /** 1 台のホスト。同じ place を渡すと、同じ正本を見る別のホストになる */
     const host = async (label, options = {}) => {
       const places = options.places ?? await memoryPlaces([BOT, OTHER], { store: place });

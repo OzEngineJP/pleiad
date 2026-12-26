@@ -37,7 +37,7 @@ const CURSOR_LIMIT = 2_048;
  * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
  * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, server }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, ownPages }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -158,6 +158,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     let data;
     try {
       if (place === 'server') {
+        const server = ownPages?.();
         if (!server) return send(res, 503, { code: 'UNAVAILABLE' });
         return send(res, 200, await server.run(operation, rest));
       }

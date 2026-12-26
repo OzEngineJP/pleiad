@@ -46,12 +46,12 @@ function pcUserName() {
  * Personal operations use the current page location. Organizations always use Plus.
  *
  * local        — () => an open store (openWorkspaceStore), closed after each call; leave it out where the host keeps no pages
- * placeStatus — the same status() used by place.status. server — the host’s createPagesClient.
+ * placeStatus — the same status() used by place.status. ownPages returns the page client for the current connection.
  * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
  */
-export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, placeStatus, server, onPlusWrite, fileAccess, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, placeStatus, ownPages, onPlusWrite, fileAccess, clock = () => new Date() }) {
   const relays = new Map();
 
   async function request(path, body, expectedUid, headers) {
@@ -118,7 +118,7 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     catch { throw new OpError('WORKSPACE_UNAVAILABLE', 'Cannot read the current page location.'); }
     const place = current?.kind === 'this-pc' ? 'pc' : current?.kind;
     if (!['this-pc', 'server', 'plus'].includes(current?.kind) || (current.link && current.link !== 'ok')
-      || (place === 'pc' && !local) || (place === 'server' && !server)) {
+      || (place === 'pc' && !local) || (place === 'server' && !ownPages?.())) {
       throw new OpError('WORKSPACE_UNAVAILABLE', 'The current page location is unavailable.');
     }
     return place;
@@ -139,11 +139,11 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     if (requested && requested !== place) {
       throw new OpError('WORKSPACE_FORBIDDEN', 'The current page location is ' + place + '.');
     }
-    return { place, personal };
+    return place === 'server' ? { place, personal, server: ownPages() } : { place, personal };
   }
 
   async function checkLocation(grant) {
-    if (grant.personal && await personalPlace() !== grant.place) {
+    if (grant.personal && (await personalPlace() !== grant.place || (grant.place === 'server' && grant.server !== ownPages()))) {
       throw new OpError('WORKSPACE_UNAVAILABLE', 'The page location changed. Try again.');
     }
   }
@@ -299,7 +299,7 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
       const one = async (name, args) => {
         await checkLocation(grant);
         if (grant.place === 'pc') return withLocal(data => localScreen(data, name, args));
-        try { return await (grant.place === 'server' ? server : relayOf(grant)).run(name, args); } catch (error) { throw agentError(error); }
+        try { return await (grant.place === 'server' ? grant.server : relayOf(grant)).run(name, args); } catch (error) { throw agentError(error); }
       };
       if (operation === 'addAttachment') return one(operation, await attachmentInput(input, sessionId));
       if (operation === 'createPage') {
@@ -326,7 +326,7 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
       let result;
       if (grant.place === 'pc') result = withLocal(data => localAgent(data, { clock })[op](input));
       else if (grant.place === 'server') {
-        try { result = await server.run('agent-' + op, input); } catch (error) { throw agentError(error); }
+        try { result = await grant.server.run('agent-' + op, input); } catch (error) { throw agentError(error); }
       } else {
         result = await request('/v1/tenants/' + encodeURIComponent(grant.tenantId) + '/workspace-agent/' + op,
           input, grant.uid, { 'x-pleiad-workspace-grant': grant.ticket });

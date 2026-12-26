@@ -4253,7 +4253,7 @@ async function desktopWorkspaceId({ wait = false } = {}) {
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  local: Boolean(localPages), server: remote.pages,
+  local: Boolean(localPages), ownPages: remote.ownPages,
   backend: workspacePagesBackend,
 });
 const browserConnections = new WeakMap();
@@ -8053,7 +8053,7 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, server: remote.pages,
+  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, ownPages: remote.ownPages,
   placeStatus: () => opsDeps().place.status(), onPlusWrite: pinVoicesForPlus,
   fileAccess: fileAccessFor,
   async workspaceOf(id) {

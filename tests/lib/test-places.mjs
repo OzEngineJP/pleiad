@@ -13,8 +13,8 @@ export async function seedPlaces(dataDir, fn) {
 }
 
 /** @returns places（of・all・onChange）に、put・channel・createDm・cut を足した物。つながってから返る */
-export async function testPlaces({ store, workspaces = [null] } = {}) {
-  const places = memoryPlaces(store);
+export async function testPlaces({ store, key, workspaces = [null] } = {}) {
+  const places = memoryPlaces(store, key);
   await Promise.all(workspaces.map((workspaceId) => places.of(workspaceId).write(() => [])));
   return Object.assign(places, {
     put: (kind, id, data, workspaceId = null) => places.of(workspaceId).write((mirror) => [mirror.change(kind, id, data)]),

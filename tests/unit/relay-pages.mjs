@@ -94,8 +94,9 @@ export default async function (t) {
   let local;
   try {
     const server = relay.clientOf('agent');
+    let connected = server;
     const workspace = createWorkspaceOperations({ session: { status: async () => ({ signedIn: false }) },
-      workspaceOf: async () => 'personal', server, placeStatus: () => ({ current: { kind: 'server', link: 'ok' } }) });
+      workspaceOf: async () => 'personal', ownPages: () => connected, placeStatus: () => ({ current: { kind: 'server', link: 'ok' } }) });
     const screen = async (operation, input) => workspace.runScreen(operation, input,
       await workspace.prepareScreen('own', undefined, 'server', { operation }));
     const agent = async (op, input) => workspace.execute(op, input, await workspace.prepare('own', op, input));
@@ -111,6 +112,10 @@ export default async function (t) {
     t.ok('AI の作成・読み書き・検索・削除・復元は自分のサーバーだけを使う', list.defaultPlace === 'server' &&
       list.items[0].places.join() === 'server' && initial.title === created.title && found.pages[0].place === 'server' &&
       !empty.length && (await agent('readPage', { pageId: created.id })).markdown.includes('追記'));
+    const grant = await workspace.prepareScreen('own', undefined, 'server', { operation: 'listPages' });
+    connected = relay.clientOf('agent');
+    const stale = await workspace.runScreen('listPages', {}, grant).catch(error => error.code);
+    t.ok('再接続前に許可した操作を新しい接続へ送らない', stale === 'WORKSPACE_UNAVAILABLE');
     const alice = relay.clientOf('alice'), bob = relay.clientOf('bob');
 
     // ---- PC のストアと同じ結果

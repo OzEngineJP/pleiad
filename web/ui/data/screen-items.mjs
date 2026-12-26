@@ -73,9 +73,10 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
   const writeDisk = all => storage.setItem(ITEMS_CACHE_KEY, JSON.stringify(all));
   const diskOf = key => storage && {
     load: () => readDisk()[key] ?? null,
-    save(state) {
+    save({ copy, ...state }) {
       if (!held.has(key)) return; // ログアウト後に close が書き戻す控えは捨てる
       const all = readDisk();
+      if (copy) state.copy = copy();
       writeDisk({ ...all, [key]: { ...all[key], ...state } });
     },
   };
