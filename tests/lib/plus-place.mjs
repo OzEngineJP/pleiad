@@ -1,4 +1,5 @@
 // 偽の Plus（fake-plus.mjs）に、個人の正本（/v1/items/）と一覧の行（/v1/rows/）の口を足す。中身はアカウントごとに分ける。
+import fs from 'node:fs';
 import path from 'node:path';
 import { createItemsHttp } from '../../relay/items/http.mjs';
 import { ItemError } from '../../relay/items/contract.mjs';
@@ -13,6 +14,7 @@ function uidOf(req) {
 
 /** rows はアカウントごとの一覧の行。hooks.beforeRead で Plus の応答待ちを再現できる。 */
 export function installPlusPlace(plus, dir) {
+  fs.mkdirSync(dir, { recursive: true });
   const stores = new Map(), rows = {}, hooks = {};
   function storeOf(uid) {
     if (!stores.has(uid)) stores.set(uid, openItemStore({ file: path.join(dir, `plus-${uid}.db`) }));
