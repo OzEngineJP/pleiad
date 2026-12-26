@@ -247,14 +247,15 @@ export const REQUIRED_TABLES = ['sessions', 'session_fields', 'context_entries',
 /**
  * 開く。既にある DB を開くだけで、無ければ投げる（形式 2 の置き場で DB が消えているときに、空の DB を作って起動しない）。
  * 新しい DB を作るときだけ create: true（表と user_version を書く）。readOnly は別のプロセス（テスト・調査）から中身を読むとき。
+ * location は、パスの代わりに SQLite へ渡す file: の URI（止まったホストの読み手）
  * 書き込みの接続は WAL・synchronous=NORMAL（アプリが落ちても確定した書き込みは残り、DB は壊れない。OS ごと落ちたときだけ直前の数件が戻りうる）。
  * busy_timeout は数百 ms: データ置き場はプロセス単位で排他する（core/data-lock.mjs）ので、待つ相手は調査・テストの短い接続だけ
  */
-export function openRaw(file, { readOnly = false, create = false } = {}) {
+export function openRaw(file, { readOnly = false, create = false, location = file } = {}) {
   assertNotGuarded(path.dirname(file), 'open a database in');
   if (!readOnly && !create && !fs.existsSync(file)) throw new Error(`database file is missing: ${file}`);
   const { DatabaseSync } = loadSqlite();
-  const db = new DatabaseSync(file, readOnly ? { readOnly: true } : {});
+  const db = new DatabaseSync(location, readOnly ? { readOnly: true } : {});
   db.exec('PRAGMA busy_timeout = 300');
   if (!readOnly) {
     db.exec('PRAGMA journal_mode = WAL');
@@ -273,18 +274,23 @@ export function openRaw(file, { readOnly = false, create = false } = {}) {
 /** 新しい DB を作る（表と形式番号を書く） */
 export const createDb = file => openRaw(file, { create: true });
 
-/** DB が形式 2 として使えるか確かめる（読み取り専用）。使えれば null、だめなら理由の文字列 */
-export function checkDb(file) {
-  if (!fs.existsSync(file)) return 'missing';
-  let db;
+/** 開いた DB が形式 2 として使えるか確かめる。使えれば null、だめなら理由の文字列 */
+export function checkOpenDb(db) {
   try {
-    db = openRaw(file, { readOnly: true });
     const version = db.prepare('PRAGMA user_version').get().user_version;
     if (version !== DB_VERSION) return `user_version is ${version}, expected ${DB_VERSION}`;
     const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
     const missing = REQUIRED_TABLES.filter(name => !names.has(name));
     return missing.length ? `missing tables: ${missing.join(', ')}` : null;
   } catch (e) { return `unreadable: ${e?.message ?? e}`; }
+}
+
+/** 同じことを、ファイルを読み取り専用で開いて確かめる */
+export function checkDb(file) {
+  if (!fs.existsSync(file)) return 'missing';
+  let db;
+  try { return checkOpenDb(db = openRaw(file, { readOnly: true })); }
+  catch (e) { return `unreadable: ${e?.message ?? e}`; }
   finally { try { db?.close(); } catch { /* 閉じるだけ */ } }
 }
 

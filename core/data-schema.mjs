@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
-import { DB_FILE, acquire, checkDb, createDb, dbPath, openRaw, transaction } from './db.mjs';
+import { DB_FILE, acquire, checkDb, checkOpenDb, createDb, dbPath, openRaw, transaction } from './db.mjs';
 import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
@@ -209,56 +209,18 @@ export function checkDataSchemaReadOnly(directory, { readFile = null } = {}) {
 }
 
 /**
- * データ置き場の DB を、置き場に一切書かずに読み取り専用で開く（pleiad.db と -wal を scratchDir へ写してから開く）。
+ * データ置き場の DB を、置き場に一切書かずに読み取り専用で開く。openDb は、名前から読むだけの接続を返す（core/stopped-read/open-db.mjs）。
  * ロック（pleiad.lock.db）・形式の移行・表の追加は一切行わない。DB が無ければ db: null で返す。
  */
-export function openDataReadOnly(directory, { scratchDir, readFile = null, copyFile } = {}) {
+export function openDataReadOnly(directory, { readFile = null, openDb }) {
   assertNotGuarded(directory, 'read');
-  if (!scratchDir) throw new Error('openDataReadOnly: scratchDir is required');
-  if (typeof copyFile !== 'function') throw new Error('openDataReadOnly: copyFile is required');
   const check = checkDataSchemaReadOnly(directory, { readFile });
   if (!check.ok) return check;
-  const sourceDb = dbPath(directory);
-  const sourceWal = `${sourceDb}-wal`;
-  const scratch = fs.realpathSync(scratchDir);
-  const rel = path.relative(fs.realpathSync(directory), scratch);
-  if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) {
-    throw new Error('scratchDir must be outside the data directory');
+  const db = openDb(DB_FILE);
+  if (db && checkOpenDb(db)) {
+    db.close();
+    return { ok: false, reason: 'db_invalid', supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
   }
-  const tempDir = fs.mkdtempSync(path.join(scratch, 'pleiad-ro-'));
-  const cleanup = () => { try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* 掃除だけ */ } };
-  const targetDb = dbPath(tempDir);
-  const targetWal = `${targetDb}-wal`;
-  let db = null;
-  try {
-    const copied = copyFile(sourceDb, targetDb);
-    if (!copied) {
-      cleanup();
-      return { ok: true, schema: check.schema, db: null, release() {} };
-    }
-    copyFile(sourceWal, targetWal);
-    const reason = checkDb(targetDb);
-    if (reason) {
-      cleanup();
-      return { ok: false, reason: 'db_invalid', supportedRange: [READ_ONLY_MIN_SCHEMA, DATA_SCHEMA] };
-    }
-    db = openRaw(targetDb, { readOnly: true });
-    db.exec('PRAGMA query_only = ON');
-    let released = false;
-    return {
-      ok: true,
-      schema: check.schema,
-      db,
-      release() {
-        if (released) return;
-        released = true;
-        try { db.close(); } catch { /* 閉じるだけ */ }
-        cleanup();
-      },
-    };
-  } catch (e) {
-    try { db?.close(); } catch { /* 閉じるだけ */ }
-    cleanup();
-    throw e;
-  }
+  db?.exec('PRAGMA query_only = ON');
+  return { ok: true, schema: check.schema, db };
 }

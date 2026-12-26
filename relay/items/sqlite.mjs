@@ -17,11 +17,11 @@ const SCHEMA = `
   PRAGMA user_version = ${VERSION};
 `;
 
-/** @param {{ file: string, capBytes?: number, now?: () => number }} o */
-export function openItemStore({ file, capBytes = LIMITS.placeBytes, now = Date.now }) {
-  const db = new DatabaseSync(file);
+/** @param {{ file?: string, held?: DatabaseSync|null, capBytes?: number, now?: () => number }} o held: 読むだけで開いてある接続（止まったホストの読み手）。file の代わりに使う */
+export function openItemStore({ file, held = null, capBytes = LIMITS.placeBytes, now = Date.now }) {
+  const db = held ?? new DatabaseSync(file);
   try {
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
+    if (!held) db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
     if (version > VERSION) throw new Error(`正本の保存先が、このアプリより新しい版で作られている（${version} > ${VERSION}）`);
     if (version === 0) transaction(() => db.exec(SCHEMA));

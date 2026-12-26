@@ -44,15 +44,15 @@ export const DATA_WRITES = [
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
     { name: 'workspace-attachments/<SHA-256>（保存中は同じ場所の .<UUID>.tmp）', limit: '同じ内容の添付ファイルは 1 ファイル。添付元と同じ大きさで保存後は書き換えない', reason: '元のバイト列を保存し、ページとの対応は DB の行に置く。一時ファイルへの書き込みを終えてから名前を変える' },
   ] },
-  { file: 'core/data-schema.mjs', sites: 3, targets: [
-    { name: '(置き場の外) pleiad-ro-*/pleiad.db と pleiad.db-wal', limit: '読み取り中の 2 ファイル。各 READ_DB_CAP（256 MiB）まで', reason: '停止中の元データを変更せずに SQLite で読むための一時コピー。解放時と失敗時に削除する' },
+  { file: 'core/data-schema.mjs', sites: 1, targets: [
     { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
   ] },
   { file: 'core/stopped-read/places.mjs', sites: 1, targets: [
-    { name: '(置き場の外) pleiad-ro-place-*/', limit: '読み取り中の place.db・place-mirror.db と -wal の写し。各 READ_DB_CAP（256 MiB）まで', reason: '停止中の元データを変更せずに正本を読むための一時コピー。解放時と失敗時にフォルダーごと消す' },
+    { name: '(置き場の外) pleiad-ro-place-*/', limit: '正本が移る前の形のファイル 6 個。各 READ_INDEX_CAP（8 MiB）まで', reason: '停止中の元データを変更せずに、前の形を今の形にして読むための一時コピー。読み終えたらフォルダーごと消す' },
   ] },
   { file: 'core/stopped-read/safe-fs.mjs', sites: 1, targets: [
-    { name: '(置き場の外) pleiad-ro-*/pleiad.db と pleiad.db-wal', limit: '各 READ_DB_CAP（256 MiB）まで', reason: 'openDataReadOnly が指定した一時コピー先に、上限を確認しながら分割して書く' },
+    { name: '(置き場の外) pleiad-ro-*/（pleiad.db・place.db・place-mirror.db と -wal）', limit: '中身のある -wal が残る DB だけ。各 READ_DB_CAP（256 MiB）まで', reason: 'core/stopped-read/open-db.mjs が決めた一時コピー先に、上限を確認しながら分割して書く。接続を閉じた後と失敗時にフォルダーごと消す' },
+    { name: '(置き場の外) pleiad-ro-place-*/', limit: '各 READ_INDEX_CAP（8 MiB）まで', reason: 'core/stopped-read/places.mjs が決めた一時コピー先に、上限を確認しながら分割して書く' },
   ] },
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },

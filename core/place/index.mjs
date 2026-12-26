@@ -32,18 +32,23 @@ const SCHEMA = `
 
 /**
  * 開いて、PC の中の正本を読み終えてから返す。ほかのつなぎ先は、前に読んだ写しのまま返り、provide されてから追いつく。
- * @param {{ dataDir: string, teams?: string[], kinds?: string[]|null, onError: (code: string) => void }} o kinds: 写しに読む種類を絞る（止まっているホストの読み手）。teams: PC に物がある組織。まだ開いたことが無くても、ここで開く。onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
+ * @param {{ dataDir: string, teams?: string[], kinds?: string[]|null, openDb?: ((name: string) => import('node:sqlite').DatabaseSync|null)|null, onError: (code: string) => void }} o kinds: 写しに読む種類を絞る（止まっているホストの読み手）。openDb: 名前から読むだけの接続を返す（無ければ null）。渡すと dataDir には何も書かない（止まっているホストの読み手）。teams: PC に物がある組織。まだ開いたことが無くても、ここで開く。onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
  */
-export async function openPlaces({ dataDir, teams = [], kinds = null, onError }) {
+export async function openPlaces({ dataDir, teams = [], kinds = null, openDb = null, onError }) {
   assertNotGuarded(dataDir, 'open the place in');
   const { DatabaseSync } = loadSqlite();
   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
   const { openItemStore } = await import('../../relay/items/sqlite.mjs');
-  const pc = openItemStore({ file: path.join(dataDir, 'place.db'), capBytes: Infinity });   // 合計の上限は、Plus と自分のサーバーの物
+  // 読むだけの時に無いファイルは、メモリの空の DB で足りる
+  const fileOf = name => (openDb ? ':memory:' : path.join(dataDir, name));
+  const pc = openItemStore({ file: fileOf('place.db'), held: openDb?.('place.db'), capBytes: Infinity });   // 合計の上限は、Plus と自分のサーバーの物
   let db;
   try {
-    db = new DatabaseSync(path.join(dataDir, 'place-mirror.db'));
-    db.exec(SCHEMA);
+    db = openDb?.('place-mirror.db');
+    if (!db) {
+      db = new DatabaseSync(fileOf('place-mirror.db'));
+      db.exec(SCHEMA);
+    }
   } catch (error) {
     pc.close();
     db?.close();
@@ -61,13 +66,15 @@ export async function openPlaces({ dataDir, teams = [], kinds = null, onError })
   const listeners = new Set();
 
   function diskOf(workspace) {
-    if (!sql.get.get(workspace)) sql.put.run(workspace, PC, '[]', null);
+    const fresh = { target: PC, queue: '[]', copy: null };
+    if (!openDb && !sql.get.get(workspace)) sql.put.run(workspace, fresh.target, fresh.queue, fresh.copy);
     return {
       load() {
-        const { target, queue, copy } = sql.get.get(workspace);
+        const { target, queue, copy } = sql.get.get(workspace) ?? fresh;
         return { key: target, queue: JSON.parse(queue), copy: JSON.parse(copy) };
       },
       save({ key, queue, copy }) {
+        if (openDb) return;
         // PC の中の正本は隣のファイルにあるので、写しを残さない
         if (copy) sql.put.run(workspace, key, JSON.stringify(queue), key === PC ? null : JSON.stringify(copy()));
         else sql.putQueue.run(JSON.stringify(queue), workspace);

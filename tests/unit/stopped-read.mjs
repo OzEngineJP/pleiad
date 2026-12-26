@@ -12,7 +12,7 @@ import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
 import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
-import { acquire, conversationTable, createDb, dbPath, sessionTable } from '../../core/db.mjs';
+import { acquire, conversationTable, createDb, dbPath, openRaw, sessionTable } from '../../core/db.mjs';
 import { conversationScope } from '../../core/conversations.mjs';
 import { isCompressed, writeConversationText } from '../../core/conversation-file.mjs';
 import { DATA_SCHEMA } from '../../core/data-schema.mjs';
@@ -24,6 +24,7 @@ import { openPlaces } from '../../core/place/index.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
 import { openLedger } from '../../core/place/ledger.mjs';
+import { stoppedDbs } from '../../core/stopped-read/open-db.mjs';
 import { openStoppedPlaces } from '../../core/stopped-read/places.mjs';
 import { createHeading } from '../../core/place/kinds/heading.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
@@ -240,7 +241,7 @@ async function checkBeforePlace(t) {
 
     // 今の形も、読み込むのは返事に出る種類だけ
     const stocked = path.join(tmp, `current${PLACE_SCHEMA - 1}`);
-    const opened = await openStoppedPlaces(stocked, { scratchDir, copyFile: (from, to) => { if (!existsSync(from)) return false; copyFileSync(from, to); return true; } });
+    const opened = await openStoppedPlaces(stocked, { openDb: stoppedDbs(stocked, scratchDir).open });
     const loaded = ['channel', 'bot', 'bot_host', 'heading', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'].filter(kind => opened.all(kind).length);
     opened.release();
     t.ok('今の形も、記憶・ToDo・ルーティンは読み込まない', loaded.join() === 'channel,bot,bot_host,heading', loaded.join());
@@ -253,7 +254,7 @@ async function checkBeforePlace(t) {
       copyFileSync(from, to);
       return true;
     };
-    const places = await openStoppedPlaces(dataDir, { scratchDir, copyFile, before: { ownerUid: 'a' } });
+    const places = await openStoppedPlaces(dataDir, { openDb: null, before: { ownerUid: 'a', scratchDir, copyFile } });
     const kept = await fs.readdir(scratchDir);
     const kinds = ['channel', 'bot', 'heading', 'memory', 'todo', 'routine'].filter(kind => places.all(kind).length);
     places.release();
@@ -265,8 +266,84 @@ async function checkBeforePlace(t) {
   }
 }
 
+const DBS = ['pleiad.db', 'place.db', 'place-mirror.db'];
+
+/** DB は、-wal に中身がある時だけ写して開く。どの開き方でも答えは同じで、元の置き場には何も書かない */
+async function checkOpenedDbs(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-dbs-'));
+  const scratchDir = path.join(tmp, 'scratch');
+  await fs.mkdir(scratchDir);
+  try {
+    const none = await oldHome(path.join(tmp, 'none #1%'));
+    await toCurrentForm(none);
+    acquire(none).release();
+    assert.ok(!DBS.some(name => existsSync(path.join(none, `${name}-wal`))), '閉じた DB に -wal が残っている');
+    const copyOf = async (name) => { const dir = path.join(tmp, name); await fs.cp(none, dir, { recursive: true }); return dir; };
+    const empty = await copyOf('empty');
+    for (const name of DBS) await fs.writeFile(path.join(empty, `${name}-wal`), '');
+
+    // 落ちて止まったホスト: 最後の書き込みが -wal だけにある。SQLite は最後の接続を閉じる時に -wal を消すので、開いたまま写す
+    const filled = await copyOf('filled'), crashed = path.join(tmp, 'crashed');
+    const held = DBS.map(name => openRaw(path.join(filled, name)));
+    for (const db of held) db.exec('PRAGMA wal_autocheckpoint = 0; CREATE TABLE last_words (id INTEGER); DROP TABLE last_words;');
+    held[1].prepare("UPDATE items SET data = json_set(data, '$.name', 'only in wal') WHERE kind = 'channel' AND data IS NOT NULL").run();
+    await fs.cp(filled, crashed, { recursive: true, filter: from => !from.endsWith('-shm') });
+    held.forEach(db => db.close());
+
+    const read = async (dir) => {
+      const before = await snapshot(dir);
+      const answer = await everything(dir, scratchDir);
+      t.ok(`${path.basename(dir)}: 元の置き場に何も書かず（-shm も作らず）、一時コピーも残らない`, isDeepStrictEqual(await snapshot(dir), before) && !(await fs.readdir(scratchDir)).length);
+      return answer;
+    };
+    const kept = async (dir) => {
+      const dbs = stoppedDbs(dir, scratchDir);
+      const copied = [];
+      for (const name of DBS) {
+        const db = dbs.open(name);
+        db.prepare('SELECT count(*) FROM sqlite_master').get();
+        db.close();
+        copied.push(...(await fs.readdir(scratchDir, { recursive: true })).filter(file => path.basename(file) === name));
+      }
+      dbs.release();
+      return copied.length;
+    };
+    const answer = await read(none);
+    t.ok('-wal が無い時と 0 バイトの時は、同じ答えを写さずに返す', isDeepStrictEqual(await read(empty), answer) && await kept(none) === 0 && await kept(empty) === 0);
+    const last = await read(crashed), after = await read(filled);
+    t.ok('中身のある -wal が残る時は、3 つとも写して、-wal にだけある書き込みまで返す',
+      isDeepStrictEqual(last, after) && JSON.stringify(last).includes('only in wal') && !JSON.stringify(answer).includes('only in wal') && await kept(crashed) === DBS.length);
+
+    // 無い DB と、表を作る前に止まった DB は、空として読む
+    const bare = await copyOf('bare');
+    for (const name of DBS.slice(1)) await fs.rm(path.join(bare, name));
+    const half = await copyOf('half');
+    for (const name of DBS.slice(1)) await fs.writeFile(path.join(half, name), '');
+    const nothing = await read(bare);
+    t.ok('置き場の DB が無い時と、表がまだ無い時は、空の置き場として答える', isDeepStrictEqual(await read(half), nothing) && nothing['a@null channels.list'].ok && !nothing['a@null channels.list'].result.channels.length);
+
+    // Windows は、ファイルへのリンクを作るのに権限が要ることがある。フォルダーへのリンクはいつも作れて、断る所は同じ
+    const refused = [];
+    for (const name of DBS) for (const suffix of ['', '-wal']) {
+      const dir = await copyOf(`link-${name}${suffix}`), at = path.join(dir, name + suffix);
+      await fs.rm(at, { force: true });
+      if (process.platform === 'win32') await fs.symlink(none, at, 'junction');
+      else await fs.symlink(path.join(none, name), at);
+      const reader = createStoppedReader({ dataDir: dir, scratchDir });
+      try { refused.push((await reader.handle({ ...OLD_OWNER, kind: 'lists' })).code); } finally { await reader.close(); }
+    }
+    t.ok('どの DB も、本体か -wal がリンクなら断る', refused.length === 6 && refused.every(code => code === 'UNSAFE_PATH') && !(await fs.readdir(scratchDir)).length, refused.join());
+    const inside = path.join(none, 'scratch');
+    await fs.mkdir(inside);
+    assert.throws(() => stoppedDbs(none, inside).open('pleiad.db'), /outside the data directory/);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
 export default async function (t) {
   await checkBeforePlace(t);
+  await checkOpenedDbs(t);
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host' }).dataDir, 'host');
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
@@ -629,14 +706,15 @@ export default async function (t) {
       finally { await limited.close(); }
     };
     const over256MiB = 256 * 1024 * 1024 + 1;
-    for (const [name, fileOf] of [
-      ['large-db', dir => dbPath(dir)],
-      ['large-wal', dir => `${dbPath(dir)}-wal`],
-    ]) {
-      const dir = await makeDataDir(name);
-      await extendFile(fileOf(dir), over256MiB);
-      assert.equal((await readLists(dir)).reason, 'too_large', name);
-    }
+    // 上限は写す時だけ。写さずに開く DB の大きさは断る理由にならない
+    const large = await makeDataDir('large-db');
+    await extendFile(dbPath(large), over256MiB);
+    assert.equal((await readLists(large)).reason, undefined);
+    await fs.writeFile(`${dbPath(large)}-wal`, 'x');
+    assert.equal((await readLists(large)).reason, 'too_large');
+    const largeWal = await makeDataDir('large-wal');
+    await extendFile(`${dbPath(largeWal)}-wal`, over256MiB);
+    assert.equal((await readLists(largeWal)).reason, 'too_large');
     const linkTarget = await makeDataDir('linked-target');
     const linked = path.join(tmp, 'linked-data');
     await fs.symlink(linkTarget, linked, 'junction');
@@ -651,6 +729,6 @@ export default async function (t) {
         await fs.rmdir(linked);
       }
     }
-    t.ok('リンクと 256 MiB を超える DB 本体・先行書き込みログを拒否', true);
+    t.ok('リンクを拒否し、写して開く時だけ 256 MiB を超える DB 本体・先行書き込みログも拒否', true);
   });
 }
