@@ -3671,6 +3671,36 @@
       "input": "3f382d79ca3f"
     },
     {
+      "id": "items.read",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "859016ccf5f8"
+    },
+    {
+      "id": "items.write",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "c48e8f8e3023"
+    },
+    {
       "id": "mcp.authStatus",
       "risk": "read",
       "riskOf": false,

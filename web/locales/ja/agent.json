@@ -807,7 +807,7 @@
       "files": "ファイル", "attachments": "添付", "drafts": "下書き", "todoLists": "ToDo リスト", "todoBoards": "ToDo ボード",
       "browser": "ブラウザー", "computer": "コンピューターの操作", "shell": "シェル", "context": "プラグイン", "mcp": "MCP", "hooks": "Hooks",
       "endpoints": "接続先", "compatEndpoints": "互換の接続先", "apiKeys": "API キー", "secrets": "秘密情報と変数",
-      "notifications": "受信トレイ", "notify": "通知", "remote": "リモート", "plus": "Pleiad Plus", "voice": "通話", "call": "チャンネルの通話", "callPages": "通話の記録", "rows": "一覧の行", "place": "データの保存先", "probe": "検査"
+      "notifications": "受信トレイ", "notify": "通知", "remote": "リモート", "plus": "Pleiad Plus", "voice": "通話", "call": "チャンネルの通話", "callPages": "通話の記録", "rows": "一覧の行", "place": "データの保存先", "items": "保存先のデータ", "probe": "検査"
     },
     "todoLists": {
       "catalog": {"summary": "独立した ToDo リストの一覧を表示"},
@@ -2237,6 +2237,19 @@
       "removeLeft": {"summary": "つながらなくなった保存先の行を、未移行のデータから外す。そこにあるデータは消さない。画面の道具。", "id": "place.status の left の id。"},
       "deletePrevious": {"summary": "移行の後に残った、以前の保存先のデータを削除する。画面の道具。"},
       "dismiss": {"summary": "保存先の知らせを、このホストで出さないようにする。画面の道具。", "notice": "消す知らせ。split はデータが分かれている、left は未移行のデータがある。"}
+    },
+    "items": {
+      "read": {
+        "summary": "保存先のデータ（チャンネル・bot・記憶・見出し・ルーティン・bot の ToDo）の、前に読んだ後の変化を返す。画面の同期。",
+        "kinds": "読む種類。省くと全部。",
+        "epoch": "前の結果の epoch。初めては省く。",
+        "since": "前の結果の seq。初めては 0。",
+        "limit": "1 回に返す数。"
+      },
+      "write": {
+        "summary": "保存先のデータをまとめて書く。1 つでも版が古ければ、何も書かずに返す。画面の操作。",
+        "items": "書く物。kind・id・読んだ版（base）・中身（data。null で消す）。"
+      }
     },
     "rows": {
       "list": {"summary": "一覧の行（チャットとスレッドの題・状態・日時・フォルダー名）を新しい順に返す。画面の道具。", "cursor": "前のページの next。", "limit": "1 回に返す数。"},
