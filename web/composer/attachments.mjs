@@ -59,6 +59,7 @@ export async function thumbnailOf(file) {
 export function createComposerAttachments({ host, owner, bucket = null, store = null, accepts = () => true, say, notify = say, onChange = () => {},
   changeOnAtoms = true, onRender = () => {}, adopt, controls = false, thumbnails = false,
   locale = () => lang, sendFile = sendAttachment }) {
+  const upload = options => sendFile({ cmd: host.cmd, online: host.whenOnline, ...options });
   let own = [];
   const items = store ?? { get: () => own, set: (v) => { own = v; } };
   const uploads = new Map();
@@ -218,7 +219,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     try {
       const isImage = /^image\//.test(file.type);
       const [r, thumb] = await Promise.all([
-        sendFile({ operations: host.operations, cmd: host.cmd, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
+        upload({ operations: host.operations, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled,
           onProgress: (sent) => { u.sent = sent; paint(u); } }),
         thumbnails && isImage ? thumbnailOf(file).catch(() => null) : null,
       ]);
@@ -379,7 +380,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
         const file = item[deviceFile];
         if (!file) throw new Error(t('channels:feed.composer.reattach', { name: a.name }));
         if (cancelled()) return null;
-        const result = await sendFile({ cmd: host.cmd, file, sessionId: bucket(), hostId: target, cancelled, online: host.whenOnline });
+        const result = await upload({ file, sessionId: bucket(), hostId: target, cancelled });
         if (!result) return null;
         paths.set(attachmentLine(locale(), a.path), attachmentLine(locale(), result.path));
         attachments.push({ ...a, path: result.path });

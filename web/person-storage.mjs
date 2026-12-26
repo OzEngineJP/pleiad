@@ -50,8 +50,7 @@ export function browserPerson(uid, storageOf, workspaceKey) {
   return owner;
 }
 
-export function startPerson({ owner, session, flush }) {
-  const root = document.documentElement;
+export function startPerson({ root, owner, session, flush }) {
   root.dataset.person = owner ?? 'pending';
   const changed = watchPerson(root.dataset.person, () => {
     try { flush(); } catch {}

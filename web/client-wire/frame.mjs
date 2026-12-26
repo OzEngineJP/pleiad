@@ -1,5 +1,9 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 接続の表示・通知・承認・枠（frame）を作り、ページと設定を登録する。
 // 元の client.mjs（分ける前）の L499–548 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { migrateLegacyStorage } from '../legacy-storage.mjs';
+import { startPerson } from '../person-storage.mjs';
+import { plusSettingsNavigation } from '../plus-settings-destination.mjs';
+import { createHostSocket } from '../remote/browser-view.mjs';
 import { remoteBridge } from '../shell-bridge.mjs';
 import { setPersonalAccess, personalAccess } from '../plus-personal-access.mjs';
 import { createMountedApprovals } from '../conversation-presentation.mjs';
@@ -45,7 +49,7 @@ export function wireFrame() {
   app.freshSessionId = null;
 
   // この画面を配ったサーバーの版（サーバーが index.html に埋める。web/interrupt.mjs の versionReload）
-  app.SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
+  app.SERVED_BUILD = meta("pleiad-build") ?? "";
   app.notifyPc = { done: true, reply: true, failed: true };
   app.shellStopped = false;
   ({ createAttention: app.createAttention, createPip: app.createPip, watchingNow: app.watchingNow, viewingChat: app.viewingChat, viewingChannelScope: app.viewingChannelScope, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
@@ -163,7 +167,7 @@ export function wireFrame() {
   if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {
-      const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const theme = pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme });
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
@@ -173,17 +177,55 @@ export function wireFrame() {
   if (app.plusBrowser) mountPcAppHandoff({ location, document, show: (browser) => mountPcAppHandoffView(app.$('pcHandoffHost'), browser), storage: globalThis.sessionStorage, userAgent: navigator.userAgent, desktop: desktopHost() });
 }
 
+const pageRoot = () => document.documentElement;
+const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
+export const socketUrl = query => `ws://${location.host}/ws?token=${encodeURIComponent(new URL(location.href).searchParams.get('token') ?? '')}${query}`;
+
+export function startForPerson(start) {
+  function startClient({ owner, session, socket }) {
+    if (owner === '') migrateLegacyStorage();
+    const changed = startPerson({ root: pageRoot(), owner, session, flush: () => app.flushDraft?.() });
+    start({ changed, session, socket });
+  }
+  const stamp = meta('pleiad-person');
+  if (app.plusBrowser) void enterPlus().then(session => startClient({ owner: session.screenOwner, session })).catch(console.error);
+  else if (stamp !== undefined && stamp !== 'pending') startClient({ owner: stamp });
+  else {
+    // 遠隔の窓の配布用の束には人の印がない。最初の接続で確かめてから履歴や下書きを読む。
+    const socket = createHostSocket(socketUrl(''));
+    socket.onclose = () => startClient({ owner: null });
+    socket.onmessage = event => {
+      const frame = JSON.parse(event.data);
+      if (frame.kind !== 'ready') return;
+      startClient({ owner: frame.screenOwner === undefined ? '' : frame.screenOwner, socket });
+      socket.onopen?.(new Event('open'));
+      socket.onmessage(event);
+    };
+  }
+}
+
+export function openPlusFrame(session, connect) {
+  // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
+  const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
+  void Promise.resolve().then(() => {
+    startPlus(session);
+    app.frame.plus({ signedIn: true, uid: session.account.uid, account: { email: session.account.email, displayName: session.account.displayName, operator: Boolean(session.account.billingAdminUrl), avatarVersion: session.account.avatarVersion, googlePhoto: session.account.googlePhoto } }, // 画像の版は古い Plus では undefined（画像の入口を出さない）
+      plusSettingsNavigation(session));
+    return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
+  }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
+}
+
 /**
  * Plus のブラウザー版のログインの入口（web/plus-entrance.mjs）。ログイン済みなら session で終わる。
  * ログインの画面を出した・ほかのページへ移るときは終わらない（通常の画面は始めない）。
  */
-export function enterPlus() {
+function enterPlus() {
   let show;
   return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
     present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter();
 }
 
-export function startPlus(session) {
+function startPlus(session) {
   setPersonalAccess(session);
   app.clientSettings.browserLocation(session);
   // A stopped disk has no local WebSocket snapshot. Start the sidebar with an empty local list.
@@ -204,14 +246,14 @@ export function startPlus(session) {
  * その項目を最初の画面にして URL を / に置き換える。
  * @param {{ manifest: any, account: any, tenant?: any }} session  app.plusBrowser.loadSession() の結果
  */
-export async function wirePlusSettingsContract(session) {
+async function wirePlusSettingsContract(session) {
   const contract = await loadPlusSettingsContract(session, { origin: location.origin, locale: lang });
   if (!contract) return;
   const { frame } = app;
   try {
     const unregister = registerPlusSettingsContract(contract, {
       session: session.account, tenantId: session.tenant?.id,
-      theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      theme: () => pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
       // ワークスペースの名前やホスト一覧・削除予定が変わった通知。左の列・設定の見出し・ホスト一覧を読み直す
       changed: () => { refreshWorkspaces(); void app.plusHost?.refreshHosts?.(); },

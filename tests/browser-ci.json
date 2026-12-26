@@ -122,6 +122,7 @@
   "remote-voice.mjs": 36,
   "remote-workspace-pages.mjs": 5,
   "rich-paste.cjs": {"seconds": 47, "settings": {"botEnabled": true}},
+  "person-browser.mjs": {"seconds": 25, "suite": "person-browser", "env": {"B1_BROWSER_TEST": "1"}},
   "right-panel-motion-cost.mjs": {"seconds": 93, "suite": "right-panel-motion-cost", "env": {"B1_BROWSER_TEST": "1"}},
   "preview-window-bridge.mjs": {"seconds": 25, "suite": "preview-window-bridge", "env": {"B1_BROWSER_TEST": "1"}},
   "right-panel-tabs.mjs": {"seconds": 57, "suite": "right-panel-tabs", "env": {"B1_BROWSER_TEST": "1"}},

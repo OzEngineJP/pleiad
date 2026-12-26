@@ -135,21 +135,21 @@ export function HostPickerList({
     summaryNote ?? '',
   ].filter(Boolean);
 
-  const panel = useRef<HTMLDivElement>(null);
-  const enabled = '.host-picker-option input:enabled';
+  const radios = useRef<(HTMLInputElement | null)[]>([]);
+  const enabled = () => radios.current.filter((input): input is HTMLInputElement => !!input && !input.disabled);
   useLayoutEffect(() => {
-    if (actionMenu && isOpen) panel.current?.querySelector<HTMLInputElement>(enabled)?.focus();
+    if (actionMenu && isOpen) enabled()[0]?.focus();
   }, [actionMenu, isOpen]);
 
   function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target;
-    if (actionMenu && target instanceof HTMLInputElement && target.matches(enabled) && !event.nativeEvent.isComposing) {
+    if (actionMenu && target instanceof HTMLInputElement && radios.current.includes(target) && !event.nativeEvent.isComposing) {
       if (event.key === 'Enter') {
         event.preventDefault();
         target.click();
       } else if (event.key.startsWith('Arrow')) {
         event.preventDefault();
-        const options = Array.from(event.currentTarget.querySelectorAll<HTMLInputElement>(enabled));
+        const options = enabled();
         const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
         options[(options.indexOf(target) + step + options.length) % options.length]?.focus();
       }
@@ -177,7 +177,7 @@ export function HostPickerList({
   }
 
   return <div className={className ? `host-picker host-picker-panel ${className}` : 'host-picker host-picker-panel'}
-    ref={panel} onKeyDown={handlePanelKeyDown}>
+    onKeyDown={handlePanelKeyDown}>
     <div className="plist">
       <Button ref={backRef} className="prow backhead host-picker-back"
         aria-label={t('pattern.hostPicker.backToSummaryAria')}
@@ -192,7 +192,7 @@ export function HostPickerList({
       <div className="host-picker-grid" role="group" aria-label={t('pattern.hostPicker.groupLabel')}>
         <span className="chead">{t('pattern.hostPicker.mainHeading')}</span>
         <span className="chead host-picker-child-cell">{onToggleChildHost && t('pattern.hostPicker.childHeading')}</span>
-        {hosts.map(item => {
+        {hosts.map((item, index) => {
           const isMain = item.id === mainHostId;
           const permitted = item.permitted !== false;
           const available = item.available !== false;
@@ -225,7 +225,7 @@ export function HostPickerList({
             ) : (
               <label className="copt host-picker-option"
                 {...(mainDisabled && item.tip ? { 'data-tip': item.tip } : {})}>
-                <Radio name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
+                <Radio ref={input => { radios.current[index] = input; }} name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
                   aria-label={t('pattern.hostPicker.selectMainAria', { name: item.name })}
                   aria-describedby={describedBy}
                   onChange={() => {

@@ -1,14 +1,11 @@
 // 画面の入口。部品の生成と配線は client-wire/*.mjs に分け、ここは「順序」を決める所だけを持つ:
 //   - 起動の順（各部品を呼ぶ順。元の最上位の文の順のまま）・ホストの接続と受信・イベントの配送順・ページ離脱・最初の画面
 //   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
-import { migrateLegacyStorage } from './legacy-storage.mjs';
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
-import { startPerson } from './person-storage.mjs';
 import { createClientTransport } from './transport.mjs';
 import { createPlusHostLink } from './plus-host-link.mjs';
-import { plusSettingsNavigation } from './plus-settings-destination.mjs';
 import { t } from './i18n.mjs';
 import { savedEvent } from './saved-text.mjs';
 import { reloadForVersion } from './connection-status.mjs';
@@ -16,7 +13,7 @@ import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
 import { subscribeRuntimeHost, wireRuntime } from './client-wire/runtime.mjs';
 import { handleOtherHostSessionEvent, wireHosts } from './client-wire/hosts.mjs';
-import { enterPlus, startPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
+import { startForPerson, openPlusFrame, wireFrame, socketUrl } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
 import { wireSession, wireWorkspaceConnection } from './client-wire/session.mjs';
@@ -34,26 +31,10 @@ const PROTOCOL = 4;
   canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 }));
 let personChanged, workspace, plusLink;
-const socketUrl = query => `ws://${location.host}/ws?token=${encodeURIComponent(new URL(location.href).searchParams.get('token') ?? '')}${query}`;
-const stamp = document.querySelector('meta[name="pleiad-person"]')?.content;
-if (app.plusBrowser) void enterPlus().then(session => startClient({ owner: session.screenOwner, session })).catch(console.error);
-else if (stamp !== undefined && stamp !== 'pending') startClient({ owner: stamp });
-else {
-  // 遠隔の窓の配布用の束には人の印がない。最初の接続で確かめてから履歴や下書きを読む。
-  const socket = createHostSocket(socketUrl(''));
-  socket.onclose = () => startClient({ owner: null });
-  socket.onmessage = event => {
-    const frame = JSON.parse(event.data);
-    if (frame.kind !== 'ready') return;
-    startClient({ owner: frame.screenOwner === undefined ? '' : frame.screenOwner, socket });
-    socket.onopen?.(new Event('open'));
-    socket.onmessage(event);
-  };
-}
+startForPerson(startClient);
 
-function startClient({ owner, session, socket }) {
-  if (owner === '') migrateLegacyStorage();
-  personChanged = startPerson({ owner, session, flush: () => app.flushDraft?.() });
+function startClient({ changed, session, socket }) {
+  personChanged = changed;
   wireHosts({ protocolVersion: PROTOCOL });
   Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
   wireComposer();
@@ -96,14 +77,7 @@ function startClient({ owner, session, socket }) {
   app.side.skeleton();
   if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
   if (app.plusBrowser) {
-    // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
-    const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
-    void Promise.resolve().then(() => {
-      startPlus(session);
-      app.frame.plus({ signedIn: true, uid: session.account.uid, account: { email: session.account.email, displayName: session.account.displayName, operator: Boolean(session.account.billingAdminUrl), avatarVersion: session.account.avatarVersion, googlePhoto: session.account.googlePhoto } }, // 画像の版は古い Plus では undefined（画像の入口を出さない）
-        plusSettingsNavigation(session));
-      return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
-    }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
+    openPlusFrame(session, connect);
   } else connect(socket);
 }
 
