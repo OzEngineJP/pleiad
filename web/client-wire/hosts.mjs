@@ -291,6 +291,10 @@ export function onRemoteHostMessage(hostId, m) {
       return;
     }
     // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない
+    if (ev.type === 'remoteStatus') {
+      if (ev.status?.rowsNotice?.destinations?.length) void app.sessionSidebar?.carryNotice();
+      return;
+    }
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'running') {
       app.taskIndex.update(ev.tasks, hostId);

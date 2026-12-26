@@ -4,10 +4,11 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { sampleRow } from '../../relay/rows/conformance.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createOtherRows } from '../../web/rows/other-rows.mjs';
+import { createNoticeCarry } from '../../web/rows/notice-carry.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'other-rows';
-export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織とクラウドはホストから・オフライン・控えとログアウト・題の先見せ';
+export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織はホストから・個人のクラウドは保存先から・オフライン・控えとログアウト・題の先見せ';
 
 const [OWN, A, B, C] = ['a', 'b', 'c', 'd'].map(c => c.repeat(26));
 const tick = () => wait(15);
@@ -64,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -141,11 +142,19 @@ export default async function (t) {
     cloud.epoch = 'stopped';
     const gate = Promise.withResolvers();
     store.gate = gate.promise;
-    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
+    const relay = shelf([]);
+    const stalled = Promise.withResolvers();
+    relay.gate = stalled.promise;
+    const side = openSide({ stores: [['own', relay], ['plus', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
     await side.other.sync();
     await tick();
-    t.ok('クラウドは保存先を待たずに、止まったまま読む。PC は保存先の答えを待つ', side.titles() === 'クラウド' && side.other.offline(C) && side.links[A].lists === 0, side.titles());
+    t.ok('クラウドも PC も、保存先の答えを待つ', side.titles() === '' && side.links[A].lists === 0 && cloud.lists === 0, side.titles());
     gate.resolve();
+    await tick();
+    t.ok('保存先に行の無いクラウドは、止まったまま読む', side.other.offline(C) && cloud.lists === 1);
+    t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
+    t.ok('自分の中継が応答しない間も、Plus に行の無い旧版クラウドの題が出る', relay.lists === 1 && side.titles().includes('クラウド'), side.titles());
+    stalled.resolve();
     await tick();
     t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
     side.workspace = 'org';
@@ -155,6 +164,53 @@ export default async function (t) {
     t.ok('組織ではどのホストからも直接、その組織の行を読む', sorted(side.titles()) === sorted('クラウド,組織のA') &&
       side.links[A].calls.every(([, workspace]) => workspace === 'org') && store.watched() === 0, side.titles());
     side.other.dispose();
+  }
+  {
+    const store = shelf([row(C, '送った行', { state: 'waiting' })], { [C]: false });
+    const cloud = link([row(C, '送った行', { title: '止まった時の読み取り' })], { state: 'cloud-stopped', cloud: true });
+    const side = openSide({ stores: [['plus', store]], links: { [C]: cloud } });
+    await side.other.sync();
+    await tick();
+    t.ok('行を送った個人のクラウドは、保存先から 1 行だけ出し、止まったクラウドは読まない',
+      side.titles() === '送った行' && cloud.calls.length === 0 && side.other.offline(C) && side.other.view().rows[0].state === 'waiting', side.titles());
+    t.ok('止まったクラウドの既読は、PC と同じく保存先へ書く', side.other.readOffline(C, [['送った行', 5000]]) && store.reads[0]?.id === '送った行');
+    cloud.become('ready');
+    store.online[C] = true;
+    store.signal();
+    await side.other.sync();
+    await tick();
+    t.ok('起きた後も保存先から読む', !side.other.offline(C) && cloud.lists === 0 && side.titles() === '送った行', side.titles());
+    side.other.dispose();
+  }
+  {
+    const sent = [], states = { [OWN]: 'ready', [A]: 'ready', [B]: 'cloud-stopped', [C]: 'ready' };
+    let shown = [], workspace = null;
+    const carry = createNoticeCarry({
+      hosts: () => Object.entries(states).map(([id, state]) => ({ id, state })),
+      connectionOf: id => ({ cloud: id !== A, request: async (op, args) => {
+        if (op === 'remote.status') return { rowsNotice: { destinations: ['user-1'] } };
+        sent.push([id, op, args.key, args.value.join()]);
+      } }),
+      workspaceId: () => workspace, shown: async () => shown,
+    });
+    shown = ['relay'];
+    await carry();
+    t.ok('自分のホストに Plus の案内の記録が無ければ、何も書かない', sent.length === 0, JSON.stringify(sent));
+    shown = ['relay', 'previous'];
+    await carry();
+    t.ok('別のアカウントの記録は渡さない', sent.length === 0);
+    shown = ['relay', 'previous', 'user-1'];
+    workspace = 'org';
+    await carry();
+    t.ok('組織の画面では書かない', sent.length === 0, JSON.stringify(sent));
+    workspace = null;
+    await carry();
+    await carry();
+    t.ok('つながっている個人のクラウドにだけ、Plus の行き先を 1 回書く。PC と止まっているクラウドには書かない',
+      JSON.stringify(sent) === JSON.stringify([[C, 'settings.set', 'rowsNoticeShown', 'user-1']]), JSON.stringify(sent));
+    states[B] = 'ready';
+    await carry();
+    t.ok('止まっていたクラウドは、つながった時に書く', sent.length === 2 && sent[1][0] === B, JSON.stringify(sent));
   }
   {
     const thread = row(A, 'root', { kind: 'thread', channelId: 'ch', title: 'スレッド', botIds: ['b1', 'b2'], folder: 'repo', worktree: true });

@@ -730,7 +730,7 @@ private final class RowsBridge {
 
     private func store(_ key: String?) -> Rows.Store? { stores().first { $0.key == key } }
 
-    func keys() -> [JSON] { stores().map { ["key": .string($0.key)] } }
+    func keys() -> [JSON] { stores().map { ["key": .string($0.key), "plus": .bool($0.plus)] } }
 
     /// POST one rows endpoint. The result is always { status, body }; a transport failure is status 0.
     func post(_ key: String?, _ path: String?, _ body: String) -> JSON {

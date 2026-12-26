@@ -47,7 +47,7 @@ export function createComposerUsage({ $, source, getBackends, claudeAccounts, ac
 
 export function createClientSettings(dependencies) {
   const {
-    state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
+    prefsChanged, state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
     renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, authLogin, agentRows, loadConfirmedEndpoints,
     settingsOperations, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
@@ -144,7 +144,7 @@ export function createClientSettings(dependencies) {
   function openSettings() { setDrawer(false); onboarding.open(); }
 
   function preferencesEvent(ev) {
-    if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; agentConnections.refreshDefaults(); applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return true; }
+    if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; prefsChanged(state.prefs); agentConnections.refreshDefaults(); applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return true; }
     if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('pleiad-context-usage')); return true; }
     return false;
   }

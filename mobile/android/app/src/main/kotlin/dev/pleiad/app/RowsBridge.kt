@@ -30,7 +30,7 @@ class RowsBridge(private val app: PleiadApp, private val hostId: String, private
 
     fun keys(): JSONArray {
         val out = JSONArray()
-        for (store in stores()) out.put(JSONObject().put("key", store.key))
+        for (store in stores()) out.put(JSONObject().put("key", store.key).put("plus", store.plus))
         return out
     }
 

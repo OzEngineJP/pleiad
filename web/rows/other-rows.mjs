@@ -1,7 +1,7 @@
 // ほかのホストの会話とスレッドの行。どのホストを、どこから読むかは、ここだけで決める。
 //
-//   PC                                    保存先（storedRows）。つながっていなくても読める
-//   クラウド・組織・保存先に行の無い PC      そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
+//   PC・個人のクラウド                      保存先（storedRows）。つながっていなくても読める
+//   組織・保存先に行の無い PC やクラウド     そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
 //
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
 import { createRowList } from '../row-list.mjs';
@@ -72,7 +72,12 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     for (const h of readable()) {
       if (at.owners.has(h.id)) continue;
       const askable = h.askable || h.state === 'cloud-stopped';
-      if (!at.links.has(h.id) && !(askable && (at.workspace || !at.waiting.size || connectionOf(h.id).cloud))) continue;
+      if (!at.links.has(h.id)) {
+        if (!askable) continue;
+        // クラウドは自分の中継には送らないので、その返事は待たない
+        const waiting = connectionOf(h.id).cloud ? at.stored.some(s => s.plus && at.waiting.has(s.key)) : at.waiting.size;
+        if (waiting) continue;
+      }
       const connection = connectionOf(h.id), held = at.links.get(h.id);
       if (held?.connection !== connection) at.links.set(h.id, { connection, source: { key: h.id, ...hostRows(connection, at.workspace) }, renewed: Boolean(held) });
       list.push(at.links.get(h.id).source);
@@ -174,12 +179,12 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
     /**
-     * 止まっている PC の既読を、保存先と手元の行へ書く（PC は、戻った時に保存先から取り込む）。
+     * 止まっているホストの既読を、保存先と手元の行へ書く（ホストは、戻った時に保存先から取り込む）。保存先に行の無いクラウドには書かない。
      * それ以外のホストなら何もせず false を返す（既読はそのホストへ送る）
      * @param {[id: string, readAt: number][]} reads id は会話か、スレッドの根
      */
     readOffline(hostId, reads) {
-      if (!current().offline.has(hostId) || connectionOf(hostId).cloud) return false;
+      if (!current().offline.has(hostId) || (connectionOf(hostId).cloud && !now.owners.has(hostId))) return false;
       now.list.read(reads.map(([id, readAt]) => ({ hostId, id, readAt })));
       return true;
     },

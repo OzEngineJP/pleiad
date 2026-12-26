@@ -5,6 +5,7 @@ import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
+import { createNoticeCarry } from './rows/notice-carry.mjs';
 import { storedRows } from './rows/sources.mjs';
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
@@ -429,7 +430,7 @@ export function mountSessionSidebar(ports) {
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
-    onHostsChanged: () => void otherRows.sync(),
+    onHostsChanged: () => { void otherRows.sync(); void carryNotice(); },
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: openRow,
     onNavigate: address => ports.nativeNavigation.open(address),
@@ -486,7 +487,11 @@ export function mountSessionSidebar(ports) {
     },
     storage: localStorage,
   });
-  onCurrentWorkspace(() => void otherRows.sync());
+  onCurrentWorkspace(() => { void otherRows.sync(); void carryNotice(); });
+  const carryNotice = createNoticeCarry({
+    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
+    shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
+  });
   const otherRowActions = createOtherRowActions({
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
@@ -548,7 +553,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, otherRows, listVisible,
+    loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }

@@ -17,8 +17,9 @@ export async function checkShellRows(t, label, api, sent, reply, push) {
 
   const stores = rows.stores();
   const asked = last();
-  reply(asked.id, { stores: [{ key: 'k1' }] });
-  t.ok(`${label}: stores は鍵の並びを返す`, asked.type === 'rows.stores' && JSON.stringify(await stores) === '[{"key":"k1"}]');
+  const storesOfWindow = [{ key: 'k1', plus: false }];
+  reply(asked.id, { stores: storesOfWindow });
+  t.ok(`${label}: stores は鍵と Plus かどうかを返す`, asked.type === 'rows.stores' && JSON.stringify(await stores) === JSON.stringify(storesOfWindow));
 
   const posted = rows.post('k1', '/v1/rows/list', '{"cursor":null}');
   const call = last();

@@ -25,8 +25,6 @@ function sendable({ hostId: _, ...row }) {
  * @param {(line: string) => void} o.log
  */
 export function createRowSender({ place, post, log }) {
-  let connection = null, abort = null;
-
   async function put(rows, signal) {
     for (let at = 0; at < rows.length; at += LIMITS.putRows) await post('put', { rows: rows.slice(at, at + LIMITS.putRows) }, signal);
   }
@@ -72,11 +70,18 @@ export function createRowSender({ place, post, log }) {
     }
   }
 
+  return createRowConnection(follow, log);
+}
+
+/** 一覧の送信と、送ってよいかの確認で、接続中の再試行を共用する。処理が true を返したら完了。 */
+export function createRowConnection(follow, log) {
+  let connection = null, abort = null;
+
   async function run(signal) {
     let wait = RETRY_MS.min;
     while (!signal.aborted) {
       try {
-        await follow(signal, () => { wait = RETRY_MS.min; });
+        if (await follow(signal, () => { wait = RETRY_MS.min; })) return;
       } catch (error) {
         if (signal.aborted) return;
         // 例外の文には行の中身が入りうるので、状態だけを残す
