@@ -4375,6 +4375,8 @@ let switchOwner;
 const workspaceFeeds = new WeakMap();
 const bufferedSelection = new WeakMap();
 const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, dataDir: store.dataDir, onWrite: pinVoicesForPlus,
+  // ページが Plus に届かなかったら、保存先の写しにも確かめさせる。戻ったことは写しの合図で画面に伝わる
+  onUnreachable: () => places.check(null),
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
   // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
   // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。

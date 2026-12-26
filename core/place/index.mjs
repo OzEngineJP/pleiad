@@ -220,6 +220,8 @@ export async function openPlaces({ dataDir, teams = [], kinds = null, openDb = n
     placeOf: target => places.get(target),
     /** 今のつなぎ先の名前 */
     targetOf: workspaceId => of(workspaceId).key,
+    /** ほかの道で届かなかった時に、そのワークスペースの写しのつながりを確かめ直す */
+    check: workspaceId => of(workspaceId).check(),
     /** つなぎ先を替える。行き先を全部読めなければ、何も変えずに投げる。元に closed があれば、ためた分も持っていく */
     async switchTo(workspaceId, target) {
       const place = places.get(target);

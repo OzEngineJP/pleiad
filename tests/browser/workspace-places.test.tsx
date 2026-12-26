@@ -115,6 +115,48 @@ test('a direct link opened while the storage is down loads once it is back, with
   store.closePage('plus-1');
 });
 
+test('the same place coming back rereads a failed list and failed open page', async () => {
+  const { store, request } = host('plus');
+  const working = request.getMockImplementation()!;
+  await store.loadTree();
+  await store.openPage('plus-1');
+  expect(store.getState().docs['plus-1']).toBeTruthy();
+  request.mockImplementation(async (op: string) => {
+    if (op === 'listPages' || op === 'getPage') throw new Error('connection lost');
+    if (op === 'listComments') return [];
+    throw new Error(op);
+  });
+  await store.loadTree();
+  await store.openPage('plus-1');
+  expect(store.getState().treeError).toBe('workspacePages.pages.listLoadFailed');
+  expect(store.getState().errors['plus-1']).toBe('settings.plus.loadFailed');
+  request.mockImplementation(working);
+  request.mockClear();
+  await store.refreshLocation();
+  await vi.waitFor(() => expect(store.getState().docs['plus-1']?.title).toBe('Plus のページ'));
+  expect(store.getState().treeError).toBeUndefined();
+  expect(store.getState().errors['plus-1']).toBeUndefined();
+  expect(request.mock.calls.filter(([op]) => op === 'listPages')).toHaveLength(1);
+  expect(request.mock.calls.filter(([op]) => op === 'getPage')).toHaveLength(1);
+});
+
+test('a page whose read was refused also comes back when the same place recovers', async () => {
+  const { store, request } = host('plus');
+  const working = request.getMockImplementation()!;
+  await store.openPage('plus-1');
+  request.mockImplementation(async (op: string) => {
+    if (op === 'getPage') throw refuse('FORBIDDEN');
+    if (op === 'listComments') return [];
+    throw new Error(op);
+  });
+  await store.openPage('plus-1');
+  expect(store.getState().errors['plus-1']).toBe('workspacePages.pages.unavailable');
+  request.mockImplementation(working);
+  await store.refreshLocation();
+  await vi.waitFor(() => expect(store.getState().docs['plus-1']?.title).toBe('Plus のページ'));
+  expect(store.getState().errors['plus-1']).toBeUndefined();
+});
+
 test('a change that could not be saved keeps saying so, also when the page is opened again', async () => {
   const { store, request } = host('this-pc');
   await store.openPage('pc-1');
@@ -123,6 +165,10 @@ test('a change that could not be saved keeps saying so, also when the page is op
   await vi.waitFor(() => expect(store.getState().errors['pc-1']).toBe('workspacePages.pages.saveFailed'));
   await store.openPage('pc-1');
   expect(store.getState().errors['pc-1']).toBe('workspacePages.pages.saveFailed');
+  const calls = request.mock.calls.length;
+  await store.refreshLocation();
+  expect(store.getState().errors['pc-1']).toBe('workspacePages.pages.saveFailed');
+  expect(request.mock.calls.length).toBe(calls);
 });
 
 test('a direct link waits for the location and never probes Plus for a local page', async () => {
