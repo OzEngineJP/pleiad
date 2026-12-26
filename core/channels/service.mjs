@@ -88,7 +88,7 @@ import { Notice } from '../call/contract.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
-import { inWorkspace } from '../../web/workspace-key.mjs';
+import { inWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
 // Rows are chronological. Cursors are exclusive, around includes the target.
 function postWindow(rows, max, { before, after, around }) {
@@ -323,7 +323,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
   const botsOf = async (channel, actorWorkspaceId) => {
     const all = await bots();
     if (channel.home) return actorWorkspaceId === undefined ? all : all.filter((b) => inWorkspace(b, actorWorkspaceId));
-    return all.filter((b) => inWorkspace(b, channel.workspaceId ?? null));
+    return all.filter((b) => inWorkspace(b, channel.workspaceId));
   };
 
   /**
@@ -668,7 +668,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     /** チャンネルの持ち主のワークスペース（個人は null。無いチャンネルは undefined）。関所が「ほかのワークスペースのチャンネル」を断るのに使う */
     async workspaceOf(channelId) {
       const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
-      return channel ? channel.workspaceId ?? null : undefined;
+      return channel ? storedWorkspace(channel.workspaceId) : undefined;
     },
     async saveDraft(channelId, save) {
       const channel = await store.channel(channelId);
@@ -1034,7 +1034,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
-      return putChannel(bot.workspaceId ?? null, (channels) => {
+      return putChannel(storedWorkspace(bot.workspaceId), (channels) => {
         const existing = channels.find((c) => c.kind === 'dm' && c.botId === bot.id);
         if (existing) return existing.name === bot.name ? existing : { ...existing, name: bot.name };
         const t = now();
@@ -1059,7 +1059,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (memo !== undefined) { if (typeof memo !== 'string' || memo.length > LIMITS.memo) throw invalid(`memo is longer than ${LIMITS.memo} characters`); patch.memo = memo; }
       if (notify !== undefined) { if (typeof notify !== 'boolean') throw invalid('notify must be a boolean'); patch.notify = notify; }
       const folder = cwd === undefined ? channel.cwd : checkCwd(cwd);
-      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, channel.workspaceId ?? null); }
+      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, channel.workspaceId); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
       }
