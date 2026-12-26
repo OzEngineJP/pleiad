@@ -52,12 +52,11 @@ function pcUserName() {
  *
  * local        — () => an open store (openWorkspaceStore), closed after each call; leave it out where the host keeps no pages
  * moves        — the page moves of this host (core/plus/page-moves.mjs), for workspace.movePages
- * defaultPlace — async () => 'pc' | 'plus' | undefined: where a Plus member's new top-level pages go (Plus when unset)
  * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
  */
-export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, moves, defaultPlace, onPlusWrite, fileAccess, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, moves, onPlusWrite, fileAccess, clock = () => new Date() }) {
   const relays = new Map();
   const pcGrant = { place: 'pc', tenantId: 'personal', uid: null };
 
@@ -177,7 +176,6 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
     // (place 'pc' writes here anyway)
     if (!tenant) return !unreachable ? 'pc' : merge ? 'both' : 'plus';
     if (merge) return 'both';
-    if (create) return (await defaultPlace?.()) === 'pc' ? 'pc' : 'plus';
     return 'plus';
   }
 
@@ -330,7 +328,7 @@ export function createWorkspaceOperations({ session, dataDir, workspaceOf, local
       const current = conversationWorkspace === 'personal' ? personal?.id ?? null
         : items.find(item => item.id === conversationWorkspace)?.id ?? null;
       const place = conversationWorkspace !== 'personal' || !local ? 'plus'
-        : !onPlus ? 'pc' : (await defaultPlace?.()) === 'pc' ? 'pc' : 'plus';
+        : !onPlus ? 'pc' : 'plus';
       return { items, current, defaultPlace: place, ...(plusUnavailable && { plusUnavailable }) };
     },
     async prepareScreen(sessionId, selectedWorkspace, place, action = {}) {

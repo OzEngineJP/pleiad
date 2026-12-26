@@ -21,8 +21,7 @@ import { PersonalBanner, StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
-import { usePlaceChoice, type PlusEntrance } from './tree/PlaceDialogs';
-import { withPlace, type WorkspaceClient } from './workspace-client';
+import type { WorkspaceClient } from './workspace-client';
 import { isPersonalKind } from '../../workspace-key.mjs';
 import './pages.css';
 
@@ -36,7 +35,8 @@ export type PagesAreaOptions = EditorOptions & {
   /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. Required, so that no caller leaves the admin without the way in. */
   openPolicy: (tenantId?: string) => void;
   /** The guide of what Plus adds opens the sign-in and the payment page through these. Absent: the guide only explains. */
-  plusEntrance?: PlusEntrance;
+  plusEntrance?: { billing?: () => void };
+  location?: import('./pages-store').PageLocation;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
@@ -66,12 +66,12 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const page = doc ?? (!row && Database && listed?.kind === 'database' ? listed : undefined);
   const parent = useStore(store, state => state.pages.find(item => item.id === page?.parentId));
   // A page kept on this PC is read and written through the client bound to it, and has no sharing or comments
-  const client = store.clientOf(id);
-  const onPc = store.placeOf(id) === 'pc';
+  const onPc = useStore(store, state => !!state.keptOn && state.keptOn !== 'plus');
+  const client = store.screenClient();
   const switcher = store.client.workspaces;
   const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
   const currentWorkspace = workspace?.items?.find(item => item.id === workspace.current);
-  const expiredPersonal = Boolean(isPersonalKind(currentWorkspace?.kind) && currentWorkspace?.deleteAt);
+  const expiredPersonal = Boolean(!onPc && isPersonalKind(currentWorkspace?.kind) && currentWorkspace?.deleteAt);
   const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const readOnlyUntil = expiredPersonal && !withoutContract
@@ -84,7 +84,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   // A row is a page kept in the place of its database
-  const copyLink = (pageId: string, placeOf: string) => void copyPageLink({ id: pageId, place: store.placeOf(placeOf) }, workspace?.current).then(copied => {
+  const copyLink = (pageId: string) => void copyPageLink({ id: pageId }, onPc ? undefined : workspace?.current).then(copied => {
     if (copied) options.notify?.(t('chat.message.linkCopied'));
   }).catch(() => {});
   const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
@@ -93,7 +93,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       heading={{ title: page.title, parentId: page.parentId, parent: parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      onCopyLink={() => copyLink(id, id)} onCopyRowLink={rowId => copyLink(rowId, id)}
+      onCopyLink={() => copyLink(id)} onCopyRowLink={rowId => copyLink(rowId)}
       banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}<PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
@@ -101,9 +101,9 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const rowDatabase = !row && Database && doc.kind === 'row' ? doc.parentId : null;
   const editor = <PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
     routeBlock={routeBlock} row={row || Boolean(rowDatabase)} listOpener={listOpener} onDelete={onDelete}
-    expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />;
+    withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />;
   if (rowDatabase && Database) return <><Database client={client} databaseId={rowDatabase} initialRowId={id}
-    onBack={() => navigate([rowDatabase])} onDeleteRow={onDelete} onCopyRowLink={rowId => copyLink(rowId, rowDatabase)} listOpener={listOpener}
+    onBack={() => navigate([rowDatabase])} onDeleteRow={onDelete} onCopyRowLink={rowId => copyLink(rowId)} listOpener={listOpener}
     renderRowPage={input => input.pageId === id ? editor : renderRowPage(input)} />{dialog}</>;
   return <>{editor}{dialog}</>;
 }
@@ -160,25 +160,22 @@ export function createPagesArea(options: PagesAreaOptions): {
           return client.request(operation, input, requestOptions);
         },
       };
-      current = { snapshot, store: createPagesStore(scoped), version: (current?.version ?? 0) + 1 };
+      current = { snapshot, store: createPagesStore(scoped, options.location), version: (current?.version ?? 0) + 1 };
     }
     return current;
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
-    const plusClient = store.client.places ? withPlace(store.client, 'plus') : store.client;
-    const plusStatus = useStore(store, state => state.placeStates?.plus);
-    const capabilities = usePagesCapabilities(plusClient, !store.client.places || plusStatus === undefined || plusStatus === 'ready');
-    // With two places the tree decides per page (a page kept on this PC is always writable); the delete itself is the same
-    const structure = store.client.places || structureAllowed(capabilities);
+    const capabilities = usePagesCapabilities(store.client);
+    const structure = structureAllowed(capabilities);
     useFollow(path);
     const shown = useOpenPath(version, path, navigate);
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
       onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
       personalCleanup={Boolean(client.readOnly && personalAccess()?.readOnly)}
-      onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} onOpenSearch={() => askPalette()} notify={options.notify} />
-      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={plusClient} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
+      onDelete={remove(store, navigate, structure)} onOpenSearch={() => askPalette()} notify={options.notify} />
+      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
   function Body({ path, navigate, active, listOpener, closeList }: PagesSectionProps) {
     const paletteRequest = useStore(paletteRequests, state => state.count);
@@ -226,13 +223,9 @@ export function createPagesArea(options: PagesAreaOptions): {
     useEffect(() => { if (!currentPanel) setPanel(undefined); }, [shown[0], shown[1], version]);
     const origin = currentPanel?.from ?? shown;
     const [id, block] = origin;
-    const plusStatus = useStore(store, state => state.placeStates?.plus);
-    const pc = useStore(store, state => state.placeStates?.pc);
-    // What the page on screen can do is what the place it is kept in can do. With no page open, the person can add one where any place allows it
-    const capabilities = usePagesCapabilities(store.clientOf(id ?? ''), !store.client.places || Boolean(id) || plusStatus === undefined || plusStatus === 'ready');
-    const structure = structureAllowed(capabilities) || (!id && Boolean(pc));
+    const capabilities = usePagesCapabilities(store.client);
+    const structure = structureAllowed(capabilities);
     const onDelete = client.readOnly ? undefined : remove(store, navigate, structure);
-    const choice = usePlaceChoice(store);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
@@ -257,10 +250,10 @@ export function createPagesArea(options: PagesAreaOptions): {
       <PersonalBanner />
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
-        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => choice.create(false, page => navigate([page.id]))}>
+        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => navigate([store.create(null).id])}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
-      </div>{choice.dialog}{search}</>;
+      </div>{search}</>;
   }
   return {
     id: 'pages',
