@@ -270,8 +270,9 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   const stops = [
     session.onChange(({ type }) => { if (['config', 'signedIn', 'signedOut', 'account'].includes(type)) void follow(); }),
     places.onChange((workspaceId, marks) => {
-      if (!started || workspaceId !== null || (marks && !marks.some(({ kind }) => kind === CLOSED))) return;
+      if (!started || workspaceId !== null || (marks?.length && !marks.some(({ kind }) => kind === CLOSED))) return;
       if (places.of(null).get(CLOSED, CLOSED)) void data.catchUp();
+      else if (!marks || !marks.length) onChange();
     }),
   ];
 

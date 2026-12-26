@@ -792,6 +792,7 @@ export default async function (t) {
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').runningIds.has('away')
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').stopping.has('away'), JSON.stringify(sent));
     } finally {
+      app.frame?.dispose();
       app.sessionSidebar?.dispose();
       app.hostConnections?.closeAll();
       installHostMedia(before.hostRouter);

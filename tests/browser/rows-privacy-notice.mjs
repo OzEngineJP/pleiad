@@ -19,10 +19,13 @@ const relayUrl = `http://127.0.0.1:${(await relay.listen(0, '127.0.0.1')).port}`
 
 const feedHash = id => '#pleiad/channels/channel/' + encodeURIComponent(id);
 const threadHash = (id, threadId) => `${feedHash(id)}/${encodeURIComponent(threadId)}`;
-const closeOnboarding = page => page.evaluate(() => {
-  document.getElementById('onboardingDialog')?.close();
-  for (const dialog of document.querySelectorAll('dialog.wp-move-dialog')) dialog.close();
-});
+const closeOnboarding = page => page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+// 中継のサーバーにつながると、データを移すかを 1 回聞く窓が出る。つながった知らせより後に出るので、出るのを待って断る
+async function keepOnThisPc(page) {
+  const dialog = page.locator('dialog.wp-move-dialog');
+  await dialog.getByRole('button', { name: 'この PC のまま使う' }).click();
+  await dialog.waitFor({ state: 'detached' });
+}
 const hostParent = page => page.evaluate(() => document.getElementById('rowsPrivacyHost')?.parentElement?.id ?? null);
 // 起動時の判定がボードへ移る前の入力欄を見て、案内が Chats に残った状態を再現する
 const putHostInChat = page => page.evaluate(() => document.getElementById('composer')?.append(document.getElementById('rowsPrivacyHost')));
@@ -65,13 +68,14 @@ async function addDesktopUpdate(rig) {
   });
 }
 
-async function makePlace(rig, { remote = true } = {}) {
+const connectRelay = rig => rig.client.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'rows-browser' });
+
+async function makePlace(rig) {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const channel = await invoke('channels.create', { name: 'rows-notice' });
   const root = await invoke('channels.post', { channelId: channel.id, text: '案内の置き場を確かめる根の投稿' });
   await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: 'スレッドの返信' });
-  if (remote) await rig.client.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'rows-browser' });
   return { invoke, channel, root };
 }
 
@@ -138,11 +142,11 @@ async function checkPlaces() {
     await rig.ctx.addInitScript(() => {
       try { localStorage.setItem('pleiad-channel-view', JSON.stringify({ view: 'board' })); } catch { /* 覚えないだけ */ }
     });
-    const { channel, root } = await makePlace(rig, { remote: false });
+    const { channel, root } = await makePlace(rig);
     await openPlace(rig, feedHash(channel.id), '.bd-host');
-    await rig.client.cmd('setRemoteSettings', { relayUrl, enrollSecret: secret, enabled: true, hostName: 'rows-browser' });
+    await connectRelay(rig);
     await waitForDestination(rig, true, '中継の案内の対象');
-    await closeOnboarding(rig.page);
+    await keepOnThisPc(rig.page);
     const viewSwitch = rig.page.locator('#channelsView .top .ch-view-seg');
 
     await check('(5) ボードで読み込み、Chats に残った案内は投稿への切り替えで出す', async () => {
@@ -220,7 +224,10 @@ async function checkCoveredSettings() {
     await openPlace(rig, '#pleiad/chats', '#prompt');
     await rig.page.locator('#settings').click();
     await rig.page.waitForSelector('#backToChat', { timeout: 10_000 });
+    // 設定で覆ってからつなぐ。先につなぐと、設定を開く前に案内が見えることがある
+    await connectRelay(rig);
     await waitForDestination(rig, true, '設定の背後で中継の案内の対象');
+    await keepOnThisPc(rig.page);
     await waitUntil(() => visible(rig.page), '設定の背後で案内の要素は出ている', 15_000, 100);
     await rig.page.waitForTimeout(400);
     assert.equal((await destinations(rig)).includes('relay'), true, '(4) 設定に覆われている間は rowsNoticeShown を書かない');

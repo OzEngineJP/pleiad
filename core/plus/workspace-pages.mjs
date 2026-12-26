@@ -72,8 +72,9 @@ export function relayErrorOf(error) {
  *   （古い切り替えの読み直しが後から返っても、新しい選択を古い答えで上書きしない）
  * @param {(operation: string, input: unknown) => unknown} [o.onWrite]
  *   run の操作を Plus へ送る前に呼ぶ（ホストが、入力に出てくるノートテイカーの声の特徴の ref を pin する）。投げたら送らない
+ * @param {() => void} [o.onUnreachable] run が UNAVAILABLE（届かない・5xx）で終わったときに呼ぶ
  */
-export function createPlusWorkspacePages({ session, dataDir, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite }) {
+export function createPlusWorkspacePages({ session, dataDir, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite, onUnreachable }) {
   const lastOf = tenant => {
     const id = lastConversation?.(conversationWorkspaceOfTenant(tenant));
     return id ? { lastSessionId: id } : {};
@@ -291,7 +292,11 @@ export function createPlusWorkspacePages({ session, dataDir, selection = createW
         if (onWrite) await onWrite(operation, input);
         return await operations[operation](input);
       }
-      catch (error) { throw relayErrorOf(error); }
+      catch (error) {
+        const relayed = relayErrorOf(error);
+        if (relayed.code === 'UNAVAILABLE') onUnreachable?.();
+        throw relayed;
+      }
     },
     /**
      * GET /workspace-data/pageEvents の本体: 今のワークスペースのページの、collab の知らせを聞く。止める関数を返す。

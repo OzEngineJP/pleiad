@@ -88,6 +88,7 @@ export function createLocationSource(input: Inputs) {
   let connecting: ServerLink | null = null;
   let identity = plus.status?.uid;
   let batch: (() => Promise<void>) | undefined;
+  let announcePlace = false;
   let adding = false;
   let browserStatus: Status | null = null;
   function owner() {
@@ -226,8 +227,10 @@ export function createLocationSource(input: Inputs) {
       const changedPlace = data?.current.id !== next.current.id;
       if (changingServer) peers?.reset();
       const reconnected = data?.current.link !== 'ok' && next.current.link === 'ok';
+      const announce = announcePlace;
+      announcePlace = false;
       data = next;
-      if (changedPlace || reconnected) window.dispatchEvent(new Event('pleiad:place-changed'));
+      if (changedPlace || reconnected || announce) window.dispatchEvent(new Event('pleiad:place-changed'));
       const checking = !!(data.split || data.checkServer || batch || adding);
       peers?.check(checking);
       if (!checking && (changingServer || changedPlace)) void peers?.load();
@@ -254,7 +257,10 @@ export function createLocationSource(input: Inputs) {
     else if (returning) poll = setTimeout(() => { if (returning) void refresh(); }, 5000);
     else if (data?.unreadable?.length) poll = setTimeout(refresh, 10000);
   }
-  function refresh() { return input.device === 'browser' ? Promise.resolve() : run('status'); }
+  function refresh(announce = false) {
+    if (announce) announcePlace = true;
+    return input.device === 'browser' ? Promise.resolve() : run('status');
+  }
 
   let status = plus.status;
   plus.subscribe(() => {

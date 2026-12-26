@@ -206,6 +206,26 @@ export default async function (t) {
     }
   }
 
+  // ---- 1b. ログアウトの返事が戻る前に押した［ログイン］（入口は状態の知らせで先に出る） ----
+  for (const failed of [false, true]) {
+    const sent = [];
+    const logout = Promise.withResolvers();
+    const source = createPlusSettings({ request: command => {
+      sent.push(command);
+      return command === 'plusLogout' ? logout.promise : Promise.resolve({ started: true });
+    } });
+    const left = source.send('plusLogout');
+    const login = source.send('plusLogin');
+    const cancel = source.send('plusHostRebind');
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('ログアウトの返事を待つ間は、ほかの操作を送らない', sent.join() === 'plusLogout', sent.join());
+    if (failed) logout.reject(new Error('失敗')); else logout.resolve(BASE);
+    await Promise.all([left, cancel]);
+    const result = await login;
+    t.ok(`ログアウトの返事（${failed ? '失敗' : '成功'}）の後に、押してあった［ログイン］を始める`,
+      sent.join() === 'plusLogout,plusLogin' && result?.started === true, sent.join());
+  }
+
   // ---- 2. ワークスペース画面（PlusWorkspaceSettings）: プラン・使用量・請求・ストレージ・個人/組織の出し分け ----
   {
     const env = makeEnv();

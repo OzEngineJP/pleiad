@@ -546,6 +546,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       bridge.onReady((hostId, status) => { reconnected(hostId); return catchUp(hostId, status).catch(e => log(`remote delegation: ${e?.message ?? e}`)); }),
       // 一覧が変わった。ホストを消したら、そのホストの動いていた写しは追えない（理由つきで終わらせる）
       bridge.onHosts(list => {
+        // 中継の承認が一覧より先に届くと、カードはホストを知らないまま（オフラインの印で）開く。一覧が届いたら印を合わせる
+        for (const h of list) cards?.online(h.hostId, usable(h));
         const gone = new Set();
         for (const r of tasks()?.rowsWhere(x => x.host && !FINAL.has(x.status)) ?? []) {
           const h = list.find(x => x.hostId === r.host.hostId);

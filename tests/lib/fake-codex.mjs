@@ -61,6 +61,7 @@ function ask(method, params) {
 }
 
 // ---- 状態（プロセスの寿命だけ持てばよい）
+let clientName = null;       // initialize の clientInfo.name。本物は始めたアプリの名前として行の originator に残す
 const threads = new Map();   // threadId -> { id, name, cwd, createdAt, updatedAt, forkedFromId, turns }
 let seq = 0;
 // method ごとの呼ばれた回数（fake/stats）。キャッシュが効いているかを測る
@@ -77,7 +78,7 @@ let loginBehavior = 'success', rateFailure = false, readFailure = false, unsubsc
 function makeThread({ cwd, forkedFromId = null, turns = [], parentThreadId = null, spawn = null }) {
   const id = STATE_DIR ? `th_${process.pid}_${++seq}` : `th_${++seq}`;
   const now = secs();
-  const t = { id, name: null, cwd: cwd ?? null, createdAt: now, updatedAt: now, forkedFromId, turns, parentThreadId, spawn };
+  const t = { id, originator: clientName, name: null, cwd: cwd ?? null, createdAt: now, updatedAt: now, forkedFromId, turns, parentThreadId, spawn };
   threads.set(id, t);
   return t;
 }
@@ -97,6 +98,7 @@ function wire(t, includeTurns) {
     projectId: null,
     // サブエージェントの子は source.subAgent.thread_spawn と parentThreadId を持つ（実機の thread/list の行と同じ）
     source: t.spawn ? { subAgent: { thread_spawn: t.spawn } } : "cli",
+    originator: t.originator,
     status: "idle",
     name: t.name,
     forkedFromId: t.forkedFromId,
@@ -826,6 +828,7 @@ async function handle(method, params) {
       // 本物は 2 回目の initialize に Already initialized を返すだけ（codex-cli 0.160.0。接続は無事）
       if (initialized) throw new RpcError("Already initialized", -32600);
       initialized = true;
+      clientName = params?.clientInfo?.name ?? null;
       return { userAgent: "fake-codex/0.0.0" };
 
     case "thread/start": {
