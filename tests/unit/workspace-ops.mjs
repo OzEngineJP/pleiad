@@ -23,7 +23,7 @@ export default async function (t) {
     session: {
       status: async () => ({ signedIn, uid: 'user' }),
       client: { async request(_method, path, { body, headers }) {
-        if (path === '/v1/tenants') return { tenants: [organization, scheduled].map(id => ({ id, kind: 'organization', name: 'Org', role: 'member' })) };
+        if (path === '/v1/tenants?personalRead=1') return { tenants: [organization, scheduled].map(id => ({ id, kind: 'organization', name: 'Org', role: 'member' })) };
         calls.push({ path, body, headers });
         if (path.endsWith('/grant') && body.workspace === nonMember) throw new PlusError({ status: 403, code: 'forbidden' });
         if (path.endsWith('/grant') && body.workspace === organization && body.op === 'writePage') throw new PlusError({ status: 403, code: 'forbidden' });

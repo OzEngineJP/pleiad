@@ -156,7 +156,7 @@ async function signedInTests(t, dir, { page }) {
     client: { async request(method, p, { body } = {}) {
       calls.push(p);
       if (!reachable) throw new PlusError({ code: 'network' });
-      if (method === 'GET' && p === '/v1/tenants') return { tenants: [{ id: personal, kind: 'personal', own: true, name: 'Mine', role: 'owner' }] };
+      if (method === 'GET' && p === '/v1/tenants?personalRead=1') return { tenants: [{ id: personal, kind: 'personal', own: true, name: 'Mine', role: 'owner' }] };
       if (p.endsWith('/grant')) return { tenantId: personal, ticket: 'opaque' };
       if (p.endsWith('/search')) return { pages: [{ pageId: plusPage, title: 'Plus のメモ', kind: 'page', databaseId: null }], more: false };
       if (p.endsWith('/readPage')) return { pageId: body.pageId, title: 'Plus のメモ', version: '1:1', markdown: '', blocks: [] };

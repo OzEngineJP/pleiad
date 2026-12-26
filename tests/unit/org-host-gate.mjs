@@ -181,7 +181,7 @@ async function threadGate(t) {
     t.ok('分岐も新しいスレッドなので始めない', refused(branch), JSON.stringify(branch));
     const { result } = await invoke('channels.read', { channelId: team });
     t.ok('断った時は何も書かない', result?.posts?.length === 1 && result.posts[0].id === root.result?.id, JSON.stringify(result?.posts?.map(p => p.id)));
-    const reads = server.plus.state.calls.filter(({ path: at }) => at === '/v1/tenants').length;
+    const reads = server.plus.state.calls.filter(({ path: at }) => at.startsWith('/v1/tenants?')).length;
     t.ok('組織の一覧は、ログインや共有が変わった時だけ読む', reads > 0 && reads < 15, String(reads));
   } finally {
     client.close();
@@ -247,10 +247,25 @@ async function remoteNewSession(t) {
   }
 }
 
+// 個人のワークスペースが Plus の一覧に無い人（契約の無い人・読むだけの期間の人）。画面は失敗の答えを「返事がない」と知らせる
+async function noPersonalHosts(t) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-none-'));
+  const server = await startPlusHost({ env: ENV, dataDir, plusOptions: { tenants: [{ id: TEAM, kind: 'organization', name: 'team', role: 'member', own: false }] } });
+  const client = await open({ port: server.port, token: server.token });
+  try {
+    const hosts = await client.cmd('workspaceHosts').catch(e => e.message);
+    t.ok('個人のワークスペースが無い人には、失敗ではなく空のホスト一覧を返す', hosts?.workspaceId === null && hosts.hosts.length === 0, JSON.stringify(hosts));
+  } finally {
+    client.close();
+    await server.stop();
+  }
+}
+
 export default async function (t) {
   ledgerRules(t);
   await sendGate(t);
   await threadGate(t);
+  await noPersonalHosts(t);
   const [member, admin] = [await cloudThreadGate(t, 'member'), await cloudThreadGate(t, 'admin')];
   t.ok('普通のメンバーのクラウドでは、持ち主の入っている所だけで始められる', member.join() === 'started,HOST_NOT_IN_WORKSPACE', JSON.stringify(member));
   t.ok('管理者のクラウドでは、持ち主の入っていない所でも始められる', admin.join() === 'started,started', JSON.stringify(admin));

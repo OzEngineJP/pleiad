@@ -13,7 +13,7 @@ import { holdWorkspaceSwitch, resetWorkspaceSwitch, SWITCH_SETTLE_LIMIT_MS } fro
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
-vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key, fmt: { dateTime: (value: string) => value } }));
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 afterEach(cleanup);
@@ -448,6 +448,13 @@ test('a workspace scheduled for deletion says so in the menu', async () => {
   rail(createWorkspaceSwitcher(host([personal, { ...acme, deleteAt: '2026-12-31T00:00:00.000Z' }]).transport));
   fireEvent.click(await trigger());
   expect(screen.getByRole('menuitemradio', { name: /Acme/ }).querySelector('.hint')?.textContent).toBe('app.frame.scheduledForDeletion');
+});
+
+test('the own workspace after the contract ended says until when it can be read, not a deletion', async () => {
+  rail(createWorkspaceSwitcher(host([{ ...personal, deleteAt: '2026-12-31T00:00:00.000Z' }, acme]).transport));
+  fireEvent.click(await trigger());
+  const hints = screen.getAllByRole('menuitemradio').map(item => item.querySelector('.hint')?.textContent);
+  expect(hints).toEqual(['workspacePages.move.readOnlyUntil', undefined]);
 });
 
 test('a switch that did not go through is told in a short notice (the menu has closed)', async () => {

@@ -20,8 +20,13 @@ import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor,
 
 export { WorkspaceRelayError, pagesCapabilities };
 
+/**
+ * ログインした人のワークスペース。契約が終わって読むだけの期間の個人も、読める期限（deleteAt）を付けて返すよう Plus に頼む
+ * （頼みを知らない古い Plus は、個人を返さない）。AI の利用と設定の入口（model-connection.mjs・settings-link.mjs）には出さないので、
+ * そちらは頼まない
+ */
 export async function listWorkspaceTenants(client, expectedUid) {
-  const { tenants = [] } = await client.request('GET', '/v1/tenants', { expectedUid });
+  const { tenants = [] } = await client.request('GET', '/v1/tenants?personalRead=1', { expectedUid });
   return tenants.filter(item => item?.id);
 }
 
