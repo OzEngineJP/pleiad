@@ -1085,7 +1085,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       return;
     }
     if (directory.pending) {
-      addTo(wanted, el("div", "empty", t(directory.pending === "down" ? "dataLocation.row.down" : "channels:side.loading")));
+      addTo(wanted, emptyRow(t(directory.pending === "down" ? "dataLocation.row.down" : "channels:side.loading")));
       return;
     }
     const filtered = filtering();
