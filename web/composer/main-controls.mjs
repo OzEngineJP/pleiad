@@ -405,6 +405,7 @@ export function createMainControls(ports) {
    * 案内を出して焦点を案内へ移し（「つなぐ」は次の Tab）、揺らして知らせる（送るボタンは押せたまま）
    */
   function placeHold() {
+    if (ports.connStatus?.loginRequired) return true;
     const reason = place.blockReason;
     if (!reason) return false;
     attemptedFor = ports.current || null;

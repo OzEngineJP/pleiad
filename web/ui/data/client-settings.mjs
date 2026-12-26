@@ -329,6 +329,12 @@ export function createClientSettings(dependencies) {
           settingsConnection.openSettings('workspace');
         },
       });
+      const { location: place } = dataLocation;
+      place.subscribe(() => {
+        const state = place.getSnapshot().state;
+        const stopped = state?.workspace === 'personal' && state.current.kind === 'plus' && state.account.login === 'expired';
+        dependencies.connStatus.setLoginRequired(stopped ? () => place.actions.login({ ask: false }) : null);
+      });
       onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });
     }
     return { remoteSettings, plusSettings };

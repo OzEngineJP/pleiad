@@ -3326,6 +3326,7 @@
       "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Check again when cloud hosts are available to you.", "action": "Check again" },
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
       "noHost": { "title": "No host is available", "body": "Check again for available hosts in this workspace.", "action": "Check again" },
+      "placeExpired": { "title": "Your login has expired", "body": "Sending is paused", "action": "Log in" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
       "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
       "approving": { "title": "Allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
