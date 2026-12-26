@@ -1,22 +1,25 @@
-// チャンネル・DM の定義と既読（index.json）、チャンネルごとの追記だけの操作の記録（<channelId>.jsonl）とその畳み込み（S1）。
-//   <data>/channels/index.json       { version: 1, channels: Channel[], reads: { [channelId]: { readAt, mentionAt } } }
-//   <data>/channels/thread-statuses.json { version: 1, threadStatuses: { [チャンネルの id か、前の版のワークスペースの鍵]: ThreadStatus[] }, threadStatusVersion }
-//                                     … index.json の外に置く（前の版が index.json を書き直しても消えない）
+// チャンネル・DM の定義と、このホストに残す既読・投稿（S1）。
+// 定義とスレッドの状態の組の正本は中継側にあり（relay/items/contract.mjs の `channel`）、ここは写し（core/place/index.mjs）から読む。
+//   <data>/channels/host.json         { version: 1, reads: { [channelId]: { readAt, mentionAt } }, lastPostAt: { [channelId]: ms }, gone: channelId[] }
+//                                     … オーナーの既読・最後の投稿の時刻・ほかで消されて、まだ片付けていないチャンネル
 //   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react・gather）。読むときに畳んで投稿の並びにする
-// index.json は writeAtomic で全体を置き換える（全体で 1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
+// host.json は writeAtomic で全体を置き換える（1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
 // ルーティンが毎日書くチャンネルでも、1 投稿の保存が 1 行の追記で済む。
 //
 // 壊れた行: 最後の行が途中で切れていても（クラッシュ・書き込み中の電源断）、読めない行を飛ばして続きを読む。次の追記は先に改行を足して、
 // 壊れた行を単独の行に隔てる（新しい操作を壊れた行の後ろにつなげない）。飛ばした行の数は stats(channelId).skipped。
-// index.json の読めない版・壊れた JSON は、上書きせずに投げる（壊れたまま新しい状態で消さない）。
+// host.json の読めない版・壊れた JSON は、上書きせずに投げる（壊れたまま新しい状態で消さない）。
 //
-//   createChannelStore({ dir, now }) → ChannelStore
+//   createChannelStore({ dir, places }) → ChannelStore
 //     channels(): Promise<Channel[]>・channel(id): Promise<Channel|null>
-//     saveChannel(channel): Promise<Channel>                 … 追加か置き換え（id が同じ）
-//     updateChannel(id, fn): Promise<Channel|null>           … 定義を 1 か所だけ直す（直列化の中で読んで書く。fn は写しを受け取って新しい定義を返す）
-//     removeChannel(id): Promise<void>                       … 定義・既読・投稿の記録を消す（チャンネルの削除）
+//     put(workspaceId, make): Promise<Channel>               … make(そのワークスペースの Channel[]) が返した物を書く。受け取った物をそのまま返せば書かない。
+//                                                               ほかのホストと食い違えば、読み直して make をもう一度呼ぶ
+//     remove(id): Promise<void>                              … 定義と、そこへ投稿するルーティンを 1 回で消す
+//     forget(id): Promise<void>                              … このホストの既読・投稿の記録を消す
+//     gone(): Promise<string[]>・markGone(id): Promise<void> … ほかで消されて、片付けの済んでいない id（forget で外れる）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
+//     posted(channelId, at): Promise<void>                   … 最後の投稿の時刻を進める
 //     append(channelId, op): Promise<Post|null>              … 追記して畳み込みへ反映し、その操作の対象の投稿（写し）を返す。
 //                                                               op は関数でもよい（追記の順番が来てから、保存済みの投稿 Map を見て操作を決める）
 //     snapshot(channelId): Promise<Post[]>                   … 畳んだ投稿の並び（追記の順）。読むだけ（書き換えない）。呼び出し側が返すときは写しを作る
@@ -127,13 +130,39 @@ export function foldLines(text) {
   return { posts, skipped };
 }
 
-const emptyRead = () => ({ readAt: 0, mentionAt: 0 });
+/** スレッドの状態の組（web/channels/thread-statuses.mjs）を持つか。一時チャットと人どうしの DM のスレッドは持たない */
+export const usesStatusSet = (channel) => Boolean(channel) && channel.kind !== 'direct' && !channel.home;
 
-export function createChannelStore({ dir, now = Date.now, readOnly = false, readFile = null } = {}) {
-  if (!dir) throw new Error('createChannelStore: dir is required');
+/** 正本の 1 件を、ホストが扱う形（types.mjs の Channel）にする。最後の投稿の時刻は、このホストの物 */
+function channelOf({ workspaceId, id, data }, lastPostAt) {
+  const { statuses, ...rest } = structuredClone(data);
+  return { id, ...rest, ...(workspaceId ? { workspaceId } : {}), ...(usesStatusSet(data) ? { threadStatuses: statuses ?? [] } : {}), lastPostAt: lastPostAt ?? data.createdAt };
+}
+/** channelOf の逆。知らない欄は残す */
+function dataOf({ id: _id, workspaceId: _workspaceId, lastPostAt: _lastPostAt, threadStatuses, ...data }) {
+  return { ...data, statuses: threadStatuses ?? null };
+}
+
+const emptyRead = () => ({ readAt: 0, mentionAt: 0 });
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** <data>/channels の { version: 1 } の JSON。無ければ null。壊れている・知らない版なら投げる */
+export async function readChannelFile(dir, name, readText = (file) => fs.readFile(file, 'utf8')) {
+  const file = path.join(dir, name);
+  let raw;
+  try { raw = await readText(file, 'index'); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
+  let data;
+  try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/${name} (${e.message}); check whether it is damaged: ${file}`); }
+  if (data?.version !== 1) throw new Error(`channels/${name} has version ${data?.version}, which this Pleiad cannot read: ${file}`);
+  return data;
+}
+
+/** @param {{ dir: string, places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] } }} o */
+export function createChannelStore({ dir, places, readOnly = false, readFile = null } = {}) {
+  if (!dir || !places) throw new Error('createChannelStore: dir and places are required');
   const readText = (file, kind) => (readFile ? readFile(file, kind) : fs.readFile(file, 'utf8'));
   const refuseWrite = () => { if (readOnly) throw new Error('channel store is read-only'); };
-  const indexFile = path.join(dir, 'index.json');
+  const hostFile = path.join(dir, 'host.json');
   const chains = new Map();
   /** key ごとの直列化。前の失敗は次を止めない */
   const serial = (key, fn) => {
@@ -143,53 +172,28 @@ export function createChannelStore({ dir, now = Date.now, readOnly = false, read
     return run;
   };
 
-  let index = null;
-  async function loadIndex() {
-    if (index) return index;
-    let raw;
-    try { raw = await readText(indexFile, 'index'); }
-    catch (e) { if (e?.code === 'ENOENT') return (index = { version: 1, channels: [], reads: {} }); throw e; }
-    let data;
-    try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/index.json (${e.message}); check whether it is damaged: ${indexFile}`); }
-    if (data?.version !== 1 || !Array.isArray(data.channels)) throw new Error(`channels/index.json has version ${data?.version}, which this Pleiad cannot read: ${indexFile}`);
-    return (index = { version: 1, channels: data.channels, reads: data.reads && typeof data.reads === 'object' ? data.reads : {} });
+  let host = null;
+  async function loadHost() {
+    if (host) return host;
+    let data = await readChannelFile(dir, 'host.json', readText);
+    if (!data) {
+      // 初めて開く時だけ、定義と一緒だった頃の index.json から取る（index.json は変えない）
+      const old = await readChannelFile(dir, 'index.json', readText);
+      data = { reads: old?.reads, lastPostAt: Object.fromEntries((old?.channels ?? []).map((c) => [c.id, c.lastPostAt])) };
+    }
+    return (host = { version: 1, reads: isObject(data.reads) ? data.reads : {}, lastPostAt: isObject(data.lastPostAt) ? data.lastPostAt : {}, gone: Array.isArray(data.gone) ? data.gone : [] });
   }
-
-  // スレッドの状態の組（チャンネルごと。前の版のワークスペースごとの組も残す）と、フォルダーから読み替えた印は index.json の外（thread-statuses.json）に置く。
-  // 前の版は index.json を { version, channels, reads } だけで書き直すので、同じファイルに置くと 1 回で組も印も消える
-  const statusFile = path.join(dir, 'thread-statuses.json');
-  let statusSetsData = null;
-  async function loadStatusSets() {
-    if (statusSetsData) return statusSetsData;
-    let raw;
-    try { raw = await readText(statusFile, 'index'); }
-    catch (e) { if (e?.code === 'ENOENT') return (statusSetsData = { sets: {}, version: 0 }); throw e; }
-    let data;
-    try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/thread-statuses.json (${e.message}); check whether it is damaged: ${statusFile}`); }
-    if (data?.version !== 1) throw new Error(`channels/thread-statuses.json has version ${data?.version}, which this Pleiad cannot read: ${statusFile}`);
-    const sets = data.threadStatuses && typeof data.threadStatuses === 'object' && !Array.isArray(data.threadStatuses) ? data.threadStatuses : {};
-    return (statusSetsData = { sets, version: Number.isFinite(data.threadStatusVersion) ? data.threadStatusVersion : 0 });
-  }
-  async function saveStatusSets(next) {
+  /** host.json の読み → 変更 → 保存。fn は写しを受け取って書き換える */
+  const mutateHost = (fn) => serial('host', async () => {
     refuseWrite();
+    const next = structuredClone(await loadHost());
+    fn(next);
     await fs.mkdir(dir, { recursive: true });
-    await writeAtomic(statusFile, JSON.stringify({ version: 1, threadStatuses: next.sets, threadStatusVersion: next.version }, null, 2));
-    statusSetsData = next;
-  }
-  async function saveIndex(next) {
-    refuseWrite();
-    await fs.mkdir(dir, { recursive: true });
-    await writeAtomic(indexFile, JSON.stringify(next, null, 2));
-    index = next;
-  }
-  /** index.json の読み → 変更 → 保存。fn は index の写しを受け取って新しい index を返す */
-  const mutateIndex = (fn) => serial('index', async () => {
-    refuseWrite();
-    const current = await loadIndex();
-    const next = fn(structuredClone(current));
-    await saveIndex(next);
-    return next;
+    await writeAtomic(hostFile, JSON.stringify(next, null, 2));
+    host = next;
   });
+
+  const find = (id) => places.all('channel').find((item) => item.id === id);
 
   const logFile = (channelId) => {
     if (!isId(channelId, 'channel')) throw new Error(`invalid channel id: ${channelId}`);
@@ -217,71 +221,58 @@ export function createChannelStore({ dir, now = Date.now, readOnly = false, read
   }
 
   return {
-    channels: () => serial('index', async () => structuredClone((await loadIndex()).channels)),
-    channel: (id) => serial('index', async () => { const c = (await loadIndex()).channels.find((x) => x.id === id); return c ? structuredClone(c) : null; }),
-    // 配信時には、その出来事を作るために既に読んだ索引を使う
-    directPeople: id => index?.channels.find(c => c.id === id && c.kind === 'direct')?.people,
-    async saveChannel(channel) {
-      await mutateIndex((idx) => {
-        const at = idx.channels.findIndex((c) => c.id === channel.id);
-        if (at >= 0) idx.channels[at] = channel; else idx.channels.push(channel);
-        return idx;
+    channels: () => serial('host', async () => { const { lastPostAt } = await loadHost(); return places.all('channel').map((item) => channelOf(item, lastPostAt[item.id])); }),
+    channel: (id) => serial('host', async () => { const { lastPostAt } = await loadHost(); const item = find(id); return item ? channelOf(item, lastPostAt[id]) : null; }),
+    // 出来事の配信が、相手を選ぶのに同期で読む
+    directPeople: (id) => { const data = find(id)?.data; return data?.kind === 'direct' ? data.people : undefined; },
+    async put(workspaceId, make) {
+      refuseWrite();
+      const { lastPostAt } = await serial('host', loadHost);
+      const read = (item) => channelOf({ workspaceId, ...item }, lastPostAt[item.id]);
+      let next;
+      await places.of(workspaceId).write((mirror) => {
+        const here = mirror.list('channel').map(read);
+        next = make(here);
+        return here.includes(next) ? [] : [mirror.change('channel', next.id, dataOf(next))];
       });
-      return structuredClone(channel);
+      return read({ id: next.id, data: dataOf(next) });
     },
-    /** 定義を 1 か所だけ直す（読み → 変更 → 保存を 1 つの直列化の中で）。fn は写しを受け取って新しい定義を返す。無ければ null */
-    async updateChannel(id, fn) {
-      let result = null;
-      await mutateIndex((idx) => {
-        const at = idx.channels.findIndex((c) => c.id === id);
-        if (at >= 0) { idx.channels[at] = fn(idx.channels[at]); result = idx.channels[at]; }
-        return idx;
-      });
-      return result ? structuredClone(result) : null;
+    async remove(id) {
+      refuseWrite();
+      const item = find(id);
+      if (!item) return;
+      await places.of(item.workspaceId).write((mirror) => (mirror.get('channel', id)
+        ? [mirror.change('channel', id, null), ...mirror.list('routine').filter((routine) => routine.data.channelId === id).map((routine) => mirror.change('routine', routine.id, null))]
+        : []));
     },
-    /** 投稿の記録を先に消し、失敗したときはチャンネルを再度削除できるようにする */
-    removeChannel: (id) => serial(`log:${id}`, async () => {
+    /** 投稿の記録を先に消し、失敗したときは片付けをやり直せるようにする */
+    forget: (id) => serial(`log:${id}`, async () => {
       refuseWrite();
       await fs.rm(logFile(id), { force: true });
       folded.delete(id);
-      await mutateIndex((idx) => {
-        const at = idx.channels.findIndex((c) => c.id === id);
-        if (at >= 0) idx.channels.splice(at, 1);
-        delete idx.reads[id];
-        return idx;
-      });
+      await mutateHost((next) => { delete next.reads[id]; delete next.lastPostAt[id]; next.gone = next.gone.filter((x) => x !== id); });
     }),
-    /** スレッドの状態の組 { sets: { [チャンネルの id か、前の版のワークスペースの鍵]: ThreadStatus[] }, version }（version は読み替えの印。無ければ 0）。thread-statuses.json */
-    statusSets: () => serial('statuses', async () => structuredClone(await loadStatusSets())),
-    /** 状態の組を読み → 変える → 保存する。fn は { sets, version } の写しを受け取り、新しい値（または undefined で保存しない）を返す */
-    updateStatusSets: (fn) => serial('statuses', async () => {
-      refuseWrite();
-      const cur = await loadStatusSets();
-      const next = fn(structuredClone(cur));
-      if (next) await saveStatusSets({ sets: next.sets, version: next.version });
-      return structuredClone(next ?? cur);
-    }),
-    allReadStates: () => serial('index', async () => structuredClone((await loadIndex()).reads)),
-    readState: (channelId) => serial('index', async () => ({ ...emptyRead(), ...(await loadIndex()).reads[channelId] })),
+    gone: () => serial('host', async () => [...(await loadHost()).gone]),
+    markGone: (id) => mutateHost((next) => { next.gone = [...new Set([...next.gone, id])]; }),
+    allReadStates: () => serial('host', async () => structuredClone((await loadHost()).reads)),
+    readState: (channelId) => serial('host', async () => ({ ...emptyRead(), ...(await loadHost()).reads[channelId] })),
     async setReadState(channelId, { readAt, mentionAt }) {
       let result;
-      await mutateIndex((idx) => {
-        const cur = { ...emptyRead(), ...idx.reads[channelId] };
+      await mutateHost((next) => {
+        const cur = { ...emptyRead(), ...next.reads[channelId] };
         // 以前のチャンネル共通の既読は引き継ぎ、以後の投稿一覧の既読から切り離す。
         result = { readAt: Math.max(cur.readAt, readAt ?? 0), mentionAt: Math.max(cur.mentionAt, mentionAt ?? 0),
           legacyThreadReadAt: cur.legacyThreadReadAt ?? cur.readAt };
-        if (idx.channels.some(c => c.id === channelId)) idx.reads[channelId] = result;
-        return idx;
+        if (find(channelId)) next.reads[channelId] = result;
       });
       return result;
     },
+    posted: (channelId, at) => mutateHost((next) => { if (find(channelId)) next.lastPostAt[channelId] = Math.max(next.lastPostAt[channelId] ?? 0, at); }),
 
     append: (channelId, op) => serial(`log:${channelId}`, async () => {
       refuseWrite();
       const file = logFile(channelId);
-      if (!await serial('index', async () => (await loadIndex()).channels.some(c => c.id === channelId))) {
-        throw new Error(`channel is missing: ${channelId}`);
-      }
+      if (!find(channelId)) throw new Error(`channel is missing: ${channelId}`);
       const entry = await loadLog(channelId);
       if (typeof op === 'function') op = op(entry.posts);
       await fs.mkdir(dir, { recursive: true });
@@ -305,6 +296,5 @@ export function createChannelStore({ dir, now = Date.now, readOnly = false, read
     }),
     snapshot: (channelId) => serial(`log:${channelId}`, async () => [...(await loadLog(channelId)).posts.values()].filter((p) => !p.withdrawnAt)),
     stats: (channelId) => serial(`log:${channelId}`, async () => { const e = await loadLog(channelId); return { posts: e.posts.size, skipped: e.skipped }; }),
-    now,
   };
 }

@@ -231,7 +231,7 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
     setSaving(true);
     try {
       await saveChannelSettings(host, channel, channelSettingsArgs(channel, {
-        name, purpose, cwd, members, memo, notify,
+        name, purpose, members, memo, notify,
         ...(peopleState ? { people, peopleBefore: peopleState.people.map(p => p.uid) } : {}),
       }));
       if (pagesPolicy?.canEdit && keepPages !== pagesPolicy.keep) await callOp(host, channel, 'call.setPagesPolicy', { channelId: channel.id, keep: keepPages });

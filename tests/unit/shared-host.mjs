@@ -1,4 +1,4 @@
-import { createChannelStore } from '../../core/channels/store.mjs';
+import { seedChannels } from '../lib/places.mjs';
 import { ACTOR_PROOF_PATH, sendActorProof } from '../../web/remote/actor-proof-refresh.mjs';
 import { RESET_CODE } from '../../core/remote/frames.mjs';
 // 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md）。
@@ -1519,10 +1519,10 @@ async function runServerIntegration(t) {
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
   const callChannel = 'c_000000000aaaaaa';
   const callee = 'user-4';
-  await createChannelStore({ dir: path.join(dataDir, 'channels') }).saveChannel({
+  await seedChannels(dataDir, [{
     id: callChannel, kind: 'channel', name: 'shared-call', workspaceId: TENANT,
-    members: [], people: [MEMBER, callee].map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now(),
-  });
+    people: [UID, MEMBER, callee].map(uid => ({ uid, addedBy: null, addedAt: Date.now() })), createdAt: Date.now(),
+  }]);
   // 先に relay のポートを決め、その URL で偽 Plus とサーバーを起こす
   let plusRef = null;
   const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });

@@ -7,6 +7,7 @@ import { createApiKeys } from '../../core/api-keys.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { conversationBilling } from '../../core/plus/turn-billing.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { judgeDifficulty } from '../../core/delegation-judges.mjs';
 import { DEFAULT_JUDGE } from '../../core/delegation-routing.mjs';
 import { askDecider } from '../../core/computer-use/decider.mjs';
@@ -66,14 +67,14 @@ export default async function (t) {
     await stops('lookup が throw', (purpose) => conversationBilling(async () => { throw new Error('read failed'); }, 's1', { purpose }));
     await stops('lookup が found:false', (purpose) => conversationBilling(async () => ({ found: false, workspaceId: null }), 's1', { purpose }));
 
-    // DM の持ち主は bot に従う。bot の一覧が読めないときは個人と取り違えない
+    // DM の持ち主は、正本の置き場で決まる。bot の一覧が読めなくても個人と取り違えない
     let botsDown = false;
     const bot = { id: 'bot_0000000000000001', name: 'helper', workspaceId: ORG };
-    const channels = createChannelService({ dir: path.join(root, 'channels'), listBots: async () => { if (botsDown) throw new Error('read failed'); return [bot]; } });
+    const channels = createChannelService({ places: memoryPlaces(), ownerUid: () => 'u_owner', dir: path.join(root, 'channels'), listBots: async () => { if (botsDown) throw new Error('read failed'); return [bot]; } });
     const dm = await channels.createDm({ bot });
     t.ok('DM: bot の持ち主のワークスペース', (await channels.workspaceOf(dm.id)) === ORG);
     botsDown = true;
-    t.ok('DM: bot の一覧が読めなければ失敗する', await channels.workspaceOf(dm.id).then(() => false, () => true));
+    t.ok('DM: bot の一覧が読めなくても変わらない', (await channels.workspaceOf(dm.id)) === ORG);
   } finally {
     await plus.close();
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});

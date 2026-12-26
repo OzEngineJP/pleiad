@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService, LIMITS } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
 import { createFixedScopeNarrow, createOpsNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
@@ -81,7 +82,7 @@ export default async function (t) {
       && matchPeople(state.people, [OWNER], '佐').map((p) => p.uid).join() === MEMBER);
   t.ok('名前の無い人（name が null）も落とさず、id で探せる（検索で例外にしない）',
     matchPeople(state.people, [], 'noname').map((p) => p.uid).join() === 'u_noname' && matchPeople(state.people, [], '佐').every((p) => p.uid !== 'u_noname'));
-  const base = { name: 'n', purpose: '', cwd: '', members: [], memo: '', notify: true };
+  const base = { name: 'n', purpose: '', members: [], memo: '', notify: true };
   const channel = { id: 'c1', kind: 'channel', name: 'n' };
   t.ok('設定の引数: 人は変えたときだけ送り、人の欄が無い（同意の無い PC）ときは送らない',
     !('people' in channelSettingsArgs(channel, base))
@@ -93,7 +94,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channel-members-'));
   let clock = 1000;
   const dispatched = [];
-  const service = createChannelService({ hooks: { posted: p => dispatched.push(p) }, dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+  const service = createChannelService({ places: memoryPlaces(), hooks: { posted: p => dispatched.push(p) }, dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
   try {
     await service.start();
     const HUMAN = { by: 'human', via: 'ui', local: true };
@@ -193,10 +194,10 @@ export default async function (t) {
     await invite([ADMIN], { approve, directory: async () => [{ uid: ADMIN }] });
     t.ok('名前がなければ uid を表示する', displayed(cards[2]) === ADMIN);
     t.ok('同じチャンネルの招待は招待先が違っても同じ承認枠を使う', card.change.pendingKey === cards[2].change.pendingKey && card.change.pendingKey !== cards[1].change.pendingKey);
-    await service.update({ channelId: cid, cwd: tmp }, { kind: 'human' });
+    await service.update({ channelId: cid, purpose: '承認の間に変えた目的' }, { kind: 'human' });
     const asAgent = await card?.proceed();
     t.ok('追加分だけで招けて元の人も残る', asAgent?.ok && [MEMBER, OTHER].every(uid => asAgent.result.people?.some(p => p.uid === uid)), JSON.stringify(asAgent));
-    t.ok('招待の承認待ちに作業フォルダーが変わっても聞き直さない', cards.length === 3);
+    t.ok('招待の承認待ちに目的が変わっても聞き直さない', cards.length === 3);
     const callsBefore = directoryCalls;
     const repeated = await invite([MEMBER]);
     t.ok('既存の人だけなら名簿は一度しか読まない', directoryCalls === callsBefore + 1);
@@ -238,7 +239,7 @@ export default async function (t) {
     // 組織の admin はチャンネルに居なくても足せて外せる
     const adminAdds = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] }, on({ actorUid: ADMIN }));
     const adminRemoves = await run('channels.update', { channelId: cid, people: [OTHER] }, on({ actorUid: ADMIN }));
-    t.ok('組織の admin は足せて外せる', adminAdds.ok && adminRemoves.ok && adminRemoves.result.people.map((p) => p.uid).join() === OTHER, JSON.stringify([adminAdds, adminRemoves]));
+    t.ok('組織の admin は足せて外せる', adminAdds.ok && adminRemoves.ok && adminRemoves.result.people.map((p) => p.uid).join() === [OWNER, OTHER].join(), JSON.stringify([adminAdds, adminRemoves]));
     const ownerRemoves = await run('channels.update', { channelId: cid, people: [] }, on());
     t.ok('作った人（オーナー）は外せる', ownerRemoves.ok && !ownerRemoves.result.people.some((p) => p.uid !== OWNER), JSON.stringify(ownerRemoves));
     const noRoster = await run('channels.update', { channelId: cid, people: [MEMBER] }, on({ directory: async () => null }));
