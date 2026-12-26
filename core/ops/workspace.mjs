@@ -7,8 +7,7 @@ const id = z.uuid();
 const session = { sessionId: z.string().min(1).max(200).optional() };
 const workspaceRef = z.union([z.literal('personal'), id]);
 const workspaceSelection = { workspaceId: workspaceRef.optional() };
-// Where the pages are kept: this PC ('pc') or Pleiad Plus ('plus')
-const placeName = z.enum(['pc', 'plus']);
+const placeName = z.enum(['pc', 'server', 'plus']);
 const placeSelection = { place: placeName.optional() };
 const property = z.union([z.literal('title'), id]);
 const value = z.union([
@@ -149,7 +148,6 @@ const WHEN_STOPPED = {
 
 function workspaceOp(name, shape, output, write = false, screen = false) {
   const prepared = new WeakMap();
-  // Each call goes to one place (or, for a search or a list, both): the place given, else where the page is kept
   const prepare = (ctx, sessionId, input, workspaceId, place) => screen
     ? ctx.workspace.prepareScreen(sessionId, workspaceId, place, input.action)
     : ctx.workspace.prepare(sessionId, name, input, workspaceId, place);
@@ -189,45 +187,6 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
   });
 }
 
-/**
- * Moves pages of the personal workspace between this PC and Pleiad Plus (core/plus/page-moves.mjs). The approval card
- * shows what moves and what cannot be carried; the same request ID again finishes the same move instead of copying twice.
- */
-function movePagesOp() {
-  const shape = { ...session, ...workspaceSelection, pageIds: z.array(id).min(1).max(50), to: placeName, requestId: id };
-  const checked = new WeakSet();
-  return defineOp({
-    whenStopped: 'wake',
-    id: 'workspace.movePages',
-    summary: 'agent:ops.workspace.movePages.summary',
-    risk: 'guarded',
-    scope: 'session',
-    input: z.object(described(shape)),
-    output: z.json(),
-    surfaces: { ui: true, cli: false, mcp: 'catalog' },
-    async confirm(ctx, args) {
-      const { sessionId, workspaceId, input: { pageIds, to } } = requestOf(ctx, args);
-      const { uid } = await ctx.workspace.prepareMove(sessionId, workspaceId);
-      checked.add(ctx);
-      const plan = await ctx.workspace.planMove({ pageIds, to });
-      const counts = { pages: plan.pages, databases: plan.databases, rows: plan.rows, attachments: plan.attachments };
-      const rows = { to, ...counts, ...(plan.attachmentBytes !== null && { attachmentBytes: plan.attachmentBytes }),
-        ...(plan.comments && { commentsLeftBehind: plan.comments }), ...(plan.cut.length && { cannotCarry: plan.cut }),
-        ...(plan.overCapacity && { overCapacity: true }), ...(to === 'pc' && { onlyOnThisPc: true }) };
-      return {
-        // The receipt changes when the pages changed after the card was shown, so the person is asked again
-        before: { uid, sessionId, to, ...counts },
-        rows: Object.entries(rows).map(([key, after]) => ({ path: 'workspace.move.' + key, before: null, after: JSON.stringify(after) })),
-      };
-    },
-    async handler(ctx, args) {
-      const { sessionId, workspaceId, input: { pageIds, to, requestId } } = requestOf(ctx, args);
-      if (!checked.has(ctx)) await ctx.workspace.prepareMove(sessionId, workspaceId);
-      return ctx.workspace.move({ pageIds, to, requestId });
-    },
-  });
-}
-
 const placeList = z.array(placeName);
 export const workspaceOps = [
   workspaceOp('listWorkspaces', {}, z.object({
@@ -255,5 +214,4 @@ export const workspaceOps = [
     z.object({ id, version: z.number() }), true),
   workspaceOp('get', { action: readAction }, z.json(), false, true),
   workspaceOp('edit', { action: writeAction }, z.json(), true, true),
-  movePagesOp(),
 ];

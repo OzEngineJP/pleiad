@@ -190,10 +190,11 @@ export default async function (t) {
       && [' ', '#', 'a\nb', 'x'.repeat(61)].every((n) => { try { normalizeChannelName(n); return false; } catch (e) { return e.code === 'INVALID'; } }));
     t.ok('絵文字は 1 つだけ（複合の絵文字も 1 つ。文字・2 つ・空白つきは断る）', ['👍', '🎉', '👨‍👩‍👧', '🇯🇵', '❤️'].every(isSingleEmoji) && ['', 'a', '👍👍', '👍 ', ' 👍', 'ok', null].every((v) => !isSingleEmoji(v)));
 
-    const general = await svc.create({ name: '#general', purpose: '雑談', members: ['b_owl'] }, HUMAN);
-    t.ok('create: id は c_・名前は # を除く・channelsChanged が出る', general.id.startsWith('c_') && general.name === 'general' && general.kind === 'channel' && types('channelsChanged').filter((e) => e.channel).map((e) => e.channel.id).join() === general.id);
+    const general = await svc.create({ name: '#general', purpose: '雑談', cwd: process.platform === 'win32' ? 'C:\\work' : '/work', members: ['b_owl'] }, HUMAN);
+    t.ok('create: id は c_・名前は # を除く・channelsChanged が出る', general.id.startsWith('c_') && general.name === 'general' && general.kind === 'channel' && types('channelsChanged').filter((e) => e.channel).every((e) => e.channel.id === general.id)
+      && types('channelsChanged').at(-1).channel.cwd === general.cwd && Boolean(general.cwd));
     t.ok('同じ名前（大文字小文字・全角半角を区別しない）は CHANNEL_NAME_TAKEN', (await codeOf(() => svc.create({ name: 'GENERAL' }, HUMAN))) === 'CHANNEL_NAME_TAKEN' && (await codeOf(() => svc.create({ name: 'ｇｅｎｅｒａｌ' }, HUMAN))) === 'CHANNEL_NAME_TAKEN');
-    t.ok('知らない bot をメンバーにはできない', (await codeOf(() => svc.create({ name: 'x1', members: ['b_nobody'] }, HUMAN))) === 'INVALID');
+    t.ok('知らない bot をメンバーにはできない・相対パスの cwd は断る', (await codeOf(() => svc.create({ name: 'x1', members: ['b_nobody'] }, HUMAN))) === 'INVALID' && (await codeOf(() => svc.create({ name: 'x2', cwd: 'rel/path' }, HUMAN))) === 'INVALID');
     const dm = await svc.createDm({ bot: { id: 'b_owl', name: 'Owl', dmChannelId: newId('channel') } });
     t.ok('createDm は bot ごとに 1 つ（もう一度呼んでも同じ。名前が変わっていれば直す）', dm.kind === 'dm' && dm.botId === 'b_owl' && (await svc.createDm({ bot: { id: 'b_owl', name: 'Owl' } })).id === dm.id
       && (await svc.createDm({ bot: { id: 'b_owl', name: 'Owl2' } })).name === 'Owl2' && (await svc.list()).filter((c) => c.kind === 'dm').length === 1);

@@ -1405,6 +1405,7 @@
     "hostOnly": "This can only be done on the host's own screen",
     "pcWorkspacesInvalid": "Invalid PC workspace selection",
     "workspaceHostRequired": "This host is not connected to the organization workspace.",
+    "hostConsentRequired": "This PC can't start new team threads yet. In Settings › Sharing, turn on \"Let members use this PC\" and register the working folders to use.",
     "channelHostRequired": "This host's owner is not in this channel, so you can't start here. Choose another host.",
     "workspaceFolderNotAllowed": "This working folder isn't registered for this workspace. Register it in Settings › Sharing on the host.",
     "sharedHostPolicyInvalid": "Invalid sharing settings"

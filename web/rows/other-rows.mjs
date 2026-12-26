@@ -176,6 +176,15 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     view: current,
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
+    /** チャンネルのスレッドの行を、ほかのホストごとに返す（つながっているホストは、行が無くても入る。投稿だけの行も入る）。省くと全部のチャンネル */
+    channel(channelId) {
+      const { offline } = current();
+      const hosts = new Map(now?.workspace === workspaceId() ? readable().map(({ id }) => [id, { hostId: id, offline: offline.has(id), rows: [] }]) : []);
+      if (hosts.size) for (const row of now.list.snapshot().rows) {
+        if (row.kind === 'thread' && (channelId === undefined || row.channelId === channelId)) hosts.get(row.hostId)?.rows.push({ ...row, ...edits.get(placeKey(row.hostId, shape(row).id))?.fields });
+      }
+      return [...hosts.values()];
+    },
     /**
      * 止まっている PC の既読を、保存先と手元の行へ書く（PC は、戻った時に保存先から取り込む）。
      * それ以外のホストなら何もせず false を返す（既読はそのホストへ送る）

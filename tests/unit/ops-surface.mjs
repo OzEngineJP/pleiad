@@ -310,6 +310,7 @@ export default async function (t) {
     // 必須の引数がある操作は下の samples にも足す。足したパッケージの区画以外は触らない
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     place: { status: async () => ({ current: null, left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [] }) },
+    items: { view: () => ({ read: async () => ({ reset: true }), watch: async () => {} }) },
     rows: { view: () => ({ list: async () => ({ epoch: 'e', seq: 1, rows: [], next: null, olderThan: null, hosts: [] }), changes: async () => ({ reset: true, hosts: [] }), watch: async () => {} }) },
     drafts: { load: () => ({ text: 'こんにちは', at: 1 }), save: () => ({ saved: true, at: 1 }) },
     todos: {

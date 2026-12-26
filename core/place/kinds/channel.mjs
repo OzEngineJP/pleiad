@@ -1,5 +1,5 @@
 // チャンネル（`channel`）を、前の形のファイルから正本へ移す元と、置き場を足す時の一時チャットの付け替え。
-// 既読・最後の投稿の時刻はホストに残し、core/channels/store.mjs が自分で取る。
+// 既読・最後の投稿の時刻・作業フォルダー（cwd）はホストに残し、core/channels/store.mjs が自分で取る。
 //
 // 順番: upgradeOld（前の版のフォルダーが残っていれば、状態の組に直す）→ readOld（読むだけ）→ 置き場へ書く
 import fs from 'node:fs';

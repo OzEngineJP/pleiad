@@ -16,25 +16,36 @@ async function refuse(response) {
   return Object.assign(new Error(`rows: ${code}`), { code });
 }
 
+// 中止の合図は AbortController と setTimeout だけで作る。AbortSignal.any は iOS 17.4 から、AbortSignal.timeout は
+// Chromium 103 からで、アプリの下限（iOS 16・Android 13 の初めの WebView）には無い。
+
 /**
  * @param {(path: string, init: { method: string, body?: string, headers: Record<string, string>, signal: AbortSignal }) => Promise<Response>} send
  *   保存先へ、資格を付けて送る
  */
 export function createRowsClient(send) {
   async function call(name, body) {
-    const response = await send(PATH + name, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-    if (!response.ok) throw await refuse(response);
-    return response.json();
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS);
+    try {
+      const response = await send(PATH + name, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal: limit.signal });
+      if (!response.ok) throw await refuse(response);
+      return await response.json();   // 期限は本文を読み終えるまで
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** 合図の線を 1 本読む。切れたら返るか投げる */
   async function follow(signal, onChange, opened) {
-    const quiet = new AbortController();
+    const cut = new AbortController();   // やめる指示と、黙った線の期限のどちらでも切る
+    const quit = () => cut.abort();
+    signal.addEventListener('abort', quit);
     let timer;
-    const alive = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), SILENT_MS); };
+    const alive = () => { clearTimeout(timer); timer = setTimeout(quit, SILENT_MS); };
     alive();
     try {
-      const response = await send(PATH + 'events', { method: 'GET', headers: { accept: 'text/event-stream' }, signal: AbortSignal.any([signal, quiet.signal]) });
+      const response = await send(PATH + 'events', { method: 'GET', headers: { accept: 'text/event-stream' }, signal: cut.signal });
       if (!response.ok) throw await refuse(response);
       opened();
       onChange();   // 切れていた間の変化を聞いてもらう
@@ -50,6 +61,7 @@ export function createRowsClient(send) {
       }
     } finally {
       clearTimeout(timer);
+      signal.removeEventListener('abort', quit);
     }
   }
 

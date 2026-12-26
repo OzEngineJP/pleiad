@@ -193,7 +193,7 @@ export function createBotHost(deps) {
   host.onNextActionReply = (args) => nextActions.complete(args).catch((err) => console.error('  bot next action:', err?.name ?? 'Error'));
   // ---- memory（S3）
   const memory = createMemoryService({ dataDir, places, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja',
-    hostId: deps.memoryHostId ?? null, hostNameOf: deps.hostNameOf ?? null });
+    hostId, hostNameOf: deps.hostNameOf ?? null });
   // ---- dispatch（S4）
   const dispatch = createDispatcher({ channels, bots, memory, brain, host, emit, now: routinesClock.now });
   host.refuseBotRemoval = async botId => {
@@ -224,7 +224,7 @@ export function createBotHost(deps) {
     await memory.purgeBot(botId);
     await host.botRemoved(botId);
   };
-  places.onChange((_workspaceId, marks) => { bots.placeChanged(marks); routines.placeChanged(marks); });
+  places.onChange((workspaceId, marks) => { bots.placeChanged(workspaceId, marks); routines.placeChanged(marks); });
 
   const services = [channels, bots, memory, dispatch, routines, webhook, learner, pulse, wakes];
   // つなぎ目は、bot の側の失敗でターン・承認・起動を巻き込まない
