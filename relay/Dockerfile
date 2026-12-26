@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.mjs ./
 COPY rows/contract.mjs rows/http.mjs rows/sqlite.mjs ./rows/
+COPY items/contract.mjs items/http.mjs items/sqlite.mjs ./items/
 RUN mkdir /data && chown node:node /data
 USER node
 ENV PORT=8080

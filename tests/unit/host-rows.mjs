@@ -335,7 +335,7 @@ async function checkPlusServer(t, dir) {
 /** 照合の前に 2 ページを読む件数で、読む間に最後の行が先頭へ動く */
 async function checkMovedWhileReading(t, dir) {
   const { place, sessions, show } = openTables();
-  const { store } = await openRows({ dataDir: dir });
+  const { store, items } = await openRows({ dataDir: dir });
   const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST }, viewer = { uid: RELAY_OWNER, hostIds: [HOST] };
   const checks = [];
   let move = () => {};
@@ -367,6 +367,7 @@ async function checkMovedWhileReading(t, dir) {
   } finally {
     sender.connect(null);
     await store.close();
+    items.close();
   }
 }
 
