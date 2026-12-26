@@ -170,7 +170,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.reloadSidebar = sidebar.reloadSoon;
   // チャンネルの流れの読み元。自分のホストが知っているチャンネルは自分のホストから読み、ほかのホストの分は流れが混ぜる（web/channels/feed-others.mjs）。
   // スレッドの面のホスト（viewHostId）とは別に決まる
-  host.channelHost = (channelId, hostId) => (isOtherHost(hostId) && !sidebar.hasChannel(null, channelId) ? hostId : null);
+  host.channelHost = (channelId, hostId) => (isOtherHost(hostId) && !sidebar.hasChannel?.(null, channelId) ? hostId : null);
 
   if (host.callOptions) {
     host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
@@ -353,7 +353,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (revision !== displayRevision || signal.aborted || host.blockedHost?.(hostOrOwnOrNull(view.hostId))) return false;
       }
       if (view.kind === 'channel' && view.id && isOtherHost(view.hostId)) {
-        if (!sidebar.hasChannel(null, view.id)) {
+        if (sidebar.hasChannel?.(null, view.id) === false) {
           const revision = ++displayRevision;
           await sidebar.callChannel(null, view.id);
           if (revision !== displayRevision || signal.aborted) return false;

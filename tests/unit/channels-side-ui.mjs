@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createBotService } from '../../core/bots/service.mjs';
-import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
+import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow, withRowCounts } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
@@ -227,6 +227,20 @@ export default async function (t) {
   t.ok('チャンネル → その行。DM → bot の行。bot のページ → bot の行。作る画面・無し → 無し',
     selectedRow({ kind: 'channel', id: 'c_1' }, bots)?.id === 'c_1' && JSON.stringify(selectedRow({ kind: 'channel', id: 'c_d' }, bots)) === '{"kind":"bot","id":"b_owl"}'
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
+
+  // ---- 何台ものホストが持つチャンネル・bot
+  {
+    const [HERE, THERE] = ['a', 'b'].map((c) => c.repeat(26));
+    const shared = [{ id: 'b_owl', dmChannelId: 'c_d', hostId: HERE, hosts: [HERE, THERE] }];
+    t.ok('ほかのホストのスレッドを開いていても、選ばれるのは同じ bot の行', selectedRow({ kind: 'channel', id: 'c_d', hostId: THERE }, shared)?.id === 'b_owl');
+    t.ok('bot の状態は、ほかのホストでの状態と合わせて強い方', botState({ id: 'b_x', elsewhere: ['idle', 'waiting'] }, {}) === 'waiting'
+      && botState({ id: 'b_x', rowState: 'working', elsewhere: ['idle'] }, {}) === 'working' && botState({ id: 'b_x', elsewhere: ['idle'] }, {}) === 'idle');
+    const row = (channelId, newsAt, readAt, mentionAt = null) => ({ channelId, newsAt, readAt, mentionAt });
+    const counted = withRowCounts([{ id: 'c_1', unread: 1, mentions: 0 }, { id: 'c_2', unread: 0, mentions: 0 }],
+      [row('c_1', 5, null), row('c_1', 5, 4, 5), row('c_1', 5, 5, 5), row('c_2', null, null)]);
+    t.ok('答えの無いホストの未読は、行の未読のスレッドの数。@ は読んでいない物だけ',
+      JSON.stringify(counted.map((c) => [c.unread, c.mentions])) === '[[3,1],[0,0]]', JSON.stringify(counted));
+  }
 
   for (const kind of ['personal', 'organization']) await withPage(async () => {
     const cloud = creationCloud(kind);

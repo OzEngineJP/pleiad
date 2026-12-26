@@ -30,6 +30,7 @@ import { rowMarkState, groupMarkState, combineMarkStates, otherRowSnapshot } fro
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
+import { hostsOf, onHost } from './channels/side-model.mjs';
 import { fmt, lang, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
@@ -470,7 +471,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
-  let directory = { channels: new Map(), bots: new Map(), hosts: [], unreached: [], stateOf: () => 'idle', botMenu: null };   // id → Channel / Bot。bot の今の状態とメニュー。ホストの一覧と届かないホスト（U-4-3）
+  let directory = { channels: new Map(), bots: new Map(), channelsAt: new Map(), botsAt: new Map(), hosts: [], unreached: [], stateOf: () => 'idle', botMenu: null };   // id → Channel / Bot。bot の今の状態とメニュー。ホストの一覧と届かないホスト（U-4-3）
   let face = 'chats';                           // 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs）
   let channelsLink = null;                      // connectChannels() の口。無ければ Chats だけを探す
   const rendered = new Set();                   // 描き直しの知らせ（Channels 側のタブの点）
@@ -615,6 +616,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const only = hostFilter();
     return only == null || id === only;
   };
+  /** チャンネル・bot の行。持っているホストのどれかが通れば出す */
+  const placePass = (row) => hostsOf(row).some(hostPass);
   const knownHostName = (hostId) => {
     const name = hostsNow().find((h) => h.id === hostId)?.name;
     return name && name !== hostId ? name : null;
@@ -626,16 +629,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const rowHost = (hostId) => (showsHosts() ? knownHostName(hostOrOwnOrNull(hostId)) : null);
   /** 2 行目の class。並びと幅の決まりは、行ごとのホスト名の有無ではなく、ホスト名を添える一覧かで決める */
   const metaClass = () => (showsHosts() ? "row-meta by-host" : "row-meta");
-  /** チャンネル・bot の名前に添えるホスト名。この端末のホスト（自分のホスト）の行には付けない */
-  const hostSuffix = (hostId) => (isRemoteHost(hostId) && showsHosts() ? hostName(hostId) : null);
+  /** チャンネル・bot の名前に添えるホスト名。何台も持っている物と、この端末のホスト（自分のホスト）の物には付けない */
+  const hostSuffix = (row) => (hostsOf(row).length === 1 && isRemoteHost(row.hostId) && showsHosts() ? hostName(row.hostId) : null);
   /** 一覧の持ち物（チャンネル・bot）を引く鍵。この PC の行は今までどおり素の id（既存の参照をそのまま通す） */
   const dirKey = (hostId, id) => (isRemoteHost(hostId) ? placeKey(hostId, id) : id);
-  const channelOf = (hostId, id) => directory.channels.get(dirKey(hostId, id));
+  const channelOf = (hostId, id) => directory.channelsAt.get(dirKey(hostId, id));
   const homeUnread = () => new Map(directory.attention?.find(a => !isRemoteHost(a.hostId) && hostPass(a.hostId))?.homeUnread ?? []);
   const hasUnread = kind => directory.attention?.some(a => hostPass(a.hostId) && a[kind] > 0);
-  const dmUnread = b => directory.attention?.find(a => a.hostId === hostOrOwnOrNull(b.hostId))?.dmUnread?.[b.dmChannelId]
-    ?? channelOf(b.hostId, b.dmChannelId)?.unread;
-  const botOf = (hostId, id) => directory.bots.get(dirKey(hostId, id));
+  const dmUnread = b => Math.max(channelOf(b.hostId, b.dmChannelId)?.unread ?? 0,
+    ...(directory.attention ?? []).filter(a => onHost(b, a.hostId)).map(a => a.dmUnread?.[b.dmChannelId] ?? 0));
+  const botOf = (hostId, id) => directory.botsAt.get(dirKey(hostId, id));
 
   // ---- 行 --------------------------------------------------------------
   // 自分のホストの行とほかのホストの行を、同じ一覧（last.sessions・last.threads）に入れて同じように描く。
@@ -894,7 +897,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    * @returns {HTMLElement|null}
    */
   function channelCallMark(channel) {
-    const ck = placeKeyOrId(channel.hostId, channel.id);
+    const keys = hostsOf(channel).map(hostId => placeKeyOrId(hostId, channel.id));
+    const ck = keys.find(key => calls.rooms.has(key)) ?? keys[0];
     const room = channel.archivedAt ? null : calls.rooms.get(ck);
     const node = room && calls.mark ? calls.mark(room, calls.nodes.get(ck)) : null;
     if (node) calls.nodes.set(ck, node);
@@ -906,7 +910,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const { id: key, name } = channel;
     const ck = dirKey(channel.hostId, key);   // ほかのホストのチャンネルとは id が重なりうるので、鍵はホストで分ける
     const local = !isRemoteHost(channel.hostId);
-    const host = hostSuffix(channel.hostId);
+    const host = hostSuffix(channel);
     const wrapper = keyed(el('section', 'grp chsec thread-channel'), `chsec:${ck}`, true);
     wrapper.setAttribute('role', 'none');
     const open = () => openChannel(key, channel.hostId);
@@ -916,7 +920,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     treeItem(node, `c:${ck}`, level, { open, menu });
     const chosen = directory.selected;
     const selected = face === 'channels' && chosen?.kind === 'channel' && chosen.id === key
-      && hostOrOwnOrNull(chosen.hostId) === hostOrOwnOrNull(channel.hostId);
+      && onHost(channel, chosen.hostId);
     node.classList.toggle('sel', selected);
     node.setAttribute('aria-selected', String(selected));
     if (selected) node.setAttribute('aria-current', 'page');
@@ -936,7 +940,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const call = channelCallMark(channel);
     if (call) node.append(call);
     node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
-    if (!local && !channel.archivedAt) channelMarks.set(ck, next => {
+    if (hostsOf(channel).some(isRemoteHost) && !channel.archivedAt) channelMarks.set(ck, next => {
       paintMarks(mark, groupMarkNodes(combineMarkStates(next, markStateOf, { directUnread: channel.unread })));
       node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
     });
@@ -990,13 +994,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const hostId = isRemoteHost(b.hostId) ? b.hostId : null;
     const key = `bot:${dirKey(hostId, b.id)}`;
     const selected = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id
-      && hostOrOwnOrNull(directory.selected.hostId) === hostOrOwnOrNull(hostId);
+      && onHost(b, directory.selected.hostId);
     const state = directory.stateOf(b);
     const groupState = combineMarkStates(rows, markStateOf, {
       directUnread: dmUnread(b),
       waiting: state === "waiting", running: state === "working",
     });
-    const suffix = hostSuffix(hostId);
+    const suffix = hostSuffix(b);
     const signature = JSON.stringify([b, selected, state, groupState, suffix, document.documentElement.lang]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -1053,6 +1057,23 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return [...last.sessions.filter((s) => !s.bot && match(s)), ...last.threads.filter((s) => isHomeThread(s) && match(s))].sort(newest);
   }
 
+  /** チャンネル（id と、持っているホスト）→ 印をまとめるスレッドの行 */
+  function channelRows() {
+    const own = new Map();
+    for (const s of channelMarkRows().filter(matchesFilter)) {
+      const key = s.thread.channelId;
+      if (!own.has(key)) own.set(key, []);
+      own.get(key).push(s);
+    }
+    // ほかのホストのスレッドは索引に無いが、running の所属から作った行が入る（web/sidebar-rows.mjs）
+    const remote = new Map();
+    return c => hostsOf(c).flatMap(hostId => {
+      if (!isRemoteHost(hostId)) return own.get(c.id) ?? [];
+      if (!remote.has(hostId)) remote.set(hostId, remoteChannelRows(hostId));
+      return remote.get(hostId).get(c.id) ?? [];
+    });
+  }
+
   function buildPlaces(wanted) {
     if (face !== "channels") {
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
@@ -1060,22 +1081,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     const filtered = filtering();
     if (!filtered) putExtra(wanted, "routines");
-    const allChannels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.home && hostPass(c.hostId))
+    const allChannels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.home && placePass(c))
       .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" }));
     const channels = allChannels.filter(c => !c.archivedAt);
-    const byChannel = new Map();
-    for (const s of channelMarkRows().filter(matchesFilter)) {
-      const key = s.thread.channelId;
-      if (!byChannel.has(key)) byChannel.set(key, []);
-      byChannel.get(key).push(s);
-    }
-    // ほかのホストのスレッドは索引に無いが、running の所属から作った行が入る（web/sidebar-rows.mjs）
-    const remoteChannels = new Map();
-    const rowsOfChannel = c => {
-      if (!isRemoteHost(c.hostId)) return byChannel.get(c.id) ?? [];
-      if (!remoteChannels.has(c.hostId)) remoteChannels.set(c.hostId, remoteChannelRows(c.hostId));
-      return remoteChannels.get(c.hostId).get(c.id) ?? [];
-    };
+    const rowsOfChannel = channelRows();
     const channelForm = channelExtras().find(n => n?.dataset.sec === "channels");
     const createChannel = (anchor) => channelForm?.startCreate?.(anchor, () => channelGroup.setOpen(true));
     const chatIcon = (lines = "") => icon("M4 5h16v11H9l-5 4V5z" + lines);
@@ -1097,7 +1106,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (!channelGroup.closed && plan.hasChildren(channelGroup.children)) addTo(channelGroup.sec, channelGroup.children);
     addTo(wanted, channelGroup.sec);
 
-    const direct = [...directory.channels.values()].filter(c => c.kind === 'direct' && hostPass(c.hostId))
+    const direct = [...directory.channels.values()].filter(c => c.kind === 'direct' && placePass(c))
       .sort((a, b) => b.lastPostAt - a.lastPostAt);
     if (!filtered && (directory.choosePeer || direct.length)) {
       const group = botPaneGroup({
@@ -1125,11 +1134,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       addTo(wanted, archive.sec);
     }
 
-    const bots = [...directory.bots.values()].filter(b => !b.plain && hostPass(b.hostId)
+    const bots = [...directory.bots.values()].filter(b => !b.plain && placePass(b)
       && (!filter.backends.length || filter.backends.includes(b.backend))
       && (filter.dir == null || b.folders?.some(folder => folder.path === filter.dir)));
     // bot の行は、チャンネルの行と同じく、DM のスレッドで作業中の会話をまとめる。
-    const matches = bots.map(b => [b, rowsOfChannel({ id: b.dmChannelId, hostId: b.hostId })]);
+    const matches = bots.map(b => [b, rowsOfChannel({ id: b.dmChannelId, hosts: hostsOf(b) })]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
       : navigate({ kind: "bot", id: "new" });
@@ -1150,7 +1159,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
       for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${dirKey(b.hostId, b.id)}`, 32,
         () => botSection(b, rows), { key: `b:${dirKey(b.hostId, b.id)}`, title: b.name, level: 2,
-          selected: directory.selected?.id === b.id && hostOrOwnOrNull(directory.selected?.hostId) === hostOrOwnOrNull(b.hostId) }));
+          selected: directory.selected?.id === b.id && onHost(b, directory.selected?.hostId) }));
       addTo(botGroup.children, sideAddRow("bot", t("channels:side.addBot"), createBot));
       addTo(botGroup.sec, botGroup.children);
     }
@@ -2366,7 +2375,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const mine = homeRowsOf((s) => hostPass(s.hostId)).map(markStateOf);
       const channelThreads = channelMarkRows().filter((s) => {
         const channel = directory.channels.get(s.thread.channelId);
-        return channel && !channel.archivedAt && !channel.home && hostPass(channel.hostId);
+        return channel && !channel.archivedAt && !channel.home && placePass(channel);
       });
       const channelState = combineMarkStates(channelThreads, markStateOf);
       return {
@@ -2383,8 +2392,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (desktopBridge(globalThis) && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
       // 一時チャット（home: true）の保存の名前は home。脇・行の出どころでは画面の名前で書く。
       // ほかのホストの持ち物は id が重なりうるので鍵にホストを付ける（この PC は素の id。U-4-3）
-      directory = { attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
-        bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
+      // channelsAt・botsAt は、持っているホストのどれからでも引く表
+      const shown = channels.map((c) => (c.home ? { ...c, name: t("channels:side.home") } : c));
+      const byPlace = (rows) => new Map(rows.map((row) => [dirKey(row.hostId, row.id), row]));
+      const byHosts = (rows) => new Map(rows.flatMap((row) => hostsOf(row).map((hostId) => [dirKey(hostId, row.id), row])));
+      directory = { attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: byPlace(shown), channelsAt: byHosts(shown),
+        bots: byPlace(bots), botsAt: byHosts(bots),
         hosts, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;
       filterKindsCache = null;
@@ -2456,9 +2469,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         return;
       }
       if (face === 'channels') {
-        const rows = remoteChannelRows(hostId);
+        const rowsOfChannel = channelRows();
         for (const c of directory.channels.values()) {
-          if (c.hostId === hostId) channelMarks.get(dirKey(hostId, c.id))?.(rows.get(c.id) ?? []);
+          if (onHost(c, hostId)) channelMarks.get(dirKey(c.hostId, c.id))?.(rowsOfChannel(c));
         }
       }
       paintPlan();
@@ -2488,6 +2501,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     get filteredHost() { return hostFilter(); },
     /** その行のホストが今のホストの絞り込みに入っているか（U-4-3。レールの点・検索の行を同じ絞り込みで数える） */
     hostPass,
+    placePass,
     /** 状態を削除したとき、ほかのホストにも及ぶ影響（台数と、読めたホストごとの今の件数。U-4-3 修正 4） */
     statusDeleteImpact(status) {
       const others = (directory.hosts ?? []).filter((h) => h?.id && !isOwnHost(h.id));
