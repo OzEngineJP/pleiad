@@ -14,6 +14,7 @@ import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { hashOf, readAll } from '../../core/place/copy.mjs';
 import { NONE, openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
 import { createLedger } from '../../core/place/ledger.mjs';
+import { openThisHost } from '../../core/place/this-host.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 
 export const name = 'place-teams';
@@ -83,7 +84,7 @@ function organization(file, roles) {
 async function openHost({ dir, id = 'h', org, uid = 'a', shared = true, noticed = true, first = {} }) {
   fs.mkdirSync(dir, { recursive: true });
   createLedger(dir, first);
-  const state = { uid, shared, noticed, down: false, known: true, calls: 0, writes: 0, fault: null, beforeWrite: null, moved: [], errors: [] };
+  const state = { uid, shared, noticed, id, down: false, known: true, calls: 0, writes: 0, fault: null, beforeWrite: null, moved: [], errors: [] };
   const step = async (what, fn) => {
     state.calls++;
     const where = state.fault?.(state.calls, what);
@@ -105,7 +106,7 @@ async function openHost({ dir, id = 'h', org, uid = 'a', shared = true, noticed 
   link();
   const pages = { count: async () => 0 };
   const data = createDataPlace({
-    dataDir: dir, hostId: () => id, openStore: file => openItemStore({ file }), now: () => T0,
+    dataDir: dir, hostId: () => state.id, openStore: file => openItemStore({ file }), now: () => T0,
     places: { ...places, placeOf: hold => guard(hold, hold === PC ? main : places.placeOf(hold)), switchTo: (...args) => step('switch', () => places.switchTo(...args)) },
     pagesOf: () => pages, countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }), dropPages: async () => {},
     plus: () => state.uid && { uid: state.uid, plan: 'none' }, server: () => null, hostName: host => host,
@@ -144,6 +145,7 @@ export default async function run(t) {
     await checkMember(t, { filled, org });
     await checkLeft(t, { filled, hostIn, org });
     await checkRemove(t, { filled, hostIn, org });
+    await checkLeftHost(t, { filled, hostIn, org });
     await checkPeople(t, { filled, hostIn, org });
     await checkUnknownOwner(t, { filled });
   } finally {
@@ -330,6 +332,39 @@ async function checkMember(t, { filled, org }) {
   await put(cut.main, [{ kind: 'channel', id: 'x-room', base: old.rev, data: { ...old.data, name: '替えた名前' } }]);
   await cut.data.catchUp();
   t.ok('途中で切れた後に変わった物は、今の中身になる', cut.target === 'plus:a' && (await itemsIn(late.store)).find(({ id }) => id === 'x-room').data.name === '替えた名前', why(cut));
+}
+
+async function checkLeftHost(t, { filled, hostIn, org }) {
+  const both = org({ a: 'member' });
+  const host = await filled({ org: both, shared: false, items: [
+    item('bot', 'b', { usualHostId: 'x', pulse: { channelId: 'c' } }),
+    item('bot_host', botHostId('b', 'x'), { botId: 'b', hostId: 'x' }),
+    item('channel', 'c', { people: people('z'), createdBy: 'z' }),
+    item('routine', 'r', { botId: 'b', channelId: 'c', hostId: 'x' }),
+  ] });
+  const key = await openThisHost({ dataDir: host.dir, places: host.places, person: () => 'a', stableId: 'x', keyId: async () => host.state.id });
+  const here = (pc, id) => {
+    const place = pc.places.of(W);
+    return place.get('bot', 'b')?.data.usualHostId === id && place.get('routine', 'r')?.data.hostId === id
+      && place.get('bot_host', botHostId('b', id))?.data.hostId === id;
+  };
+  await key.follow();
+  await host.data.catchUp();
+  const before = here(host, 'x'), writes = host.state.writes;
+  host.state.id = 'y';
+  await key.follow();
+  const changed = here(host, 'y') && host.state.writes === writes;
+  await key.close();
+  await host.close();
+  const again = await hostIn({ dir: host.dir, org: both, shared: false, id: 'y' });
+  await again.data.catchUp();
+  const kept = here(again, 'y');
+  both.roles.a = 'admin';
+  again.state.shared = true;
+  await again.data.refresh();
+  t.ok('PC に残った bot・ホスト設定・ルーティンは同じ人の新しい鍵に替わり、再起動後もその印で移る',
+    before && changed && kept && here(again, 'y') && same((await again.team()).left, {}),
+    JSON.stringify({ before, changed, kept, left: (await again.team()).left }));
 }
 
 async function checkRemove(t, { filled, hostIn, org }) {

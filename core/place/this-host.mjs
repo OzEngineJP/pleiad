@@ -27,6 +27,23 @@ function remembered(data, old, id) {
   return { ...data, h: id, ...Object.fromEntries(kept.map(([key, value]) => [key, { ...value, h: id }])) };
 }
 
+/** 移行後に PC に残した物と、書き込み先の物で同じ印を付ける。 */
+export function withHostMark(item, old, id) {
+  const { kind, data } = item;
+  if (kind === 'bot' && old(data.usualHostId)) return { ...item, data: { ...data, usualHostId: id } };
+  if ((kind === 'routine' || kind === 'bot_host') && old(data.hostId)) {
+    return { ...item, id: kind === 'bot_host' ? botHostId(data.botId, id) : item.id, data: { ...data, hostId: id } };
+  }
+  if (kind === 'todo') {
+    const followUp = data.external?.followUp, thread = old(followUp?.threadHostId);
+    if (thread || old(data.h)) return { ...item, data: {
+      ...data, ...(old(data.h) ? { h: id } : {}), ...(thread ? { external: { ...data.external, followUp: { ...followUp, threadHostId: id } } } : {}),
+    } };
+  }
+  if (['memory', 'memory_log', 'memory_use'].includes(kind) && old(data.h)) return { ...item, data: remembered(data, old, id) };
+  return item;
+}
+
 /** 前の id（was。新しい物ほど後ろ）の印を、今の id へ付け替える書き込み */
 function renamed(mirror, was, id) {
   const old = mark => was.includes(mark);
@@ -34,18 +51,12 @@ function renamed(mirror, was, id) {
   // 今の id の行がもうあれば、そちらが新しい
   const hosts = new Map(rows.filter(({ data }) => !mirror.get('bot_host', botHostId(data.botId, id))).map(({ data }) => [data.botId, data]));
   return [
-    ...mirror.list('bot').filter(({ data }) => old(data.usualHostId)).map(row => mirror.change('bot', row.id, { ...row.data, usualHostId: id })),
     ...rows.map(row => mirror.change('bot_host', row.id, null)),
     ...[...hosts].map(([botId, data]) => mirror.change('bot_host', botHostId(botId, id), { ...data, hostId: id })),
-    ...mirror.list('routine').filter(({ data }) => old(data.hostId)).map(row => mirror.change('routine', row.id, { ...row.data, hostId: id })),
-    ...['memory', 'memory_log', 'memory_use'].flatMap(kind => mirror.list(kind).filter(({ data }) => old(data.h)).map(row => mirror.change(kind, row.id, remembered(row.data, old, id)))),
-    ...mirror.list('todo').flatMap(({ id: todoId, data }) => {
-      const followUp = data.external?.followUp, thread = old(followUp?.threadHostId);
-      if (!thread && !old(data.h)) return [];
-      return [mirror.change('todo', todoId, {
-        ...data, ...(old(data.h) ? { h: id } : {}), ...(thread ? { external: { ...data.external, followUp: { ...followUp, threadHostId: id } } } : {}),
-      })];
-    }),
+    ...['bot', 'routine', 'memory', 'memory_log', 'memory_use', 'todo'].flatMap(kind => mirror.list(kind).flatMap(row => {
+      const marked = withHostMark({ kind, ...row }, old, id);
+      return marked.data === row.data ? [] : [mirror.change(kind, row.id, marked.data)];
+    })),
   ];
 }
 
@@ -135,7 +146,9 @@ export async function openThisHost({ dataDir, places, person, keyId, stableId, r
     if (!one.was.length || closed) return;
     let done = true;
     for (const workspaceId of places.workspaces()) {
-      const mirror = places.of(workspaceId);
+      const view = places.of(workspaceId);
+      // PC の残件だけ先に読み替える。権限のない物を Plus に書き戻さない。
+      const mirror = view.forHost?.(one.id) ?? view;
       if (refused.has(workspaceId)) continue;
       if (!mirror.online || mirror.key === NONE || (workspaceId !== null && mirror.key !== PC && !ready())) { done = false; continue; }
       const build = at => (now === one ? renamed(at, one.was, one.id) : []);
