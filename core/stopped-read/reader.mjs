@@ -14,6 +14,7 @@ import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
+import { PLACE_SCHEMA } from '../place/first-run.mjs';
 import { chatPlace } from '../place/ledger.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
 import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
@@ -164,9 +165,21 @@ export function createStoppedReader({
 
   const safeDataReadFile = (file, kind) => readTextSafe(dataDir, file, kind === 'log' ? READ_FILE_CAP : READ_INDEX_CAP);
 
-  async function ensureState() {
+  async function release() {
+    const cur = state;
+    state = null;
+    if (cur?.ok) {
+      await cur.channels.close().catch(() => {});
+      cur.places.release();
+      cur.opened.release();
+    }
+  }
+
+  async function ensureState(ownerUid) {
     if (closed) throw new Error('stopped reader is closed');
-    if (state) return state;
+    // 前の形を作り変えた中身は、組織のチャンネルの見える人に持ち主を入れている。違う持ち主の要求が来たら作り直す
+    if (state && (!state.before || !ownerUid || state.before.ownerUid === ownerUid)) return state;
+    await release();
 
     let opened;
     try {
@@ -195,7 +208,7 @@ export function createStoppedReader({
     }
 
     const db = opened.db;
-    let places, chats;
+    let places, chats, before;
     try {
       const file = readBufferOptionalSync(dataDir, path.join(dataDir, 'data-place.json'), READ_INDEX_CAP);
       if (file) {
@@ -205,7 +218,8 @@ export function createStoppedReader({
         const owner = ledger.user ?? ledger.holds[at]?.owner;
         chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && chatPlace(ledger, origin) === at };
       }
-      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP) });
+      before = opened.schema < PLACE_SCHEMA ? { ownerUid } : null;
+      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP), before });
     } catch (e) {
       opened.release();
       if (e instanceof ReadTooLargeError) return { ok: false, tooLarge: true };
@@ -304,7 +318,7 @@ export function createStoppedReader({
       rename: async () => { throw new Error('statuses store is read-only'); },
     });
 
-    state = { ok: true, opened, places, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
+    state = { ok: true, opened, before, places, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
     return state;
   }
 
@@ -603,7 +617,7 @@ export function createStoppedReader({
       return { state: 'error', ok: false, code: 'INVALID_REQUEST' };
     }
     let st;
-    try { st = await ensureState(); }
+    try { st = await ensureState(who.hostOwnerUid); }
     catch (e) {
       if (e instanceof UnsafePathError) return { state: 'error', ok: false, code: e.code };
       throw e;
@@ -647,13 +661,7 @@ export function createStoppedReader({
       if (closed) return;
       await queue.catch(() => {});
       closed = true;
-      const cur = state;
-      state = null;
-      if (cur?.ok) {
-        await cur.channels.close().catch(() => {});
-        cur.places.release();
-        cur.opened.release();
-      }
+      await release();
     },
   };
 }

@@ -25,7 +25,7 @@ import { createLedger } from './ledger.mjs';
 export const PLACE_SCHEMA = 11;
 
 /** 正本が移る前のファイル。形式の控えに一緒に残す */
-const OLD_FILES = ['channels/index.json', 'channels/thread-statuses.json', 'statuses.json', 'statuses.workspaces.json', 'status-renames.json',
+export const OLD_FILES = ['channels/index.json', 'channels/thread-statuses.json', 'statuses.json', 'statuses.workspaces.json', 'status-renames.json',
   'bots.json', 'bots.workspaces.json', 'bots.memory-seeded', 'routines.json', 'memory/log.jsonl'];
 const MEMORY_DIR = 'memory/bots';
 function oldFiles(dataDir) {
@@ -47,8 +47,12 @@ async function teamsOf(dataDir) {
   return [...new Set([...rows, ...Object.values(json('bots.workspaces.json')?.bots ?? {}), ...tables])].filter(isOrg);
 }
 
+const CHILDREN = [heading, bot, memory, routine, todo];
+/** 一覧に出る物。止まっているホストの読み手（core/stopped-read/）は、この分だけを読む */
+export const LISTED = [heading, bot];
+
 /** 前のファイルの全部を、ワークスペースごとに読む */
-async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
+async function readOldFiles(dataDir, { hostId, prefs, ownerUid, kinds }) {
   await channel.upgradeOld(dataDir);
   const found = new Map(), rooms = new Map();
   for (const workspaceId of [null, ...await teamsOf(dataDir)]) {
@@ -59,7 +63,7 @@ async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
   // 組み込みの bot のルーティンは投稿先のチャンネルに従うので、チャンネルを全部読んでから
   const channelWorkspace = id => rooms.get(id);
   for (const [workspaceId, writes] of found) {
-    for (const { readOld } of [heading, bot, memory, routine, todo]) writes.push(...await readOld(dataDir, { hostId, workspaceId, prefs, channelWorkspace }));
+    for (const { readOld } of kinds) writes.push(...await readOld(dataDir, { hostId, workspaceId, prefs, channelWorkspace }));
   }
   return found;
 }
@@ -97,7 +101,30 @@ function fitting(found) {
   return { fitted, left };
 }
 
-const schemaOf = dataDir =>JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8')).schema;
+/**
+ * 前の形のファイルを読んで、dataDir の place.db へ書く。dataDir には書いてよいこと（状態の組は、ファイルを直してから読む）
+ * @returns {Promise<{ written: number, left: Record<string, number>, teams: string[] }>} teams は、物のある組織
+ */
+export async function writeOld(dataDir, { hostId, prefs = null, ownerUid = null, openStore, kinds = CHILDREN }) {
+  const old = await readOldFiles(dataDir, { hostId, prefs, ownerUid, kinds }), { fitted, left } = fitting(old);
+  let written = 0;
+  const store = openStore(path.join(dataDir, 'place.db'));
+  try {
+    for (const [workspaceId, items] of fitted) {
+      if (!items.length) continue;
+      const scope = scopeOf(workspaceId), side = { place: store, scope, viewer };
+      const { revs } = await store.write(scope, viewer, items);
+      if (!revs) throw new ItemError('CONFLICT');
+      await checkItems(side, items.map(({ kind, id, data }, n) => ({ kind, id, hash: hashOf(data), rev: revs[n] })));
+      const { size } = (await readAll(side)).items;
+      if (size !== items.length) throw new ItemError('MISMATCH', `${size}/${items.length}`);
+      written += size;
+    }
+  } finally { store.close(); }
+  return { written, left, teams: [...old.keys()].filter(isOrg) };
+}
+
+const schemaOf = dataDir => JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8')).schema;
 
 /** 前のファイルが残っているか、保存先を覚えるファイルがまだ無い。どちらでもなければ firstRun は要らない */
 export const needsFirstRun = dataDir => schemaOf(dataDir) < PLACE_SCHEMA || !fs.existsSync(path.join(dataDir, 'data-place.json'));
@@ -117,26 +144,11 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, openStore, no
     createLedger(dataDir, { unread: true });
     return null;
   }
-  const file = path.join(dataDir, 'place.db');
-  for (const name of [file, path.join(dataDir, 'place-mirror.db')]) removeDb(name);
+  for (const name of ['place.db', 'place-mirror.db']) removeDb(path.join(dataDir, name));
   fs.rmSync(path.join(dataDir, 'data-place.json'), { force: true });
 
-  let written = 0;
-  const old = await readOldFiles(dataDir, { hostId, prefs, ownerUid }), { fitted, left } = fitting(old);
-  const store = openStore(file);
-  try {
-    for (const [workspaceId, items] of fitted) {
-      if (!items.length) continue;
-      const scope = scopeOf(workspaceId), side = { place: store, scope, viewer };
-      const { revs } = await store.write(scope, viewer, items);
-      if (!revs) throw new ItemError('CONFLICT');
-      await checkItems(side, items.map(({ kind, id, data }, n) => ({ kind, id, hash: hashOf(data), rev: revs[n] })));
-      const { size } = (await readAll(side)).items;
-      if (size !== items.length) throw new ItemError('MISMATCH', `${size}/${items.length}`);
-      written += size;
-    }
-  } finally { store.close(); }
-  createLedger(dataDir, { unread: true, split: 'check', teams: [...old.keys()].filter(isOrg) });
+  const { written, left, teams } = await writeOld(dataDir, { hostId, prefs, ownerUid, openStore });
+  createLedger(dataDir, { unread: true, split: 'check', teams });
 
   const { db, release } = openData(dataDir);
   let backup;

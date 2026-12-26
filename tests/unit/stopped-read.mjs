@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { withChannel } from '../lib/channels-page.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
@@ -21,6 +22,7 @@ import { createBotService } from '../../core/bots/service.mjs';
 import { openPlaces } from '../../core/place/index.mjs';
 import { createHeading } from '../../core/place/kinds/heading.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+import { oldHome } from '../lib/old-home.mjs';
 
 const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
 const ORG_A = 'org_a', ORG_B = 'org_b';
@@ -168,7 +170,36 @@ const DIRECT_CHANNEL_STOPPED_KEYS = new Set([...CHANNEL_STOPPED_KEYS, 'people', 
 const PERSON_STOPPED_KEYS = new Set(['uid', 'name']);
 const extraKeys = (row, allowed) => Object.keys(row).filter(key => !allowed.has(key));
 
+/** 正本が移る前の版のまま止まったホスト（place.db が無い）も、前のファイルから同じ物が見える。元の置き場には書かない */
+async function checkBeforePlace(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-before-'));
+  const dataDir = await oldHome(path.join(tmp, 'data')), scratchDir = path.join(tmp, 'scratch');
+  await fs.mkdir(scratchDir);
+  const reader = createStoppedReader({ dataDir, scratchDir });
+  try {
+    const before = await snapshot(dataDir);
+    const seen = async who => {
+      const answer = await reader.handle({ ...who, kind: 'lists' });
+      return [...(answer.bots ?? []).filter(bot => !bot.plain), ...(answer.channels ?? [])].map(row => row.id).sort().join(' ');
+    };
+    const owner = { uid: 'a', owner: true, workspaceId: null }, team = { ...owner, workspaceId: 'w' };
+    // 持ち主の分からない要求が先に来ても、持ち主の読み取りは欠けない
+    await reader.handle({ uid: 'm', owner: false, workspaceId: 'w', kind: 'lists' });
+    const own = await seen(owner), org = await seen(team);
+    t.ok('前の形のまま止まったホストでも、bot とチャンネルが見える', own === 'b_owl00001 c_dmowl001 c_home0001 c_room0001' && org === 'b_fox00001 c_team0001 c_teamdm01', `${own} | ${org}`);
+    const headings = await reader.handle({ ...owner, op: 'statuses.list' });
+    t.ok('見出しも見える', ['進行中', '済み'].every(name => headings.result?.some(row => row.status === name)), JSON.stringify(headings).slice(0, 300));
+    await reader.close();
+    const left = await fs.readdir(scratchDir);
+    t.ok('元の置き場には書かず、一時コピーも残らない', isDeepStrictEqual(await snapshot(dataDir), before) && !left.length, left.join());
+  } finally {
+    await reader.close();
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
 export default async function (t) {
+  await checkBeforePlace(t);
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host' }).dataDir, 'host');
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
