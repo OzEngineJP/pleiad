@@ -210,6 +210,7 @@ export default async function run(t) {
     t.ok('同じ人の契約が変わった時の失敗も、後でやり直す', failed && same.data.at === 'plus:a', `${failed} ${same.data.at}`);
     t.ok('ログインを読めないうちにやり直しても、ログアウトと扱わない', failed && early.data.user === 'a' && early.data.at === PC, `${early.data.user} ${early.data.at}`);
     t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
+    await checkUnasked(t, { hostIn, world });
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn, world, space });
     await checkBlips(t, { filled });
@@ -226,6 +227,31 @@ export default async function run(t) {
   } finally {
     for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── 聞かずに開き替える ────────────────────────────────────────────────
+
+async function checkUnasked(t, { hostIn, world }) {
+  // 空と数えてから行き先を読み終えるまでの間に作った物を、画面から消さない。読めない間も、元の組のまま使える
+  for (const [what, account] of [['Plus', A], ['自分のサーバー', null]]) {
+    const all = world(), to = account ? 'plus:a' : 'server:s', store = all.store(to), changes = [];
+    const late = await hostIn({ world: all, account: account && { ...account, plan: 'none' }, first: { user: account?.uid ?? null } });
+    await late.data.refresh();
+    if (account) late.state.account = account; else late.state.server = { id: 's', name: 'home' };
+    late.places.provide(to, { ...store, read: async () => { throw new TypeError('fetch failed'); } });
+    await late.data.refresh();
+    const unread = [late.data.at, late.places.of(null).online];
+    late.places.provide(to, { ...store, async read(...args) {
+      const page = await store.read(...args);
+      if (!changes.length) changes.push(await late.places.of(null).write(place => [place.change('bot', 'late', item('bot', 'late').data)]));
+      return page;
+    } });
+    await late.data.refresh();
+    const now = await late.data.status();
+    t.ok(`${what}を読めない間は、この PC のまま使える`, same(unread, [PC, true]), JSON.stringify(unread));
+    t.ok(`${what}を開く途中で作った bot は、見えたまま残り、移すかを聞く`, changes[0]?.revs?.length === 1 && now.current.kind === 'this-pc' && now.current.contents.bots === 1
+      && !now.left.length && now.ask === (account ? 'plus' : 'server'), why(late, now));
   }
 }
 

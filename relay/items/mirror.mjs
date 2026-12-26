@@ -416,8 +416,9 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     /**
      * つなぎ先を替える。先に全部を読み、読めてから、写し・ためた分・つなぎ先の名前を一度に替える。読めなければ、何も変えずに投げる。
      * 元が移行中・移行済みなら、ためた分も持っていく。違えば、元のつなぎ先へ戻った時に送る
+     * @param {(() => boolean)|null} [unless] 替える直前、書き込みが止まった所で聞く。true なら替えずに CONFLICT
      */
-    async switchTo(nextKey, place) {
+    async switchTo(nextKey, place, unless = null) {
       const next = await readAll(place, nextKey, emptyCopy());
       const swap = async () => {
         // ログアウトや Plus の別人への切り替えは移行ではない。元の資格も、印の有無も当てにしない。
@@ -429,6 +430,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
         // 前にも使った置き場なら、そこで消えた物の番号が残っている。作った物は、そこから続ける
         const moved = (item) => { const at = look(next, item.kind, item.id); return { ...item, base: at.data ? 0 : at.rev }; };
         const carried = canCarry && closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
+        if (unless?.()) throw new ItemError('CONFLICT');
         disk?.save({ key: nextKey, queue: carried, copy: () => packed(next) });
         key = nextKey;
         queue = carried;

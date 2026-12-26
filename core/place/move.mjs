@@ -37,6 +37,8 @@ function fitsOneWrite(items) {
 const isPc = hold => hold.startsWith('pc');
 const kindOf = hold => (isPc(hold) ? 'this-pc' : hold.slice(0, hold.indexOf(':')));
 const isEmpty = contents => Object.values(contents).every(count => count === 0);
+/** 会話とページのほかの中身の件数。of は、種類の物の data の一覧 */
+const countItems = of => ({ channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: of('bot').length, memories: of('memory').length });
 const add = (list, ...values) => { for (const value of values) if (!list.includes(value)) list.push(value); };
 
 /** ほかの端末が先に始めた移行 */
@@ -168,9 +170,10 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   }
   async function count(hold, items, pages, owns = origin => ownsChats(origin, hold)) {
     const of = kind => items.filter(item => item.kind === kind).map(({ id, data }) => ({ id, ...data }));
+    const { channels, memories } = countItems(of);
     const rows = await countRows(hold, owns, of('channel')), bots = of('bot'), routines = of('routine').filter(({ paused }) => !paused);
     return {
-      contents: { sessions: rows.sessions, channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: bots.length, pages, memories: of('memory').length },
+      contents: { sessions: rows.sessions, channels, bots: bots.length, pages, memories },
       activeBots: bots.filter(bot => bot.pulse.on !== false || routines.some(({ botId }) => botId === bot.id)).length,
       cloudSessions: rows.cloud, otherHostSessions: rows.otherHosts,
     };
@@ -299,10 +302,11 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     if (isPc(at) && at !== PC && !stores.has(at)) openPc(at);
     if (places.targetOf(null) !== at) await places.switchTo(null, at);
   }
-  /** 覚えた値を替えてから開く。つながらなければ、つながった時に開く */
-  async function change(update) {
+  /** 覚えた値を替えてから開く。つながらなければ、つながった時に開く。opened は、開いた後・知らせる前にする事 */
+  async function change(update, opened = null) {
     ledger.update(update);
     try { await open(); } catch (error) { onError(error); retryLater(); }
+    await opened?.();
     changed();
   }
 
@@ -653,6 +657,25 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     try { return live.some(({ hold }) => hold === at) && await isLive(plusHold()) ? 'plus' : null; } catch (error) { onError(error); return split; }
   }
 
+  /** 空の組から、聞かずに next を開く。数えた後に物が入った・行き先を読めない時は、元の組のままにして、後でやり直す @returns {Promise<boolean>} 開けたか */
+  async function openUnasked(next) {
+    const mirror = places.of(null);
+    try {
+      await places.switchTo(null, next, () => !isEmpty(countItems(kind => mirror.list(kind).map(({ data }) => data))));
+    } catch (error) {
+      onError(error);
+      retryLater();
+      return false;
+    }
+    // 台帳は開けた後に替える。その前に落ちても元は空なので、次の起動が元を開いてからやり直す
+    ledger.update((state) => {
+      const one = me(state);
+      moveChats(state, one.at, next, now());
+      one.at = next;
+    });
+    return true;
+  }
+
   /** ログイン・ログアウト・契約・サーバーへの接続・入っている組織と役割が変わった時と、お知らせを見せた時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
   const refresh = () => inTurn(async () => {
     unfinished = true;
@@ -670,6 +693,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       await team.closeAll();
       shown = request = null;
     }
+    let next = null;
     await change((state) => {
       if (uid !== state.user) switchUser(state, uid, loose); else me(state).split = split;
       if (connected && !state.holds[to]) state.holds[to] = { owner: uid };
@@ -681,16 +705,11 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       }
       if (!one.at || one.asking || !isPc(one.at)) return;
       const unused = !live.some(({ hold, used }) => hold === one.at && used);
-      const next = unused && ready() && !one.answered.includes('plus') ? `plus:${uid}`
+      next = unused && ready() && !one.answered.includes('plus') ? `plus:${uid}`
         : unused && connected && isMine(to, state) && !isAnswered(one, to) ? to : null;
-      if (next) {
-        moveChats(state, one.at, next, now());
-        one.at = next;
-      }
       // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
-      else if (known && !ready()) claim(state, one.at, uid);
-    });
-    unfinished = false;
+      if (!next && known && !ready()) claim(state, one.at, uid);
+    }, async () => { unfinished = Boolean(next) && !await openUnasked(next); });
     // 個人の保存先につながらなくても、チームの物は開く
     try { await follow(); } catch (error) { onError(error); retryLater(); }
     await moveTeams();

@@ -222,11 +222,11 @@ export async function openPlaces({ dataDir, teams = [], kinds = null, openDb = n
     targetOf: workspaceId => of(workspaceId).key,
     /** ほかの道で届かなかった時に、そのワークスペースの写しのつながりを確かめ直す */
     check: workspaceId => of(workspaceId).check(),
-    /** つなぎ先を替える。行き先を全部読めなければ、何も変えずに投げる。元に closed があれば、ためた分も持っていく */
-    async switchTo(workspaceId, target) {
+    /** つなぎ先を替える。行き先を全部読めなければ、何も変えずに投げる。元に closed があれば、ためた分も持っていく。unless は mirror.mjs の switchTo と同じ */
+    async switchTo(workspaceId, target, unless) {
       const place = places.get(target);
       if (!place) throw new ItemError('OFFLINE');
-      await of(workspaceId).switchTo(target, place);
+      await of(workspaceId).switchTo(target, place, unless);
     },
     close,
   };
