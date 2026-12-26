@@ -83,13 +83,15 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const scope = workspaceScope(host.workspace?.());
   const picked = hosts.find((row) => row.id === chosen);
   const removed = scope?.id && chosen && !picked;
-  if (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2) return null;
+  // 始められるホストが 1 台も無ければ、選ぶ道具の要らない 1 台だけの時も、送信を止めて理由を出す
+  const dead = hosts.length > 0 && hosts.every(h => h.available === false);
+  if (!dead && (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2)) return null;
   const first = hosts.find((row) => row.id === listed.id);
   const alternative = hosts.find(h => h.available !== false);
   const row = picked ?? (first?.available === false ? alternative ?? first : first) ?? hosts[0];
   // 選んだ後に切れた時は、黙って別のホストに替えない
   const reason = hosts.length ? null : noHostReason(scope, listed.hasShared);
-  const none = reason?.title ?? null;
+  const none = reason?.title ?? (dead && !scope?.id ? t('channels:feed.composer.noStartHost') : null);
   let blocked = none;
   if (!blocked && removed) blocked = t('session.menu.carryUnshared');
   if (!blocked) blocked = row ? blockedBy(row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');

@@ -364,6 +364,8 @@ function starting(t) {
   const off = { offline: (id) => id === MAC };
   const two = { remoteHosts: () => ({ [MAC]: { name: 'Mac', online: true } }) };
   t.ok('個人でホストが 1 つなら選ばない', startHostOf(at(), channel, { at: HERE, chosen: null }) === null);
+  const dead = startHostOf(at({ otherRows: () => ({ offline: () => true }), hostStateOf: () => 'offline' }), channel, { at: HERE, chosen: null });
+  t.ok('ホストが 1 つでも止まっていれば、送れなくして理由を出す', Boolean(dead?.blocked) && dead.none === 'ここでスレッドを始められるホストがありません', JSON.stringify(dead));
   t.ok('bot のメインのホストで始める', startHostOf(at(two), channel, { at: HERE, chosen: null, usual: MAC }).id === MAC);
   const stopped = startHostOf(at({ ...two, otherRows: () => off }), channel, { at: HERE, chosen: null, usual: MAC });
   t.ok('メインのホストが止まっていれば、つながっているホストを最初に選ぶ', stopped.id === HERE && !stopped.blocked
