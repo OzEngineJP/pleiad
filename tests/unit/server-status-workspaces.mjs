@@ -260,8 +260,16 @@ export default async function (t) {
       device.close?.();
     }
 
-    // スレッドの書き換えに失敗したときは、その件数を移した数に入れず、旧名の器と改名の記録を残さないままにする（一時チャットのスレッドは個人の範囲）
+    // 一時チャットも改名し、同じ状態を後で付けたスレッドは再起動で動かさない。
     await restartTo(PERSONAL, 'personal');
+    const original = await makeHomeThread('status-original', '再利用');
+    await invoke('statuses.rename', { from: '再利用', to: '移動後' });
+    const newer = await makeHomeThread('status-newer', '再利用');
+    const newChat = await makeConversation('再利用');
+    await restartTo(PERSONAL, 'personal');
+    t.ok('改名後に旧名を付けた会話は再起動後も旧名のまま', (await rows()).find(row => row.id === newChat)?.status === '再利用');
+    t.ok('改名後に旧名を付けたスレッドは再起動後も旧名のまま',
+      await threadStatus(original.threadId) === '移動後' && await threadStatus(newer.threadId) === '再利用');
     const failing = await makeHomeThread('status-fail', '失敗状態');
     await invoke('statuses.setIcon', { status: '失敗状態', icon: '!' });
     await threadStatus(failing.threadId);   // スレッドの索引をサーバー側の cache に載せてから、保存表だけを落とす
@@ -270,7 +278,9 @@ export default async function (t) {
     const failed = await invoke('statuses.rename', { from: '失敗状態', to: '移せない' });
     t.ok('スレッドの書き換えに失敗すると failed を返し、移した数に入れない', failed.moved === 0 && failed.failed === 1, JSON.stringify(failed));
     const personal = await headingsIn(dir, null);
-    t.ok('失敗が残るときは旧名の器（アイコン）を残す', personal['失敗状態']?.icon === '!' && !personal['移せない'], JSON.stringify(personal).slice(0, 500));
+    t.ok('このホストで失敗しても保存先の改名を戻さず、再適用できる記録を残す',
+      !personal['失敗状態'] && personal['移せない']?.icon === '!'
+      && Object.values(personal).some(data => data.renames?.some(r => r.from === '失敗状態' && r.to === '移せない')));
     t.ok('個人の見出しは個人の置き場にだけ入る（組織の見出しは混ざらない）',
       personal['個人の改名後']?.icon === '個' && !Object.hasOwn(personal, 'Aだけ') && !Object.hasOwn(personal, 'Bだけ'), JSON.stringify(personal).slice(0, 500));
   } finally {

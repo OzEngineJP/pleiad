@@ -8,6 +8,8 @@ import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { readSessions } from '../lib/data-store.mjs';
+import { seedPlaces } from '../lib/test-places.mjs';
+import { createHeading, renameHeading } from '../../core/place/kinds/heading.mjs';
 
 export const name = 'server-status-rename-all';
 export const title = '状態の名前替え・削除は、500 件より古い会話（会話の側の tag）にも届く';
@@ -19,12 +21,22 @@ export default async function (t) {
   const base = Date.now() - 86400000;
   // 新しい順に 0..599。一番古い old-599 と、上位の old-0 にだけ「古い器」が付いている
   const rows = Array.from({ length: 600 }, (_, i) => ({ sessionId: `old-${i}`, cwd: ROOT, title: `古い会話 ${i}`, lastModified: base - i * 1000,
-    tag: i === 0 || i === 599 ? '古い器' : null }));
+    tag: i === 0 || i === 599 ? '古い器' : i === 1 ? '元' : i === 2 ? '消す' : null }));
+  await fs.mkdir(dataDir);
+  await seedPlaces(dataDir, async ({ places }) => {
+    const mirror = places.of(null);
+    await createHeading(mirror, '元');
+    await renameHeading(mirror, '元', '途中');
+    await renameHeading(mirror, '途中', '着地');
+    await renameHeading(mirror, '消す', null);
+  });
   await fs.writeFile(seed, JSON.stringify(rows));
   const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_NATIVE_SESSIONS: seed }, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
     const before = await c.cmd('listSessions');
+    t.ok('停止中の連続改名と、器の無い状態の削除に起動後追いつく',
+      before.find(s => s.id === 'old-1')?.status === '着地' && !before.find(s => s.id === 'old-2')?.status);
     t.ok('前提: 一番古い会話は一覧（上位の件数）に入らず、上位の会話は「古い器」で出る',
       !before.some((s) => s.id === 'old-599') && before.find((s) => s.id === 'old-0')?.status === '古い器', String(before.length));
 

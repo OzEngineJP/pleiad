@@ -3,6 +3,7 @@
 // relay/ の写しを読むので束の側に置く（素のまま配る web/*.mjs は web/ の外を読めない）。画面の側は generated/react.mjs から受ける。
 // 記憶と履歴は読まない（記憶のページはホストに聞く）。未読の数と最後の投稿は正本に無いので、ホストの答えを使う。
 import { CLOSED } from '../../../relay/items/contract.mjs';
+import { headingChange, RENAME_LOG } from '../../../relay/items/headings.mjs';
 import { createMirror } from '../../../relay/items/mirror.mjs';
 import { ITEMS_CACHE_KEY } from '../../items/cache-key.mjs';
 import { createItemsClient } from '../../../relay/items/client.mjs';
@@ -145,6 +146,11 @@ export function createScreenItems({ places, status, hostId = () => null, account
     return true;
   }
 
+  function renameHeading(from, to) {
+    const mirror = active();
+    return mirror ? writeHeadings(headingChange(mirror, from, to)) : false;
+  }
+
   return {
     /** 保存先を調べ直す。起動と、ホスト・ログイン・ワークスペースが変わった時に呼ぶ */
     sync: () => sync().catch(onError),
@@ -168,7 +174,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
      * @returns {(object & { id: string })[]|null} null は使う保存先が無い（今までどおりホストに聞く）
      */
     list(kind) {
-      return active()?.list(kind).map(({ id, data }) => ({ ...data, id })) ?? null;
+      return active()?.list(kind).filter(h => kind !== 'heading' || h.id !== RENAME_LOG).map(({ id, data }) => ({ ...data, id })) ?? null;
     },
 
     /** @param {() => void} listener 読み元の中身が変わった時。返り値でやめる */
@@ -195,15 +201,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     },
 
     /** 見出しの改名。行き先の見出しがあれば、そちらに寄せる @returns {Promise<boolean>} */
-    renameHeading: (from, to) => writeHeadings(seen => {
-      const at = from === to ? null : seen.get('heading', from);
-      if (!at) return [];
-      const target = seen.get('heading', to)?.data;
-      const createdAt = [at.data.createdAt, target?.createdAt].filter(Boolean).sort()[0];
-      const data = target ? { ...at.data, ...target, icon: target.icon || at.data.icon,
-        order: Math.min(at.data.order, target.order), ...(createdAt && { createdAt }) } : at.data;
-      return [seen.change('heading', from, null), seen.change('heading', to, data)];
-    }),
+    renameHeading,
 
     /** @returns {Promise<boolean>} */
     setHeadingIcon: (name, icon) => writeHeadings(seen => {
@@ -215,7 +213,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     addHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [] : [seen.change('heading', name, { icon: '', order: Date.now(), createdAt: new Date().toISOString() })])),
 
     /** @returns {Promise<boolean>} */
-    removeHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [seen.change('heading', name, null)] : [])),
+    removeHeading: name => renameHeading(name, null),
 
     /**
      * ホストの状態の一覧（listStatuses の行）に、保存先の見出しを重ねる。順・アイコン・器が残るかは保存先が決め、件数はホストの物。
@@ -225,7 +223,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     withHeadings(statuses) {
       const mirror = active();
       if (!mirror) return statuses;
-      const headings = mirror.list('heading').sort((a, b) => a.data.order - b.data.order || (a.id < b.id ? -1 : 1));
+      const headings = mirror.list('heading').filter(h => h.id !== RENAME_LOG).sort((a, b) => a.data.order - b.data.order || (a.id < b.id ? -1 : 1));
       const counted = new Map(statuses.map(row => [row.status, row]));
       const named = new Set(headings.map(h => h.id));
       return [
