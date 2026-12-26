@@ -28,10 +28,11 @@ export default async function (t) {
   const services = [];
 
   /** 1 台のホスト。bot とルーティンの定義は store の 1 つを見る */
-  async function openHost(id, store, people = [], hostId = id) {
+  async function openHost(id, store, people = [], hostId = id, isThisHost = undefined) {
     const places = await testPlaces({ store });
     const sessions = {}, events = [], runs = [], timers = new Set(), cleaned = [];
     const host = {
+      isThisHost,
       getBackend: (name_) => BACKENDS[name_] ?? null, modeSource: async (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
       resolveModel: async (_s, model) => model ?? '', resolveEffort: async (_s, effort) => effort ?? '',
       accountPeople: () => people, accountList: async () => people.filter((p) => p.account).map((p) => ({ id: p.account, name: p.account, ready: true })),
@@ -248,7 +249,7 @@ export default async function (t) {
     const shared = memoryStore();
     now = at(2, 8);
     let p = await openHost('p', shared);
-    const q = await openHost('q', shared);
+    const q = await openHost('q', shared, [], 'q', (id) => id === 'q' || id === 'q-remote');
     await p.start(); await q.start();
     const nine = await p.bots.create({ name: 'Nine', backend: 'claude', mode: 'full' }, HUMAN);
     const { id: routineId } = await p.routines.create({ name: 'nine', botId: nine.id, channelId: 'channel_1', prompt: 'x', trigger: { kind: 'daily', at: '09:00' } }, HUMAN);
@@ -290,6 +291,17 @@ export default async function (t) {
     const resumed = await q.routines.resume({ routineId });
     t.ok('動かすホストが止まっていても、ほかのホストから止める・再開できる（そのホストで使えないエージェントでも）', paused.paused && paused.nextAt === null && !resumed.paused && resumed.nextAt === at(14, 9));
     t.ok('このホストで使えないエージェントのルーティンは、このホストへ替えられない', await code(() => q.routines.update({ routineId, hostId: 'q' })) === 'MANAGED_BACKEND_DENIED');
+    // リモートを有効にした直後など、このホストを指す id が、定義に残す id と違う時
+    q.host.assertBackendAllowed = null;
+    await q.routines.update({ routineId, hostId: 'q-remote' }); await settle();
+    const adopted = await q.routines.get({ routineId });
+    t.ok('画面が使うこのホストの id で替えても、定義にはいつもの id が残り、このホストが動かす', adopted.hostId === 'q' && adopted.runsHere, JSON.stringify(adopted));
+    await q.places.put('routine', routineId, { ...q.places.of(null).get('routine', routineId).data, hostId: 'q-remote' }); await settle();
+    const pointed = await q.routines.get({ routineId });
+    await q.routines.update({ routineId, hostId: 'q-remote' });
+    t.ok('ほかのホストが、その id を定義に入れても、このホストが動かす', pointed.runsHere && (await q.routines.get({ routineId })).movedAt === adopted.movedAt);
+    await q.routines.update({ routineId, hostId: 'r' }); await settle();
+    t.ok('ほかのホストへ替えると、このホストは動かす側でなくなる', !(await q.routines.get({ routineId })).runsHere);
     await q.routines.remove({ routineId });
     t.ok('動かすホストが止まっていても、ほかのホストから消せる', !await q.routines.get({ routineId }) && !q.places.of(null).get('routine', routineId));
     now = at(14, 9);

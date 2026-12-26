@@ -76,7 +76,7 @@ const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ')
 
 export function createRoutineService({ dataDir = '', places, hostId, channels, bots, dispatch, host, emit = () => {}, now, clock }) {
   const clk = clock ?? (now ? { ...defaultClock, now } : defaultClock);
-  const store = createRoutineStore({ dataDir, places, hostId });
+  const store = createRoutineStore({ dataDir, places, hostId, isThisHost: host?.isThisHost });
   const secrets = createSecretStore({ file: path.join(dataDir, 'webhook-secrets.json'), cipher: defaultCipher() });
   const timers = new Map();       // routineId → { handle, at }
   let closed = true;
@@ -93,6 +93,7 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
     // ほかのホストが最後に動かした時刻は分からないので、今から数える
     nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, store.isOwn(r) ? baselineOf(r) : clk.now()),
     timeZone: isTimed(r.trigger) ? zoneOf(r.trigger) : null,
+    runsHere: store.isOwn(r),
   });
   const send = (event) => { try { emit(event); } catch (e) { log('emit failed:', errText(e)); } };
   const changed = (r) => send({ type: 'routinesChanged', routine: withNext(r) });
@@ -250,8 +251,10 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
       const p = nameProblem(input.name); if (p) throw invalid(p);
       next.name = input.name.trim(); change('name', cur.name, next.name);
     }
-    if (input.hostId !== undefined && input.hostId !== cur.hostId) {
-      next.hostId = input.hostId; next.movedAt = clk.now(); change('host', cur.hostId, next.hostId);
+    // このホストの id は 1 つに揃えて残す（画面が使う id は、リモートを切ると変わる）
+    const target = input.hostId === undefined || (store.isOwn(cur) && store.isOwn(input)) ? cur.hostId : store.isOwn(input) ? hostId : input.hostId;
+    if (target !== cur.hostId) {
+      next.hostId = target; next.movedAt = clk.now(); change('host', cur.hostId, next.hostId);
     }
     let bot = await bots.get({ botId: cur.botId }).catch(() => null);   // 消えた bot のルーティンも、名前などは直せる
     if (input.botId !== undefined && input.botId !== cur.botId) {

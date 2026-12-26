@@ -53,6 +53,7 @@ const lastShape = z.object({ at: z.number(), runId: z.string(), state: z.string(
 const routineRow = z.object({
   id: z.string(), name: z.string(), botId: z.string(), channelId: z.string(), prompt: z.string(), trigger: z.unknown(),
   hostId: z.string(),   // 動かすホスト。armedAt・last は、そのホストに聞いた時だけ付く
+  runsHere: z.boolean(),   // 答えたホストが動かすか
   mode: z.string(), approvalTimeoutMin: z.number(), notify: z.enum(ROUTINE_NOTIFY), paused: z.boolean(), createdBy: z.unknown(), createdAt: z.number(),
   movedAt: z.number().optional(),   // 最後に hostId を替えた時刻
   armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(), timeZone: z.string().nullable(),

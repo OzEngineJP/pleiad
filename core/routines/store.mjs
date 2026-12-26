@@ -115,9 +115,10 @@ const scheduleOf = (routine) => JSON.stringify([routine.trigger, routine.paused]
 
 /**
  * @param {{ dataDir: string, hostId: string,
+ *   isThisHost?: (id: string) => boolean,   // 画面やほかのホストが、このホストを指して使う id か（リモートを有効にした直後は hostId と違う）
  *   places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, rev: number, data: object }[] } }} o
  */
-export function createRoutineStore({ dataDir, places, hostId: ownId }) {
+export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost = (id) => id === ownId }) {
   const file = path.join(dataDir, 'routines.host.json');
   // このホストの id。変わった時は、正本の行を付け替える（rehost）までは前の id のまま動く（core/bots/store.mjs と同じ）
   let hostId = ownId;
@@ -149,7 +150,7 @@ export function createRoutineStore({ dataDir, places, hostId: ownId }) {
   const find = (id) => items().find((item) => item.id === id);
   const get = (id) => { const item = find(id); return item ? view(item) : null; };
   const missing = (id) => new RoutineStoreError('ROUTINE_NOT_FOUND', `no such routine: ${id}`, { id });
-  const isOwn = (routine) => routine.hostId === hostId;
+  const isOwn = (routine) => routine.hostId === hostId || isThisHost(routine.hostId);
 
   /** このホストに残す欄を変える。fn(今の欄) が null を返したら書かない */
   const setLocal = (id, fn) => serial(async () => {
