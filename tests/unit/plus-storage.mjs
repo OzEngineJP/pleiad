@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlusClient } from '../../core/plus/client.mjs';
+import { PlusError, createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { STORAGE_LIMIT, createPlusStorageOperations, isStorageLimit, normalizeStorageUsage, storagePath }
   from '../../core/plus/storage.mjs';
@@ -164,6 +164,15 @@ async function desktopTests(t) {
     t.ok('デスクトップの使用量は、ログイン（Bearer）で /v1/tenants/{id}/storage/usage を読み、100 の段階を返す',
       usage.warningPercent === 100 && usage.remainingBytes === 0 && usage.hostsBytes === null && sent('storage.usage')[0].tenant === fake.state.tenantId
       && /^Bearer /.test(sent('storage.usage')[0].authorization) && !sent('storage.usage')[0].session);
+    let failWith, unreachable = 0;
+    const lost = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }),
+      client: { request: async () => { throw new PlusError(failWith); } } }, onUnreachable: () => unreachable++ });
+    const calls = [];
+    for (failWith of [{ code: 'network' }, { code: 'unavailable', status: 503 }, { code: 'forbidden', status: 403 }]) {
+      await failure(lost.run('listPages', {}));
+      calls.push(unreachable);
+    }
+    t.ok('届かない・503 の時だけ、保存先の確かめ直しを頼む', calls.join() === '1,2,2', calls.join());
     t.ok('ログインしていなければ Plus へ出さず UNAUTHORIZED', await (async () => {
       const signedOut = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: false }), client: real } });
       return (await failure(signedOut.run('storageUsage', {})))?.code === 'UNAUTHORIZED';

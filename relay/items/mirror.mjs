@@ -355,6 +355,12 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     /** 置き場に追いついているか */
     get online() { return Boolean(link?.online); },
 
+    /**
+     * ほかの道で置き場に届かなかった時に、つながりを確かめ直す。合図の線だけが残って止まると、ここでは気づけない。
+     * 切れていると分かった後は、follow の試し直しに任せる
+     */
+    check() { if (link?.online) link.nudged.resolve(); },
+
     /** @returns {{ id: string, rev: number, data: object }[]} data は書き換えない。まだ送れていない物の rev は、置き場の今の番号（無ければ 0）で、送れた時に進む */
     list(kind) {
       const found = new Map(copy.kinds.get(kind));

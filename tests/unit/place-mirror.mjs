@@ -221,6 +221,19 @@ export default async function (t) {
       t.ok('送れた記憶の番号は、置き場の番号になる', again.get('memory', 'm3').rev === other.get('memory', 'm3').rev && again.get('memory', 'm3').rev > 0);
     }
 
+    // ── 合図の線が残ったまま、読みだけが止まる ──
+    {
+      const store = newStore(), line = flaky(store);
+      const mirror = await newMirror(line.place);
+      const seen = [];
+      mirror.onChange(marks => seen.push(marks));
+      line.fail = 'before';
+      mirror.check();
+      t.ok('確かめ直して読めなければ、切れた扱いにする', await until(() => !mirror.online));
+      line.fail = null;
+      t.ok('戻ると、確かめ直した写しも保存先の変化として知らせる', await until(() => mirror.online && seen.at(-1)?.length === 0));
+    }
+
     // ── 返事だけを失う ──
     {
       const store = newStore(), line = flaky(store);
