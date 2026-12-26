@@ -8,7 +8,7 @@
 //   channels … ChannelService（出どころの投稿を引く）。無ければ post の出どころは確かめられない
 //   emit … memoryChanged { layer, rev } を出す（このホストの変更も、ほかのホストの変更も）
 //   localeOf() … locale を渡されない turnContext の言語（既定 ja）
-//   hostId … このホストの id（覚えたホストの印に使う）。hostNameOf(hostId) はホストの名前
+//   hostId … このホストの現在の id を返す関数、または id。hostNameOf(hostId) はホストの名前
 //   loadSqlite … index.mjs へ（テストで node:sqlite を読み込めない状態を差し込む）
 //
 // MemoryService（author は types.mjs の Author。ctx は { sessions, sessionId, locale }）:
@@ -52,7 +52,8 @@ import path from 'node:path';
 import { localDay } from '../local-day.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
 import { PC } from '../place/index.mjs';
-import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
+import { ItemError } from '../../relay/items/contract.mjs';
+import { createMemoryStore, fingerprintOf, isHostMark, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
 import { MemoryError, checkText, checkSources, sourceResolvers, capWeight } from './guard.mjs';
 import { strengthOf, fadedAt, isForgettable, FADED_BELOW, FORGET_AFTER_DAYS } from './strength.mjs';
@@ -114,17 +115,19 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
   const store = createMemoryStore({ dataDir, places, now, log,
     changed: (layers) => { for (const layer of layers) emit({ type: 'memoryChanged', layer, rev: store.rev(layer) }); } });
   const index = createMemoryIndex({ file: path.join(dataDir, 'memory', 'index.sqlite'), ...(loadSqlite ? { loadSqlite } : {}), log });
-  /** 別のホストで覚えた記憶なら、その hostId。印が無い・今の hostId・このホストが前に使った hostId は null */
+  // チームでは人の記憶にも権限判定用の印が付く。場所を指定していなければどこでも同じ意味。
+  const shared = (entry) => entry?.by?.kind === 'human' && !entry.workspace;
   const foreignHostOf = (entry) => {
+    if (shared(entry)) return null;
     const own = ownHostId();
     return entry?.hostId && own && entry.hostId !== own && !store.isOwnHost(entry.hostId) ? entry.hostId : null;
   };
   /** そのホストに固有の記憶（作業場所に付くもの・環境の事実）なら、覚えたホスト。どのホストでも同じ意味の記憶は null */
-  const boundTo = (entry) => (entry.workspace || hostBound(entry) ? foreignHostOf(entry) ?? 'own' : null);
+  const boundTo = (entry) => (!shared(entry) && (entry.workspace || hostBound(entry)) ? foreignHostOf(entry) ?? 'own' : null);
   /** next と同じ記憶か。ホストに固有の記憶は、同じ文でもホストごとに覚える */
   const sameAs = (next) => {
     const fp = fingerprintOf(next.text), host = boundTo(next) ?? 'own';
-    return (entry) => fingerprintOf(entry.text) === fp && [null, host].includes(boundTo(entry));
+    return (entry) => fingerprintOf(entry.text) === fp && (shared(next) || [null, host].includes(boundTo(entry)));
   };
   /** 一覧・検索で返す形。別のホストの記憶にだけ otherHost を足す */
   const withHost = (entry) => {
@@ -222,7 +225,7 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
     return out;
   }
 
-  /** 差分の記録のうち、この会話（visible: visibleIn(作業場所)）へ見せない id（hidden）と、id ごとの覚えたホスト（hosts。変更の記録は印を持たない）。今が保存だけ・ほかの作業場所の記憶と、そのまま忘れた記憶
+  /** 差分の記録のうち、この会話（visible: visibleIn(作業場所)）へ見せない id（hidden）と、id ごとの覚えたホスト（hosts。表示判定に使った記憶の印を使う）。今が保存だけ・ほかの作業場所の記憶と、そのまま忘れた記憶
    *  （段を付けただけの記録が差分に出ないように。ほかの作業場所の記憶は、その場所の会話にだけ届ける） */
   const hiddenIds = (records, visible) => {
     const hidden = new Set();
@@ -232,7 +235,7 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
     for (const [id, r] of last) {
       const entry = store.get(id) ?? (r.op === 'forget' ? r.entry : null);
       if (entry && !visible(entry)) hidden.add(id);
-      hosts.set(id, entry?.hostId);
+      hosts.set(id, foreignHostOf(entry));
     }
     return { hidden, hosts };
   };
@@ -345,10 +348,13 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
       const place = workspace ?? (effectiveTier === 'standard' && !human ? await hereOf(ctx) : undefined);
       const placement = await newPlacement({ tier: effectiveTier, workspace: place }, ctx);
       const tags = { kind, weight: capWeight(weight, { human, kind, humanQuotes: proven.humanQuotes }), status, ...placement, ...labels };
-      // 覚えたホストの印。人が書いた記憶は、作業場所に付く物のほかはどのホストでも同じ意味なので付けない。置き換えの行は元の行の印を引き継ぐ（ctx.hostId）
-      const learnedOn = ctx.hostId !== undefined ? ctx.hostId : human && !placement.workspace ? null : ownHostId();
-      if (learnedOn === ownHostId()) store.noteOwnHost(learnedOn);
-      const duplicateOf = sameAs({ text: clean, ...tags, hostId: learnedOn });
+      const own = ownHostId();
+      const team = store.isTeam(layer);
+      const learnedOn = team ? ctx.hostId ?? own
+        : ctx.hostId !== undefined ? ctx.hostId : human && !placement.workspace ? null : own;
+      if (team && !isHostMark(learnedOn)) throw new ItemError('OFFLINE');
+      if (learnedOn === own) store.noteOwnHost(learnedOn);
+      const duplicateOf = sameAs({ text: clean, by: author, ...tags, hostId: learnedOn });
       if (store.entries(layer).some(duplicateOf)) throw rejected('duplicate');
       const added = await store.add({ layer, text: clean, why: note, sources: proven.sources, by: author, via: ctx.sessionId, duplicateOf, runId: ctx.runId, reason: note,
         hostId: learnedOn, ...tags });
@@ -389,10 +395,9 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
         if (tierAfter === 'always' || tierAfter === 'workspace') throw new MemoryError('MEMORY_SOURCE', 'noHuman');
       }
       // 人が作業場所を選んだら、それはこのホストの場所。別のホストの印が残ると、選んだ場所の会話に渡らない
-      const placed = { ...old, ...labels, ...placement, text: clean ?? old.text };
+      const placed = { ...old, ...labels, ...placement, text: clean ?? old.text, by: clean !== undefined && clean !== old.text ? author : old.by };
       const own = ownHostId();
-      const claim = human && placing && placed.workspace && own && (foreignHostOf(old) || (!old.hostId && Object.keys(placement).length)) ? own : undefined;
-      if (claim) store.noteOwnHost(claim);
+      const claim = human && placing && placed.workspace && own && (foreignHostOf(placed) || (!old.hostId && Object.keys(placement).length)) ? own : undefined;
       if (claim || placed.text !== old.text) {
         if (store.entries(old.layer).some((e) => e.id !== id && sameAs({ ...placed, hostId: claim ?? old.hostId })(e))) throw rejected('duplicate');
       }
@@ -406,6 +411,7 @@ export function createMemoryService({ dataDir, places, channels = null, emit = (
         kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, hostId: claim, ...placement, ...changedLabels,
         ...(ifUnchanged ? { ifCurrent: (row) => row.updatedAt === ifUnchanged.updatedAt && row.text === ifUnchanged.text } : {}) });
       if (!done) throw notFound(id);
+      if (claim) store.noteOwnHost(claim);
       return done.entry;
     },
 

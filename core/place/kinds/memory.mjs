@@ -15,6 +15,7 @@ import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
 import { isAuthor, isId } from '../../channels/types.mjs';
+import { ItemError } from '../../../relay/items/contract.mjs';
 import { fingerprintOf, isHostMark, tagsOf } from '../../memory/store.mjs';
 
 const HUMAN = Object.freeze({ kind: 'human' });
@@ -65,9 +66,9 @@ function parseLayer(markdown, layer) {
 }
 
 /** 前の形の 1 件 → 正本の中身。覚えたホストの印が無くても、AI・bot が書いた物と作業場所の付いた物は、このホストの物 */
-function dataOf(layer, entry, { hostId, ownHosts }) {
+function dataOf(layer, entry, { hostId, ownHosts, team }) {
   const { id: _id, layer: _layer, hadMeta: _hadMeta, hostId: mark, ...rest } = entry;
-  const local = Boolean(rest.workspace) || rest.by?.kind !== 'human' || (rest.origBy && rest.origBy.kind !== 'human');
+  const local = team || Boolean(rest.workspace) || rest.by?.kind !== 'human' || (rest.origBy && rest.origBy.kind !== 'human');
   const h = mark && !ownHosts.has(mark) ? mark : mark || local ? hostId : null;
   return { ...rest, botId: layer, at: timeOf(rest.at), updatedAt: timeOf(rest.updatedAt), ...(h ? { h } : {}) };
 }
@@ -116,10 +117,11 @@ async function readRows(dataDir, layer) {
  * @returns {Promise<import('../../../relay/items/contract.mjs').Write[]>} bot と同じ回に書く。もう無い bot の分は返さない（元のファイルに残る）
  */
 export async function readOld(dataDir, { hostId, workspaceId = null }) {
+  if (workspaceId !== null && !isHostMark(hostId)) throw new ItemError('OFFLINE');
   const bots = (await readOldBots(dataDir)).filter((bot) => !bot.plain);
   if (bots.some((bot) => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
   const { records, uses, ownHosts } = await readState(dataDir);
-  const host = { hostId, ownHosts };
+  const host = { hostId, ownHosts, team: workspaceId !== null };
 
   // 手でほかの bot の markdown へ写した行は、同じ id が 2 つになる。後の方に新しい id を付ける
   const layers = new Map(), owner = new Map(), renamed = new Map(), usedAt = new Map();
@@ -149,20 +151,30 @@ export async function readOld(dataDir, { hostId, workspaceId = null }) {
   };
   const kept = history.filter((item) => !unfinished(item));
   const known = new Map();
-  for (const item of kept) if (item.record.op === 'forget') known.delete(item.id); else known.set(item.id, item);
+  const marks = new Map();
+  for (const item of kept) {
+    const { record, layer, id } = item;
+    if (record.op === 'forget') known.delete(id); else known.set(id, item);
+    // 忘れた記憶の印は履歴に残った最後の写しから取る。今もある物は下で本文の印に合わせる。
+    const saved = record.entry ?? record.after;
+    if (saved) marks.set(id, dataOf(layer, saved, host).h);
+  }
 
   const out = [];
   const log = ({ record, layer, id }) => {
     const { rev, layer: _layer, ...rest } = record;
     const snapshots = Object.fromEntries(['entry', 'before', 'after'].filter((key) => rest[key]).map((key) => [key, dataOf(layer, rest[key], host)]));
+    const h = marks.get(id);
     // oldRev は、前の版の会話が「どこまで渡したか」を覚えている番号
     out.push({ kind: 'memory_log', id: `l_${crypto.createHash('sha256').update(JSON.stringify([layer, record])).digest('hex').slice(0, 24)}`, base: 0,
-      data: { ...rest, id, botId: layer, at: timeOf(rest.at), ...(Number.isInteger(rev) ? { oldRev: rev } : {}), ...snapshots } });
+      data: { ...rest, id, botId: layer, at: timeOf(rest.at), ...(Number.isInteger(rev) ? { oldRev: rev } : {}), ...snapshots, ...(h ? { h } : {}) } });
   };
   const wanted = new Set(bots.filter((bot) => (bot.workspaceId ?? null) === workspaceId).map((bot) => bot.id));
   for (const layer of wanted) for (const [id, row] of layers.get(layer).rows) {
-    out.push({ kind: 'memory', id, base: 0, data: dataOf(layer, row, host) });
-    if (usedAt.has(id)) out.push({ kind: 'memory_use', id, base: 0, data: { botId: layer, at: usedAt.get(id) } });
+    const data = dataOf(layer, row, host);
+    marks.set(id, data.h);
+    out.push({ kind: 'memory', id, base: 0, data });
+    if (usedAt.has(id)) out.push({ kind: 'memory_use', id, base: 0, data: { botId: layer, at: usedAt.get(id), ...(data.h ? { h: data.h } : {}) } });
   }
   // 履歴は古い順。置き場の番号も、この順に付く
   for (const item of kept) if (wanted.has(item.layer)) log(item);

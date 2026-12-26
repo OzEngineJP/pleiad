@@ -1,7 +1,7 @@
 // 記憶の読み書き（層は bot ごとだけ）。正本は中継側の置き場で、ここはその写し（core/place/index.mjs の places）の見え方を作る。docs/specs/host.md
 //   memory      今の記憶。1 件 1 つ。中身は下の entryOf が読む欄と、覚えたホストの印 h（公開の欄は hostId）。知らない欄は、書き直しでもそのまま残す
 //               （新しい版が足した欄を古い版が書き直しても消さないため）
-//   memory_log  変更履歴。変更 1 つにつき 1 つで、記憶と必ず同じ回に書く。{ op: 'add'|'edit'|'forget'|'unforget', id, text, fp, by, via?, entry? }
+//   memory_log  変更履歴。変更 1 つにつき 1 つで、記憶と必ず同じ回に書く。{ op: 'add'|'edit'|'forget'|'unforget', id, text, fp, by, via?, entry?, h? }
 //     forget は entry（消した記憶の中身）と fp（墓石。正規化した本文の sha256 の先頭 16 字）を残す。unforget は forget の entry から戻し、墓石を外す。
 //     via は書いた会話の sessionId（その会話の末尾の差分には同じ記憶を重ねて出さないため）。
 //     edit で段・作業場所が変わったときは place: { from, to }（それぞれ { tier?, workspace? }）も残す。コードの一括移行（既存の約束を保存だけにするなど）は
@@ -9,7 +9,7 @@
 //     夜の整理の振り分け（core/memory/sort.mjs）も同じ印（migration: 'sort:<走りの id>'）と、短い理由 reason を付ける。取り消しは 'sort-undo:<走りの id>'。
 //     夜の整理の変更は runId と前後（before・after）を残し、1 件ずつ取り消せる。
 //     oldRev は、正本へ移す前の履歴の番号（その頃の会話が、どこまで渡したかを覚えている）。
-//   memory_use  使った時刻。id は記憶の id
+//   memory_use  使った時刻。id は記憶の id。h は記憶を覚えたホストの印
 // 順の番号（rev）は置き場が付ける。まだ送れていない履歴は 0 で、送れたら付く。
 // このホストの memory_state には、このホストだけの物を持つ: 前に印に使った hostId（memory.ownHost）と、使った時刻を数え始めた時刻（memory.use-since）。
 import { isDeepStrictEqual } from 'node:util';
@@ -175,10 +175,11 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
       done = plan();
       if (!done) return [];
       const { id, data, record } = done;
+      const { h } = data ?? record.entry;
       return [
         mirror.change('memory', id, data),
         ...(!data && mirror.get('memory_use', id) ? [mirror.change('memory_use', id, null)] : []),
-        mirror.change('memory_log', key, { botId: layer, id, at, ...record }),
+        mirror.change('memory_log', key, { botId: layer, id, at, ...record, ...(h ? { h } : {}) }),
       ];
     });
     return done && { entry: entryOf(done.id, done.data ?? done.record.entry) };
@@ -190,6 +191,7 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
     entries: (layer) => (layer ? look().layers.get(layer) ?? [] : look().all).map(copy),
     get: (id) => (liveEntry(id) ? copy(liveEntry(id)) : null),
     hasLayer: (layer) => look().homes.has(layer),
+    isTeam: (layer) => look().homes.get(layer) != null,
     /** 層の履歴の、置き場に入っている最後の番号 */
     rev: (layer) => look().records.findLast((record) => record.layer === layer && record.rev)?.rev ?? 0,
     /** since より後の履歴。まだ送れていない物は、番号が付いてから 1 回だけ出す */
@@ -347,7 +349,7 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
       for (const [home, own] of byHome) {
         places.of(home).write((mirror) => own.flatMap((id) => {
           const memory = mirror.get('memory', id), last = mirror.get('memory_use', id)?.data;
-          return memory && !(last?.at >= at) ? [mirror.change('memory_use', id, { ...last, botId: memory.data.botId, at })] : [];
+          return memory && !(last?.at >= at) ? [mirror.change('memory_use', id, { ...last, botId: memory.data.botId, at, h: memory.data.h })] : [];
         })).catch((error) => log(`memory: could not record the time of use: ${error?.code ?? error?.name}`))
           .finally(() => { for (const id of own) if (recentUses.get(id) === at) recentUses.delete(id); });
       }

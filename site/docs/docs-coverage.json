@@ -79,7 +79,7 @@
     "ops:hooks": "reference/ops",
     "ops:items": "reference/ops",
     "ops:mcp": "reference/ops",
-    "ops:memory": "reference/ops",
+    "ops:memory": "memory",
     "ops:notifications": "reference/ops",
     "ops:notify": "reference/ops",
     "ops:plus": "reference/ops",

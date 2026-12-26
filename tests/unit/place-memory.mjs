@@ -53,7 +53,7 @@ export default async function (t) {
       record(7, 'edit', OWL, 'm_full001', full.text, { by: BOT, runId: 'run1', reason: '整理', migration: 'sort:x', place: { from: {}, to: { tier: 'workspace', workspace: 'D:/dev/x' } }, before: undoable, after: { ...full, layer: OWL } }),
       ...['m_ai00001', 'm_past001', 'm_here001'].map((id, n) => record(8 + n, 'add', OWL, id, rows[OWL][2 + n].text)),
     ];
-    const asIs = { bots: [{ id: OWL }, { id: CAT }, { id: 'b_plain123', plain: true }], layers: rows, records, uses: { m_plain01: 5000.7, m_cat0001: 6000, m_dead001: 7000 }, ownHosts: [MINE, PAST] };
+    const asIs = { bots: [{ id: OWL }, { id: CAT }, { id: 'b_plain123', plain: true }], layers: rows, records, uses: { m_full001: 4000, m_plain01: 5000.7, m_cat0001: 6000, m_dead001: 7000 }, ownHosts: [MINE, PAST] };
     const dir = await old(asIs);
     const before = await printOf(dir);
     const moved = await read(dir);
@@ -68,7 +68,9 @@ export default async function (t) {
       && same(edit.after, moved.memory.m_full001) && same(edit.before, { ...moved.memory.m_full001, text: '直す前' }));
     const forgot = moved.log.find((r) => r.op === 'forget');
     t.ok('忘れた記録は、戻せる中身と墓石（fp）を持つ', forgot.entry.text === '忘れた物' && forgot.entry.botId === OWL && forgot.fp === fingerprintOf('忘れた物'));
-    t.ok('使った時刻は、今ある記憶の分だけ移る', same(moved.use, { m_plain01: { botId: OWL, at: 5000 }, m_cat0001: { botId: CAT, at: 6000 } }));
+    t.ok('履歴は覚えたホストの印を持ち、忘れた分は最後の写しから取る', moved.log.every(r =>
+      r.id === 'm_dead001' ? r.h === MINE : r.h === moved.memory[r.id].h) && !('h' in moved.log[0]));
+    t.ok('使った時刻は、今ある記憶の分だけ移る', same(moved.use, { m_full001: { botId: OWL, at: 4000, h: OTHER }, m_plain01: { botId: OWL, at: 5000 }, m_cat0001: { botId: CAT, at: 6000 } }));
     t.ok('もう無い bot の分は返さない', !JSON.stringify(moved.writes).includes(GONE));
     t.ok('元のファイルを変えない', same(before, await printOf(dir)));
     t.ok('何度読んでも同じ', same(moved.writes, (await read(dir)).writes));
@@ -93,7 +95,10 @@ export default async function (t) {
       && target.all('memory_log').find(({ data }) => data.id === 'm_exact00' + i)?.data.text === text));
 
     // ---- ワークスペースごと
-    const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] } });
+    const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] }, uses: { m_team001: 123 } });
+    const team = await read(mixed, { workspaceId: 'tenant-a' });
+    t.ok('チームの人が書いた記憶・履歴・使った時刻に同じ印が付く', team.memory.m_team001.h === MINE
+      && team.log[0].h === MINE && team.use.m_team001.h === MINE && !('h' in (await read(mixed)).memory.m_own0001));
     t.ok('ワークスペースごとに、その bot の分だけを返す', Object.keys((await read(mixed)).memory).join() === 'm_own0001' && Object.keys((await read(mixed, { workspaceId: 'tenant-a' })).memory).join() === 'm_team001');
     await fs.writeFile(path.join(mixed, 'bots.workspaces.json'), '{ broken');
     t.ok('どの組織の bot かが読めなければ、移さずに止まる', await read(mixed).then(() => false, (e) => e.code === 'BOTS_UNREADABLE'));
