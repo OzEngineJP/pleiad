@@ -377,6 +377,22 @@ async function checkRemove(t, { filled, hostIn, org }) {
   t.ok('同時に送る変更が断られたら PC の削除も取り消す', refused === 'FORBIDDEN' && deletes(mirror).length === kinds.length);
   const { revs } = await mirror.write(deletes);
   t.ok('bot・チャンネル・ToDo の削除も同じ道で残件から外す', same(revs, [0, 0, 0]) && !deletes(mirror).length && same((await local.team()).left, {}));
+
+  const children = ['memory', 'memory_log', 'memory_use', 'todo', 'bot_host'];
+  const pair = await filled({ org: org({ a: 'member' }), shared: false, items: ['x', 'y'].flatMap(mark => [
+    item('bot', `${mark}-bot`, { pulse: { channelId: 'c' } }),
+    ...dataset(mark).filter(({ kind }) => children.includes(kind)),
+  ]) });
+  await pair.data.catchUp();
+  const pc = pair.places.of(W);
+  const before = (await pair.team()).left;
+  const deleted = await pc.write(view => [view.change('bot', 'x-bot', null)]);
+  const after = (await pair.team()).left;
+  t.ok('PC に残った bot だけを削除すると、その子も残件から外れ、別の bot と子は残る',
+    same(deleted.revs, [0]) && !pc.get('bot', 'x-bot') && pc.get('bot', 'y-bot')
+    && ['bot', ...children].every(kind => before[kind] === 2 && after[kind] === 1)
+    && children.every(kind => pc.list(kind).length === 1 && pc.list(kind)[0].data.botId === 'y-bot'), JSON.stringify({ before, after }));
+
 }
 
 async function checkLeft(t, { filled, hostIn, org }) {

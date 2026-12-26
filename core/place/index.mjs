@@ -6,7 +6,7 @@
 // つなぎ先（target）の名前は、'pc'・'none' と、サーバーが provide する時に決める文字列（移行の印 closed の to と同じ）。
 // 置き場の資格と通信は provide する側が持ち、ここは知らない。
 import path from 'node:path';
-import { ItemError } from '../../relay/items/contract.mjs';
+import { childOfBot, ItemError } from '../../relay/items/contract.mjs';
 import { createMirror } from '../../relay/items/mirror.mjs';
 import { loadSqlite } from '../db.mjs';
 import { OWNER } from '../rows/place.mjs';
@@ -118,6 +118,17 @@ export async function openPlaces({ dataDir, onError }) {
       // 一緒に送る変更が断られた時は、PC の物も残す。
       if (removed.length) {
         const marks = removed.map(({ kind, id }) => ({ kind, id }));
+        // Plus と同じく bot の子も消す。返す版の数は明示された変更の分だけ。
+        const bots = new Set(marks.filter(m => m.kind === 'bot').map(m => m.id));
+        if (bots.size) {
+          const explicit = new Set(marks.map(({ kind, id }) => source.items.get(kind).get(id)));
+          for (const [kind, items] of source.items) {
+            if (!childOfBot(kind)) continue;
+            for (const item of items.values()) {
+              if (bots.has(item.data.botId) && !explicit.has(item)) marks.push({ kind, id: item.id });
+            }
+          }
+        }
         forget(source, marks);
         if (active() && local === source) changed(marks);
         // Plus に無い物の版は 0。返す番号の並びを要求に合わせる。
@@ -129,8 +140,9 @@ export async function openPlaces({ dataDir, onError }) {
       // 一度 Plus に入った物は、以後見えなくなっても古い参加者の並びなどを復活させない。
       if (active()) {
         const taken = [];
-        for (const [kind, items] of local.items) for (const id of items.keys()) {
-          if (mirror.get(kind, id)?.rev > 0 || mirror.isRemoved(kind, id)) taken.push({ kind, id });
+        for (const [kind, items] of local.items) for (const { id, data } of items.values()) {
+          if (mirror.get(kind, id)?.rev > 0 || mirror.isRemoved(kind, id)
+            || (childOfBot(kind) && mirror.isRemoved('bot', data.botId))) taken.push({ kind, id });
         }
         if (taken.length) forget(local, taken);
       }
