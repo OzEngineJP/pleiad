@@ -260,7 +260,7 @@ test('消えたページ・見る権限の無いページは札にし、読め�
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   onTestFinished(() => warn.mockRestore());
   show();
-  expect(await screen.findByText('chat.refs.pageDeleted')).toBeTruthy();
+  expect(await screen.findByText('chat.refs.pageNotFound')).toBeTruthy();
   expect(await screen.findByText('chat.refs.pageNoAccess')).toBeTruthy();
   expect(gone.querySelector('.msg-ref.st.gone')).not.toBeNull();
   expect(deny.querySelector('.msg-ref.st')).not.toBeNull();
@@ -305,6 +305,35 @@ test('ページの画面が別のワークスペースを開いているとき�
   fireEvent.click(host.querySelector('.msg-ref.st.go')!);
   expect(openPage).not.toHaveBeenCalled();
   expect(getReturn()).toBeNull();
+});
+
+test('チームを開いているときに個人のページを押すと、個人へ切り替えてから開く（Plus の個人のページは、札が別のワークスペースでも開く）', async () => {
+  for (const [place, elsewhere] of [['pc', false], ['plus', true]] as const) {
+    const order: string[] = [];
+    const enterPersonal = vi.fn(async () => { order.push('enter'); return true; });
+    configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place, elsewhere, personal: true }) });
+    openPage.mockImplementation(() => { order.push('open'); });
+    fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+    await vi.waitFor(() => expect(order).toEqual(['enter', 'open']));
+    expect(openPage).toHaveBeenCalledWith('pg-1', null);
+    // 戻る先は前のワークスペースの会話なので、出さない
+    expect(getReturn()).toBeNull();
+    document.body.innerHTML = '';
+  }
+});
+
+test('個人へ切り替えられなければ開かずに知らせ、チームのページは切り替えずに開く', async () => {
+  const enterPersonal = vi.fn(async () => false);
+  configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place: 'pc', elsewhere: false, personal: true }) });
+  fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+  await vi.waitFor(() => expect(enterPersonal).toHaveBeenCalled());
+  expect(openPage).not.toHaveBeenCalled();
+
+  enterPersonal.mockClear();
+  configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place: 'plus', elsewhere: false, personal: false }) });
+  fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+  await vi.waitFor(() => expect(openPage).toHaveBeenCalledWith('pg-1', null));
+  expect(enterPersonal).not.toHaveBeenCalled();
 });
 
 /** 発言の本文にリンクを置く */

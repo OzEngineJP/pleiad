@@ -14,7 +14,7 @@ import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { conversationWorkspaceOfTenant, createWorkspaceSelection, deletedPageLinks } from './workspace-selection.mjs';
-import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
+import { isPersonalKind, ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, isPageHasChildren, PAGE_HAS_CHILDREN, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
@@ -276,6 +276,8 @@ export function createPlusWorkspacePages({ session, dataDir, selection = createW
   }
 
   return {
+    /** 今のワークスペースが本人の個人か */
+    personal: async () => isPersonalKind(tenantKind((await loadWorkspace()).tenant)),
     /** 画面の POST /workspace-data/<operation> の本体。誤りは {code, status, quota} の形にして投げる */
     async run(operation, input) {
       try {

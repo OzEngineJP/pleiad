@@ -168,7 +168,7 @@ export class ItemError extends Error {
 /** 記憶を使った最後の時刻。id は記憶の id。h はその記憶の印。同じ日の 2 回目からは書かない @typedef {{ botId: string, at: number, h?: string }} MemoryUseData */
 /** bot 全体の ToDo（core/todos.mjs の項目）と、作ったホストの印 h @typedef {{ botId: string, title: string, text: string, status: 'todo'|'doing'|'done', order: number, after: string[], links: object[], h?: string }} TodoData */
 /** ルーティンの定義。最後に動いた時刻と、次に動く時刻の元はホストに置く @typedef {{ name: string, botId: string, channelId: string, hostId: string, prompt: string, trigger: object, mode: string, approvalTimeoutMin: number, notify: string, paused: boolean, createdBy: object, createdAt: number }} RoutineData */
-/** 移行中・移行済みの印。id は 'closed' だけ。to は移り先（移している間は null） @typedef {{ at: number, by: string, to: string|null }} ClosedData */
+/** 移行中・移行済みの印。id は 'closed' だけ。to は移り先（移している間は null）。requestId はページを移した頼み（移した後の印にだけある。前のリンクをたどる） @typedef {{ at: number, by: string, to: string|null, requestId?: string }} ClosedData */
 
 export const CLOSED = 'closed';
 export const botHostId = (botId, hostId) => `${botId}:${hostId}`;

@@ -20,19 +20,19 @@ test.each([
   ['this-pc', 'pc'], ['server', 'server'], ['plus', 'plus'],
 ] as const)('個人のページは今の保存先（%s）から読む。リンクに個人のワークスペースが付いていても同じ', async (kind, place) => {
   for (const workspaceId of [null, PERSONAL, PERSONAL.toUpperCase()]) {
-    expect(await linkedPageTarget(client(PERSONAL), at(kind), workspaceId)).toEqual({ place, elsewhere: false });
+    expect(await linkedPageTarget(client(PERSONAL), at(kind), workspaceId)).toEqual({ place, elsewhere: false, personal: true });
   }
 });
 
 test('チームを開いていても、この PC と自分のサーバーの個人のページは読める。Plus の個人のページは読めないので、そう言う', async () => {
-  expect(await linkedPageTarget(client(TEAM), at('this-pc'), null)).toEqual({ place: 'pc', elsewhere: false });
-  expect(await linkedPageTarget(client(TEAM), at('server'), PERSONAL)).toEqual({ place: 'server', elsewhere: false });
-  expect(await linkedPageTarget(client(TEAM), at('plus'), null)).toEqual({ place: 'plus', elsewhere: true });
+  expect(await linkedPageTarget(client(TEAM), at('this-pc'), null)).toEqual({ place: 'pc', elsewhere: false, personal: true });
+  expect(await linkedPageTarget(client(TEAM), at('server'), PERSONAL)).toEqual({ place: 'server', elsewhere: false, personal: true });
+  expect(await linkedPageTarget(client(TEAM), at('plus'), null)).toEqual({ place: 'plus', elsewhere: true, personal: true });
 });
 
 test('チームのページは Plus。画面が別のワークスペースを開いていれば読まない', async () => {
-  expect(await linkedPageTarget(client(TEAM), at('this-pc'), TEAM)).toEqual({ place: 'plus', elsewhere: false });
-  expect(await linkedPageTarget(client(PERSONAL), at('this-pc'), TEAM)).toEqual({ place: 'plus', elsewhere: true });
+  expect(await linkedPageTarget(client(TEAM), at('this-pc'), TEAM)).toEqual({ place: 'plus', elsewhere: false, personal: false });
+  expect(await linkedPageTarget(client(PERSONAL), at('this-pc'), TEAM)).toEqual({ place: 'plus', elsewhere: true, personal: false });
 });
 
 test('保存先が分からない・つながらない時は、ほかの保存先を読まない', async () => {

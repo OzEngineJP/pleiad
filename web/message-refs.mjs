@@ -70,6 +70,7 @@ const ports = {
   /** @type {(workspaceId: string | null) => Promise<{ place: 'pc' | 'server' | 'plus', elsewhere: boolean }>} この画面がリンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
   pageTarget: async (workspaceId) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
   /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
+  /** @type {() => Promise<boolean>} 画面のワークスペースを個人に切り替える。個人のページを開ける所になれば true */ enterPersonal: async () => true,
   /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
   openRoute: null,
   /** @type {(mark: { uuid: string | null, postId: string | null }) => object | null} 「会話に戻る」の行き先（今見ている会話・チャンネルと、その発言） */
@@ -179,13 +180,23 @@ function openPageRef(ref, from) {
   }
   // ほかの PC のページは、見るだけ（開く口はまだ無い）
   if (ref.via || !ports.openPage) return false;
-  // デスクトップ版で、ページの画面が今開いていないワークスペースのページ: 移らずに知らせる
-  if (cache.get(ref.key)?.value?.state === 'elsewhere') {
-    announce(t('chat.refs.pageElsewhere'));
+  const back = returnPoint(from);
+  const apart = cache.get(ref.key)?.value?.state === 'elsewhere';
+  const open = (address) => { setReturn(address); ports.openPage(ref.pageId, ref.blockId ?? null); };
+  // チームを開いている時と、札が別のワークスペースの時は、読む先を確かめてから開く
+  if (!apart && !ports.workspace()) {
+    open(back);
     return true;
   }
-  setReturn(returnPoint(from));
-  ports.openPage(ref.pageId, ref.blockId ?? null);
+  void (async () => {
+    const target = await ports.pageTarget(ref.workspace ?? null).catch(() => null);
+    // 個人のページは、個人へ切り替えて開く（戻る先は前のワークスペースの会話なので、出さない）
+    if (target?.personal && ports.workspace()) {
+      if (await ports.enterPersonal().catch(() => false)) open(null);
+      else announce(t('chat.refs.pageElsewhere'));
+    } else if (target ? target.elsewhere : apart) announce(t('chat.refs.pageElsewhere'));
+    else open(back);
+  })();
   return true;
 }
 

@@ -177,6 +177,7 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
       const { sessionId, workspaceId, place, input } = operationInput(ctx, args, name);
       if (name === 'listWorkspaces') return ctx.workspace.list(sessionId);
       const sent = wireInput(name, input);
+      if (!write && !screen) return ctx.workspace.read(sessionId, name, sent, workspaceId, place);
       const grant = prepared.get(ctx) ?? await prepare(ctx, sessionId, sent, workspaceId, place);
       if (screen) {
         const { operation, ...args } = input.action;

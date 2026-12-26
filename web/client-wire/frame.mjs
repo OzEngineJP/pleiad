@@ -22,7 +22,7 @@ import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
 import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
-import { currentWorkspaceId } from '../current-workspace.mjs';
+import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
@@ -112,6 +112,7 @@ export function wireFrame() {
     hostName: (hostId) => app.state?.work?.remoteHosts?.[hostId]?.name
       ?? (app.plusHost?.status?.hosts ?? []).find((h) => h?.id === hostId)?.name ?? null,
     pageTarget: (workspaceId) => readPageTarget(workspaceId, plusWorkspace),
+    enterPersonal: () => enterWorkspace(null),
     openPage: (pageId, blockId) => { void app.frame?.navigate({ area: 'pages', path: blockId ? [pageId, blockId] : [pageId] })?.catch(console.error); },
     openRoute: (route) => { void app.frame?.navigate(route)?.catch(console.error); },
     viewAddress: ({ uuid, postId }) => {

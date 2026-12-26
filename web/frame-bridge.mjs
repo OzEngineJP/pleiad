@@ -263,7 +263,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
       if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
-      commit(route);
+      commit(route, { replace: replace || target?.replace === true });
       if (restorePosition) navHistory.restoreScroll(route);
       return true;
     }

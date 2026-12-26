@@ -42,7 +42,7 @@ const noScope = () => undefined;
 const noSubscription = () => () => {};
 
 function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, onDelete, sharing, active = true }: {
-  id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[]) => void;
+  id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[], target?: { replace?: boolean }) => void;
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean; sharing?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
@@ -60,6 +60,11 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       store.closePage(id);
     };
   }, [active, id, options, store]);
+  // A link from before a move: go to the id the page has now, in place of the old address (going back must not land on it again)
+  const moved = useStore(store, state => state.moved[id]);
+  useEffect(() => {
+    if (moved && active && !row) navigate(routeBlock ? [moved, routeBlock] : [moved], { replace: true });
+  }, [moved, active]);
   const [share, setShare] = useState(false);
   const listed = useStore(store, state => state.pages.find(page => page.id === id));
   const Database = options.DatabasePage;

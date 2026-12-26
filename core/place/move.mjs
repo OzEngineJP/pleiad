@@ -37,6 +37,19 @@ class Busy extends Error {
   constructor(closed) { super('another move is running'); this.closed = closed; }
 }
 
+/** 新しい移行の分から順に、移った元の id を今の保存先 at の id へ。何度も移した分は、行き先が次の移る元につながる順にたどる */
+function movedIds(moves, at, id) {
+  const found = [];
+  for (let start = moves.length - 1; start >= 0; start--) {
+    let { dest, requestId } = moves[start], next = importedId(requestId, id);
+    for (const move of moves.slice(start + 1)) {
+      if (move.source === dest) { next = importedId(move.requestId, next); dest = move.dest; }
+    }
+    if (dest === at) found.push(next);
+  }
+  return found;
+}
+
 /**
  * @param {object} o
  * @param {string} o.dataDir
@@ -281,7 +294,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const from = pagesOf(move.source), to = pagesOf(move.dest);
     if (!from || !to) throw new ItemError('OFFLINE');
     const bundle = await from.export(), requestId = randomUUID();
-    const pages = { old: replace ? await to.roots() : [], wrote: rootIdsOf(bundle.pages).map(id => importedId(requestId, id)), ids: {} };
+    // requestId は、前のリンクをたどるために残す（ページの新しい id は importedId(requestId, 元の id)。0 件なら残さない）
+    const pages = { old: replace ? await to.roots() : [], wrote: rootIdsOf(bundle.pages).map(id => importedId(requestId, id)), ids: {},
+      ...(bundle.pages.length && { requestId }) };
     saveMove({ pages });
     if (bundle.pages.length) saveMove({ pages: { ...pages, ids: await to.import(bundle, requestId) } });
     return async () => { if (bundleHash(await from.export()) !== bundleHash(bundle)) throw new ItemError('CONFLICT', 'pages'); };
@@ -309,7 +324,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const checkSource = await copyPages(ledger.state.move, replace);
     saveMove({ channels, renamed });
     await checkSource();
-    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
+    // 付いていくほかのホストも前のリンクをたどれるように、ページの requestId を印に添える
+    const { requestId } = ledger.state.move.pages;
+    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId()}` : dest, ...(requestId && { requestId }) }) === null) throw new ItemError('CONFLICT', 'closed');
     markMoved();
   }
 
@@ -327,12 +344,18 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     markMoved();
   }
 
+  /** 前のリンクをたどるための、済んだ移行の記録。済んだ順に足す */
+  const notePages = (state, source, dest, requestId) => {
+    if (requestId) (state.moves ??= []).push({ source, dest, requestId });
+  };
+
   /** 決まった後。つなぎ先・持ち主・控えを 1 回で替える */
   function markMoved() {
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
       moveChats(state, move.source, move.dest);
+      notePages(state, move.source, move.dest, move.pages?.requestId);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
       add(one.answered, 'plus', 'server');
@@ -414,7 +437,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     if (!at || !places.placeOf(at)) return;
     const closed = await readClosed(side(at));
     if (!closed) return;
-    const { to, by } = closed.data;
+    const { to, by, requestId } = closed.data;
     if (to === null) {
       if (isThisHost(by)) await putClosed(side(at), closed.rev, null);
       return;
@@ -429,6 +452,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     await change((state) => {
       const one = me(state);
       if (!elsewhere) moveChats(state, at, next);
+      notePages(state, at, mine, requestId);
       Object.assign(one, { at: next, asking: null });
       add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
     });
@@ -614,6 +638,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   return {
     status, catchUp, refresh, ownsChats,
+    /** 移行の前のページの id が、今の保存先で何という id になったか（候補。無ければ空） */
+    movedPageIds: id => movedIds(ledger.state.moves ?? [], here(), id),
     get user() { return ledger.state.user; },
     get restricted() {
       const state = ledger.state;

@@ -22,7 +22,7 @@ export async function personalKind(location?: PageLocation): Promise<KeptOn> {
  * browserWorkspace: ブラウザー版が開いているワークスペース（この PC のページを持たない画面。ワークスペースの無いリンクは読めない）
  */
 export async function linkedPageTarget(client: WorkspaceClient, location: PageLocation | undefined, workspaceId: string | null,
-  browserWorkspace: string | null = null): Promise<{ place: PagePlace; elsewhere: boolean }> {
+  browserWorkspace: string | null = null): Promise<{ place: PagePlace; elsewhere: boolean; personal?: boolean }> {
   await client.workspaces?.ready();
   const state = client.workspaces?.getState();
   const items = state?.items ?? [];
@@ -35,8 +35,8 @@ export async function linkedPageTarget(client: WorkspaceClient, location: PageLo
     return { place: 'plus', elsewhere: otherOpen(workspaceId) };
   }
   const personal = !workspaceId || items.find(item => same(item.id, workspaceId))?.group === 'personal';
-  if (!personal) return { place: 'plus', elsewhere: otherOpen(workspaceId) };
+  if (!personal) return { place: 'plus', elsewhere: otherOpen(workspaceId), personal };
   const place = placeOfKind(await personalKind(location));
   const openGroup = open ? items.find(item => same(item.id, open))?.group : undefined;
-  return { place, elsewhere: place === 'plus' && Boolean(openGroup) && openGroup !== 'personal' };
+  return { place, elsewhere: place === 'plus' && Boolean(openGroup) && openGroup !== 'personal', personal };
 }

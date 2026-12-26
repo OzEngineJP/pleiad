@@ -5,6 +5,7 @@ import { ERROR_STATUS, STORE_CAPABILITIES } from './store.mjs';
 import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { PLUS_ONLY_SCREEN } from './agent.mjs';
+import { readMoved } from './moved.mjs';
 
 export const WORKSPACE_DATA_PATH = '/workspace-data';
 const operations = new Set([
@@ -37,7 +38,7 @@ const CURSOR_LIMIT = 2_048;
  * local は、この PC のページの店（openWorkspaceStore）を開く関数。あれば、入力の place が 'pc' の呼び出しは backend があってもそこへ回す（個人の
  * ワークスペースのこの PC の分。サインインしていなくても使える）。今の保存先がこの PC でなければ、local が WorkspaceError で断る。place を省くと今までどおり（backend があればそこ）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local, ownPages }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local, ownPages, movedPageIds }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -155,14 +156,20 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     // 置き場所の口が無い所（この PC にページを置かないホスト・Plus につながらないホスト）
     if ((place === 'pc' && backend && !local) || (place === 'plus' && !backend)) return send(res, 404, { code: 'NOT_FOUND' });
     const onThisPc = !backend || place === 'pc';
+    // 移行の前の id は、個人のページだけ今の id でたどる。Plus では、今のワークスペースが個人の時だけ
+    const moved = movedPageIds && (async (id) => {
+      const ids = movedPageIds(id);
+      return ids.length && !onThisPc && place !== 'server' && !await backend.personal?.() ? [] : ids;
+    });
+    const answer = async run => send(res, 200, await readMoved(operation, rest, run, moved));
     let data;
     try {
       if (place === 'server') {
         const server = ownPages?.();
         if (!server) return send(res, 503, { code: 'UNAVAILABLE' });
-        return send(res, 200, await server.run(operation, rest));
+        return await answer(input => server.run(operation, input));
       }
-      if (!onThisPc) return send(res, 200, await backend.run(operation, rest));
+      if (!onThisPc) return await answer(input => backend.run(operation, input));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
       if (operation === 'capabilities') return send(res, 200, STORE_CAPABILITIES);
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）。
@@ -180,7 +187,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       }
       // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）
       data = place === 'pc' && local ? local() : openWorkspaceData(dataDir, actor && { actor });
-      return send(res, 200, data[operation](rest));
+      return await answer(input => data[operation](input));
     } catch (error) {
       if (error instanceof WorkspaceError) {
         return send(res, error.status ?? ERROR_STATUS.get(error.code) ?? 400,
