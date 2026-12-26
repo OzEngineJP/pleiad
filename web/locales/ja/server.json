@@ -1119,9 +1119,7 @@
       "metadataListFailed": "MCP の一覧（{{kind}}）を取得できませんでした",
       "invalidToken": "プラグインのトークンが不正です",
       "tooManyServers": "MCP は1セッション32件までです。探索対象を絞ってください",
-      "aborted": "中断しました",
-      "mcpReaped": "mcp: {{name}}（pid {{pid}}）を回収しました — 親はもういません",
-      "mcpFolded": "mcp: {{name}}（pid {{pid}}）を畳みました — 作業場所を消すため"
+      "aborted": "中断しました"
     },
     "mcp": {
       "plainValue": "{{label}} は改行を含まない 8 KiB 以内の文字列で指定してください",

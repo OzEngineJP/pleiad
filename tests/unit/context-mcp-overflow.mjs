@@ -370,17 +370,13 @@ export default async function (t) {
 
     // 4-c. standby（遅延起動）の外部 MCP も mcp_call 経由で起動して実行できる
     const snapshots = new Map();
-    const ledger = {
+    const lazyBridge = createContextBridge({
+      warmIdleMs: 1,
       snapshots: {
         get: (k) => snapshots.get(k),
         put: (k, _serverId, v) => snapshots.set(k, v),
         delete: (k) => snapshots.delete(k),
-        prune: () => {},
       },
-    };
-    const lazyBridge = createContextBridge({
-      warmIdleMs: 1,
-      ledger,
       directToolBudget: { maxBytes: 500, maxTools: 1, maxSingleBytes: 400 },
     });
     // 1 回目の open でスナップショットを学習し、warmIdleMs 後にアイドル切断させる

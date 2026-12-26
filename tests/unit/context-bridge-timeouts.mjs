@@ -10,8 +10,7 @@ const IDLE_MS = 150;
 const tool = { name: 'slow', inputSchema: { type: 'object', properties: {} } };
 const init = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const memStore = () => { const m = new Map(); return { get: k => m.get(k), put: (k, id, s) => m.set(k, s), delete: k => m.delete(k), prune: () => 0 }; };
-const noProcs = { record: () => null, close: () => {} };
+const memStore = () => { const m = new Map(); return { get: k => m.get(k), put: (k, id, s) => m.set(k, s), delete: k => m.delete(k) }; };
 
 export default async function (t) {
   let slowInit = false;
@@ -21,7 +20,7 @@ export default async function (t) {
     if (m.method === 'tools/call') { await sleep(IDLE_MS * 3); return { content: [{ type: 'text', text: 'SLOW_OK' }] }; }
     return {};
   });
-  const bridge = createContextBridge({ warmIdleMs: 60, bodyIdleMs: IDLE_MS, ledger: { snapshots: memStore(), processes: noProcs } });
+  const bridge = createContextBridge({ warmIdleMs: 60, bodyIdleMs: IDLE_MS, snapshots: memStore() });
   const host = http.createServer(bridge.handle);
   const ports = [];
   try {

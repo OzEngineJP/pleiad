@@ -138,7 +138,7 @@ import { DOC_AGENT_IDS } from './backends/context-capabilities.mjs';
 import { createContextBridge, CONTEXT_MCP_PATH, connectServer } from './context-bridge.mjs';
 import { createBootGate } from './boot-gate.mjs';
 import { isContextGenericCall } from './context-mcp-tools.mjs';
-import { createMcpLedger } from './mcp-ledger.mjs';
+import { createMcpToolCache } from './mcp-tool-cache.mjs';
 import { noteMcpContact, watchMcpContacts } from './mcp-contact.mjs';
 import { createContextSession } from './context-session.mjs';
 import { createSecretStore, defaultCipher } from './secret-store.mjs';
@@ -1327,12 +1327,9 @@ const plusBoot = (async () => {
   if (plusInitial?.signedIn) apiKeys.plusSignedIn().catch(() => {});
   void reviewPlusLogin?.ensure();
 })().catch(e => console.error('  plus: 起動の読み込みに失敗:', String(e?.code ?? e?.message ?? e)));
-// 外部 MCP の台帳と一覧の写し（pleiad.db の行。遅延起動・孤児の掃除。core/mcp-ledger.mjs）
-const mcpLedger = createMcpLedger({ dataDir: store.dataDir, log: line => console.log(`  ${line}`) });
-const contextBridge = createContextBridge({ plyMcp, oauth: mcpOAuth, ledger: mcpLedger, dataDir: store.dataDir, appVersion: APP_VERSION,
+// snapshots は外部 MCP のツール一覧の写し（pleiad.db の行。遅延起動。core/mcp-tool-cache.mjs）
+const contextBridge = createContextBridge({ plyMcp, oauth: mcpOAuth, snapshots: createMcpToolCache({ dataDir: store.dataDir }), dataDir: store.dataDir, appVersion: APP_VERSION,
   log: line => console.log(`  ${line}`) });
-// 前のサーバーが残した外部 MCP の孤児を木ごと片付ける（記録はログと台帳だけ。画面には出さない）
-try { await mcpLedger.sweep(); } catch (e) { console.error('  MCP の孤児の掃除に失敗:', String(e?.message ?? e)); }
 // リモートの接続口（docs/specs/remote-relay.md）。既定は無効で、有効にするまで中継へはつながない。
 // 端末からのストリームはこのサーバー自身（localOrigin）へ組み立て直し、UI トークンは接続口が差し込む
 // 端末の AI 用の口 /agent（docs/specs/remote-relay.md）。委譲の本体は remoteAgentInvoke（下の「端末の AI からの委譲」）
@@ -5488,10 +5485,9 @@ const worktreeHost = createWorktreeHost({
   turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()],
   activeTasks: () => agentTasks?.worktreeUsers() ?? [], getTask: id => agentTasks?.get(id), background: () => runtime.background,
   emit: event => emitGlobal(event), reason: (key, params) => savedReason(key, params),
-  // worktree を消す直前に、その中を cwd に持つプロセスを畳む（Issue #142。外部 MCP の接続と台帳・保持役の子・Pleiad が起こした子と子孫）
+  // worktree を消す直前に、その中を cwd に持つプロセスを畳む（Issue #142。外部 MCP の接続・保持役の子・Pleiad が起こした子と子孫）
   unhold: async entry => {
     await contextBridge.closeUnder(entry.path);
-    await mcpLedger.sweepCwd(entry.path);
     await killUnder(entry.path).catch(() => {});
     await killHeldUnder(entry.path, { dataDir: store.dataDir, inside: insideDir }).catch(() => {});
   },
