@@ -7,6 +7,7 @@ import { RemoteSettings } from '../../web/ui/frame/settings/RemoteSettings';
 import { mountRemoteApproval } from '../../web/ui/frame/settings/RemoteApproval';
 import { parsePairingPayload } from '../../core/remote/pairing.mjs';
 import { qrPath } from '../../web/remote-state.mjs';
+import ja from '../../web/locales/ja/ui.json';
 import vectors from '../remote/vectors.json';
 
 vi.mock('../../web/i18n.mjs', () => ({
@@ -60,9 +61,14 @@ test('removing a lost PC confirms its chat and thread count and keeps rows if Pl
     otherRows: () => ({ countHost: () => 12, forgetHost }),
   } as unknown as Parameters<typeof createRemoteSettings>[0]);
   source.setHostScreen(true);
-  render(<RemoteSettings source={source} t={t} />);
+  render(<RemoteSettings source={source} t={(key, values) => {
+    if (key === 'settings.remote.hosts.detachTitle') return ja.settings.remote.hosts.detachTitle.replace('{{host}}', String(values?.host));
+    if (key === 'settings.remote.hosts.detachBody') return ja.settings.remote.hosts.detachBody.replace('{{host}}', String(values?.host)).replace('{{count}}', String(values?.count));
+    return t(key);
+  }} />);
   fireEvent.click(await screen.findByLabelText('settings.remote.hosts.detachTitle Notebook'));
-  expect(screen.getByText('settings.remote.hosts.detachBody Notebook 12')).toBeDefined();
+  expect(screen.getByText('Notebook を外す')).toBeDefined();
+  expect(screen.getByText('Notebook で始めたチャットとスレッド 12 件も、一覧から消えます。')).toBeDefined();
   expect(remove).not.toHaveBeenCalled();
   const confirm = () => fireEvent.click(within(screen.getByRole('dialog')).getByText('settings.remote.relays.detach'));
   confirm();

@@ -13,7 +13,7 @@ import { Checkbox } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import { Input } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
-import { SettingRow } from '../../patterns/SettingRow';
+import { formatJaSpacing, SettingRow } from '../../patterns/SettingRow';
 import { DeviceIcon } from './DeviceIcon';
 import type { Translate } from '../types';
 import { isPersonalKind } from '../../../workspace-key.mjs';
@@ -281,8 +281,8 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     {deviceFor && <AddDevice source={source} state={state} t={t} which={deviceFor} onClose={() => setDeviceFor(null)} />}
     {removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
     {state.pendingRemoval && <ConfirmDialog danger
-      title={t('settings.remote.hosts.detachTitle', { host: state.pendingRemoval.name })}
-      message={t('settings.remote.hosts.detachBody', { host: state.pendingRemoval.name, count: state.pendingRemoval.count })}
+      title={formatJaSpacing(t('settings.remote.hosts.detachTitle', { host: state.pendingRemoval.name }))}
+      message={formatJaSpacing(t('settings.remote.hosts.detachBody', { host: state.pendingRemoval.name, count: state.pendingRemoval.count }))}
       confirmLabel={t('settings.remote.relays.detach')} confirmDisabled={busy} error={message || undefined}
       onConfirm={() => void source.confirmRemoveHost()} onClose={() => source.cancelRemoveHost()} />}
     {state.pendingShare && <ConfirmDialog
