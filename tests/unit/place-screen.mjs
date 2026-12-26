@@ -9,7 +9,7 @@ import path from 'node:path';
 import { change, SAMPLES } from '../../relay/items/conformance.mjs';
 import { CLOSED, ERRORS, parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
-import { storedDirectory, storedHeadingActions, storedOperation } from '../../web/items/screen.mjs';
+import { storedDirectory, storedHeadingActions, hostUnreadable, storedOperation, storedRead } from '../../web/items/screen.mjs';
 import { channelSettingsArgs } from '../../web/channels/channel-settings-model.mjs';
 import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/ui/data/screen-items.mjs';
 
@@ -217,6 +217,15 @@ export default async function (t) {
       members: room.members, cwd: '', notify: room.notify !== false });
     t.ok('PC に固有の設定は正本へ送らない', invoke('channels.update', { ...args, cwd: '/local' }) === null);
     t.ok('接続中はホストで保存する', storedOperation(items, () => [{ id: 'pc', state: 'ready' }], 'pc', 'channels.update', args) === null);
+    const state = value => () => [{ id: 'pc', state: value }];
+    t.ok('読めないのは、止まっている・つなぎ始めのホスト（止まったクラウドは起こさずに読める）',
+      ['offline', 'connecting'].every(s => hostUnreadable(state(s), 'pc')) && ['ready', 'cloud-stopped'].every(s => !hostUnreadable(state(s), 'pc')));
+    const held = await storedRead(items, hosts, 'pc', 'channels.get', { channelId: room.id });
+    t.ok('全台停止中は、チャンネルの定義と bot の一覧を保存先から読む', held.name === '相談' && held.unread === 0
+      && (await storedRead(items, hosts, 'pc', 'bots.list')).bots[0].name === '助手');
+    t.ok('投稿は保存先に無いので答えない（戻った直後のホストの読みを 0 件にしない）',
+      storedRead(items, hosts, 'pc', 'channels.read', { channelId: room.id }) === null);
+    t.ok('つながっているホストには聞く', storedRead(items, state('ready'), 'pc', 'channels.get', { channelId: room.id }) === null);
     t.ok('チャンネルと bot の名前を変えられる', (await invoke('channels.update', args)).name === '雑談部屋'
       && (await invoke('bots.update', { botId: 'b1', name: '番頭' })).name === '番頭'
       && names(items, 'channel') === '雑談部屋' && names(items, 'bot') === '番頭');

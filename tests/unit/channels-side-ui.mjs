@@ -980,6 +980,55 @@ export default async function (t) {
     } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
   });
 
+  // 自分のホストが無い画面で PC が全部止まっている: チャンネルは保存先の定義で開き、PC が戻ったら読み直す
+  await withPage(async ui => {
+    const PC = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
+    setOwnHostSource(() => '', () => true);
+    let pcState = 'offline';
+    const asked = [];
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const channel = { id: 'first', name: 'first', kind: 'channel', members: [] };
+    const items = {
+      current: () => items, list: kind => (kind === 'channel' ? [channel] : []), pending: () => null, localOnly: () => false,
+      workspaceId: () => null, withHeadings: rows => rows, onChange: () => () => {}, sync: async () => {}, accountChanged() {}, close() {},
+    };
+    const invokeOn = async (at, op) => {
+      asked.push(`${op}@${at}`);
+      if (at !== PC || pcState !== 'ready') throw new Error('未接続');
+      if (op === 'channels.get') return { ...channel, unread: 0, mentions: 0, unreadThreads: 0 };
+      if (op === 'channels.read') return { posts: [{ id: 'p1', channelId: 'first', at: 1, text: 'from the PC', author: { kind: 'human' } }], summaries: {}, threads: [] };
+      if (op === 'channels.list') return { channels: [channel], next: null };
+      if (op === 'bots.list') return { bots: [], next: null };
+      return { routines: [], next: null };
+    };
+    const channels = setupChannels({
+      ...ui, items, invoke: (op, args) => invokeOn(null, op, args), invokeOn,
+      botEnablement: { check: async () => 'enabled', request: async () => 'enabled' },
+      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'offline' }],
+      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'cloud-stopped'),
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      loadModes: async () => ({}), loadSkills: async () => [], renderAssistantMarkdown: text => text,
+    }, { legacyEvents: false });
+    const settle = async () => { await new Promise(resolve => setTimeout(resolve, 400)); };
+    try {
+      await channels.show({ kind: 'channel', id: 'first' });
+      await settle();
+      const feed = document.querySelector('#chFeed');
+      t.ok('PC が全部止まっていても、チャンネルは保存先の定義で開き、投稿の流れを読みに行かず、止まった PC にも聞かない',
+        !feed.hidden && !document.querySelector('#chDeck .ch-failed') && document.querySelector('#channelsView').textContent.includes('first')
+        && !asked.some(x => x.startsWith('channels.read@') || x.endsWith(`@${PC}`)), JSON.stringify({ asked, text: document.querySelector('#chDeck').textContent.slice(0, 200) }));
+      pcState = 'ready';
+      channels.hostsChanged();
+      channels.hostReady(PC);
+      await settle();
+      t.ok('PC が戻ったら、開いたままの流れをその PC から読み直す', feed.textContent.includes('from the PC'), feed.textContent.slice(0, 200));
+    } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
+  });
+
   // 止まったまま読み込んだチャンネルの住所は、接続できなかった時の始め方でも開く（チャットに置き換えない）
   await withPage(async () => {
     const { createUiStore } = await import('../../web/generated/store.mjs');

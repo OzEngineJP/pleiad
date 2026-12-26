@@ -1,7 +1,7 @@
 // 画面の読み元（web/ui/data/screen-items.mjs）と、ホストの答え・ホストの操作の重ね方。DOM にも Node にも触らない。
 // 保存先を使う時、顔ぶれと定義は保存先の物、未読・最後の投稿・行き先のホストはホストの答えの物。使わない時は、どれも渡した物のまま。
 import { HOST_READY } from '../host-connection.mjs';
-import { ownHostIdOrNull } from '../host-ref.mjs';
+import { hasNoOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 const NO_COUNTS = { unread: 0, mentions: 0, unreadThreads: 0 };
 // 保存先に無ければ「無い」の欄。ホストの行に残っている値は使わない
@@ -61,6 +61,34 @@ export function unreachable(hosts, hostId) {
 }
 
 /**
+ * そのホストから今は読めないか（止まっている・切れている・つなぎ始め）。止まっているクラウドは起こさずに読める（web/stopped-cloud-read.mjs）。
+ * 自分のホストが無い画面の宛先なし（null）は、読む相手がいない
+ */
+export function hostUnreadable(hosts, hostId) {
+  const at = hostId ?? ownHostIdOrNull();
+  if (!at) return hasNoOwnHost();
+  const state = hosts().find(h => h.id === at)?.state;
+  return Boolean(state) && state !== HOST_READY && state !== 'cloud-stopped';
+}
+
+const botResult = def => ({ ...def.run, folders: [], ...def });
+
+/**
+ * ホストから読めない時に、保存先の定義で答える読み。投稿の本文はホストにだけあるので、流れの読みは答えない
+ * （流れは呼ぶ側が空にして、スレッドは web/channels/feed-others.mjs が行から並べる）。違えば null
+ */
+export function storedRead(items, hosts, hostId, op, args = {}) {
+  if (!items?.current() || !hostUnreadable(hosts, hostId)) return null;
+  if (op === 'bots.list') {
+    const bots = items.list('bot');
+    return bots ? Promise.resolve({ bots: bots.map(botResult) }) : null;
+  }
+  if (op !== 'channels.get') return null;
+  const row = items.list('channel')?.find(x => x.id === args.channelId);
+  return row ? Promise.resolve({ ...NO_COUNTS, ...row }) : null;
+}
+
+/**
  * ホストに届かない時の、チャンネル・bot の書き換え。保存先へ直接書けるなら書いて、書いた後の定義を返す約束を返す。
  * 違えば null（今までどおりホストに頼む）
  */
@@ -71,7 +99,7 @@ export function storedOperation(items, hosts, hostId, op, args = {}) {
   if (!kind || !items?.current() || !items.workspaceId?.() && !unreachable(hosts, hostId)) return null;
   const row = items.list(kind).find(x => x.id === args[readBot ? 'botId' : write.key]);
   if (!row) return null;
-  const result = value => kind === 'bot' ? { ...value.run, folders: [], ...value } : value;
+  const result = value => kind === 'bot' ? botResult(value) : value;
   if (readBot) return Promise.resolve(result(row));
   const { [write.key]: id, ...patch } = args;
   // 作業フォルダーは PC ごとの設定。設定画面は変更していない時もこの欄を送る。
