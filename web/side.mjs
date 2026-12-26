@@ -2467,7 +2467,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }
     },
     get face() { return face; },
-    channelHeight() { return face === 'channels' && !searchBox.value.trim() && isVisible() ? root.clientHeight : 0; },
+    // ワークスペースの切り替え中は、一覧を帯の下に隠していて高さが 0 になる。すぐ出すので、窓の高さの分を読む
+    channelHeight() { return face === 'channels' && !searchBox.value.trim() && isVisible() ? root.clientHeight || globalThis.innerHeight : 0; },
     onMoreChannels(fn) { moreChannels = fn; return () => { moreChannels = null; }; },
     remoteActivityChanged(hostId) {
       if (!last.activityForHost || !hostPass(hostId) || skeletal || !painted) return;
