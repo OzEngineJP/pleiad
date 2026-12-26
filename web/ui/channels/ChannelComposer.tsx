@@ -203,6 +203,7 @@ export type ThreadComposerOptions = {
     onChildHost?: (hostId: string, allowed: boolean) => void;
     /** 始めるホストを選んだ（place.hostOnly の欄） */
     onHost?: (hostId: string) => void;
+    chosenHost?: () => string | null;
     onOpen?: () => void;
   };
   /** 送れない理由（始めるホストが止まっている）。書くことはできる */
@@ -406,7 +407,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     saveTimer = null;
     if (!draftKey) return;
     const snap = edit.snapshot() ?? pendingEdit;
-    const d = { text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
+    const chosenHost = placeHandlers?.chosenHost?.();
+    const d = { ...(chosenHost ? { chosenHost } : {}), text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
     if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
     saveServerDraft();
@@ -502,10 +504,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const mountResendBand = ((note: HTMLElement, row: HTMLElement, actions: WakeActions) =>
     (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
+  const expired = () => connection?.store.getState().connectionNotice.id === 'placeExpired';
   const edit = c.useEdit({
     mountBand: mountResendBand,
     kind: 'reply', texts: { running: t('channels:thread.resend.running'), editorLabel: labels ? t(labels.input) : undefined }, announce: (text: string) => announce(text),
     host: {
+      blocked: expired,
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
       write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
       send: (ctx: Loose) => editHost.send(ctx), branch: (ctx: Loose) => editHost.branch(ctx),
@@ -558,12 +562,17 @@ export function createThreadComposer(createRoot: MountRoot, {
     input.focus();
     saveDraft();
   };
+  const scheduleRequest = (entry: Loose, op: string) => host.invokeOn
+    ? host.invokeOn(entry.hostId, op, { id: entry.id })
+    : host.invoke(op, { id: entry.id });
   const scheduleActions = {
-    now: async (entry: Loose) => { await host.invoke('sessions.sendScheduledNow', { id: entry.id }); },
-    cancel: async (entry: Loose) => { await host.invoke('sessions.cancelSchedule', { id: entry.id }); },
+    now: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.sendScheduledNow'); },
+    cancel: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.cancelSchedule'); },
     edit: async (entry: Loose) => {
-      const taken = await host.invoke('sessions.cancelSchedule', { id: entry.id });
+      const taken = await scheduleRequest(entry, 'sessions.cancelSchedule');
       const text = taken?.entry?.args?.prompt ?? entry.args?.prompt ?? '';
+      const id = entry.hostId ?? ownHostIdOrNull();
+      if (id) placeHandlers?.onHost?.(id);
       restoreOutboxText(text);
     },
   };
@@ -581,7 +590,6 @@ export function createThreadComposer(createRoot: MountRoot, {
   els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });
   els.fileIn.onchange = () => { att.attachFiles([...els.fileIn.files]); els.fileIn.value = ''; };
 
-  const expired = () => connection?.store.getState().connectionNotice.id === 'placeExpired';
   const sendTitle = els.send.title;
   function syncSend() {
     const reason = blocked();
@@ -656,7 +664,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];
     const text = commentMessage(body.text, notes, agentLang, null, inks);
-    const post = { ...body, text };
+    const post: Loose = { ...body, text };
     const clientId = clientIdOf(owner, post, at);
     sending.add(owner);
     failures.delete(owner);
@@ -674,8 +682,11 @@ export function createThreadComposer(createRoot: MountRoot, {
       }
       if ((draftKey ?? '') !== owner) return;
       if (target !== postHost()) { dismissWake(); return; }
+      const cancelled = () => (draftKey ?? '') !== owner || target !== postHost();
+      const ready = post.attachments.length ? await att.forHost(post, target, cancelled) : post;
+      if (!ready || cancelled()) return;
       taken = takeSent(version);
-      await onSend({ ...post, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
+      await onSend({ ...ready, target, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
       if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
@@ -875,7 +886,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncSend();
   }
   const unsubscribe = connection?.store.subscribe((next, prev) => {
-    if (next.connectionNotice.id !== prev.connectionNotice.id) syncSend();
+    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); }
   });
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);

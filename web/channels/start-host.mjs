@@ -24,6 +24,28 @@ export function unshared(host, hostId) {
   return shared ? null : t('session.menu.carryUnshared');
 }
 
+/** 流れの予定は全ホスト分、返信はそのスレッドのホストの分だけ。 */
+export function channelSchedules(host, channelId, threadId = null) {
+  const rows = [];
+  const add = (hostId, entries, reason = null) => {
+    if (threadId && hostId !== (host.viewHostId?.() ?? null)) return;
+    for (const entry of entries) {
+      if (entry.kind === 'post' && entry.channelId === channelId && (entry.threadId ?? null) === threadId)
+        rows.push({ ...entry, hostId, reason });
+    }
+  };
+  add(null, host.schedules?.() ?? []);
+  const plans = host.hostActivity?.postSchedules;
+  if (plans?.size) {
+    for (const row of withStopped(host, channelHosts(host, 'place'))) {
+      const plan = plans.get(row.id);
+      if (!plan || !isOtherHost(row.id)) continue;
+      add(row.id, plan.posts, plan.offline ? t('ui:chat.sys.hostOffline', { host: row.name }) : blockedBy(row));
+    }
+  }
+  return rows.sort((a, b) => a.at - b.at);
+}
+
 /** そのホストのスレッドへ送れない理由（自分のホスト・一覧に無いホストは null） */
 export function hostBlocked(host, hostId) {
   const removed = unshared(host, hostId);

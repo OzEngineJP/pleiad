@@ -45,7 +45,7 @@ import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } f
 import { hostOrOwn, hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
-import { startHostOf, startTarget } from './start-host.mjs';
+import { channelSchedules, startHostOf, startTarget } from './start-host.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 
 
@@ -89,7 +89,7 @@ export function createFeed(services) {
   jump.type = 'button';
   showJump(false);
   // ---- 投稿を始めるホスト。入力欄の道具（添付・スキル・起こす前の確かめ）も、このホストへ向ける
-  let chosenHost = null;   // 人が選んだホスト。チャンネルを替えると外れる
+  let chosenHost = null;   // 人が選んだホスト。書きかけと一緒に戻す
   const infoOn = new Map();   // ほかのホスト → そのホストでの bot とチャンネルの作業フォルダー（どちらもホストごとに違う）
   const startAt = hostAt(services, () => startTarget(start(), S.hostId));
   const startPlaces = createWorkPlaces({ host: startAt, onReady: () => composer.refresh() });
@@ -106,15 +106,16 @@ export function createFeed(services) {
   /** そのホストでの bot（読めるまで空）と、チャンネルの作業フォルダー */
   function infoAt(hostId) {
     if (hostId === S.hostId) return { bots: S.bots, cwd: S.channel.cwd ?? null };
-    const key = `${hostId}:${S.id}`;
-    if (!infoOn.has(key)) {
-      infoOn.set(key, { bots: new Map(), cwd: null });
+    if (!infoOn.has(hostId)) {
+      const pending = { bots: new Map(), cwd: null };
+      infoOn.set(hostId, pending);
       Promise.all([host.invokeOn(hostId, 'bots.list'), host.invokeOn(hostId, 'channels.get', { channelId: S.id })]).then(([got, channel]) => {
-        infoOn.set(key, { bots: new Map((got?.bots ?? []).map((b) => [b.id, b])), cwd: channel?.cwd ?? null });
+        if (infoOn.get(hostId) !== pending) return;
+        infoOn.set(hostId, { bots: new Map((got?.bots ?? []).map((b) => [b.id, b])), cwd: channel?.cwd ?? null });
         composer.refresh();
-      }, () => infoOn.delete(key));
+      }, () => { if (infoOn.get(hostId) === pending) infoOn.delete(hostId); });
     }
-    return infoOn.get(key);
+    return infoOn.get(hostId);
   }
   function startPlace() {
     const at = start();
@@ -137,7 +138,7 @@ export function createFeed(services) {
   // 流れの違い: 会話を持たないので `!` と /compact は無い。予約送信（▾）と ↑ の呼び出しはスレッドと同じに使える
   const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host: startAt,
-    place: { onHost: (hostId) => { chosenHost = hostId; composer.refresh(); } },
+    place: { chosenHost: () => chosenHost, onHost: (hostId) => { chosenHost = hostId; composer.saveDraft(); composer.refresh(); } },
     placeState: () => startPlace(),
     blocked: () => start()?.blocked ?? null,
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
@@ -160,7 +161,7 @@ export function createFeed(services) {
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
     // 流れへの投稿の予定（threadId が null の行。channels.schedulePost）。入力欄の上の「送信予定」に並ぶ
-    schedules: () => (startAt.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.id && (r.threadId ?? null) === null).sort((a, b) => a.at - b.at),
+    schedules: () => channelSchedules(host, S.id),
     // ↑ で呼び出す、自分が流れに送った投稿（新しい順）
     recall: () => shownPosts().filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
     // 「編集」（その場で直す）。流れには送り直し・分岐が無いので、帯は［保存］だけ（tail.save）
@@ -648,10 +649,10 @@ export function createFeed(services) {
   function clearSendingRows() { for (const stop of [...sendingRows]) stop(); }
 
   // ---------------------------------------------------------------- 操作
-  async function post({ text, attachments, confirmedWake, clientId, at }) {
+  async function post({ text, attachments, confirmedWake, clientId, at, target }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id;
-    const startId = startTarget(start(), S.hostId);
+    const startId = target ? (isOtherHost(target) ? target : null) : startTarget(start(), S.hostId);
     const send = (op, args) => (startId === S.hostId ? host.invoke(op, args) : host.invokeOn(startId, op, args));
     // 日時を指定した投稿は予定として置く（時刻が来たら人の投稿として流れに載る。channels.schedulePost の threadId 無し）
     if (at) {
@@ -1069,6 +1070,7 @@ export function createFeed(services) {
   }
   /** カードの ⋮: 流れの根の投稿の ⋯ と同じスレッドの項目 */
   function cardMenu(threadId, button) {
+    if (others.offline(threadId)) return menuUnder(button, awayItems(others.get(threadId)));
     const items = threadItemsOf({ id: threadId, threadId: null });
     if (!items) return;
     menuUnder(button, [...items.head, { sep: true }, ...items.tail]);
@@ -1664,13 +1666,15 @@ export function createFeed(services) {
       S.viewThread = view.threadId ?? null;
       if (!S.viewThread) calls?.placeStrip(top);
       viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
-      composer.setDraftKey(feedDraftKey(view.id, S.hostId));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
+      const key = feedDraftKey(view.id, S.hostId);
+      composer.setDraftKey(key);   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;
       if (!same) {
         clearSendingRows();   // 前のチャンネルへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
         closeCompose({ refocus: false });
-        chosenHost = null;
+        infoOn.clear();
+        chosenHost = draftStore().get(key)?.chosenHost ?? null;
         pendingThreads = [];
         S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; S.boardRowsRead = false; otherRead.clear(); clearMarks(); paintHead();
       }
@@ -1688,6 +1692,7 @@ export function createFeed(services) {
     },
     onEvent(ev) {
       const from = isOtherHost(ev?.hostId) ? ev.hostId : null;
+      if ((ev?.type === 'channelsChanged' || ev?.type === 'botsChanged') && infoOn.delete(from)) composer.refresh();
       if (from === S.hostId) events[ev?.type]?.(ev);
       else if (ev?.channelId && isHere(ev.channelId)) others.touched(from);
     },

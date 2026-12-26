@@ -1,8 +1,11 @@
+import { createStore } from 'zustand/vanilla';
+import { createHostActivity } from '../../web/host-activity.mjs';
+import { renderOutbox } from '../../web/generated/react.mjs';
 import { withPage } from '../lib/channels-page.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { ownHostIdOrNull } from '../../web/host-ref.mjs';
 import { createFeedOthers } from '../../web/channels/feed-others.mjs';
-import { startHostOf } from '../../web/channels/start-host.mjs';
+import { channelSchedules, startHostOf } from '../../web/channels/start-host.mjs';
 
 export const name = 'feed-others';
 export const title = 'チャンネルの流れに、ホストの違うスレッドが日時の順に並ぶ。止まっているホストの分は題・返信の数・日時だけになり、操作は投稿のあるホストへ届く';
@@ -17,10 +20,12 @@ async function paging(t) {
   // Mac は 2 件ずつ読む。読み元（この PC）は全部読めている
   const stored = [10, 20, 30, 40, 50].map((at) => human(`m${at}`, at));
   const reads = [];
+  let fail = true;
   const others = createFeedOthers({
     rows: () => [{ hostId: MAC, offline: false, rows: stored.map((p) => row(p.id, p.at)) }],
     invokeOn: async (hostId, op, args) => {
       reads.push({ hostId, op, ...args });
+      if (fail) { fail = false; throw new Error('temporary'); }
       const end = args.before ? stored.findIndex((p) => p.id === args.before) : stored.length;
       const posts = stored.slice(Math.max(0, end - 2), end);
       return { posts, nextBefore: end > 2 ? posts[0].id : null };
@@ -32,6 +37,8 @@ async function paging(t) {
   others.open('c1', null);
   t.ok('文を読む前は、行だけの投稿が日時の順に並ぶ', ids() === 'm10 w15 m20 m30 m40 w45 m50', ids());
   await others.read();
+  await others.read();
+  t.ok('行が変わらなくても読み直せる', reads.length === 2 && !others.get('m50')?.away);
   t.ok('続きのあるホストの、読めている所より前は出さない（後から間に割り込まない）', ids() === 'm40 w45 m50' && others.more(), ids());
   await others.readBefore(others.floor());
   t.ok('続きを読むと、読めた所まで並ぶ', ids() === 'm20 m30 m40 w45 m50', ids());
@@ -47,6 +54,24 @@ async function paging(t) {
 
 async function screen(t) {
   await withPage(async (ui) => {
+    const previousInput = globalThis.HTMLInputElement;
+    globalThis.HTMLInputElement = window.HTMLInputElement;
+    const menu = ui.createMenuPresentation();
+    const selected = [];
+    menu.open(10, 10, [{ label: '別のホストで新しいチャット', picker: () => ({
+      hosts: ['A', 'B', 'C'].map(id => ({ id, name: id, available: id !== 'A' })),
+      onSelectMain: id => selected.push(id),
+    }) }]);
+    document.querySelector('.pop.menu [role="menuitem"]').click();
+    await wait(0);
+    const choices = document.querySelectorAll('.host-picker-option input');
+    t.ok('最初に使えるホストへフォーカス', document.activeElement === choices[1]);
+    const press = (node, key) => node.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    t.ok('矢印の既定の選択を止め、フォーカスだけ移す', !press(choices[1], 'ArrowDown') && document.activeElement === choices[2] && !selected.length);
+    press(choices[2], 'Enter');
+    t.ok('Enter で一度だけ実行', selected.join() === 'C');
+    menu.close();
+    globalThis.HTMLInputElement = previousInput;
     const calls = [], opened = [], menus = [];
     let macState = 'offline', offline = true, rows = [row('M', 150)], names = true;
     const pages = {
@@ -55,16 +80,32 @@ async function screen(t) {
     };
     const invokeOn = async (hostId, op, args) => {
       calls.push({ hostId, op, args });
-      if (op === 'channels.get') return { id: 'c1', kind: 'channel', name: 'daily', members: ['owl'] };
+      if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: 'daily', cwd, threadStatuses: [], members: ['owl'] };
       if (op === 'bots.list') return { bots: [{ id: 'owl', name: 'Owl', backend: 'claude' }] };
       if (op === 'channels.read') return structuredClone(pages[hostId ?? 'own']);
       return {};
     };
+    const store = createStore(() => ({ connectionNotice: { kind: 'hidden' } }));
+    let composer, placeState, edits = 0;
+    let cwd = '/first';
+    const uploads = [];
+    const hostActivity = createHostActivity();
+    const plan = { kind: 'post', channelId: 'c1', id: 'remote', at: Date.now() + 600000, args: { prompt: '予約の投稿' } };
     const host = {
+      hostActivity, renderOutbox, schedules: () => [],
+      requestAttachment: async (op, args) => {
+        if (op === 'attachStart') { uploads.push(args.hostId); return { uploadId: uploads.length }; }
+        return { path: '/files/' + args.uploadId, kind: 'file' };
+      },
       state: { sessions: [], backends: [] },
       watchSession: async () => ({}), loadModes: async () => ({}), loadSkills: async () => [],
       createChannelPosts: ui.createChannelPosts, createComposerNotices: ui.createComposerNotices,
-      renderAssistantMarkdown: text => text, createTocRowsPresentation: ui.createTocRowsPresentation, createThreadComposer: ui.createThreadComposer,
+      renderAssistantMarkdown: text => text, createTocRowsPresentation: ui.createTocRowsPresentation, createThreadComposer: opts => {
+        placeState = opts.placeState;
+        return composer = ui.createThreadComposer({
+          ...opts, connection: { store }, edit: { ...opts.edit, send: async () => { edits++; return false; } },
+        });
+      },
       invoke: (op, args) => invokeOn(null, op, args), invokeOn,
       side: { rowHost: (hostId) => (names ? hostId === MAC ? 'MacBook Pro' : 'Windows PC' : null) },
       otherRows: () => ({ channel: () => [{ hostId: MAC, offline, rows }], offline: (id) => id === MAC && offline }),
@@ -77,6 +118,14 @@ async function screen(t) {
     document.body.classList.add('channels');
     await feed.show({ kind: 'channel', id: 'c1' });
     await wait(0);
+    composer.edit.begin({ id: 'A', time: '10:02', tail: { save: true } }, { text: '修正', attached: [] });
+    store.setState({ connectionNotice: { id: 'placeExpired', kind: 'hidden' } });
+    await composer.edit.send();
+    t.ok('ログイン期限切れの間は編集を保存できない', edits === 0 && composer.edit.active);
+    store.setState({ connectionNotice: { kind: 'hidden' } });
+    await composer.edit.send();
+    t.ok('ログインすると再び保存できる', edits === 1);
+    composer.edit.cancel();
     const nodes = () => [...document.querySelectorAll('#chFeed .post')];
     const node = (id) => document.querySelector(`#chFeed .post[data-post-id="${id}"]`);
     const order = () => nodes().map((n) => n.dataset.postId).join(' ');
@@ -91,6 +140,15 @@ async function screen(t) {
     node('M').querySelector('.thread-summary').click();
     t.ok('開くと、そのホストのスレッドになる', JSON.stringify(opened.at(-1)) === JSON.stringify(['M', MAC]), JSON.stringify(opened));
 
+    localStorage.setItem('pleiad-channel-view', JSON.stringify({ view: 'board' }));
+    feed.forgetChannel();
+    await feed.show({ kind: 'channel', id: 'c1' });
+    await wait(10);
+    document.querySelector('[data-thread="M"] .bd-more').click();
+    t.ok('停止中のカードも開くことと ID のコピーだけ', menus.at(-1).length === 2, String(menus.at(-1).length));
+    localStorage.removeItem('pleiad-channel-view');
+    feed.forgetChannel();
+    await feed.show({ kind: 'channel', id: 'c1' });
     offline = false;
     feed.workChanged();
     await wait(20);
@@ -139,11 +197,58 @@ async function screen(t) {
     macState = 'ready'; offline = false;
     feed.workChanged();
     t.ok('つながっているホストは選べる', await pick(MAC) === false && chip.textContent.includes('MacBook Pro'), chip.textContent);
-    await send('Mac で始める');
+    cwd = '/second';
+    feed.onEvent({ type: 'channelsChanged', hostId: MAC, channel: { id: 'c1', cwd } });
+    await wait(0);
+    t.ok('別ホストの変更後に作業フォルダーを更新', placeState().cwd === cwd, placeState().cwd);
+    const botLoads = () => calls.filter(c => c.hostId === MAC && c.op === 'bots.list').length;
+    const before = botLoads();
+    feed.onEvent({ type: 'botsChanged', hostId: MAC, bot: { id: 'owl' } });
+    await wait(0);
+    t.ok('別ホストの bot 変更を読み直す', botLoads() > before);
+    composer.input.value = '下書き';
+    await feed.show({ kind: 'channel', id: 'c2' });
+    await feed.show({ kind: 'channel', id: 'c1' });
+    t.ok('書きかけと送り先を一緒に復元', composer.input.value === '下書き' && chip.textContent.includes('MacBook Pro'), chip.textContent);
+    await pick(ownHostIdOrNull());
+    const upload = composer.attach.attachFiles([{ name: 'note.txt', size: 0, type: 'text/plain' }]);
+    await pick(MAC);
+    await upload;
+    document.querySelector('#chFeedSend').click();
+    await wait(30);
     const posted = calls.filter((c) => c.op === 'channels.post');
     t.ok('投稿は選んだホストで始まる', posted.length === 1 && posted[0].hostId === MAC, JSON.stringify(posted));
+    t.ok('添付の後でホストを替えたら新しいホストに置き直して本文と添付を送る',
+      uploads[1] === MAC && posted[0]?.args.attachments?.[0].path === '/files/2' && posted[0].args.text.includes('/files/2'), JSON.stringify(posted));
+    await pick(ownHostIdOrNull());
+    composer.input.value = '確認をお願いします';
+    await composer.attach.attachFiles([{ name: 'note.txt', size: 0, type: 'text/plain' }]);
+    composer.attach.restore(JSON.parse(JSON.stringify(composer.attach.items)));
+    await pick(MAC);
+    document.querySelector('#chFeedSend').click();
+    await wait(30);
+    t.ok('元ファイルのない添付は送り直しを案内して投稿を残す', calls.filter(c => c.op === 'channels.post').length === 1
+      && composer.el.textContent.includes('添付し直してください') && composer.attach.items.length === 1);
+    composer.clear();
+    hostActivity.setSchedules(MAC, [plan, { ...plan, id: 'reply', threadId: 'M' }]);
+    await pick(ownHostIdOrNull());
+    const replies = channelSchedules({ ...host, viewHostId: () => MAC }, 'c1', 'M');
+    t.ok('返信の予約はそのスレッドと同じホストだけ', replies.length === 1 && replies[0].hostId === MAC && replies[0].id === 'reply'
+      && !channelSchedules(host, 'c1', 'M').length);
+    feed.schedulesChanged();
+    const planned = () => document.querySelector('#chFeed [data-schedule-id="remote"]');
+    t.ok('別のホストの流れの予約だけを表示', planned() && !document.querySelector('#chFeed [data-schedule-id="reply"]'));
+    for (const [index, op] of [[0, 'sessions.sendScheduledNow'], [2, 'sessions.cancelSchedule'], [1, 'sessions.cancelSchedule']]) {
+      planned()?.querySelectorAll('.acts button')[index].click();
+      await wait(0);
+      t.ok('予約のホストに操作を送る ' + index, calls.some(c => c.hostId === MAC && c.op === op && c.args.id === plan.id));
+    }
+    t.ok('予約の編集で送り先も戻る', chip.textContent.includes('MacBook Pro'));
+    await pick(MAC);
     macState = 'offline'; offline = true;
+    hostActivity.drop(MAC);
     feed.workChanged();
+    t.ok('停止中は予約と理由を残し操作を止める', planned()?.textContent.includes('MacBook Pro') && planned().querySelectorAll('.acts button:disabled').length === 3);
     await send('切れた後');
     t.ok('選んだホストが途中で切れたら、黙って別のホストに替えず、書いた文を残して送らない', calls.filter((c) => c.op === 'channels.post').length === 1
       && document.querySelector('#chFeedSend').disabled && document.querySelector('#chFeedPrompt').textContent.includes('切れた後') && document.querySelector('#chFeedSend').title.includes('MacBook Pro'), document.querySelector('#chFeedSend').title);
@@ -153,6 +258,9 @@ async function screen(t) {
     await feed.show({ kind: 'channel', id: 'c1' });
     t.ok('ホスト名を出さない間は、足元に何も足さない', !document.querySelector('#chFeed .ts-host'));
     macState = 'ready'; offline = false;
+    hostActivity.setSchedules(MAC, [plan]);
+    feed.schedulesChanged();
+    t.ok('再接続で予約の操作を戻す', planned()?.querySelectorAll('.acts button:enabled').length === 3);
     await feed.show({ kind: 'channel', id: 'c1', hostId: MAC });
     await wait(0);
     t.ok('別のホストから読んでも既定の手元を表示する', !chip.hidden && chip.textContent.includes('Windows PC'));
