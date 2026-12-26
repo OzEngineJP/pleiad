@@ -247,10 +247,8 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
   const applied = async (botId) => { await applying.get(botId); return getBot(botId); };
   const remember = () => { for (const bot of store.list()) if (!known.has(bot.id)) known.set(bot.id, bot); };
 
-  /** 正本から消えた bot の、このホストの片付け。途中で失敗したら印（deletionPending）が残り、次の起動でやり直す */
-  async function finishRemoval(botId) {
-    const name = known.get(botId)?.name ?? store.localOf(botId).name ?? '';
-    await store.setLocal(botId, { deletionPending: true, name });
+  /** 消す bot の、このホストの会話と専用の物の片付け。何度呼んでもよい */
+  async function cleanup(botId, name) {
     for (const id of await sessionIdsOf(botId)) {
       const meta = await host.store.get(id);
       await host.store.setSessionData(id, 'deletedBot', { id: botId, name }, { durable: true });
@@ -261,6 +259,13 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
       }
     }
     await host?.cleanupBot?.({ id: botId, name });
+  }
+
+  /** bot が正本から消えた。途中で失敗したら印（deletionPending）が残り、次の起動でやり直す */
+  async function finishRemoval(botId) {
+    const name = known.get(botId)?.name ?? store.localOf(botId).name ?? '';
+    await store.setLocal(botId, { deletionPending: true, name });
+    if (!deleting.has(botId)) await cleanup(botId, name);   // 消したのがこのホストなら、もう済んでいる
     await removeIcon(store.localOf(botId).iconImage);
     await store.setLocal(botId, null);
     known.delete(botId);
@@ -319,9 +324,8 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
 
     async finishRemovals() {
       for (const botId of store.pendingRemovals()) {
-        // 正本に残っていれば、消す前に止まった
-        if (store.get(botId)) await store.setLocal(botId, { deletionPending: false, name: '' });
-        else await finishRemoval(botId).catch((e) => log('could not finish a removal:', String(e?.message ?? e)));
+        // 正本に残っていれば、消す前に止まった。印を残し、もう一度消すのを待つ
+        if (!store.get(botId)) await finishRemoval(botId).catch((e) => log('could not finish a removal:', String(e?.message ?? e)));
       }
     },
 
@@ -681,15 +685,14 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
         await host?.refuseBotRemoval?.(botId);
         for (const id of ids) await host?.refuseBotDelete?.(id);
         await store.setLocal(botId, { deletionPending: true, name: bot.name });
-        try {
-          // bot・DM・チャンネルの参加・ルーティンの停止は 1 回で書く。どれかだけが残ることは無い
-          await store.remove(botId, (mirror) => [
-            ...mirror.list('channel').filter(({ data }) => data.botId === botId || data.members.includes(botId)).map(({ id, data }) => mirror.change('channel', id, {
-              ...data, members: data.members.filter((member) => member !== botId), ...(data.botId === botId ? { archivedAt: data.archivedAt ?? now() } : {}),
-            })),
-            ...mirror.list('routine').filter(({ data }) => data.botId === botId && !data.paused).map(({ id, data }) => mirror.change('routine', id, { ...data, paused: true })),
-          ]);
-        } catch (e) { await store.setLocal(botId, { deletionPending: false, name: '' }); throw e; }
+        await cleanup(botId, bot.name);
+        // bot・DM・チャンネルの参加・ルーティンの停止は 1 回で書く。どれかだけが残ることは無い
+        await store.remove(botId, (mirror) => [
+          ...mirror.list('channel').filter(({ data }) => data.botId === botId || data.members.includes(botId)).map(({ id, data }) => mirror.change('channel', id, {
+            ...data, members: data.members.filter((member) => member !== botId), ...(data.botId === botId ? { archivedAt: data.archivedAt ?? now() } : {}),
+          })),
+          ...mirror.list('routine').filter(({ data }) => data.botId === botId && !data.paused).map(({ id, data }) => mirror.change('routine', id, { ...data, paused: true })),
+        ]);
         await applying.get(botId);
       } finally { deleting.delete(botId); }
     },
