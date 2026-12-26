@@ -306,6 +306,15 @@ export function paintActivity(slot, thread, posts, ctx) {
   return activity.length > 0;
 }
 
+function stateRow(css, mark, text) {
+  const row = el('div', `post-state ${css}`);
+  if (mark) row.append(mark);
+  row.append(el('span', 'post-state-text', text));
+  return row;
+}
+
+const waitingMark = () => el('span', 'post-state-mark', '◆');
+
 function stateLine(post, ctx) {
   const state = post.state;
   if (!state) return null;
@@ -317,23 +326,22 @@ function stateLine(post, ctx) {
   // 止めた返事: 文章が残っていれば止めた記録はスレッドの「■ 中断しました · 時刻」の行が持つ。何も書けずに止めたときだけ、返事の場所に 1 行
   if (state === 'stopped' && post.turn) {
     if (hasText(post)) return null;
-    const row = el('div', 'post-state stopped');
-    row.append(el('span', 'post-state-sq'), el('span', 'post-state-text', t('channels:feed.state.stopped')));
-    return row;
+    return stateRow('stopped', el('span', 'post-state-sq'), t('channels:feed.state.stopped'));
   }
   // ログイン切れで止まった返事: 送り直し中は「考えている」、それ以外は理由に切れた接続先の名前を出す（英語の生の文・終了コードは出さない）
   const loginExpired = loginExpiredOf(post);
   const loginUi = loginExpired && ctx?.loginExpired ? ctx.loginExpired : null;
   if (loginUi && loginUi.phase(post.id) === 'resending') return workingLine(undefined, false);
   const softFailure = state === 'failed' && post.turn && post.failedWithBody;
-  const row = el('div', `post-state ${loginUi ? 'failed fix' : softFailure ? 'failed-body' : state}`);
-  if (state === 'working') row.append(runMark(t('channels:feed.state.working')));
-  else if (state === 'waiting') row.append(el('span', 'post-state-mark', '◆'));
-  else if (state === 'failed' && !softFailure) row.append(el('span', 'post-state-mark', '✕'));
+  let mark;
+  if (state === 'working') mark = runMark(t('channels:feed.state.working'));
+  else if (state === 'waiting') mark = waitingMark();
+  else if (state === 'failed' && !softFailure) mark = el('span', 'post-state-mark', '✕');
   // i18n-dynamic: channels:feed.state.
   const label = t(`channels:feed.state.${softFailure ? 'failedWithBody' : state}`);
   const reason = post.routine?.missed ? t('channels:feed.state.missed') : post.routine?.reason;
-  row.append(el('span', 'post-state-text', reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label));
+  const row = stateRow(loginUi ? 'failed fix' : softFailure ? 'failed-body' : state, mark,
+    reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label);
   // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
   const whyText = loginUi
     ? (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
@@ -508,9 +516,7 @@ export function fillPost(root, post, ctx, keep = null) {
     body.hidden = true;
   } else if (info.kind === 'system' && post.notice?.kind === 'noCandidate') {
     const { botId } = post.notice;
-    const row = el('div', 'post-state waiting fix');
-    row.append(el('span', 'post-state-mark', '◆'), el('span', 'post-state-text', post.text));
-    body.append(row);
+    body.append(stateRow('waiting fix', waitingMark(), post.text));
     if (ctx.bots.has(botId)) body.append(actionRow('post-acts', [
       { cls: 'btn', label: t('channels:bot.hosts.choose'), run: () => openBotRun(ctx.host, botId) },
     ]));

@@ -1,9 +1,11 @@
 // 端末が元のホストから読み、先のホストへ運ぶ。未完の転送はメモリだけに置く。
 // 1 回の要求を小さくし、大きな会話でも画面のほかの通信を塞がない。
 import { z } from 'zod';
+import { inWorkspace } from '../web/workspace-key.mjs';
 import { t } from './i18n.mjs';
 import { newId } from './channels/types.mjs';
 
+const TRANSFER_IDLE_MS = 120_000; // wait: 端末が転送を中断したら、届いた履歴をメモリに残し続けない
 const message = z.object({ role: z.enum(['user', 'assistant']), text: z.string(), at: z.union([z.number(), z.string()]).optional() });
 const history = z.object({
   workspaceId: z.string().nullable(), title: z.string(),
@@ -23,7 +25,7 @@ export function createHostCarry({ readChat, createChat, requireWorkspaceHost, re
   const transfers = new Map();
   function remember(key, entry) {
     clearTimeout(transfers.get(key)?.timer);
-    entry.timer = setTimeout(() => transfers.delete(key), 120_000);
+    entry.timer = setTimeout(() => transfers.delete(key), TRANSFER_IDLE_MS);
     entry.timer.unref();
     transfers.set(key, entry);
     if (transfers.size > 32) {
@@ -95,7 +97,7 @@ async function importThread(ctx, channel, { messages, title, botIds }, requestId
   for (const botId of botIds) {
     if (existing?.sessions?.[botId]) continue;
     const bot = await ctx.bots.get({ botId });
-    if (!bot || (bot.workspaceId ?? null) !== ctx.actorWorkspaceId) throw conflict();
+    if (!bot || !inWorkspace(bot, ctx.actorWorkspaceId)) throw conflict();
     const handoff = {
       messages: messages.map(m => ({ role: m.botId === botId ? 'assistant' : 'user', text: m.text })),
       postCursor: posts.at(-1).id,

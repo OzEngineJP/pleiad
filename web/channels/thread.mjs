@@ -119,14 +119,14 @@ export function createThread(host) {
   const older = el('div', 'ch-older', t('channels:feed.older'));
   older.hidden = true;
   // 投稿の列は Chats と同じ列の入れ物（.col-lane。style.css の「列」）で真ん中に置く（可視化の［広げる］の基準もこの箱）
-  const carried = el('p', 'th-branch-from');
-  carried.hidden = true;
+  const originLine = (text) => el('p', 'th-branch-from', text);
+  const carried = originLine('');
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
   const activity = el('div', 'col-lane');
   const perms = el('div', 'th-perms bg-thread col-lane');   // 承認のカード（Chats の .mw.card をそのまま入れる。--gut は CSS で投稿の本文の位置に合わせる）
-  log.append(older, carried, rootSlot, rdiv, replies, activity, perms);
+  log.append(older, rootSlot, rdiv, replies, activity, perms);
   // 会話の移動（最新へ・地図・目次と検索・Alt+↑↓・End）の部品が重なる、投稿の列の入れ物（Chats の #logFrame と同じ役）
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
@@ -1213,12 +1213,12 @@ export function createThread(host) {
   function paintAll() {
     const first = S.posts[0];
     const uid = first?.carriedBy;
-    carried.hidden = !uid;
     if (uid) {
       const self = getSelfPerson();
       const name = S.personOf?.(uid)?.name || (uid === self.uid && self.name) || t('channels:feed.unknownPerson');
       carried.textContent = t('channels:thread.carriedBy', { name });
-    }
+      if (!carried.parentNode) rootSlot.before(carried);
+    } else carried.remove();
     firstPost.show({ posts: first ? [first] : [] });
     paintReplies();
     older.hidden = !S.nextBefore;
@@ -1247,7 +1247,7 @@ export function createThread(host) {
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
     syncShellRows();
-    carried.hidden = true;
+    carried.remove();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1783,7 +1783,8 @@ export function createThread(host) {
     }
     for (const n of log.querySelectorAll('.th-branch')) n.remove();
     if (rootPost.branchOf) {
-      const line = el('p', 'th-branch th-branch-from', t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      const line = originLine(t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      line.classList.add('th-branch');
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
