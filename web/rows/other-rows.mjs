@@ -1,6 +1,7 @@
 // ほかのホストの会話とスレッドの行。どのホストを、どこから読むかは、ここだけで決める。
 //
-//   個人   今の保存先に届いた行だけ。送信途中・旧版と、未移行のホストは区別できない
+//   個人の PC   今の保存先に届いた行だけ。送信途中・旧版と、未移行の PC は区別できない
+//   個人のクラウド   Plus を最後まで読んでもそのホストの行が無い間だけ直接読む。停止中は起こさずに読む
 //   組織   そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
 //
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
@@ -52,6 +53,14 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
   function stored(at, source) {
     const note = reply => {
       for (const { hostId, online } of reply.hosts ?? []) at.online.set(hostId, online);
+      if (source.plus) {
+        let switched = false;
+        for (const { hostId } of reply.rows ?? []) {
+          at.storedHosts.add(hostId);
+          if (at.links.delete(hostId)) switched = true;
+        }
+        if (switched) update(at);
+      }
       return reply;
     };
     return { ...source,
@@ -61,9 +70,10 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
   }
 
   function sourcesOf(at) {
-    if (!at.workspace) return at.stored;
-    const list = [];
+    if (!at.workspace && !at.plusReady) return at.stored;
+    const list = [...at.stored];
     for (const h of readable()) {
+      if (!at.workspace && (at.storedHosts.has(h.id) || !connectionOf(h.id)?.cloud)) continue;
       const askable = h.askable || h.state === 'cloud-stopped';
       if (!at.links.has(h.id) && !askable) continue;
       const connection = connectionOf(h.id), held = at.links.get(h.id);
@@ -89,13 +99,24 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const at = now = {
       key, workspace, removed: new Set(),
       links: new Map(),
+      plusReady: false,
+      storedHosts: new Set(parts.filter(p => p.key === sources[0]?.key).flatMap(p => p.rows.map(r => r.hostId))),
       online: new Map(),
       homes: new Set(parts.length ? cache.homes : []),
     };
     at.stored = sources.map(source => stored(at, source));
     shapes = new WeakMap();
     at.list = createRowList({
-      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) || at.removed.has(hostId) ? null : workspace ? hostId : sources[0]?.key, onChange,
+      sources: sourcesOf(at),
+      owner: hostId => isOwnHost(hostId) || at.removed.has(hostId) ? null : workspace || at.links.has(hostId) ? hostId : sources[0]?.key,
+      onChange(snapshot) {
+        // 控えが先頭のページだけなら、続きと差分を読み終わってから直接読むか決める。
+        if (sources[0]?.plus && !at.plusReady && snapshot.complete) {
+          at.plusReady = true;
+          update(at);
+        }
+        onChange();
+      },
       ...(workspace ? {} : { cacheKey, storage: {
         get: () => cache,
         set(value) {
