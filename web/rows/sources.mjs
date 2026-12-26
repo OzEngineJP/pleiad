@@ -129,7 +129,7 @@ export const bridgeWatch = (bridge, key) => (onChange) => {
 };
 
 /**
- * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行と、保存先の無い中継のホストの行を読む。
+ * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行を読む。
  * 止まっているクラウドは、起こさずに読めた分を list が返す（web/stopped-cloud-read.mjs）
  * @param {object} connection ホストの口（web/host-connection.mjs の hostConnection）
  * @param {string|null} [workspaceId] 見ているワークスペース（null は個人）

@@ -7,7 +7,7 @@ import { createOtherRows } from '../../web/rows/other-rows.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'other-rows';
-export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織とクラウドはホストから・オフライン・控えとログアウト・題の先見せ';
+export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・個人は保存先だけ・組織はホストから・オフライン・控えとログアウト・題の先見せ';
 
 const [OWN, A, B, C] = ['a', 'b', 'c', 'd'].map(c => c.repeat(26));
 const tick = () => wait(15);
@@ -85,7 +85,7 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });
     await side.other.sync();
     await tick();
-    t.ok('PC は保存先から読み、保存先に行の無い PC だけホストから読む。手元の行は入れない', sorted(side.titles()) === 'A1,B1' && side.links[A].lists === 0, side.titles());
+    t.ok('保存先に無い行は直接読まない。手元の行は入れない', side.titles() === 'A1' && !side.links[A].calls.length && !side.links[B].calls.length, side.titles());
     t.ok('変わらない間は同じ物を返す', side.other.view() === side.other.view());
 
     store.rows = [...store.rows, row(B, 'B1', { title: '保存先のB1' })];
@@ -114,7 +114,10 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, 'A1')]), [B]: link([row(B, 'B1')], { state: 'offline' }) } });
     await side.other.sync();
     await tick();
-    t.ok('保存先の無い中継では、つながっているホストから読む', side.titles() === 'A1' && side.links[B].calls.length === 0, side.titles());
+    t.ok('保存先の無い中継は、つながっていても個人の一覧に入れない', !side.titles() && !side.links[A].calls.length && !side.links[B].calls.length);
+    side.workspace = 'org';
+    await side.other.sync();
+    await tick();
     side.links[A].rows = [row(A, 'A1', { title: '変えた題', activityAt: 200 })];
     side.links[A].changed();
     await tick();
@@ -144,10 +147,10 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
     await side.other.sync();
     await tick();
-    t.ok('クラウドは保存先を待たずに、止まったまま読む。PC は保存先の答えを待つ', side.titles() === 'クラウド' && side.other.offline(C) && side.links[A].lists === 0, side.titles());
+    t.ok('個人のクラウドも保存先を待つ', !side.titles() && !cloud.calls.length && side.other.offline(C) && side.links[A].lists === 0, side.titles());
     gate.resolve();
     await tick();
-    t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
+    t.ok('保存先の行が加わる', side.titles() === '個人のA', side.titles());
     side.workspace = 'org';
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
     await side.other.sync();

@@ -1,7 +1,7 @@
 // ほかのホストの会話とスレッドの行。どのホストを、どこから読むかは、ここだけで決める。
 //
-//   PC                                    保存先（storedRows）。つながっていなくても読める
-//   クラウド・組織・保存先に行の無い PC      そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
+//   個人   今の保存先に届いた行だけ。送信途中・旧版と、未移行のホストは区別できない
+//   組織   そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
 //
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
 import { createRowList } from '../row-list.mjs';
@@ -49,33 +49,23 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
   const cached = () => { try { return JSON.parse(storage.getItem(STORE_KEY)); } catch { return null; } };
 
   // ---- 読み元
-  /** 保存先。行のあったホストは、そこから読む（送ったことの無い PC は、保存先に行が無い） */
   function stored(at, source) {
     const note = reply => {
-      let found = false;
       for (const { hostId, online } of reply.hosts ?? []) at.online.set(hostId, online);
-      for (const { hostId } of reply.rows ?? []) if (!isOwnHost(hostId) && !at.owners.has(hostId)) { at.owners.set(hostId, source.key); found = true; }
-      if (found) update(at);
       return reply;
     };
-    const answered = () => { if (at.waiting.delete(source.key)) update(at); };
-    const ask = call => call.then(note, error => { answered(); throw error; });
     return { ...source,
-      async list(query) {
-        const page = await ask(source.list(query));
-        if (!page.next) answered();
-        return page;
-      },
-      changes: query => ask(source.changes(query)),
+      list: query => source.list(query).then(note),
+      changes: query => source.changes(query).then(note),
     };
   }
 
   function sourcesOf(at) {
-    const list = [...at.stored];
+    if (!at.workspace) return at.stored;
+    const list = [];
     for (const h of readable()) {
-      if (at.owners.has(h.id)) continue;
       const askable = h.askable || h.state === 'cloud-stopped';
-      if (!at.links.has(h.id) && !(askable && (at.workspace || !at.waiting.size || connectionOf(h.id).cloud))) continue;
+      if (!at.links.has(h.id) && !askable) continue;
       const connection = connectionOf(h.id), held = at.links.get(h.id);
       if (held?.connection !== connection) at.links.set(h.id, { connection, source: { key: h.id, ...hostRows(connection, at.workspace) }, renewed: Boolean(held) });
       list.push(at.links.get(h.id).source);
@@ -96,23 +86,16 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const cacheKey = sources.length ? key : null;
     const cache = workspace ? null : cached();
     const parts = cache?.cacheKey === cacheKey ? cache.parts : [];
-    const whole = new Set(parts.filter(part => !part.next).map(part => part.key));
     const at = now = {
       key, workspace,
-      owners: new Map(),                     // ホスト → 行のあった保存先
-      links: new Map(),                      // そのまま読むホスト → { connection, source }
-      waiting: new Set(sources.map(s => s.key).filter(k => !whole.has(k))),   // まだ最後まで読んでいない保存先
+      links: new Map(),
       online: new Map(),
       homes: new Set(parts.length ? cache.homes : []),
     };
     at.stored = sources.map(source => stored(at, source));
-    for (const part of parts) {
-      if (sources.some(s => s.key === part.key)) for (const { hostId } of part.rows) at.owners.set(hostId, part.key);
-      else at.links.set(part.key, {});
-    }
     shapes = new WeakMap();
     at.list = createRowList({
-      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) ? null : at.owners.get(hostId) ?? hostId, onChange,
+      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) ? null : workspace ? hostId : sources[0]?.key, onChange,
       ...(workspace ? {} : { cacheKey, storage: {
         get: () => cache,
         set(value) {
@@ -131,8 +114,8 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const mine = ++turn;
     await workspaceReady();   // 組織の画面に、個人の行を一瞬でも出さない
     const workspace = workspaceId();
-    const sources = workspace ? [] : await stores().catch(() => null);
-    if (mine !== turn || !sources || !ownHostIdOrNull()) return;
+    const sources = workspace ? [] : await stores().catch(() => []);
+    if (mine !== turn || !ownHostIdOrNull()) return;
     const key = JSON.stringify([workspace, ...sources.map(s => s.key)]);
     if (now?.key === key) update(now);
     else {
