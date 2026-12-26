@@ -4,6 +4,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { chromium } from 'playwright-core';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installPlusPlace } from '../lib/plus-place.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
+import { PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { oldHome } from '../lib/old-home.mjs';
 import { open as connect } from '../lib/ws-client.mjs';
 import { hostOn } from './place-server.mjs';
@@ -16,6 +19,7 @@ export default async function(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'person-browser-'));
   const dataDir = path.join(root, 'home'), plus = await startFakePlus();
   const host = hostOn({ dataDir, plus, capture: path.join(root, 'opened.log') });
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'pages') });
   let browser;
   try {
     await oldHome(dataDir);
@@ -28,6 +32,41 @@ export default async function(t) {
     const page = await context.newPage();
     // 実際に読み出した物を記録する。画面に出る前にいったん読んだ場合も見逃さない。
     await context.addInitScript(() => {
+      // 持ち主の通知だけが遅れた場合も、ログイン通知を受けた最初の描画から調べる。
+      window.WebSocket = class extends WebSocket {
+        get onmessage() { return super.onmessage; }
+        set onmessage(receive) {
+          if (!receive) { super.onmessage = null; return; }
+          const delayed = [];
+          let checking = false;
+          super.onmessage = message => {
+            const event = JSON.parse(message.data).event;
+            if (checking && event?.screenOwner != null) {
+              delayed.push(message);
+              return;
+            }
+            receive.call(this, message);
+            if (!window.watchScreen || checking || event?.type !== 'plusStatus' || event.status.uid !== 'bea' || !event.status.signedIn) return;
+            checking = true;
+            window.watchScreen = false;
+            let frames = 0;
+            function sample() {
+              const visible = window.visibleParts();
+              if (document.title.includes('ana-')) visible.push('tab');
+              if (visible.length) sessionStorage.leaked = visible.join(',');
+              sessionStorage.frames = ++frames;
+              requestAnimationFrame(sample);
+            }
+            const release = () => {
+              if (frames < 4) return requestAnimationFrame(release);
+              checking = false;
+              for (const item of delayed) receive.call(this, item);
+            };
+            requestAnimationFrame(sample);
+            requestAnimationFrame(release);
+          };
+        }
+      };
       window.oldReads = [];
       const read = Storage.prototype.getItem;
       Storage.prototype.getItem = function(key) {
@@ -66,8 +105,28 @@ export default async function(t) {
     t.ok('配布時に印が無くても接続で元の人を確かめる', await second.evaluate(() =>
       !document.querySelector('meta[name="pleiad-person"]') && document.documentElement.dataset.person === ''));
     const tabs = [page, second];
+    async function watch(tab) {
+      await tab.evaluate(() => {
+        // 本文や題の差し替えがあっても、描画ごとに現在の要素を調べる。
+        const title = document.createElement('span');
+        title.textContent = 'ana-title';
+        document.title = 'ana-tab';
+        document.querySelector('#conversationTitle').replaceChildren(title);
+        document.querySelector('#thread').textContent = 'ana-body';
+        window.visibleParts = () => Array.from(document.querySelectorAll('#conversationTitle > *, #thread, #prompt'))
+          .filter(part => part.checkVisibility({ visibilityProperty: true })).map(part => part.id || 'title');
+        window.watchScreen = true;
+        delete sessionStorage.leaked;
+        delete sessionStorage.frames;
+      });
+    }
+    async function safe(tab, label) {
+      const result = await tab.evaluate(() => [Number(sessionStorage.frames), sessionStorage.leaked]);
+      t.ok(label + 'から別の人に替わる間、題・本文・下書きを一度も見せない', result[0] >= 4 && !result[1], JSON.stringify(result));
+    }
     for (const tab of tabs) await tab.locator('#q').fill('ana-search', { force: true });
     await host.signOut();
+    t.ok('この PC ではログアウトしても会話を覆わない', await page.locator('#prompt').isVisible());
     await host.signIn('ana');
     for (const tab of tabs) t.ok('同じ人が戻ると検索中の窓を保つ', await tab.locator('#q').inputValue() === 'ana-search');
     async function change(uid) {
@@ -76,6 +135,7 @@ export default async function(t) {
       await host.signIn(uid);
       return (await Promise.all(loaded)).every(Boolean);
     }
+    for (const tab of tabs) await watch(tab);
     t.ok('別の人になると両方の窓が開き直される', await change('bea'));
     const other = await connect({ port: host.port, token: host.token });
     try {
@@ -84,6 +144,7 @@ export default async function(t) {
       t.ok('前の窓の遅れた保存を断り、別の人には写しを返さない', !late.saved && draft === null);
     } finally { other.close(); }
     for (const tab of tabs) {
+      await safe(tab, 'この PC ');
       await tab.waitForSelector('#prompt[contenteditable=true]', { state: 'attached' });
       const reads = await tab.evaluate(() => window.oldReads);
       t.ok('前の人の保存内容を起動中にも読み出さない', !reads.length, reads.join(','));
@@ -96,9 +157,57 @@ export default async function(t) {
     t.ok('元の人のサーバーの下書きも残る', (await host.invoke('drafts.load', { key }))?.text === 'ana-server');
     t.ok('入力欄に元の人の下書きが戻る', await page.waitForFunction(() =>
       document.querySelector('#prompt').textContent.includes('ana-draft'), null, { timeout: 5000 }).then(() => true, () => false));
+    await second.close();
+    await host.signOut();
+    plus.state.accounts.ana = { ...PLUS_ACCOUNT, uid: 'ana' };
+    await host.signIn('ana');
+    const move = await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    t.ok('Plus に移した', move?.status === 'done', JSON.stringify(move));
+    await page.evaluate(() => {
+      document.querySelector('#q').value = 'ana-search';
+      document.title = 'ana-tab';
+    });
+    const entrance = page.locator('.plus-entrance');
+    await host.signOut();
+    await entrance.waitFor({ timeout: 5000 });
+    t.ok('入口の後ろは非表示で操作もできない', await page.evaluate(() =>
+      document.title === 'Pleiad' && !document.querySelector('#prompt').checkVisibility({ visibilityProperty: true })
+      && !!document.querySelector('#prompt').closest('[inert]')));
+    await host.signIn('ana');
+    await entrance.waitFor({ state: 'hidden' });
+    await page.locator('#prompt').waitFor({ state: 'visible', timeout: 5000 });
+    t.ok('同じ人なら検索と書きかけが残る', await page.evaluate(() =>
+      !document.querySelector('#prompt').closest('[inert]') && document.querySelector('#q').value === 'ana-search'
+      && document.querySelector('#prompt').textContent.includes('ana-draft')));
+    async function switchFrom(tab, label) {
+      const loaded = tab.waitForEvent('load', { timeout: 8000 });
+      await host.signIn('bea');
+      await loaded;
+      await safe(tab, label);
+      await tab.close();
+    }
+    await watch(page);
+    await host.signOut();
+    await entrance.waitFor();
+    await switchFrom(page, 'Plus の入口');
+    await host.signOut();
+    await host.signIn('ana');
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await host.stop();
+    await host.start();
+    for (let i = 0; i < 100 && (await host.cmd('plusStatus')).error?.code !== 'relogin'; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    t.ok('期限切れになった', (await host.cmd('plusStatus')).error?.code === 'relogin');
+    plus.state.refreshError = null;
+    const expired = await context.newPage();
+    await open(expired);
+    await watch(expired);
+    t.ok('期限切れの間は読める', await expired.evaluate(() => window.visibleParts().length === 3));
+    await switchFrom(expired, '期限切れ');
   } finally {
     await browser?.close();
     await host.stop();
+    pages.close();
+    cloud.close();
     await plus.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }

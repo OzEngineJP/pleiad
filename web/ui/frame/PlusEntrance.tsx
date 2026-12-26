@@ -60,7 +60,26 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
 function createEntranceLayer() {
   const host = document.createElement('div');
   host.className = 'plus-entrance';
-  const cover = (open: boolean) => document.documentElement.classList.toggle('plus-entrance-open', open);
+  const covered = new Set<HTMLElement>();
+  function hideBehind() {
+    for (const node of Array.from(document.body.children)) {
+      if (!(node instanceof HTMLElement) || node.inert || node.matches('.plus-entrance,dialog.dl-login')) continue;
+      node.inert = true;
+      covered.add(node);
+    }
+  }
+  const observer = new MutationObserver(hideBehind);
+  function cover(open: boolean) {
+    document.documentElement.classList.toggle('plus-entrance-open', open);
+    if (open) {
+      hideBehind();
+      observer.observe(document.body, { childList: true });
+    } else {
+      observer.disconnect();
+      for (const node of covered) node.inert = false;
+      covered.clear();
+    }
+  }
   function mount(visible: boolean) {
     if (!visible) void setShownOnChange(host, false);
     document.body.appendChild(host);
