@@ -1,3 +1,4 @@
+import { personStorage } from '../../person-storage.mjs';
 import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
 import { collabSubscriber, createLiveDatabases, createLivePages, databaseSubscriber } from '../../../core/plus/live-page.mjs';
 import { rememberBrowserChoice } from '../../pc-app-handoff.mjs';
@@ -158,12 +159,12 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     app: {
       deletedLinks: typeof window === 'undefined' ? new Map() : {
         get(key) {
-          try { return JSON.parse(localStorage.getItem('pleiad-deleted-link:' + key) ?? 'null'); }
+          try { return JSON.parse(personStorage().getItem('pleiad-deleted-link:' + key) ?? 'null'); }
           catch { return null; }
         },
-        set: (key, link) => localStorage.setItem('pleiad-deleted-link:' + key, JSON.stringify(link)),
+        set: (key, link) => personStorage().setItem('pleiad-deleted-link:' + key, JSON.stringify(link)),
         delete(key) {
-          try { localStorage.removeItem('pleiad-deleted-link:' + key); } catch { /* storage unavailable */ }
+          try { personStorage().removeItem('pleiad-deleted-link:' + key); } catch { /* storage unavailable */ }
         },
       },
       loadScope: () => app.loadScope(),

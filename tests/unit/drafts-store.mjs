@@ -11,7 +11,8 @@ export const title = '入力欄の書きかけのサーバーの写し: 保存�
 
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'drafts-store-'));
-  const drafts = createDrafts({ dataDir: tmp });
+  let owner = '';
+  const drafts = createDrafts({ dataDir: tmp, owner: () => owner });
   try {
     t.ok('無ければ null', drafts.load({ key: 'thread:c_1:p_1' }) === null);
     drafts.save({ key: 'thread:c_1:p_1', text: '書きかけ', at: 100 });
@@ -38,6 +39,13 @@ export default async function (t) {
       fresh.save({ key: 'invalid', text, editing: { ...editing, v: 99 } });
       t.ok('不明な版は本文を保存して編集情報のみ捨てる', fresh.load({ key: 'invalid' }).text === text && !fresh.load({ key: 'invalid' }).editing);
     } finally { fresh.close(); }
+    drafts.save({ key: 'th:c:p', text: 'A', at: 1 });
+    owner = 'B';
+    t.ok('別の持ち主に前の人のスレッドの下書きを返さない', drafts.load({ key: 'th:c:p' }) === null);
+    drafts.save({ key: 'th:c:p', text: 'B', at: 2 });
+    drafts.removeChannel('c');
+    owner = '';
+    t.ok('別の持ち主が消しても元の人の下書きは残る', drafts.load({ key: 'th:c:p' })?.text === 'A');
     const ai = await registry.invoke({ by: 'agent', via: 'cli', sessionId: 's1' }, 'drafts.load', { key: 'k_1' }, deps);
     t.ok('AI からは使えない（画面の道具）', !ai.ok);
     t.ok('MCP・CLI に出さない', ['drafts.save', 'drafts.load'].every((id) => registry.get(id).surfaces.mcp === false && !registry.get(id).surfaces.cli));

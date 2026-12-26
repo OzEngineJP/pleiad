@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // Connect the React shell to the existing drawer, view address and settings controllers.
 import { remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
@@ -595,7 +596,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
           commit(selectedNative, { replace: true });
           return;
         }
-        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(personStorage()));
         void restore(next, { replace: true }, target).catch(console.error);
         return;
       }

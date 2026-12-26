@@ -1606,10 +1606,18 @@ const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   onError: code => console.error(`  place: ${code}`),
 });
 let inboxRestricted = placeHost?.data.restricted;
+// 画面を配る時・接続時・保存先が変わった時に同じ印を渡す。ログインの途中はまだ決めない。
+function screenOwner() {
+  if (!placeHost) return '';
+  const uid = plusSession.owner()?.uid;
+  if (uid && uid !== placeHost.data.user) return null;
+  const owner = placeHost.data.screenOwner;
+  return owner ? crypto.createHash('sha256').update(owner).digest('hex') : owner;
+}
 function placeChanged() {
   if (rowsReady) void remote.status().then(syncRowSenders).catch(console.error);
   touchThreadRows(null);
-  emitGlobal({ type: 'placeChanged', sessionId: null });
+  emitGlobal({ type: 'placeChanged', sessionId: null, screenOwner: screenOwner() });
   emitGlobal({ type: 'sessionsChanged', sessionId: null });
   // 保存先によって見える通知が変わり得る間だけ、今の持ち主の件数を送り直す。
   const restricted = placeHost.data.restricted;
@@ -1995,7 +2003,7 @@ const inbox = createNotifications({ dataDir: store.dataDir,
   restricted: () => placeHost?.data.restricted ?? false,
   emit: event => emitGlobal({ ...event, sessionId: null }) });
 // スレッドの入力欄の書きかけのサーバーの写し（drafts.*）
-const threadDrafts = createDrafts({ dataDir: store.dataDir });
+const threadDrafts = createDrafts({ dataDir: store.dataDir, owner: screenOwner });
 // 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
 const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
@@ -4095,7 +4103,7 @@ const staticRevision = staticBuild ?? crypto.randomBytes(12).toString('hex');
 const staticCacheControl = staticBuild ? 'private, max-age=31536000, immutable' : 'no-store';
 
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/specs/desktop.md） */
-async function stampBuild(body, withPreloads = false) {
+async function stampBuild(body, withPreloads = false, owner = undefined) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
   const preloads = withPreloads ? await fs.readFile(path.join(WEB, 'generated', 'startup.links'), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -4103,6 +4111,7 @@ async function stampBuild(body, withPreloads = false) {
   }) : '';
   return Buffer.from(String(body)
     .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`)
+    .replace('</head>', () => owner === undefined ? '</head>' : `<meta name="pleiad-person" content="${owner ?? 'pending'}"></head>`)
     .replace('<!-- pleiad-react-styles -->', () => styles)
     .replace('</head>', () => preloads ? preloads + '\n</head>' : '</head>'));
 }
@@ -4806,7 +4815,7 @@ handleRequest = async (req, res) => {
     if (versionedStatic && !type) return sendStatus(req, res, 404, 'not found');
     let body = await fs.readFile(file);
     // 画面を配った版（stampBuild）
-    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion);
+    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion, screenOwner());
     if (tokenOk(viaQuery)) {
       // HttpOnly なので JS からは読めない。SameSite=Strict で他サイトからは送られない
       res.setHeader("set-cookie", `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`);
@@ -10359,7 +10368,13 @@ const opsBelongings = {
   routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
-function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null, windowOwner } = {}) {
+  // 前の窓の pagehide から遅れて来る書き込みも、次の人の物にはしない。
+  const draftOwner = () => {
+    if (nonOwner) return browserUid ? 'member:' + browserUid : null;
+    const current = screenOwner();
+    return windowOwner === undefined || windowOwner === current ? current : null;
+  };
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
   // 画面は withDeps で sessions・app を上書きするので、先に狭めた値を渡す（関所で重ねると上書きが消える）
@@ -10458,11 +10473,13 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     notifications: nonOwner ? inboxForRecipient(inboxForOps, actor?.actorUid) : inboxForOps,
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: {
-      load: args => threadDrafts.load(args),
+      load: args => threadDrafts.load(args, draftOwner()),
       async save(args) {
+        const owner = draftOwner();
+        if (owner === null) return { saved: false, at: args.at ?? Date.now() };
         const channelId = /^(?:th|ch):([^:]+)/.exec(args.key)?.[1];
-        if (!channelId) return threadDrafts.save(args);
-        return (await botHost.opsDeps().channels.saveDraft(channelId, () => threadDrafts.save(args)))
+        if (!channelId) return threadDrafts.save(args, owner);
+        return (await botHost.opsDeps().channels.saveDraft(channelId, () => owner === draftOwner() ? threadDrafts.save(args, owner) : null))
           ?? { saved: false, at: args.at ?? Date.now() };
       },
     },
@@ -15758,10 +15775,12 @@ wss.on("connection", (ws, req) => {
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
+  const windowOwner = screenOwner();
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
     kind: P.READY,
+    screenOwner: windowOwner,
     ...(switched && selection && switchOwner && switchOwner === connectedUid && workspaceSelection.get(connectedUid) === selection.workspaceId
       ? { workspaceSwitch: selection } : {}),
     protocolVersion: P.PROTOCOL_VERSION,
@@ -15927,7 +15946,7 @@ wss.on("connection", (ws, req) => {
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
       if (workspaceId === undefined) workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: id === 'sessions.new' });
-      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid };
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
     };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;

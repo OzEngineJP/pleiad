@@ -1,8 +1,9 @@
+import { personStorage } from '../../../person-storage.mjs';
 const prefix = 'pleiad.database.people:';
 const limit = 100;
 
 function storage() {
-  try { return globalThis.localStorage; } catch { return undefined; }
+  try { return personStorage(); } catch { return undefined; }
 }
 
 /** Names previously typed in user columns of this database (a convenience history, not workspace data). */

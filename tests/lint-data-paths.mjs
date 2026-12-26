@@ -53,6 +53,40 @@ export function findHardcoded(text, tests = false) {
   return hits;
 }
 
+// 端末で共通の見た目・接続・移行の鍵と、人ごとの保存先を使う鍵。
+// 新しい書き込みは、何が入るかを確かめてからここに足す。注入された storage 経由も数える。
+const shared = {
+  'browser-tree': 'key()', 'channels/channel-view-prefs': 'CHANNEL_VIEW_KEY', 'channels/deck-ratio': 'DECK_RATIO_KEY',
+  'channels/sidebar': 'ROUTINES_OPEN_KEY', 'connection-status': '"pleiad-version-reload"', 'emoji-picker': 'RECENT_KEY',
+  'frame-bridge': '"pleiad-theme"', 'git-panel': 'PREFS_KEY', i18n: 'STORE_KEY,STORE_SOURCE_KEY',
+  interrupt: 'RESUME_STRIP_KEY,key', 'legacy-storage': 'newKey,newKey', 'pc-app-handoff': '`${DONE_KEY}:${href}`',
+  'plus-entrance': 'passiveKey', 'plus-first-screen': 'KEY', 'session-todo': 'sizeKey', side: 'displayKey',
+  'sidebar-drawer': 'SIDEBAR_STORE', 'sidebar-width': 'SIDEBAR_WIDTH_KEY', 'ui/data/update-settings': 'key',
+  'ui/frame/settings/plugins/PinnedSources': 'SEEN_KEY', 'ui/storage/banner-model': 'KEY + tenantId',
+  'ui/workspace-pages/database/Layouts': "key + ':' + id", 'ui/workspace-pages/notetaker/choice': 'KEY',
+  'ui/workspace-pages/notetaker/controller': 'SPLIT_KEY', 'ui/workspace-pages/right-pane': 'storageKey(kind)', 'work-side': 'SIDE_STORE',
+};
+const scoped = {
+  'person-storage': 'id,key,activeAccount', 'plus-host-memory': 'KEY', 'rows/other-rows': 'STORE_KEY',
+  'side-status-prefs': 'SIDE_STORE_KEY', transport: 'reloginKey,PLUS_WORKSPACE_KEY',
+  'ui/data-location/source': 'key', 'ui/data/conversation-drafts': 'storageKey,key,blankBookKey',
+  'ui/data/conversation-writes': 'receiptStorageKey',
+  'ui/data/screen-items': 'ITEMS_CACHE_KEY',
+  'ui/workspace-pages/database/people': 'prefix + databaseId', 'view-address': "VIEW_KEY,'pleiad-side-tab',LEGACY_SESSION_KEY,'pleiad-side-tab'",
+};
+
+const reviewed = { ...shared, ...scoped };
+function storageWrites(file, source) {
+  const writes = [...source.matchAll(/\.setItem\s*\(\s*([^,]+),/g)]
+    .filter(match => !/\bpersonStorage\((?:sessionStorage)?\)$/.test(source.slice(0, match.index)));
+  if (!writes.length) return [];
+  const keys = writes.map(match => match[1].trim()).join();
+  const id = file.slice(4, file.lastIndexOf('.'));
+  if (reviewed[id] === keys) return [];
+  const line = source.slice(0, writes[0].index).split('\n').length;
+  return [{ line, message: '保存する内容が人ごとか端末共通かを確認し、保存の鍵を登録する ' + keys }];
+}
+
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     if (SKIP_DIRS.has(name)) continue;
@@ -73,7 +107,9 @@ export function scanRepo(root = ROOT) {
   const found = {};
   for (const file of listFiles(root)) {
     if (file === OWNER) continue;
-    const hits = findHardcoded(readFileSync(path.join(root, file), 'utf8'), file.startsWith('tests/'));
+    const source = readFileSync(path.join(root, file), 'utf8');
+    const hits = findHardcoded(source, file.startsWith('tests/'));
+    if (file.startsWith('web/')) hits.push(...storageWrites(file, source));
     if (hits.length) found[file] = hits;
   }
   return found;
@@ -85,7 +121,7 @@ export function lintRepo(root = ROOT) {
   const problems = [];
   for (const [file, hits] of Object.entries(found)) {
     if (Object.hasOwn(EXCEPTIONS, file)) continue;
-    for (const hit of hits) problems.push({ file, line: hit.line, message: `${file}:${hit.line}: ${hit.rule}を直に書いている。${OWNER} から取る` });
+    for (const hit of hits) problems.push({ file, line: hit.line, message: hit.message ?? `${file}:${hit.line}: ${hit.rule}を直に書いている。${OWNER} から取る` });
   }
   return { found, problems };
 }
@@ -94,6 +130,8 @@ export function lintRepo(root = ROOT) {
 export function selftest() {
   const fails = [];
   const check = (label, actual, want) => { if (JSON.stringify(actual) !== JSON.stringify(want)) fails.push(`${label}: ${JSON.stringify(actual)} / ${JSON.stringify(want)}`); };
+  check('新しい保存の鍵', storageWrites('web/new.mjs', 'localStorage.setItem(key, text)').length, 1);
+  check('持ち主ごとの保存', storageWrites('web/new.mjs', 'personStorage().setItem(key, text)').length, 0);
   const names = (text) => findHardcoded(text).map((hit) => hit.rule);
   check('.pleiad の直書き', names("path.join(os.homedir(), '.pleiad')"), [RULES[0].name]);
   check('.pleiad-dev の直書き', names("const DEV = '.pleiad-dev';"), [RULES[0].name]);

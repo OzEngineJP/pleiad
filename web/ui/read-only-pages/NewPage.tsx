@@ -1,3 +1,4 @@
+import { personStorage } from '../../person-storage.mjs';
 import { useEffect, useState } from 'react';
 import { fileIcon, folderIcon } from '../../icons.mjs';
 import { date, hosted, pageUrl, request, sessionId, text } from '../../pages/bridge.mjs';
@@ -11,7 +12,7 @@ import { readGitCount, readRecent, readTree, type FolderTree, type Recent } from
 const gitKey = `pleiad:new-git:${sessionId}`;
 function recallGit() {
   try {
-    const cached = sessionStorage.getItem(gitKey);
+    const cached = personStorage(sessionStorage).getItem(gitKey);
     return cached === 'repo' || cached === 'none' ? cached : null;
   }
   catch { return null; }
@@ -67,7 +68,7 @@ export function NewPage({ revision, finish }: { revision: number; finish: (error
       const known = value === null ? 'none' : 'repo';
       setRepo(known);
       setCount(value);
-      try { sessionStorage.setItem(gitKey, known); } catch { /* Storage is optional. */ }
+      try { personStorage(sessionStorage).setItem(gitKey, known); } catch { /* Storage is optional. */ }
     }, () => { if (active) { setRepo('none'); setCount(null); } });
     void (async () => {
       try {

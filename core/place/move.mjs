@@ -533,6 +533,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   /** ログイン・ログアウト。データは動かさず、開く物だけを替える */
   function switchUser(state, uid, loose) {
+    // 空の PC から直接 Plus に入ると、元の組には持ち主が付かない。
+    state.firstOwner ??= state.holds[PC]?.owner ?? state.user ?? uid ?? undefined;
     const before = openOf(me(state));
     // 案内への返事の前に切り替えても、使っていた組を次の人の未所属の組にしない。
     claim(state, before, state.user);
@@ -621,6 +623,17 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
     },
     get user() { return ledger.state.user; },
+    // ログアウト中も、この PC で開いている組には同じ人の下書きを使う。
+    // 保存先を選べないログイン画面では、誰の下書きも読まない。
+    get screenOwner() {
+      const { user, holds, firstOwner } = ledger.state;
+      const at = here();
+      if (!user && !at) return null;
+      const uid = user ?? holds[at]?.owner;
+      // ログアウト後に新しく始めた PC の組にも、最初の人の記録は出さない。
+      if (!uid) return at === PC || !firstOwner ? '' : 'hold:' + at;
+      return uid === (firstOwner ?? holds[PC]?.owner ?? uid) ? '' : 'user:' + uid;
+    },
     get restricted() {
       const state = ledger.state;
       return here() !== PC || Boolean(state.chats) || Object.keys(state.holds).length > 1 || Object.keys(state.people).length > 1;
