@@ -73,6 +73,7 @@ export interface PreviousData extends StoredData {
 
 /** つなぐ側が渡す状態。別の人のデータは、件数も含めてどこにも入れない */
 export interface DataLocationState {
+  openPc?: () => void;
   device: 'pc' | 'phone' | 'browser';
   /** 個人とチームのどちらを開いているか */
   workspace: 'personal' | 'team';

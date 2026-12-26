@@ -13,6 +13,7 @@ import './data-location.css';
 export function DataLocationNotice({ location }: { location: DataLocation }) {
   const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
+  if (state?.openPc && state.pc) return <Entrance state={state} location={location} />;
   if (state?.current.kind === 'plus' && !logout && (state.account.login === 'stopped' || state.account.login === 'none' ||
     (state.workspace === 'personal' && state.account.login === 'in' && state.account.plan === 'ended'))) {
     return <Entrance state={state} location={location} />;
@@ -33,8 +34,9 @@ export function DataLocationNotice({ location }: { location: DataLocation }) {
 
 function Entrance({ state, location }: { state: DataLocationState; location: DataLocation }) {
   const { actions } = location;
+  const pc = state.openPc && state.pc?.name;
   const stopped = state.account.login === 'stopped';
-  const ended = state.account.login === 'in';
+  const ended = !pc && state.account.login === 'in';
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.add('plus-entrance-open');
@@ -43,10 +45,10 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
   return createPortal(<div className="plus-entrance">
     <section className="plus-entrance-panel">
       <h1>Pleiad</h1>
-      <p role="status">{stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.over') : t('plusEntrance.login')}</p>
+      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.over') : t('plusEntrance.login')}</p>
       {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
       <div className="plus-entrance-actions">
-        {stopped ? <>
+        {pc ? <Button className="btn btn-primary" onClick={state.openPc}>{t('plusEntrance.openPc', { pc })}</Button> : stopped ? <>
           <Button className="btn btn-primary" onClick={() => actions.openLink('support')}>{t('dataLocation.action.support')}</Button>
           <Button className="btn" onClick={() => actions.login({ ask: true })}>{t('plusEntrance.other')}</Button>
         </> : ended

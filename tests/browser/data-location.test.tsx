@@ -97,6 +97,19 @@ test('最初の案内の変更からログインと自分のサーバーを選�
   expect(row.textContent).toContain('Pleiad Plus');
 });
 
+test('スマホとブラウザーでは Plus が空なら保存中の PC を開ける', () => {
+  for (const device of ['phone', 'browser'] as const) {
+    const openPc = vi.fn();
+    const { update } = open({ ...state({ account: PLUS, current: { kind: 'this-pc' } }), device, openPc, pc: { kind: 'pc', name: 'Windows PC' } });
+    expect(screen.getByText('データは Windows PC に保存されています')).toBeTruthy();
+    press('Windows PC を開く');
+    expect(openPc).toHaveBeenCalledOnce();
+    update({ ...state({ account: PLUS, left: [plusData] }), device });
+    expect(screen.queryByText('データは Windows PC に保存されています')).toBeNull();
+    cleanup();
+  }
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};

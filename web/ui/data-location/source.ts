@@ -12,6 +12,8 @@ type Status = {
 };
 type Inputs = {
   peers?: Peers;
+  hostName?(): string;
+  openPc?(id: string): void;
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
   team(): string;
@@ -60,6 +62,7 @@ export function createLocationSource(input: Inputs) {
   let skipAsk = false;
   let connecting: ServerLink | null = null;
   let identity = plus.status?.uid;
+  let browserStatus: Status | null = null;
   const owner = () => plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
     && plus.status.account?.status !== 'disabled' ? identity || null : null;
   const peers = input.peers && createPeers(input.peers, owner, paint, refresh, input.report);
@@ -97,16 +100,27 @@ export function createLocationSource(input: Inputs) {
     openLink: input.openLink,
   }, peers?.watch);
 
+  let opened = false;
+  let browserPc: { name: string; id: string } | null = null;
   function paint() {
     if (!data) return;
     const team = input.team();
     const { current, left } = data;
     const contents = currentContents(data);
+    const account = accountOf(browserStatus ?? plus.status, !!login, team);
+    const name = input.device === 'phone' ? input.hostName?.() : browserPc?.name;
+    const offer = !opened && name && !team && account.login === 'in' && account.plan === 'active'
+      && current.kind === 'this-pc' && current.link === 'ok' && !data.split && !data.move && !left.some(item => item.kind === 'plus');
     location.update({
       ...data, move: peers?.move ?? data.move, device: input.device, workspace: team ? 'team' : 'personal',
-      account: accountOf(plus.status, !!login, team),
+      account,
+      openPc: offer ? () => {
+        opened = true;
+        if (browserPc) input.openPc?.(browserPc.id);
+        paint();
+      } : undefined,
       ask: skipAsk && data.ask === 'plus' ? null : data.ask,
-      pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
+      pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : name ? { kind: 'pc', name } : null,
       server: connecting ?? serverOf(remote.status),
       // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
       current: { ...current, contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link },
@@ -131,11 +145,11 @@ export function createLocationSource(input: Inputs) {
     }
     if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
   }
-  function refresh() { return run('status'); }
+  function refresh() { return input.device === 'browser' ? Promise.resolve() : run('status'); }
 
   let status = plus.status;
   plus.subscribe(() => {
-    if (status === plus.status) return;
+    if (input.device === 'browser' || status === plus.status) return;
     status = plus.status;
     if (!owner()) peers?.reset();
     if (identity !== status?.uid) {
@@ -163,5 +177,12 @@ export function createLocationSource(input: Inputs) {
     server = next;
     if (!connecting) void refresh();
   });
-  return { location, refresh, refreshPeers: () => peers?.load() };
+  function browser(status: Status, host: typeof browserPc, state: PlaceState | null) {
+    browserStatus = status;
+    browserPc = host;
+    data = state;
+    if (data) paint();
+    else location.reset(false);
+  }
+  return { location, refresh, refreshPeers: () => peers?.load(), browser };
 }

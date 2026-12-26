@@ -6618,6 +6618,8 @@
     }
   },
   "plusEntrance": {
+    "onPc": "Your data is stored on {{pc}}",
+    "openPc": "Open {{pc}}",
     "other": "Sign in with another account",
     "stopped": "Your account is suspended",
     "startHere": "Start saving on this PC",
