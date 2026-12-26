@@ -26,7 +26,7 @@ try {
   };
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: 'titles', cwd: rig.work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'titles', members: [bot.id] });
   const sessionOf = (postId) => until(async () => (await client.cmd('listSessions')).find((r) => r.bot?.threadId === postId), `session of ${postId}`);
   const rows = async () => (await invoke('channels.threads', { channelId: channel.id, perChannel: 50, everyRoot: true })).threads;
   const setTitle = (threadId, title) => invoke('channels.setThreadTitle', { channelId: channel.id, threadId, title });

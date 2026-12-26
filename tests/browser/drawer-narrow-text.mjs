@@ -167,7 +167,7 @@ try {
   const channels = [];
   let c0FirstThread;
   for (const name of NAMES) {
-    const c = await invoke('channels.create', { name, ...(channels.length ? {} : { cwd: work }) });
+    const c = await invoke('channels.create', { name });
     channels.push(c);
     const root = await invoke('channels.post', { channelId: c.id, text: `${name} の話題`, new: true });
     if (channels.length === 1) c0FirstThread = root.id;

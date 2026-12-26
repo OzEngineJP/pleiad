@@ -22,7 +22,7 @@ try {
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const chatId = await makeRoot(rig);
   const bot = await invoke('bots.create', { name: 'MenuBot', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: 'メニュー確認', purpose: '動作確認用', cwd: rig.work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'メニュー確認', purpose: '動作確認用', members: [bot.id] });
   const mark = rig.client.mark();
   const post = await invoke('channels.post', { channelId: channel.id, text: 'echo:メニュー確認', to: bot.id });
   const botTurn = await rig.client.waitFor(event => event.type === 'turnEnd' && event.sessionId !== chatId, { from: mark, ms: 30_000 });

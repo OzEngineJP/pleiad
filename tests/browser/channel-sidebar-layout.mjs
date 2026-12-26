@@ -16,8 +16,8 @@ try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'LayoutBot', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: LONG_CHANNEL, purpose: '配置の確認', cwd: rig.work, members: [bot.id] });
-  const short = await invoke('channels.create', { name: 'dev', purpose: '配置の確認', cwd: rig.work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: LONG_CHANNEL, purpose: '配置の確認', members: [bot.id] });
+  const short = await invoke('channels.create', { name: 'dev', purpose: '配置の確認', members: [bot.id] });
   const post = async (channelId, text) => {
     const mark = rig.client.mark();
     const posted = await invoke('channels.post', { channelId, text, to: bot.id });

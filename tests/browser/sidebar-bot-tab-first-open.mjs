@@ -14,7 +14,7 @@ try {
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   for (let i = 0; i < 60; i++) await makeRoot(rig, 'echo:chat ' + i);
-  for (let i = 0; i < Number(process.env.CHANNELS ?? 3); i++) await invoke('channels.create', { name: 'channel ' + i, cwd: rig.work });
+  for (let i = 0; i < Number(process.env.CHANNELS ?? 3); i++) await invoke('channels.create', { name: 'channel ' + i });
   await openPage(rig);
   const groups = page.locator('#groups');
   const chats = page.locator('#faceChats');

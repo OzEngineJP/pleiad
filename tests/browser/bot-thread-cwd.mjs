@@ -107,13 +107,6 @@ try {
   assert.deepEqual((await sessions(shared.id)).map(row => row.cwd), [selected, selected]);
   assert.equal((await calls()).length, 4);
 
-  const explicit = await call('channels.create', { name: 'fixed-folder', cwd: fallback, members: [fox.id] });
-  const fixed = await post('@Fox echo:fixed folder', { channelId: explicit.id });
-  page = await finished(fixed.id, 1, explicit.id);
-  assert.equal((await sessions(fixed.id))[0].cwd, fallback);
-  assert.equal(page.posts.some(row => row.notice?.kind === 'initialCwd'), false);
-  assert.equal((await calls()).length, 4);
-
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const tab = await browser.newPage({ locale: 'ja-JP' });
   await tab.goto(`http://127.0.0.1:${host.port}/?token=${host.token}`);

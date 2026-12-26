@@ -29,7 +29,7 @@ try {
   };
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: 'marks', cwd: rig.work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'marks', members: [bot.id] });
   const sessionOf = (postId) => until(async () => (await client.cmd('listSessions')).find((r) => r.bot?.threadId === postId), `session of ${postId}`);
   const jobs = async (sessionId) => (await client.cmd('running')).background.filter((x) => x.sessionId === sessionId).flatMap((x) => x.tasks);
   const pending = () => client.events.filter((e) => e.type === 'permission');

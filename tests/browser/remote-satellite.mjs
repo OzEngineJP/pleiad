@@ -34,7 +34,7 @@ try {
 
   // (a) bot のスレッド: 同じく pleiad_shell の裏のジョブだけが残る
   const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: 'sat', cwd: work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'sat', members: [bot.id] });
   const post = await invoke('channels.post', { channelId: channel.id, text: shell(forever), to: bot.id });
   const threadSession = await until(async () => (await client.cmd('listSessions')).find(r => r.bot?.threadId === post.id), 'bot thread session');
   const botJob = await until(async () => (await jobs(threadSession.id))[0], 'bot shell job listed');

@@ -27,7 +27,7 @@ try {
   const figure = `visualize{"path":"${workPath}/chart.html","title":"売上の推移"}`;
 
   const bot = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });
-  const channel = await invoke('channels.create', { name: 'figure-quote', purpose: '図の引用の確認', cwd: rig.work, members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'figure-quote', purpose: '図の引用の確認', members: [bot.id] });
   const feedHash = '#pleiad/channels/channel/' + encodeURIComponent(channel.id);
   const origin = `http://127.0.0.1:${rig.server.port}`;
   const read = async (threadId) => (await invoke('channels.read', { channelId: channel.id, ...(threadId ? { threadId } : {}) })).posts;
