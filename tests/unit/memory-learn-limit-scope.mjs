@@ -33,7 +33,7 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
     channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
-    memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR]), channels });
+    memory = createMemoryService({ dataDir: dir, places: await memoryPlaces(rows.map((bot) => bot.id)), channels });
     await memory.start();
     const backendList = ['claude', 'codex'].map((id) => ({ ...fake, id }));
     const host = {

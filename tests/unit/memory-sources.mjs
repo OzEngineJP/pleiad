@@ -110,8 +110,9 @@ export default async function (t) {
     const botAuthor = { kind: 'bot', botId: BOT };
     const ctx = { sessions, sessionId: 's1' };
     const w1 = await svc.write({ layer: BOT, text: 'デプロイは金曜に出さない', sources: [post('p_human01', Q_FRI)] }, botAuthor, ctx);
-    t.ok('bot が人の投稿を根拠に書ける（by・via・出どころ・memoryChanged）', w1.by.botId === BOT && w1.sources[0].postId === 'p_human01' && events.at(-1).type === 'memoryChanged' && events.at(-1).layer === BOT && events.at(-1).rev === 1);
-    t.ok('根拠の無い AI の書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman' && svc.store.rev(BOT) === 1);
+    const firstRev = svc.store.recordsSince(0, BOT).find((r) => r.id === w1.id && r.op === 'add')?.rev;
+    t.ok('bot が人の投稿を根拠に書ける（by・via・出どころ・memoryChanged）', w1.by.botId === BOT && w1.sources[0].postId === 'p_human01' && events.at(-1).type === 'memoryChanged' && events.at(-1).layer === BOT && firstRev > 0 && events.at(-1).rev === firstRev);
+    t.ok('根拠の無い AI の書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman' && svc.store.rev(BOT) === firstRev);
     t.ok('bot の投稿だけを根拠にした書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [post('p_bot0001', Q_BOT)] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman');
     t.ok('会話の発言（sessions.read の uuid）を根拠に書ける', (await svc.write({ layer: BOT, text: 'テストを先に書く', sources: [message('u1', Q_TEST)] }, botAuthor, ctx)).layer === BOT);
     t.ok('会話の読み出しを渡さないと message の出どころは引けない', await code(() => svc.write({ layer: BOT, text: 'あいうえお', sources: [message('u1', Q_TEST)] }, botAuthor, {})) === 'MEMORY_SOURCE:notFound');
@@ -281,7 +282,7 @@ export default async function (t) {
     const line = (await svc.write({ layer: OTHER, text: 'Slack は朝にまとめて見る' }, HUMAN)).id;
     const viaBot = await svc.edit({ id: line, text: 'Slack は夜に見る', sources: g }, fox, { ...ctx, sessionId: 'sfox2' });
     t.ok('S-1(e): 人の行を AI が書き換えると、by は書き換えた AI・origBy は元の人（log.jsonl の記録にも両方残る）', viaBot.by.botId === OTHER && viaBot.origBy.kind === 'human'
-      && (() => { const r = svc.store.recordsSince(0, BOT).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
+      && (() => { const r = svc.store.recordsSince(0, OTHER).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
     const manySourceEntry = await svc.write({ layer: BOT, text: '出どころを多く持つ記憶', sources: g }, owl, ctx);
     const extraOldSources = Array.from({ length: 11 }, (_, i) => ({ ...manySourceEntry.sources[0], quote: `${manySourceEntry.sources[0].quote}（${i + 1}）` })); // 同じ引用は store.edit が重ねないので、引用を変えて 12 件にする
     await svc.store.edit({ id: manySourceEntry.id, sources: extraOldSources, by: owl });
