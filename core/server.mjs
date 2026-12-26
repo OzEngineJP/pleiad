@@ -12587,7 +12587,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, modeSource, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    hostId: placeHostId, routeBotSession, botSlots, routingHistory, accountRows,
+    hostId: placeHostId, isThisHost: (id) => id === placeHostId || id === ownHostIdNow(), routeBotSession, botSlots, routingHistory, accountRows,
     accountPeople: backendId => (routingUsage.snapshot()?.[backendId]?.accounts ?? []).map(({ account, identity }) => ({ account, ...identity })),
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
     origin: () => { try { return localOrigin(); } catch { return null; } },

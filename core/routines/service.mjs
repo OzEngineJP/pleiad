@@ -23,8 +23,9 @@
 //   noticeQuiet({ channelId, threadId, kind, routineId? }): Promise<boolean>   … 実行のスレッドの知らせを、ルーティンの notify で止めるか（core/routines/notice.mjs）。
 //                                         routineId を省くと根の投稿の routine から引く。ルーティンのスレッドでない・読めなければ false（知らせを止めない）
 //
-// 動かすのは、定義の hostId がこのホストのルーティンだけ（予約・取りこぼし・イベント・webhook・手での実行のどれも）。定義はどのホストからでも直せる。
-// 予約: ルーティンごとにタイマー 1 本。発火の時刻は baselineOf（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ）から nextFireAt で決める。
+// 動かすのは、定義の hostId がこのホストのルーティンだけ（予約・取りこぼし・イベント・webhook・手での実行のどれも）。
+// 定義（hostId も）はどのホストからでも直せる。hostId を替えた時刻（movedAt）より前の予定は、新しいホストも数えない。
+// 予約: ルーティンごとにタイマー 1 本。発火の時刻は baselineOf（作った・再開した・トリガを変えた・ホストを替えた・前に動いた時刻のうち、いちばん後ろ）から nextFireAt で決める。
 // 発火のたびに armedAt を今にして次を予約してから走らせる（走るのが遅くても次の予約が遅れない）。
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -75,7 +76,7 @@ const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ')
 
 export function createRoutineService({ dataDir = '', places, hostId, channels, bots, dispatch, host, emit = () => {}, now, clock }) {
   const clk = clock ?? (now ? { ...defaultClock, now } : defaultClock);
-  const store = createRoutineStore({ dataDir, places, hostId });
+  const store = createRoutineStore({ dataDir, places, hostId, isThisHost: host?.isThisHost });
   const secrets = createSecretStore({ file: path.join(dataDir, 'webhook-secrets.json'), cipher: defaultCipher() });
   const timers = new Map();       // routineId → { handle, at }
   let closed = true;
@@ -84,13 +85,15 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
 
   const gate = host?.botEnablement;
   const enabled = () => gate?.enabled() ?? true;
-  const baselineOf = (r) => Math.max(r.armedAt ?? r.createdAt ?? 0, r.last?.at ?? 0, gate?.since() ?? 0);
+  // movedAt も見る: 前に動かしていたホストへ戻すと、そこに残る古い armedAt から、替えていた間の分を数えてしまう
+  const baselineOf = (r) => Math.max(r.armedAt ?? r.createdAt ?? 0, r.last?.at ?? 0, r.movedAt ?? 0, gate?.since() ?? 0);
   // timeZone: トリガの時刻を読む時刻帯（持たない昔のルーティンはこのホストの OS の時刻帯）。画面が「次は …」を同じ時刻帯で数えるために返す
   const withNext = (r) => ({
     ...r,
     // ほかのホストが最後に動かした時刻は分からないので、今から数える
     nextAt: !enabled() || r.paused || !isTimed(r.trigger) ? null : nextFireAt(r.trigger, store.isOwn(r) ? baselineOf(r) : clk.now()),
     timeZone: isTimed(r.trigger) ? zoneOf(r.trigger) : null,
+    runsHere: store.isOwn(r),
   });
   const send = (event) => { try { emit(event); } catch (e) { log('emit failed:', errText(e)); } };
   const changed = (r) => send({ type: 'routinesChanged', routine: withNext(r) });
@@ -116,10 +119,11 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
   };
   const ownRoutines = () => store.list().filter(store.isOwn);
 
-  async function needBot(botId) {
+  /** runsHere: このホストで動かすルーティンの bot か。ほかのホストで動かす物を、このホストで使えないエージェントを理由に断らない */
+  async function needBot(botId, runsHere = true) {
     const bot = typeof botId === 'string' && botId ? await bots.get({ botId }).catch(() => null) : null;
     if (!bot || bot.deletionPending) throw new RoutineError('BOT_NOT_FOUND', { id: String(botId) });
-    host.assertBackendAllowed?.(bot.backend);
+    if (runsHere) host.assertBackendAllowed?.(bot.backend);
     return bot;
   }
   async function needChannel(channelId) {
@@ -247,11 +251,16 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
       const p = nameProblem(input.name); if (p) throw invalid(p);
       next.name = input.name.trim(); change('name', cur.name, next.name);
     }
+    // このホストの id は 1 つに揃えて残す（画面が使う id は、リモートを切ると変わる）
+    const target = input.hostId === undefined || (store.isOwn(cur) && store.isOwn(input)) ? cur.hostId : store.isOwn(input) ? hostId : input.hostId;
+    if (target !== cur.hostId) {
+      next.hostId = target; next.movedAt = clk.now(); change('host', cur.hostId, next.hostId);
+    }
     let bot = await bots.get({ botId: cur.botId }).catch(() => null);   // 消えた bot のルーティンも、名前などは直せる
     if (input.botId !== undefined && input.botId !== cur.botId) {
-      bot = await needBot(input.botId);
+      bot = await needBot(input.botId, store.isOwn(next));
       next.botId = bot.id; change('bot', cur.botId, bot.id);
-    }
+    } else if (bot && next.hostId !== cur.hostId && store.isOwn(next)) host.assertBackendAllowed?.(bot.backend);
     if (input.channelId !== undefined && input.channelId !== cur.channelId) {
       const channel = await needChannel(input.channelId);
       next.channelId = channel.id; change('channel', cur.channelId, channel.id);
@@ -332,8 +341,9 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
         try { await store.load(); }
         catch (e) { log('routines.host.json could not be loaded; routines are off until it is fixed:', errText(e)); return false; }
         await store.rehost().catch((e) => log('could not move the routines to the new host id yet:', errText(e)));
-        for (const r of ownRoutines()) {
-          await store.adopt(r.id).catch((e) => log('could not read the schedule again:', errText(e)));
+        for (const r of store.list()) {
+          if (store.isOwn(r)) await store.adopt(r.id).catch((e) => log('could not read the schedule again:', errText(e)));
+          // 走らせた後で、動かすホストを替えられた物も、このホストの実行は終わらせる
           await runner.restoreRun(r).catch((e) => log('could not recover a run:', errText(e)));
           await runner.settleLost(r).catch((e) => log('could not settle a run that was cut off:', errText(e)));
         }
@@ -430,6 +440,7 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
       await wrap(() => store.update(plan.routine.id, (r) => ({
         ...r, name: plan.next.name, botId: plan.next.botId, channelId: plan.next.channelId, prompt: plan.next.prompt,
         trigger: plan.next.trigger, mode: plan.next.mode, approvalTimeoutMin: plan.next.approvalTimeoutMin, notify: plan.next.notify,
+        hostId: plan.next.hostId, movedAt: plan.next.movedAt,
       })));
       return applied(plan.routine.id);
     },
@@ -441,7 +452,8 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
     },
 
     async resume({ routineId }) {
-      await needBot(need(routineId).botId);
+      const cur = need(routineId);
+      await needBot(cur.botId, store.isOwn(cur));
       // 止めていた間の予定は数えない（adopt が、再開した時刻から数え直す）
       await wrap(() => store.update(routineId, (r) => (r.paused ? { ...r, paused: false } : null)));
       return applied(routineId);

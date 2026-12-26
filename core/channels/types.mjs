@@ -164,6 +164,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
  *   hostId: string,                                       // 動かすホスト。armedAt・last はこのホストにだけある
+ *   movedAt?: number,                                     // 最後に hostId を替えた時刻。これより前の予定は数えない
  *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
  *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。web/channels/routine-schedule.mjs の zoneOf）
  *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く

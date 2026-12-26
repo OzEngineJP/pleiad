@@ -2503,7 +2503,7 @@
         "reason": "Why it is created (shown on the approval card)."
       },
       "update": {
-        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode, approval wait or notifications. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt or making the notifications quieter needs approval.",
+        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode, approval wait, notifications or the host that runs it. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt or the host or making the notifications quieter needs approval.",
         "routineId": "The routine id.",
         "name": "The new name.",
         "botId": "The id of the bot that runs it.",
@@ -2512,6 +2512,7 @@
         "mode": "The approval mode id.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes.",
         "notify": "Which runs notify you: all, attention (needs checking, failed, waiting for you and @you) or off (waiting for you only).",
+        "hostId": "The id (not the name) of the host that runs it. From the next scheduled time only that host runs it. It does not start unless a folder is chosen for the bot on that host.",
         "reason": "Why it is changed (shown on the approval card)."
       },
       "pause": {"summary": "Pause a routine (its schedule is removed; a run already going is not stopped).", "routineId": "The routine id."},
