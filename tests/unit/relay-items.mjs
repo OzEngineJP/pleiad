@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { change, checkContract, checkPlace } from '../../relay/items/conformance.mjs';
+import { change, checkContract, checkPlace, checkTeamPlace } from '../../relay/items/conformance.mjs';
 import { parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { openTeamPlace } from '../lib/team-place.mjs';
 
 export const name = 'relay-items';
 export const title = '中継側の正本: 口の決まり・SQLite の置き場・移行・復元';
@@ -43,6 +44,7 @@ export default async function (t) {
     checkContract(t);
     const open = openSqlite(dir);
     await checkPlace(t, open);
+    await checkTeamPlace(t, async () => openTeamPlace(openItemStore({ file: path.join(dir, 'team.db') })));
 
     const { place, close } = await open({});
     const count = 20_000;

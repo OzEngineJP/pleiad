@@ -1658,8 +1658,8 @@ async function requireWorkspaceHost(workspaceId) {
  */
 async function requireThreadHost(workspaceId, channel) {
   if (!workspaceId) return;
-  if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
   await requireWorkspaceHost(workspaceId);
+  if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.hostConsentRequired'));
   const uid = hostOwnerUid() ?? cloudRuntime.uid;   // クラウドには人のサインインが無い
   if (channel.kind === 'dm' ? channelCreatedBy(channel, uid) === uid : channelPeople(channel, uid).some(p => p.uid === uid)) return;
   const role = await orgRoles.roleOf(workspaceId, uid);

@@ -9,7 +9,7 @@ import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { createChannelStore } from '../../core/channels/store.mjs';
+import { seedChannels } from '../lib/places.mjs';
 import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 
@@ -111,22 +111,26 @@ async function threadGate(t) {
   await fs.writeFile(path.join(dir, 'plus-workspace.json'),
     JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
   const team = 'c_000000000aaaaaa';
-  await createChannelStore({ dir: path.join(dir, 'channels') }).saveChannel({ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
-    members: [], people: [{ uid: PLUS_ACCOUNT.uid, addedAt: Date.now() }], createdAt: Date.now() });
+  await seedChannels(dir, [{ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
+    people: [{ uid: PLUS_ACCOUNT.uid, addedBy: null, addedAt: Date.now() }], createdAt: Date.now() }]);
   const server = await startPlusHost({ env: ENV, dataDir: dir });
   const client = await open({ port: server.port, token: server.token });
   try {
-    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message }));
+    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message, text: e.message }));
     const post = (channelId, args = {}) => invoke('channels.post', { channelId, text: 'hello', ...args });
     const consent = value => client.cmd('sharedHostPolicySet', { consent: value });
     const refused = r => r.code === 'HOST_NOT_IN_WORKSPACE';
     const share = async list => { (await ownHostOf(server)).workspaces = list; await sleep(FRESH_MS + 100); };
     await consent(true);
+    const says = async key => (await Promise.all(['ja', 'en'].map(async lang => JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/server.json`, import.meta.url), 'utf8')).remote[key])));
     await share([]);
     t.ok('チームに共有していないホストでは、チームのスレッドを始めない', refused(await post(team)));
-    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
     await consent(false);
-    t.ok('共有していても、持ち主が同意していなければ始めない', refused(await post(team)));
+    const unshared = await post(team);
+    t.ok('共有も同意も無ければ、共有していないことを先に知らせる', refused(unshared) && (await says('workspaceHostRequired')).includes(unshared.text), JSON.stringify(unshared));
+    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
+    const closed = await post(team);
+    t.ok('共有していても、持ち主が同意していなければ始めず、設定 › 共有 で許せることを知らせる', refused(closed) && (await says('hostConsentRequired')).includes(closed.text), JSON.stringify(closed));
     await consent(true);
     server.plus.route('GET', `/v1/tenants/${TEAM}/directory`, (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -153,10 +157,8 @@ async function cloudThreadGate(t, role) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-cloud-'));
   await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
   const [mine, others] = ['c_000000000aaaaaa', 'c_000000000bbbbbb'];
-  const store = createChannelStore({ dir: path.join(dir, 'channels') });
-  const direct = (id, uids) => store.saveChannel({ id, kind: 'direct', name: '', workspaceId: TEAM, members: [], people: uids.map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now() });
-  await direct(mine, ['cloud-owner', 'user-x']);
-  await direct(others, ['user-x', 'user-y']);
+  const direct = (id, uids) => ({ id, kind: 'direct', name: '', workspaceId: TEAM, people: uids.map(uid => ({ uid, addedBy: null, addedAt: Date.now() })), createdAt: Date.now() });
+  await seedChannels(dir, [direct(mine, ['cloud-owner', 'user-x']), direct(others, ['user-x', 'user-y'])]);
   const plus = await startFakePlus();
   plus.route('POST', '/v1/cloud-runtime/directory', (_req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
