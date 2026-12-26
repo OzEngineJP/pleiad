@@ -88,16 +88,24 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       set({ keptOn: undefined, treeError: t('workspacePages.pages.listLoadFailed') });
       return;
     }
-    if (before === after && previous === lastPlace) return;
-    for (const [id, entry] of lives) {
-      if (entry.page) endLive(id, entry);
+    const state = store.getState();
+    const moved = Boolean(before) && (before !== after || previous !== lastPlace);
+    const retryPages = new Set(Object.keys(state.errors).filter(id => state.errors[id] && failedReads.has(id) && !queues.has(id)));
+    if (moved) for (const [id, entry] of lives) if (entry.refs) retryPages.add(id);
+    if (!moved && !state.treeError && !retryPages.size) return;
+    if (moved) {
+      for (const [id, entry] of lives) {
+        if (entry.page) endLive(id, entry);
+      }
     }
-    await reads.get(treeKey);
-    await loadTree();
-    refreshViews();
-    for (const [id, entry] of lives) {
+    if (moved || state.treeError) {
+      await reads.get(treeKey);
+      await loadTree();
+      refreshViews();
+    }
+    for (const id of retryPages) {
       // Read again like "retry": a failure from before the place was back no longer applies
-      if (entry.refs && !queues.has(id)) { clearError(id); void showPage(id); }
+      if (!queues.has(id)) { clearError(id); void showPage(id); }
     }
   }
 
@@ -123,6 +131,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     return entry?.ready ? entry.page : undefined;
   };
   const queues = new Map<string, Job[]>();
+  const failedReads = new Set<string>();
   const running = new Set<string>();
   const reads = new Map<string, Promise<unknown>>();
   const creating = new Map<string, { page: Page; saved: Promise<void>; queueId: string }>();
@@ -225,9 +234,13 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     try {
       if ((await loadPage(id)).id !== id) return;
       await loadComments(id);
+      failedReads.delete(id);
     } catch (error) {
       // A change that could not be saved is still waiting: keep saying that
-      if (!(queues.has(id) && store.getState().errors[id])) fail(id, error, t('settings.plus.loadFailed'));
+      if (!(queues.has(id) && store.getState().errors[id])) {
+        failedReads.add(id);
+        fail(id, error, t('settings.plus.loadFailed'));
+      }
       return;
     }
     const entry = lives.get(id);
