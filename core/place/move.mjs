@@ -1,0 +1,639 @@
+// 個人のデータの保存先を替える（移行・追加・まとめる・写しから戻す・やめる）と、人が替わった時に誰のデータを開くか。
+// ホストごとに 1 つ。操作は core/ops/place.mjs、物の写しは copy.mjs、ページは pages.mjs、覚えるファイルは ledger.mjs。
+//
+// 移行の順番:
+//   1 行き先を読む（つながらない・古いなら、元に触らずに終わる）  2 元に印を書く（以後、元は変えられない。先に書いた 1 つだけが通る）
+//   3 全部を写す  4 読み戻して件数と中身を比べる  5 元の印に移り先を書く  6 つなぎ先を替える
+// 決まるのは 5 の 1 回の書き込みだけ。その前に止まれば、元の印と行き先に書いた物を外して元のまま。後に止まれば、続きから 6 をする。
+// 5 は 2 で書いた印の番号を見て書くので、途中でほかのホストが「移行をやめる」をしていれば通らない。
+// 途中の記録は、書く前にファイルへ残す。起動した時とつながった時に catchUp で片付ける。
+//
+// 元の印に書く移り先: 'plus:<uid>'・'server:<id>'・'pc…@<hostId>'（PC の中の名前は、ほかのホストでは意味が無いのでホストを付ける）。
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
+import { PC, scopeOf, viewer } from './index.mjs';
+import { openLedger, person } from './ledger.mjs';
+import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
+import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
+
+/** 誰のデータも開いていない時（ログインの画面）のつなぎ先。空で、書けない */
+const NONE = 'none';
+const nothing = {
+  read: async () => ({ epoch: NONE, seq: 0, items: [], removed: [], more: false }),
+  write: async () => { throw new ItemError('FORBIDDEN'); },
+  watch: async () => () => {},
+};
+const COUNTED = ['channel', 'bot', 'routine', CLOSED];
+const NOTHING = Object.freeze({ sessions: 0, channels: 0, bots: 0, pages: 0 });
+const RETRY_MS = 10_000;
+/** 待てばつながるかもしれない断り。通信の失敗には、決まった code が無い */
+const UNREACHABLE = ['OFFLINE', 'UNAVAILABLE','UNAUTHORIZED', 'LIMIT', 'FAILED'];
+const failureOf = error => (typeof error?.code !== 'string' || UNREACHABLE.includes(error.code) || /^E[A-Z]+$/.test(error.code) ? 'unreachable' : 'other');
+
+const isPc = hold => hold.startsWith('pc');
+const kindOf = hold => (isPc(hold) ? 'this-pc' : hold.slice(0, hold.indexOf(':')));
+const isEmpty = contents => Object.values(contents).every(count => count === 0);
+const add = (list, ...values) => { for (const value of values) if (!list.includes(value)) list.push(value); };
+
+/** ほかの端末が先に始めた移行 */
+class Busy extends Error {
+  constructor(closed) { super('another move is running'); this.closed = closed; }
+}
+
+/**
+ * @param {object} o
+ * @param {string} o.dataDir
+ * @param {string} o.hostId
+ * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
+ * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore この PC のファイル 1 つを開く
+ * @param {(hold: string) => import('./pages.mjs').Pages|null} o.pagesOf その保存先のページ。つながらなければ null
+ * @param {(hold: string) => Promise<{ sessions: number, cloud: number, otherHosts: number }>} o.countRows その保存先の、個人の一覧の行の数
+ * @param {() => { uid: string, plan: 'unknown'|'none'|'active'|'grace'|'ended' }|null} o.plus ログイン中のアカウントと、個人の契約
+ * @param {() => { id: string, name: string }|null} o.server つながっている自分のサーバー
+ * @param {(hostId: string) => string} o.hostName
+ * @param {(moved: { channels: Record<string, string>, pages: Record<string, string> }) => Promise<void>} o.onMoved
+ *   id が替わった物（元 → 今）。このホストのスレッドを付け替える。落ちた時は同じ物でもう一度呼ぶ
+ * @param {(hold: string) => Promise<void>} o.dropPages この PC の 1 組のページを消す
+ * @param {() => void} o.onChange 状態が変わった
+ * @param {(error: unknown) => void} o.onError 続けられる失敗。文に中身は入らない
+ */
+export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, countRows, plus, server, hostName, onMoved, dropPages, onChange, onError, now = Date.now }) {
+  const ledger = openLedger(dataDir);
+  const stores = new Map();
+  let shown = null;       // 画面に出す移行
+  let request = null;     // ［もう一度］でやり直す頼み
+  let running = false;
+  let timer = null;
+  let tail = Promise.resolve();
+  let version = 0;
+  function changed() {
+    version++;
+    onChange();
+  }
+
+  /** 保存先を替える操作を 1 つずつにする */
+  function inTurn(fn) {
+    const result = tail.then(fn);
+    tail = result.catch(() => {});
+    return result;
+  }
+
+  // ── この PC のファイル ────────────────────────────────────────────
+
+  const fileOf = hold => path.join(dataDir, `place-${hold.slice('pc:'.length)}.db`);
+  function openPc(hold) {
+    const store = openStore(fileOf(hold));
+    stores.set(hold, store);
+    places.provide(hold, store);
+  }
+  async function dropPc(hold) {
+    places.provide(hold, null);
+    stores.get(hold)?.close();
+    stores.delete(hold);
+    for (const end of ['', '-wal', '-shm']) fs.rmSync(fileOf(hold) + end, { force: true });
+    await dropPages(hold);
+  }
+  for (const hold of Object.keys(ledger.state.holds)) if (isPc(hold) && hold !== PC) openPc(hold);
+  places.provide(NONE, nothing);
+
+  function side(hold) {
+    const place = places.placeOf(hold);
+    if (!place) throw new ItemError('OFFLINE');
+    return { place, scope: scopeOf(null), viewer };
+  }
+
+  // ── 誰のデータか（決まり 7・8）────────────────────────────────────────
+
+  const userOf = state => state.user ?? '';
+  const me = (state = ledger.state) => state.people[userOf(state)] ?? person();
+  const openOf = one => one.asking ?? one.at;
+  const here = () => openOf(me());
+  const plusHold = () => { const account = plus(); return account ? `plus:${account.uid}` : null; };
+  const serverHold = () => { const to = server(); return to ? `server:${to.id}` : null; };
+  const ready = () => plus()?.plan === 'active';
+
+  /** 今の人に見せてよいか。ほかの人の物は、あることも見せない */
+  function isMine(hold, state = ledger.state) {
+    if (hold === openOf(me(state))) return true;
+    if (hold.startsWith('plus:')) return hold === `plus:${state.user}`;
+    const owner = state.holds[hold]?.owner;
+    return owner === null || (owner !== undefined && owner === state.user);
+  }
+
+  /** ログアウト中なら、PC の物のまま */
+  const claim = (state, hold, uid) => { if (uid && state.holds[hold]?.owner === null) state.holds[hold].owner = uid; };
+
+  function newPc(state) {
+    const hold = `pc:${randomUUID().slice(0, 8)}`;
+    state.holds[hold] = { owner: state.user };
+    return hold;
+  }
+
+  // ── 中身の件数 ─────────────────────────────────────────────────
+
+  const pageCounts = new Map();
+  async function countPages(hold) {
+    const pages = await pagesOf(hold)?.count();
+    if (pages === undefined) throw new ItemError('OFFLINE');
+    pageCounts.set(hold, pages);
+    return pages;
+  }
+  async function count(hold, items, pages) {
+    const of = kind => items.filter(item => item.kind === kind).map(({ id, data }) => ({ id, ...data }));
+    const rows = await countRows(hold), bots = of('bot'), routines = of('routine').filter(({ paused }) => !paused);
+    return {
+      contents: { sessions: rows.sessions, channels: of('channel').filter(c => c.kind === 'channel' && !c.home).length, bots: bots.length, pages },
+      activeBots: bots.filter(bot => bot.pulse.on !== false || routines.some(({ botId }) => botId === bot.id)).length,
+      cloudSessions: rows.cloud, otherHostSessions: rows.otherHosts,
+    };
+  }
+  async function look(hold) {
+    const all = await readAll(side(hold), COUNTED);
+    return { closed: closedOf(all), ...await count(hold, [...all.items.values()], await countPages(hold)) };
+  }
+  /** 今の保存先。つながらない間は、写しと、最後に数えたページの数 */
+  async function lookHere(hold) {
+    const mirror = places.of(null);
+    return count(hold, COUNTED.flatMap(kind => mirror.list(kind).map(item => ({ kind, ...item }))), await countPages(hold).catch(() => pageCounts.get(hold) ?? 0));
+  }
+
+  const isLive = async hold => { const { closed, contents } = await look(hold); return !closed?.data.to && !isEmpty(contents); };
+  /** 今は開いていない、この PC の中のデータ。移行済みの控えと空の物は除く */
+  async function livePcs() {
+    const found = [];
+    for (const hold of Object.keys(ledger.state.holds)) if (isPc(hold) && hold !== here() && isMine(hold) && await isLive(hold)) found.push(hold);
+    return found;
+  }
+
+  const placeOf = hold => ({ kind: kindOf(hold), name: hold === serverHold() ? server().name : '' });
+
+  /** つなぎ直したサーバーが空で、この PC に写しがあるか（どちらでもなければ null） */
+  async function restorable() {
+    const at = here(), to = serverHold();
+    if (!at?.startsWith('server:') || !to || to === at || places.of(null).online || me().answered.includes(`restore:${to}`)) return null;
+    const { contents } = await lookHere(at);
+    return isEmpty(contents) || !isEmpty((await look(to)).contents) ? null : { ...contents, pages: 0 };
+  }
+
+  /** 今、聞くこと */
+  function askOf({ split, answered }, at, contents) {
+    if (split) return answered.includes(split) ? null : split;
+    if (isEmpty(contents)) return null;
+    if (ready() && kindOf(at) !== 'plus' && !answered.includes('plus')) return 'plus';
+    return isPc(at) && serverHold() && isMine(serverHold()) && !answered.includes('server') ? 'server' : null;
+  }
+
+  // ── 状態 ──────────────────────────────────────────────────────
+
+  async function leftOf(state) {
+    const at = here(), found = [], seen = {};
+    const holds = new Set([...Object.keys(state.holds), ...(plusHold() ? [plusHold()] : [])]);
+    for (const hold of holds) {
+      if (hold === at || !isMine(hold)) continue;
+      let known = me().seen[hold] ?? null, online = true;
+      try {
+        const { closed, contents, activeBots } = await look(hold);
+        known = closed?.data.to || isEmpty(contents) ? null : { contents, stoppedBots: isPc(hold) ? activeBots : 0 };
+      } catch (error) {
+        if (isPc(hold)) onError(error);
+        online = kindOf(hold) === 'plus';
+      }
+      if (!known) continue;
+      if (!isPc(hold)) seen[hold] = known;
+      found.push({ id: hold, ...placeOf(hold), online, ...known });
+    }
+    if (JSON.stringify(seen) !== JSON.stringify(me().seen) && state.people[userOf(state)]) ledger.update(next => { me(next).seen = seen; });
+    return found;
+  }
+
+  async function previousOf({ previous }) {
+    if (!previous) return null;
+    try {
+      const { closed, contents } = await look(previous.hold);
+      return closed?.data.to ? { ...placeOf(previous.hold), contents, whole: previous.whole } : null;
+    } catch { return { ...placeOf(previous.hold), contents: NOTHING, whole: previous.whole }; }
+  }
+
+  /** ほかの端末が進めている移行 */
+  const moveOf = ({ by, kind, toward }) => ({ kind: kind ?? 'move', from: placeOf(here()), to: { kind: toward ?? 'plus', name: '' }, status: 'running', startedOn: hostName(by) });
+
+  /** 読む間に保存先が替わったら、前と後が混ざらないように読み直す */
+  async function status() {
+    for (;;) {
+      const from = version, found = await readStatus();
+      if (from === version) return found;
+    }
+  }
+  async function readStatus() {
+    const state = ledger.state, one = me(), at = openOf(one);
+    // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
+    if (!at) {
+      return { current: { kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [] };
+    }
+    const mirror = places.of(null), settled = places.targetOf(null) === at;
+    const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
+    const closed = settled ? mirror.get(CLOSED, CLOSED)?.data : null;
+    return {
+      current: { ...placeOf(at), link: settled && mirror.online ? 'ok' : 'down', contents, ...rest },
+      left: await leftOf(state), split: one.split, ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
+      move: shown ?? (closed?.to === null && closed.by !== hostId ? moveOf(closed) : null),
+      previous: await previousOf(one), dismissed: one.dismissed,
+    };
+  }
+
+  /** 今の人のデータを開く */
+  async function open() {
+    const at = here() ?? NONE;
+    if (isPc(at) && at !== PC && !stores.has(at)) openPc(at);
+    if (places.targetOf(null) !== at) await places.switchTo(null, at);
+  }
+  /** 覚えた値を替えてから開く。つながらなければ、つながった時に開く */
+  async function change(update) {
+    ledger.update(update);
+    try { await open(); } catch (error) { onError(error); retryLater(); }
+    changed();
+  }
+
+  // ── 移行 ──────────────────────────────────────────────────────
+
+  const saveMove = part => ledger.update(state => { Object.assign(state.move, part); });
+
+  async function copyPages(move, replace) {
+    const from = pagesOf(move.source), to = pagesOf(move.dest);
+    if (!from || !to) throw new ItemError('OFFLINE');
+    const bundle = await from.export(), requestId = randomUUID();
+    const pages = { old: replace ? await to.roots() : [], wrote: rootIdsOf(bundle.pages).map(id => importedId(requestId, id)), ids: {} };
+    saveMove({ pages });
+    if (bundle.pages.length) saveMove({ pages: { ...pages, ids: await to.import(bundle, requestId) } });
+    return async () => { if (bundleHash(await from.export()) !== bundleHash(bundle)) throw new ItemError('CONFLICT', 'pages'); };
+  }
+
+  /** 1 か所を、行き先へ移す */
+  async function transfer(source, dest, kind) {
+    const fresh = !ledger.state.holds[dest] && isPc(dest);
+    if (fresh) openPc(dest);
+    const from = side(source), to = side(dest), there = await look(dest);
+    if (there.closed?.data.to === null) throw new Busy(there.closed.data);
+    const token = randomUUID(), replace = Boolean(there.closed);
+    ledger.update((state) => {
+      if (fresh) state.holds[dest] = { owner: state.user };
+      state.move = { token, kind, source, dest, person: state.user, fresh, first: source === openOf(me(state)), whole: replace || isEmpty(there.contents),
+        wrote: [], retired: there.closed, pages: null, channels: {}, renamed: [], moved: false };
+    });
+    const mark = { at: now(), by: hostId, to: null, token, kind, toward: kindOf(dest) };
+    const rev = await putClosed(from, 0, mark);
+    if (rev === null) throw new Busy((await readClosed(from))?.data);
+    const all = await readAll(from);
+    if (replace && await putClosed(to, there.closed.rev, null) === null) throw new ItemError('CONFLICT');
+    const { wrote, channels, renamed } = await copyItems(all, to, { replace, before: items => saveMove({ wrote: items }) });
+    await checkItems(to, wrote);
+    const checkSource = await copyPages(ledger.state.move, replace);
+    saveMove({ channels, renamed });
+    await checkSource();
+    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
+    markMoved();
+  }
+
+  /** 無くしたサーバーの代わりに、手元の写しを新しいサーバーへ入れる。元には触れない */
+  async function restore(dest) {
+    if (!await restorable()) throw new ItemError('CONFLICT');
+    const source = here();
+    ledger.update((state) => {
+      state.move = { token: null, kind: 'restore', source, dest, person: state.user, fresh: false, first: true, whole: false,
+        wrote: [], retired: null, pages: null, channels: {}, renamed: [], moved: false };
+    });
+    const { wrote, channels, renamed } = await copyItems(mirrorAll(places.of(null)), side(dest), { replace: false, before: items => saveMove({ wrote: items }) });
+    await checkItems(side(dest), wrote);
+    saveMove({ channels, renamed });
+    markMoved();
+  }
+
+  /** 決まった後。つなぎ先・持ち主・控えを 1 回で替える */
+  function markMoved() {
+    ledger.update((state) => {
+      const { move } = state, one = state.people[move.person ?? ''];
+      move.moved = true;
+      claim(state, move.source, move.person);
+      claim(state, move.dest, move.person);
+      add(one.answered, 'plus', 'server');
+      if (move.first) Object.assign(one, { at: move.dest, asking: null });
+      if (one.split === kindOf(move.dest)) one.split = null;
+      if (move.kind === 'restore') one.previous = null;
+      else if (move.first || !one.previous?.whole) one.previous = { hold: move.source, whole: move.whole };
+    });
+  }
+
+  /** 決まった移行の残り。何度やってもよい */
+  async function finish() {
+    const { dest, person: uid, pages, channels, renamed } = ledger.state.move;
+    if (pages?.old.length) await pagesOf(dest).erase(pages.old);
+    if (uid === ledger.state.user) {
+      await open();
+      await onMoved({ channels, pages: pages?.ids ?? {} });
+    }
+    ledger.update((state) => { state.move = null; });
+    if (shown) shown = { ...shown, renamedBots: [...shown.renamedBots, ...renamed] };
+  }
+
+  /** 決まらなかった移行を、始める前に戻す。行き先に残った物は、つながった時に外す */
+  async function undo(closed) {
+    const { source, dest, token, fresh, wrote, retired, pages } = ledger.state.move;
+    if (closed?.data.token === token && token) await putClosed(side(source), closed.rev, null);
+    if (fresh) await dropPc(dest);
+    ledger.update((state) => {
+      state.move = null;
+      if (fresh) delete state.holds[dest];
+      else if (wrote.length || retired || pages) state.leftovers.push({ dest, wrote, retired, pages: pages?.wrote ?? [] });
+    });
+  }
+
+  /** やめた移行が残した物と、消すと決めた控えを片付ける */
+  async function clean() {
+    for (const leftover of ledger.state.leftovers) {
+      const { dest, wrote, retired, pages, erase } = leftover;
+      try {
+        const to = side(dest);
+        if (erase) {
+          const there = pagesOf(dest);
+          if (await eraseItems(to, erase)) await there.erase(await there.roots());
+        } else {
+          if (pages.length) await pagesOf(dest).remove(pages);
+          if (retired) await retire(to, retired, wrote); else await removeItems(to, wrote);
+        }
+        ledger.update((state) => { state.leftovers = state.leftovers.filter(item => JSON.stringify(item) !== JSON.stringify(leftover)); });
+      } catch (error) { onError(error); }
+    }
+  }
+
+  /** 開け直した控えを、控えに戻す。その間にほかの物が入っていれば、今の保存先として使われているので触らない */
+  async function retire(to, retired, wrote) {
+    const { items } = await readAll(to), ours = new Set(wrote.map(({ kind, id }) => `${kind}\n${id}`));
+    if (closedOf({ items }) || [...items].some(([key, { rev }]) => rev > retired.rev && !ours.has(key))) return;
+    await putClosed(to, 0, retired.data);
+  }
+
+  /** 途中の移行の始末 @returns {Promise<boolean>} 移行が済んだか */
+  async function settle() {
+    const { move } = ledger.state;
+    if (!move) return false;
+    if (!move.moved) {
+      const closed = move.token && await readClosed(side(move.source));
+      if (!closed || closed.data.token !== move.token || closed.data.to === null) {
+        await undo(closed);
+        return false;
+      }
+      markMoved();
+    }
+    await finish();
+    return true;
+  }
+
+  /** ほかの端末が移した先を開く。元の印は、途中で落ちた自分の物なら外す */
+  async function follow() {
+    const at = here();
+    if (!at || !places.placeOf(at)) return;
+    const closed = await readClosed(side(at));
+    if (!closed) return;
+    const { to, by } = closed.data;
+    if (to === null) {
+      if (by === hostId) await putClosed(side(at), closed.rev, null);
+      return;
+    }
+    const mine = to.endsWith(`@${hostId}`) ? to.slice(0, to.lastIndexOf('@')) : to;
+    // 移り先が別の PC か、この PC がつないでいないサーバーなら、開ける物が無い。空の 1 組から始める（サーバーは、つないだ時に refresh が開く）
+    const elsewhere = !places.placeOf(mine) || !isMine(mine);
+    let next = mine, channels = {};
+    if (elsewhere) ledger.update((state) => { next = newPc(state); });
+    else ({ channels } = additions(await readAll(side(at)), await readAll(side(next))));
+    await change((state) => {
+      const one = me(state);
+      Object.assign(one, { at: next, asking: null });
+      add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
+    });
+    await onMoved({ channels, pages: {} });
+  }
+
+  function retryLater() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { void catchUp(); }, RETRY_MS);
+    timer.unref?.();
+  }
+
+  /** 起動した時・つながった時・今の保存先に印が付いた時に呼ぶ。途中の移行を片付け、ほかの端末が移した先に付いていく */
+  const catchUp = () => inTurn(async () => {
+    try {
+      const done = await settle();
+      if (shown?.status === 'running' && !running) shown = done ? { ...shown, status: 'done' } : null;
+      await clean();
+      await follow();
+      await open();
+    } catch (error) {
+      onError(error);
+      retryLater();
+    }
+    changed();
+  });
+
+  // ── 頼まれた移行 ─────────────────────────────────────────────────
+
+  /** 行き先。'current' からなら選ばれた種類、未移行のデータからなら今の保存先 */
+  async function destOf({ from, to }) {
+    if (from !== 'current') return here();
+    if (to === 'plus') return plusHold();
+    if (to === 'server') return serverHold();
+    if (isPc(here())) throw new ItemError('INVALID', 'to');
+    return (await livePcs())[0] ?? `pc:${randomUUID().slice(0, 8)}`;
+  }
+
+  async function run({ kind, from, to }) {
+    if (kind === 'restore') return restore(serverHold());
+    const dest = await destOf({ from, to });
+    if (!dest || kindOf(dest) !== to) throw new ItemError('OFFLINE');
+    const sources = kind === 'merge' ? [here(), ...(await leftOf(ledger.state)).filter(({ online }) => online).map(({ id }) => id)] : [from === 'current' ? here() : from];
+    for (const source of new Set(sources)) {
+      if (source === dest) continue;
+      if (!isMine(source)) throw new ItemError('FORBIDDEN');
+      await transfer(source, dest, kind);
+      await finish();
+    }
+  }
+
+  function begin() {
+    const from = request.from === 'current' ? here() : request.from;
+    if (!from || !isMine(from)) throw new ItemError('INVALID', 'from');
+    const to = request.to === 'server' ? { kind: 'server', name: server()?.name ?? '' } : { kind: request.to, name: '' };
+    shown = { kind: request.kind, from: placeOf(from), to, status: 'running', renamedBots: [] };
+    running = true;
+    void inTurn(async () => {
+      try {
+        await settle();
+        await clean();
+        await run(request);
+        shown = { ...shown, status: 'done' };
+      } catch (error) {
+        let moved = false;
+        const later = error instanceof Busy && error.closed?.to;
+        try {
+          moved = await settle();
+          await clean();
+          if (later) await follow();
+          // まとめる途中で返事だけを失った時は、残りの場所を続ける
+          if (moved && request.kind === 'merge') await run(request);
+        } catch (failed) { onError(failed); retryLater(); }
+        // 移ることは決まっている。つなぎ先を替えるのを、つながるまで試し続ける
+        if (ledger.state.move?.moved) return;
+        if (later) shown = null;
+        else if (error instanceof Busy) shown = moveOf(error.closed ?? { by: '' });
+        else if (moved) shown = { ...shown, status: 'done' };
+        else {
+          onError(error);
+          shown = { ...shown, status: 'failed', failure: failureOf(error) };
+        }
+      } finally {
+        running = false;
+        changed();
+      }
+    });
+    changed();
+  }
+
+  // ── 人が替わった・つながった ───────────────────────────────────────────
+
+  /** ログイン・ログアウト。データは動かさず、開く物だけを替える */
+  function switchUser(state, uid, loose) {
+    const before = openOf(me(state));
+    state.user = uid;
+    if (uid === null) {
+      // 保存先が Plus なら、ログインの画面へ。ほかは変わらない
+      state.people[''] = { ...person(), at: before && !before.startsWith('plus:') ? before : null };
+      return;
+    }
+    const known = state.people[uid];
+    const one = known ?? (state.people[uid] = { ...person(), at: before && state.holds[before] && isMine(before, { ...state, people: {} }) ? before : null });
+    if (known && loose && loose !== known.at && known.at?.startsWith('plus:')) {
+      one.asking = loose;
+      one.answered = one.answered.filter(item => item !== 'plus');
+    }
+  }
+
+  /** ログイン・ログアウト・契約・サーバーへの接続が変わった時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
+  const refresh = () => inTurn(async () => {
+    const account = plus(), uid = account?.uid ?? null, known = account && account.plan !== 'unknown';
+    const live = [];
+    for (const [hold, { owner }] of Object.entries(ledger.state.holds)) if (isPc(hold) && await isLive(hold)) live.push({ hold, owner });
+    const empty = hold => !live.some(item => item.hold === hold);
+    const loose = live.find(({ owner }) => owner === null)?.hold ?? null;
+    const to = serverHold(), connected = to && places.placeOf(to);
+    // 前の人のデータを閉じてから、次の人の物を開く（開けなくても、前の人の物が残らない）
+    if (uid !== ledger.state.user) {
+      await places.switchTo(null, NONE);
+      shown = request = null;
+    }
+    await change((state) => {
+      if (uid !== state.user) switchUser(state, uid, loose);
+      if (connected && !state.holds[to]) state.holds[to] = { owner: uid };
+      const one = me(state);
+      if (one.asking && (empty(one.asking) || (known && !ready()))) one.asking = null;
+      if (uid && known && !one.at) {
+        one.at = ready() ? `plus:${uid}` : loose ?? newPc(state);
+        if (ready()) one.asking = loose;
+      }
+      if (!one.at || one.asking || !isPc(one.at)) return;
+      if (empty(one.at) && ready() && !one.answered.includes('plus')) one.at = `plus:${uid}`;
+      else if (empty(one.at) && connected && isMine(to, state) && !one.answered.includes('server')) one.at = to;
+      // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
+      else if (known && !ready()) claim(state, one.at, uid);
+    });
+    await follow();
+  }).catch((error) => { onError(error); retryLater(); });
+
+  const then = fn => async (...args) => { await inTurn(() => fn(...args)); return status(); };
+
+  return {
+    status, catchUp, refresh,
+    /** 今の保存先の名前。まだ選んでいなければ null */
+    get at() { return here(); },
+
+    async start(next) {
+      if (!running && !ledger.state.move?.moved) {
+        request = next;
+        begin();
+      }
+      return status();
+    },
+    async retry() {
+      if (!running && request && shown?.status === 'failed') begin();
+      return status();
+    },
+    async closeMove() {
+      if (!running && !ledger.state.move) shown = null;
+      return status();
+    },
+    /** 始めたホストが戻らない時のために、元の印だけを消す。このホストが進めている物なら、決まる前に止まる */
+    async cancelMove() {
+      const at = side(here()), closed = await readClosed(at);
+      if (closed?.data.to === null) await putClosed(at, closed.rev, null);
+      if (shown?.startedOn !== undefined) shown = null;
+      changed();
+      return status();
+    },
+
+    decline: then(async () => {
+      const one = me(), at = here();
+      if (await restorable().catch(() => null)) return change(state => { add(me(state).answered, `restore:${serverHold()}`); });
+      const ask = at && askOf(one, at, (await lookHere(at)).contents);
+      if (!ask) return undefined;
+      const dest = ask === 'plus' ? plusHold() : serverHold();
+      // 行き先にもうデータがあれば、［あとで］でも行き先が開く。まとめる時の［あとで］は、この PC のまま
+      const opens = !one.split && await isLive(dest);
+      return change((state) => {
+        const next = me(state);
+        add(next.answered, ask);
+        claim(state, at, state.user);
+        if (opens) Object.assign(next, { at: dest });
+        next.asking = null;
+      });
+    }),
+    /** ［この PC に保存して始める］。この PC に未移行のデータがあれば、それを開く */
+    startHere: then(async () => {
+      const [live] = await livePcs();
+      await change((state) => {
+        const one = state.people[userOf(state)] ??= person();
+        Object.assign(one, { at: live ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
+        claim(state, one.at, state.user);
+      });
+    }),
+    /** つながらない保存先の行を外す。つながる物は外さない */
+    removeLeft: then(async id => change((state) => {
+      if (places.placeOf(id) || !isMine(id)) return;
+      delete me(state).seen[id];
+      if (id !== openOf(me(state))) delete state.holds[id];
+    })),
+    deletePrevious: then(async () => {
+      const { previous } = me();
+      if (!previous) return;
+      const holds = [previous.hold, ...Object.keys(ledger.state.holds).filter(hold => isPc(hold) && hold !== previous.hold && hold !== here() && isMine(hold))];
+      for (const hold of holds) {
+        const closed = await readClosed(side(hold));
+        if (!closed?.data.to) continue;
+        if (isPc(hold) && hold !== PC) {
+          await dropPc(hold);
+          ledger.update((state) => { delete state.holds[hold]; });
+        } else ledger.update((state) => { state.leftovers.push({ dest: hold, erase: closed }); });
+      }
+      ledger.update((state) => { me(state).previous = null; });
+      await clean();
+      changed();
+    }),
+    dismiss: then(async notice => change((state) => { add(me(state).dismissed, notice); })),
+
+    async close() {
+      clearTimeout(timer);
+      await tail;
+      for (const store of stores.values()) store.close();
+    },
+  };
+}

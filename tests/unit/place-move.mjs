@@ -1,0 +1,680 @@
+// 個人のデータの保存先を替える（core/place/move.mjs）と、前の版からの作り変え（core/place/first-run.mjs）。
+// 置き場は SQLite の実装をそのまま使い、つながらない・返事だけを失う・途中で落ちるのを、その手前で 1 段ずつ起こす。
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SAMPLES } from '../../relay/items/conformance.mjs';
+import { botHostId, CLOSED, ItemError } from '../../relay/items/contract.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { ensureDataSchema } from '../../core/data-schema.mjs';
+import { createPageDocument, snapshotOf } from '../../core/workspace-data/document.mjs';
+import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
+import { toBase64 } from '../../core/workspace-data-core/validation.mjs';
+import { additions, hashOf, putClosed, readAll } from '../../core/place/copy.mjs';
+import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
+import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
+import { createLedger } from '../../core/place/ledger.mjs';
+import { createDataPlace } from '../../core/place/move.mjs';
+import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
+import { createPlusClient } from '../../core/plus/client.mjs';
+import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
+import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
+
+export const name = 'place-move';
+export const title = 'データの保存先の移行・追加・戻す・やめる・作り変え: どこで落ちても失わず、別の人のデータを見せない';
+
+const T0 = 1_800_000_000_000;
+const PERSONAL = scopeOf(null);
+const openStore = file => openItemStore({ file });
+const sideOf = place => ({ place, scope: PERSONAL, viewer });
+const item = (kind, id, over = {}) => ({ kind, id, base: 0, data: { ...SAMPLES[kind], ...(kind === 'channel' && { people: undefined }), ...over } });
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 1 人分。mark は id と名前に付け、ほかの組と見分ける */
+const dataset = mark => [
+  item('channel', `${mark}-home`, { home: true, name: 'home' }), item('channel', `${mark}-room`, { name: `${mark}の部屋`, members: [`${mark}-bot`] }),
+  item('channel', `${mark}-dm`, { kind: 'dm', botId: `${mark}-bot`, members: [`${mark}-bot`], name: '助手' }),
+  item('heading', '進行中', { order: 1 }),
+  item('bot', `${mark}-bot`, { pulse: { on: false, channelId: `${mark}-home` } }), item('bot_host', botHostId(`${mark}-bot`, 'h'), { botId: `${mark}-bot`, hostId: 'h' }),
+  item('memory', `${mark}-m`, { botId: `${mark}-bot` }), item('memory_log', `${mark}-l`, { botId: `${mark}-bot`, id: `${mark}-m` }), item('memory_use', `${mark}-m`, { botId: `${mark}-bot` }),
+  item('todo', `${mark}-t`, { botId: `${mark}-bot` }), item('routine', `${mark}-r`, { botId: `${mark}-bot`, channelId: `${mark}-home` }),
+].map(entry => JSON.parse(JSON.stringify(entry)));
+
+async function put(place, items) {
+  const { revs } = await place.write(PERSONAL, viewer, items);
+  if (!revs) throw new Error('見本を書けない');
+}
+/** 印を除いた全部: 鍵 → 要約値 */
+async function held(place) {
+  const { items } = await readAll(sideOf(place));
+  return Object.fromEntries([...items.values()].filter(({ kind }) => kind !== CLOSED).map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
+}
+const hashes = items => Object.fromEntries(items.map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
+const closedIn = async place => [...(await readAll(sideOf(place), [CLOSED])).items.values()][0]?.data ?? null;
+
+const BLANK = toBase64(snapshotOf(createPageDocument()));
+/** ページの代わり。題だけを持つ */
+function fakePages() {
+  const pages = new Map();
+  const bundle = ids => ({ externalIds: [], attachments: [], databases: [], rows: [], comments: [],
+    pages: ids.map(id => ({ id, parentId: null, title: pages.get(id), kind: 'page', inline: false, snapshot: BLANK })) });
+  const drop = async (ids) => { for (const id of ids) pages.delete(id); };
+  return {
+    pages,
+    port: {
+      count: async () => pages.size, roots: async () => [...pages.keys()], export: async ids => bundle(ids ?? [...pages.keys()]),
+      import: async (from, requestId) => Object.fromEntries(from.pages.map((page) => { const id = importedId(requestId, page.id); pages.set(id, page.title); return [page.id, id]; })),
+      remove: drop, erase: drop,
+    },
+  };
+}
+
+/** ホストの外にある保存先。何台からも同じ物が見える */
+function outside(dir) {
+  const stores = new Map(), pages = new Map();
+  return {
+    store(hold) {
+      if (!stores.has(hold)) stores.set(hold, openStore(path.join(dir, `${hold.replace(':', '-')}.db`)));
+      return stores.get(hold);
+    },
+    pages(hold) {
+      if (!pages.has(hold)) pages.set(hold, fakePages());
+      return pages.get(hold);
+    },
+    close() { for (const store of stores.values()) store.close(); },
+  };
+}
+
+/**
+ * 1 台のホスト。fault は外へ出る呼び出し 1 回ごとに聞かれ、'before'・'after'（済んだが返事を失う）で落とす。
+ * dieAt 番目で落ちると、以後の全部が失敗する（プロセスが落ちたのと同じ）
+ */
+async function openHost({ dir, id = 'h', world, account = null, server = null, first = {}, fault = null }) {
+  fs.mkdirSync(dir, { recursive: true });
+  createLedger(dir, first);
+  const state = { account, server, down: new Set(), calls: 0, fault, moved: [], errors: [], beforeWrite: null };
+  const guard = (hold, port) => Object.fromEntries(Object.entries(port).map(([op, fn]) => [op, typeof fn !== 'function' || op === 'watch' || op === 'close' ? fn : async (...args) => {
+    if (state.down.has(hold)) throw new TypeError('fetch failed');
+    const where = state.fault?.(++state.calls, `${hold} ${op}`);
+    if (where === 'before') throw new TypeError('fetch failed');
+    if (op === 'write') await state.beforeWrite?.(hold, args[2]);
+    const result = await fn(...args);
+    if (where === 'after') throw new TypeError('fetch failed');
+    return result;
+  }]));
+  const places = await openPlaces({ dataDir: dir, onError() {} });
+  const localPagesOf = world.pages;
+  const main = places.placeOf(PC);
+  // mirror は素の置き場を使い、移行だけが guard を通る
+  const seen = { ...places, placeOf: hold => { const place = hold === PC ? main : places.placeOf(hold); return place && guard(hold, { read: place.read, write: place.write }); } };
+  const link = () => {
+    for (const hold of [state.account && `plus:${state.account.uid}`, state.server && `server:${state.server.id}`].filter(Boolean)) {
+      if (!state.down.has(hold)) places.provide(hold, world.store(hold));
+    }
+  };
+  link();
+  const pageKey = hold => (hold.startsWith('pc') ? `${id}/${hold}` : hold);
+  const data = createDataPlace({
+    dataDir: dir, hostId: id, places: seen, openStore, now: () => T0,
+    pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
+    countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }),
+    plus: () => state.account, server: () => state.server, hostName: host => `PC ${host}`,
+    onMoved: async moved => { const where = state.fault?.(++state.calls, 'onMoved'); if (where) throw new Error('落ちた'); state.moved.push(moved); },
+    dropPages: async hold => { world.pages(pageKey(hold)).pages.clear(); }, onChange() {}, onError: error => state.errors.push(error),
+  });
+  const host = {
+    id, dir, state, data, places, main, link,
+    pages: hold => world.pages(pageKey(hold)).pages,
+    place: hold => places.placeOf(hold),
+    /** 進んでいる移行が終わるまで待って、状態を返す */
+    async done() {
+      for (const end = Date.now() + 10_000; ;) {
+        const now = await data.status();
+        if (now.move?.status !== 'running' || now.move.startedOn) return now;
+        if (Date.now() > end) throw new Error('移行が終わらない');
+        await new Promise(resolve => setTimeout(resolve, 2));
+      }
+    },
+    async move(request) { await data.start(request); return host.done(); },
+    async login(uid, plan = 'active') { state.account = uid && { uid, plan }; link(); await data.refresh(); return data.status(); },
+    async close() { await data.close(); places.close(); },
+  };
+  return host;
+}
+
+const TO_PLUS = { kind: 'move', from: 'current', to: 'plus' };
+const A = { uid: 'a', plan: 'active' };
+
+export default async function run(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-place-move-'));
+  let n = 0;
+  const space = () => { const dir = path.join(root, String(++n)); fs.mkdirSync(dir); return dir; };
+  const opened = [];
+  const world = () => { const made = outside(space()); opened.push(made); return made; };
+  const hostIn = async (options) => { const host = await openHost({ dir: options.dir ?? space(), ...options }); opened.push(host); return host; };
+  /** PC に見本 1 組とページ 1 つがある、ログイン中の 1 台 */
+  const filled = async (options = {}) => {
+    const all = options.world ?? world(), host = await hostIn({ world: all, account: A, first: { user: 'a' }, ...options });
+    await put(host.main, dataset('pc'));
+    host.pages(PC).set('page-1', '議事録');
+    return host;
+  };
+  try {
+    await checkWhole(t, { filled });
+    await checkCrashes(t, { filled, hostIn, world, space });
+    await checkBlips(t, { filled });
+    await checkAdd(t, { filled, world });
+    await checkPeople(t, { filled, hostIn, world });
+    await checkTwoHosts(t, { filled, hostIn, world });
+    await checkOnboarding(t, { filled, hostIn, world });
+    await checkServer(t, { filled, world });
+    await checkFailures(t, { filled });
+    await checkPages(t, space);
+    await checkFirstRun(t, space);
+  } finally {
+    for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// ── 移行と、元に戻す ─────────────────────────────────────────────────
+
+async function checkWhole(t, { filled }) {
+  const host = await filled(), before = await held(host.main);
+  const asked = await host.data.status();
+  t.ok('ログインの直後、行き先が空なら移行を聞く。件数は正本とページから数える', asked.ask === 'plus' && asked.current.kind === 'this-pc' && same(asked.current.contents, { sessions: 0, channels: 1, bots: 1, pages: 1 }), JSON.stringify(asked.current));
+  const after = await host.move(TO_PLUS), plus = host.place('plus:a');
+  t.ok('移行すると、全部の件数と中身が行き先にある', after.move.status === 'done' && same(await held(plus), before) && same([...host.pages('plus:a').values()], ['議事録']), why(host, after));
+  t.ok('今の保存先が替わり、元は以前の保存先になる。未移行のデータには出ない', after.current.kind === 'plus' && after.previous?.kind === 'this-pc' && after.previous.whole && !after.left.length && after.ask === null);
+  t.ok('元の印に移り先が入り、元はもう書けない', (await closedIn(host.main)).to === 'plus:a' && Boolean((await host.main.write(PERSONAL, viewer, [item('heading', '新')])).conflicts));
+  t.ok('写しも新しい保存先を見ている', host.places.targetOf(null) === 'plus:a' && host.places.of(null).list('memory').length === 1);
+
+  await put(plus, [item('heading', '後から')]);
+  const now = await held(plus), back = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+  t.ok('元に戻すと、後から足した物も入って、この PC が保存先になる', back.move.status === 'done' && back.current.kind === 'this-pc' && same(await held(host.place(host.data.at)), now) && host.data.at !== PC);
+  t.ok('戻した後の以前の保存先は Plus で、移行済みの控えは未移行のデータにも追加にも出ない', back.previous?.kind === 'plus' && !back.left.length && back.ask === null);
+
+  const again = await host.move(TO_PLUS);
+  t.ok('控えがある所へもう一度移すと、控えは置き換わり、二重にならない', again.move.status === 'done' && same(await held(plus), now) && same([...host.pages('plus:a').values()], ['議事録']) && await closedIn(plus) === null);
+
+  const kept = host.data.at, cleared = await host.data.deletePrevious();
+  t.ok('以前の保存先を削除すると、今の保存先だけが残る', cleared.previous === null && host.data.at === kept && same(await held(plus), now) && !Object.keys(await held(host.main)).length && !host.pages(PC).size && host.place(back.current.id) === undefined);
+}
+
+// ── どこで落ちても ──────────────────────────────────────────────────
+
+async function checkCrashes(t, { filled, hostIn, world, space }) {
+  const bad = { split: [], lost: [], stuck: [], rest: [], retry: [] };
+  let cases = 0;
+  const cloud = dataset('cloud');
+  for (const scene of ['move', 'add', 'back', 'replace']) {
+    for (const where of ['before', 'after']) {
+      for (let at = 1; ; at++) {
+        const all = world(), dir = space(), account = A;
+        const host = await filled({ world: all, dir }), plus = all.store('plus:a');
+        if (scene === 'add') await put(plus, cloud);
+        if (scene === 'back' || scene === 'replace') await host.move(TO_PLUS);
+        if (scene === 'replace') await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+        await host.data.closeMove();
+        const source = host.data.at, whole = await held(host.place(source)), pages = [...host.pages(source).values()];
+        const destBefore = await held(plus);
+        let dead = false;
+        host.state.calls = 0;
+        host.state.fault = (call) => { if (dead) return 'before'; if (call !== at) return null; dead = true; return where; };
+        const request = scene === 'back' ? { kind: 'move', from: 'current', to: 'this-pc' } : TO_PLUS;
+        await host.data.start(request).catch(() => {});
+        await host.data.close();
+        const finished = !dead;
+        host.places.close();
+        if (finished) break;
+        cases++;
+
+        const label = `${scene} ${where} ${at}`, next = await hostIn({ world: all, dir, account });
+        await next.data.catchUp();
+        const now = next.data.at, place = next.place(now), here = await held(place), done = now !== source;
+        if (await closedIn(place) !== null) bad.stuck.push(label);
+        if (next.places.targetOf(null) !== now) bad.split.push(label);
+        // 元のままか、移り終えたかのどちらか。どちらでも、元にあった物は全部ある
+        if (!Object.entries(whole).every(([key, hash]) => here[key] === hash || scene === 'add' && done) || Object.keys(whole).some(key => !here[key] && !(done && key === 'channel/pc-home'))
+          || pages.some(title => ![...next.pages(now).values()].includes(title))) bad.lost.push(label);
+        if (!done && scene !== 'back' && scene !== 'replace' && (!same(await held(plus), destBefore) || next.pages('plus:a').size)) bad.rest.push(label);
+        if (!done && scene === 'replace' && await closedIn(plus) === null) bad.rest.push(label);
+
+        const again = done ? await next.data.status() : await next.move(request), end = await held(next.place(next.data.at));
+        const expected = scene === 'add' ? Object.keys(whole).length + cloud.length - 2 : Object.keys(whole).length;
+        if (Object.keys(end).length !== expected || next.pages(next.data.at).size !== 1 || !done && again.move.status !== 'done') bad.retry.push(`${label} ${JSON.stringify(again.move)} ${Object.keys(end).length}/${expected} ${next.pages(next.data.at).size}`);
+        await next.close();
+      }
+    }
+  }
+  t.ok('落とした場所の数（移行・追加・PC へ戻す・控えを置き換える × 届く前・返事だけを失う）', cases > 60, `${cases} か所`);
+  t.ok('どこで落ちても、起動し直すと、今の保存先は 1 つで、書ける', !bad.stuck.length && !bad.split.length, [...bad.stuck, ...bad.split].join(' / '));
+  t.ok('どこで落ちても、元にあった物とページが全部ある', !bad.lost.length, bad.lost.join(' / '));
+  t.ok('移り切らなかった時は、行き先に書いた物が残らない', !bad.rest.length, bad.rest.join(' / '));
+  t.ok('もう一度やると終わり、二重にならない', !bad.retry.length, bad.retry.slice(0, 5).join(' / '));
+}
+
+/** 失敗した時に、試験の結果へ添える */
+const why = (host, state) => `${JSON.stringify(state)} ${host.state.errors.map(error => error.stack.split('\n').slice(0, 3).join(' ')).join(' / ')}`;
+
+/** 落ちずに、通信が 1 回だけ切れた時 */
+async function checkBlips(t, { filled }) {
+  const bad = [];
+  let cases = 0;
+  for (const where of ['before', 'after']) {
+    for (let at = 1; ; at++) {
+      const host = await filled(), whole = await held(host.main);
+      let hit = false;
+      host.state.fault = (call) => { if (call !== at) return null; hit = true; return where; };
+      const now = await host.move(TO_PLUS);
+      if (!hit) break;
+      cases++;
+      const place = host.place(host.data.at), done = now.move.status === 'done';
+      await host.data.catchUp();
+      if (!same(await held(place), whole) || await closedIn(place) !== null || done !== (host.data.at === 'plus:a')
+        || !done && (now.move.failure !== 'unreachable' || Object.keys(await held(host.place('plus:a'))).length)) bad.push(`${where} ${at} ${JSON.stringify(now.move)}`);
+      await host.close();
+    }
+  }
+  t.ok('通信が 1 回切れても、移り終えるか、元のまま使えて行き先に何も残らないかのどちらか', cases > 20 && !bad.length, `${cases} か所 ${bad.join(' / ')}`);
+}
+
+// ── 追加 ────────────────────────────────────────────────────────
+
+async function checkAdd(t, { filled, world }) {
+  const all = world(), host = await filled({ world: all }), plus = all.store('plus:a');
+  const cloud = dataset('cloud');
+  await put(plus, [...cloud, item('memory', 'pc-m-other', { botId: 'cloud-bot' })]);
+  const asked = await host.data.status();
+  t.ok('行き先にもデータがあれば、その件数が未移行のデータに出る', asked.ask === 'plus' && asked.left.length === 1 && asked.left[0].kind === 'plus' && asked.left[0].contents.bots === 1);
+  const now = await host.move({ ...TO_PLUS, kind: 'add' }), { items } = await readAll(sideOf(plus)), get = (kind, id) => items.get(`${kind}\n${id}`)?.data;
+  t.ok('同じ名前の bot に番号が付き、DM の名前も揃う', get('bot', 'pc-bot').name === '助手-2' && get('bot', 'cloud-bot').name === '助手' && get('channel', 'pc-dm').name === '助手-2' && same(now.move.renamedBots, [{ from: '助手', to: '助手-2' }]), JSON.stringify(now.move));
+  t.ok('一時チャットは行き先の 1 つに寄せ、それを指すルーティンと bot と、このホストのスレッドも付け替える', !get('channel', 'pc-home') && get('routine', 'pc-r').channelId === 'cloud-home' && get('bot', 'pc-bot').pulse.channelId === 'cloud-home' && same(host.state.moved.at(-1).channels, { 'pc-home': 'cloud-home' }));
+  t.ok('行き先にあった物は変わらない', cloud.every(({ kind, id, data }) => hashOf(get(kind, id)) === hashOf(data)));
+  t.ok('追加した分の控えは、元に戻せない', now.previous?.kind === 'this-pc' && now.previous.whole === false);
+
+  // 同じ id が両方にある
+  const source = new Map([['bot\nb', { ...item('bot', 'b', { name: '元' }), rev: 1 }], ['memory\nm1', { ...item('memory', 'm1', { botId: 'b', text: '元' }), rev: 2 }], ['memory\nm2', { ...item('memory', 'm2', { botId: 'b' }), rev: 3 }]]);
+  const dest = new Map([['bot\nb', { ...item('bot', 'b', { name: '先' }), rev: 1 }], ['memory\nm1', { ...item('memory', 'm1', { botId: 'b', text: '先' }), rev: 2 }]]);
+  const plan = additions({ items: source }, { items: dest });
+  t.ok('同じ id は行き先の物を残し、無い物だけを足す', same(plan.items.map(({ id }) => id), ['m2']) && !plan.renamed.length);
+  const many = additions({ items: new Map(['x', 'y'].map(id => [`bot\n${id}`, { ...item('bot', id, { name: 'あ'.repeat(32) }), rev: 1 }])) }, { items: new Map([['bot\nz', { ...item('bot', 'z', { name: 'あ'.repeat(32) }), rev: 1 }]]) });
+  t.ok('長い名前にも、上限の中で違う番号を付ける', same(many.items.map(({ data }) => data.name), [`${'あ'.repeat(30)}-2`, `${'あ'.repeat(30)}-3`]));
+}
+
+// ── 別の人（決まり 7・8）────────────────────────────────────────────
+
+const QUIET = state => state.move === null && !state.left.length && state.previous === null && state.ask === null && Object.values(state.current.contents).every(count => count === 0);
+
+async function checkPeople(t, { filled, hostIn, world }) {
+  const names = host => ['channel', 'bot', 'memory', 'heading'].flatMap(kind => host.places.of(null).list(kind));
+  {
+    const host = await filled();
+    await host.data.decline();
+    const mine = await held(host.main);
+    t.ok('［この PC のまま使う］の後は、もう聞かない', (await host.data.status()).ask === null && (await host.login('a')).ask === null && host.data.at === PC);
+    const out = await host.login(null);
+    t.ok('保存先がこの PC なら、ログアウトしても変わらない', out.current.kind === 'this-pc' && out.current.contents.bots === 1);
+    const other = await host.login('b');
+    t.ok('別の人がログインすると、前の人のデータは件数も出ず、写しにも残らない', QUIET(other) && host.data.at === 'plus:b' && !names(host).length, JSON.stringify(other));
+    await put(host.place('plus:b'), dataset('b'));
+    const moved = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    t.ok('別の人がこの PC に戻しても、前の人のデータと混ざらない', moved.move.status === 'done' && host.data.at !== PC && same(await held(host.place(host.data.at)), hashes(dataset('b'))) && same(await held(host.main), mine));
+    const back = await host.login('a');
+    t.ok('前の人がログインし直すと、そのまま戻る', host.data.at === PC && back.current.contents.bots === 1 && back.ask === null && !back.left.length && same(await held(host.main), mine) && names(host).every(({ id, data }) => id !== 'b-bot' && data.botId !== 'b-bot'));
+  }
+  {
+    const host = await filled();
+    await host.move(TO_PLUS);
+    const out = await host.login(null);
+    t.ok('保存先が Plus なら、ログアウトで、控えも件数も出さずにログインの画面になる', QUIET(out) && host.data.at === null && !names(host).length);
+    const other = await host.login('b');
+    t.ok('前の人の以前の保存先は、別の人に見せない', QUIET(other) && host.data.at === 'plus:b');
+    await host.login(null);
+    const started = await host.data.startHere();
+    t.ok('［この PC に保存して始める］は空の 1 組から始まり、前の人の控えを開かない', started.current.kind === 'this-pc' && QUIET(started) && ![null, PC].includes(host.data.at));
+    const loose = host.data.at;
+    await put(host.place(loose), dataset('loose'));
+    const asked = await host.login('a');
+    t.ok('ログアウト中に作った分は、次にログインした人に追加を聞く', asked.ask === 'plus' && host.data.at === loose && asked.current.contents.bots === 1 && asked.left.some(({ kind }) => kind === 'plus'), JSON.stringify(asked));
+    const later = await host.data.decline();
+    t.ok('［あとで］なら Plus が開き、選んだ人の未移行のデータに残る', later.current.kind === 'plus' && same(later.left.map(({ id }) => id), [loose]) && later.left[0].stoppedBots === 1);
+    const third = await host.login('b');
+    t.ok('［あとで］を選んだ人の物になり、別の人には見せない', QUIET(third));
+    await host.login('a');
+    const added = await host.move({ kind: 'add', from: loose, to: 'plus' });
+    t.ok('未移行のデータの行から追加できる', added.move.status === 'done' && !added.left.length && added.current.contents.bots === 2);
+  }
+  {
+    const host = await hostIn({ world: world() });
+    await put(host.main, dataset('pc'));
+    const offline = await host.login('c', 'none');
+    t.ok('個人の契約が無ければ、何も聞かずにこの PC のまま使い、使った人の物になる', offline.ask === null && offline.current.contents.bots === 1 && QUIET(await host.login('d', 'none')));
+    const back = await host.login('c');
+    t.ok('後から契約した人には、その時に聞く', back.ask === 'plus' && host.data.at === PC, why(host, back));
+  }
+  {
+    const host = await filled();
+    host.state.down.add('plus:a');
+    host.places.provide('plus:a', null);
+    const refused = await host.move({ kind: 'add', from: 'pc:other', to: 'this-pc' }).then(() => null, error => error.code);
+    t.ok('知らない・別の人の id を渡しても、断るだけで何も言わない', refused === 'INVALID');
+  }
+}
+
+// ── 2 台 ────────────────────────────────────────────────────────
+
+async function checkTwoHosts(t, { filled, hostIn, world }) {
+  const pair = async () => {
+    const all = world(), server = { id: 's', name: 'home' };
+    const one = await filled({ world: all, id: 'h1' });
+    await one.move(TO_PLUS);
+    const two = await hostIn({ world: all, id: 'h2', account: A, first: { user: 'a' } });
+    await two.data.refresh();
+    for (const host of [one, two]) { host.state.server = server; host.link(); await host.data.refresh(); }
+    return { all, one, two, whole: await held(all.store('plus:a')) };
+  };
+  {
+    const { all, one, two, whole } = await pair();
+    t.ok('データの無い 2 台目は、何も聞かずに同じ保存先を開く', two.data.at === 'plus:a' && (await two.data.status()).current.contents.bots === 1);
+    const request = { kind: 'move', from: 'current', to: 'server' };
+    const results = await Promise.all([one, two].map(host => host.move(request)));
+    const done = results.filter(({ move }) => move?.status === 'done'), behind = results.filter(({ move }) => move?.startedOn);
+    await one.data.catchUp();
+    await two.data.catchUp();
+    t.ok('2 台が同時に始めても、進むのは 1 つだけ', done.length === 1 && same(await held(all.store('server:s')), whole) && all.pages('server:s').pages.size === 1, JSON.stringify(results.map(({ move }) => move)));
+    t.ok('負けた方は「移行しています」か、終わった先を開いている', behind.length + results.filter(({ move }) => move === null).length === 1);
+    t.ok('終わると、2 台とも同じ保存先を開く', one.data.at === 'server:s' && two.data.at === 'server:s');
+  }
+  {
+    const { all, one, two, whole } = await pair(), plus = all.store('plus:a');
+    let dead = false;
+    one.state.fault = (_call, what) => { if (dead) return 'before'; if (what !== 'server:s write') return null; dead = true; return 'after'; };
+    await one.data.start({ kind: 'move', from: 'current', to: 'server' });
+    await one.close();
+    const seen = async () => { for (let tries = 0; tries < 500; tries++) { const now = await two.data.status(); if (now.move) return now; await new Promise(resolve => setTimeout(resolve, 5)); } return two.data.status(); };
+    const waiting = await seen();
+    t.ok('始めたホストが戻らない間、ほかの端末には始めた PC の名前が出る', waiting.move?.status === 'running' && waiting.move.startedOn === 'PC h1' && waiting.move.to.kind === 'server');
+    const freed = await two.data.cancelMove();
+    await put(plus, [item('heading', '続き')]);
+    t.ok('「移行をやめる」で、また書ける', await closedIn(plus) === null && freed.current.kind === 'plus');
+    const back = await hostIn({ world: all, dir: one.dir, id: 'h1', account: A, server: { id: 's', name: 'home' } });
+    await back.data.catchUp();
+    t.ok('戻ってきたホストは元の保存先のままで、行き先に書いた分を片付ける', back.data.at === 'plus:a' && !Object.keys(await held(all.store('server:s'))).length && Object.keys(await held(plus)).length === Object.keys(whole).length + 1);
+  }
+  {
+    const { all, one, two } = await pair(), plus = all.store('plus:a');
+    // 決まる直前に、ほかの端末が「移行をやめる」をした
+    one.state.beforeWrite = async (hold, items) => { if (hold === 'plus:a' && items[0].data?.to) { one.state.beforeWrite = null; await two.data.cancelMove(); await put(plus, [item('heading', '割り込み')]); } };
+    const failed = await one.move({ kind: 'move', from: 'current', to: 'server' });
+    t.ok('やめた後では決まらず、やめた後の書き込みも残る', failed.move.status === 'failed' && one.data.at === 'plus:a' && await closedIn(plus) === null && Boolean((await held(plus))['heading/割り込み']) && !Object.keys(await held(all.store('server:s'))).length);
+  }
+  {
+    const { all, one, two, whole } = await pair(), plus = all.store('plus:a');
+    // 写している間に、ほかの端末が「移行をやめる」をして、別の移行を始めた
+    one.state.beforeWrite = async (hold) => {
+      if (hold !== 'server:s') return;
+      one.state.beforeWrite = null;
+      await two.data.cancelMove();
+      await putClosed(sideOf(plus), 0, { at: T0, by: 'h2', to: null, token: 'other', kind: 'move', toward: 'this-pc' });
+    };
+    const failed = await one.move({ kind: 'move', from: 'current', to: 'server' }), mark = await closedIn(plus);
+    t.ok('やめた後に始まった別の移行の印を、自分の物と取り違えない', failed.move.status === 'failed' && one.data.at === 'plus:a' && mark.by === 'h2' && mark.to === null
+      && same(await held(plus), whole) && !Object.keys(await held(all.store('server:s'))).length, JSON.stringify(mark));
+  }
+  {
+    const { all, one, two } = await pair();
+    const home = await one.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    await two.data.catchUp();
+    const other = await two.data.status();
+    t.ok('1 台が自分の PC に戻すと、ほかの PC は空の自分の保存先になり、前の一覧を出し続けない', home.current.kind === 'this-pc' && other.current.kind === 'this-pc' && QUIET(other) && await closedIn(two.place(two.data.at)) === null && (await closedIn(all.store('plus:a'))).to === `${one.data.at}@h1`, why(two, other));
+  }
+}
+
+// ── 直後に聞く窓 ───────────────────────────────────────────────────
+
+async function checkOnboarding(t, { filled, hostIn, world }) {
+  {
+    const all = world(), host = await filled({ world: all });
+    await put(all.store('plus:a'), dataset('cloud'));
+    const later = await host.data.decline();
+    t.ok('2 台目の PC は、［あとで］でも Plus が開き、この PC の分は未移行のデータに残る', later.current.kind === 'plus' && later.ask === null && same(later.left.map(({ id }) => id), [PC]));
+    await host.data.dismiss('left');
+    t.ok('× で消した知らせを覚える', same((await host.data.status()).dismissed, ['left']));
+  }
+  {
+    const all = world(), host = await hostIn({ world: all, account: A, first: { user: 'a', split: 'plus' } });
+    await put(host.main, dataset('pc'));
+    await put(all.store('plus:a'), dataset('cloud'));
+    const first = await host.data.status(), later = await host.data.decline();
+    t.ok('前からの利用者には、1 つにまとめるかを聞く。［あとで］の間は、この PC が保存先のまま', first.ask === 'plus' && first.split === 'plus' && later.ask === null && later.split === 'plus' && later.current.kind === 'this-pc' && later.left[0].kind === 'plus');
+    const merged = await host.move({ kind: 'merge', from: 'current', to: 'plus' });
+    t.ok('まとめると、分かれている印も消える', merged.move.status === 'done' && merged.split === null && merged.current.kind === 'plus' && merged.current.contents.bots === 2 && !merged.left.length);
+  }
+}
+
+// ── 自分のサーバー ──────────────────────────────────────────────────
+
+async function checkServer(t, { filled, world }) {
+  const all = world(), host = await filled({ world: all, account: null, first: {}, server: { id: 'old', name: 'home' } });
+  await host.data.refresh();
+  const asked = await host.data.status();
+  t.ok('サーバーへの接続の直後も、同じように聞く', asked.ask === 'server');
+  const moved = await host.move({ kind: 'move', from: 'current', to: 'server' }), whole = await held(all.store('server:old'));
+  t.ok('ログインしていなくても、サーバーへ移せる', moved.move.status === 'done' && moved.current.name === 'home');
+  await host.places.of(null).write(mirror => [mirror.change('heading', '最後', SAMPLES.heading)]);
+  host.places.provide('server:old', null);
+  host.state.down.add('server:old');
+  const down = await host.data.status();
+  t.ok('サーバーにつながらない間も、写しから件数が出る', down.current.link === 'down' && down.current.contents.bots === 1 && down.restore === null);
+  host.state.server = { id: 'new', name: 'home' };
+  host.link();
+  await host.data.refresh();
+  const empty = await host.data.status();
+  t.ok('空の新しいサーバーにつなぐと、自動では作らず、写しから戻せる件数を出す', empty.restore?.bots === 1 && empty.restore.pages === 0 && host.data.at === 'server:old' && !Object.keys(await held(all.store('server:new'))).length);
+  const restored = await host.move({ kind: 'restore', from: 'current', to: 'server' });
+  t.ok('写しから戻すと、ページ以外の全部が新しいサーバーに入る', restored.move.status === 'done' && host.data.at === 'server:new' && Object.keys(await held(all.store('server:new'))).length === Object.keys(whole).length + 1 && restored.restore === null, JSON.stringify(restored.move));
+}
+
+// ── 失敗 ────────────────────────────────────────────────────────
+
+async function checkFailures(t, { filled }) {
+  {
+    const host = await filled(), whole = await held(host.main);
+    host.state.down.add('plus:a');
+    const failed = await host.move(TO_PLUS);
+    t.ok('行き先につながらなければ、元に触らずに終わる', failed.move.status === 'failed' && failed.move.failure === 'unreachable' && failed.current.kind === 'this-pc' && await closedIn(host.main) === null && same(await held(host.main), whole));
+    host.state.down.clear();
+    await host.data.retry();
+    t.ok('［もう一度］で終わる', (await host.done()).move.status === 'done' && host.data.at === 'plus:a');
+    t.ok('結果の窓を閉じると、移行は出なくなる', (await host.data.closeMove()).move === null);
+  }
+  for (const [code, label] of [['FULL', '行き先の上限を超える時'], ['NO_STORAGE', 'サーバーが古い時']]) {
+    const host = await filled(), whole = await held(host.main);
+    const real = host.places.placeOf('plus:a');
+    host.places.provide('plus:a', { ...real, ...(code === 'FULL' ? {} : { read: async () => { throw new ItemError(code); } }), write: async () => { throw new ItemError(code); } });
+    const failed = await host.move(TO_PLUS);
+    t.ok(`${label}は、元のまま書ける`, failed.move.failure === 'other' && await closedIn(host.main) === null && same(await held(host.main), whole));
+  }
+  {
+    // 行き先が、書いた物を 1 件だけ変えて返す・1 件だけ落とす
+    for (const spoil of ['change', 'drop']) {
+      const host = await filled(), whole = await held(host.main), real = host.places.placeOf('plus:a');
+      const touched = page => ({ ...page, items: page.items?.flatMap(found => (found.id !== 'pc-m' || found.kind !== 'memory' ? [found] : spoil === 'drop' ? [] : [{ ...found, data: { ...found.data, text: '違う' } }])) });
+      host.places.provide('plus:a', { ...real, read: async (...args) => touched(await real.read(...args)) });
+      const failed = await host.move(TO_PLUS);
+      t.ok(`読み戻した${spoil === 'drop' ? '件数' : '中身'}が合わなければ、元のままにする`, failed.move.status === 'failed' && host.data.at === PC && await closedIn(host.main) === null && same(await held(host.main), whole)
+        && host.state.errors.some(error => error.message === 'MISMATCH: 1/11'), host.state.errors.map(error => error.message).join(' / '));
+    }
+  }
+  {
+    const host = await filled();
+    host.state.beforeWrite = async (hold, items) => { if (hold === 'plus:a' && items.length > 1) { host.state.beforeWrite = null; host.pages(PC).set('page-2', '移行中に足した'); } };
+    const pagesOf = host.pages(PC);
+    let exports = 0;
+    host.state.fault = (_call, what) => { if (what === 'pc export' && ++exports === 2) pagesOf.set('page-3', '写した後に足した'); return null; };
+    const failed = await host.move(TO_PLUS);
+    t.ok('写した後にページが変わったら、決めずに元のままにする', failed.move.status === 'failed' && host.data.at === PC && pagesOf.size === 3 && !host.pages('plus:a').size);
+    host.state.fault = null;
+    await host.data.retry();
+    t.ok('もう一度やると、変わったページも入る', (await host.done()).move.status === 'done' && host.pages('plus:a').size === 3);
+  }
+  {
+    const host = await filled(), all = host.state.errors;
+    host.state.down.add('plus:a');
+    await host.move(TO_PLUS);
+    t.ok('失敗の文に、題・名前・中身が入らない', all.length > 0 && !all.some(error => /部屋|助手|覚えた|進行中|議事録/.test(`${error.message} ${JSON.stringify(error)}`)));
+  }
+}
+
+// ── ページ（本物の置き場）──────────────────────────────────────────────
+
+const base64 = text => Buffer.from(text).toString('base64');
+const paragraph = (text, blockId) => ({ type: 'insert', block: { type: 'paragraph', ...(blockId && { attrs: { blockId } }), content: [{ type: 'text', text }] } });
+const edit = (store, id, edits) => store.editBlocks({ id, ifRevision: store.getPage({ id }).revision, edits });
+
+/** 親子・表・行・添付・コメント・互いを指す 2 つの表 */
+function fillPages(store) {
+  const text = randomUUID(), file = randomUUID(), forth = randomUUID(), back = randomUUID(), said = randomUUID();
+  const top = store.createPage({ title: '親' }), child = store.createPage({ title: '子', parentId: top.id });
+  edit(store, child.id, [paragraph('本文の文字', said)]);
+  const one = store.addAttachment({ pageId: child.id, name: 'a.txt', mediaType: 'text/plain', bytes: base64('添付') });
+  // 持ち主のページからは消えて、ほかの 2 つのページが指している添付
+  const shared = store.addAttachment({ pageId: child.id, name: 'b.txt', mediaType: 'text/plain', bytes: base64('共有') });
+  const show = ({ id, name }) => ({ type: 'insert', block: { type: 'file', attrs: { attachmentId: id, name } } });
+  edit(store, child.id, [show(one)]);
+  const other = store.createPage({ title: 'ほかのページ' });
+  edit(store, top.id, [show(shared)]);
+  edit(store, other.id, [show(shared)]);
+  store.createDatabase({ title: '中の表', parentId: top.id, inline: true });
+  const { database: a } = store.createDatabase({ title: '表 A', properties: [{ id: text, name: '欄', kind: 'text' }, { id: file, name: '添付', kind: 'file' }] });
+  const { database: b } = store.createDatabase({ title: '表 B', properties: [{ id: back, name: 'A へ', kind: 'relation', databaseId: a.id, multiple: true }] });
+  const now = store.getDatabase({ id: a.id });
+  store.saveDatabase({ id: a.id, ifRevision: now.revision, views: now.views, properties: [...now.properties, { id: forth, name: 'B へ', kind: 'relation', databaseId: b.id, multiple: true }] });
+  const inB = store.createRow({ databaseId: b.id, title: '行 B' }), inA = store.createRow({ databaseId: a.id, title: '行 A', cells: { [text]: '値', [forth]: [inB.id] } });
+  const held = store.addAttachment({ pageId: inA.id, name: 'c.txt', mediaType: 'text/plain', bytes: base64('行の添付') });
+  store.updateRow({ id: inA.id, cells: { [file]: [held.id] }, ifVersion: store.getRow({ id: inA.id }).version });
+  store.updateRow({ id: inB.id, cells: { [back]: [inA.id] }, ifVersion: store.getRow({ id: inB.id }).version });
+  const thread = store.addComment({ pageId: child.id, author: '自分', body: '文字へのコメント', range: { start: { blockId: said, leaf: 0, offset: 0 }, end: { blockId: said, leaf: 0, offset: 2 } } });
+  store.addComment({ pageId: child.id, author: 'bot', body: '返事', threadId: thread.id });
+  store.resolveComment({ pageId: child.id, id: thread.id, resolved: true });
+  store.addComment({ pageId: inA.id, author: '自分', body: '行へのコメント' });
+  return { child: child.id };
+}
+
+async function checkPages(t, space) {
+  const dirs = [space(), space(), space()];
+  for (const dir of dirs) await ensureDataSchema(dir);
+  const stores = dirs.map(dir => openWorkspaceStore(dir)), [a, b, c] = stores;
+  const pagesIn = store => storePages(async (operation, input) => store[operation](input));
+  const cloud = await startFakePlus(), fake = installFakePlusWorkspace(cloud);
+  try {
+    const { child } = fillPages(a), from = pagesIn(a), to = pagesIn(b), bundle = await from.export(), requestId = randomUUID();
+    const pageIds = await to.import(bundle, requestId), rootIds = rootIdsOf(bundle.pages).map(id => pageIds[id]);
+    const copied = bundleHash(await to.export(rootIds));
+    t.ok('本物のページは、id が替わっても、件数と中身の要約値が合う', copied === bundleHash(bundle, pageIds) && await from.count() === 6 && await to.count() === 6, `${await from.count()} / ${await to.count()}`);
+    t.ok('入れた先の id は、頼みと元の id から決まる', rootIds.length === 4 && rootIdsOf(bundle.pages).every(id => pageIds[id] === importedId(requestId, id)));
+    await to.import(bundle, requestId);
+    t.ok('同じ頼みでは 1 回だけ入る', (await to.roots()).length === 4);
+    edit(b, pageIds[child], [paragraph('1 字')]);
+    t.ok('本文が 1 か所違えば、要約値が違う', bundleHash(await to.export(rootIds)) !== copied);
+    b.createPage({ title: '元からあったページ' });
+    await to.remove(rootIds);
+    await to.remove(rootIds);
+    t.ok('入れた分だけを外せる。互いを指す表も一緒に外れ、ゴミ箱から戻せる', await to.count() === 1 && b.listTrash().length === 1);
+    await from.erase(await from.roots());
+    t.ok('消す方は、ゴミ箱にも残さない', await from.count() === 0 && !a.listTrash().length);
+
+    // Plus。1 件ずつの操作で書く
+    const calls = { n: 0, dieAt: Infinity };
+    const relay = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: createPlusClient({ config: { apiBase: cloud.url }, getIdToken: async () => 'id-token' }) } });
+    const plus = plusPages(async (operation, input) => {
+      if (++calls.n >= calls.dieAt) throw new TypeError('fetch failed');
+      const result = await relay.run(operation, input);
+      // 済んだが、返事を失う
+      if (calls.n + 1 === calls.dieAt && calls.lost) throw new TypeError('fetch failed');
+      return result;
+    });
+    await relay.run('createPage', { title: '元からあったページ' });
+    const [kept] = await plus.roots(), ids = await plus.import(bundle, requestId), there = await plus.export(rootIdsOf(bundle.pages).map(id => ids[id]));
+    const total = calls.n;
+    t.ok('Plus へ入れると、ページ・行・添付・コメントの件数が元と同じ', await plus.count() === 7 && ['pages', 'databases', 'rows', 'attachments', 'comments'].every(kind => there[kind].length === bundle[kind].length),
+      ['pages', 'databases', 'rows', 'attachments', 'comments'].map(kind => `${there[kind].length}/${bundle[kind].length}`).join(' '));
+    t.ok('コメントの返事・解決・指した文字も移る', there.comments.filter(({ threadId }) => threadId).length === 1 && there.comments.some(({ body, resolvedAt, range }) => body === '文字へのコメント' && resolvedAt && range));
+    const home = pagesIn(c), again = await home.import(there, randomUUID());
+    t.ok('Plus から戻しても、中身が合う', bundleHash(await home.export(), {}) === bundleHash(there, again) && c.listPages({ all: true }).some(({ title }) => title === '表 B'));
+    await plus.erase(Object.values(rootIdsOf(bundle.pages).map(id => ids[id])));
+    t.ok('Plus からも、入れた分だけを消せる', same(await plus.roots(), [kept]) && await plus.count() === 1);
+
+    const bad = [];
+    let cases = 0;
+    for (const lost of [false, true]) {
+      for (let dieAt = 2; dieAt < total; dieAt += 11) {
+        const attempt = randomUUID();
+        Object.assign(calls, { n: 0, dieAt, lost });
+        const failed = await plus.import(bundle, attempt).then(() => false, () => true);
+        Object.assign(calls, { dieAt: Infinity });
+        await plus.remove(rootIdsOf(bundle.pages).map(id => importedId(attempt, id)));
+        if (failed) cases++;
+        if (!same(await plus.roots(), [kept])) bad.push(`${lost} ${dieAt}`);
+        if (!failed) break;
+      }
+    }
+    t.ok('Plus へ書く途中のどこで切れても、入れた分だけを名指しして外せる', cases > 10 && !bad.length, `${cases} か所 ${bad.join(' / ')}`);
+  } finally {
+    for (const store of stores) store.close();
+    fake.close();
+    await cloud.close();
+  }
+}
+
+// ── 前の版からの作り変え ────────────────────────────────────────────────
+
+async function checkFirstRun(t, space) {
+  const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
+  const old = async () => {
+    const dir = space();
+    await ensureDataSchema(dir);
+    fs.writeFileSync(path.join(dir, 'data-schema.json'), JSON.stringify({ schema: PLACE_SCHEMA - 1 }));
+    fs.writeFileSync(path.join(dir, 'bots.json'), '{"old":true}');
+    return dir;
+  };
+  let source = dataset('old');
+  const team = item('channel', 'team', { people: SAMPLES.channel.people });
+  const readers = [
+    async (_dir, { workspaceId }) => (workspaceId === 'w' ? [team] : source.filter(({ kind }) => kind === 'channel' || kind === 'heading')),
+    async (_dir, { workspaceId }) => (workspaceId ? [] : [...source.filter(({ kind }) => kind !== 'channel' && kind !== 'heading'), item('memory', 'orphan', { botId: 'gone' })]),
+  ];
+  const go = (dir, over = {}) => firstRun({ dataDir: dir, hostId: 'h', readers, workspaceIds: ['w'], first: { user: 'a', split: null }, openStore, ...over });
+  const stored = async (dir) => { const store = openStore(path.join(dir, 'place.db')); try { return { personal: await held(store), team: (await readAll({ place: store, scope: scopeOf('w'), viewer })).items.size }; } finally { store.close(); } };
+
+  const dir = await old(), result = await go(dir), now = await stored(dir);
+  t.ok('前のファイルの全部が、件数も中身も同じで正本に入り、チームの物は分かれる', same(now.personal, hashes(source)) && now.team === 1 && result.written === source.length + 1, JSON.stringify(result));
+  t.ok('もう無い bot に残っていた物は入れず、件数を返す', result.skipped === 1);
+  t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && fs.existsSync(path.join(result.backup, 'bots.json')) && fs.existsSync(path.join(result.backup, 'pleiad.db')) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === '{"old":true}');
+  t.ok('2 回目の起動では何もしない', await go(dir, { readers: [async () => { throw new Error('読んだ'); }] }) === null);
+
+  // 1 段ずつ落とす
+  const steps = [];
+  for (const [label, over] of [
+    ['読む間', { readers: [readers[0], async () => { throw new Error('落ちた'); }] }],
+    ['書く前', { openStore: file => ({ ...openStore(file), write: async () => { throw new Error('落ちた'); } }) }],
+    ['書いた後', { openStore: (file) => { const store = openStore(file); return { ...store, async write(...args) { await store.write(...args); throw new Error('落ちた'); } }; } }],
+    ['中身が合わない', { openStore: (file) => { const store = openStore(file); return { ...store, async read(...args) { const page = await store.read(...args); return { ...page, items: page.items.slice(1) }; } }; } }],
+    ['番号を上げる直前', { now: () => { throw new Error('落ちた'); } }],
+  ]) {
+    const at = await old();
+    const failed = await go(at, over).then(() => false, () => true), kept = schemaOf(at) === PLACE_SCHEMA - 1;
+    // 間に前の版で使って、中身が変わった
+    source = dataset('old').map(entry => (entry.kind === 'heading' ? { ...entry, data: { ...entry.data, order: 9 } } : entry));
+    await go(at);
+    if (!failed || !kept || !same((await stored(at)).personal, hashes(source))) steps.push(label);
+    source = dataset('old');
+  }
+  t.ok('どの段で落ちても番号は上がらず、次の起動で、その時の中身で作り直す', !steps.length, steps.join(' / '));
+  const broken = await old();
+  const code = await go(broken, { readers: [async () => [item('bot', 'b', { name: '' })]] }).then(() => '', error => error.message);
+  t.ok('形の合わない物は、黙って捨てずに止める。文には欄の名前だけが入る', code === 'INVALID: bot.name' && schemaOf(broken) === PLACE_SCHEMA - 1, code);
+}
