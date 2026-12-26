@@ -15,6 +15,7 @@ import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
 import { isAuthor, isId } from '../../channels/types.mjs';
+import { ItemError } from '../../../relay/items/contract.mjs';
 import { fingerprintOf, isHostMark, tagsOf } from '../../memory/store.mjs';
 
 const HUMAN = Object.freeze({ kind: 'human' });
@@ -65,9 +66,9 @@ function parseLayer(markdown, layer) {
 }
 
 /** 前の形の 1 件 → 正本の中身。覚えたホストの印が無くても、AI・bot が書いた物と作業場所の付いた物は、このホストの物 */
-function dataOf(layer, entry, { hostId, ownHosts }) {
+function dataOf(layer, entry, { hostId, ownHosts, team }) {
   const { id: _id, layer: _layer, hadMeta: _hadMeta, hostId: mark, ...rest } = entry;
-  const local = Boolean(rest.workspace) || rest.by?.kind !== 'human' || (rest.origBy && rest.origBy.kind !== 'human');
+  const local = team || Boolean(rest.workspace) || rest.by?.kind !== 'human' || (rest.origBy && rest.origBy.kind !== 'human');
   const h = mark && !ownHosts.has(mark) ? mark : mark || local ? hostId : null;
   return { ...rest, botId: layer, at: timeOf(rest.at), updatedAt: timeOf(rest.updatedAt), ...(h ? { h } : {}) };
 }
@@ -116,10 +117,11 @@ async function readRows(dataDir, layer) {
  * @returns {Promise<import('../../../relay/items/contract.mjs').Write[]>} bot と同じ回に書く。もう無い bot の分は返さない（元のファイルに残る）
  */
 export async function readOld(dataDir, { hostId, workspaceId = null }) {
+  if (workspaceId !== null && !isHostMark(hostId)) throw new ItemError('OFFLINE');
   const bots = (await readOldBots(dataDir)).filter((bot) => !bot.plain);
   if (bots.some((bot) => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
   const { records, uses, ownHosts } = await readState(dataDir);
-  const host = { hostId, ownHosts };
+  const host = { hostId, ownHosts, team: workspaceId !== null };
 
   // 手でほかの bot の markdown へ写した行は、同じ id が 2 つになる。後の方に新しい id を付ける
   const layers = new Map(), owner = new Map(), renamed = new Map(), usedAt = new Map();

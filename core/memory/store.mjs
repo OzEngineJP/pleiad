@@ -191,6 +191,7 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
     entries: (layer) => (layer ? look().layers.get(layer) ?? [] : look().all).map(copy),
     get: (id) => (liveEntry(id) ? copy(liveEntry(id)) : null),
     hasLayer: (layer) => look().homes.has(layer),
+    isTeam: (layer) => look().homes.get(layer) != null,
     /** 層の履歴の、置き場に入っている最後の番号 */
     rev: (layer) => look().records.findLast((record) => record.layer === layer && record.rev)?.rev ?? 0,
     /** since より後の履歴。まだ送れていない物は、番号が付いてから 1 回だけ出す */

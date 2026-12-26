@@ -95,7 +95,10 @@ export default async function (t) {
       && target.all('memory_log').find(({ data }) => data.id === 'm_exact00' + i)?.data.text === text));
 
     // ---- ワークスペースごと
-    const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] } });
+    const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] }, uses: { m_team001: 123 } });
+    const team = await read(mixed, { workspaceId: 'tenant-a' });
+    t.ok('チームの人が書いた記憶・履歴・使った時刻に同じ印が付く', team.memory.m_team001.h === MINE
+      && team.log[0].h === MINE && team.use.m_team001.h === MINE && !('h' in (await read(mixed)).memory.m_own0001));
     t.ok('ワークスペースごとに、その bot の分だけを返す', Object.keys((await read(mixed)).memory).join() === 'm_own0001' && Object.keys((await read(mixed, { workspaceId: 'tenant-a' })).memory).join() === 'm_team001');
     await fs.writeFile(path.join(mixed, 'bots.workspaces.json'), '{ broken');
     t.ok('どの組織の bot かが読めなければ、移さずに止まる', await read(mixed).then(() => false, (e) => e.code === 'BOTS_UNREADABLE'));
