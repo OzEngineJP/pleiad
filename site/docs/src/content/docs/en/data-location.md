@@ -63,7 +63,7 @@ When your personal Pleiad Plus subscription ends, your data is read-only for 30 
 
 ## Team data
 
-Team channels, bots, and memories stay in the organization’s Pleiad Plus workspace when you change your personal location. Data on a PC for teams you belong to moves automatically while you’re signed in. Items you don’t have permission to move stay on the PC until an owner or administrator shares that PC with the team.
+Team channels, bots, and memories stay in the organization’s Pleiad Plus workspace when you change your personal location. Data on a PC for teams you belong to moves automatically while you’re signed in. Items you don’t have permission to move stay on the PC. They move too once the PC’s owner becomes an owner or administrator of the organization.
 
 ## Set up your own server
 

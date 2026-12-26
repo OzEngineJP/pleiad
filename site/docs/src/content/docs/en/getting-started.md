@@ -150,7 +150,7 @@ A new bot DM thread defaults to the bot’s “Main host”. To change the defau
 
 For the candidate order and approval mode on other hosts, choose “Same as the main host” or “Only for this host”. The bot skips unavailable candidates. If none work, choose a candidate available on that host. Set allowed folders separately for each host.
 
-A routine runs only on its assigned host. Changing the host takes effect on the next run. Check the bot’s folder on the new host too.
+A routine runs only on the host where you created it. To move it, ask a bot or a chat to run the routine on another host, and approve the change. It takes effect on the next run. Check the bot’s folder on the new host too.
 
 ## Change a bot's color
 
