@@ -85,13 +85,29 @@ Press the side panel button in the main window to bring the new window to the fr
 The switch at the top of the sidebar picks one of two lists.
 
 - **Chats**: ordinary conversations only.
-- **Bots**: routines, bots (with their DM threads underneath), and channels. Ask a bot to do something from a DM or a channel in this list.
+- **Bots**: routines, bots, and channels. Each bot appears once. Open a direct message (DM) thread from its original post in the DM. Temporary chats with bots appear under Chats.
+
+### Use multiple hosts
+
+Conversations on PCs and cloud hosts using the same [data location](../data-location/) appear in one list. With several hosts, the list and search results show “host name / folder name”. Filter by one host in the sidebar to see only its conversations, with just the folder name on each row.
+
+When a PC is offline, you can still see titles and status and search by title. Reconnect the PC to search messages or reply.
 
 Chats, threads, and bots you create while the sidebar list is filtered by host, working folder, agent, and so on inherit that filter. A new item never disappears from the list right after you create it. When you filter by several agents, the default agent is used if it is among them; otherwise the first one.
 
+### Start a channel thread
+
+Creating a channel doesn’t require a host. Choose a host in the input when posting to start a new thread. Threads on different hosts appear in the same channel. The unread count is the number of unread threads.
+
+The first message fixes the host for a chat or thread. Every bot you call in a thread runs on that host.
+
 ## Organization workspaces and PCs
 
-A conversation in an organization workspace runs only on PCs connected to that organization (and the organization's cloud PCs). In the input's host list, a PC that isn't connected shows as an unavailable row, "Not connected to this workspace". Press "Connect" on the row to open Settings › "Hosts and devices" › "Connection to this PC" › "Workspaces this PC uses", with that organization's checkbox focused.
+To start a thread in a team channel or DM, choose a PC shared with the team or an organization cloud host. A regular member’s host can start threads only in channels and DMs that member belongs to. An owner’s or administrator’s shared host can start threads in any channel.
+
+To start new threads on a shared PC, turn on “Let members use this PC” in Settings › “Sharing” and register a working folder.
+
+A chat in an organization workspace runs only on PCs connected to that organization (and the organization's cloud PCs). In the input's host list, a PC that isn't connected shows as an unavailable row, "Not connected to this workspace". Press "Connect" on the row to open Settings › "Hosts and devices" › "Connection to this PC" › "Workspaces this PC uses", with that organization's checkbox focused.
 
 - When no host is usable, the host chip reads "Choose a host" and shows "No usable host" with "Connect this PC". The button is not shown for organizations that don't allow personal PCs.
 - If the PC of an earlier conversation isn't connected to the organization, sending shows "This conversation's PC is not connected to <organization>". A conversation can't be moved to another host.
@@ -123,6 +139,18 @@ In the Bots list, press "＋" on the "Bots" heading. If you have no bots yet, op
 3. Write a **persona** (personality, role, tone) and press "Create". The persona can be left empty.
 
 "Next" and "Back" move between steps. The agent, model, and approval mode are set to their defaults and can be changed later on the bot's page. When the bot is created, its DM opens.
+
+### Continue a DM with a bot
+
+Each new post in a bot DM starts a thread. To continue a conversation, reply in its thread. Previous messages are grouped in “Earlier conversation”.
+
+### Choose where bots and routines run
+
+A new bot DM thread defaults to the bot’s “Main host”. To change the default, select another host under “How it runs” on the bot page and choose “Make this the main host”.
+
+For the candidate order and approval mode on other hosts, choose “Same as the main host” or “Only for this host”. The bot skips unavailable candidates. If none work, choose a candidate available on that host. Set allowed folders separately for each host.
+
+A routine runs only on its assigned host. Changing the host takes effect on the next run. Check the bot’s folder on the new host too.
 
 ## Change a bot's color
 
