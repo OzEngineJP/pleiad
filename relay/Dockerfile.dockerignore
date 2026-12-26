@@ -11,9 +11,11 @@
 !relay/items/sqlite.mjs
 !core/sqlite-transaction.mjs
 !core/notetaker/record.mjs
+!core/workspace-data/agent.mjs
 !core/workspace-data/column-settings.mjs
 !core/workspace-data/document.mjs
 !core/workspace-data/markdown.mjs
+!core/workspace-data/move.mjs
 !core/workspace-data/schema.mjs
 !core/workspace-data/store.mjs
 !core/workspace-data/transfer.mjs

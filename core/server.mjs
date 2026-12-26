@@ -1569,12 +1569,15 @@ const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 // 作り変えに失敗したら起動を止める。番号は上がらず前のファイルも残るので、次の起動が最初からやり直す。
 // ログインはここでは読まない（鍵は main がつながるまで開かず、main はこの後の待ち受けにつなぐ）。誰の物かは、読めた時に placeHost が決める
 const { openItemStore } = await import('../relay/items/sqlite.mjs');   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
-const openStore = file => openItemStore({ file });
+// この PC の保存には合計の上限を掛けない（上限は Plus と自分のサーバーの物。前の版の物が超えていても起動する）
+const openStore = file => openItemStore({ file, capBytes: Infinity });
 if (needsFirstRun(store.dataDir)) {
   const converted = await retryTransient(async () => firstRun({ dataDir: store.dataDir, hostId: await savedHostId(store.dataDir) ?? ownStableHostId, prefs: await store.getPrefs(),
     ownerUid: cloudRuntime.uid ?? null, openStore }))
     .catch(error => { throw new Error(t('data.migrationFailed', { reason: String(error?.message ?? error) }), { cause: error }); });
   if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
+  const left = Object.entries(converted?.left ?? {}).map(([kind, count]) => `${kind} ${count}`).join(', ');
+  if (left) console.warn(`  ${t('data.migrationLeft', { items: left })}`);
 }
 const places = await openPlaces({ dataDir: store.dataDir, teams: Object.keys(openLedger(store.dataDir).state.teams), onError: code => console.error(`  place: ${code}`) });
 // 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）。

@@ -18,10 +18,10 @@ const INDEX = 'index.json';
 const STATUSES = 'thread-statuses.json';
 
 /** 前の形の定義と、状態の組 { [チャンネルの id か、ワークスペースに 1 組だった頃の鍵]: ThreadStatus[] }。無ければ null */
-async function readFiles(dir) {
+async function readFiles(dir, withSets = true) {
   const index = await readChannelFile(dir, INDEX);
   if (!index) return null;
-  const statuses = await readChannelFile(dir, STATUSES);
+  const statuses = withSets ? await readChannelFile(dir, STATUSES) : null;
   const sets = statuses?.threadStatuses ?? {};
   return {
     channels: index.channels, sets, version: statuses?.threadStatusVersion ?? 0,
@@ -36,7 +36,7 @@ async function botWorkspaces(dataDir) {
     catch (e) { if (e.code === 'ENOENT') return undefined; throw new Error(`cannot read ${name} (${e.code ?? 'not valid JSON'})`); }
   };
   const [bots = [], copies = {}] = [await read('bots.json'), await read('bots.workspaces.json')];
-  return new Map(bots.map(bot => [bot.id, bot.workspaceId || copies[bot.id] || null]));
+  return new Map(bots.map(bot => [bot?.id, bot?.workspaceId || copies[bot?.id] || null]));   // 空の行があっても止めない
 }
 
 /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId に直す。済んでいれば何もしない。途中で落ちても、やり直せば同じ結果になる */
@@ -62,23 +62,25 @@ export async function upgradeOld(dataDir) {
  * @param {{ workspaceId?: string|null, ownerUid?: string|null }} o
  *   workspaceId … このワークスペースのチャンネルだけを返す（null は個人）
  *   ownerUid … ホストのオーナーの uid。前の形は people にオーナーを書いていないので、組織の分には要る
+ *   sets … false ならスレッドの状態の組を読まない（statuses は null。upgradeOld も要らない）
  * @returns {Promise<import('../../../relay/items/contract.mjs').Write[]>}
  */
-export async function readOld(dataDir, { workspaceId = null, ownerUid = null }) {
-  const old = await readFiles(path.join(dataDir, 'channels'));
+export async function readOld(dataDir, { workspaceId = null, ownerUid = null, sets = true }) {
+  const old = await readFiles(path.join(dataDir, 'channels'), sets);
   if (!old) return [];
-  if (old.version < THREAD_STATUS_VERSION) throw new Error('call upgradeOld before readOld');
+  if (sets && old.version < THREAD_STATUS_VERSION) throw new Error('call upgradeOld before readOld');
   const botWorkspace = await botWorkspaces(dataDir);
-  const mine = old.channels.filter(c => channelWorkspaceId(c, id => botWorkspace.get(id)) === workspaceId);
+  const mine = old.channels.filter(c => c && channelWorkspaceId(c, id => botWorkspace.get(id)) === workspaceId);
   if (workspaceId !== null && !ownerUid && mine.length) throw new Error('the owner of this host is unknown');
   return mine.map((channel) => {
     const { id, workspaceId: _workspaceId, cwd: _cwd, lastPostAt: _lastPostAt, threadFolders: _threadFolders, budget: _budget, ...rest } = channel;
-    const data = { ...rest, purpose: rest.purpose ?? '', memo: rest.memo ?? '', members: rest.members ?? [], statuses: usesStatusSet(channel) ? old.setOf(channel) : null };
+    const data = { ...rest, purpose: rest.purpose ?? '', memo: rest.memo ?? '', members: rest.members ?? [], statuses: sets && usesStatusSet(channel) ? old.setOf(channel) : null };
     if (workspaceId !== null) {
       data.createdBy = rest.createdBy ?? ownerUid;
       const people = rest.kind === 'dm' ? [{ uid: data.createdBy, addedBy: null, addedAt: rest.createdAt }] : rest.people ?? [];
       // 人どうしの DM は当事者 2 人だけ
-      data.people = rest.kind === 'direct' || people.some(p => p.uid === ownerUid) ? people : [{ uid: ownerUid, addedBy: null, addedAt: rest.createdAt }, ...people];
+      // 並びの形が違う物は、そのまま返す（置き場の検査が、この 1 件を残す）
+      data.people = !Array.isArray(people) || rest.kind === 'direct' || people.some(p => p?.uid === ownerUid) ? people : [{ uid: ownerUid, addedBy: null, addedAt: rest.createdAt }, ...people];
     }
     return { kind: 'channel', id, base: 0, data };
   });
