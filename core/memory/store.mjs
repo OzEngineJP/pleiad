@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { openData } from '../data-schema.mjs';
 import { memoryStateTable } from '../db.mjs';
 import { localDay } from '../local-day.mjs';
+import { sourceKey } from '../../relay/items/merge.mjs';
 import { newId, isId, isAuthor, authorKey } from '../channels/types.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 
@@ -25,8 +26,6 @@ export const MEMORY_TEXT_MAX = 300;
 const OWN_HOST_KIND = 'memory.ownHost';
 const USE_SINCE_KIND = 'memory.use-since';
 const USE_SINCE_ID = 'since';
-/** 出どころ 1 件の同一判定の鍵（発言・投稿の場所と引用） */
-const sourceKey = (s) => JSON.stringify([s?.kind, s?.sessionId, s?.messageId, s?.channelId, s?.postId, s?.quote]);
 
 /** 段。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
 export const MEMORY_TIERS = ['always', 'workspace', 'standard', 'archive'];

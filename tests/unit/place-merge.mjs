@@ -62,8 +62,13 @@ async function until(check) {
 }
 
 let serial = 0;
-const memory = over => ({ ...SAMPLES.memory, text: '元の本文', by: HUMAN, ...over });
+const memory = over => ({ ...SAMPLES.memory, text: '元の本文', sources: [], by: HUMAN, ...over });
 const todo = over => ({ ...SAMPLES.todo, ...over });
+const link = (name, over) => ({ id: `l_${name}000`, kind: 'url', url: `https://example.com/${name}`, ...over });
+const source = name => ({ kind: 'message', sessionId: 's1', messageId: name, quote: name, at: 1 });
+/** 並びの欄に足す・並びの欄から外す（今の中身から作るので、食い違ってやり直す時は、ほかの端末の分も入る） */
+const push = (kind, id, field, ...added) => m => [set(m, kind, id, { [field]: [...m.get(kind, id).data[field], ...added] })];
+const pull = (kind, id, field, gone) => m => [set(m, kind, id, { [field]: m.get(kind, id).data[field].filter(item => (item.url ?? item) !== gone) })];
 /** 1 件の欄を変える（消した欄は undefined） */
 const set = (mirror, kind, id, over) => mirror.change(kind, id, { ...mirror.get(kind, id).data, ...over });
 const log = (mirror, op, id, over) => mirror.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, op, id, ...over });
@@ -97,6 +102,7 @@ export default async function (t) {
       m.change('bot', 'b1', SAMPLES.bot),
       m.change('memory', 'm1', memory()), m.change('memory_use', 'm1', { botId: 'b1', at: 5 }),
       m.change('todo', 't1', todo({ title: '一', order: 1 })), m.change('todo', 't2', todo({ title: '二', order: 2, after: ['t1'] })),
+      m.change('todo', 't3', todo({ title: '三', order: 3, after: ['t1', 't2'], links: [link('a'), link('b')] })),
     ]);
     const mirror = await newMirror(line.place, disk);
     if (together) {
@@ -174,6 +180,44 @@ export default async function (t) {
       {
         const { data } = await run({ mine: drop, theirs: m => [set(m, 'todo', 't1', { order: 3, status: 'doing' })] });
         t.ok(`${how}: 並び順や状態だけの違いなら、ToDo を消す`, !data('todo', 't1') && !data('todo', 't2').after.length);
+      }
+      {
+        const { data } = await run({ mine: drop, theirs: m => [set(m, 'todo', 't1', { title: '後で直した題' }), set(m, 'todo', 't2', { after: ['t1', 't3'] })] });
+        t.ok(`${how}: 消すのを取りやめた時、ほかの端末が足した待つ順も残る`, data('todo', 't2').after.join() === 't1,t3', data('todo', 't2').after.join());
+      }
+      const urls = data => data('todo', 't3').links.map(item => item.url.at(-1)).join();
+      {
+        const { data, same } = await run({ mine: push('todo', 't3', 'links', link('c')), theirs: push('todo', 't3', 'links', link('d')) });
+        t.ok(`${how}: リンクを両方が足したら、置き場の並びの後ろに足して両方残る`, urls(data) === 'a,b,d,c' && same, urls(data));
+      }
+      {
+        const { data } = await run({ mine: push('todo', 't3', 'links', link('c', { id: 'l_mine' })), theirs: push('todo', 't3', 'links', link('c')) });
+        t.ok(`${how}: 同じリンクを両方が足しても 1 つ`, urls(data) === 'a,b,c', urls(data));
+      }
+      {
+        const { data } = await run({ mine: push('todo', 't3', 'links', link('c')), theirs: pull('todo', 't3', 'links', link('a').url) });
+        t.ok(`${how}: こちらが足し、ほかの端末が外したリンクは戻らない`, urls(data) === 'b,c', urls(data));
+      }
+      {
+        const { data } = await run({ mine: pull('todo', 't3', 'links', link('a').url), theirs: push('todo', 't3', 'links', link('c')) });
+        t.ok(`${how}: こちらが外し、ほかの端末が足したリンクは残る`, urls(data) === 'b,c', urls(data));
+      }
+      {
+        const { data } = await run({ mine: m => [set(m, 'todo', 't3', { links: [link('a', { title: '題' }), link('b')] })], theirs: push('todo', 't3', 'links', link('c')) });
+        t.ok(`${how}: リンクの題だけを直した分も当たる`, urls(data) === 'a,b,c' && data('todo', 't3').links[0].title === '題', JSON.stringify(data('todo', 't3').links));
+      }
+      {
+        const { data } = await run({ mine: push('todo', 't3', 'after', 't4'), theirs: push('todo', 't3', 'after', 't5') });
+        t.ok(`${how}: 待つ順を両方が足したら、両方残る`, data('todo', 't3').after.join() === 't1,t2,t5,t4', data('todo', 't3').after.join());
+      }
+      {
+        const { data } = await run({ mine: pull('todo', 't3', 'after', 't1'), theirs: push('todo', 't3', 'after', 't4') });
+        t.ok(`${how}: 待つ順を外した分と足した分の、両方が当たる`, data('todo', 't3').after.join() === 't2,t4', data('todo', 't3').after.join());
+      }
+      {
+        const { data } = await run({ mine: push('memory', 'm1', 'sources', source('c'), source('d')), theirs: push('memory', 'm1', 'sources', source('e'), { ...source('c'), at: 2 }) });
+        const added = data('memory', 'm1').sources.map(item => item.quote).join();
+        t.ok(`${how}: 記憶の出どころも両方残り、同じ発言は 1 つ`, added === 'e,c,d', added);
       }
     }
 
@@ -265,6 +309,10 @@ export default async function (t) {
       t.ok('同時に直して負けた時は、残った本文を返す', edited.entry.text === '同時に直した' && memories.get(placed).text === '同時に直した', edited.entry.text);
       line.beforeWrite = () => other.write(edit(gone, { text: '同時に直した' }));
       t.ok('同時に直されて忘れなかった時は、忘れたと返さない', await memories.forget({ id: gone, by: HUMAN }) === null && memories.get(gone)?.text === '同時に直した');
+      const task = items[1].id, urls = () => todos.list(bot).items.find(item => item.id === task).links.map(item => item.url.at(-1)).join();
+      line.beforeWrite = () => other.write(push('todo', task, 'links', link('a')));
+      await todos.update(bot, { changes: [{ id: task, addLinks: [{ url: link('b').url }] }], by: AGENT });
+      t.ok('同時にリンクを足して成功が返ったら、両方が残っている', urls() === 'a,b' && other.get('todo', task).data.links.length === 2, urls());
       memories.close();
       todos.close();
       places.close();

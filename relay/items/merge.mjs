@@ -1,5 +1,6 @@
 // 書いている間に、ほかの端末が同じ物を変えていた時の合わせ方（記憶と bot 全体の ToDo）。写し（mirror.mjs）が、ためた分を送る時と、食い違って書き直す時に使う。
 //   直す: 変える前と比べて、変えた欄だけを今の中身に当てる。同じ欄をほかの端末も変えていれば、置き場にある方を残す。
+//     並びの欄（LISTS）を両方が変えていれば、1 件ずつ、足した物は足し、外した物は外す。
 //   消す・忘れる: 変える前と比べて、本文か題が変わっていれば取りやめる。
 //   記憶の履歴: 一緒に書く履歴を、実際に残る中身に合わせる。当てなかった本文は unapplied: { op, text } に残し、何も当たらなければ op を 'kept' にする。
 import { equal } from './contract.mjs';
@@ -8,8 +9,21 @@ import { equal } from './contract.mjs';
 const CONTENT = { memory: ['text'], todo: ['title', 'text'] };
 /** 分けると意味が変わるので、どちらかの物をまとめて使う欄（本文とその書き手、段とその作業場所） */
 const TOGETHER = { memory: [['text', 'by', 'origBy'], ['tier', 'workspace']], todo: [] };
+/** 出どころ 1 件の同一判定の鍵（発言・投稿の場所と引用） */
+export const sourceKey = (s) => JSON.stringify([s?.kind, s?.sessionId, s?.messageId, s?.channelId, s?.postId, s?.quote]);
+/** 1 件ずつ合わせる並びの欄と、同じ物かを見る鍵。リンクの id は足すたびに作られるので、id と題を除いて見る */
+const LISTS = { memory: { sources: sourceKey }, todo: { after: id => id, links: ({ id, title, ...target }) => JSON.stringify(target) } };
 /** 最後に直した印。後の方を使う */
 const STAMPS = ['updatedAt', 'updatedBy'];
+
+/** 並びの was から mine への足し引きを now に当てる。順番は now のままで、足した物は後ろに付ける */
+function mergeList(keyOf, was = [], mine = [], now = []) {
+  const same = (list, item) => list.find(other => keyOf(other) === keyOf(item));
+  const list = now.filter(item => !same(was, item) || same(mine, item))
+    .map(item => (equal(same(was, item), item) ? same(mine, item) : item));   // 題など、中身だけを直した物
+  for (const item of mine) if (!same(was, item) && !same(list, item)) list.push(item);
+  return list;
+}
 
 /** was から mine への変更を now に当てる。lost は当てなかった欄（まとまりの先頭）、kept は変えた欄がどれも当たらなかった時 */
 function mergeFields(kind, was, mine, now) {
@@ -20,9 +34,11 @@ function mergeFields(kind, was, mine, now) {
   for (const fields of [...TOGETHER[kind], ...alone.map(field => [field])]) {
     const differ = (a, b) => fields.some(field => !equal(a[field], b[field]));
     if (!differ(was, mine)) continue;
-    if (differ(was, now) && differ(mine, now)) { lost.push(fields[0]); continue; }
+    const both = differ(was, now) && differ(mine, now), [field] = fields, keyOf = LISTS[kind][field];
+    if (both && !keyOf) { lost.push(field); continue; }
     applied++;
-    for (const field of fields) if (mine[field] === undefined) delete data[field]; else data[field] = mine[field];
+    if (both) data[field] = mergeList(keyOf, was[field], mine[field], now[field]);
+    else for (const field of fields) if (mine[field] === undefined) delete data[field]; else data[field] = mine[field];
   }
   const kept = lost.length > 0 && !applied;
   if (!kept && mine.updatedAt > (now.updatedAt ?? 0)) for (const field of STAMPS) if (mine[field] !== undefined) data[field] = mine[field];
