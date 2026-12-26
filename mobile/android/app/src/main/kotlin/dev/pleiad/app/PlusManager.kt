@@ -153,7 +153,10 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
                     val t = PlusApi.exchangeCode(Http.client, apiBase, code, pending.verifier, PlusAuth.CALLBACK_URL, clientTag)
                     store.clearPending()
                     flowError = null
-                    session.signIn(t)
+                    synchronized(this@PlusManager) {
+                        if (currentUid() != t.uid) { hosts = emptyList(); hostsError = null }
+                        session.signIn(t)
+                    }
                     emit()
                     fetchAccount()
                     emit()
@@ -170,7 +173,11 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
 
     fun logout() {
         worker.execute {
-            session.signOut()
+            synchronized(this@PlusManager) {
+                session.signOut()
+                hosts = emptyList()
+                hostsError = null
+            }
             store.clearPending()
             flowError = null
             emit()
@@ -460,24 +467,34 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     /** [read]: [hosts] is the ledger read just now, not the last known list (PlusHostList.combine's ledgerRead). */
     data class HostsResult(val hosts: List<PlusHost>, val error: String? = null, val read: Boolean = false)
 
+    private fun expiredHosts(): HostsResult {
+        if (session.signedIn() && session.error == "unreachable") return HostsResult(hosts, "unreachable")
+        session.signOut()
+        hostsError = "signed-out"
+        flowError = "relogin"
+        emit()
+        return HostsResult(hosts, hostsError)
+    }
+
     /** Refresh the account host list. On transient failures, return the last successful list. */
     @Synchronized
     fun fetchHosts(): HostsResult {
         val account = session.account
+        if (hostsError == "signed-out" && !session.signedIn()) return cachedHosts()
         if (config?.state != "on" || account?.status != "plus") {
             hosts = emptyList()
             hostsError = null
             return HostsResult(emptyList())
         }
         return try {
-            var token = idToken() ?: return HostsResult(hosts, "signed-out")
+            var token = idToken() ?: return expiredHosts()
             val latest = try {
                 PlusApi.fetchHosts(Http.client, apiBase, token, clientTag)
             } catch (e: PlusApiError) {
                 if (e.status != 401) throw e
-                token = currentIdToken() ?: run { session.signOut(); hosts = emptyList(); return HostsResult(emptyList()) }
+                token = currentIdToken() ?: return expiredHosts()
                 try { PlusApi.fetchHosts(Http.client, apiBase, token, clientTag) }
-                catch (e2: PlusApiError) { if (e2.status == 401) { session.signOut(); hosts = emptyList(); return HostsResult(emptyList()) }; throw e2 }
+                catch (e2: PlusApiError) { if (e2.status == 401) return expiredHosts(); throw e2 }
             }
             hosts = latest
             hostsError = null
@@ -499,7 +516,11 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         }
     }
 
-    fun cachedHosts(): HostsResult = HostsResult(hosts, hostsError)
+    @Synchronized
+    fun cachedHosts(): HostsResult {
+        if (!session.signedIn() && hosts.isNotEmpty() && hostsError != "signed-out") return expiredHosts()
+        return HostsResult(hosts, hostsError)
+    }
     fun currentRelayUrl(): String? = config?.relayUrl?.ifEmpty { null }
     fun currentUid(): String? = session.record()?.uid
 

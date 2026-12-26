@@ -108,7 +108,8 @@ export function createLocationSource(input: Inputs) {
       ask: skipAsk && data.ask === 'plus' ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
       server: connecting ?? serverOf(remote.status),
-      current: { ...current, contents },
+      // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
+      current: { ...current, contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });

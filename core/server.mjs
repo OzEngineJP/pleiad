@@ -1687,6 +1687,7 @@ async function memberWorkspaceShared(workspace) {
  * 確かめてあればそのまま通し（Plus を待たない）、確かめていない・古いときだけ読み直す。読み直せなければ断る
  */
 async function requireWorkspaceHost(workspaceId) {
+  if (!workspaceId && plusSession.owner()?.expired && placeHost?.data.current.kind === 'plus') throw new OpError('FAILED', t('plus.notSignedIn'));
   if (!workspaceId) return;
   const wanted = workspaceId.toLowerCase();
   if (cloudRuntime.tenantId) {

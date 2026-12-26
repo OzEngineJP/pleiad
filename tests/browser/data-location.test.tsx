@@ -65,6 +65,17 @@ test('Plus のログアウト後と契約終了後は一覧を隠し、この PC
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);
 });
 
+test('期限切れで契約情報と接続が消えても、Plus だけログインを促す', async () => {
+  const expired = { signedIn: false, error: { code: 'relogin' } };
+  await fromHost(state({ current: { kind: 'plus', link: 'down' } }), expired);
+  expect(screen.getByText('ログインの期限が切れました')).toBeTruthy();
+  for (const kind of ['this-pc', 'server'] as const) {
+    cleanup();
+    await fromHost(state({ current: { kind } }), expired);
+    expect(screen.queryByText('ログインの期限が切れました')).toBeNull();
+  }
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};

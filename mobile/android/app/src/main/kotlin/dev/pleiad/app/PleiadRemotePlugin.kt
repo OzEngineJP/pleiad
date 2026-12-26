@@ -127,7 +127,7 @@ class PleiadRemotePlugin : Plugin() {
             if (gone.isNotEmpty()) app.notifyHub.hostsChanged()
         }
         // One row per host; `via` is the route a tap opens with (PlusHostList.combine), `both` that the device is paired each way.
-        val rows = PlusHostList.combine(device.store.hosts(), fetched.hosts, usePlus && fetched.error != "no-relay", device.connectedVia(), ledgerRead)
+        val rows = PlusHostList.combine(device.store.hosts(), fetched.hosts, (usePlus && fetched.error != "no-relay") || fetched.error == "signed-out", device.connectedVia(), ledgerRead)
         val arr = JSArray()
         for (row in rows) {
             val h = row.record

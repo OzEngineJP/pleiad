@@ -141,7 +141,7 @@ const leftVisible = ({ account, current, split }: DataLocationState) => account.
 
 /** 全画面の案内（ログイン・停止・契約の終了・Plus の案内）が出ていて、個人の画面が無い */
 const coveredByEntrance = ({ account, current }: DataLocationState) => current.kind === 'plus'
-  && (account.login === 'none' || account.login === 'stopped' || account.plan === 'none' || account.plan === 'ended');
+  && (account.login === 'none' || account.login === 'stopped' || (account.login === 'in' && (account.plan === 'none' || account.plan === 'ended')));
 
 /** 隅に出す順と、出す条件。上にある物を 1 つだけ出す。解約の予定は設定にだけ出す */
 const NOTICES: readonly (readonly [NoticeKind, (state: DataLocationState) => boolean])[] = [
