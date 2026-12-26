@@ -10,6 +10,9 @@ import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
+import { mountDataLocation } from '../../generated/react.mjs';
+import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
+import { plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
@@ -58,7 +61,7 @@ export function createClientSettings(dependencies) {
     labelOf, plusBrowser, plusHosts, reloadBackends, openConversation
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
-    headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
+    headerUsage, usageSettings, remoteSettings, plusSettings, dataLocation, browserSettings, inputSettings,
     notifySettings, apiKeysSettings, sharingSettings,
     contextSettings;
   // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（バックエンドごとに 1 つ）
@@ -152,6 +155,7 @@ export function createClientSettings(dependencies) {
   function settingsChangeEvent(ev) {
     // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
     if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('pleiad:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
+    if (ev.type === 'placeChanged') { void dataLocation?.refresh(); return true; }
     // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
     if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return true; }
     // エージェントの実行ファイルの選択（設定 › エージェント設定）。切り替え待ち・切り替え完了を開いているカードへ渡す
@@ -275,6 +279,7 @@ export function createClientSettings(dependencies) {
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
+      confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size, dependencies.unsentCount()),
       refreshBilling(reconcile) {
         const command = 'plusBillingRefresh';
         const args = { reconcile };
@@ -282,6 +287,22 @@ export function createClientSettings(dependencies) {
       },
     });
     mountPlusApproval(plusSettings);
+    if (!plusBrowser) {
+      dataLocation = mountDataLocation($('dataLocationHost'), {
+        invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
+        device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
+        report: error => notify(error.message),
+        connectService: id => settingsConnection.openSettings('services', [id]),
+        openLink(link) {
+          if (link === 'privacy') return openExternalLink(t('rowsPrivacy.url'));
+          const status = plusSettings.status;
+          const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
+          if (url) return plusSettings.openBilling(url);
+          settingsConnection.openSettings(link === 'support' ? 'plus' : 'workspace');
+        },
+      });
+      onCurrentWorkspace(dataLocation.refresh);
+    }
     return { remoteSettings, plusSettings };
   }
 
@@ -368,6 +389,7 @@ export function createClientSettings(dependencies) {
       input: inputSettings, notifications: notifySettings, usage: usageSettings,
       apiKeys: apiKeysSettings, context: contextSettings,
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
+      location: dataLocation?.location,
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: plusBrowser ? undefined : remoteSettings,
       sharing: plusBrowser ? undefined : sharingSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },

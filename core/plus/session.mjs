@@ -42,6 +42,7 @@ function pickAccount(body) {
     provider: typeof body.provider === 'string' ? body.provider : null,
     status: ['plus', 'free', 'disabled'].includes(body.status) ? body.status : 'free',
     plan: pick(body.plan, ['id', 'name']),
+    ...(body.personalAccess ? { personalAccess: pick(body.personalAccess, ['mode', 'reason', 'endedAt', 'readOnlyUntil']) } : {}),
     limits: pick(body.limits, ['hosts', 'devicesPerHost', 'creditsPerMonth', 'syncBytes']),
     usage: pick(body.usage, ['credits', 'periodStart', 'resetAt']),
     ...(body.billing ? { billing: pick(body.billing, ['state', 'source', 'renewsAt', 'endsAt', 'graceEndsAt', 'manage', 'contracts', 'canPurchase']) } : {}),

@@ -224,9 +224,6 @@
         "dark": "暗"
       }
     },
-    "sync": {
-      "needPlus": "設定の同期は Pleiad Plus にログインすると使えます。"
-    },
     "category": {
       "general": "一般",
       "agents": "エージェント",
@@ -328,7 +325,7 @@
       "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
       "usage": "使用量",
       "appearance": "外観と言語",
-      "sync": "設定同期",
+      "sync": "データの保存先",
       "input": "入力",
       "instructions": "指示",
       "skills": "Skills",
@@ -634,6 +631,8 @@
         "limitReached": "上限に達しました",
         "manage": "アカウントを管理",
         "signOut": "ログアウト",
+        "logoutRunning": "この PC で実行中の会話 {{count}} 件は止まります。",
+        "logoutUnsent": "未送信の {{count}} 件は、送られずに消えます。",
         "disabled": "このアカウントは使えなくなっています",
         "maintenance": "Pleiad Plus はメンテナンス中です",
         "needsUpdate": "Pleiad を更新してください",
@@ -4311,7 +4310,7 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "sync": "設定 › 設定同期",
+      "sync": "設定 › Pleiad Plus",
       "memory": "設定 › bot › 記憶のエージェント"
     },
     "outcome": {
@@ -6754,6 +6753,165 @@
       "sourceCopied": "ソースをコピーしました",
       "fileCopied": "元のファイルをコピーしました",
       "pathCopied": "パスをコピーしました"
+    }
+  },
+  "dataLocation": {
+    "title": "データの保存先",
+    "place": {
+      "thisPc": "この PC",
+      "thisPcInText": "この PC",
+      "server": "自分のサーバー",
+      "serverInText": "自分のサーバー"
+    },
+    "contents": {
+      "sessions": "会話の一覧",
+      "channels": "チャンネル",
+      "bots": "bot と記憶",
+      "pages": "ページ",
+      "size": "会話 {{sessions}}・ページ {{pages}}",
+      "sizeSessions": "会話 {{sessions}}"
+    },
+    "action": {
+      "change": "変更",
+      "check": "今すぐ確かめる",
+      "checking": "確かめています…",
+      "reconnect": "つなぎ直す",
+      "connect": "接続",
+      "connecting": "接続中…",
+      "connectNamed": "{{name}}を接続",
+      "merge": "まとめる",
+      "add": "追加する",
+      "addNamed": "{{name}}のデータを追加する",
+      "move": "移行する",
+      "remove": "外す",
+      "removeNamed": "{{name}}を外す",
+      "support": "お問い合わせ",
+      "login": "ログイン",
+      "resume": "Pleiad Plus を再開",
+      "subscribe": "Pleiad Plus に申し込む",
+      "updatePayment": "支払い方法を更新",
+      "switchBack": "元に戻す",
+      "delete": "削除",
+      "next": "次へ",
+      "back": "戻る",
+      "later": "あとで",
+      "retry": "再試行",
+      "again": "もう一度",
+      "done": "完了",
+      "dismiss": "閉じる"
+    },
+    "row": {
+      "down": "つながりません",
+      "planEnds": "契約は {{date}}まで",
+      "planEnded": "契約は {{date}}に終わりました",
+      "movableUntil": "{{date}}まで移行できます",
+      "keptUntil": "{{date}}まで",
+      "subscribed": "契約中",
+      "rebuilt": "サーバーを作り直したとき",
+      "rebuiltHint": "新しいサーバーにつなぎ直します",
+      "services": "再設定が必要",
+      "connected": "接続済み",
+      "left": "未移行のデータ",
+      "botsStopped": "bot 停止中",
+      "online": "オンライン",
+      "offline": "次に接続したときに追加できます",
+      "accountStopped": "アカウントの停止中",
+      "loginExpired": "ログインの期限切れ",
+      "planOver": "契約が終わっています",
+      "previous": "以前の保存先",
+      "previousMenu": "以前の保存先の操作"
+    },
+    "notice": {
+      "down": "{{place}}につながりません",
+      "loginExpired": "ログインの期限が切れました",
+      "accountStopped": "アカウントが停止されています",
+      "planEnded": "契約が終了しました。{{date}}まで読めます",
+      "daysLeft_other": "（あと {{count}} 日）",
+      "move": "移行",
+      "paymentFailed": "お支払いを確認できませんでした",
+      "teamLogin": "{{team}}を使うにはログインしてください",
+      "split": "データが分かれています",
+      "left": "この PC に未移行のデータがあります"
+    },
+    "choose": {
+      "plusHint": "Pleiad のサーバーに保存します",
+      "serverHint": "自分で用意したサーバーに保存します",
+      "pcHint": "{{place}} だけに保存します",
+      "inUse": "使用中",
+      "serverUrl": "サーバーの URL",
+      "serverCode": "登録コード",
+      "unreachable": "接続できません。URL と登録コードを確認してください。",
+      "outdated": "サーバーのバージョンが古いため、移行できません。{{version}} 以降に更新してください。",
+      "accountStopped": "アカウントが停止されています。",
+      "planNone": "Pleiad Plus の契約が必要です。",
+      "planEnded": "Pleiad Plus の契約が終了しています。"
+    },
+    "login": {
+      "title": "Pleiad Plus にログイン",
+      "waiting": "ブラウザーでログインしてください"
+    },
+    "confirm": {
+      "askMove": "{{from}}のデータを{{to}}に移行しますか",
+      "askAdd": "{{from}}のデータを{{to}}に追加しますか",
+      "keep": "{{from}}のまま使う",
+      "move": "{{to}}に移行",
+      "add": "{{to}}に追加",
+      "merge": "データを 1 つにまとめます",
+      "from": "{{from}}から",
+      "mergeInto": "保存先は{{to}}になります。",
+      "moves": "移るもの",
+      "sources": "まとめるもの",
+      "stays": "移らないもの",
+      "chat": "チャットとスレッドの中身・添付",
+      "chatHost": "{{host}}に残り、{{host}}がつながっている時に開けます",
+      "chatHosts": "始めたホストに残り、そのホストがつながっている時に開けます",
+      "chatPcs": "それぞれの PC に残り、その PC がつながっている時に開けます",
+      "otherHosts_other": "ほかのホストで始めた {{count}} 件",
+      "otherHostsEffect": "一覧から外れます",
+      "otherHostsHint": "中身はそのホストに残ります",
+      "cloud_other": "クラウドで始めた {{count}} 件の中身",
+      "cloudEffect": "移りません",
+      "services_other": "外部サービス {{count}} 件",
+      "servicesEffect": "移行後につなぎ直す",
+      "offline_other": "{{name}}の会話 {{count}} 件",
+      "settings": "{{name}}の設定",
+      "settingsEffect": "この PC の設定のまま",
+      "botsStop_other": "追加するまで、この PC の bot {{count}} 件は止まります",
+      "storedOnPlus": "移るものは Pleiad Plus のサーバーに保存されます。",
+      "privacy": "プライバシーポリシー",
+      "planContinues": "Pleiad Plus の契約は続きます。",
+      "planEnded": "Pleiad Plus の契約は {{ended}}に終わりました。{{until}}まで移行できます。",
+      "outdated": "サーバーのバージョンが古いため、まとめられません。{{version}} 以降に更新してください。"
+    },
+    "progress": {
+      "startedOn": "{{name}}のデータを{{to}}に移行",
+      "moving": "移行しています",
+      "restoring": "戻しています",
+      "unreachable": "{{place}}に接続できません。データは元のまま使えます。",
+      "failed": "移行できませんでした。データは元のまま使えます。",
+      "restoreFailed": "戻せませんでした。この PC の写しは残っています。",
+      "moved": "{{to}}に移行しました",
+      "added": "{{to}}に追加しました",
+      "merged": "データを 1 つにまとめました",
+      "restored": "この PC の写しから戻しました",
+      "renamed": "同じ名前の bot「{{from}}」は「{{to}}」になりました。"
+    },
+    "restore": {
+      "title": "サーバーにデータがありません",
+      "moves": "戻るもの",
+      "stays": "戻らないもの",
+      "pagesHint": "サーバーのバックアップにある分だけ戻せます",
+      "start": "この PC の写しから戻す"
+    },
+    "reconnect": {
+      "title": "サーバーにつなぎ直す"
+    },
+    "remove": {
+      "message": "この一覧から外します。{{name}}の中のデータは消えません。"
+    },
+    "deletePrevious": {
+      "title": "以前の保存先を削除",
+      "message": "{{place}}にある以前の会話の一覧・チャンネル・bot と記憶・ページを削除します。元に戻せません。チャットとスレッドの中身は消えません。"
     }
   }
 }
