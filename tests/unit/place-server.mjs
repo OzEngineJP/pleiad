@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { conversationTable } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { placeOps } from '../../core/ops/place.mjs';
@@ -30,6 +32,11 @@ import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'place-server';
 export const title = 'データの保存先（本物のサーバー）: 前の版のデータから起動し、移して戻しても・途中で落ちても失わず、別の人に見せない';
+
+const carry = (invoke, args) => invoke('sessions.carry', { requestId: randomUUID(), workspaceId: null, offset: 0, ...args });
+const importChat = (invoke, title) => carry(invoke, { last: true, chunk: JSON.stringify({
+  workspaceId: null, title, messages: [{ role: 'user', text: title }],
+}) });
 
 const env = { PLEIAD_BACKENDS: 'fake' };
 const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
@@ -95,8 +102,12 @@ async function marksIn(dataDir) {
 async function checkMainLater(t, root) {
   const before = path.join(root, 'before'), plus = await startFakePlus();
   fs.mkdirSync(before);
-  const cloud = installPlusPlace(plus, before);
+  const cloud = installPlusPlace(plus, before), pages = installFakePlusWorkspace(plus, { dir: path.join(before, 'plus-pages') });
   plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  const team = pages.addWorkspace({ name: '組', role: 'member' });
+  pages.state.workspaces.delete(team.tenantId);
+  team.tenantId = 'w';
+  pages.state.workspaces.set(team.tenantId, team);
   const signedIn = hostOn({ dataDir: before, plus, capture: path.join(root, 'later.log') });
   try {
     await signedIn.start();
@@ -109,6 +120,7 @@ async function checkMainLater(t, root) {
   } finally {
     await plus.close();
     cloud.close();
+    pages.close();
   }
 }
 
@@ -160,12 +172,12 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
       && !works.includes('=false') && !fs.existsSync(path.join(dataDir, 'place-host.json')) && await marksIn(dataDir) === stable, `${names.join()} ${works} ${await marksIn(dataDir)}`);
     return { names, stable };
   }, async (host, { names, stable }) => {
+    if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
     const { now, people } = await readyState();
     ({ id } = people[now]);
     const { hostId } = await host.cmd('remoteStatus'), ledger = saved('data-place.json');
-    t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)}`);
+    t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)} stable=${stable} ${hostId} ${saved('place-host.json').now}`);
     t.ok(`${what}: 物の持ち主が正しい`, ledger.user === (login ? ANA : null) && ledger.holds.pc.owner === ledger.user && ledger.teams.w.owner === ledger.user);
-    if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
     const status = await host.invoke('place.status');
     t.ok(`${what}: 同じ物が、この PC の物として見える`, status.current.id === 'pc' && !status.left.length && same(await seen(host.invoke), names), JSON.stringify(status));
   });
@@ -306,12 +318,18 @@ async function checkMoves(t, root) {
     t.ok('ページは Plus にある', (await openTitles(pages.state.dataDir)).join() === '日誌');
     t.ok('この PC に残る控えのページは、画面にも出さない', await titlesOn(host, 'pc') === 503 && await titlesOn(host, 'server') === 503);
     const { hostId } = await host.cmd('remoteStatus');
+    const beforeImport = (await host.status()).current.contents.sessions;
+    const { sessionId } = await importChat(host.invoke, '引き継いだ会話');
+    await importChat(host.invoke, 'もう一つの会話');
     cloud.rows[ANA] = [hostId, hostId, 'another'].map((id, n) => ({ hostId: id, id: `s${n}` }));
     await host.stop();
+    const disk = openData(dataDir);
+    try { t.ok('引き継いだ会話に作成時の保存先が残る', conversationTable(disk.db).loadAll()[sessionId]?.hold === `plus:${ANA}`); }
+    finally { disk.release(); }
     await host.start();
     await kept('起動し直した後', `plus:${ANA}`);
-    const counted = await until(async () => { const now = (await host.status()).current; return now.contents.sessions === 3 && now; }, 'Plus のチャットを数える');
-    t.ok('Plus のチャットは、Plus の一覧から数え、ほかの PC の分を分ける', counted.otherHostSessions === 1 && counted.cloudSessions === 0, JSON.stringify(counted));
+    const counted = await until(async () => { const now = (await host.status()).current; return now.contents.sessions === beforeImport + 3 && now; }, 'Plus のチャットを数える');
+    t.ok('この PC の会話は手元で数え、Plus の一覧からほかの PC の分だけを足す', counted.otherHostSessions === 1 && counted.cloudSessions === 0, JSON.stringify(counted));
     const back = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
     t.ok('この PC への移行が終わる', back?.status === 'done', `${JSON.stringify(back)} ${host.log()}`);
     const home = (await host.status()).current.id;
@@ -374,6 +392,14 @@ async function checkMoves(t, root) {
     // 人の入れ替わり
     await host.move({ kind: 'move', from: 'current', to: 'plus' });
     await kept('もう一度 Plus へ移した後', `plus:${ANA}`);
+    const channelId = 'c_room0001';
+    await host.invoke('bots.update', { botId: 'b_owl00001', backend: 'fake', folders: [{ path: ROOT, access: 'rw' }] });
+    const { threadId } = await carry(host.invoke, { channelId, last: true, chunk: JSON.stringify({
+      workspaceId: null, channelId, title: '前の人のスレッド', botIds: ['b_owl00001'],
+      messages: [{ role: 'user', text: '前の人の投稿', postId: 'p_before01' }],
+    }) });
+    const sources = [{ sessionId }, { channelId, threadId }];
+    for (const source of sources) await carry(host.invoke, source);
     await host.signOut();
     const nobody = await until(async () => { const now = await host.status(); return now.current.id === null && now; }, 'ログインの画面');
     const mine = name => start.includes(name);
@@ -383,6 +409,8 @@ async function checkMoves(t, root) {
     pages.state.workspaces.delete(pages.state.tenantId);
     await host.signIn(BEN);
     const other = await until(async () => { const now = await host.status(); return now.current.id && now; }, '別の人の保存先');
+    const denied = await Promise.all(sources.map(source => carry(host.invoke, source).then(() => false, error => error.code ?? error.message)));
+    t.ok('別の人には前の人のチャットもスレッドも引き継げない', denied[0] === 'SESSION_NOT_FOUND' && Boolean(denied[1]), JSON.stringify(denied));
     t.ok('別の人でログインすると、前の人の物も、あることも見えない', other.current.kind === 'this-pc' && ![settled.current.id, home, 'pc'].includes(other.current.id) && !other.left.length && other.previous === null
       && !(await used(host)).some(mine) && other.current.contents.pages === 0, `${JSON.stringify(other)} ${(await used(host)).join(' ')}`);
     t.ok('前の人のページも、この PC とサーバーのどちらからも見えない', same(await titlesOn(host, 'pc'), []) && await titlesOn(host, 'server') === 503);

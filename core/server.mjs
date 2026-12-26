@@ -8333,6 +8333,7 @@ const opsConversations = {
     requireWorkspaceHost, requireThreadHost,
     async readChat(id, workspaceId) {
       const meta = await store.get(id);
+      if (!canSeeSession(id)) throw new OpError('SESSION_NOT_FOUND', t('session.notFound'));
       if (meta?.bot || meta?.unsent || await conversationWorkspaceId(id) !== workspaceId || await isInternalSessionId(id)) throw new Error(t('session.sourceNotFound'));
       const backend = await resolveBackendForSession(id);
       if (!backend) throw new Error(t('session.sourceNotFound'));
