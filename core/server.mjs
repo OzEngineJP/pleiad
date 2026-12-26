@@ -1644,7 +1644,15 @@ async function requireWorkspaceHost(workspaceId) {
     if (!sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) await plusHost.confirmWorkspaces();
     if (sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) return;
   }
-  throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
+  throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
+}
+/**
+ * 組織のチャンネル・DM のスレッドを始めてよいホストか。組織に共有していても、持ち主が同意していない PC は
+ * ほかの人の接続を断る（題だけ見えて開けないスレッドになる）ので始めない
+ */
+async function requireThreadHost(workspaceId) {
+  if (workspaceId && !sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
+  await requireWorkspaceHost(workspaceId);
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
@@ -12530,6 +12538,7 @@ function makeBotHost() {
     // 組織のチャンネルの人の表示名（第 2 段 A5。Plus の名簿から。メールは使わない）。同意の無い PC では空を返す（人の @ は解かない）。
     // 同意は動いている間に変わるので、呼ぶたびに見る
     listPeople: async channel => (sharedHostOn() ? channelDirectoryNames(channel?.workspaceId) : []),
+    requireThreadHost,
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
@@ -15774,7 +15783,10 @@ wss.on("connection", (ws, req) => {
             // 同意が変わったら（capabilities.sharedHost を載せるかが変わる）、新しい host の券で中継を張り直す
             // （Plus は今の capabilities で非オーナーを通す・断る。同意を外したら、つながっていたメンバーは入り直せない）
             // （登録済みの PC は PUT をやり直さない。capabilities は中継の券で Plus に届く）
-            if (before !== sharedHostOn()) remote.restartPlus();
+            if (before !== sharedHostOn()) {
+              remote.restartPlus();
+              emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+            }
           }
           if (tenantId !== undefined) {
             if (!Array.isArray(folders) || !Array.isArray(secretIds)) return reply(false, t('remote.sharedHostPolicyInvalid'));
@@ -15803,6 +15815,7 @@ wss.on("connection", (ws, req) => {
           return reply(true, {
             workspaceId,
             localShared: catalog.some(h => h.id === ownHostId),
+            localAccepts: sharedHostOn() && sharedTurns.isShared(wanted),
             pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
             hosts: rows,
           });

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { createChannelStore } from '../../core/channels/store.mjs';
 import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
 
 export const name = 'org-host-gate';
@@ -100,6 +101,45 @@ async function sendGate(t) {
   }
 }
 
+// チームのチャンネルのスレッドは、共有していて持ち主が同意したホストでだけ始める
+async function threadGate(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-thread-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  await fs.writeFile(path.join(dir, 'plus-workspace.json'),
+    JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
+  const team = 'c_000000000aaaaaa';
+  await createChannelStore({ dir: path.join(dir, 'channels') }).saveChannel({ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
+    members: [], people: [{ uid: PLUS_ACCOUNT.uid, addedAt: Date.now() }], createdAt: Date.now() });
+  const server = await startPlusHost({ env: ENV, dataDir: dir });
+  const client = await open({ port: server.port, token: server.token });
+  try {
+    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message }));
+    const post = (channelId, args = {}) => invoke('channels.post', { channelId, text: 'hello', ...args });
+    const consent = value => client.cmd('sharedHostPolicySet', { consent: value });
+    const refused = r => r.code === 'HOST_NOT_IN_WORKSPACE';
+    const share = async list => { (await ownHostOf(server)).workspaces = list; await sleep(FRESH_MS + 100); };
+    await consent(true);
+    await share([]);
+    t.ok('チームに共有していないホストでは、チームのスレッドを始めない', refused(await post(team)));
+    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
+    await consent(false);
+    t.ok('共有していても、持ち主が同意していなければ始めない', refused(await post(team)));
+    await consent(true);
+    const root = await post(team);
+    t.ok('共有していて同意もあれば始められる', Boolean(root.result?.id), JSON.stringify(root));
+    await consent(false);
+    const reply = await post(team, { threadId: root.result?.id });
+    t.ok('始めた後のスレッドへの返信は断らない', reply.result?.threadId === root.result?.id, JSON.stringify(reply));
+    const branch = await invoke('channels.branchThread', { channelId: team, threadId: root.result?.id, atPostId: root.result?.id });
+    t.ok('分岐も新しいスレッドなので始めない', refused(branch), JSON.stringify(branch));
+    const { result } = await invoke('channels.read', { channelId: team });
+    t.ok('断った時は何も書かない', result?.posts?.length === 1 && result.posts[0].id === root.result?.id, JSON.stringify(result?.posts?.map(p => p.id)));
+  } finally {
+    client.close();
+    await server.stop();
+  }
+}
+
 // 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
 async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
@@ -130,5 +170,6 @@ async function remoteNewSession(t) {
 export default async function (t) {
   ledgerRules(t);
   await sendGate(t);
+  await threadGate(t);
   await remoteNewSession(t);
 }
