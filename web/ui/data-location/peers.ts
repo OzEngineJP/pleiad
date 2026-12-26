@@ -2,7 +2,7 @@ import type { LeftData, Move, MoveRequest } from './model';
 import type { PlaceState } from './source';
 
 type Host = {
-  id: string; name: string; kind: string; mine?: boolean; shared?: boolean;
+  id: string; name: string; kind: string; status?: string; mine?: boolean; shared?: boolean;
   workspaces?: { shared: boolean }[];
 };
 type Connection = {
@@ -21,8 +21,8 @@ type Row = { data: LeftData; source: string; from: string; connection: Connectio
 
 /** 個人の名簿は手元の PC を含まない。古い名簿では mine が無く、共有していないことと接続先の uid で確かめる。 */
 function personal(host: Host) {
-  return host.kind === 'pc' && host.mine !== false && !host.shared && !host.workspaces?.some(w => w.shared)
-    && (host.mine === true || host.workspaces?.some(w => w.shared === false));
+  return host.kind === 'pc' && (host.mine === true || (host.mine === undefined && !host.shared
+    && !host.workspaces?.some(w => w.shared) && host.workspaces?.some(w => w.shared === false)));
 }
 
 export function currentContents(state: PlaceState) {
@@ -45,6 +45,9 @@ function pcData(state: PlaceState) {
 export function createPeers(peers: Peers, owner: () => string | null, server: () => string | null, paint: () => void,
   refresh: () => void, report: (error: unknown) => void) {
   const rows = new Map<string, Row>();
+  // まだ一度も中身を読めていない PC。本人の名簿にある名前だけを使う。
+  const offline = new Map<string, LeftData>();
+  const checked = new Set<string>();
   let generation = 0;
   let visible = false;
   let checking = false;
@@ -65,6 +68,8 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     clearTimeout(timer);
     paired = null;
     checking = false;
+    offline.clear();
+    checked.clear();
     rows.clear();
     active = move = null;
   }
@@ -85,6 +90,7 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     }
     const hosts = Array.from(new Map([...own, ...(catalog?.workspaceId ? [] : catalog?.hosts ?? [])]
       .filter(personal).map(host => [host.id, host])).values());
+    offline.clear();
     for (const id of rows.keys()) if (!hosts.some(h => key(h) === id)) rows.delete(id);
     paint();
     for (const host of hosts) {
@@ -95,9 +101,14 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
         const attempt = ++version;
         const valid = () => ticket === generation && attempt === version && owner() === uid;
         const old = rows.get(id);
+        const disconnected = () => {
+          if (old) old.data = { ...old.data, online: false };
+          else if (host.mine === true && !checked.has(id)) offline.set(id, { id, name: host.name, kind: 'pc',
+            online: false, unknown: true, stoppedBots: 0, contents: { sessions: 0, channels: 0, bots: 0, pages: 0 } });
+        };
         if (connection?.state !== 'ready') {
-          if (connection?.state === 'no-access') rows.delete(id);
-          else if (old) old.data = { ...old.data, online: false };
+          if (connection?.state === 'no-access') { rows.delete(id); offline.delete(id); }
+          else if (!connection || connection.state === 'offline' || host.status === 'offline' || old) disconnected();
           return paint();
         }
         try {
@@ -105,6 +116,8 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
           if (!valid()) return;
           const state = matches(uid, account) ? await connection.request('place.status', {}) : null;
           if (!valid()) return;
+          checked.add(id);
+          offline.delete(id);
           const pc = state && pcData(state);
           if (!pc) rows.delete(id);
           else rows.set(id, { connection, source: pc.id === 'current' ? state?.current.id ?? 'pc' : pc.id, from: pc.id, data: { id, kind: 'pc', name: host.name,
@@ -112,8 +125,8 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
         } catch (error) {
           if (!valid()) return;
           const failure = error as { state?: string; noReply?: boolean };
-          if (old && (failure.state === 'offline' || failure.noReply)) old.data = { ...old.data, online: false };
-          else rows.delete(id);
+          if (failure.state === 'offline' || failure.noReply) disconnected();
+          else { rows.delete(id); offline.delete(id); }
         }
         paint();
       }
@@ -149,7 +162,10 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
         active = null;
         return paint();
       }
-      const result = await row.connection.request('place.' + action, request ? { ...request, from: row.from } : {});
+      const dest = request?.to === 'server' ? server() : request?.to === 'plus' && uid ? 'plus:' + uid : null;
+      const peer = dest && { uid: uid || null, dest, source: row.source };
+      if (request && !peer) { active = null; return; }
+      const result = await row.connection.request('place.' + action, request ? { ...request, from: row.from, peer } : {});
       if (active !== row || owner() !== uid) return;
       move = result.move && { ...result.move, from: { kind: 'pc', name: row.data.name } };
       if (move?.status === 'running') timer = setTimeout(() => void run('status'), 1000);
@@ -199,6 +215,7 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
       };
     },
     remove(id: string) {
+      if (offline.delete(id)) checked.add(id);
       if (rows.get(id)?.data.online === false) rows.delete(id);
       paint();
     },
@@ -209,6 +226,6 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
     },
     reset, load, run,
     get move() { return move; },
-    left: () => owner() !== null ? Array.from(rows.values(), row => row.data) : [],
+    left: () => owner() !== null ? [...Array.from(rows.values(), row => row.data), ...offline.values()] : [],
   };
 }

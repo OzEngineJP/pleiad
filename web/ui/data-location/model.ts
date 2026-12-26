@@ -28,6 +28,7 @@ export interface CurrentPlace extends StoredData {
 
 /** 今の保存先に無い、本人のデータ。1 か所に 1 件。移行済みの控えは入れない */
 export interface LeftData extends StoredData {
+  unknown?: boolean;
   id: string;
   /** 今つながるか。'this-pc' と 'plus' は true */
   online: boolean;
@@ -174,7 +175,7 @@ export type Stay =
   | { kind: 'chat'; host: Place | null }
   | { kind: 'other-hosts'; count: number }
   | { kind: 'cloud'; count: number }
-  | { kind: 'offline'; place: Place; count: number }
+  | { kind: 'offline'; place: Place; count?: number }
   | { kind: 'pc-settings'; place: Place };
 
 export interface MovePlan {
@@ -250,7 +251,7 @@ function planMerge(state: DataLocationState, split: 'plus' | 'server'): MovePlan
     sources: [...reachable.filter(data => !isPc(data)), current, ...pcs],
     stays: [
       { kind: 'chat', host: null },
-      ...left.filter(data => !data.online).map(data => ({ kind: 'offline' as const, place: data, count: data.contents.sessions })),
+      ...left.filter(data => !data.online).map(data => ({ kind: 'offline' as const, place: data, count: data.unknown ? undefined : data.contents.sessions })),
       ...(split === 'server' ? pcs.map(place => ({ kind: 'pc-settings' as const, place })) : []),
     ],
     stoppingBots: 0, note: noteFor(state, current.kind, split),

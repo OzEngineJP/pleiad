@@ -60,7 +60,7 @@ function statusOf({ data, lock }: LeftRow) {
 function LeftDataRow({ row, account, location }: { row: LeftRow; account: Account; location: DataLocation }) {
   const { data, plan, action } = row, { actions } = location, name = nameInText(data);
   return <SettingRow icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
-    sizeText(data.contents), data.stoppedBots > 0 && t('dataLocation.row.botsStopped'),
+    !data.unknown && sizeText(data.contents), data.stoppedBots > 0 && t('dataLocation.row.botsStopped'),
     plan === 'grace' && account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) }),
     statusOf(row),
   ]} />}>

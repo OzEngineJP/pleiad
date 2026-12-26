@@ -101,7 +101,7 @@ test('別の PC は本人の未移行分だけを設定で読み、切断中は�
   });
   const { snapshot, invoke } = await fromHost(state({ current: { kind: 'plus' } }), paid, { list, connect } as Inputs['peers']);
   await screen.findByText('MacBook');
-  expect(connect.mock.calls.flat()).toEqual(['mac', 'old', 'switched', 'moved']);
+  expect(connect.mock.calls.flat()).toEqual(['mac', 'shared', 'old', 'switched', 'moved']);
   expect(switched).toHaveBeenCalledTimes(1);
   expect(snapshot().left).toMatchObject([{ kind: 'pc', name: 'MacBook', contents: { sessions: 18 }, online: true, stoppedBots: 1 }]);
   expect(document.querySelector('.dl-notice')).toBeNull();
@@ -115,10 +115,20 @@ test('別の PC は本人の未移行分だけを設定で読み、切断中は�
   expect(request.mock.calls.flat()).not.toContain('place.start');
   press('MacBook のデータを追加する');
   await act(async () => { press('追加する', within(screen.getByRole('dialog'))); });
-  expect(request).toHaveBeenCalledWith('place.start', { kind: 'add', from: 'pc:42', to: 'plus' });
+  expect(request).toHaveBeenCalledWith('place.start', { kind: 'add', from: 'pc:42', to: 'plus', peer: { uid: 'demo', dest: 'plus:demo', source: 'pc:42' } });
   expect(snapshot().move?.from).toEqual({ kind: 'pc', name: 'MacBook' });
   expect(snapshot().left).toEqual([]);
   expect(invoke.mock.calls.flat()).not.toContain('place.start');
+});
+
+test('初めから停止中の本人の共有 PC は件数なしで示し、他人の PC は出さない', async () => {
+  const pc = { id: 'mine', name: 'Notebook', mine: true, shared: true, kind: 'pc', status: 'offline' };
+  const list = vi.fn(async () => ({ hosts: [pc, { ...pc, id: 'theirs', mine: false }] }));
+  const { snapshot } = await fromHost(state({ current: { kind: 'plus' } }), paid, { list, connect: () => null });
+  await screen.findByText('Notebook');
+  expect(snapshot().left).toHaveLength(1);
+  expect(screen.getByText(/次に接続したときに追加できます/).textContent).not.toContain('0 件');
+  expect(screen.queryByRole('button', { name: 'Notebook のデータを追加する' })).toBeNull();
 });
 
 test('別の PC の応答を待つ間に利用者が替わったら、前の人の件数を捨てる', async () => {

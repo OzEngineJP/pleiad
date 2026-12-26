@@ -227,7 +227,7 @@ function StayLine({ stay, merging }: { stay: Stay; merging: boolean }) {
       : merging ? t('dataLocation.confirm.chatPcs') : t('dataLocation.confirm.chatHosts')} />;
     case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
     case 'cloud': return <Line icon={<ContentIcon name="cloud" />} label={t('dataLocation.confirm.cloud', { count: stay.count })} value={t('dataLocation.confirm.cloudEffect')} />;
-    case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
+    case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={stay.count === undefined ? placeName(stay.place) : spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
     case 'pc-settings': return <Line icon={<ContentIcon name="settings" />} label={spaced(t('dataLocation.confirm.settings', { name: placeName(stay.place) }))} value={t('dataLocation.confirm.settingsEffect')} />;
   }
 }
