@@ -471,6 +471,30 @@ async function heldReply(t) {
   });
 }
 
+/** 返信欄の `!` は、この画面に行が無い会話（ほかのホストの会話）へは、画面が推した作業場所を渡さない（サーバーが会話の記録を使う） */
+async function shellPlace(t) {
+  const runs = [];
+  await withChannel(async ({ host, composers }) => {
+    const reply = composers.at(-1).view;
+    const run = async (command) => {
+      reply.input.value = '';
+      reply.input.dispatchEvent(new window.InputEvent('beforeinput', { inputType: 'insertText', data: '!', bubbles: true, cancelable: true }));
+      reply.input.value = command;
+      document.querySelector('#chThread .composer button[type=submit]').click();
+      await wait(30);
+    };
+    await run('pwd');
+    t.ok('この画面に行が無い会話の `!` は、cwd を送らない', runs.length === 1 && runs[0].command === 'pwd' && !('cwd' in runs[0]), JSON.stringify(runs));
+    host.state.sessions = [{ id: 's1', cwd: '/Users/me/real', backend: 'claude' }];
+    await run('ls');
+    t.ok('行がある会話の `!` は、その会話の cwd を送る', runs.length === 2 && runs[1].cwd === '/Users/me/real', JSON.stringify(runs));
+  }, {
+    bots: [{ id: 'owl', name: 'Owl', backend: 'claude', folders: [{ path: '/Users/me/guess', access: 'rw' }] }],
+    services: { runShell: async (args) => { runs.push(args); } },
+    posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
+  });
+}
+
 export default async function (t) {
   starting(t);
   await withChannel(async ({ calls, composers }) => {
@@ -485,6 +509,7 @@ export default async function (t) {
     posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
   });
   await heldReply(t);
+  await shellPlace(t);
   await paging(t);
   await screen(t);
 }

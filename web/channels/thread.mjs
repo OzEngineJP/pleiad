@@ -866,7 +866,8 @@ export function createThread(host) {
     const sessionId = S.thread?.sessions?.[bot.id] ?? null;
     const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) : null;
     if (!row?.cwd) places.warm([bot]);
-    return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '' };
+    // 行が無い会話（ほかのホストの会話はこの画面の一覧に無い）の cwd は推した値。表示には使うが、`!` の実行には渡さない（guessed）
+    return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '', guessed: !row?.cwd };
   }
 
   /** そのスレッドの bot の会話（右パネルの作業場所の基準・git・ブラウザー）。最後に動いた bot の会話 */
