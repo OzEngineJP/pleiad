@@ -336,9 +336,9 @@ export function createSidebar(host, getTabs) {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
     // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
     const merged = host.items?.pending?.() ? { channels: [], bots: [] } : storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
-    // 保存先のチャンネルと bot は、どのホストからも開ける
-    const everywhere = host.items?.current() && S.hosts.length ? S.hosts.map(h => h.id) : null;
-    if (everywhere) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
+    // 保存先のチャンネルと bot は、どのホストからも開ける。まだ作っていないクラウドの仮の行は ID を持たないので数えない
+    const everywhere = host.items?.current() ? S.hosts.map(h => h.id).filter(isHostId) : [];
+    if (everywhere.length) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
     awayCounts = awayUnread();
     S.channels = withRowCounts(merged.channels, awayCounts.rows);
     const hostKey = ({ hostId }) => hostId;

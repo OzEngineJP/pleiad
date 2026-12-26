@@ -77,6 +77,25 @@ export default async function (t) {
       t.ok(kind + ' 停止中に取得しないスレッド一覧を待たない', pending === false);
     } finally { sidebar.dispose(); cloud.dispose(); }
   });
+  // ブラウザー版で、クラウドのホストをまだ作っていない（仮の行 cloud:new は ID を持たない）時の保存先のチャンネル
+  await withPage(async () => {
+    const cloud = creationCloud('personal');
+    let directory;
+    const sidebar = createSidebar({
+      ...cloud.host, hostConnections: undefined,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      items: { current: () => ({}), pending: () => null, localOnly: () => false, onChange: () => () => {},
+        list: kind => kind === 'channel' ? [{ id: 'news', name: 'News', kind: 'channel' }] : [] },
+      plusHosts: () => [{ id: 'cloud:new', kind: 'cloud', status: 'offline' }, { id: PC, status: 'online' }],
+      hostStateOf: id => id === PC ? 'ready' : 'cloud-stopped',
+      invokeOn: async () => ({ channels: [], bots: [] }),
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      const hosts = directory?.channels.find(c => c.id === 'news')?.hosts;
+      t.ok('保存先のチャンネルは ID の無い仮のホストを持たない', hosts?.includes(PC) && !hosts.includes('cloud:new'), JSON.stringify(hosts));
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
   const requests = [];
   const received = [];
   let ready = 0;
