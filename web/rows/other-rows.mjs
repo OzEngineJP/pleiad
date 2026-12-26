@@ -190,7 +190,9 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       return snapshot.complete && !snapshot.errors.size ? current().rows.length : null;
     },
     countHost(hostId) {
-      return now && !now.workspace && !workspaceId() ? now.list.snapshot().rows.filter(r => r.hostId === hostId && !isPostOnly(r)).length : 0;
+      if (!now || now.workspace || workspaceId()) return null;
+      const snapshot = now.list.snapshot();
+      return snapshot.complete && !snapshot.errors.size ? snapshot.rows.filter(r => r.hostId === hostId && !isPostOnly(r)).length : null;
     },
     forgetHost(hostId) {
       if (!now || now.workspace) return;

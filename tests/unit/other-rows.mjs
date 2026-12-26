@@ -204,6 +204,7 @@ export default async function (t) {
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
     await side.other.sync();
     await tick();
+    t.ok('組織の一覧から個人の解除件数は分からない', side.other.countHost(A) === null);
     t.ok('組織ではどのホストからも直接、その組織の行を読む', sorted(side.titles()) === sorted('クラウド,組織のA') &&
       side.links[A].calls.every(([, workspace]) => workspace === 'org') && store.watched() === 0, side.titles());
     side.other.dispose();

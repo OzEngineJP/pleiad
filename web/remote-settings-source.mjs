@@ -166,7 +166,7 @@ export function createRemoteSettings(options) {
       if (disposed) return null;
       const hosts = hostsModule.setupRemoteHosts({
         onChange: () => repaintOther(), request, page: name => open(name),
-        onForget: host => set({ pendingRemoval: { ...host, count: options.otherRows?.()?.countHost(host.hostId) ?? 0 }, message: '' }),
+        onForget: host => set({ pendingRemoval: { ...host, count: options.otherRows?.()?.countHost(host.hostId) ?? null }, message: '' }),
         pcWorkspaces: { row: (row, hostId, name) => workspaceRow(parts, row, hostId, name) },
       });
       return { hosts, parts };
@@ -245,7 +245,7 @@ export function createRemoteSettings(options) {
         const { hostId, via, uid } = pending;
         if (via === 'plus' && (!uid || pcAccount() !== uid)) throw new Error(t('settings.remote.failed'));
         const rows = options.otherRows?.();
-        const count = rows?.countHost(hostId) ?? 0;
+        const count = rows?.countHost(hostId) ?? null;
         if (count !== pending.count) return set({ pendingRemoval: { ...pending, count } });
         const result = await hostsBridge?.remove(hostId, via, uid);
         if (!result?.ok) throw new Error(result?.reauth ? t('settings.plus.relogin') : t('settings.remote.failed'));
