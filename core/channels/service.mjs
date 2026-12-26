@@ -14,6 +14,7 @@
 //     stopThread(args, author)    … [止める]（待つ。投げたら stopThread も投げる）。走っているターンを止めるのは S4（dispatch.stopThread）
 //     botPost({ channelId, threadId, botId, sessionId }) → { postId } | undefined
 //                                 … bot の post の前（同期）。postId があればその投稿（ターンの投稿）の本文に入れ、null なら新しい投稿。undefined なら下の既定（S4 の dispatch.claimPost）
+//     requireThreadHost(workspaceId, channel) … 新しいスレッドを書く前（待つ）。このホストで始めてはいけなければ投げる（個人は null）
 //   now      … テストで時計を差し替える
 //   listBots … async () => Bot[]。@ の解析（mentions.mjs）が名前を突き合わせるのに使う。無ければ bot の @ は解かない（'you' だけ）
 //   ownerUid … () => string|null。ホストのオーナーの Plus の uid（Plus でなければ null）。人の投稿の author.uid と、作ったチャンネルの createdBy に入れる（第 2 段 A3）
@@ -1169,6 +1170,8 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
         }
       }
 
+      // 新しいスレッドは、このホストで始めてよいワークスペースだけ（Pleiad の知らせは始めた人が居ないので見ない）
+      if ((threadId === null || opens) && author.kind !== 'system') await hooks.requireThreadHost?.(await service.workspaceOf(channelId), channel);
       const at = now();
       // 一時チャットで宛先に選んだ bot は、メンバーに足す（@ の候補・流れの頭の並びに出る）
       if (channel.home && to && !(channel.members ?? []).includes(to)) {
@@ -1226,6 +1229,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (!all.length || all[0].id !== threadId) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       const at = all.findIndex((p) => p.id === atPostId);
       if (at < 0) throw new ChannelError('POST_NOT_FOUND', { id: String(atPostId) });
+      await hooks.requireThreadHost?.(await service.workspaceOf(channelId), channel);
       const idMap = new Map();
       let root = null;
       for (const p of all.slice(0, at + 1)) {

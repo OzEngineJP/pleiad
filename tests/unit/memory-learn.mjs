@@ -5,11 +5,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly, openCount } from '../../core/db.mjs';
 import { clock } from '../../core/routines/clock.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn';
 export const title = '夜の整理は人の発言だけを、その発言を受けた bot の記憶にし、出どころとカーソルを残す（bot に向けていない発言は記憶にしない）';
@@ -22,9 +23,9 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-'));
 const keepAlive = setInterval(() => {}, 1000);
 try {
   const side = new Map();
-  const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+  const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
   await channels.start();
-  const memory = createMemoryService({ dataDir: dir, channels });
+  const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels });
   await memory.start();
   const chat = `fake-${crypto.randomUUID()}`;
   const runFake = async (id, prompt) => fake.runTurn({ sessionId: id, prompt, cwd: dir, mode: 'default', model: '',

@@ -1,4 +1,4 @@
-// statuses.*: 状態のグループ（会話の状態の器）の操作。グループは使われた時点で存在する（設計メモ §6）が、人が先に作った器と、その器のアイコンは statuses.json に残る。
+// statuses.*: 状態のグループ（会話の状態の器）の操作。グループは使われた時点で存在する（設計メモ §6）が、人が先に作った器と、その器のアイコンは状態の見出し（正本。core/place/kinds/heading.mjs）に残る。
 // 画面（状態の見出しのメニュー）も AI も同じ store・同じイベントを通る。本体はサーバーが ctx.statuses で渡す（core/server.mjs の opsStatuses）。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
@@ -20,7 +20,7 @@ export const statusOps = [
     output: z.object({ status: z.string(), icon: z.unknown() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'icon'], positional: ['status', 'icon'] } },
     legacyCommand: 'setStatusIcon',
-    handler: (ctx, { status, icon }) => ctx.statuses.setIcon(status, icon),
+    handler: (ctx, { status, icon }) => fromHost(() => ctx.statuses.setIcon(status, icon)),
   }),
 
   defineOp({
@@ -33,7 +33,7 @@ export const statusOps = [
     output: z.object({ status: z.string() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'create'], positional: ['status'] } },
     legacyCommand: 'createStatus',
-    handler: (ctx, { status }) => ctx.statuses.create(status, ctx.actor),
+    handler: (ctx, { status }) => fromHost(() => ctx.statuses.create(status, ctx.actor)),
   }),
 
   // 使われた状態の一覧（既出順）。事前定義ではなく補完候補。会話の状態の選び方は sessions.setStatus

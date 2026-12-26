@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { BotStoreError } from '../../core/bots/store.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, narrowNotifications } from '../../core/ops/workspace-scope.mjs';
@@ -21,6 +21,7 @@ import { routineWorkspaceId } from '../../core/routines/workspace.mjs';
 import { matchingRoutines } from '../../core/routines/events.mjs';
 import { createNotifications } from '../../core/notifications.mjs';
 import { createBotSessions } from '../../core/bots/sessions.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'workspace-belongings';
 export const title = '持ち物の関所: 個人の AI はチームの bot のチャンネル・人格・ToDo・記憶・brain を読み書きできない（逆も）。チャンネルの所は古い版を通っても残る。作成の知らせは別の所へ行を渡さない';
@@ -52,7 +53,7 @@ export default async function (t) {
     };
     let clock = 1000;
     const channelsDir = path.join(tmp, 'channels');
-    const places = memoryPlaces();
+    const places = channelPlaces();
     const channels = createChannelService({ dir: channelsDir, places, ownerUid: () => 'u_owner', now: () => (clock += 10), listBots: async () => bots });
     await channels.start();
     const dm = await channels.createDm({ bot: bots[1] });
@@ -632,7 +633,7 @@ export default async function (t) {
     const LAYER_ME = 'b_memmine01', LAYER_TEAM = 'b_memteam01';
     const memBots = [{ id: LAYER_ME, name: 'MemMine', persona: '', createdAt: 3 }, { id: LAYER_TEAM, name: 'MemTeam', persona: '', workspaceId: TEAM, createdAt: 4 }];
     bots.push(...memBots);
-    const memSvc = createMemoryService({ dataDir: path.join(tmp, 'memory'), channels });
+    const memSvc = createMemoryService({ dataDir: path.join(tmp, 'memory'), places: await memoryPlaces([LAYER_ME, LAYER_TEAM]), channels });
     await memSvc.start();
     try {
       const realMem = { ...deps, memory: memSvc };

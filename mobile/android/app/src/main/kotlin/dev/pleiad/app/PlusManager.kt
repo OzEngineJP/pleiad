@@ -267,6 +267,9 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     /** The ID token it has, refreshed only near its expiry: for calls the screen waits on (a 401 then asks currentIdToken). */
     fun idToken(): String? = session.idToken(config?.refreshUrl)
 
+    fun idTokenForUid(uid: String, force: Boolean = false): String? =
+        session.idTokenForUid(config?.refreshUrl, uid, force)
+
     // Tickets for the relay and the host. The ID token is refreshed only near its expiry here
     // (one connection asks for a ticket each time); a 401 refreshes it and asks once more.
     private val tickets = PlusTicketIssuer(
@@ -323,7 +326,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             val value = if (expectedUid == null) {
                 if (force) currentIdToken() else idToken()
             } else {
-                session.idTokenForUid(config?.refreshUrl, expectedUid, force)
+                idTokenForUid(expectedUid, force)
             }
             return value ?: throw PairError("plus-signed-out")
         }

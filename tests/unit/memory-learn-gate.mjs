@@ -14,10 +14,11 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { DB_FILE } from '../../core/db.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 // 書き込み失敗の注入用（データ置き場のロック・接続の共有を回らない、別の素の接続）
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -36,10 +37,10 @@ export default async function (t) {
   try {
     let at = new Date(2026, 9, 4, 3, 0).getTime();   // 現地時刻 03:00（その日の 02:00 を過ぎている）
     const clock = { now: () => at, setTimer: () => 0, clearTimer: () => {} };
-    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
     cleanup.push(() => channels.close());
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels });
     cleanup.push(() => memory.stop());
     await memory.start();
     const side = new Map();

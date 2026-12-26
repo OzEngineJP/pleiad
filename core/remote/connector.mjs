@@ -33,6 +33,8 @@ import {
 import { parseNotifyKey } from '../notify/crypto.mjs';
 import { normalizeDeviceSettings } from '../notify/policy.mjs';
 import { bootEnv } from '../boot-env.mjs';
+import { createItemsClient } from '../../relay/items/client.mjs';
+import { createPagesClient } from '../workspace-data/client.mjs';
 
 /** ホストが閉じるときの close code。中継は 3000–4999 をそのまま端末へ渡す（§5.1）。 */
 export const HOST_CLOSE = Object.freeze({ BAD_REQUEST: 4400, UNAUTHORIZED: 4401, TIMEOUT: 4408, SHUTDOWN: 1001 });
@@ -173,7 +175,7 @@ export function createRemoteHost({
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null, actorProof = null,
   hostKind = bootEnv('PLEIAD_KIND'),
-  reviewPlusUid = () => null, browserHaltOptions = {},
+  reviewPlusUid = () => null, browserHaltOptions = {}, providePlace = null,
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
   const store = createRemoteStore({ dataDir, cipher });
@@ -242,7 +244,29 @@ export function createRemoteHost({
   /** 端末を引き受ける link（via の無い端末は own）。 */
   const linkFor = d => (d?.via === 'plus' ? links.plus : links.own);
 
+  // つなぎ先を替えた後に、前の写しの書き込みを別のサーバーへ送らない。
+  let ownStorage = null;
+  function setOwnStorage(connected) {
+    const previous = ownStorage;
+    ownStorage = null;
+    if (previous) providePlace?.(previous.name, null);
+    if (!connected) return;
+    const name = 'server:' + cfg.relayUrl;
+    const { url, headers } = links.own.provider;
+    const check = () => {
+      if (ownStorage !== current || name !== 'server:' + cfg.relayUrl) throw new Error('Relay disconnected');
+    };
+    const current = { name, pages: createPagesClient({ url, headers: () => { check(); return headers(); } }) };
+    ownStorage = current;
+    providePlace?.(name, createItemsClient(async (route, init) => {
+      check();
+      const address = url(route).replace(/^ws/, 'http');
+      return fetch(address, { ...init, headers: { ...init.headers, ...await headers() }, redirect: 'error' });
+    }));
+  }
+
   const setLinkPhase = (link, next, err = null) => {
+    if (link === links.own && (next === 'connected') !== Boolean(ownStorage)) setOwnStorage(next === 'connected');
     if (link.phase !== next) link.since = Date.now();
     link.phase = next;
     link.error = err;
@@ -409,6 +433,7 @@ export function createRemoteHost({
 
   /** 1 本のつながりを閉じる（制御用の接続と、その link が受けたデータ用の接続・チャネル）。 */
   function disconnectLink(link) {
+    if (link === links.own && ownStorage) setOwnStorage(false);
     link.generation++;
     clearTimeout(link.retryTimer);
     clearInterval(link.pingTimer);
@@ -1299,6 +1324,9 @@ export function createRemoteHost({
 
     /** 通知の本文の頭に付けるホスト名と hostId（hostId は公開）。接続前は null。 */
     hostInfo: () => identity ? { hostId: identity.hostId, hostName: cfg.hostName } : null,
+
+    /** 自分の中継のページ。資格はホストの中だけで付ける。未接続なら null */
+    ownPages: () => ownStorage?.pages ?? null,
 
     /**
      * 取り消し: 鍵を取り消した鍵に書き、一覧から消し、中継からも消し、つながり中のチャネルを切る。

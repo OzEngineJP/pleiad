@@ -7,6 +7,7 @@ import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { createMirror } from '../../relay/items/mirror.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { openPlaces, PC } from '../../core/place/index.mjs';
+import { openTeamPlace } from '../lib/team-place.mjs';
 
 export const name = 'place-mirror';
 export const title = '正本の写し: 追いつく・食い違いのやり直し・ためて送る・つなぎ先の切り替え';
@@ -67,7 +68,7 @@ let serial = 0;
 const remember = (mirror, id, text) => mirror.write(m => [m.change('memory', id, memory(text)), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, id })]);
 const reword = (mirror, id, text) => mirror.write((m) => {
   const held = m.get('memory', id);
-  return held ? [m.change('memory', id, { ...held.data, text }), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, op: 'edit', id })] : [];
+  return held ? [m.change('memory', id, { ...held.data, text }), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, op: 'edit', id, h: held.data.h })] : [];
 });
 const forget = (mirror, id) => mirror.write(m => [m.change('memory', id, null), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, op: 'forget', id })]);
 const texts = mirror => mirror.list('memory').map(item => item.data.text).sort().join('、');
@@ -319,6 +320,89 @@ export default async function (t) {
       await remember(mirror, 'm1', '移している間');
       await owner.write(m => [m.change(CLOSED, CLOSED, null)]);
       t.ok('移すのをやめると、ためた分が元へ入る', await until(() => owner.get('memory', 'm1')));
+    }
+
+    // ── 書く相手が、まだ届いていない・見えない・消された ──
+    {
+      const from = newStore(), to = newStore();
+      const old = await withBot(from), target = await newMirror(to);
+      await old.write(m => [m.change('bot', 'b2', SAMPLES.bot), m.change('bot', 'b3', SAMPLES.bot)]);
+      await remember(old, 'm1', '元');
+      await remember(old, 'm2', '忘れる物');
+      await old.write(m => [m.change(CLOSED, CLOSED, SAMPLES[CLOSED])]);
+      const disk = memoryDisk(), mirror = await newMirror(from, { disk });
+      const other = (id, botId) => mirror.write(m => [m.change('memory', id, memory(id, { botId })), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, id, botId })]);
+      await remember(mirror, 'm3', '足した物');
+      await reword(mirror, 'm1', '直した物');
+      await forget(mirror, 'm2');
+      await other('m4', 'b2');
+      await mirror.write(m => [m.change('todo', 't1', { ...SAMPLES.todo, botId: 'b3' })]);
+      await mirror.write(m => [m.change('todo', 't1', null)]);
+      await other('m5', 'b3');
+
+      // 行き先には b2 だけがあり、b3 は消された。b1 とその記憶は、まだ届いていない
+      await target.write(m => [m.change('bot', 'b2', SAMPLES.bot), m.change('bot', 'b3', SAMPLES.bot)]);
+      await target.write(m => [m.change('bot', 'b3', null)]);
+      await mirror.switchTo('b', to);
+      t.ok('待つ回は、関係のない後の回を止めない', await until(() => target.get('memory', 'm4')) && !target.get('memory', 'm3'));
+      t.ok('確かに消された bot の分は捨て、届いていない bot の分は残す', await until(() => disk.state.queue.length === 3) && !target.get('memory', 'm5') && !mirror.get('memory', 'm5'));
+      t.ok('残した分は、届くまでの間も見える', texts(mirror) === 'm4、直した物、足した物');
+      mirror.close();
+      const back = await newMirror(to, { disk });
+      t.ok('起動し直しても残る', texts(back) === 'm4、直した物、足した物' && disk.state.queue.length === 3);
+
+      await target.write(m => [m.change('bot', 'b1', SAMPLES.bot)]);
+      t.ok('bot が届くと、足した物が入る', await until(() => target.get('memory', 'm3')) && await until(() => disk.state.queue.length === 2));
+      t.ok('直す物・忘れる物は、その記憶が届くまで待つ', texts(target) === 'm4、足した物' && logs(target) === 2);
+      await target.write(m => [m.change('memory', 'm1', memory('元')), m.change('memory', 'm2', memory('忘れる物'))]);
+      t.ok('記憶が届くと、直した物・忘れた物が 1 回だけ入る', await until(() => disk.state.queue.length === 0) && await until(() => texts(target) === 'm4、直した物、足した物') && logs(target) === 4);
+      back.close();
+    }
+    {
+      const store = newStore(), line = flaky(store), disk = memoryDisk();
+      const owner = await withBot(store);
+      await remember(owner, 'm1', '元');
+      const mirror = await newMirror(line.place, { disk });
+      line.fail = 'before';
+      await reword(mirror, 'm1', '直した物');
+      await owner.write(m => [m.change('memory', 'm1', null)]);
+      line.fail = null;
+      await mirror.connect(line.place);
+      t.ok('確かに消された記憶を直す回は捨てる', disk.state.queue.length === 0 && !mirror.get('memory', 'm1') && logs(owner) === 1);
+    }
+
+    // ── 普通のメンバーのホスト ──
+    {
+      const store = newStore(), team = openTeamPlace(store), disk = memoryDisk();
+      /** そのホストの資格で、呼ばれるたびに見る置き場 */
+      const seenBy = who => ({
+        read: async (scope, _viewer, page) => team.place.read(scope, await team.as(who), page),
+        write: async (scope, _viewer, items) => team.place.write(scope, await team.as(who), items),
+        watch: async (scope, _viewer, onChange) => team.place.watch(scope, await team.as(who), onChange),
+      });
+      const line = flaky(seenBy('one')), kept = { scope: team.scope };
+      const admin = await newMirror(seenBy('admin'), kept);
+      await admin.write(m => [m.change('bot', 'b1', SAMPLES.bot)]);
+      const mirror = await newMirror(line.place, { ...kept, disk });
+      const marked = (id, h) => mirror.write(m => [m.change('memory', id, memory(id, { h })), m.change('memory_log', `log-${++serial}`, { ...SAMPLES.memory_log, id, h })]);
+      const cut = async (fn) => { line.fail = 'before'; await fn(); line.fail = null; };
+
+      await marked('m1', 'host-one');
+      await cut(async () => { await marked('m2', undefined); await marked('m3', 'host-one'); });
+      await mirror.connect(line.place);
+      t.ok('普通のメンバーのホストのためた分は、自分の印の物が入り、印の無い物は残る', texts(admin) === 'm1、m3' && disk.state.queue.length === 1 && texts(mirror) === 'm1、m2、m3');
+
+      await cut(async () => { await marked('m4', 'host-one'); await reword(mirror, 'm1', 'm1 を直した物'); });
+      await team.change('one', { shared: false });
+      await mirror.connect(line.place);
+      t.ok('共有を外すと、ためた分は入らずに残る', mirror.online && texts(admin) === 'm1、m3' && disk.state.queue.length === 3);
+      await team.change('one', { shared: true });
+      await mirror.connect(line.place);
+      t.ok('共有し直すと、残した分が 1 回だけ入る', await until(() => texts(admin) === 'm1 を直した物、m3、m4') && logs(admin) === 4 && disk.state.queue.length === 1);
+
+      await team.change('one', { role: 'admin' });
+      await mirror.connect(line.place);
+      t.ok('管理者に変わると、印の無い物も入る', await until(() => texts(admin) === 'm1 を直した物、m2、m3、m4') && disk.state.queue.length === 0);
     }
 
     // ── ワークスペース ──

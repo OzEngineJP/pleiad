@@ -1,6 +1,6 @@
 // bot のページの決まりごと（web/channels/bot-model.mjs。DOM に触れない）: どのモードでフォルダーを限れないか（計画 §7.2-2）・
 // 承認モードの選び直し・使用量の字・記憶の出どころの行き先・フォルダーの足し引き。
-import { foldersUnlimited, onlyMode, sourceView, shortDate, shortTime, newDraft, nextColor, toggleAccess, addFolder, removeFolder } from '../../web/channels/bot-model.mjs';
+import { foldersUnlimited, onlyMode, sourceView, shortDate, shortTime, newDraft, nextColor, toggleAccess, addFolder, removeFolder, botHostTabs, candidateUsability } from '../../web/channels/bot-model.mjs';
 
 export const name = 'bot-page-model';
 export const title = 'bot のページ: 全部自動でフォルダーを限れないのは範囲 full だけ・承認モードの選び直し・使用量・出どころの行き先';
@@ -55,4 +55,24 @@ export default async function (t) {
   t.ok('フォルダー: 足す（同じパスは大文字小文字・末尾の区切りを無視して足さない）', addFolder(f, 'D:/dev/c').length === 3 && addFolder(f, 'd:/DEV/a/').length === 2 && addFolder(f, '').length === 2);
   t.ok('フォルダー: 外す', JSON.stringify(removeFolder(f, 'D:/dev/a').map((x) => x.path)) === '["D:/dev/b"]');
   t.ok('フォルダー: 元の配列は変えない', f.length === 2 && f[0].access === 'rw');
+
+  // ホストごとの動かし方のタブ
+  const rows = [{ id: 'desk' }, { id: 'studio' }];
+  const main = { usualHostId: 'studio', onMainHost: false, hosts: [] };
+  const ids = (o) => botHostTabs({ rows, viewHost: 'desk', ...o }).map((r) => r.id).join();
+  t.ok('タブ: メインのホストが先頭', ids({ bot: main, info: { studio: { state: 'ok' } } }) === 'studio,desk');
+  t.ok('タブ: PC 1 台なら出さない', botHostTabs({ rows: [rows[0]], viewHost: 'desk', bot: { usualHostId: 'desk', onMainHost: true }, info: {} }).length === 0);
+  t.ok('タブ: ほかのホストに無い bot（保存先が無い）には出さない', ids({ bot: { usualHostId: 'desk', onMainHost: true }, info: { studio: { state: 'absent' } } }) === '');
+  t.ok('タブ: 止まっているホストは、この bot があると分かる時だけ出す', ids({ bot: { usualHostId: 'desk', onMainHost: true }, info: { studio: { state: 'off' } } }) === ''
+    && ids({ bot: { usualHostId: 'desk', onMainHost: true, hosts: [{ hostId: 'studio' }] }, info: { studio: { state: 'off' } } }) === 'desk,studio');
+  t.ok('タブ: 見ているホストがメインでなければ 1 つでも出す', ids({ bot: main, info: {} }) === 'desk');
+  t.ok('タブ: 組み込みの bot と、メインを持たない答えには出さない', ids({ bot: { ...main, plain: true }, info: {} }) === '' && ids({ bot: {}, info: {} }) === '');
+
+  const data = (...candidates) => ({ settings: { tiers: { l1: candidates.map((c) => c.candidate) } }, candidates });
+  const none = { candidate: 'a', usable: false, reason: 'unavailable', detail: 'not_installed' };
+  const limit = { candidate: 'b', usable: false, reason: 'quota_high' };
+  const failed = { candidate: 'c', usable: false, reason: 'unavailable', detail: 'check_failed' };
+  t.ok('候補: 入っていないエージェントだけなら、使える候補が無い', candidateUsability(data(none)).none);
+  t.ok('候補: 使用量の上限や接続の一時的な失敗は「使えない」に数えない', !candidateUsability(data(none, limit)).none && candidateUsability(data(none, limit)).some && !candidateUsability(data(limit, failed)).some);
+  t.ok('候補: まだ読めていない間は判定しない', !candidateUsability({ ...data(none), usageRead: false }).none && !candidateUsability(null).some);
 }

@@ -1,0 +1,55 @@
+import { useSyncExternalStore, type ReactNode } from 'react';
+import { t } from '../../i18n.mjs';
+import { Button } from '../components/Button';
+import { CloseIcon } from '../frame/icons';
+import type { DataLocation } from './location';
+import { daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
+import { CheckButton, dayText, nameInText, spaced } from './parts';
+import './data-location.css';
+
+/** 画面の隅の知らせ。1 つだけ出し、窓が開いている間は出さない */
+export function DataLocationNotice({ location }: { location: DataLocation }) {
+  const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
+  const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
+  if (!state || !kind) return null;
+  const { text, note, buttons } = contentOf(kind, state, location);
+  const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;
+  return <div className="update-notice dl-notice">
+    <div className={dismiss ? 'update-line dl-notice-line' : 'update-line'}>
+      <span role="status" aria-live="polite">{text}{note && <span className="dl-nowrap">{note}</span>}</span>
+    </div>
+    {buttons}
+    {dismiss && <Button className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dataLocation.action.dismiss')} title={t('dataLocation.action.dismiss')} onClick={dismiss}>
+      <CloseIcon />
+    </Button>}
+  </div>;
+}
+
+function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLocation): { text: string; note?: string; buttons: ReactNode } {
+  const { account, current, left } = state, { actions } = location;
+  const button = (label: string, onClick: () => void) => <Button className="btn" onClick={onClick}>{label}</Button>;
+  const login = button(t('dataLocation.action.login'), () => actions.login({ ask: true }));
+  switch (kind) {
+    case 'link-down': return { text: spaced(t('dataLocation.notice.down', { place: nameInText(current) })), buttons: <CheckButton location={location} state={state} /> };
+    case 'login-expired': return { text: t('dataLocation.notice.loginExpired'), buttons: login };
+    case 'account-stopped': return { text: t('dataLocation.notice.accountStopped'), buttons: button(t('dataLocation.action.support'), () => actions.openLink('support')) };
+    case 'plan-ended': {
+      const days = account.readableUntil ? daysUntil(account.readableUntil) : 0;
+      return {
+        text: t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }),
+        note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
+        buttons: <>
+          {button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
+          {button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
+        </>,
+      };
+    }
+    case 'payment-failed': return { text: t('dataLocation.notice.paymentFailed'), buttons: button(t('dataLocation.action.updatePayment'), () => actions.openLink('billing')) };
+    case 'team-login': return { text: spaced(t('dataLocation.notice.teamLogin', { team: account.team })), buttons: login };
+    case 'split': return { text: t('dataLocation.notice.split'), buttons: button(t('dataLocation.action.merge'), location.merge) };
+    case 'left': {
+      const mine = left.find(data => data.kind === 'this-pc');
+      return { text: t('dataLocation.notice.left'), buttons: mine && button(t('dataLocation.action.add'), () => location.show({ type: 'add', id: mine.id })) };
+    }
+  }
+}

@@ -1,0 +1,52 @@
+/* データの保存先（設定の節・窓・隅の知らせ）。行・窓・ボタン・知らせの見た目は共通の部品のまま使い、ここは並べ方だけを持つ */
+.dl-nowrap { white-space: nowrap; }
+.dl-done { color: var(--ink-weak); font-size: var(--fs-ui); }
+
+/* 読み込み中の骨組み。本物の行の、絵と字の位置に置く */
+.dl-unseen { visibility: hidden; }
+.dl-bar { display: inline-block; vertical-align: middle; }
+.dl-bar-icon { width: 18px; height: 18px; border-radius: var(--r-s); }
+.dl-bar-name { width: 88px; }
+.dl-bar-size { width: 132px; height: 9px; }
+
+/* 窓。中身が長い時は中だけを動かし、ボタンの段は下に残す */
+.dl-window.wp-move-dialog { width: 640px; max-width: min(640px, calc(100vw - 2 * var(--sp-3))); }
+.dl-window.wp-move-dialog > .shared-dialog-content { width: auto; padding-bottom: 0; overflow: auto; }
+.dl-window-body:focus { outline: 0; }
+.dl-window .wp-sharing-head h2 { line-height: 1.4; padding-block: calc((var(--hit) - 1.4em) / 2); word-break: auto-phrase; }
+/* 選ぶ行。丸は設定の選択肢と同じ絵で、共通の Radio を行いっぱいに重ねる */
+.dl-window .rm-opt { position: relative; cursor: pointer; }
+.dl-window .rm-opt:hover { background: var(--surface-hover); }
+.dl-window .rm-opt:has(:focus-visible) { outline: var(--ring-width) solid var(--line-focus); outline-offset: var(--ring-inset); }
+.dl-window .rm-opt > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.dl-window .rm-opt > :checked + .rm-rd { box-shadow: inset 0 0 0 5px var(--fill-primary); }
+.dl-window .rm-opt .rm-end { color: var(--ink-weak); font-size: var(--fs-ui); }
+.dl-server-form { padding: 2px 8px 10px 38px; }
+.dl-window .dl-wait { margin: var(--sp-3) 0; padding-bottom: var(--sp-4); }
+.dl-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 var(--sp-5); }
+.dl-columns-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dl-columns .wp-move-section { margin-block: 0 var(--sp-3); }
+.dl-columns .wp-move-line { padding-block: 3px; }
+.dl-columns .wp-move-line small { display: block; font-size: var(--fs-meta); color: var(--ink-weak); }
+.dl-window .wp-move-line > .dl-line-icon { flex: none; display: inline-grid; place-items: center; color: var(--ink-weak); }
+.dl-line-icon svg { width: var(--icon-s); height: var(--icon-s); }
+.dl-foot { position: sticky; bottom: 0; display: grid; gap: var(--sp-2); margin-inline: calc(-1 * var(--sp-4)); padding: var(--sp-2) var(--sp-4) var(--sp-4); background: var(--surface-paper); }
+.dl-foot > p { text-align: end; }
+.dl-link { border: 0; padding: 0; background: none; color: var(--ink-blue); font: inherit; cursor: pointer; }
+.dl-link:hover { text-decoration: underline; }
+
+/* 隅の知らせ */
+.dl-notice .btn + .btn:not(.dialog-close) { margin-inline-start: 6px; }
+.dl-notice .dialog-close-corner { margin-top: 0; }
+.dl-notice .btn:not(:disabled):hover { background: var(--surface-3); }
+.dl-notice .update-line { word-break: auto-phrase; }
+.dl-notice-line { padding-inline-end: var(--hit); }
+
+@media (max-width: 700px) {
+  .dl-window.wp-move-dialog { width: 100%; max-width: none; }
+  .dl-columns, .dl-columns-even { grid-template-columns: minmax(0, 1fr); }
+  .dl-columns .wp-move-line { min-height: 32px; }
+  .dl-moves > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-4); }
+  .dl-foot { margin-inline: calc(-1 * var(--sp-3)); padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+  .dl-foot > .wp-sharing-note { text-align: start; }
+}

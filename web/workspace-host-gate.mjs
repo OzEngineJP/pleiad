@@ -63,6 +63,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
       id: workspaceId,
       name: currentWorkspaceName() || workspaceId,
       localShared: answer.localShared === true,
+      localAccepts: answer.localAccepts === true,
       pcNotAllowed: answer.pcNotAllowed === true,
       hosts: Array.isArray(answer.hosts) ? answer.hosts : [],
     } : null;

@@ -14,7 +14,9 @@ import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
-import { filterStatusRenames, readStatusesFromObjects } from '../store.mjs';
+import { headingEntries } from '../place/kinds/heading.mjs';
+import { filterStatusRenames } from '../store.mjs';
+import { openStoppedPlaces } from './places.mjs';
 import {
   READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
   ReadTooLargeError, UnsafePathError,
@@ -192,6 +194,14 @@ export function createStoppedReader({
     }
 
     const db = opened.db;
+    let places;
+    try {
+      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP) });
+    } catch (e) {
+      opened.release();
+      if (e instanceof ReadTooLargeError) return { ok: false, tooLarge: true };
+      throw e;
+    }
     const botsRef = { service: null };
     const channels = createChannelService({
       dir: path.join(dataDir, 'channels'),
@@ -201,9 +211,11 @@ export function createStoppedReader({
       readOnly: true,
       db,
       readFile: safeDataReadFile,
+      places,
     });
     const bots = botsRef.service = createBotService({
       dataDir,
+      places,
       channels,
       now,
       readOnly: true,
@@ -218,6 +230,7 @@ export function createStoppedReader({
       await bots.start();
     } catch (e) {
       await channels.close().catch(() => {});
+      places.release();
       opened.release();
       if (e instanceof ReadTooLargeError) {
         return { ok: false, tooLarge: true };
@@ -247,12 +260,6 @@ export function createStoppedReader({
       return sidecarCache;
     };
 
-    const loadStatusEntries = (workspaceId) => {
-      const statusesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.json'), READ_INDEX_CAP);
-      const workspacesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.workspaces.json'), READ_INDEX_CAP);
-      return readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId);
-    };
-
     const statusesFor = (workspaceId = null) => ({
       list: async () => {
         const rows = await channels.threads.withChatStatus().catch(() => []);
@@ -272,7 +279,7 @@ export function createStoppedReader({
           workspaceId,
           workspaceOf: workspaceOfSession,
           loadSidecar,
-          loadStatusEntries,
+          loadStatusEntries: (ws) => headingEntries(places.of(ws)),
         });
       },
       renames: async () => {
@@ -284,7 +291,7 @@ export function createStoppedReader({
       rename: async () => { throw new Error('statuses store is read-only'); },
     });
 
-    state = { ok: true, opened, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
+    state = { ok: true, opened, places, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
     return state;
   }
 
@@ -632,6 +639,7 @@ export function createStoppedReader({
       state = null;
       if (cur?.ok) {
         await cur.channels.close().catch(() => {});
+        cur.places.release();
         cur.opened.release();
       }
     },

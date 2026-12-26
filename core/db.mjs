@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { assertNotGuarded } from './test-guard.mjs';
 import { WORKSPACE_SCHEMA } from './workspace-data/schema.mjs';
+import { transaction } from './sqlite-transaction.mjs';
+export { transaction };
 
 export const DB_FILE = 'pleiad.db';
 // PRAGMA user_version。データ置き場の形式番号（data-schema.json）と同じ値
@@ -284,22 +286,6 @@ export function checkDb(file) {
     return missing.length ? `missing tables: ${missing.join(', ')}` : null;
   } catch (e) { return `unreadable: ${e?.message ?? e}`; }
   finally { try { db?.close(); } catch { /* 閉じるだけ */ } }
-}
-
-/** 1 つのトランザクション。fn が投げたら戻す。外側にトランザクションがあれば、その一部として動く（移行がまとめて書くため） */
-const inTransaction = new WeakSet();
-export function transaction(db, fn) {
-  if (inTransaction.has(db)) return fn();
-  db.exec('BEGIN IMMEDIATE');
-  inTransaction.add(db);
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* 開始前の失敗 */ }
-    throw e;
-  } finally { inTransaction.delete(db); }
 }
 
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');

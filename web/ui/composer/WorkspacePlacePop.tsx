@@ -267,11 +267,11 @@ function PlacePop({ state, render }: { state: PlaceState; render: () => void }) 
   const hideHost = omitHostInSingleLocal(place);
   const host = <HostPickerList key="hosts" hosts={place.hosts} mainHostId={place.mainHostId} childHostIds={place.childHostIds}
     mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation ?? (place.mainLocked ? t('composer.place.mainLocked') : place.mainFixed ? t('composer.place.mainFixed') : undefined)} summaryNote={place.summaryNote}
-    open={state.pickerOpen} onOpenChange={open => { state.pickerOpen = open; render(); }}
-    onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)}
+    open={place.hostOnly || state.pickerOpen} onOpenChange={open => { if (place.hostOnly) state.hide(true); else { state.pickerOpen = open; render(); } }}
+    onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={place.hostOnly ? undefined : (id, allowed) => state.on.childHost?.(id, allowed)}
     onConnect={state.on.connectHost ? id => { state.hide(); state.on.connectHost(id); } : undefined} />;
   // 一覧を開いている間は、面の全部が一覧（戻る・Esc で 1 行に戻る）
-  if (state.pickerOpen && !hideHost) return host;
+  if ((place.hostOnly || state.pickerOpen) && !hideHost) return host;
   return <>
     {!hideHost && host}
     <FolderSection key={state.epoch} state={state} />

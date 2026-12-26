@@ -151,7 +151,7 @@ export function createBotHost(deps) {
     dir: path.join(dataDir, 'channels'), places, emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
     // 人の表示名（組織の名簿）。同意の無い PC ではホストが空を返す（人の @ は解かない）
     listPeople: deps.listPeople ?? null,
-    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, personRead: (read) => deps.personRead?.(read),
+    hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, requireThreadHost: deps.requireThreadHost, personRead: (read) => deps.personRead?.(read),
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
         if (!await enablement.allowed()) return;
         noteBrain(args[0], args[1]); return dispatch.onPosted(...args);
@@ -192,7 +192,8 @@ export function createBotHost(deps) {
   });
   host.onNextActionReply = (args) => nextActions.complete(args).catch((err) => console.error('  bot next action:', err?.name ?? 'Error'));
   // ---- memory（S3）
-  const memory = createMemoryService({ dataDir, places, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja' });
+  const memory = createMemoryService({ dataDir, places, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja',
+    hostId, hostNameOf: deps.hostNameOf ?? null });
   // ---- dispatch（S4）
   const dispatch = createDispatcher({ channels, bots, memory, brain, host, emit, now: routinesClock.now });
   host.refuseBotRemoval = async botId => {
@@ -208,7 +209,7 @@ export function createBotHost(deps) {
     ...(Number(process.env.PLEIAD_PULSE_TICK_MS) > 0 ? { tickMs: Number(process.env.PLEIAD_PULSE_TICK_MS) } : {}),
     ...(Number(process.env.PLEIAD_PULSE_EVERY_MS) > 0 ? { everyMs: Number(process.env.PLEIAD_PULSE_EVERY_MS) } : {}) });
   // ---- 予約（bot が自分で決めた時刻に、その会話で起きる。心拍の ON・OFF に依らない）
-  wakes = createWakes({ dataDir, channels, bots, dispatch, enablement, clock: routinesClock, emit,
+  wakes = createWakes({ dataDir, todos: deps.todos, channels, bots, dispatch, enablement, clock: routinesClock, emit,
     localeOf: () => deps.currentLocale?.() ?? 'ja', expireConcerns: brain.expireConcerns });
   // ---- webhook（H1）
   const webhook = createWebhookReceiver({ dataDir, routines, host });

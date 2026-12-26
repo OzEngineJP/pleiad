@@ -2,28 +2,20 @@ import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
-import { withPlace, type WorkspaceClient } from './workspace-client';
-import { type Block, type Comment, type Edit, type Page, type PageDocument, type Place, type Segment, type Selection, type TrashEntry,
+import type { WorkspaceClient } from './workspace-client';
+import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection, type TrashEntry,
   moveTarget, newId, rebaseText, segments, textSplice } from './model';
-
-/**
- * What the screen could read from Plus: ready; loggedOut (Plus does not know the person); free (signed in, no contract);
- * none (this host has no Plus); unavailable (Plus could not be reached).
- */
-export type PlusStatus = 'ready' | 'loggedOut' | 'free' | 'none' | 'unavailable';
-/** Which places the screen shows (only when the host keeps pages in both: WorkspaceClient.places). */
-export type PlaceStates = { pc: boolean; plus: PlusStatus };
 
 export type SyncState = {
   status: string; dirty: boolean; code?: string;
   quota?: { kind: string; limit: number };
 };
+/** Comments, sharing and co-editing exist only for pages kept on Plus. */
+export type KeptOn = 'this-pc' | 'server' | 'plus';
 type State = {
   pages: Page[]; treeReady: boolean; treeError?: string;
-  /** Undefined until the list is read, and for a host with one list. */
-  placeStates?: PlaceStates;
-  /** Where the host keeps new top-level pages by default (the same value the AI uses). Null: not chosen yet. Undefined: not read. */
-  defaultPlace?: Place | null;
+  /** Where the pages of the list are kept (place.status for personal workspaces). */
+  keptOn?: KeptOn;
   docs: Record<string, PageDocument>; comments: Record<string, Comment[]>;
   /** Pages in the trash whose deletion this screen knows. Kept while the deleted page stays open, until undo or purge. */
   trashed: Record<string, Deletion | undefined>;
@@ -47,7 +39,7 @@ type Live = { refs: number; page?: LivePage; ready: boolean; closeTimer?: Return
 /** What a deletion leaves behind: enough to undo it and to move the screen off the deleted page. */
 export type Deletion = {
   id: string; title: string; kind: Page['kind']; parentId: string | null; next: string | null;
-  deletionId: string; pageIds: string[]; place?: Place;
+  deletionId: string; pageIds: string[];
 };
 type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void; reject?: (error: unknown) => void };
 const treeKey = 'tree';
@@ -57,36 +49,43 @@ const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? 
 /** Whether the error shown for `id` can offer "retry": not after READ_ONLY, and not for a page Plus refused to create. */
 export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefined)[]) => ids.every(id => !state.final[id ?? '']);
 
-const idKeys = ['id', 'pageId', 'databaseId', 'rowId', 'parentId'] as const;
-const createOperations = new Set(['createPage', 'createDatabase', 'createRow']);
 const askedList = { all: true, showInternal: true };
 
-export function createPagesStore(base: WorkspaceClient) {
+export type PageLocation = () => Promise<{ current: { kind: KeptOn; link?: string } }>;
+
+export function createPagesStore(base: WorkspaceClient, location?: PageLocation) {
   const store = createWorkspaceUiStore<State>({
     pages: [], treeReady: false, docs: {}, comments: {}, trashed: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
   });
-  /** Where each page the screen knows is kept (only when the host keeps pages in both places). */
-  const placeById = new Map<string, Place>();
-  const placeOf = (id: string) => placeById.get(id);
-  // With two places, a request about a page goes to the place the page is kept in: the screen only names the page.
-  const client: WorkspaceClient = base.places ? Object.assign(Object.create(base) as WorkspaceClient, {
-    async request<T>(operation: string, input: Record<string, unknown> = {}, options?: { signal?: AbortSignal }) {
-      let place = input.place as Place | undefined;
-      if (place === undefined) {
-        const ids = idKeys.map(key => input[key]).filter((value): value is string => typeof value === 'string');
-        // Opened by its address before the list was read (the app was just started on a page link): the list says where the page is
-        // kept. Without waiting, a page of this PC is asked of Plus, which refuses it
-        if (ids.length && !ids.some(id => placeById.has(id)) && !store.getState().treeReady) await loadTree();
-        // A page the screen has not seen (a row just made, a link from a body) belongs to this PC while Plus cannot be asked
-        place = ids.map(id => placeById.get(id)).find(Boolean) ?? (ids.length && store.getState().placeStates?.plus !== 'ready' && store.getState().placeStates ? 'pc' : undefined);
-      }
-      const result = await base.request<T>(operation, place && input.place === undefined ? { ...input, place } : input, options);
-      const made = createOperations.has(operation) ? (result as { id?: unknown; page?: { id?: unknown } } | null) : null;
-      const madeId = made?.page?.id ?? made?.id;
-      if (place && typeof madeId === 'string') placeById.set(madeId, place);
-      return result;
+  // Bind all operations, including direct links, search and trash, to the same workspace.
+  // A failed status read must never redirect a write to a different store.
+  async function resolveLocation(): Promise<KeptOn> {
+    await base.workspaces?.ready();
+    const workspace = base.workspaces?.getState();
+    if (workspace) {
+      const current = workspace.items.find(item => item.id === workspace.current);
+      if (!current) throw new Error('Workspace unavailable');
+      if (current.group !== 'personal') return 'plus';
+    }
+    if (!location) throw new Error('Page location unavailable');
+    const { kind, link } = (await location()).current;
+    if (link && link !== 'ok') throw new Error('Page location unavailable');
+    if (kind !== 'this-pc' && kind !== 'plus' && kind !== 'server') throw new Error('Unknown page location');
+    return kind;
+  }
+  function destination() {
+    return readOnce('location', async () => {
+      const kind = await resolveLocation();
+      set({ keptOn: kind });
+      return kind;
+    });
+  }
+  const client: WorkspaceClient = !base.places ? base : Object.assign(Object.create(base) as WorkspaceClient, {
+    async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
+      const kind = store.getState().keptOn ?? await destination();
+      return base.request<T>(operation, { ...input, place: kind === 'this-pc' ? 'pc' : kind }, options);
     },
-  }) : base;
+  });
   /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
   const whyRefused = new Map<string, unknown>();
   const lives = new Map<string, Live>();
@@ -110,9 +109,7 @@ export function createPagesStore(base: WorkspaceClient) {
     return request;
   }
 
-  function receivePage(received: Page) {
-    const place = placeById.get(received.id);
-    const page = place ? { ...received, place } : received;
+  function receivePage(page: Page) {
     set(state => ({
       pages: state.pages.some(previous => previous.id === page.id)
         ? state.pages.map(previous => previous.id === page.id ? page : previous) : [...state.pages, page],
@@ -120,58 +117,12 @@ export function createPagesStore(base: WorkspaceClient) {
     }));
   }
 
-  /** Reads the list of each place the person can use. A team's workspace and shared pages are Plus's only. */
-  async function loadPlaces() {
-    // Which workspace is open decides whether this PC's pages are shown: wait for the first answer
-    await base.workspaces?.ready().catch(() => undefined);
-    const shown = base.workspaces?.getState();
-    const current = shown?.items.find(item => item.id === shown.current);
-    const plusOnly = current !== undefined && current.group !== 'personal';
-    const read = async (place: Place, wanted: boolean): Promise<{ pages?: Page[]; error?: unknown }> => {
-      if (!wanted) return { error: { code: 'NOT_FOUND' } };
-      try {
-        return { pages: (await base.request<Page[]>('listPages', { ...askedList, place })).map(page => ({ ...page, place })) };
-      } catch (error) {
-        if ((error as { name?: string })?.name === 'AbortError') throw error;
-        return { error };
-      }
-    };
-    const [pc, plus] = await Promise.all([read('pc', !plusOnly), read('plus', true)]);
-    const code = codeOf(plus.error);
-    const plusStatus: PlusStatus = plus.pages ? 'ready' : code === 'UNAUTHORIZED' ? 'loggedOut'
-      : code === 'FORBIDDEN' && (plus.error as Error).message === 'not_plus' ? 'free' : code === 'NOT_FOUND' ? 'none' : 'unavailable';
-    // Nothing could be read, and not for lack of a place: the list failed
-    if (!pc.pages && !plus.pages && [pc.error, plus.error].some(error => codeOf(error) !== 'NOT_FOUND')) throw plus.error ?? pc.error;
-    const pages = [...(pc.pages ?? []), ...(plus.pages ?? [])];
-    for (const page of pages) placeById.set(page.id, page.place!);
-    return { pages, states: { pc: Boolean(pc.pages), plus: plusStatus } as PlaceStates };
-  }
-
-  /** The host remembers where new pages go (one value for every screen and the AI). A host that cannot say leaves it undefined: asked each time. */
-  async function loadDefaultPlace() {
-    try {
-      const answer = await base.request<{ value: Place | null }>('defaultPlace', {});
-      set({ defaultPlace: answer?.value === 'pc' || answer?.value === 'plus' ? answer.value : null });
-    } catch (error) {
-      if ((error as { name?: string })?.name === 'AbortError') throw error;
-    }
-  }
-
-  /** The person chose where new pages go: the screen follows at once, and the host keeps it for every screen and the AI. */
-  function chooseDefaultPlace(place: Place) {
-    set({ defaultPlace: place });
-    void base.request('defaultPlace', { value: place }).catch(() => {});
-  }
+  const onPlus = () => (store.getState().keptOn ?? 'plus') === 'plus';
 
   function loadTree() {
     return readOnce(treeKey, async () => {
       try {
-        const { pages, states } = base.places ? await loadPlaces()
-          : { pages: await client.request<Page[]>('listPages', askedList), states: undefined };
-        if (states) {
-          set({ placeStates: states });
-          await loadDefaultPlace();
-        }
+        const pages = await client.request<Page[]>('listPages', askedList);
         const loaded = new Set(pages.map(page => page.id));
         set({ pages: [...pages, ...[...creating.values()].map(item => item.page).filter(page => !loaded.has(page.id))],
           treeReady: true, treeError: undefined });
@@ -182,8 +133,7 @@ export function createPagesStore(base: WorkspaceClient) {
   }
 
   async function loadComments(id: string) {
-    // The pages kept on this PC have no comments (Plus's only)
-    if (placeById.get(id) === 'pc') return;
+    if (!onPlus()) return;
     const comments = await client.request<Comment[]>('listComments', { pageId: id });
     set(state => ({ comments: { ...state.comments, [id]: comments } }));
   }
@@ -251,7 +201,7 @@ export function createPagesStore(base: WorkspaceClient) {
 
   /** A view opened the page. With client.live, the body is held as a live copy while any view has it open. */
   function openPage(id: string) {
-    if (client.live && placeById.get(id) !== 'pc') {
+    if (client.live) {
       let entry = lives.get(id);
       if (!entry) lives.set(id, entry = { refs: 0, ready: false });
       entry.refs += 1;
@@ -288,7 +238,7 @@ export function createPagesStore(base: WorkspaceClient) {
 
   async function startLive(id: string, entry: Live) {
     const doc = store.getState().docs[id];
-    if (!client.live || placeById.get(id) === 'pc' || !doc || doc.kind === 'database' || !(doc.generation > 0)) return;
+    if (!client.live || !onPlus() || !doc || doc.kind === 'database' || !(doc.generation > 0)) return;
     const current = () => lives.get(id) === entry && entry.page === page;
     const page: LivePage = client.live.open({ id, generation: doc.generation, databaseViews: (doc as { databaseViews?: unknown[] }).databaseViews }, {
       onChange: () => {
@@ -534,27 +484,13 @@ export function createPagesStore(base: WorkspaceClient) {
     }, 'title', false);
   }
 
-  /**
-   * The place a top-level page goes to when the person did not choose: the host's remembered choice (Plus when none), and this PC
-   * only for someone who has no Plus to use. While Plus cannot be reached it is still Plus (the page fails where it is shown):
-   * a page is never moved to this PC without the person saying so. Undefined: one list.
-   */
-  function defaultPlace(): Place | undefined {
-    const { placeStates: states, defaultPlace: remembered } = store.getState();
-    if (!states?.pc) return undefined;
-    return states.plus === 'ready' || states.plus === 'unavailable' ? remembered ?? 'plus' : 'pc';
-  }
-
-  /** `place`: where a page at the top goes (a child page goes where its parent is kept). */
-  function create(parentId: string | null, database = false, inline = false, before?: string, place?: Place) {
+  function create(parentId: string | null, database = false, inline = false, before?: string) {
     const id = newId();
     const requestId = newId();
     const placeId = newId();
     const queueId = parentId ?? treeKey;
     const now = new Date().toISOString();
-    const where = base.places ? parentId ? placeById.get(parentId) : place ?? defaultPlace() : undefined;
-    if (where) placeById.set(id, where);
-    const page: Page = { id, parentId, title: '', kind: database ? 'database' : 'page', inline, ...(where && { place: where }),
+    const page: Page = { id, parentId, title: '', kind: database ? 'database' : 'page', inline,
       position: Math.max(-1, ...store.getState().pages.filter(item => item.parentId === parentId).map(item => item.position)) + 1,
       generation: 0, revision: 0, createdAt: now, updatedAt: now };
     receivePage(page);
@@ -570,7 +506,7 @@ export function createPagesStore(base: WorkspaceClient) {
           const index = doc.blocks.findIndex(block => block.attrs?.blockId === before);
           position = index < 0 ? doc.blocks.length : index;
         }
-        const input = { id, parentId, requestId, title: '', ...(where && { place: where }) };
+        const input = { id, parentId, requestId, title: '' };
         let made: Page;
         try {
           made = database
@@ -625,7 +561,7 @@ export function createPagesStore(base: WorkspaceClient) {
   function neighbour(page: Page) {
     if (page.parentId) return page.parentId;
     const siblings = store.getState().pages
-      .filter(item => item.parentId === page.parentId && !item.inline && item.kind !== 'row' && item.place === page.place)
+      .filter(item => item.parentId === page.parentId && !item.inline && item.kind !== 'row')
       .sort((a, b) => a.position - b.position);
     const at = siblings.findIndex(item => item.id === page.id);
     return (siblings[at + 1] ?? siblings[at - 1])?.id ?? null;
@@ -672,7 +608,7 @@ export function createPagesStore(base: WorkspaceClient) {
     const next = neighbour(origin);
     const title = store.getState().titles[id] ?? origin.title;
     const deletion: Deletion = { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId,
-      pageIds: result.pageIds, ...(origin.place && { place: origin.place }) };
+      pageIds: result.pageIds };
     forget(result.pageIds, { keepOpen });
     set(state => ({ trashed: { ...state.trashed, ...Object.fromEntries(result.pageIds.map(pageId => [pageId, deletion])) } }));
     void loadTree();
@@ -685,7 +621,7 @@ export function createPagesStore(base: WorkspaceClient) {
 
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage',
-      { deletionId: deletion.deletionId, ...(deletion.place && { place: deletion.place }) });
+      { deletionId: deletion.deletionId });
     // 消している間に止まった共同編集の複製は、戻しても止まったままなので捨てる。開いているページは作り直す
     const stopped = new Set<string>();
     const reopen: string[] = [];
@@ -721,13 +657,12 @@ export function createPagesStore(base: WorkspaceClient) {
     return restored.page;
   }
 
-  function listTrash(place?: Place) {
-    return client.request<TrashEntry[]>('listTrash', place ? { place } : {});
+  function listTrash() {
+    return client.request<TrashEntry[]>('listTrash', {});
   }
 
-  async function purgeTrash(entry: Pick<TrashEntry, 'deletionId' | 'place'>) {
-    const result = await client.request<{ purged: boolean }>('purgeTrash',
-      { deletionId: entry.deletionId, ...(entry.place && { place: entry.place }) });
+  async function purgeTrash(entry: Pick<TrashEntry, 'deletionId'>) {
+    const result = await client.request<{ purged: boolean }>('purgeTrash', { deletionId: entry.deletionId });
     set(state => ({ trashed: Object.fromEntries(Object.entries(state.trashed).filter(([, deletion]) => deletion?.deletionId !== entry.deletionId)) }));
     return result;
   }
@@ -783,19 +718,18 @@ export function createPagesStore(base: WorkspaceClient) {
     },
   });
 
-  /** Makes the database screens read again: every client that reads them (the store's own, and the one bound to each place). */
+  /** Pages not kept on Plus have no live copy and no database notices. */
+  const plainClient: WorkspaceClient = Object.assign(Object.create(viewClient) as WorkspaceClient, { live: undefined, liveDatabases: undefined });
+  /** The client the page and database screens read through. */
+  const screenClient = () => onPlus() ? viewClient : plainClient;
+  /** Makes the database screens read again. */
   function refreshViews() {
     refreshDatabaseQueries(viewClient);
-    if (base.places) for (const place of ['pc', 'plus'] as const) refreshDatabaseQueries(withPlace(viewClient, place));
+    refreshDatabaseQueries(plainClient);
   }
-  /** The client for the screen of this page: bound to the place the page is kept in (no live copy for this PC), else the store's own. */
-  const clientOf = (id: string) => {
-    const place = placeById.get(id);
-    return place ? withPlace(viewClient, place) : viewClient;
-  };
 
   return Object.assign(store, {
-    client: viewClient, placeOf, clientOf, loadTree, chooseDefaultPlace, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, listTrash, purgeTrash, postComment,
+    client: viewClient, screenClient, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, listTrash, purgeTrash, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);

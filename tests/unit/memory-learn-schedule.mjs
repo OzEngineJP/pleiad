@@ -6,10 +6,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly } from '../../core/db.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-schedule';
 export const title = '夜の整理: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・種類と重み';
@@ -27,9 +28,9 @@ export default async function (t) {
     const timers = [];
     const clock = { now: () => at, setTimer: (fn) => { timers.push(fn); return fn; }, clearTimer: () => {} };
     const side = new Map();
-    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels, now: () => at });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels, now: () => at });
     await memory.start();
     const runFake = async (id, prompt) => fake.runTurn({ sessionId: id, prompt, cwd: dir, mode: 'default', model: '',
       emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
@@ -153,9 +154,9 @@ export default async function (t) {
 
     // ---- 読む量の上限: 最後まで読んだ会話は読み直さない・読む範囲より古い発言は読まない・1 回の呼び出しに 40 件、1 回の実行は 5 回（200 件）まで
     const dir2 = path.join(dir, 'limits');
-    const channels2 = createChannelService({ places: memoryPlaces(), dir: path.join(dir2, 'channels') });
+    const channels2 = createChannelService({ places: channelPlaces(), dir: path.join(dir2, 'channels') });
     await channels2.start();
-    const memory2 = createMemoryService({ dataDir: dir2, channels: channels2, now: () => at });
+    const memory2 = createMemoryService({ dataDir: dir2, places: await memoryPlaces([OWL]), channels: channels2, now: () => at });
     await memory2.start();
     const convs = new Map();   // id → { meta, messages }
     const said = (n, when) => ({ role: 'user', uuid: `u-${n}`, text: `覚えて: 今後、合成の発言 ${n} 番目のメモです`, at: when });

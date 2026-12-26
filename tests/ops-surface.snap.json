@@ -3671,6 +3671,36 @@
       "input": "3f382d79ca3f"
     },
     {
+      "id": "items.read",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "859016ccf5f8"
+    },
+    {
+      "id": "items.write",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "c48e8f8e3023"
+    },
+    {
       "id": "mcp.authStatus",
       "risk": "read",
       "riskOf": false,
@@ -4357,6 +4387,156 @@
         }
       },
       "legacyCommand": "notifyStatus",
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.cancelMove",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.closeMove",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.decline",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.deletePrevious",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.dismiss",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "b833c182900d"
+    },
+    {
+      "id": "place.removeLeft",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "59c6ae256463"
+    },
+    {
+      "id": "place.retry",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.start",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "c71e0d7657e4"
+    },
+    {
+      "id": "place.startHere",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "place.status",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
       "input": "25c7d85c859a"
     },
     {
@@ -6443,7 +6623,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "cf78ea21234f"
+      "input": "dc960d75fec7"
     },
     {
       "id": "workspace.edit",
@@ -6458,7 +6638,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "317beec2dece"
+      "input": "14aefccc029f"
     },
     {
       "id": "workspace.get",
@@ -6473,7 +6653,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "1da4ab9c17d8"
+      "input": "92fdb1c04ae8"
     },
     {
       "id": "workspace.listWorkspaces",
@@ -6491,21 +6671,6 @@
       "input": "7345983f3ad6"
     },
     {
-      "id": "workspace.movePages",
-      "risk": "guarded",
-      "riskOf": false,
-      "scope": "session",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "cli": false,
-        "mcp": "catalog"
-      },
-      "legacyCommand": null,
-      "input": "06127a8583ba"
-    },
-    {
       "id": "workspace.queryDatabase",
       "risk": "read",
       "riskOf": false,
@@ -6518,7 +6683,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "15a1f5cbee8c"
+      "input": "ee32c1b75a9e"
     },
     {
       "id": "workspace.readPage",
@@ -6533,7 +6698,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "5b6dde913c83"
+      "input": "478f5e426b94"
     },
     {
       "id": "workspace.search",
@@ -6548,7 +6713,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "a0bc4f06ebe4"
+      "input": "e78bd3aa490e"
     },
     {
       "id": "workspace.writePage",
@@ -6563,7 +6728,7 @@
         "mcp": "catalog"
       },
       "legacyCommand": null,
-      "input": "942f1bd2fab4"
+      "input": "d493732362b0"
     },
     {
       "id": "worktrees.archive",

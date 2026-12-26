@@ -387,7 +387,7 @@ export async function forgetPresents(sessionId) {
  *
  * 候補とグループは違う。ここに出る状態が全部グループになるわけではない:
  *   候補   … ここに出るもの全部（履歴にだけ残っている旧名も。語彙は消さない）
- *   グループ … 今どれかのセッションに付いている状態、または kept（statuses.json にある = 人が作った器）
+ *   グループ … 今どれかのセッションに付いている状態、または kept（状態の見出しがある = 人が作った器）
  * グループの削除は「付いているセッションの状態を外し、器を捨てる」。履歴は残るので候補には残る
  * （web/side.mjs の groupOrder がこの規則で出し分ける）。
  *
@@ -403,7 +403,7 @@ export async function listStatuses(backends = [], {
   workspaceId,
   workspaceOf = () => null,
   loadSidecar = () => store.getAll(),
-  loadStatusEntries = (ws) => store.getStatusEntries(ws),
+  loadStatusEntries = () => ({}),
 } = {}) {
   const scoped = workspaceId !== undefined;
   const wanted = storedWorkspace(workspaceId);
@@ -480,7 +480,7 @@ export async function listStatuses(backends = [], {
     bumpCurrent(e?.status, at);
   }
 
-  // 4) statuses.json。人が作った（まだ誰も付いていない）グループはここにしか無い。
+  // 4) 状態の見出し（正本）。人が作った（まだ誰も付いていない）グループはここにしか無い。
   //    ある限り存在する（count 0、firstUsedAt は作った時刻、activeAt も更新）。アイコンも合流。付いていない状態は icon: null
   for (const [status, e] of Object.entries(entries)) {
     const hit = ensure(status);

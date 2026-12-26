@@ -85,7 +85,7 @@ export function createBrainStore({ dataDir, todos, now = Date.now, emit = () => 
     since: (botId, at, limit) => open().since(botId, at, limit),
     count: (botId) => open().count(botId),
 
-    loops(botId, status = 'open') { open(); return followUps.loops(botId, status); },
+    loops(botId, status = 'open', options) { open(); return followUps.loops(botId, status, options); },
     /**
      * 気がかりの足す・直す・手放す。add の id が既にあれば直す。外部由来の印は引き継ぐ。
      */

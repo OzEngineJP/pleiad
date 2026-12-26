@@ -2,6 +2,32 @@
 // 並べ方・bot の状態・タブの点・検索の行の形。テストは tests/unit/channels-side-ui.mjs。
 import { fold } from '../session-find.mjs';
 import { hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
+import { rowUnread } from './feed-others.mjs';
+
+/** チャンネル・bot の行を持っているホスト（web/host-scoped-merge.mjs の hosts。まとめる前の行は hostId の 1 台） */
+export const hostsOf = (row) => row.hosts ?? [row.hostId];
+/** そのホストが持っている行か */
+export const onHost = (row, hostId) => hostsOf(row).some((h) => hostOrOwnOrNull(h) === hostOrOwnOrNull(hostId));
+
+/**
+ * 今は答えの無いホストの未読を、一覧の行から数えて足す。未読は未読のスレッドの数、@ は読んでいない @ のあるスレッドの数。
+ * @param {object[]} channels web/host-scoped-merge.mjs の行
+ * @param {object[]} rows 答えの無いホストのスレッドの行（web/rows/other-rows.mjs の channel）
+ */
+export function withRowCounts(channels, rows) {
+  const counts = new Map();
+  for (const row of rows) {
+    if (!rowUnread(row)) continue;
+    const count = counts.get(row.channelId) ?? { unread: 0, mentions: 0 };
+    count.unread++;
+    if (row.mentionAt > (row.readAt ?? 0)) count.mentions++;
+    counts.set(row.channelId, count);
+  }
+  return channels.map((c) => {
+    const count = counts.get(c.id);
+    return count ? { ...c, unread: (c.unread ?? 0) + count.unread, mentions: (c.mentions ?? 0) + count.mentions } : c;
+  });
+}
 
 /** 脇に出すチャンネル（DM は bot の行が受け持つので出さない）。アーカイブしたものは後ろに弱く。中は名前順 */
 export function sideChannels(channels) {
@@ -31,13 +57,15 @@ export function botRowState(bot, sessions, { isRunning, isWaiting }) {
  * bot の行の今の状態。一覧の会話（state.sessions の `bot.botId`）と、走っている・あなたを待っている会話の印から botRowState で決める
  * （bots.list の値は読んだ時点の写しで、ターンの始まり・終わりでは botsChanged が来ないため）。
  * その bot の会話が一覧に 1 つも無ければ（ほかのホストの bot も）、bots.list の rowState（無い古いホストは state）を使う。
+ * 何台ものホストで動く bot は、ほかのホストでの状態（elsewhere）も合わせて、あなた待ち・作業中の順に強い方。
  * @returns {'idle'|'working'|'waiting'}
  */
 export function botState(bot, { sessions = [], runningIds = new Set(), waitingIds = new Set(), homeChannels = new Set() } = {}) {
   const all = sessions.filter((s) => s?.bot?.botId === bot.id);
   const mine = all.filter(s => !homeChannels.has(s.bot.channelId));
-  return !all.length ? (bot.rowState ?? bot.state ?? 'idle')
+  const here = !all.length ? (bot.rowState ?? bot.state ?? 'idle')
     : botRowState(bot, mine, { isRunning: (id) => runningIds.has(id), isWaiting: (id) => waitingIds.has(id) });
+  return bot.elsewhere ? ['waiting', 'working'].find((state) => state === here || bot.elsewhere.includes(state)) ?? 'idle' : here;
 }
 
 /**
@@ -88,10 +116,9 @@ export function selectedRow(view, bots = []) {
   if (!view?.id) return null;
   const hostId = view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
   const at = hostId ? { hostId } : {};
-  const sameHost = (b) => hostOrOwnOrNull(b.hostId) === hostOrOwnOrNull(hostId);
   if (view.kind === 'bot') return view.id === 'new' ? null : { kind: 'bot', id: view.id, ...at };
   if (view.kind === 'channel') {
-    const owner = bots.find((b) => sameHost(b) && b.dmChannelId === view.id);
+    const owner = bots.find((b) => onHost(b, hostId) && b.dmChannelId === view.id);
     return owner ? { kind: 'bot', id: owner.id, ...at } : { kind: 'channel', id: view.id, ...at };
   }
   return { kind: view.kind, id: view.id, ...at };

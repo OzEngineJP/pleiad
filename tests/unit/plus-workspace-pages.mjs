@@ -127,13 +127,16 @@ async function workspaceSwitchTests(t) {
       createWorkspaceSelection({ file }).conversationWorkspace('user-1') === acme.tenantId
       && createWorkspaceSelection({ file }).conversationWorkspace(null) === null);
 
-    const workspace = createWorkspaceOperations({ session, workspaceOf: async () => 'personal' });
+    const workspace = createWorkspaceOperations({ session, placeStatus: () => ({ current: { kind: 'plus' } }),
+      local: () => { throw new Error('Must not open unmigrated pages'); }, workspaceOf: async () => 'personal' });
     const actor = { by: 'agent', via: 'mcp', sessionId: 'bot-session' };
     const invoke = (op, input) => registry.invoke(actor, 'workspace.' + op, input, {
       workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }),
       approve: async (request) => { approval = request; return { pending: true, requestId: 'approval' }; },
     });
     let approval;
+    const personalPages = await invoke('get', { action: { operation: 'listPages' } });
+    t.ok('Plus の一覧だけを読み、未移行の PC のページを開かない', personalPages.ok && personalPages.result.every(row => row.place === 'plus'));
     const workspaces = await invoke('listWorkspaces', {});
     t.ok('Bot discovers its member organizations without changing the screen selection',
       workspaces.result?.items.some(item => item.id === beta.tenantId) && !Object.hasOwn(workspaces.result, 'email')
