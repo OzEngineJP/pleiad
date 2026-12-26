@@ -704,6 +704,8 @@ export function mountClientChannels(ports) {
     // スレッドの頭のブラウザーの入口を出してよいか（そのホストが右の欄 browserUnify を返しているか。web/channels/thread.mjs の paintBrowser）
     browserAvailable: (hostId) => ports.browserAvailable?.(hostId) ?? false,
     localHost: () => ({ id: ownHostIdOrNull(), name: remoteHostDisplay(remoteBridge(window), runtime.hostName) }),
+    // そのホストのホーム（READY の homeDir）。null と自分のホストはこの画面の接続先
+    homeDirOf: (hostId) => (hostId && !isOwnHost(hostId) ? hostConnections?.hostConnection(hostId)?.ready?.homeDir : runtime.homeDir) ?? '',
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,

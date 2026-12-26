@@ -106,7 +106,8 @@ export function createThread(host) {
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
   const tools = createToolSource({ loadToolSession: host.loadToolSession });
-  const places = createWorkPlaces({ host, onReady: () => composer?.refresh() });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
+  // bot が実際に動く場所（会話の行が手元に無いときの返信先の作業場所。core の pickCwd と同じ判定）。ホームは、このスレッドが動くホストの物
+  const places = createWorkPlaces({ host, onReady: () => composer?.refresh(), home: () => host.homeDirOf?.(S.hostId) ?? '' });
 
   // ---------------------------------------------------------------- DOM
   const root = el('section', 'ch-thread');

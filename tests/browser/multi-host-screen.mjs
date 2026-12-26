@@ -9,7 +9,7 @@ import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { callParent, delegateChild, waitChildDone } from '../lib/child-modal-rig.mjs';
 import { chromium } from 'playwright-core';
 import { startDesktopHosts } from '../lib/desktop-hosts.mjs';
@@ -81,8 +81,11 @@ async function seedLocal(local) {
 // 手元とほかのホストは、同じ本物の中継を保存先にする（個人の一覧に出るのは、今の保存先の行だけ）
 const desktopDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-desktop-hosts-'));
 const desktop = await startDesktopHosts(desktopDir);
+// 2 台は 1 つの PC の上で動くので、ほかのホストのホームだけを別にする（画面のホームと取り違えると、返信欄のフォルダー名で分かる）
+const remoteHome = path.join(desktopDir, 'remote-home-dir');
+await mkdir(remoteHome, { recursive: true });
 const fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep },
-  remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join,
+  remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join, env: { HOME: remoteHome, USERPROFILE: remoteHome },
   conversations: [{ id: 'remote-kept', title: 'remote kept', text: 'remote kept body' }] }] });
 let browser;
 const failures = [];
@@ -237,6 +240,17 @@ try {
       .some(text => text.trim() === 'remote thread todo'), 'remote thread todo in the thread ToDo');
   });
   await page.keyboard.press('Escape');
+
+  await scenario('ほかのホストのスレッドの返信欄の場所は、そのホストの名前とそのホストのフォルダー', async () => {
+    // 実際に動く場所はホストが自分のホームで決める。ほかのホストの会話の行は手元の一覧に無いので、返信欄の場所は画面が同じ決め方で推す
+    const rows = await fixture.remote.client.cmd('listSessions', { limit: 100 });
+    assert.equal(path.resolve(rows.find(row => row.id === remoteSeed.threadSession)?.cwd ?? ''), path.resolve(remoteHome));
+    const want = `${fixture.remote.name} / ${path.basename(remoteHome)}`;
+    const chip = page.locator('#chThread #thCwdChip');
+    let got = '';
+    await until(async () => (got = (await chip.isVisible()) ? (await chip.textContent()).trim() : '') === want, '返信欄の場所')
+      .catch(() => assert.equal(got, want, '返信欄の場所'));
+  });
 
   // ---------------------------------------------------------------- Chats
   // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
