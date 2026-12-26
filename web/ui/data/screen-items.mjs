@@ -59,13 +59,15 @@ export function createScreenItems({ places, status, hostId = () => null, account
     try { storage?.setItem(ITEMS_CACHE_KEY, JSON.stringify(all)); } catch (error) { onError(error); }
   }
 
+  const matches = () => entry && entry.workspace === workspaceId() && entry.account === account?.() && entry.host === hostId();
+  const pending = () => matches() && !entry.mirror.initialized ? (entry.failed ? 'down' : 'loading') : null;
   function active() {
-    if (!entry || entry.workspace !== workspaceId() || entry.account !== account?.() || entry.host !== hostId()) return null;
+    if (!matches()) return null;
     const { mirror, workspace } = entry;
     if (throughHost && entry.stopped) return null;
     if (mirror.get(CLOSED, CLOSED)?.data.to) return null;
     // 組織で一度も書き込みがない間だけホストの答えを使う。移行の印だけでも番号が進む。
-    if (workspace && !mirror.seq) return null;
+    if (!mirror.initialized || (workspace && !mirror.seq)) return null;
     return mirror;
   }
 
@@ -95,7 +97,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     let source = workspace ? plus : found.find(p => target && p.target === target);
     if (!workspace && !source && !selected && (!status || throughHost)) source = plus ?? found[0];
     if (!source && host && throughHost && (workspace || selected && selected.kind !== 'this-pc')) {
-      source = throughHost(host, workspace, target);
+      source = { ...throughHost(host, workspace, target), rowKind: workspace ? 'plus' : selected.kind };
     }
     const key = source && JSON.stringify([source.key, workspace, throughHost ? uid : null]);
     const switching = entry?.key !== key || entry?.stopped;
@@ -124,6 +126,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
       };
       const mirror = createMirror({ key, scope: { workspaceId: workspace, ownerUid: 'owner' }, viewer: VIEWER,
         kinds: SCREEN_KINDS, disk, onError(error) {
+          if (entry?.mirror === mirror && !mirror.initialized) { entry.failed = true; notify(); }
           if (entry?.mirror === mirror && ABSENT.has(error?.code)) {
             entry.stopped = true;
             void mirror.connect(null);
@@ -131,7 +134,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
           }
           onError(error);
         } });
-      entry = { key, sourceKey: source.key, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
+      entry = { key, sourceKey: source.key, rowKind: source.rowKind, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
       void mirror.connect(source.place);
     }
     notify();
@@ -157,8 +160,10 @@ export function createScreenItems({ places, status, hostId = () => null, account
       return sync().catch(onError);
     },
     workspaceId,
-    sourceKey: () => active() ? entry.sourceKey : null,
-    localOnly: () => !workspaceId() && Boolean(status) && !active(),
+    pending,
+    rowKind: () => matches() ? entry.rowKind : null,
+    sourceKey: () => matches() && (active() || pending() || entry.rowKind) ? entry.sourceKey : null,
+    localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending() && !(matches() && entry.rowKind),
 
     /** 使っている写し。使う保存先が無ければ null。細かい書き込みは mirror.write を使う */
     current: active,
