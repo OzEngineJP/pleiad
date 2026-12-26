@@ -243,6 +243,8 @@ export async function checkPlace(t, open) {
       lost = await write(change('heading', '失われる', 0), change('heading', '直す', kept.revs[1], { order: 9 }));
       await reader.sync();
     });
+    // 番号は時刻から付ける（contract.mjs の Place）。本物の復元は失われた番号の時刻を過ぎて終わるが、ここでは同じミリ秒のうちに終わることがある
+    while (Date.now() <= lost.revs[1]) await new Promise(resolve => setTimeout(resolve, 1));
     const got = await write(change('heading', '直す', lost.revs[1], { order: 10 }));
     t.ok('バックアップから戻した後、失われた版をもとにした書き込みは断られる', got.conflicts?.[0].rev === kept.revs[1]);
     t.ok('戻した後の番号は、失われた番号と重ならない', (await write(change('heading', '新しい', 0))).revs[0] > lost.revs[1]);
