@@ -32,14 +32,14 @@ const SCHEMA = `
 
 /**
  * 開いて、PC の中の正本を読み終えてから返す。ほかのつなぎ先は、前に読んだ写しのまま返り、provide されてから追いつく。
- * @param {{ dataDir: string, teams?: string[], onError: (code: string) => void }} o teams: PC に物がある組織。まだ開いたことが無くても、ここで開く。onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
+ * @param {{ dataDir: string, teams?: string[], kinds?: string[]|null, onError: (code: string) => void }} o kinds: 写しに読む種類を絞る（止まっているホストの読み手）。teams: PC に物がある組織。まだ開いたことが無くても、ここで開く。onError: 続けられる失敗。続けて同じなら 1 回だけ。中身を含みうる文は渡さず、種類だけ
  */
-export async function openPlaces({ dataDir, teams = [], onError }) {
+export async function openPlaces({ dataDir, teams = [], kinds = null, onError }) {
   assertNotGuarded(dataDir, 'open the place in');
   const { DatabaseSync } = loadSqlite();
   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
   const { openItemStore } = await import('../../relay/items/sqlite.mjs');
-  const pc = openItemStore({ file: path.join(dataDir, 'place.db') });
+  const pc = openItemStore({ file: path.join(dataDir, 'place.db'), capBytes: Infinity });   // 合計の上限は、Plus と自分のサーバーの物
   let db;
   try {
     db = new DatabaseSync(path.join(dataDir, 'place-mirror.db'));
@@ -78,7 +78,7 @@ export async function openPlaces({ dataDir, teams = [], onError }) {
   function open(workspaceId) {
     let said = null;
     const mirror = createMirror({
-      key: PC, scope: scopeOf(workspaceId), viewer, disk: diskOf(workspaceId ?? ''),
+      key: PC, scope: scopeOf(workspaceId), viewer, kinds, disk: diskOf(workspaceId ?? ''),
       onError(error) {
         const code = String(error?.code ?? error?.name ?? 'Error');
         if (code !== said) onError(code);

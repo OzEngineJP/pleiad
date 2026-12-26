@@ -62,8 +62,8 @@ export interface Move {
   status: 'running' | 'failed' | 'done';
   /** ほかの PC が先に始めていた時の、その PC の名前 */
   startedOn?: string;
-  /** 'failed' の理由 */
-  failure?: 'unreachable' | 'other';
+  /** 'failed' の理由。full は行き先に入りきらない */
+  failure?: 'unreachable' | 'full' | 'other';
   /** 同じ名前があって番号が付いた bot */
   renamedBots?: { from: string; to: string }[];
 }
