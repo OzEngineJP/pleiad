@@ -1,4 +1,8 @@
 import { createStore } from 'zustand/vanilla';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
+import { createOtherRows } from '../../web/rows/other-rows.mjs';
+import { channelHosts } from '../../web/workspace-hosts.mjs';
 import { createHostActivity } from '../../web/host-activity.mjs';
 import { renderOutbox } from '../../web/generated/react.mjs';
 import { withChannel, withPage } from '../lib/channels-page.mjs';
@@ -295,6 +299,48 @@ async function screen(t) {
     t.ok('別のホストから読んでも既定の手元を表示する', !chip.hidden && chip.textContent.includes('Windows PC'));
     await send('手元で始める');
     t.ok('手元を読み先で上書きしない', calls.filter(c => c.op === 'channels.post').at(-1)?.hostId === null);
+
+    const workspaces = createStore(() => ({ current: 'org', items: [{ id: 'org', kind: 'team' }], status: 'ready' }));
+    const unwatch = watchCurrentWorkspace(workspaces);
+    let tick = () => {}, shared = false, failing = false;
+    const target = Object.assign(new EventTarget(), { setTimeout(fn) { tick = fn; } });
+    const gate = createWorkspaceHostGate({
+      target, enabled: () => true, retryMs: [],
+      request: async () => failing ? null : { workspaceId: 'org', localAccepts: false, localShared: false,
+        hosts: shared ? [{ id: MAC, name: 'MacBook Pro', kind: 'pc', status: 'online', mine: false,
+          workspaces: [{ tenantId: 'org', shared: true, ownerRole: 'admin' }] }] : [] },
+      onChange() { if (gate.value) { feed.hostsChanged(); void others.sync(); } },
+    });
+    host.workspace = () => gate.value;
+    const connection = {
+      state: 'ready', onState: () => () => {}, subscribe: () => () => {},
+      async command(_, { op }) {
+        return { epoch: 'e', seq: 1, rows: op === 'rows.list' ? [row('M', 150)] : [], removed: [], hosts: [], next: null };
+      },
+    };
+    const others = createOtherRows({
+      hosts: () => channelHosts(host), connectionOf: () => connection,
+      workspaceId: () => 'org', workspaceReady: async () => {}, onChange: () => feed.workChanged(),
+    });
+    host.otherRows = () => others;
+    await gate.load();
+    feed.forgetChannel();
+    await feed.show({ kind: 'channel', id: 'c1' });
+    composer.input.value = '書きかけ';
+    const advance = async () => { tick(); await gate.settled(); await wait(30); };
+    t.ok('共有前は投稿先がない', !node('M') && submit.disabled);
+    shared = true;
+    await advance();
+    t.ok('開いたまま後から共有された PC の投稿が現れる', node('M')?.textContent.includes('本文 M'), node('M')?.textContent);
+    t.ok('共有された PC で投稿できる', !submit.disabled && notice()?.hidden);
+    failing = true;
+    await advance();
+    t.ok('読み直せない間も投稿が消えない', !!node('M'));
+    failing = shared = false;
+    await advance();
+    t.ok('共有を外すと候補が消え、案内と書きかけが残る', !gate.value?.hosts.length && submit.disabled && notice()?.hidden === false && composer.input.value === '書きかけ');
+    workspaces.setState({ current: null, status: 'loading' });
+    unwatch();
     await wait(400);   // 既読の遅れが、画面を片付けた後に走らないように
   });
 }
