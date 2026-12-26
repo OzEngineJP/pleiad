@@ -212,7 +212,7 @@ import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { createRowViews } from './rows/views.mjs';
-import { createRowSender } from './rows/sender.mjs';
+import { createRowConnection, createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
 import { runningProjection, waitingProjection } from '../web/work-status.mjs';
 import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
@@ -1435,19 +1435,21 @@ async function probeRelayRowsStorage() {
 }
 // クラウドのホストは、個人のものだけが行を送れる（組織のものは置き場が断る）。案内の前に行を送らないよう、
 // 0 件の put（行も既読も変わらない）で確かめる。null はまだ分からない
-let cloudRowsPersonal = null, probingCloudRows = false;
-function probeCloudRows() {
-  if (cloudRowsPersonal !== null || probingCloudRows) return;
-  probingCloudRows = true;
-  void postPlusRows('put', { rows: [] }, new AbortController().signal)
-    // 組織の断りのほかは覚えず、つながりが次に変わった時に確かめ直す
-    .then(() => true, error => (error?.body?.error === 'NO_TEAM' ? false : null))
-    .then(personal => {
-      cloudRowsPersonal = personal;
-      probingCloudRows = false;
-      if (personal !== null) return remote.status().then(syncRowSenders);
-    }).catch(() => {});
-}
+let cloudRowsPersonal = null;
+const cloudRowsProbe = createRowConnection(async signal => {
+  try {
+    await postPlusRows('put', { rows: [] }, signal);
+  } catch (error) {
+    if (error?.body?.error !== 'NO_TEAM') throw error;
+    if (!signal.aborted) cloudRowsPersonal = false;
+    return true;
+  }
+  if (!signal.aborted) {
+    cloudRowsPersonal = true;
+    await remote.status().then(syncRowSenders);
+  }
+  return true;
+}, line => console.log(`  plus ${line}`));
 /** 案内が要る行き先が変わったとき、remoteStatus を取り直した画面へ届ける */
 function publishRowsNoticeStatus() {
   void remoteStatus().then(next => emitGlobal({ type: 'remoteStatus', status: next, sessionId: null })).catch(() => {});
@@ -1461,7 +1463,8 @@ async function syncRowSenders(status) {
   const shown = (await store.getPrefs()).rowsNoticeShown ?? [];
   const cloud = Boolean(cloudRuntime.tenantId);
   const uid = cloud ? cloudRuntime.uid : plusSession.snapshot().account?.uid;
-  if (cloud && status.links.plus.state === 'connected') probeCloudRows();
+  const plus = status.links.plus;
+  if (cloud) cloudRowsProbe.connect(cloudRowsPersonal === null && plus.state === 'connected' ? plus.since : null);
   const plusAllowed = !cloud || cloudRowsPersonal === true;
   const needed = [];
   if (plusAllowed && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);

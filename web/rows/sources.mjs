@@ -12,13 +12,13 @@ export const ROWS_CACHE_KEY = 'pleiad-rows';
  * ホストやログインが変わったら呼び直す。key が同じなら同じ読み元（key は、つなぎ先と、アカウントか読めるホストの組で決まる）
  * @param {{ desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null }} o
  *   desktop: デスクトップの橋（web/shell-bridge.mjs）。plusHost: ブラウザー版の Plus（web/plus-host-transport.mjs）
- * @returns {Promise<{ key: string, list: Function, changes: Function, read: Function, watch: Function }[]>}
+ * @returns {Promise<{ key: string, plus: boolean, list: Function, changes: Function, read: Function, watch: Function }[]>}
  */
 export async function storedRows({ desktop = null, plusHost = null }) {
   const bridge = desktop?.rowStores;
-  if (bridge) return (await bridge.list()).map(({ key }) => bridged(bridge, key));
+  if (bridge) return (await bridge.list()).map(({ key, plus }) => ({ ...bridged(bridge, key), plus }));
   const store = plusHost?.rowStore;
-  return store ? [{ key: store.key, ...createRowsClient(store.send) }] : [];
+  return store ? [{ key: store.key, plus: true, ...createRowsClient(store.send) }] : [];
 }
 
 /** 資格を持つ main（desktop/row-stores.cjs）が送る */

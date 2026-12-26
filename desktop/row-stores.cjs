@@ -41,7 +41,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
     const who = await workerRequest('plus-token').catch(() => null);
     if (!who?.uid || !who.apiBase) return [];
     return [{
-      key: keyOf('plus', who.apiBase, who.uid),
+      plus: true, key: keyOf('plus', who.apiBase, who.uid),
       async send(route, init) {
         const attempt = async force => {
           const token = await workerRequest('plus-token', { force });
@@ -82,7 +82,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
 
     ipcMain.handle('pleiad:row-stores', async event => {
       trust.check(event, ['local']);
-      return (await stores()).map(({ key }) => ({ key }));
+      return (await stores()).map(({ key, plus = false }) => ({ key, plus }));
     });
     // 例外は IPC で code が落ちるので、値で返す
     ipcMain.handle('pleiad:row-store-call', async (event, key, name, body) => {

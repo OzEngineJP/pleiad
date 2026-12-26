@@ -365,15 +365,15 @@ async function checkCloudServer(t, dir, kind) {
   const host = await open({ port: server.port, token: server.token });
   const { store } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
   const calls = [];
-  let refuse = kind === 'personal' ? [401] : [];   // 最初の確かめだけ一時的に失敗させる
+  const refuse = kind === 'organization' ? [] : [503];   // 最初の確かめだけ一時的に失敗させる
   for (const name of ['check', 'put', 'remove']) {
     server.plus.route('POST', `/v1/rows/${name}`, async (req, res) => {
       const chunks = []; for await (const c of req) chunks.push(c);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-      calls.push({ name, body, headers: req.headers });
+      calls.push({ name, body, headers: req.headers, at: Date.now() });
       const send = (status, out) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(out)); };
       if (kind === 'organization') return send(403, { error: 'NO_TEAM' });
-      if (refuse.length) return send(refuse.shift(), { error: 'UNAUTHORIZED' });
+      if (refuse.length) return send(refuse.shift(), { error: 'FAILED' });
       const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST };
       send(200, await store[name](scope, body.rows ?? body.ids) ?? {});
     });
@@ -388,6 +388,7 @@ async function checkCloudServer(t, dir, kind) {
     await until(async () => (await host.cmd('remoteStatus')).links.plus.state === 'connected', 'クラウドの Plus への接続');
     await until(() => calls.length > 0, '個人かどうかの確かめ');
     if (kind === 'startup') {
+      await until(() => calls.length >= 2, '一覧の読み込み中に 503 から回復');
       await sleep(1500);
       t.ok('会話の一覧を読み終える前は、照合も行も送らない', calls.every(c => c.name === 'put') && sentRows().length === 0, JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
       await gates.open('rows-list');
@@ -397,17 +398,14 @@ async function checkCloudServer(t, dir, kind) {
     }
     if (kind === 'organization') {
       await write();
-      await sleep(1500);
+      await sleep(2500);
       t.ok('組織のクラウドは、案内の対象にせず、記録を書いても行を 1 件も送らない（0 件の確かめだけ）',
-        (await destinations()).length === 0 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+        calls.length === 1 && (await destinations()).length === 0 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
       return;
     }
-    await sleep(500);
-    t.ok('確かめが失敗した直後も、行は送らない', sentRows().length === 0, JSON.stringify(calls.map(c => c.name)));
-    await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: ['relay'] } });   // つながりの見直し（確かめ直す）
     await until(async () => (await destinations()).includes(PLUS_ACCOUNT.uid), 'クラウドの案内の対象');
-    await sleep(500);
-    t.ok('個人のクラウドは、確かめ直して案内の対象にし、案内の記録の前は 0 件の確かめだけを送る',
+    t.ok('一時的な失敗の直後は再試行まで間隔を空ける', calls[1]?.at - calls[0].at >= 1500);
+    t.ok('個人のクラウドは、503 の後に設定変更なしで確かめ直して案内の対象にし、案内の記録の前は 0 件の確かめだけを送る',
       calls.length >= 2 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
     await write();
     await until(() => sentRows().some(r => r.id === sessionId), 'クラウドの行が届く');

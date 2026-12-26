@@ -72,7 +72,12 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     for (const h of readable()) {
       if (at.owners.has(h.id)) continue;
       const askable = h.askable || h.state === 'cloud-stopped';
-      if (!at.links.has(h.id) && !(askable && (at.workspace || !at.waiting.size))) continue;
+      if (!at.links.has(h.id)) {
+        if (!askable) continue;
+        // クラウドは自分の中継には送らないので、その返事は待たない
+        const waiting = connectionOf(h.id).cloud ? at.stored.some(s => s.plus && at.waiting.has(s.key)) : at.waiting.size;
+        if (waiting) continue;
+      }
       const connection = connectionOf(h.id), held = at.links.get(h.id);
       if (held?.connection !== connection) at.links.set(h.id, { connection, source: { key: h.id, ...hostRows(connection, at.workspace) }, renewed: Boolean(held) });
       list.push(at.links.get(h.id).source);

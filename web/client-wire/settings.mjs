@@ -10,6 +10,11 @@ import { app } from '../client-app.mjs';
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { openMemorySettings, openSettings });
 
+export function preferencesEvent(ev) {
+  if (ev.type === 'prefs' && ev.prefs?.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice();
+  return app.clientSettings.preferencesEvent(ev);
+}
+
 export function wireSettings() {
   // ---------------------------------------------------------------- 操作
 

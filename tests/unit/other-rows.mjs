@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -142,7 +142,10 @@ export default async function (t) {
     cloud.epoch = 'stopped';
     const gate = Promise.withResolvers();
     store.gate = gate.promise;
-    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
+    const relay = shelf([]);
+    const stalled = Promise.withResolvers();
+    relay.gate = stalled.promise;
+    const side = openSide({ stores: [['own', relay], ['plus', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
     await side.other.sync();
     await tick();
     t.ok('クラウドも PC も、保存先の答えを待つ', side.titles() === '' && side.links[A].lists === 0 && cloud.lists === 0, side.titles());
@@ -150,6 +153,9 @@ export default async function (t) {
     await tick();
     t.ok('保存先に行の無いクラウドは、止まったまま読む', side.other.offline(C) && cloud.lists === 1);
     t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
+    t.ok('自分の中継が応答しない間も、Plus に行の無い旧版クラウドの題が出る', relay.lists === 1 && side.titles().includes('クラウド'), side.titles());
+    stalled.resolve();
+    await tick();
     t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
     side.workspace = 'org';
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
@@ -162,7 +168,7 @@ export default async function (t) {
   {
     const store = shelf([row(C, '送った行', { state: 'waiting' })], { [C]: false });
     const cloud = link([row(C, '送った行', { title: '止まった時の読み取り' })], { state: 'cloud-stopped', cloud: true });
-    const side = openSide({ stores: [['s', store]], links: { [C]: cloud } });
+    const side = openSide({ stores: [['plus', store]], links: { [C]: cloud } });
     await side.other.sync();
     await tick();
     t.ok('行を送った個人のクラウドは、保存先から 1 行だけ出し、止まったクラウドは読まない',
