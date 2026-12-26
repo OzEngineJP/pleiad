@@ -217,6 +217,7 @@ import { firstRun, needsFirstRun } from './place/first-run.mjs';
 import { createPlaceHost, openAllPages } from './place/host.mjs';
 import { openThisHost, savedHostId } from './place/this-host.mjs';
 import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
+import { openLedger } from './place/ledger.mjs';
 import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
 import { createRowSender } from './rows/sender.mjs';
@@ -1506,11 +1507,11 @@ if (needsFirstRun(store.dataDir)) {
     .catch(error => { throw new Error(t('data.migrationFailed', { reason: String(error?.message ?? error) }), { cause: error }); });
   if (converted) console.log(`  ${t('data.migrated', { backup: converted.backup })}`);
 }
-const places = await openPlaces({ dataDir: store.dataDir, onError: code => console.error(`  place: ${code}`) });
+const places = await openPlaces({ dataDir: store.dataDir, teams: Object.keys(openLedger(store.dataDir).state.teams), onError: code => console.error(`  place: ${code}`) });
 // 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）。
-// ログイン・人の交代・鍵の作り直しで変わるので、値で持たずに thisHost.hostId() で読む
+// ログイン・人の交代・鍵の作り直しで変わるので、値で持たずに thisHost.hostId() で読む。鍵はここでは待たない（待ち受けの後の follow で読む）
 const thisHost = await openThisHost({ dataDir: store.dataDir, places,
-  person: () => remote.store.account(), keyId: async () => (await remote.store.peekIdentity())?.hostId ?? null, stableId: ownStableHostId,
+  person: () => (plusSession.known() ? remote.store.account() : undefined), keyId: async () => (await remote.store.peekIdentity())?.hostId ?? null, stableId: ownStableHostId,
   // Plus の契約のある人は、この PC の登録が今の鍵で済むまで、組織の物を書けない
   ready: () => {
     const { signedIn, account } = plusSession.snapshot(), registered = plusHost.host();
@@ -1841,7 +1842,7 @@ secretCipher.onAvailable?.(() => {
   console.log('  secrets: 暗号化の口が答えたので、読めなかった秘密を読み直す');
   for (const s of [mcpSecrets, agentAccountSecrets, compatSecrets, voiceSecrets, apiKeySecrets, secretValueStore, plusSecrets]) s.migrate().catch(() => {});
   remote.retryLocked().catch(() => {});
-  plusSession.retryLocked().catch(() => {});
+  plusSession.retryLocked().catch(() => {}).finally(() => { void thisHost.follow(); });
   void plusHost.maybeRegister();
 });
 // スマホ（離れた端末）への通知。判定は core/notify/policy.mjs、暗号は crypto.mjs、送り先は中継の通知の線。
@@ -17350,7 +17351,7 @@ async function announce() {
   void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
-  void placeHost?.start({ signIn: plusBoot, noticed: (await store.getPrefs()).rowsNoticeShown ?? [] }).catch(error => console.error('  place:', error?.code ?? error?.name));
+  void placeHost?.start({ signIn: plusBoot.then(() => thisHost.follow()), noticed: (await store.getPrefs()).rowsNoticeShown ?? [] }).catch(error => console.error('  place:', error?.code ?? error?.name));
   remote.start().catch(() => {});
   taskLinks.start();
   // 更新のあとの最初の起動で、既存のアカウントの専用フォルダを準備する（共有へのリンク・退避。作れなければ理由を画面に出す。前の版のトークンも消す）。

@@ -85,6 +85,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   let idToken = null, idTokenExpiresAt = 0;
   let account = null;           // 最後に読めた account
   let reachable = true;
+  let read = false;             // 保管してあるログインを読み終えたか。読めなかった時は error に残る
   let expired = null;           // { uid }。期限が切れて、まだログインし直していない人
   let error = null;             // { code: 'relogin' | 'locked' | 'undecryptable' | 'save_failed' } | null
   let host = null;              // B4 が埋める（この PC の登録の結果）
@@ -434,13 +435,20 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     return statusShape();
   }
 
+  /** 保管してあるログインと、期限が切れた人を読む。読めなければ投げる */
+  async function readSaved() {
+    stored = (await secrets.get(STORE_KEY)) ?? null;
+    expired = stored ? null : (await secrets.get(EXPIRED_KEY)) ?? null;
+    error = expired ? { code: 'relogin' } : null;
+  }
+
   // ---- 外に出す口 -------------------------------------------------------------------------------------------
 
   return {
     client,
     /** 起動時に 1 回。保管を読み、config を読み、tokenProjectId を照合し、ログイン中なら account を読む */
     async init() {
-      try { stored = (await secrets.get(STORE_KEY)) ?? null; }
+      try { await readSaved(); }
       catch (e) {
         if (e?.code === 'SECRET_LOCKED' || e?.code === 'SECRET_FILE_BROKEN') lockSession();
         else if (e?.code === 'SECRET_UNDECRYPTABLE') {
@@ -449,10 +457,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
           log('plus: SECRET_UNDECRYPTABLE (could not decrypt saved login)');
         } else throw e;
       }
-      if (!stored && !error) {
-        expired = await secrets.get(EXPIRED_KEY).catch(() => null) ?? null;
-        if (expired) error = { code: 'relogin' };
-      }
+      read = true;
       await loadConfig();
       emit('config');
       if (signedIn()) { startAccountPoll(); void fetchAccount(); }
@@ -461,9 +466,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     /** 保管を読めずに locked にしたなら、読み直す（暗号化の口が答えを返せるようになったとき）。読めなければ locked のまま */
     async retryLocked() {
       if (error?.code !== 'locked') return statusShape();
-      try { stored = (await secrets.get(STORE_KEY)) ?? null; }
+      try { await readSaved(); }
       catch { return statusShape(); }
-      error = null;
       await loadConfig().catch(() => {});
       emit('config');
       if (signedIn()) { startAccountPoll(); void fetchAccount(); }
@@ -530,7 +534,9 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       return statusShape();
     },
     getIdToken,
-    /** ログイン中の人。期限が切れただけの人も、ログアウトするまでは同じ人として返す。誰もいなければ null */
+    /** 保管してあるログインが分かっているか。読む前と、鍵を読めない間は偽（ログアウト中とは限らない） */
+    known: () => read && !['locked', 'undecryptable'].includes(error?.code),
+    /** ログイン中の人。期限が切れただけの人も、ログアウトするまでは同じ人として返す。誰もいない・known が偽の間は null */
     owner: () => (stored?.uid ? { uid: stored.uid, expired: false } : expired ? { uid: expired.uid, expired: true } : null),
     /**
      * 今の状態。{ refresh: true } で account を読み直す（30 秒に 1 回まで）。

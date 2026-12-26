@@ -30,8 +30,8 @@ export default async function (t) {
     watch: async (scope, _viewer, onChange) => team.place.watch(scope, await team.as(who), onChange),
   });
 
-  /** 1 台の PC。key.person・key.id を変えて follow すると、ログイン・鍵の作り直しになる */
-  async function openPc({ dir = path.join(root, String(++serial)), store = memoryStore(), team = null, who = null, person = null, id = null, ready } = {}) {
+  /** 1 台の PC。key.person・key.id を変えて follow すると、ログイン・鍵の作り直しになる。follow: false は、まだ鍵を読んでいない起動の途中 */
+  async function openPc({ dir = path.join(root, String(++serial)), store = memoryStore(), team = null, who = null, person = null, id = null, ready, follow = true } = {}) {
     await fs.mkdir(dir, { recursive: true });
     const personal = memoryPlaces(store), org = team && createMirror({ key: ORG, scope: team.scope, viewer: { uid: 'u' }, onError() {} });
     await personal.of(null).write(() => []);
@@ -45,6 +45,7 @@ export default async function (t) {
     const key = { person, id, error: null }, log = [];
     const thisHost = await openThisHost({ dataDir: dir, places, person: () => key.person, stableId: 'stable', ready, log: line => log.push(line),
       keyId: async () => { if (key.error) throw key.error; return key.id; } });
+    if (follow) await thisHost.follow();
     const marks = { hostId: thisHost.hostId, isThisHost: thisHost.isThisHost };
     const bots = createBotStore({ dataDir: dir, places, ...marks }), routines = createRoutineStore({ dataDir: dir, places, ...marks }), todos = createBotTodos(places, marks);
     await bots.load();
@@ -124,6 +125,45 @@ export default async function (t) {
       t.ok('ファイルが無い・壊れていれば、どの印もこのホストの物にしない', [null, '{'].every(text => thisHostIn(text).hostId() === null && !thisHostIn(text).isThisHost(null)));
     }
 
+    // ---- 起動の途中: 鍵とログインは、まだ読めない
+    {
+      const pc = await openPc({ person: 'a', id: 'a1' });
+      await pc.change({ person: 'b', id: 'b1' });
+      await pc.fill('of-b');
+      await pc.close();
+      const before = await pc.saved(), again = await openPc({ dir: pc.dir, store: pc.store, id: 'x', follow: false });
+      again.key.person = undefined;
+      const early = again.runs('of-b');
+      await again.fill('early');
+      await again.thisHost.follow();
+      t.ok('ログインを読む前は、最後に使っていた人の id で動き、ファイルも印も替えない', early === OWN && again.marks('early') === all('b1') && again.marks('of-b') === all('b1')
+        && JSON.stringify(await again.saved()) === JSON.stringify(before), again.marks('early'));
+      await again.change({ person: 'a', id: 'a1' });
+      t.ok('読めたら別の人だった時も、前の人の印は付け替えない', again.thisHost.hostId() === 'a1' && again.marks('of-b') === all('b1') && JSON.stringify((await again.saved()).people) === JSON.stringify(before.people));
+    }
+    {
+      const pc = await openPc({ id: 'k1', follow: false });
+      pc.key.person = undefined;
+      await pc.fill('old');
+      const h = pc.thisHost.hostId(), memory = { ...SAMPLES.memory, botId: 'old', h };
+      await pc.places.of(null).write(m => [m.change('memory', 'm1', memory), m.change('memory', 'm2', { ...memory, h: 'other' }), m.change('memory_use', 'm1', { botId: 'old', at: 1, h }),
+        m.change('memory_log', 'l1', { ...SAMPLES.memory_log, botId: 'old', id: 'm1', h, before: memory, after: { ...memory, h: 'other' } })]);
+      await pc.thisHost.follow();
+      const untouched = await pc.saved().then(() => false, () => true);
+      await pc.change({ person: null });
+      const mark = (kind, id) => pc.places.of(null).get(kind, id).data;
+      t.ok('覚えた id が無い最初の起動は PC の安定した id で始め、鍵を読めたら、記憶と履歴も含めて付け替える', untouched && h === 'stable' && pc.marks('old') === all('k1') && pc.runs('old') === OWN
+        && [mark('memory', 'm1').h, mark('memory', 'm2').h, mark('memory_use', 'm1').h, mark('memory_log', 'l1').h, mark('memory_log', 'l1').before.h, mark('memory_log', 'l1').after.h].join() === 'k1,other,k1,k1,k1,other', pc.marks('old'));
+    }
+    {
+      const pc = await openPc({ follow: false });
+      const { thisHost } = pc;
+      pc.key.id = new Promise(() => {});   // 答えない main
+      void thisHost.follow();
+      const ended = await Promise.race([thisHost.close().then(() => true), new Promise(resolve => setTimeout(resolve, 2000))]);
+      t.ok('鍵の答えが来なくても、終われる', ended === true);
+    }
+
     // ---- 登録し直し: 個人だけ
     {
       const pc = await openPc({ person: 'a', id: 'a1' });
@@ -142,7 +182,7 @@ export default async function (t) {
       const cut = [pc.thisHost.hostId(), pc.runs('mine'), pc.marks('mine')].join(' ');
       await pc.change({ id: 'a3' });
       await pc.close();
-      const again = await openPc({ dir: pc.dir, store: pc.store, person: 'a', id: 'a3' });
+      const again = await openPc({ dir: pc.dir, store: pc.store, person: 'a', id: 'a3', follow: false });
       const restarted = again.runs('mine');
       await again.thisHost.follow();
       t.ok('つながらない間に替わっても、id は先に進み、このホストの物として動き続ける', cut === `a2 ${OWN} ${all('a1')}` && restarted === OWN, cut);

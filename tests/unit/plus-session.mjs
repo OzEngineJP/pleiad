@@ -26,7 +26,7 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
-  return { plus, dir, secrets, clock, opened, session, events, logs };
+  return { plus, dir, config, secrets, clock, opened, session, events, logs };
 }
 
 /** 外のブラウザーの代わり: ログインのページを開き、302 の戻り先（ループバック）を叩く */
@@ -226,6 +226,22 @@ export default async function (t) {
     t.ok('取り直しは 1 本にまとまる', refreshCalls === 1, `calls=${refreshCalls}`);
     const after = (await secrets.get('plus:session')).refreshToken;
     t.ok('替わった refresh_token が保管される', typeof after === 'string' && after !== before);
+    await plus.close();
+  }
+
+  {
+    const { plus, config, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await session.getIdToken({ force: true }).catch(() => {});
+    const { uid } = session.owner();
+    let locked = true;
+    const again = createPlusSession({ config, secrets: { ...secrets, get: async (key) => { if (locked) throw Object.assign(new Error('locked'), { code: 'SECRET_LOCKED' }); return secrets.get(key); } }, appVersion: '0.0.0' });
+    const before = again.known();
+    await again.init();
+    const during = again.known();
+    locked = false;
+    await again.retryLocked();
+    t.ok('鍵を読めない間は、ログアウト中と区別できる。後から読めたら、期限が切れた人も分かる', !before && !during && again.known() && again.owner()?.uid === uid && again.owner().expired, JSON.stringify([before, during, again.owner()]));
     await plus.close();
   }
 

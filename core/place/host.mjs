@@ -219,7 +219,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   // ── 追いつく ────────────────────────────────────────────────────
 
   /** ログインの保管が読めない間は、誰か分からない。ログアウトとはみなさず、前の人のまま待つ */
-  const known = () => started && !['locked', 'undecryptable'].includes(session.snapshot().error?.code);
+  const known = () => started && session.known();
 
   let teamsSeen = 'null', teamsTimer = null;
   async function followTeams() {
