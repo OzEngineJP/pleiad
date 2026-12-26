@@ -39,7 +39,7 @@ const plusData = left('plus', 'plus');
 function open(input: DataLocationState | null) {
   const actions = {
     start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
-    connectService: vi.fn(), removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
+    removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
   if (input) location.update(input);
@@ -53,7 +53,7 @@ const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) =
 
 type Inputs = Parameters<typeof createLocationSource>[0];
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
-async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid) {
+async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};
   let saved = initial;
   const invoke = vi.fn(async (op: string, _args?: object) => {
@@ -61,12 +61,13 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: 'pc',
+    invoke, team: () => '', device: 'pc', peers,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
-    report: vi.fn(), openLink: vi.fn(), connectService: vi.fn(),
+    report: vi.fn(), openLink: vi.fn(),
   });
   await source.refresh();
+  if (peers) expect(peers.list).not.toHaveBeenCalled();
   const { location } = source;
   render(<><DataLocationSettings location={location} /><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
   return { location, invoke, refresh: source.refresh,
@@ -74,6 +75,65 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     snapshot: () => location.getSnapshot().state!,
   };
 }
+
+test('別の PC は本人の未移行分だけを設定で読み、切断中は追加せず、再接続後も押すまで待つ', async () => {
+  let changed = () => {};
+  const pc = { kind: 'pc', name: 'MacBook', id: 'mac', mine: true };
+  const list = vi.fn(async () => ({ hosts: [pc, { ...pc, id: 'shared', workspaces: [{ shared: true }] },
+    { ...pc, id: 'cloud', kind: 'cloud' }, { ...pc, id: 'other', mine: false }, { ...pc, id: 'old' },
+    { ...pc, id: 'switched' }, { ...pc, id: 'moved' }] }));
+  const remote = state({ current: { kind: 'plus' }, left: [left('pc:42', 'this-pc', { stoppedBots: 1 })] });
+  const request = vi.fn(async (op: string) => {
+    if (op === 'plus.status') return paid;
+    if (op === 'place.start') return state({ current: { kind: 'plus' }, move: {
+      kind: 'add', status: 'done', from: remote.left[0], to: remote.current,
+    } });
+    return remote;
+  });
+  const link = { state: 'ready', request, onState(fn: () => void) { changed = fn; return () => {}; } };
+  const switched = vi.fn(async () => ({ ...paid, uid: 'different' }));
+  const connect = vi.fn((id: string) => id === 'mac' ? link : {
+    state: 'ready', onState: () => () => {}, request: id === 'switched' ? switched : async (op: string) => {
+      if (op === 'plus.status') return paid;
+      if (id === 'old') throw new Error('unknown op');
+      return state({ current: { kind: 'plus' }, previous: previous('this-pc') });
+    },
+  });
+  const { snapshot, invoke } = await fromHost(state({ current: { kind: 'plus' } }), paid, { list, connect } as Inputs['peers']);
+  await screen.findByText('MacBook');
+  expect(connect.mock.calls.flat()).toEqual(['mac', 'old', 'switched', 'moved']);
+  expect(switched).toHaveBeenCalledTimes(1);
+  expect(snapshot().left).toMatchObject([{ kind: 'pc', name: 'MacBook', contents: { sessions: 18 }, online: true, stoppedBots: 1 }]);
+  expect(document.querySelector('.dl-notice')).toBeNull();
+  press('MacBook のデータを追加する');
+  act(() => { link.state = 'offline'; changed(); });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'MacBook のデータを追加する' })).toBeNull();
+  expect(screen.getByText(/オフライン/)).toBeTruthy();
+  expect(snapshot().left[0].contents.sessions).toBe(18);
+  await act(async () => { link.state = 'ready'; changed(); });
+  expect(request.mock.calls.flat()).not.toContain('place.start');
+  press('MacBook のデータを追加する');
+  await act(async () => { press('追加する', within(screen.getByRole('dialog'))); });
+  expect(request).toHaveBeenCalledWith('place.start', { kind: 'add', from: 'pc:42', to: 'plus' });
+  expect(snapshot().move?.from).toEqual({ kind: 'pc', name: 'MacBook' });
+  expect(snapshot().left).toEqual([]);
+  expect(invoke.mock.calls.flat()).not.toContain('place.start');
+});
+
+test('別の PC の応答を待つ間に利用者が替わったら、前の人の件数を捨てる', async () => {
+  let finish!: (data: DataLocationState) => void;
+  const pending = new Promise<DataLocationState>(resolve => { finish = resolve; });
+  const request = vi.fn(async (op: string) => op === 'plus.status' ? paid : pending);
+  const list = vi.fn(async () => ({ hosts: [{ id: 'remote', name: 'Notebook', kind: 'pc', mine: true }] }));
+  const { snapshot, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), paid, {
+    list, connect: () => ({ state: 'ready', onState: () => () => {}, request }),
+  } as Inputs['peers']);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('place.status', {}));
+  await setAccount({ ...paid, uid: 'another' });
+  await act(async () => finish(state()));
+  expect(snapshot().left).toEqual([]);
+});
 
 test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {
   const { snapshot, setAccount } = await fromHost(state({ current: { kind: 'plus' } }));
@@ -190,9 +250,9 @@ test('この PC の未移行分だけを現在の件数に足し、別の人に�
 });
 
 test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
-  const { actions } = open(state({ ask: 'plus', account: PLUS, current: { services: ['Slack'] } }));
+  const { actions } = open(state({ ask: 'plus', account: PLUS }));
   const dialog = within(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に移行しますか' }));
-  for (const text of ['会話の一覧', 'チャンネル', 'bot と記憶', 'ページ', 'チャットとスレッドの中身・添付', 'この PC に残り、この PC がつながっている時に開けます', '外部サービス 1 件', '移るものは Pleiad Plus のサーバーに保存されます。']) {
+  for (const text of ['会話の一覧', 'チャンネル', 'bot と記憶', 'ページ', 'チャットとスレッドの中身・添付', 'この PC に残り、この PC がつながっている時に開けます', '移るものは Pleiad Plus のサーバーに保存されます。']) {
     expect(dialog.getByText(text, { exact: false })).toBeTruthy();
   }
   press('移行する');
@@ -303,17 +363,11 @@ test('移行している間は閉じられず、失敗したら元のまま使�
   expect(actions.closeMove).toHaveBeenCalledTimes(1);
 });
 
-test('終わった窓には、再設定が必要な物と、名前が変わった bot だけを出す', () => {
+test('終わった窓には、名前が変わった bot だけを出す', () => {
   const move: Move = { kind: 'add', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'done', renamedBots: [{ from: 'レポート係', to: 'レポート係 2' }] };
-  const { actions, update } = open(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'todo' }] }));
+  const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, move }));
   const dialog = within(screen.getByRole('dialog', { name: 'Pleiad Plus に追加しました' }));
   expect(dialog.getByText('同じ名前の bot「レポート係」は「レポート係 2」になりました。')).toBeTruthy();
-  press('Slack を接続', dialog);
-  expect(actions.connectService).toHaveBeenCalledWith('slack');
-  update(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'done' }] }));
-  expect(dialog.getByText('接続済み')).toBeTruthy();
-  update(state({ account: PLUS, current: { kind: 'plus' }, move: { ...move, renamedBots: [] } }));
-  expect(dialog.queryByText('再設定が必要')).toBeNull();
   press('完了', dialog);
   expect(actions.closeMove).toHaveBeenCalledTimes(1);
 });

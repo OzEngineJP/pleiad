@@ -49,9 +49,9 @@ describe('ログイン・契約・接続の直後に聞くこと', () => {
   test.each(cases)('%s', (_, input, expected) => { expect(asked(input)).toBe(expected); });
 
   test('移るものは 4 種類の件数、移らないものは中身の残る所', () => {
-    const plan = planOf(windowFor(afterPlus({ current: { services: ['Slack'] } }), null));
+    const plan = planOf(windowFor(afterPlus({}), null));
     expect(plan.moves).toEqual({ sessions: 128, channels: 4, bots: 6, pages: 24 });
-    expect(plan.stays).toEqual([{ kind: 'chat', host: { kind: 'this-pc', name: '' } }, { kind: 'services', names: ['Slack'] }]);
+    expect(plan.stays).toEqual([{ kind: 'chat', host: { kind: 'this-pc', name: '' } }]);
     expect(plan.request).toEqual({ kind: 'move', from: 'current', to: 'plus' });
     expect(plan.note).toBe('stored-on-plus');
   });
@@ -169,10 +169,6 @@ describe('設定の行', () => {
     expect(canRestore({ account: PLUS, previous: previous('plus') })).toBe(true);
     expect(canRestore({ account: { login: 'in', plan: 'grace' }, previous: previous('plus') })).toBe(false);
     expect(settingsFor(state()).previous).toBeNull();
-  });
-  test('済んだ再設定は並べない', () => {
-    const services = [{ id: 'slack', name: 'Slack', status: 'done' }, { id: 'gcal', name: 'Google Calendar', status: 'todo' }] as const;
-    expect(settingsFor(state({ services: [...services] })).services.map(service => service.id)).toEqual(['gcal']);
   });
 });
 

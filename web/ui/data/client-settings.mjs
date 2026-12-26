@@ -12,7 +12,7 @@ import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountDataLocation } from '../../generated/react.mjs';
 import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
-import { plansLink } from '../../plus-billing.mjs';
+import { billingContracts, managementLink, plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
@@ -178,7 +178,7 @@ export function createClientSettings(dependencies) {
     }
     // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
     // この PC を組織へ共有した・外した（core/server.mjs の pcWorkspaces）。入力欄のホストの一覧を読み直す（web/workspace-host-gate.mjs）
-    if (ev.type === 'workspaceHostsChanged') { window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
+    if (ev.type === 'workspaceHostsChanged') { void dataLocation?.refreshPeers(); window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
     if (ev.type === 'plusStatus') {
       sessionTodo.onEvent(ev);
       plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();
@@ -290,18 +290,26 @@ export function createClientSettings(dependencies) {
     if (!plusBrowser) {
       dataLocation = mountDataLocation($('dataLocationHost'), {
         invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
+        peers: {
+          list: () => requestHost('workspaceHosts', {}),
+          connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
+        },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
         report: error => notify(error.message),
-        connectService: id => settingsConnection.openSettings('services', [id]),
         openLink(link) {
           if (link === 'privacy') return openExternalLink(t('rowsPrivacy.url'));
           const status = plusSettings.status;
+          if (link === 'billing') {
+            const due = billingContracts(status?.account?.billing).find(contract => contract.state === 'past_due');
+            const manage = due && managementLink(status, due);
+            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('plus');
+          }
           const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
           if (url) return plusSettings.openBilling(url);
           settingsConnection.openSettings(link === 'support' ? 'plus' : 'workspace');
         },
       });
-      onCurrentWorkspace(dataLocation.refresh);
+      onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });
     }
     return { remoteSettings, plusSettings };
   }

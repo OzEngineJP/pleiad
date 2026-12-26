@@ -36,7 +36,7 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
     case 'plan-ended': {
       const days = account.readableUntil ? daysUntil(account.readableUntil) : 0;
       return {
-        text: t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }),
+        text: account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
         note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
         buttons: <>
           {button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
