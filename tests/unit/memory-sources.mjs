@@ -8,6 +8,7 @@ import { createMemoryService } from '../../core/memory/service.mjs';
 import { fingerprintOf } from '../../core/memory/store.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { LEARNER_ID } from '../../core/memory/learn.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-sources';
 export const title = '記憶の出どころの検査と memory.* の操作: 人の発言だけが根拠・墓石・注入らしい文・主体と層・危険度';
@@ -104,13 +105,13 @@ export default async function (t) {
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-sources-'));
   try {
     const events = [];
-    const svc = createMemoryService({ dataDir: data, channels, emit: (e) => events.push(e) });
+    const svc = createMemoryService({ dataDir: data, places: await memoryPlaces([BOT, OTHER]), channels, emit: (e) => events.push(e) });
     await svc.start();
     const botAuthor = { kind: 'bot', botId: BOT };
     const ctx = { sessions, sessionId: 's1' };
     const w1 = await svc.write({ layer: BOT, text: 'デプロイは金曜に出さない', sources: [post('p_human01', Q_FRI)] }, botAuthor, ctx);
     t.ok('bot が人の投稿を根拠に書ける（by・via・出どころ・memoryChanged）', w1.by.botId === BOT && w1.sources[0].postId === 'p_human01' && events.at(-1).type === 'memoryChanged' && events.at(-1).layer === BOT && events.at(-1).rev === 1);
-    t.ok('根拠の無い AI の書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman' && svc.rev() === 1);
+    t.ok('根拠の無い AI の書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman' && svc.store.rev(BOT) === 1);
     t.ok('bot の投稿だけを根拠にした書き込みは MEMORY_SOURCE', await code(() => svc.write({ layer: BOT, text: '何か覚える', sources: [post('p_bot0001', Q_BOT)] }, botAuthor, ctx)) === 'MEMORY_SOURCE:noHuman');
     t.ok('会話の発言（sessions.read の uuid）を根拠に書ける', (await svc.write({ layer: BOT, text: 'テストを先に書く', sources: [message('u1', Q_TEST)] }, botAuthor, ctx)).layer === BOT);
     t.ok('会話の読み出しを渡さないと message の出どころは引けない', await code(() => svc.write({ layer: BOT, text: 'あいうえお', sources: [message('u1', Q_TEST)] }, botAuthor, {})) === 'MEMORY_SOURCE:notFound');
@@ -138,7 +139,7 @@ export default async function (t) {
   // ---- 操作（registry.invoke）: 主体・層・危険度
   const data2 = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-ops-'));
   try {
-    const svc = createMemoryService({ dataDir: data2, channels });
+    const svc = createMemoryService({ dataDir: data2, places: await memoryPlaces([BOT, OTHER]), channels });
     await svc.start();
     const botOf = async (sessionId) => (sessionId === 'sb' ? { botId: BOT, kind: 'thread' } : sessionId === 'sf' ? { botId: OTHER, kind: 'dm' } : null);
     const modes = { sb: { scope: 'workspace', autonomy: 'ask' }, sro: { scope: 'readonly', autonomy: 'ask' }, sfull: { scope: 'full', autonomy: 'never' } };
@@ -208,7 +209,7 @@ export default async function (t) {
     t.ok('承認の口があれば承認カード（変更の文に記憶の本文が入る）で待ち、まだ消えない', ask.pending === true && asked.length === 1 && asked[0].change.note.includes('金曜') && svc.store.get(target.id) !== null);
     await asked[0].proceed();
     t.ok('承認されたら消え、墓石が残る（by: bot）', svc.store.get(target.id) === null && svc.store.isTombstoned(fingerprintOf('金曜のデプロイは禁止 https://example.com/rule')));
-    const log = svc.store.recordsSince(0).filter((r) => r.op === 'forget').at(-1);
+    const log = svc.store.recordsSince(0, BOT).filter((r) => r.op === 'forget').at(-1);
     t.ok('log.jsonl の by に、消したのが AI（bot）だと残る', log.by.kind === 'bot' && log.by.botId === BOT);
     const humanForget = await call('human', 'memory.forget', { id: (await svc.list({ layer: BOT }))[0].id });
     t.ok('人の forget は承認なしで通る', humanForget.ok === true);
@@ -248,7 +249,7 @@ export default async function (t) {
 
   const data3 = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-s1-'));
   try {
-    const svc = createMemoryService({ dataDir: data3, channels });
+    const svc = createMemoryService({ dataDir: data3, places: await memoryPlaces([BOT, OTHER]), channels });
     await svc.start();
     const owl = { kind: 'bot', botId: BOT };
     const fox = { kind: 'bot', botId: OTHER };
@@ -280,7 +281,7 @@ export default async function (t) {
     const line = (await svc.write({ layer: OTHER, text: 'Slack は朝にまとめて見る' }, HUMAN)).id;
     const viaBot = await svc.edit({ id: line, text: 'Slack は夜に見る', sources: g }, fox, { ...ctx, sessionId: 'sfox2' });
     t.ok('S-1(e): 人の行を AI が書き換えると、by は書き換えた AI・origBy は元の人（log.jsonl の記録にも両方残る）', viaBot.by.botId === OTHER && viaBot.origBy.kind === 'human'
-      && (() => { const r = svc.store.recordsSince(0).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
+      && (() => { const r = svc.store.recordsSince(0, BOT).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
     const manySourceEntry = await svc.write({ layer: BOT, text: '出どころを多く持つ記憶', sources: g }, owl, ctx);
     const extraOldSources = Array.from({ length: 11 }, (_, i) => ({ ...manySourceEntry.sources[0], quote: `${manySourceEntry.sources[0].quote}（${i + 1}）` })); // 同じ引用は store.edit が重ねないので、引用を変えて 12 件にする
     await svc.store.edit({ id: manySourceEntry.id, sources: extraOldSources, by: owl });
@@ -293,7 +294,7 @@ export default async function (t) {
     svc.stop();
 
     // ---- 事実と置き場所（use = fact）だけは、AI 自身の発言（自分の投稿）を出どころに書ける。ふるまいの決まりは承認なしで毎回渡るので、人の発言が要る
-    const svcF = createMemoryService({ dataDir: path.join(data, 'fact'), channels });
+    const svcF = createMemoryService({ dataDir: path.join(data, 'fact'), places: await memoryPlaces([BOT, OTHER]), channels });
     await svcF.start();
     const ownPost = [post('p_bot0001', Q_BOT)];
     const factText = 'ローンチ動画はスレッド A で作った。置き場所は共有ドライブの Pleiad フォルダー';
@@ -345,7 +346,7 @@ export default async function (t) {
     svcF.stop();
 
     // ops: 人が書いた行の本文を AI が書き換えるのは承認（guarded）
-    const svc2 = createMemoryService({ dataDir: path.join(data3, 'ops'), channels });
+    const svc2 = createMemoryService({ dataDir: path.join(data3, 'ops'), places: await memoryPlaces([BOT, OTHER]), channels });
     await svc2.start();
     const human = (await svc2.write({ layer: BOT, text: '返事は短くしてほしい' }, HUMAN)).id;
     const botLine = (await svc2.write({ layer: BOT, text: 'bot が書いたメモ その 1', sources: g }, owl, ctx)).id;

@@ -14,12 +14,55 @@ import { isDeepStrictEqual } from 'node:util';
 import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
-import { derivedId, fingerprintOf, parseLayer } from '../../memory/store.mjs';
+import { isAuthor, isId } from '../../channels/types.mjs';
+import { fingerprintOf, isHostMark, oneLine, tagsOf } from '../../memory/store.mjs';
 
 const HUMAN = Object.freeze({ kind: 'human' });
 const timeOf = (value) => (Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value))) : 0);
 const missing = (error) => { if (error.code !== 'ENOENT') throw error; return null; };
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** 本文だけから決める id（メタの無い手書きの行用。同じ本文は同じ id なので、読むたびに変わらない） */
+const derivedId = (layer, text) => `m_h${crypto.createHash('sha256').update(`${layer}\n${text}`).digest('hex').slice(0, 12)}`;
+
+/** メタの JSON のうち、意味の分かっているキー。ほかは extraMeta に入れて残す */
+const META_KEYS = new Set(['id', 'at', 'up', 'by', 'ob', 'why', 'src', 'k', 'w', 'st', 'tier', 'ws', 'use', 'org', 'exp', 'ref', 'scn', 'h']);
+
+/** 1 層の markdown を読む。メタの無い・壊れた行は hadMeta: false（出どころ不明の人の記憶） */
+function parseLayer(markdown, layer) {
+  const entries = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    const m = /^[-*]\s+(.*\S)\s*$/.exec(line);
+    if (!m) continue;
+    let body = m[1];
+    let meta = null;
+    const open = body.lastIndexOf('<!--');
+    if (open >= 0 && /-->$/.test(body)) {
+      const inner = /^<!--\s*([\s\S]*?)\s*-->$/.exec(body.slice(open))?.[1] ?? '';
+      try { const parsed = JSON.parse(inner); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed; } catch { /* 壊れたメタは本文だけ残す */ }
+      body = body.slice(0, open);
+    }
+    const text = oneLine(body);
+    if (!text) continue;
+    const id = isId(meta?.id, 'memory') ? meta.id : derivedId(layer, text);
+    const extra = meta ? Object.fromEntries(Object.entries(meta).filter(([key]) => !META_KEYS.has(key))) : {};
+    entries.push({
+      id, layer, text,
+      ...(typeof meta?.why === 'string' && meta.why ? { why: meta.why } : {}),
+      sources: Array.isArray(meta?.src) ? meta.src.filter((s) => s && typeof s === 'object') : [],
+      at: Number.isFinite(meta?.at) ? meta.at : 0,
+      updatedAt: Number.isFinite(meta?.up) ? meta.up : Number.isFinite(meta?.at) ? meta.at : 0,
+      by: isAuthor(meta?.by) ? meta.by : { kind: 'human' },
+      ...(isAuthor(meta?.ob) ? { origBy: meta.ob } : {}),
+      ...(isHostMark(meta?.h) ? { hostId: meta.h } : {}),
+      ...tagsOf({ kind: meta?.k, weight: meta?.w, status: meta?.st, tier: meta?.tier, workspace: meta?.ws,
+        use: meta?.use, org: meta?.org, expires: meta?.exp, ref: meta?.ref, scene: meta?.scn }),
+      ...(Object.keys(extra).length ? { extraMeta: extra } : {}),
+      hadMeta: Boolean(meta),
+    });
+  }
+  return entries;
+}
 
 /** 前の形の 1 件 → 正本の中身。覚えたホストの印が無くても、AI・bot が書いた物と作業場所の付いた物は、このホストの物 */
 function dataOf(layer, entry, { hostId, ownHosts }) {

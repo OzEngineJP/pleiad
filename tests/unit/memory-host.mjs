@@ -1,4 +1,4 @@
-// 覚えたホストの印（markdown のメタの h）: AI・bot が書いた記憶にだけ付く・1 台だけの人に渡る文は変わらない（hostId がリモートの入切で変わっても）・
+// 覚えたホストの印（正本の h）: AI・bot が書いた記憶にだけ付く・1 台だけの人に渡る文は変わらない（hostId がリモートの入切で変わっても）・
 // 別のホストの分は見出しの下にまとめる・別のホストの作業場所は同じ場所とみなさない・学び直しで環境の事実を混ぜない（好み・決まりはまとめる）。
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { hostBound } from '../../core/memory/tail.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { clock } from '../../core/routines/clock.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-host';
 export const title = '覚えたホストの印: 1 台だけなら渡る文は変わらない・別のホストの分は見出しの下・作業場所と学び直しで混ぜない';
@@ -39,7 +40,7 @@ export default async function (t) {
     const botCtx = { sessions: { read: async () => null, get: async () => null }, botOfSession: async () => ({ botId: BOT }), sessionId: 'sbot', sessionCwd: repo };
 
     const open = async (dir, options = {}) => {
-      const svc = createMemoryService({ dataDir: dir, channels, ...options });
+      const svc = createMemoryService({ dataDir: dir, channels, places: await memoryPlaces([BOT]), ...options });
       await svc.start();
       stack.push(() => svc.stop());
       return svc;
@@ -51,24 +52,24 @@ export default async function (t) {
     // ---- 1 台だけ: 書く・渡る文
     let current = MINE;
     const dir = path.join(root, 'one');
-    const one = await open(dir, { hostId: () => current });
+    const places = await memoryPlaces([BOT]);
+    const one = await open(dir, { places, hostId: () => current });
     const human = await one.write({ layer: BOT, text: '返事は短く書く', tier: 'always' }, HUMAN, {});
     const botLine = await one.write({ layer: BOT, text: 'ビルドの前に型の検査を流す', tier: 'always', sources: grounds }, BOT_AUTHOR, botCtx);
     const local = await one.write({ layer: BOT, text: 'この作業場所は pnpm を使う', tier: 'workspace', sources: grounds }, BOT_AUTHOR, botCtx);
     t.ok('AI・bot が書いた記憶に覚えたホストが付き、人が書いた記憶には付かない', botLine.hostId === MINE && local.hostId === MINE && !('hostId' in human), JSON.stringify([botLine.hostId, human.hostId]));
     t.ok('人が直しても元の印が残る', (await one.edit({ id: botLine.id, text: 'ビルドの前に型の検査と lint を流す' }, HUMAN, {})).hostId === MINE);
-    const md = await fs.readFile(path.join(dir, 'memory', 'bots', `${BOT}.md`), 'utf8');
-    t.ok('markdown には h で持つ（人の行には無い）', md.split('\n').filter((l) => l.includes(`"h":"${MINE}"`)).length === 2 && !md.split('\n').find((l) => l.includes('返事は短く')).includes('"h":'));
+    t.ok('正本には h で持つ（人の行には無い）', places.all('memory').filter(({ data }) => data.h === MINE).length === 2 && !('h' in places.of(null).get('memory', human.id).data));
     const before = { start: await start(one), delta: await since(one, 0), fit: await one.coreFit({ layer: BOT, workspace: repo }) };
     one.stop();
     // 印を知らない（hostId を渡さない）service は、印を付ける前と同じ出し方。今の文と 1 文字も違わないことを比べる
-    const blind = await open(dir);
+    const blind = await open(dir, { places });
     const plain = { start: await start(blind), delta: await since(blind, 0), fit: await blind.coreFit({ layer: BOT, workspace: repo }) };
     blind.stop();
     t.ok('1 台だけなら、会話の始まりと差分の文・件数は印が無いときと 1 文字も変わらない', JSON.stringify(before) === JSON.stringify(plain), JSON.stringify({ before, plain }));
     t.ok('（比べた文に記憶が入っている）', before.start.includes('pnpm') && before.delta.includes('返事は短く'));
     current = NEXT;   // リモートを有効にした・アカウントを切り替えた
-    const changed = await open(dir, { hostId: () => current });
+    const changed = await open(dir, { places, hostId: () => current });
     t.ok('hostId が変わっても、前にこのホストで覚えた記憶は別のホストにしない', await start(changed) === before.start
       && (await changed.list({ layer: BOT })).every((e) => !e.otherHost));
     changed.stop();
@@ -85,7 +86,7 @@ export default async function (t) {
     t.ok('別のホストの分は、ホスト名の見出しの下にまとめる（このホストの分が先）', snapshot.includes(heading)
       && snapshot.indexOf('PATH にある') < snapshot.indexOf(heading) && snapshot.indexOf(heading) < snapshot.indexOf('C:\\tools'), snapshot);
     t.ok('別のホストの「この作業場所で」は、同じ場所でも渡さない', !snapshot.includes('別の PC のこの作業場所の決まり'));
-    const rev = two.rev();
+    const rev = two.store.rev(BOT);
     await add('別の PC で増えた記憶');
     await add('このホストで増えた記憶', { hostId: MINE });
     const delta = await since(two, rev);
@@ -96,7 +97,7 @@ export default async function (t) {
     const shownRows = many.split('\n').filter((l) => l.startsWith('- 追加:')).length;
     t.ok('「ほか n 件」は、見出しの行を数えず、出せなかった記憶の数', many.includes(`ほか ${27 - shownRows} 件`), `${shownRows}\n${many}`);
     await add('zebra-tool は /opt/zebra にある', { tier: 'standard' });
-    const found = await since(two, two.rev(), { text: 'zebra-tool の場所は' });
+    const found = await since(two, two.store.rev(BOT), { text: 'zebra-tool の場所は' });
     t.ok('発言に関係する記憶も、別のホストの分は見出しの下', found.indexOf(heading) >= 0 && found.indexOf(heading) < found.indexOf('/opt/zebra'), found);
     names[OTHER] = undefined;
     t.ok('名前が分からないホストは「別のホスト（hostId の頭 4 字）」', (await start(two)).includes('別のホスト（bbbb）で覚えたこと')

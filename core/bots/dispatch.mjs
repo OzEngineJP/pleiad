@@ -2049,7 +2049,7 @@ ${text}`;
     const tail = rec.tail;
     updateSidecar(rec.sessionId, (sb) => ({
       ...sb,
-      ...(tail ? { memRev: tail.memRev, delivered: rec.compactedDuring ? [] : tail.delivered, snapshotDue: rec.compactedDuring ? true : tail.snapshotDue } : {}),
+      ...(tail ? { memRev: tail.memRev, memPlace: tail.memPlace, delivered: rec.compactedDuring ? [] : tail.delivered, snapshotDue: rec.compactedDuring ? true : tail.snapshotDue } : {}),
       ...(rec.cursor ? { postCursor: rec.cursor } : {}),
       ...(rec.changesAt ? { changesAt: rec.changesAt } : {}),
       ...(rec.personaKey ? { personaKey: rec.personaKey } : {}),
