@@ -39,7 +39,7 @@ export default async function (t) {
 
     // ---- 追加
     const a = await store.add({ layer: OTHER, text: 'PR は小さく、テストを先に書く', why: '何度も言われた', sources: [{ kind: 'message', sessionId: 's1', messageId: 'u1', quote: 'PR は小さく', at: 5 }], by: HUMAN });
-    const b = await store.add({ layer: BOT, text: 'acme-web の本番は金曜に出さない', by: BOT_AUTHOR, via: 's9' });
+    const b = await store.add({ layer: BOT, text: 'acme-web の本番は金曜に出さない', by: BOT_AUTHOR, via: 's9', hostId: 'a'.repeat(26) });
     t.ok('層ごとに分かれ、足した順に並ぶ', textsOf(store, OTHER).join() === a.entry.text && textsOf(store, BOT).join() === b.entry.text);
     t.ok('履歴に op・by・本文・指紋・書いた会話が残る', (() => {
       const [one] = store.recordsSince(0, OTHER), [two] = store.recordsSince(0, BOT);
@@ -67,6 +67,9 @@ export default async function (t) {
     const back = await store.unforget({ id: b.entry.id, by: HUMAN });
     t.ok('unforget は中身ごと戻し、墓石を外す', back.entry.text === held.text && back.entry.why === held.why && !store.isTombstoned(fp) && store.entries(BOT).length === 1);
     t.ok('戻したものを重ねて戻せない', await store.unforget({ id: b.entry.id, by: HUMAN }) === null);
+    const history = places.all('memory_log').filter(({ data }) => data.id === b.entry.id);
+    t.ok('追加・編集・忘れる・戻すの履歴は覚えたホストの印を引き継ぐ', history.length === 4
+      && history.every(({ data }) => data.h === b.entry.hostId) && !('h' in store.recordsSince(0, OTHER)[0]));
 
     // ---- 同時・開き直し
     const mark = store.rev(OTHER);
@@ -151,6 +154,7 @@ export default async function (t) {
     store.markUsed([id, 'm_nothing0001'], base);
     t.ok('使った時刻は、書き終える前から読める。無い id は数えない', store.usedAt().get(id) === base && !store.usedAt().has('m_nothing0001'));
     await until(() => usedInPlace() === base);
+    t.ok('使った時刻にも覚えたホストの印が付く', places.of(null).get('memory_use', id).data.h === b.entry.hostId);
     store.markUsed([id], base + 60_000);
     t.ok('同じ日の 2 回目は書かない', store.usedAt().get(id) === base);
     store.markUsed([id], base + DAY);
