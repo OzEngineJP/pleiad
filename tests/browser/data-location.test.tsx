@@ -75,6 +75,21 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
   };
 }
 
+test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {
+  const { snapshot, setAccount } = await fromHost(state({ current: { kind: 'plus' } }));
+  const end = '2026-11-30', until = '2026-12-30';
+  await setAccount({ ...paid, account: { status: 'plus', billing: { state: 'past_due' } } });
+  expect(snapshot().account).toMatchObject({ plan: 'active', paymentFailed: true, readableUntil: null });
+  await setAccount({ ...paid, account: { status: 'plus', billing: { state: 'canceling', endsAt: end } } });
+  expect(snapshot().account).toMatchObject({ plan: 'active', endsAt: end, paymentFailed: false });
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'read_only', endedAt: end, readOnlyUntil: until } } });
+  expect(snapshot().account).toMatchObject({ plan: 'grace', endsAt: end, readableUntil: until });
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'ended' } } });
+  expect(snapshot().account).toMatchObject({ plan: 'ended', readableUntil: null });
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'never_used' } } });
+  expect(snapshot().account.plan).toBe('none');
+});
+
 test.each([
   ['この PC', 'this-pc', [], '移行する', 'move'],
   ['2 台目', 'this-pc', [plusData], '追加する', 'add'],

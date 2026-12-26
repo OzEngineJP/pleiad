@@ -10,7 +10,8 @@ type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed'
 };
 type Status = {
   uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
-  account?: { status?: string; billing?: { state?: string; endsAt?: string } };
+  account?: { status?: string; billing?: { state?: string; endsAt?: string };
+    personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
 type Inputs = {
   invoke(op: string, args?: object): Promise<PlaceState>;
@@ -31,14 +32,17 @@ type Inputs = {
 function accountOf(status: Status | null, waiting: boolean, team: string): Account {
   const account = status?.account;
   const billing = account?.billing;
+  const access = account?.personalAccess;
+  const grace = access?.mode === 'read_only';
+  const ended = access?.mode === 'blocked' && access.reason !== 'never_used';
   const expired = status?.error?.code === 'relogin';
   return {
     login: expired ? 'expired' : !status?.signedIn ? 'none' : account?.status === 'disabled' ? 'stopped' : 'in',
     loggingIn: waiting,
-    plan: account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
-    paymentFailed: billing?.state === 'past_due',
-    endsAt: billing?.state === 'canceling' ? billing.endsAt ?? null : null,
-    readableUntil: null, team,
+    plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
+    paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
+    endsAt: grace || ended ? access?.endedAt ?? billing?.endsAt ?? null : billing?.state === 'canceling' ? billing.endsAt ?? null : null,
+    readableUntil: grace ? access.readOnlyUntil ?? null : null, team,
   };
 }
 
