@@ -123,7 +123,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher, log = () => {
   // 別の鍵での接続は止めない。claimedAt が残るので次のログインで再試行できる。
   async function tryFinishRelease() {
     try { await finishRelease(); }
-    catch { log('remote: 旧鍵の端末と共有の同意の片付けを次回に持ち越します'); }
+    catch { log('remote: 旧鍵の端末と共有の同意の片付けを次回に持ち越します'); }   // i18n-ignore: ログは訳さない
   }
 
   return {
