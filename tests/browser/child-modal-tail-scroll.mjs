@@ -14,26 +14,44 @@ try {
   console.log(`fake server pid=${rig.server.child.pid} port=${rig.server.port}`);
   const loadCalls = [];
   const loadReplies = new Map();
-  rig.cdp.on('Network.webSocketFrameSent', ({ response }) => {
-    try {
-      const m = JSON.parse(String(response?.payloadData ?? ''));
+  // holdOlder の間は、手前の読み足しの返事を画面へ届けずに止める。止めないと、基準の行を採る時点が描き足しの前か後かが
+  // 返事の速さで変わり、後で採った回は何も比べない
+  let holdOlder = false;
+  const held = [];
+  await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
+    const serverSocket = browserSocket.connectToServer();
+    const olderIds = new Set();
+    browserSocket.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
       if (m.command === 'loadSession') {
         loadCalls.push({ id: String(m.id), args: m.args ?? {}, bulk: m.bulk === true });
+        if (m.args?.older) olderIds.add(String(m.id));
       }
-    } catch { /* non-JSON */ }
-  });
-  rig.cdp.on('Network.webSocketFrameReceived', ({ response }) => {
-    const text = String(response?.payloadData ?? '');
-    if (!text.includes('"response"')) return;
-    try {
+      serverSocket.send(raw);
+    });
+    serverSocket.onMessage((raw) => {
+      const text = String(raw);
       const m = JSON.parse(text);
-      if (m.kind === 'response' && m.id != null && m.result && 'messages' in m.result) {
+      if (m.kind === 'response' && m.id != null && m.result?.messages) {
         loadReplies.set(String(m.id), {
-          base: m.result.base, total: m.result.total, len: m.result.messages?.length ?? 0, bytes: Buffer.byteLength(text),
+          base: m.result.base, total: m.result.total, len: m.result.messages.length, bytes: Buffer.byteLength(text),
         });
       }
-    } catch { /* non-JSON */ }
+      if (holdOlder && m.kind === 'response' && olderIds.has(String(m.id))) held.push(() => browserSocket.send(raw));
+      else browserSocket.send(raw);
+    });
   });
+  // ResizeObserver の知らせまで含めて、描画が済むのを待つ。scrollTop が数コマ変わらないことも見る
+  const settleFrames = () => page.evaluate(() => new Promise((resolve) => {
+    const b = document.getElementById('workBody');
+    let last = b.scrollTop, calm = 0;
+    const tick = () => {
+      calm = b.scrollTop === last ? calm + 1 : 0;
+      last = b.scrollTop;
+      if (calm >= 3) resolve(); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
 
   const parent = await makeRoot(rig, 'echo:Tail親');
   await openPage(rig);
@@ -85,19 +103,37 @@ try {
   // 手前は人が上へ巻いたときだけ読む（web/pull-up.mjs）。プログラムで scrollTop を変えるのでなく、ホイールで先頭まで巻く
   const bodyBox = await page.locator('#workBody').boundingBox();
   await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
+  // 巻ける量が「末尾と見なす」幅（40px）より短い窓から始める。一番上まで巻いても末尾扱いになり、
+  // 読み足した後に末尾へ戻していた（読んでいる行が、巻ける量だけ上へ飛ぶ）。フォントで行の高さが違っても同じ形になるように、窓の高さで合わせる
+  const range = await page.evaluate(() => {
+    const b = document.getElementById('workBody');
+    b.style.boxSizing = 'border-box';
+    b.style.flex = 'none';
+    b.style.height = `${b.offsetHeight + b.scrollHeight - b.clientHeight - 20}px`;
+    b.scrollTop = b.scrollHeight;
+    return b.scrollHeight - b.clientHeight;
+  });
+  assert.ok(range > 0 && range < 40, `the first older load starts from a barely scrollable window (${range})`);
+  holdOlder = true;
   let olderLoads = 0;
   for (let i = 0; i < firstReply.base; i++) {
-    const prevCount = loadCalls.filter(c => c.args.sessionId === childA.childId && c.args.older).length;
     const rowsBefore = await page.evaluate(() => document.querySelectorAll('#workBody .thread > .mw[data-key]').length);
     await page.mouse.wheel(0, -100_000);
     const trigger = await waitUntil(async () => {
-      const nowCalls = loadCalls.filter(c => c.args.sessionId === childA.childId && c.args.older);
-      if (nowCalls.length > prevCount) return nowCalls.length;
+      if (held.length) return 'held';
       if (await page.evaluate(() => document.getElementById('workBody').textContent.includes('長子A 0:'))) return 'all-loaded';
       return false;
     }, `older page #${i}`, 10_000, 20);
     if (trigger === 'all-loaded') break;
-    // 現在の先頭付近の実寸確定が終わった後の基準行を採ってから、paintOlder 前後での飛びを測る
+    // 返事を止めたまま、巻き終わって読み込み中の表示が出た画面で基準の行を採る。
+    // ホイールの巻きが表示の差し込みより後に効くと scrollTop が 0 になり、読み足した分が表示より低ければ
+    // 上に場所が無いので位置は保てない。いつも「表示のすぐ下を読んでいる」位置から測る
+    await settleFrames();
+    await page.evaluate(() => {
+      const b = document.getElementById('workBody');
+      b.scrollTop = Math.max(b.scrollTop, b.querySelector('.older-load').offsetHeight);
+    });
+    await settleFrames();
     const anchor = await waitUntil(() => page.evaluate(() => {
       const b = document.getElementById('workBody');
       const line = b.getBoundingClientRect().top + 80;
@@ -106,8 +142,10 @@ try {
       return target ? { key: target.dataset.key, top: target.getBoundingClientRect().top } : null;
     }), `reading anchor settled #${i}`, 5_000, 10);
     olderLoads++;
-    await waitUntil((n = rowsBefore) => page.evaluate((count) => document.querySelectorAll('#workBody .thread > .mw[data-key]').length > count, n),
+    for (const release of held.splice(0)) release();
+    await waitUntil(() => page.evaluate((count) => document.querySelectorAll('#workBody .thread > .mw[data-key]').length > count, rowsBefore),
       `older rows painted #${i}`, 10_000, 30);
+    await settleFrames();
     const after = await page.evaluate((key) => {
       const b = document.getElementById('workBody');
       const r = b.querySelector(`.thread > .mw[data-key="${key}"]`);
@@ -123,6 +161,7 @@ try {
     assert.ok(after.scrollTop > 0, `scrollTop shifted down to hold reading position (${after.scrollTop})`);
     if (after.hasOld0) break;
   }
+  holdOlder = false;
   assert.ok(olderLoads >= 2, `lazy-loaded multiple older pages (${olderLoads})`);
   assert.ok(await page.evaluate(() => document.getElementById('workBody').textContent.includes('長子A 0:')), 'reached earliest message after scrolling up');
   console.log(`PASS 2: lazy-loaded ${olderLoads} older pages up to base=0 with preserved scroll position`);

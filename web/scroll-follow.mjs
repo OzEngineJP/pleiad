@@ -99,5 +99,9 @@ export function createScrollFollow(log, { canFollow = () => true, atBottom = () 
 
   function stop() { following?.run.abort(); settling?.abort(); }
 
-  return { followBottom, scrollToEnd, stop, rememberHeight() { lastHeight = log.scrollHeight; lastClient = log.clientHeight; } };
+  // 呼ぶ側が自分で位置を決めて中身を足したとき、次の高さの変化の知らせで末尾へ送らないようにする。
+  // atEnd が false（読んでいる行を保った）なら、末尾の 40px 以内でも合わせ直さない
+  function rememberHeight(atEnd = true) { lastHeight = atEnd ? log.scrollHeight : 0; lastClient = log.clientHeight; }
+
+  return { followBottom, scrollToEnd, stop, rememberHeight };
 }
