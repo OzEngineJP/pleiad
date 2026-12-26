@@ -374,6 +374,9 @@ export function createClientSettings(dependencies) {
     }
     plusHost.subscribeStatus(check);
     check(plusHost.status);
+    void plusHost.personalHosts({ account, tenant }).then(info => {
+      if (info && plusHost.status.state === 'idle') check(info);
+    }).catch(() => { /* 一覧を確認できないときは PC の案内を出さない */ });
   }
 
   function startDesktopSources() {
