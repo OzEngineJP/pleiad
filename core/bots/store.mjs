@@ -177,6 +177,13 @@ async function readRows(file, key, readText) {
   return data;
 }
 
+/** 正本へ移す bot（組み込みを除く）。どのワークスペースの物か読めなければ止める（組織の bot を個人の物として移さない） */
+export async function readMovableBots(dataDir, options) {
+  const bots = (await readOldBots(dataDir, options)).filter((bot) => !bot.plain);
+  if (bots.some((bot) => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
+  return bots;
+}
+
 /**
  * 前の形のファイル（bots.json と、workspaceId の控え bots.workspaces.json）の bot。無ければ []。
  * learning は、記憶の自動整理の設定を持たない行へ入れる値（bot ごとの設定になる前の、全体の設定）

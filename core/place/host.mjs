@@ -11,6 +11,7 @@ import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { LIMITS } from '../../relay/rows/contract.mjs';
 import { relayHost } from '../../web/remote-parts.mjs';
 import { createRowsClient } from '../../web/rows/client.mjs';
+import { personalPlan } from '../../web/plus-profile.mjs';
 import { tenantKind, tenantWorkspace } from '../../web/workspace-key.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants } from '../plus/workspace-pages.mjs';
 import { openWorkspaceStore } from '../workspace-data/index.mjs';
@@ -26,15 +27,6 @@ const COUNT_MS = 10_000;
 /** 組織の一覧を読めなかった後、読み直すまで。一覧が分からない間は、新しく入った組織の物を開けない */
 const TEAMS_RETRY_MS = 30_000;
 const NO_ROWS = Object.freeze({ sessions: 0, cloud: 0, otherHosts: 0 });
-
-/** アカウントの個人の契約（web/ui/data-location/source.ts の accountOf と同じ見分け） */
-function planOf(account) {
-  if (!account) return 'unknown';
-  const { personalAccess: access, billing, status } = account;
-  if (access?.mode === 'read_only') return 'grace';
-  if (access?.mode === 'blocked' && access.reason !== 'never_used') return 'ended';
-  return status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none';
-}
 
 /** この PC にある、全部の組のページのフォルダー */
 const pagesDirOf = (dataDir, hold) => (hold === PC ? dataDir : path.join(dataDir, `place-${hold.slice('pc:'.length)}`));
@@ -96,7 +88,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     const owner = session.owner();
     if (!owner) return null;
     const { account } = session.snapshot();
-    return { uid: owner.uid, plan: !owner.expired && account?.uid === owner.uid ? planOf(account) : 'unknown' };
+    return { uid: owner.uid, plan: !owner.expired && account?.uid === owner.uid ? personalPlan(account) : 'unknown' };
   }
 
   /** uid の人の物としてだけ送る。途中で別の人に替わったら、送らずに投げる */

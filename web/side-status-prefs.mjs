@@ -1,13 +1,14 @@
 // 脇の状態の絞り込み・状態の見出しの畳みを、ワークスペースごとに localStorage へ入れる部品。
 // 既存の pleiad-side の最上段（filter.status・collapsed）は個人のワークスペースの値として読み、古い版も同じ場所を読めるように残す。
-// 組織の分は workspaces.<tenantId> に入れる。状態名をキーにするものだけを分け、場所・エージェント・ホストの絞り込みは今までどおり端末ごと。
+// 状態名とフォルダーの名前は持ち主ごと、組織の分は workspaces.<tenantId> に分ける。
+import { personStorage } from './person-storage.mjs';
 import { PERSONAL, recordWorkspace, storedWorkspace } from './workspace-key.mjs';
 
 export const SIDE_STORE_KEY = 'pleiad-side';
 const keyOf = (workspaceId) => recordWorkspace({ workspaceId });
 const cleanStatusList = (value) => Array.isArray(value) ? value.filter((x) => typeof x === 'string') : [];
 
-export function readSidePrefs(storage = globalThis.localStorage) {
+export function readSidePrefs(storage = personStorage()) {
   try {
     const value = JSON.parse(storage?.getItem(SIDE_STORE_KEY) ?? '{}');
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -58,7 +59,7 @@ export function onStatusPrefsChanged(listener) {
 const notify = (workspaceId) => { for (const listener of [...listeners]) listener(workspaceId); };
 
 /** 状態の改名・削除に合わせて、そのワークスペースの状態フィルタと畳みのキーを移す。to が空ならキーを消す */
-export function migrateStatusPrefs(from, to, workspaceId, storage = globalThis.localStorage) {
+export function migrateStatusPrefs(from, to, workspaceId, storage = personStorage()) {
   if (!from) return false;
   const raw = readSidePrefs(storage);
   const current = statusPrefsOf(raw, workspaceId);

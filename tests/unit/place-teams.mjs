@@ -489,6 +489,7 @@ async function checkLeft(t, { filled, hostIn, org }) {
 async function checkPeople(t, { filled, hostIn, org }) {
   const both = org(), host = await filled({ org: both });
   await host.data.catchUp();
+  t.ok('組織の保存先にも参加した時刻がある', host.data.chatJoinedAt(W) === T0);
   host.state.known = false;
   await host.data.refresh();
   t.ok('組織の一覧がまだ分からない間は、前に開いていた物のまま', host.target === 'plus:a' && host.seen('bot').length === 1);

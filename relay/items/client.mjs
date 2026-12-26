@@ -1,13 +1,13 @@
 // 中継側の正本の口（contract.mjs）を HTTP で呼び、向こうの置き場を Place に見せる。DOM にも Node にも触らない。
 // 資格を付けて送る send だけを受け取るので、ホスト・デスクトップの main・ブラウザー版が、行き先と資格を差し替えて同じ物を使う。
-import { ERRORS, ItemError } from './contract.mjs';
+import { ERRORS, ItemError, LIMITS } from './contract.mjs';
 
 const PATH = '/v1/items/';
 /** 変化の合図は、一覧の行と同じ線に載る */
 const EVENTS_PATH = '/v1/rows/events';
 const CALL_TIMEOUT_MS = 30_000;
-/** write は移行で大きくなるので、本文がこの速さ（字 / ミリ秒）で送れる分だけ期限を延ばす */
-const SLOW_UPLOAD = 100;
+/** write の本文（移行で大きくなる）と read の返事が、この速さ（字 / ミリ秒）で通る分だけ期限を延ばす */
+const SLOW_LINE = 100;
 /** 置き場は 25 秒ごとに空の行を送る。これだけ何も来なければ、線が切れたとみなしてつなぎ直す */
 const SILENT_MS = 60_000;
 const RETRY_MS = { min: 1000, max: 60_000 };
@@ -36,7 +36,8 @@ export function createItemsClient(send) {
   async function call(name, { workspaceId }, value) {
     const body = JSON.stringify(workspaceId === null ? value : { ...value, workspaceId });
     const limit = new AbortController();
-    const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS + Math.ceil(body.length / SLOW_UPLOAD));
+    const size = body.length + (name === 'read' ? LIMITS.readBytes : 0);
+    const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS + Math.ceil(size / SLOW_LINE));
     try {
       const response = await send(PATH + name, {
         method: 'POST', body, headers: { 'content-type': 'application/json' }, signal: limit.signal,

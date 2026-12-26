@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // 戻る・進む・履歴の記録。場所の列はブラウザーのハッシュの履歴（pushState/popstate）を使い、
 // 一覧に出す最近の場所だけこの端末の localStorage に覚える。
 // 画面の部品（‹ › と履歴の一覧）は web/ui/frame/NavHistory.tsx が、この記録の状態から描く
@@ -23,14 +24,14 @@ const stateWithIndex = (index, generation) => ({
 
 function readStored() {
   try {
-    const rows = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]');
+    const rows = JSON.parse(personStorage().getItem(STORE_KEY) ?? '[]');
     if (!Array.isArray(rows)) return [];
     return rows.filter(row => row && typeof row.hash === 'string' && readFrameRoute(row.hash)).slice(0, MAX_ENTRIES);
   } catch { return []; }
 }
 
 function writeStored(rows) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(rows.slice(0, MAX_ENTRIES))); } catch { /* 保存できなくても動く */ }
+  try { personStorage().setItem(STORE_KEY, JSON.stringify(rows.slice(0, MAX_ENTRIES))); } catch { /* 保存できなくても動く */ }
 }
 
 const dayStart = time => { const d = new Date(time); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };

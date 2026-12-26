@@ -189,6 +189,7 @@
       "sendKeys": "{{sendKeys}} to send",
       "failed": "Couldn't post: {{error}}",
       "noSharedHost": "No hosts are shared with this organization",
+      "reattach": "The destination changed. Remove “{{name}}” and attach it again.",
       "noStartHost": "No hosts can start a thread here"
     },
     "attach": {

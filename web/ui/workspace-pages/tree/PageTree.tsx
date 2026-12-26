@@ -204,7 +204,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
     setRenaming(null);
   }
   function copyLink(page: Page) {
-    void copyPageLink(page, onPlus ? switched.current : undefined).then(copied => {
+    void copyPageLink(page.id, onPlus ? switched.current : undefined).then(copied => {
       if (copied) notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }

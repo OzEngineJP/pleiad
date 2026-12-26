@@ -133,11 +133,11 @@ export default async function (t) {
       line.beforeWrite = () => reword(other, 'm1', '昼');
       let built = 0;
       await mirror.write((m) => { built++; return [m.change('memory', 'm1', { ...m.get('memory', 'm1').data, text: `${m.get('memory', 'm1').data.text}と夜` })]; });
-      t.ok('食い違ったら、続きを読んで作り直し、両方の変更が残る', built === 2 && texts(mirror) === '昼と夜');
+      t.ok('食い違ったら、続きを読んで作り直し、先に入った本文を戻さない', built === 2 && texts(mirror) === '昼');
       line.beforeWrite = () => remember(other, 'm2', '別の人');
       await Promise.all([remember(mirror, 'm3', '同時 1'), remember(mirror, 'm4', '同時 2')]);
       await until(() => mirror.get('memory', 'm2'));
-      t.ok('同時に足した記憶は、どれも消えず二重にもならない', texts(mirror) === '別の人、同時 1、同時 2、昼と夜' && logs(mirror) === 5, `${texts(mirror)} ${logs(mirror)}`);
+      t.ok('同時に足した記憶は、どれも消えず二重にもならない', texts(mirror) === '別の人、同時 1、同時 2、昼' && logs(mirror) === 5, `${texts(mirror)} ${logs(mirror)}`);
       const code = await codeOf(() => mirror.write((m) => [{ ...m.change('memory', 'm1', memory('古い')), base: 1 }]));
       t.ok('何度やり直しても食い違えば CONFLICT で断る', code === 'CONFLICT');
     }
@@ -169,9 +169,9 @@ export default async function (t) {
       const again = await newMirror(line.place, { disk: memoryDisk(disk.state) });
       t.ok('切れたまま起動し直しても、写しとためた分が見える', texts(again) === '一つ目を直した、二つ目を直した、切れている間' && again.get('todo', 't1').data.status === 'done');
       line.fail = null;
-      t.ok('つながると、ためた分が届く', await until(() => again.online) && texts(again) === '一つ目を直した、切れている間');
+      t.ok('つながると、ためた分が届く', await until(() => again.online) && texts(again) === 'ほかで直した、切れている間');
       await until(() => other.get('memory_use', 'm3'));
-      t.ok('ほかで消えた記憶は戻らず、その履歴も増えない', texts(other) === '一つ目を直した、切れている間' && logs(other) === 6 && other.get('todo', 't1').data.status === 'done', `${texts(other)} ${logs(other)}`);
+      t.ok('ほかで直した記憶も、ほかで消えた記憶も戻らず、消えた記憶の履歴は増えない', texts(other) === 'ほかで直した、切れている間' && logs(other) === 6 && other.get('todo', 't1').data.status === 'done', `${texts(other)} ${logs(other)}`);
       t.ok('送れた記憶の番号は、置き場の番号になる', again.get('memory', 'm3').rev === other.get('memory', 'm3').rev && again.get('memory', 'm3').rev > 0);
     }
 

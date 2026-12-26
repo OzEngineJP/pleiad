@@ -37,6 +37,8 @@ function copyWaiting(host) {
 
 export function createHostActivity() {
   const hosts = new Map();
+  // 切断中も直前の投稿予定だけは確認できる。ワークスペースを越えては残さない。
+  const postSchedules = new Map();
   const listeners = new Set();
   const ensure = hostId => {
     if (!hosts.has(hostId)) hosts.set(hostId, blank());
@@ -48,6 +50,7 @@ export function createHostActivity() {
   return {
     // 最初の running より先に会話開始・中断が届くことがある。書き込み先もホスト別にする。
     forHost: ensure,
+    postSchedules,
     /** running コマンド / イベントの写し。tasks・background・subagents もホストごとに残す（委譲パネルの材料） */
     setRunning(hostId, work) {
       const host = ensure(hostId);
@@ -89,8 +92,12 @@ export function createHostActivity() {
     },
     setSchedules(hostId, entries) {
       const host = ensure(hostId);
+      const posts = (entries ?? []).filter(entry => entry.kind === 'post');
+      const postsChanged = posts.length || postSchedules.has(hostId);
+      if (posts.length) postSchedules.set(hostId, { posts, offline: false });
+      else postSchedules.delete(hostId);
       const next = sidebarSchedules(entries ?? []);
-      if (next.size === host.schedules.size && [...next].every(([id, v]) => {
+      if (!postsChanged && next.size === host.schedules.size && [...next].every(([id, v]) => {
         const old = host.schedules.get(id);
         return old?.next === v.next && old?.missed === v.missed;
       })) return false;
@@ -114,10 +121,13 @@ export function createHostActivity() {
     /** 口が切れた・ワークスペースが替わったホストの分を捨てる */
     drop(hostId) {
       if (!hosts.delete(hostId)) return false;
+      const plans = postSchedules.get(hostId);
+      if (plans) plans.offline = true;
       changed(hostId, 'drop');
       return true;
     },
     clear() {
+      postSchedules.clear();
       for (const hostId of [...hosts.keys()]) this.drop(hostId);
     },
     subscribe(fn) {

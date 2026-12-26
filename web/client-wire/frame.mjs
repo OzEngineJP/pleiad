@@ -180,20 +180,21 @@ export function wireFrame() {
 export function enterPlus() {
   let show;
   return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
-    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter().then(session => {
-    setPersonalAccess(session);
-    app.clientSettings.browserLocation(session);
-    // A stopped disk has no local WebSocket snapshot. Start the sidebar with an empty local list.
-    if (personalAccess()?.readOnly) {
-      const stop = app.plusHost.subscribeStatus(status => {
-        if (!status.readOnly) return;
-        stop();
-        app.side.render([]);
-      });
-    }
-    mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
-    return session;
-  });
+    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter();
+}
+
+export function startPlus(session) {
+  setPersonalAccess(session);
+  app.clientSettings.browserLocation(session);
+  // A stopped disk has no local WebSocket snapshot. Start the sidebar with an empty local list.
+  if (personalAccess()?.readOnly) {
+    const stop = app.plusHost.subscribeStatus(status => {
+      if (!status.readOnly) return;
+      stop();
+      app.side.render([]);
+    });
+  }
+  mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
 }
 
 /**

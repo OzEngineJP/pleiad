@@ -125,6 +125,9 @@ export default async function (t) {
       await app.update('bot', 'b1', { name: '書記' });
       await app.renameHeading('調査', '確認');
       const saved = (await first.read(personal, viewer, parseRead({}))).items;
+      t.ok('端末からの改名は保存先に記録を残し、記録は見出しに出さない',
+        saved.some(x => x.kind === 'heading' && x.data.renames?.some(r => r.from === '調査' && r.to === '確認'))
+        && app.list('heading').every(h => !h.renames));
       t.ok('アプリで変えた 3 つの名前が正本に届く', saved.some(x => x.kind === 'channel' && x.data.name === '会議')
         && saved.some(x => x.kind === 'bot' && x.data.name === '書記') && saved.some(x => x.kind === 'heading' && x.id === '確認'));
       await first.write(personal, viewer, parseWrite({ items: [change('channel', 'c3', 0, { name: '追加' })] }, personal));

@@ -254,7 +254,7 @@ async function openRelay(dir) {
 }
 
 /** 止めて起こし直しても、同じデータと同じ Plus につながるホスト 1 台 */
-function hostOn({ dataDir, plus, capture, relayUrl }) {
+export function hostOn({ dataDir, plus, capture, relayUrl }) {
   let server, client;
   const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
   const status = () => invoke('place.status');
@@ -554,7 +554,7 @@ async function checkMember(t, dataDir) {
     }
     t.ok('組織の共有でつないだ人は、保存先を読むのも移すのも断られる', refusals.every(code => ['HOST_OWNER_ONLY', 'SESSION_NOT_FOUND'].includes(code)), refusals.join());
     const asMember = await Promise.all(placeOps.map(op => op.handler({ op, locale: 'ja', actorUid: 'user-9', place: new Proxy({}, { get() { throw new Error('読まれた'); } }) }, {}).then(() => 'ok', error => error.code)));
-    t.ok('保存先の操作は、持ち主でない人にはどれも、本体に触れずに断る', asMember.length === 10 && asMember.every(code => code === 'HOST_OWNER_ONLY'), asMember.join());
+    t.ok('保存先の操作は、持ち主でない人にはどれも、本体に触れずに断る', asMember.length === 9 && asMember.every(code => code === 'HOST_OWNER_ONLY'), asMember.join());
     await owner.cmd('invoke', { op: 'place.cancelMove', args: {} });
     await owner.waitFor(event => event.type === 'placeChanged', { from: 0 });
     await sleep(300);

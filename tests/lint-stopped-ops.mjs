@@ -35,10 +35,8 @@ export function uiOps() {
 export function callShapes(whenStopped) {
   if (typeof whenStopped === 'string') return [{ args: {}, options: undefined }];
   const rule = whenStopped.backgroundWhen;
-  const human = rule.option ? { args: {}, options: undefined }
-    : rule.absent ? { args: { [rule.absent]: 'x' }, options: undefined } : { args: { [rule.is[0]]: !rule.is[1] }, options: undefined };
-  const background = rule.option ? { args: {}, options: { background: true } }
-    : rule.absent ? { args: {}, options: undefined } : { args: { [rule.is[0]]: rule.is[1] }, options: undefined };
+  const human = rule.option ? { args: {}, options: undefined } : { args: { [rule.absent]: 'x' }, options: undefined };
+  const background = { args: {}, options: rule.option ? { background: true } : undefined };
   return [human, background];
 }
 

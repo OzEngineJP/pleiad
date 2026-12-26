@@ -245,7 +245,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
     if (!at) {
       return { current: { id: null, kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
-        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team.status() };
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, teams: team.status() };
     }
     const settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
@@ -261,7 +261,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       current: { ...currentOf(at), contents, ...rest },
       left, unreadable, split: splitOf(one), ask: unreadable.includes(ask) ? null : ask, restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && !isThisHost(closed.by) ? moveOf(closed) : null),
-      previous: await previousOf(one), dismissed: one.dismissed, teams: team.status(),
+      previous: await previousOf(one), teams: team.status(),
     };
   }
 
@@ -316,8 +316,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const checkSource = await copyPages(ledger.state.move, replace);
     saveMove({ channels, renamed });
     await checkSource();
-    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
-    markMoved();
+    const joinedAt = now();
+    if (await putClosed(from, rev, { ...mark, at: joinedAt, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
+    markMoved(joinedAt);
   }
 
   /** 無くしたサーバーの代わりに、手元の写しを新しいサーバーへ入れる。元には触れない */
@@ -335,11 +336,11 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   }
 
   /** 決まった後。つなぎ先・持ち主・控えを 1 回で替える */
-  function markMoved() {
+  function markMoved(joinedAt = now()) {
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
-      moveChats(state, move.source, move.dest);
+      moveChats(state, move.source, move.dest, joinedAt);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
       add(one.answered, 'plus', 'server');
@@ -409,7 +410,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         await undo(closed);
         return false;
       }
-      markMoved();
+      markMoved(closed.data.at);
     }
     await finish();
     return true;
@@ -435,7 +436,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     else ({ channels } = additions(await readAll(side(at)), await readAll(side(next))));
     await change((state) => {
       const one = me(state);
-      if (!elsewhere) moveChats(state, at, next);
+      if (!elsewhere) moveChats(state, at, next, closed.data.at);
       Object.assign(one, { at: next, asking: null });
       add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
     });
@@ -539,6 +540,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   /** ログイン・ログアウト。データは動かさず、開く物だけを替える */
   function switchUser(state, uid, loose) {
+    // 空の PC から直接 Plus に入ると、元の組には持ち主が付かない。
+    state.firstOwner ??= state.holds[PC]?.owner ?? state.user ?? uid ?? undefined;
     const before = openOf(me(state));
     // 案内への返事の前に切り替えても、使っていた組を次の人の未所属の組にしない。
     claim(state, before, state.user);
@@ -621,7 +624,23 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   return {
     status, catchUp, refresh, ownsChats,
+    // 時刻のない旧台帳は、以前から参加していたものとして停止中の変更を拾う。
+    chatJoinedAt(workspaceId, origin = PC) {
+      if (!workspaceId) return ledger.state.chatJoined?.[origin] ?? 0;
+      return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
+    },
     get user() { return ledger.state.user; },
+    // ログアウト中も、この PC で開いている組には同じ人の下書きを使う。
+    // 保存先を選べないログイン画面では、誰の下書きも読まない。
+    get screenOwner() {
+      const { user, holds, firstOwner } = ledger.state;
+      const at = here();
+      if (!user && !at) return null;
+      const uid = user ?? holds[at]?.owner;
+      // ログアウト後に新しく始めた PC の組にも、最初の人の記録は出さない。
+      if (!uid) return at === PC || !firstOwner ? '' : 'hold:' + at;
+      return uid === (firstOwner ?? holds[PC]?.owner ?? uid) ? '' : 'user:' + uid;
+    },
     get restricted() {
       const state = ledger.state;
       return here() !== PC || Boolean(state.chats) || Object.keys(state.holds).length > 1 || Object.keys(state.people).length > 1;
@@ -695,7 +714,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         const one = state.people[userOf(state)] ??= person();
         Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
-        if (from) moveChats(state, from, one.at);
+        if (from) moveChats(state, from, one.at, now());
       });
       if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),
@@ -721,7 +740,6 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       await clean();
       changed();
     }),
-    dismiss: then(async notice => change((state) => { add(me(state).dismissed, notice); })),
 
     async close() {
       clearTimeout(timer);

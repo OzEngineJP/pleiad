@@ -332,7 +332,7 @@ test('search reads only the current location', async () => {
 
 test('a page link is the Plus app address with the workspace for a Plus page, and this window address for a page on this PC', () => {
   const here = { origin: 'http://127.0.0.1:4000', pathname: '/' };
-  expect(pageLink({ id: 'p1', place: 'pc' }, 'ws-1', here)).toBe('http://127.0.0.1:4000/#pleiad/pages/p1');
-  expect(pageLink({ id: 'p1', place: 'plus' }, 'ws-1', here)).toMatch(/\?workspace=ws-1#pleiad\/pages\/p1$/);
-  expect(pageLink({ id: 'p1', place: 'pc' }, 'ws-1', here)).not.toMatch(/token|reason/);
+  expect(pageLink('p1', undefined, here)).toBe('http://127.0.0.1:4000/#pleiad/pages/p1');
+  expect(pageLink('p1', 'ws-1', here)).toMatch(/\?workspace=ws-1#pleiad\/pages\/p1$/);
+  expect(pageLink('p1', undefined, here)).not.toMatch(/token|reason/);
 });

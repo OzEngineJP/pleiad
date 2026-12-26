@@ -129,6 +129,7 @@ export function applyThreadPatch(current, patch, now) {
     if (patch.status !== null && !(typeof patch.status === 'string' && [...patch.status.trim()].length <= THREAD_STATUS_MAX)) throw new Error(`status must be null or a string up to ${THREAD_STATUS_MAX} characters`);
     const status = patch.status === null ? '' : patch.status.trim();
     if (status) next.status = status; else delete next.status;
+    if (status) next.statusAt = now; else delete next.statusAt;
   }
   // チャンネル（bot との DM も。一時チャット・人どうしの DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
   // prevStatusId はアーカイブする前の状態（戻すときの行き先）、statusAt は状態を変えた時刻（ボードの並びの「最後の動き」）
@@ -205,6 +206,7 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
     load: () => serial(async () => { load(); }),
     /** 読み込み済みのスレッドの状態を同期で返す（開いているスレッドの許可範囲など）。未読み込み・不在は null */
     peek: (channelId, threadId) => { const t = cache?.[threadKey(idNow(channelId), threadId)]; return t && visible(t) ? copy(t) : null; },
+    originOf: (channelId, threadId) => cache?.[threadKey(idNow(channelId), threadId)]?.hold,
     get: (channelId, threadId) => serial(async () => { const t = load()[threadKey(idNow(channelId), threadId)]; return t && visible(t) ? copy(t) : null; }),
     list: (channelId, owns) => serial(async () => Object.values(load()).filter((t) =>
       (!channelId || t.channelId === idNow(channelId)) && (owns ? owns(t.hold) : visible(t))).map(copy)),

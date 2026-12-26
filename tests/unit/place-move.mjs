@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
+import { renamedStatus } from '../../relay/items/headings.mjs';
 import { botHostId, CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { ensureDataSchema } from '../../core/data-schema.mjs';
@@ -118,7 +119,7 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   link();
   const pageKey = hold => (hold.startsWith('pc') ? `${id}/${hold}` : hold);
   const data = createDataPlace({
-    dataDir: dir, hostId: () => id, places: seen, openStore, now: () => T0,
+    dataDir: dir, hostId: () => id, places: seen, openStore, now: () => state.time ?? T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
     countRows: async (_, owns) => ({ sessions: 0, cloud: 0, otherHosts: 0,
       ...(state.thread && owns(state.thread) && { sessions: 1, roots: new Map([['pc-room', 1]]) }) }),
@@ -330,16 +331,21 @@ async function checkPeople(t, { filled, hostIn, world }) {
     const mine = await held(host.main);
     t.ok('［この PC のまま使う］の後は、もう聞かない', (await host.data.status()).ask === null && (await host.login('a')).ask === null && host.data.at === PC);
     const out = await host.login(null);
+    t.ok('元の PC の人には印の無い画面の記録を使う', host.data.screenOwner === '');
     t.ok('保存先がこの PC なら、ログアウトしても変わらない', out.current.kind === 'this-pc' && out.current.contents.bots === 1);
     const other = await host.login('b');
+    const otherOwner = host.data.screenOwner;
+    t.ok('別の人には画面の記録も分ける', Boolean(otherOwner));
     t.ok('別の人は印の無い会話も前の人の会話も開けない', !host.data.ownsChats() && !host.data.ownsChats(PC) && host.data.ownsChats('plus:b'));
     t.ok('別の人がログインすると、前の人のデータは件数も出ず、写しにも残らない', QUIET(other) && host.data.at === 'plus:b' && !names(host).length, JSON.stringify(other));
     await put(host.place('plus:b'), dataset('b'));
     const moved = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
     t.ok('別の人がこの PC に戻しても、前の人のデータと混ざらない', moved.move.status === 'done' && host.data.at !== PC && same(await held(host.place(host.data.at)), hashes(dataset('b'))) && same(await held(host.main), mine));
     const second = host.data.at;
+    t.ok('保存先だけを替えても画面の持ち主は変わらない', host.data.screenOwner === otherOwner);
     t.ok('Plus から PC へ移した会話だけを開く', host.data.ownsChats('plus:b') && host.data.ownsChats(second) && !host.data.ownsChats());
     const back = await host.login('a');
+    t.ok('最初の人が戻ると印の無い画面の記録を使う', host.data.screenOwner === '');
     t.ok('前の人には古い会話が戻る', host.data.ownsChats() && !host.data.ownsChats(second) && !host.data.ownsChats('plus:b'));
     t.ok('前の人がログインし直すと、そのまま戻る', host.data.at === PC && back.current.contents.bots === 1 && back.ask === null && !back.left.length && same(await held(host.main), mine) && names(host).every(({ id, data }) => id !== 'b-bot' && data.botId !== 'b-bot'));
   }
@@ -354,9 +360,15 @@ async function checkPeople(t, { filled, hostIn, world }) {
   }
   {
     const host = await filled();
+    t.ok('参加時刻のない台帳は以前から参加していたものとする', host.data.chatJoinedAt(null, PC) === 0);
     await host.move(TO_PLUS);
     t.ok('移した先で古い会話を開ける', host.data.ownsChats());
+    const applied = (origin, from, at) => renamedStatus([{ from, to: from === '完了' ? null : '確認', at }],
+      from, T0 - 100, host.data.chatJoinedAt(null, origin));
+    t.ok('移行前の改名・削除は古い会話にも当てない', !applied(PC, '調査', T0 - 1) && !applied(undefined, '完了', T0));
+    t.ok('停止中の改名と削除は追いつく', applied(PC, '調査', T0 + 1)?.to === '確認' && applied(PC, '完了', T0 + 1)?.to === null);
     const out = await host.login(null);
+    t.ok('ログインの画面では下書きを開かない', host.data.screenOwner === null);
     t.ok('ログアウトしても Plus の会話は PC に戻らない', !host.data.ownsChats() && !host.data.ownsChats('plus:a'));
     t.ok('保存先が Plus なら、ログアウトで、控えも件数も出さずにログインの画面になる', QUIET(out) && host.data.at === null && !names(host).length);
     const other = await host.login('b');
@@ -365,6 +377,8 @@ async function checkPeople(t, { filled, hostIn, world }) {
     const started = await host.data.startHere();
     t.ok('［この PC に保存して始める］は空の 1 組から始まり、前の人の控えを開かない', started.current.kind === 'this-pc' && QUIET(started) && ![null, PC].includes(host.data.at));
     const loose = host.data.at;
+    host.state.time = T0 + 20;
+    t.ok('ログアウトして新しく始めた組に最初の人の下書きを出さない', Boolean(host.data.screenOwner));
     await put(host.place(loose), dataset('loose'));
     const asked = await host.login('a');
     t.ok('ログアウト中に作った分は、次にログインした人に追加を聞く', asked.ask === 'plus' && host.data.at === loose && asked.current.contents.bots === 1 && asked.left.some(({ kind }) => kind === 'plus'), JSON.stringify(asked));
@@ -374,6 +388,10 @@ async function checkPeople(t, { filled, hostIn, world }) {
     t.ok('［あとで］を選んだ人の物になり、別の人には見せない', QUIET(third));
     await host.login('a');
     const added = await host.move({ kind: 'add', from: loose, to: 'plus' });
+    t.ok('ログアウト中に作って追加した会話には追加前の操作を当てない',
+      !applied(loose, '完了', T0 + 10) && applied(loose, '調査', T0 + 21)?.to === '確認');
+    t.ok('復帰後も元からいた会話はログアウト中の操作に追いつく',
+      applied(PC, '完了', T0 + 10)?.to === null && applied('plus:a', '調査', T0 + 10)?.to === '確認');
     t.ok('未移行のデータの行から追加できる', added.move.status === 'done' && !added.left.length && added.current.contents.bots === 2);
   }
   {
@@ -478,8 +496,6 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
     await put(all.store('plus:a'), dataset('cloud'));
     const later = await host.data.decline();
     t.ok('2 台目の PC は、［あとで］でも Plus が開き、この PC の分は未移行のデータに残る', later.current.kind === 'plus' && later.ask === null && same(later.left.map(({ id }) => id), [PC]));
-    await host.data.dismiss('left');
-    t.ok('× で消した知らせを覚える', same((await host.data.status()).dismissed, ['left']));
   }
   {
     const all = world(), host = await hostIn({ world: all, account: A, first: { user: 'a', split: 'plus' } });

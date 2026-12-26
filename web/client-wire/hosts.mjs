@@ -38,6 +38,7 @@ export function wireHosts({ protocolVersion }) {
   app.hostActivity = createHostActivity();
   app.currentActivity = (id = app.hostRouter?.currentHostId) => activityForHost(id, app.state, app.hostActivity, ownHostId());
   app.hostActivity.subscribe((hostId, change) => {
+    if (change === 'schedules' || change === 'drop') app.channelsUi?.schedulesChanged?.();
     if (change !== 'panel') app.side?.remoteActivityChanged?.(hostId);
     if (app.channelsUi?.currentHostId?.() === hostId) app.channelsUi.workChanged();
     if (app.hostRouter?.currentHostId === hostId) {
@@ -159,6 +160,7 @@ export function wireHosts({ protocolVersion }) {
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          app.openRemote?.retry(hostId);
           // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();

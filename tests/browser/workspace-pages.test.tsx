@@ -66,14 +66,6 @@ test('does not turn a list item with text or nested content into a paragraph', (
   expect(emptyListItemExit({ type: 'bulletList', attrs: { blockId: 'list' }, content: [nested] }, [0, 0], 0)).toBeUndefined();
 });
 
-test('numbers a top-level edge drop within the target place only (each place counts from 0)', () => {
-  const kept = (place: 'pc' | 'plus', page: Page): Page => ({ ...page, place });
-  const pages = [kept('pc', item('p0', null, 0)), kept('plus', item('q0', null, 0)), kept('pc', item('p1', null, 1)),
-    kept('plus', item('q1', null, 1)), kept('pc', item('p2', null, 2)), kept('plus', item('q2', null, 2))];
-  expect(moveTarget(pages, 'p2', 'p1', 'before')).toEqual({ parentId: null, position: 1 });
-  expect(moveTarget(pages, 'p0', 'p2', 'after')).toEqual({ parentId: null, position: 2 });
-  expect(moveTarget(pages, 'q2', 'q0', 'before')).toEqual({ parentId: null, position: 0 });
-});
 
 test('opens a blank page immediately and queues typing until the id is saved', async () => {
   let finish!: (page: Page) => void;
@@ -309,7 +301,7 @@ test('an edit sent as an operation while the restored live copy refreshes is not
 });
 
 test('a page kept on this PC stays editable after it is deleted and restored while open', async () => {
-  const page = { ...item('pc-a', null, 0), place: 'pc' as const };
+  const page = item('pc-a', null, 0);
   let pages = [page];
   const request = vi.fn(async (operation: string, input: { id?: string; ifRevision?: number; deletionId?: string; place?: string } = {}) => {
     if (operation === 'listPages') return input.place === 'pc' ? pages : [];

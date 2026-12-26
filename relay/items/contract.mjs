@@ -18,7 +18,7 @@
 // 読む: epoch なし・since 0 から始め、more の間は返った epoch と seq で続きを読む。以後は合図のたびに同じ続きを読む。
 //   reset なら、写しを捨てて最初から読む。知らない kind は飛ばす。
 // 書く: base は、写しにあるその物の rev（見たことが無ければ 0）。1 つでも合わなければ何も書かれず、合わなかった物が返る。続きを読んでから、
-//   今の中身に同じ操作をやり直す（記憶は「直す・忘れる」、使った時刻は「大きい方を残す」）。
+//   今の中身に同じ操作をやり直す（使った時刻は「大きい方を残す」）。記憶と bot 全体の ToDo は、変えた欄だけを当て、同じ欄がほかで変わっていれば置き場の方を残す。
 //   知らない欄は、消さずにそのまま書き戻す（新しい版が足した欄を、古い版の編集で落とさない）。
 // 送り直し: 中身がもう同じなら、base が違っても済んだことになる。返事を受け取れなかった書き込みは、同じ物をそのまま送り直してよい。
 // 移行: 元に closed を書く → 全部を読む → 行き先へ全部を 1 回で書く → つなぎ先を替える。戻す時は closed を消す。
@@ -44,6 +44,8 @@ export const LIMITS = Object.freeze({
   placeBytes: 50 * 1024 * 1024,
   readDefault: 1000,
   readMax: 5000,
+  /** 1 回の read で返す中身の合計。遅い回線でも、1 回の返事が期限の中で届く大きさ */
+  readBytes: 4 * 1024 * 1024,
 });
 
 /** 断りの code と HTTP の状態 */
@@ -96,7 +98,7 @@ export class ItemError extends Error {
  * （読めるようになった物は rev が変わらず、読めなくなった物は印を送れないため）。
  * @typedef {object} Place
  * @property {(scope: Scope, viewer: Viewer, query: { kinds: string[]|null, epoch: string|null, since: number, limit: number }) => Promise<{ epoch: string, seq: number, items: Item[], removed: Mark[], more: boolean } | { reset: true }>} read
- *   since より後に変わった物と消えた物を、rev の順に、合わせて limit 件まで。seq は次の since（続きがあれば最後に返した rev、無ければ今の番号）。
+ *   since より後に変わった物と消えた物を、rev の順に、合わせて limit 件まで、中身の合計は LIMITS.readBytes まで（1 件は必ず返す）。seq は次の since（続きがあれば最後に返した rev、無ければ今の番号）。
  *   読む間に変わった物は、後ろの rev で届く。epoch が違うか、since が今の番号より進んでいれば reset。
  *   チームでは、消えた物も、消える前に読めた人とホストにだけ返す（id と、消えたことが漏れるため）。中身を捨てた後も決められるように、
  *   置き場は最後の印（hostMarkOf）とルーティンの投稿先を、bot と一緒に消えた物も含めて残し、canReadItem の hostId に渡す。
@@ -164,7 +166,7 @@ export class ItemError extends Error {
  * @property {{ path: string, access: 'ro'|'rw' }[]} folders
  */
 /** 記憶 1 件。今の markdown の 1 行と同じ中身（core/memory/store.mjs の entry。hadMeta は無し）と、覚えたホストの印 h @typedef {{ botId: string, text: string, at: number, updatedAt: number, h?: string }} MemoryData */
-/** 記憶の変更履歴。id は記憶の id、h はその記憶の印。足すだけ。記憶の変更と必ず同じ write に入れる。bot の会話が「どこまで渡したか」は、この物の rev で比べる @typedef {{ botId: string, op: string, id: string, at: number, h?: string }} MemoryLogData */
+/** 記憶の変更履歴。id は記憶の id、h はその記憶の印。足すだけ。op 'kept' は、ほかの端末の変更を残して当てなかった記録。記憶の変更と必ず同じ write に入れる。bot の会話が「どこまで渡したか」は、この物の rev で比べる @typedef {{ botId: string, op: string, id: string, at: number, h?: string }} MemoryLogData */
 /** 記憶を使った最後の時刻。id は記憶の id。h はその記憶の印。同じ日の 2 回目からは書かない @typedef {{ botId: string, at: number, h?: string }} MemoryUseData */
 /** bot 全体の ToDo（core/todos.mjs の項目）と、作ったホストの印 h @typedef {{ botId: string, title: string, text: string, status: 'todo'|'doing'|'done', order: number, after: string[], links: object[], h?: string }} TodoData */
 /** ルーティンの定義。最後に動いた時刻と、次に動く時刻の元はホストに置く @typedef {{ name: string, botId: string, channelId: string, hostId: string, prompt: string, trigger: object, mode: string, approvalTimeoutMin: number, notify: string, paused: boolean, createdBy: object, createdAt: number }} RoutineData */
@@ -315,7 +317,7 @@ export function canReadItem(viewer, { kind, data, hostId = hostMarkOf({ kind, da
 // ── チームで書ける範囲 ───────────────────────────────────────────────
 
 /** 欄の並び順を問わない比べ方（保存先が並びを変えることがある） */
-function equal(a, b) {
+export function equal(a, b) {
   if (a === b) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
