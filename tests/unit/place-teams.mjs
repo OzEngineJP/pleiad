@@ -341,7 +341,7 @@ async function checkRemove(t, { filled, hostIn, org }) {
   await host.data.catchUp();
   const timers = new Set();
   const clock = { now: () => 1, setTimer(fn) { timers.add(fn); return fn; }, clearTimer(fn) { timers.delete(fn); } };
-  const service = createRoutineService({ dataDir: host.dir, places: host.places, hostId: 'x', bots: { get: async () => null }, clock });
+  const service = createRoutineService({ dataDir: host.dir, places: host.places, hostId: () => 'x', bots: { get: async () => null }, clock });
   const off = host.places.onChange((_workspace, marks) => service.placeChanged(marks));
   try {
     await service.start();

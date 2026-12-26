@@ -21,7 +21,7 @@ export const DATA_WRITES = [
   { file: 'core/paths.cjs', sites: 2, targets: [
     { name: '既定のデータ置き場の改名と未完成の移動先の退避', limit: '通常版・開発版に各 1 回。コピーなし', reason: '以前の版の利用者が起動したときに、同じホーム内でデータを引き継ぐ' },
   ] },
-  { file: 'core/store.mjs', sites: 5, targets: [
+  { file: 'core/store.mjs', sites: 4, targets: [
     { name: 'prefs.json', limit: '設定。computerUse.alwaysAllowed は COMPUTER_APP_LIMIT=500。agentSitePermissions だけ上限が無い（エージェント×origin）', reason: '設定。読むのは起動時と変更時だけで、通常は数 KB', unbounded: true },
     { name: 'prefs.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
   ] },

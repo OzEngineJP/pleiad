@@ -95,7 +95,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     await readAll(to);   // つながらない・入れないなら、元に触らずに終わる
     const mark = { at: now(), by: hostId(), to: null, token: randomUUID() };
     const rev = await putClosed(pc, 0, mark);
-    const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid, hostId), to, team);
+    const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid, hostId()), to, team);
     save(workspaceId, { channels, left });
     if (await putClosed(pc, rev, { ...mark, to: `plus:${uid}` }) === null) throw new ItemError('CONFLICT', 'closed');
   }
@@ -111,7 +111,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
   async function addLeft(workspaceId, team) {
     const uid = ledger.state.user, to = side(`plus:${uid}`, workspaceId);
     const wanted = new Set(recordOf(workspaceId).left.map(keyOf));
-    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId), there = await readAll(to);
+    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId()), there = await readAll(to);
     const alive = ({ kind, data }) => !childOfBot(kind) || [there.items, wanted].some(held => held.has(keyOf({ kind: 'bot', id: data.botId })));
     // 初回の移行直後に落ちた時も、今回の対象外の物を取り消さない。
     const record = recordOf(workspaceId);
@@ -127,7 +127,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
   async function showLeft(workspaceId, uid) {
     const { left } = recordOf(workspaceId);
     if (!left.length || loaded.has(workspaceId)) return;
-    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId);
+    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId());
     places.setLeft(workspaceId, `plus:${uid}`, left.map(item => items.get(keyOf(item))).filter(Boolean), (taken) => {
       const keys = new Set(taken.map(keyOf));
       save(workspaceId, { left: recordOf(workspaceId).left.filter(item => !keys.has(keyOf(item))) });
