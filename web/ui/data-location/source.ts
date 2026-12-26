@@ -4,7 +4,9 @@ import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'>;
+export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'> & {
+  serverId?: string | null; checkServer?: boolean; outdated?: boolean;
+};
 type Status = {
   uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
@@ -60,14 +62,20 @@ export function createLocationSource(input: Inputs) {
   let skipAsk = false;
   let connecting: ServerLink | null = null;
   let identity = plus.status?.uid;
-  const owner = () => plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
+  let batch: (() => Promise<void>) | undefined;
+  let adding = false;
+  const owner = () => !input.team() && !plus.status?.signedIn && !identity && data?.serverId ? '' : plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
     && plus.status.account?.status !== 'disabled' ? identity || null : null;
-  const peers = input.peers && createPeers(input.peers, owner, paint, refresh, input.report);
+  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, paint, refresh, input.report);
   const location = createDataLocation({
-    start: request => request.from.startsWith('other:') ? peers?.run('start', request) : run('start', request),
+    start(request) {
+      if (request.from.startsWith('other:')) return peers?.run('start', request);
+      batch = request.kind === 'merge' ? peers?.prepare(request.to) : undefined;
+      return run('start', request);
+    },
     retry: () => peers?.move ? peers.run('retry') : run('retry'),
     closeMove: () => peers?.move ? peers.run('closeMove') : run('closeMove'),
-    decline: () => run('decline'),
+    decline: () => run('decline', location.getSnapshot().state?.split === 'server' ? { merge: true } : {}),
     removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
     deletePrevious: () => run('deletePrevious'),
     dismissNotice: notice => run('dismiss', { notice }),
@@ -100,12 +108,16 @@ export function createLocationSource(input: Inputs) {
     const team = input.team();
     const { current, left } = data;
     const contents = currentContents(data);
+    const split = data.checkServer && peers?.paired ? 'server' : data.split;
+    const waiting = data.checkServer && peers && peers.paired === null;
+    const server = connecting ?? serverOf(remote.status);
+    const move = data.move;
     location.update({
-      ...data, move: peers?.move ?? data.move, device: input.device, workspace: team ? 'team' : 'personal',
+      ...data, split, move: adding && move ? { ...move, status: 'running' } : peers?.move ?? move, device: input.device, workspace: team ? 'team' : 'personal',
       account: accountOf(plus.status, !!login, team),
-      ask: skipAsk && data.ask === 'plus' ? null : data.ask,
+      ask: waiting || (skipAsk && data.ask === 'plus') || (data.outdated && !split) ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
-      server: connecting ?? serverOf(remote.status),
+      server: data.outdated && server ? { ...server, status: 'outdated', requiredVersion: '0.50' } : server,
       current: { ...current, contents },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
@@ -113,13 +125,24 @@ export function createLocationSource(input: Inputs) {
   }
 
   const pending = () => ['waiting', 'finishing'].includes(plus.status?.login?.phase ?? '');
-  async function run(action: string, args = {}) {
+  async function run(action: string, args = {}): Promise<void> {
     const ticket = ++sequence;
     clearTimeout(poll);
     try {
       const next = await input.invoke('place.' + action, args);
       if (ticket !== sequence) return;
+      if (data?.serverId !== next.serverId) peers?.reset();
       data = next;
+      peers?.check(!!(data.split || data.checkServer || batch || adding));
+      if (batch && next.move?.kind === 'merge' && next.move.status === 'done') {
+        const send = batch;
+        batch = undefined;
+        adding = true;
+        paint();
+        try { await send(); } finally { adding = false; }
+        return refresh();
+      }
+      if (!next.move) batch = undefined;
       if (plus.status?.signedIn && plus.status.account?.status && !pending()) login = null;
       paint();
     } catch (error) {
@@ -134,9 +157,10 @@ export function createLocationSource(input: Inputs) {
   plus.subscribe(() => {
     if (status === plus.status) return;
     status = plus.status;
-    if (!owner()) peers?.reset();
+    if (owner() === null) peers?.reset();
     if (identity !== status?.uid) {
       peers?.reset();
+      batch = undefined;
       identity = status?.uid;
       if (!login) skipAsk = false;
       data = null;

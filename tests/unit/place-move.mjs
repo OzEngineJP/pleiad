@@ -459,6 +459,12 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
 // ── 自分のサーバー ──────────────────────────────────────────────────
 
 async function checkServer(t, { filled, world }) {
+  const old = await filled({ account: null, first: { split: 'check' }, server: { id: 's', name: 'home' } });
+  await old.data.refresh();
+  const before = await old.data.status();
+  t.ok('前からの利用者のサーバーは、端末の名簿と照らす', before.checkServer && before.serverId === 'server:s');
+  await old.data.decline({ merge: true });
+  t.ok('サーバーへまとめるのを後にしても PC を開く', old.data.at === PC && (await old.data.status()).split === 'server');
   const all = world(), host = await filled({ world: all, account: null, first: {}, server: { id: 'old', name: 'home' } });
   await host.data.refresh();
   const asked = await host.data.status();

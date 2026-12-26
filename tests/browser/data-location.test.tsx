@@ -67,7 +67,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     report: vi.fn(), openLink: vi.fn(),
   });
   await source.refresh();
-  if (peers) expect(peers.list).not.toHaveBeenCalled();
+  if (peers && !initial.split) expect(peers.list).not.toHaveBeenCalled();
   const { location } = source;
   render(<><DataLocationSettings location={location} /><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
   return { location, invoke, refresh: source.refresh,
@@ -133,6 +133,42 @@ test('別の PC の応答を待つ間に利用者が替わったら、前の人�
   await setAccount({ ...paid, uid: 'another' });
   await act(async () => finish(state()));
   expect(snapshot().left).toEqual([]);
+});
+
+test('Plus なしでも同じサーバーにペアリングした PC があればまとめる。保存できない版は更新を案内する', async () => {
+  const paired = vi.fn(async () => [{ id: 'pc2', kind: 'pc', mine: true, name: 'Notebook' }]);
+  const source = createLocationSource({
+    invoke: async () => ({ ...state({ ask: 'server' }), checkServer: true, outdated: true, serverId: 'server:s' }),
+    device: 'pc', team: () => '', plus: { status: { signedIn: false }, send: vi.fn(), subscribe: vi.fn() },
+    remote: { status: { relayUrl: 'https://s', connection: { state: 'connected' } }, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
+    peers: { paired, list: vi.fn(), connect: () => null }, report: vi.fn(), openLink: vi.fn(),
+  });
+  await source.refresh();
+  await waitFor(() => expect(source.location.getSnapshot().state).toMatchObject({ split: 'server', server: { status: 'outdated' } }));
+  expect(paired).toHaveBeenCalledWith('server:s');
+});
+
+test('まとめるでは手元の完了後に接続済みの PC だけを順に追加し、失敗した分を残す', async () => {
+  const calls: string[] = [];
+  const list = vi.fn(async () => ({ hosts: ['a', 'b', 'c'].map(id => ({ id, name: id, kind: 'pc', mine: true })) }));
+  const connect = (id: string) => ({ state: 'ready', onState: () => () => {}, async request(op: string) {
+    if (op === 'plus.status') return paid;
+    if (op === 'place.start') {
+      calls.push(id);
+      if (id === 'b') throw new Error('offline');
+      return state({ current: { kind: 'plus' }, move: { kind: 'add', status: 'done', from: left('pc', 'this-pc'), to: plusData } });
+    }
+    return state();
+  } });
+  const { location, snapshot, invoke } = await fromHost(state({ split: 'plus', ask: 'plus', left: [plusData] }), paid, { list, connect } as Inputs['peers']);
+  await waitFor(() => expect(snapshot().left).toHaveLength(4));
+  const move = { kind: 'merge', from: snapshot().current, to: plusData, status: 'running' } as const;
+  invoke.mockResolvedValueOnce(state({ move }));
+  await act(async () => location.actions.start({ kind: 'merge', from: 'current', to: 'plus' }));
+  expect(calls).toEqual([]);
+  invoke.mockResolvedValue(state({ current: { kind: 'plus' }, move: { ...move, status: 'done' } }));
+  await waitFor(() => expect(calls).toEqual(['a', 'b', 'c']), { timeout: 2500 });
+  expect(snapshot().left.map(row => row.name)).toEqual(['b']);
 });
 
 test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {

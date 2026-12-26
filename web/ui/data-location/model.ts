@@ -15,6 +15,7 @@ interface StoredData extends Place {
 }
 
 export interface CurrentPlace extends StoredData {
+  id?: string | null;
   /** この保存先につながるか。ホストが 1 台止まっているだけなら 'ok' */
   link: 'ok' | 'checking' | 'down';
   /** 動いている bot の数（ルーティンを含む） */

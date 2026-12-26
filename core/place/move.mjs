@@ -191,7 +191,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
 
   // ── 状態 ──────────────────────────────────────────────────────
 
-  async function leftOf(state) {
+  async function leftOf(state, unavailable = new Map()) {
     const at = here(), found = [], seen = {};
     const holds = new Set([...Object.keys(state.holds), ...(plusHold() ? [plusHold()] : [])]);
     for (const hold of holds) {
@@ -201,6 +201,7 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
         const { closed, contents, activeBots } = await look(hold);
         known = closed?.data.to || isEmpty(contents) ? null : { contents, stoppedBots: isPc(hold) ? activeBots : 0 };
       } catch (error) {
+        unavailable.set(hold, error?.code);
         if (isPc(hold)) onError(error);
         online = kindOf(hold) === 'plus';
       }
@@ -242,9 +243,12 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     const settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
     const closed = settled ? places.of(null).get(CLOSED, CLOSED)?.data : null;
+    const unavailable = new Map(), left = await leftOf(state, unavailable), serverId = serverHold();
+    const checkServer = one.split === 'check' && isPc(at) && !!serverId && isMine(serverId) && (!plus() || plus().plan === 'none');
     return {
+      serverId, checkServer, outdated: unavailable.get(serverId) === 'NO_STORAGE',
       current: { ...currentOf(at), contents, ...rest },
-      left: await leftOf(state), split: splitOf(one), ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
+      left, split: splitOf(one), ask: askOf(one, at, contents), restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && closed.by !== hostId() ? moveOf(closed) : null),
       previous: await previousOf(one), dismissed: one.dismissed, teams: team().status(),
     };
@@ -459,10 +463,13 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
     return (await livePcs())[0] ?? `pc:${randomUUID().slice(0, 8)}`;
   }
 
-  async function run({ kind, from, to }) {
+  async function run({ kind, from, to, peer }) {
     if (kind === 'restore') return restore(serverHold());
     const dest = await destOf({ from, to });
     if (!dest || kindOf(dest) !== to) throw new ItemError('OFFLINE');
+    // ほかの PC の同意は、確認した人・保存先・この PC の組にだけ有効。
+    if (peer && (peer.uid !== ledger.state.user || peer.uid !== (plus()?.uid ?? null) || peer.dest !== dest
+      || !isMine(dest) || peer.source !== (from === 'current' ? here() : from) || !isPc(peer.source))) throw new ItemError('FORBIDDEN');
     const sources = kind === 'merge' ? [here(), ...(await leftOf(ledger.state)).filter(({ online }) => online).map(({ id }) => id)] : [from === 'current' ? here() : from];
     for (const source of new Set(sources)) {
       if (source === dest) continue;
@@ -534,7 +541,9 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
   async function splitNow(account, live) {
     const { split, at } = me();
     if (split !== 'check' || account?.uid !== (ledger.state.user ?? undefined)) return split;
-    if (!account || (account.plan !== 'unknown' && !ready())) return null;
+    // 自分のサーバーにペアリングした PC の名簿は端末だけが持つ。接続前に調査済みにしない。
+    if (!account || account.plan === 'none') return split;
+    if (account.plan !== 'unknown' && !ready()) return null;
     if (!ready()) return split;
     try { return live.some(({ hold }) => hold === at) && await isLive(plusHold()) ? 'plus' : null; } catch (error) { onError(error); return split; }
   }
@@ -608,16 +617,17 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       return status();
     },
 
-    decline: then(async () => {
+    decline: then(async ({ merge = false } = {}) => {
       const one = me(), at = here();
       if (await restorable().catch(() => null)) return change(state => { add(me(state).answered, `restore:${serverHold()}`); });
       const ask = at && askOf(one, at, (await lookHere(at)).contents);
       if (!ask) return undefined;
       const dest = ask === 'plus' ? plusHold() : serverHold();
       // 行き先にもうデータがあれば、［あとで］でも行き先が開く。まとめる時の［あとで］は、この PC のまま
-      const opens = !splitOf(one) && await isLive(dest);
+      const opens = !merge && !splitOf(one) && await isLive(dest);
       return change((state) => {
         const next = me(state);
+        if (merge && ask === 'server') next.split = ask;
         add(next.answered, ask);
         claim(state, at, state.user);
         if (opens) Object.assign(next, { at: dest });

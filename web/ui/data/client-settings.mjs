@@ -292,6 +292,15 @@ export function createClientSettings(dependencies) {
         invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
           list: () => requestHost('workspaceHosts', {}),
+          async paired(target) {
+            const bridge = desktopBridge(window);
+            if (!bridge?.rowStores || !bridge.hosts) return [];
+            const store = (await bridge.rowStores.list(target)).find(row => row.selected);
+            if (!store?.hostIds) return [];
+            const { hosts } = await bridge.hosts.list();
+            return hosts.filter(h => h.via === 'own' && !h.cloud && store.hostIds.includes(h.hostId) && h.hostId !== remoteSettings.status?.hostId)
+              .map(h => ({ kind: 'pc', id: h.hostId, name: h.name, mine: true }));
+          },
           connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
         },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
