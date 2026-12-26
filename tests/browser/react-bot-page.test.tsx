@@ -608,6 +608,7 @@ function stubComposer() {
   const base: Loose = {
     el: form,
     composer: { els: { cbox } },
+    input: document.createElement('textarea'),
     work: { usageChip: document.createElement('span'), wrap: document.createElement('div') },
     nextActions: { load: () => {}, refresh: () => {} },
   };
@@ -669,6 +670,7 @@ test('remote and local channel feeds both show the routines heading button', asy
   let viewHostId: string | null = null;
   const host: Loose = {
     invokeBase,
+    viewHostId: () => viewHostId,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, viewHostId ? { ...args, hostId: viewHostId } : args),
     state: { backends: [], sessions: [] },
     createThreadComposer: () => stubComposer(),
@@ -797,6 +799,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
   });
   const host: Loose = {
     invokeBase,
+    viewHostId: () => STUDIO,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: STUDIO }),
     hostStateOf: () => 'offline',
     state: { backends: [], sessions: [] },
@@ -835,7 +838,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
   page.dispose();
 });
 
-// bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す（sidebar.mjs の createHostLabel と同じ）
+// bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す
 test('the create-bot host picker shows the local host by name, falling back to thisPc only when nameless', async () => {
   const mount = async (localName?: string) => {
     const { host } = fakeHost(bot());

@@ -69,6 +69,7 @@ export async function withChannel(run, { thread = {}, derived = [], channel = {}
         };
         return {};
       },
+      invokeOn: (_hostId, op, args) => host.invoke(op, args),
       ...services,
     };
     const feed = createFeed(host);
