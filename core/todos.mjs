@@ -4,7 +4,8 @@
 //   createTodos({ dataDir, now, onChange, botTodos }) → { list, add, update, remove, checkLinks, humanWaits, adoptWait, close }
 //   書く操作は持ち主（scope）の版（rev）を 1 つ上げ、onChange({ scope, rev, items, changed, by }) を呼ぶ（サーバーが画面へ配る）。
 //   ifRev を渡すと、今の版と違えば CONFLICT で断る（画面の編集が、AI の書き込みを知らずに上書きしない）。
-// 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
+// 並び = 先に終える順（order の小さい順）。after に循環は作らせない（2 台が切れている間に別々に足した分は、
+// どちらも捨てずに循環のまま残る。人か AI がほどく）。「待ち」は保存しない（未着手で、after のどれかが完了していない）
 // 項目は題（title。一覧の 1 行に出す短い名前。一行）と本文（text。Markdown で、項目を開いたときに出す）を持つ。どちらか一方は要る。
 // 題が無い項目の見せる題は web/todo-title.mjs が本文から作る（作った題は保存しない）。長さに上限は置かない。
 // 保存の形（データの形式 8 のまま）: 題は external.title、足した会話は external.origin に足すだけ。題だけの項目は text にも題を入れる
@@ -48,19 +49,15 @@ export function waitingOf(item, byId) {
   return item.status === 'todo' && (item.after ?? []).some(id => byId.get(id) && byId.get(id).status !== 'done');
 }
 
-/** after に循環があれば、その輪の上の ID を 1 つ返す（無ければ null） */
-export function cycleIn(items) {
+/** before に無い after を通る循環があれば、その輪の上の ID を 1 つ返す（無ければ null）。before からある循環は数えない */
+export function newCycleIn(before, items) {
+  const held = new Map(before.map(t => [t.id, t.after]));
   const byId = new Map(items.map(t => [t.id, t]));
-  const state = new Map();
-  const visit = id => {
-    if (state.get(id) === 1) return id;
-    if (state.get(id) === 2) return null;
-    state.set(id, 1);
-    for (const dep of byId.get(id)?.after ?? []) { if (byId.has(dep)) { const hit = visit(dep); if (hit) return hit; } }
-    state.set(id, 2);
-    return null;
-  };
-  for (const t of items) { const hit = visit(t.id); if (hit) return hit; }
+  for (const { id, after } of items) for (const added of after.filter(dep => !held.get(id)?.includes(dep))) {
+    const seen = new Set([added]);
+    for (const at of seen) for (const dep of byId.get(at)?.after ?? []) seen.add(dep);
+    if (seen.has(id)) return id;
+  }
   return null;
 }
 
@@ -234,19 +231,18 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     announce(scope, out, changed, by);
     return { ...out, ...touchedOf(view(previous), out.items) };
   };
-  const refuseCycle = items => {
-    const cycle = cycleIn(items);
+  const save = (scope, items, removed) => open().replace(scope.kind, scope.id, items.map(toStored), removed);
+  /** plan を当てる。その plan で足した after が循環を作るなら断る */
+  const planned = (items, plan) => {
+    const result = plan(items), cycle = newCycleIn(items, result.next);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
-  };
-  const save = (scope, items, removed) => {
-    refuseCycle(items);
-    return open().replace(scope.kind, scope.id, items.map(toStored), removed);
+    return result;
   };
   /** 今の並びに plan(並び) → { next, removed, changed } を当てて書き、commit と同じ形を返す（bot の分は約束） */
   const edit = (scope, ifRev, plan, by) => {
     if (shared(scope)) return editShared(scope, ifRev, plan);
     const { rev, items } = guard(scope, ifRev);
-    const { next, removed, changed } = plan(items);
+    const { next, removed, changed } = planned(items, plan);
     if (!changed.length) return { rev, items: view(items), touched: [], removed: [] };
     return commit(scope, items, next, removed, changed, by);
   };
@@ -255,9 +251,8 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     let previous;
     await botTodos.write(scope.id, () => {
       previous = guard(scope, ifRev).items;
-      const { next, removed, changed } = plan(previous);
+      const { next, removed, changed } = planned(previous, plan);
       if (!changed.length) return null;
-      refuseCycle(next);
       return { items: next, removed };
     });
     const { rev, items } = read(scope);
