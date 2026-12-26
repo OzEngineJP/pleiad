@@ -720,11 +720,11 @@ private final class RowsBridge {
     }
 
     private func stores() -> [Rows.Store] {
-        let own = ((try? device.store.hosts()) ?? []).filter { $0.via == "own" }
-            .compactMap { try? device.store.credentials($0.hostId, via: "own") }
+        let read = try? device.store.hostsWithCredentials(via: "own")
         let state = plus?.stateJson()
         let usable = state?["plus"]?.string == "on" && state?["login"]?.string == "in" && state?["status"]?.string == "plus"
-        return Rows.stores(window: try? device.store.host(hostId, via: via), via: via, own: own, plusApi: plus?.apiBase ?? "",
+        let window = read?.hosts.first { $0.hostId == hostId && $0.via == via }
+        return Rows.stores(window: window, via: via, own: read?.creds ?? [], plusApi: plus?.apiBase ?? "",
                            uid: plus?.currentUid(), plusUsable: usable)
     }
 

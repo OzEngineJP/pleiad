@@ -43,6 +43,15 @@ private final class RowsServer {
     func close() { listener.close() }
 }
 
+/// Counts the reads of the secrets.
+private final class CountingVault: SecretVault {
+    let protected = false
+    var loads = 0
+    private var data: Bytes?
+    func load() throws -> Bytes? { loads += 1; return data }
+    func save(_ data: Bytes) throws { self.data = data }
+}
+
 final class RowsTests: XCTestCase {
     private let hostA = String(repeating: "a", count: 26)
     private let hostB = String(repeating: "b", count: 26)
@@ -102,6 +111,26 @@ final class RowsTests: XCTestCase {
         XCTAssertTrue(keys.allSatisfy { $0.count == 43 && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } })
         let other = Rows.stores(window: window(hostA, "r", "plus", "user-2"), via: "plus", own: own, plusApi: plusApi, uid: "user-2", plusUsable: true)
         XCTAssertNotEqual(keys.last, other.last?.key, "another account has another key")
+    }
+
+    func testRecordsAndOwnCredentialsComeFromOneReadOfTheSecrets() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rows-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vault = CountingVault()
+        let store = try DeviceStore(dir: dir, vault: vault)
+        try store.saveHost(creds(hostA, "https://relay.one"))
+        try store.saveHost(creds(hostA, "https://relay.plus"), via: "plus", uid: "user-1")
+        vault.loads = 0
+        let read = try store.hostsWithCredentials(via: "own")
+        XCTAssertEqual(1, vault.loads)
+        XCTAssertEqual(["own", "plus"], read.hosts.map(\.via).sorted())
+        XCTAssertEqual(["token-a"], read.creds.map(\.token))
+        XCTAssertEqual("https://relay.one", read.creds.first?.relayUrl)
+        try store.saveHost(creds(hostB, "https://relay.one"))
+        vault.loads = 0
+        let updated = try store.hostsWithCredentials(via: "own")
+        XCTAssertEqual(["token-a", "token-b"], updated.creds.map(\.token).sorted())
+        XCTAssertEqual(1, vault.loads)
     }
 
     func testOnlyTheRowsPathsPass() {

@@ -249,6 +249,39 @@ async function checkMobile(t, dir) {
   }
 }
 
+/** アプリの下限（iOS 16・Android 13 の初めの WebView）に無い関数を消した環境で fn を走らせる */
+async function withoutNewerSignals(fn) {
+  const kept = Object.getOwnPropertyDescriptors(AbortSignal);
+  delete AbortSignal.any;
+  delete AbortSignal.timeout;
+  try {
+    await fn();
+  } finally {
+    Object.defineProperties(AbortSignal, { any: kept.any, timeout: kept.timeout });
+  }
+}
+
+/** 返事の来ない post は、呼び出しの期限（client.mjs の 30 秒。ここでは縮める）で失敗にする */
+async function checkMobileTimeout(t) {
+  const real = globalThis.setTimeout;
+  let reply, expire;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 30_000) expire = fn;
+    return real(fn, ms, ...args);
+  };
+  try {
+    const rows = { stores: async () => [{ key: 'k' }], post: () => new Promise(resolve => { reply = resolve; }), events: () => ({ close() {} }) };
+    const [reader] = await storedRows({ mobile: { rows } });
+    const result = reader.list().then(() => 'read', error => error.name);
+    expire();
+    reply({ status: 200, body: '{}' });
+    const got = await result;
+    t.ok('アプリ: 返事を待っている間に期限が切れたら、遅れて成功が届いても失敗で終わる', got === 'AbortError', got);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+
 async function checkHost(t, dir) {
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(dir, 'data'), timeoutMs: 30_000 });
   const frames = new Set(), states = new Set();
@@ -299,7 +332,10 @@ export default async function (t) {
   try {
     await checkReading(t, openStored(dir));
     await checkStores(t, dir);
-    await checkMobile(t, dir);
+    await withoutNewerSignals(async () => {
+      await checkMobile(t, dir);
+      await checkMobileTimeout(t);
+    });
     await checkStopped(t);
     await checkHost(t, dir);
   } finally {

@@ -18,12 +18,12 @@ class RowsBridge(private val app: PleiadApp, private val hostId: String, private
     @Volatile private var staleToken = false
 
     private fun stores(): List<Rows.Store> {
-        val records = app.device.store
-        val own = records.hosts().filter { it.via == "own" }.mapNotNull { records.credentials(it.hostId, "own") }
+        val (records, own) = app.device.store.hostsWithCredentials("own")
         val state = app.plus.stateJson()
         val usable = state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
         val via = route()
-        return Rows.stores(records.host(hostId, via), via, own, BuildConfig.PLUS_API, app.plus.currentUid(), usable)
+        val window = records.find { it.hostId == hostId && it.via == via }
+        return Rows.stores(window, via, own, BuildConfig.PLUS_API, app.plus.currentUid(), usable)
     }
 
     private fun store(key: String?): Rows.Store? = stores().firstOrNull { it.key == key }

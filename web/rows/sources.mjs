@@ -36,20 +36,23 @@ function mobileSend(rows, key) {
     async json() { return JSON.parse(text || '{}'); },
     async text() { return text || ''; },
   });
-  const immediate = (status, text) => responseOf(status, text, new ReadableStream({
-    start(controller) {
-      if (text) controller.enqueue(encode.encode(text));
-      controller.close();
-    },
-  }));
   return (path, init) => {
     if (path.endsWith('/events')) return mobileEvents(rows, key, path, init.signal, responseOf, encode);
-    if (init.signal?.aborted) return Promise.reject(init.signal.reason);
-    return rows.post(key, path, init.body).then(reply => {
+    if (init.signal.aborted) return Promise.reject(init.signal.reason);
+    return untilAbort(rows.post(key, path, init.body), init.signal).then(reply => {
       if (!reply?.status) throw new Error('mobile rows unreachable');
-      return immediate(reply.status, reply.body || '');
+      return responseOf(reply.status, reply.body || '', null);
     });
   };
+}
+
+/** 殻への依頼は途中でやめられないので、合図が切れたら待つのをやめる（遅れて来た返事は捨てる） */
+function untilAbort(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
 
 /**
