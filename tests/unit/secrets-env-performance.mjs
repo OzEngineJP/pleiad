@@ -49,6 +49,17 @@ export default async function (t) {
       },
     });
     const secrets = createSecrets({ dataDir: dir, values, repoRoot: async () => null, onChange: () => gen++ });
+    await secrets.create({ kind: 'var', label: 'LOCAL', value: 'dummy', env: { name: 'LOCAL', scope: 'all' } });
+    await secrets.create({ kind: 'secret', label: 'OTHER', value: 'dummy', env: { name: 'OTHER', scope: { folders: [path.join(dir, 'other')] } } });
+    const snapshot = values.snapshot;
+    const blocked = Promise.withResolvers();
+    let started = false;
+    values.snapshot = () => { started = true; return blocked.promise; };
+    const local = await Promise.race([secrets.envFor(dir), new Promise(resolve => setImmediate(() => resolve(null)))]);
+    t.ok('別フォルダーの秘密の先読みを待たず変数を渡す', started && local?.vars.LOCAL === 'dummy');
+    blocked.reject(new Error());
+    await new Promise(resolve => setImmediate(resolve));
+    values.snapshot = snapshot;
     const add = name => secrets.create({ kind: 'secret', label: name, value: 'dummy-' + name.toLowerCase(), env: { name, scope: 'all' } }, { layer: 'host' });
     await add('A');
     const b = await add('B');

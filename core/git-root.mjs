@@ -145,10 +145,14 @@ async function gitDirectory(dir, P, io) {
   const file = P.join(dir, 'HEAD');
   const stat = await absent(io.stat(file));
   if (!stat?.isFile() || stat.size > 4096) return null;
-  const [head, common] = await Promise.all([
+  const [headResult, commonResult] = await Promise.allSettled([
     io.readFile(file, 'utf8'), absent(io.readFile(P.join(dir, 'commondir'), 'utf8')),
   ]);
+  if (headResult.status === 'rejected') throw headResult.reason;
+  const head = headResult.value;
   if (head === null || !/^(ref:\s*refs\/|[0-9a-f]{40})/.test(String(head))) return null;
+  if (commonResult.status === 'rejected') throw commonResult.reason;
+  const common = commonResult.value;
   const commonDir = common === null ? dir : P.resolve(dir, String(common).trim());
   const [objects, refs, config] = await Promise.allSettled([
     absent(io.stat(P.join(commonDir, 'objects'))), absent(io.stat(P.join(commonDir, 'refs'))),

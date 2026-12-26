@@ -45,12 +45,19 @@ export default async function (t) {
     load = fail;
     const firstRead = await reader.read(cwd);
     t.ok('初回の読み取り失敗は空の登録と区別する', Boolean(firstRead.failed) && !Object.keys(firstRead.vars).length);
-    load = (...args) => store.envFor(...args);
+    // 前回は ANYWHERE だけ一時的に失敗。即時返却を避け、今回読めた値と補完した値を一緒に確かめる。
     root = () => main;
+    const previous = await store.envFor(cwd);
+    delete previous.vars.ANYWHERE;
+    previous.entries = previous.entries.filter(e => e.name !== 'ANYWHERE');
+    previous.unreadable = previous.errored = ['ANYWHERE'];
+    load = () => previous;
     await reader.read(cwd);
     root = fail;
+    load = (...args) => store.envFor(...args);
     const partial = await reader.read(cwd);
-    t.ok('場所の判定だけ失敗したときも前回の勝者を使う', partial.vars.SHADOW === 'local' && !partial.unreadable.length && !partial.transient.length);
+    t.ok('場所の判定だけ失敗したときも前回の勝者を使う', partial.vars.ANYWHERE === 'global' &&
+      partial.vars.SHADOW === 'local' && !partial.unreadable.length && !partial.transient.length);
     await reader.read(cwd, { only });
     load = stalled;
     t.ok('同じ絞り込みなら順不同で前回値を使う', Boolean((await reader.read(cwd, { only: new Set([...only].reverse()) })).vars.HERE));
@@ -58,8 +65,13 @@ export default async function (t) {
     only.delete(local.id);
     t.ok('絞り込みから外した値を渡さない', Boolean((await reader.read(cwd, { only })).failed));
     t.ok('別の場所の値を渡さない', Boolean((await reader.read(main)).failed));
-    load = async () => ({ vars: {}, entries: [], unreadable: ['HERE'], errored: ['HERE'] });
-    t.ok('一部の値を読めなくても同じ設定なら補う', (await reader.read(cwd)).vars.HERE === 'local');
+    gen++;
+    load = () => previous;
+    await reader.read(cwd);
+    load = () => ({ vars: { ANYWHERE: 'global' }, entries: [{ name: 'ANYWHERE' }], unreadable: ['HERE'], errored: ['HERE'] });
+    const recovered = await reader.read(cwd);
+    t.ok('一部の値を読めなくても同じ設定なら補う', recovered.vars.ANYWHERE === 'global' &&
+      recovered.vars.HERE === 'local' && !recovered.unreadable.length && !recovered.transient.length);
     load = fail;
     await store.remove(all.id);
     t.ok('削除後は古い値を渡さない', Boolean((await reader.read(cwd)).failed));
@@ -78,6 +90,13 @@ export default async function (t) {
     const current = {};
     await readIfChanged(current, () => gen, async () => missing);
     t.ok('値がないだけなら起動前に読み直さない', current.secretsGen === gen);
+    load = stalled;
+    const pending = reader.read(cwd);
+    await Promise.resolve();
+    const quickMissing = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve(null)))]);
+    t.ok('値のない項目があっても更新を待たず読めない名前とほかの値を返す',
+      quickMissing?.unreadable.join() === 'ABSENT' && quickMissing.vars.HERE === 'local' && !quickMissing.transient.length);
+    load = (...args) => store.envFor(...args);
     const freeze = async record => {
       const runtime = turnSecretsPrompt(await reader.read(cwd), 'ja');
       return freezeParts(record, 'test', { secrets: runtime.instructions }, {}, { keep: runtime.incomplete ? ['secrets'] : [] });
@@ -93,6 +112,7 @@ export default async function (t) {
     for (const [code, pending, retry] of [['SECRET_UNDECRYPTABLE', false, false], ['SECRET_LOCKED', false, false],
       ['SECRET_LOCKED', true, true], ['EIO', false, true]]) {
       error = Object.assign(new Error('private-detail'), { code, pending });
+      gen++;   // 各失敗を前回分でなく今回の読みで判定する
       const result = await reader.read(cwd);
       const runtime = turnSecretsPrompt(result, 'ja');
       t.ok(code + ' の再試行判定 ' + pending, runtime.incomplete === retry && Boolean(shellSecretsNotice(result, 'ja')) === retry);

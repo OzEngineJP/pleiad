@@ -739,11 +739,10 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       // 場所の判定と並べて値のファイルを 1 回だけ読む。復号は範囲・優先順位が決まった項目だけ。
       const needsValues = Object.values(L).some(l => l.state.items.some(i =>
         i.env && i.kind !== 'var' && (!only || only.has(i.id))));
-      const [place, snapshot] = await Promise.allSettled([
-        placesOf(cwd), needsValues && values.snapshot ? values.snapshot() : undefined,
-      ]);
-      if (place.status === 'rejected') throw place.reason;
-      const { places, unknown } = place.value;
+      // 先読みの失敗はここで受け、実際に値を使う項目にだけ伝える。
+      const snapshot = needsValues && values.snapshot
+        ? values.snapshot().catch(error => () => { throw error; }) : undefined;
+      const { places, unknown } = await placesOf(cwd);
       // 本体のフォルダーが分からないとき、そこに合うかもしれない使い道（cwd に合わないフォルダーを持つもの）
       const hidden = [];
       const chosen = new Map();   // 大文字の名前 -> 候補
@@ -775,6 +774,8 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         if (!cur || (idOf(cur.source) !== idOf(h.source) && (h.rank > cur.rank || (h.rank === cur.rank && h.reach >= cur.strength)))) unplaced.set(h.key, h.name);
       }
       for (const key of unplaced.keys()) chosen.delete(key);
+      const get = snapshot && [...chosen.values()].some(({ source }) => source.item && source.item.kind !== 'var')
+        ? await snapshot : undefined;
       const vars = {}, entries = [], unreadable = [...unplaced.values()], errored = [];
       // API キーの一覧そのものを読めないのは一時的（キーが無いのとは分ける）
       function readFailure(name, error) {
@@ -797,8 +798,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       for (const { source, name } of chosen.values()) {
         try {
           if (source.item) {
-            if (snapshot.status === 'rejected' && source.item.kind !== 'var') throw snapshot.reason;
-            const v = await secretValue(source.layer, source.item, snapshot.value);
+            const v = await secretValue(source.layer, source.item, get);
             if (v == null || v === '' && source.item.kind !== 'var') { unreadable.push(name); continue; }
             vars[name] = v;
             entries.push({ name, kind: source.item.kind, layer: source.layer, label: source.item.label, ...(source.item.note ? { note: source.item.note } : {}), secret: source.item.kind !== 'var' });

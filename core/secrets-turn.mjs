@@ -98,7 +98,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
     const within = (promise) => Promise.race([promise.then(value => ({ value }), error => ({ error })), late]);
     try {
       const cached = current(key);
-      const complete = cached?.unreadable.length === 0;
+      const complete = cached?.missed.size === 0;
       const env = share(key, gen, async () => {
         // 前回分を返す呼び出しではファイル操作の開始も次の周に回す。
         if (complete) await new Promise(resolve => setImmediate(resolve));
