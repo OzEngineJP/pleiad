@@ -51,13 +51,15 @@ export function createScreenItems({ places, status, hostId = () => null, account
   const listeners = new Set();
   let uid;
   let entry, last, generation = 0, closed = false;
+  let settled = null;   // 保存先を調べ終えた画面（ワークスペース・アカウント・ホスト）
   const notify = () => { for (const listener of listeners) try { listener(); } catch (error) { onError(error); } };
   const readDisk = () => { try { return JSON.parse(storage.getItem(ITEMS_CACHE_KEY)) ?? {}; } catch { return {}; } };
   function save(all) {
     try { storage?.setItem(ITEMS_CACHE_KEY, JSON.stringify(all)); } catch (error) { onError(error); }
   }
 
-  const matches = () => entry && entry.workspace === workspaceId() && entry.account === account?.() && entry.host === hostId();
+  const isShown = at => Boolean(at) && at.workspace === workspaceId() && at.account === account?.() && at.host === hostId();
+  const matches = () => isShown(entry);
   const pending = () => matches() && !entry.mirror.initialized ? (entry.failed ? 'down' : 'loading') : null;
   function active() {
     if (!matches()) return null;
@@ -94,6 +96,9 @@ export function createScreenItems({ places, status, hostId = () => null, account
     const target = workspace || !status ? plus?.target : selected?.id;
     let source = workspace ? plus : found.find(p => target && p.target === target);
     if (!workspace && !source && !selected && (!status || mobile)) source = plus ?? found[0];
+    // ホストが答えず、覚えた値も無い間は、保存先が無いのとは違う。分かるまで決めない
+    const first = !isShown(settled) && Boolean(workspace || !status || selected || mobile);
+    if (first) settled = { workspace, account: user, host };
     const key = source && JSON.stringify([source.key, workspace]);
     const switching = entry?.key !== key || entry?.stopped;
     if (switching) drop();
@@ -107,6 +112,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     }
     if (!switching) {
       if (entry && mobile && !entry.mirror.online) void entry.mirror.connect(source.place);
+      if (first) notify();
       return;
     }
     if (source) {
@@ -153,14 +159,18 @@ export function createScreenItems({ places, status, hostId = () => null, account
     sync: () => sync().catch(onError),
     accountChanged(next) {
       if (account || uid === next && next !== undefined) return;
+      // サインインしていない人には、同じ値で何度も届く。人が替わらなければ、出ている物は残して調べ直すだけにする
+      if (uid === next) return sync().catch(onError);
       uid = next;
-      last = null;
+      last = settled = null;
       drop();
       notify();
       return sync().catch(onError);
     },
     workspaceId,
     pending,
+    /** 今の画面の保存先を調べ終えたか。false の間は、保存先が無いとはまだ言えない */
+    settled: () => isShown(settled),
     rowTarget: () => matches() ? entry.target : null,
     sourceKey: () => matches() && (active() || pending()) ? entry.sourceKey : null,
     localOnly: () => !workspaceId() && Boolean(status) && !active() && !pending(),

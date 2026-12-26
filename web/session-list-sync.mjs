@@ -487,10 +487,11 @@ export function mountSessionSidebar(ports) {
   const otherRows = createOtherRows({
     stores: async () => {
       const items = screenItems();
-      if (items?.localOnly?.()) return [];
-      const key = items?.sourceKey?.();
+      if (!items?.settled()) return null;
+      if (items.localOnly()) return [];
+      const key = items.sourceKey();
       if (!key) return [];
-      const target = items.rowTarget?.();
+      const target = items.rowTarget();
       const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) });
       return sources.filter(source => source.key === key).map(source => ({ ...source, target }));
     },

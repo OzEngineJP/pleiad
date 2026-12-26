@@ -174,6 +174,26 @@ export default async function (t) {
         t.ok(`保存先を直に読めない画面は、保存先が ${current.kind} でも、つないでいるホストだけに聞く`, plain.localOnly() && !plain.pending() && plain.list('channel') === null && plain.sourceKey() === null);
       }
     }
+    // ── 保存先がまだ分からない時は、無い時と分ける（分けないと、ほかのホストの行の控えを消す） ──
+    {
+      const api = server(await newStore(filled()));
+      let answer = null;
+      const early = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }), hostId: () => 'pc', storage: memoryStorage(),
+        status: async () => { if (!answer) throw new Error('offline'); return { current: answer }; } });
+      const before = early.settled();
+      await early.sync();
+      t.ok('調べる前と、ホストが答えず覚えも無い間は、保存先が無いとは決めない', !before && !early.settled());
+      answer = { kind: 'plus', id: 'plus:u1' };
+      await early.sync();
+      t.ok('ホストが答えたら決まる', early.settled() && await until(() => names(early, 'bot') === '助手'));
+      const again = early.accountChanged(undefined);
+      t.ok('サインインしていない知らせが繰り返し届いても、出ている一覧を消さない', early.settled() && names(early, 'bot') === '助手');
+      await again;
+      const other = early.accountChanged('u2');
+      t.ok('人が替わったら、調べ直すまで決めない', !early.settled() && early.current() === null);
+      await other;
+      t.ok('替わった人の保存先も決まる', early.settled());
+    }
     {
       const api = server(await newStore());
       const empty = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }) });

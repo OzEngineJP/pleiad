@@ -688,9 +688,11 @@ export function mountClientChannels(ports) {
     workspaceId: currentWorkspaceId,
     storage: (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
   });
-  let previous = items.sourceKey();
+  // 行は、保存先が分かった時（読み元が無い時も）と、替わった時に読み直す
+  const sourceNow = () => (items.settled() ? items.sourceKey() : undefined);
+  let previous = sourceNow();
   items.onChange(() => {
-    const key = items.sourceKey();
+    const key = sourceNow();
     if (previous !== key) {
       previous = key;
       void ports.otherRows?.()?.sync();

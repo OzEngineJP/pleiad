@@ -10,6 +10,9 @@ import { hostAccessLost } from '../host-connection.mjs';
 import { hasNoOwnHost, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
 
+/** 変更が済んだ後、変える前の値の行が届いても、先に見せた値を残す長さ。過ぎたら届いた行に合わせる（ほかの端末が元の値に戻した時のため） */
+const BEHIND_MS = 10_000;
+
 /** ほかの人の投稿だけの行（返信も状態も作業も無く、投稿そのものが新しい動き。core/channels/service.mjs の threadRows）。チャンネルの未読に使い、脇には出さない */
 const isPostOnly = row => row.kind === 'thread' && !row.replyCount && row.newsAt !== null && !row.status && !row.state && !row.folder;
 
@@ -28,7 +31,7 @@ function sideRow(row, homes) {
 
 /**
  * @param {object} o
- * @param {() => Promise<object[]>} o.stores 保存先の読み元（storedRows）
+ * @param {() => Promise<object[]|null>} o.stores 保存先の読み元（storedRows）。null は、保存先がまだ分からない
  * @param {() => { id: string, state: string, askable: boolean }[]} o.hosts 今見ているワークスペースのホスト
  * @param {(hostId: string) => object} o.connectionOf ホストの口
  * @param {() => string|null} o.workspaceId 見ているワークスペース（個人は null）
@@ -44,7 +47,10 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     for (const listener of listeners) listener();
   }
   const nothing = { rows: [], offline: new Set(), outdated: new Set() };
-  const edits = new Map();          // 行 → { fields, base }: 先に見せている変更。base は、済んだ時の行（変わったら外す）
+  // 行 → { 欄 → { value, old, base, until } }: 先に見せている変更。base は済んだ時の行（送っている間は null）、old はそれまでの値。
+  // 行はホストから少し遅れて届くので、済んだ後にも old の行が来る。それは変更より前の行なので、外さずに待つ
+  const edits = new Map();
+  let editTimer = null;
   let shapes = new WeakMap();
   let now = null, turn = 0, view = nothing, seen = {};
 
@@ -149,9 +155,18 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const mine = ++turn;
     await workspaceReady();   // 組織の画面に、個人の行を一瞬でも出さない
     const workspace = workspaceId();
-    const sources = workspace ? [] : await stores().catch(() => []);
+    const sources = workspace ? [] : await stores().catch(() => undefined);
     // 自分の ID がまだ分からない間は読まない（自分の行が、ほかのホストの行として二重に出る）。自分のホストが無い画面は待たない
     if (mine !== turn || (!ownHostIdOrNull() && !hasNoOwnHost())) return;
+    // 読み元が無い（[]）時は控えも消すので、聞けなかった時・まだ分からない時と分ける
+    if (sources === undefined) return;
+    if (!sources) {
+      if (!now) return;
+      now.list.stop();
+      now = null;
+      changed();
+      return;
+    }
     const key = JSON.stringify([workspace, ...sources.map(s => s.key)]);
     if (now?.key === key && now.stored[0]?.target === sources[0]?.target) update(now);
     else {
@@ -166,11 +181,21 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     let made = shapes.get(row);
     if (!made) shapes.set(row, made = sideRow(row, now.homes));
     if (!edits.size) return made;
-    const key = placeKey(made.hostId, made.id), edit = edits.get(key);
+    const key = placeKey(made.hostId, made.id);
+    let edit = edits.get(key);
     if (!edit) return made;
-    if (edit.base && edit.base !== row) { edits.delete(key); return made; }
-    if (edit.row !== row) { edit.row = row; edit.shown = { ...made, ...edit.fields }; }
+    const waits = ([name, { old, base, until }]) => !base || base === row || (old.includes(row[name]) && Date.now() < until);
+    const fields = Object.entries(edit.fields), left = fields.filter(waits);
+    if (left.length < fields.length) edit = setEdit(key, Object.fromEntries(left));
+    if (!edit) return made;
+    if (edit.row !== row) { edit.row = row; edit.shown = { ...made, ...valuesOf(edit) }; }
     return edit.shown;
+  }
+
+  const valuesOf = edit => Object.fromEntries(Object.entries(edit?.fields ?? {}).map(([name, { value }]) => [name, value]));
+  function setEdit(key, fields) {
+    if (Object.keys(fields).length) edits.set(key, { fields }); else edits.delete(key);
+    return edits.get(key);
   }
 
   function current() {
@@ -216,7 +241,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       const { offline } = current();
       const hosts = new Map(now?.workspace === workspaceId() ? readable().map(({ id }) => [id, { hostId: id, offline: offline.has(id), rows: [] }]) : []);
       if (hosts.size) for (const row of now.list.snapshot().rows) {
-        if (row.kind === 'thread' && (channelId === undefined || row.channelId === channelId)) hosts.get(row.hostId)?.rows.push({ ...row, ...edits.get(placeKey(row.hostId, shape(row).id))?.fields });
+        if (row.kind === 'thread' && (channelId === undefined || row.channelId === channelId)) hosts.get(row.hostId)?.rows.push({ ...row, ...valuesOf(edits.get(placeKey(row.hostId, shape(row).id))) });
       }
       return [...hosts.values()];
     },
@@ -232,20 +257,27 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     },
     /** 題・状態の変更を先に見せて送る。断られたら元の行に戻す */
     async change(row, fields, send) {
-      const key = placeKey(row.hostId, row.id), edit = { fields, base: null };
-      edits.set(key, edit);
+      const key = placeKey(row.hostId, row.id), before = edits.get(key)?.fields ?? {};
+      // 続けて変えた時は、前の変更より前の行も届きうる
+      const mine = Object.entries(fields).map(([name, value]) => [name, { value, old: [...before[name]?.old ?? [], row[name]], base: null, until: 0 }]);
+      setEdit(key, { ...before, ...Object.fromEntries(mine) });
       onChange();
       try {
         await send();
-        edit.base = rowOf(row) ?? row;
+        for (const [, edit] of mine) Object.assign(edit, { base: rowOf(row) ?? row, until: Date.now() + BEHIND_MS });
+        clearTimeout(editTimer);
+        editTimer = setTimeout(changed, BEHIND_MS);
       } catch (error) {
-        if (edits.get(key) === edit) edits.delete(key);
+        const next = { ...edits.get(key)?.fields };
+        for (const [name, edit] of mine) if (next[name] === edit) { if (before[name]) next[name] = before[name]; else delete next[name]; }
+        setEdit(key, next);
         onChange();
         throw error;
       }
     },
     dispose() {
       turn++;
+      clearTimeout(editTimer);
       now?.list.stop();
       now = null;
     },

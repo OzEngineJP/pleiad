@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, target: key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.unknown ? null : env.failing ? Promise.reject(new Error('ipc')) : env.stores.map(([key, s]) => ({ key, target: key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -314,6 +314,16 @@ export default async function (t) {
     await again.other.sync();
     t.ok('次の起動は、保存先の返事の前に控えの行を出す', again.titles().split(',').length === 2, again.titles());
     t.ok('一時チャットのスレッドだったことも控えに残る', again.other.view().rows.find(r => r.thread).home === true);
+    again.failing = true;
+    await again.other.sync();
+    t.ok('保存先を聞けなかっただけなら、出ている行も控えも残す', again.titles().split(',').length === 2 && first.disk.has('pleiad-rows'));
+    again.failing = false;
+    again.unknown = true;
+    await again.other.sync();
+    t.ok('保存先がまだ分からない間は、行を出さず、控えは残す', !again.other.view().rows.length && first.disk.has('pleiad-rows'));
+    again.unknown = false;
+    await again.other.sync();
+    t.ok('保存先が分かったら、控えの行を出す', again.titles().split(',').length === 2, again.titles());
     again.stores = [];
     await again.other.sync();
     t.ok('ログアウトなどで保存先が変わったら、行も控えも消す', !again.other.view().rows.length && !first.disk.has('pleiad-rows'));
@@ -356,6 +366,40 @@ export default async function (t) {
     t.ok('行が届いたら、届いた題にする', side.titles() === '別の端末の題', side.titles());
     const error = await side.other.change(side.other.find(A, 'A1'), { title: '断られる題' }, async () => { throw new Error('no'); }).catch(e => e);
     t.ok('断られたら元の題に戻して知らせる', error.message === 'no' && side.titles() === '別の端末の題');
+    side.other.dispose();
+  }
+  {
+    // 行はホストから遅れて届く。変えた後に、変える前に出た行が来る
+    const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
+    const shown = () => { const { title, status } = side.other.find(A, 'A1'); return `${title}/${status}`; };
+    const change = fields => side.other.change(side.other.find(A, 'A1'), fields, async () => {});
+    const arrive = async fields => { store.rows = [row(A, 'A1', fields)]; store.signal(); await tick(); };
+    await side.other.sync();
+    await tick();
+    await change({ title: '後' });
+    await change({ status: '1 番' });
+    t.ok('続けて別の欄を変えても、先に変えた題を残す', shown() === '後/1 番', shown());
+    await arrive({ title: '後', status: null });
+    t.ok('題だけが届いた行が来ても、変えた状態を残す', shown() === '後/1 番', shown());
+    await change({ status: '2 番' });
+    await arrive({ title: '後', status: '1 番' });
+    t.ok('1 つ前の状態の行が来ても、最後に変えた状態を残す', shown() === '後/2 番', shown());
+    await change({ status: null });
+    await arrive({ title: '後', status: '2 番' });
+    t.ok('外した状態が、古い行で戻らない', shown() === '後/null', shown());
+    const refused = await change({ status: '3 番' }).then(() => side.other.change(side.other.find(A, 'A1'), { status: '4 番' }, async () => { throw new Error('no'); })).catch(e => e);
+    t.ok('断られたら、1 つ前の変更に戻す', refused.message === 'no' && shown() === '後/3 番', shown());
+    await arrive({ title: '後', status: '別の端末の状態' });
+    t.ok('ほかの端末が変えた行は、すぐに出す', shown() === '後/別の端末の状態', shown());
+    await change({ status: '5 番' });
+    const real = Date.now;
+    Date.now = () => real() + 11_000;
+    try {
+      t.ok('新しい行が届かない間は、変えた状態を残す', shown() === '後/5 番', shown());
+      await arrive({ title: '後の後', status: '別の端末の状態' });
+      t.ok('ほかの端末が元の状態に戻した行も、しばらくすれば出す', shown() === '後の後/別の端末の状態', shown());
+    } finally { Date.now = real; }
     side.other.dispose();
   }
   setOwnHostSource(null);
