@@ -23,7 +23,7 @@ beforeAll(() => {
     HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
   }
 });
-afterEach(() => { cleanup(); document.body.replaceChildren(); });
+afterEach(() => { vi.unstubAllGlobals(); cleanup(); document.body.replaceChildren(); });
 
 const t = (key: string, values?: Record<string, string | number>) => values ? `${key} ${Object.values(values).join(' ')}` : key;
 
@@ -48,6 +48,31 @@ function open(status: object = base, hostScreen = true, extra: { plusStatus?: ob
   render(<RemoteSettings source={source} t={t} />);
   return { request, source };
 }
+
+test('removing a lost PC confirms its chat and thread count and keeps rows if Plus refuses', async () => {
+  const host = { hostId: 'lost', name: 'Notebook', state: 'unpaired', via: 'plus', plusOnline: false };
+  const catalog = async () => ({ ok: true, hosts: [host], plus: { uid: 'owner', status: 'plus', hosts: [{ ...host, online: false }] } });
+  const remove = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+  vi.stubGlobal('pleiadDesktop', { hosts: { init: catalog, list: catalog, onChange: vi.fn(), onCode: vi.fn(), remove } });
+  const forgetHost = vi.fn();
+  const source = createRemoteSettings({
+    request: async (key: string) => key === 'plusStatus' ? { signedIn: true, uid: 'owner' } : base,
+    otherRows: () => ({ countHost: () => 12, forgetHost }),
+  } as unknown as Parameters<typeof createRemoteSettings>[0]);
+  source.setHostScreen(true);
+  render(<RemoteSettings source={source} t={t} />);
+  fireEvent.click(await screen.findByLabelText('settings.remote.hosts.detachTitle Notebook'));
+  expect(screen.getByText('settings.remote.hosts.detachBody Notebook 12')).toBeDefined();
+  expect(remove).not.toHaveBeenCalled();
+  const confirm = () => fireEvent.click(within(screen.getByRole('dialog')).getByText('settings.remote.relays.detach'));
+  confirm();
+  await screen.findByText('settings.remote.failed');
+  expect(remove).toHaveBeenCalledWith('lost', 'plus', 'owner');
+  expect(forgetHost).not.toHaveBeenCalled();
+  confirm();
+  await waitFor(() => expect(forgetHost).toHaveBeenCalledWith('lost'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
 
 test('the relay list shows the own relay with its devices and an add button', async () => {
   const { request } = open();

@@ -17050,6 +17050,27 @@ mainPort.on("message", async ({ data }) => {
   if (data?.type === 'plus-entrance' && (data.action === 'enable' || data.action === 'disable')) {
     void setPlusEntrance(data.action === 'enable');
   }
+  if (data?.type === 'plus-remove-host') {
+    const { uid, hostId, id, type } = data;
+    try {
+      const catalog = await getPlusHosts({ fresh: true });
+      if (!uid || uid !== catalog.uid || catalog.error || hostId === placeHostId || hostId === catalog.ownHostId ||
+          !catalog.hosts.some(h => h.hostId === hostId && h.kind !== 'cloud' && h.online === false)) {
+        return mainPort.postMessage({ type, id, ok: false });
+      }
+      // 最後の鍵を持つ PC を外す追加の同意は、この確認には含めない。
+      const response = await placeHost.sendAs(uid)('/v1/hosts/' + encodeURIComponent(hostId),
+        { method: 'DELETE', signal: AbortSignal.timeout(8000) });
+      const reauth = response.status === 403 && (await response.json().catch(() => null))?.error?.code === 'reauth_required';
+      if (!response.bodyUsed) await response.body?.cancel();
+      if (response.ok) {
+        plusHostsCache = null;
+        emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+      }
+      mainPort.postMessage({ type, id, ok: response.ok, reauth });
+    } catch { mainPort.postMessage({ type, id, ok: false }); }
+    return;
+  }
   if (data?.type === 'plus-hosts') {
     try {
       const { uid, signedIn } = plusSession.snapshot();

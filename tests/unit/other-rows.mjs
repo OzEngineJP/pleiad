@@ -198,6 +198,9 @@ export default async function (t) {
     const threads = side.other.view().rows.filter(r => r.thread);
     t.ok('ほかの人の投稿だけの行は、脇に出さない', sorted(side.titles()) === sorted('前,動作中,返信あり'), side.titles());
     t.ok('脇の未読は、返信のあるスレッドだけに付く', threads.filter(r => r.completedAt > r.readAt).map(r => r.title).join() === '返信あり');
+    t.ok('外す件数にはチャットとスレッドを含め、投稿だけの行は除く', side.other.countHost(A) === 3);
+    side.other.forgetHost(A);
+    t.ok('外した PC の行が一覧とチャンネルから消える', !side.other.view().rows.length && !side.other.channel('ch').some(h => h.rows.length));
     side.other.dispose();
   }
   {

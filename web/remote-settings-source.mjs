@@ -28,6 +28,7 @@ function createStore(initial) {
 
 /**
  * @typedef {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], open?: (page: string) => void,
+ *   otherRows?: () => ReturnType<typeof import('./rows/other-rows.mjs').createOtherRows>,
  *   workspaceHosts?: ReturnType<typeof import('./plus-settings-contract.mjs').workspaceHostsLink> }} RemoteSettingsOptions
  */
 
@@ -53,6 +54,7 @@ export function createRemoteSettings(options) {
     /** この PC を使うワークスペース（ホスト id ごと）。{ rows: { id, name, kind, enabled, reason }[], busy, error } */
     pcWorkspaces: /** @type {Record<string, { account?: string | null, rows: any[], busy?: boolean, error?: boolean }>} */ ({}),
     /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
+    pendingRemoval: /** @type {{ hostId: string, name: string, via: string, uid?: string, count: number } | null} */ (null),
     pendingShare: /** @type {{ hostId: string, workspace: { id: string, name: string, kind: string } } | null} */ (null),
   }));
   const set = store.setState;
@@ -164,6 +166,7 @@ export function createRemoteSettings(options) {
       if (disposed) return null;
       const hosts = hostsModule.setupRemoteHosts({
         onChange: () => repaintOther(), request, page: name => open(name),
+        onForget: host => set({ pendingRemoval: { ...host, count: options.otherRows?.()?.countHost(host.hostId) ?? 0 }, message: '' }),
         pcWorkspaces: { row: (row, hostId, name) => workspaceRow(parts, row, hostId, name) },
       });
       return { hosts, parts };
@@ -231,6 +234,25 @@ export function createRemoteSettings(options) {
         hostsApi?.stopPolling();
         repaintOther = () => {};
       };
+    },
+    cancelRemoveHost() {
+      if (!store.getState().busy) set({ pendingRemoval: null, message: '' });
+    },
+    confirmRemoveHost() {
+      return run(async () => {
+        const pending = store.getState().pendingRemoval;
+        if (!pending) return;
+        const { hostId, via, uid } = pending;
+        if (via === 'plus' && (!uid || pcAccount() !== uid)) throw new Error(t('settings.remote.failed'));
+        const rows = options.otherRows?.();
+        const count = rows?.countHost(hostId) ?? 0;
+        if (count !== pending.count) return set({ pendingRemoval: { ...pending, count } });
+        const result = await hostsBridge?.remove(hostId, via, uid);
+        if (!result?.ok) throw new Error(result?.reauth ? t('settings.plus.relogin') : t('settings.remote.failed'));
+        rows?.forgetHost(hostId);
+        set({ pendingRemoval: null });
+        await (await otherPcs())?.hosts.refresh({ fresh: true });
+      });
     },
     /** 「ほかの PC を足す」の手順の窓を開く */
     async openAddOtherPc() { (await otherPcs())?.hosts.openAdd(); },

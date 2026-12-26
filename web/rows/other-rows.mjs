@@ -87,7 +87,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const cache = workspace ? null : cached();
     const parts = cache?.cacheKey === cacheKey ? cache.parts : [];
     const at = now = {
-      key, workspace,
+      key, workspace, removed: new Set(),
       links: new Map(),
       online: new Map(),
       homes: new Set(parts.length ? cache.homes : []),
@@ -95,7 +95,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     at.stored = sources.map(source => stored(at, source));
     shapes = new WeakMap();
     at.list = createRowList({
-      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) ? null : workspace ? hostId : sources[0]?.key, onChange,
+      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) || at.removed.has(hostId) ? null : workspace ? hostId : sources[0]?.key, onChange,
       ...(workspace ? {} : { cacheKey, storage: {
         get: () => cache,
         set(value) {
@@ -157,6 +157,14 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     sync,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
     view: current,
+    countHost(hostId) {
+      return now && !now.workspace && !workspaceId() ? now.list.snapshot().rows.filter(r => r.hostId === hostId && !isPostOnly(r)).length : 0;
+    },
+    forgetHost(hostId) {
+      if (!now || now.workspace) return;
+      now.removed.add(hostId);
+      now.list.forgetHost(hostId);
+    },
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
     /** チャンネルのスレッドの行を、ほかのホストごとに返す（つながっているホストは、行が無くても入る。投稿だけの行も入る）。省くと全部のチャンネル */

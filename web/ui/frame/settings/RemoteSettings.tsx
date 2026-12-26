@@ -237,7 +237,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
         </Fragment>;
       })}
     </div>}
-    {message && !adding && !ownForm && !removing && <p className="mp-state" role="alert">{message}</p>}
+    {message && !adding && !ownForm && !removing && !state.pendingRemoval && <p className="mp-state" role="alert">{message}</p>}
     {hostScreen && (hostsOpenable || thisPcId) && <div className="hs-sub">
       {hostsOpenable && <SettingRow label={t('settings.remote.relays.workspaceHost')}>
         <Button className="btn" onClick={() => source.workspaceHosts?.open()}>{t('settings.remote.relays.workspaceLink')}</Button>
@@ -280,6 +280,11 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     {ownForm && <OwnRelayForm source={source} state={state} t={t} onClose={closeAll} />}
     {deviceFor && <AddDevice source={source} state={state} t={t} which={deviceFor} onClose={() => setDeviceFor(null)} />}
     {removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
+    {state.pendingRemoval && <ConfirmDialog danger
+      title={t('settings.remote.hosts.detachTitle', { host: state.pendingRemoval.name })}
+      message={t('settings.remote.hosts.detachBody', { host: state.pendingRemoval.name, count: state.pendingRemoval.count })}
+      confirmLabel={t('settings.remote.relays.detach')} confirmDisabled={busy} error={message || undefined}
+      onConfirm={() => void source.confirmRemoveHost()} onClose={() => source.cancelRemoveHost()} />}
     {state.pendingShare && <ConfirmDialog
       title={t('settings.remote.workspaces.shareConfirmTitle')}
       message={t('settings.remote.workspaces.shareConfirmBody', { name: state.pendingShare.workspace.name })}

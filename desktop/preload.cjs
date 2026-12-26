@@ -98,7 +98,7 @@ const desktopBridge = {
     cancelPair: () => ipcRenderer.invoke('pleiad:hosts-pair-cancel'),
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:hosts-open', hostId, opts),
     rename: (hostId, label, via) => ipcRenderer.invoke('pleiad:hosts-rename', hostId, label, via),
-    remove: (hostId, via) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via),
+    remove: (hostId, via, uid) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via, uid),
     onCode: listener => {
       const handler = (_event, code) => listener(code);
       ipcRenderer.on('pleiad:hosts-code', handler);
