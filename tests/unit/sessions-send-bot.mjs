@@ -6,6 +6,7 @@ import { conversationOps } from '../../core/ops/conversations.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'sessions-send-bot';
 export const title = 'bot の代理送信: 送信スイッチ・共通の歯止め・履歴の名前とアイコン';
@@ -20,7 +21,7 @@ export default async function (t) {
   rows.child.delegation = { parentSessionId: 'bot-send-sender' };
   const modes = { 'bot-send-sender': ASK, strong: FULL };
   const host = { store: { getAll: async () => rows, get: async (id) => rows[id] }, getBackend: () => ({ modes: () => ({ default: ASK }) }) };
-  const bots = createBotService({ dataDir, host });
+  const bots = createBotService({ dataDir, places: await testPlaces(), hostId: 'h1', host });
   await bots.start();
   const bot = await bots.create({ name: 'Owl', icon: '🦉', backend: 'fake' }, HUMAN);
   const binding = { botId: bot.id, kind: 'thread' };

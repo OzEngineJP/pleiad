@@ -76,7 +76,7 @@ export default async function (t) {
       decide({ tier: 'archive' }, { tier: 'workspace', workspace: '/repo/beta' }).workspace === '/repo/beta' && decide({ tier: 'always' }, {}).workspace === null);
 
     // ---- 部品を組み立てる
-    async function fixture(label, { call = null, prefs = { backend: 'fake', memoryAutoLearn: true } } = {}) {
+    async function fixture(label, { call = null, prefs = { backend: 'fake', memoryAutoLearn: true }, bot = null } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-nightly-${label}-`));
       roots.push(dir);
       const channels = createChannelService({ dir: path.join(dir, 'channels') });
@@ -103,7 +103,7 @@ export default async function (t) {
           return { text: JSON.stringify(answer), usage: null, callId: `call-${prompts.length}` };
         },
       };
-      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) }, memory, host, clock, readPrefs: () => host.store.getPrefs(),
+      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false, ...bot } : null), ...(bot ? { list: async () => [{ id: OWL, ...bot }] } : {}) }, memory, host, clock, ...(bot ? {} : { readPrefs: () => host.store.getPrefs() }),
         readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified, bot: { botId: OWL, kind: 'dm' } })),
         workspaceOf: (cwd) => cwd });
       stack.push(async () => { learner.close(); memory.stop(); await channels.close(); });
@@ -185,6 +185,22 @@ export default async function (t) {
     t.ok('人が選んだ段は、その後の夜の整理が戻さない（変更記録にも learner の付け直しは残らない）',
       (await a.byId(l1.id)).tier === 'workspace' && !a.memory.store.recordsSince(0).some((r) => r.id === l1.id && r.place && r.by?.botId === 'b_learner'));
     t.ok('同じ文は 2 回目も重複で断る（新しい記憶は増えない）', run2.changed === 0 && await countOf('ZZNEWZZ') === 1);
+
+    // ---- 2 台で動く bot: 会話から覚えるのは会話のあるホスト、最後の見直しはメインのホストの 1 台だけ
+    for (const onMainHost of [true, false]) {
+      const label = onMainHost ? 'main' : 'other';
+      const it = await fixture(label, {
+        bot: { name: 'Owl', backend: 'fake', onMainHost, memory: { autoLearn: true, paused: false, at: '03:00', backend: 'fake', since: 1 } },
+        call: () => ({ memories: [{ action: 'add', layer: OWL, kind: 'pref', text: '会話から覚えた ZZLEARNEDZZ', sourceIndexes: [0] }] }),
+      });
+      await it.add('まだ見直していない記憶', { tier: 'always' });
+      it.say('s_alpha', '今後、返事は短くしてください');
+      const run = await it.learner.runNow();
+      t.ok(`2 台の夜の整理（${label}）: 会話からは覚える。最後の見直しは${onMainHost ? 'する' : 'しない'}`,
+        run.changed === 1 && (await it.memory.list({})).some((x) => x.text.includes('ZZLEARNEDZZ'))
+        && it.sortPrompts.length === (onMainHost ? 1 : 0),
+        JSON.stringify({ run, calls: it.prompts.length, sorts: it.sortPrompts.length }));
+    }
 
     // ---- 1 回の実行で付け直すのは 20 件まで（束をまたいで）・次の実行は新しく数える
     const cap = await fixture('cap', { call: (prompt, n) => ({ memories: [], tiers: cap.sentOf(prompt).filter((x) => x.text.startsWith('整理対象')).map((x) => ({ id: x.id, tier: 'archive', reason: '古い' })) }) });

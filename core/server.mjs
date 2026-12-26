@@ -1487,6 +1487,8 @@ const ownStableHostId = (() => {
   try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
 })();
 const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
+// 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）
+const placeHostId = (await remote.store.peekIdentity().catch(() => null))?.hostId ?? ownStableHostId;
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -2899,6 +2901,7 @@ const routingUsage = createUsageMonitor({
   claudeIdentities: () => claudeAccounts.identities(),
   onChange: () => {
     emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null });
+    void botHost?.opsDeps().bots.notePeople();
   },
 });
 // 取り始めるのは待ち受けてから（announce）。onChange が画面へ配るので、runtime ができる前に呼ばない。
@@ -12558,7 +12561,8 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession, botSlots, routingHistory, accountRows,
+    hostId: placeHostId, routeBotSession, botSlots, routingHistory, accountRows,
+    accountPeople: backendId => (routingUsage.snapshot()?.[backendId]?.accounts ?? []).map(({ account, identity }) => ({ account, ...identity })),
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
     origin: () => { try { return localOrigin(); } catch { return null; } },
     // 夜の整理が止まった（halted）知らせ。続いている状態のあなた待ち（名前 memoryLearn）に 1 行だけ。null で消す

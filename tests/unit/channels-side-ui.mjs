@@ -26,6 +26,7 @@ import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { paintSidebar, sidebarRows } from '../../web/sidebar-rows.mjs';
 import { groupMarkState } from '../../web/sidebar-marks.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'channels-side-ui';
 export const title = '脇の Channels: 並べ方・bot の状態・タブの点・検索の行・開く先・配線';
@@ -176,7 +177,8 @@ export default async function (t) {
         createConversation: async () => 'unused', runtime,
         store: { getAll: async () => metas, get: async (id) => metas[id] ?? {}, setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {} },
       };
-      const svc = createBotService({ dataDir: scratch, host, channels: { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }) } });
+      const places = await testPlaces();
+      const svc = createBotService({ dataDir: scratch, places, hostId: 'h1', host, channels: { createDm: places.createDm } });
       await svc.start();
       const made = await svc.create({ name: 'Manager', backend: 'fake' }, { kind: 'human' });
       metas.th = { bot: { botId: made.id, channelId: 'c_1', threadId: 'p_1', kind: 'thread' } };

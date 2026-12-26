@@ -8,6 +8,8 @@
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）
 //     sessionReplaced(oldSessionId, newSessionId)（bot の会話が新しい会話で置き換えられたとき。置き換えを待っている知らせの配り先を見直す合図。省略可）
 //     getBackend(id), listBackends(), resolveModel, resolveEffort, agentLocaleFor(sessionId), agentT, currentLocale(),
+//     hostId（正本の中で、このホストを指す id）,
+//     accountPeople(backendId)（このホストのアカウントと持ち主 [{ account, org?, email? }]。同期。別の PC で選んだアカウントを、同じ人のこの PC の登録に当てる）、
 //     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う）、
 //     endpointHas(backendId, id)（そのエージェントに登録した互換の接続先か。bots.setAccount の検査）・endpointRow(id)（一覧の行。キー無し。段の確かめ）・
 //     endpointResolve(id, backendId)（キー付きで引く。引けなければ投げる。心拍の内部呼出しが使う）、
@@ -64,7 +66,7 @@ import { OpError } from './ops/registry.mjs';
 import { agentT } from './i18n.mjs';
 
 export function createBotHost(deps) {
-  const { store, dataDir, places, emitGlobal } = deps;
+  const { store, dataDir, emitGlobal, places, hostId } = deps;
   let nextActions;
   const emit = (event) => {
     nextActions?.observe(event);
@@ -180,7 +182,7 @@ export function createBotHost(deps) {
     return true;
   };
   // ---- bots（S2）
-  const bots = createBotService({ dataDir, places, channels, host, emit });
+  const bots = createBotService({ dataDir, places, hostId, channels, host, emit });
   const suggestionsEnabled = async () => await enablement.allowed() && (await store.getPrefs()).composerSuggestions !== false;
   nextActions = createBotNextActions({
     snapshot: (scope) => channels.nextActionContext(scope).catch(() => null),
@@ -198,7 +200,7 @@ export function createBotHost(deps) {
     if (await dispatch.deletionBlocked(botId)) throw new OpError('CANNOT_DELETE', agentT(deps.currentLocale?.() ?? 'ja', 'server:session.deleteQueued'));
   };
   // ---- routines（R1）
-  const routines = createRoutineService({ dataDir, places, channels, bots, dispatch, host, emit, clock: routinesClock });
+  const routines = createRoutineService({ dataDir, places, hostId, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
   const learner = createMemoryLearner({ dataDir, channels, bots, memory, brain, host, clock: routinesClock });
   // ---- 心拍（bot ごとの設定で未設定なら ON。PLEIAD_PULSE_FLOOR_MS・PLEIAD_PULSE_TICK_MS・PLEIAD_PULSE_EVERY_MS は開発中の確かめ用で、間隔の下限・確かめる間隔・既定の間隔を縮める。docs/dev-verification.md）
@@ -212,20 +214,17 @@ export function createBotHost(deps) {
   // ---- webhook（H1）
   const webhook = createWebhookReceiver({ dataDir, routines, host });
   host.botRoutines = () => routines.list();
-  host.cleanupBot = async (botId) => {
-    const bot = await bots.get({ botId });
+  // 消えた bot の、このホストに残る物の片付け（DM・チャンネルの参加・ルーティンの停止は、bot を消した書き込みに入っている）
+  host.cleanupBot = async ({ id: botId, name }) => {
     for (const thread of await channels.threads.list()) if (thread.sessions?.[botId] || thread.digest?.[botId]) {
-      await channels.threads.update(thread.channelId, thread.threadId, { deletedBot: { id: botId, name: bot.name }, sessions: { [botId]: null }, digest: { [botId]: null } });
+      await channels.threads.update(thread.channelId, thread.threadId, { deletedBot: { id: botId, name }, sessions: { [botId]: null }, digest: { [botId]: null } });
     }
-    for (const r of await routines.list()) if (r.botId === botId) await routines.pause({ routineId: r.id });
     await dispatch.cleanupBot(botId);
     deps.todos?.removeBot(botId);
     await memory.purgeBot(botId);
     await host.botRemoved(botId);
-    for (const c of await channels.list({ archived: true })) {
-      if (c.members?.includes(botId)) await channels.update({ channelId: c.id, members: c.members.filter(id => id !== botId) }, { kind: 'system' });
-    }
   };
+  places.onChange((_workspaceId, marks) => { bots.placeChanged(marks); routines.placeChanged(marks); });
 
   const services = [channels, bots, memory, dispatch, routines, webhook, learner, pulse, wakes];
   // つなぎ目は、bot の側の失敗でターン・承認・起動を巻き込まない
@@ -330,6 +329,7 @@ export function createBotHost(deps) {
     async start() {
       await guard('enablement', () => enablement.load())();
       for (const s of services) await guard('start', () => s.start())();
+      await guard('finishRemovals', () => bots.finishRemovals())();
     },
     stop() { for (const s of [...services].reverse()) guard('stop', () => s.stop())(); },
     /** stop に加えて、DB の接続を離す（スレッドの状態・夜の整理の進み。データ置き場を消す前。テストの後片付け用） */

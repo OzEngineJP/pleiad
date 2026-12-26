@@ -18,6 +18,7 @@ import { defineOp, OpError } from './registry.mjs';
 import { authorOf } from './channels.mjs';
 import { RoutineError, describeTrigger } from '../routines/service.mjs';
 import { RoutineStoreError, NAME_MAX, PROMPT_MAX, APPROVAL_TIMEOUT_MAX_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from '../routines/store.mjs';
+import { ItemError } from '../../relay/items/contract.mjs';
 import { INTERVAL_MAX_MINUTES } from '../../web/channels/routine-schedule.mjs';
 
 const D = (id, key) => `agent:ops.routines.${id}.${key}`;
@@ -28,6 +29,7 @@ const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 async function run(ctx, fn) {
   try { return await fn(); }
   catch (err) {
+    if (err instanceof ItemError && err.code === 'OFFLINE') throw new OpError('OFFLINE', agentT(ctx.locale, 'ops.errors.PLACE_OFFLINE'));
     if (err.code === 'MANAGED_BACKEND_DENIED') throw new OpError(err.code, err.message);
     if (err instanceof RoutineError) throw new OpError(err.code, agentT(ctx.locale, `ops.errors.${err.code}`, err.params));
     if (err instanceof RoutineStoreError && err.code === 'ROUTINE_NOT_FOUND') throw new OpError('ROUTINE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.ROUTINE_NOT_FOUND', { id: err.id ?? '' }));
@@ -49,6 +51,7 @@ const trigger = z.discriminatedUnion('kind', [
 const lastShape = z.object({ at: z.number(), runId: z.string(), state: z.string(), postId: z.string().optional() });
 const routineRow = z.object({
   id: z.string(), name: z.string(), botId: z.string(), channelId: z.string(), prompt: z.string(), trigger: z.unknown(),
+  hostId: z.string(),   // 動かすホスト（作ったホスト）。armedAt・last は、そのホストに聞いた時だけ付く
   mode: z.string(), approvalTimeoutMin: z.number(), notify: z.enum(ROUTINE_NOTIFY), paused: z.boolean(), createdBy: z.unknown(), createdAt: z.number(),
   armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(), timeZone: z.string().nullable(),
 });
