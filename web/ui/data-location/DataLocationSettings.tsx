@@ -47,7 +47,7 @@ function CurrentRow({ location, state, view }: { location: DataLocation; state: 
   const { account, current } = state;
   const browser = state.device === 'browser';
   const description = view.down ? t('dataLocation.row.down') : <Details parts={view.plan === 'grace' ? [
-    !browser && (account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver')),
+    account.paymentFailed ? t('dataLocation.notice.paymentFailed') : !browser && (account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver')),
     account.readableUntil && (browser ? t('plusEntrance.grace', { date: dayText(account.readableUntil) })
       : t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) })),
   ] : [browser ? account.paymentFailed && t('dataLocation.notice.paymentFailed') : sizeText(current.contents), view.plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })]} />;

@@ -44,7 +44,7 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
       : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
     plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
-    paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
+    paymentFailed: !ended && (access?.reason === 'payment_failed' || (!grace && billing?.state === 'past_due')),
     endsAt: grace || ended ? access?.endedAt ?? billing?.endsAt ?? null : billing?.state === 'canceling' ? billing.endsAt ?? null : null,
     readableUntil: grace ? access.readOnlyUntil ?? null : null, team,
   };
@@ -130,9 +130,11 @@ export function createLocationSource(input: Inputs) {
     cancelLogin() { login = null; paint(); void plus.send('plusLoginCancel'); },
     async connectServer({ url, code }) {
       const name = relayHost(url);
-      connecting = { status: 'connecting', name };
+      const attempt: ServerLink = { status: 'connecting', name };
+      connecting = attempt;
       paint();
       const ok = await remote.saveRelay({ relayUrl: url, enrollSecret: code });
+      if (connecting !== attempt) return;
       connecting = ok ? null : { status: 'unreachable', name };
       await refresh();
     },
@@ -238,7 +240,8 @@ export function createLocationSource(input: Inputs) {
   let server = serverOf(remote.status);
   remote.subscribe(() => {
     const next = serverOf(remote.status);
-    if (server?.name === next?.name && server?.status === next?.status) return;
+    if (next?.status === 'connected' && connecting?.name === next.name) connecting = null;
+    else if (server?.name === next?.name && server?.status === next?.status) return;
     server = next;
     if (!connecting) void refresh();
   });

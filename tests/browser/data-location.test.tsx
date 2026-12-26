@@ -298,6 +298,33 @@ test('まとめるでは手元の完了後に接続済みの PC だけを順に�
   expect(snapshot().left.map(row => row.name)).toEqual(['b']);
 });
 
+test('サーバーへの接続失敗の後に同じサーバーにつながれば、失敗の表示を消す', async () => {
+  let changed = () => {};
+  const url = 'https://s.example.net';
+  const remote = { status: { relayUrl: url, connection: { state: 'disconnected' } },
+    subscribe(fn: () => void) { changed = fn; }, saveRelay: async () => false, refresh: vi.fn() };
+  const { location, refresh } = createLocationSource({
+    invoke: async () => state(), team: () => '', device: 'pc', remote,
+    plus: { status: paid, send: vi.fn(), subscribe: vi.fn() }, report: vi.fn(), openLink: vi.fn(),
+  });
+  await refresh();
+  await location.actions.connectServer({ url, code: 'sample' });
+  expect(location.getSnapshot().state?.server?.status).toBe('unreachable');
+  remote.status.connection.state = 'connected';
+  changed();
+  await refresh();
+  expect(location.getSnapshot().state?.server?.status).toBe('connected');
+});
+
+test('支払い失敗で読み取り専用なら支払い方法と移行を案内する', async () => {
+  const { snapshot } = await fromHost(state({ current: { kind: 'plus' } }), { ...paid, account: { status: 'free',
+    personalAccess: { mode: 'read_only', reason: 'payment_failed', endedAt: '2026-12-01', readOnlyUntil: '2026-12-31' } } });
+  expect(screen.getByRole('button', { name: '支払い方法を更新' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '移行' })).toBeTruthy();
+  expect(document.body.textContent).not.toContain('契約が終了');
+  expect(snapshot().account.plan).toBe('grace');
+});
+
 test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {
   const { snapshot, setAccount } = await fromHost(state({ current: { kind: 'plus' } }));
   const end = '2026-11-30', until = '2026-12-30';

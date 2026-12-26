@@ -55,6 +55,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
 function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLocation): { text: string; note?: string; buttons: ReactNode } {
   const { account, current, left } = state, { actions } = location;
   const button = (label: string, onClick: () => void) => <Button className="btn" onClick={onClick}>{label}</Button>;
+  const payment = () => button(t('dataLocation.action.updatePayment'), () => actions.openLink('billing'));
   const login = button(t('dataLocation.action.login'), () => actions.login({ ask: true }));
   switch (kind) {
     case 'link-down': return { text: spaced(t('dataLocation.notice.down', { place: nameInText(current) })), buttons: <CheckButton location={location} state={state} /> };
@@ -65,16 +66,17 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
     case 'plan-ended': {
       const days = account.readableUntil ? daysUntil(account.readableUntil) : 0;
       return {
-        text: account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
+        text: account.paymentFailed ? t('dataLocation.notice.paymentFailed')
+          : account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
         note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
         buttons: <>
           {state.device === 'browser' ? button(t('plusEntrance.export'), () => actions.openLink('export'))
             : button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
-          {button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
+          {account.paymentFailed ? payment() : button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
         </>,
       };
     }
-    case 'payment-failed': return { text: t('dataLocation.notice.paymentFailed'), buttons: button(t('dataLocation.action.updatePayment'), () => actions.openLink('billing')) };
+    case 'payment-failed': return { text: t('dataLocation.notice.paymentFailed'), buttons: payment() };
     case 'team-login': return { text: spaced(t('dataLocation.notice.teamLogin', { team: account.team })), buttons: login };
     case 'split': return { text: t('dataLocation.notice.split'), buttons: button(t('dataLocation.action.merge'), location.merge) };
     case 'left': {
