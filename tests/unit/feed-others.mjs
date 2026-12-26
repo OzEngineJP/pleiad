@@ -66,7 +66,7 @@ async function screen(t) {
       renderAssistantMarkdown: text => text, createTocRowsPresentation: ui.createTocRowsPresentation, createThreadComposer: ui.createThreadComposer,
       invoke: (op, args) => invokeOn(null, op, args), invokeOn,
       side: { rowHost: (hostId) => (names ? hostId === MAC ? 'MacBook Pro' : 'Windows PC' : null) },
-      otherRows: () => ({ channel: () => [{ hostId: MAC, offline, rows }] }),
+      otherRows: () => ({ channel: () => [{ hostId: MAC, offline, rows }], offline: (id) => id === MAC && offline }),
       ownHostId: () => ownHostIdOrNull(), localHost: () => ({ id: ownHostIdOrNull(), name: 'Windows PC' }), listFolders: async () => ({ folders: [] }),
       remoteHosts: () => ({ [MAC]: { name: 'MacBook Pro', online: macState !== 'offline' } }), plusHosts: () => [],
       openThread: (channelId, threadId, opts) => opened.push([threadId, opts?.hostId ?? null]),

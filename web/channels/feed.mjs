@@ -996,7 +996,7 @@ export function createFeed(services) {
     const ids = ['', ...statusSet().map((s) => s.id), ARCHIVE_STATUS];
     const paging = Object.fromEntries(ids.map((id) => [id, { hasMore: boardHasMore(id), page: boardPages.get(id)?.version ?? 0 }]));
     // ほかのホストのスレッドは、行の口が全部持っているので読み足さない
-    const away = others.rows().map((r) => ({ threadId: r.id, channelId: S.id, title: r.title, cwd: r.folder, count: r.replyCount, unread: rowUnread(r),
+    const away = others.rows().map((r) => ({ threadId: r.id, channelId: S.id, title: r.title, count: r.replyCount, unread: rowUnread(r),
       rootAt: r.createdAt, lastAt: r.activityAt, activeAt: r.activityAt, statusId: statusIdNamed(r.status) }));
     const totals = boardTotals && away.length ? { ...boardTotals } : boardTotals;
     if (totals !== boardTotals) for (const r of away) totals[r.statusId] = (totals[r.statusId] ?? 0) + 1;
@@ -1685,6 +1685,8 @@ export function createFeed(services) {
     sideTabChanged(tab) { if (tab === 'channels' && S.ready) markRead(); },
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,
+    /** ホストの一覧が変わった: 始めるホストのチップと、送れるかを描き直す */
+    hostsChanged: paintStart,
     reconnected() { if (boardOn()) void loadRows(); },
     hostReady() { retryLoad?.(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */

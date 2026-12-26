@@ -252,6 +252,13 @@ export function createThread(host) {
   }
 
   const placeHosts = () => channelHosts(host, 'place');
+  /** ホストが止まった・戻った: 送れるかを描き直す */
+  function paintHeld() {
+    const held = hostBlocked(host, S.hostId);
+    if (held === paintedHeld) return;
+    paintedHeld = held;
+    composer.refresh();
+  }
 
   /** スレッドの入力欄のメインのホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
   function placeHostJudgement(hosts) {
@@ -924,7 +931,7 @@ export function createThread(host) {
     // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
     const current = S.ready && S.threadId ? S.threadId : null;
     if (head.store.getState().current !== current) head.store.setState({ current });
-    setEntry('header', { id: S.threadId, title: threadTitle() });
+    setEntry('header', { id: S.threadId, title: threadTitle(), locked: false });
     paintSession();
     syncTodo();
   }
@@ -1317,6 +1324,9 @@ export function createThread(host) {
       probe.cancel();
       if (seq !== S.seq) return;
       retryLoad = () => load(around);
+      // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
+      const row = host.offlineText?.(err) ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
+      if (row) head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
       firstPost.show({ error: { message: host.offlineText?.(err) ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: retryLoad } });
     }
@@ -2084,7 +2094,7 @@ export function createThread(host) {
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', hash: true });
-    head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false } }));
+    head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false, locked: false } }));
     markSelected();
     return load(postId ?? undefined);
   }
@@ -2120,12 +2130,11 @@ export function createThread(host) {
       paintSubs();
       paintStop();
       todo?.paintMark?.();
-      // ホストが止まった・戻った: 送れるかを描き直す
-      const held = hostBlocked(host, S.hostId);
-      if (held !== paintedHeld) { paintedHeld = held; composer.refresh(); }
+      paintHeld();
     },
     /** ホストの一覧が確定・増減した: 手元 1 台だけかの判定が変わったときだけ、入力欄の省き方を描き直す */
     hostsChanged() {
+      if (S.threadId) paintHeld();
       if (!S.ready || !S.threadId) return;
       const { singleLocal } = placeHostJudgement(placeHosts());
       if (paintedSingleLocal === undefined) { paintedSingleLocal = singleLocal; return; }
