@@ -305,7 +305,10 @@ function doneTitle({ kind, to }: Move) {
 function failureText({ failure, from, kind, to }: Move) {
   const place: Place = to.kind === 'this-pc' ? from : to;
   if (failure === 'unreachable') return spaced(t('dataLocation.progress.unreachable', { place: nameInText(place) }));
-  return kind === 'restore' ? t('dataLocation.progress.restoreFailed') : t('dataLocation.progress.failed');
+  if (kind === 'restore') return t('dataLocation.progress.restoreFailed');
+  // この PC には上限が無い。この PC へ戻す時に元が一杯なら、理由を言わない
+  if (failure === 'full' && to.kind !== 'this-pc') return spaced(t('dataLocation.progress.full', { place: nameInText(to) }));
+  return t('dataLocation.progress.failed');
 }
 
 function DoneBody({ move, onClose }: { move: Move; onClose: () => void }) {
