@@ -158,8 +158,10 @@ export async function readChannelFile(dir, name, readText = (file) => fs.readFil
   return data;
 }
 
-/** @param {{ dir: string, places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] } }} o */
-export function createChannelStore({ dir, places, readOnly = false, readFile = null } = {}) {
+/**
+ * idNow は、付け替えたチャンネルの id を今の id にする（service.mjs の adopt）
+ * @param {{ dir: string, idNow?: (id: string) => string, places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, data: object }[] } }} o */
+export function createChannelStore({ dir, places, readOnly = false, readFile = null, idNow = (id) => id } = {}) {
   if (!dir || !places) throw new Error('createChannelStore: dir and places are required');
   const readText = (file, kind) => (readFile ? readFile(file, kind) : fs.readFile(file, 'utf8'));
   const refuseWrite = () => { if (readOnly) throw new Error('channel store is read-only'); };
@@ -196,7 +198,9 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     host = next;
   });
 
-  const find = (id) => places.all('channel').find((item) => item.id === id);
+  const find = (given) => { const id = idNow(given); return places.all('channel').find((item) => item.id === id); };
+  /** 投稿の記録を読み書きする順番待ち。待つ間に付け替わったら、今のチャンネルの順番に並び直す */
+  const logged = (id, fn) => serial(`log:${id}`, () => (idNow(id) === id ? fn(id) : logged(idNow(id), fn)));
 
   const logFile = (channelId) => {
     if (!isId(channelId, 'channel')) throw new Error(`invalid channel id: ${channelId}`);
@@ -248,7 +252,7 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
         ? [mirror.change('channel', id, null), ...mirror.list('routine').filter((routine) => routine.data.channelId === id).map((routine) => mirror.change('routine', routine.id, null))]
         : []));
     },
-    setCwd: (id, cwd) => mutateHost((next) => { if (cwd && find(id)) next.cwd[id] = cwd; else delete next.cwd[id]; }),
+    setCwd: (given, cwd) => mutateHost((next) => { const id = idNow(given); if (cwd && find(id)) next.cwd[id] = cwd; else delete next.cwd[id]; }),
     /** 投稿の記録を先に消し、失敗したときは片付けをやり直せるようにする */
     forget: (id) => serial(`log:${id}`, async () => {
       refuseWrite();
@@ -259,10 +263,11 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     gone: () => serial('host', async () => [...(await loadHost()).gone]),
     markGone: (id, on = true) => mutateHost((next) => { next.gone = [...next.gone.filter((x) => x !== id), ...(on ? [id] : [])]; }),
     allReadStates: () => serial('host', async () => structuredClone((await loadHost()).reads)),
-    readState: (channelId) => serial('host', async () => ({ ...emptyRead(), ...(await loadHost()).reads[channelId] })),
-    async setReadState(channelId, { readAt, mentionAt }) {
+    readState: (channelId) => serial('host', async () => ({ ...emptyRead(), ...(await loadHost()).reads[idNow(channelId)] })),
+    async setReadState(given, { readAt, mentionAt }) {
       let result;
       await mutateHost((next) => {
+        const channelId = idNow(given);
         const cur = { ...emptyRead(), ...next.reads[channelId] };
         // 以前のチャンネル共通の既読は引き継ぎ、以後の投稿一覧の既読から切り離す。
         result = { readAt: Math.max(cur.readAt, readAt ?? 0), mentionAt: Math.max(cur.mentionAt, mentionAt ?? 0),
@@ -271,14 +276,15 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       });
       return result;
     },
-    posted: (channelId, at) => mutateHost((next) => { if (find(channelId)) next.lastPostAt[channelId] = Math.max(next.lastPostAt[channelId] ?? 0, at); }),
+    posted: (given, at) => mutateHost((next) => { const channelId = idNow(given); if (find(channelId)) next.lastPostAt[channelId] = Math.max(next.lastPostAt[channelId] ?? 0, at); }),
 
-    append: (channelId, op) => serial(`log:${channelId}`, async () => {
+    append: (given, op) => logged(given, async (channelId) => {
       refuseWrite();
       const file = logFile(channelId);
       if (!find(channelId)) throw new Error(`channel is missing: ${channelId}`);
       const entry = await loadLog(channelId);
       if (typeof op === 'function') op = op(entry.posts);
+      if (given !== channelId) op = JSON.parse(JSON.stringify(op).replaceAll(given, channelId));
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
       await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');
@@ -287,7 +293,7 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       return post ? structuredClone(post) : null;
     }),
     // 候補と bot の投稿が同じ間は、直前の問い合わせの答えだけを再利用する。
-    lastBot: (channelId, candidates) => serial(`log:${channelId}`, async () => {
+    lastBot: (given, candidates) => logged(given, async (channelId) => {
       const entry = await loadLog(channelId);
       const key = JSON.stringify([...candidates]);
       if (entry.lastBot?.key === key) return entry.lastBot.id;
@@ -298,7 +304,12 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       entry.lastBot = { key, id };
       return id;
     }),
-    snapshot: (channelId) => serial(`log:${channelId}`, async () => [...(await loadLog(channelId)).posts.values()].filter((p) => !p.withdrawnAt)),
-    stats: (channelId) => serial(`log:${channelId}`, async () => { const e = await loadLog(channelId); return { posts: e.posts.size, skipped: e.skipped }; }),
+    snapshot: (given) => logged(given, async (channelId) => [...(await loadLog(channelId)).posts.values()].filter((p) => !p.withdrawnAt)),
+    stats: (given) => logged(given, async (channelId) => { const e = await loadLog(channelId); return { posts: e.posts.size, skipped: e.skipped }; }),
+    /** 2 つのチャンネルの記録と host.json を、ほかに読み書きさせずに fn が書き換える。終わったら読み直す */
+    rewrite: (ids, fn) => serial(`log:${ids[0]}`, () => serial(`log:${ids[1]}`, () => serial('host', async () => {
+      refuseWrite();
+      try { return await fn(); } finally { for (const id of ids) folded.delete(id); host = null; }
+    }))),
   };
 }

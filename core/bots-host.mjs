@@ -255,6 +255,11 @@ export function createBotHost(deps) {
       return withPost(args, author, async () => { await requirePost(args, author); return fn(); });
     },
     acquireBot: (botId) => bots.acquire(botId),
+    /** このホストのスレッドを、チャンネル from から to へ付け替える。走っているターンは止めない。rewrite が、保存した物を書き換える（core/place/kinds/channel.mjs の adoptHome） */
+    async adoptChannel(from, to, rewrite) {
+      await channels.adopt(from, to, () => dispatch.adoptChannel(from, to, rewrite));
+      emit({ type: 'channelsChanged' });
+    },
     opsDeps: () => ({ channels, bots, memory, memoryLearner: learner, brain, pulse, wakes, routines, botOfSession, currentSessionOf, supersededThread, botEnablement: enablement,
       botNextActions: async (args) => await suggestionsEnabled()
         ? nextActions.read(args, args.consumeId) : { suggestions: [], consumed: false },

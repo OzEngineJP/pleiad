@@ -253,10 +253,12 @@ function checkText(text, { allowEmpty = false } = {}) {
 const singleId = (...of) => `c_${crypto.createHash('sha256').update(JSON.stringify(of)).digest('hex').slice(0, 24)}`;
 
 export function createChannelService({ dir, places, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
-  const store = createChannelStore({ dir, places, readOnly, readFile });
+  const adopted = new Map();   // 付け替えたチャンネル（元 → 今）。走っているターンは元の id を持ったまま書きに来る
+  const idNow = (id) => { while (adopted.has(id)) id = adopted.get(id); return id; };
+  const store = createChannelStore({ dir, places, readOnly, readFile, idNow });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
-  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel, readOnly, db }));
+  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel, readOnly, db, idNow }));
   const personReads = createPersonReads({ dataDir: path.dirname(dir), readOnly, db });
   const refuseWrite = () => { if (readOnly) throw new Error('channel service is read-only'); };
   const hostUid = () => { try { const uid = ownerUid?.(); return typeof uid === 'string' && uid ? uid : null; } catch { return null; } };
@@ -598,6 +600,13 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
 
   const service = {
     directPeople: store.directPeople,
+    idNow,
+    /** このホストのスレッドを、チャンネル from から to へ付け替える。rewrite が、投稿と表の保存を書き換える */
+    adopt: (from, to, rewrite) => store.rewrite([from, to], () => threadStore.rewrite(async () => {
+      await rewrite();
+      adopted.delete(to);   // 前に逆へ付け替えていても、今の行き先は to
+      adopted.set(from, to);
+    })),
     async openDirect({ workspaceId, people }) {
       if (!workspaceId || people?.length !== 2 || !people.every(p => p.uid) || people[0].uid === people[1].uid) throw invalid('invalid pair');
       return putChannel(workspaceId, (channels) => {

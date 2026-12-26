@@ -99,6 +99,11 @@ export function createSchedule({ file, fire, changed = () => {}, now = Date.now,
       await save(); changed(list());
       return true;
     },
+    /** 全部の行を、今のメモリの上で作り替える */
+    async rewrite(change) {
+      for (const [id, row] of rows) rows.set(id, change(row));
+      await save(); changed(list());
+    },
     check,
     // 引き継ぎ（無停止の更新 2d）の間は、時刻が来ても撃たない。行は残り、新しいサーバーの restore が見る。取りやめたら resume で戻す
     pause() { paused = true; if (timer) clearTimer(timer); timer = null; },

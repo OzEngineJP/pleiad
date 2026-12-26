@@ -281,6 +281,36 @@ export default async function (t) {
     const { threads } = await joined.threadIndex({ channelId: homeA.id, perChannel: 50 });
     t.ok('足したホストのスレッド・投稿・既読が、置き場の一時チャットの物になる', posts.length === 2 && threads.some((th) => th.threadId === root.id && th.title === '題')
       && (await joined.readPosition({ channelId: homeA.id })) === readAt && !await exists(path.join(own, 'channels', `${lateHome.id}.jsonl`)), JSON.stringify([posts, threads, readAt, await joined.readPosition({ channelId: homeA.id })]));
+
+    // 動いている間の付け替え。このホストには、寄せる先のスレッドがもうある
+    const [here, there] = [memoryPlaces(), memoryPlaces()], oldId = 'c_0000000busyhome', newId = homeA.id;
+    await putChannel(here, { id: oldId, kind: 'channel', home: true, name: 'home', createdAt: 1 });
+    await putChannel(there, { id: newId, kind: 'channel', home: true, name: 'home', createdAt: 1 });
+    let now = here;
+    const busyPlaces = Object.fromEntries(Object.keys(here).map((op) => [op, (...args) => now[op](...args)]));
+    const busyDir = path.join(tmp, 'busy'), busy = createChannelService({ dir: path.join(busyDir, 'channels'), places: busyPlaces, listBots: async () => [] });
+    open.push(busy);
+    await busy.start();
+    const first = await busy.post({ channelId: oldId, text: '元の話' }, HUMAN);
+    await busy.threads.update(oldId, first.id, { title: '元の題' });
+    await fs.writeFile(path.join(busyDir, 'channels', `${newId}.jsonl`), `${JSON.stringify({ op: 'post', post: { ...first, id: 'p_before', channelId: newId, text: '前からの話' } })}`);
+    now = there;
+    const queued = [];
+    await busy.adopt(oldId, newId, async () => {
+      queued.push(busy.post({ channelId: oldId, threadId: first.id, text: '付け替えの間の返信' }, HUMAN).catch((e) => e));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      adoptHome(busyDir, { from: oldId, to: newId });
+    });
+    const late1 = await queued[0], late2 = await busy.post({ channelId: oldId, threadId: first.id, text: '付け替えた後の返信' }, HUMAN);
+    const after = async (service) => (await service.read({ channelId: newId, threadId: first.id })).posts.map((p) => p.text).join();
+    const want = '元の話,付け替えの間の返信,付け替えた後の返信';
+    t.ok('動いている間に付け替えても、前からのスレッドが残り、元の id で書きに来た投稿も今のチャンネルに入る', await after(busy) === want
+      && (await busy.read({ channelId: newId, threadId: 'p_before' })).posts[0]?.text === '前からの話' && busy.threads.peek(oldId, first.id)?.title === '元の題', `${await after(busy)} ${late1?.message ?? ''} ${late2?.id}`);
+    await busy.close();
+    const again = createChannelService({ dir: path.join(busyDir, 'channels'), places: busyPlaces, listBots: async () => [] });
+    open.push(again);
+    await again.start();
+    t.ok('起動し直しても同じ', await after(again) === want && (await again.threads.get(newId, first.id))?.title === '元の題' && !await exists(path.join(busyDir, 'channels', `${oldId}.jsonl`)), await after(again));
   } finally {
     for (const service of open) await service.close();
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

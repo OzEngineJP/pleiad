@@ -83,7 +83,7 @@ export async function readOld(dataDir, { workspaceId = null, ownerUid = null }) 
   });
 }
 
-/** 一時チャットの id が入っている列。id は時刻と乱数でできていて、ほかの物とは重ならない */
+/** 一時チャットの id が入っている列。id は時刻と乱数でできていて、ほかの物とは重ならない。鍵が to の物とぶつかる行（両方の下書きなど）は、to の方を残す */
 const COLUMNS = {
   channel_threads: ['thread_key', 'channel_id', 'data'],
   session_fields: ['value'],
@@ -98,29 +98,47 @@ const COLUMNS = {
 };
 
 /**
- * このホストの一時チャット（from）のスレッドを、置き場にもうある一時チャット（to）へ付け替える。一時チャットは置き場に 1 つなので、
- * 後から足したホストが、置き場を替える前に、サービスを始めていない所で 1 回呼ぶ。途中で落ちても、もう一度呼べば続きから終わる
+ * このホストのチャンネル（from）のスレッドを、置き場にもうあるチャンネル（to）へ付け替える。一時チャットと bot ごとの DM は置き場に 1 つなので、
+ * 移行・追加で行き先の方に寄せた時に呼ぶ。サービスが動いている間は、読んだ控えも替わる botHost.adoptChannel から呼ぶ。
+ * このホストに to のスレッドがもうあれば、その後ろに足す。途中で落ちても、もう一度呼べば続きから終わる
  */
 export function adoptHome(dataDir, { from, to }) {
   if (from === to) return;
   const dir = path.join(dataDir, 'channels');
-  const rewrite = (file, target = file) => {
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-    if (target !== file || text.includes(from)) replaceFileSync(target, text.replaceAll(from, to));
-  };
-  const log = path.join(dir, `${from}.jsonl`);
-  rewrite(log, path.join(dir, `${to}.jsonl`));
-  for (const file of [path.join(dir, 'host.json'), path.join(dir, 'inbox.json'), path.join(dataDir, 'schedule.json')]) rewrite(file);
+  const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+  const log = path.join(dir, `${from}.jsonl`), text = read(log)?.replaceAll(from, to);
+  if (text) {
+    const target = path.join(dir, `${to}.jsonl`), there = read(target) ?? '';
+    // 足した後で落ちていれば、もう末尾にある
+    if (!there.endsWith(text)) replaceFileSync(target, `${there}${there && !there.endsWith('\n') ? '\n' : ''}${text}`);
+  }
+  const hostFile = path.join(dir, 'host.json'), host = read(hostFile);
+  if (host?.includes(from)) replaceFileSync(hostFile, JSON.stringify(joined(JSON.parse(host), from, to), null, 2));
+  for (const file of [path.join(dir, 'inbox.json'), path.join(dataDir, 'schedule.json')]) {
+    const before = read(file);
+    if (before?.includes(from)) replaceFileSync(file, before.replaceAll(from, to));
+  }
   const { db, release } = openData(dataDir);
   try {
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
     transaction(db, () => {
       for (const [table, columns] of Object.entries(COLUMNS)) {
         if (!tables.has(table)) continue;
-        for (const column of columns) db.prepare(`UPDATE ${table} SET ${column} = replace(${column}, ?, ?) WHERE instr(${column}, ?) > 0`).run(from, to, from);
+        for (const column of columns) db.prepare(`UPDATE OR IGNORE ${table} SET ${column} = replace(${column}, ?, ?) WHERE instr(${column}, ?) > 0`).run(from, to, from);
       }
     });
   } finally { release(); }
   fs.rmSync(log, { force: true });
+}
+
+/** ホストごとの設定（host.json）の from を to に寄せる。時刻は新しい方、作業フォルダーは to の方 */
+function joined({ reads = {}, lastPostAt = {}, cwd = {}, gone = [], ...rest }, from, to) {
+  const later = (a, b) => Math.max(a ?? 0, b ?? 0);
+  const move = (map, join) => {
+    if (!Object.hasOwn(map, from)) return map;
+    const { [from]: old, ...kept } = map;
+    return { ...kept, [to]: Object.hasOwn(kept, to) ? join(old, kept[to]) : old };
+  };
+  return { ...rest, gone: gone.filter(id => id !== from), cwd: move(cwd, (_old, now) => now), lastPostAt: move(lastPostAt, later),
+    reads: move(reads, (old, now) => Object.fromEntries([...new Set([...Object.keys(old), ...Object.keys(now)])].map(key => [key, later(old[key], now[key])]))) };
 }

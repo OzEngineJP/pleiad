@@ -175,7 +175,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const allowed = () => enablement?.allowed() ?? true;
   const mayFinish = (rec) => !enablement || enablement.finishing(rec.sessionId)
     || (enablement.enabled() && rec.generation === enablement.generation());
-  const inbox = createInboxStore({ dir: channels?.dir ?? path.join(host?.dataDir ?? '.', 'channels'), now });
+  const inbox = createInboxStore({ dir: channels?.dir ?? path.join(host?.dataDir ?? '.', 'channels'), now, idNow: channels?.idNow });
   const addInbox = inbox.add;
   inbox.add = args => bots.withActivity ? bots.withActivity(args.botId, () => addInbox(args)) : addInbox(args);
   const active = new Map();        // sessionId → ターンの記録（begin から onTurnEnd まで）
@@ -2932,6 +2932,11 @@ ${text}`;
       const state = await supersededState(sessionId, sb, sb.botId);
       return state.superseded ? { channelId: sb.channelId, threadId: sb.threadId, current: state.current } : null;
     },
+    /** チャンネルの付け替え（channels.adopt）の間に、届ける前の出来事と、走っているターンの行き先を替える */
+    adoptChannel: (from, to, rewrite) => inbox.rewrite(async () => {
+      await rewrite();
+      for (const map of [active, starting, waitingPlaces]) for (const rec of map.values()) if (rec.channelId === from) rec.channelId = to;
+    }),
     /** 同じ bot がそのスレッド（threadId。無ければ channelId の DM）でターンを始めている・走らせているか */
     threadBusy,
     /** テスト・診断用: 走っている bot のターンの数 */
