@@ -6888,7 +6888,7 @@
       "left": "未移行のデータ",
       "botsStopped": "bot 停止中",
       "online": "オンライン",
-      "offline": "次に接続したときに追加できます",
+      "offline": "オフライン · 次に接続したときに追加できます",
       "accountStopped": "アカウントの停止中",
       "loginExpired": "ログインの期限切れ",
       "planOver": "契約が終わっています",

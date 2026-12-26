@@ -239,7 +239,9 @@ function PlanNotes({ plan, account, location }: { plan: MovePlan; account: Accou
     {stoppingBots > 0 && <p className="wp-sharing-note">{t('dataLocation.confirm.botsStop', { count: stoppingBots })}</p>}
     {note && <p className="wp-sharing-note">
       {note === 'plan-continues' ? t('dataLocation.confirm.planContinues')
-        : note === 'plan-ended' ? t('dataLocation.confirm.planEnded', { ended: dayText(account.endsAt), until: dayText(account.readableUntil) })
+        : note === 'plan-ended' ? account.endsAt && account.readableUntil
+          ? t('dataLocation.confirm.planEnded', { ended: dayText(account.endsAt), until: dayText(account.readableUntil) })
+          : account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver')
           : <>{t('dataLocation.confirm.storedOnPlus')}{' '}<Button className="dl-link" onClick={() => location.actions.openLink('privacy')}>{t('dataLocation.confirm.privacy')}</Button></>}
     </p>}
   </>;

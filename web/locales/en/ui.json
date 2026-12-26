@@ -7022,7 +7022,7 @@
       "left": "Data not moved yet",
       "botsStopped": "Bots stopped",
       "online": "Online",
-      "offline": "Can be added the next time it connects",
+      "offline": "Offline · Can be added the next time it connects",
       "accountStopped": "Account suspended",
       "loginExpired": "Sign-in expired",
       "planOver": "Subscription ended",

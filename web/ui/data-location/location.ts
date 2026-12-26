@@ -4,12 +4,12 @@ import { keepOpen, type DataLocationActions, type DataLocationState, type OpenWi
 interface Logout { running: number; unsent: number; answer(value: boolean): void }
 
 /** つなぐ側が 1 つ作り、設定の節・隅の知らせ・窓の 3 つの部品に同じ物を渡す。最初の update までは読み込み中になる */
-export function createDataLocation(actions: DataLocationActions) {
+export function createDataLocation(actions: DataLocationActions, watchSettings?: () => () => void) {
   const store = createStore<{ state: DataLocationState | null; open: OpenWindow | null; logout: Logout | null }>(
     () => ({ state: null, open: null, logout: null }));
   const show = (open: OpenWindow | null) => store.setState({ open });
   return {
-    actions, show,
+    actions, show, watchSettings,
     confirmLogout(running: number, unsent: number) {
       if (store.getState().state?.current.kind !== 'plus' || (!running && !unsent)) return;
       if (store.getState().logout) return Promise.resolve(false);

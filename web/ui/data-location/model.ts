@@ -352,7 +352,7 @@ export function windowFor(state: DataLocationState, open: OpenWindow | null): Wi
     case 'delete-previous': return state.previous && { type: 'delete-previous', data: state.previous };
     case 'add': case 'remove': {
       const data = state.left.find(item => item.id === open.id);
-      if (!data) return null;
+      if (!data || (open.type === 'add' && !data.online)) return null;
       return open.type === 'add' ? { type: 'confirm', plan: planLeft(state, data), back: false } : { type: 'remove', data };
     }
   }

@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { t } from '../../i18n.mjs';
 import { moreIcon, trashIcon, undoIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
@@ -13,6 +13,7 @@ import './data-location.css';
 
 /** 設定 ›「データの保存先」の中身。見出しは設定の枠が出す */
 export function DataLocationSettings({ location }: { location: DataLocation }) {
+  useEffect(() => location.watchSettings?.(), [location]);
   const { state } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   if (!state) return <Loading />;
   const view = settingsFor(state);
@@ -35,7 +36,8 @@ export function DataLocationSettings({ location }: { location: DataLocation }) {
 function CurrentRow({ location, state, view }: { location: DataLocation; state: DataLocationState; view: SettingsView }) {
   const { account, current } = state;
   const description = view.down ? t('dataLocation.row.down') : <Details parts={view.plan === 'grace' ? [
-    t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }), t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }),
+    account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver'),
+    account.readableUntil && t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }),
   ] : [sizeText(current.contents), view.plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })]} />;
   return <>
     <SettingRow icon={<PlaceIcon place={current} />} label={placeName(current)} description={description}>
@@ -63,7 +65,7 @@ function LeftDataRow({ row, account, location }: { row: LeftRow; account: Accoun
   const { data, plan, action } = row, { actions } = location, name = nameInText(data);
   return <SettingRow icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
     sizeText(data.contents), data.stoppedBots > 0 && t('dataLocation.row.botsStopped'),
-    plan === 'grace' ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) }),
+    plan === 'grace' && account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) }),
     statusOf(row),
   ]} />}>
     {action === 'add' && <Button className="btn" aria-label={spaced(t('dataLocation.action.addNamed', { name }))}
@@ -88,7 +90,7 @@ function PreviousRow({ previous, account, location }: { previous: NonNullable<Se
     <SettingRow icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
       sizeText(data.contents),
       plan === 'active' ? t('dataLocation.row.subscribed') : plan === 'ends' ? t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })
-        : plan === 'grace' && t('dataLocation.row.keptUntil', { date: dayText(account.readableUntil) }),
+        : plan === 'grace' && account.readableUntil && t('dataLocation.row.keptUntil', { date: dayText(account.readableUntil) }),
     ]} />}>
       <Button className="btn btn-icon" aria-haspopup="menu" aria-expanded={Boolean(trigger)} aria-label={label} title={label}
         onClick={event => setTrigger(event.currentTarget)}><Glyph markup={moreIcon} /></Button>
