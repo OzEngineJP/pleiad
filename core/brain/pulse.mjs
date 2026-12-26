@@ -113,7 +113,11 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const locale = () => host?.currentLocale?.() ?? 'ja';
   /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（PLEIAD_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
-  const openLoops = (botId) => workNotesContext({ loops: brain.loops(botId, 'open') }).loops;
+  // スレッドの気がかりは、そのスレッドのあるホストが見る。スレッドの無いもの（bot 全体の ToDo）は、メインのホストだけが見る
+  const openLoops = (bot) => workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.filter((loop) => {
+    const threadId = concernThread(loop), channelId = threadId && concernChannel(loop, threadId);
+    return threadId ? !channelId || !channels.threads.peek || Boolean(channels.threads.peek(channelId, threadId)) : bot.onMainHost !== false;
+  });
 
   // ------------------------------------------------------------ 材料
 
@@ -367,7 +371,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     const { events: seen, cursorTo, busyThreads, threadChannels, channelNames } = await collect(bot, since);
     // 新しい投稿・外から来た文の判定は、自分以外の出来事だけ（自分の投稿は束で「答え済みか」を見るための材料）
     const events = seen.filter((e) => e.authorKind !== 'self');
-    const allLoops = openLoops(bot.id);
+    const allLoops = openLoops(bot);
     const pages = new Map();
     // スレッドの投稿（根と返信）。threadId が無ければ、そのチャンネルの全部の投稿（DM への引き継ぎの場所・DM の最近の投稿）
     const readThread = async (threadId, channelId) => {
@@ -406,6 +410,11 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       if (!why.length) continue;
       woken.push({ id: loop.id, why });
       timeFired[loop.id] = fired;
+    }
+    // メインでないホストは、このホストのスレッドに見る物がある時だけ動く（何も無い時の心拍は、メインのホストの 1 台だけ）
+    if (bot.onMainHost === false && !force && !events.length && !loops.length) {
+      brain.setState(bot.id, { ...stamp, timeFired, cursorAt: cursorTo, nextAt: at + every });
+      return { botId, ran: false, skipped: 'notMain' };
     }
     // 新しい投稿（人・他の bot。自分宛てでないもの。自分宛てはふつうの道で賢いモデルが起きる）。reason の名前 'human' は、人の投稿だけを数えていた頃のまま
     const newPosts = events.filter((e) => (e.authorKind === 'human' || e.authorKind === 'bot') && !e.toMe);
@@ -486,7 +495,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
 
     // ⑧ 賢いモデルへの引き継ぎ（確かめる・話す）。この回に足した気がかりも、次回以降の引き継ぎ直しを抑える対象にする
     if (parsed.do === 'act' && parsed.handoff) {
-      const currentLoops = openLoops(bot.id);
+      const currentLoops = openLoops(bot);
       pages.clear(); // モデルを待つ間にスレッドの状態が変わる
       await handOff(bot, parsed, { taint, taintOnly: Boolean(taint) && !cleanTrigger, at, force,
         loops: currentLoops, latest, woken, applied, events, readThread, isBusy });
@@ -596,7 +605,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       if (state.nextAt == null) { brain.setState(bot.id, { nextAt: at + everyOf(bot), cursorAt: at }); continue; }
       // 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、そこへ前倒しする（前の心拍から下限の後より早くはしない）
       let nextAt = state.nextAt;
-      const loopAt = nextLoopTime(openLoops(bot.id), state.timeFired);
+      const loopAt = nextLoopTime(openLoops(bot), state.timeFired);
       if (loopAt !== null) {
         const soonest = Math.max(loopAt, (state.lastBeatAt ?? 0) + floorMs);
         if (soonest < nextAt) { nextAt = soonest; brain.setState(bot.id, { nextAt }); }
@@ -630,7 +639,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
         const state = brain.state(bot.id);
         if (state.paused) continue;
         const event = { threadId: post.threadId ?? post.id, text: post.text };
-        if (!openLoops(bot.id).some((l) => wakeMatches(l.wakeOn, event))) continue;
+        if (!openLoops(bot).some((l) => wakeMatches(l.wakeOn, event))) continue;
         // 起こしてほしい条件に当たった: 次の心拍を早める。間隔の下限は守る（前の心拍から floorMs 後より早くはしない）
         const soonest = Math.max(now(), (state.lastBeatAt ?? 0) + floorMs);
         if (state.nextAt == null || state.nextAt > soonest) brain.setState(bot.id, { nextAt: soonest });

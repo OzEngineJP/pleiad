@@ -1,8 +1,9 @@
 // bot の定義の保存と操作（S2）。core/ops/bots.mjs の handler は `ctx.bots` としてこれを呼ぶ。
 // 形の正本は core/channels/types.mjs の Bot。bot の会話を作る部分・人格の文・フォルダーの渡し方は core/bots/sessions.mjs。
 //
-// createBotService({ dataDir, channels, host, emit, now }) → BotService
-//   dataDir … <data>（bots.json はここ）
+// createBotService({ dataDir, places, hostId, channels, host, emit, now }) → BotService
+//   dataDir … <data>（このホストに残す物の置き場）
+//   places  … 中継側の正本の写し（bot の定義と、ホストごとの動かし方）。hostId はこのホストの id。返す Bot は「このホストから見た bot」（store.mjs）
 //   channels … ChannelService（bot を作ると DM のチャンネルを作る。createDm({ bot })。まだ無い・失敗なら dmChannelId は空のままで、
 //             start()・ensureDm() が後から作る）
 //   host    … createBotHost の道具（store・createConversation・getBackend・listBackends・resolveModel・resolveEffort・currentLocale・
@@ -11,6 +12,8 @@
 //
 // BotService（author は types.mjs の Author）:
 //   start(): Promise<void>・stop(): void
+//   placeChanged(marks|null): void                … 正本が変わった（自分の書き込みでも、ほかのホストの書き込みでも）。会話を揃え、botsChanged を出す
+//   finishRemovals(): Promise<void>               … 途中で止まった、消した bot の片付けの続き（起動の最後）
 //   list(): Promise<Bot[]>・get({ botId }): Promise<Bot|null>
 //   byName(name): Promise<Bot|null>               … @ の解析（core/channels/mentions.mjs）が使う。名前はチャンネルを通して一意（NFKC・大小を区別しない）
 //   create({ name, icon?, persona?, backend?, model?, effort?, workspaceId? }, author): Promise<Bot>
@@ -25,6 +28,8 @@
 //                                                   渡さなければ今のまま）で、そのエージェントに登録の無い id・接続先を選べない backend は断る（host.endpointHas）。
 //                                                   接続先が変わるとモデルとエフォートは既定（''）に戻す（公式のモデル名を互換の先へ送らない）。既存の会話も揃える。
 //                                                   update で backend を替えると account・endpoint とも '' に戻る（接続先はエージェントごと）
+//   setHost({ botId, own } | { botId, main: true }): Promise<Bot>   … このホストでの動かし方。human-only の操作から。
+//                                                   「メインのホストと同じ」のホストでは、候補・承認モード・接続先を変える操作は BOT_FOLLOWS_MAIN で断る（ほかのホストの動きを黙って変えない）
 //   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す
 //   overview({ botId? }): Promise<(Bot & { state, rowState })[]> … bots.list / get の返り。どちらも 'working' | 'waiting' | 'idle'。
 //                                                   state は bot 全体、rowState は脇の Bots の行（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
@@ -48,8 +53,8 @@ import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
 import { routingAttempt, routingChanges } from '../routing-history.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
-import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
-import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions } from './sessions.mjs';
+import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
+import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions, unrestrictedMode } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
 import { botRowState } from '../../web/channels/side-model.mjs';
@@ -71,8 +76,8 @@ const invalid = (detail) => new BotError('INVALID', detail, { detail });
 /** モードの強さの順（範囲 → 自律）。backend を変えたとき、承認モードが強くなるかの判定に使う */
 const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
-export function createBotService({ dataDir, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null } = {}) {
-  const store = createBotStore({ file: path.join(dataDir ?? '', 'bots.json'), readOnly, readFile });
+export function createBotService({ dataDir = '', places, hostId, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
+  const store = createBotStore({ dataDir, places, hostId, people: host?.accountPeople, readOnly, readFile });
   const refuseWrite = () => { if (readOnly) throw new Error('bot service is read-only'); };
   const sessions = host ? createBotSessions({ host, now }) : null;
   const locks = new Map();          // 同じ bot への DM の作成を重ねない
@@ -95,13 +100,11 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   const once = (key, fn) => { const running = locks.get(key); if (running) return running; const p = fn().finally(() => locks.delete(key)); locks.set(key, p); return p; };
   const log = (...a) => console.error('  bots:', ...a);
 
-  /** 前の版の全体の設定にあった記憶の自動整理の値（bot へ 1 回だけ写す元）。設定を読めなかったときは null（写さない・印も付けない） */
+  /** 前の版の全体の設定にあった記憶の自動整理の値（新しい bot の既定の時刻とエージェント）。設定を読めなかったときは null */
   const legacyMemory = async () => {
     let prefs = null;
     try { prefs = await host?.store?.getPrefs?.(); } catch { return null; }
-    const from = typeof prefs?.memoryLearnFrom === 'number' ? prefs.memoryLearnFrom : Date.parse(prefs?.memoryLearnFrom ?? '');
-    return { autoLearn: prefs?.memoryAutoLearn === true, paused: prefs?.memoryLearnPaused === true, at: prefs?.memoryLearnAt,
-      backend: prefs?.memoryLearnBackend, since: from };
+    return { at: prefs?.memoryLearnAt, backend: prefs?.memoryLearnBackend };
   };
 
   const backendOf = (id) => host?.getBackend?.(id) ?? null;
@@ -200,16 +203,14 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
 
   async function ensureDm({ botId }) {
     return once(`dm:${botId}`, async () => {
-      let bot = getBot(botId);
+      const bot = getBot(botId);
       if (bot.dmChannelId) return bot;
       if (typeof channels?.createDm !== 'function') return bot;
       let channel;
       try { channel = await channels.createDm({ bot }); }
       catch (e) { log(`cannot create the DM channel yet (${bot.name}):`, String(e?.message ?? e)); return bot; }
       if (!channel?.id) return bot;
-      bot = await store.update(botId, (b) => ({ ...b, dmChannelId: channel.id, updatedAt: now() }));
-      send({ type: 'botsChanged', bot });
-      return bot;
+      return getBot(botId);
     });
   }
 
@@ -223,6 +224,48 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   async function syncSessions(bot) {
     if (!sessions) return;
     for (const id of await sessionIdsOf(bot.id)) await sessions.sync(id, bot).catch((e) => log('could not apply the change to a conversation:', String(e?.message ?? e)));
+  }
+
+  // ---- 正本の変化（自分の書き込みでも、ほかのホストの書き込みでも同じ道）
+  const known = new Map();      // botId → 最後に知らせた bot
+  const applying = new Map();   // botId → 反映の約束（操作は、反映まで終えてから返す）
+  function apply(botId) {
+    const task = (applying.get(botId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const bot = store.get(botId);
+      if (!bot) return finishRemoval(botId);
+      // メインのホストが決まっていない bot は、最初に見つけたホストがなる（同時なら、正本に先に届いた 1 台）
+      if (!bot.plain && !bot.usualHostId) return store.claim(botId);
+      if (JSON.stringify(known.get(botId)) === JSON.stringify(bot)) return;
+      known.set(botId, bot);
+      send({ type: 'botsChanged', bot });
+      await syncSessions(bot);
+      host?.refreshBotRouting?.();
+    }).finally(() => { if (applying.get(botId) === task) applying.delete(botId); });
+    applying.set(botId, task);
+    task.catch((e) => log('could not apply a change:', String(e?.message ?? e)));
+  }
+  const applied = async (botId) => { await applying.get(botId); return getBot(botId); };
+  const remember = () => { for (const bot of store.list()) if (!known.has(bot.id)) known.set(bot.id, bot); };
+
+  /** 正本から消えた bot の、このホストの片付け。途中で失敗したら印（deletionPending）が残り、次の起動でやり直す */
+  async function finishRemoval(botId) {
+    const name = known.get(botId)?.name ?? store.localOf(botId).name ?? '';
+    await store.setLocal(botId, { deletionPending: true, name });
+    for (const id of await sessionIdsOf(botId)) {
+      const meta = await host.store.get(id);
+      await host.store.setSessionData(id, 'deletedBot', { id: botId, name }, { durable: true });
+      if (['learner', 'pulse'].includes(meta.bot?.kind)) {
+        if (!await host.deleteHidden?.(id)) throw new Error('could not remove an internal bot conversation');
+      } else {
+        await host.store.setSessionData(id, 'bot', null, { durable: true });
+      }
+    }
+    await host?.cleanupBot?.({ id: botId, name });
+    await removeIcon(store.localOf(botId).iconImage);
+    await store.setLocal(botId, null);
+    known.delete(botId);
+    send({ type: 'botsChanged', removed: botId });
+    host?.emit?.({ type: 'sessionsChanged' });
   }
 
   // ---- 状態
@@ -256,9 +299,9 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     get problem() { return store.problem; },
 
     load() {
-      return loading ??= store.load().then(() => true, (e) => {
+      return loading ??= store.load().then(() => { remember(); return true; }, (e) => {
         loading = null;
-        if (e instanceof BotStoreError) { log(String(e.message)); return false; }   // 読めない bots.json は上書きしない。画面へは problem で出す
+        if (e instanceof BotStoreError) { log(String(e.message)); return false; }   // 読めないファイルは上書きしない。画面へは problem で出す
         throw e;
       });
     },
@@ -266,10 +309,40 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     async start() {
       if (!await service.load()) return;
       if (readOnly) return;
-      // 前の版の bot へ、全体にあった記憶の自動整理の設定（memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend・ON にした時刻）を 1 回だけ写す。
-      // 全体の設定は、ここからは読まない（消さない）。失敗しても起動は止めない（次の起動でやり直す）
-      await store.seedMemory(await legacyMemory()).catch((e) => log(`could not copy the memory settings to the bots: ${String(e?.message ?? e)}`));
-      for (const bot of store.list()) if (!bot.dmChannelId && !bot.plain) await ensureDm({ botId: bot.id }).catch(() => {});
+      await store.rehost().catch((e) => log('could not move the settings to the new host id yet:', String(e?.code ?? e?.message ?? e)));
+      for (const bot of store.list()) {
+        if (bot.plain) continue;
+        if (!bot.usualHostId) apply(bot.id);
+        else if (bot.onMainHost && !bot.dmChannelId) await ensureDm({ botId: bot.id }).catch(() => {});
+      }
+    },
+
+    async finishRemovals() {
+      for (const botId of store.pendingRemovals()) {
+        // 正本に残っていれば、消す前に止まった
+        if (store.get(botId)) await store.setLocal(botId, { deletionPending: false, name: '' });
+        else await finishRemoval(botId).catch((e) => log('could not finish a removal:', String(e?.message ?? e)));
+      }
+    },
+
+    placeChanged(marks) {
+      if (marks) {
+        const dms = new Map(places.all('channel').filter((c) => c.data.kind === 'dm').map((c) => [c.id, c.data.botId]));
+        const gone = new Set(marks.filter(({ kind, id }) => kind === 'bot' && !store.get(id)).map(({ id }) => id));
+        const seen = marks.map(({ kind, id }) => (kind === 'bot' ? id : kind === 'bot_host' ? id.slice(0, id.lastIndexOf(':')) : kind === 'channel' ? dms.get(id) : null));
+        for (const id of new Set(seen)) if (gone.has(id) || (id && store.get(id))) apply(id);
+        return;
+      }
+      // つなぎ先が替わった。前のつなぎ先の bot は消えたのではないので、会話や設定は片付けない
+      for (const id of [...known.keys()]) if (!store.get(id)) { known.delete(id); send({ type: 'botsChanged', removed: id }); }
+      for (const bot of store.list()) apply(bot.id);
+    },
+
+    /** このホストのアカウントの持ち主が分かった時に、動かし方へ目印を足す（ほかのホストが、同じ人のアカウントを当てるのに使う） */
+    async notePeople() {
+      for (const bot of store.list()) {
+        if (bot.onMainHost || bot.ownRun) await store.update(bot.id, (b) => b).catch((e) => log('could not note the account owners:', String(e?.code ?? e?.message ?? e)));
+      }
     },
 
     async ensurePlain() {
@@ -288,6 +361,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
           dmChannelId: '', createdAt: t, updatedAt: t,
         });
         send({ type: 'botsChanged', bot });
+        known.set(bot.id, bot);
         return bot;
       });
     },
@@ -350,10 +424,9 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       });
       const id = newId('bot', t);
       const iconImage = input?.iconImage ? await makeIcon(input.iconImage, id) : '';
-      let bot;
       try {
         await host?.botEnablement?.requireEnabled();
-        bot = await store.put({
+        await store.put({
           id, name, icon, iconImage, persona, color, backend: backendId, model: input?.model ?? '', effort: input?.effort ?? '', account: '', endpoint: '',
           mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, memory,
           dmChannelId: '', createdAt: t, updatedAt: t,
@@ -363,8 +436,9 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
           ...(typeof input?.workspaceId === 'string' && input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         });
       } catch (e) { await removeIcon(iconImage); throw e; }
-      send({ type: 'botsChanged', bot });
-      return await ensureDm({ botId: bot.id }).catch(() => bot);
+      await applied(id);
+      await ensureDm({ botId: id }).catch(() => {});
+      return applied(id);
     },
 
     /** update の検査。変更後の bot と、範囲を広げる向きか（承認が要るか）・承認カードの前後を返す。何も書かない */
@@ -479,6 +553,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         const show = (v) => `${v.autoLearn ? 'on' : 'off'}${v.paused ? ' (paused)' : ''} · ${v.at}${v.backend ? ` · ${v.backend}` : ''}`;
         if (show(before) !== show(next.memory) || before.since !== next.memory.since) row('memory', show(before), show(next.memory));
       }
+      if (rows.some(({ path: field }) => ['backend', 'model', 'effort'].includes(field)) && !bot.onMainHost && !bot.ownRun) throw followsMain(bot.id);
       return {
         bot, next, rows, reasons, loosens: reasons.length > 0, changed: rows.length > 0,
         // 受領証の元（承認のあとに読み直して、承認した変更と同じか確かめる）
@@ -500,10 +575,8 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         return updateBotRouting(b, { ...patch, updatedAt: now() });
       }); } catch (e) { if (patch.iconImage && patch.iconImage !== oldIcon) await removeIcon(patch.iconImage); throw e; }
       if (bot.iconImage !== oldIcon) await removeIcon(oldIcon);
-      send({ type: 'botsChanged', bot });
       if (nameChanged) await renameDm(bot);
-      await syncSessions(bot);
-      return bot;
+      return applied(bot.id);
     },
 
     async setRouting({ botId, settings, version }, { actor } = {}) {
@@ -544,10 +617,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       host?.routingHistory?.record({
         outcome: 'saved', layer, actor, changes: routingChanges(beforeSettings, botRoutingSettings(next)), versionBefore, versionAfter: String(next.updatedAt ?? 0),
       });
-      send({ type: 'botsChanged', bot: next });
-      await syncSessions(next);
-      host?.refreshBotRouting?.();
-      return next;
+      return applied(botId);
     },
 
     async setMode({ botId, mode }, _author) {
@@ -558,10 +628,8 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       // 途中で人に聞けないエージェント（Antigravity）は、modes() が確認なしの 1 つしか持たない（決定 4）ので、ここで断られる
       if (modes && !modes[mode]) throw invalid(`mode: unknown for ${bot.backend}: ${mode}`);
       if (mode === bot.mode) return bot;
-      const next = await store.update(botId, (b) => ({ ...b, mode, updatedAt: now() }));
-      send({ type: 'botsChanged', bot: next });
-      await syncSessions(next);
-      return next;
+      await store.update(botId, (b) => ({ ...b, mode, updatedAt: now() }));
+      return applied(botId);
     },
 
     async setAccount({ botId, account, endpoint }, _author) {
@@ -588,10 +656,17 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       }
       if (id === bot.account && !endpointChanged) return bot;
       // 接続先が変わると、モデルとエフォートは前の接続先の語彙なので既定に戻す（アカウントだけの変更は今までどおり保つ）
-      const next = await store.update(botId, (b) => updateBotRouting(b, { account: id, endpoint: wanted, ...(endpointChanged ? { model: '', effort: '' } : {}), updatedAt: now() }));
-      send({ type: 'botsChanged', bot: next });
-      await syncSessions(next);
-      return next;
+      await store.update(botId, (b) => updateBotRouting(b, { account: id, endpoint: wanted, ...(endpointChanged ? { model: '', effort: '' } : {}), updatedAt: now() }));
+      return applied(botId);
+    },
+
+    /** このホストでの動かし方。own … 専用にする（true）・メインのホストと同じに戻す（false）、main … このホストをメインのホストにする */
+    async setHost({ botId, own, main }) {
+      requireStore();
+      if (getBot(botId).plain) throw invalid('the built-in agent uses the settings of each thread');
+      if ((own === undefined) === (main !== true)) throw invalid('exactly one of own and main: true is required');
+      await store.setHost(botId, { own, main }, now());
+      return applied(botId);
     },
 
     async remove({ botId }, _author) {
@@ -605,23 +680,17 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         const ids = await sessionIdsOf(botId);
         await host?.refuseBotRemoval?.(botId);
         for (const id of ids) await host?.refuseBotDelete?.(id);
-        await store.update(botId, b => ({ ...b, deletionPending: true }));
-        for (const id of ids) {
-          const meta = await host.store.get(id);
-          if (['learner', 'pulse'].includes(meta.bot?.kind)) {
-            await host.store.setSessionData(id, 'deletedBot', { id: botId, name: bot.name }, { durable: true });
-            if (!await host.deleteHidden?.(id)) throw new Error('could not remove an internal bot conversation');
-          } else {
-            await host.store.setSessionData(id, 'deletedBot', { id: botId, name: bot.name }, { durable: true });
-            await host.store.setSessionData(id, 'bot', null, { durable: true });
-          }
-        }
-        await host?.cleanupBot?.(botId);
-        if (bot.dmChannelId && typeof channels?.archive === 'function') await channels.archive({ channelId: bot.dmChannelId, on: true }, { kind: 'system' });
-        await removeIcon(bot.iconImage);
-        await store.remove(botId);
-        send({ type: 'botsChanged', removed: botId });
-        host?.emit?.({ type: 'sessionsChanged' });
+        await store.setLocal(botId, { deletionPending: true, name: bot.name });
+        try {
+          // bot・DM・チャンネルの参加・ルーティンの停止は 1 回で書く。どれかだけが残ることは無い
+          await store.remove(botId, (mirror) => [
+            ...mirror.list('channel').filter(({ data }) => data.botId === botId || data.members.includes(botId)).map(({ id, data }) => mirror.change('channel', id, {
+              ...data, members: data.members.filter((member) => member !== botId), ...(data.botId === botId ? { archivedAt: data.archivedAt ?? now() } : {}),
+            })),
+            ...mirror.list('routine').filter(({ data }) => data.botId === botId && !data.paused).map(({ id, data }) => mirror.change('routine', id, { ...data, paused: true })),
+          ]);
+        } catch (e) { await store.setLocal(botId, { deletionPending: false, name: '' }); throw e; }
+        await applying.get(botId);
       } finally { deleting.delete(botId); }
     },
 
@@ -629,7 +698,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       const bots = botId ? [getBot(botId)] : store.list();
       const states = host?.runtime ? await stateByBot(bots) : new Map();
       return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id)?.state ?? 'idle', rowState: states.get(bot.id)?.rowState ?? 'idle',
-        ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}) })));
+        ...(botId ? { hosts: store.hosts(botId), deletion: await service.deletionInfo({ botId }) } : {}) })));
     },
 
     async deletionInfo({ botId }) {
@@ -666,7 +735,16 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
 
     async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection }) {
       if (!sessions) throw new Error('bots: createSession needs the host');
-      return withActivity(botId, () => sessions.create({ bot: getBot(botId), channel, threadId, kind, routineId, rootText, backend, cwd, selection }));
+      return withActivity(botId, () => {
+        const bot = getBot(botId);
+        // メインでないホストでは、範囲を限るモードなのにフォルダーが選ばれていなければ始めない（ホームなどの、選んでいない場所で動かさない）
+        const modes = selection?.target?.backend.modes() ?? modesOf(bot.backend);
+        const entry = modes?.[selection?.target?.mode ?? modeFor(modes, bot.mode)];
+        if (!bot.plain && !bot.onMainHost && !cwd && !bot.folders.length && !unrestrictedMode(entry)) {
+          throw new BotError('BOT_NEEDS_FOLDER', agentT(host.currentLocale?.() ?? 'ja', 'guide.bot.needsFolder', { bot: bot.name }), { id: bot.id });
+        }
+        return sessions.create({ bot, channel, threadId, kind, routineId, rootText, backend, cwd, selection });
+      });
     },
 
     async turnSetup(turn) {
@@ -675,13 +753,13 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     },
     instructions: botInstructions,
   };
-  for (const name of ['update', 'setMode', 'setAccount', 'setRouting']) {
+  for (const name of ['update', 'setMode', 'setAccount', 'setRouting', 'setHost']) {
     if (!service[name]) continue;
     const fn = service[name];
     service[name] = (args, ...rest) => withActivity(args.botId, () => fn(args, ...rest));
   }
   if (readOnly) {
-    const writeMethods = ['ensurePlain', 'create', 'update', 'setRouting', 'setMode', 'setAccount', 'remove',
+    const writeMethods = ['ensurePlain', 'create', 'update', 'setRouting', 'setMode', 'setAccount', 'setHost', 'remove',
       'ensureDm', 'createSession', 'retargetSession'];
     for (const name of writeMethods) {
       service[name] = async () => { refuseWrite(); };

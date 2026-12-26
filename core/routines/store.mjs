@@ -1,16 +1,14 @@
-// ルーティンの保存（<data>/routines.json。`{ version: 1, routines: Routine[] }`）。形の正本は core/channels/types.mjs の Routine。
-// 保存は core/atomic-file.mjs の writeAtomic、書き込みは全体で 1 本の直列化キュー。読めない版・壊れた JSON は読み込まずに止める
-// （`RoutineStoreError`。上書きして消さない。bots.json と同じ方針）。最後に動いた時刻（last）もここに入る（取りこぼしの判定に使う）。
+// ルーティンの出し入れ。定義の正本は中継側（relay/items/contract.mjs の `routine`）で、ここは写しから同期で読む。
+// 最後に動いた時刻（last）と、予定を数え始める時刻（armedAt）は、動かすホストの <data>/routines.host.json に置く。
+// 返すのは 2 つを重ねた Routine（形の正本は core/channels/types.mjs）。
 //
-//   createRoutineStore({ file }) → RoutineStore
-//     load(): Promise<void>               … 読む（無ければ空）。読めなければ RoutineStoreError を投げ、以後の書き込みも断る
-//     list(): Routine[]・get(id): Routine|null
-//     put(routine): Promise<Routine>      … 追加か置き換え（id で）
-//     update(id, fn): Promise<Routine>    … fn(現在の写し) が返したもので置き換える。直列化の中で読み直すので競合しない。fn が null を返したら書かずに今の値を返す
-//     remove(id): Promise<Routine|null>
+//   createRoutineStore({ dataDir, places, hostId }) → RoutineStore
+//     load(): Promise<void>               … このホストに残す物を読む。読めなければ RoutineStoreError を投げ、以後の書き込みも断る
+//     list(): Routine[]・get(id): Routine|null・isOwn(routine) … このホストが動かすルーティンか
+//     put(routine, workspaceId) / update(id, fn) / remove(id)   … 定義を正本へ書く
+//     adopt(id, at?) / fired(id, at) / setLast(id, fn) / forget(id) … このホストに残す物だけを変える
 //
-// Routine に足した任意の欄（docs/specs/host.md）: armedAt（予定を数え始める基準の時刻。作った・再開した・トリガを変えた・発火した時刻）。
-// last に足した任意の欄: postId（その実行の根の投稿。Pleiad が止まって終わりを記録できなかった実行を、起動時に stopped にするのに使う）。
+// last の任意の欄: postId（その実行の根の投稿。Pleiad が止まって終わりを記録できなかった実行を、起動時に stopped にするのに使う）。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -66,7 +64,7 @@ export function normalizeRoutine(raw, now = Date.now()) {
   const createdAt = Number.isFinite(raw.createdAt) ? raw.createdAt : now;
   const last = normalizeLast(raw.last);
   return {
-    id: raw.id, name: raw.name.trim(), botId: raw.botId, channelId: raw.channelId, prompt: raw.prompt, trigger,
+    id: raw.id, name: raw.name.trim(), botId: raw.botId, channelId: raw.channelId, hostId: str(raw.hostId), prompt: raw.prompt, trigger,
     mode: str(raw.mode),
     approvalTimeoutMin: timeoutProblem(raw.approvalTimeoutMin) ? APPROVAL_TIMEOUT_DEFAULT_MIN : raw.approvalTimeoutMin,
     notify: ROUTINE_NOTIFY.includes(raw.notify) ? raw.notify : ROUTINE_NOTIFY_DEFAULT,
@@ -78,91 +76,157 @@ export function normalizeRoutine(raw, now = Date.now()) {
   };
 }
 
-export function createRoutineStore({ file } = {}) {
-  if (!file) throw new Error('createRoutineStore: file is required');
-  let routines = [];
-  let loaded = false;           // load() が一度成功したか。まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
+async function readRows(file) {
+  const name = path.basename(file);
+  let text;
+  for (let attempt = 0; ; attempt++) {
+    try { text = await fs.readFile(file, 'utf8'); break; }
+    catch (e) {
+      if (e.code === 'ENOENT') return null;
+      if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
+      // 読めなかっただけで「0 件」と見なさない（次の保存で空で上書きしてしまう）。読み直すには再起動する
+      throw new RoutineStoreError('ROUTINES_UNREADABLE', `${name} could not be read (${e.code ?? e.message}); check whether another program has it open: ${file}`);
+    }
+  }
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new RoutineStoreError('ROUTINES_CORRUPT', `${name} is not valid JSON: ${file}`); }
+  if (data?.version !== ROUTINES_VERSION || !data.routines || typeof data.routines !== 'object') {
+    throw new RoutineStoreError('ROUTINES_UNSUPPORTED_VERSION', `${name} has an unsupported version (${data?.version}): ${file}`);
+  }
+  return data;
+}
+
+/** 前の形のファイル（routines.json）のルーティン。無ければ [] */
+export async function readOldRoutines(dataDir) {
+  const rows = (await readRows(path.join(dataDir, 'routines.json')))?.routines;
+  if (!Array.isArray(rows)) return [];
+  const routines = rows.map((r) => normalizeRoutine(r)).filter(Boolean);
+  if (routines.length < rows.length) console.error(`  routines: ${rows.length - routines.length} row(s) of routines.json could not be read and were dropped`);
+  return routines;
+}
+
+const PLACE_FIELDS = ['name', 'botId', 'channelId', 'hostId', 'prompt', 'trigger', 'mode', 'approvalTimeoutMin', 'notify', 'paused', 'createdBy', 'createdAt'];
+/** 正本に置く欄だけ @returns {import('../../relay/items/contract.mjs').RoutineData} */
+export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.map((key) => [key, routine[key]]));
+/** 予定の数え始めを決める中身。変わったら、変える前の予定で「取りこぼし」を数えないよう、数え直す */
+const scheduleOf = (routine) => JSON.stringify([routine.trigger, routine.paused]);
+
+/**
+ * @param {{ dataDir: string, hostId: string,
+ *   places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, rev: number, data: object }[] } }} o
+ */
+export function createRoutineStore({ dataDir, places, hostId: ownId }) {
+  const file = path.join(dataDir, 'routines.host.json');
+  // このホストの id。変わった時は、正本の行を付け替える（rehost）までは前の id のまま動く（core/bots/store.mjs と同じ）
+  let hostId = ownId;
+  let local = {};               // ルーティンの id → { armedAt?, last?, schedule }
+  let loaded = false;           // まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
   let broken = null;            // 読めなかった理由（RoutineStoreError）。立っている間は書かない
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
-  const copy = (r) => structuredClone(r);
-  const guard = () => { if (broken) throw broken; };
-  // 書き込みの前に、まだ読んでいなければ読む（キューの中で呼ぶ）。起動の load より先に来た作成が、ファイルの既存の行を上書きして消さない
-  const ready = async () => { if (!loaded && !broken) await load(); guard(); };
-  const save = async () => {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeAtomic(file, `${JSON.stringify({ version: ROUTINES_VERSION, routines }, null, 2)}\n`);
-  };
 
-  // 読み込みも書き込みと同じ直列化キューに並べる。キューの外で走ると、起動中に作られた行（put が mkdir を待っている間）や、読んでいる間に作られた行を、読み込みの結果で丸ごと置き換えて消す
-  const load = async () => {
-    let text;
-    for (let attempt = 0; ; attempt++) {
-      try { text = await fs.readFile(file, 'utf8'); break; }
-      catch (e) {
-        if (e.code === 'ENOENT') { routines = []; broken = null; loaded = true; return; }
-        if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
-        // 読めなかっただけで「ルーティンが 0 件」と見なさない（次の保存で routines.json を空で上書きしてしまう）。読み直すには再起動する
-        broken = new RoutineStoreError('ROUTINES_UNREADABLE', `routines.json could not be read (${e.code ?? e.message}); check whether another program has it open: ${file}`);
-        throw broken;
-      }
+  async function load() {
+    try {
+      const saved = await readRows(file);
+      hostId = saved?.hostId ?? ownId;
+      // 初めて開く時だけ、前の形のファイルからこのホストに残す物を取る
+      const old = saved ? [] : await readOldRoutines(dataDir);
+      local = saved?.routines ?? Object.fromEntries(old.map((r) => [r.id, { armedAt: r.armedAt ?? r.createdAt, ...(r.last ? { last: r.last } : {}), schedule: scheduleOf(r) }]));
+      broken = null;
+      loaded = true;
+      if (old.length) await save();
+    } catch (e) {
+      if (e instanceof RoutineStoreError) broken = e;
+      throw e;
     }
-    let data;
-    try { data = JSON.parse(text); }
-    catch { broken = new RoutineStoreError('ROUTINES_CORRUPT', `routines.json is not valid JSON: ${file}`); throw broken; }
-    if (data?.version !== ROUTINES_VERSION || !Array.isArray(data.routines)) {
-      broken = new RoutineStoreError('ROUTINES_UNSUPPORTED_VERSION', `routines.json has an unsupported version (${data?.version}): ${file}`);
-      throw broken;
-    }
-    broken = null;
-    loaded = true;
-    routines = data.routines.map((r) => normalizeRoutine(r)).filter(Boolean);
-    if (routines.length < data.routines.length) console.error(`  routines: ${data.routines.length - routines.length} row(s) of routines.json could not be read and were dropped: ${file}`);
-  };
+  }
+  const save = () => writeAtomic(file, `${JSON.stringify({ version: ROUTINES_VERSION, hostId, routines: local }, null, 2)}\n`);
+
+  const view = ({ id, data }) => normalizeRoutine({ ...data, id, armedAt: local[id]?.armedAt, last: local[id]?.last });
+  const items = () => places.all('routine');
+  const find = (id) => items().find((item) => item.id === id);
+  const get = (id) => { const item = find(id); return item ? view(item) : null; };
+  const missing = (id) => new RoutineStoreError('ROUTINE_NOT_FOUND', `no such routine: ${id}`, { id });
+  const isOwn = (routine) => routine.hostId === hostId;
+
+  /** このホストに残す欄を変える。fn(今の欄) が null を返したら書かない */
+  const setLocal = (id, fn) => serial(async () => {
+    if (!loaded && !broken) await load();
+    if (broken) throw broken;
+    const before = local;
+    const { [id]: now, ...rest } = local;
+    const next = fn(now);
+    if (next === null) return get(id);
+    local = next ? { ...rest, [id]: next } : rest;
+    await fs.mkdir(dataDir, { recursive: true });
+    try { await save(); } catch (e) { local = before; throw e; }
+    return get(id);
+  });
 
   return {
     file,
     get problem() { return broken; },
     load: () => serial(load),
-    list: () => routines.map(copy),
-    get: (id) => { const r = routines.find((x) => x.id === id); return r ? copy(r) : null; },
-    put(routine) {
-      return serial(async () => {
-        await ready();
-        const next = normalizeRoutine(routine, routine?.createdAt);
-        if (!next) throw new RoutineStoreError('ROUTINE_INVALID', 'routine is missing a required field or has an unreadable trigger');
-        const i = routines.findIndex((x) => x.id === next.id);
-        const before = routines;
-        routines = i < 0 ? [...routines, next] : routines.map((x, j) => (j === i ? next : x));
-        try { await save(); } catch (e) { routines = before; throw e; }
-        return copy(next);
+    /** このホストの id が変わっていたら、このホストが動かすルーティンを今の id へ付け替える */
+    async rehost() {
+      const from = hostId;
+      if (broken || from === ownId) return;
+      for (const workspaceId of new Set(items().map((item) => item.workspaceId))) {
+        const build = (mirror) => mirror.list('routine').filter(({ data }) => data.hostId === from).map(({ id, data }) => mirror.change('routine', id, { ...data, hostId: ownId }));
+        const mirror = places.of(workspaceId);
+        if (build(mirror).length) await mirror.write(build);
+      }
+      await serial(async () => {
+        hostId = ownId;
+        try { await save(); } catch (e) { hostId = from; throw e; }
       });
     },
-    update(id, fn) {
-      return serial(async () => {
-        await ready();
-        const i = routines.findIndex((x) => x.id === id);
-        if (i < 0) throw new RoutineStoreError('ROUTINE_NOT_FOUND', `no such routine: ${id}`, { id });
-        const changed = await fn(copy(routines[i]));
-        if (changed === null || changed === undefined) return copy(routines[i]);
-        const next = normalizeRoutine(changed, routines[i].createdAt);
+    list: () => items().map(view).filter(Boolean),
+    get,
+    isOwn,
+    async put(routine, workspaceId) {
+      if (broken) throw broken;
+      const next = normalizeRoutine({ ...routine, hostId }, routine?.createdAt);
+      if (!next) throw new RoutineStoreError('ROUTINE_INVALID', 'routine is missing a required field or has an unreadable trigger');
+      await places.of(workspaceId).write((mirror) => [mirror.change('routine', next.id, placeRoutine(next))]);
+      return get(next.id);
+    },
+    /** 定義を変える。fn(今の写し) が null を返したら書かない。食い違えば読み直して fn をもう一度呼ぶ */
+    async update(id, fn) {
+      if (broken) throw broken;
+      const item = find(id);
+      if (!item) throw missing(id);
+      const mirror = places.of(item.workspaceId);
+      const build = () => {
+        const now = mirror.get('routine', id);
+        if (!now) throw missing(id);
+        const current = view(now);
+        const changed = fn(structuredClone(current));
+        if (!changed) return [];
+        const next = normalizeRoutine(changed, current.createdAt);
         if (!next || next.id !== id) throw new RoutineStoreError('ROUTINE_INVALID', 'update must keep a valid routine with the same id');
-        const before = routines;
-        routines = routines.map((x, j) => (j === i ? next : x));
-        try { await save(); } catch (e) { routines = before; throw e; }
-        return copy(next);
-      });
+        return [mirror.change('routine', id, { ...now.data, ...placeRoutine(next) })];
+      };
+      if (build().length) await mirror.write(build);
+      return get(id);
     },
-    remove(id) {
-      return serial(async () => {
-        await ready();
-        const found = routines.find((x) => x.id === id);
-        if (!found) return null;
-        const before = routines;
-        routines = routines.filter((x) => x.id !== id);
-        try { await save(); } catch (e) { routines = before; throw e; }
-        return copy(found);
-      });
+    /** 予定の中身が、このホストが最後に数え始めた時から変わっていれば、at（無ければ定義が変わった時刻）から数え直す */
+    adopt(id, at) {
+      const item = find(id);
+      const schedule = item && scheduleOf(item.data);
+      return setLocal(id, (now) => (!item ? undefined : now?.schedule === schedule ? null : { ...now, armedAt: at ?? Math.min(item.rev, Date.now()), schedule }));
+    },
+    /** 発火した時刻を、数え始めにする */
+    fired: (id, at) => setLocal(id, (now) => ({ ...now, armedAt: at })),
+    /** 最後の実行。fn(今の last) が null を返したら書かない */
+    setLast: (id, fn) => setLocal(id, (now) => { const last = fn(now?.last); return last && { ...now, last }; }),
+    forget: (id) => (local[id] ? setLocal(id, () => undefined) : null),
+    async remove(id) {
+      if (broken) throw broken;
+      const item = find(id);
+      if (!item) return;
+      await places.of(item.workspaceId).write((mirror) => [mirror.change('routine', id, null)]);
     },
   };
 }
