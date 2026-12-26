@@ -83,12 +83,12 @@ function fakePages() {
   };
 }
 
-/** ホストの外にある保存先。何台からも同じ物が見える */
-function outside(dir) {
+/** ホストの外にある保存先。何台からも同じ物が見える。ホストが落ちても開いたままなので、ファイルには書かない */
+function outside() {
   const stores = new Map(), pages = new Map();
   return {
     store(hold) {
-      if (!stores.has(hold)) stores.set(hold, openStore(path.join(dir, `${hold.replace(':', '-')}.db`)));
+      if (!stores.has(hold)) stores.set(hold, openStore(':memory:'));
       return stores.get(hold);
     },
     pages(hold) {
@@ -165,7 +165,7 @@ export default async function run(t) {
   let n = 0;
   const space = () => { const dir = path.join(root, String(++n)); fs.mkdirSync(dir); return dir; };
   const opened = [];
-  const world = () => { const made = outside(space()); opened.push(made); return made; };
+  const world = () => { const made = outside(); opened.push(made); return made; };
   const hostIn = async (options) => { const host = await openHost({ dir: options.dir ?? space(), ...options }); opened.push(host); return host; };
   /** PC に見本 1 組とページ 1 つがある、ログイン中の 1 台 */
   const filled = async (options = {}) => {
@@ -185,31 +185,7 @@ export default async function run(t) {
       replaceFileSync(file, '2');
       t.ok('ほかのプログラムが少しの間だけ開いているファイルは、待って置き換える', fs.readFileSync(file, 'utf8') === '2');
     }
-    const switching = await filled();
-    switching.state.fault = (_, call) => {
-      if (call !== 'pc read') return;
-      switching.state.fault = null;
-      return 'before';
-    };
-    switching.state.account = { uid: 'b', plan: 'none' };
-    // 同じ人のままでも失敗した分はやり直し、ログインをまだ読めていない間は人を替えない
-    const same = await hostIn({ world: world(), account: { uid: 'a', plan: 'none' }, first: { user: 'a' } }), early = await filled();
-    await same.data.refresh();
-    same.state.account = A;
-    same.link();
-    early.state.account = undefined;
-    for (const [host, op] of [[same, 'refresh'], [early, 'catchUp']]) {
-      host.state.fault = (_, call) => { if (call !== 'pc read') return null; host.state.fault = null; return 'before'; };
-      await host.data[op]();
-    }
-    const failed = [same, early].every(host => host.state.errors.length === 1 && host.data.at === PC);
-    await switching.data.refresh();
-    t.ok('切り替え前の PC の読み取りが一度失敗した', switching.data.user === 'a' && switching.state.errors.length === 1);
-    for (const end = Date.now() + 13000; switching.data.user !== 'b' && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
-    await new Promise(resolve => setTimeout(resolve, 500));
-    t.ok('同じ人の契約が変わった時の失敗も、後でやり直す', failed && same.data.at === 'plus:a', `${failed} ${same.data.at}`);
-    t.ok('ログインを読めないうちにやり直しても、ログアウトと扱わない', failed && early.data.user === 'a' && early.data.at === PC, `${early.data.user} ${early.data.at}`);
-    t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
+    const retried = await startRetries({ filled, hostIn, world });
     await checkUnasked(t, { hostIn, world });
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn, world, space });
@@ -224,10 +200,45 @@ export default async function run(t) {
     await checkPages(t, space);
     await checkOldLinks(t, { space, filled, hostIn, world });
     await checkFirstRun(t, { space, hostIn, world });
+    await retried(t);
   } finally {
     for (const item of opened.reverse()) await Promise.resolve(item.close()).catch(() => {});
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// ── 後でやり直す ───────────────────────────────────────────────────
+
+/** 1 回失敗させて、やり直しを待ち始める。待つ間にほかを試せるように、確かめる関数を返す */
+async function startRetries({ filled, hostIn, world }) {
+  const switching = await filled();
+  switching.state.fault = (_, call) => {
+    if (call !== 'pc read') return;
+    switching.state.fault = null;
+    return 'before';
+  };
+  switching.state.account = { uid: 'b', plan: 'none' };
+  // 同じ人のままでも失敗した分はやり直し、ログインをまだ読めていない間は人を替えない
+  const same = await hostIn({ world: world(), account: { uid: 'a', plan: 'none' }, first: { user: 'a' } }), early = await filled();
+  await same.data.refresh();
+  same.state.account = A;
+  same.link();
+  early.state.account = undefined;
+  for (const [host, op] of [[same, 'refresh'], [early, 'catchUp']]) {
+    host.state.fault = (_, call) => { if (call !== 'pc read') return null; host.state.fault = null; return 'before'; };
+    await host.data[op]();
+  }
+  const failed = [same, early].every(host => host.state.errors.length === 1 && host.data.at === PC);
+  await switching.data.refresh();
+  const missed = switching.data.user === 'a' && switching.state.errors.length === 1;
+  return async (t) => {
+    t.ok('切り替え前の PC の読み取りが一度失敗した', missed);
+    for (const end = Date.now() + 13000; switching.data.user !== 'b' && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => setTimeout(resolve, 500));
+    t.ok('同じ人の契約が変わった時の失敗も、後でやり直す', failed && same.data.at === 'plus:a', `${failed} ${same.data.at}`);
+    t.ok('ログインを読めないうちにやり直しても、ログアウトと扱わない', failed && early.data.user === 'a' && early.data.at === PC, `${early.data.user} ${early.data.at}`);
+    t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
+  };
 }
 
 // ── 聞かずに開き替える ────────────────────────────────────────────────
@@ -981,7 +992,7 @@ async function checkPages(t, space) {
   for (const dir of dirs) await ensureDataSchema(dir);
   const stores = dirs.map(dir => openWorkspaceStore(dir)), [a, b, c] = stores;
   const pagesIn = store => storePages(async (operation, input) => store[operation](input));
-  const cloud = await startFakePlus(), fake = installFakePlusWorkspace(cloud);
+  const cloud = await startFakePlus(), fake = installFakePlusWorkspace(cloud), pinned = fake.open();   // 開いたままにして、要求のたびに DB を開き直さない
   try {
     const { child } = fillPages(a), from = pagesIn(a), to = pagesIn(b), bundle = await from.export(), requestId = randomUUID();
     const pageIds = await to.import(bundle, requestId), rootIds = rootIdsOf(bundle.pages).map(id => pageIds[id]);
@@ -1036,7 +1047,7 @@ async function checkPages(t, space) {
     }
     t.ok('Plus へ書く途中のどこで切れても、入れた分だけを名指しして外せる', cases > 10 && !bad.length, `${cases} か所 ${bad.join(' / ')}`);
   } finally {
-    for (const store of stores) store.close();
+    for (const store of [...stores, pinned]) store.close();
     fake.close();
     await cloud.close();
   }
