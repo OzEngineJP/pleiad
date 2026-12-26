@@ -627,11 +627,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     void store.edit(id, () => redo);
   }
 
-  /** Where a page is, for the page lists: its place (this PC / the workspace), and its parent page when it has one */
   function placeOf(page: Page) {
-    const root = options.workspaceName ?? team ?? t('workspacePages.pages.workspace');
     const parent = page.parentId ? pages.find(item => item.id === page.parentId) : undefined;
-    return parent ? `${root} / ${pageName(parent)}` : root;
+    const path = [home, parent && pageName(parent)].filter(Boolean).join(' / ');
+    return path ? <small className="wp-pick-where">{path}</small> : null;
   }
 
   function openLinkEditor(selection = editor.current ? selectedText(editor.current) : undefined) {
@@ -1348,7 +1347,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
 
 function PagePicker({ anchor, query, pages, where, mentionNames, close, choosePage, chooseMention }: {
-  anchor: DOMRect | HTMLElement; query: string; pages: Page[]; where: (page: Page) => string;
+  anchor: DOMRect | HTMLElement; query: string; pages: Page[]; where: (page: Page) => ReactNode;
   mentionNames?: string[]; close: () => void; choosePage: (id: string) => void; chooseMention: (name: string) => void;
 }) {
   const [index, setIndex] = useState(0);
@@ -1381,7 +1380,7 @@ function PagePicker({ anchor, query, pages, where, mentionNames, close, choosePa
   return <Popover anchor={anchor} role="listbox" label={t('workspacePages.editor.page')} className="wp-actions wp-page-picker" close={close}>
     {pageItems.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.pages')}</div>}
     {pageItems.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
-      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => choosePage(item.id)}><Icon name={item.icon} /><span className="wp-pick-label">{item.label}</span><small className="wp-pick-where">{item.where}</small></Button>; })}
+      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => choosePage(item.id)}><Icon name={item.icon} /><span className="wp-pick-label">{item.label}</span>{item.where}</Button>; })}
     {people.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.members')}</div>}
     {people.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
       onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(item.label)}><Icon name="people" /><span className="wp-pick-label">{item.label}</span></Button>; })}
@@ -1393,7 +1392,7 @@ function PagePicker({ anchor, query, pages, where, mentionNames, close, choosePa
 const linkHref = (value: string) => wholeUrl(value.trim()) ?? (/^mailto:[^\s@]+@[^\s@]+$/iu.test(value.trim()) ? value.trim() : null);
 
 function LinkEditor({ state, pages, where, apply, open, close }: {
-  state: LinkState; pages: Page[]; where: (page: Page) => string;
+  state: LinkState; pages: Page[]; where: (page: Page) => ReactNode;
   apply: (mark: string, attrs: Record<string, string> | null) => void; open: (href: string) => void; close: () => void;
 }) {
   const existingUrl = state.mark?.type === 'link' ? state.mark.attrs?.href ?? '' : '';
@@ -1422,7 +1421,7 @@ function LinkEditor({ state, pages, where, apply, open, close }: {
     {!url && candidates.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.pages')}</div>}
     {!url && candidates.map((page, i) => <Button type="button" key={page.id} aria-selected={i === selected} onPointerMove={() => setIndex(i)}
       onClick={() => apply('page', { pageId: page.id })}><Icon name={page.kind === 'database' ? 'table' : 'page'} />
-      <span className="wp-pick-label">{pageName(page)}</span><small className="wp-pick-where">{where(page)}</small></Button>)}
+      <span className="wp-pick-label">{pageName(page)}</span>{where(page)}</Button>)}
     {!url && !candidates.length && <p role="status">{t('workspacePages.editor.noPages')}</p>}
   </Popover>;
 }

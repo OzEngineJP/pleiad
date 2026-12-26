@@ -225,7 +225,10 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   }
   function trashPath(entry: TrashEntry) {
     const parent = entry.parentId ? pages.find(page => page.id === entry.parentId) : undefined;
-    return parent ? pageName(parent) : t('workspacePages.pages.workspace');
+    const path = parent ? pageName(parent) : personal ? '' : t('workspacePages.pages.workspace');
+    const children = entry.pageIds.length - 1;
+    const detail = [path, children > 0 && t('workspacePages.trash.withChildren', { count: children })].filter(Boolean).join(' · ');
+    return detail ? <small>{detail}</small> : null;
   }
   function renderNodes(items: Page[], depth = 0) {
     return items.map(page => {
@@ -323,7 +326,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
             </div>
             : <div className="wp-trash-item" key={entry.deletionId}>
               <span className="what"><Icon name={entry.kind === 'database' ? 'table' : 'page'} />
-                <span><b>{pageName(entry)}</b><small>{trashPath(entry)}{entry.pageIds.length > 1 ? ` · ${t('workspacePages.trash.withChildren', { count: entry.pageIds.length - 1 })}` : ''}</small></span></span>
+                <span><b>{pageName(entry)}</b>{trashPath(entry)}</span></span>
               <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.trash.restoreNamed', { page: pageName(entry) })}
                 title={t('workspacePages.pages.restore')} onClick={() => restoreTrash(entry)}><Icon name="restore" /></Button>
               <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.trash.purgeNamed', { page: pageName(entry) })}

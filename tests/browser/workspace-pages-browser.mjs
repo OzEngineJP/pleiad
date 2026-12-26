@@ -506,7 +506,6 @@ async function runDocs(page, body) {
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Control+K');
   await dialog.getByPlaceholder('リンクを貼るか、ページを検索').waitFor();
-  assert.ok(await dialog.locator('.wp-pick-where').count() > 0);
   // 窓の入力欄にフォーカスがあっても、リンクを付ける文字は選択の色のまま（見た目だけ。本文は変えない）。窓を閉じたら消える
   const targetText = () => page.evaluate(() => [...(CSS.highlights.get('wp-link-target') ?? [])].map(range => range.toString()).join('|'));
   assert.equal(await targetText(), '参照先');
@@ -514,8 +513,9 @@ async function runDocs(page, body) {
   await dialog.getByRole('textbox', { name: 'リンク' }).fill('案件');
   await dialog.getByRole('button', { name: /案件管理/ }).waitFor();
   assert.equal(await dialog.getByRole('button', { name: /案件管理/ }).locator('svg').count(), 1);
+  assert.equal(await dialog.getByRole('button', { name: /案件管理/ }).locator('.wp-pick-where').count(), 0);
   await dialog.getByRole('textbox', { name: 'リンク' }).fill('公開チェック');
-  assert.match(await dialog.getByRole('button', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), / \/ 公開準備$/u);
+  assert.match(await dialog.getByRole('button', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), /^公開準備$/u);
   assert.equal(await targetText(), '参照先');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
@@ -526,7 +526,7 @@ async function runDocs(page, body) {
   await page.keyboard.type('[[公開');
   const picker = page.getByRole('listbox', { name: 'ページ', exact: true });
   await picker.waitFor();
-  assert.match(await picker.getByRole('option', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), / \/ 公開準備$/u);
+  assert.match(await picker.getByRole('option', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), /^公開準備$/u);
   await picker.getByRole('option', { name: /公開チェックリスト/ }).click();
   await mine.locator('.wp-page-ref[data-wp-page]').waitFor();
   // ページの参照を選んで Ctrl+K: 「リンクを外す」で参照が文字に戻る
