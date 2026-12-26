@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { checkReading, sampleRow } from '../../relay/rows/conformance.mjs';
 import { OWNER as RELAY_OWNER } from '../../relay/rows/sqlite.mjs';
@@ -16,9 +17,10 @@ import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
 import { createIdTokenVerifier } from '../../core/plus/verify.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { createFakeGates } from '../lib/fake-gate.mjs';
 
 export const name = 'host-rows';
-export const title = 'ホストの一覧の行: 会話とスレッドから作る・つながるたびに照合して変化だけ送る・委譲の子は送らない・案内の前は送らない';
+export const title = 'ホストの一覧の行: 会話とスレッドから作る・つながるたびに照合して変化だけ送る・委譲の子は送らない・案内の前は送らない・組織のクラウドは送らない';
 
 const SECRET = crypto.randomBytes(32).toString('base64url');
 const HOST = 'a'.repeat(26);
@@ -332,6 +334,98 @@ async function checkPlusServer(t, dir) {
   }
 }
 
+/**
+ * クラウドのホストとして立てる。個人のクラウドは案内の後に起動時の資格で送り、止めた後も置き場に題と状態が残る。
+ * 組織のクラウドは、置き場が NO_TEAM で断り、行を 1 件も送らない。置き場は偽の Plus の後ろの本物の SQLite
+ */
+async function checkCloudServer(t, dir, kind) {
+  const dataDir = path.join(dir, `cloud-${kind}-data`);
+  const tenantId = crypto.randomUUID(), cloudHostId = crypto.randomUUID(), token = 'r'.repeat(43);
+  let plusRef = null;
+  const verifier = createIdTokenVerifier({ jwksUrl: () => plusRef.jwksUrl, projectId: () => 'test-project' });
+  const authz = createPlusRelayAuthz({
+    verify: idToken => verifier.verify(idToken), keysUrl: () => plusRef.ticketKeysUrl,
+    isBound: async (uid, hostId) => plusRef.state.hosts[hostId]?.uid === uid,
+  });
+  const officialRelay = createRelay({ enrollSecret: crypto.randomBytes(32).toString('base64url'), trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
+  const officialUrl = `http://127.0.0.1:${(await officialRelay.listen(0, '127.0.0.1')).port}`;
+  // 起動の確かめは、案内の記録がある状態で、会話の一覧の読み終わりを止めて立てる
+  const gates = kind === 'startup' ? await createFakeGates(dir) : null;
+  if (gates) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ rowsNoticeShown: [PLUS_ACCOUNT.uid] }));
+  }
+  const server = await startPlusHost({ dataDir, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl }, env: {
+      ...(gates ? { ...gates.env, PLEIAD_FAKE_LIST_GATE: 'rows-list' } : {}),
+      PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href,
+      PLEIAD_BACKENDS: 'pleiad-agent', PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: tenantId, PLEIAD_CLOUD_HOST_ID: cloudHostId,
+      PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: token, PLEIAD_CLOUD_UID: PLUS_ACCOUNT.uid,
+    } });
+  plusRef = server.plus;
+  const host = await open({ port: server.port, token: server.token });
+  const { store } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
+  const calls = [];
+  let refuse = kind === 'personal' ? [401] : [];   // 最初の確かめだけ一時的に失敗させる
+  for (const name of ['check', 'put', 'remove']) {
+    server.plus.route('POST', `/v1/rows/${name}`, async (req, res) => {
+      const chunks = []; for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      calls.push({ name, body, headers: req.headers });
+      const send = (status, out) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(out)); };
+      if (kind === 'organization') return send(403, { error: 'NO_TEAM' });
+      if (refuse.length) return send(refuse.shift(), { error: 'UNAUTHORIZED' });
+      const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST };
+      send(200, await store[name](scope, body.rows ?? body.ids) ?? {});
+    });
+  }
+  const destinations = async () => (await host.cmd('remoteStatus')).rowsNotice?.destinations ?? [];
+  const write = () => host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: [PLUS_ACCOUNT.uid] } });
+  const sentRows = () => calls.flatMap(c => c.body.rows ?? []);
+  try {
+    await host.cmd('authLogin', { backend: 'pleiad-agent' });
+    const { sessionId } = await host.runTurn({ prompt: 'echo:クラウドの会話', sessionId: null, cwd: ROOT, backend: 'pleiad-agent', mode: 'default' }, { ms: 20_000 });
+    await host.cmd('setRemoteSettings', { enabled: true, hostName: `rows-cloud-${kind}`, plusConnect: true });
+    await until(async () => (await host.cmd('remoteStatus')).links.plus.state === 'connected', 'クラウドの Plus への接続');
+    await until(() => calls.length > 0, '個人かどうかの確かめ');
+    if (kind === 'startup') {
+      await sleep(1500);
+      t.ok('会話の一覧を読み終える前は、照合も行も送らない', calls.every(c => c.name === 'put') && sentRows().length === 0, JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+      await gates.open('rows-list');
+      await until(() => calls.some(c => c.name === 'check'), '読み終えた後の照合');
+      t.ok('読み終えた後の最初の照合に、今ある会話が入る', calls.find(c => c.name === 'check').body.rows.some(r => r.id === sessionId), JSON.stringify(calls.find(c => c.name === 'check').body.rows));
+      return;
+    }
+    if (kind === 'organization') {
+      await write();
+      await sleep(1500);
+      t.ok('組織のクラウドは、案内の対象にせず、記録を書いても行を 1 件も送らない（0 件の確かめだけ）',
+        (await destinations()).length === 0 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+      return;
+    }
+    await sleep(500);
+    t.ok('確かめが一時的に失敗した間は、案内も行も出さない', (await destinations()).length === 0 && sentRows().length === 0, JSON.stringify(calls.map(c => c.name)));
+    await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: ['relay'] } });   // つながりの見直し（確かめ直す）
+    await until(async () => (await destinations()).includes(PLUS_ACCOUNT.uid), 'クラウドの案内の対象');
+    await sleep(500);
+    t.ok('個人のクラウドは、案内の記録の前は 0 件の確かめだけを送る', sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+    await write();
+    await until(() => sentRows().some(r => r.id === sessionId), 'クラウドの行が届く');
+    t.ok('クラウドの要求は、起動時の資格と身元で呼ぶ', calls.every(c => c.headers.authorization === `Bearer ${token}`
+      && c.headers['x-pleiad-cloud-host'] === `${tenantId}.${cloudHostId}.1` && !c.headers['x-pleiad-host']), JSON.stringify(calls.at(-1).headers));
+    await host.cmd('invoke', { op: 'sessions.setTitle', args: { sessionId, title: '止める前の題' } });
+    await until(() => sentRows().some(r => r.title === '止める前の題'), '題');
+    host.close();
+    await server.stop();
+    const kept = (await store.list({ uid: RELAY_OWNER, hostIds: [HOST] }, { cursor: null, limit: 50 })).rows;
+    t.ok('クラウドを止めた後も、置き場に題と状態の行が残る', kept.some(r => r.id === sessionId && r.title === '止める前の題' && r.state === null), JSON.stringify(kept.map(r => [r.title, r.state])));
+  } finally {
+    host.close();
+    await server.stop().catch(() => {});
+    await officialRelay.close();
+    store.close?.();
+  }
+}
+
 /** 照合の前に 2 ページを読む件数で、読む間に最後の行が先頭へ動く */
 async function checkMovedWhileReading(t, dir) {
   const { place, sessions, show } = openTables();
@@ -379,6 +473,9 @@ export default async function (t) {
     await checkMovedWhileReading(t, path.join(dir, 'moved'));
     await checkServer(t, dir);
     await checkPlusServer(t, dir);
+    await checkCloudServer(t, dir, 'personal');
+    await checkCloudServer(t, dir, 'organization');
+    await checkCloudServer(t, dir, 'startup');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }

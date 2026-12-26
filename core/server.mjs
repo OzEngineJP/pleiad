@@ -1406,12 +1406,18 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
 // 一覧の行の送り先。自分の中継と Plus で同じ部品を使い、違うのは宛先と資格だけ
 const ROWS_TIMEOUT_MS = 60_000;
 const rowsSignal = signal => AbortSignal.any([signal, AbortSignal.timeout(ROWS_TIMEOUT_MS)]);
+/** Plus の行の口を呼ぶ。クラウドのホストは人のサインインが無いので、起動時の資格と身元で呼ぶ */
+const postPlusRows = (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name, {
+  body, signal: rowsSignal(signal),
+  ...(cloudRuntime.tenantId
+    ? { auth: false, redirect: 'error', headers: { authorization: `Bearer ${cloudRuntime.token}`,
+      'x-pleiad-cloud-host': `${cloudRuntime.tenantId}.${cloudRuntime.cloudHostId}.${cloudRuntime.generation}` } }
+    : { headers: { 'x-pleiad-host': remote.hostInfo().hostId } }),
+});
 const rowSenders = {
   own: createRowSender({ place: hostPlace, log: line => console.log(`  relay ${line}`),
     post: (name, body, signal) => remote.postRelay(ROWS_PATH + name, body, rowsSignal(signal)) }),
-  plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`),
-    post: (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name,
-      { body, signal: rowsSignal(signal), headers: { 'x-pleiad-host': remote.hostInfo().hostId } }) }),
+  plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`), post: postPlusRows }),
 };
 let rowsReady = false;   // 会話の一覧を読み終えたか（足りない一覧で照合すると、置き場の行が消える）
 let rowsNoticeDestinations = [];
@@ -1427,6 +1433,21 @@ async function probeRelayRowsStorage() {
     return null;   // 一時的な失敗は確かめ直せるように覚えない
   }
 }
+// クラウドのホストは、個人のものだけが行を送れる（組織のものは置き場が断る）。案内の前に行を送らないよう、
+// 0 件の put（行も既読も変わらない）で確かめる。null はまだ分からない
+let cloudRowsPersonal = null, probingCloudRows = false;
+function probeCloudRows() {
+  if (cloudRowsPersonal !== null || probingCloudRows) return;
+  probingCloudRows = true;
+  void postPlusRows('put', { rows: [] }, new AbortController().signal)
+    // 組織の断りのほかは覚えず、つながりが次に変わった時に確かめ直す
+    .then(() => true, error => (error?.body?.error === 'NO_TEAM' ? false : null))
+    .then(personal => {
+      cloudRowsPersonal = personal;
+      probingCloudRows = false;
+      if (personal !== null) return remote.status().then(syncRowSenders);
+    }).catch(() => {});
+}
 /** 案内が要る行き先が変わったとき、remoteStatus を取り直した画面へ届ける */
 function publishRowsNoticeStatus() {
   void remoteStatus().then(next => emitGlobal({ type: 'remoteStatus', status: next, sessionId: null })).catch(() => {});
@@ -1438,9 +1459,12 @@ function publishRowsNoticeStatus() {
  */
 async function syncRowSenders(status) {
   const shown = (await store.getPrefs()).rowsNoticeShown ?? [];
-  const uid = plusSession.snapshot().account?.uid;
+  const cloud = Boolean(cloudRuntime.tenantId);
+  const uid = cloud ? cloudRuntime.uid : plusSession.snapshot().account?.uid;
+  if (cloud && status.links.plus.state === 'connected') probeCloudRows();
+  const plusAllowed = !cloud || cloudRowsPersonal === true;
   const needed = [];
-  if (!cloudRuntime.tenantId && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);
+  if (plusAllowed && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);
   if (status.links.own.state === 'connected' && !shown.includes('relay')) {
     const key = status.links.own.since;
     if (relayRowsProbe.key !== key) {
@@ -1467,7 +1491,7 @@ async function syncRowSenders(status) {
   if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
   const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
   rowSenders.own.connect(key(status.links.own, 'relay'));
-  rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
+  rowSenders.plus.connect(plusAllowed ? key(status.links.plus, uid) : null);
 }
 // このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
 // リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
