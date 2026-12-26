@@ -115,6 +115,24 @@ class InteropTest {
         throw AssertionError("state $want not reached (now ${device.proxy(hostId)?.link?.state})")
     }
 
+    /** The rows store of the real relay takes what RowsBridge sends for this device, and tells when a row changes. */
+    private fun rowsOfTheRelay(rec: HostRecord, creds: HostCreds) {
+        val store = Rows.stores(rec, "own", listOf(creds), "https://api.invalid", null, false).single()
+        val got = LinkedBlockingQueue<String>()
+        val stream = RowsHttp().events(store.url(Rows.EVENTS_PATH), store.headers(), { got.put("open $it") }, { if (it) got.put("data") }, {})
+        assertEquals("open 200", got.poll(15, TimeUnit.SECONDS))
+        send("turn echo:rows-interop")
+        val sessionId = event("turn").getString("sessionId")
+        assertEquals("a change is told", "data", got.poll(30, TimeUnit.SECONDS))
+        fun list() = RowsHttp().post(store.url("/v1/rows/list"), store.headers(), "{\"cursor\":null}")
+        val end = System.currentTimeMillis() + 30_000
+        while (!list().body.contains(sessionId) && System.currentTimeMillis() < end) Thread.sleep(200)
+        val reply = list()
+        assertEquals(200, reply.status)
+        assertTrue("the conversation is listed: ${reply.body}", reply.body.contains(sessionId))
+        stream.close()
+    }
+
     @Test fun pairOpenProxyWsAndRevoke() {
         // ---- pairing (auto-approved by the host; the code matches the host's)
         var shown: String? = null
@@ -126,6 +144,8 @@ class InteropTest {
         assertEquals("fake-host", rec.hostName)
         val creds = device.store.credentials(rec.hostId)!!
         assertTrue("hosts.json has no token", !File(dir, "hosts.json").readText().contains(creds.token))
+
+        rowsOfTheRelay(rec, creds)
 
         // ---- open the proxy
         val px = device.open(rec.hostId)

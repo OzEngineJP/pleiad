@@ -5,6 +5,9 @@ import PleiadRemote
 final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIDocumentPickerDelegate {
     private static let bridgeName = "plyRemoteBridge"
     private static let worker = DispatchQueue(label: "pleiad-host")
+    // Rows calls wait for a store that may not answer: they do not hold up [worker], or each other.
+    private static let rowsCalls = DispatchQueue(label: "pleiad-rows", attributes: .concurrent)
+    private lazy var rows = RowsBridge(device: device, hostId: hostId, via: via, plus: PleiadShell.plus)
     /// ページが保存している場所（pleiad-view / pleiad-current）の生の値を読む。会話かどうかは ShellBridge が決める。
     private static let savedOpenScript = """
         (() => {
@@ -131,6 +134,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func teardown() {
+        rows.closeAll()
         if let statusToken { device.offStatus(statusToken) }
         statusToken = nil
         if let plusToken { PleiadShell.plus?.removeChangedListener(plusToken) }
@@ -289,6 +293,15 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         presentDialog(a) { [weak self] in self?.replyTo(id, declined) }
     }
 
+    /// A rows event-stream message (event, and status for open). Credentials never enter it.
+    private func deliverRowsEvent(_ id: Int, _ piece: [String: JSON]) {
+        guard !left, hello, let w = web else { return }
+        var message = piece
+        message["type"] = .string("rows-event")
+        message["id"] = .int(Int64(id))
+        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: .object(message)))
+    }
+
     private func replyTo(_ id: Int?, _ result: JSON) {
         guard let id, let w = web else { return }
         w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ShellBridge.reply(id: id, result: result)))
@@ -329,6 +342,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         switch m["type"] as? String {
         case "hello":
             hello = true
+            rows.closeAll()   // a new page: the streams of the one before are not listened to
             if let px = proxy { pushStatus(px.link.status) }
             pushAccount()
         case "retry": proxy?.retryNow()
@@ -415,6 +429,25 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
         case "pair.open":
             onOpenPair?()
+        // The rows stores (Plus and own relays). The page passes only a store key and a rows path; RowsBridge adds credentials.
+        case "rows.stores":
+            HostViewController.rowsCalls.async { [weak self, rows] in
+                let stores = rows.keys()
+                DispatchQueue.main.async { self?.replyTo(reqId, ["stores": .array(stores)]) }
+            }
+        case "rows.post":
+            let key = m["store"] as? String, path = m["path"] as? String, body = m["body"] as? String ?? ""
+            HostViewController.rowsCalls.async { [weak self, rows] in
+                let reply = rows.post(key, path, body)
+                DispatchQueue.main.async { self?.replyTo(reqId, reply) }
+            }
+        case "rows.events":
+            guard let reqId else { return }
+            rows.open(reqId, m["store"] as? String, m["path"] as? String) { [weak self] piece in
+                DispatchQueue.main.async { self?.deliverRowsEvent(reqId, piece) }
+            }
+        case "rows.events.close":
+            if let reqId { rows.close(reqId) }
         // 通知の帯（web/mobile-notify.mjs）: 帯が殻に状態を聞き、入にする（許可はここで初めて尋ねる）
         case "notify.state": replyAsync(reqId) { done in NotifyControl.state(done) }
         case "notify.enable": replyAsync(reqId) { done in NotifyControl.enable(done) }
@@ -665,6 +698,110 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func removeDownload(_ file: URL) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
 
 }
+
+/// The host window's rows stores. Credentials stay here: the page sees only opaque store keys, HTTP statuses, JSON bodies
+/// and data-event nudges. Which stores a window gets and which paths pass are decided by remote-core's Rows.
+/// keys() and post() block (network, the sealed files): call them off the main thread.
+private final class RowsBridge {
+    private let device: RemoteDevice
+    private let hostId: String
+    private let via: String
+    private let plus: PlusManager?
+    private let queue = DispatchQueue(label: "pleiad-rows-streams")   // streams and staleToken live here
+    private var streams: [Int: RowsEventStream] = [:]
+    /// The events endpoint refused the ID token: the next try takes a fresh one (the page reconnects by itself).
+    private var staleToken = false
+
+    init(device: RemoteDevice, hostId: String, via: String, plus: PlusManager?) {
+        self.device = device
+        self.hostId = hostId
+        self.via = via
+        self.plus = plus
+    }
+
+    private func stores() -> [Rows.Store] {
+        let own = ((try? device.store.hosts()) ?? []).filter { $0.via == "own" }
+            .compactMap { try? device.store.credentials($0.hostId, via: "own") }
+        let state = plus?.stateJson()
+        let usable = state?["plus"]?.string == "on" && state?["login"]?.string == "in" && state?["status"]?.string == "plus"
+        return Rows.stores(window: try? device.store.host(hostId, via: via), via: via, own: own, plusApi: plus?.apiBase ?? "",
+                           uid: plus?.currentUid(), plusUsable: usable)
+    }
+
+    private func store(_ key: String?) -> Rows.Store? { stores().first { $0.key == key } }
+
+    func keys() -> [JSON] { stores().map { ["key": .string($0.key)] } }
+
+    /// POST one rows endpoint. The result is always { status, body }; a transport failure is status 0.
+    func post(_ key: String?, _ path: String?, _ body: String) -> JSON {
+        func reply(_ status: Int, _ body: String) -> JSON { ["status": .int(Int64(status)), "body": .string(body)] }
+        let signedOut = reply(401, "{\"error\":\"UNAUTHORIZED\"}")
+        guard let path, Rows.postPath(path) else { return reply(404, "{\"error\":\"NOT_FOUND\"}") }
+        guard let store = store(key) else { return reply(501, "{\"error\":\"NO_STORAGE\"}") }
+        do {
+            let url = try store.url(path)
+            if !store.plus {
+                let r = try RowsHttp.post(url, headers: store.headers(), body: body)
+                return reply(r.status, r.body)
+            }
+            // another account signed in since the page took the key: never send as them
+            guard let plus, plus.currentUid() == store.uid, let token = plus.idToken() else { return signedOut }
+            var r = try RowsHttp.post(url, headers: store.headers(plusToken: token), body: body)
+            if r.status == 401, let again = plus.currentIdToken(), plus.currentUid() == store.uid {
+                r = try RowsHttp.post(url, headers: store.headers(plusToken: again), body: body)
+            }
+            return reply(r.status, r.body)
+        } catch {
+            return reply(0, "")
+        }
+    }
+
+    /// Open the events endpoint. emit receives the messages for the page: open { status }, data and alive (the store's
+    /// keepalive: the page gives up on a line that stays silent), then end or error.
+    func open(_ id: Int, _ key: String?, _ path: String?, emit: @escaping ([String: JSON]) -> Void) {
+        queue.async { [self] in
+            streams.removeValue(forKey: id)?.cancel()
+            func refuse(_ status: Int64) {
+                emit(["event": .string("open"), "status": .int(status)])
+                emit(["event": .string("end")])
+            }
+            guard let path, Rows.eventsPath(path) else { return refuse(404) }
+            guard let store = store(key) else { return refuse(501) }
+            var token: String?
+            if store.plus {
+                guard let plus, plus.currentUid() == store.uid,
+                      let fresh = staleToken ? plus.currentIdToken() : plus.idToken() else { return refuse(401) }
+                token = fresh
+                staleToken = false
+            }
+            let isPlus = store.plus
+            do {
+                streams[id] = try RowsEventStream(
+                    url: store.url(path), headers: store.headers(plusToken: token),
+                    onOpen: { [weak self] status in
+                        if status == 401, isPlus { self?.queue.async { self?.staleToken = true } }
+                        emit(["event": .string("open"), "status": .int(Int64(status))])
+                    },
+                    onEvent: { data in emit(["event": .string(data ? "data" : "alive")]) },
+                    onClose: { error in emit(["event": .string(error == nil ? "end" : "error")]) })
+            } catch {
+                emit(["event": .string("error")])
+            }
+        }
+    }
+
+    func close(_ id: Int) {
+        queue.async { [self] in streams.removeValue(forKey: id)?.cancel() }
+    }
+
+    func closeAll() {
+        queue.async { [self] in
+            streams.values.forEach { $0.cancel() }
+            streams.removeAll()
+        }
+    }
+}
+
 private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var target: WKScriptMessageHandler?
     init(_ target: WKScriptMessageHandler) { self.target = target }

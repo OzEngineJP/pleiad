@@ -1,4 +1,4 @@
-// 画面が使う一覧の行の読み元（web/rows/sources.mjs・web/rows/client.mjs・desktop/row-stores.cjs）。
+// 画面が使う一覧の行の読み元（web/rows/sources.mjs・web/rows/client.mjs・desktop/row-stores.cjs。アプリの殻の橋は形をまねる）。
 // 保存先の読み元は、SQLite の置き場を持つ本物の中継に HTTP で話して、置き場と同じ共通の試験（checkReading）に通す。LLM は使わない。
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -168,6 +168,87 @@ async function checkStores(t, dir) {
   }
 }
 
+/**
+ * アプリの殻の橋（mobile/ の RowsBridge）の代わり。資格はここだけが持ち、画面には鍵・状態・本文・知らせだけが返る。
+ * @param {(path: string, init: object) => Promise<Response>} send
+ */
+function shellBridge(send) {
+  const passed = [], lines = [];
+  return {
+    passed, lines,
+    rows: {
+      stores: async () => [{ key: 'k' }],
+      post: async (key, route, body) => {
+        const response = await send(route, { method: 'POST', body }).catch(() => null);
+        const reply = response ? { status: response.status, body: await response.text() } : { status: 0, body: '' };
+        passed.push(reply);
+        return reply;
+      },
+      events: (key, route, onEvent) => {
+        const stop = new AbortController(), line = { closed: false, say: null };
+        let done = false;
+        line.say = message => { if (!done && !stop.signal.aborted) { passed.push(message); onEvent(message); } };
+        lines.push(line);
+        void (async () => {
+          try {
+            const response = await send(route, { method: 'GET', signal: stop.signal });
+            line.say({ event: 'open', status: response.status });
+            let rest = '';
+            for await (const chunk of response.ok ? response.body : []) {
+              const events = (rest + Buffer.from(chunk).toString()).split('\n\n');
+              rest = events.pop();
+              for (const event of events) line.say({ event: event.startsWith('data:') ? 'data' : 'alive' });
+            }
+            line.say({ event: 'end' });
+          } catch { line.say({ event: 'error' }); }
+        })();
+        return { close: () => { done = true; line.closed = true; stop.abort(); } };
+      },
+    },
+  };
+}
+
+async function checkMobile(t, dir) {
+  const { relay, port } = await openRelay(path.join(dir, 'mobile'));
+  let stop;
+  try {
+    const a = await pair(port, hostA);
+    const bridge = shellBridge((route, init) => fetch(`http://127.0.0.1:${port}${route}`, { ...init,
+      headers: { authorization: `Bearer ${a.token}`, 'x-pleiad-host': a.hostId, 'x-pleiad-device': a.deviceId } }));
+    const [reader] = await storedRows({ mobile: bridge });
+    const put = id => fetch(`http://127.0.0.1:${port}/v1/rows/put`, { method: 'POST', body: JSON.stringify({ rows: [sampleRow(id)] }), headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': hostA } });
+    await put('first');
+    const list = await reader.list({ limit: 40 });
+    t.ok('アプリ: 殻の橋を通して、保存先の一覧が読める', reader.key === 'k' && list.rows[0].id === 'first' && list.hosts[0].hostId === hostA, JSON.stringify(list));
+
+    let nudges = 0;
+    stop = reader.watch(() => { nudges++; });
+    await until(() => nudges === 1, 'つながった合図');
+    await put('second');
+    await until(() => nudges === 2, '変化の合図');
+    bridge.lines.at(-1).say({ event: 'alive' });
+    await sleep(100);
+    t.ok('アプリ: 置き場の空の行は、変化とは数えない', nudges === 2);
+    bridge.lines.at(-1).say({ event: 'error' });
+    await until(() => nudges === 3, 'つなぎ直しの合図');
+    t.ok('アプリ: 線が切れたら、つなぎ直す', bridge.lines.length === 2);
+    stop();
+    await until(() => bridge.lines.at(-1).closed, '線を閉じる');
+    t.ok('アプリ: やめると、殻の線も閉じる', bridge.lines.length === 2);
+    t.ok('アプリ: 資格は画面へ渡らない', !JSON.stringify(bridge.passed).includes(a.token));
+
+    const code = status => storedRows({ mobile: { rows: { ...bridge.rows, post: async () => ({ status, body: '' }) } } })
+      .then(([r]) => r.list()).then(() => 'read', error => error.code ?? error.message);
+    const codes = [await code(401), await code(501), await code(0)];
+    t.ok('アプリ: 断りは rows の code になり、届かなかった時は code を持たない失敗', codes.join() === 'UNAUTHORIZED,NO_STORAGE,mobile rows unreachable', codes.join());
+    t.ok('橋を持たない古いアプリでは、保存先の読み元を出さない', (await storedRows({ mobile: { shell: 'mobile' } })).length === 0
+      && (await storedRows({ mobile: undefined })).length === 0);
+  } finally {
+    stop?.();
+    await relay.close();
+  }
+}
+
 async function checkHost(t, dir) {
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(dir, 'data'), timeoutMs: 30_000 });
   const frames = new Set(), states = new Set();
@@ -218,6 +299,7 @@ export default async function (t) {
   try {
     await checkReading(t, openStored(dir));
     await checkStores(t, dir);
+    await checkMobile(t, dir);
     await checkStopped(t);
     await checkHost(t, dir);
   } finally {

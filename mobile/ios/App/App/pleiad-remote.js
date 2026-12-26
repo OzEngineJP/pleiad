@@ -11,11 +11,19 @@
   let last = null;
   let lastAccount = null;
   const waiting = new Map();
+  const rowEventListeners = new Map();
   let nextId = 0;
   const receive = (text) => {
     let m; try { m = JSON.parse(text); } catch (_) { return; }
     if (m && m.type === 'status') { last = m.status; for (const fn of listeners) { try { fn(last); } catch (_) {} } }
     else if (m && m.type === 'account') { lastAccount = m.state; for (const fn of accountListeners) { try { fn(lastAccount); } catch (_) {} } }
+    else if (m && m.type === 'rows-event') {
+      const fn = rowEventListeners.get(m.id);
+      if (fn) {
+        if (m.event === 'end' || m.event === 'error') rowEventListeners.delete(m.id);
+        try { fn(m); } catch (_) {}
+      }
+    }
     else if (m && m.kind === 'reply' && waiting.has(m.id)) { const done = waiting.get(m.id); waiting.delete(m.id); done(m.result); }
   };
   Object.defineProperty(window, __PLEIAD_RECEIVER__, { value: receive, writable: false, configurable: false, enumerable: false });
@@ -25,6 +33,23 @@
     waiting.set(id, resolve);
     post(type, Object.assign({ id }, extra || {}));
     setTimeout(() => { if (waiting.delete(id)) resolve(null); }, 120000);
+  });
+  // 行の保存先。post() は { status, body }、events() は open/data/end/error を受けて close を返す。
+  const rows = Object.freeze({
+    stores: () => ask('rows.stores').then(r => (r && r.stores) || []),
+    post: (store, path, body) => ask('rows.post', { store, path, body }),
+    events: (store, path, onEvent) => {
+      const id = ++nextId;
+      rowEventListeners.set(id, onEvent);
+      post('rows.events', { id, store, path });
+      let closed = false;
+      return Object.freeze({ close: () => {
+        if (closed) return;
+        closed = true;
+        rowEventListeners.delete(id);
+        post('rows.events.close', { id });
+      } });
+    },
   });
   const account = Object.freeze({
     state: () => lastAccount ? Promise.resolve(lastAccount) : ask('account.state'),
@@ -67,6 +92,7 @@
     closeWindow: () => post('back'),
     setTheme: (dark, colors) => post('theme', { dark: dark === true, top: String((colors && colors.top) || ''), bottom: String((colors && colors.bottom) || '') }),
     account,
+    rows,
     notify,
     openPair: () => { post('pair.open'); return Promise.resolve(); },
   });

@@ -1,6 +1,7 @@
 // iOS の殻が共通画面へ渡す API と、ホストの JS の実際の振る舞い（Xcode 不要）。
 import fs from 'node:fs';
 import { runIOSHostScript } from '../lib/ios-host-script.mjs';
+import { checkShellRows } from '../lib/shell-rows.mjs';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'ios-shell';
@@ -48,6 +49,9 @@ export default async function (t) {
   t.ok('操作がネイティブの受ける形になる', JSON.stringify(sent.slice(1)) === JSON.stringify([
     { type: 'retry' }, { type: 'theme', dark: true, top: '#123456', bottom: '#abcdef' }, { type: 'back' }, { type: 'back' },
   ]));
+  await checkShellRows(t, 'iOS', api, sent,
+    (id, result) => w.__receive(JSON.stringify({ kind: 'reply', id, result })),
+    message => w.__receive(JSON.stringify(message)));
   for (const options of [{ origin: 'https://evil.example' }, { origin: 'null' }, { frame: true }, { opener: {} }]) {
     const blocked = load(options);
     t.ok(`外部・子フレーム・別窓に API を渡さない ${JSON.stringify(options)}`, !blocked.w.pleiadRemote && !blocked.w.plyRemote && blocked.sent.length === 0);
