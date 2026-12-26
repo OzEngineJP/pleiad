@@ -27,7 +27,7 @@ import { requestBotAccess } from '../bot-enablement.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hasNoOwnHost, hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -844,8 +844,10 @@ export function createSidebar(host, getTabs) {
   function defaultHost() {
     return currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
   }
+  // 既定の行き先に選ぶ行。自分のホストが無い画面では、どのホストの物でも、開く先のホストが分かる行を選ぶ
+  const inDefault = (row, at) => (!at && hasNoOwnHost() ? isHostId(row.hostId) : onHost(row, at));
   function defaultChannel(at) {
-    const local = row => onHost(row, at);
+    const local = row => inDefault(row, at);
     return S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
       ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
       ?? S.channels.find(c => c.kind === 'direct');
@@ -862,13 +864,16 @@ export function createSidebar(host, getTabs) {
   function defaultDestination() {
     const at = defaultHost();
     const detail = at && !isOwnHost(at) ? { hostId: at } : {};
-    const local = row => onHost(row, at);
+    const botView = (bot, view) => (at ? { ...view, ...detail } : viewAt(bot, view));
+    const local = row => inDefault(row, at);
     const first = S.bots.find((b) => !b.plain && local(b));
     const channel = defaultChannel(at);
     if (!first && !channel && S.unreached.some(row => row.hostId === at)) return;
-    return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
+    // 一覧はあるのに開く先のホストがまだ分からない（答えを待っている・全部の PC が止まっている）。作る画面へは移さない
+    if (!first && !channel && !at && hasNoOwnHost() && (S.channels.length || S.bots.some(b => !b.plain))) return;
+    return first?.dmChannelId ? botView(first, { kind: 'channel', id: first.dmChannelId })
       : channel ? viewAt(channel, { kind: 'channel', id: channel.id })
-        : first ? { kind: 'bot', id: first.id, ...detail } : { kind: 'bot', id: 'new' };
+        : first ? botView(first, { kind: 'bot', id: first.id }) : { kind: 'bot', id: 'new' };
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();
