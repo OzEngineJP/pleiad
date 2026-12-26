@@ -21,6 +21,7 @@ function toData(botId, item, held, hostId) {
     ? { ...item.external, followUp: { ...followUp, threadHostId: hostId } } : item.external;
   const { external: _external, ...kept } = held ?? {};
   return {
+    ...(!held && hostId ? { h: hostId } : {}),
     ...kept, botId, title: item.title ?? '', text: item.text ?? '', status: item.status, order: item.order, after: item.after ?? [], links: item.links ?? [],
     by: item.by ?? null, updatedBy: item.updatedBy ?? null, createdAt: item.createdAt ?? null, updatedAt: item.updatedAt ?? null,
     ...(external ? { external } : {}),
