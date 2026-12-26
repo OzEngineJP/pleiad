@@ -168,6 +168,23 @@ export default async function (t) {
       await again.switchTo('this-pc', next);
       t.ok('契約を再開せず移行しても記憶と ToDo が届く', await until(() => moved.get('memory', 'm2') && moved.get('todo', 't2')) && disk.state.queue.length === 0);
     }
+    for (const target of ['none', 'plus:other', 'server']) {
+      const disk = memoryDisk(), store = newStore(), line = flaky(store);
+      // 別人への切り替えは、古い移行の印が見えていても追いかけない。
+      if (target === 'plus:other') {
+        const owner = await withBot(store);
+        await owner.write(m => [m.change(CLOSED, CLOSED, SAMPLES[CLOSED])]);
+      }
+      line.place.personalReadOnly = true;
+      const mirror = await newMirror(line.place, { disk, key: 'plus:owner' });
+      await mirror.write(m => [m.change('todo', 'held', SAMPLES.todo)]);
+      let reads = 0;
+      line.place.read = async () => { reads++; throw new ItemError('UNAUTHORIZED'); };
+      const code = await codeOf(() => mirror.switchTo(target, newStore()));
+      t.ok('元の Plus が読めなくても切り替え、保留分を元の人に残す ' + target, !code && mirror.key === target
+        && !mirror.get('todo', 'held') && disk.state.queue.length === 1 && disk.state.queue[0].key === 'plus:owner', code);
+      t.ok('移行の可能性がある時だけ元の印を読みに行く ' + target, reads === (target === 'server' ? 1 : 0));
+    }
     // ── ためて送る ──
     {
       const store = newStore(), line = flaky(store), disk = memoryDisk();

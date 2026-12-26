@@ -68,6 +68,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let readOnly = false;
+  let itemsSession = null;
   let plusUid = null;         // 置き場を渡してある人
   let serverUrl = null;
   let noticedUids = [];
@@ -111,10 +112,19 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     const grace = plus()?.plan === 'grace';
     if (uid === plusUid && readOnly === grace) return;
     readOnly = grace;
-    if (plusUid && uid !== plusUid) places.provide(`plus:${plusUid}`, null);
+    if (uid !== plusUid) {
+      // 写しの切り替えは進行中の通信が終わるまで待つ。前の人の通信をここで打ち切る。
+      itemsSession?.abort();
+      itemsSession = uid ? new AbortController() : null;
+      if (plusUid) places.provide(`plus:${plusUid}`, null);
+    }
     counted.clear();
     plusUid = uid;
-    if (uid) places.provide(`plus:${uid}`, { ...createItemsClient(sendAs(uid)), personalReadOnly: grace });
+    if (uid) {
+      const send = sendAs(uid), { signal } = itemsSession;
+      const client = createItemsClient((route, init) => send(route, { ...init, signal: AbortSignal.any([signal, init.signal]) }));
+      places.provide(`plus:${uid}`, { ...client, personalReadOnly: grace });
+    }
   }
 
   function plusPagesOf(uid) {
@@ -300,6 +310,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     async close() {
       for (const stop of stops) stop?.();
       started = false;
+      itemsSession?.abort();
       clearTimeout(teamsTimer);
       await data.close();
     },

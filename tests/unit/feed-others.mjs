@@ -127,6 +127,13 @@ async function screen(t) {
     await wait(30);
     notice()?.querySelector('button')?.click();
     t.ok('共有を切った PC では理由と共有の設定への入口が残る', submit.disabled && settings === 1 && notice()?.textContent.includes('この PC を共有'));
+    store.setState({ connectionNotice: { id: 'placeGrace', sendBlocked: true, kind: 'host', title: '契約終了', actionLabel: '移行', secondaryLabel: '再開' } });
+    await wait(30);
+    t.ok('個人の送信停止とチーム共有の案内は重ねない', notice()?.textContent === '契約終了移行再開'
+      && document.querySelectorAll('#chFeedComposer .conn-note[data-kind=host]').length === 1);
+    store.setState({ connectionNotice: { kind: 'hidden' } });
+    await wait(30);
+    t.ok('個人の案内が消えると共有の案内に戻る', notice()?.textContent.includes('この PC を共有'));
     host.plusBrowser = () => true;
     feed.hostsChanged();
     await wait(30);

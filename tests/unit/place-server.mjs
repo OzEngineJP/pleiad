@@ -550,6 +550,40 @@ async function checkMoves(t, root) {
       await changePlan(PLUS_ACCOUNT);
       await host.move({ kind: 'move', from: 'current', to: 'plus' });
     }
+    await changePlan(grace);
+    const held = await host.invoke('memory.write', { layer: bot.id, text: '契約の再開まで手元に残す' });
+    const previousItems = await used(host);
+    t.ok('読むだけの間に記憶を手元だけにためた', previousItems.includes('memory/' + held.id) && !(await cloud.memories(ANA)).includes(held.id));
+    // 通知の後の読み取りを止めたままログアウトする。
+    const pendingRead = Promise.withResolvers();
+    let reading = false;
+    cloud.hooks.beforeRead = (uid, query) => {
+      if (uid === ANA && query.since > 0) { reading = true; return pendingRead.promise; }
+    };
+    try {
+      await cloud.put(ANA, [{ kind: 'heading', id: 'signal', base: 0, data: SAMPLES.heading }]);
+      await until(() => reading, 'Plus の応答待ち');
+      await host.signOut();
+      const detached = await until(async () => (await host.status()).current.id === null, '記憶をためた後のログアウト', 3000).catch(() => false);
+      t.ok('Plus が応答しなくてもログアウトできる', detached);
+    } finally {
+      delete cloud.hooks.beforeRead;
+      pendingRead.resolve();
+    }
+    await until(async () => (await host.status()).current.id === null, '記憶をためた後のログアウト');
+    t.ok('ログアウト後は前の人の物が見えない', !(await used(host)).some(name => previousItems.includes(name)));
+    await host.signIn(BEN);
+    await host.at(`plus:${BEN}`, '別の人の Plus を開く');
+    const benItems = await used(host);
+    t.ok('別の人のチャンネルが開き、前の人のチャンネル・bot・記憶は見えない',
+      benItems.includes('channel/' + made.id) && !benItems.some(name => previousItems.includes(name)) && !(await cloud.memories(BEN)).includes(held.id), benItems.join());
+    await host.signOut();
+    await host.signIn(ANA);
+    await host.at(`plus:${ANA}`, '記憶をためた人が戻る');
+    await changePlan(PLUS_ACCOUNT);
+    t.ok('戻った人の契約を再開するとその人の Plus にだけ届く',
+      await until(async () => (await cloud.memories(ANA)).includes(held.id), '保留した記憶') && !(await cloud.memories(BEN)).includes(held.id));
+    await sleep(1200); // 再送後の写しがディスクに残ってから、オフラインで起動する
     const beforeExpiry = await used(host);
     // 期限切れは、ログアウトではない
     plus.state.refreshError = 'TOKEN_EXPIRED';

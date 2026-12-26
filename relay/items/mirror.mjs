@@ -408,11 +408,15 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     async switchTo(nextKey, place) {
       const next = await readAll(place, nextKey, emptyCopy());
       const swap = async () => {
-        // 移行の印の通知より先に切り替わっても、読むだけの間にためた分を置き去りにしない。
-        if (!scope.workspaceId && link.place?.personalReadOnly && !closed() && queue.some(entry => entry.key === key)) await pull(link);
+        // ログアウトや Plus の別人への切り替えは移行ではない。元の資格も、印の有無も当てにしない。
+        const canCarry = nextKey !== 'none' && !(key.startsWith('plus:') && nextKey.startsWith('plus:'));
+        // 移行の通知より先に切り替わることがある。印を確認できなければ元の名前で残す。
+        if (canCarry && !scope.workspaceId && link.place?.personalReadOnly && !closed() && queue.some(entry => entry.key === key)) {
+          try { await pull(link); } catch (error) { onError(error); }
+        }
         // 前にも使った置き場なら、そこで消えた物の番号が残っている。作った物は、そこから続ける
         const moved = (item) => { const at = look(next, item.kind, item.id); return { ...item, base: at.data ? 0 : at.rev }; };
-        const carried = closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
+        const carried = canCarry && closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
         disk?.save({ key: nextKey, queue: carried, copy: () => packed(next) });
         key = nextKey;
         queue = carried;
