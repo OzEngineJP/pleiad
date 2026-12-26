@@ -1,4 +1,4 @@
-// 設定 › 一般 › 設定の同期（web/plus-sync.mjs）。実ブラウザーで、偽の Plus（tests/lib/fake-plus.mjs）を相手に
+// 設定 › Pleiad Plus（web/plus-sync.mjs）。実ブラウザーで、偽の Plus（tests/lib/fake-plus.mjs）を相手に
 // 本物の同期のエンジンを回して、状態ごとの中身・スイッチ・容量の上限（リセットの操作は出さない）を見る。
 // 偽の Plus は券の口の無い前の版の api のふり（noTickets）。鍵の受け渡しの承認（v2）の画面は tests/browser/plus-sync-admission.mjs が見る。
 // 実行: node tests/browser/plus-sync.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
@@ -110,13 +110,8 @@ try {
   await page.waitForSelector('#plusTab:not([hidden])');
   ok('起動直後: 出来事を起こさなくても Pleiad Plus の項目が出る', true);
   const openPlus = async () => { await openTab(page, 'plusTab'); await page.waitForSelector('#plusPanel:not([hidden])'); };
-  // 同期は 設定 › 一般 › 設定同期 のページに出る（Plus のアカウントのページには出ない）
-  const openSync = async () => { await openTab(page, 'syncTab'); await page.waitForSelector('#syncPanel:not([hidden])'); };
-  await openPlus();
-  ok('Plus のアカウントのページに「同期」のまとまりは出ない', !(await page.locator('#plusPanel #plusSyncSection').count()), '');
-
   // 未ログイン: 「同期」のまとまりは無い
-  await openSync();
+  await openPlus();
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
   await openPlus();
 
@@ -139,9 +134,8 @@ try {
   await page.locator('#settings-category-workspace').click();
   await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
   await ext.close();
-  await openSync();
-  ok('free: 「同期」のまとまりは出さず、Plus にログインすると使えると案内する',
-    !(await page.locator('#plusSyncSection').count()) && (await page.locator('#syncPanel').innerText()).includes('Plus にログインすると使えます'), '');
+  await openPlus();
+  ok('free: 同期は出さない', !(await page.locator('#plusSyncSection').count()), '');
   await openPlus();
 
   // ---- plus + waiting_key（自分宛てが無い）。上限は下げておき、準備から始めた最初の上げで quota にする ----
@@ -160,7 +154,7 @@ try {
       await new Promise(r => setTimeout(r, 50));
     }
   }
-  await openSync();
+  await openPlus();
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
   ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Pleiad の skill を同期する'));
   const waitTx = await waitText('#plusSyncSection', 'ほかの PC の許可を待っています', 60_000);
@@ -294,8 +288,8 @@ try {
         if (!done) await new Promise(r => setTimeout(r, 500));
       }
       if (!done) throw new Error('open-external のページを開けない');
-      await openTab(page2, 'syncTab');
-      await page2.waitForSelector('#syncPanel:not([hidden])', { timeout: 15_000 });
+      await openTab(page2, 'plusTab');
+      await page2.waitForSelector('#plusPanel:not([hidden])', { timeout: 15_000 });
       await page2.waitForSelector('#plusSyncSection', { timeout: 30_000 });
     } catch (e) {
       console.log(`  page2 の失敗（loads=${loads}）: ${pageErrs.join(' | ') || '画面のエラーなし'}`);

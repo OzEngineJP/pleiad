@@ -3,7 +3,8 @@ import { inMobileShell } from '../../../remote-shell.mjs';
 import { focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
-import { RemoteSpinner } from './PlusSync';
+import { RemoteSpinner } from '../../components/RemoteSpinner';
+import { PlusSync } from './PlusSync';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { CloseIcon } from '../icons';
@@ -166,6 +167,7 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
       <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
     </div></div>}
     <AccountSettings {...{ source, openExternal, state, t }} />
+    {(state.status as Status | null)?.account?.status === 'plus' && <PlusSync view={state.sync} />}
     {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;
 }

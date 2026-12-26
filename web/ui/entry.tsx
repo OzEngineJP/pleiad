@@ -2,6 +2,9 @@ import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from './history/ConversationTitle';
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
+import { createLocationSource } from './data-location/source';
+import { DataLocationNotice } from './data-location/DataLocationNotice';
+import { DataLocationWindows } from './data-location/DataLocationWindows';
 import { presentCallWindow } from './call-window';
 import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
@@ -813,6 +816,12 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
+export const mountDataLocation = mountDetached((root, input: Parameters<typeof createLocationSource>[0]) => {
+  const source = createLocationSource(input);
+  root.render(<><DataLocationWindows location={source.location} />
+    {createPortal(<DataLocationNotice location={source.location} />, document.body)}</>);
+  return source;
+});
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 /** The upload box and the controls of one attachment in the Markdown editor (a fresh root per attachment; md-editor.mjs unmounts it when the card leaves the editor) */

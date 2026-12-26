@@ -227,9 +227,6 @@
         "dark": "Dark"
       }
     },
-    "sync": {
-      "needPlus": "Settings sync is available once you sign in to Pleiad Plus."
-    },
     "category": {
       "general": "General",
       "agents": "Agents",
@@ -331,7 +328,7 @@
       "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
       "usage": "Usage",
       "appearance": "Appearance and language",
-      "sync": "Settings sync",
+      "sync": "Data location",
       "input": "Input",
       "instructions": "Instructions",
       "skills": "Skills",
@@ -4419,7 +4416,7 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "sync": "Settings › Settings sync",
+      "sync": "Settings › Pleiad Plus",
       "memory": "Settings › Bots › Memory agent"
     },
     "outcome": {

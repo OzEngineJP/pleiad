@@ -3,7 +3,7 @@ import { fmt, t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { Input, Radio } from '../components/Input';
-import { RemoteSpinner } from '../frame/settings/PlusSync';
+import { RemoteSpinner } from '../components/RemoteSpinner';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { DataLocation } from './location';
 import { windowFor, type Account, type ChooseView, type Contents, type Move, type MovePlan, type Place, type ServiceSetup, type ServerProblem, type Stay, type WindowView } from './model';

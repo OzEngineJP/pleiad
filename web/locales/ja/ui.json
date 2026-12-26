@@ -224,9 +224,6 @@
         "dark": "暗"
       }
     },
-    "sync": {
-      "needPlus": "設定の同期は Pleiad Plus にログインすると使えます。"
-    },
     "category": {
       "general": "一般",
       "agents": "エージェント",
@@ -328,7 +325,7 @@
       "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
       "usage": "使用量",
       "appearance": "外観と言語",
-      "sync": "設定同期",
+      "sync": "データの保存先",
       "input": "入力",
       "instructions": "指示",
       "skills": "Skills",
@@ -4311,7 +4308,7 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "sync": "設定 › 設定同期",
+      "sync": "設定 › Pleiad Plus",
       "memory": "設定 › bot › 記憶のエージェント"
     },
     "outcome": {
