@@ -386,8 +386,15 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
           ...mirror.list('bot_host').filter(({ data }) => data.hostId === from).flatMap(({ id, data }) => [
             mirror.change('bot_host', id, null), mirror.change('bot_host', botHostId(data.botId, ownId), { ...data, hostId: ownId }),
           ]),
-          ...mirror.list('todo').filter(({ data }) => data.external?.followUp?.threadHostId === from).map(({ id, data }) =>
-            mirror.change('todo', id, { ...data, external: { ...data.external, followUp: { ...data.external.followUp, threadHostId: ownId } } })),
+          ...mirror.list('todo').flatMap(({ id, data }) => {
+            const { external } = data;
+            const thread = external?.followUp?.threadHostId === from;
+            if (!thread && data.h !== from) return [];
+            return [mirror.change('todo', id, {
+              ...data, ...(data.h === from ? { h: ownId } : {}),
+              ...(thread ? { external: { ...external, followUp: { ...external.followUp, threadHostId: ownId } } } : {}),
+            })];
+          }),
         ]);
       }
       await changeLocal(() => { hostId = ownId; });

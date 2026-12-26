@@ -50,9 +50,14 @@ async function twoHosts(t) {
     const data = other.places.of(null).get('todo', loop.todoId).data;
     const { threadHostId, ...old } = data.external.followUp;
     assert.equal(threadHostId, 'other');
+    assert.equal(data.h, 'other');
     await other.places.put('todo', 'old', { ...data, text: 'oldThread', external: { followUp: { ...old, id: 'oldThread', wakeOn: { thread: 'oldThread', at: now() } } } });
     await main.places.of(null).connect(store);
-    await main.todos.update({ kind: 'bot', id: 'b1' }, { changes: [{ id: loop.todoId, title: 'edited' }] });
+    const scope = { kind: 'bot', id: 'b1' };
+    const edited = await main.todos.update(scope, { changes: [{ id: loop.todoId, title: 'edited' }] });
+    t.ok('別のホストで編集しても作成元の印を保ち、編集結果と一覧には出さない',
+      main.places.of(null).get('todo', loop.todoId).data.h === 'other'
+      && !JSON.stringify([edited, main.todos.list(scope)]).includes('"h":'));
     await other.places.of(null).connect(store);
     t.ok('両方に同じ気がかりが見え、別のホストで編集しても担当は変わらない',
       [main, other].every(h => h.brain.loops('b1').length === 2 && h.brain.loops('b1').some(l => l.threadHostId === 'other')));
@@ -86,6 +91,9 @@ async function twoHosts(t) {
       await account.put('todo', loop.todoId, data);
       await bots.load();
       await bots.rehost();
+      t.ok('ホストの変更で作成元の印も引き継ぐ',
+        other.places.of(null).get('todo', loop.todoId).data.h === 'newId'
+        && other.places.of(null).get('todo', 'old').data.h === 'newId');
       await other.pulse.beat('b1');
       t.ok('ホストの id 変更後も自分のスレッドの気がかりで起きる',
         fired(other).includes('afterRename') && other.prompts.at(-1).includes('afterRename'));
@@ -126,6 +134,7 @@ export default async function (t) {
       type: 'concern', botId: 'b2', id: 'before', sources: [{ threadId: 'before' }],
     } }], by });
     const migrated = await readOld(dataDir, { workspaceId: 'team', hostId: 'other' });
+    t.ok('移行した通常の項目と気がかりには元のホストの印が付く', migrated.length === 2 && migrated.every(row => row.data.h === 'other'));
     t.ok('移行時に元のホストが分かれば、投稿元だけにスレッドがある項目もそのホストへ割り当てる',
       migrated.some(row => row.data.external?.followUp?.threadHostId === 'other'));
     const old = await readOld(dataDir);
