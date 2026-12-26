@@ -129,11 +129,11 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
     if (channel.kind !== 'channel') throw invalid('channelId: a routine posts to a channel, not to a DM');
     return channel;
   }
-  /** bot の backend が持つ承認モードの表（modes() の宣言）。引けなければ null */
-  const modesOf = (bot) => host?.getBackend?.(bot.backend)?.modes?.() ?? bots.modesOf?.(bot.backend) ?? null;
+  /** bot の先頭の候補の backend が持つ承認モードの表（modes() の宣言）。引けなければ null */
+  const modesOf = async (bot) => (await host.modeSource(bot.backend))?.modes() ?? null;
 
   async function resolveMode(bot, mode) {
-    const modes = modesOf(bot);
+    const modes = await modesOf(bot);
     if (mode === undefined || mode === null || mode === '') {
       const approval = await bots.approvalOf?.({ botId: bot.id });
       return approval?.mode ?? bot.mode ?? '';
@@ -233,7 +233,7 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
     await gate?.requireEnabled();
     const bot = await needBot(input.botId);
     const mode = await resolveMode(bot, input.mode);
-    const entry = modesOf(bot)?.[mode];
+    const entry = (await modesOf(bot))?.[mode];
     return { mode, label: entry?.label ?? mode, loosens: entry ? looserThanDefault(entry) : false };
   }
 
@@ -280,13 +280,13 @@ export function createRoutineService({ dataDir = '', places, hostId, channels, b
     }
     // モード: 指定が無くても、bot を替えて今のモードがそのバックエンドに無ければ、新しい bot のモードにそろえる
     if (bot) {
-      const modes = modesOf(bot);
+      const modes = await modesOf(bot);
       let mode = next.mode;
       if (input.mode !== undefined && input.mode !== '') mode = await resolveMode(bot, input.mode);
       else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
       if (mode !== cur.mode) {
         const curBot = await bots.get({ botId: cur.botId }).catch(() => null);
-        const was = (curBot ? modesOf(curBot) : null)?.[cur.mode];
+        const was = (curBot ? await modesOf(curBot) : null)?.[cur.mode];
         const now_ = modes?.[mode];
         next.mode = mode;
         change('mode', was?.label ?? cur.mode, now_?.label ?? mode);

@@ -1172,7 +1172,7 @@ ${text}`;
     if (cwd !== undefined) {
       if (cwd === null) choice.cwd = null;
       else {
-        const real = await usablePlaceCwd(bot.id, cwd, host.getBackend(bot.backend));
+        const real = await usablePlaceCwd(bot.id, cwd, await host.modeSource(bot.backend));
         if (!real) throw invalid('the folder is not one this bot may work in');
         choice.cwd = real;
       }

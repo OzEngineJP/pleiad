@@ -1,23 +1,30 @@
 // bot の候補選びは、上限で断られた枠の記録を「後回し」にだけ使う（候補からは外さない）。
+// 先頭の候補のエージェントが無効なら、次の候補で動く（承認モードは強くならない）。
 // 候補 A・B のうち A に記録があるときは B へ送り、A・B の両方に記録があれば段の順の先頭（A）へ送る。
 // 実サーバー + fake バックエンド（LIMIT_TURN で上限を断る。LLM は呼ばない）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { openPlaces } from '../../core/place/index.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 export const name = 'server-bot-slot-defer';
-export const title = 'bot の候補選び: 上限で断られた記録は後回しにだけ使い、記録の無い候補を先に・全部に記録があれば段の順の先頭へ送る';
+export const title = 'bot の候補選び: 無効のエージェントは飛ばす・上限で断られた記録は後回しにだけ使い、記録の無い候補を先に・全部に記録があれば段の順の先頭へ送る';
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-bot-slot-defer-'));
-  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on' } });
-  const c = await open({ port: server.port, token: server.token, autoAllow: true });
+  let server, c;
+  const boot = async () => {
+    server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on' } });
+    c = await open({ port: server.port, token: server.token, autoAllow: true });
+  };
+  const shutDown = async () => { c?.close(); await server?.stop(); };
   const call = (op, args) => c.cmd('invoke', { op, args });
   const A = 'fake:smart';
   const B = 'fake:fast';
   try {
+    await boot();
     await call('settings.set', { key: 'botEnabled', value: true });
     const bot = await call('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', model: 'smart' });
     const setRouting = async (tiers) => {
@@ -31,7 +38,7 @@ export default async function (t) {
       await call('channels.post', { channelId: bot.dmChannelId, text });
       const ev = await c.waitFor((e) => e.type === 'turnEnd', { from, ms: 30_000 });
       const row = (await c.cmd('listSessions')).find((r) => r.id === ev.sessionId);
-      return { outcome: ev.outcome, model: row?.model ?? null };
+      return { outcome: ev.outcome, model: row?.model ?? null, mode: row?.mode ?? null };
     };
     const future = () => Date.now() + 3 * 3600_000;
 
@@ -54,9 +61,40 @@ export default async function (t) {
     await setRouting([A, B]);
     const toA = await postTurn('control-info');
     t.ok('A・B の両方に断られた記録があるときは、段の順の先頭（A）へ送る', toA.outcome === 'ok' && toA.model === 'smart', JSON.stringify(toA));
+
+    // 先頭の候補を、無効のエージェントにする（有効だった時に選び、後から無効にした形）
+    const channel = await call('channels.create', { name: 'ops', members: [bot.id] });
+    const setFirst = async (tiers) => {
+      await shutDown();
+      const places = await openPlaces({ dataDir: scratch, onError: (code) => { throw new Error(code); } });
+      await places.of(null).write((mirror) => {
+        const { data } = mirror.get('bot', bot.id);
+        const run = { ...data.run, backend: 'claude', model: '', mode: 'default', routing: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: tiers }, efforts: { level_1: {} } } };
+        return [mirror.change('bot', bot.id, { ...data, run })];
+      });
+      places.close();
+      await boot();
+    };
+    await setFirst(['claude:', B]);
+    const skipped = await postTurn('control-info');
+    t.ok('先頭の候補のエージェントが無効なら、次の候補で動く', skipped.outcome === 'ok' && skipped.model === 'fast' && skipped.mode === 'default', JSON.stringify(skipped));
+    // Claude の auto は「迷ったら聞く」で、身代わりの auto は「聞かない」。名前ではなく強さで写す
+    const routine = await call('routines.create', { name: 'r', botId: bot.id, channelId: channel.id, prompt: 'control-info', trigger: { kind: 'daily', at: '09:00' }, mode: 'auto' });
+    const from = c.mark();
+    await call('routines.run', { routineId: routine.id });
+    const ended = await c.waitFor((e) => e.type === 'turnEnd', { from, ms: 30_000 });
+    const ran = (await c.cmd('listSessions')).find((r) => r.id === ended.sessionId);
+    t.ok('ルーティンも次の候補で動き、承認モードは同じ名前の強いモードにならない', ended.outcome === 'ok' && ran?.model === 'fast' && ran.mode === 'default', JSON.stringify({ outcome: ended.outcome, model: ran?.model, mode: ran?.mode }));
+    const dry = await call('routines.run', { routineId: routine.id, dryRun: true });
+    t.ok('試しの実行も次の候補の、読むだけのモードで動く', dry.state === 'done' && dry.mode === 'plan', JSON.stringify(dry));
+    t.ok('先頭のエージェントが無効でも、無いモードは断る', await call('routines.update', { routineId: routine.id, mode: 'nope' }).then(() => false, (e) => /mode/.test(e.message)));
+
+    await setFirst(['claude:', 'claude:opus']);
+    const mark = c.mark();
+    await call('channels.post', { channelId: bot.dmChannelId, text: 'control-info' });
+    t.ok('全部の候補が無効なら動かない', await c.waitFor((e) => e.type === 'turnStart' || e.type === 'turnEnd', { from: mark, ms: 1500 }).then(() => false, () => true));
   } finally {
-    c.close();
-    await server.stop();
+    await shutDown();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
 }

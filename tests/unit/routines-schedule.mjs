@@ -75,6 +75,7 @@ export default async function (t) {
         list: async () => botList,
         modesOf: (backend) => (backend === 'agy' ? { yolo: { label: 'yolo', scope: 'full', autonomy: 'never' } } : modes),
         approvalOf: async ({ botId }) => { const b = botList.find((x) => x.id === botId); return b ? { id: b.id, mode: b.mode, label: b.mode, entry: modes[b.mode] } : null; },
+        routeSession: async () => undefined,
         sessions: [],
         async createSession(args) { const sessionId = `sess-${bots.sessions.length + 1}`; bots.sessions.push({ sessionId, ...args }); return { sessionId, backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: botList.find((b) => b.id === args.botId)?.mode ?? 'default' }; },
       };
@@ -85,7 +86,8 @@ export default async function (t) {
       const hostSessions = {};
       const host = {
         currentLocale: () => 'ja',
-        getBackend: (id) => (id === 'agy' ? { modes: () => bots.modesOf('agy') } : { modes: () => modes }),
+        getBackend: (id) => ({ modes: () => bots.modesOf(id) }),
+        modeSource: async (id) => host.getBackend(id),
         store: {
           get: async (id) => hostSessions[id] ?? {},
           async setMode(id, mode) { (host.modeSet ??= []).push([id, mode]); hostSessions[id] = { ...hostSessions[id], mode }; },

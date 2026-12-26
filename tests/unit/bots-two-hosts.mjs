@@ -32,7 +32,7 @@ export default async function (t) {
     const places = await testPlaces({ store });
     const sessions = {}, events = [], runs = [], timers = new Set(), cleaned = [];
     const host = {
-      getBackend: (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
+      getBackend: (name_) => BACKENDS[name_] ?? null, modeSource: async (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
       resolveModel: async (_s, model) => model ?? '', resolveEffort: async (_s, effort) => effort ?? '',
       accountPeople: () => people, accountList: async () => people.filter((p) => p.account).map((p) => ({ id: p.account, name: p.account, ready: true })),
       accountBackend: async (base, account) => { if (!people.some((p) => p.account === account)) throw Object.assign(new Error('no account'), { code: 'NO_ACCOUNT' }); return base; },

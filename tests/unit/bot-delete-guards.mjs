@@ -26,7 +26,7 @@ export default async function(t) {
   const closers = [];
   try {
     const backend = { id: 'fake', modes: () => ({ default: { scope: 'workspace', autonomy: 'ask' } }) };
-    const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
+    const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, modeSource: async () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
     const places = await testPlaces();
     const bots = createBotService({ dataDir: dir, places, hostId: 'h1', channels: { createDm: places.createDm }, host });
     places.onChange((_workspaceId, marks) => bots.placeChanged(marks));
