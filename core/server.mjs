@@ -12580,6 +12580,10 @@ function makeBotHost() {
     sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     // threadId を渡せば、そのスレッドの会話だけ（始まらなかったスレッドの片付け。終わっていない ToDo は bot の一覧へ移す）
+    /** チャンネルを消す前の確かめ。動いている会話などがあれば、理由を付けて断る */
+    async refuseChannelDelete(channelId) {
+      for (const [id, meta] of Object.entries(await store.getAll())) if (meta.bot?.channelId === channelId) await refuseDelete(id, { bot: true, discardQueued: true });
+    },
     async deleteChannelSessions(channelId, threadId = null) {
       const entries = Object.entries(await store.getAll()).filter(([, meta]) => meta.bot?.channelId === channelId && (!threadId || meta.bot.threadId === threadId));
       const ids = new Set(entries.map(([id]) => id));

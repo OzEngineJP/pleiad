@@ -427,11 +427,11 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     }).catch((e) => console.error('  channels: 変化の知らせに失敗:', String(e?.message ?? e)));
   }
   const unwatch = readOnly ? () => {} : places.onChange(announce);
-  /** このホストに残っている、そのチャンネルの会話・スレッド・投稿・既読を消す。may が偽になったら、そこで止める */
-  async function cleanUp(channelId, may = () => true) {
-    const steps = [() => hooks.deletingChannel?.(channelId), () => threadStore.removeChannel(channelId), () => personReads.removeChannel(channelId), () => store.forget(channelId)];
+  /** このホストに残っている、消されたチャンネルの会話・スレッド・投稿・既読を消す。isRemoved が偽になったら、そこで止める */
+  async function cleanUp(channelId, isRemoved) {
+    const steps = [() => hooks.deletingChannel?.(channelId, isRemoved), () => threadStore.removeChannel(channelId), () => personReads.removeChannel(channelId), () => store.forget(channelId)];
     for (const step of steps) {
-      if (!may()) return;
+      if (!isRemoved()) return;
       await step();
     }
   }
@@ -1092,14 +1092,17 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       refuseDeleting(channelId);
       deleting.add(channelId);
       try {
-        const channel = await need(channelId);
+        const { workspaceId = null, ...channel } = await need(channelId);
         if (channel.kind !== 'channel' || channel.home || !channel.archivedAt) {
           throw new ChannelError('CHANNEL_DELETE_REQUIRES_ARCHIVE', { id: channelId });
         }
-        // 定義は最後に消す（途中で失敗しても、もう一度消せる）
-        await cleanUp(channelId);
-        await store.remove(channelId);
+        await hooks.refuseChannelDelete?.(channelId);
+        // 正本から消せたのを見てから、このホストの物を片付ける（先に片付けると、つながらない・保存先が替わった時に、中身だけが失われる）
+        await store.markGone(channelId);
+        try { if (!await store.remove(channelId)) throw new ChannelError('CHANNEL_NOT_FOUND', { id: channelId }); } catch (e) { await store.markGone(channelId, false); throw e; }
         await announcing;
+        await cleanUp(channelId, () => places.isRemoved(workspaceId, 'channel', channelId))
+          .catch((e) => console.error('  channels: 消したチャンネルの片付けに失敗（次の起動でやり直す）:', channelId, String(e?.message ?? e)));
         return { channelId, deleted: true };
       } finally {
         deleting.delete(channelId);

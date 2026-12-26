@@ -259,6 +259,52 @@ export default async function (t) {
       t.ok('片付けている間に保存先が替わったら、そこで止める', await exists(path.join(dir, 'channels', `${mid.id}.jsonl`)));
     }
 
+    // この PC で人が消す途中で、保存先が替わる・つながらなくなる
+    {
+      const home = memoryStore();
+      const places = memoryPlaces(home);
+      const dir = path.join(tmp, 'delete');
+      let before = async () => {}, during = async () => {};
+      const service = createChannelService({ dir: path.join(dir, 'channels'), places, listBots: async () => [], hooks: { refuseChannelDelete: () => before(), deletingChannel: () => during() } });
+      await service.start();
+      const doomed = async (name) => {
+        const { id } = await service.create({ name }, HUMAN);
+        await service.post({ channelId: id, text: '投稿' }, HUMAN);
+        await service.archive({ channelId: id, on: true }, HUMAN);
+        await places.of(null).write((m) => [m.change('routine', `r_${name}`, { name, botId: 'b_1', channelId: id, hostId: 'h1', prompt: 'x', trigger: {}, mode: '', approvalTimeoutMin: 5, notify: 'all', paused: false, createdBy: HUMAN, createdAt: 1 })]);
+        return id;
+      };
+      const routine = (name) => places.of(null).get('routine', `r_${name}`);
+      const remove = (channelId) => service.deleteChannel({ channelId }, HUMAN).then(() => null, (e) => e.code);
+      const log = (id) => exists(path.join(dir, 'channels', `${id}.jsonl`));
+      const goHome = () => places.of(null).switchTo('home', home);
+
+      const offline = await doomed('offline');
+      await places.of(null).connect(null);
+      t.ok('つながらない間に消そうとすると、投稿に触らずに断る', await remove(offline) === 'OFFLINE' && await log(offline) && !(await hostJson(dir)).gone.length);
+      await places.of(null).connect(home);
+
+      const started = await doomed('started');
+      before = () => places.of(null).switchTo('empty', memoryStore());
+      const refused = await remove(started);
+      before = async () => {};
+      await goHome();
+      t.ok('消し始めた直後に保存先が替わったら、何も消さずに断る', refused === 'CHANNEL_NOT_FOUND' && await log(started) && !(await hostJson(dir)).gone.length && (await service.get({ channelId: started }))?.id === started && Boolean(routine('started')), refused);
+
+      const halfway = await doomed('halfway');
+      const copy = memoryStore();
+      await putChannel(memoryPlaces(copy), { id: halfway, kind: 'channel', name: 'halfway', createdAt: 1 });
+      await memoryPlaces(copy).of(null).write((m) => [m.change('routine', 'r_halfway', routine('halfway').data)]);
+      during = () => places.of(null).switchTo('copy', copy);
+      await remove(halfway);
+      during = async () => {};
+      t.ok('片付けている間に、同じチャンネルのある保存先へ替わったら、そこの物も投稿も消さない', Boolean(routine('halfway')) && Boolean(await service.get({ channelId: halfway })) && await log(halfway));
+      await goHome();
+      t.ok('消した時の保存先では、チャンネルとルーティンが 1 回で消えている', !routine('halfway') && !places.of(null).get('channel', halfway));
+      t.ok('途中で替わらなければ、投稿まで消える', await remove(started) === null && !await log(started) && !routine('started') && !(await hostJson(dir)).gone.includes(started));
+      await service.close();
+    }
+
     // ================================================================ 後から足したホストの一時チャットの付け替え
     const own = path.join(tmp, 'late');
     const latePlaces = memoryPlaces();
