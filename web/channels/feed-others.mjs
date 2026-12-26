@@ -60,7 +60,8 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
   }
 
   /** 1 頁読む。older は前の続き、そうでなければ読んである所までを読み直す */
-  async function read(part, { more = false } = {}) {
+  async function read(part, { more = false, retry = true } = {}) {
+    part.failed = false;
     const mine = turn, request = ++part.request, page = part.page;
     clearTimeout(part.timer);
     try {
@@ -77,7 +78,14 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
         rows: { ...(more ? page.rows : {}), ...threadRows },
         nextBefore: got?.nextBefore ?? null,
       };
-    } catch { /* 読めない間は、行だけの形か前に読んだ形のまま。次に行が動いた時に読み直す */ }
+    } catch {
+      if (mine !== turn || request !== part.request) return;
+      // 初回の失敗は一度だけ自動で再試行。その後も行の更新を待たずに読み直せる。
+      if (!page) {
+        part.failed = true;
+        if (retry) part.timer = setTimeout(() => void read(part, { retry: false }), REFRESH_MS);
+      }
+    }
     if (mine === turn) rebuild([part]);
   }
   const readSoon = (part) => { clearTimeout(part.timer); part.timer = setTimeout(() => void read(part), REFRESH_MS); };
@@ -95,7 +103,7 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
       const sig = JSON.stringify(list), moved = part.sig !== null && part.sig !== sig, back = part.offline && !offline;
       Object.assign(part, { offline, rows: list, sig });
       if (offline) { part.request++; part.page = null; clearTimeout(part.timer); }
-      else if (reading && (!part.page || back) && (part.request === 0 || back || moved)) started.push(read(part));
+      else if (reading && (!part.page || back) && (part.request === 0 || back || moved || part.failed)) started.push(read(part));
       else if (reading && moved) readSoon(part);
     }
     const gone = [...parts.values()].filter((part) => !seen.has(part.hostId));
@@ -127,7 +135,7 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
       return Promise.race([Promise.all(started), new Promise((done) => setTimeout(done, FIRST_READ_MS))]);
     },
     /** そのホストで、このチャンネルの何かが動いた */
-    touched(hostId) { const part = parts.get(hostId); if (part?.page) readSoon(part); },
+    touched(hostId) { const part = parts.get(hostId); if (part && !part.offline && (part.page || part.failed)) readSoon(part); },
     find: entryOf,
     get(id) { return entryOf(id)?.post ?? null; },
     more: () => [...parts.values()].some(older),

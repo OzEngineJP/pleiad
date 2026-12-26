@@ -52,6 +52,7 @@ export function parseDrafts(raw) {
       text: typeof value.text === 'string' ? value.text : '',
       attached: Array.isArray(value.attached) ? value.attached.filter((a) => a && typeof a.path === 'string') : [],
       at: Number.isFinite(value.at) ? value.at : 0,
+      ...(typeof value.chosenHost === 'string' ? { chosenHost: value.chosenHost } : {}),
       ...(editing ? { editing } : {}),
       // 入力欄の「編集中」の状態（web/composer/edit-mode.mjs の snapshot。壊れていれば捨てる）
       ...(value.edit && typeof value.edit === 'object' && typeof value.edit.id === 'string' && value.edit.id ? { edit: value.edit } : {}),

@@ -51,6 +51,7 @@ export function mergeContent(edited, stash) {
  * @param {typeof import('../ui/entry').mountResendBand} o.mountBand
  * @param {(text: string) => void} [o.announce]
  * @param {object} o.host 面ごとの決まり
+ * @param {() => boolean} [o.host.blocked] 保存・送り直し・分岐を止める
  * @param {() => { text: string, attached: object[] }} o.host.read 入力欄の今の中身
  * @param {(content: { text: string, attached: object[] }) => void} o.host.write 入力欄の中身を置き換える（添付の実体も）
  * @param {(ctx: object) => Promise<boolean>} o.host.send ［送り直す］。ctx = { id, text, attached, tail }。送れたら true
@@ -74,7 +75,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
   let narrow = null;
 
   const dirty = () => Boolean(st) && changedFrom(st.base, host.read());
-  const valid = () => { const c = host.read(); return Boolean(c.text.trim() || c.attached.length); };
+  const valid = () => { if (host.blocked?.()) return false; const c = host.read(); return Boolean(c.text.trim() || c.attached.length); };
   // i18n-dynamic: chat.resend.title
   // i18n-dynamic: chat.resend.announce
   // その場で直す（tail.save。Channels の投稿の「編集」）ときは「HH:MM の投稿を編集中」、ボタンは［保存］だけ

@@ -27,6 +27,8 @@ export type HostPickerItem = {
 };
 
 export type HostPickerListProps = {
+  /** 選ぶとすぐに会話を作るメニューでは、矢印は移動だけにする。 */
+  actionMenu?: boolean;
   hosts: readonly HostPickerItem[];
   mainHostId: string;
   childHostIds: readonly string[];
@@ -78,6 +80,7 @@ export function HostPickerList({
   onSelectMain,
   onToggleChildHost,
   onConnect,
+  actionMenu = false,
   mainFixed = false,
   mainLocked = false,
   childDisabled = false,
@@ -132,7 +135,25 @@ export function HostPickerList({
     summaryNote ?? '',
   ].filter(Boolean);
 
+  const panel = useRef<HTMLDivElement>(null);
+  const enabled = '.host-picker-option input:enabled';
+  useLayoutEffect(() => {
+    if (actionMenu && isOpen) panel.current?.querySelector<HTMLInputElement>(enabled)?.focus();
+  }, [actionMenu, isOpen]);
+
   function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (actionMenu && target instanceof HTMLInputElement && target.matches(enabled) && !event.nativeEvent.isComposing) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        target.click();
+      } else if (event.key.startsWith('Arrow')) {
+        event.preventDefault();
+        const options = Array.from(event.currentTarget.querySelectorAll<HTMLInputElement>(enabled));
+        const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+        options[(options.indexOf(target) + step + options.length) % options.length]?.focus();
+      }
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -156,7 +177,7 @@ export function HostPickerList({
   }
 
   return <div className={className ? `host-picker host-picker-panel ${className}` : 'host-picker host-picker-panel'}
-    onKeyDown={handlePanelKeyDown}>
+    ref={panel} onKeyDown={handlePanelKeyDown}>
     <div className="plist">
       <Button ref={backRef} className="prow backhead host-picker-back"
         aria-label={t('pattern.hostPicker.backToSummaryAria')}
