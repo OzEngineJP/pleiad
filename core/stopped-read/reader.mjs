@@ -1,7 +1,7 @@
 // 止まったクラウドホストの読み取り専用リーダー本体。
 // Pleiad 本体の op（defineOp の whenStopped === 'read' から自動導出）と createFixedScopeNarrow・
 // createChannelService({ readOnly: true })・createBotService({ readOnly: true }) を使って答える。
-// 元のデータ置き場には一切書かない。pleiad.db（と -wal）は scratchDir へ写してから読み取り専用で開く。
+// 元のデータ置き場には一切書かない。DB の開き方は open-db.mjs。
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../ops/index.mjs';
@@ -18,9 +18,10 @@ import { PLACE_SCHEMA } from '../place/first-run.mjs';
 import { chatOrigin, chatPlace, openOf, OUTSIDE, showsOutside } from '../place/ledger.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
 import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
+import { stoppedDbs } from './open-db.mjs';
 import { openStoppedPlaces } from './places.mjs';
 import {
-  READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
+  READ_FILE_CAP, READ_INDEX_CAP,
   ReadTooLargeError, UnsafePathError,
   copyFileSafeSync, readBufferOptionalSync, readTextSafe, readTextSafeSync,
 } from './safe-fs.mjs';
@@ -132,7 +133,7 @@ function parseListPart(request) {
 
 /**
  * 止まったホストのデータ置き場に対する読み取り専用リーダーを作る。
- * close() でコピーした DB の接続を閉じ、scratchDir の一時フォルダーを片付ける。
+ * close() で DB の接続を閉じ、scratchDir に写しを作っていれば片付ける。
  */
 export function createStoppedReader({
   dataDir,
@@ -151,8 +152,15 @@ export function createStoppedReader({
   let state = null;
   let closed = false;
   let queue = Promise.resolve();
+  const dbs = stoppedDbs(dataDir, scratchDir);
 
   const safeDataReadFile = (file, kind) => readTextSafe(dataDir, file, kind === 'log' ? READ_FILE_CAP : READ_INDEX_CAP);
+
+  /** 開くのに失敗した時と、使い終わった時。置き場（places）は先に閉じておく */
+  function closeDb(db) {
+    try { db?.close(); } catch { /* 閉じるだけ */ }
+    dbs.release();
+  }
 
   async function release() {
     const cur = state;
@@ -160,7 +168,7 @@ export function createStoppedReader({
     if (cur?.ok) {
       await cur.channels.close().catch(() => {});
       cur.places.release();
-      cur.opened.release();
+      closeDb(cur.db);
     }
   }
 
@@ -173,11 +181,11 @@ export function createStoppedReader({
     let opened;
     try {
       opened = openDataReadOnly(dataDir, {
-        scratchDir,
         readFile: (file) => readTextSafeSync(dataDir, file, READ_INDEX_CAP),
-        copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP),
+        openDb: dbs.open,
       });
     } catch (e) {
+      dbs.release();
       if (e instanceof ReadTooLargeError) {
         return { ok: false, tooLarge: true };
       }
@@ -185,6 +193,7 @@ export function createStoppedReader({
     }
 
     if (!opened.ok) {
+      dbs.release();
       return {
         ok: false,
         unavailable: {
@@ -207,10 +216,10 @@ export function createStoppedReader({
         const owner = ledger.user ?? ledger.holds[at]?.owner;
         chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && (origin === OUTSIDE ? Boolean(at) && showsOutside(ledger, activeOwnerUid) : chatPlace(ledger, origin) === at) };
       }
-      before = opened.schema < PLACE_SCHEMA ? { ownerUid } : null;
-      places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, before ? READ_INDEX_CAP : READ_DB_CAP), before });
+      before = opened.schema < PLACE_SCHEMA ? { ownerUid, scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_INDEX_CAP) } : null;
+      places = await openStoppedPlaces(dataDir, { openDb: dbs.open, before });
     } catch (e) {
-      opened.release();
+      closeDb(db);
       if (e instanceof ReadTooLargeError) return { ok: false, tooLarge: true };
       throw e;
     }
@@ -251,7 +260,7 @@ export function createStoppedReader({
     } catch (e) {
       await channels.close().catch(() => {});
       places.release();
-      opened.release();
+      closeDb(db);
       if (e instanceof ReadTooLargeError) {
         return { ok: false, tooLarge: true };
       }
