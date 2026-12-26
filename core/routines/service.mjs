@@ -7,7 +7,7 @@
 //
 // RoutineService（author は types.mjs の Author）:
 //   start(): Promise<void>                … 保存を読み、Pleiad が止まって終わりを記録できなかった実行を stopped にし、有効なルーティンを予約する。
-//                                           最後に動いた後で今より前の予定があれば、最新の 1 回だけ走らせる（根の投稿に routine.missed）
+//                                           止まっていた間に過ぎた予定は、最新の 1 回だけ走らせる（根の投稿に routine.missed）
 //   stop(): void
 //   placeChanged(marks|null): void        … 正本が変わった（自分の書き込みでも、ほかのホストの書き込みでも）。予約し直し、routinesChanged を出す
 //   list(): Promise<(Routine & { nextAt: number|null })[]>・get({ routineId }): Promise<(Routine & { nextAt })|null>
@@ -27,6 +27,7 @@
 // 定義（hostId も）はどのホストからでも直せる。hostId を替えた時刻（movedAt）より前の予定は、新しいホストも数えない。
 // 予約: ルーティンごとにタイマー 1 本。発火の時刻は baselineOf（作った・再開した・トリガを変えた・ホストを替えた・前に動いた時刻のうち、いちばん後ろ）から nextFireAt で決める。
 // 発火のたびに armedAt を今にして次を予約してから走らせる（走るのが遅くても次の予約が遅れない）。
+// 予約は、起動・正本の変化・ホストの id の変化から重なって来る。予定の分を動かすのは fireDue だけで、store.claim を取れた 1 回だけが走らせる。
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createSecretStore, defaultCipher } from '../secret-store.mjs';
@@ -80,6 +81,7 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
   const secrets = createSecretStore({ file: path.join(dataDir, 'webhook-secrets.json'), cipher: defaultCipher() });
   const timers = new Map();       // routineId → { handle, at }
   let closed = true;
+  let startedAt = 0;              // これより前の予定は、Pleiad が止まっていた間の分
   let retryStart;
   const locale = () => host?.currentLocale?.() ?? 'ja';
 
@@ -178,18 +180,28 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
     if (!r || !store.isOwn(r) || r.paused || !isTimed(r.trigger)) return;
     const at = nextFireAt(r.trigger, baselineOf(r));
     if (at === null) return;
-    const delay = Math.max(0, at - clk.now());
-    const handle = clk.setTimer(() => { timers.delete(routineId); onTimer(routineId, at); }, Math.min(delay, MAX_TIMER_MS));
+    const delay = at - clk.now();
+    if (delay <= 0) { fireDue(routineId, at); return; }
+    const handle = clk.setTimer(() => {
+      timers.delete(routineId);
+      if (clk.now() < at) arm(routineId);    // 長い待ちの途中・時計のずれ。もう一度予約する
+      else fireDue(routineId, at);
+    }, Math.min(delay, MAX_TIMER_MS));
     timers.set(routineId, { handle, at });
   }
 
-  function onTimer(routineId, at) {
+  /** 時刻が来た at の分を動かす。ほかがもう取っていれば何もしない（次の予約も、取った側がする） */
+  function fireDue(routineId, at) {
     if (closed || !enabled() || at < (gate?.since() ?? 0)) return;
     const r = store.get(routineId);
     if (!r || !store.isOwn(r) || r.paused || !isTimed(r.trigger)) return;
-    if (clk.now() < at) { arm(routineId); return; }    // 長い待ちの途中・時計のずれ。もう一度予約する
-    store.fired(routineId, clk.now())
-      .then((cur) => { if (!cur) return; arm(routineId); changed(cur); if (at >= (gate?.since() ?? 0)) return runner.run(cur, { source: 'schedule' }); })
+    store.claim(routineId, at, clk.now())
+      .then((cur) => {
+        if (!cur) return;
+        arm(routineId);
+        changed(cur);
+        if (at >= (gate?.since() ?? 0)) return runner.run(cur, at <= startedAt ? { source: 'missed', missed: true } : { source: 'schedule' });
+      })
       .catch((e) => log(`could not run ${r.name}:`, errText(e)));
   }
 
@@ -352,6 +364,7 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
 
     async start() {
       closed = false;
+      startedAt = clk.now();
       runner.open();
       if (!await service.recover()) return;
       try { await gate?.load(); }
@@ -363,22 +376,6 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
         return;
       }
       if (closed || !enabled()) return;
-      const generation = gate?.generation();
-      const missed = [];
-      for (const r of ownRoutines()) {
-        if (r.paused || !isTimed(r.trigger)) continue;
-        const at = nextFireAt(r.trigger, baselineOf(r));
-        if (at !== null && at <= clk.now()) missed.push(r.id);
-      }
-      // 止まっていた間の分は最新の 1 回だけ（根の投稿に routine.missed）。起動を待たせないよう、走らせるのは待たない
-      for (const id of missed) {
-        try {
-          const cur = await store.fired(id, clk.now());
-          if (!cur) continue;
-          arm(id);
-          if (generation === gate?.generation()) runner.run(cur, { source: 'missed', missed: true }).catch((e) => log(`could not run ${cur.name} (missed):`, errText(e)));
-        } catch (e) { log('could not start a missed routine:', errText(e)); }
-      }
       for (const r of ownRoutines()) if (!timers.has(r.id)) arm(r.id);
     },
 

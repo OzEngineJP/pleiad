@@ -162,6 +162,12 @@
       "skipped": "Skipped",
       "missed": "Missed while Pleiad was not running"
     },
+    "skipReason": {
+      "previousRunning": "The previous run has not finished yet",
+      "botMissing": "The bot was not found",
+      "channelArchived": "The channel is archived",
+      "channelMissing": "The channel was not found"
+    },
     "loginExpired": {
       "reason": "The sign-in for {{name}} has expired",
       "stopped": "Stopped because the sign-in expired",

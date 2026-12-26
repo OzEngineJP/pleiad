@@ -32,6 +32,11 @@ export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
 }
 
+/** ルーティンの実行を飛ばした理由（core/routines/runner.mjs の skipped）で、文があるもの */
+const SKIP_REASONS = new Set(['previousRunning', 'botMissing', 'channelArchived', 'channelMissing']);
+// i18n-dynamic: channels:feed.skipReason.
+export const skipReasonText = (reason) => (SKIP_REASONS.has(reason) ? t(`channels:feed.skipReason.${reason}`) : null);
+
 // 末尾の行に続けて置ける入れ物（段落・項目・見出し・引用・畳みの残り）。コード・表・添付の枠の中には入れない
 const TRAILING_BLOCK = /^(P|UL|OL|LI|BLOCKQUOTE|H[1-6])$/;
 /** 本文の最後の文の後ろに node を足す（最後が段落なら同じ行、コードや表なら次の行） */
@@ -339,7 +344,7 @@ function stateLine(post, ctx) {
   else if (state === 'failed' && !softFailure) mark = el('span', 'post-state-mark', '✕');
   // i18n-dynamic: channels:feed.state.
   const label = t(`channels:feed.state.${softFailure ? 'failedWithBody' : state}`);
-  const reason = post.routine?.missed ? t('channels:feed.state.missed') : post.routine?.reason;
+  const reason = post.routine?.missed ? t('channels:feed.state.missed') : skipReasonText(post.routine?.reason);
   const row = stateRow(loginUi ? 'failed fix' : softFailure ? 'failed-body' : state, mark,
     reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label);
   // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
