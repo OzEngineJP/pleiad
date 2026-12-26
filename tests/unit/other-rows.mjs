@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.stores.map(([key, s]) => ({ key, via: key === 'plus' ? 'plus' : 'own', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},

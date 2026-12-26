@@ -78,7 +78,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       if (!at.links.has(h.id)) {
         if (!askable) continue;
         // クラウドは自分の中継には送らないので、その返事は待たない
-        const waiting = connectionOf(h.id).cloud ? at.stored.some(s => s.plus && at.waiting.has(s.key)) : at.waiting.size;
+        const waiting = connectionOf(h.id).cloud ? at.stored.some(s => s.via === 'plus' && at.waiting.has(s.key)) : at.waiting.size;
         if (waiting) continue;
       }
       const connection = connectionOf(h.id), held = at.links.get(h.id);
