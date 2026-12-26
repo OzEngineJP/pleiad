@@ -960,6 +960,10 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
   };
 }
 
+// 会話の記録 -> 最後の巻き戻しの保存が終わる約束。記録を切ってから保留の印を置き終えるまでは、ネイティブの行がまだ切れて見えないので、
+// 重なった読みがそれを取り込むと、捨てた発言が記録に戻る
+const rewinds = new WeakMap();
+
 export function wrapBackend(native) {
   const wrapped = { ...native, capabilities: { ...native.capabilities, fork: true, forkMessage: true } };
   wrapped.listNativeSessions = async (limit) => {
@@ -1101,9 +1105,15 @@ export function wrapBackend(native) {
     if (!r.nativeId) options?.timing?.('read.saved', 0);
     let whole = null;   // 全体を読んだときの行（記録の近似の重複を落とす元）
     if (r.nativeId) {
-      const mark = await pendingMark(id, r.nativeId);
+      let rewound, mark, read;
       const nativeStart = performance.now();
-      const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      // 読んでいる間に巻き戻しが入ったら、読んだ行は切る前の物なので読み直す
+      do {
+        rewound = rewinds.get(r);
+        await rewound;
+        mark = await pendingMark(id, r.nativeId);
+        read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      } while (rewinds.get(r) !== rewound);
       options?.timing?.(read.from ? 'read.tail' : 'read.full', performance.now() - nativeStart);
       const recent = applyRewindMark(read.messages, mark);
       if (!read.from && recent.length) whole = recent;
@@ -1413,6 +1423,8 @@ export function wrapBackend(native) {
     }
     // ネイティブ（Codex）はもう切れている。記録は切った形をメモリに持ち、保存に失敗しても次の保存が直す（_dirty）
     const snapshot = existing && mode === "resume" ? structuredClone({ messages: existing.messages, presents: existing.presents, nativeId: existing.nativeId, base: existing.base, segments: existing.segments }) : null;
+    const settled = Promise.withResolvers();
+    if (existing) rewinds.set(existing, settled.promise);
     try {
       if (existing) {
         existing.messages = existing.messages.slice(0, existing.messages.findIndex(m => m.uuid === beforeMessageId));
@@ -1442,7 +1454,7 @@ export function wrapBackend(native) {
         await save().catch(() => {});
       }
       throw error;
-    }
+    } finally { settled.resolve(); }
     return { mode, renumbered, removed };
   };
 
