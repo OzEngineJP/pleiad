@@ -59,7 +59,7 @@ export async function writeJson(file, data) {
  * リモートの置き場。dataDir は store.dataDir（AGENT_HOST_DATA を尊重する）。
  * cipher は server の暗号器（デスクトップは safeStorage に頼む）を渡す。
  */
-export function createRemoteStore({ dataDir, cipher = plainCipher }) {
+export function createRemoteStore({ dataDir, cipher = plainCipher, log = () => {} }) {
   const dir = path.join(dataDir, 'remote');
   const settingsFile = path.join(dir, 'settings.json');
   const accountFile = path.join(dir, ACCOUNT_FILE);
@@ -120,6 +120,12 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
     account = next;
   }
 
+  // 別の鍵での接続は止めない。claimedAt が残るので次のログインで再試行できる。
+  async function tryFinishRelease() {
+    try { await finishRelease(); }
+    catch { log('remote: 旧鍵の端末と共有の同意の片付けを次回に持ち越します'); }
+  }
+
   return {
     dir,
     secrets,
@@ -128,6 +134,12 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
     async restoreKey(uid, hosts) {
       return serial(async () => {
         if (!uid || current().active !== uid || !keyReleased(current()) || !Array.isArray(hosts)) return false;
+        // 専用の鍵で登録済みなら、その端末が引き続きつながるようにする。
+        const active = await secrets.get(keyNameFor(current()));
+        if (active) {
+          const { hostId } = keyFrom(active);
+          if (hosts.some(h => h?.hostId === hostId)) return false;
+        }
         const priv = await secrets.get('hostKey');
         if (!priv) return false;
         const { hostId, publicKey } = keyFrom(priv);
@@ -163,7 +175,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
           await writeJson(accountFile, account);
           unsaved = false;
         }
-        await finishRelease();
+        await tryFinishRelease();
       });
     },
     /**
@@ -180,8 +192,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         await writeJson(accountFile, next);
         account = next;
         unsaved = false;
-        // 片付けに失敗しても新しい鍵への張り直しは進める。次の useAccount で続ける。
-        await finishRelease().catch(() => {});
+        await tryFinishRelease();
         return true;
       });
     },

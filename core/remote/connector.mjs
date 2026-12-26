@@ -180,7 +180,7 @@ export function createRemoteHost({
   reviewPlusUid = () => null, browserHaltOptions = {}, onAccountSwitch = () => {},
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
-  const store = createRemoteStore({ dataDir, cipher });
+  const store = createRemoteStore({ dataDir, cipher, log });
   let cfg = { enabled: false, relayUrl: '', secret: '', hostName: os.hostname(), relayUrlFromEnv: false, secretFromEnv: false, plusConnect: false };
   let pagePorts = null;
   let identity = null;
