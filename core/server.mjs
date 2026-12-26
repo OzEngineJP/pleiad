@@ -16028,7 +16028,7 @@ wss.on("connection", (ws, req) => {
           const target = scheduled ?? input;
           const team = post ? target?.channelId !== 'home' && await botHost.opsDeps().channels.workspaceOf(target?.channelId)
             : await conversationWorkspaceId(target?.sessionId);
-          if (!team) throw new OpError('FAILED', t(reason === 'placeExpired' ? 'plus.notSignedIn' : 'plus.personalReadOnly'));
+          if (!team) throw new OpError('FAILED', reason === 'placeExpired' ? t('plus.notSignedIn') : t('plus.personalReadOnly'));
         }
       }
       // Only definitions guaranteed to remain reads can be abandoned during
