@@ -34,6 +34,7 @@ let template = null;
 /** Chats の入力欄の骨組みを写しておく（文言を埋めた後・中身を作る前に 1 回。スレッドの欄はこの写しから作る） */
 export function rememberComposerTemplate(form) {
   template = form.cloneNode(true);
+  template.querySelector('#rowsPrivacyHost')?.remove();
 }
 
 /**

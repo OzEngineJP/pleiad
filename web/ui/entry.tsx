@@ -79,6 +79,7 @@ import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDi
 import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
+import { watchRowsPrivacyPlacement } from '../rows-privacy-placement.mjs';
 import { mountDictation as presentDictation, mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
@@ -185,6 +186,7 @@ export function mountConnectionNotice(props: ConnectionNoticeProps) {
 }
 
 export function createUpdateNoticesPresentation(host: HTMLElement, rowsHost: HTMLElement) {
+  watchRowsPrivacyPlacement(rowsHost);
   const root = createRoot(host);
   return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} rowsHost={rowsHost} />);
 }
