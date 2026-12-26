@@ -122,6 +122,7 @@ export function wirePanels() {
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
     get hostActivity() { return app.hostActivity; },
     readOffline: (hostId, reads) => app.otherRows.readOffline(hostId, reads),
+    otherRows: () => app.otherRows,
     conversationHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),   // Chats で開いている会話のホスト
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
     desktop: () => Boolean(desktopBridge(globalThis)),

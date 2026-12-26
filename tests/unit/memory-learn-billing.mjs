@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openData } from '../../core/data-schema.mjs';
@@ -17,6 +17,7 @@ import { PlusError } from '../../core/plus/client.mjs';
 import { PlusModelError } from '../../core/plus/model-connection.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-billing';
 export const title = '記憶の整理の払い先: 整理する bot のワークスペース。混在は分け、個人は tenantId null のまま';
@@ -79,9 +80,9 @@ export default async function (t) {
       { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
     ];
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
-    const channels = createChannelService({ places: memoryPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
     await memory.start();
     const side = new Map();
     const calls = [];
@@ -625,9 +626,9 @@ async function pleiadAgentManagedFailures(t) {
       get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
       list: async () => rows.map((b) => structuredClone(b)),
     };
-    const channels = createChannelService({ places: memoryPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
     await memory.start();
     const calls = [];
     const host = {
@@ -726,9 +727,9 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null, now, de
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
     list: async () => (signal?.aborted ? [] : rows.map((b) => structuredClone(b))),
   };
-  const channels = createChannelService({ places: memoryPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels'), ...(now ? { now } : {}) });
+  const channels = createChannelService({ places: channelPlaces(), ownerUid: () => 'u_owner', dir: path.join(dir, 'channels'), ...(now ? { now } : {}) });
   await channels.start();
-  const memory = createMemoryService({ dataDir: dir, channels });
+  const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX, BEAR, BAT, OWL2, OWL3]), channels });
   await memory.start();
   const side = new Map();
   const calls = [];

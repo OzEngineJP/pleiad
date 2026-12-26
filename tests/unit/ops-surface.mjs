@@ -233,7 +233,7 @@ export default async function (t) {
       efforts: async () => ({ backend: 'x', efforts: { '': { label: 'E', ...secret } } }),
       authStatus: async () => ({ backend: 'x', status: { supported: true, installed: true, loggedIn: true, account: EMAIL, detail: 'ChatGPT / plus', path: MARKER, ...secret } }),
     },
-    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
+    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }] },
     plus: { cloudStoppedRead: async () => ({ state: 'running', ...secret }) },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     call: { actor: () => ({}), v2: { run: id => callsV2.responses[id] }, connectionId: 'conn-1',
@@ -309,6 +309,8 @@ export default async function (t) {
     // bot・Channels・ルーティン（docs/specs/host.md）。read の操作を足すパッケージが、自分の領域の返り（秘密の目印を入れたもの）をここに足し、
     // 必須の引数がある操作は下の samples にも足す。足したパッケージの区画以外は触らない
     // 入力欄の書きかけのサーバーの写し（drafts.*）
+    place: { status: async () => ({ current: null, left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [] }) },
+    items: { view: () => ({ read: async () => ({ reset: true }), watch: async () => {} }) },
     rows: { view: () => ({ list: async () => ({ epoch: 'e', seq: 1, rows: [], next: null, olderThan: null, hosts: [] }), changes: async () => ({ reset: true, hosts: [] }), watch: async () => {} }) },
     drafts: { load: () => ({ text: 'こんにちは', at: 1 }), save: () => ({ saved: true, at: 1 }) },
     todos: {

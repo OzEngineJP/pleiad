@@ -9,12 +9,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { memoryStateTable } from '../../core/db.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { createSlotLimits } from '../../core/slot-limits.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-slots';
 export const title = '夜の整理の AI は bot の候補の順で切り替える: 使えない候補・上限の候補は飛ばす・全部だめなら halted と通知 1 回・memory.backend は 1 枠だけ';
@@ -33,9 +34,9 @@ export default async function (t) {
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
     const clock = { now: () => at, setTimer: (fn) => fn, clearTimer: () => {} };
     const side = new Map();
-    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels });
     await memory.start();
 
     // 候補: agy（1 番目）・codex（2 番目）。記録は本物の createSlotLimits

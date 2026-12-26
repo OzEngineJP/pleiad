@@ -223,6 +223,9 @@ async function checkServer(t, dir) {
   const invoke = (op, args) => host.cmd('invoke', { op, args });
   try {
     await start();
+    const heading = { kind: 'heading', id: 'PC', base: 0, data: { icon: '', order: 1 } };
+    await invoke('items.write', { items: [heading] });
+    t.ok('PC の画面からホストの正本を読み書きできる', (await invoke('items.read', { kinds: ['heading'] })).items.some(item => item.id === heading.id));
     await host.cmd('setRemoteSettings', { relayUrl, enrollSecret: SECRET, enabled: true, hostName: 'rows-host' });
     await connected();
     await until(async () => (await host.cmd('remoteStatus')).rowsNotice?.destinations?.includes('relay'), '中継の案内の対象');
@@ -335,7 +338,7 @@ async function checkPlusServer(t, dir) {
 /** 照合の前に 2 ページを読む件数で、読む間に最後の行が先頭へ動く */
 async function checkMovedWhileReading(t, dir) {
   const { place, sessions, show } = openTables();
-  const { store } = await openRows({ dataDir: dir });
+  const { store, items } = await openRows({ dataDir: dir });
   const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST }, viewer = { uid: RELAY_OWNER, hostIds: [HOST] };
   const checks = [];
   let move = () => {};
@@ -367,6 +370,7 @@ async function checkMovedWhileReading(t, dir) {
   } finally {
     sender.connect(null);
     await store.close();
+    items.close();
   }
 }
 

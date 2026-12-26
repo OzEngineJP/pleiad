@@ -280,13 +280,26 @@ public final class DeviceStore {
         if secrets.removeValue(forKey: pendingKeyOf(hostId)) != nil { try writeSecrets(secrets) }
     }
 
-    public func credentials(_ hostId: String, via: String = "own") throws -> HostCreds? {
-        lock.lock(); defer { lock.unlock() }
-        guard let h = try readHosts().first(where: { $0.hostId == hostId && $0.via == via }),
-              let token = try readSecrets()[secretKeyOf(hostId, via)]?["token"]?.string, !token.isEmpty,
+    private func credsOf(_ h: HostRecord, _ secrets: [String: JSON]) -> HostCreds? {
+        guard let token = secrets[secretKeyOf(h.hostId, h.via)]?["token"]?.string, !token.isEmpty,
               let key = Base64URL.decode(h.hostPublicKey) else { return nil }
         return HostCreds(hostId: h.hostId, hostPublicKey: key, relayUrl: h.relayUrl, deviceId: h.deviceId, token: token,
-                         hostName: h.hostName, via: via, uid: h.uid, cloudTenantId: h.cloudTenantId)
+                         hostName: h.hostName, via: h.via, uid: h.uid, cloudTenantId: h.cloudTenantId)
+    }
+
+    public func credentials(_ hostId: String, via: String = "own") throws -> HostCreds? {
+        lock.lock(); defer { lock.unlock() }
+        guard let h = try readHosts().first(where: { $0.hostId == hostId && $0.via == via }) else { return nil }
+        return credsOf(h, try readSecrets())
+    }
+
+    /// Every record, and the credentials of the ones on `via`, from one read of the ledger and the vault.
+    public func hostsWithCredentials(via: String = "own") throws -> (hosts: [HostRecord], creds: [HostCreds]) {
+        lock.lock(); defer { lock.unlock() }
+        let hosts = try readHosts()
+        let matching = hosts.filter { $0.via == via }
+        guard !matching.isEmpty, let secrets = try? readSecrets() else { return (hosts, []) }
+        return (hosts, matching.compactMap { credsOf($0, secrets) })
     }
 
     /// The device key used for that host's record (deviceKey when the record has none). Nil when there is no record.

@@ -3,7 +3,7 @@
 //
 // ためた書き込み（disk を渡した時だけ）: 置き場へ書けない間（つながらない・移行中）の記憶と bot 全体の ToDo は、手元に残してから成功を返し、書けるようになったら順に送る。
 //   1 回の write を 1 件のまま持つ。返事を受け取れなかった分が届いていたかは、その回に新しく作った物（記憶なら必ず履歴がある）が置き場にあるかで見分ける。
-//   送る時は今の写しに合わせ直す（settle）。物が残っていれば今の番号で書き、ほかで消えていれば捨てる。
+//   送る時は今の写しに合わせ直す（settle）。物が残っていれば今の番号で書き、確かに消されていれば捨て、見つからないだけなら届くまで残す。
 // ためた分は、つなぎ先（key）を付けて残す。別のつなぎ先へ送られることは無い。
 import { childOfBot, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
 
@@ -14,6 +14,13 @@ const REFUSED = new Set(['INVALID', 'FORBIDDEN', 'TOO_LARGE', 'FULL', 'CONFLICT'
 const WRITE_TRIES = 5; // wait: ほかの書き手と食い違い続けた時に、作り直しを止めて断る回数
 const RETRY_MS = { min: 1000, max: 60_000 };
 const SAVE_COPY_MS = 1000;
+
+/** 後から解ける約束（Promise.withResolvers は、古い端末のブラウザーに無い） */
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 const keyOf = ({ kind, id }) => `${kind}\n${id}`;
 const markOf = ({ kind, id }) => ({ kind, id });
@@ -67,23 +74,34 @@ async function readInto(copy, { place, scope, viewer, kinds, marks }) {
 }
 
 // ── ためた分 ──────────────────────────────────────────────────────
-// 1 回の write ごとに { key, items: Write[], made }。made はその回に新しく作った物の鍵
+// 1 回の write ごとに { key, items: Write[], made, bots }。made はその回に新しく作った物の鍵、bots は items と同じ順の bot の id（消す物は、消す前の物の bot）
 
-/** ためた 1 回分を、今の置き場に合わせて、送る形にする。もう届いているか、書く物が残っていなければ空 @param {(kind: string, id: string) => { rev: number, data: object|null }} see */
-function settle({ items, made }, see) {
+/**
+ * ためた 1 回分を、今の置き場に合わせて、送る形にする。もう届いているか、書く物が残っていなければ items は空。
+ * waits は、bot か直す物が見つからないだけ（まだ届いていない・見える人から外れた）なので、送らずに残す時
+ * @param {(kind: string, id: string) => { rev: number, data: object|null }} see
+ * @param {(kind: string, id: string) => boolean} isRemoved
+ * @returns {{ items: import('./contract.mjs').Write[], waits: boolean }}
+ */
+function settle({ items, made, bots }, see, isRemoved) {
   const isMade = item => made.includes(keyOf(item));
   // 新しく作った物に、ためた時と違う番号が付いている = この回はもう届いている
-  if (items.some(item => isMade(item) && ![0, item.base].includes(see(item.kind, item.id).rev))) return [];
-  const isLost = item => !isMade(item) && !see(item.kind, item.id).data;
-  const lostMemories = new Set(items.filter(item => item.kind === 'memory' && item.data && isLost(item)).map(item => item.id));
-  return items.filter((item) => {
-    const { kind, id, data } = item;
-    if (!data) return true;
-    if (!see('bot', data.botId).data) return false;
-    if (kind === 'memory_log') return !lostMemories.has(data.id);
-    if (kind === 'memory_use') return Boolean(see('memory', id).data) && !(see(kind, id).data?.at >= data.at);
-    return !isLost(item);
-  }).map(item => ({ ...item, base: see(item.kind, item.id).rev }));
+  if (items.some(item => isMade(item) && ![0, item.base].includes(see(item.kind, item.id).rev))) return { items: [], waits: false };
+  /** その 1 件を書くのに、先に在るはずの物 */
+  const needs = (item, at) => [
+    ...(bots[at] ? [['bot', bots[at]]] : []),
+    ...(item.kind === 'memory_use' ? (made.includes(keyOf({ kind: 'memory', id: item.id })) ? [] : [['memory', item.id]]) : bots[at] && !isMade(item) ? [[item.kind, item.id]] : []),
+  ];
+  const removedMemories = new Set(items.filter(item => item.kind === 'memory' && item.data && !isMade(item) && isRemoved('memory', item.id)).map(item => item.id));
+  const left = items.map((item, at) => ({ item, needs: needs(item, at) })).filter(({ item: { kind, id, data }, needs }) => {
+    if (needs.some(need => isRemoved(...need))) return false;
+    if (kind === 'memory_log') return !removedMemories.has(data?.id);
+    return kind !== 'memory_use' || !(see(kind, id).data?.at >= data?.at);
+  });
+  return {
+    items: left.map(({ item }) => ({ ...item, base: see(item.kind, item.id).rev })),
+    waits: left.some(({ needs }) => needs.some(need => !see(...need).data)),
+  };
 }
 
 /**
@@ -107,10 +125,12 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   const seeCopy = (kind, id) => look(copy, kind, id);
   const see = (kind, id) => pending.get(keyOf({ kind, id })) ?? seeCopy(kind, id);
   const closed = () => Boolean(seeCopy(CLOSED, CLOSED).data);
+  const removedIn = seen => (kind, id) => copy.gone.has(keyOf({ kind, id })) && !seen(kind, id).data;
+  const isRemoved = removedIn(see);
 
   function overlay() {
     pending = new Map();
-    for (const entry of queue) if (entry.key === key) for (const { kind, id, base, data } of settle(entry, see)) pending.set(keyOf({ kind, id }), { kind, id, rev: base, data });
+    for (const entry of queue) if (entry.key === key) for (const { kind, id, base, data } of settle(entry, see, isRemoved).items) pending.set(keyOf({ kind, id }), { kind, id, rev: base, data });
   }
 
   function notify(marks) {
@@ -145,7 +165,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   /** つながりを替える。前のつながりで動いている読み書きが終わってから動き出す */
   function relink(place) {
     const last = link;
-    const on = link = { place, online: false, tail: last?.tail ?? Promise.resolve(), first: Promise.withResolvers(), nudged: Promise.withResolvers() };
+    const on = link = { place, online: false, tail: last?.tail ?? Promise.resolve(), first: deferred(), nudged: deferred() };
     last?.nudged.resolve();
     if (place) void follow(on); else on.first.resolve();
     return on;
@@ -169,6 +189,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
 
   async function pull(on) {
     const marks = [], into = copy.epoch === null ? emptyCopy() : copy;
+    const first = !copy.seq;
     let next;
     try {
       next = await readInto(into, { ...from, place: on.place, marks });
@@ -176,16 +197,17 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       if (into === copy) changed(marks);   // 切れる前に読めた所までは入っている
       throw error;
     }
-    if (next === copy) return changed(marks);
+    if (next === copy) return changed(first && next.seq && !marks.length ? null : marks);
     copy = next;
     changed(null);
   }
 
   /** ためた 1 回分を送り終える。移行中なら false */
+  /** ためた 1 回分を送り、列から外す @returns {Promise<boolean>} 今は送れずに残した時は false */
   async function deliver(on, entry) {
     for (let tries = 0; tries < WRITE_TRIES; tries++) {
-      if (closed()) return false;
-      const items = settle(entry, seeCopy);
+      const { items, waits } = settle(entry, seeCopy, removedIn(seeCopy));
+      if (closed() || waits) return false;
       const marks = entry.items.map(markOf);
       if (items.length) {
         const { revs } = await on.place.write(scope, viewer, items);
@@ -202,15 +224,14 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     throw new ItemError('CONFLICT');
   }
 
-  /** ためた順に送る。断られた回は残し、同じ物に触る後の回も待たせる（順が入れ替わると、消した物が戻る） */
+  /** ためた順に送る。断られた回と待つ回は残し、同じ物に触る後の回も待たせる（順が入れ替わると、消した物が戻る） */
   async function flush(on) {
     const stuck = new Set();
-    for (let at = 0; at < queue.length && on === link;) {
+    for (let at = 0; at < queue.length && on === link && !closed();) {
       const entry = queue[at];
       if (entry.key === key && !entry.items.some(item => stuck.has(keyOf(item)))) {
         try {
-          if (!await deliver(on, entry)) return;
-          continue;   // 送った回は列から消えている
+          if (await deliver(on, entry)) continue;   // 送った回は列から消えている
         } catch (error) {
           if (!REFUSED.has(error?.code)) throw error;
           onError(error);
@@ -226,7 +247,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     let stop = null, wait = RETRY_MS.min;
     while (on === link) {
       let timer;
-      on.nudged = Promise.withResolvers();
+      on.nudged = deferred();
       try {
         stop ??= await on.place.watch(scope, viewer, () => on.nudged.resolve());
         await inTurn(on, async () => {
@@ -263,7 +284,8 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     if (!holdable(items)) throw Object.assign(new ItemError(code), { cause });
     // 使った時刻は、どのホストが作っても同じ id なので、届いたかの目印にしない
     const made = items.filter(({ kind, id, data }) => data && kind !== 'memory_use' && !see(kind, id).data).map(keyOf);
-    setQueue([...queue, { key, items, made }]);
+    const bots = items.map(({ kind, id, data }) => (data ?? see(kind, id).data)?.botId);
+    setQueue([...queue, { key, items, made, bots }]);
     notify(items.map(markOf));
     return {};
   }
@@ -300,6 +322,8 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   const mirror = {
     /** 今のつなぎ先の名前 */
     get key() { return key; },
+    /** この区切りがまだ一度も書かれていなければ 0。全件消した後や、読める物が無い人にも番号は残る */
+    get seq() { return copy.seq; },
     /** 置き場に追いついているか */
     get online() { return Boolean(link?.online); },
 
@@ -320,7 +344,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
      * 今のつなぎ先で、確かに消された物か。見つからないだけ（読めていない・つなぎ先を替えた・見える人から外れた）なら false。
      * 手元に残した物を消してよいかは、get が無いことではなく、これで決める
      */
-    isRemoved: (kind, id) => copy.gone.has(keyOf({ kind, id })) && !see(kind, id).data,
+    isRemoved,
     /** write へ渡す 1 件。data が null なら消す */
     change: (kind, id, data) => ({ kind, id, base: see(kind, id).rev, data }),
 

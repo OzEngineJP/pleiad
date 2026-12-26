@@ -9,7 +9,7 @@
 //   ・同じ文・忘れた記憶かどうかは、渡した分ではなく全件（保存だけ・忘れた記憶を含む）を使ってコードが調べる（memory.write の検査。ここは触れない）
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { MEMORY_TIERS, oneLine } from './store.mjs';
-import { sameWorkspace, tieredOrder } from './tail.mjs';
+import { sameHostedWorkspace, shortHostId, tieredOrder } from './tail.mjs';
 import { SORT_REASON_MAX, workspaceNameOf } from './sort.mjs';
 import { NIGHTLY_MEMORY_TOKENS, NIGHTLY_ALWAYS_TOKENS, NIGHTLY_INPUT_TOKENS, NIGHTLY_TIER_CHANGES } from '../execution-limits.mjs';
 
@@ -24,8 +24,9 @@ const authorName = (a) => (a?.kind === 'bot' ? `bot:${a.botId ?? ''}` : a?.kind 
 export const isHumanWritten = (entry) => entry?.by?.kind === 'human' || entry?.origBy?.kind === 'human';
 
 /** AI へ渡す 1 件。重み・強さは渡さない（選び方にも付け直しにも使わない）。作業場所は短い名前だけ */
-export const nightlyItemOf = (entry) => ({
+export const nightlyItemOf = (entry, { foreignHostOf = () => null } = {}) => ({
   id: entry.id, layer: entry.layer, text: entry.text,
+  ...(foreignHostOf(entry) ? { host: shortHostId(foreignHostOf(entry)) } : {}),
   ...(entry.kind ? { kind: entry.kind } : {}),
   ...(entry.status ? { status: entry.status } : {}),
   tier: entry.tier ?? null,
@@ -43,11 +44,11 @@ export const nightlyMemoryBudget = (otherTokens) => Math.max(0, Math.min(NIGHTLY
  *   budget … 記憶の合計の上限（トークン。既定は 12,000）。alwaysBudget … 「いつも」へ使う分（既定は 400 トークン）
  * 返りは { entries（渡す記憶。「いつも」が先）, tokens（見積もり）, omitted（候補にあって渡さなかった数）, total（保存だけ・約束を除いた全部の数） }
  */
-export function selectNightlyCandidates(entries, { workspaces = [], layers = null, budget = NIGHTLY_MEMORY_TOKENS, alwaysBudget = NIGHTLY_ALWAYS_TOKENS, includePromises = false } = {}) {
+export function selectNightlyCandidates(entries, { workspaces = [], layers = null, budget = NIGHTLY_MEMORY_TOKENS, alwaysBudget = NIGHTLY_ALWAYS_TOKENS, includePromises = false, foreignHostOf = () => null } = {}) {
   const live = entries.filter((e) => e.kind === 'promise' ? includePromises && e.status === 'open' : e.tier !== 'archive');
-  const here = (e) => workspaces.some((w) => sameWorkspace(e.workspace, w));
+  const here = (e) => workspaces.some((w) => sameHostedWorkspace(e, w, foreignHostOf));
   const inLayer = (e) => !layers || layers.includes(e.layer);
-  const cost = (e) => estimateTokens(JSON.stringify(nightlyItemOf(e))) + 3;
+  const cost = (e) => estimateTokens(JSON.stringify(nightlyItemOf(e, { foreignHostOf }))) + 3;
   const take = (list, limit) => {
     const picked = [];
     let used = 0;

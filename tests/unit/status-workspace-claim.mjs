@@ -4,6 +4,7 @@
 import { CLAIMED_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
 import { statusOps } from '../../core/ops/statuses.mjs';
 import { rowOps } from '../../core/ops/rows.mjs';
+import { itemOps } from '../../core/ops/items.mjs';
 import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -69,8 +70,8 @@ async function body(t) {
     && same(resolveStatusWorkspace({ claimed: undefined }), { ok: true, workspaceId: null }));
 
   // ---- 2) 対象の操作と配線
-  const ids = [...statusOps, ...rowOps].map((op) => op.id);
-  t.ok('statuses.*・rows.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
+  const ids = [...statusOps, ...rowOps, ...itemOps].map((op) => op.id);
+  t.ok('statuses.*・rows.*・items.* の操作はすべて対象（足したのに入れ忘れて受け側の選択へ書くことを防ぐ）',
     ids.length >= 5 && ids.every((id) => CLAIMED_WORKSPACE_OPS.has(id)) && [...CLAIMED_WORKSPACE_OPS].every((id) => ids.includes(id)), JSON.stringify({ ids, set: [...CLAIMED_WORKSPACE_OPS] }));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える
@@ -85,8 +86,8 @@ async function body(t) {
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     await actions.renameStatus('旧', '新');
-    t.ok('組織を見ているとき: 手元・fanout・読みの要求が組織の workspaceId を添える',
-      lastOf('renameStatus')?.workspaceId === 'tenant-a' && lastOf('renameStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
+    t.ok('組織を見ているとき: 改名の要求が組織の workspaceId を添える',
+      lastOf('renameStatus')?.workspaceId === 'tenant-a' && !lastOf('renameStatus', 'peer'), JSON.stringify(calls));
     await actions.listStatuses();
     t.ok('読み（listStatuses）も添える', lastOf('listStatuses')?.workspaceId === 'tenant-a');
 
@@ -98,17 +99,17 @@ async function body(t) {
     await personalActions.renameStatus('旧', '新');
     t.ok('個人を見ているとき: workspaceId は null を添える（受け側が組織を選んでいても個人に書かれる）',
       ['setStatusIcon', 'createStatus', 'renameStatus'].every((command) => Object.hasOwn(lastOf(command) ?? {}, 'workspaceId') && lastOf(command).workspaceId === null
-        && Object.hasOwn(lastOf(command, 'peer') ?? {}, 'workspaceId') && lastOf(command, 'peer').workspaceId === null), JSON.stringify(calls));
+        && !lastOf(command, 'peer')), JSON.stringify(calls));
     t.ok('workspaceClaim は読めた後だけ値を返す（個人は null）', same(workspaceClaim(), { workspaceId: null }));
 
-    // 修復・読みの外側の欄（invokeOn の 4 つ目）が、envelope の workspaceId になる。op の入力（args）には混ぜない（op の入力は strict）
+    // 改名・読みの外側の欄（invokeOn の 4 つ目）が、envelope の workspaceId になる。op の入力（args）には混ぜない（op の入力は strict）
     const sent = [];
     const channelActions = createChannelActions((command, args) => { sent.push({ command, args }); return Promise.resolve({}); });
-    await channelActions.invokeOn('peer', 'statuses.rename', { from: 'a', to: 'b', repair: true }, { workspaceId: null });
+    await channelActions.invokeOn('peer', 'statuses.rename', { from: 'a', to: 'b' }, { workspaceId: null });
     await channelActions.invokeOn(OWN, 'statuses.list', {}, { workspaceId: 'tenant-a' });
     await channelActions.invokeOn('peer', 'channels.list', {});
     t.ok('invokeOn は外側の欄を envelope に載せ、op の入力には混ぜない',
-      same(sent[0], { command: 'invoke', args: { workspaceId: null, op: 'statuses.rename', args: { from: 'a', to: 'b', repair: true }, hostId: 'peer' } })
+      same(sent[0], { command: 'invoke', args: { workspaceId: null, op: 'statuses.rename', args: { from: 'a', to: 'b' }, hostId: 'peer' } })
       && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {}, hostId: OWN } })
       && same(sent[2], { command: 'invoke', args: { op: 'channels.list', args: {}, hostId: 'peer' } }), JSON.stringify(sent));
   } finally {
@@ -140,16 +141,7 @@ async function body(t) {
   const fire = () => { for (const fn of [...loadingListeners]) fn(); };
   try {
     const calls = [];
-    // 手元の直接コマンドが返す「実際に書いたワークスペース」。サーバーは viaOp の返り値に workspaceId を付ける
-    let applied = { workspaceId: null };
-    // 次の呼び出しだけ別の答え（拒否・workspaceId の無い成功）にしたいときに使う
-    const queuedResults = [];
-    const request = (command, args) => {
-      calls.push({ command, args });
-      const next = queuedResults.shift();
-      if (next instanceof Error) return Promise.reject(next);
-      return Promise.resolve(next === undefined ? applied : next);
-    };
+    const request = async (command, args) => { calls.push({ command, args }); };
     const tick = () => new Promise((done) => setTimeout(done, 0));
     const actions = createSidebarActions(request, () => [{ id: OWN }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
@@ -177,78 +169,6 @@ async function body(t) {
     t.ok('loading から ready になったら listeners へ知らせる',
       heard.length === 1 && heard[0] === 'tenant-a', JSON.stringify(heard));
     t.ok('ready になったら workspaceClaim はその組織を返す', same(workspaceClaim(), { workspaceId: 'tenant-a' }));
-
-    t.ok('kind の無い移行状態: loading 中に頼まれた fanout は、ready 時点の組織ではなく手元に書いた個人（null）へ同じ順で送る（作成→アイコン→改名）',
-      calls.filter((x) => x.args.hostId).map((x) => x.command).join(',') === 'createStatus,setStatusIcon,renameStatus'
-      && calls.filter((x) => x.args.hostId).every((x) => x.args.workspaceId === null && x.args.hostId === 'peer'), JSON.stringify(calls));
-
-    calls.length = 0;
-    applied = { workspaceId: 'tenant-a' };
-    await actions.renameStatus('旧', '新');
-    await tick();
-    t.ok('ready になった後の fanout も、手元の答えのワークスペースを添える',
-      lastOf('renameStatus', 'peer')?.workspaceId === 'tenant-a' && lastOf('renameStatus')?.workspaceId === 'tenant-a', JSON.stringify(calls));
-
-    // 別の窓で切り替え: ready 前に手元へ書いた後で、一覧が別のワークスペースで ready になっても、送り先は手元に書いた方
-    loadingState.status = 'loading';
-    fire();
-    applied = { workspaceId: 'tenant-a' };
-    calls.length = 0;
-    await actions.createStatus('器2');
-    loadingState.status = 'ready';
-    loadingState.current = 'tenant-b';
-    loadingState.items = [{ id: 'tenant-a', kind: 'organization' }, { id: 'tenant-b', kind: 'organization' }, { id: 'personal', kind: 'personal' }];
-    fire();
-    await tick();
-    t.ok('ready の前に書いた後で別の窓がワークスペースを切り替えても、fanout は手元に書いた A へ送る',
-      lastOf('createStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
-
-    // 先の操作の応答が遅く、後の操作だけ先に保存先が分かった場合。
-    loadingState.status = 'loading';
-    fire();
-    calls.length = 0;
-    const first = Promise.withResolvers();
-    queuedResults.push(first.promise, { workspaceId: 'tenant-b' });
-    const writing = actions.createStatus('先');
-    await actions.createStatus('後');
-    loadingState.status = 'ready';
-    fire();
-    await tick();
-    t.ok('準備が整っても先の保存先が未確定なら後の変更を追い越させない',
-      !calls.some(call => call.args.hostId));
-    first.resolve({ workspaceId: 'tenant-a' });
-    await writing;
-    await tick();
-    const sent = calls.filter(call => call.args.hostId === 'peer');
-    t.ok('応答が逆順でも変更ごとの保存先を保ち、操作順に送信する',
-      same(sent.map(({ args }) => [args.status, args.workspaceId]), [['先', 'tenant-a'], ['後', 'tenant-b']]));
-
-    // 待たせている間に 2 件書く。1 件目は手元の書き込みが拒否され、2 件目は成功して workspaceId を返す
-    loadingState.status = 'loading';
-    fire();
-    calls.length = 0;
-    queuedResults.push(new Error('手元の書き込みが拒否された'), { workspaceId: 'tenant-a' });
-    actions.createStatus('拒否される器').catch(() => {});
-    await actions.setIcon('進行中', '◎');
-    loadingState.status = 'ready';
-    loadingState.current = 'tenant-b';
-    fire();
-    for (let i = 0; i < 5; i++) await tick();
-    t.ok('待たせた fanout: 手元で拒否された 1 件目はどのホストにも送らず、成功した 2 件目は返り値の workspaceId で送る',
-      calls.filter((x) => x.args.hostId).map((x) => x.command).join(',') === 'setStatusIcon'
-      && calls.filter((x) => x.args.hostId).every((x) => x.args.workspaceId === 'tenant-a' && x.args.hostId === 'peer'), JSON.stringify(calls));
-
-    // 成功しても workspaceId の欄が無い返り値は、書いた場所が分からないので送らない（null は個人として有効な値なので送る）
-    loadingState.status = 'loading';
-    fire();
-    calls.length = 0;
-    queuedResults.push({ status: '器3' });
-    await actions.createStatus('器3');
-    loadingState.status = 'ready';
-    fire();
-    for (let i = 0; i < 5; i++) await tick();
-    t.ok('待たせた fanout: 成功しても workspaceId の欄が無い返り値は送らない',
-      !calls.some((x) => x.args.hostId), JSON.stringify(calls));
 
     // Plus に届かないローカルの答え（fallback: 'unreachable'）は ready と見なさない。サインイン無し・契約無し（offline）のローカルは個人でよい
     loadingState.local = true;

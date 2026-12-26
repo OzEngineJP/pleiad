@@ -41,6 +41,27 @@ class RemoteDeviceStoreTest {
         assertEquals("user-1", store.host(hostId, "plus")?.uid)
     }
 
+    @Test fun recordsAndOwnCredentialsComeFromOneReadOfTheSecrets() {
+        var opened = 0
+        val store = FileDeviceStore(temp.newFolder(), object : SecretCipher {
+            override val encrypted = false
+            override fun seal(plain: ByteArray) = plain
+            override fun open(sealed: ByteArray) = sealed.also { opened++ }
+        })
+        store.saveHost(creds("own", "https://relay.example", "own-secret"))
+        store.saveHost(creds("plus", "https://plus-relay.example", "plus-secret"))
+        opened = 0
+        val (records, own) = store.hostsWithCredentials("own")
+        assertEquals(1, opened)
+        assertEquals(setOf("own", "plus"), records.map { it.via }.toSet())
+        assertEquals(listOf("own-secret"), own.map { it.token })
+        assertEquals("https://relay.example", own.single().relayUrl)
+        store.saveHost(creds("own", "https://relay.example", "second").copy(hostId = "b".repeat(26)))
+        opened = 0
+        assertEquals(setOf("own-secret", "second"), store.hostsWithCredentials("own").second.map { it.token }.toSet())
+        assertEquals(1, opened)
+    }
+
     @Test fun relayChangeUpdatesOnlyPlusRecordAndKeepsPairingCredentials() {
         val store = FileDeviceStore(temp.newFolder())
         store.saveHost(creds("own", "https://own-relay.example", "own-secret"))

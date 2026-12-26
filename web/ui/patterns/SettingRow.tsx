@@ -52,8 +52,8 @@ export type SettingRowProps = {
 const INTERACTIVE = 'button, a, input, select, textarea, label';
 
 // 英字で終わるスコープ名・行の名前（この PC・CLAUDE.md など）の直後に日本語の助詞が続くときだけ空白を入れる。
-function formatJaSpacing(text: string): string {
-  return text.replace(/([!-~])(の|から|で|を)/g, '$1 $2');
+export function formatJaSpacing(text: string): string {
+  return text.replace(/([!-~])(の|から|で|を|に|が)/g, '$1 $2');
 }
 
 export function formatSettingSourceNote(source: SettingSource): string {

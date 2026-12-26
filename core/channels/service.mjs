@@ -14,6 +14,7 @@
 //     stopThread(args, author)    … [止める]（待つ。投げたら stopThread も投げる）。走っているターンを止めるのは S4（dispatch.stopThread）
 //     botPost({ channelId, threadId, botId, sessionId }) → { postId } | undefined
 //                                 … bot の post の前（同期）。postId があればその投稿（ターンの投稿）の本文に入れ、null なら新しい投稿。undefined なら下の既定（S4 の dispatch.claimPost）
+//     requireThreadHost(workspaceId, channel) … 新しいスレッドを書く前（待つ）。このホストで始めてはいけなければ投げる（個人は null）
 //   now      … テストで時計を差し替える
 //   listBots … async () => Bot[]。@ の解析（mentions.mjs）が名前を突き合わせるのに使う。無ければ bot の @ は解かない（'you' だけ）
 //   ownerUid … () => string|null。ホストのオーナーの Plus の uid（Plus でなければ null）。人の投稿の author.uid と、作ったチャンネルの createdBy に入れる（第 2 段 A3）
@@ -87,7 +88,7 @@ import { Notice } from '../call/contract.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
-import { inWorkspace } from '../../web/workspace-key.mjs';
+import { inWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
 // Rows are chronological. Cursors are exclusive, around includes the target.
 function postWindow(rows, max, { before, after, around }) {
@@ -322,7 +323,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
   const botsOf = async (channel, actorWorkspaceId) => {
     const all = await bots();
     if (channel.home) return actorWorkspaceId === undefined ? all : all.filter((b) => inWorkspace(b, actorWorkspaceId));
-    return all.filter((b) => inWorkspace(b, channel.workspaceId ?? null));
+    return all.filter((b) => inWorkspace(b, channel.workspaceId));
   };
 
   /**
@@ -667,7 +668,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     /** チャンネルの持ち主のワークスペース（個人は null。無いチャンネルは undefined）。関所が「ほかのワークスペースのチャンネル」を断るのに使う */
     async workspaceOf(channelId) {
       const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
-      return channel ? channel.workspaceId ?? null : undefined;
+      return channel ? storedWorkspace(channel.workspaceId) : undefined;
     },
     async saveDraft(channelId, save) {
       const channel = await store.channel(channelId);
@@ -1033,7 +1034,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
-      return putChannel(bot.workspaceId ?? null, (channels) => {
+      return putChannel(storedWorkspace(bot.workspaceId), (channels) => {
         const existing = channels.find((c) => c.kind === 'dm' && c.botId === bot.id);
         if (existing) return existing.name === bot.name ? existing : { ...existing, name: bot.name };
         const t = now();
@@ -1058,7 +1059,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (memo !== undefined) { if (typeof memo !== 'string' || memo.length > LIMITS.memo) throw invalid(`memo is longer than ${LIMITS.memo} characters`); patch.memo = memo; }
       if (notify !== undefined) { if (typeof notify !== 'boolean') throw invalid('notify must be a boolean'); patch.notify = notify; }
       const folder = cwd === undefined ? channel.cwd : checkCwd(cwd);
-      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, channel.workspaceId ?? null); }
+      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, channel.workspaceId); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
       }
@@ -1166,6 +1167,8 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
         }
       }
 
+      // 新しいスレッドは、このホストで始めてよいワークスペースだけ（Pleiad の知らせは始めた人が居ないので見ない）
+      if ((threadId === null || opens) && author.kind !== 'system') await hooks.requireThreadHost?.(await service.workspaceOf(channelId), channel);
       const at = now();
       // 一時チャットで宛先に選んだ bot は、メンバーに足す（@ の候補・流れの頭の並びに出る）
       if (channel.home && to && !(channel.members ?? []).includes(to)) {
@@ -1223,6 +1226,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (!all.length || all[0].id !== threadId) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       const at = all.findIndex((p) => p.id === atPostId);
       if (at < 0) throw new ChannelError('POST_NOT_FOUND', { id: String(atPostId) });
+      await hooks.requireThreadHost?.(await service.workspaceOf(channelId), channel);
       const idMap = new Map();
       let root = null;
       for (const p of all.slice(0, at + 1)) {

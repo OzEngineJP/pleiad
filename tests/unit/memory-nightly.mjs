@@ -7,12 +7,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { NIGHTLY_MEMORY_TOKENS, NIGHTLY_INPUT_TOKENS, NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from '../../core/memory/nightly.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-nightly';
 export const title = '夜の整理は選んだ記憶だけを渡し、段の付け直しはコードが決めて 20 件まで・人の記憶と約束は触らず・全件で重複を調べる';
@@ -80,9 +81,10 @@ export default async function (t) {
     async function fixture(label, { call = null, prefs = { backend: 'fake', memoryAutoLearn: true }, bot = null } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-nightly-${label}-`));
       roots.push(dir);
-      const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+      const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
       await channels.start();
-      const memory = createMemoryService({ dataDir: dir, channels });
+      const places = await memoryPlaces([OWL, 'b_other']);
+      const memory = createMemoryService({ dataDir: dir, places, channels });
       await memory.start();
       const sessions = new Map();
       let serial = 0;
@@ -104,15 +106,42 @@ export default async function (t) {
           return { text: JSON.stringify(answer), usage: null, callId: `call-${prompts.length}` };
         },
       };
-      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false, ...bot } : null), ...(bot ? { list: async () => [{ id: OWL, ...bot }] } : {}) }, memory, host, clock, ...(bot ? {} : { readPrefs: () => host.store.getPrefs() }),
+      const openLearner = () => createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false, ...bot } : null), ...(bot ? { list: async () => [{ id: OWL, ...bot }] } : {}) }, memory, host, clock, ...(bot ? {} : { readPrefs: () => host.store.getPrefs() }),
         readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified, bot: { botId: OWL, kind: 'dm' } })),
         workspaceOf: (cwd) => cwd });
+      let learner = openLearner();
+      const restart = () => { learner.close(); learner = openLearner(); return learner; };
       stack.push(async () => { learner.close(); memory.stop(); await channels.close(); });
       const add = (text, extra = {}) => memory.store.add({ layer: OWL, text, by: LEARNER, ...extra }).then((r) => r.entry);
       const byId = async (id) => (await memory.list({})).find((x) => x.id === id);
       const sentOf = (prompt) => JSON.parse(line(prompt, 'Existing memories: ') ?? '[]');
-      return { dir, memory, learner, prompts, sortPrompts, say, add, byId, sentOf };
+      return { dir, places, restart, memory, learner, prompts, sortPrompts, say, add, byId, sentOf };
     }
+
+    // 2 件目を書こうとした所で落ち、読み終えた位置を保存できなかった回を再開する。
+    const texts = ['週報は金曜に送る', '日報は箇条書きにする'];
+    const crash = await fixture('restart', { call: () => ({ memories: texts.map(text => ({ action: 'add', layer: OWL, kind: 'pref', text, sourceIndexes: [0] })) }) });
+    crash.say('s_alpha', '今後、週報は金曜に送る。日報は箇条書きにする。');
+    const mirror = crash.places.of(null);
+    const write = mirror.write;
+    let count = 0;
+    mirror.write = build => write(view => {
+      const items = build(view);
+      if (items.some(item => item.kind === 'memory_log') && ++count === 2) throw new Error('interrupted');
+      return items;
+    });
+    const failure = await crash.learner.runNow().catch(e => e.message);
+    mirror.write = write;
+    const consistent = n => {
+      const rows = mirror.list('memory'), logs = mirror.list('memory_log');
+      return rows.length === n && logs.length === n && rows.every(({ id, data }) =>
+        logs.some(({ data: log }) => log.id === id && log.runId && log.after.text === data.text && log.text === data.text));
+    };
+    t.ok('整理が中断しても完了した記憶と履歴だけが残る', failure === 'interrupted' && consistent(1), JSON.stringify(failure));
+    const resumed = crash.restart();
+    const next = await resumed.runNow();
+    t.ok('再開時に未完の 1 件だけを足し、次回は読み直さない', next.changed === 1 && consistent(2)
+      && texts.every(text => mirror.list('memory').some(row => row.data.text === text)) && (await resumed.runNow()).read === 0);
 
     // ---- 1 回の流れ: 選んだ分だけ渡す・段を付け直す・人の記憶と約束は触らない・全件で重複を調べる
     const alpha = { kind: 'message', sessionId: 's_alpha', messageId: 'x1', quote: 'pnpm を使う', at: 5 };
@@ -169,7 +198,7 @@ export default async function (t) {
       [[l2, after.l2], [l3, after.l3]].every(([before, now]) => now.text === before.text && now.updatedAt === before.updatedAt && now.by.kind === 'bot' && now.by.botId === 'b_learner'));
     t.ok('新しい記憶は 1 件だけ書く（同じ文・忘れた記憶は全件の検査で断る。渡していなくても重複にならない）',
       run1.changed === 1 && await countOf('ZZNEWZZ') === 1 && await countOf('ZZARCHIVEDZZ') === 1 && await countOf('ZZFORGOTTENZZ') === 0, JSON.stringify({ changed: run1.changed }));
-    const logs = a.memory.store.recordsSince(0).filter((r) => /^nightly:\d{4}-\d{2}-\d{2}$/.test(r.migration ?? ''));
+    const logs = a.memory.store.recordsSince(0, OWL).filter((r) => /^nightly:\d{4}-\d{2}-\d{2}$/.test(r.migration ?? ''));
     t.ok('変更記録にその日の印（nightly:<日付>）・付け直した者（learner）・前後（place）・理由が残る',
       logs.length === 2 && logs.every((r) => r.by?.kind === 'bot' && r.by.botId === 'b_learner' && r.place?.to?.tier && r.reason)
       && logs.find((r) => r.id === l2.id).place.to.workspace === '/repo/alpha' && logs.find((r) => r.id === l3.id).place.from.tier === 'always', JSON.stringify(logs));
@@ -184,7 +213,7 @@ export default async function (t) {
     const run2 = await a.learner.runNow();
     t.ok('2 回目は l3 だけ付け直す（人が選んだ l1・人が書いた行・今と同じ段は付け直さない）', run2.retiered === 1 && (await a.byId(l3.id)).tier === 'archive', JSON.stringify(run2));
     t.ok('人が選んだ段は、その後の夜の整理が戻さない（変更記録にも learner の付け直しは残らない）',
-      (await a.byId(l1.id)).tier === 'workspace' && !a.memory.store.recordsSince(0).some((r) => r.id === l1.id && r.place && r.by?.botId === 'b_learner'));
+      (await a.byId(l1.id)).tier === 'workspace' && !a.memory.store.recordsSince(0, OWL).some((r) => r.id === l1.id && r.place && r.by?.botId === 'b_learner'));
     t.ok('同じ文は 2 回目も重複で断る（新しい記憶は増えない）', run2.changed === 0 && await countOf('ZZNEWZZ') === 1);
 
     // ---- 2 台で動く bot: 会話から覚えるのは会話のあるホスト、最後の見直しはメインのホストの 1 台だけ

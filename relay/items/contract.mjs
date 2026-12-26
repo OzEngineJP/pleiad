@@ -8,6 +8,9 @@
 // ── 口 ─────────────────────────────────────────────────────────
 //   POST /v1/items/read   { kinds?, epoch?, since?, limit? } → { epoch, seq, items: [Item], removed: [{ kind, id, rev }], more } か { reset: true }
 //   POST /v1/items/write  { items: [{ kind, id, base, data | null }] } → { seq, revs: [rev] } か { conflicts: [{ kind, id, rev }] }
+//   どちらの本文にも workspaceId?: string を付けられる。チームの物は、その組織の id を必ず書く。無ければ個人の物。
+//     資格で使えない組織・個人の区切りの id・形の違う id は FORBIDDEN。1 つの区切りだけの資格（クラウドホスト）でも省かず、違えば FORBIDDEN。
+//     チームの物を受け取らない置き場は NO_TEAM。
 //   変化の合図は、一覧の行と同じ GET /v1/rows/events に載せる（中身は無い）。
 //   断り: { error: code }。code は ERRORS の鍵。
 //
@@ -23,7 +26,12 @@
 //
 // ── 誰が何をできるか ───────────────────────────────────────────────
 // 個人: 資格の合った持ち主のホストと端末が、全部を読み書きできる。
-// チーム: canReadItem が真の物だけを返す。絞るのは置き場で、受け取った側では絞らない。
+// チーム: canReadItem が真の物だけを返し、canWriteItems が真の write だけを書く。絞るのは置き場で、受け取った側では絞らない。
+//   人が直接書けるのは、今ホストの操作でできることだけ。種類ごとの決まりは canWriteItems にある。
+//   全部を読み書きするのは、isTeamHost が真のホスト（持ち主が owner・admin の共有ホスト）だけ。ほかのホストは、共有していても、PC でもクラウドでも、
+//   その持ち主本人として読み書きする（ホストの持ち主は、そのホストにある写しを読める）。役割は要求のたびに引くので、下がれば次の読み書きから狭くなる。
+//   加えて、共有しているホストは、そのホストの印（hostMarkOf）が付いた物を読み書きできる。元からそのホストが手元に持っていた物なので、新しく見える物は増えない。
+//   共有を外すか、持ち主がメンバーでなくなると、印が自分の物でも読めない。
 // 中身と名前を、ログ・例外の文・要求の path・監査の記録に入れない（見出しは id が名前なので、id も入れない）。
 
 export const LIMITS = Object.freeze({
@@ -66,7 +74,9 @@ export class ItemError extends Error {
  */
 /**
  * 読み書きする人。要求の資格から決める。
- * @typedef {{ uid: string, role?: string|null, host?: boolean }} Viewer role: チームでの役割。host: チームの共有ホストの資格か
+ * チームでは viewerOf で作る。
+ * @typedef {{ uid: string, role?: string|null, host?: boolean, hostId?: string }} Viewer uid・role: 読み書きする人（ホストの資格なら、その持ち主）と、チームでの今の役割。
+ *   host: ホストの資格で、isTeamHost が真か。hostId: 組織に共有しているホストの資格の時だけ、その id（物に付く印と同じ形の id）
  */
 /**
  * @typedef {object} Item
@@ -82,14 +92,19 @@ export class ItemError extends Error {
  * 置き場。引数は parse* を通した物。
  * rev は max(前の番号 + 1, 今の時刻のミリ秒) で付ける（バックアップから戻しても、失われた書き込みと同じ番号を使わない）。
  * 消えた物の印（kind・id・rev だけ）はずっと残す。だから「古すぎて答えられない」は無く、長く切れていたホストの書き込みで、消した物が戻らない。
- * epoch は、バックアップから戻した時に必ず変える。チームでは、その人が読めるチャンネルの集まりが変わった時も変える
+ * epoch は、バックアップから戻した時に必ず変える。チームでは、その人が読めるチャンネルの集まりか、viewer の role・host・hostId が変わった時も変える
  * （読めるようになった物は rev が変わらず、読めなくなった物は印を送れないため）。
  * @typedef {object} Place
  * @property {(scope: Scope, viewer: Viewer, query: { kinds: string[]|null, epoch: string|null, since: number, limit: number }) => Promise<{ epoch: string, seq: number, items: Item[], removed: Mark[], more: boolean } | { reset: true }>} read
  *   since より後に変わった物と消えた物を、rev の順に、合わせて limit 件まで。seq は次の since（続きがあれば最後に返した rev、無ければ今の番号）。
- *   読む間に変わった物は、後ろの rev で届く。epoch が違うか、since が今の番号より進んでいれば reset
+ *   読む間に変わった物は、後ろの rev で届く。epoch が違うか、since が今の番号より進んでいれば reset。
+ *   チームでは、消えた物も、消える前に読めた人とホストにだけ返す（id と、消えたことが漏れるため）。中身を捨てた後も決められるように、
+ *   置き場は最後の印（hostMarkOf）とルーティンの投稿先を、bot と一緒に消えた物も含めて残し、canReadItem の hostId に渡す。
+ *   印か投稿先が替わって読めなくなった物も、前に読めたホストと人には removed で返す
  * @property {(scope: Scope, viewer: Viewer, items: Write[]) => Promise<{ seq: number, revs: number[] } | { conflicts: Mark[] }>} write
  *   1 回の取引で全部を書くか、何も書かない。revs は items と同じ並び。conflicts の rev は今の番号（一度も無ければ 0）。
+ *   チームでは、同じ取引の中で次の順に見る: 今ある物か消えた物が canReadItem で偽なら FORBIDDEN（番号を返さない）→ 版の食い違いを conflicts で返す
+ *   → 中身が今と同じ物を除いた残りが、canWriteItems で偽なら FORBIDDEN。
  *   bot を消すと、その bot の子（childOfBot）も同じ取引で消える。無い bot の子は書けない（conflicts に、その bot が返る）
  * @property {(scope: Scope, viewer: Viewer, onChange: () => void) => Promise<() => void>} watch
  *   変わるたびに、書き込みが済んでから知らせる（まとめてよい）。返り値でやめる
@@ -117,7 +132,12 @@ export class ItemError extends Error {
  * @property {number} [archivedAt]
  */
 /** id は見出しの名前（同じ名前は 1 つになる）。改名は、消すのと足すのを 1 回で書く @typedef {{ icon: string, order: number }} HeadingData */
-/** bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object }} BotRun */
+/**
+ * bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす。
+ * accounts は、使うアカウントの番号 → 持ち主の目印（組織とメールから作った SHA-256 の 16 進）。番号はホストごとに違うので、別のホストは、
+ * 目印の同じ自分のアカウントへ読み替える。bot はチームの全員が読めるので、メールや組織の名前そのものは断る。
+ * @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object, accounts?: Record<string, string> }} BotRun
+ */
 /**
  * @typedef {object} BotData
  * @property {string} name
@@ -144,9 +164,9 @@ export class ItemError extends Error {
  * @property {{ path: string, access: 'ro'|'rw' }[]} folders
  */
 /** 記憶 1 件。今の markdown の 1 行と同じ中身（core/memory/store.mjs の entry。hadMeta は無し）と、覚えたホストの印 h @typedef {{ botId: string, text: string, at: number, updatedAt: number, h?: string }} MemoryData */
-/** 記憶の変更履歴。足すだけ。記憶の変更と必ず同じ write に入れる。bot の会話が「どこまで渡したか」は、この物の rev で比べる @typedef {{ botId: string, op: string, id: string, at: number }} MemoryLogData */
-/** 記憶を使った最後の時刻。id は記憶の id。同じ日の 2 回目からは書かない @typedef {{ botId: string, at: number }} MemoryUseData */
-/** bot 全体の ToDo（core/todos.mjs の項目） @typedef {{ botId: string, title: string, text: string, status: 'todo'|'doing'|'done', order: number, after: string[], links: object[] }} TodoData */
+/** 記憶の変更履歴。id は記憶の id、h はその記憶の印。足すだけ。記憶の変更と必ず同じ write に入れる。bot の会話が「どこまで渡したか」は、この物の rev で比べる @typedef {{ botId: string, op: string, id: string, at: number, h?: string }} MemoryLogData */
+/** 記憶を使った最後の時刻。id は記憶の id。h はその記憶の印。同じ日の 2 回目からは書かない @typedef {{ botId: string, at: number, h?: string }} MemoryUseData */
+/** bot 全体の ToDo（core/todos.mjs の項目）と、作ったホストの印 h @typedef {{ botId: string, title: string, text: string, status: 'todo'|'doing'|'done', order: number, after: string[], links: object[], h?: string }} TodoData */
 /** ルーティンの定義。最後に動いた時刻と、次に動く時刻の元はホストに置く @typedef {{ name: string, botId: string, channelId: string, hostId: string, prompt: string, trigger: object, mode: string, approvalTimeoutMin: number, notify: string, paused: boolean, createdBy: object, createdAt: number }} RoutineData */
 /** 移行中・移行済みの印。id は 'closed' だけ。to は移り先（移している間は null） @typedef {{ at: number, by: string, to: string|null }} ClosedData */
 
@@ -160,12 +180,13 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = v => Number.isSafeInteger(v) && v >= 0;
 const isString = v => typeof v === 'string';
 const isBool = v => typeof v === 'boolean';
-const isId = v => isString(v) && v.length > 0 && v.length <= LIMITS.id && !v.includes('\0') && v.isWellFormed();
+const isId = v => isString(v) && v.length > 0 && v.length <= LIMITS.id && !v.includes('\0') && !/\p{Surrogate}/u.test(v);
 const isIds = v => Array.isArray(v) && v.every(isId);
 const optional = check => v => v === undefined || check(v);
 const nullable = check => v => v === null || check(v);
 const oneOf = (...values) => v => values.includes(v);
-const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing);
+const isAccounts = v => isObject(v) && Object.entries(v).every(([id, owner]) => isId(id) && isString(owner) && /^[0-9a-f]{64}$/.test(owner));
+const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing) && optional(isAccounts)(v.accounts);
 const isPerson = v => isObject(v) && isId(v.uid) && nullable(isId)(v.addedBy) && isTime(v.addedAt) && optional(oneOf('all', 'mentions', 'off'))(v.notify);
 const isPeople = v => Array.isArray(v) && v.every(isPerson) && new Set(v.map(p => p.uid)).size === v.length;
 const isFolder = v => isObject(v) && isString(v.path) && v.path.length > 0 && oneOf('ro', 'rw')(v.access);
@@ -183,9 +204,9 @@ const KINDS = {
   },
   bot_host: { botId: isId, hostId: isId, own: isBool, run: nullable(isRun), account: isString, endpoint: isString, folders: v => Array.isArray(v) && v.every(isFolder) },
   memory: { botId: isId, text: v => isString(v) && v.length > 0, at: isTime, updatedAt: isTime, h: optional(isId) },
-  memory_log: { botId: isId, op: v => isString(v) && v.length > 0, id: isId, at: isTime },
-  memory_use: { botId: isId, at: isTime },
-  todo: { botId: isId, title: isString, text: isString, status: oneOf('todo', 'doing', 'done'), order: Number.isFinite, after: isIds, links: v => Array.isArray(v) && v.every(isObject) },
+  memory_log: { botId: isId, op: v => isString(v) && v.length > 0, id: isId, at: isTime, h: optional(isId) },
+  memory_use: { botId: isId, at: isTime, h: optional(isId) },
+  todo: { botId: isId, title: isString, text: isString, status: oneOf('todo', 'doing', 'done'), order: Number.isFinite, after: isIds, links: v => Array.isArray(v) && v.every(isObject), h: optional(isId) },
   routine: {
     name: v => isString(v) && v.length > 0, botId: isId, channelId: isId, hostId: isId, prompt: isString, trigger: isObject, mode: isString,
     approvalTimeoutMin: Number.isFinite, notify: isString, paused: isBool, createdBy: isObject, createdAt: isTime,
@@ -195,6 +216,10 @@ const KINDS = {
 
 /** bot と一緒に消える種類。どれも botId を持つ。ルーティン・DM・チャンネルの members は、消す側が同じ write で書く */
 export const childOfBot = kind => ['bot_host', 'memory', 'memory_log', 'memory_use', 'todo'].includes(kind);
+
+const MARK_FIELDS = { bot_host: 'hostId', routine: 'hostId', memory: 'h', memory_log: 'h', memory_use: 'h', todo: 'h' };
+/** ホストの印。その物がどのホストの物か。印の無い物と、印を持たない種類は undefined */
+export const hostMarkOf = ({ kind, data }) => data?.[MARK_FIELDS[kind]];
 
 /** 中身の大きさ（上限の数え方。UTF-8 の JSON） */
 export const itemBytes = json => new TextEncoder().encode(json).length;
@@ -243,6 +268,28 @@ export function parseRead(body) {
 
 // ── チームで見える範囲 ───────────────────────────────────────────────
 
+/** 組織の bot を管理する人か */
+const manages = viewer => ['owner', 'admin'].includes(viewer.role);
+/** 組織で働く人か（ゲストと、組織に居ない人は違う） */
+const works = viewer => manages(viewer) || viewer.role === 'member';
+
+/**
+ * チームの物を全部読み書きできるホストか（Viewer.host）。偽なら、その持ち主本人として読み書きする。
+ * クラウドにも持ち主の個人がいて、普通のメンバーも共有できるので、PC と区別しない。
+ * @param {{ shared: boolean, role?: string|null }} host shared: その組織に共有しているか。role: 持ち主の今の役割
+ */
+export const isTeamHost = ({ shared, role }) => shared && manages({ role });
+
+/**
+ * チームの要求の Viewer。書く時は、同じ取引の中で引き直した値から作る。
+ * @param {{ uid: string, role: string|null, hostId?: string, shared?: boolean }} who uid・role: 人か、ホストの持ち主。hostId・shared: ホストの資格の時だけ
+ * @returns {Viewer}
+ */
+export const viewerOf = ({ uid, role, hostId, shared = false }) => ({
+  uid, role, host: isTeamHost({ shared, role }), ...(shared && hostId && works({ role }) ? { hostId } : {}),
+});
+const isMine = (viewer, mark) => viewer.hostId !== undefined && mark === viewer.hostId;
+
 /** そのチャンネルを読める人か。人の並びだけで決める（役割では広げない。人どうしの DM は当事者の 2 人だけになる） */
 export const canReadChannel = (viewer, channel) => channel.people.some(p => p.uid === viewer.uid);
 
@@ -250,17 +297,95 @@ export const canReadChannel = (viewer, channel) => channel.people.some(p => p.ui
  * チームの物を、その人に返してよいか。個人の物には使わない（区切りだけで決まる）。
  * チャンネルに付く物は、そのチャンネルが読める人だけ。bot・見出し・移行の印は全員。
  * 記憶・記憶の履歴・bot 全体の ToDo・bot のホストごとの設定（フォルダーのパス）は、組織の owner と admin だけ。
- * 共有ホストは bot を動かすので全部を読み、つないできた人への絞りは今までどおりホストがする。
+ * 共有しているホストは、自分の印が付いた物も読める。viewer.host のホストは全部を読み、つないできた人への絞りは今までどおりホストがする。
  * @param {Viewer} viewer
- * @param {{ kind: string, id: string, data: object }} item
+ * @param {{ kind: string, data: object|null, hostId?: string }} item 消えた物は、残しておいた印を hostId に渡す（data は、ルーティンなら { channelId }、ほかは null）
  * @param {(channelId: string) => ChannelData|undefined} channelOf
  */
-export function canReadItem(viewer, { kind, data }, channelOf) {
-  if (viewer.host) return true;
+export function canReadItem(viewer, { kind, data, hostId = hostMarkOf({ kind, data }) }, channelOf) {
+  if (viewer.host || isMine(viewer, hostId)) return true;
   if (kind === 'channel') return canReadChannel(viewer, data);
   if (kind === 'routine') {
     const channel = channelOf(data.channelId);
     return Boolean(channel) && canReadChannel(viewer, channel);
   }
-  return !childOfBot(kind) || ['owner', 'admin'].includes(viewer.role);
+  return !childOfBot(kind) || manages(viewer);
+}
+
+// ── チームで書ける範囲 ───────────────────────────────────────────────
+
+/** 欄の並び順を問わない比べ方（保存先が並びを変えることがある） */
+function equal(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
+const joins = (viewer, person, isMember) => isMember(person.uid) && person.addedBy === viewer.uid && person.notify === undefined;
+
+function canCreateChannel(viewer, data, isMember, createsBot) {
+  if (!canReadChannel(viewer, data) || !data.people.every(p => joins(viewer, p, isMember))) return false;
+  if (data.kind === 'direct') return data.createdBy === undefined || data.createdBy === viewer.uid;
+  return data.createdBy === viewer.uid && (data.kind === 'channel' || (data.people.length === 1 && createsBot(data.botId)));
+}
+
+function canChangeChannel(viewer, before, data, isMember) {
+  // 変える前の並びで見る。書く中身の並びに自分を足しても、書けるようにはならない
+  if (!canReadChannel(viewer, before) || before.kind === 'direct') return false;
+  const removes = manages(viewer) || before.createdBy === viewer.uid;
+  if (data === null) return before.kind === 'channel' && before.archivedAt !== undefined && removes;
+  if (!['kind', 'botId', 'createdBy', 'createdAt'].every(field => before[field] === data[field])) return false;
+  if (before.kind === 'dm') return equal(before.people, data.people);
+  const next = new Map(data.people.map(p => [p.uid, p]));
+  return before.people.every(p => (next.has(p.uid) ? equal(p, next.get(p.uid)) : removes || p.uid === viewer.uid))
+    && data.people.every(p => before.people.some(old => old.uid === p.uid) || joins(viewer, p, isMember));
+}
+
+/** 自分のホストの物として書けるか。足す物の印と、前からある（消した物を戻す時も含む）物の印が、どれも自分であること */
+function canWriteMarked(viewer, { kind, id, base, data }, { writes, dataOf, markOf }) {
+  const mine = mark => isMine(viewer, mark);
+  const before = dataOf(kind, id);
+  if (viewer.hostId === undefined || !Object.hasOwn(MARK_FIELDS, kind) || (!data && !before)) return false;
+  if ((data && !mine(hostMarkOf({ kind, data }))) || ((before || base !== 0) && !mine(markOf(kind, id)))) return false;
+  if (kind === 'routine') return [before, data].every(at => !at || canReadItem(viewer, { kind, data: { channelId: at.channelId } }, channelId => dataOf('channel', channelId)));
+  // 履歴と使った時刻は、自分の印の記憶の分だけ（記憶は、同じ write で足す物でもよい）
+  const isMyMemory = memory => mine(markOf('memory', memory)) || writes.some(w => w.kind === 'memory' && w.id === memory && w.base === 0 && mine(hostMarkOf(w)));
+  if (kind === 'memory_log') return base === 0 && isMyMemory(data.id);
+  return kind !== 'memory_use' || isMyMemory(id);
+}
+
+/**
+ * チームの 1 回の write を、その人が書いてよいか。1 件でも書けなければ偽で、何も書かない。個人の物には使わない。
+ * - チャンネル: 作るのはメンバー（作った人は自分。入れるのは組織に居る人だけ）。直すのは、変える前の並びに居る人。
+ *   人を外す・アーカイブした物を消すのは、並びに居る人のうち、作った人と owner・admin。自分が抜けるのは誰でもできる。
+ *   いま居る人の欄・作った人・種類は書き換えられない
+ * - 人どうしの DM: 作るのは当事者。作った後は変えられない
+ * - bot の DM: bot と同じ write で、自分だけのものとして作る。人は足せない
+ * - bot: 作るのはメンバー（使用量による選び方と、心拍の投稿先は入れられない）。直す・消すのは owner と admin
+ * - 記憶・使った時刻・bot 全体の ToDo・bot のホストごとの設定: owner と admin。記憶の履歴は足すだけ
+ * - 自分のホストの印が付いた物（canWriteMarked）: 共有しているホスト。ほかのホストの印は付けられず、印は替えられない
+ * - 見出し: 共有しているホスト。全員で 1 つの組なので、印を付けずに、どれでも直せる
+ * - 移行の印: viewer.host のホストだけ
+ * viewer.host のホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
+ * @param {Viewer} viewer
+ * @param {Write[]} writes 中身が今と変わる物だけ
+ * @param {(kind: string, id: string) => object|undefined} dataOf 書く前の中身。無い物と消した物は undefined
+ * @param {(uid: string) => boolean} isMember その組織に今居る人か
+ * @param {(kind: string, id: string) => string|undefined} markOf 書く前の印（hostMarkOf）。消した物は、残しておいた最後の印
+ */
+export function canWriteItems(viewer, writes, dataOf, isMember, markOf) {
+  if (viewer.host) return true;
+  if (!works(viewer)) return false;
+  const createsBot = id => !dataOf('bot', id) && writes.some(w => w.kind === 'bot' && w.id === id && w.data !== null);
+  return writes.every((write) => {
+    const { kind, id, base, data } = write;
+    const before = dataOf(kind, id);
+    if (kind === 'heading') return viewer.hostId !== undefined;
+    if (canWriteMarked(viewer, write, { writes, dataOf, markOf })) return true;
+    // 消した物を同じ id で戻すのは、作るのとは違う（今の操作に無い）
+    if (!before && (base !== 0 || data === null)) return false;
+    if (kind === 'channel') return before ? canChangeChannel(viewer, before, data, isMember) : canCreateChannel(viewer, data, isMember, createsBot);
+    if (kind === 'bot') return manages(viewer) || (!before && data.run.routing === undefined && !data.pulse.channelId);
+    return childOfBot(kind) && manages(viewer) && (kind !== 'memory_log' || !before);
+  });
 }

@@ -278,11 +278,15 @@ export default async function (t) {
     const s2 = session.snapshot();
     t.ok('読めなかった（403 account_disabled）ときは accountReadAt が進まない', s2.account?.status === 'disabled' && s2.accountReadAt === read1,
       `${s2.account?.status} ${s2.accountReadAt}`);
-    reply = { status: 200, body: { uid: 'user-1', email: 'user@example.com', status: 'plus' } };
+    reply = { status: 200, body: { uid: 'user-1', email: 'user@example.com', status: 'plus',
+      personalAccess: { mode: 'read_only', reason: 'ended', endedAt: '2026-12-01', readOnlyUntil: '2026-12-31', unexpected: true } } };
     await clock.advance(30_000);
     await session.status({ refresh: true });
     await tick(20);
     const s3 = session.snapshot();
+    const access = s3.account?.personalAccess;
+    t.ok('個人の契約終了日と読み取り期限を画面に渡す', access?.mode === 'read_only' && access.reason === 'ended'
+      && access.endedAt === '2026-12-01' && access.readOnlyUntil === '2026-12-31' && !('unexpected' in access));
     t.ok('読み直して plus と分かると accountReadAt が進む', s3.account?.status === 'plus' && s3.accountReadAt > read1,
       `${s3.account?.status} ${s3.accountReadAt}`);
     await plus.close();

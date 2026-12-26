@@ -9,7 +9,7 @@
 //   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
 //   <data>/bots.host.json             組み込みの bot と、bot のこのホストだけの物（顔の画像・消している途中の印）
-//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
+//   <data>/memory/index.sqlite        記憶の索引（作り直せる。記憶と変更履歴の正本は中継側の置き場）
 //   <data>/routines.host.json         ルーティンの最後の実行と、予定の数え始め
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
@@ -137,7 +137,8 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印。残っていても読まない
  *   botId: string, kind: 'thread'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
- *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
+ *   memRev: number,                                       // 末尾の差分をどこまで渡したか（bot の記憶の変更履歴の番号）
+ *   memPlace?: string,                                    // memRev を数えたつなぎ先（core/place/index.mjs の key。無ければこの PC）。替わったら核の写しから渡し直す
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
  *   todoVersions?: Record<string,string>,                 // 会話の ToDo を項目ごとに最後に渡した版（差分だけ渡す。圧縮・巻き戻しで空に）
  *   botTodoVersions?: Record<string,string>,              // bot の ToDo（全スレッド共通）を最後に渡した版（同上）
@@ -157,11 +158,13 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   by: Author,                                           // 今の本文を書いた者
  *   tier?: 'always'|'workspace'|'archive',                // 段（core/memory/store.mjs。無いものは未振り分けで、従来どおり渡る）。markdown のキーは tier
  *   workspace?: string,                                   // 作業場所（git の本体。スラッシュ形・末尾なし・500 字まで）。markdown のキーは ws
+ *   hostId?: string,                                      // 覚えたホストの hostId（markdown のキーは h。無いものはこのホストと同じに扱う）
  *   origBy?: Author }} MemoryEntry */                    // 書き手が替わる直し（人の行を AI が直すなど）のとき、元の書き手（最初の者）
 
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
  *   hostId: string,                                       // 動かすホスト。armedAt・last はこのホストにだけある
+ *   movedAt?: number,                                     // 最後に hostId を替えた時刻。これより前の予定は数えない
  *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
  *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。web/channels/routine-schedule.mjs の zoneOf）
  *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く

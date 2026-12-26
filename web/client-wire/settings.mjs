@@ -41,12 +41,14 @@ export function wireSettings() {
   app.interrupt.bindResumeInput();
 
   app.clientSettings = createClientSettings({
+    hostConnections: app.hostConnections,
     state: app.state, agentConnections: app.agentConnections, applyLocale: app.applyLocale, panels: app.panels, chatSuggestion: app.chatSuggestion, voiceUi: app.voiceUi, compatEndpoints: app.compatEndpoints,
     claudeAccounts: app.claudeAccounts, connectorsLoginEvent: app.connectorsLoginEvent, runtime: app.runtime, completionNotifications: app.completionNotifications, sessionTodo: app.sessionTodo, paintSideFoot: app.paintSideFoot,
     renderAuth: app.renderAuth, usageSource: app.usageSource, usageLogin: app.usageLogin, setupComposerUsage: app.setupComposerUsage, frame: app.frame, $: app.$, requestHost: app.requestHost, authCancelling: app.authCancelling, agentRows: app.agentRows, loadConfirmedEndpoints: app.loadConfirmedEndpoints,
     get confirmedEndpoints() { return app.agentAuthentication.confirmedEndpoints; },
     get noAgent() { return app.noAgent; }, set noAgent(value) { app.noAgent = value; }, settingsOperations: app.settingsOperations,
     submitAuthCode: app.submitAuthCode, sessionStore: app.sessionStore, side: app.side,
+    unsentCount: () => Array.from(app.outboxes?.values() ?? []).reduce((sum, items) => sum + items.length, 0),
     get creatingSession() { return app.creatingSession; }, startNew: app.startNew, hasFailedOutbox: app.hasFailedOutbox, usableNow: app.usableNow,
     refreshAuth: app.refreshAuth, syncRunState: app.syncRunState, transport: app.transport, savedTheme: app.savedTheme, applyTheme: app.applyTheme, botEnablement: app.botEnablement, channelsUi: app.channelsUi,
     authLogin: app.authLogin,

@@ -285,10 +285,6 @@
 .cs-new-line .cs-new-input:focus-visible{outline:none}   /* 輪は欄の行（.cs-new-line）に付ける。検索欄の .qbox と同じ */
 .cs-new-line:has(.cs-new-input:focus-visible){outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .cs-new-err{padding:0 10px 2px;font-size:var(--fs-xs);color:var(--ink-strong)}
-/* 名前の欄の右の「この PC ▾」（U-4-3。ホストが 2 つ以上のときだけ） */
-.cs-new-line .cs-new-host{flex:none;width:auto;height:24px;padding:0 6px;border:0;border-radius:var(--r-s);background:none;font:inherit;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;cursor:pointer}
-.cs-new-line .cs-new-host::after{content:"▾";margin-left:4px;font-size:10px;opacity:.8}
-.cs-new-line .cs-new-host:hover{background:var(--surface-2);color:var(--ink)}
 
 /* Chats の一覧: あなた待ちの bot の会話の印（bot のアイコンと #チャンネル）と、検索の結果の出どころ */
 .row-ch{display:inline-flex;align-items:center;gap:4px;min-width:0;white-space:nowrap}

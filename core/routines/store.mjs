@@ -71,6 +71,7 @@ export function normalizeRoutine(raw, now = Date.now()) {
     paused: raw.paused === true,
     createdBy: isAuthor(raw.createdBy) ? raw.createdBy : { kind: 'human' },
     createdAt,
+    ...(Number.isFinite(raw.movedAt) ? { movedAt: raw.movedAt } : {}),
     ...(Number.isFinite(raw.armedAt) ? { armedAt: raw.armedAt } : {}),
     ...(last ? { last } : {}),
   };
@@ -106,17 +107,18 @@ export async function readOldRoutines(dataDir) {
   return routines;
 }
 
-const PLACE_FIELDS = ['name', 'botId', 'channelId', 'hostId', 'prompt', 'trigger', 'mode', 'approvalTimeoutMin', 'notify', 'paused', 'createdBy', 'createdAt'];
+const PLACE_FIELDS = ['name', 'botId', 'channelId', 'hostId', 'prompt', 'trigger', 'mode', 'approvalTimeoutMin', 'notify', 'paused', 'createdBy', 'createdAt', 'movedAt'];
 /** 正本に置く欄だけ @returns {import('../../relay/items/contract.mjs').RoutineData} */
-export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.map((key) => [key, routine[key]]));
+export const placeRoutine = (routine) => Object.fromEntries(PLACE_FIELDS.filter((key) => routine[key] !== undefined).map((key) => [key, routine[key]]));
 /** 予定の数え始めを決める中身。変わったら、変える前の予定で「取りこぼし」を数えないよう、数え直す */
 const scheduleOf = (routine) => JSON.stringify([routine.trigger, routine.paused]);
 
 /**
  * @param {{ dataDir: string, hostId: string,
+ *   isThisHost?: (id: string) => boolean,   // 画面やほかのホストが、このホストを指して使う id か（リモートを有効にした直後は hostId と違う）
  *   places: { of: (workspaceId: string|null) => object, all: (kind: string) => { workspaceId: string|null, id: string, rev: number, data: object }[] } }} o
  */
-export function createRoutineStore({ dataDir, places, hostId: ownId }) {
+export function createRoutineStore({ dataDir, places, hostId: ownId, isThisHost = (id) => id === ownId }) {
   const file = path.join(dataDir, 'routines.host.json');
   // このホストの id。変わった時は、正本の行を付け替える（rehost）までは前の id のまま動く（core/bots/store.mjs と同じ）
   let hostId = ownId;
@@ -148,7 +150,7 @@ export function createRoutineStore({ dataDir, places, hostId: ownId }) {
   const find = (id) => items().find((item) => item.id === id);
   const get = (id) => { const item = find(id); return item ? view(item) : null; };
   const missing = (id) => new RoutineStoreError('ROUTINE_NOT_FOUND', `no such routine: ${id}`, { id });
-  const isOwn = (routine) => routine.hostId === hostId;
+  const isOwn = (routine) => routine.hostId === hostId || isThisHost(routine.hostId);
 
   /** このホストに残す欄を変える。fn(今の欄) が null を返したら書かない */
   const setLocal = (id, fn) => serial(async () => {

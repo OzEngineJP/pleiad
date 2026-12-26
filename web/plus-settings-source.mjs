@@ -6,6 +6,7 @@ import { desktopProfileActions } from './plus-profile.mjs';
 
 /** Plus account and sync state shared by the settings page and app-level approval. */
 export function createPlusSettings({ request, getPrefs = () => ({}),
+  confirmLogout = () => undefined,
   refreshBilling = reconcile => request('plusBillingRefresh', { reconcile }),
 }) {
   const listeners = new Set();
@@ -129,12 +130,17 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
 
   async function send(command) {
     if (busy) return;
+    if (command === 'plusLogout') {
+      const confirmation = confirmLogout();
+      if (confirmation && !(await confirmation)) return;
+    }
     busy = true; message = '';
     if (command === 'plusHostRebind') confirming = false;
     paint();
     try {
       const next = await request(command);
       if (next && typeof next === 'object' && 'signedIn' in next) status = next;
+      return next;
     } catch (e) {
       // plusHostRebind は B4 が作る。B4 が入る前の「知らないコマンド」は何も出さない
       if (command !== 'plusHostRebind') message = e.message;

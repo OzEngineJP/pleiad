@@ -69,12 +69,12 @@ export function browserWorkspaceKey(scope) {
   return isPersonalKind(scope.workspaceKind) ? null : scope.tenantId;
 }
 
-// 状態のグループ（statuses.*）と一覧の行（rows.*）は、画面の操作のうち「どのワークスペースの物か」を呼び出しごとに決める。
+// 状態のグループ（statuses.*）・一覧の行（rows.*）・保存先のデータ（items.*）は、画面の操作のうち「どのワークスペースの物か」を呼び出しごとに決める。
 // ブラウザー版の接続はその窓のワークスペースで決まる（scope）。scope の無い接続（PC 同士・中継越しの端末）は、
 // すでに全ワークスペースを触れる持ち主の接続なので、送り側が workspaceId（null = 個人・文字列 = 組織）をはっきり渡し、受け側はそれに従う。
 // 受け側が今選んでいるワークスペースに、別の PC の操作が混ざらないようにするため。
-export const CLAIMED_WORKSPACE_OPS = new Set(['statuses.list', 'statuses.renames', 'statuses.setIcon', 'statuses.create', 'statuses.rename',
-  'rows.list', 'rows.changes', 'rows.read', 'rows.watch']);
+export const CLAIMED_WORKSPACE_OPS = new Set(['statuses.list', 'statuses.setIcon', 'statuses.create', 'statuses.rename',
+  'rows.list', 'rows.changes', 'rows.read', 'rows.watch', 'items.read', 'items.write']);
 export const WORKSPACE_MISMATCH = 'WORKSPACE_MISMATCH';
 
 /** 引数の workspaceId（無ければ undefined）。null は個人。型の違う値は resolveStatusWorkspace が断る */

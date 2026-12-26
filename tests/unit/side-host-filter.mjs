@@ -841,55 +841,19 @@ export default async function (t) {
     await new Promise((r) => setTimeout(r, 20));
     const anchor = new N('div'); anchor.id = 'newChannel';
     await secCh.startCreate(anchor, () => {});
-    const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
-    t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
+    const createLine = find(secCh, (n) => n.classList.contains('cs-new-line'));
+    t.ok('ホストが 2 つあっても、チャンネルを作る欄は名前だけ（ホストを聞かない）', Boolean(createLine)
+      && !find(createLine, (n) => n.tagName === 'BUTTON') && !createLine.textContent.includes('Cloud box'), createLine?.textContent);
     chSide.dispose();
-    // 一覧の取得中にワークスペースが決まったら、完了後に状態を読み直す。
-    {
-      let state = { status: 'loading' }, notify;
-      const stop = watchCurrentWorkspace({ getState: () => state, subscribe(fn) { notify = fn; return () => {}; } });
-      const calls = [];
-      const pending = Promise.withResolvers();
-      let online = true;
-      const invokeOn = async (id, op, args, claim) => {
-        calls.push({ id, op, args, claim });
-        if (id === STUDIO && op === 'channels.list') {
-          if (!online) throw new Error('offline');
-          await pending.promise;
-        }
-        if (id === STUDIO && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
-        if (id === OWN && op === 'statuses.renames') return { renames: [{ from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' }] };
-        return {};
-      };
-      const sidebar = createChannelsSidebar({ ...sidebarHost, invokeOn }, () => ({ tab: 'channels', setDot() {} }));
-      const remote = () => calls.filter(c => c.id === STUDIO && c.op.startsWith('statuses.'));
-      try {
-        const loading = sidebar.load();
-        await new Promise(resolve => setImmediate(resolve));
-        t.ok('準備中は接続先にチャンネルだけを問い合わせ、状態の読み書きを待つ',
-          calls.some(c => c.id === STUDIO && c.op === 'channels.list') && !remote().length);
-        state = { status: 'ready', current: null };
-        notify();
-        pending.resolve();
-        await loading;
-        await new Promise(resolve => setImmediate(resolve));
-        t.ok('準備完了後に個人の状態と改名履歴を自動で読み直す',
-          remote().map(c => c.op).join() === 'statuses.list,statuses.renames'
-          && remote().every(c => c.claim?.workspaceId === null), JSON.stringify(remote()));
-        online = false;
-        await sidebar.loadFresh();
-        online = true;
-        await sidebar.loadFresh();
-        const repair = remote().find(c => c.op === 'statuses.rename');
-        t.ok('復帰したホストに個人の範囲を明示して旧名を修復する',
-          repair?.claim?.workspaceId === null && repair.args.repair && repair.args.from === '旧名' && repair.args.to === '新名',
-          JSON.stringify(remote()));
-      } finally {
-        pending.resolve();
-        sidebar.dispose();
-        stop();
-      }
-    }
+    const asked = [];
+    const local = createChannelsSidebar({ ...sidebarHost,
+      items: { current: () => null, localOnly: () => true, list: () => null, onChange: () => () => {} },
+      invokeBase: async op => { asked.push(OWN); return {}; },
+      invokeOn: async id => { asked.push(id); return {}; },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    await local.loadFresh();
+    t.ok('この PC の間は同じ人のもう 1 台には聞かない', asked.includes(OWN) && !asked.includes(STUDIO), JSON.stringify(asked));
+    local.dispose();
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
       for (const own of [PRIVATE, CLOUD]) {
@@ -905,10 +869,6 @@ export default async function (t) {
           const read = async (id, op, args, claim) => {
             calls.push([id, op, claim, args]);
             if (id === STUDIO && !online) throw new Error('offline');
-            if (id === STUDIO && op === 'statuses.list') return [{ status: '旧名', currentCount: 1 }];
-            if (id !== STUDIO && op === 'statuses.renames') return { renames: [
-              { workspaceId: 'org', from: '旧名', to: '新名', at: '2026-01-01T00:00:00Z' },
-            ] };
             return {};
           };
           const host = { ...sidebarHost, ownHostId: () => own, plusHosts: () => rows,
@@ -919,24 +879,15 @@ export default async function (t) {
           try {
             await sidebar.loadFresh();
             await secCh.startCreate(anchor, () => {});
-            const button = find(secCh, n => n.classList.contains('cs-new-host'));
-            t.ok(ownName + ' で組織のクラウドを選んで表示する', button?.textContent === 'Agent' && button.dataset.host === host.defaultHost(), button?.textContent);
-            for (const op of ['channels.list', 'bots.list', 'routines.list', 'statuses.list', 'statuses.renames']) {
-              if (op.startsWith('statuses.')) {
-                t.ok(ownName + ' から ' + op + ' に選択中の組織を添える', calls.filter(c => c[1] === op).every(c => c[2]?.workspaceId === 'org'));
-              }
+            const input = find(secCh, n => n.classList.contains('cs-new-input'));
+            input.value = 'design';
+            input.dispatchEvent({ type: 'keydown', key: 'Enter', stopPropagation() {}, preventDefault() {} });
+            await new Promise(resolve => setTimeout(resolve, 10));
+            t.ok(ownName + ' で作ったチャンネルは組織のクラウドへ送る', calls.filter(c => c[1] === 'channels.create').map(c => c[0]).join() === host.defaultHost(),
+              JSON.stringify(calls.filter(c => c[1] === 'channels.create')));
+            for (const op of ['channels.list', 'bots.list', 'routines.list']) {
               const ids = [...new Set(calls.filter(c => c[1] === op).map(c => c[0]))].sort();
               t.ok(ownName + ' から ' + op + ' を共有先だけで読む', ids.join() === (shared ? [CLOUD, STUDIO].join() : CLOUD), ids);
-            }
-            if (shared) {
-              online = false;
-              await sidebar.loadFresh();
-              calls.length = 0;
-              online = true;
-              await sidebar.loadFresh();
-              const repair = calls.find(([id, op]) => id === STUDIO && op === 'statuses.rename');
-              t.ok(ownName + ' から再接続した共有先へ組織を明示して旧名を修復する',
-                repair?.[2]?.workspaceId === 'org' && repair[3].repair && repair[3].from === '旧名' && repair[3].to === '新名');
             }
           } finally { sidebar.dispose(); }
         }

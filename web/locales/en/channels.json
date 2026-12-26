@@ -180,7 +180,9 @@
       "dm": "Message {{name}} · / for skills",
       "send": "Post ({{sendKeys}})",
       "sendKeys": "{{sendKeys}} to send",
-      "failed": "Couldn't post: {{error}}"
+      "failed": "Couldn't post: {{error}}",
+      "noSharedHost": "No hosts are shared with this organization",
+      "noStartHost": "No hosts can start a thread here"
     },
     "attach": {
       "folder": "Folders can't be attached. Pick the files inside"
@@ -384,6 +386,8 @@
     "expiresLabel": "Due date",
     "forgetAt": "forgotten on {{date}}",
     "until": "until {{date}}",
+    "learnedOn": "Learned on {{name}}",
+    "otherHost": "another host ({{id}})",
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",

@@ -4,10 +4,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { createSlotLimits } from '../../core/slot-limits.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-limit-scope';
 export const title = '夜の整理・要約・振り分けの上限待ちを組ごとに扱う';
@@ -30,9 +31,9 @@ async function withEnv(rows, body, { slots = false, defaultBackend = 'claude' } 
   let memory = null;
   try {
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
-    channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+    channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
-    memory = createMemoryService({ dataDir: dir, channels });
+    memory = createMemoryService({ dataDir: dir, places: await memoryPlaces(rows.map((bot) => bot.id)), channels });
     await memory.start();
     const backendList = ['claude', 'codex'].map((id) => ({ ...fake, id }));
     const host = {

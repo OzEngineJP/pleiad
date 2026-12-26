@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openData } from '../../core/data-schema.mjs';
@@ -17,6 +17,7 @@ import { memoryStateTable, openCount } from '../../core/db.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 import { sortBatchOf, sortItemOf, sortPrompt, parseSortAnswer, workspaceOfSources, refOfSources, workspaceNameOf, SORT_BATCH_ITEMS, SORT_BATCH_TOKENS } from '../../core/memory/sort.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-sort';
 export const title = '記憶の見直し: 夜の整理の最後に 1 晩 500 件まで・使い道のラベル・覆された古い方は消す・人の行は書き換えず置き換える・束ごとに保存・OFF で止まる・取り消しは人の直しを残す';
@@ -88,10 +89,10 @@ export default async function (t) {
     async function fixture(label, { call, prefs: initial = {}, at = null } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-sort-${label}-`));
       roots.push(dir);
-      const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
+      const channels = createChannelService({ places: channelPlaces(), dir: path.join(dir, 'channels') });
       await channels.start();
       const now = at ? () => at.value : undefined;
-      const memory = createMemoryService({ dataDir: dir, channels, ...(now ? { now } : {}) });
+      const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces(['b_owl12345', 'b_fox12345', 'b_other1234']), channels, ...(now ? { now } : {}) });
       await memory.start();
       const calls = [];
       const prefs = { backend: 'fake', memoryAutoLearn: true, memoryLearnFrom: 1000, ...initial };
@@ -108,9 +109,9 @@ export default async function (t) {
       return { dir, channels, memory, host, calls, learner, learnerOf, prefs };
     }
     const add = (memory, text, extra = {}) => memory.store.add({ layer: 'b_owl12345', text, by: HUMAN, ...extra }).then((r) => r.entry);
-    const logsOf = (memory, migration) => memory.store.recordsSince(0).filter((r) => r.migration === migration);
+    const logsOf = (memory, migration) => memory.store.recordsSince(0, 'b_owl12345').filter((r) => r.migration === migration);
     const byId = async (memory, id) => (await memory.list({})).find((e) => e.id === id);
-    const sortRunIds = (memory) => [...new Set(memory.store.recordsSince(0).filter((r) => /^sort:/.test(r.migration ?? '')).map((r) => r.migration))];
+    const sortRunIds = (memory) => [...new Set(memory.store.recordsSince(0, 'b_owl12345').filter((r) => /^sort:/.test(r.migration ?? '')).map((r) => r.migration))];
 
     // ---- 1 回の流れ: OFF では走らない・夜の整理で振り分ける・約束は先に保存だけ・段の付く先・作業場所の決まり方・本文は書き換えない
     const a = await fixture('flow', { prefs: { memoryAutoLearn: false } });
@@ -157,7 +158,7 @@ export default async function (t) {
     t.ok('変更記録に走りの印（migration = sort:<走りの id>）・システム・前後（place）・理由が残る',
       sortLogs.length === 4 && sortLogs.every((r) => r.by.kind === 'system' && r.place?.to?.tier) && sortLogs.find((r) => r.id === ws.id).place.to.workspace === '/repo/alpha'
       && Boolean(sortLogs.find((r) => r.id === unknownWs.id).reason) && Boolean(sortLogs.find((r) => r.id === pref.id).reason), JSON.stringify(sortLogs));
-    t.ok('約束の保存だけは別の印（先に走る既存の移行）で記録に残る', a.memory.store.recordsSince(0).some((r) => r.id === promise.id && r.migration && !/^sort:/.test(r.migration) && r.place?.to?.tier === 'archive'));
+    t.ok('約束の保存だけは別の印（先に走る既存の移行）で記録に残る', a.memory.store.recordsSince(0, 'b_owl12345').some((r) => r.id === promise.id && r.migration && !/^sort:/.test(r.migration) && r.place?.to?.tier === 'archive'));
     const scoped = await a.learner.runNow({ scope: { sessionIds: ['s_alpha'] } });
     t.ok('会話ごとの絞った回（スレッドが静かになった後など）では振り分けない', !scoped.sorted && a.calls.length === 1, JSON.stringify(scoped));
     await a.learner.learnNow();   // 次の晩
@@ -371,7 +372,7 @@ export default async function (t) {
       && fEntry(specLine.id)?.tier === 'standard', JSON.stringify(fEntry(specLine.id)));
     t.ok('期日が過ぎた AI の行は、夜の整理の掃除で消える。人が書いた期日つきの行は消さない', fEntry(pastBot.id) === undefined && fEntry(pastHuman.id)?.use === 'dated', JSON.stringify({ runF, past: fEntry(pastHuman.id) }));
     t.ok('drop: true の AI の行は、期日が無くても見直しの中で消す（墓石は残さず、理由は expired）', fEntry(dropBot.id) === undefined && !f.memory.store.isTombstoned(fingerprintOf(dropBot.text))
-      && f.memory.store.recordsSince(0).some((r) => r.id === dropBot.id && r.op === 'forget' && r.reason === 'expired'), JSON.stringify(f.memory.store.recordsSince(0).filter((r) => r.id === dropBot.id)));
+      && f.memory.store.recordsSince(0, 'b_owl12345').some((r) => r.id === dropBot.id && r.op === 'forget' && r.reason === 'expired'), JSON.stringify(f.memory.store.recordsSince(0, 'b_owl12345').filter((r) => r.id === dropBot.id)));
     t.ok('drop: true の人の行は消さず、今日の日付（ホストの時刻帯）の expires を持つ dated にする', fEntry(dropHuman.id)?.use === 'dated' && fEntry(dropHuman.id)?.expires === '2026-12-10' && fEntry(dropHuman.id)?.by.kind === 'human', JSON.stringify(fEntry(dropHuman.id)));
     at.value = Date.parse('2026-12-11T12:00:00Z');
     const forgettable = await f.memory.forgettable({ layers: ['b_owl12345'] });
