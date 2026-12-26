@@ -52,9 +52,10 @@ export default async function (t) {
       const liveParent = sleeper(); children.push(liveParent);
       const reusedParent = sleeper(); children.push(reusedParent);
       const orphanOnReused = sleeper(); children.push(orphanOnReused);
+      const bystander = sleeper(); children.push(bystander);   // 孤児はもう終わっていて、その PID を今使っている無関係なプロセス
 
       const { db, release } = openData(dataDir);
-      let seqOrphan, seqAlive, seqReused;
+      let seqOrphan, seqAlive, seqReused, seqBystander;
       try {
         const procs = mcpProcessTable(db);
         // 親が死んでいる孤児 → 止める
@@ -63,7 +64,15 @@ export default async function (t) {
         seqAlive = procs.add({ pid: stillHasParent.pid, parentPid: liveParent.pid, parentStarted: Date.now(), command: 'live', key: 'k2' });
         // 親の PID は生きているが起動時刻が台帳と違う → PID 再利用とみなして止める
         seqReused = procs.add({ pid: orphanOnReused.pid, parentPid: reusedParent.pid, parentStarted: Date.now() - 3_600_000, command: 'reuse', key: 'k3' });
+        // 親は死んでいるが、今その PID を持つプロセスは記録より後に起きた → 止めない
+        seqBystander = procs.add({ pid: bystander.pid, parentPid: deadParent, parentStarted: 1, command: 'gone', key: 'k4', at: Date.now() - 3_600_000 });
       } finally { release(); }
+
+      // 起動時刻を読めない間は、何も止めず、行も残す
+      const blind = createMcpLedger({ dataDir, startTimes: async () => { throw new Error('process list timed out'); } });
+      let unread;
+      try { unread = await blind.sweep(); } finally { blind.release(); }
+      const untouched = !unread.length && [orphan, orphanOnReused, bystander].every(c => alive(c.pid));
 
       const logs = [];
       const ledger = createMcpLedger({ dataDir, log: l => logs.push(l) });
@@ -72,6 +81,7 @@ export default async function (t) {
       assert(swept.length === 2, `孤児 2 件だけ: ${JSON.stringify(swept.map(r => r.pid))}`);
       await until(() => !alive(orphan.pid) && !alive(orphanOnReused.pid));
       assert(alive(stillHasParent.pid) && alive(liveParent.pid) && alive(reusedParent.pid), '親の生きているものは止めない');
+      const bystanderAlive = alive(bystander.pid);
       assert(logs.length === 2, `ログ 2 行: ${logs.join(' | ')}`);
 
       const { db: db2, release: release2 } = openData(dataDir);
@@ -80,6 +90,8 @@ export default async function (t) {
         const bySeq = Object.fromEntries(rows.map(r => [r.seq, r]));
         assert(bySeq[seqOrphan].killedAt && bySeq[seqReused].killedAt);
         assert(bySeq[seqAlive].killedAt == null && bySeq[seqAlive].closedAt == null);
+        t.ok('孤児の PID を別のプロセスが使っていれば（起動時刻が記録と違う）、止めずに行だけ閉じる', bystanderAlive && bySeq[seqBystander].killedAt == null && bySeq[seqBystander].closedAt != null, JSON.stringify(bySeq[seqBystander]));
+        t.ok('起動時刻を読めなければ、何も止めず行も残す', untouched);
         // close した行は次の掃除の対象から外れる
         mcpProcessTable(db2).close(seqAlive);
         assert(mcpProcessTable(db2).unclosed().length === 0);
@@ -130,7 +142,8 @@ export default async function (t) {
       try {
         const bySeq = Object.fromEntries(mcpProcessTable(db2).rows().map(r => [r.seq, r]));
         for (const seq of [seqMine, seqOrphan, seqGone]) assert(bySeq[seq].killedAt && bySeq[seq].reason === 'worktree', `seq ${seq} が worktree 理由で締まる`);
-        for (const seq of [seqForeign, seqOutside, seqPrefix, seqReused]) assert(bySeq[seq].killedAt == null && bySeq[seq].closedAt == null, `seq ${seq} は残る`);
+        for (const seq of [seqForeign, seqOutside, seqPrefix]) assert(bySeq[seq].killedAt == null && bySeq[seq].closedAt == null, `seq ${seq} は残る`);
+        assert(bySeq[seqReused].killedAt == null && bySeq[seqReused].closedAt != null, 'PID 再利用の行は、止めずに閉じる');
       } finally { release2(); }
       t.ok('消す場所の中を cwd に持つ分だけ止めて台帳に残す（自分の子と孤児）。別サーバーの子・外・PID 再利用は残す', true);
     }

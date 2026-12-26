@@ -39,7 +39,7 @@ function fake({ job = { mode: 'detached', reason: 'test' }, located = OLD, prepa
       if (startError) throw startError;
       await options.launch();
     },
-    launchServer: async options => { calls.launched.push(options); return { pid: 222 }; },
+    launchServer: async options => { calls.launched.push(options); return { pid: 222, stop: () => { if (alive) calls.killed.push(222); return alive; } }; },
   };
   const restarter = createServerRestarter({
     link, getReady: () => LAST, prepared: Promise.resolve(prepared), root: 'R', dataDir: 'D', resourcesPath: 'C:\\inst\\resources', execPath: 'C:\\inst\\Ply.exe', systemLocale: 'ja-JP', cwd: 'C:\\home', env: { Path: 'x' },
@@ -96,12 +96,8 @@ export default async function (t) {
   }
   {
     const { restarter, calls } = fake({ readyError: Object.assign(new Error('no ready'), { code: 'timeout' }), alive: true });
-    const killed = [];
-    const original = process.kill;
-    process.kill = pid => { killed.push(pid); };
-    let result;
-    try { result = await restarter.restart(); } finally { process.kill = original; }
-    t.ok('起こせない: つながっても ready が来なければ失敗し、自分が起こした（立ちかけた）プロセスだけを止める', result.ok === false && killed.join() === '222' && calls.left.join() === 'restart-failed');
+    const result = await restarter.restart();
+    t.ok('起こせない: つながっても ready が来なければ失敗し、自分が起こした（立ちかけた）プロセスだけを止める', result.ok === false && calls.killed.join() === '222' && calls.left.join() === 'restart-failed');
   }
 
   // ---- 続けて落ちる

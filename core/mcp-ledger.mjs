@@ -13,7 +13,7 @@ import { insideDir } from './worktrees.mjs';
 
 export const MCP_CACHE_LIMIT = 128;
 export const MCP_PROCESS_LIMIT = 256;
-// 記録の親の起動時刻と、今その PID を持つプロセスの起動時刻に許す差（PID 再利用の見分け。起動時刻の読み方の誤差を吸う）
+// 記録の起動時刻（起こした根・その親）と、今その PID を持つプロセスの起動時刻に許す差（PID 再利用の見分け。起動時刻の読み方の誤差を吸う）
 const START_TOLERANCE_MS = 15_000;
 const FILETIME_EPOCH_DIFF = 116444736000000000n; // FILETIME（1601 起点の 100ns）→ epoch ms の差
 
@@ -97,8 +97,8 @@ export function createMcpLedger({ dataDir, log = () => {}, now = Date.now, selfP
 
   /**
    * 台帳に残っている起動のうち、記録の親（当時のサーバー）が死んでいるものを木ごと止める。
-   * PID を別のプロセスが使い回しているだけかもしれないので、親の起動時刻を台帳と突き合わせる。
-   * 起動時刻が取れなければ止めない（誤爆を防ぐ側）。止めた行を返す。
+   * PID を別のプロセスが使い回しているだけかもしれないので、親と、止める相手の起動時刻を台帳と突き合わせる。
+   * 起動時刻が取れなければ止めない（誤爆を防ぐ側）。止めた行（もう居ない分を含む）を返す。
    */
   function sweep() {
     return sweepRows(async () => unclosed().filter(r => r.parentPid !== selfPid && r.pid !== selfPid), 'orphaned');
@@ -115,29 +115,28 @@ export function createMcpLedger({ dataDir, log = () => {}, now = Date.now, selfP
 
   /**
    * 掃除の本体（sweep・sweepCwd）。rows() が対象の行、reason は台帳に残す理由。
-   * 親の死は、親の PID の起動時刻を台帳と突き合わせて見分ける（PID の使い回しで誤爆しない）。取れなければ止めない
+   * 親の死も、止める相手が起こした本人かも、起動時刻を台帳と突き合わせて見分ける（PID の使い回しで誤爆しない）。取れなければ止めない
    */
   async function sweepRows(rows, reason) {
     const targets = await rows();
     if (!targets.length) return [];
-    const pidOf = reason === 'worktree' ? row => row.pid : row => row.parentPid;
+    const pidsOf = reason === 'worktree' ? row => [row.pid] : row => [row.parentPid, row.pid];
     let starts;
-    try { starts = await startTimes([...new Set(targets.map(pidOf))], { now }); }
+    try { starts = await startTimes([...new Set(targets.flatMap(pidsOf))], { now }); }
     catch { return []; }
     const killed = [];
     for (const row of targets) {
-      if (reason === 'worktree') {
-        const at = starts.get(row.pid);
-        // 起動時刻が記録と違う = PID 再利用（止めない）。取れなければもう居ないので記録だけ締める
-        if (at !== undefined && Math.abs(at - row.startedAt) > START_TOLERANCE_MS) continue;
-        if (at !== undefined) await kill(row.pid);
-      } else {
+      if (reason !== 'worktree') {
         const parentAt = starts.get(row.parentPid);
         const parentGone = parentAt === undefined && !aliveP(row.parentPid);
         const reused = parentAt !== undefined && (row.parentStarted == null || Math.abs(parentAt - row.parentStarted) > START_TOLERANCE_MS);
         if (!parentGone && !reused) continue;
-        await kill(row.pid);
       }
+      const at = starts.get(row.pid);
+      // 起動時刻が記録と違う = 起こした本人はもう居ず、PID は別のプロセスの物。止めずに行だけ閉じる（残すと、起動のたびに時刻を調べ直す）
+      if (at !== undefined && Math.abs(at - row.startedAt) > START_TOLERANCE_MS) { processes.close(row.seq); continue; }
+      // 取れなければもう居ないので記録だけ締める
+      if (at !== undefined) await kill(row.pid);
       try { tables().procs.killed(row.seq, reason, now()); } catch { /* 記録の失敗で掃除は止めない */ }
       killed.push(row);
       const name = row.command ?? row.key ?? String(row.pid);

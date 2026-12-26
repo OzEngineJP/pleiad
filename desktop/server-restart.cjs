@@ -77,10 +77,8 @@ function createServerRestarter({ link, getReady, prepared, root, dataDir, resour
     } catch (error) {
       next.cancel();
       // 立ちかけたサーバーがデータ置き場を持ったままだと、次の試みが起こせない。自分が起こしたものだけを止める
-      if (launched?.pid && alive(launched.pid)) {
-        link.leave?.('restart-failed');
-        try { process.kill(launched.pid); } catch { /* もう居ない */ }
-      } else if (launched?.pid) await logStop(launched.pid);   // 起こし直した先も起動の途中で終わった
+      if (launched?.stop()) link.leave?.('restart-failed');
+      else if (launched) await logStop(launched.pid);   // 起こし直した先も起動の途中で終わった
       throw error;
     }
   }
