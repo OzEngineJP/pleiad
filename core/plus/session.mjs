@@ -118,7 +118,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     },
     onAuthFailure: () => void clearSession({ code: 'relogin' }),
     onNotPlus: () => { void fetchAccount(); },
-    onAccountDisabled: () => { if (account) { account = { ...account, status: 'disabled' }; emit('account'); } },
+    onAccountDisabled: () => { if (signedIn()) { account = { uid: stored.uid, ...account, status: 'disabled' }; emit('account'); } },
   });
 
   const signedIn = () => Boolean(stored?.refreshToken);

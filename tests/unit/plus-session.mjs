@@ -53,6 +53,20 @@ async function signedInSession(opts) {
 
 export default async function (t) {
   {
+    const { plus, session, opened } = await setup();
+    plus.route('GET', '/v1/account', (req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'account_disabled', message: 'stopped' } }));
+    });
+    await session.init();
+    plus.state.nextLogin = { uid: 'user-1' };
+    await session.login();
+    await browse(opened);
+    const status = await session.status({ refresh: true });
+    t.ok('初回のアカウント取得が停止で拒否されても停止を伝える', status.account?.status === 'disabled');
+    await plus.close();
+  }
+  {
     const { plus, secrets, opened, session, events, logs } = await setup();
     const get = secrets.get, set = secrets.set;
     secrets.get = async () => { throw Object.assign(new Error('private detail'), { code: 'SECRET_UNDECRYPTABLE' }); };
