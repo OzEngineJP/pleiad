@@ -15,7 +15,7 @@ import { BotStoreError, readOldBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
 import { isAuthor, isId } from '../../channels/types.mjs';
-import { fingerprintOf, isHostMark, oneLine, tagsOf } from '../../memory/store.mjs';
+import { fingerprintOf, isHostMark, tagsOf } from '../../memory/store.mjs';
 
 const HUMAN = Object.freeze({ kind: 'human' });
 const timeOf = (value) => (Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value))) : 0);
@@ -42,7 +42,7 @@ function parseLayer(markdown, layer) {
       try { const parsed = JSON.parse(inner); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed; } catch { /* 壊れたメタは本文だけ残す */ }
       body = body.slice(0, open);
     }
-    const text = oneLine(body);
+    const text = body.trim();
     if (!text) continue;
     const id = isId(meta?.id, 'memory') ? meta.id : derivedId(layer, text);
     const extra = meta ? Object.fromEntries(Object.entries(meta).filter(([key]) => !META_KEYS.has(key))) : {};
