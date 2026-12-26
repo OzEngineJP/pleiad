@@ -1,13 +1,15 @@
 // 脇の Channels 側（web/channels/sidebar.mjs）の、DOM に触らない決まりごと。
 // 並べ方・bot の状態・タブの点・検索の行の形。テストは tests/unit/channels-side-ui.mjs。
 import { fold } from '../session-find.mjs';
-import { hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
+import { hasNoOwnHost, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 import { rowUnread } from './feed-others.mjs';
 
 /** チャンネル・bot の行を持っているホスト（web/host-scoped-merge.mjs の hosts。まとめる前の行は hostId の 1 台） */
 export const hostsOf = (row) => row.hosts ?? [row.hostId];
 /** そのホストが持っている行か */
 export const onHost = (row, hostId) => hostsOf(row).some((h) => hostOrOwnOrNull(h) === hostOrOwnOrNull(hostId));
+/** 開いている面の行として選んで見せるか。自分のホストが無い画面で、どのホストの面でもない時（PC が全部止まっている）は id だけで合わせる */
+export const showsRow = (row, hostId) => (!hostId && hasNoOwnHost()) || onHost(row, hostId);
 
 /**
  * 今は答えの無いホストの未読を、一覧の行から数えて足す。未読は未読のスレッドの数、@ は読んでいない @ のあるスレッドの数。
@@ -118,7 +120,7 @@ export function selectedRow(view, bots = []) {
   const at = hostId ? { hostId } : {};
   if (view.kind === 'bot') return view.id === 'new' ? null : { kind: 'bot', id: view.id, ...at };
   if (view.kind === 'channel') {
-    const owner = bots.find((b) => onHost(b, hostId) && b.dmChannelId === view.id);
+    const owner = bots.find((b) => showsRow(b, hostId) && b.dmChannelId === view.id);
     return owner ? { kind: 'bot', id: owner.id, ...at } : { kind: 'channel', id: view.id, ...at };
   }
   return { kind: view.kind, id: view.id, ...at };

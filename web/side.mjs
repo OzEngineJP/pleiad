@@ -31,7 +31,7 @@ import { rowMarkState, groupMarkState, combineMarkStates, otherRowSnapshot } fro
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
-import { hostsOf, onHost } from './channels/side-model.mjs';
+import { hostsOf, onHost, showsRow } from './channels/side-model.mjs';
 import { fmt, lang, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
@@ -925,7 +925,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     treeItem(node, `c:${ck}`, level, { open, menu });
     const chosen = directory.selected;
     const selected = face === 'channels' && chosen?.kind === 'channel' && chosen.id === key
-      && onHost(channel, chosen.hostId);
+      && showsRow(channel, chosen.hostId);
     node.classList.toggle('sel', selected);
     node.setAttribute('aria-selected', String(selected));
     if (selected) node.setAttribute('aria-current', 'page');
@@ -999,7 +999,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const hostId = isRemoteHost(b.hostId) ? b.hostId : null;
     const key = `bot:${dirKey(hostId, b.id)}`;
     const selected = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id
-      && onHost(b, directory.selected.hostId);
+      && showsRow(b, directory.selected.hostId);
     const state = directory.stateOf(b);
     const groupState = combineMarkStates(rows, markStateOf, {
       directUnread: dmUnread(b),
@@ -1168,7 +1168,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
       for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${dirKey(b.hostId, b.id)}`, 32,
         () => botSection(b, rows), { key: `b:${dirKey(b.hostId, b.id)}`, title: b.name, level: 2,
-          selected: directory.selected?.id === b.id && onHost(b, directory.selected?.hostId) }));
+          selected: directory.selected?.id === b.id && showsRow(b, directory.selected?.hostId) }));
       addTo(botGroup.children, sideAddRow("bot", t("channels:side.addBot"), createBot));
       addTo(botGroup.sec, botGroup.children);
     }
