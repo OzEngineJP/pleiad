@@ -513,6 +513,9 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       logAgentState(`remote agent host=${HOST_ID.test(hostId) ? hostId : '[invalid]'} via=${via === 'plus' ? 'plus' : 'own'} ${key} link=${link.state}${retryAt ? ` retryAt=${retryAt}` : ''}${summary}`);
     };
     const entry = { hostId, via, link, agent, report, agentSince: new Date().toISOString(), offlineMaxMs: link.backoff.offlineMaxMs };
+    // ホストの便りと ready は、線を作ったここでつなぎ始める前に device の出来事へ移す（後から線に聞き手を付けると、先に届いた分を失う）
+    agent.on('event', event => events.emit('agent-event', { hostId, event }));
+    agent.on('ready', status => events.emit('agent-ready', { hostId, ...status }));
     agent.on('state', (st, reason) => {
       if (reason) report(st, reason);
       entry.agentSince = new Date().toISOString();

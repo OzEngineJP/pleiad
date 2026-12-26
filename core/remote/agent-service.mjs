@@ -26,6 +26,8 @@ export function createRemoteAgentService({ getDevice, post, log = () => {}, host
         post({ type: 'remote-agent-state', hostId: s.hostId, state: s.state, allowed: s.allowed === true, view: s.view === true, features: s.features ?? null, hostName: s.hostName ?? '' });
         await withHosts(hosts => post({ type: 'remote-agent-hosts', hosts })).catch(() => {});
       });
+      d.on('agent-event', ({ hostId, event }) => post({ type: 'remote-agent-event', hostId, event }));
+      d.on('agent-ready', status => post({ type: 'remote-agent-ready', ...status }));
     }
     return d;
   }
@@ -49,22 +51,8 @@ export function createRemoteAgentService({ getDevice, post, log = () => {}, host
     }));
   }
 
-  /** 線に聞き手を付ける（ホストの便りをサーバーへ）。同じ線に二重に付けない */
-  const listened = new WeakSet();
-  function listen(hostId, agent) {
-    if (!agent || listened.has(agent)) return;
-    listened.add(agent);
-    agent.on('event', event => post({ type: 'remote-agent-event', hostId, event }));
-    agent.on('ready', status => post({ type: 'remote-agent-ready', hostId, ...status }));
-  }
-
-  async function syncAgents(d) {
-    await d.agentSync();
-    for (const h of await d.store.hosts()) listen(h.hostId, d.agent(h.hostId));
-  }
-
   async function refresh() {
-    await syncAgents(await device());
+    await (await device()).agentSync();
     await withHosts(hosts => post({ type: 'remote-agent-hosts', hosts }));
   }
 
@@ -74,7 +62,7 @@ export function createRemoteAgentService({ getDevice, post, log = () => {}, host
    * 線は main のもので、切り替えの間も張ったまま。ready の便りは線がつながったときしか出ないので、ここで補う
    */
   async function resync() {
-    await syncAgents(await device());
+    await (await device()).agentSync();
     await withHosts(hosts => {
       post({ type: 'remote-agent-hosts', hosts });
       for (const h of hosts) {
@@ -91,7 +79,7 @@ export function createRemoteAgentService({ getDevice, post, log = () => {}, host
       const d = await device();
       switch (action) {
         case 'hosts': {
-          await syncAgents(d);
+          await d.agentSync();
           return await withHosts(hosts => post({ type: 'remote-agent', id, ok: true, hosts }));
         }
         case 'request': {
@@ -101,7 +89,6 @@ export function createRemoteAgentService({ getDevice, post, log = () => {}, host
             // 線が張り直し・ハンドシェイクの最中なら少しだけ待つ（device.mjs の agentReady。ホストが居なければ待たない）。送るのは下の 1 回だけ
             const agent = d.agentReady ? await d.agentReady(message.hostId, { signal: ac.signal }) : d.agent(message.hostId);
             if (!agent) throw new AgentError('OFFLINE', 'the host is not available');
-            listen(message.hostId, agent);
             const result = await agent.request(String(message.op), message.args ?? {}, message.requester ?? null, { signal: ac.signal, ...(Number.isFinite(message.timeoutMs) ? { timeoutMs: message.timeoutMs } : {}) });
             return post({ type: 'remote-agent', id, ok: true, result });
           } finally { aborts.delete(id); }
