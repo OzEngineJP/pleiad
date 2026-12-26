@@ -131,13 +131,13 @@ export default async function (t) {
       t.ok('一覧の合図で正本も読み直す', await until(() => app.list('channel')?.some(x => x.id === 'c3')));
       t.ok('殻の資格は保存先だけに届く', api.requests.every(r => r.authorization === 'Bearer device-test')
         && !JSON.stringify([mobile.passed, storage.getItem(ITEMS_CACHE_KEY)]).includes('device-test'));
-      t.ok('切り替え前の控えが保存された', await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY))?.a));
+      t.ok('切り替え前の控えが保存された', await until(() => Object.values(JSON.parse(storage.getItem(ITEMS_CACHE_KEY)) ?? {}).some(copy => copy.source === 'a')));
       const next = shellBridge(other.send);
       next.rows.stores = async () => [{ key: 'b', items: true, plus: true }];
       mobile.rows = next.rows;
       await app.sync();
       t.ok('別のアカウントでは前の一覧・控え・購読を残さない', await until(() => names(app, 'channel') === '別室')
-        && !app.list('bot').length && !app.list('heading').length && !JSON.parse(storage.getItem(ITEMS_CACHE_KEY)).a && !api.streams());
+        && !app.list('bot').length && !app.list('heading').length && !Object.values(JSON.parse(storage.getItem(ITEMS_CACHE_KEY))).some(copy => copy.source === 'a') && !api.streams());
       app.close();
     });
 

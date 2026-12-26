@@ -64,9 +64,9 @@ export function createLocationSource(input: Inputs) {
   let identity = plus.status?.uid;
   let batch: (() => Promise<void>) | undefined;
   let adding = false;
-  const owner = () => !input.team() && !plus.status?.signedIn && !identity && data?.serverId ? '' : plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
+  const owner = () => !input.team() && plus.status?.signedIn === false && !identity && data?.serverId ? '' : plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
     && plus.status.account?.status !== 'disabled' ? identity || null : null;
-  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, paint, refresh, input.report);
+  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, () => data?.current.kind === 'server', paint, refresh, input.report);
   const location = createDataLocation({
     start(request) {
       if (request.from.startsWith('other:')) return peers?.run('start', request);
@@ -118,7 +118,8 @@ export function createLocationSource(input: Inputs) {
       ask: waiting || (skipAsk && data.ask === 'plus') || (data.outdated && !split) ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
       server: data.outdated && server ? { ...server, status: 'outdated', requiredVersion: '0.50' } : server,
-      current: { ...current, contents },
+      current: { ...current, contents, otherHostSessions: current.kind === 'server' && current.id === data.serverId
+        ? peers?.otherSessions ?? null : current.otherHostSessions },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });
@@ -131,9 +132,13 @@ export function createLocationSource(input: Inputs) {
     try {
       const next = await input.invoke('place.' + action, args);
       if (ticket !== sequence) return;
-      if (data?.serverId !== next.serverId) peers?.reset();
+      const changingServer = data?.serverId !== next.serverId;
+      const changedPlace = data?.current.id !== next.current.id;
+      if (changingServer) peers?.reset();
       data = next;
-      peers?.check(!!(data.split || data.checkServer || batch || adding));
+      const checking = !!(data.split || data.checkServer || batch || adding);
+      peers?.check(checking);
+      if (!checking && (changingServer || changedPlace)) void peers?.load();
       if (batch && next.move?.kind === 'merge' && next.move.status === 'done') {
         const send = batch;
         batch = undefined;

@@ -23,7 +23,7 @@ export interface CurrentPlace extends StoredData {
   /** 'plus' だけ: クラウドで始めた会話の数 */
   cloudSessions: number;
   /** pc（戻す先の PC）以外で始めた会話の数。PC に戻すと一覧から外れる */
-  otherHostSessions: number;
+  otherHostSessions: number | null;
 }
 
 /** 今の保存先に無い、本人のデータ。1 か所に 1 件。移行済みの控えは入れない */
@@ -220,7 +220,7 @@ function planChoice(state: DataLocationState, choice: Choice, asked = false): Mo
   const away = choice === 'pc' ? current.otherHostSessions : 0;
   return {
     request: { kind: add ? 'add' : 'move', from: 'current', to: to.kind }, asked, from: current, to,
-    moves: { ...current.contents, sessions: current.contents.sessions - away },
+    moves: { ...current.contents, sessions: current.contents.sessions - (current.kind === 'plus' && away ? away : 0) },
     sources: [],
     stays: [
       ...(choice !== 'pc' ? [chatStay(current)] : away ? [{ kind: 'other-hosts' as const, count: away }] : []),

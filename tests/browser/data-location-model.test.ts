@@ -205,6 +205,14 @@ describe('人が開いた窓', () => {
     expect(plan.note).toBe('plan-continues');
     expect(planOf(windowFor(state({ account: PLUS, current: { kind: 'plus' }, left: [thisPc] }), choose('pc', true))).request.kind).toBe('add');
   });
+  test('サーバーから戻すときは手元の件数を減らさず、他の PC の件数が不明なら 0 と出さない', () => {
+    const plan = (otherHostSessions: number | null) => planOf(windowFor(state({
+      server: SERVER, current: { kind: 'server', otherHostSessions },
+    }), choose('pc', true)));
+    expect(plan(2).moves.sessions).toBe(128);
+    expect(plan(2).stays).toEqual([{ kind: 'other-hosts', count: 2 }]);
+    expect(plan(null).stays).toEqual([]);
+  });
   test('クラウドで始めた分の行は、契約が終わってから移す時だけ', () => {
     const stays = (plan: 'active' | 'grace', choice: 'server' | 'pc') => planOf(windowFor(state({
       account: { login: 'in', plan }, server: SERVER, current: { kind: 'plus', cloudSessions: 8, otherHostSessions: 12 },

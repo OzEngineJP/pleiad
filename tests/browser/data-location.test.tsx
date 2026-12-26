@@ -145,17 +145,40 @@ test('別の PC の応答を待つ間に利用者が替わったら、前の人�
   expect(snapshot().left).toEqual([]);
 });
 
+function serverPeers() {
+  const list = vi.fn(async () => [{ key: 's', via: 'own', selected: true, hostIds: ['pc1', 'pc2'] }]);
+  const call = vi.fn(async (_key: string, _op: string, { cursor }: { cursor: string | null }) => ({
+    ok: true, result: { rows: (cursor ? ['pc2'] : ['pc1', 'pc2', 'other']).map(hostId => ({ hostId })), next: cursor ? null : 'more' },
+  }));
+  const hosts = ['pc1', 'pc2', 'other'].map(hostId => ({ hostId, name: hostId, via: 'own' }));
+  return { desktop: { rowStores: { list, call }, hosts: { list: async () => ({ hosts }) } }, here: () => 'pc1', list: vi.fn(), connect: () => null };
+}
+
+test('自分のサーバーの全ページから本人の別の PC の分だけ数え、途中で失敗したら件数を出さない', async () => {
+  const peers = serverPeers();
+  const initial = { ...state({ current: { id: 'server:s', kind: 'server', otherHostSessions: null } }), serverId: 'server:s' };
+  const { snapshot } = await fromHost(initial, { signedIn: false }, peers);
+  await waitFor(() => expect(snapshot().current.otherHostSessions).toBe(2));
+  expect(snapshot().left.map(row => row.name)).toEqual(['pc2']);
+  cleanup();
+  const { call } = peers.desktop.rowStores;
+  call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'));
+  const again = await fromHost(initial, { signedIn: false }, peers);
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
+  expect(again.snapshot().current.otherHostSessions).toBeNull();
+});
+
 test('Plus なしでも同じサーバーにペアリングした PC があればまとめる。保存できない版は更新を案内する', async () => {
-  const paired = vi.fn(async () => [{ id: 'pc2', kind: 'pc', mine: true, name: 'Notebook' }]);
+  const peers = serverPeers();
   const source = createLocationSource({
     invoke: async () => ({ ...state({ ask: 'server' }), checkServer: true, outdated: true, serverId: 'server:s' }),
     device: 'pc', team: () => '', plus: { status: { signedIn: false }, send: vi.fn(), subscribe: vi.fn() },
     remote: { status: { relayUrl: 'https://s', connection: { state: 'connected' } }, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
-    peers: { paired, list: vi.fn(), connect: () => null }, report: vi.fn(), openLink: vi.fn(),
+    peers, report: vi.fn(), openLink: vi.fn(),
   });
   await source.refresh();
   await waitFor(() => expect(source.location.getSnapshot().state).toMatchObject({ split: 'server', server: { status: 'outdated' } }));
-  expect(paired).toHaveBeenCalledWith('server:s');
+  expect(peers.desktop.rowStores.list).toHaveBeenCalledWith('server:s');
 });
 
 test('まとめるでは手元の完了後に接続済みの PC だけを順に追加し、失敗した分を残す', async () => {
