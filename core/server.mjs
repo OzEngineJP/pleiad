@@ -7857,7 +7857,7 @@ async function suggestWritableTitleOf(args) {
 
 /** 状態のグループの名前を替える（statuses.rename。WS の renameStatus の中身）。そのワークスペースの会話・スレッドだけを移し、変更の記録を残す */
 async function renameStatusGroup(args, actor, workspaceId = null) {
-  const { from, to, record = true } = args ?? {};
+  const { from, to } = args ?? {};
   if (typeof from !== "string" || !from) throw new Error(t('statuses.renameFromRequired'));
   const next = typeof to === "string" ? to.trim() : "";
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
@@ -7900,10 +7900,6 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   if (!failed) {
     // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
     await store.moveStatus(from, next || null, workspaceId);
-    // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。修復からの呼び出しは残さない）。残せなくても改名は成り立つ
-    if (record !== false) {
-      await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by, workspaceId }).catch(() => null);
-    }
   }
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: done, workspaceId,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
@@ -8268,8 +8264,7 @@ const opsStatusesFor = (workspaceId = null) => ({
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
       workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id) });
   },
-  rename: (from, to, actor, opts) => renameStatusGroup({ from, to, record: opts?.record }, actor, workspaceId),
-  renames: () => store.getStatusRenames({ workspaceId }),
+  rename: (from, to, actor) => renameStatusGroup({ from, to }, actor, workspaceId),
 });
 const opsStatuses = opsStatusesFor(null);
 

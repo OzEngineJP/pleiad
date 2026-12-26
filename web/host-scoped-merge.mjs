@@ -4,25 +4,18 @@
 // 入力: ホストごとに { hostId, channels, bots }（届いたホスト）か { hostId, unreached: { state, reason? } }（届かなかったホスト）。
 //   channels … channels.list の行（{ id, name, ... }）、bots … bots.list の行（{ id, createdAt, color, plain, ... }）
 //   away: true を付けたホスト（今は届かず、前に読めた一覧を使う）は、名前などだけを使う。未読の数は行から数える（web/channels/side-model.mjs の withRowCounts）
-// 出力: { channels, bots, unreached }
+// 出力: { channels, bots }
 //   チャンネルと bot はホストに属さないので、同じ id の物は何台が持っていても 1 行。行は { ...元の行, hostId, hosts }。
 //     hosts は持っているホスト全部、hostId は元の行のホスト（手元 → 届いているホスト → away の順に先の物）
 //   channels … 名前（数字は数として・大小とアクセントを区別しない）→ hostId の順。未読の数は全部のホストの合計。同じ名前でも id が違えば別の行
 //   bots … 作った順（createdAt）→ hostId → botId。元の行のほかのホストでの状態は elsewhere に並べる（web/channels/side-model.mjs の botState）。
 //          色（color）は bots.list に保存した値をそのまま残す（割り当て直さない。bot のページ・投稿・@ の塊と同じ色になる）
-//   unreached … 届かなかったホストの { hostId, state, reason? }。行には混ぜない
 // 同じ (hostId, id) が 2 回来たら先のものだけ残す（ホストが同じ答えを 2 回返しても行が増えない）。hostId が無いホストは捨てる
 //
-// ホストの状態（HOST_STATES）: 接続中・オフライン・クラウド停止中・承認待ち・サインインが必要・権限なし・更新が必要・エラー。
-// 画面が決める。この関数は届かなかった理由を並べるだけ（state が一覧に無ければ error にする）
-
-import { HOST_STATES } from './host-connection.mjs';
 import { isOwnHost } from './host-ref.mjs';
-export { HOST_STATES };
 
 const COUNTS = ['unread', 'directUnread', 'unreadThreads', 'mentions'];
 const text = (v) => (typeof v === 'string' ? v : '');
-const stateOf = (state) => (HOST_STATES.includes(state) ? state : 'error');
 
 function timeOf(v) {
   if (Number.isFinite(v)) return v;
@@ -39,7 +32,6 @@ export function mergeHostScoped(hosts, { locale } = {}) {
   const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const channels = new Map();
   const bots = new Map();
-  const unreached = [];
   const seenHosts = new Set();
 
   // 入ってきた順に左右されないように並べてから読む（元の行と、同じ hostId の重複の「先のもの」が決まる）
@@ -49,10 +41,7 @@ export function mergeHostScoped(hosts, { locale } = {}) {
     const hostId = text(host?.hostId);
     if (!hostId || seenHosts.has(hostId)) continue;
     seenHosts.add(hostId);
-    if (host.unreached) {
-      unreached.push({ hostId, state: stateOf(host.unreached.state), ...(host.unreached.reason ? { reason: String(host.unreached.reason) } : {}) });
-      if (!host.partial) continue;
-    }
+    if (host.unreached && !host.partial) continue;
     for (const channel of host.channels ?? []) {
       if (!channel?.id) continue;
       const known = channels.get(channel.id);
@@ -81,6 +70,5 @@ export function mergeHostScoped(hosts, { locale } = {}) {
   // bot は作った順。色は bots.list に保存した値をそのまま残す（bot のページ・投稿・@ の塊と同じ色になる）
   const botRows = [...bots.values()].sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt) || byText(a.hostId, b.hostId) || byText(a.id, b.id));
 
-  unreached.sort((a, b) => byText(a.hostId, b.hostId));
-  return { channels: channelRows, bots: botRows, unreached };
+  return { channels: channelRows, bots: botRows };
 }

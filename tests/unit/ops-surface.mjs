@@ -233,7 +233,7 @@ export default async function (t) {
       efforts: async () => ({ backend: 'x', efforts: { '': { label: 'E', ...secret } } }),
       authStatus: async () => ({ backend: 'x', status: { supported: true, installed: true, loggedIn: true, account: EMAIL, detail: 'ChatGPT / plus', path: MARKER, ...secret } }),
     },
-    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
+    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }] },
     plus: { cloudStoppedRead: async () => ({ state: 'running', ...secret }) },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     call: { actor: () => ({}), v2: { run: id => callsV2.responses[id] }, connectionId: 'conn-1',

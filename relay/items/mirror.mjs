@@ -169,6 +169,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
 
   async function pull(on) {
     const marks = [], into = copy.epoch === null ? emptyCopy() : copy;
+    const first = !copy.seq;
     let next;
     try {
       next = await readInto(into, { ...from, place: on.place, marks });
@@ -176,7 +177,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       if (into === copy) changed(marks);   // 切れる前に読めた所までは入っている
       throw error;
     }
-    if (next === copy) return changed(marks);
+    if (next === copy) return changed(first && next.seq && !marks.length ? null : marks);
     copy = next;
     changed(null);
   }
@@ -300,6 +301,8 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   const mirror = {
     /** 今のつなぎ先の名前 */
     get key() { return key; },
+    /** この区切りがまだ一度も書かれていなければ 0。全件消した後や、読める物が無い人にも番号は残る */
+    get seq() { return copy.seq; },
     /** 置き場に追いついているか */
     get online() { return Boolean(link?.online); },
 
