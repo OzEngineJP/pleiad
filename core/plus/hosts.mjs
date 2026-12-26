@@ -66,6 +66,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {Record<string, boolean> | (() => Record<string, boolean>)} [o.capabilities]  共有ホストの宣言（既定は空＝載せない）。
  *        サーバーは同意した PC・クラウドで shared-host.mjs の SHARED_HOST_CAPABILITIES_ON を返す関数を渡す。関数なら PUT のたびに読む（設定 › 共有 の同意で変わる）
  * @param {() => Promise<unknown>} [o.prepare]  鍵を取る前に呼ぶ（ホストの鍵をログイン中のアカウントのものにする）
+ * @param {(uid: string, hosts: object[]) => Promise<void>} [o.restore] 返却した鍵と本人の台帳を照合する
  * @param {(line: string) => void} [o.log]
  * @param {number} [o.retryMs]  ネットの誤り・5xx のやり直しの間隔（既定 1 分）
  * @param {number} [o.recheckMs]  登録が外れていないかの見直しの間隔（既定 30 分。0 で見直さない）
@@ -73,7 +74,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  */
 export function createPlusHost({ session, store, appVersion = '', platform = process.platform,
   hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, onWorkspacesChanged = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
-  syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = {}, prepare = async () => {},
+  syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = {}, prepare = async () => {}, restore,
   timers = { setTimeout, clearTimeout, setInterval } } = {}) {
   let host = { state: 'none', hostId: null, error: null };
   let chain = Promise.resolve();
@@ -139,7 +140,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   }
 
   /** force: 利用者が外した PC でも登録し直す（人の「この PC を登録し直す」） */
-  async function registerOnce({ force = false } = {}) {
+  async function registerOnce({ force = false, knownList } = {}) {
     const mineOwner = owner, uid = signedInUid();
     const stale = () => owner !== mineOwner;
     const identity = await store.identity();   // 登録には鍵が要る。無ければここで作る（store が直列化する）
@@ -154,7 +155,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     if (stale()) return;
     setHost({ state: 'registering', hostId, error: null });
     // 1. すでに載っているか
-    const list = await request('GET', '/v1/hosts', uid);
+    const list = knownList ?? await request('GET', '/v1/hosts', uid);
     if (stale()) return;
     const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === hostId) : null;
     if (mine && mine.publicKey === publicKey) {
@@ -209,11 +210,24 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     retryTimer && timers.clearTimeout(retryTimer);
     retryTimer = null;
     if (!eligible()) return;
-    try { await prepare(); }   // 鍵をログイン中の人のものにしてから。持ち主が替わると reset() が呼ばれる
-    catch (e) { fail(e, host.hostId); return; }
+    let knownList;
+    try {
+      await prepare();
+      const uid = signedInUid(), before = owner;
+      if (uid && restore && store.hasReleasedKey()) {
+        try { knownList = await request('GET', '/v1/hosts', uid); }
+        catch (e) {
+          if (before !== owner || uid !== signedInUid()) return;
+          throw e;
+        }
+        if (before !== owner || uid !== signedInUid()) return;
+        if (Array.isArray(knownList?.hosts)) await restore(uid, knownList.hosts);
+        if (uid !== signedInUid() || store.account() !== uid) return;
+      }
+    } catch (e) { fail(e, host.hostId); return; }
     const mineOwner = owner;
     try {
-      await registerOnce({ force });
+      await registerOnce({ force, knownList });
     } catch (e) {
       // 持ち主が替わった後の失敗は、前の人の登録の結果なので捨てる
       if (owner !== mineOwner) return;

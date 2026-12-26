@@ -153,15 +153,29 @@ async function releaseChecks(t, scratch) {
   store = createRemoteStore({ dataDir });
   t.ok('鍵を返す途中で落ちても、元の鍵は残る', failed !== null && await hostIdOf(store) === legacyId);
 
-  t.ok('持ち主に残せる鍵なら返す', await store.releaseKey() === true);
+  t.ok('返却の保存に失敗したら、端末と共有の同意も残る',
+    await names(store) === 'a-phone,b-phone' && createSharedHostPolicy({ dataDir }).consented());
+
+  // 端末を片付けた後で同意の読み込みに失敗させる。
+  const policyFile = path.join(dataDir, 'shared-host.json');
+  await fs.rename(policyFile, policyFile + '.saved');
+  await fs.mkdir(policyFile);
+  t.ok('片付けの途中で止まっても返却は確定する', await store.releaseKey() === true && Boolean((await readAccount(dataDir)).claimedAt));
+  await fs.rmdir(policyFile);
+  await fs.rename(policyFile + '.saved', policyFile);
   const bId = await hostIdOf(store);
   t.ok('返したあと、今の人は新しい鍵と空の端末一覧', bId !== legacyId && await names(store) === '');
   t.ok('起動し直しても、返した鍵を引き受け直さない', await hostIdOf(createRemoteStore({ dataDir })) === bId);
+  store = createRemoteStore({ dataDir });
   await store.useAccount(B);
-  t.ok('同じ人の見直しでは戻らない', await hostIdOf(store) === bId);
+  await store.useAccount(B);
+  t.ok('再起動後に片付けが完了し、同じ人の見直しでは戻らない', await hostIdOf(store) === bId && (await readAccount(dataDir)).claimedAt === null);
+  await store.useAccount(C);
+  t.ok('第三者は返却済みの鍵も端末も引き受けない', await hostIdOf(store) !== legacyId && await names(store) === '');
   await store.useAccount(A);
-  t.ok('持ち主がログインすると同じ hostId に戻る', await hostIdOf(store) === legacyId);
-  t.ok('持ち主の端末は残り、間に足した端末は持ち主に渡らない', await names(store) === 'a-phone');
+  t.ok('台帳の公開鍵が違うと A にも返さない', !await store.restoreKey(A, [{ hostId: legacyId, publicKey: 'other' }]) && await hostIdOf(store) !== legacyId);
+  const kept = JSON.parse(await fs.readFile(path.join(dataDir, 'remote', 'devices.json'), 'utf8'));
+  t.ok('持ち主の端末だけが残る', kept.devices.map(d => d.name).join() === 'a-phone');
   t.ok('間に入れた共有の同意も持ち主に渡らない', createSharedHostPolicy({ dataDir }).consented() === false);
   await store.useAccount(B);
   t.ok('返した鍵ではない自分の鍵は「作り直す」側', await store.releaseKey() === false);
@@ -220,6 +234,14 @@ async function relayChecks(t, scratch) {
 
     // ---- B がログイン
     await host.startPairing();
+    const failed = await dieBeforeAccountWrite(dataDir, () => host.setAccount(B));
+    t.ok('保存失敗時には A の接続を閉じ、A の鍵も使わない',
+      failed !== null && !await isOpen(first) && await hostIdOf(host.store) !== identity.hostId);
+    const settings = host.store.settings;
+    host.store.settings = async () => { throw new Error('settings unavailable'); };
+    const reconnectFailed = await host.setAccount(B).then(() => false, () => true);
+    host.store.settings = settings;
+    t.ok('同じ B で保存をやり直し、中継の設定が読めなければ未完了のまま', reconnectFailed && (await readAccount(dataDir)).active === B);
     await host.setAccount(B);
     await connected();
     const forB = await host.status();
@@ -260,7 +282,7 @@ async function relayChecks(t, scratch) {
 /** Plus の台帳への登録（server.mjs と同じ組み方） */
 async function plusChecks(t, scratch) {
   const plus = await startFakePlus({ relayUrl: 'http://127.0.0.1:9' });
-  for (const uid of [A, B]) {
+  for (const uid of [A, B, C]) {
     plus.state.accounts[uid] = { uid, email: 'u@example.com', provider: 'test', status: 'plus', plan: { id: 'plus', name: 'Plus' },
       limits: { hosts: 4, devicesPerHost: 4, sessionsPerHost: 2 }, usage: { devices: 0, sessions: 0 }, sync: {} };
   }
@@ -284,7 +306,7 @@ async function plusChecks(t, scratch) {
     const remote = createRemoteHost({ dataDir, cipher: plainCipher, target: () => ({ host: '127.0.0.1', port: 1 }), token: 'tok', env: {},
       backoff: { minMs: 30, maxMs: 60 }, log: () => {}, onIdentity: () => { void host.maybeRegister(); }, onAccountSwitch: () => host.reset() });
     host = createPlusHost({ session, store: remote.store, appVersion: 'test', hostName: () => 'pc', plusDevices: () => 0, recheckMs: 0, retryMs: 60_000,
-      prepare: () => remote.setAccount(st.uid), onHostState: s => remote.setPlusHostState(s) });
+      prepare: () => remote.setAccount(st.uid), restore: remote.setAccount, onHostState: s => remote.setPlusHostState(s) });
     started.push(remote);
     return { st, remote, host };
   }
@@ -318,8 +340,9 @@ async function plusChecks(t, scratch) {
     // ---- 前の版でログアウトしていた PC に、別の人が最初にログインする（持ち主の分からない鍵）
     const dataDir = path.join(scratch, 'plus-legacy');
     const legacyId = await seedLegacyKey(dataDir);
-    plus.state.hosts[legacyId] = { hostId: legacyId, uid: A, name: 'pc', platform: 'linux', publicKey: 'registered-before', createdAt: new Date().toISOString() };
     const old = start(dataDir);
+    const publicKey = (await old.remote.store.identity()).publicKey.toString('base64url');
+    plus.state.hosts[legacyId] = { hostId: legacyId, uid: A, name: 'pc', platform: 'linux', publicKey, createdAt: new Date().toISOString() };
     await old.remote.store.addDevice(deviceRecord({ name: 'a-phone', createdAt: '2026-01-01T00:00:00.000Z' }).record);
     old.st.uid = B;
     await old.host.maybeRegister();
@@ -327,7 +350,10 @@ async function plusChecks(t, scratch) {
     const rebound = await old.remote.plusHostRebind();
     await until(() => old.host.host().state === 'registered', 5000, 'B の新しい鍵で登録する');
     t.ok('つなぎ直すと B は新しい hostId で登録する', rebound.hostId !== legacyId && old.host.host().hostId === rebound.hostId && ownerOf(rebound.hostId) === B);
-    delete plus.state.hosts[legacyId];   // A が戻ったときの GET で同じ鍵を載せ直せるようにする
+    old.st.uid = C;
+    await old.host.maybeRegister();
+    t.ok('C は自分の鍵で登録し、A の端末を受け取らない', old.host.host().state === 'registered'
+      && old.host.host().hostId !== legacyId && ownerOf(old.host.host().hostId) === C && await names(old.remote.store) === '');
     old.st.uid = A;
     await old.host.maybeRegister();
     t.ok('A がログインすると、捨てられていない元の鍵で登録する', old.host.host().state === 'registered' && old.host.host().hostId === legacyId && ownerOf(legacyId) === A, JSON.stringify(old.host.host()));

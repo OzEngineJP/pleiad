@@ -3,7 +3,7 @@
 //   <data>/remote/account.json  { version: 1, owner: uid | null, active: uid | null, claimedAt: ISO 時刻 | null }
 //     owner     今ある鍵（秘密の置き場の hostKey）と、その端末一覧・取り消した鍵・共有の同意を持つアカウント
 //     active    今の鍵を使っているアカウント（最後にログインした人。ログアウトでは変えない）
-//     claimedAt owner が hostKey を引き受けた時刻
+//     claimedAt owner が hostKey を引き受けた時刻。返却後は、この時刻以降の端末と同意を片付けるまで残す
 //
 // owner の物は前の版と同じ場所のまま（secrets.json の hostKey・remote/devices.json・remote/revoked.json・shared-host.json）。
 // ほかのアカウントは secrets.json の hostKey:<uid> と remote/accounts/<uid の SHA-256 の先頭 32 桁>/ に持つ。
@@ -30,6 +30,9 @@ export function readHostAccount(remoteDir) {
   }
 }
 
+// 初回ログイン前は両方 null。返却した後は active があり、台帳で確認するまで owner は空のまま。
+export const keyReleased = state => !state.owner && Boolean(state.active);
+
 /** 今の鍵が前の版と同じ場所（owner の物）か。ログインしたことの無い PC もここ */
 export const usesLegacyPlace = state => !state.active || state.active === state.owner;
 
@@ -40,7 +43,7 @@ export const keyNameFor = state => (usesLegacyPlace(state) ? LEGACY_KEY : `${LEG
  * @param {string[]} keyNames 秘密の置き場にある hostKey:<uid> の名前
  */
 export function switchedTo(state, uid, keyNames, at) {
-  const claim = !state.owner && !keyNames.includes(`${LEGACY_KEY}:${uid}`);
+  const claim = !state.owner && !keyReleased(state) && !keyNames.includes(`${LEGACY_KEY}:${uid}`);
   return { version: 1, owner: claim ? uid : state.owner, active: uid, claimedAt: claim ? at : state.claimedAt };
 }
 

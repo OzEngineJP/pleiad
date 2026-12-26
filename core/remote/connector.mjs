@@ -204,6 +204,7 @@ export function createRemoteHost({
   const notifyPersisted = new Map();   // deviceId → lastSentAt を最後にファイルへ書いた時刻
   const channels = new Map();      // deviceId → Set<{ ch, ws, link }>
   let applying = Promise.resolve();
+  let needsReconnect = false;
   let statusQueued = false;
   let invite = null;               // 今使える審査の招待（loadInvite の結果）。審査モードでなければ常に null
   let inviteChain = Promise.resolve();   // 招待の読み直しと自動の承認を 1 つずつ（台数と回数の数え間違いを防ぐ）
@@ -1033,7 +1034,7 @@ export function createRemoteHost({
     applying = run;
     return run;
   }
-  async function applyNow() {
+  async function applyNow({ switching = false } = {}) {
     disconnectAll();
     try {
       await loadConfig();
@@ -1050,6 +1051,7 @@ export function createRemoteHost({
     } catch (e) {
       const err = { code: e.code === 'SECRET_LOCKED' ? 'locked' : 'config', message: e.message };
       eachLink(l => setLinkPhase(l, l.provider ? 'error' : 'disabled', l.provider ? err : null));
+      if (switching) throw e;
     }
   }
 
@@ -1069,17 +1071,31 @@ export function createRemoteHost({
     identity = null;
     plusHostState = null;
     // 置き場の切り替えに失敗しても、前の人の登録の覚えは残さない（失敗したら張り直さずに止まる）
+    needsReconnect = true;
     try { await change(); }
     finally { onAccountSwitch(); }
-    await applyNow();
+    await reconnect();
+  }
+
+  async function reconnect() {
+    await applyNow({ switching: true });
+    needsReconnect = false;
     queueStatus();
   }
 
   /** ログインした人（uid）の鍵・端末一覧にする。ログアウト（uid が無い）では変えない。 */
-  function setAccount(uid) {
+  function setAccount(uid, hosts) {
     if (!uid) return applying;
     const run = applying.catch(() => {}).then(async () => {
-      if (!(await store.switchesKey(uid))) return store.useAccount(uid);
+      if (hosts) {
+        if (await store.restoreKey(uid, hosts)) await switchKey(async () => {});
+        return;
+      }
+      if (!(await store.switchesKey(uid))) {
+        await store.useAccount(uid);
+        if (needsReconnect) await reconnect();
+        return;
+      }
       // 出ていく人の Plus の端末は、ログアウトのときと同じく取り消す（鍵は疑わないので、取り消した鍵には書かない）
       for (const d of await store.devices()) {
         if (d.via === 'plus' && !plusDeviceBelongsTo(d, uid)) await removeDevice(d.id);

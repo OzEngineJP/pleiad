@@ -1650,6 +1650,7 @@ async function requireWorkspaceHost(workspaceId) {
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION, prepare: () => useSignedInAccount(),
+  restore: BOOT_ENV.PLEIAD_KIND === 'cloud' ? undefined : remote.setAccount,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },

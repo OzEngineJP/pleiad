@@ -28,7 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createSecretStore, plainCipher, withFileLock } from '../secret-store.mjs';
 import { generateKeyPair, keyPairFromPrivate, hostIdFor } from './noise.mjs';
-import { ACCOUNT_FILE, accountPlace, keyNameFor, readHostAccount, switchedTo, usesLegacyPlace } from './host-accounts.mjs';
+import { ACCOUNT_FILE, accountPlace, keyNameFor, keyReleased, readHostAccount, switchedTo, usesLegacyPlace } from './host-accounts.mjs';
 import { t } from '../i18n.mjs';
 
 export async function readJson(file, fallback) {
@@ -67,6 +67,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
   const secrets = createSecretStore({ file: path.join(dir, 'secrets.json'), cipher });
   let account = readHostAccount(dir);   // どのアカウントの鍵を使うか。null は読めなかった
   let identity = null;                  // { name: 秘密の置き場の名前, value }
+  let unsaved = false;
   let queue = Promise.resolve();
   const serial = fn => { const run = queue.catch(() => {}).then(fn); queue = run; return run; };
 
@@ -109,9 +110,36 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
     if (policy?.consent?.at >= claimedAt) await writeJson(policyFile, { ...policy, consent: null });
   }
 
+  // 返却が確定してから片付ける。途中で止まれば同じ時刻を使ってやり直す。
+  async function finishRelease() {
+    const state = current();
+    if (!keyReleased(state) || !state.claimedAt) return;
+    await dropAddedSince(state.claimedAt);
+    const next = { ...state, claimedAt: null };
+    await writeJson(accountFile, next);
+    account = next;
+  }
+
   return {
     dir,
     secrets,
+    hasReleasedKey: () => keyReleased(current()),
+    /** 返却した鍵とログイン中の本人の台帳が一致するときだけ、元の置き場へ戻す。 */
+    async restoreKey(uid, hosts) {
+      return serial(async () => {
+        if (!uid || current().active !== uid || !keyReleased(current()) || !Array.isArray(hosts)) return false;
+        const priv = await secrets.get('hostKey');
+        if (!priv) return false;
+        const { hostId, publicKey } = keyFrom(priv);
+        if (!hosts.some(h => h?.hostId === hostId && h.publicKey === publicKey.toString('base64url'))) return false;
+        await finishRelease();
+        const next = { ...current(), owner: uid, claimedAt: new Date().toISOString() };
+        await writeJson(accountFile, next);
+        account = next;
+        unsaved = false;
+        return true;
+      });
+    },
 
     /** 今の鍵を使っているアカウントの uid（ログインしたことが無ければ null） */
     account: () => account?.active ?? null,
@@ -126,12 +154,16 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
     /** ログインしたアカウントの鍵・端末一覧にする。前のアカウントの物はそのまま残る */
     async useAccount(uid) {
       return serial(async () => {
+        if (!uid) return;
         const state = current();
-        if (!uid || state.active === uid) return;
-        const next = switchedTo(state, uid, await secrets.keys('hostKey:'), new Date().toISOString());
-        // 先にメモリを替える。書けなくても、この起動の間は前の人の鍵を使わない（次の起動でログインから切り替え直す）
-        account = next;
-        await writeJson(accountFile, next);
+        if (state.active !== uid || unsaved) {
+          // 先にメモリを替える。失敗しても前の人の鍵を使わず、同じ人の再試行で保存し直す。
+          if (state.active !== uid) account = switchedTo(state, uid, await secrets.keys('hostKey:'), new Date().toISOString());
+          unsaved = true;
+          await writeJson(accountFile, account);
+          unsaved = false;
+        }
+        await finishRelease();
       });
     },
     /**
@@ -143,11 +175,13 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const state = current();
         if (!state.active || !usesLegacyPlace(state)) return false;
         // 新しい鍵を書いてから持ち主を外す。間で落ちても、どちらの鍵も残る
-        await secrets.set(`hostKey:${state.active}`, newPrivateKey());
-        if (state.claimedAt) await dropAddedSince(state.claimedAt);
-        const next = { ...state, owner: null, claimedAt: null };
+        await secrets.update(`hostKey:${state.active}`, cur => cur ?? newPrivateKey());
+        const next = { ...state, owner: null };
         await writeJson(accountFile, next);
         account = next;
+        unsaved = false;
+        // 片付けに失敗しても新しい鍵への張り直しは進める。次の useAccount で続ける。
+        await finishRelease().catch(() => {});
         return true;
       });
     },
