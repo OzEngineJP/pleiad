@@ -208,7 +208,7 @@ export function createBotHost(deps) {
     ...(Number(process.env.PLEIAD_PULSE_TICK_MS) > 0 ? { tickMs: Number(process.env.PLEIAD_PULSE_TICK_MS) } : {}),
     ...(Number(process.env.PLEIAD_PULSE_EVERY_MS) > 0 ? { everyMs: Number(process.env.PLEIAD_PULSE_EVERY_MS) } : {}) });
   // ---- 予約（bot が自分で決めた時刻に、その会話で起きる。心拍の ON・OFF に依らない）
-  wakes = createWakes({ dataDir, channels, bots, dispatch, enablement, clock: routinesClock, emit,
+  wakes = createWakes({ dataDir, todos: deps.todos, channels, bots, dispatch, enablement, clock: routinesClock, emit,
     localeOf: () => deps.currentLocale?.() ?? 'ja', expireConcerns: brain.expireConcerns });
   // ---- webhook（H1）
   const webhook = createWebhookReceiver({ dataDir, routines, host });

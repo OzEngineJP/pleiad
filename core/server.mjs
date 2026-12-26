@@ -213,6 +213,7 @@ import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { openPlaces } from './place/index.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
+import { createBotTodos } from './place/kinds/todo.mjs';
 import { createRowViews } from './rows/views.mjs';
 import { createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
@@ -1799,6 +1800,7 @@ const threadDrafts = createDrafts({ dataDir: store.dataDir });
 // 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
 const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
+  botTodos: createBotTodos(places, { onError: code => console.error(`  todos: ${code}`) }),
   onChange: ({ scope, rev, items, changed, by }) => {
     if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, scopeKind: 'session', scopeId: scope.id, rev, items, changed, by });
     // スレッドの持ち主の変更は、同じ bot・スレッドの会話すべてへ配る（画面は開いている会話の sessionId で照合する）
@@ -1814,9 +1816,9 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
     if (stale.length) setImmediate(() => void inboxSources.releaseTodos(stale.map(t => ({ scope: { kind: scope.kind, id: scope.id }, id: t.id })), 'cancelled'));
   } });
 /** ToDo の項目の返事待ちを外す（文字の質問に人が答えた・外した・取り消した。core/notification-sources.mjs の clearTodoWaits） */
-function clearTodoHumanWaiting(refs, by) {
+async function clearTodoHumanWaiting(refs, by) {
   for (const { scope, id } of refs) {
-    try { sessionTodos.update({ kind: scope.kind, id: scope.id }, { changes: [{ id, humanWaiting: false }], by: by ?? undefined }); }
+    try { await sessionTodos.update({ kind: scope.kind, id: scope.id }, { changes: [{ id, humanWaiting: false }], by: by ?? undefined }); }
     catch (e) { console.error(`  todo waits: ${e.message}`); }
   }
 }
@@ -12601,7 +12603,7 @@ function makeBotHost() {
         if ((row.channelId === channelId && !threadId) || ids.has(row.sessionId)) await schedule.cancel(row.id);
       }
       // 会話を消す前に移す（間で落ちても、ToDo はスレッドか bot のどちらかの一覧に残る）
-      if (threadId) for (const id of threadScopes) sessionTodos.releaseThread(id);
+      if (threadId) for (const id of threadScopes) await sessionTodos.releaseThread(id);
       for (const id of ids) await deleteSessionOf(id, options);
       for (const id of threadScopes) sessionTodos.removeScope({ kind: 'thread', id });
       if (!threadId) threadDrafts.removeChannel(channelId);
