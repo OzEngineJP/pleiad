@@ -12,6 +12,8 @@
 //   使われるたびと 4 分ごとに中継へ置き直し、端末を台数と回数の上限の中で自動で登録する。招待の記録は秘密の置き場にあり、
 //   CLI（core/review-invite.mjs）が作る・取り消す。ホストは記録を読み直して、消えた・切れた・作り直された招待で入った端末を取り消す
 // - 既定は無効。有効にするまで何もつながない（鍵も作らない）
+// - ホストの鍵・端末一覧はログインするアカウントごと（host-accounts.mjs）。別の人がログインしたら、前の人のつながりを
+//   すべて閉じてから、その人の鍵と端末一覧に替えてつなぎ直す（setAccount）
 import os from 'node:os';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -24,6 +26,7 @@ import { RESET_CODE } from './frames.mjs';
 import { AGENT_PATH } from './agent-protocol.mjs';
 import { createBrowserHaltMonitor, BROWSER_HALT_REASON } from './browser-halt.mjs';
 import { createRemoteStore } from './devices.mjs';
+import { plusDeviceBelongsTo } from './shared-host.mjs';
 import { t } from '../i18n.mjs';
 import { normalizeRelayUrl, relayWsUrl, pairingPayload, cleanLabel, PAIRING_TTL_MS } from './pairing.mjs';
 import {
@@ -167,13 +170,14 @@ export function cloudDesktopAutoApprove(uid, kind = bootEnv('PLEIAD_KIND')) {
  * @param reviewLimits 審査の招待の上限 { maxDevices, perHour }（既定は 8 台・1 時間 4 台。試験で変える）
  * @param hostKind    ホストの種類（PLEIAD_KIND。試験では差し替える）
  * @param actorProof  (scope, token) => Promise<boolean>。つないだままのメンバーのブラウザーが取り直した証（core/remote/actor-proof-link.mjs）
+ * @param onAccountSwitch  () => void。ホストの鍵の持ち主が替わった（前の人のつながりは閉じ、新しい鍵で張る前）
  */
 export function createRemoteHost({
   dataDir, cipher, target, token, appVersion = '', emit = () => {}, env = process.env,
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null, actorProof = null,
   hostKind = bootEnv('PLEIAD_KIND'),
-  reviewPlusUid = () => null, browserHaltOptions = {},
+  reviewPlusUid = () => null, browserHaltOptions = {}, onAccountSwitch = () => {},
 }) {
   const limits = { maxDevices: reviewLimits.maxDevices ?? INVITE_MAX_DEVICES, perHour: reviewLimits.perHour ?? INVITE_MAX_PER_HOUR };
   const store = createRemoteStore({ dataDir, cipher });
@@ -1025,24 +1029,62 @@ export function createRemoteHost({
 
   /** 設定を読み直して、有効なら link ごとに中継へつなぐ（直列に）。片方が張れなくても、もう片方は張る。 */
   function apply() {
+    const run = applying.catch(() => {}).then(applyNow);
+    applying = run;
+    return run;
+  }
+  async function applyNow() {
+    disconnectAll();
+    try {
+      await loadConfig();
+      if (!cfg.enabled) { eachLink(l => setLinkPhase(l, 'disabled')); return; }
+      const wanted = [links.own, links.plus].filter(linkWanted);
+      if (!wanted.length) return;
+      identity = await store.identity();
+      onIdentity?.(identity);
+      // 招待は、つなぐ前に読む（つながったときの sync が入場券を置く）
+      await reconcileInvite();
+      if (reviewMode()) logInvite();
+      startInviteTimers();
+      for (const l of wanted) connect(l);
+    } catch (e) {
+      const err = { code: e.code === 'SECRET_LOCKED' ? 'locked' : 'config', message: e.message };
+      eachLink(l => setLinkPhase(l, l.provider ? 'error' : 'disabled', l.provider ? err : null));
+    }
+  }
+
+  /**
+   * 使う鍵を替える。今の人のつながりをすべて閉じ、端末の照合の覚えを捨ててから change（置き場の切り替え）をし、
+   * 次の人の鍵と端末一覧で張り直す。前の人の端末は一覧に無いので、ハンドシェイクを通らない。
+   */
+  async function switchKey(change) {
+    // 前の人の端末が作りかけた依頼・承認を待っている申し込みは、次の人のものにしない
+    for (const id of deviceCache.keys()) agent?.closeDevice(id, 'shutdown');
+    for (const r of [...requests.values()]) finishRequest(r, 'cancelled');
+    disconnectAll();
+    eachLink(l => setLinkPhase(l, 'disabled'));
+    deviceCache.clear();
+    revokedKeys.clear();
+    notifyKeys.clear();
+    identity = null;
+    plusHostState = null;
+    // 置き場の切り替えに失敗しても、前の人の登録の覚えは残さない（失敗したら張り直さずに止まる）
+    try { await change(); }
+    finally { onAccountSwitch(); }
+    await applyNow();
+    queueStatus();
+  }
+
+  /** ログインした人（uid）の鍵・端末一覧にする。ログアウト（uid が無い）では変えない。 */
+  function setAccount(uid) {
+    if (!uid) return applying;
     const run = applying.catch(() => {}).then(async () => {
-      disconnectAll();
-      try {
-        await loadConfig();
-        if (!cfg.enabled) { eachLink(l => setLinkPhase(l, 'disabled')); return; }
-        const wanted = [links.own, links.plus].filter(linkWanted);
-        if (!wanted.length) return;
-        identity = await store.identity();
-        onIdentity?.(identity);
-        // 招待は、つなぐ前に読む（つながったときの sync が入場券を置く）
-        await reconcileInvite();
-        if (reviewMode()) logInvite();
-        startInviteTimers();
-        for (const l of wanted) connect(l);
-      } catch (e) {
-        const err = { code: e.code === 'SECRET_LOCKED' ? 'locked' : 'config', message: e.message };
-        eachLink(l => setLinkPhase(l, l.provider ? 'error' : 'disabled', l.provider ? err : null));
+      if (!(await store.switchesKey(uid))) return store.useAccount(uid);
+      // 出ていく人の Plus の端末は、ログアウトのときと同じく取り消す（鍵は疑わないので、取り消した鍵には書かない）
+      for (const d of await store.devices()) {
+        if (d.via === 'plus' && !plusDeviceBelongsTo(d, uid)) await removeDevice(d.id);
       }
+      await switchKey(() => store.useAccount(uid));
     });
     applying = run;
     return run;
@@ -1343,12 +1385,30 @@ export function createRemoteHost({
     /** この PC の Pleiad Plus への登録の状態（status.plus.host に出す）。{ state, hostId, error } */
     setPlusHostState(next) { plusHostState = next ?? null; queueStatus(); },
 
+    setAccount,
+
     /**
      * ほかのアカウントに hostId を取られているときの「つなぎ直す」（人だけの操作）:
      * ホストの鍵を作り直し（hostId が変わる）、今の端末を全部取り消し、中継へ張り直す。
      * Plus への登録し直しは、onIdentity で知らせた新しい鍵で core/plus/hosts.mjs が行う。
+     * 今の鍵がほかのアカウントの物（host_taken）で、持ち主に残せる場所の鍵なら、捨てずに今のアカウントの新しい鍵に替える。
      */
     async plusHostRebind() {
+      if (plusHostState?.state === 'taken') {
+        let released = false;
+        const run = applying.catch(() => {}).then(async () => {
+          released = await store.releaseKey();
+          // 置き場はもう次の鍵の物。つながりと覚えを捨てて張り直す
+          if (released) await switchKey(async () => {});
+        });
+        applying = run;
+        await run;
+        if (released) {
+          identity = await store.identity();
+          onIdentity?.(identity);
+          return status();
+        }
+      }
       identity = await store.regenerateIdentity();
       onIdentity?.(identity);
       // hostId が変わると own・plus のどちらの端末も張り直せないので、全部取り消す

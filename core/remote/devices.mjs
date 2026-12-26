@@ -19,12 +19,16 @@
 //                                公式の中継から来た申し込みを PC の画面で断った時刻（直近 1 時間ぶん）と、続けて断ったので
 //                                申し込みを止めている期限。アカウントの uid ごと。起動し直しても数え直さない
 //
+// ホストの鍵（hostId）・devices.json・revoked.json は、ログインするアカウントごとに持つ（core/remote/host-accounts.mjs）。
+// 上の場所は持ち主のアカウント（ログインしたことの無い PC も）の物で、ほかのアカウントは <data>/remote/accounts/ の下。
+//
 // ファイルは一時ファイル + rename で 0600、フォルダーは 0700 で作る（Windows では効かないが、利用者のフォルダーの中に置く）。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createSecretStore, plainCipher, withFileLock } from '../secret-store.mjs';
 import { generateKeyPair, keyPairFromPrivate, hostIdFor } from './noise.mjs';
+import { ACCOUNT_FILE, accountPlace, keyNameFor, readHostAccount, switchedTo, usesLegacyPlace } from './host-accounts.mjs';
 import { t } from '../i18n.mjs';
 
 export async function readJson(file, fallback) {
@@ -58,56 +62,120 @@ export async function writeJson(file, data) {
 export function createRemoteStore({ dataDir, cipher = plainCipher }) {
   const dir = path.join(dataDir, 'remote');
   const settingsFile = path.join(dir, 'settings.json');
-  const devicesFile = path.join(dir, 'devices.json');
-  const revokedFile = path.join(dir, 'revoked.json');
+  const accountFile = path.join(dir, ACCOUNT_FILE);
   const plusRequestsFile = path.join(dir, 'plus-requests.json');
   const secrets = createSecretStore({ file: path.join(dir, 'secrets.json'), cipher });
-  let identity = null;
+  let account = readHostAccount(dir);   // どのアカウントの鍵を使うか。null は読めなかった
+  let identity = null;                  // { name: 秘密の置き場の名前, value }
   let queue = Promise.resolve();
   const serial = fn => { const run = queue.catch(() => {}).then(fn); queue = run; return run; };
-  const lockedDevices = fn => serial(() => withFileLock(`${devicesFile}.lock`, fn));
+
+  function current() {
+    if (!account) throw new Error(t('remote.store.unreadable', { file: ACCOUNT_FILE }));
+    return account;
+  }
+  const devicesFileOf = state => path.join(accountPlace(dataDir, state).files, 'devices.json');
+  const devicesFile = () => devicesFileOf(current());
+  const revokedFile = () => path.join(accountPlace(dataDir, current()).files, 'revoked.json');
+  const lockedDevices = fn => serial(() => withFileLock(`${devicesFile()}.lock`, fn));
+  const newPrivateKey = () => generateKeyPair().privateKey.toString('base64url');
 
   function keyFrom(priv) {
     const kp = keyPairFromPrivate(Buffer.from(priv, 'base64url'));
     return { ...kp, hostId: hostIdFor(kp.publicKey) };
   }
 
-  async function readDevices() {
-    const raw = await readJson(devicesFile, { version: 1, devices: [] });
+  async function readDevices(file = devicesFile()) {
+    const raw = await readJson(file, { version: 1, devices: [] });
     if (raw?.version !== 1 || !Array.isArray(raw.devices)) throw new Error(t('remote.store.badFormat', { file: 'devices.json' }));
     return raw;
   }
   async function readRevoked() {
-    const raw = await readJson(revokedFile, { version: 1, keys: [] });
+    const raw = await readJson(revokedFile(), { version: 1, keys: [] });
     if (raw?.version !== 1 || !Array.isArray(raw.keys)) throw new Error(t('remote.store.badFormat', { file: 'revoked.json' }));
     return raw;
+  }
+
+  /** 持ち主が引き受けた後に足されたものを、前の版の場所から外す（ほかの人の鍵だったと分かったとき。持ち主へ返さない） */
+  async function dropAddedSince(claimedAt) {
+    const file = devicesFileOf({ ...current(), active: null });
+    await withFileLock(`${file}.lock`, async () => {
+      const data = await readDevices(file);
+      const kept = data.devices.filter(d => !(d.createdAt >= claimedAt));
+      if (kept.length !== data.devices.length) await writeJson(file, { ...data, devices: kept });
+    });
+    const policyFile = path.join(dataDir, 'shared-host.json');
+    const policy = await readJson(policyFile, null);
+    if (policy?.consent?.at >= claimedAt) await writeJson(policyFile, { ...policy, consent: null });
   }
 
   return {
     dir,
     secrets,
 
+    /** 今の鍵を使っているアカウントの uid（ログインしたことが無ければ null） */
+    account: () => account?.active ?? null,
+    /** 共有ホストの同意（shared-host.json）の置き場（core/remote/shared-host-policy.mjs）。アカウントごと */
+    policyDir: () => accountPlace(dataDir, account).policy,
+    /** uid に切り替えると、使う鍵が替わるか（替わるなら、呼んだ側は先に今のつながりを切る） */
+    async switchesKey(uid) {
+      const state = current();
+      if (!uid || state.active === uid) return false;
+      return keyNameFor(switchedTo(state, uid, await secrets.keys('hostKey:'), '')) !== keyNameFor(state);
+    },
+    /** ログインしたアカウントの鍵・端末一覧にする。前のアカウントの物はそのまま残る */
+    async useAccount(uid) {
+      return serial(async () => {
+        const state = current();
+        if (!uid || state.active === uid) return;
+        const next = switchedTo(state, uid, await secrets.keys('hostKey:'), new Date().toISOString());
+        // 先にメモリを替える。書けなくても、この起動の間は前の人の鍵を使わない（次の起動でログインから切り替え直す）
+        account = next;
+        await writeJson(accountFile, next);
+      });
+    },
+    /**
+     * 今の鍵がほかのアカウントの物だと分かった（host_taken）。鍵と端末一覧は持ち主のために残し、今のアカウントに新しい鍵を持たせる。
+     * 今の鍵が前の版の場所の物でなければ false（残す相手がいないので、呼んだ側は作り直す）
+     */
+    async releaseKey() {
+      return serial(async () => {
+        const state = current();
+        if (!state.active || !usesLegacyPlace(state)) return false;
+        // 新しい鍵を書いてから持ち主を外す。間で落ちても、どちらの鍵も残る
+        await secrets.set(`hostKey:${state.active}`, newPrivateKey());
+        if (state.claimedAt) await dropAddedSince(state.claimedAt);
+        const next = { ...state, owner: null, claimedAt: null };
+        await writeJson(accountFile, next);
+        account = next;
+        return true;
+      });
+    },
+
     /** ホストの鍵。無ければ作る（プロセスをまたいで 1 つだけになるよう、秘密の置き場の排他の中で）。 */
     async identity() {
-      if (identity) return identity;
-      const priv = await secrets.update('hostKey', cur => cur ?? generateKeyPair().privateKey.toString('base64url'));
-      identity = keyFrom(priv);
-      return identity;
+      const name = keyNameFor(current());
+      if (identity?.name === name) return identity.value;
+      const priv = await secrets.update(name, cur => cur ?? newPrivateKey());
+      identity = { name, value: keyFrom(priv) };
+      return identity.value;
     },
     /** 作らずに読む。無ければ null。 */
     async peekIdentity() {
-      if (identity) return identity;
-      const priv = await secrets.get('hostKey');
+      const name = keyNameFor(current());
+      if (identity?.name === name) return identity.value;
+      const priv = await secrets.get(name);
       if (!priv) return null;
-      identity = keyFrom(priv);
-      return identity;
+      identity = { name, value: keyFrom(priv) };
+      return identity.value;
     },
-    /** ホストの鍵を作り直す（hostId が変わる。Plus の「つなぎ直す」。呼んだ側は端末の取り消しと中継への張り直しを行う）。 */
+    /** 今のアカウントのホストの鍵を作り直す（hostId が変わる。Plus の「つなぎ直す」。呼んだ側は端末の取り消しと中継への張り直しを行う）。 */
     async regenerateIdentity() {
-      const kp = generateKeyPair();
-      await secrets.set('hostKey', kp.privateKey.toString('base64url'));
-      identity = { ...kp, hostId: hostIdFor(kp.publicKey) };
-      return identity;
+      const name = keyNameFor(current());
+      const priv = newPrivateKey();
+      await secrets.set(name, priv);
+      identity = { name, value: keyFrom(priv) };
+      return identity.value;
     },
 
     async settings() {
@@ -139,7 +207,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
       return lockedDevices(async () => {
         const data = await readDevices();
         data.devices = data.devices.filter(d => d.id !== device.id).concat(device);
-        await writeJson(devicesFile, data);
+        await writeJson(devicesFile(), data);
         return device;
       });
     },
@@ -150,7 +218,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.devices.find(d => d.id === id);
         if (!hit) return null;
         Object.assign(hit, patch);
-        await writeJson(devicesFile, data);
+        await writeJson(devicesFile(), data);
         return hit;
       });
     },
@@ -169,7 +237,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.keys.find(k => k.publicKey === entry.publicKey);
         if (hit) Object.assign(hit, { id: entry.id ?? hit.id, revokedAt: entry.revokedAt, by: entry.by, hidden: false });
         else data.keys.push({ ...entry });
-        await writeJson(revokedFile, data);
+        await writeJson(revokedFile(), data);
         return hit ?? entry;
       });
     },
@@ -180,7 +248,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.keys.find(k => k.publicKey === publicKey);
         if (!hit) return null;
         hit.hidden = true;
-        await writeJson(revokedFile, data);
+        await writeJson(revokedFile(), data);
         return hit;
       });
     },
@@ -191,7 +259,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.devices.find(d => d.id === id) ?? null;
         if (!hit) return null;
         data.devices = data.devices.filter(d => d.id !== id);
-        await writeJson(devicesFile, data);
+        await writeJson(devicesFile(), data);
         return hit;
       });
     },
@@ -205,7 +273,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.devices.find(d => d.id === id);
         if (!hit) return null;
         hit.notify = { ...(hit.notify ?? {}), ...patch };
-        await writeJson(devicesFile, data);
+        await writeJson(devicesFile(), data);
         return hit;
       });
     },
@@ -219,7 +287,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
         const hit = data.devices.find(d => d.id === id);
         if (!hit) return null;
         hit.lastSeenAt = at;
-        await writeJson(devicesFile, data);
+        await writeJson(devicesFile(), data);
         return hit;
       });
     },
