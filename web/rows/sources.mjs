@@ -37,7 +37,7 @@ function bridged(bridge, key) {
   };
 }
 
-/** main に変化の合図を頼む watch。同じ保存先を読む物は、1 本の線を分け合う（web/items/sources.mjs も使う） */
+/** main に変化の合図を頼む watch。同じ保存先を読む物は、1 本の線を分け合う（web/ui/data/screen-items.mjs も使う） */
 export const bridgeWatch = (bridge, key) => (onChange) => {
   const off = bridge.onChange(changed => { if (changed === key) onChange(); });
   void bridge.watch(key, true);

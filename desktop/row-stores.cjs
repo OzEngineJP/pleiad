@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url');
 
 const load = (...parts) => import(pathToFileURL(path.join(__dirname, '..', ...parts)).href);
 const keyOf = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
-/** 画面の呼び名 → [web/ のフォルダー, client を作る関数, その client の呼び名] */
+/** 画面の呼び名 → [client の場所, 作る関数, その client の呼び名] */
 const CALLS = {
   list: ['rows', 'createRowsClient', 'list'], changes: ['rows', 'createRowsClient', 'changes'], read: ['rows', 'createRowsClient', 'read'],
   itemsRead: ['items', 'createItemsClient', 'read'], itemsWrite: ['items', 'createItemsClient', 'write'],
@@ -68,7 +68,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
   async function clientOf(key, folder = 'rows', create = 'createRowsClient') {
     const store = (await stores()).find(s => s.key === key);
     if (!store) throw Object.assign(new Error('unknown rows store'), { code: 'NO_STORAGE' });
-    return (await load('web', folder, 'client.mjs'))[create](store.send);
+    return (await load(folder === 'items' ? 'relay' : 'web', folder, 'client.mjs'))[create](store.send);
   }
 
   function attach({ ipcMain, trust }) {
@@ -95,7 +95,11 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
       trust.check(event, ['local']);
       if (!Object.hasOwn(CALLS, name)) return { ok: false, code: 'NOT_FOUND' };
       const [folder, create, method] = CALLS[name];
-      try { return { ok: true, result: await (await clientOf(key, folder, create))[method](body) }; }
+      try {
+        const client = await clientOf(key, folder, create);
+        const result = folder === 'items' ? await client[method]({ workspaceId: null }, null, body) : await client[method](body);
+        return { ok: true, result };
+      }
       catch (error) { return { ok: false, code: typeof error?.code === 'string' ? error.code : 'FAILED' }; }
     });
     ipcMain.handle('pleiad:row-store-watch', async (event, key, on) => {

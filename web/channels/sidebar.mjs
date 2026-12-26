@@ -21,6 +21,7 @@ import { getRoutineStore, reloadWorkspaceRoutines, routineHostUnavailable } from
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
+import { storedDirectory } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
@@ -265,7 +266,7 @@ export function createSidebar(host, getTabs) {
     try {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
-      const claim = isOwnHost(h.id) || currentWorkspaceReady() ? workspaceClaim() : null;
+      const claim = !host.items?.current() && (isOwnHost(h.id) || currentWorkspaceReady()) ? workspaceClaim() : null;
       const limit = pageLimit();
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
         readChannels(h.id, { sidebar: true, ...(limit ? { limit } : { summaryOnly: true }) }),
@@ -306,7 +307,7 @@ export function createSidebar(host, getTabs) {
     return recovered;
   }
   function repairStatuses(answers, targets) {
-    if (!targets?.size) return;
+    if (!targets?.size || host.items?.current()) return;
     // ワークスペースの一覧を読み終えるまでは、どのワークスペースを直すか決められないので送らない（ready 後に読み直す）
     if (!currentWorkspaceReady()) return;
     const actions = planStatusRepair(answers, { targets, workspaceId: currentWorkspaceId() }).actions;
@@ -369,7 +370,10 @@ export function createSidebar(host, getTabs) {
   function publishDirectory() {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
     // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
-    const merged = mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a)));
+    const merged = storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
+    // 保存先のチャンネルと bot は、どのホストからも開ける
+    const everywhere = host.items?.current() && S.hosts.length ? S.hosts.map(h => h.id) : null;
+    if (everywhere) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
     awayCounts = awayUnread();
     S.channels = withRowCounts(merged.channels, awayCounts.rows);
     const hostKey = ({ hostId }) => hostId;
@@ -455,9 +459,8 @@ export function createSidebar(host, getTabs) {
         }));
         if (!current()) return;
         const answers = S.hosts.map(h => answersByHost.get(h.id));
-        S.loaded = answers.some(a => !a.unreached || a.partial);
+        directoryLoaded(answers);
         const recovered = collectRecovered(answers);
-        if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
         repairStatuses(answers, recovered);
       } catch {
         if (current()) { S.stale = true; reloadAll = true; }
@@ -493,6 +496,15 @@ export function createSidebar(host, getTabs) {
     paint();
     S.stale = true;
     load();
+  });
+
+  function directoryLoaded(answers) {
+    S.loaded = Boolean(host.items?.current()) || answers.some(a => !a.unreached || a.partial);
+    if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) void openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
+  }
+  const offItems = host.items?.onChange(() => {
+    publishDirectory();
+    directoryLoaded([...answersByHost.values()]);
   });
 
   // ---------------------------------------------------------------- 描画
@@ -1039,6 +1051,7 @@ export function createSidebar(host, getTabs) {
       disconnectMore?.();
       offWorkspaceReady();
       offPlusHosts?.();
+      offItems?.();
       for (const id of watched.keys()) forget(id);
       clearTimeout(reloadTimer);
       for (const entry of routineStores.values()) entry.off();

@@ -6,10 +6,12 @@
   "type": "module",
   "exports": {
     "./contract.mjs": "./contract.mjs",
+    "./client.mjs": "./client.mjs",
     "./conformance.mjs": "./conformance.mjs"
   },
   "files": [
     "contract.mjs",
+    "client.mjs",
     "conformance.mjs"
   ]
 }

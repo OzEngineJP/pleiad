@@ -1,12 +1,12 @@
 // 画面が読むチャンネル・bot・見出し・ルーティンの定義の読み元。保存先（自分の中継・Pleiad Plus）の写し（relay/items/mirror.mjs）を持つ。
 // 使う保存先が無ければ list は null を返し、画面は今までどおりホストに聞く。DOM にも Node にも触らない。
+// relay/ の写しを読むので束の側に置く（素のまま配る web/*.mjs は web/ の外を読めない）。画面の側は generated/react.mjs から受ける。
 // 記憶と履歴は読まない（記憶のページはホストに聞く）。未読の数と最後の投稿は正本に無いので、ホストの答えを使う。
-import { CLOSED } from '../../relay/items/contract.mjs';
-import { createMirror } from '../../relay/items/mirror.mjs';
-import { createRowsClient } from '../rows/client.mjs';
-import { bridgeWatch } from '../rows/sources.mjs';
-import { ITEMS_CACHE_KEY } from './cache-key.mjs';
-import { createItemsClient } from './client.mjs';
+import { CLOSED } from '../../../relay/items/contract.mjs';
+import { createMirror } from '../../../relay/items/mirror.mjs';
+import { ITEMS_CACHE_KEY } from '../../items/cache-key.mjs';
+import { createItemsClient } from '../../../relay/items/client.mjs';
+import { bridgeWatch } from '../../rows/sources.mjs';
 
 export { ITEMS_CACHE_KEY };
 export const SCREEN_KINDS = Object.freeze(['channel', 'heading', 'bot', 'bot_host', 'todo', 'routine']);
@@ -48,12 +48,11 @@ export async function storedPlaces({ desktop = null, plusHost = null }) {
     if (store?.key !== key) throw Object.assign(new Error('items: not signed in'), { code: 'UNAUTHORIZED' });
     return store.send(route, init);
   };
-  const { read, write } = createItemsClient(send);
-  return [{ key, place: placeOf({ read, write, watch: createRowsClient(send).watch }) }];
+  return [{ key, place: createItemsClient(send) }];
 }
 
 /**
- * 画面の読み元。個人のワークスペースで、bot かチャンネルが入っている保存先があれば、それを使う（Plus が先）。
+ * 画面の読み元。個人のワークスペースで、画面に出す物が入っている保存先があれば、それを使う（Plus が先）。
  * 移った先がある保存先（closed.to）は使わない。
  * @param {object} o
  * @param {() => Promise<{ key: string, place: object }[]>} o.places storedPlaces。ホストやログインが変わったら sync で呼び直す
@@ -72,14 +71,18 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
   const writeDisk = all => storage.setItem(ITEMS_CACHE_KEY, JSON.stringify(all));
   const diskOf = key => storage && {
     load: () => readDisk()[key] ?? null,
-    save(state) { const all = readDisk(); writeDisk({ ...all, [key]: { ...all[key], ...state } }); },
+    save(state) {
+      if (!held.has(key)) return; // ログアウト後に close が書き戻す控えは捨てる
+      const all = readDisk();
+      writeDisk({ ...all, [key]: { ...all[key], ...state } });
+    },
   };
 
   function active() {
-    if (workspaceId() !== null) return null;
+    if (!order.length || workspaceId() !== null) return null;
     for (const key of order) {
-      const mirror = held.get(key)?.mirror;
-      if (mirror && !mirror.get(CLOSED, CLOSED)?.data.to && (mirror.list('channel').length || mirror.list('bot').length)) return mirror;
+      const entry = held.get(key);
+      if (entry?.selected && !entry.mirror.get(CLOSED, CLOSED)?.data.to) return entry.mirror;
     }
     return null;
   }
@@ -93,7 +96,10 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
       }
       onError(error);
     } });
-    entry.off = entry.mirror.onChange(notify);
+    // 一度使い始めた保存先は、最後の 1 件を消した時にもホストの古い一覧へ戻さない。
+    const select = () => { entry.selected ||= SCREEN_KINDS.some(kind => entry.mirror.list(kind).length); };
+    select();
+    entry.off = entry.mirror.onChange(() => { select(); notify(); });
     held.set(key, entry);
     void entry.mirror.connect(place);
   }
@@ -102,7 +108,7 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
     const found = await places();
     if (closed) return;
     const keys = new Set(found.map(p => p.key));
-    let changed = false;
+    let changed = found.some(({ key }, i) => order[i] !== key);
     for (const [key, entry] of held) {
       if (keys.has(key)) continue;
       held.delete(key);
@@ -182,15 +188,24 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
     renameHeading: (from, to) => writeHeadings(seen => {
       const at = from === to ? null : seen.get('heading', from);
       if (!at) return [];
-      return [seen.change('heading', from, null), ...seen.get('heading', to) ? [] : [seen.change('heading', to, at.data)]];
+      const target = seen.get('heading', to)?.data;
+      const createdAt = [at.data.createdAt, target?.createdAt].filter(Boolean).sort()[0];
+      const data = target ? { ...at.data, ...target, icon: target.icon || at.data.icon,
+        order: Math.min(at.data.order, target.order), ...(createdAt && { createdAt }) } : at.data;
+      return [seen.change('heading', from, null), seen.change('heading', to, data)];
     }),
 
     /** @returns {Promise<boolean>} */
     setHeadingIcon: (name, icon) => writeHeadings(seen => {
       const at = seen.get('heading', name);
-      const order = at?.data.order ?? Math.max(0, ...seen.list('heading').map(h => h.data.order)) + 1;
-      return [seen.change('heading', name, { ...at?.data, icon, order })];
+      return [seen.change('heading', name, { ...at?.data, icon, order: at?.data.order ?? Date.now() })];
     }),
+
+    /** @returns {Promise<boolean>} */
+    addHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [] : [seen.change('heading', name, { icon: '', order: Date.now(), createdAt: new Date().toISOString() })])),
+
+    /** @returns {Promise<boolean>} */
+    removeHeading: name => writeHeadings(seen => (seen.get('heading', name) ? [seen.change('heading', name, null)] : [])),
 
     /**
      * ホストの状態の一覧（listStatuses の行）に、保存先の見出しを重ねる。順・アイコン・器が残るかは保存先が決め、件数はホストの物。

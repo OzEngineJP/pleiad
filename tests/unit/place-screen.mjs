@@ -1,4 +1,4 @@
-// 画面の読み元（web/items/sources.mjs・web/items/client.mjs・desktop/row-stores.cjs の正本の口）。置き場は SQLite の実装をそのまま使い、
+// 画面の読み元（web/ui/data/screen-items.mjs・relay/items/client.mjs・desktop/row-stores.cjs の正本の口）。置き場は SQLite の実装をそのまま使い、
 // HTTP の口だけを fetch の代わりで置く。ホストは 1 台も要らない（保存先だけで読めて、名前を変えられる）。
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -8,7 +8,9 @@ import path from 'node:path';
 import { change, SAMPLES } from '../../relay/items/conformance.mjs';
 import { CLOSED, ERRORS, parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
-import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/items/sources.mjs';
+import { storedDirectory, storedHeadingActions, storedOperation } from '../../web/items/screen.mjs';
+import { channelSettingsArgs } from '../../web/channels/channel-settings-model.mjs';
+import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/ui/data/screen-items.mjs';
 
 const { createRowStores } = createRequire(import.meta.url)('../../desktop/row-stores.cjs');
 
@@ -135,7 +137,18 @@ export default async function (t) {
     t.ok('見出しは保存先の順とアイコンで、件数はホストの物', merged.slice(0, 2).map(s => `${s.status}:${s.count}:${s.icon}:${s.kept}`).join() === '実装:3::true,調査:0:search:true'.replace('実装:3::', '実装:3:null:'), JSON.stringify(merged));
     t.ok('保存先に無い状態は、使っている間だけの見出し', merged[2].status === '雑談' && merged[2].kept === false);
 
-    t.ok('チャンネルと bot の名前を変えられる', await items.update('channel', 'c1', { name: '雑談部屋' }) && await items.update('bot', 'b1', { name: '番頭' })
+    const hosts = () => [{ id: 'pc', state: 'offline' }];
+    const invoke = (op, args) => storedOperation(items, hosts, 'pc', op, args);
+    const directory = storedDirectory(items, { channels: [], bots: [] });
+    const [room] = directory.channels;
+    t.ok('全台停止中も脇の一覧と bot の編集画面で読める', room.name === '相談' && directory.bots[0].name === '助手'
+      && (await invoke('bots.get', { botId: 'b1' })).name === '助手');
+    const args = channelSettingsArgs(room, { name: '雑談部屋', purpose: room.purpose, memo: room.memo,
+      members: room.members, cwd: '', notify: room.notify !== false });
+    t.ok('PC に固有の設定は正本へ送らない', invoke('channels.update', { ...args, cwd: '/local' }) === null);
+    t.ok('接続中はホストで保存する', storedOperation(items, () => [{ id: 'pc', state: 'ready' }], 'pc', 'channels.update', args) === null);
+    t.ok('チャンネルと bot の名前を変えられる', (await invoke('channels.update', args)).name === '雑談部屋'
+      && (await invoke('bots.update', { botId: 'b1', name: '番頭' })).name === '番頭'
       && names(items, 'channel') === '雑談部屋' && names(items, 'bot') === '番頭');
     t.ok('保存先の正本が変わり、ほかの欄は残る', await (async () => {
       const page = await store.read(personal, viewer, parseRead({ kinds: ['bot'] }));
@@ -143,7 +156,7 @@ export default async function (t) {
     })());
     t.ok('保存先に無い物の書き換えは false', await items.update('channel', 'nope', { name: 'x' }) === false);
 
-    await items.renameHeading('調査', '下調べ');
+    await storedHeadingActions({}, () => items, () => true).renameStatus('調査', '下調べ');
     await items.setHeadingIcon('下調べ', 'book');
     await items.setHeadingIcon('新しい', 'star');
     t.ok('見出しの改名・アイコン・追加', items.withHeadings([]).map(s => `${s.status}:${s.icon}`).join() === '実装:null,下調べ:book,新しい:star', JSON.stringify(items.withHeadings([])));

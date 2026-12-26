@@ -307,7 +307,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return true;
   }
 
-  /** 一覧の行と正本の口（web/rows/client.mjs・web/items/client.mjs の send）。このアカウントのセッションで送る */
+  /** 一覧の行と正本の口（web/rows/client.mjs・relay/items/client.mjs の send）。このアカウントのセッションで送る */
   async function sendRows(connection, path, init) {
     const signal = AbortSignal.any([connection.signal, init.signal]);
     // ブラウザー版は Cookie と CSRF の口。デスクトップ版の ID トークンの口（/v1/rows/*・/v1/items/*）とは場所が違う

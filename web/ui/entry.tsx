@@ -475,6 +475,7 @@ export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const openChannelSettings = mountChannelSettings.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export { createSidebarActions } from './data/sidebar-actions.mjs';
+export { createScreenItems, storedPlaces } from './data/screen-items.mjs';
 export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typeof createUiStore>) =>
   configureSidebarViewport(createRoot(document.createDocumentFragment()), scroll, store);
 export function createMessageOverlays() {
