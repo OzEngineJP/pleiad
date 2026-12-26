@@ -231,6 +231,8 @@ async function checkServer(t, dir) {
     const probesBefore = zeroChecks.length;
     t.ok('保存先のある中継は、案内の対象になる前に 0 件の check で確かめる', probesBefore === 1, String(probesBefore));
     ({ hostId } = await host.cmd('remoteStatus'));
+    // 保存先が自分のサーバーになるのは、保管してあるログインを読み終えた後。その前に作った物はこの PC に入り、移すかを聞かれる
+    await until(async () => (await invoke('place.status', {})).current.kind === 'server', '保存先が自分のサーバーになる');
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
     const channel = await invoke('channels.create', { name: 'dev' });
