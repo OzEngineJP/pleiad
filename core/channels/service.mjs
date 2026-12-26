@@ -411,29 +411,38 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
   let announcing = Promise.resolve();
   let cleaning = Promise.resolve();
   function announce(workspaceId, marks) {
+    // 消されたかは、合図が来たこの時に見る。順番を待つ間に保存先が替わると、替えた先に無いだけの物と区別できない
+    const isRemoved = (id) => places.isRemoved(workspaceId, 'channel', id);
+    const removed = new Set((marks ?? []).filter(({ kind, id }) => kind === 'channel' && isRemoved(id)).map(({ id }) => id));
     announcing = announcing.then(async () => {
       if (!marks) return emit({ type: 'channelsChanged' });
       for (const { kind, id } of marks) {
         if (kind !== 'channel') continue;
         const channel = await store.channel(id);
-        emit({ type: 'channelsChanged', ...(channel ? { channel } : { removed: id }) });
-        if (channel || deleting.has(id)) continue;
-        // 組織の物は、消えたのか、見える人から外れたのかを区別できないので、手元の投稿を残す
-        if (workspaceId === null) cleanUpGone(id); else await store.setCwd(id, null);
+        emit({ type: 'channelsChanged', ...(channel ? { channel } : removed.has(id) ? { removed: id } : {}) });
+        if (channel || deleting.has(id) || !removed.has(id)) continue;
+        // 組織の物は、手元の投稿を残す
+        if (workspaceId === null) cleanUpGone(id); else if (isRemoved(id)) await store.setCwd(id, null);
       }
     }).catch((e) => console.error('  channels: 変化の知らせに失敗:', String(e?.message ?? e)));
   }
   const unwatch = readOnly ? () => {} : places.onChange(announce);
-  /** このホストに残っている、そのチャンネルの会話・スレッド・投稿・既読を消す */
-  async function cleanUp(channelId) {
-    await hooks.deletingChannel?.(channelId);
-    await threadStore.removeChannel(channelId);
-    personReads.removeChannel(channelId);
-    await store.forget(channelId);
+  /** このホストに残っている、そのチャンネルの会話・スレッド・投稿・既読を消す。may が偽になったら、そこで止める */
+  async function cleanUp(channelId, may = () => true) {
+    const steps = [() => hooks.deletingChannel?.(channelId), () => threadStore.removeChannel(channelId), () => personReads.removeChannel(channelId), () => store.forget(channelId)];
+    for (const step of steps) {
+      if (!may()) return;
+      await step();
+    }
   }
-  /** ほかで消されたチャンネルの片付け。途中で失敗したら（会話が動いている・終了した）、次の起動でやり直す */
+  /** ほかで消された、個人のチャンネルの片付け。今の保存先に消された印がある間だけ進める。途中で失敗したら（会話が動いている・終了した）、次の起動でやり直す */
   function cleanUpGone(channelId) {
-    cleaning = cleaning.then(() => store.markGone(channelId)).then(() => cleanUp(channelId))
+    const isRemoved = () => places.isRemoved(null, 'channel', channelId);
+    cleaning = cleaning.then(async () => {
+      if (!isRemoved()) return;
+      await store.markGone(channelId);
+      await cleanUp(channelId, isRemoved);
+    })
       .catch((e) => console.error('  channels: 消されたチャンネルの片付けに失敗:', channelId, String(e?.message ?? e)));
   }
 
@@ -604,7 +613,9 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     home: findHome,
     async start() {
       await store.channels(); await threadStore.load();
-      if (!readOnly) for (const id of await store.gone()) cleanUpGone(id);
+      if (readOnly) return;
+      // 片付けの途中で終わった続き。保存先が替わっていて、そこに今ある物なら、片付けない
+      for (const id of await store.gone()) if (await store.channel(id)) await store.markGone(id, false); else cleanUpGone(id);
     },
     stop() { unwatch(); for (const timer of timers) clearTimeout(timer); timers.clear(); edits.clear(); },
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */

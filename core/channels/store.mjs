@@ -17,7 +17,7 @@
 //     remove(id): Promise<void>                              … 定義と、そこへ投稿するルーティンを 1 回で消す
 //     setCwd(id, cwd): Promise<void>                         … このホストでの作業フォルダー。null で消す
 //     forget(id): Promise<void>                              … このホストの既読・作業フォルダー・投稿の記録を消す
-//     gone(): Promise<string[]>・markGone(id): Promise<void> … ほかで消されて、片付けの済んでいない id（forget で外れる）
+//     gone(): Promise<string[]>・markGone(id, on = true): Promise<void> … ほかで消されて、片付けの済んでいない id（forget でも外れる）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
 //     posted(channelId, at): Promise<void>                   … 最後の投稿の時刻を進める
@@ -257,7 +257,7 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       await mutateHost((next) => { delete next.reads[id]; delete next.lastPostAt[id]; delete next.cwd[id]; next.gone = next.gone.filter((x) => x !== id); });
     }),
     gone: () => serial('host', async () => [...(await loadHost()).gone]),
-    markGone: (id) => mutateHost((next) => { next.gone = [...new Set([...next.gone, id])]; }),
+    markGone: (id, on = true) => mutateHost((next) => { next.gone = [...next.gone.filter((x) => x !== id), ...(on ? [id] : [])]; }),
     allReadStates: () => serial('host', async () => structuredClone((await loadHost()).reads)),
     readState: (channelId) => serial('host', async () => ({ ...emptyRead(), ...(await loadHost()).reads[channelId] })),
     async setReadState(channelId, { readAt, mentionAt }) {

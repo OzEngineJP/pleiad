@@ -109,6 +109,8 @@ export async function openPlaces({ dataDir, onError }) {
     of,
     /** 一度でも of で開いた、全部のワークスペースの物 */
     all: kind => [...mirrors].flatMap(([workspaceId, { mirror }]) => mirror.list(kind).map(item => ({ workspaceId, ...item }))),
+    /** 今のつなぎ先で、確かに消された物か。手元に残した物を消す前に見る（relay/items/mirror.mjs の isRemoved） */
+    isRemoved: (workspaceId, kind, id) => of(workspaceId).isRemoved(kind, id),
     /** 全部のワークスペースの mirror.onChange をまとめて受ける @param {(workspaceId: string|null, marks: { kind: string, id: string }[]|null) => void} listener 返り値でやめる */
     onChange(listener) {
       listeners.add(listener);

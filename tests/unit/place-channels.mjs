@@ -8,7 +8,7 @@ import { parseWrite } from '../../relay/items/contract.mjs';
 import { memoryPlaces, memoryStore, putChannel } from '../lib/places.mjs';
 
 export const name = 'place-channels';
-export const title = 'チャンネルの定義の正本: 前の形から移す・2 つのホストで改名と削除が伝わる・作業フォルダーはホストごと・一時チャットは 1 つ';
+export const title = 'チャンネルの定義の正本: 前の形から移す・2 つのホストで改名と削除が伝わる・作業フォルダーはホストごと・保存先を替えても手元の投稿は残る・一時チャットは 1 つ';
 
 const HUMAN = { kind: 'human' };
 const TEAM = 'w_team';
@@ -144,7 +144,7 @@ export default async function (t) {
     await a.service.deleteChannel({ channelId: shared.id }, HUMAN);
     await until(async () => !(await b.service.list()).some((c) => c.id === shared.id));
     await b.service.close();
-    t.ok('組織のチャンネルが一覧から消えても、手元の投稿の記録は残す（見える人から外れただけのことがある）。作業フォルダーの値は消す', await exists(path.join(b.dir, 'channels', `${shared.id}.jsonl`)) && await savedCwd(b, shared.id) === undefined);
+    t.ok('組織のチャンネルが一覧から消えても、手元の投稿の記録は残す。作業フォルダーの値は消す', await exists(path.join(b.dir, 'channels', `${shared.id}.jsonl`)) && await savedCwd(b, shared.id) === undefined);
     Object.assign(b, await host('b', b.places));
 
     const [homeA, homeB] = await Promise.all([a.service.ensureHome(), b.service.ensureHome()]);
@@ -153,6 +153,111 @@ export default async function (t) {
     const bot = { id: 'b_owl', name: 'Owl' };
     const dms = await Promise.all([a.service.createDm({ bot }), b.service.createDm({ bot })]);
     t.ok('bot との DM も、同時に作って 1 つ', dms[0].id === dms[1].id, JSON.stringify(dms));
+
+    // ================================================================ 保存先を替える
+    const hostJson = async (dir) => JSON.parse(await fs.readFile(path.join(dir, 'channels', 'host.json'), 'utf8'));
+    const logOf = (h, id) => path.join(h.dir, 'channels', `${id}.jsonl`);
+    const emptyStore = () => memoryStore();
+    const otherStore = async () => { const place = memoryStore(); await putChannel(memoryPlaces(place), { id: 'c_00000000other', kind: 'channel', name: 'other', createdAt: 1 }); return place; };
+    /** 同じ id の物が、昔消されている置き場 */
+    const deletedStore = async (id) => {
+      const place = memoryStore(), old = memoryPlaces(place);
+      await putChannel(old, { id, kind: 'channel', name: 'old', createdAt: 1 });
+      await old.of(null).write((mirror) => [mirror.change('channel', id, null)]);
+      return place;
+    };
+    for (const [label, storeOf] of [['ほかの人の保存先', otherStore], ['誰のデータも開いていない状態（ログアウト）', emptyStore], ['同じ物が昔消されている保存先', deletedStore]]) {
+      const home = memoryStore();
+      const h = await host(`switch-${storeOf.name}`, memoryPlaces(home));
+      const kept = await h.service.create({ name: 'kept', cwd: '/work/kept' }, HUMAN);
+      const post = await h.service.post({ channelId: kept.id, text: '残る投稿' }, HUMAN);
+      await h.service.threads.update(kept.id, post.id, { title: '残る題' });
+      const next = await storeOf(kept.id);
+      h.events.length = 0;
+      // host.json への書き込みを並べて、直した合図の処理を、保存先が替わった後まで待たせる
+      const busy = Array.from({ length: 8 }, (_, i) => h.service.markRead({ channelId: kept.id, at: i + 1 }));
+      await new Promise((r) => setImmediate(r));
+      const mirror = h.places.of(null);
+      await mirror.write((m) => [m.change('channel', kept.id, { ...m.get('channel', kept.id).data, purpose: '直した' })]);
+      const late = !h.events.length;
+      await mirror.switchTo('next', next);
+      await Promise.allSettled(busy);
+      await h.service.close();
+      const saved = await hostJson(h.dir);
+      t.ok(`直した直後に${label}へ替えても、投稿と作業フォルダーが残る`, late && await exists(logOf(h, kept.id)) && saved.cwd[kept.id] === '/work/kept' && !saved.gone.length, JSON.stringify([late, saved]));
+      t.ok(`${label}へ替えた時、消えたとは知らせない`, h.events.some((e) => e.type === 'channelsChanged') && !h.events.some((e) => e.removed), JSON.stringify(h.events));
+      await mirror.switchTo('home', home);
+      const back = await host(`switch-${storeOf.name}`, h.places);
+      const read = await back.service.read({ channelId: kept.id, threadId: post.id });
+      t.ok(`${label}から戻ると、投稿・スレッドの題・作業フォルダーがそのまま見える`, read.posts[0]?.text === '残る投稿' && read.threads[0]?.title === '残る題' && (await back.service.get({ channelId: kept.id })).cwd === '/work/kept');
+    }
+    {
+      const h = await host('logout');
+      const kept = await h.service.create({ name: 'logout', cwd: '/work/logout' }, HUMAN);
+      await h.service.post({ channelId: kept.id, text: '残る投稿' }, HUMAN);
+      const busy = h.service.update({ channelId: kept.id, purpose: '直した' }, HUMAN);
+      await h.places.of(null).connect(null);
+      await busy.catch(() => {});
+      await h.service.close();
+      t.ok('つながりだけが切れても残る', await exists(logOf(h, kept.id)) && (await hostJson(h.dir)).cwd[kept.id] === '/work/logout');
+    }
+
+    // 片付けの途中で落ちた後
+    {
+      const home = memoryStore();
+      const places = memoryPlaces(home);
+      const dir = path.join(tmp, 'crashed');
+      let crash = true;
+      const cleaned = [];
+      const start = async () => {
+        const service = createChannelService({ dir: path.join(dir, 'channels'), places, listBots: async () => [], hooks: { deletingChannel: async (id) => { cleaned.push(id); if (crash) throw new Error('落ちた'); } } });
+        await service.start();
+        return service;
+      };
+      let service = await start();
+      const gone = await service.create({ name: 'gone', cwd: '/work/gone' }, HUMAN);
+      await service.post({ channelId: gone.id, text: '投稿' }, HUMAN);
+      const other = memoryPlaces(home);
+      await until(() => other.of(null).get('channel', gone.id));
+      await other.of(null).write((m) => [m.change('channel', gone.id, null)]);
+      await until(() => cleaned.length === 1);
+      await service.close();
+      const log = path.join(dir, 'channels', `${gone.id}.jsonl`);
+      t.ok('片付けの途中で失敗すると、印が残る', (await hostJson(dir)).gone.join() === gone.id && await exists(log));
+
+      crash = false;
+      await places.of(null).switchTo('empty', memoryStore());
+      service = await start();
+      await service.close();
+      t.ok('その物が無いだけの保存先で起動しても、片付けない', cleaned.length === 1 && await exists(log) && (await hostJson(dir)).gone.join() === gone.id);
+
+      const alive = memoryStore();
+      await putChannel(memoryPlaces(alive), { id: gone.id, kind: 'channel', name: 'alive', createdAt: 1 });
+      await places.of(null).switchTo('alive', alive);
+      service = await start();
+      const seen = await service.read({ channelId: gone.id });
+      await service.close();
+      t.ok('その物がある保存先で起動すると、片付けずに印を外す', cleaned.length === 1 && seen.posts.length === 1 && !(await hostJson(dir)).gone.length && (await hostJson(dir)).cwd[gone.id] === '/work/gone');
+
+      const file = path.join(dir, 'channels', 'host.json');
+      await fs.writeFile(file, JSON.stringify({ ...await hostJson(dir), gone: [gone.id] }));
+      await places.of(null).switchTo('home', home);
+      service = await start();
+      await service.close();
+      t.ok('消された印のある保存先で起動すると、続きを片付ける', cleaned.length === 2 && !await exists(log) && !(await hostJson(dir)).gone.length && !(gone.id in (await hostJson(dir)).cwd));
+
+      // 片付けている間に、保存先が替わる
+      const mid = await (service = await start()).create({ name: 'mid' }, HUMAN);
+      await service.post({ channelId: mid.id, text: '投稿' }, HUMAN);
+      await service.close();
+      const slow = createChannelService({ dir: path.join(dir, 'channels'), places, listBots: async () => [], hooks: { deletingChannel: async () => { await places.of(null).switchTo('empty', memoryStore()); cleaned.push('mid'); } } });
+      await slow.start();
+      await until(() => other.of(null).get('channel', mid.id));
+      await other.of(null).write((m) => [m.change('channel', mid.id, null)]);
+      await until(() => cleaned.includes('mid'));
+      await slow.close();
+      t.ok('片付けている間に保存先が替わったら、そこで止める', await exists(path.join(dir, 'channels', `${mid.id}.jsonl`)));
+    }
 
     // ================================================================ 後から足したホストの一時チャットの付け替え
     const own = path.join(tmp, 'late');
