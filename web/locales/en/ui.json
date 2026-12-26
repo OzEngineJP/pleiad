@@ -858,6 +858,8 @@
         "renameSave": "Rename",
         "remove": "Delete",
         "detachTitle": "Remove {{host}}",
+        "detachUnknown": "Chats and threads started on {{host}} will also disappear from the list.",
+        "detachEmpty": "Remove {{host}}?",
         "detachBody": "Chats and threads started on {{host}} ({{count}}) will also disappear from the list.",
         "removeConfirm": "Delete \"{{host}}\" from this PC? It stays in the other PC's device list, so revoke it there when you no longer use it.",
         "removeYes": "Delete",
@@ -7004,6 +7006,7 @@
       "chatPcs": "Stay on each PC and open while that PC is connected",
       "otherHosts_one": "{{count}} started on another host",
       "otherHosts_other": "{{count}} started on other hosts",
+      "otherHostsUnknown": "Conversations started on other hosts",
       "otherHostsEffect": "Leave the list",
       "otherHostsHint": "Their messages stay on that host",
       "cloud_one": "Messages in {{count}} conversation started in the cloud",
@@ -7022,6 +7025,9 @@
       "outdated": "The server is too old to combine your data on. Update it to {{version}} or later."
     },
     "progress": {
+      "cancel": "Stop moving",
+      "cancelTitle": "Stop moving data?",
+      "cancelMessage": "If the move is still in progress, your data will stay in its original location.",
       "startedOn": "Move data from {{name}} to {{to}}",
       "moving": "Moving",
       "restoring": "Restoring",

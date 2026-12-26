@@ -854,6 +854,8 @@
         "renameSave": "変更",
         "remove": "削除",
         "detachTitle": "{{host}}を外す",
+        "detachUnknown": "{{host}}で始めたチャットとスレッドも、一覧から消えます。",
+        "detachEmpty": "{{host}}を外しますか？",
         "detachBody": "{{host}}で始めたチャットとスレッド {{count}} 件も、一覧から消えます。",
         "removeConfirm": "「{{host}}」をこの PC から削除しますか。相手の PC の端末の一覧には残るので、使わなくなったら相手の PC で取り消してください。",
         "removeYes": "削除する",
@@ -6869,6 +6871,7 @@
       "chatHosts": "始めたホストに残り、そのホストがつながっている時に開けます",
       "chatPcs": "それぞれの PC に残り、その PC がつながっている時に開けます",
       "otherHosts_other": "ほかのホストで始めた {{count}} 件",
+      "otherHostsUnknown": "ほかのホストで始めた会話",
       "otherHostsEffect": "一覧から外れます",
       "otherHostsHint": "中身はそのホストに残ります",
       "cloud_other": "クラウドで始めた {{count}} 件の中身",
@@ -6884,6 +6887,9 @@
       "outdated": "サーバーのバージョンが古いため、まとめられません。{{version}} 以降に更新してください。"
     },
     "progress": {
+      "cancel": "移行をやめる",
+      "cancelTitle": "移行をやめますか？",
+      "cancelMessage": "移行がまだ終わっていなければ、元の保存先のまま使えます。",
       "startedOn": "{{name}}のデータを{{to}}に移行",
       "moving": "移行しています",
       "restoring": "戻しています",

@@ -68,6 +68,22 @@ test.each(['this-pc', 'plus', 'server'] as const)('only %s is listed and receive
   expect(location).toHaveBeenCalledOnce();
 });
 
+test('changing place while a page is being created keeps the pending save and refreshes the list', async () => {
+  const { store, request, status, data } = host('this-pc');
+  await store.loadTree();
+  let finish!: () => void;
+  request.mockImplementationOnce(() => new Promise<Page>(resolve => { finish = () => resolve(page('draft', 'draft')); }));
+  const draft = store.create(null);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  status.current.kind = 'server';
+  await store.refreshLocation();
+  expect(store.getState().pages.map(item => item.id)).toEqual([data.server[0].id, draft.id]);
+  finish();
+  await draft.saved;
+  await store.listTrash();
+  expect(request.mock.calls.at(-1)?.[1].place).toBe('server');
+});
+
 test('failed location read neither lists nor writes to a fallback', async () => {
   const { client, request } = host('plus');
   const store = createPagesStore(client, async () => { throw refuse('UNAVAILABLE'); });

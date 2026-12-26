@@ -196,6 +196,22 @@ function mountWorkComposer(overrides: Loose = {}) {
   };
 }
 
+test('child: expired login blocks send, the menu and submit until signed back in', async () => {
+  const connStatus = { loginRequired: true };
+  const m = mountWorkComposer({ h: { connStatus } });
+  m.show('child-expired');
+  m.els.prompt.value = 'draft';
+  m.composer.sync();
+  expect(m.els.send.disabled).toBe(true);
+  expect(m.els.sendMore.disabled).toBe(true);
+  await m.submit();
+  expect(m.sent).toHaveLength(0);
+  expect(m.els.prompt.value).toBe('draft');
+  connStatus.loginRequired = false;
+  m.composer.sync();
+  expect(m.els.send.disabled).toBe(false);
+});
+
 test('child: the tray shows only this child scope, not the main conversation, and opens the item', async () => {
   const scopes = ['main-scope', 'child-1'];
   for (const s of scopes) commentsClear(s);

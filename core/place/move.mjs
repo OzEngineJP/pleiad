@@ -226,7 +226,12 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   const currentOf = at => ({ id: at, ...placeOf(at), link: places.targetOf(null) === at && places.of(null).online ? 'ok' : 'down' });
 
   /** ほかの端末が進めている移行 */
-  const moveOf = ({ by, kind, toward }) => ({ kind: kind ?? 'move', from: placeOf(here()), to: { kind: toward ?? 'plus', name: '' }, status: 'running', startedOn: hostName(by) });
+  function moveOf({ by, kind, toward, serverName }) {
+    const startedOn = hostName(by);
+    const to = toward === 'this-pc' ? { kind: 'pc', name: startedOn }
+      : { kind: toward ?? 'plus', name: toward === 'server' && typeof serverName === 'string' ? serverName.trim() : '' };
+    return { kind: kind ?? 'move', from: placeOf(here()), to, status: 'running', startedOn };
+  }
 
   /** 読む間に保存先が替わったら、前と後が混ざらないように読み直す */
   async function status() {
@@ -300,6 +305,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         wrote: [], retired: there.closed, pages: null, channels: {}, renamed: [], moved: false };
     });
     const mark = { at: now(), by: hostId(), to: null, token, kind, toward: kindOf(dest) };
+    // 見ている端末の接続先とは限らない。移行中は行き先の表示名だけを伝える。
+    if (mark.toward === 'server') mark.serverName = placeOf(dest).name;
     const rev = await putClosed(from, 0, mark);
     if (rev === null) throw new Busy((await readClosed(from))?.data);
     const all = await readAll(from);

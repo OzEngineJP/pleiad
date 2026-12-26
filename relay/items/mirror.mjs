@@ -341,6 +341,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     /** 今のつなぎ先の名前 */
     get key() { return key; },
     /** この区切りがまだ一度も書かれていなければ 0。全件消した後や、読める物が無い人にも番号は残る */
+    get initialized() { return copy.epoch !== null; },
     get seq() { return copy.seq; },
     /** 置き場に追いついているか */
     get online() { return Boolean(link?.online); },

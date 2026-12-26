@@ -383,7 +383,7 @@ export function createWorkComposer(h) {
    */
   async function submit({ at = null, retry = false } = {}) {
     const id = childId;
-    if (!id || h.submitting.has(id)) return;
+    if (!id || h.connStatus?.loginRequired || h.submitting.has(id)) return;
     if (!retry) {
       if (c.wait.held) { c.wait.point(); return; }
       const blocked = att.blockReason();
@@ -509,7 +509,7 @@ export function createWorkComposer(h) {
   /** 送信ボタンなどを今に合わせる */
   function sync() {
     if (!childId) return;
-    els.send.disabled = h.submitting.has(childId) || c.wait.blocksSend() || Boolean(att.blockReason());
+    els.send.disabled = h.connStatus?.loginRequired || h.submitting.has(childId) || c.wait.blocksSend() || Boolean(att.blockReason());
     els.sendMore.disabled = els.send.disabled || !(input.value.trim() || att.items.length || notesOf(childId).length);
     h.onSync?.(els, childId);
   }

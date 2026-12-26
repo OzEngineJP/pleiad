@@ -335,7 +335,7 @@ export function createSidebar(host, getTabs) {
   function publishDirectory() {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
     // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
-    const merged = storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
+    const merged = host.items?.pending?.() ? { channels: [], bots: [] } : storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
     // 保存先のチャンネルと bot は、どのホストからも開ける
     const everywhere = host.items?.current() && S.hosts.length ? S.hosts.map(h => h.id) : null;
     if (everywhere) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
@@ -459,7 +459,7 @@ export function createSidebar(host, getTabs) {
   const offWorkspaceReady = onCurrentWorkspace(resetDirectory);
 
   function directoryLoaded(answers) {
-    S.loaded = Boolean(host.items?.current()) || answers.some(a => !a.unreached || a.partial);
+    S.loaded = !host.items?.pending?.() && (Boolean(host.items?.current()) || answers.some(a => !a.unreached || a.partial));
     if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) void openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
   }
   let source = host.items?.current();
@@ -503,7 +503,7 @@ export function createSidebar(host, getTabs) {
 
   function paintBots() {
     side?.setDirectory?.({
-      choosePeer: S.direct ? choosePeer : null, personFace,
+      pending: host.items?.pending?.(), choosePeer: S.direct ? choosePeer : null, personFace,
       lookupChannel: lookup, cachedChannel: cached,
       attention: [...answersByHost.values()].filter(a => a.attention).map(a => ({ ...a.attention, hostId: a.hostId })),
       channels: S.channels, bots: S.bots, hosts: S.hosts, unreached: S.unreached,

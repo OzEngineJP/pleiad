@@ -36,6 +36,7 @@ export function createChildComposer(ports) {
     measured: (id) => ports.sessions.find(s => s.id === id)?.contextWindow?.windowTokens ?? null,
   });
   const workComposer = createWorkComposer({
+    get connStatus() { return ports.connStatus; },
     slot: ports.$('workComposerSlot'),
     mountContextMeterMenu: ports.mountContextMeterMenu,
     mountCommentTray: ports.mountCommentTray,

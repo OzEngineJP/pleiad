@@ -16,6 +16,7 @@ type Status = {
 };
 type Inputs = {
   peers?: Peers;
+  otherRows?(): { countOthers(target: string): number | null; subscribe(fn: () => void): () => void } | undefined;
   hostName?(): string;
   hostId?(): string;
   openPc?(id: string): void;
@@ -45,7 +46,7 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
       : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
     plan,
-    paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
+    paymentFailed: !ended && (access?.reason === 'payment_failed' || (!grace && billing?.state === 'past_due')),
     endsAt: grace || ended ? access?.endedAt ?? billing?.endsAt ?? null : billing?.state === 'canceling' ? billing.endsAt ?? null : null,
     readableUntil: grace ? access?.readOnlyUntil ?? null : null, team,
   };
@@ -84,7 +85,7 @@ export function createLocationSource(input: Inputs) {
     if (login === 'none' && !identity && data?.serverId) return '';
     return login === 'in' ? identity || null : null;
   }
-  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, () => data?.current.kind === 'server', paint, refresh, input.report);
+  const peers = input.peers && createPeers(input.peers, owner, () => data?.serverId ?? null, paint, refresh, input.report);
   // 同じホストにつないだ別端末には伝えない。保存が禁止された画面でも、開いている間は覚える。
   const hidden = new Set<string>();
   type Notice = State['dismissed'][number];
@@ -105,6 +106,7 @@ export function createLocationSource(input: Inputs) {
       return run('start', request);
     },
     retry: () => peers?.move ? peers.run('retry') : run('retry'),
+    cancelMove: () => peers?.move ? peers.run('cancelMove') : run('cancelMove'),
     closeMove: () => peers?.move ? peers.run('closeMove') : run('closeMove'),
     decline: () => run('decline', location.getSnapshot().state?.split === 'server' ? { merge: true } : {}),
     removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
@@ -130,14 +132,24 @@ export function createLocationSource(input: Inputs) {
     cancelLogin() { login = null; paint(); void plus.send('plusLoginCancel'); },
     async connectServer({ url, code }) {
       const name = relayHost(url);
-      connecting = { status: 'connecting', name };
+      const attempt: ServerLink = { status: 'connecting', name };
+      connecting = attempt;
       paint();
       const ok = await remote.saveRelay({ relayUrl: url, enrollSecret: code });
+      if (connecting !== attempt) return;
       connecting = ok ? null : { status: 'unreachable', name };
       await refresh();
     },
     openLink: input.openLink,
-  }, peers?.watch);
+  }, peers?.watch, watchReturn);
+
+  let returning = false;
+  function watchReturn() {
+    const off = input.otherRows?.()?.subscribe(paint);
+    returning = true;
+    void refresh();
+    return () => { returning = false; off?.(); };
+  }
 
   let opened = false;
   let browserPc: { name: string; id: string } | null = null;
@@ -169,8 +181,8 @@ export function createLocationSource(input: Inputs) {
       // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
       current: { ...current, ...(browserPc && { kind: 'pc' as const }), contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link,
 
-        otherHostSessions: current.kind === 'server' && current.id === data.serverId
-        ? peers?.otherSessions ?? null : current.otherHostSessions },
+        otherHostSessions: current.kind === 'server'
+          ? (current.id ? input.otherRows?.()?.countOthers(current.id) ?? null : null) : current.otherHostSessions },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });
@@ -187,7 +199,9 @@ export function createLocationSource(input: Inputs) {
       const changingServer = data?.serverId !== next.serverId;
       const changedPlace = data?.current.id !== next.current.id;
       if (changingServer) peers?.reset();
+      const reconnected = data?.current.link !== 'ok' && next.current.link === 'ok';
       data = next;
+      if (changedPlace || reconnected) window.dispatchEvent(new Event('pleiad:place-changed'));
       const checking = !!(data.split || data.checkServer || batch || adding);
       peers?.check(checking);
       if (!checking && (changingServer || changedPlace)) void peers?.load();
@@ -207,6 +221,7 @@ export function createLocationSource(input: Inputs) {
       if (action !== 'status') input.report(error);
     }
     if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
+    else if (returning) poll = setTimeout(() => { if (returning) void refresh(); }, 5000);
     else if (data?.unreadable?.length) poll = setTimeout(refresh, 10000);
   }
   function refresh() { return input.device === 'browser' ? Promise.resolve() : run('status'); }
@@ -236,7 +251,8 @@ export function createLocationSource(input: Inputs) {
   let server = serverOf(remote.status);
   remote.subscribe(() => {
     const next = serverOf(remote.status);
-    if (server?.name === next?.name && server?.status === next?.status) return;
+    if (next?.status === 'connected' && connecting?.name === next.name) connecting = null;
+    else if (server?.name === next?.name && server?.status === next?.status) return;
     server = next;
     if (!connecting) void refresh();
   });

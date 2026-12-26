@@ -211,7 +211,11 @@ describe('人が開いた窓', () => {
     }), choose('pc', true)));
     expect(plan(2).moves.sessions).toBe(128);
     expect(plan(2).stays).toEqual([{ kind: 'other-hosts', count: 2 }]);
-    expect(plan(null).stays).toEqual([]);
+    expect(plan(0).stays).toEqual([]);
+    expect(plan(null).stays).toEqual([{ kind: 'other-hosts', count: null }]);
+    for (const count of [null, 0, 2]) {
+      expect(planOf(windowFor(state({ account: PLUS, current: { kind: 'plus', otherHostSessions: count } }), choose('pc', true))).stays).toEqual(plan(count).stays);
+    }
   });
   test('クラウドで始めた分の行は、契約が終わってから移す時だけ', () => {
     const stays = (plan: 'active' | 'grace', choice: 'server' | 'pc') => planOf(windowFor(state({

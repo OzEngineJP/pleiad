@@ -282,7 +282,10 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     {removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
     {state.pendingRemoval && <ConfirmDialog danger
       title={formatJaSpacing(t('settings.remote.hosts.detachTitle', { host: state.pendingRemoval.name }))}
-      message={formatJaSpacing(t('settings.remote.hosts.detachBody', { host: state.pendingRemoval.name, count: state.pendingRemoval.count }))}
+      message={formatJaSpacing(state.pendingRemoval.count == null
+        ? t('settings.remote.hosts.detachUnknown', { host: state.pendingRemoval.name })
+        : state.pendingRemoval.count === 0 ? t('settings.remote.hosts.detachEmpty', { host: state.pendingRemoval.name })
+        : t('settings.remote.hosts.detachBody', { host: state.pendingRemoval.name, count: state.pendingRemoval.count }))}
       confirmLabel={t('settings.remote.relays.detach')} confirmDisabled={busy} error={message || undefined}
       onConfirm={() => void source.confirmRemoveHost()} onClose={() => source.cancelRemoveHost()} />}
     {state.pendingShare && <ConfirmDialog

@@ -1084,6 +1084,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
       return;
     }
+    if (directory.pending) {
+      addTo(wanted, el("div", "empty", t(directory.pending === "down" ? "dataLocation.row.down" : "channels:side.loading")));
+      return;
+    }
     const filtered = filtering();
     if (!filtered) putExtra(wanted, "routines");
     const allChannels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.home && placePass(c))
@@ -2391,7 +2395,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       };
     },
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */
-    setDirectory({ attention = directory.attention, lookupChannel = directory.lookupChannel, cachedChannel = directory.cachedChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], hosts = directory.hosts ?? [],
+    setDirectory({ pending = directory.pending, attention = directory.attention, lookupChannel = directory.lookupChannel, cachedChannel = directory.cachedChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
       // 個人の PC 版では、チャンネルの読み込み中も検索と同じ最新のホストで絞り込む。
       if (desktopBridge(globalThis) && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
@@ -2401,7 +2405,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const shown = channels.map((c) => (c.home ? { ...c, name: t("channels:side.home") } : c));
       const byPlace = (rows) => new Map(rows.map((row) => [dirKey(row.hostId, row.id), row]));
       const byHosts = (rows) => new Map(rows.flatMap((row) => hostsOf(row).map((hostId) => [dirKey(hostId, row.id), row])));
-      directory = { attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: byPlace(shown), channelsAt: byHosts(shown),
+      directory = { pending, attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: byPlace(shown), channelsAt: byHosts(shown),
         bots: byPlace(bots), botsAt: byHosts(bots),
         hosts, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;

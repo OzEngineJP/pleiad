@@ -162,6 +162,14 @@ export function createPagesArea(options: PagesAreaOptions): {
       };
       current = { snapshot, store: createPagesStore(scoped, options.location), version: (current?.version ?? 0) + 1 };
     }
+    const { store } = current;
+    useEffect(() => {
+      if (!client.places) return;
+      const refresh = () => { void store.refreshLocation(); };
+      if (store.getState().keptOn || store.getState().treeError) refresh();
+      window.addEventListener('pleiad:place-changed', refresh);
+      return () => window.removeEventListener('pleiad:place-changed', refresh);
+    }, [store]);
     return current;
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {

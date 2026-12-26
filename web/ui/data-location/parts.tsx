@@ -18,7 +18,12 @@ export function placeName(place: Place) {
   return place.kind === 'this-pc' ? t('dataLocation.place.thisPc') : place.name;
 }
 /** 文の中に差し込む名前（英語では this PC と小さく始まる） */
-export const nameInText = (place: Place) => place.kind === 'this-pc' ? t('dataLocation.place.thisPcInText') : placeName(place);
+export function nameInText(place: Place) {
+  if (place.kind === 'this-pc') return t('dataLocation.place.thisPcInText');
+  if (place.kind === 'server' && !place.name) return t('dataLocation.place.serverInText');
+  if (place.kind === 'pc' && !place.name) return t('sessionContext.remote.otherPc');
+  return placeName(place);
+}
 export const dayText = (day: string | null) => day ? fmt.dateTime(day, { month: 'long', day: 'numeric' }) : '';
 
 export function sizeText({ sessions, pages }: Contents) {

@@ -9,10 +9,11 @@ import { createLocationSource } from '../../web/ui/data-location/source';
 import type { DataLocationActions, DataLocationState, Move } from '../../web/ui/data-location/model';
 import { dataLocationState as state, leftData as left, previousData as previous } from '../lib/data-location-state';
 
-// 文言は states.md を正とするので、日本語の辞書をそのまま引く
+const language = vi.hoisted(() => ({ en: false }));
 vi.mock('../../web/i18n.mjs', async () => {
   const { default: ja } = await import('../../web/locales/ja/ui.json');
-  const find = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], ja);
+  const { default: en } = await import('../../web/locales/en/ui.json');
+  const find = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], language.en ? en : ja);
   return {
     t: (key: string, params: Record<string, unknown> = {}) => String(find(key) ?? find(`${key}_other`) ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
     fmt: {
@@ -30,7 +31,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
 });
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { language.en = false; cleanup(); vi.unstubAllGlobals(); });
 
 const PLUS = { login: 'in', plan: 'active' } as const;
 const SERVER = { name: 'pleiad.example.net', status: 'connected' } as const;
@@ -38,7 +39,7 @@ const plusData = left('plus', 'plus');
 
 function open(input: DataLocationState | null) {
   const actions = {
-    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), cancelMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
     removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
@@ -146,7 +147,7 @@ test('× は端末ごとに記憶する', async () => {
 });
 
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
-async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
+async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers'], otherRows?: Inputs['otherRows']) {
   let changed = () => {};
   let saved = initial;
   const invoke = vi.fn(async (op: string, _args?: object) => {
@@ -154,7 +155,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: initial.device, peers,
+    invoke, team: () => '', device: initial.device, peers, otherRows,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),
@@ -247,18 +248,25 @@ function serverPeers() {
   return { desktop: { rowStores: { list, call }, hosts: { list: async () => ({ hosts }) } }, here: () => 'pc1', list: vi.fn(), connect: () => null };
 }
 
-test('自分のサーバーの全ページから本人の別の PC の分だけ数え、途中で失敗したら件数を出さない', async () => {
+test('この PC に戻すときは一覧の件数を使い、読み終わると窓の中でも更新する', async () => {
   const peers = serverPeers();
-  const initial = { ...state({ current: { id: 'server:s', kind: 'server', otherHostSessions: null } }), serverId: 'server:s' };
-  const { snapshot } = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
-  await waitFor(() => expect(snapshot().current.otherHostSessions).toBe(2));
-  expect(snapshot().left.map(row => row.name)).toEqual(['pc2']);
-  cleanup();
-  const { call } = peers.desktop.rowStores;
-  call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'));
-  const again = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
-  await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
-  expect(again.snapshot().current.otherHostSessions).toBeNull();
+  const contents = { sessions: 1, channels: 1, bots: 1, pages: 1 };
+  const initial = { ...state({ current: { id: 'server:s', kind: 'server', contents, otherHostSessions: null } }), serverId: 'server:s' };
+  let count: number | null = null;
+  let changed = () => {};
+  const rows = { countOthers: (id: string) => id === 'server:s' ? count : null,
+    subscribe(fn: () => void) { changed = fn; return () => {}; } };
+  const { snapshot, location, invoke } = await fromHost(initial, { signedIn: false, state: 'on' }, peers, () => rows);
+  await waitFor(() => expect(snapshot().left.map(row => row.name)).toEqual(['pc2']));
+  invoke.mockResolvedValue({ ...initial, current: { ...initial.current, contents: { ...contents, channels: 2, bots: 2, pages: 2 } } });
+  await act(async () => location.show({ type: 'choose', choice: 'pc', go: true }));
+  expect(screen.getByText('ほかのホストで始めた会話')).toBeTruthy();
+  expect(snapshot().current.contents).toMatchObject({ channels: 2, bots: 2, pages: 2 });
+  act(() => { count = 2; changed(); });
+  expect(screen.getByText('ほかのホストで始めた 2 件')).toBeTruthy();
+  act(() => { count = 0; changed(); });
+  expect(screen.queryByText(/ほかのホストで始めた/)).toBeNull();
+  expect(peers.desktop.rowStores.call).not.toHaveBeenCalled();
 });
 
 test('Plus なしでも同じサーバーにペアリングした PC があればまとめる。保存できない版は更新を案内する', async () => {
@@ -295,6 +303,33 @@ test('まとめるでは手元の完了後に接続済みの PC だけを順に�
   invoke.mockResolvedValue(state({ current: { kind: 'plus' }, move: { ...move, status: 'done' } }));
   await waitFor(() => expect(calls).toEqual(['a', 'b', 'c']), { timeout: 2500 });
   expect(snapshot().left.map(row => row.name)).toEqual(['b']);
+});
+
+test('サーバーへの接続失敗の後に同じサーバーにつながれば、失敗の表示を消す', async () => {
+  let changed = () => {};
+  const url = 'https://s.example.net';
+  const remote = { status: { relayUrl: url, connection: { state: 'disconnected' } },
+    subscribe(fn: () => void) { changed = fn; }, saveRelay: async () => false, refresh: vi.fn() };
+  const { location, refresh } = createLocationSource({
+    invoke: async () => state(), team: () => '', device: 'pc', remote,
+    plus: { status: paid, send: vi.fn(), subscribe: vi.fn() }, report: vi.fn(), openLink: vi.fn(),
+  });
+  await refresh();
+  await location.actions.connectServer({ url, code: 'sample' });
+  expect(location.getSnapshot().state?.server?.status).toBe('unreachable');
+  remote.status.connection.state = 'connected';
+  changed();
+  await refresh();
+  expect(location.getSnapshot().state?.server?.status).toBe('connected');
+});
+
+test('支払い失敗で読み取り専用なら支払い方法と移行を案内する', async () => {
+  const { snapshot } = await fromHost(state({ current: { kind: 'plus' } }), { ...paid, account: { status: 'free',
+    personalAccess: { mode: 'read_only', reason: 'payment_failed', endedAt: '2026-12-01', readOnlyUntil: '2026-12-31' } } });
+  expect(screen.getByRole('button', { name: '支払い方法を更新' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '移行' })).toBeTruthy();
+  expect(document.body.textContent).not.toContain('契約が終了');
+  expect(snapshot().account.plan).toBe('grace');
 });
 
 test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {
@@ -410,6 +445,11 @@ test('この PC の未移行分だけを現在の件数に足し、別の人に�
   expect(snapshot().previous).toBeNull();
 });
 
+test('移行と追加の窓ではアイコン・名前・件数が横一列に並ぶ', () => {
+  open(state({ ask: 'plus', account: PLUS }));
+  expect(getComputedStyle(document.querySelector('.wp-move-line')!).display).toBe('flex');
+});
+
 test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
   const { actions } = open(state({ ask: 'plus', account: PLUS }));
   const dialog = within(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に移行しますか' }));
@@ -501,6 +541,45 @@ test('自分のサーバーは URL と登録コードでつなぎ、失敗した
   expect(screen.getByRole('textbox', { name: '登録コード' })).toHaveProperty('value', 'K7QF-2M9D');
   update(state({ server: SERVER }));
   expect(screen.getByRole('dialog', { name: 'pleiad.example.net に移行' })).toBeTruthy();
+});
+
+test.each([
+  ['plus', '', 'Pleiad Plus', 'Pleiad Plus'],
+  ['server', '', '自分のサーバー', 'your own server'],
+  ['server', 'home.example', 'home.example', 'home.example'],
+  ['pc', 'Windows PC', 'Windows PC', 'Windows PC'],
+  ['this-pc', '', 'Windows PC', 'Windows PC'],
+] as const)('ほかの PC の移行先を日英で明示する %s %s', (kind, name, ja, en) => {
+  for (const english of [false, true]) {
+    language.en = english;
+    const move: Move = { kind: 'move', from: plusData, to: { kind, name }, status: 'running', startedOn: 'Windows PC' };
+    const { update } = open(state({ account: PLUS, move }));
+    const target = language.en ? en : ja;
+    const title = language.en ? 'Move data from Windows PC to ' + target
+      : 'Windows PC のデータを' + (target === '自分のサーバー' ? target : ' ' + target + ' ') + 'に移行';
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(title);
+    update(state({ account: PLUS, move: { ...move, status: 'failed', failure: 'unreachable' } }));
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(title);
+    update(state({ account: PLUS, move: { ...move, status: 'done' } }));
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toContain(target);
+    cleanup();
+  }
+});
+
+test('ほかの PC の移行は閉じたまま見られ、確認してからやめられる', () => {
+  const move: Move = { kind: 'move', from: plusData, to: { kind: 'server', name: '' }, status: 'running', startedOn: 'Windows PC' };
+  const next = state({ current: { kind: 'plus' }, account: PLUS, move });
+  const { actions, update } = open(next);
+  press('閉じる', within(screen.getByRole('dialog')));
+  update(next);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(actions.closeMove).not.toHaveBeenCalled();
+  press('移行をやめる', within(corner()));
+  expect(actions.cancelMove).not.toHaveBeenCalled();
+  press('移行をやめる', within(screen.getByRole('dialog')));
+  expect(actions.cancelMove).toHaveBeenCalledOnce();
+  update(state());
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('移行している間は閉じられず、失敗したら元のまま使えて、もう一度始められる', () => {
