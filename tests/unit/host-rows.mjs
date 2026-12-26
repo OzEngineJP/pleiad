@@ -223,6 +223,9 @@ async function checkServer(t, dir) {
   const invoke = (op, args) => host.cmd('invoke', { op, args });
   try {
     await start();
+    const heading = { kind: 'heading', id: 'PC', base: 0, data: { icon: '', order: 1 } };
+    await invoke('items.write', { items: [heading] });
+    t.ok('PC の画面からホストの正本を読み書きできる', (await invoke('items.read', { kinds: ['heading'] })).items.some(item => item.id === heading.id));
     await host.cmd('setRemoteSettings', { relayUrl, enrollSecret: SECRET, enabled: true, hostName: 'rows-host' });
     await connected();
     await until(async () => (await host.cmd('remoteStatus')).rowsNotice?.destinations?.includes('relay'), '中継の案内の対象');

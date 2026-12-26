@@ -115,8 +115,10 @@ export function createPagesHttp({ dir, scopeOf, viewerOf, onError }) {
         const name = req.url.split('?')[0].slice(PAGES_PATH.length);
         if (name === 'events' && req.method === 'GET') return await openStream(req, res);
         if (req.method !== 'POST' || !OPERATIONS.has(name)) throw new WorkspaceError('NOT_FOUND', 'No such operation');
-        const owner = await ownerOf(req);
+        await ownerOf(req);
         const input = await bodyOf(req);
+        // 添付の送信中に端末が取り消されることがある。
+        const owner = await ownerOf(req);
         const store = storeOf(owner);
         const before = store.changes();
         const result = store.operations[name](input);

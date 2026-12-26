@@ -7,10 +7,13 @@
 - 保存先には、チャンネル・bot・記憶・ルーティン・bot の ToDo・状態の見出しの正本も置ける（`/v1/items/`）。**これも暗号化の外で受け取るので、中継を動かしている人は、記憶や指示の文を含む中身を読める**
 - 保存先を決めなければ、ディスクに何も書かない。ホストがつなぐたびに端末の一覧を送り直す
 - スマホへの通知も同じ中継で運ぶ（通知の線 `/v1/device/notify`。docs/specs/remote-relay.md）。ホストが端末ごとの鍵で暗号化した固定長の暗号文を deviceId 宛てに流し、端末が切れている間はメモリに短く（端末あたり 16 件・最大 15 分）溜めるだけ。中身は読めない
-- 依存は `ws` だけ。`rows/` と `items/` は保存先を決めたときだけ読み込む（Node.js 22.13 以降。決めなければ 20.19 以降で動く）
+- ページと添付も保存先に置ける（`/v1/pages/`）。**中継の運営者はページと添付の中身も読める**
+- 保存先を使う場合は Node.js 22.13 以降と `ws`・`yjs`、使わない場合は Node.js 20.19 以降と `ws` が要る
 - 1 人（ホストの持ち主）の持ち物として動かす。開発者が運営し、アカウントで認可する公式の中継は （提案）
 
 ## 動かす
+
+Docker を使わず保存先を有効にするときは、先にリポジトリの一番上で `npm ci` を実行する。ページで使う `core/` から `yjs` を読み込むため。次のコマンドは `relay/` で実行する。
 
 ```sh
 npm ci --omit=dev
@@ -25,7 +28,7 @@ curl http://127.0.0.1:8080/healthz   # ok
 中継は HTTP で待ち受ける。端末とホストは `https://` でしか中継を受け付けないので、前に HTTPS を終える逆プロキシ（Caddy・Traefik・nginx など）を置く。WebSocket を通す設定にする。
 
 ```sh
-docker build -t pleiad-relay relay/
+docker build -f relay/Dockerfile -t pleiad-relay .
 docker run -d --name pleiad-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -e RELAY_ENROLL_SECRET=<32 字以上のランダムな値> -e RELAY_TRUST_PROXY=1 \
   -e RELAY_DATA_DIR=/data -v pleiad-relay:/data pleiad-relay
@@ -37,7 +40,7 @@ docker run -d --name pleiad-relay --restart unless-stopped -p 127.0.0.1:8080:808
 
 ## 保存した物
 
-保存先には `relay.db`（一覧の行と端末の一覧）と `items.db`（正本）ができる（どちらも SQLite）。中継を止めてから、ボリュームごと写す。
+保存先には `relay.db`（一覧の行と端末の一覧）、`items.db`（正本）、`pages/`（ページの正本 `pages.db` と添付 `attachments/`）ができる。中継を止めてから、ボリュームごと写す。
 
 ```sh
 docker stop pleiad-relay
@@ -76,7 +79,13 @@ docker start pleiad-relay
 
 ## 版を上げるとき
 
-設定を変えずに新しい版へ上げると、保存先の無い今までどおりの中継として動く。一覧の行と正本の口は「保存先が無い」（501）と答え、空の一覧は返さない。起動のログの `rows` で、保存先が有効かが分かる。
+Docker の更新では、**組み立て元を `relay/` からリポジトリの一番上に変更する**。ページの処理で `core/` と `web/` も使うため、以前のコマンドでは `Build from the repository root` と表示して止まる。
+
+1. 今の保存先を上の手順で控える。
+2. リポジトリの一番上で `docker build -f relay/Dockerfile -t pleiad-relay .` を実行する。自動配布の設定では組み立て元を `.`、Dockerfile を `relay/Dockerfile` にする。
+3. 以前と同じ登録用の秘密・環境変数・ボリュームでコンテナを作り直す。`/healthz` と保存済みのデータを確認する。
+
+保存先を設定していない場合、一覧の行・正本・ページの口は「保存先が無い」（501）と答える。起動のログの `rows` で、保存先が有効かが分かる。
 
 スマホへの通知（2026-10-03）は、この中継を新しい版にデプロイし直すまで届かない（古い中継は `/v1/device/notify` を 404 で断る）。会話・ペアリングは古い中継のままでも今までどおり使える。ホスト・アプリ・中継はどの順で新しくしてもよい（古い中継は知らない制御メッセージを無視し、古いホストには端末が通知鍵を登録しない）。
 

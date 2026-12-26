@@ -11,6 +11,9 @@ import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { createItemsClient } from '../../relay/items/client.mjs';
+import { createRemoteHost } from '../../core/remote/connector.mjs';
+import { plainCipher } from '../../core/secret-store.mjs';
+import { createPagesClient } from '../../core/workspace-data/client.mjs';
 import { change, checkContract, checkPlace } from '../../relay/items/conformance.mjs';
 import { parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
@@ -170,17 +173,25 @@ async function checkCredentials(t, root) {
   t.ok('チームの区切りは、ホストからも端末からも受け取らない', all([await both(host, team), await both(mobile, team)], 'NO_TEAM'));
   t.ok('断られた後、何も変わっていない', await ids(host) === before);
 
-  const events = async (headers) => {
-    const res = await fetch(`${running.base}/v1/rows/events`, { headers });
+  const events = async (headers, area = 'rows') => {
+    const res = await fetch(`${running.base}/v1/${area}/events`, { headers });
     return { status: res.status, ended: res.arrayBuffer().then(() => true, () => true) };
   };
   t.ok('合図の線も、資格が合わなければ開けない', (await events({})).status === 401 && (await events(asHost(OTHER_SECRET))).status === 401);
+  const pageClient = headers => createPagesClient({ url: route => running.base + route, headers: () => headers });
+  const lostPages = pageClient(asDevice('lost', lost));
+  const page = { id: crypto.randomUUID(), title: '秘密のページ' };
+  await pageClient(asHost()).run('createPage', page);
+  const denied = async client => all(await Promise.all([codeOf(client.run('getPage', { id: page.id })), codeOf(client.run('createPage', { title: '拒否' }))]), 'UNAUTHORIZED');
+  t.ok('ページも資格なし・別の持ち主は読み書きできない', await denied(pageClient({})) && await denied(pageClient(asHost(OTHER_SECRET))));
+  const pageFeed = await events(asDevice('lost', lost), 'pages');
+  t.ok('ホストの作ったページを端末が読み、合図を受け取れる', pageFeed.status === 200 && (await lostPages.run('getPage', { id: page.id })).title === page.title);
   const feed = await events(asDevice('lost', lost));
   t.ok('取り消す前の端末は、読めて合図の線も開ける', await codeOf(ids(dropped)) === 'ok' && feed.status === 200);
   // 本文の先頭が中継に届いたところで止め、取り消しの後に残りを送る。
   async function begin(name, body) {
     const received = once(running.relay.server, 'request');
-    const req = http.request(running.base + '/v1/items/' + name, { method: 'POST', headers: asDevice('lost', lost) });
+    const req = http.request(running.base + '/v1/' + name, { method: 'POST', headers: asDevice('lost', lost) });
     const response = once(req, 'response');
     req.write('{');
     await received;
@@ -191,25 +202,53 @@ async function checkCredentials(t, root) {
       return res.statusCode;
     };
   }
-  const finishRead = await begin('read', {});
-  const finishWrite = await begin('write', { items: [change('heading', '取り消し後', 0)] });
+  const finishRead = await begin('items/read', {});
+  const finishWrite = await begin('items/write', { items: [change('heading', '取り消し後', 0)] });
+  const finishPage = await begin('pages/createPage', { title: '拒否' });
   ws.send(JSON.stringify({ type: 'revoke', id: 'lost' }));
   t.ok('取り消した端末は、読めず、書けない', await until(async () => await codeOf(ids(dropped)) === 'UNAUTHORIZED') && all(await both(dropped), 'UNAUTHORIZED'));
   t.ok('取り消した端末の、開いたままの合図も切れる', await Promise.race([feed.ended, new Promise(resolve => setTimeout(resolve, 2000, false))]));
-  const statuses = await Promise.all([finishRead(), finishWrite()]);
+  const statuses = await Promise.all([finishRead(), finishWrite(), finishPage()]);
+  t.ok('端末を取り消すとページの読み書きも合図も止まる', await denied(lostPages) && await Promise.race([pageFeed.ended, new Promise(resolve => setTimeout(resolve, 2000, false))]));
   t.ok('送信の途中で取り消されても、読めず、書けない', statuses.every(status => status === 401) && await ids(host) === before, statuses);
 
   ws.close();
   await running.relay.close();
   running = await startRelay(dir, { logs });
   t.ok('中継を起動し直しても中身が残り、ホストがつながる前から、端末は読める', await ids(mobile) === before);
-  t.ok('取り消しは、起動し直しても戻らない', all(await both(dropped), 'UNAUTHORIZED'));
+  t.ok('取り消しは、起動し直しても戻らない', all(await both(dropped), 'UNAUTHORIZED') && await denied(lostPages));
+  t.ok('再起動後もページを読める', (await pageClient(asDevice('phone', phone)).run('getPage', { id: page.id })).title === page.title);
   ws = await control(running.port, []);
   t.ok('つなぎ直したホストの端末一覧に無い端末は、読めず、書けなくなる',
     await until(async () => await codeOf(ids(mobile)) === 'UNAUTHORIZED') && all(await both(mobile), 'UNAUTHORIZED') && await ids(host) === before);
   ws.close();
   await running.relay.close();
   t.ok('ログに、中身・名前・id が出ない', logs.some(l => l.includes('auth-failed')) && !logs.some(l => /秘密の|端末から|入ってはいけない/.test(l)));
+}
+
+async function checkOwnHost(t, root) {
+  const running = await startRelay(path.join(root, 'own'));
+  const targets = new Map();
+  const remote = createRemoteHost({
+    dataDir: path.join(root, 'host'), cipher: plainCipher, env: {}, token: 'test',
+    target: () => ({ host: '127.0.0.1', port: 1 }), providePlace: (name, place) => targets.set(name, place),
+  });
+  try {
+    await remote.setSettings({ enabled: true, relayUrl: running.base, enrollSecret: SECRET });
+    const key = 'server:' + (await remote.status()).relayUrl;
+    t.ok('ホストの接続で、自分のサーバーの置き場を渡す', await until(() => targets.get(key)));
+    const client = targets.get(key), pages = remote.ownPages();
+    const id = crypto.randomUUID();
+    await pages.run('createPage', { id, title: 'ホスト' });
+    await client.write(scope, viewer, writeOf(change('heading', '接続', 0)));
+    t.ok('ホストの資格で正本とページを読み書きできる', (await pages.run('getPage', { id })).title === 'ホスト' && (await client.read(scope, viewer, everything)).items.length === 1);
+    await remote.setSettings({ enabled: false });
+    t.ok('無効にすると置き場を外し、古い接続から送らない', targets.get(key) === null && !remote.ownPages()
+      && await codeOf(pages.run('listPages')) === 'UNAVAILABLE' && await codeOf(client.read(scope, viewer, everything)) !== 'ok');
+  } finally {
+    remote.stop();
+    await running.relay.close();
+  }
 }
 
 async function checkClient(t, root) {
@@ -322,6 +361,7 @@ export default async function (t) {
     // 共通の試験を、中継に載せて HTTP の client ごしにも通す
     await checkPlace({ ok: (label, pass) => t.ok(`HTTP: ${label}`, pass) }, openOverHttp(dir));
     await checkCredentials(t, dir);
+    await checkOwnHost(t, dir);
     await checkClient(t, dir);
     await checkOps(t, dir);
   } finally {

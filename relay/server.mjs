@@ -7,7 +7,7 @@
 //
 //   RELAY_ENROLL_SECRET=<32 字以上の乱数> node server.mjs
 //
-// 依存は ws だけ。rows/ と items/ は保存先を決めたときだけ読み込む（このファイルだけでも、保存先の無い中継として動く）。
+// 保存先を決めたときだけ rows/・items/・pages.mjs を読み込む。保存先が無ければ ws とこのファイルだけで動く。
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -106,14 +106,15 @@ export function configFromEnv(env = process.env) {
 
 /** 保存先を開く（createRelay の opts.rows に渡す）。開けなければ投げる（起動しない）。 */
 export async function openRows({ dataDir, maxRowBytes = DEFAULTS.maxRowBytes }) {
-  const [{ openRowStore, OWNER }, { createRowsHttp }, { RowError }, { openItemStore }, { createItemsHttp }, { ItemError }] = await Promise.all([
+  const [{ openRowStore, OWNER }, { createRowsHttp }, { RowError }, { openItemStore }, { createItemsHttp }, { ItemError }, { createPagesHttp }] = await Promise.all([
     import('./rows/sqlite.mjs'), import('./rows/http.mjs'), import('./rows/contract.mjs'),
-    import('./items/sqlite.mjs'), import('./items/http.mjs'), import('./items/contract.mjs'),
+    import('./items/sqlite.mjs'), import('./items/http.mjs'), import('./items/contract.mjs'), import('./pages.mjs'),
   ]);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   return {
     store: openRowStore({ file: path.join(dataDir, 'relay.db'), capBytes: maxRowBytes }), createRowsHttp, RowError, OWNER,
     items: openItemStore({ file: path.join(dataDir, 'items.db') }), createItemsHttp, ItemError,
+    createPagesHttp, dataDir,
   };
 }
 
@@ -186,7 +187,7 @@ export function createRelay(opts = {}) {
   if (o.rows && authz) throw new Error('RELAY_DATA_DIR と認可の差し込みは一緒に使えない');
   const store = o.rows?.store;
   const items = o.rows?.items;
-  const { rows, itemsHttp } = o.rows ? storageHttp(o.rows) : {};
+  const { rows, itemsHttp, pages } = o.rows ? storageHttp(o.rows) : {};
   let closing = false;
 
   /** 差し込みへ出来事を知らせる。待たない。例外はログに残すだけ。 */
@@ -233,11 +234,13 @@ export function createRelay(opts = {}) {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(req.method === 'HEAD' ? undefined : 'ok');
     }
-    if (path?.startsWith('/v1/rows/') || path?.startsWith('/v1/items/')) {
-      if (o.rows) return void (path.startsWith('/v1/rows/') ? rows : itemsHttp).handle(req, res);
+    if (path?.startsWith('/v1/rows/') || path?.startsWith('/v1/items/') || path?.startsWith('/v1/pages/')) {
+      if (path.startsWith('/v1/pages/')) {
+        if (pages) return void pages.handle(req, res);
+      } else if (rows) return void (path.startsWith('/v1/rows/') ? rows : itemsHttp).handle(req, res);
       // 保存先が無い。空の一覧に見せず、無いことをはっきり返す
       res.writeHead(501, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
-      return res.end('{"error":"NO_STORAGE"}');
+      return res.end(path.startsWith('/v1/pages/') ? '{"code":"NO_STORAGE"}' : '{"error":"NO_STORAGE"}');
     }
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('not found');
@@ -303,7 +306,7 @@ export function createRelay(opts = {}) {
 
   // ── 保存先の口（rows/・items/） ───────────────────────────────
 
-  function storageHttp({ createRowsHttp, RowError, OWNER, createItemsHttp, ItemError }) {
+  function storageHttp({ createRowsHttp, RowError, OWNER, createItemsHttp, ItemError, createPagesHttp, dataDir }) {
     // 断りは、口ごとの例外（RowError・ItemError）で投げる
     const refuse = (req, reason, Refusal) => {
       recordFailure(clientIp(req));
@@ -345,6 +348,12 @@ export function createRelay(opts = {}) {
     };
     const owner = { workspaceId: null, ownerUid: OWNER };
 
+    function scopeOf(req) {
+      guard(req, RowError);
+      if (!enrolled(req)) refuse(req, 'enroll secret', RowError);
+      return { ...owner, hostId: hostOf(req, RowError) };
+    }
+    const pages = createPagesHttp({ dir: dataDir, scopeOf, viewerOf, onError: err => log('error', 'pages', { error: err?.code ?? err?.name }) });
     const rows = createRowsHttp({
       // 正本の変化も、一覧の行と同じ合図で知らせる
       place: {
@@ -354,11 +363,7 @@ export function createRelay(opts = {}) {
           return () => { for (const stop of stops) stop(); };
         },
       },
-      scopeOf(req) {
-        guard(req, RowError);
-        if (!enrolled(req)) refuse(req, 'enroll secret', RowError);
-        return { ...owner, hostId: hostOf(req, RowError) };
-      },
+      scopeOf,
       viewerOf,
       // 合図の線は、端末のほかに、正本を読むホストも開く。ホストに読める行は無い
       watcherOf(req) {
@@ -382,7 +387,7 @@ export function createRelay(opts = {}) {
       },
       onError: (err) => log('error', 'items', { error: err?.code ?? err?.name }),   // 文には中身が入りうる
     });
-    return { rows, itemsHttp };
+    return { rows, itemsHttp, pages };
   }
 
   /** 保存先の読み書きの失敗（ディスクの空きが無いなど）は記録だけして、中継まで止めない。 */
@@ -687,6 +692,7 @@ export function createRelay(opts = {}) {
       // allow・revoke は sync の前にも届く。そのときの表は一部だけなので、保存するのは sync から
       if (h.synced) void attempt(() => store.saveDevices(h.id, h.devices));
       void attempt(() => rows.recheck());
+      void attempt(() => pages.recheck());
     }
     cutRevoked(h);
   }
@@ -998,6 +1004,7 @@ export function createRelay(opts = {}) {
       for (const hostId of hosts.keys()) hostSeen(hostId);
       closing = true;
       rows?.close();
+      pages?.close();
       for (const c of [...conns.values()]) endConn(c, CLOSE.SHUTDOWN, 'shutdown');
       for (const ws of wss.clients) closeWs(ws, CLOSE.SHUTDOWN, 'shutdown');
       try { await authz?.close?.(); } catch (err) { log('warn', 'authz-close', { error: String(err?.message ?? err) }); }
