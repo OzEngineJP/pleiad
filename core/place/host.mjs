@@ -86,7 +86,9 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
 
   // ── Plus ──────────────────────────────────────────────────────
 
+  /** ログイン中の人。ログアウト中は null、保管してあるログインをまだ読めていなければ undefined */
   function plus() {
+    if (!session.known()) return undefined;
     const owner = session.owner();
     if (!owner) return null;
     const { account } = session.snapshot();

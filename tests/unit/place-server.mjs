@@ -144,7 +144,8 @@ async function checkMainLater(t, root) {
     await signedIn.signIn(ANA);
     await signedIn.stop();
     const login = await createSecretStore({ file: path.join(before, 'plus-secrets.json'), cipher: plainCipher }).get('plus:session');
-    for (const [what, options] of [['ログイン中でリモートを使う人', { login, remote: true }], ['ログアウト中でリモートを使う人', { remote: true }], ['ログイン中でリモートを使わない人', { login }], ['どちらも使わない人', {}]]) {
+    for (const [what, options] of [['ログイン中でリモートを使う人', { login, remote: true }], ['ログアウト中でリモートを使う人', { remote: true }], ['ログイン中でリモートを使わない人', { login }], ['どちらも使わない人', {}],
+      ['どちらも使わず、台帳をほかのプログラムが開いている人', { busy: true }]]) {
       await checkBoots(t, { root, what, plus, dataDir: path.join(root, `later-${what}`), ...options });
     }
   } finally {
@@ -154,7 +155,7 @@ async function checkMainLater(t, root) {
   }
 }
 
-async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
+async function checkBoots(t, { root, what, plus, dataDir, login, remote, busy }) {
   const runtime = path.join(root, 'runtime', path.basename(dataDir)), saved = name => JSON.parse(fs.readFileSync(path.join(dataDir, name), 'utf8'));
   await oldHome(dataDir);
   if (login) await createSecretStore({ file: path.join(dataDir, 'plus-secrets.json'), cipher: osCipher }).set('plus:session', login);
@@ -166,15 +167,22 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     key = (await store.identity()).hostId;
     await store.saveSettings({ enabled: true, relayUrl: plus.url, hostName: 'desk' });
   }
-  /** main をつながずに起こし、early を聞いてから main をつなぎ、late を聞いて終わらせる */
-  async function boot(early, late) {
+  /**
+   * main をつながずに起こし、early を聞いてから main をつなぎ、late を聞いて終わらせる。
+   * busy なら、main がつながってからの短い間、ほかのプログラム（ウイルス対策など）が台帳を開いている。Windows では、その間は置き換えられない
+   */
+  async function boot(early, late, busy = false) {
     let server, client, main;
     try {
       server = await startServer({ dataDir, timeoutMs: 30_000, env: { ...env, PLEIAD_PLUS_API: plus.url, PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_ROOT: runtime } });
       client = await open({ port: server.port, token: server.token });
       const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args }), log = () => server.tail(30);
       const first = await early({ cmd, invoke });
-      main = await connectMain(dataDir);
+      const reader = busy && fs.openSync(path.join(dataDir, 'data-place.json'), 'r');
+      try {
+        main = await connectMain(dataDir);
+        if (busy) await sleep(1500);
+      } finally { if (busy) fs.closeSync(reader); }
       await late({ cmd, invoke, log }, first);
       client.close();
       main.postMessage({ type: 'shutdown', stopHeld: true });
@@ -228,7 +236,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
       mine = (await importChat(host.invoke, '本人の会話')).sessionId;
       another = (await importChat(host.invoke, '前の人の会話')).sessionId;
     }
-  });
+  }, busy);
 
   const kept = saved('place-host.json');
   if (another) {

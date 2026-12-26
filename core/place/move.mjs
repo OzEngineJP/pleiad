@@ -505,13 +505,16 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     });
   }
 
+  /** 台帳を今の人・契約・つなぎ先に合わせる途中で失敗した。同じ人のままでも、やり直しがいる */
+  let unfinished = false;
   function retryLater() {
     if (timer) return;
     timer = setTimeout(async () => {
       timer = null;
-      // 読み取りや以前の組を閉じる所で失敗した時は、先に人を替える。
-      if (ledger.state.user !== (plus()?.uid ?? null)) await refresh();
-      if (ledger.state.user === (plus()?.uid ?? null)) await catchUp();
+      // 読み取りや以前の組を閉じる所で失敗した時は、先に人を替える。ログインを読めるまでは誰に替えるか分からず、読めた時に refresh が来る
+      const known = plus() !== undefined, isSame = () => !known || ledger.state.user === (plus()?.uid ?? null);
+      if (known && (unfinished || !isSame())) await refresh();
+      if (isSame()) await catchUp();
     }, RETRY_MS);
     timer.unref?.();
   }
@@ -652,6 +655,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   /** ログイン・ログアウト・契約・サーバーへの接続・入っている組織と役割が変わった時と、お知らせを見せた時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
   const refresh = () => inTurn(async () => {
+    unfinished = true;
     const account = plus(), uid = account?.uid ?? null, known = account && account.plan !== 'unknown';
     if (ledger.state.unread) await ownAll(uid);
     const live = [];
@@ -686,6 +690,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
       else if (known && !ready()) claim(state, one.at, uid);
     });
+    unfinished = false;
     // 個人の保存先につながらなくても、チームの物は開く
     try { await follow(); } catch (error) { onError(error); retryLater(); }
     await moveTeams();

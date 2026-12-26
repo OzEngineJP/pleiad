@@ -19,7 +19,10 @@ import { createLedger, OUTSIDE } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
+import { once } from 'node:events';
 import { Readable } from 'node:stream';
+import { Worker } from 'node:worker_threads';
+import { replaceFileSync } from '../../core/schema-migration.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
@@ -172,6 +175,16 @@ export default async function run(t) {
     return host;
   };
   try {
+    {
+      // ほかのプログラムが少しの間だけ開いていて、置き換えられない（Windows）
+      const file = path.join(space(), 'x.json');
+      fs.writeFileSync(file, '1');
+      const reader = new Worker(`const fs = require('node:fs'), { workerData, parentPort } = require('node:worker_threads');
+        const fd = fs.openSync(workerData, 'r'); parentPort.postMessage(''); setTimeout(() => fs.closeSync(fd), 50);`, { eval: true, workerData: file });
+      await once(reader, 'message');
+      replaceFileSync(file, '2');
+      t.ok('ほかのプログラムが少しの間だけ開いているファイルは、待って置き換える', fs.readFileSync(file, 'utf8') === '2');
+    }
     const switching = await filled();
     switching.state.fault = (_, call) => {
       if (call !== 'pc read') return;
@@ -179,9 +192,23 @@ export default async function run(t) {
       return 'before';
     };
     switching.state.account = { uid: 'b', plan: 'none' };
+    // 同じ人のままでも失敗した分はやり直し、ログインをまだ読めていない間は人を替えない
+    const same = await hostIn({ world: world(), account: { uid: 'a', plan: 'none' }, first: { user: 'a' } }), early = await filled();
+    await same.data.refresh();
+    same.state.account = A;
+    same.link();
+    early.state.account = undefined;
+    for (const [host, op] of [[same, 'refresh'], [early, 'catchUp']]) {
+      host.state.fault = (_, call) => { if (call !== 'pc read') return null; host.state.fault = null; return 'before'; };
+      await host.data[op]();
+    }
+    const failed = [same, early].every(host => host.state.errors.length === 1 && host.data.at === PC);
     await switching.data.refresh();
     t.ok('切り替え前の PC の読み取りが一度失敗した', switching.data.user === 'a' && switching.state.errors.length === 1);
     for (const end = Date.now() + 13000; switching.data.user !== 'b' && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => setTimeout(resolve, 500));
+    t.ok('同じ人の契約が変わった時の失敗も、後でやり直す', failed && same.data.at === 'plus:a', `${failed} ${same.data.at}`);
+    t.ok('ログインを読めないうちにやり直しても、ログアウトと扱わない', failed && early.data.user === 'a' && early.data.at === PC, `${early.data.user} ${early.data.at}`);
     t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn, world, space });

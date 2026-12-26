@@ -90,7 +90,7 @@ export async function openThisHost({ dataDir, places, person, keyId, stableId, r
   let people = {};                    // uid → { id, was }
   let now = { id: stableId, was: [] };   // 読む前は、覚えている最後の人
   let tail = Promise.resolve(), sweeping = Promise.resolve(), saving = Promise.resolve();
-  let timer = null, closed = false, unreadable = null;
+  let timer = null, closed = false, unreadable = null, unsaved = false;
   let refused = new Set();            // 断られたワークスペース（null は個人）。id が変わるまで試さない
 
   try {
@@ -119,9 +119,20 @@ export async function openThisHost({ dataDir, places, person, keyId, stableId, r
     const { '': _none, ...rest } = people;
     people = { ...(uid ? rest : people), [uid]: one };
     now = one;
-    saving = writeAtomic(file, `${JSON.stringify({ version: VERSION, now: uid, people })}\n`).catch(error => log(`could not save ${THIS_HOST_FILE} (${error?.code ?? error?.name})`));
+    saving = writeAtomic(file, `${JSON.stringify({ version: VERSION, now: uid, people })}\n`).then(() => { unsaved = false; }, (error) => {
+      log(`could not save ${THIS_HOST_FILE} (${error?.code ?? error?.name})`);
+      unsaved = true;
+      retryLater();
+    });
     await saving;
     for (const listener of listeners) listener();
+  }
+
+  function retryLater() {
+    if (closed) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { void follow(); }, retryMs);
+    timer.unref?.();
   }
 
   /** 今の鍵の id にする */
@@ -132,7 +143,7 @@ export async function openThisHost({ dataDir, places, person, keyId, stableId, r
       const { uid } = found, known = people[uid] ?? (Object.keys(people).some(Boolean) ? undefined : now);
       if (known === now && found.id === undefined) return;   // 鍵を読めないだけ
       const id = found.id ?? known?.id ?? stableId;
-      if (known === now && known.id === id && people[uid]) return;
+      if (known === now && known.id === id && people[uid] && !unsaved) return;
       refused = new Set();
       await save(uid, { id, was: known ? [...new Set([...known.was, known.id])].filter(old => old !== id) : [] });
     });
@@ -164,16 +175,15 @@ export async function openThisHost({ dataDir, places, person, keyId, stableId, r
       tail = run.catch(() => {});
       return run;
     }
-    clearTimeout(timer);
-    timer = setTimeout(() => { void settle(); }, retryMs);
-    timer.unref?.();
+    retryLater();
   }
   const settle = () => { sweeping = sweeping.then(sweep).catch(error => log(`could not move the marks (${error?.code ?? error?.name})`)); return sweeping; };
+  async function follow() { await advance(); await settle(); }
 
   return {
     ...markers(() => now),
     /** 鍵・人・登録が変わったかもしれない時に呼ぶ。何度呼んでもよい。返る約束は、付け替えを試し終えた時 */
-    async follow() { await advance(); await settle(); },
+    follow,
     /** このホストの id か、このホストと数える id が変わった @param {() => void} listener 返り値でやめる */
     onChange(listener) {
       listeners.add(listener);
