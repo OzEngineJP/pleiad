@@ -140,7 +140,6 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   }
 
   function notify(marks) {
-    if (marks?.length === 0) return;
     for (const listener of listeners) try { listener(marks); } catch (error) { onError(error); }
   }
 
@@ -212,10 +211,14 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     try {
       next = await readAll(on.place, key, copy.epoch === null ? emptyCopy() : copy, marks);
     } catch (error) {
-      if (partial?.key !== key) changed(marks);   // 切れる前に読めた所までは入っている
+      if (partial?.key !== key && marks.length) changed(marks);   // 切れる前に読めた所までは入っている
       throw error;
     }
-    if (next === copy) return changed(first && next.seq && !marks.length ? null : marks);
+    if (next === copy) {
+      if (first && next.seq && !marks.length) return changed(null);
+      if (marks.length) return changed(marks);
+      return;
+    }
     copy = next;
     changed(null);
   }
@@ -271,7 +274,10 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
         await inTurn(on, async () => {
           await pull(on);
           await flush(on);
+          const recovered = !on.online;
           on.online = true;
+          // 中身が変わらなくても、つながったことは保存先の状態の変化として知らせる
+          if (recovered) changed([]);
         });
         wait = RETRY_MS.min;
       } catch (error) {

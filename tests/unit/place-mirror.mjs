@@ -211,8 +211,11 @@ export default async function (t) {
       mirror.close();
       const again = await newMirror(line.place, { disk: memoryDisk(disk.state) });
       t.ok('切れたまま起動し直しても、写しとためた分が見える', texts(again) === '一つ目を直した、二つ目を直した、切れている間' && again.get('todo', 't1').data.status === 'done');
+      const recovered = [];
+      again.onChange(marks => recovered.push(marks));
       line.fail = null;
       t.ok('つながると、ためた分が届く', await until(() => again.online) && texts(again) === 'ほかで直した、切れている間');
+      t.ok('つながり直したことは、中身が同じでも保存先の変化として知らせる', await until(() => recovered.at(-1)?.length === 0));
       await until(() => other.get('memory_use', 'm3'));
       t.ok('ほかで直した記憶も、ほかで消えた記憶も戻らず、消えた記憶の履歴は増えない', texts(other) === 'ほかで直した、切れている間' && logs(other) === 6 && other.get('todo', 't1').data.status === 'done', `${texts(other)} ${logs(other)}`);
       t.ok('送れた記憶の番号は、置き場の番号になる', again.get('memory', 'm3').rev === other.get('memory', 'm3').rev && again.get('memory', 'm3').rev > 0);
