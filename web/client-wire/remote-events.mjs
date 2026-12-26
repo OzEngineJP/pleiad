@@ -16,7 +16,7 @@ const POLICY_GROUPS = {
     'notificationsChanged',   // 受信箱・あなた待ちの件数が変わった印。受ける側（web/notifications.mjs inboxChanged）は届いた数ではなく、手元とつながっているクラウドのホストを読み直して数える
     'loginExpired',   // 接続先のログインが切れて返事が止まった（OS の通知。web/notifications.mjs loginExpired）
   ],
-  special: ['waitingCards', 'running', 'agentTaskChanged', 'todoWaits', 'schedules', 'read'],
+  special: ['waitingCards', 'running', 'agentTaskChanged', 'todoWaits', 'schedules', 'read', 'remoteStatus'],
   session: [
     // ターンの流れ（core/backends/contract.mjs の BACKEND_EVENTS）
     'session', 'text.delta', 'text.end', 'thinking.start', 'thinking.delta', 'tool.start', 'tool.result', 'activity', 'turnResult', 'usage',
@@ -34,7 +34,7 @@ const POLICY_GROUPS = {
     'sessionsChanged',   // 一覧は手元のものを上書きしない（会話の id があっても捨てる）
     'agentAccountsChanged', 'claudeAccountsChanged', 'claudeSdk', 'claudeLogin', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
     'delegationRoutingChanged', 'usageChanged', 'autoCompactionSettings', 'cliSelection', 'prefs', 'settingsChanged', 'mcpAuth',
-    'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
+    'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
     'botEnablementChanged',
     'rowsChanged',   // 一覧の行の合図は、読み元が口のフレームを直接読む（web/rows/sources.mjs）
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）

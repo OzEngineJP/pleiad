@@ -102,6 +102,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
   if (!replay && app.modalChild && app.routeModalChild(ev)) return;
+  if (ev.type === 'prefs' && ev.prefs?.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice();
   if (app.clientSettings.preferencesEvent(ev)) return;
   if (ev.type === 'schedules') return app.chatOutbox.receiveSchedules(ev);
   if (app.clientSettings.settingsChangeEvent(ev)) return;

@@ -181,13 +181,19 @@ export default async function (t) {
     let shown = [], workspace = null;
     const carry = createNoticeCarry({
       hosts: () => Object.entries(states).map(([id, state]) => ({ id, state })),
-      connectionOf: id => ({ cloud: id !== A, request: async (command, args) => { sent.push([id, command, args.key, args.value.join()]); } }),
+      connectionOf: id => ({ cloud: id !== A, request: async (op, args) => {
+        if (op === 'remote.status') return { rowsNotice: { destinations: ['user-1'] } };
+        sent.push([id, op, args.key, args.value.join()]);
+      } }),
       workspaceId: () => workspace, shown: async () => shown,
     });
     shown = ['relay'];
     await carry();
     t.ok('自分のホストに Plus の案内の記録が無ければ、何も書かない', sent.length === 0, JSON.stringify(sent));
-    shown = ['relay', 'user-1'];
+    shown = ['relay', 'previous'];
+    await carry();
+    t.ok('別のアカウントの記録は渡さない', sent.length === 0);
+    shown = ['relay', 'previous', 'user-1'];
     workspace = 'org';
     await carry();
     t.ok('組織の画面では書かない', sent.length === 0, JSON.stringify(sent));
@@ -195,7 +201,7 @@ export default async function (t) {
     await carry();
     await carry();
     t.ok('つながっている個人のクラウドにだけ、Plus の行き先を 1 回書く。PC と止まっているクラウドには書かない',
-      JSON.stringify(sent) === JSON.stringify([[C, 'setPref', 'rowsNoticeShown', 'user-1']]), JSON.stringify(sent));
+      JSON.stringify(sent) === JSON.stringify([[C, 'settings.set', 'rowsNoticeShown', 'user-1']]), JSON.stringify(sent));
     states[B] = 'ready';
     await carry();
     t.ok('止まっていたクラウドは、つながった時に書く', sent.length === 2 && sent[1][0] === B, JSON.stringify(sent));

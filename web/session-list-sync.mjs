@@ -487,7 +487,7 @@ export function mountSessionSidebar(ports) {
     },
     storage: localStorage,
   });
-  onCurrentWorkspace(() => void otherRows.sync());
+  onCurrentWorkspace(() => { void otherRows.sync(); void carryNotice(); });
   const carryNotice = createNoticeCarry({
     hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
     shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
@@ -553,7 +553,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, otherRows, listVisible,
+    loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }
