@@ -34,7 +34,6 @@ let template = null;
 /** Chats の入力欄の骨組みを写しておく（文言を埋めた後・中身を作る前に 1 回。スレッドの欄はこの写しから作る） */
 export function rememberComposerTemplate(form) {
   template = form.cloneNode(true);
-  template.querySelector('#rowsPrivacyHost')?.remove();
 }
 
 /**
@@ -47,8 +46,8 @@ export function buildComposer(prefix) {
   const known = new Set(COMPOSER_PARTS);
   const rename = (v) => v.split(/\s+/).map((x) => (known.has(x) ? composerId(prefix, x) : x)).join(' ');
   for (const n of [form, ...form.querySelectorAll('[id]')]) {
-    // プレビューのコメントの束は会話の入力欄だけのもの（スレッド・作業の欄には写さない）
-    if (n.id === 'commentTray') { n.remove(); continue; }
+    // コメントの束は会話専用。行の保存の案内は 1 つを移すので、どちらも複製しない。
+    if (n.id === 'commentTray' || n.id === 'rowsPrivacyHost') { n.remove(); continue; }
     if (n.id && known.has(n.id)) n.id = composerId(prefix, n.id);
   }
   for (const attr of ['aria-controls', 'aria-labelledby', 'aria-describedby', 'for']) {

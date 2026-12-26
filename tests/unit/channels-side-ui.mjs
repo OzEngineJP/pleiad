@@ -1212,6 +1212,8 @@ export default async function (t) {
     document.documentElement = mk('html');
     document.body = mk('body');
     document.querySelector = () => null;
+    const events = [];
+    document.dispatchEvent = event => { events.push(event.type); return true; };
     const faceGroup = mk('div', 'sideFace', 'side-face');
     const faceChats = mk('button', 'faceChats'); faceChats.dataset.face = 'chats';
     const chatWrap = mk('span', 'faceChatsWrap', 'side-face-ico-wrap');
@@ -1234,7 +1236,9 @@ export default async function (t) {
       faceGroup.dataset.on === 'chats' && faceChats.getAttribute('aria-pressed') === 'true'
       && !chatIco.classList.contains('play') && !channelIco.classList.contains('play'));
 
+    events.length = 0;
     tabs.set('channels');
+    t.ok('チャンネルへ切り替えた時に入力欄の変更を知らせる', events.includes('pleiad:composer-surfaces-changed'));
     t.ok('チャンネルへ切り替えると data-on が channels になり、チャンネル側だけに play が付く',
       faceGroup.dataset.on === 'channels' && faceChannels.getAttribute('aria-pressed') === 'true'
       && channelIco.classList.contains('play') && !chatIco.classList.contains('play'));

@@ -7,8 +7,6 @@ export function signalComposerSurfacesChanged(doc = document) {
   doc.dispatchEvent(new Event(COMPOSER_SURFACES_CHANGED));
 }
 
-const composerOf = (doc, id) => doc.getElementById(id);
-
 function inertOn(form) {
   for (let node = form; node; node = node.parentElement) if (node.inert) return true;
   return false;
@@ -22,9 +20,11 @@ function usable(form) {
   return style?.display !== 'none' && style?.visibility !== 'hidden';
 }
 
-const beforeInput = (form) => [...form.children].find(node => node.id === 'connNoteHost' || node.id.endsWith('ConnNoteHost'))
-  ?? form.querySelector(':scope > .cbox')
-  ?? null;
+function beforeInput(form) {
+  const children = [...form.children];
+  return children.find(node => node.id === 'connNoteHost' || node.id.endsWith('ConnNoteHost'))
+    ?? children.find(node => node.classList.contains('cbox')) ?? null;
+}
 
 /**
  * 見えている入力欄へ host を移す。開いているスレッドを優先し、次にチャンネルの流れ（DM を含む）、最後に Chats。
@@ -32,7 +32,7 @@ const beforeInput = (form) => [...form.children].find(node => node.id === 'connN
  */
 export function placeRowsPrivacyHost(host) {
   const doc = host.ownerDocument;
-  const target = ['thComposer', 'chFeedComposer', 'composer'].map(id => composerOf(doc, id)).find(usable);
+  const target = ['thComposer', 'chFeedComposer', 'composer'].map(id => doc.forms.namedItem(id)).find(usable);
   if (!target) return null;
   target.insertBefore(host, beforeInput(target));
   return target.id;
