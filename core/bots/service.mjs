@@ -12,8 +12,8 @@
 //
 // BotService（author は types.mjs の Author）:
 //   start(): Promise<void>・stop(): void
-//   placeChanged(marks|null): void                … 正本が変わった（自分の書き込みでも、ほかのホストの書き込みでも）。会話を揃え、botsChanged を出す
-//   finishRemovals(): Promise<void>               … 途中で止まった、消した bot の片付けの続き（起動の最後）
+//   placeChanged(workspaceId, marks|null): void   … 正本が変わった（自分の書き込みでも、ほかのホストの書き込みでも）。会話を揃え、botsChanged を出す
+//   finishRemovals(): Promise<void>               … 途中で止まった、消した bot の片付けの続き（起動の最後と、保存先を替えた時）
 //   list(): Promise<Bot[]>・get({ botId }): Promise<Bot|null>
 //   byName(name): Promise<Bot|null>               … @ の解析（core/channels/mentions.mjs）が使う。名前はチャンネルを通して一意（NFKC・大小を区別しない）
 //   create({ name, icon?, persona?, backend?, model?, effort?, workspaceId? }, author): Promise<Bot>
@@ -30,7 +30,7 @@
 //                                                   update で backend を替えると account・endpoint とも '' に戻る（接続先はエージェントごと）
 //   setHost({ botId, own } | { botId, main: true }): Promise<Bot>   … このホストでの動かし方。human-only の操作から。
 //                                                   「メインのホストと同じ」のホストでは、候補・承認モード・接続先を変える操作は BOT_FOLLOWS_MAIN で断る（ほかのホストの動きを黙って変えない）
-//   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。専用情報の片付け後に本体を消す
+//   remove({ botId }, author): Promise<void>      … DM は archive。会話は閲覧用として Chats に残す。正本から消した後に、会話と専用情報を片付ける
 //   overview({ botId? }): Promise<(Bot & { state, rowState })[]> … bots.list / get の返り。どちらも 'working' | 'waiting' | 'idle'。
 //                                                   state は bot 全体、rowState は脇の Bots の行（あなた待ちは DM のスレッドだけ。web/channels/side-model.mjs の botRowState）
 //   --- S4（dispatch）・host が使う口
@@ -53,7 +53,8 @@ import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
 import { routingAttempt, routingChanges } from '../routing-history.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
-import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
+import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT, NOT_REMOVING } from './store.mjs';
+import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions, unrestrictedMode } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
@@ -229,10 +230,16 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
   // ---- 正本の変化（自分の書き込みでも、ほかのホストの書き込みでも同じ道）
   const known = new Map();      // botId → 最後に知らせた bot
   const applying = new Map();   // botId → 反映の約束（操作は、反映まで終えてから返す）
+  /** 同じ bot の反映を、来た順に 1 つずつする */
+  function inTurn(botId, fn) {
+    const task = (applying.get(botId) ?? Promise.resolve()).catch(() => {}).then(fn).finally(() => { if (applying.get(botId) === task) applying.delete(botId); });
+    applying.set(botId, task);
+    return task.catch((e) => log('could not apply a change:', String(e?.message ?? e)));
+  }
   function apply(botId) {
-    const task = (applying.get(botId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    return inTurn(botId, async () => {
       const bot = store.get(botId);
-      if (!bot) return finishRemoval(botId);
+      if (!bot) return;
       // メインのホストが決まっていない bot は、最初に見つけたホストがなる（同時なら、正本に先に届いた 1 台）
       if (!bot.plain && !bot.usualHostId) return store.claim(botId);
       if (JSON.stringify(known.get(botId)) === JSON.stringify(bot)) return;
@@ -240,16 +247,15 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
       send({ type: 'botsChanged', bot });
       await syncSessions(bot);
       host?.refreshBotRouting?.();
-    }).finally(() => { if (applying.get(botId) === task) applying.delete(botId); });
-    applying.set(botId, task);
-    task.catch((e) => log('could not apply a change:', String(e?.message ?? e)));
+    });
   }
   const applied = async (botId) => { await applying.get(botId); return getBot(botId); };
   const remember = () => { for (const bot of store.list()) if (!known.has(bot.id)) known.set(bot.id, bot); };
 
-  /** 消す bot の、このホストの会話と専用の物の片付け。何度呼んでもよい */
-  async function cleanup(botId, name) {
+  /** 消された bot の、このホストの会話と専用の物の片付け。何度呼んでもよい。isRemoved が偽になったら、そこで止めて false を返す */
+  async function cleanup(botId, name, isRemoved) {
     for (const id of await sessionIdsOf(botId)) {
+      if (!isRemoved()) return false;
       const meta = await host.store.get(id);
       await host.store.setSessionData(id, 'deletedBot', { id: botId, name }, { durable: true });
       if (['learner', 'pulse'].includes(meta.bot?.kind)) {
@@ -258,18 +264,25 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
         await host.store.setSessionData(id, 'bot', null, { durable: true });
       }
     }
+    if (!isRemoved()) return false;
     await host?.cleanupBot?.({ id: botId, name });
+    return true;
   }
 
-  /** bot が正本から消えた。途中で失敗したら印（deletionPending）が残り、次の起動でやり直す */
-  async function finishRemoval(botId) {
+  /**
+   * bot が正本から消された。今の保存先に消された印がある間だけ片付ける（保存先を替えて見つからないだけの bot の会話・記憶は残す）。
+   * 途中で止まれば印（deletionPending）が残り、次の起動か、その保存先へ戻した時に続ける
+   */
+  async function finishRemoval(botId, workspaceId) {
+    const isRemoved = () => places.isRemoved(workspaceId, 'bot', botId);
+    if (!isRemoved()) return;
     const name = known.get(botId)?.name ?? store.localOf(botId).name ?? '';
-    await store.setLocal(botId, { deletionPending: true, name });
-    if (!deleting.has(botId)) await cleanup(botId, name);   // 消したのがこのホストなら、もう済んでいる
-    await removeIcon(store.localOf(botId).iconImage);
-    await store.setLocal(botId, null);
+    await store.setLocal(botId, { deletionPending: true, name, workspaceId });
     known.delete(botId);
     send({ type: 'botsChanged', removed: botId });
+    if (!await cleanup(botId, name, isRemoved)) return;
+    await removeIcon(store.localOf(botId).iconImage);
+    await store.setLocal(botId, null);
     host?.emit?.({ type: 'sessionsChanged' });
   }
 
@@ -323,23 +336,27 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
     },
 
     async finishRemovals() {
-      for (const botId of store.pendingRemovals()) {
-        // 正本に残っていれば、消す前に止まった。印を残し、もう一度消すのを待つ
-        if (!store.get(botId)) await finishRemoval(botId).catch((e) => log('could not finish a removal:', String(e?.message ?? e)));
-      }
+      await Promise.all(store.pendingRemovals().filter((botId) => !deleting.has(botId)).map((botId) => inTurn(botId, async () => {
+        if (!store.get(botId)) return finishRemoval(botId, storedWorkspace(recordWorkspace(store.localOf(botId))));
+        // 正本に残っているので、消す前に止まった。まだ何も片付けていないので、印を外して元に戻す
+        await store.setLocal(botId, NOT_REMOVING);
+        send({ type: 'botsChanged', bot: store.get(botId) });
+      })));
     },
 
-    placeChanged(marks) {
+    placeChanged(workspaceId, marks) {
       if (marks) {
         const dms = new Map(places.all('channel').filter((c) => c.data.kind === 'dm').map((c) => [c.id, c.data.botId]));
         const gone = new Set(marks.filter(({ kind, id }) => kind === 'bot' && !store.get(id)).map(({ id }) => id));
         const seen = marks.map(({ kind, id }) => (kind === 'bot' ? id : kind === 'bot_host' ? id.slice(0, id.lastIndexOf(':')) : kind === 'channel' ? dms.get(id) : null));
-        for (const id of new Set(seen)) if (gone.has(id) || (id && store.get(id))) apply(id);
+        for (const id of gone) inTurn(id, () => finishRemoval(id, workspaceId));
+        for (const id of new Set(seen)) if (id && store.get(id)) apply(id);
         return;
       }
       // つなぎ先が替わった。前のつなぎ先の bot は消えたのではないので、会話や設定は片付けない
       for (const id of [...known.keys()]) if (!store.get(id)) { known.delete(id); send({ type: 'botsChanged', removed: id }); }
       for (const bot of store.list()) apply(bot.id);
+      void service.finishRemovals();
     },
 
     /** このホストのアカウントの持ち主が分かった時に、動かし方へ目印を足す（ほかのホストが、同じ人のアカウントを当てるのに使う） */
@@ -684,16 +701,17 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
         const ids = await sessionIdsOf(botId);
         await host?.refuseBotRemoval?.(botId);
         for (const id of ids) await host?.refuseBotDelete?.(id);
-        await store.setLocal(botId, { deletionPending: true, name: bot.name });
-        await cleanup(botId, bot.name);
+        await store.setLocal(botId, { deletionPending: true, name: bot.name, workspaceId: bot.workspaceId });
+        // 会話や記憶は、正本から消せたのを見てから片付ける（finishRemoval）。
         // bot・DM・チャンネルの参加・ルーティンの停止は 1 回で書く。どれかだけが残ることは無い
         await store.remove(botId, (mirror) => [
           ...mirror.list('channel').filter(({ data }) => data.botId === botId || data.members.includes(botId)).map(({ id, data }) => mirror.change('channel', id, {
             ...data, members: data.members.filter((member) => member !== botId), ...(data.botId === botId ? { archivedAt: data.archivedAt ?? now() } : {}),
           })),
           ...mirror.list('routine').filter(({ data }) => data.botId === botId && !data.paused).map(({ id, data }) => mirror.change('routine', id, { ...data, paused: true })),
-        ]);
-        await applying.get(botId);
+        ]).catch(async (e) => { await store.setLocal(botId, NOT_REMOVING); throw e; });
+        // 片付けに失敗しても、bot はもう無い。残りは finishRemovals が続ける
+        await applying.get(botId)?.catch(() => {});
       } finally { deleting.delete(botId); }
     },
 

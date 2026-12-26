@@ -290,7 +290,7 @@ import { switchBackend, createConversation, conversationForCreation, deleteUnsen
 import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
-  getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
+  getBackend, sessionBackend, modeSource, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
   sessionBackends,
 } from "./backends/index.mjs";
 import { backend as pleiadAgentBackend } from './backends/pleiad-agent.mjs';
@@ -3093,14 +3093,14 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   if (!hitLimit) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
-      const mode = resolveBotRoutingMode(bot.mode, sessionBackend(bot.backend), getBackend(meta.backend));
+      const mode = resolveBotRoutingMode(bot.mode, await modeSource(bot.backend), getBackend(meta.backend));
       if (!mode) throw new Error('The selected bot candidate no longer supports the approval mode');
       if (meta.mode !== mode) await store.setMode(sessionId, mode);
     }
     return { candidate: pinned, keep, target: null };
   }
 
-  const parent = sessionBackend(bot.backend);
+  const parent = await modeSource(bot.backend);
   if (!parent?.modes()) return null;
   // 上限で断られた枠だけを選び直しで外す（記録があるだけの枠は routeFromLevel が後回しにする。ログイン切れは checkCandidate が外す）
   const rejected = Object.create(null);
@@ -12588,7 +12588,7 @@ function makeBotHost() {
       const gist = suggestionGist([{ role: 'user', text: request.text }, { role: 'assistant', text: reply.text }]);
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
-    getBackend, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
+    getBackend, modeSource, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     hostId: placeHostId, routeBotSession, botSlots, routingHistory, accountRows,
     accountPeople: backendId => (routingUsage.snapshot()?.[backendId]?.accounts ?? []).map(({ account, identity }) => ({ account, ...identity })),
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）

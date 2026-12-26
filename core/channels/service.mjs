@@ -42,9 +42,9 @@
 //          無ければチャンネルの流れ（threadId が null の投稿）。threads はその根のうち状態を持つもの、summaries は返信のある根ごとの { count, lastAt, authors, last? }（last は最後の返事の書き出し）
 //        削除した投稿は deletedAt 付きの空の本文で残る（スレッドの形を保つため）
 //   search({ query, channelId?, limit }): Promise<{ hits: { channelId, channelName, postId, threadId, author, at, snippet }[] }>
-//   create({ name, purpose?, members? }, author): Promise<Channel>
+//   create({ name, purpose?, cwd?, members? }, author): Promise<Channel>          … cwd はこのホストでの作業フォルダー（ほかのホストの値は変わらない）
 //   createDm({ bot }): Promise<Channel>                         … bot を作ったとき（S2 の bots.create が呼ぶ）。同じ bot の DM があればそれを返す
-//   update({ channelId, name?, purpose?, members?, memo?, notify?, people? }, author): Promise<Channel>   … people は ChannelPerson[]（types.mjs の normalizePeople で整える）
+//   update({ channelId, name?, purpose?, cwd?, members?, memo?, notify?, people? }, author): Promise<Channel>   … people は ChannelPerson[]（types.mjs の normalizePeople で整える）
 //   archive({ channelId, on }, author): Promise<Channel>
 //   deleteChannel({ channelId }, author): Promise<{ channelId, deleted: true }>  … アーカイブ済みの通常チャンネルとその記録を消す
 //   post({ channelId, threadId?, text, new?, state?, presents?, attachments?, turn?, taint?, routine?, mentions?, hold?, origin?, bySession? }, author): Promise<Post>
@@ -102,7 +102,7 @@ function postWindow(rows, max, { before, after, around }) {
     nextAfter: start + page.length < rows.length ? page.at(-1)?.id ?? null : null };
 }
 
-export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
+export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
 const FAILURE_MAX = 300;
 /** 上限で別の候補へ替わった知らせ（Post.notice）の形を整える。形が合わなければ付けない（text だけの知らせになる） */
@@ -383,6 +383,12 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
   }
   const emitThread = (thread) => emit({ type: 'channelThread', channelId: thread.channelId, threadId: thread.threadId, thread });
 
+  function checkCwd(cwd) {
+    if (cwd === null || cwd === undefined || cwd === '') return null;
+    if (typeof cwd !== 'string' || cwd.length > LIMITS.cwd) throw invalid('cwd must be a path string');
+    if (!path.isAbsolute(cwd) && !path.win32.isAbsolute(cwd) && !path.posix.isAbsolute(cwd)) throw invalid('cwd must be an absolute path');
+    return cwd;
+  }
   function validateMembers(members) {
     if (!Array.isArray(members)) throw invalid('members must be an array');
     const ids = [...new Set(members.map(String))];
@@ -406,28 +412,38 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
   let announcing = Promise.resolve();
   let cleaning = Promise.resolve();
   function announce(workspaceId, marks) {
+    // 消されたかは、合図が来たこの時に見る。順番を待つ間に保存先が替わると、替えた先に無いだけの物と区別できない
+    const isRemoved = (id) => places.isRemoved(workspaceId, 'channel', id);
+    const removed = new Set((marks ?? []).filter(({ kind, id }) => kind === 'channel' && isRemoved(id)).map(({ id }) => id));
     announcing = announcing.then(async () => {
       if (!marks) return emit({ type: 'channelsChanged' });
       for (const { kind, id } of marks) {
         if (kind !== 'channel') continue;
         const channel = await store.channel(id);
-        emit({ type: 'channelsChanged', ...(channel ? { channel } : { removed: id }) });
-        // 組織の物は、消えたのか、見える人から外れたのかを区別できないので、手元の投稿を残す
-        if (!channel && workspaceId === null && !deleting.has(id)) cleanUpGone(id);
+        emit({ type: 'channelsChanged', ...(channel ? { channel } : removed.has(id) ? { removed: id } : {}) });
+        if (channel || deleting.has(id) || !removed.has(id)) continue;
+        // 組織の物は、手元の投稿を残す
+        if (workspaceId === null) cleanUpGone(id); else if (isRemoved(id)) await store.setCwd(id, null);
       }
     }).catch((e) => console.error('  channels: 変化の知らせに失敗:', String(e?.message ?? e)));
   }
   const unwatch = readOnly ? () => {} : places.onChange(announce);
-  /** このホストに残っている、そのチャンネルの会話・スレッド・投稿・既読を消す */
-  async function cleanUp(channelId) {
-    await hooks.deletingChannel?.(channelId);
-    await threadStore.removeChannel(channelId);
-    personReads.removeChannel(channelId);
-    await store.forget(channelId);
+  /** このホストに残っている、そのチャンネルの会話・スレッド・投稿・既読を消す。may が偽になったら、そこで止める */
+  async function cleanUp(channelId, may = () => true) {
+    const steps = [() => hooks.deletingChannel?.(channelId), () => threadStore.removeChannel(channelId), () => personReads.removeChannel(channelId), () => store.forget(channelId)];
+    for (const step of steps) {
+      if (!may()) return;
+      await step();
+    }
   }
-  /** ほかで消されたチャンネルの片付け。途中で失敗したら（会話が動いている・終了した）、次の起動でやり直す */
+  /** ほかで消された、個人のチャンネルの片付け。今の保存先に消された印がある間だけ進める。途中で失敗したら（会話が動いている・終了した）、次の起動でやり直す */
   function cleanUpGone(channelId) {
-    cleaning = cleaning.then(() => store.markGone(channelId)).then(() => cleanUp(channelId))
+    const isRemoved = () => places.isRemoved(null, 'channel', channelId);
+    cleaning = cleaning.then(async () => {
+      if (!isRemoved()) return;
+      await store.markGone(channelId);
+      await cleanUp(channelId, isRemoved);
+    })
       .catch((e) => console.error('  channels: 消されたチャンネルの片付けに失敗:', channelId, String(e?.message ?? e)));
   }
 
@@ -445,6 +461,14 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (!channel) throw new ChannelError('CHANNEL_NOT_FOUND', { id: String(channelId) });
       return fn(channel);
     });
+  }
+  /** このホストでの作業フォルダーを変える。正本は変わらないので、知らせはここで出す */
+  async function changeCwd(channelId, cwd) {
+    refuseDeleting(channelId);
+    await store.setCwd(channelId, cwd);
+    const channel = await need(channelId);
+    emit({ type: 'channelsChanged', channel });
+    return channel;
   }
   /** 組織の物に書く people。ホストのオーナーも省かない（置き場はホストのオーナーを知らない） */
   const teamPeople = (uid, at) => [...new Set([hostUid(), uid])].filter(Boolean).map((who) => ({ uid: who, addedBy: uid, addedAt: at }));
@@ -590,7 +614,9 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     home: findHome,
     async start() {
       await store.channels(); await threadStore.load();
-      if (!readOnly) for (const id of await store.gone()) cleanUpGone(id);
+      if (readOnly) return;
+      // 片付けの途中で終わった続き。保存先が替わっていて、そこに今ある物なら、片付けない
+      for (const id of await store.gone()) if (await store.channel(id)) await store.markGone(id, false); else cleanUpGone(id);
     },
     stop() { unwatch(); for (const timer of timers) clearTimeout(timer); timers.clear(); edits.clear(); },
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */
@@ -989,10 +1015,11 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
     },
 
     // workspaceId: 作るチャンネルの持ち主のワークスペース（個人・省略は欄なし）。メンバーはそのワークスペースの bot だけ
-    async create({ name, purpose = '', members = [], workspaceId = null }, author) {
+    async create({ name, purpose = '', cwd = null, members = [], workspaceId = null }, author) {
       await hooks.requireEnabled?.();
       const n = normalizeChannelName(name);
       if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`);
+      const folder = checkCwd(cwd);
       const ids = validateMembers(members);
       await checkMembers(ids, workspaceId);
       await checkNameFree(n);
@@ -1002,7 +1029,8 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       const createdBy = humanUid(stampAuthor(author)) ?? (workspaceId ? hostUid() : null);
       const channel = { id: newId('channel', t), kind: 'channel', name: n, purpose, members: ids, memo: '', ...(createdBy ? { createdBy } : {}),
         ...(workspaceId ? { people: teamPeople(createdBy, t) } : {}), threadStatuses: [], createdAt: t };
-      return putChannel(workspaceId, () => channel);
+      const made = await putChannel(workspaceId, () => channel);
+      return folder ? changeCwd(made.id, folder) : made;
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
@@ -1015,7 +1043,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
           ...(createdBy ? { createdBy, people: teamPeople(createdBy, t) } : {}), threadStatuses: [], createdAt: t };
       });
     },
-    async update({ channelId, name, purpose, members, memo, notify, people }, author) {
+    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, author) {
       const channel = await need(channelId);
       if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
@@ -1030,11 +1058,13 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       if (purpose !== undefined) { if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`); patch.purpose = purpose; }
       if (memo !== undefined) { if (typeof memo !== 'string' || memo.length > LIMITS.memo) throw invalid(`memo is longer than ${LIMITS.memo} characters`); patch.memo = memo; }
       if (notify !== undefined) { if (typeof notify !== 'boolean') throw invalid('notify must be a boolean'); patch.notify = notify; }
+      const folder = cwd === undefined ? channel.cwd : checkCwd(cwd);
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, channel.workspaceId ?? null); }
       if (people !== undefined) {
         if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
       }
-      return patchChannel(channelId, (c) => {
+      // 作業フォルダーだけなら、正本には書かない
+      const saved = !Object.keys(patch).length && people === undefined ? channel : await patchChannel(channelId, (c) => {
         const next = { ...c, ...patch };
         if (people !== undefined) {
           // 同時に招かれた人も残す。normalizePeople は同じ uid の先頭の欄を残す。
@@ -1044,6 +1074,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
         if (people !== undefined || members !== undefined) checkChannelCapacity(next.people, next.members, hostUid());
         return next;
       });
+      return folder === channel.cwd ? saved : changeCwd(channelId, folder);
     },
     async archive({ channelId, on }, _author) {
       const channel = await need(channelId);

@@ -232,7 +232,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       const limit = botSessionContext(bot, meta.bot?.routingCandidate);
       if ((meta.contextLimit ?? null) !== limit) await host.store.setSessionData(sessionId, 'contextLimit', limit, { durable: true });
       if (botCandidates(botRoutingSettings(bot)).slice(1).includes(meta.bot?.routingCandidate)) {
-        const mode = resolveBotRoutingMode(bot.mode, base, host.getBackend(meta.backend));
+        const mode = resolveBotRoutingMode(bot.mode, await host.modeSource(bot.backend), host.getBackend(meta.backend));
         if (mode && meta.mode !== mode) await host.store.setMode(sessionId, mode);
         return Boolean(mode);
       }

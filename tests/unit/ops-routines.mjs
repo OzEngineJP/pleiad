@@ -37,6 +37,7 @@ export default async function (t) {
     const bots = {
       get: async ({ botId }) => botList.find((b) => b.id === botId) ?? null, list: async () => botList, modesOf: () => MODES,
       approvalOf: async ({ botId }) => { const b = botList.find((x) => x.id === botId); return b ? { id: b.id, mode: b.mode, label: b.mode, entry: MODES[b.mode] } : null; },
+      routeSession: async () => undefined,
       createSession: async () => ({ sessionId: 'sess-dry', backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: 'default' }),
     };
     const places = await testPlaces();
@@ -44,7 +45,7 @@ export default async function (t) {
     await channels.start();
     const ch = await channels.create({ name: 'ops' }, { kind: 'human' });
     const dm = await channels.createDm({ bot: botList[0] });
-    const host = { currentLocale: () => 'ja', getBackend: () => ({ modes: () => MODES }), store: { get: async () => ({}), setMode: async () => {} }, runtime: { turns: new Map() }, runTurn: async () => 'ok', abortSessions: async () => {} };
+    const host = { currentLocale: () => 'ja', getBackend: () => ({ modes: () => MODES }), modeSource: async () => ({ modes: () => MODES }), store: { get: async () => ({}), setMode: async () => {} }, runtime: { turns: new Map() }, runTurn: async () => 'ok', abortSessions: async () => {} };
     const never = { now: () => Date.UTC(2026, 9, 5, 1, 0, 30), setTimer: () => ({}), clearTimer: () => {} };
     const service = createRoutineService({ dataDir: dir, places, hostId: 'h1', channels, bots, dispatch: { wake: async () => {} }, host, emit: () => {}, clock: never });
     places.onChange((_workspaceId, marks) => service.placeChanged(marks));
