@@ -211,7 +211,8 @@ export async function removeItems(dest, wrote) {
 
 /**
  * 移行済みの控えの中身を全部消し、移り先の印だけを残す。途中で落ちても、もう一度呼べば済む。
- * 控えになった後に書かれた物があれば、今の保存先としてまた使われているので、それと印には触らない
+ * 控えになった後に書かれた物があれば、今の保存先としてまた使われているので、それと印には触らない。
+ * 断られたら（読むだけの間の Plus）、印を戻してから投げる。中身は 1 つも消えていない
  * @param {{ rev: number, data: object }} closed 控えになった時の印
  * @returns {Promise<boolean>} 控えのままか
  */
@@ -223,7 +224,13 @@ export async function eraseItems(side, closed) {
   if (old.length < live.length) return false;
   const bots = new Set(old.filter(({ kind }) => kind === 'bot').map(({ id }) => id));
   const items = without(old, bots).map(({ kind, id, rev }) => ({ kind, id, base: rev, data: null }));
-  if (items.length && !(await write(side, items)).revs) throw new ItemError('CONFLICT');
+  if (items.length) {
+    const { revs } = await write(side, items).catch(async (error) => {
+      await putClosed(side, 0, closed.data);
+      throw error;
+    });
+    if (!revs) throw new ItemError('CONFLICT');
+  }
   await putClosed(side, 0, closed.data);
   return true;
 }

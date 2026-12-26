@@ -374,21 +374,30 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     });
   }
 
-  /** やめた移行が残した物と、消すと決めた控えを片付ける */
+  const forget = leftover => ledger.update((state) => { state.leftovers = state.leftovers.filter(item => JSON.stringify(item) !== JSON.stringify(leftover)); });
+  async function cleanOne(leftover) {
+    const { dest, wrote, retired, pages, erase } = leftover, to = side(dest);
+    if (erase) {
+      const there = pagesOf(dest);
+      if (await eraseItems(to, erase)) await there.erase(await there.roots());
+      ledger.update((state) => { for (const one of Object.values(state.people)) if (one.previous?.hold === dest) one.previous = null; });
+    } else {
+      if (pages.length) await pagesOf(dest).remove(pages);
+      if (retired) await retire(to, retired, wrote); else await removeItems(to, wrote);
+    }
+    forget(leftover);
+  }
+  /** やめた移行が残した物と、消す途中で落ちた控えを片付ける */
   async function clean() {
-    for (const leftover of ledger.state.leftovers) {
-      const { dest, wrote, retired, pages, erase } = leftover;
-      try {
-        const to = side(dest);
-        if (erase) {
-          const there = pagesOf(dest);
-          if (await eraseItems(to, erase)) await there.erase(await there.roots());
-        } else {
-          if (pages.length) await pagesOf(dest).remove(pages);
-          if (retired) await retire(to, retired, wrote); else await removeItems(to, wrote);
-        }
-        ledger.update((state) => { state.leftovers = state.leftovers.filter(item => JSON.stringify(item) !== JSON.stringify(leftover)); });
-      } catch (error) { onError(error); }
+    for (const leftover of ledger.state.leftovers) try { await cleanOne(leftover); } catch (error) { onError(error); }
+  }
+  /** 控えを消す。消せなければ、控えのまま残して投げる。印を戻せていない時だけ、後で clean が続きをする */
+  async function erasePrevious(dest, closed) {
+    const leftover = { dest, erase: closed };
+    ledger.update((state) => { state.leftovers.push(leftover); });
+    try { await cleanOne(leftover); } catch (error) {
+      if ((await readClosed(side(dest)).catch(() => null))?.data.to) forget(leftover);
+      throw error;
     }
   }
 
@@ -723,6 +732,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     deletePrevious: then(async () => {
       const { previous } = me();
       if (!previous) return;
+      // 契約が終わった後の Plus は読むだけ
+      if (kindOf(previous.hold) === 'plus' && !ready()) throw new ItemError('FORBIDDEN');
       const holds = [previous.hold, ...Object.keys(ledger.state.holds).filter(hold => isPc(hold) && hold !== previous.hold && hold !== here() && isMine(hold))];
       for (const hold of holds) {
         const closed = await readClosed(side(hold));
@@ -730,10 +741,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         if (isPc(hold) && hold !== PC) {
           await dropPc(hold);
           ledger.update((state) => { delete state.holds[hold]; });
-        } else ledger.update((state) => { state.leftovers.push({ dest: hold, erase: closed }); });
+        } else await erasePrevious(hold, closed);
       }
       ledger.update((state) => { me(state).previous = null; });
-      await clean();
       changed();
     }),
     dismiss: then(async notice => change((state) => { add(me(state).dismissed, notice); })),

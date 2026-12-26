@@ -53,6 +53,7 @@ async function held(place) {
   return Object.fromEntries([...items.values()].filter(({ kind }) => kind !== CLOSED).map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
 }
 const hashes = items => Object.fromEntries(items.map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
+const ledgerIn = host => JSON.parse(fs.readFileSync(path.join(host.dir, 'data-place.json'), 'utf8'));
 const closedIn = async place => [...(await readAll(sideOf(place), [CLOSED])).items.values()][0]?.data ?? null;
 
 const BLANK = toBase64(snapshotOf(createPageDocument()));
@@ -201,6 +202,23 @@ async function checkWhole(t, { filled }) {
 
   const again = await host.move(TO_PLUS);
   t.ok('控えがある所へもう一度移すと、控えは置き換わり、二重にならない', again.move.status === 'done' && same(await held(plus), now) && same([...host.pages('plus:a').values()], ['議事録']) && await closedIn(plus) === null);
+
+  // 契約が終わった後の Plus は読むだけ。印は書けるが、中身は断られる
+  const returned = await host.move({ kind: 'move', from: 'current', to: 'this-pc' }), copy = await held(plus), mark = await closedIn(plus);
+  const refused = async () => {
+    const code = await host.data.deletePrevious().then(() => 'deleted', error => error.code), { previous } = await host.data.status();
+    return `${code} ${previous?.kind} ${previous?.contents.bots} ${same(await held(plus), copy) && same(await closedIn(plus), mark) && host.pages('plus:a').size === 1} ${ledgerIn(host).leftovers.length}`;
+  };
+  host.state.beforeWrite = (hold, items) => { if (hold === 'plus:a' && !items.every(({ kind }) => kind === CLOSED)) throw new ItemError('FORBIDDEN'); };
+  const race = await refused();
+  host.state.account = { uid: 'a', plan: 'grace' };
+  await host.data.refresh();
+  const grace = await refused();
+  await host.data.catchUp();
+  t.ok('読むだけの Plus の控えは削除を断り、印も中身も控えの行も元のまま', returned.previous?.kind === 'plus' && race === 'FORBIDDEN plus 1 true 0' && grace === race && (await host.data.status()).previous?.kind === 'plus', `${race} / ${grace}`);
+  host.state.beforeWrite = null;
+  await host.login('a');
+  await host.move(TO_PLUS);
 
   const kept = host.data.at, cleared = await host.data.deletePrevious();
   t.ok('以前の保存先を削除すると、今の保存先だけが残る', cleared.previous === null && host.data.at === kept && same(await held(plus), now) && !Object.keys(await held(host.main)).length && !host.pages(PC).size && host.place(back.current.id) === undefined);
