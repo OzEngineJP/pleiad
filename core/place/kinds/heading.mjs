@@ -3,6 +3,7 @@
 // mirror は、そのワークスペースの写し（core/place/index.mjs の places.of(workspaceId)）。
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { headingChange, RENAME_LOG } from '../../../relay/items/headings.mjs';
 import { LIMITS } from '../../../relay/items/contract.mjs';
 import { PERSONAL, recordWorkspace } from '../../../web/workspace-key.mjs';
 
@@ -13,7 +14,7 @@ const entryOf = ({ icon, createdAt } = {}) => ({
 });
 
 /** 名前 → { icon?, createdAt? }。空の見出しも全部 */
-export const headingEntries = (mirror) => Object.fromEntries(mirror.list(KIND).map(({ id, data }) => [id, entryOf(data)]));
+export const headingEntries = (mirror) => Object.fromEntries(mirror.list(KIND).filter(h => h.id !== RENAME_LOG).map(({ id, data }) => [id, entryOf(data)]));
 
 /** 見出しを作る。既にあれば何もしない。使われる前から一覧に出る */
 export async function createHeading(mirror, name, now = Date.now()) {
@@ -30,26 +31,8 @@ export async function setHeadingIcon(mirror, name, icon, now = Date.now()) {
   return next || null;
 }
 
-/**
- * 改名（to が空なら削除）。消すのと足すのを 1 回で書く。from の見出しが無ければ何もしない。
- * 行き先が既にあれば合わせる: アイコンは行き先のもの（無ければ元）、作った時刻と並びは早い方
- */
 export async function renameHeading(mirror, from, to) {
-  if (from === to) return;
-  await mirror.write((m) => {
-    const source = m.get(KIND, from)?.data;
-    if (!source) return [];
-    const gone = m.change(KIND, from, null);
-    if (!to) return [gone];
-    const held = m.get(KIND, to)?.data;
-    const createdAt = [source.createdAt, held?.createdAt].filter(Boolean).sort()[0];
-    return [gone, m.change(KIND, to, {
-      ...source, ...held,
-      icon: held?.icon || source.icon,
-      order: held ? Math.min(source.order, held.order) : source.order,
-      ...(createdAt ? { createdAt } : {}),
-    })];
-  });
+  await mirror.write(headingChange(mirror, from, to));
 }
 
 // ── 前の形のファイル ──────────────────────────────────────────────

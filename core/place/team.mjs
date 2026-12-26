@@ -97,7 +97,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     const mark = { at: now(), by: hostId(), to: null, token: randomUUID() };
     const rev = await putClosed(pc, 0, mark);
     const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid, hostId()), to, team);
-    save(workspaceId, { channels, left });
+    save(workspaceId, { channels, left, joinedAt: now() });
     if (await putClosed(pc, rev, { ...mark, to: `plus:${uid}` }) === null) throw new ItemError('CONFLICT', 'closed');
   }
 

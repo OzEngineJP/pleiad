@@ -26,12 +26,14 @@ const VERSION = 1;
  * @property {Record<string, Person>} people
  * @property {Record<string, { owner: string|null }>} holds  この PC とサーバーの、データの持ち主。null は PC の物（決まり 8）
  * @property {Record<string, string>} [chats] 会話の作成時の組 → 現在の組。移行していない組は省く
+ * @property {Record<string, number>} [chatJoined] 作成時の組ごとに、今の保存先へ移った時刻
  * @property {object|null} move              終わっていない移行（move.mjs）
  * @property {object[]} leftovers            やめた移行が行き先に残した物。つながった時に外す
  * @property {Record<string, Team>} teams    組織ごとの、この PC の中の物（team.mjs）
  */
 /**
  * @typedef {object} Team
+ * @property {number} [joinedAt] この PC の会話を組織の保存先に移した時刻
  * @property {string|null} owner                          この PC の中の物の持ち主。null は、ログアウト中に作り変えた物
  * @property {{ kind: string, id: string, hash: string }[]} wrote   途中の移行が、行き先に書いた物
  * @property {{ kind: string, id: string }[]} left        受け取られずに、この PC に残っている物
@@ -80,11 +82,16 @@ export function openLedger(dataDir) {
 /** 印の無い会話は最初の PC の組。移行を何度繰り返しても 1 回で引けるよう、移った元も一緒に更新する。 */
 export const chatPlace = (state, origin = PC) => state.chats?.[origin] ?? origin;
 
-export function moveChats(state, from, to) {
+export function moveChats(state, from, to, joinedAt = Date.now()) {
   if (from === to) return;
   const chats = state.chats ??= {};
-  for (const [origin, at] of Object.entries(chats)) if (at === from) chats[origin] = to;
+  const joined = state.chatJoined ??= {};
+  for (const [origin, at] of Object.entries(chats)) if (at === from) {
+    chats[origin] = to;
+    joined[origin] = joinedAt;
+  }
   chats[from] = to;
+  joined[from] = joinedAt;
   delete chats[to];
 }
 

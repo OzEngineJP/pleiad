@@ -212,6 +212,7 @@ import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { adoptHome } from './place/kinds/channel.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
+import { headingRenames, renamedStatus, RENAME_LOG } from '../relay/items/headings.mjs';
 import { createBotTodos } from './place/kinds/todo.mjs';
 import { firstRun, needsFirstRun } from './place/first-run.mjs';
 import { createPlaceHost, openAllPages } from './place/host.mjs';
@@ -7347,10 +7348,23 @@ async function resumeAfterSettings(sessionId, actor = null) {
 
 /** 状態の見出し（正本）の、そのワークスペースの写し */
 const headingsOf = (workspaceId) => places.of(storedWorkspace(workspaceId));
+// 自分で書いた時も写しの通知が来る。操作と追いつきを直列にして、同じ行を二重に動かさない。
+let headingQueue = Promise.resolve();
+const appliedHeadings = new WeakSet();
+function queueHeadings(run) {
+  const result = headingQueue.then(run);
+  headingQueue = result.catch(() => {});
+  return result;
+}
+function catchUpHeadings(workspaceId) {
+  return queueHeadings(() => applyHeadings(workspaceId)).catch(() => console.error('状態の見出しの反映に失敗しました'));
+}
 // 画面への知らせは写しの変化から出す（ほかのホストが変えた見出しも同じ通知で出る）。全部が替わった時は status が null
 places.onChange((workspaceId, marks) => {
   for (const { kind, id } of marks ?? [{ kind: 'heading', id: null }]) {
     if (kind !== 'heading') continue;
+    if (remoteEmitReady && (id === RENAME_LOG || id === null)) void catchUpHeadings(workspaceId);
+    if (id === RENAME_LOG) continue;
     const icon = (id && places.of(workspaceId).get('heading', id)?.data.icon) || null;
     emitGlobal({ type: "statusIcon", sessionId: null, status: id, icon, workspaceId });
   }
@@ -8110,11 +8124,37 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   const { from, to } = args ?? {};
   if (typeof from !== "string" || !from) throw new Error(t('statuses.renameFromRequired'));
   const next = typeof to === "string" ? to.trim() : "";
+  if (from === next) return { moved: 0 };
+  return queueHeadings(async () => {
+    await renameHeading(headingsOf(workspaceId), from, next || null);
+    return applyHeadings(workspaceId, actor, { from, next });
+  });
+}
+
+async function applyHeadings(workspaceId, actor, request) {
+  const mirror = headingsOf(workspaceId);
+  const log = mirror.get('heading', RENAME_LOG)?.data;
+  // 手元での書き込み直後に届く同じ写しの通知では、全会話をもう一度読まない。
+  if (!log || appliedHeadings.has(log)) return { moved: 0 };
+  const rows = headingRenames(mirror);
+  if (!rows.length) return { moved: 0 };
+  const groups = new Map();
+  function collect(item, since, kind, origin) {
+    if (!item.status) return;
+    const change = renamedStatus(rows, item.status, since, placeHost?.data.chatJoinedAt(workspaceId, origin));
+    if (!change) return;
+    const key = JSON.stringify([item.status, change.at]);
+    if (!groups.has(key)) groups.set(key, { from: item.status, next: change.to ?? '', at: change.at, hit: [], threadHits: [] });
+    groups.get(key)[kind].push(item);
+  }
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
-  const hit = (await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })).filter((x) => (x.status ?? "") === from);
+  for (const x of await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })) {
+    const created = typeof x.createdAt === 'number' ? x.createdAt : Date.parse(x.createdAt);
+    collect(x, Date.parse(x.statusChangedAt) || created || 0, 'hit', sessionView.originOf(x.id));
+  }
   const channels = botHost?.opsDeps().channels;
   // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はチャンネルごとの別の組で、会話の状態とは混ぜない）
-  const threadRows = (await (channels?.threads.withChatStatus ?? channels?.threads.list)?.().catch(() => [])) ?? [];
+  const threadRows = await channels?.threads.withChatStatus() ?? [];
   const threadWorkspace = new Map();
   const workspaceOfChannel = async (channelId) => {
     if (!threadWorkspace.has(channelId)) {
@@ -8122,34 +8162,47 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
     }
     return threadWorkspace.get(channelId);
   };
-  const threadHits = [];
   for (const th of threadRows) {
-    if (th.status === from && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) threadHits.push(th);
+    if (th.status && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) {
+      collect(th, th.statusAt ?? 0, 'threadHits', channels.threads.originOf(th.channelId, th.threadId));
+    }
   }
+  let result = { moved: 0 };
+  let failed = false;
+  for (const group of groups.values()) {
+    const own = request?.from === group.from && request.next === group.next;
+    const moved = await moveStatusRows(group, channels, workspaceId, own ? actor : null);
+    if (moved.failed) failed = true;
+    if (own) result = moved;
+  }
+  if (!failed && channels) appliedHeadings.add(log);
+  return result;
+}
+
+async function moveStatusRows({ from, next, at, hit, threadHits }, channels, workspaceId, actor) {
   const total = hit.length + threadHits.length;
   let done = 0;
   for (const x of hit) {
+    if (Date.parse(store.peek(x.id)?.statusChangedAt) > at) continue;
     const backend = getBackend(x.backend);
     const nativeSaved = backend?.capabilities?.tag && backend.setTag
       && await backend.setTag(x.id, next || null).then(() => true, () => false);
     await store.recordChange(x.id, {
       ...changeBy(actor), field: "status", from, to: next || null, backend,
+      statusChangedAt: new Date(at).toISOString(),
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
     if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
   }
-  // チャンネルのスレッドの状態（channels.setThreadStatus）も statuses.list で数えるので一緒に移す。
-  // 書けなかったスレッドは数えず、1 件でも残れば旧名の器を残して failed を返す（会話側の失敗で途中で止まる動きとそろえる）
+  // 書けなかったスレッドは次の同期でもう一度試す。
   let failed = 0;
   for (const th of threadHits) {
-    const saved = await channels.threads.update(th.channelId, th.threadId, { status: next || null }).then(() => true, () => false);
+    const saved = await channels.threads.update(th.channelId, th.threadId, current =>
+      current.status === from && !(current.statusAt > at) ? { status: next || null, statusAt: next ? at : null } : {}
+    ).then(() => true, () => false);
     if (!saved) { failed += 1; continue; }
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
-  }
-  if (!failed) {
-    // 状態の見出し（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
-    await renameHeading(headingsOf(workspaceId), from, next || null);
   }
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: done, workspaceId,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
@@ -17559,6 +17612,7 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
+  for (const workspaceId of places.workspaces()) void catchUpHeadings(workspaceId);
   void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
