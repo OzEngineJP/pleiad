@@ -14,7 +14,7 @@
 //     channels(): Promise<Channel[]>・channel(id): Promise<Channel|null>
 //     put(workspaceId, make): Promise<Channel>               … make(そのワークスペースの Channel[]) が返した物を書く。受け取った物をそのまま返せば書かない。
 //                                                               ほかのホストと食い違えば、読み直して make をもう一度呼ぶ。cwd は書かない（setCwd）
-//     remove(id): Promise<void>                              … 定義と、そこへ投稿するルーティンを 1 回で消す
+//     remove(id): Promise<boolean>                           … 定義と、そこへ投稿するルーティンを 1 回で消す。今の保存先に無ければ false
 //     setCwd(id, cwd): Promise<void>                         … このホストでの作業フォルダー。null で消す
 //     forget(id): Promise<void>                              … このホストの既読・作業フォルダー・投稿の記録を消す
 //     gone(): Promise<string[]>・markGone(id, on = true): Promise<void> … ほかで消されて、片付けの済んでいない id（forget でも外れる）
@@ -243,10 +243,11 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     async remove(id) {
       refuseWrite();
       const item = find(id);
-      if (!item) return;
+      if (!item) return false;
       await places.of(item.workspaceId).write((mirror) => (mirror.get('channel', id)
         ? [mirror.change('channel', id, null), ...mirror.list('routine').filter((routine) => routine.data.channelId === id).map((routine) => mirror.change('routine', routine.id, null))]
         : []));
+      return true;
     },
     setCwd: (id, cwd) => mutateHost((next) => { if (cwd && find(id)) next.cwd[id] = cwd; else delete next.cwd[id]; }),
     /** 投稿の記録を先に消し、失敗したときは片付けをやり直せるようにする */

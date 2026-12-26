@@ -14,6 +14,7 @@ import { memoryPlaces } from '../lib/memory-places.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
 import { until } from '../lib/computer-harness.mjs';
 import { canReadItem, canWriteItems, hostMarkOf, ItemError, viewerOf } from '../../relay/items/contract.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { readOld } from '../../core/place/kinds/memory.mjs';
 import { writeOldMemory } from '../lib/old-memory.mjs';
 
@@ -36,7 +37,7 @@ export default async function (t) {
     roots.push(root);
     const repo = path.join(root, 'repo');
     await fs.mkdir(path.join(repo, '.git'), { recursive: true });
-    const channels = createChannelService({ places: await memoryPlaces([BOT]), dir: path.join(root, 'channels') });
+    const channels = createChannelService({ places: channelPlaces(), dir: path.join(root, 'channels') });
     await channels.start();
     stack.push(() => channels.close());
     const channel = await channels.create({ name: 'work' }, HUMAN);
@@ -72,7 +73,7 @@ export default async function (t) {
     const migrated = await memoryPlaces([BOT]);
     const writes = await readOld(legacy, { hostId: MINE });
     await migrated.of(null).write(() => writes);
-    const moved = await open(legacy, { places: migrated, hostId: MINE });
+    const moved = await open(legacy, { places: migrated, hostId: () => MINE });
     t.ok('移した後も会話の始まりと差分の文が 1 文字も変わらない', await start(moved) === before.start && await since(moved, 0) === before.delta);
     one.stop();
     // 印を知らない（hostId を渡さない）service は、印を付ける前と同じ出し方。今の文と 1 文字も違わないことを比べる
@@ -129,7 +130,7 @@ export default async function (t) {
 
     // ---- 2 台: 別のホストの記憶が混ざった
     const names = { [OTHER]: 'Windows PC' };
-    const two = await open(path.join(root, 'two'), { hostId: MINE, hostNameOf: (id) => names[id] ?? id });
+    const two = await open(path.join(root, 'two'), { hostId: () => MINE, hostNameOf: (id) => names[id] ?? id });
     const add = (text, extra = {}) => two.store.add({ layer: BOT, text, by: BOT_AUTHOR, tier: 'always', hostId: OTHER, ...extra }).then((r) => r.entry);
     const foreignPath = await add('ffmpeg は C:\\tools\\ffmpeg にある');
     const foreignWs = await add('別の PC のこの作業場所の決まり', { tier: 'workspace', workspace: repo.replaceAll('\\', '/') });
@@ -198,7 +199,7 @@ export default async function (t) {
     // ---- 学び直し（fake の internalCall・要約の ask）
     async function fixture(label, answerOf) {
       const at = path.join(root, label);
-      const memory = await open(at, { hostId: MINE });
+      const memory = await open(at, { hostId: () => MINE });
       const prompts = [];
       const prefs = { backend: 'fake', memoryAutoLearn: true, memoryLearnFrom: 1000, memoryEpisodeSummary: true };
       const host = {

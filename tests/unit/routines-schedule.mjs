@@ -112,7 +112,7 @@ export default async function (t) {
           return { sessionId: made.sessionId, itemId: null };
         },
       };
-      const service = createRoutineService({ dataDir, places, hostId: 'h1', channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
+      const service = createRoutineService({ dataDir, places, hostId: () => 'h1', channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
       places.onChange((_workspaceId, marks) => service.placeChanged(marks));
       const channel = (await channels.list()).find((c) => c.kind === 'channel' && c.name === 'ops') ?? await channels.create({ name: 'ops' }, { kind: 'human' });
       const dm = await channels.createDm({ bot: botList[0] });
@@ -621,7 +621,7 @@ export default async function (t) {
     // ================================================================ 保存
     {
       const dataDirOf = (name_) => path.join(tmp, name_);
-      const openStore = async (dataDir) => createRoutineStore({ dataDir, places: await testPlaces({ store: placeOf(dataDir) }), hostId: 'h1' });
+      const openStore = async (dataDir) => createRoutineStore({ dataDir, places: await testPlaces({ store: placeOf(dataDir) }), hostId: () => 'h1' });
       const store = await openStore(dataDirOf('store'));
       await store.load();
       const routine = { id: 'r_000000000aaaaaa', name: 'x', botId: 'b_1', channelId: 'c_1', hostId: 'h1', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1 };

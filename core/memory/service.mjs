@@ -8,7 +8,7 @@
 //   channels … ChannelService（出どころの投稿を引く）。無ければ post の出どころは確かめられない
 //   emit … memoryChanged { layer, rev } を出す（このホストの変更も、ほかのホストの変更も）
 //   localeOf() … locale を渡されない turnContext の言語（既定 ja）
-//   hostId … このホストの現在の id を返す関数、または id。hostNameOf(hostId) はホストの名前
+//   hostId() … 今のこのホストの id（覚えたホストの印に使う）。hostNameOf(hostId) はホストの名前
 //   loadSqlite … index.mjs へ（テストで node:sqlite を読み込めない状態を差し込む）
 //
 // MemoryService（author は types.mjs の Author。ctx は { sessions, sessionId, locale }）:
@@ -110,8 +110,7 @@ export function callMemoryQuotes(entries, channelId, posts) {
     .flatMap(e => e.sources.map(src => src.quote)).slice(-8);
 }
 
-export function createMemoryService({ dataDir, places, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace, hostId = null, hostNameOf = null } = {}) {
-  const ownHostId = () => (typeof hostId === 'function' ? hostId() : hostId) ?? null;
+export function createMemoryService({ dataDir, places, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace, hostId: ownHostId = () => null, hostNameOf = null } = {}) {
   const store = createMemoryStore({ dataDir, places, now, log,
     changed: (layers) => { for (const layer of layers) emit({ type: 'memoryChanged', layer, rev: store.rev(layer) }); } });
   const index = createMemoryIndex({ file: path.join(dataDir, 'memory', 'index.sqlite'), ...(loadSqlite ? { loadSqlite } : {}), log });

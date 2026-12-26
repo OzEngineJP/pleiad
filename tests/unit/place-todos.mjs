@@ -6,7 +6,7 @@ import { createTodos } from '../../core/todos.mjs';
 import { createBotTodos, readOld } from '../../core/place/kinds/todo.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse } from '../../core/brain/pulse.mjs';
-import { BOTS_VERSION, createBotStore } from '../../core/bots/store.mjs';
+import { openThisHost } from '../../core/place/this-host.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { memoryStore } from '../lib/places.mjs';
@@ -25,7 +25,7 @@ async function twoHosts(t) {
     const bots = { list: async () => [bot], get: async () => bot };
     const channels = createChannelService({ dir: path.join(dataDir, 'channels'), places, now, listBots: bots.list });
     await channels.start();
-    const todos = createTodos({ dataDir, botTodos: createBotTodos(places, { hostId }) });
+    const todos = createTodos({ dataDir, botTodos: createBotTodos(places, { hostId: () => hostId }) });
     const brain = createBrainStore({ dataDir, todos, now });
     const prompts = [];
     const pulse = createPulse({ dataDir, brain, bots, channels, now, host: { store: { getPrefs: async () => ({}) } }, dispatch: {},
@@ -82,15 +82,15 @@ async function twoHosts(t) {
     await other.close();
     other = await setup('newId', false, 'other');
     const dataDir = path.join(dir, 'other');
-    await fs.writeFile(path.join(dataDir, 'bots.host.json'), JSON.stringify({ version: BOTS_VERSION, hostId: 'other', bots: {} }));
-    const bots = createBotStore({ dataDir, places: other.places, hostId: 'newId' });
+    let keyId = 'other';
+    const thisHost = await openThisHost({ dataDir, places: other.places, person: () => null, keyId: async () => keyId, stableId: 'other' });
     const separate = memoryStore();
     const account = await testPlaces({ store: separate });
     try {
       await account.put('bot', 'b1', SAMPLES.bot);
       await account.put('todo', loop.todoId, data);
-      await bots.load();
-      await bots.rehost();
+      keyId = 'newId';
+      await thisHost.follow();
       t.ok('ホストの変更で作成元の印も引き継ぐ',
         other.places.of(null).get('todo', loop.todoId).data.h === 'newId'
         && other.places.of(null).get('todo', 'old').data.h === 'newId');
@@ -101,6 +101,7 @@ async function twoHosts(t) {
       t.ok('別のアカウントの保存先にある同じ id の項目は付け替えない',
         account.of(null).get('todo', loop.todoId).data.external.followUp.threadHostId === 'other');
     } finally {
+      await thisHost.close();
       account.of(null).close();
       separate.close();
     }

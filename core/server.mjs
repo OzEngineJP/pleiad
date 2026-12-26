@@ -212,6 +212,7 @@ import { createRemoteHost } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
 import { createBotTodos } from './place/kinds/todo.mjs';
+import { openThisHost } from './place/this-host.mjs';
 import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
 import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
@@ -1407,6 +1408,7 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     notifyStatus().then(next => emitGlobal({ type: 'notifyStatus', status: next, sessionId: null })).catch(() => {});
   },
   onIdentity: identity => {
+    void thisHost.follow();
     if (!identity?.hostId || identity.hostId === notifiedPlusIdentity) return;
     notifiedPlusIdentity = identity.hostId;
     void plusHost?.maybeRegister();
@@ -1492,8 +1494,17 @@ const ownStableHostId = (() => {
   try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
 })();
 const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
-// 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）
-const placeHostId = (await remote.store.peekIdentity().catch(() => null))?.hostId ?? ownStableHostId;
+// 正本（core/place/）の中で、このホストを指す id。中継の鍵があれば、リモートを切っている間も中継の ID のまま（切り替えのたびに変わらないように）。
+// ログイン・人の交代・鍵の作り直しで変わるので、値で持たずに thisHost.hostId() で読む
+const thisHost = await openThisHost({ dataDir: store.dataDir, places,
+  person: () => remote.store.account(), keyId: async () => (await remote.store.peekIdentity())?.hostId ?? null, stableId: ownStableHostId,
+  // Plus の契約のある人は、この PC の登録が今の鍵で済むまで、組織の物を書けない
+  ready: () => {
+    const { signedIn, account } = plusSession.snapshot(), registered = plusHost.host();
+    if (!signedIn) return true;
+    return Boolean(account) && (account.status !== 'plus' || (registered.state === 'registered' && registered.hostId === thisHost.hostId()));
+  },
+  log: line => console.log(`  place: ${line}`) });
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -1740,6 +1751,7 @@ async function syncPlusLink({ registerHost = true, signedInAgain = false } = {})
   if (registerHost) plusHostRegistrationInputs = registrationInputs;
   const cfg = await plusConfig.known().catch(() => null);
   plusConfigLast = cfg ?? plusConfigLast;
+  void thisHost.follow();   // ログインした人の鍵に決まった後。登録の状態が変わった時もここを通る
   const uid = snap.signedIn ? snap.account?.uid ?? null : null;
   // ログアウト（またはアカウントの切り替え）→ 前の uid の via:'plus' の端末を全部取り消す。
   // 起動直後でまだ一度もログインを見ていないときは消さない
@@ -1817,7 +1829,7 @@ const threadDrafts = createDrafts({ dataDir: store.dataDir });
 // 会話の ToDo。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
 const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
-  botTodos: createBotTodos(places, { hostId: placeHostId, onError: code => console.error(`  todos: ${code}`) }),
+  botTodos: createBotTodos(places, { hostId: thisHost.hostId, isThisHost: thisHost.isThisHost, onError: code => console.error(`  todos: ${code}`) }),
   onChange: ({ scope, rev, items, changed, by }) => {
     if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, scopeKind: 'session', scopeId: scope.id, rev, items, changed, by });
     // スレッドの持ち主の変更は、同じ bot・スレッドの会話すべてへ配る（画面は開いている会話の sessionId で照合する）
@@ -12582,7 +12594,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, modeSource, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    hostId: placeHostId, isThisHost: (id) => id === placeHostId || id === ownHostIdNow(), routeBotSession, botSlots, routingHistory, accountRows,
+    hostId: thisHost.hostId, isThisHost: (id) => thisHost.isThisHost(id) || id === ownHostIdNow(), onHostIdChange: thisHost.onChange, routeBotSession, botSlots, routingHistory, accountRows,
     accountPeople: backendId => (routingUsage.snapshot()?.[backendId]?.accounts ?? []).map(({ account, identity }) => ({ account, ...identity })),
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
     origin: () => { try { return localOrigin(); } catch { return null; } },
@@ -12601,6 +12613,10 @@ function makeBotHost() {
     sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     // threadId を渡せば、そのスレッドの会話だけ（始まらなかったスレッドの片付け。終わっていない ToDo は bot の一覧へ移す）
+    /** チャンネルを消す前の確かめ。動いている会話などがあれば、理由を付けて断る */
+    async refuseChannelDelete(channelId) {
+      for (const [id, meta] of Object.entries(await store.getAll())) if (meta.bot?.channelId === channelId) await refuseDelete(id, { bot: true, discardQueued: true });
+    },
     async deleteChannelSessions(channelId, threadId = null) {
       const entries = Object.entries(await store.getAll()).filter(([, meta]) => meta.bot?.channelId === channelId && (!threadId || meta.bot.threadId === threadId));
       const ids = new Set(entries.map(([id]) => id));
@@ -17219,6 +17235,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     await routingHistory.flush();
     await settleConversationWrites();
     store.closeStore();
+    await thisHost.close();
     places.close();
     closeDataDb(store.dataDir);
     releaseDataLock();

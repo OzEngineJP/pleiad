@@ -449,6 +449,9 @@ export const DATA_WRITES = [
     { name: 'channels/host.json', limit: 'オーナーの既読・最後の投稿の時刻・作業フォルダー（チャンネルの数）と、片付け中のチャンネルの id', reason: 'このホストに残す印の台帳。定義は正本の置き場（place.db）にある。チャンネルの数に比例し、チャンネルを消すと消える' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
   ] },
+  { file: 'core/place/this-host.mjs', sites: 1, targets: [
+    { name: 'place-host.json', limit: 'この PC でログインした人ごとに、このホストの id と、まだ付け替えていない前の id（ふつう 0〜2 個）', reason: '人の数だけの小さな台帳。id が変わった時だけ書く。正本（place.db）とつなぎ先は人ごとに替わるので、そこには置けない' },
+  ] },
   { file: 'core/place/kinds/channel.mjs', sites: 1, targets: [
     { name: 'channels/thread-statuses.json', limit: '前の形の状態の組（チャンネルの数）。移す時に 1 回だけ（2 度書く）', reason: '前の版のフォルダーが残っている置き場を、正本へ移す前に状態の組へ直す。途中で落ちてもやり直せるように、組を先に、済んだ印を後に書く' },
   ] },

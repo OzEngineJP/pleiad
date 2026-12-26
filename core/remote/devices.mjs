@@ -87,6 +87,8 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
     dir,
     secrets,
 
+    /** 今の鍵を使っているアカウントの uid（ログインしたことが無ければ null）。鍵はこの PC に 1 つだけで、誰の物でもない */
+    account: () => null,
     /** ホストの鍵。無ければ作る（プロセスをまたいで 1 つだけになるよう、秘密の置き場の排他の中で）。 */
     async identity() {
       if (identity) return identity;

@@ -1,4 +1,4 @@
-// 試験の正本の置き場。core/place/index.mjs の openPlaces と同じ形（of・all・isRemoved・onChange）を、メモリの中だけで作る。
+// 試験の正本の置き場。core/place/index.mjs の openPlaces と同じ形（of・all・workspaces・isRemoved・onChange）を、メモリの中だけで作る。
 // 本物の写し（relay/items/mirror.mjs）と本物の置き場（relay/items/sqlite.mjs）を使うので、書き込みの検査と食い違いも本番と同じ。
 import { openPlaces } from '../../core/place/index.mjs';
 import { createMirror } from '../../relay/items/mirror.mjs';
@@ -23,6 +23,7 @@ export function memoryPlaces(store = memoryStore(), key = 'test') {
   return {
     of,
     all: (kind) => [...mirrors].flatMap(([workspaceId, mirror]) => mirror.list(kind).map((item) => ({ workspaceId, ...item }))),
+    workspaces: () => [...mirrors.keys()],
     isRemoved: (workspaceId, kind, id) => of(workspaceId).isRemoved(kind, id),
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

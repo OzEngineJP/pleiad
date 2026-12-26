@@ -60,7 +60,7 @@ const groupsFor = person => function* groups(items, there) {
  * @param {object} o
  * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
  * @param {ReturnType<import('./ledger.mjs').openLedger>} o.ledger
- * @param {string} o.hostId
+ * @param {() => string} o.hostId
  * @param {() => { workspaceId: string, shared: boolean, role: string|null }[]|null} o.teams このホストが今入っている組織と、持ち主の役割。まだ分からなければ null
  * @param {(uid: string) => boolean} o.noticed Plus へ保存するお知らせを、もう見せたか
  * @param {(moved: { channels: Record<string, string>, pages: Record<string, string> }) => Promise<void>} o.onMoved
@@ -85,7 +85,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     const sent = recordOf(workspaceId).wrote, before = wrote => save(workspaceId, { wrote });
     const { wrote, channels, left = [] } = isTeamHost(team)
       ? await copyItems(source, to, { sent, before })
-      : await offerItems(source, to, { sent, before, groupsOf: groupsFor(viewerOf({ uid: ledger.state.user, role: team.role, shared: team.shared, hostId })) });
+      : await offerItems(source, to, { sent, before, groupsOf: groupsFor(viewerOf({ uid: ledger.state.user, role: team.role, shared: team.shared, hostId: hostId() })) });
     await checkItems(to, wrote);
     return { channels, left };
   }
@@ -93,7 +93,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
   async function move(workspaceId, team) {
     const uid = ledger.state.user, pc = side(PC, workspaceId), to = side(`plus:${uid}`, workspaceId);
     await readAll(to);   // つながらない・入れないなら、元に触らずに終わる
-    const mark = { at: now(), by: hostId, to: null, token: randomUUID() };
+    const mark = { at: now(), by: hostId(), to: null, token: randomUUID() };
     const rev = await putClosed(pc, 0, mark);
     const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid, hostId), to, team);
     save(workspaceId, { channels, left });

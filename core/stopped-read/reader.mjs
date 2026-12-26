@@ -15,6 +15,7 @@ import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
+import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
 import { openStoppedPlaces } from './places.mjs';
 import {
   READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
@@ -212,17 +213,19 @@ export function createStoppedReader({
       readFile: safeDataReadFile,
       places,
     });
-    const bots = botsRef.service = createBotService({
-      dataDir,
-      places,
-      channels,
-      now,
-      readOnly: true,
-      readFile: safeDataReadFile,
-    });
 
-    let entries, scope;
+    let bots, entries, scope;
     try {
+      const thisHost = await safeDataReadFile(path.join(dataDir, THIS_HOST_FILE)).catch((e) => { if (e?.code === 'ENOENT') return null; throw e; });
+      bots = botsRef.service = createBotService({
+        dataDir,
+        places,
+        ...thisHostIn(thisHost),
+        channels,
+        now,
+        readOnly: true,
+        readFile: safeDataReadFile,
+      });
       entries = db ? conversationTable(db).loadAll() : {};
       scope = conversationScope(entries);
       await channels.start();

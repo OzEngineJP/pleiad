@@ -58,7 +58,7 @@ async function withStoppedReadWorld(check) {
       getBackend: () => ({ modes: () => ({ default: { label: 'Default' } }), traits: {} }), listBackends: () => [{ id: 'fake' }],
       store: { getPrefs: async () => ({}) }, botEnablement: enablement, currentLocale: () => 'ja',
     };
-    const bots = botsRef.service = createBotService({ dataDir, places, hostId: 'stopped-host', channels, host, now });
+    const bots = botsRef.service = createBotService({ dataDir, places, hostId: () => 'stopped-host', channels, host, now });
     await channels.start();
     await bots.start();
 
