@@ -40,10 +40,10 @@ export default async function (t) {
   {
     const { c } = setup();
     let logins = 0;
-    c.setLoginRequired(() => logins++);
+    c.setSendNotice({ id: 'placeExpired', run: () => logins++ });
     t.ok('保存先の期限切れで画面の送信を止める', c.blocksSend());
     c.hostAction('login');
-    c.setLoginRequired(null);
+    c.setSendNotice(null);
     t.ok('ログイン後は入力欄から送れる', logins === 1 && !c.blocksSend());
   }
   // ---- 切れた・戻った

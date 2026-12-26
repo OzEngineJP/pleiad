@@ -243,6 +243,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
 
   /** ためた順に送る。断られた回と待つ回は残し、同じ物に触る後の回も待たせる（順が入れ替わると、消した物が戻る） */
   async function flush(on) {
+    if (!scope.workspaceId && on.place.personalReadOnly) return;
     const stuck = new Set();
     for (let at = 0; at < queue.length && on === link && !closed();) {
       const entry = queue[at];
@@ -315,12 +316,14 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       const was = items.map(item => seen.get(keyOf(item)));
       if (!on.online) return hold(items, was, 'OFFLINE');
       if (closed() && items.some(({ kind }) => kind !== CLOSED)) return hold(items, was, 'CLOSED');
-      if (holdable(items) && behind(items)) return hold(items, was);
+      if (holdable(items) && ((!scope.workspaceId && on.place.personalReadOnly) || behind(items))) return hold(items, was);
       const sent = tries ? mergeWrite(items, was, see) : items;
       let result;
       try {
         result = await on.place.write(scope, viewer, sent);
       } catch (error) {
+        // 契約の知らせより先に個人の Plus から拒否が届く場合も、同じ人の記憶と ToDo だけは保持する。
+        if (error?.code === 'FORBIDDEN' && holdable(items) && !scope.workspaceId && key.startsWith('plus:')) return hold(items, was);
         if (REFUSED.has(error?.code)) throw error;
         // 届いたかは分からない。build をやり直さず同じ物をためれば、届いていても 1 回になる
         cutOff(on);
@@ -404,10 +407,16 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
      */
     async switchTo(nextKey, place) {
       const next = await readAll(place, nextKey, emptyCopy());
-      const swap = () => {
+      const swap = async () => {
+        // ログアウトや Plus の別人への切り替えは移行ではない。元の資格も、印の有無も当てにしない。
+        const canCarry = nextKey !== 'none' && !(key.startsWith('plus:') && nextKey.startsWith('plus:'));
+        // 移行の通知より先に切り替わることがある。印を確認できなければ元の名前で残す。
+        if (canCarry && !scope.workspaceId && link.place?.personalReadOnly && !closed() && queue.some(entry => entry.key === key)) {
+          try { await pull(link); } catch (error) { onError(error); }
+        }
         // 前にも使った置き場なら、そこで消えた物の番号が残っている。作った物は、そこから続ける
         const moved = (item) => { const at = look(next, item.kind, item.id); return { ...item, base: at.data ? 0 : at.rev }; };
-        const carried = closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
+        const carried = canCarry && closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
         disk?.save({ key: nextKey, queue: carried, copy: () => packed(next) });
         key = nextKey;
         queue = carried;

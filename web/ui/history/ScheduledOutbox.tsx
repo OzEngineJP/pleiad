@@ -5,7 +5,7 @@ import { t } from './history-text';
 
 type Entry = { hostId?: string | null; reason?: string | null; id: string; at: number; held?: unknown; args?: { prompt?: string } };
 type Action = 'now' | 'edit' | 'cancel';
-type Actions = Record<Action, (entry: Entry) => Promise<unknown>>;
+type Actions = Record<Action, (entry: Entry) => Promise<unknown>> & { sendBlocked?: boolean };
 
 const seenSchedules = new Set<string>();
 
@@ -50,7 +50,7 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
     </span>
     <span className="txt" title={entry.reason || prompt}>{entry.reason ? `${entry.reason} ${prompt}` : error || (missed ? `${t('schedule.rowMissedWhy')} ${prompt}` : prompt)}</span>
     <span className="acts">
-      <Button className="btn btn-blue" disabled={Boolean(entry.reason) || pending.now} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
+      <Button className="btn btn-blue" disabled={Boolean(entry.reason) || actions.sendBlocked || pending.now} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
       {!missed && <Button className="btn" disabled={Boolean(entry.reason) || pending.edit} onClick={() => void run('edit')}>{t('schedule.rowEdit')}</Button>}
       <Button className="btn" disabled={Boolean(entry.reason) || pending.cancel} onClick={() => void run('cancel')}>{t('schedule.rowCancel')}</Button>
     </span>

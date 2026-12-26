@@ -16,6 +16,8 @@ export type ConnectionView = {
   side?: string;
   result?: string;
   actionLabel?: string;
+  secondaryLabel?: string;
+  sendBlocked?: boolean;
   action?: string;
   checking?: boolean;
 };
@@ -40,7 +42,7 @@ function ConnectionResult({ result }: { result?: string }) {
 
 export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act, fallback }: ConnectionNoticeProps) {
   const current = useStore(store, state => state.connectionNotice);
-  const view = sideHost || current.id === 'placeExpired' ? current : fallback ?? hidden;
+  const view = sideHost || current.sendBlocked ? current : fallback ?? hidden;
   const announcement = useStore(store, state => state.connectionAnnouncement);
   const note = useShownMotion<HTMLDivElement>(view.kind !== 'hidden');
   // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
@@ -77,6 +79,7 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
         </div>
         {body.actionLabel && <Button ref={action} className="btn" aria-disabled={body.kind === 'stale' ? Boolean(body.checking) : undefined}
           onClick={press}>{body.actionLabel}</Button>}
+        {body.secondaryLabel && <Button className="btn" onClick={() => act('secondary')}>{body.secondaryLabel}</Button>}
       </> : <>
         {(body.kind === 'lost' || body.kind === 'wait') && <RunningMark />}
         <span>{body.kind === 'paused' ? body.title : body.text}</span>

@@ -5,7 +5,7 @@ import { Button } from '../components/Button';
 import { CloseIcon } from '../frame/icons';
 import type { DataLocation } from './location';
 import { coveredByEntrance, daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
-import { CheckButton, dayText, nameInText, spaced } from './parts';
+import { CheckButton, graceNotice, nameInText, spaced } from './parts';
 import './data-location.css';
 
 /** 画面の隅の知らせ。1 つだけ出し、窓が開いている間は出さない */
@@ -65,15 +65,11 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
       buttons: button(t('dataLocation.progress.cancel'), () => location.show({ type: 'cancel-move', host: state.move!.startedOn! })) };
     case 'plan-ended': {
       const days = account.readableUntil ? daysUntil(account.readableUntil) : 0;
+      const notice = graceNotice(state, location);
       return {
-        text: account.paymentFailed ? t('dataLocation.notice.paymentFailed')
-          : account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
+        text: notice.title,
         note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
-        buttons: <>
-          {state.device === 'browser' ? button(t('plusEntrance.export'), () => actions.openLink('export'))
-            : button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
-          {account.paymentFailed ? payment() : button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
-        </>,
+        buttons: <>{button(notice.actionLabel, notice.run)}{button(notice.secondary.label, notice.secondary.run)}</>,
       };
     }
     case 'payment-failed': return { text: t('dataLocation.notice.paymentFailed'), buttons: payment() };

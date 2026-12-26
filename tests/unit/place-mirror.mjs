@@ -142,6 +142,49 @@ export default async function (t) {
       t.ok('何度やり直しても食い違えば CONFLICT で断る', code === 'CONFLICT');
     }
 
+    {
+      const store = newStore(), disk = memoryDisk(), other = await withBot(store);
+      const line = flaky(store);
+      const mirror = await newMirror(line.place, { disk, key: 'plus:owner' });
+      line.beforeWrite = () => { throw new ItemError('FORBIDDEN'); };
+      const code = await codeOf(() => remember(mirror, 'm1', '契約終了後'));
+      t.ok('書き込み中に読むだけになっても記憶を残す', !code && texts(mirror) === '契約終了後', code);
+      line.place.personalReadOnly = true;
+      await mirror.write(m => [m.change('todo', 't1', SAMPLES.todo)]);
+      t.ok('読むだけの間は記憶と ToDo を手元にためる', disk.state.queue.length === 2 && line.writes === 1);
+      mirror.close();
+      const again = await newMirror(line.place, { disk });
+      t.ok('開き直しても契約再開前は送らない', line.writes === 1 && again.get('todo', 't1'));
+      line.place.personalReadOnly = false;
+      await again.connect(line.place);
+      t.ok('再開すると記憶と ToDo が届く', await until(() => texts(other) === '契約終了後' && other.get('todo', 't1')) && disk.state.queue.length === 0);
+      line.place.personalReadOnly = true;
+      line.place.watch = () => () => {};
+      await again.connect(line.place);
+      await remember(again, 'm2', '移行する記憶');
+      await again.write(m => [m.change('todo', 't2', SAMPLES.todo)]);
+      await other.write(m => [m.change(CLOSED, CLOSED, SAMPLES[CLOSED])]);
+      const next = newStore(), moved = await withBot(next);
+      await again.switchTo('this-pc', next);
+      t.ok('契約を再開せず移行しても記憶と ToDo が届く', await until(() => moved.get('memory', 'm2') && moved.get('todo', 't2')) && disk.state.queue.length === 0);
+    }
+    for (const target of ['none', 'plus:other', 'server']) {
+      const disk = memoryDisk(), store = newStore(), line = flaky(store);
+      // 別人への切り替えは、古い移行の印が見えていても追いかけない。
+      if (target === 'plus:other') {
+        const owner = await withBot(store);
+        await owner.write(m => [m.change(CLOSED, CLOSED, SAMPLES[CLOSED])]);
+      }
+      line.place.personalReadOnly = true;
+      const mirror = await newMirror(line.place, { disk, key: 'plus:owner' });
+      await mirror.write(m => [m.change('todo', 'held', SAMPLES.todo)]);
+      let reads = 0;
+      line.place.read = async () => { reads++; throw new ItemError('UNAUTHORIZED'); };
+      const code = await codeOf(() => mirror.switchTo(target, newStore()));
+      t.ok('元の Plus が読めなくても切り替え、保留分を元の人に残す ' + target, !code && mirror.key === target
+        && !mirror.get('todo', 'held') && disk.state.queue.length === 1 && disk.state.queue[0].key === 'plus:owner', code);
+      t.ok('移行の可能性がある時だけ元の印を読みに行く ' + target, reads === (target === 'server' ? 1 : 0));
+    }
     // ── ためて送る ──
     {
       const store = newStore(), line = flaky(store), disk = memoryDisk();
@@ -409,9 +452,12 @@ export default async function (t) {
     {
       const store = newStore();
       const mine = await withBot(store);
-      const team = await newMirror(store, { scope: { workspaceId: 'org', ownerUid: 'owner' } });
+      const line = flaky(store);
+      line.place.personalReadOnly = true;
+      const team = await newMirror(line.place, { disk: memoryDisk(), scope: { workspaceId: 'org', ownerUid: 'owner' } });
       await team.write(m => [m.change('bot', 'b1', SAMPLES.bot)]);
       await remember(team, 'm1', 'チーム');
+      t.ok('個人の契約終了はチームに掛けない', line.writes === 2);
       await remember(mine, 'm1', '個人');
       t.ok('チームと個人は、同じ id でも混ざらない', texts(team) === 'チーム' && texts(mine) === '個人');
     }

@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 import { billingText } from './plus-billing.mjs';
-import { desktopHost, openExternalLink } from './link-open.mjs';
+import { openExternalLink } from './link-open.mjs';
 import { desktopAvatarActions } from './plus-avatar.mjs';
 import { desktopProfileActions } from './plus-profile.mjs';
 
@@ -161,7 +161,7 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
 
   let billingBrowserOpen = false;
   function openBilling(url) {
-    billingBrowserOpen = openExternalLink(url) && desktopHost();
+    billingBrowserOpen = openExternalLink(url);
   }
 
   async function billingRefresh(reconcile) {

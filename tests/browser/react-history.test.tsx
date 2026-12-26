@@ -385,6 +385,10 @@ test('scheduled messages preserve their actions and errors on time refresh', asy
   fireEvent.click(more);
   expect(more.getAttribute('aria-expanded')).toBe('true');
   const send = view.getByRole('button', { name: t('schedule.sendNow') }) as HTMLButtonElement;
+  view.rerender(<ScheduledOutbox entries={[entry]} actions={{ ...actions, sendBlocked: true }} now={now} />);
+  expect(send.disabled).toBe(true);
+  view.rerender(<ScheduledOutbox entries={[entry]} actions={actions} now={now} />);
+  expect(send.disabled).toBe(false);
   fireEvent.click(send);
   expect(send.disabled).toBe(true);
   expect((view.getByRole('button', { name: t('schedule.rowCancel') }) as HTMLButtonElement).disabled).toBe(false);

@@ -1684,7 +1684,10 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
    （700px 以下の引き出し・広い画面で閉じたとき）。トークンが古い（操作が要る）は .next-settings と同じ面に強い字の見出しと次の一手で、脇の幅によらず出す */
 .conn-note{display:flex;align-items:center;gap:6px;font-size:var(--fs-s);color:var(--ink);padding:0 6px 6px;min-height:22px}
 .conn-note[hidden]{display:none}
-@media(min-width:701px){:root:not(.side-closed) .conn-note[data-notice=placeExpired] .btn{display:none}}
+@media(min-width:701px){:root:not(.side-closed) .conn-note:is([data-notice=placeExpired],[data-notice=placeGrace]) .btn{display:none}}
+.conn-note[data-notice=placeGrace]{flex-wrap:wrap}
+.conn-note[data-notice=placeGrace] > div{flex:1 1 290px}
+.conn-note[data-notice=placeGrace] .btn + .btn{margin-left:0}
 .conn-note[data-kind=lost]{display:none}
 :root.side-closed .conn-note[data-kind=lost]:not([hidden]){display:flex}
 .conn-note[data-kind=stale],.conn-note[data-kind=stop],.conn-note[data-kind=host]{gap:12px;background:var(--surface-2);border-radius:var(--r-m);padding:10px 16px;margin-bottom:10px;overflow-wrap:anywhere}

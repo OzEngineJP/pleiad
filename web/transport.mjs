@@ -147,6 +147,18 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return session;
   }
 
+  // 契約の再開から戻った時は、接続が参照する同じセッションを更新する。
+  async function refreshPersonalAccess() {
+    const { account, tenant } = await loadSession({ quiet: true });
+    if (!tenant?.own || account.personalAccess?.mode !== 'read_only') return false;
+    const next = await request('/session', { quiet: true });
+    const uid = account.uid ?? account.accountId;
+    if (!uid || (next.uid ?? next.accountId) !== uid || !next.tenants?.some(item => item.id === tenant.id && item.own)
+      || !next.csrf || next.appApi?.browser !== 1 || (next.personalAccess && next.personalAccess.mode !== 'active')) return false;
+    Object.assign(account, next, { personalAccess: next.personalAccess });
+    return true;
+  }
+
   function loadScope() {
     workspace ??= (async () => {
       const { account, tenant } = await loadSession();
@@ -187,7 +199,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     admit();
   }
 
-  return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
+  return { loadSession, refreshPersonalAccess, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
 }
 
 /**
