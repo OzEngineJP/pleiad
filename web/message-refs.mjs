@@ -60,15 +60,15 @@ const ports = {
   /** @type {() => string | null} ログインしている Plus の uid（チャンネルの人を読まないときの「あなた」。web/channels/post.mjs の getSelfPerson().uid と同じ） */
   selfUid: () => null,
   /** @type {() => string | null} 今の Plus のワークスペースの id（Plus でなければ null） */ workspace: () => null,
-  /** @type {null | ((at: { pageId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<any>)} ページ 1 つ（本文つき） */
+  /** @type {null | ((at: { pageId: string, place?: 'pc' | 'server' | 'plus', hostId: string, sessionId: string | null }) => Promise<any>)} ページ 1 つ（本文つき） */
   readPage: null,
-  /** @type {null | ((at: { pageId: string, attachmentId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<{ bytes?: string, mediaType?: string }>)} */
+  /** @type {null | ((at: { pageId: string, attachmentId: string, place?: 'pc' | 'server' | 'plus', hostId: string, sessionId: string | null }) => Promise<{ bytes?: string, mediaType?: string }>)} */
   readAttachment: null,
   /** @type {() => { hostId: string, sessionId: string | null }} 見ている会話・チャンネルのホストと、会話の id */
   viewHost: () => ({ hostId: ownHostIdOrNull(), sessionId: null }),
   /** @type {(hostId: string) => string | null} ほかの PC の名前 */ hostName: () => null,
-  /** @type {() => Promise<string | null>} ページの画面が今開いているワークスペースの id（分からなければ null） */
-  pagesWorkspace: async () => null,
+  /** @type {(workspaceId: string | null) => Promise<{ place: 'pc' | 'server' | 'plus', elsewhere: boolean }>} この画面がリンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
+  pageTarget: async (workspaceId) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
   /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
   /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
   openRoute: null,
@@ -607,38 +607,33 @@ async function readThumb(at, attachmentId) {
 
 /** ページの置き場所の名前（ほかの PC のページはその PC の名前） */
 // i18n-dynamic: ui:workspacePages.places.
-const pagePlaceName = (where, via) => (via ? ports.hostName(via.hostId) || t('workspacePages.places.pc') : t(`workspacePages.places.${where}`));
+const pagePlaceName = (where, via) => (via ? ports.hostName(via.hostId) || t('workspacePages.places.pc')
+  : where === 'server' ? t('dataLocation.place.server') : t(`workspacePages.places.${where}`));
 
-/** ページのリンクの置き場所（読む前にリンクから分かる。読み込み中のカードにも先に出す）。where: pc・plus */
+/** ページのリンクの置き場所（読む前にリンクから分かる分。読み込み中のカードに先に出す）。where: pc・plus */
 export function pagePlaceOf(ref) {
   const where = ref?.workspace ? 'plus' : 'pc';
   return { where, name: pagePlaceName(where, ref?.via), remote: Boolean(ref?.via) };
 }
 
-/** ページとその添付を読む宛先（ほかの PC の会話の中のページは、その PC 経由） */
-function pageReadTarget(ref) {
-  return {
-    pageId: ref.pageId,
-    place: ref.workspace ? 'plus' : 'pc',
-    hostId: ref.via?.hostId ?? ownHostIdOrNull(),
-    sessionId: ref.via?.sessionId ?? null,
-  };
+/** ページとその添付を読む宛先。ほかの PC の会話の中のページはその PC 経由で、どこに保存しているかはその PC が決める */
+async function pageReadTarget(ref) {
+  const at = { pageId: ref.pageId, hostId: ref.via?.hostId ?? ownHostIdOrNull(), sessionId: ref.via?.sessionId ?? null };
+  return ref.via ? at : { ...at, ...await ports.pageTarget(ref.workspace ?? null) };
 }
 
 async function readPageRef(ref) {
   if (!ref.here) return { state: 'ext', page: true, host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', page: true, host: ref.host };
-  if (ref.workspace) {
-    // デスクトップ版: ページの画面が今開いているのと違うワークスペースのページ（そのまま開くと別のページを探す）
-    const current = await ports.pagesWorkspace().catch(() => null);
-    if (current && current.toLowerCase() !== ref.workspace.toLowerCase()) return { state: 'elsewhere', page: true, host: ref.host, stay: true };
-  }
   // ほかの PC の会話の外（会話の id が分からない）では、その PC へ読みに行けない: カードを出さない
   if (ref.via && !ref.via.sessionId) return { state: 'none' };
   if (!ports.readPage) return { state: 'none', retry: true };
-  const { where, name: place } = pagePlaceOf(ref);
-  const at = pageReadTarget(ref);
   try {
+    const { elsewhere, ...at } = await pageReadTarget(ref);
+    // デスクトップ版: ページの画面が今開いているのと違うワークスペースのページ（そのまま開くと別のページを探す）
+    if (elsewhere) return { state: 'elsewhere', page: true, host: ref.host, stay: true };
+    const where = at.place ?? 'pc';
+    const place = pagePlaceName(where, ref.via);
     const doc = await ports.readPage(at);
     if (!doc?.id) return { state: 'gone', page: true };
     const kind = doc.kind === 'database' || doc.kind === 'row' ? doc.kind : 'page';
@@ -668,7 +663,7 @@ async function readPageRef(ref) {
 
 /** ページの本文の画像 1 枚（同じページの同じ添付は 1 回だけ読み、カードと同じ 60 秒覚える） */
 export function resolvePageImage(ref, attachmentId) {
-  return remember(pageImages, `${ref.key}\nimage\n${attachmentId}`, () => readThumb(pageReadTarget(ref), attachmentId));
+  return remember(pageImages, `${ref.key}\nimage\n${attachmentId}`, () => pageReadTarget(ref).then((at) => readThumb(at, attachmentId), () => null));
 }
 
 /** 見つからない・見られないの答えを札にする。番号の違うループバックは別の Pleiad かもしれないので、消えたとは言わない */

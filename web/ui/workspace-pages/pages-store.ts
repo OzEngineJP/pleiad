@@ -3,6 +3,7 @@ import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import type { WorkspaceClient } from './workspace-client';
+import { personalKind, placeOfKind } from './page-location';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection, type TrashEntry,
   moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
@@ -67,11 +68,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       if (!current) throw new Error('Workspace unavailable');
       if (current.group !== 'personal') return 'plus';
     }
-    if (!location) throw new Error('Page location unavailable');
-    const { kind, link } = (await location()).current;
-    if (link && link !== 'ok') throw new Error('Page location unavailable');
-    if (kind !== 'this-pc' && kind !== 'plus' && kind !== 'server') throw new Error('Unknown page location');
-    return kind;
+    return personalKind(location);
   }
   function destination() {
     return readOnce('location', async () => {
@@ -83,7 +80,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   const client: WorkspaceClient = !base.places ? base : Object.assign(Object.create(base) as WorkspaceClient, {
     async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
       const kind = store.getState().keptOn ?? await destination();
-      return base.request<T>(operation, { ...input, place: kind === 'this-pc' ? 'pc' : kind }, options);
+      return base.request<T>(operation, { ...input, place: placeOfKind(kind) }, options);
     },
   });
   /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */

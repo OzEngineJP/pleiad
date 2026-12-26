@@ -194,6 +194,17 @@ async function signedInTests(t, dir, { page }) {
     assert.equal((await create()).code, 'WORKSPACE_UNAVAILABLE');
   }
   t.ok('保存先が不明・切断中のときはどこにも書かない', !calls.length && titled(dir, 'あとで').length === 1);
+
+  // 会話の中のページのリンクのカードは、ほかの PC には保存先を言わず、その PC の個人のページとして聞く（web/client-wire/frame.mjs）
+  current = { kind: 'server', link: 'ok' };
+  const server = { run: async operation => ({ from: 'server', operation }) };
+  const asked = of => createWorkspaceOperations({ session, workspaceOf: async () => of, placeStatus: async () => ({ current }),
+    local: () => openWorkspaceStore(dir), ownPages: () => server });
+  const host = asked('personal'), action = { operation: 'getPage', id: page.id };
+  const read = await host.runScreen('getPage', { id: page.id }, await host.prepareScreen('own', 'personal', undefined, action));
+  t.ok('保存先を言わない個人の読みは、そのホストの今の保存先へ行く', read.from === 'server');
+  await assert.rejects(asked(randomUUID()).prepareScreen('own', 'personal', undefined, action), code('WORKSPACE_FORBIDDEN'));
+  t.ok('チームの会話からは、個人のページを読めない', true);
 }
 
 /** The replies of Plus, read by the host's Plus client and relay */

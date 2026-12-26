@@ -109,7 +109,7 @@ function configure(extra: Record<string, unknown> = {}) {
   navigate = vi.fn();
   configureMessageRefs({
     local: () => true, workspace: () => null, viewHost: () => ({ hostId: OWN, sessionId: null }), hostName: () => null,
-    readPage, readAttachment, pagesWorkspace: async () => null,
+    readPage, readAttachment, pageTarget: async (workspaceId: string | null) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
     openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
     ...extra,
   });
@@ -148,8 +148,8 @@ test('ページのカードは画面に映るまで読まず、読み込み中�
   expect(readPage).not.toHaveBeenCalled();
 
   show();
-  expect(readPage).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('設計メモ')).toBeTruthy();
+  expect(readPage).toHaveBeenCalledTimes(1);
   expect(host.querySelector('.page-ref .ref-body h1')?.textContent).toBe('目的');
   expect(host.querySelector('.page-ref .ref-body p')?.textContent).toBe('本文の一行目');
   expect(host.querySelector<HTMLImageElement>('.ref-thumb')?.src).toBe('data:image/png;base64,iVBOR');
@@ -276,15 +276,28 @@ test('ほかの PC の会話の中のページは、その PC から読み、見
   expect(host.textContent).toContain('家の PC');
   show();
   await screen.findByText('設計メモ');
-  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
+  // どこに保存しているかは、その PC のホストが決める（こちらの保存先を送らない）
+  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
   const card = host.querySelector<HTMLElement>('.page-ref')!;
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
   expect(openPage).not.toHaveBeenCalled();
 });
 
+test('ワークスペースの無いリンクは、今の個人の保存先から本文と画像を読み、札にもその置き場所を出す', async () => {
+  const asked: (string | null)[] = [];
+  configure({ pageTarget: async (workspaceId: string | null) => { asked.push(workspaceId); return { place: 'server', elsewhere: false }; } });
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  show();
+  await screen.findByText('設計メモ');
+  expect(asked[0]).toBeNull();
+  expect(readPage).toHaveBeenCalledWith(expect.objectContaining({ pageId: 'pg-1', place: 'server' }));
+  expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-1', place: 'server' }));
+  expect(host.textContent).toContain('dataLocation.place.server');
+});
+
 test('ページの画面が別のワークスペースを開いているときは、移らずに知らせる', async () => {
-  configure({ pagesWorkspace: async () => 'tenant-b' });
+  configure({ pageTarget: async () => ({ place: 'plus', elsewhere: true }) });
   const host = place('msg-ref-card', `${location.origin}/?workspace=tenant-a#pleiad/pages/pg-1`);
   show();
   expect(await screen.findByText('chat.refs.pageElsewhere')).toBeTruthy();
