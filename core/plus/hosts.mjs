@@ -17,6 +17,9 @@
 //
 // その後: ホスト名が変わったら PATCH { name }、via:'plus' の端末の数が変わったら PATCH { deviceCount }。
 //
+// ホストの鍵はアカウントごと（core/remote/host-accounts.mjs）。鍵を取る前に prepare() でログイン中の人の鍵に切り替え、
+// 台帳への要求は始めたときの uid のトークンに限る（client の expectedUid）。持ち主が替わったら reset() で前の人の覚えを捨てる。
+//
 // 誤り: 409 host_taken → state 'taken'（自動ではやり直さない。人の「つなぎ直す」で鍵を作り直す）、
 //   429 host_limit → 'limit'、422 bad_proof → 新しい challenge で 1 回だけやり直し、
 //   403 host_removed → 'removed'（error.permanent。外した PC は同じ鍵では戻れない。人の「この PC を登録し直す」で鍵を作り直す）、
@@ -62,6 +65,8 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {() => Promise<1|2|null>} [o.apiAdmission] api の受け入れの版（/v1/auth/config の admission。null = 前の版の api）
  * @param {Record<string, boolean> | (() => Record<string, boolean>)} [o.capabilities]  共有ホストの宣言（既定は空＝載せない）。
  *        サーバーは同意した PC・クラウドで shared-host.mjs の SHARED_HOST_CAPABILITIES_ON を返す関数を渡す。関数なら PUT のたびに読む（設定 › 共有 の同意で変わる）
+ * @param {() => Promise<unknown>} [o.prepare]  鍵を取る前に呼ぶ（ホストの鍵をログイン中のアカウントのものにする）
+ * @param {(uid: string, hosts: object[]) => Promise<void>} [o.restore] 返却した鍵と本人の台帳を照合する
  * @param {(line: string) => void} [o.log]
  * @param {number} [o.retryMs]  ネットの誤り・5xx のやり直しの間隔（既定 1 分）
  * @param {number} [o.recheckMs]  登録が外れていないかの見直しの間隔（既定 30 分。0 で見直さない）
@@ -69,7 +74,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  */
 export function createPlusHost({ session, store, appVersion = '', platform = process.platform,
   hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, onWorkspacesChanged = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
-  syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = {},
+  syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = {}, prepare = async () => {}, restore,
   timers = { setTimeout, clearTimeout, setInterval } } = {}) {
   let host = { state: 'none', hostId: null, error: null };
   let chain = Promise.resolve();
@@ -83,6 +88,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   let recheckTimer = null;
   let v2Seen = false;         // api が同期の公開鍵を断った（v2 の api）。覚えの admission が古くても送らない
   let sharedSeen = null;      // 前に見た、共有している組織の tenantId（初回は null。差分から「外された」を知る）
+  let owner = 0;              // reset() のたびに進む。前の持ち主で始めた登録の結果は使わない
 
   /** 共有先の組織の一覧を覚え、前に在って今無いものを onWorkspacesRemoved に渡す（初回の覚えは渡さない） */
   function noteWorkspaces(now) {
@@ -116,20 +122,27 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     setHost({ state: 'removed', hostId, error: { code: 'host_removed', permanent: true } });
   }
 
+  /** 始めたときのアカウントのトークンでだけ送る（途中で別の人がログインしたら、前の人の鍵を次の人の台帳に載せない） */
+  const request = (method, path, uid, body) => session.client.request(method, path,
+    { ...(body === undefined ? {} : { body }), ...(uid ? { expectedUid: uid } : {}) });
+  const signedInUid = () => session.snapshot?.()?.uid || undefined;
+
   /** PUT・PATCH を送る。同期の公開鍵を v2 の api に断られたら、載せずに 1 回だけやり直す */
-  async function sendHost(method, path, body) {
-    try { return await session.client.request(method, path, { body }); }
+  async function sendHost(method, path, uid, body) {
+    try { return await request(method, path, uid, body); }
     catch (e) {
       if (!refusedSyncKey(e) || body.syncPublicKey === undefined) throw e;
       v2Seen = true;
       const { syncPublicKey: _drop, ...rest } = body;
       if (method === 'PATCH' && !Object.keys(rest).length) return null;
-      return await session.client.request(method, path, { body: rest });
+      return await request(method, path, uid, rest);
     }
   }
 
   /** force: 利用者が外した PC でも登録し直す（人の「この PC を登録し直す」） */
-  async function registerOnce({ force = false } = {}) {
+  async function registerOnce({ force = false, knownList } = {}) {
+    const mineOwner = owner, uid = signedInUid();
+    const stale = () => owner !== mineOwner;
     const identity = await store.identity();   // 登録には鍵が要る。無ければここで作る（store が直列化する）
     const { hostId } = identity;
     const publicKey = identity.publicKey.toString('base64url');
@@ -139,9 +152,11 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     // 同期の公開鍵を載せるのは前の版の api にだけ
     const syncPub = legacyApi ? await syncPublicKey() : null;
 
+    if (stale()) return;
     setHost({ state: 'registering', hostId, error: null });
     // 1. すでに載っているか
-    const list = await session.client.request('GET', '/v1/hosts');
+    const list = knownList ?? await request('GET', '/v1/hosts', uid);
+    if (stale()) return;
     const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === hostId) : null;
     if (mine && mine.publicKey === publicKey) {
       noteWorkspaces(sharedWorkspaceIds(mine));
@@ -151,7 +166,8 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       if (mine.platform !== body.platform) patch.platform = body.platform;
       if (syncPub && mine.syncPublicKey !== syncPub) patch.syncPublicKey = syncPub;
       if (Object.keys(patch).length) {
-        await sendHost('PATCH', `/v1/hosts/${hostId}`, patch);
+        await sendHost('PATCH', `/v1/hosts/${hostId}`, uid, patch);
+        if (stale()) return;
         const { syncPublicKey: _sent, ...kept } = patch;
         registered = { ...registered, ...kept };
       }
@@ -172,7 +188,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     const wasLost = !mine && (Boolean(removed) || registered?.hostId === hostId);   // つなぎ直し（hostId が替わる）は外れではない
     const capsNow = typeof capabilities === 'function' ? capabilities() : capabilities;
     // 2-4. challenge → proof → PUT
-    const challenge = await session.client.request('POST', '/v1/hosts/challenge', { body: { hostId, publicKey } });
+    const challenge = await request('POST', '/v1/hosts/challenge', uid, { hostId, publicKey });
     const put = {
       challengeId: challenge.challengeId,
       proof: proofFor({ privateKey: identity.privateKey, hostId, nonce: challenge.nonce, serverPublicKey: challenge.serverPublicKey, purpose: 'register' }),
@@ -182,7 +198,8 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       ...(capsNow && Object.keys(capsNow).length ? { capabilities: capsNow } : {}),
       ...(syncPub ? { syncPublicKey: syncPub } : {}),
     };
-    const out = await sendHost('PUT', `/v1/hosts/${hostId}`, put);
+    const out = await sendHost('PUT', `/v1/hosts/${hostId}`, uid, put);
+    if (stale()) return;
     registered = { hostId, publicKey, name: body.name, platform: body.platform, deviceCount: out?.host?.deviceCount ?? null };
     badProofRetried = false;
     if (wasLost) log('plus host: registered again');
@@ -193,9 +210,27 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     retryTimer && timers.clearTimeout(retryTimer);
     retryTimer = null;
     if (!eligible()) return;
+    let knownList;
     try {
-      await registerOnce({ force });
+      await prepare();
+      const uid = signedInUid(), before = owner;
+      if (uid && restore && store.hasReleasedKey()) {
+        try { knownList = await request('GET', '/v1/hosts', uid); }
+        catch (e) {
+          if (before !== owner || uid !== signedInUid()) return;
+          throw e;
+        }
+        if (before !== owner || uid !== signedInUid()) return;
+        if (Array.isArray(knownList?.hosts)) await restore(uid, knownList.hosts);
+        if (uid !== signedInUid() || store.account() !== uid) return;
+      }
+    } catch (e) { fail(e, host.hostId); return; }
+    const mineOwner = owner;
+    try {
+      await registerOnce({ force, knownList });
     } catch (e) {
+      // 持ち主が替わった後の失敗は、前の人の登録の結果なので捨てる
+      if (owner !== mineOwner) return;
       const code = e?.code;
       const hostId = host.hostId ?? (await store.peekIdentity().catch(() => null))?.hostId ?? null;
       if (e?.status === 409 && code === 'host_taken') {
@@ -264,7 +299,9 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     if (rechecking) return rechecking;
     rechecking = (async () => {
       if (!eligible() || host.state !== 'registered' || !host.hostId) return;
-      const list = await session.client.request('GET', '/v1/hosts');
+      const mineOwner = owner;
+      const list = await request('GET', '/v1/hosts', signedInUid());
+      if (owner !== mineOwner) return;
       const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === host.hostId) : null;
       if (mine) { noteWorkspaces(sharedWorkspaceIds(mine)); return; }
       noteWorkspaces(new Set());   // 台帳から外れた = 共有していた先もすべて外れた
@@ -288,9 +325,12 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       const first = session.snapshot?.() ?? {};
       if (first.signedIn === true && !first.account && typeof session.status === 'function') await session.status({ refresh: true }).catch(() => {});
       if (!eligible()) return;
+      await prepare();
+      const mineOwner = owner;
       const hostId = host.hostId ?? (await store.peekIdentity().catch(() => null))?.hostId ?? null;
       if (!hostId) return;
-      const list = await session.client.request('GET', '/v1/hosts');
+      const list = await request('GET', '/v1/hosts', signedInUid());
+      if (owner !== mineOwner) return;
       const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === hostId) : null;
       if (mine) noteWorkspaces(sharedWorkspaceIds(mine));
     })().catch(e => log(`plus host: workspaces read failed (${e?.code ?? 'error'})`)).finally(() => { reading = null; });
@@ -315,8 +355,25 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     }
   }
 
+  /** ホストの鍵の持ち主が替わった: 前の人の登録の覚えと共有先を捨てる。走っている登録の結果は使わない */
+  function reset() {
+    owner++;
+    if (retryTimer) timers.clearTimeout(retryTimer);
+    retryTimer = null;
+    activeRegistration = null;
+    rechecking = null;
+    reading = null;
+    registered = null;
+    tombstoned = null;
+    badProofRetried = false;
+    noteWorkspaces(new Set());   // 前の人の共有先は、次の人の共有ではない
+    sharedSeen = null;
+    setHost({ state: 'none', hostId: null, error: null });
+  }
+
   return {
     maybeRegister,
+    reset,
     recheck,
     confirmWorkspaces,
     reregister,

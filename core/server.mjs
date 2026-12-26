@@ -1377,6 +1377,8 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
   // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
   actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
   reviewPlusUid: () => reviewPlusLogin?.uid() ?? null,
+  // 別の人がログインした（ホストの鍵・端末一覧・共有の同意が替わる）: 前の人の接続と登録の覚えを捨てる
+  onAccountSwitch: () => hostAccountSwitched(),
   agent: {
     attach: (stream, device) => remoteAgentPort.attach(stream, device),
     closeDevice: (deviceId, reason) => remoteAgentPort.closeDevice(deviceId, reason),
@@ -1564,7 +1566,7 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
   closeConnections: closeRemovedSharedConnections,
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
-const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir,
+const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, dir: () => remote.store.policyDir(),
   // 同意と登録を続けて変えるときも、保存した時点で以前の絞り込みを無効にする
   onChange: () => { secretsGen++; void refreshRunningSecrets(); },
   log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
@@ -1647,7 +1649,8 @@ async function requireWorkspaceHost(workspaceId) {
   throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
 }
 const plusHost = createPlusHost({
-  session: plusSession, store: remote.store, appVersion: APP_VERSION,
+  session: plusSession, store: remote.store, appVersion: APP_VERSION, prepare: () => useSignedInAccount(),
+  restore: BOOT_ENV.PLEIAD_KIND === 'cloud' ? undefined : remote.setAccount,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
@@ -1706,6 +1709,24 @@ const plusLink = createPlusLink({
 });
 remote.setPlusProvider(plusLink.provider);
 let lastPlusUid = null, sawSignedIn = false;
+/**
+ * ホストの鍵・端末一覧・共有の同意を、ログイン中の人のものにする（core/remote/host-accounts.mjs）。ログアウトでは変えない。
+ * クラウドのホストは 1 つの鍵のまま（台帳のホストは 1 つで、持ち主は起動の時に決まる）
+ */
+async function useSignedInAccount() {
+  const snap = plusSession.snapshot();
+  if (BOOT_ENV.PLEIAD_KIND === 'cloud' || !snap.signedIn || !snap.uid) return;
+  await remote.setAccount(snap.uid);
+}
+/** connector が持ち主を切り替えた（新しい鍵で張る前に呼ばれる） */
+function hostAccountSwitched() {
+  plusLink.update({ hostState: null });   // 前の人の登録で plus の link を張らない
+  plusHost.reset();
+  plusHostsCache = null;
+  plusHostRegistrationInputs = '';
+  secretsGen++;
+  void refreshRunningSecrets();
+}
 /** ログイン・アカウント・設定が変わったときに、登録とつながりの条件を見直す。 */
 async function syncPlusLink({ registerHost = true, signedInAgain = false } = {}) {
   const snap = plusSession.snapshot();
@@ -1713,6 +1734,8 @@ async function syncPlusLink({ registerHost = true, signedInAgain = false } = {})
   const registrationInputs = JSON.stringify([snap.signedIn === true, snap.account?.uid ?? null, snap.account?.status ?? null]);
   const shouldRegisterHost = registerHost && registrationInputs !== plusHostRegistrationInputs;
   if (registerHost) plusHostRegistrationInputs = registrationInputs;
+  // 端末一覧と登録を見る前に、置き場をログイン中の人のものにする
+  await useSignedInAccount().catch(e => console.log(`  plus: ホストの鍵の切り替えに失敗 (${e?.code ?? 'error'})`));
   const cfg = await plusConfig.known().catch(() => null);
   plusConfigLast = cfg ?? plusConfigLast;
   const uid = snap.signedIn ? snap.account?.uid ?? null : null;
