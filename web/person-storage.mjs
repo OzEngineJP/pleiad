@@ -52,28 +52,38 @@ export function browserPerson(uid, storageOf, workspaceKey) {
 
 // タブの題は本文を覆っても残る。裏で題が変わった場合も、覆いが外れてから戻す。
 function protectTitle(root) {
+  const page = root.ownerDocument;
   let saved;
   const observer = new MutationObserver(() => {
     if (root.matches('.plus-entrance-open, .person-checking')) {
-      if (document.title !== 'Pleiad') {
-        saved = document.title;
-        document.title = 'Pleiad';
+      if (page.title !== 'Pleiad') {
+        saved = page.title;
+        page.title = 'Pleiad';
       }
     } else if (saved !== undefined) {
-      if (document.title === 'Pleiad') document.title = saved;
+      if (page.title === 'Pleiad') page.title = saved;
       saved = undefined;
     }
   });
   observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-  observer.observe(document.head, { childList: true, characterData: true, subtree: true });
+  observer.observe(page.head, { childList: true, characterData: true, subtree: true });
 }
 
-export function startPerson({ root, owner, session, flush }) {
+export function startPerson({ root, owner, session, flush, checking }) {
   root.dataset.person = owner ?? 'pending';
   protectTitle(root);
+  let timer, dismiss;
   function cover(on) {
+    if (root.classList.contains('person-checking') === on) return;
     root.inert = on;
     root.classList.toggle('person-checking', on);
+    // 覆うのは即時。短い切り替えで点滅しないよう、確認中の表示だけを遅らせる。
+    if (on) timer = setTimeout(() => { dismiss = checking(); }, 200);
+    else {
+      clearTimeout(timer);
+      dismiss?.();
+      dismiss = undefined;
+    }
   }
   const changed = watchPerson(root.dataset.person, () => {
     try { flush(); } catch {}
@@ -97,7 +107,7 @@ export function startPerson({ root, owner, session, flush }) {
     if (changed(next)) return true;
     // ログイン通知が台帳の更新より先に来る。ログアウト時の未確定は入口に任せる。
     if (login && next === null) cover(true);
-    else if (next != null && root.classList.contains('person-checking')) cover(false);
+    else if (next != null) cover(false);
     return false;
   };
 }

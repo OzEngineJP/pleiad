@@ -56,13 +56,26 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
   </section>;
 }
 
-/** ブラウザーと保存先の入口だけを表示し、後ろの画面を隠す。 */
-function createEntranceLayer() {
+function entranceHost() {
   const host = document.createElement('div');
   host.className = 'plus-entrance';
+  const body = document.body;
+  return { host, body, attach: () => body.appendChild(host) };
+}
+
+/** 人の確認中は person-storage が背後を隠す。ログアウトの入口の開閉には触れない。 */
+export function createCheckingHost() {
+  const { host, attach } = entranceHost();
+  host.classList.add('person-loading');
+  return attach();
+}
+
+/** ブラウザーと保存先の入口だけを表示し、後ろの画面を隠す。 */
+function createEntranceLayer() {
+  const { host, body, attach } = entranceHost();
   const covered = new Set<HTMLElement>();
   function hideBehind() {
-    for (const node of Array.from(document.body.children)) {
+    for (const node of Array.from(body.children)) {
       if (!(node instanceof HTMLElement) || node.inert || node.matches('.plus-entrance,dialog.dl-login')) continue;
       node.inert = true;
       covered.add(node);
@@ -73,7 +86,7 @@ function createEntranceLayer() {
     document.documentElement.classList.toggle('plus-entrance-open', open);
     if (open) {
       hideBehind();
-      observer.observe(document.body, { childList: true });
+      observer.observe(body, { childList: true });
     } else {
       observer.disconnect();
       for (const node of covered) node.inert = false;
@@ -82,7 +95,7 @@ function createEntranceLayer() {
   }
   function mount(visible: boolean) {
     if (!visible) void setShownOnChange(host, false);
-    document.body.appendChild(host);
+    attach();
     if (visible) cover(true);
     return () => { cover(false); host.remove(); };
   }

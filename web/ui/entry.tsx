@@ -133,7 +133,7 @@ import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
-import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
+import { createCheckingHost, mountPlusEntrance as mountEntrance, PlusEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
 import { BellIcon, SolidRailIcon } from './frame/icons';
@@ -908,6 +908,12 @@ export { createDelegationPageOperations } from './data/delegation-page-settings.
 export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 /** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
+export function mountPersonCheck(translate: Translate) {
+  const host = createCheckingHost();
+  const root = createRoot(host);
+  root.render(<PlusEntrance screen={{ kind: 'loading' }} translate={translate} />);
+  return () => { root.unmount(); host.remove(); };
+}
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
   for (const entry of desktopSettingsEntries(sources, t)) registerAppSetting(entry);

@@ -12,14 +12,17 @@ function uidOf(req) {
 }
 
 /** @returns {{ put: (uid: string, items: object[]) => Promise<object>, rows: Record<string, object[]>, close: () => void }} rows は、アカウント → 一覧の行 */
-export function installPlusPlace(plus, dir) {
+export function installPlusPlace(plus, dir, { beforeRead } = {}) {
   const stores = new Map(), rows = {};
   function storeOf(uid) {
     if (!stores.has(uid)) stores.set(uid, openItemStore({ file: path.join(dir, `plus-${uid}.db`) }));
     return stores.get(uid);
   }
   const http = createItemsHttp({
-    place: { read: ({ ownerUid }, _viewer, query) => storeOf(ownerUid).read(scope, viewer, query), write: ({ ownerUid }, _viewer, items) => storeOf(ownerUid).write(scope, viewer, items) },
+    place: { async read({ ownerUid }, _viewer, query) {
+      await beforeRead?.(ownerUid, query);
+      return storeOf(ownerUid).read(scope, viewer, query);
+    }, write: ({ ownerUid }, _viewer, items) => storeOf(ownerUid).write(scope, viewer, items) },
     whoOf: req => ({ scope: { workspaceId: null, ownerUid: uidOf(req) }, viewer }), onError: error => { throw error; },
   });
   plus.route('POST', /^\/v1\/items\//, (req, res) => http.handle(req, res));

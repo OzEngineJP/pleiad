@@ -231,6 +231,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   /** ログイン・ログアウト・契約・組織の変化 */
   async function follow() {
     if (!known()) return;
+    // 前の人の Plus・自分のサーバーの応答待ちで、切り替えの列を塞がない。
+    if (data.user !== (plus()?.uid ?? null) && data.at) places.placeOf(data.at)?.cancelReads?.();
     providePlus();
     const now = JSON.stringify([plus(), plusUid]);
     if (now !== person) {

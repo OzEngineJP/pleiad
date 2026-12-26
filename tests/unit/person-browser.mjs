@@ -19,7 +19,11 @@ export default async function(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'person-browser-'));
   const dataDir = path.join(root, 'home'), plus = await startFakePlus();
   const host = hostOn({ dataDir, plus, capture: path.join(root, 'opened.log') });
-  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'pages') });
+  let stall, release;
+  const cloud = installPlusPlace(plus, root, { beforeRead(uid, query) {
+    if (uid === 'ana' && query.kinds?.join() === 'closed') return stall?.();
+  } });
+  const pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'pages') });
   let browser;
   try {
     await oldHome(dataDir);
@@ -52,13 +56,14 @@ export default async function(t) {
             let frames = 0;
             function sample() {
               const visible = window.visibleParts();
+              if (document.querySelector('.person-loading .rm-skel')?.checkVisibility({ visibilityProperty: true })) sessionStorage.loading = 'yes';
               if (document.title.includes('ana-')) visible.push('tab');
               if (visible.length) sessionStorage.leaked = visible.join(',');
               sessionStorage.frames = ++frames;
               requestAnimationFrame(sample);
             }
             const release = () => {
-              if (frames < 4) return requestAnimationFrame(release);
+              if (frames < window.waitFrames) return requestAnimationFrame(release);
               checking = false;
               for (const item of delayed) receive.call(this, item);
             };
@@ -105,8 +110,10 @@ export default async function(t) {
     t.ok('配布時に印が無くても接続で元の人を確かめる', await second.evaluate(() =>
       !document.querySelector('meta[name="pleiad-person"]') && document.documentElement.dataset.person === ''));
     const tabs = [page, second];
-    async function watch(tab) {
-      await tab.evaluate(() => {
+    async function watch(tab, frames = 4) {
+      await tab.evaluate(count => {
+        window.waitFrames = count;
+        delete sessionStorage.loading;
         // 本文や題の差し替えがあっても、描画ごとに現在の要素を調べる。
         const title = document.createElement('span');
         title.textContent = 'ana-title';
@@ -118,7 +125,7 @@ export default async function(t) {
         window.watchScreen = true;
         delete sessionStorage.leaked;
         delete sessionStorage.frames;
-      });
+      }, frames);
     }
     async function safe(tab, label) {
       const result = await tab.evaluate(() => [Number(sessionStorage.frames), sessionStorage.leaked]);
@@ -173,19 +180,38 @@ export default async function(t) {
     t.ok('入口の後ろは非表示で操作もできない', await page.evaluate(() =>
       document.title === 'Pleiad' && !document.querySelector('#prompt').checkVisibility({ visibilityProperty: true })
       && !!document.querySelector('#prompt').closest('[inert]')));
+    const blocked = new Promise(resolve => { release = resolve; });
+    let reading = false;
+    stall = () => { reading = true; return blocked; };
     await host.signIn('ana');
     await entrance.waitFor({ state: 'hidden' });
     await page.locator('#prompt').waitFor({ state: 'visible', timeout: 5000 });
     t.ok('同じ人なら検索と書きかけが残る', await page.evaluate(() =>
       !document.querySelector('#prompt').closest('[inert]') && document.querySelector('#q').value === 'ana-search'
       && document.querySelector('#prompt').textContent.includes('ana-draft')));
-    async function switchFrom(tab, label) {
+    async function switchFrom(tab, label, checkLoading = false) {
       const loaded = tab.waitForEvent('load', { timeout: 8000 });
       await host.signIn('bea');
       await loaded;
       await safe(tab, label);
+      if (checkLoading) t.ok('確認が長引いた時は入口の読み込み表示が出る', await tab.evaluate(() => sessionStorage.loading === 'yes'));
       await tab.close();
     }
+    for (let i = 0; i < 100 && !reading; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    t.ok('元の人の Plus が応答待ちになった', reading);
+    await watch(page);
+    const start = Date.now();
+    const loaded = page.waitForEvent('load', { timeout: 10000 });
+    await host.signIn('bea');
+    await loaded;
+    const elapsed = Date.now() - start;
+    t.ok('前の人の Plus が応答しなくても次の人を開く', elapsed < 8000, elapsed + ' ms');
+    await safe(page, '応答のない Plus ');
+    stall = null;
+    release();
+    await host.signOut();
+    await host.signIn('ana');
+    await page.waitForFunction(() => document.documentElement.dataset.person === '' && document.querySelector('#prompt'));
     await watch(page);
     await host.signOut();
     await entrance.waitFor();
@@ -200,10 +226,11 @@ export default async function(t) {
     plus.state.refreshError = null;
     const expired = await context.newPage();
     await open(expired);
-    await watch(expired);
+    await watch(expired, 40);
     t.ok('期限切れの間は読める', await expired.evaluate(() => window.visibleParts().length === 3));
-    await switchFrom(expired, '期限切れ');
+    await switchFrom(expired, '期限切れ', true);
   } finally {
+    release?.();
     await browser?.close();
     await host.stop();
     pages.close();
