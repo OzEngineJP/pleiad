@@ -30,14 +30,14 @@ async function refusal(response) {
  * 通信できないときは send の例外をそのまま投げる（ItemError ではない。同じ物を後で送り直してよい）。
  * @param {(path: string, init: { method: string, body?: string, headers: Record<string, string>, signal: AbortSignal }) => Promise<Response>} send
  *   置き場へ、資格を付けて送る
- * @returns {import('./contract.mjs').Place & { cancelReads: () => void }}
+ * @returns {import('./contract.mjs').Place & { cancelPending: () => void }}
  */
 export function createItemsClient(send) {
-  const reads = new Set();
+  const pending = new Set();
   async function call(name, { workspaceId }, value) {
     const body = JSON.stringify(workspaceId === null ? value : { ...value, workspaceId });
     const limit = new AbortController();
-    if (name === 'read') reads.add(limit);
+    pending.add(limit);
     const size = body.length + (name === 'read' ? LIMITS.readBytes : 0);
     const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS + Math.ceil(size / SLOW_LINE));
     try {
@@ -47,7 +47,7 @@ export function createItemsClient(send) {
       if (!response.ok) throw await refusal(response);
       return await response.json();
     } finally {
-      reads.delete(limit);
+      pending.delete(limit);
       clearTimeout(timer);
     }
   }
@@ -81,8 +81,8 @@ export function createItemsClient(send) {
   }
 
   return {
-    // 人が替わった時、返事を待っている読み取りだけをやめる。書き込みと監視はそのまま。
-    cancelReads() { for (const limit of reads) limit.abort(); },
+    // 人が替わった時、返事を待っている読み書きだけを止める。未確認の書き込みは写しが元の組に残す。
+    cancelPending() { for (const limit of pending) limit.abort(); },
     read: (scope, _viewer, query) => call('read', scope, query),
     write: (scope, _viewer, items) => call('write', scope, { items }),
     /**

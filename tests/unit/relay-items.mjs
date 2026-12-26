@@ -277,12 +277,13 @@ async function checkClient(t, root) {
   const calls = [];
   const pending = createItemsClient((route, { signal }) => new Promise(resolve => calls.push({ signal, resolve })));
   const read = pending.read(scope, viewer, everything), write = pending.write(scope, viewer, []);
-  pending.cancelReads();
+  pending.cancelPending();
   const next = pending.read(scope, viewer, everything);
-  t.ok('人が替わったら前の読み取りだけを止め、書き込みと次の読み取りを止めない',
-    calls[0].signal.aborted && !calls[1].signal.aborted && !calls[2].signal.aborted);
+  const nextWrite = pending.write(scope, viewer, []);
+  t.ok('人が替わったら前の読み書きを止め、次の読み書きを止めない',
+    calls[0].signal.aborted && calls[1].signal.aborted && !calls[2].signal.aborted && !calls[3].signal.aborted);
   for (const call of calls) call.resolve(Response.json({}));
-  await Promise.all([read, write, next]);
+  await Promise.all([read, write, next, nextWrite]);
   t.ok('正本の口が無い古い中継は、保存先が無いのと同じに扱う', all(await both(older), 'NO_STORAGE'));
   await running.relay.close();
 

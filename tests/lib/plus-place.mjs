@@ -24,7 +24,10 @@ export function installPlusPlace(plus, dir) {
         if (hooks.beforeRead) await hooks.beforeRead(ownerUid, query);
         return storeOf(ownerUid).read(scope, viewer, query);
       },
-      write: ({ ownerUid }, _viewer, items) => storeOf(ownerUid).write(scope, viewer, items),
+      write({ ownerUid }, _viewer, items) {
+        const save = () => storeOf(ownerUid).write(scope, viewer, items);
+        return hooks.write ? hooks.write(items, save) : save();
+      },
     },
     whoOf: req => ({ scope: { workspaceId: null, ownerUid: uidOf(req) }, viewer }), onError: error => { throw error; },
   });

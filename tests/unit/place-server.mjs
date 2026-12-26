@@ -247,6 +247,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
 const { createServerLink, readLinkInfo } = createRequire(import.meta.url)('../../desktop/server-link.cjs');
 const { createRowStores } = createRequire(import.meta.url)('../../desktop/row-stores.cjs');
 const ANA = PLUS_ACCOUNT.uid, BEN = 'user-2';
+const grace = { ...PLUS_ACCOUNT, personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-22' } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function until(ok, what, ms = 20_000) {
@@ -260,9 +261,14 @@ async function until(ok, what, ms = 20_000) {
 
 /** 本物の中継。onWrite は、正本への書き込みを 1 回受けるたびに、入れた後で呼ぶ */
 async function openRelay(dir) {
-  const rows = await openRows({ dataDir: dir }), hooks = { onWrite: null }, { write } = rows.items;
+  const rows = await openRows({ dataDir: dir }), hooks = { onWrite: null }, { read, write } = rows.items;
+  rows.items.read = async (...args) => {
+    await hooks.beforeRead?.();
+    return read(...args);
+  };
   rows.items.write = async (scope, viewer, items) => {
-    const result = await write(scope, viewer, items);
+    const save = () => write(scope, viewer, items);
+    const result = await (hooks.write ? hooks.write(items, save) : save());
     await hooks.onWrite?.(items);
     return result;
   };
@@ -331,6 +337,101 @@ async function titlesOn(host, place) {
   const response = await fetch(`http://127.0.0.1:${host.port}/workspace-data/listPages`, { method: 'POST',
     headers: { 'content-type': 'application/json', cookie: `${MAIN_COOKIE}=${host.token}` }, body: JSON.stringify({ all: true, place }) });
   return response.ok ? (await response.json()).map(({ title }) => title).sort() : response.status;
+}
+
+async function checkInterrupted(t, root, target) {
+  const dataDir = path.join(root, 'home'), relay = await openRelay(path.join(root, 'relay')), plus = await startFakePlus();
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'pages') });
+  const host = hostOn({ dataDir, plus, capture: path.join(root, 'opened.log'), relayUrl: relay.url });
+  const own = target === 'server', hooks = own ? relay.hooks : cloud.hooks;
+  const key = own ? 'server:' + relay.url : 'plus:' + ANA;
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  try {
+    await oldHome(dataDir);
+    await host.start();
+    await host.signIn(ANA);
+    await until(async () => (await host.status()).ask === 'plus', '保存先の確認');
+    await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    if (own) {
+      await host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName: 'desk' });
+      await until(async () => (await host.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
+      await host.move({ kind: 'move', from: 'current', to: 'server' });
+    }
+    await host.at(key, target);
+    for (const saved of [false, true]) {
+      const text = target + (saved ? ' 保存済み' : ' 未着'), gate = Promise.withResolvers(), offline = Promise.withResolvers();
+      let waiting = false, writes = 0;
+      hooks.write = async (items, save) => {
+        if (!items.some(item => item.kind === 'memory' && item.data?.text === text)) return save();
+        const first = !waiting;
+        if (first && !saved) {
+          waiting = true;
+          await gate.promise;
+          return { conflicts: [] };
+        }
+        const result = await save();
+        if (result.revs) writes++;
+        if (first) { waiting = true; await gate.promise; }
+        return result;
+      };
+      const writing = host.invoke('memory.write', { layer: 'b_owl00001', text });
+      try {
+        await until(() => waiting, text);
+        if (!saved) {
+          plus.state.accounts[ANA] = grace;
+          await host.cmd('plusBillingRefresh');
+          t.ok(target + ' は契約だけが変わっても書き込みを打ち切らない',
+            await Promise.race([writing.then(() => false), sleep(300).then(() => true)]));
+          plus.state.accounts[ANA] = PLUS_ACCOUNT;
+        }
+        // 打ち切った直後の読み直しにも、前のサーバーは応答しない。
+        if (own) hooks.beforeRead = () => offline.promise;
+        await host.signIn(BEN);
+        const changed = until(async () => (await host.status()).current.kind === 'this-pc', text, 3000).catch(() => false);
+        const switched = await Promise.race([changed, sleep(3500).then(() => false)]);
+        offline.resolve();
+        t.ok(text + ' の応答を待たずに別の人に替わる', switched);
+        const held = await Promise.race([writing, sleep(500).then(() => null)]);
+        t.ok(text + ' の応答を待たずに手元に保存できる', Boolean(held));
+        if (!switched || !held) return;
+        const { id } = held;
+        t.ok(text + ' は別の人に渡らない', !(await used(host)).includes('memory/' + id) && !(await cloud.memories(BEN)).includes(id));
+        await host.signOut();
+        await host.signIn(ANA);
+        await host.at(key, '書いた人が戻る');
+        await until(() => writes, text + ' の再送');
+        t.ok(text + ' は本人の保存先に一度だけ届く', writes === 1 && (await used(host)).includes('memory/' + id));
+      } finally {
+        offline.resolve();
+        delete hooks.beforeRead;
+        gate.resolve();
+        await writing.catch(() => {});
+        delete hooks.write;
+      }
+    }
+    if (own) {
+      const blocked = Promise.withResolvers();
+      let reading = false;
+      hooks.beforeRead = () => { reading = true; return blocked.promise; };
+      try {
+        plus.state.accounts[ANA] = grace;
+        await host.cmd('plusBillingRefresh');
+        await until(() => reading, '自分のサーバーの読み取り待ち');
+        await host.signIn(BEN);
+        const changed = until(async () => (await host.status()).current.kind === 'this-pc', target, 3000).catch(() => false);
+        t.ok('自分のサーバーの読み取りを待たず別の人に替わる', await Promise.race([changed, sleep(3500).then(() => false)]));
+      } finally {
+        delete hooks.beforeRead;
+        blocked.resolve();
+      }
+    }
+  } finally {
+    await host.stop();
+    await relay.close();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
 }
 
 async function checkMoves(t, root) {
@@ -516,7 +617,6 @@ async function checkMoves(t, root) {
     const routine = await host.invoke('routines.create', { name: 'night', prompt: 'echo:night', paused: true,
       botId: bot.id, channelId: room.id, trigger: { kind: 'cron', expr: '* * * * *' } });
     await host.move({ kind: 'move', from: 'current', to: 'plus' });
-    const grace = { ...PLUS_ACCOUNT, personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-22' } };
     const changePlan = async account => {
       plus.state.accounts[ANA] = account;
       await host.cmd('plusBillingRefresh');
@@ -671,6 +771,7 @@ export default async function (t) {
   await checkPages(t);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'place-server-'));
   try {
+    for (const target of ['server', 'plus']) await checkInterrupted(t, path.join(root, target), target);
     await checkBootNews(t, path.join(root, 'news'));
     await checkFirstRun(t, path.join(root, 'old'));
     await checkBigData(t, path.join(root, 'big'));
