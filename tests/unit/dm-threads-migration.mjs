@@ -9,6 +9,7 @@ import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { createDb, dbPath, memoryStateTable, openRaw, personReadTable, sessionTable, threadTable, todoTable, wakeTable, brainTable } from '../../core/db.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 import { createChannelStore, foldLines } from '../../core/channels/store.mjs';
+import { memoryPlaces, putChannel } from '../lib/places.mjs';
 
 export const name = 'dm-threads-migration';
 export const title = '形式 9 → 10（bot との DM をスレッドへ）: 何も失わない・何度流しても同じ・どの段で落ちてもやり直せる';
@@ -156,7 +157,9 @@ export default async function (t) {
       await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":9}\n');
       ensureDataSchemaSync(dir);
       t.ok('2 回流しても同じ（控えも増えない）', isDeepStrictEqual(await stateOf(dir), done) && (await backupsOf(dir)).length === 1);
-      const store = createChannelStore({ dir: path.join(dir, 'channels') });
+      const places = memoryPlaces();
+      await putChannel(places, { id: DM, kind: 'dm', name: 'Owl', botId: BOT, createdAt: 1 });
+      const store = createChannelStore({ dir: path.join(dir, 'channels'), places });
       await store.append(DM, human(20, '新しい話'));
       const fresh = (await postsOf(dir)).find((p) => p.id === pid(20));
       t.ok('移した後の新しい投稿は、それぞれのスレッドの始まりのまま', fresh.threadId === null);

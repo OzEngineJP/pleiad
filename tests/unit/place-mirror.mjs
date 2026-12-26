@@ -6,6 +6,7 @@ import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { createMirror } from '../../relay/items/mirror.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { openPlaces, PC } from '../../core/place/index.mjs';
 
 export const name = 'place-mirror';
 export const title = '正本の写し: 追いつく・食い違いのやり直し・ためて送る・つなぎ先の切り替え';
@@ -41,7 +42,7 @@ function memoryDisk(state = null) {
     load: () => structuredClone(disk.state),
     save({ key, queue, copy }) {
       if (++disk.saves === disk.dieAt || disk.dead) { disk.dead = true; throw new Error('落ちた'); }
-      disk.state = structuredClone({ key, queue, copy: copy ?? disk.state?.copy ?? null });
+      disk.state = structuredClone({ key, queue, copy: copy?.() ?? disk.state?.copy ?? null });
     },
   };
   return disk;
@@ -104,12 +105,15 @@ export default async function (t) {
       const { revs } = await one.write(m => [m.change('channel', 'c1', { ...SAMPLES.channel, archivedAt: undefined })]);
       t.ok('書き込みが、自分の写しにはすぐ、もう 1 つの写しには合図で届く', one.get('channel', 'c1')?.rev === revs[0] && await until(() => two.get('channel', 'c1')?.rev === revs[0]));
       t.ok('知らせは、書いた側でも受けた側でも同じ形', JSON.stringify(own[0]) === '[{"kind":"channel","id":"c1"}]' && JSON.stringify(seen[0]) === JSON.stringify(own[0]));
+      const removed = id => [one, two].map(mirror => mirror.isRemoved('channel', id)).join();
+      t.ok('ある物も、一度も無い物も、消された物ではない', removed('c1') === 'false,false' && removed('c9') === 'false,false');
       await one.write(m => [m.change('channel', 'c1', null)]);
       t.ok('消した物も届く', await until(() => !two.get('channel', 'c1') && !two.list('channel').length));
+      t.ok('消された物だと、消した側でも受けた側でも、後から読み始めた写しでも分かる', removed('c1') === 'true,true' && (await newMirror(store)).isRemoved('channel', 'c1'));
       await two.write(m => [m.change('heading', '大事', SAMPLES.heading)]);
       await two.write(m => [m.change('heading', '大事', null)]);
       await two.write(m => [m.change('heading', '大事', SAMPLES.heading)]);
-      t.ok('消した物と同じ名前で、もう一度作れる', two.list('heading').length === 1);
+      t.ok('消した物と同じ名前で、もう一度作れる（作り直した物は、消された物ではない）', two.list('heading').length === 1 && !two.isRemoved('heading', '大事'));
       t.ok('何も書かない write は通る', (await one.write(() => [])).revs.length === 0);
       t.ok('形の違う物は、置き場へ送る前に断る', await codeOf(() => one.write(m => [m.change('heading', 'x', { icon: 1 })])) === 'INVALID');
       const only = await newMirror(store, { kinds: ['heading'] });
@@ -287,6 +291,7 @@ export default async function (t) {
       mirror.onChange((marks) => { told = marks; });
       await mirror.switchTo('b', to);
       t.ok('替えると全部が入れ替わり、知らせは null', texts(mirror) === '別の置き場の物' && told === null && mirror.key === 'b' && disk.state.key === 'b');
+      t.ok('替えた先に無いだけの物は、消された物ではない', !mirror.get('memory', 'm1') && !mirror.isRemoved('memory', 'm1'));
       await remember(mirror, 'm9', '新しい方へ');
       t.ok('元へためた分は、行き先へ混ざらない', !target.get('memory', 'm3') && await until(() => texts(target) === '別の置き場の物、新しい方へ'));
       mirror.close();
@@ -326,6 +331,52 @@ export default async function (t) {
       await remember(mine, 'm1', '個人');
       t.ok('チームと個人は、同じ id でも混ざらない', texts(team) === 'チーム' && texts(mine) === '個人');
     }
+
+    // ── ホストの置き場の選び方 ──
+    {
+      const dataDir = path.join(dir, 'data');
+      fs.mkdirSync(dataDir);
+      const said = [];
+      const open = () => openPlaces({ dataDir, onError: code => said.push(code) });
+      let places = await open();
+      const told = [];
+      places.onChange((workspaceId, marks) => told.push([workspaceId, marks]));
+      for (const workspaceId of [null, 'org']) await places.of(workspaceId).write(m => [m.change('bot', 'b1', { ...SAMPLES.bot, name: workspaceId ?? '自分' })]);
+      const names = () => places.all('bot').map(item => `${item.workspaceId}:${item.data.name}`).join();
+      t.ok('ワークスペースごとに分かれ、all は全部を返す', names() === 'null:自分,org:org' && told.some(([id, marks]) => id === 'org' && marks?.[0]?.id === 'b1'));
+      places.close();
+      places = await open();
+      t.ok('起動し直すと、最初から全部のワークスペースが読めている', names() === 'null:自分,org:org' && places.targetOf('org') === PC);
+
+      const line = flaky(newStore());
+      t.ok('知らないつなぎ先へは替えない', await codeOf(() => places.switchTo(null, 'server')) === 'OFFLINE' && places.targetOf(null) === PC);
+      await places.of(null).write(m => [m.change(CLOSED, CLOSED, SAMPLES[CLOSED])]);
+      await remember(places.of(null), 'm1', '移している間');
+      await line.place.write(personal, viewer, places.of(null).list('bot').map(({ id, data }) => ({ kind: 'bot', id, base: 0, data })));
+      places.provide('server', line.place);
+      await places.switchTo(null, 'server');
+      await until(() => places.of(null).get('memory', 'm1')?.rev);
+      t.ok('個人だけを替えても、チームは元のまま', places.targetOf(null) === 'server' && places.targetOf('org') === PC && names() === 'null:自分,org:org' && !places.of('org').list('memory').length);
+
+      line.fail = 'before';
+      await remember(places.of(null), 'm2', '切れている間');
+      places.close();
+      places = await open();
+      t.ok('つながる前から、前の写しとためた分が読める', places.targetOf(null) === 'server' && !places.of(null).online && texts(places.of(null)) === '切れている間、移している間');
+      line.fail = null;
+      places.provide('server', line.place);
+      t.ok('つなぎ先を渡すと、ためた分が送られる', await until(() => places.of(null).online && places.of(null).get('memory', 'm2').rev > 0));
+      await places.of(null).write(m => [m.change('heading', 'h1', SAMPLES.heading)]);
+      await places.of(null).write(m => [m.change('heading', 'h1', null)]);
+      places.provide('server', null);
+      t.ok('使えなくなると、つながりだけが切れる', await until(() => !places.of(null).online) && places.of(null).list('memory').length === 2);
+      places.close();
+      places = await open();
+      t.ok('つながる前から、消された物が分かる', !places.of(null).online && places.isRemoved(null, 'heading', 'h1') && !places.isRemoved(null, 'memory', 'm2') && !places.isRemoved('org', 'heading', 'h1'));
+      places.close();
+      t.ok('失敗は種類だけを知らせる', said.every(code => /^[A-Za-z_]+$/.test(code)), said.join());
+    }
+
     const leaked = errors.filter(error => /記憶|元|チーム|m\d|log-/.test(error.message));
     t.ok('失敗の文に、中身も id も入らない', !leaked.length, leaked[0]?.message);
   } finally {

@@ -11,7 +11,7 @@ import { childOfBot, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './
 const HELD_KINDS = new Set(['memory', 'memory_log', 'memory_use', 'todo']);
 /** 送り直しても通らない断り。ほかの失敗は、つながらないのと同じに扱う */
 const REFUSED = new Set(['INVALID', 'FORBIDDEN', 'TOO_LARGE', 'FULL', 'CONFLICT']);
-const WRITE_TRIES = 5;
+const WRITE_TRIES = 5; // wait: ほかの書き手と食い違い続けた時に、作り直しを止めて断る回数
 const RETRY_MS = { min: 1000, max: 60_000 };
 const SAVE_COPY_MS = 1000;
 
@@ -92,8 +92,8 @@ function settle({ items, made }, see) {
  * @param {import('./contract.mjs').Scope} o.scope
  * @param {import('./contract.mjs').Viewer} o.viewer
  * @param {string[]|null} [o.kinds] 読む種類を絞る（移行の印は必ず読む）
- * @param {{ load: () => { key: string, queue: object[], copy: object|null }|null, save: (state: { key: string, queue: object[], copy?: object }) => void }|null} [o.disk]
- *   手元の保存先。save は同期で、渡した物を全部書き切るか、何も書かずに投げる。copy が無ければ、前の copy を残す
+ * @param {{ load: () => { key: string, queue: object[], copy: object|null }|null, save: (state: { key: string, queue: object[], copy?: () => object }) => void }|null} [o.disk]
+ *   手元の保存先。save は同期で、渡した物を全部書き切るか、何も書かずに投げる。copy は写しを返す関数で、無ければ前の写しを残す
  * @param {(error: unknown) => void} [o.onError] 続けられる失敗。文には中身を入れない
  */
 export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk = null, onError = () => {} }) {
@@ -121,7 +121,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
   function saveCopy() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    disk.save({ key, queue, copy: packed(copy) });
+    disk.save({ key, queue, copy: () => packed(copy) });
   }
 
   /** 写しが変わった。写しは作り直せるので、少し待ってまとめて残す */
@@ -316,6 +316,11 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       const { rev, data } = see(kind, id);
       return data ? { id, rev, data } : undefined;
     },
+    /**
+     * 今のつなぎ先で、確かに消された物か。見つからないだけ（読めていない・つなぎ先を替えた・見える人から外れた）なら false。
+     * 手元に残した物を消してよいかは、get が無いことではなく、これで決める
+     */
+    isRemoved: (kind, id) => copy.gone.has(keyOf({ kind, id })) && !see(kind, id).data,
     /** write へ渡す 1 件。data が null なら消す */
     change: (kind, id, data) => ({ kind, id, base: see(kind, id).rev, data }),
 
@@ -359,7 +364,7 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
         // 前にも使った置き場なら、そこで消えた物の番号が残っている。作った物は、そこから続ける
         const moved = (item) => { const at = look(next, item.kind, item.id); return { ...item, base: at.data ? 0 : at.rev }; };
         const carried = closed() ? queue.map(entry => (entry.key === key ? { ...entry, key: nextKey, items: entry.items.map(moved) } : entry)) : queue;
-        disk?.save({ key: nextKey, queue: carried, copy: packed(next) });
+        disk?.save({ key: nextKey, queue: carried, copy: () => packed(next) });
         key = nextKey;
         queue = carried;
         copy = next;

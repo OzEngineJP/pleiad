@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService, LIMITS } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { canRemovePeople, mergePeople } from '../../core/channels/types.mjs';
 import { createFixedScopeNarrow, createOpsNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
@@ -93,7 +94,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channel-members-'));
   let clock = 1000;
   const dispatched = [];
-  const service = createChannelService({ hooks: { posted: p => dispatched.push(p) }, dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+  const service = createChannelService({ places: memoryPlaces(), hooks: { posted: p => dispatched.push(p) }, dir: path.join(tmp, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
   try {
     await service.start();
     const HUMAN = { by: 'human', via: 'ui', local: true };
@@ -238,7 +239,7 @@ export default async function (t) {
     // 組織の admin はチャンネルに居なくても足せて外せる
     const adminAdds = await run('channels.update', { channelId: cid, people: [MEMBER, OTHER] }, on({ actorUid: ADMIN }));
     const adminRemoves = await run('channels.update', { channelId: cid, people: [OTHER] }, on({ actorUid: ADMIN }));
-    t.ok('組織の admin は足せて外せる', adminAdds.ok && adminRemoves.ok && adminRemoves.result.people.map((p) => p.uid).join() === OTHER, JSON.stringify([adminAdds, adminRemoves]));
+    t.ok('組織の admin は足せて外せる', adminAdds.ok && adminRemoves.ok && adminRemoves.result.people.map((p) => p.uid).join() === [OWNER, OTHER].join(), JSON.stringify([adminAdds, adminRemoves]));
     const ownerRemoves = await run('channels.update', { channelId: cid, people: [] }, on());
     t.ok('作った人（オーナー）は外せる', ownerRemoves.ok && !ownerRemoves.result.people.some((p) => p.uid !== OWNER), JSON.stringify(ownerRemoves));
     const noRoster = await run('channels.update', { channelId: cid, people: [MEMBER] }, on({ directory: async () => null }));
