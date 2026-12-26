@@ -281,7 +281,7 @@ async function until(ok, what, ms = 20_000) {
 async function openRelay(dir) {
   const rows = await openRows({ dataDir: dir }), hooks = { onWrite: null }, { read, write } = rows.items;
   rows.items.read = async (...args) => {
-    await hooks.beforeRead?.();
+    await hooks.beforeRead?.(args[2]);
     return read(...args);
   };
   rows.items.write = async (scope, viewer, items) => {
@@ -427,21 +427,33 @@ async function checkInterrupted(t, root, target) {
         delete hooks.write;
       }
     }
-    if (own) {
+    if (own) for (const logout of [false, true]) {
       const blocked = Promise.withResolvers();
-      let reading = false;
-      hooks.beforeRead = () => { reading = true; return blocked.promise; };
+      const reads = [];
+      hooks.beforeRead = query => { reads.push(query.kinds?.join() ?? 'all'); return blocked.promise; };
       try {
         plus.state.accounts[ANA] = grace;
         await host.cmd('plusBillingRefresh');
-        await until(() => reading, '自分のサーバーの読み取り待ち');
+        await until(() => reads.length, '自分のサーバーの読み取り待ち');
+        if (logout) {
+          await host.signOut();
+          await until(() => reads.length > 1, 'ログアウト後に再び自分のサーバーを読む');
+        }
+        const beforeLogin = reads.length;
         await host.signIn(BEN);
         const changed = until(async () => (await host.status()).current.kind === 'this-pc', target, 3000).catch(() => false);
-        t.ok('自分のサーバーの読み取りを待たず別の人に替わる', await Promise.race([changed, sleep(3500).then(() => false)]));
+        t.ok(logout ? 'ログアウト後の読み取りを待たず別の人に替わる' : '自分のサーバーの読み取りを待たず別の人に替わる',
+          await Promise.race([changed, sleep(3500).then(() => false)]), reads.join(' → '));
+        t.ok('切り替え中に前の人のサーバーを読み直さない', reads.length === beforeLogin, reads.join(' → '));
       } finally {
         delete hooks.beforeRead;
         blocked.resolve();
       }
+      plus.state.accounts[ANA] = PLUS_ACCOUNT;
+      await host.signOut();
+      await host.signIn(ANA);
+      await host.at(key, '同じサーバーへ戻る');
+      t.ok('戻った人が同じサーバーから読める', (await used(host)).includes('bot/b_owl00001'));
     }
   } finally {
     await host.stop();

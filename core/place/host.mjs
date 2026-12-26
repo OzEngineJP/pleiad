@@ -109,6 +109,16 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     return attempt(true);
   };
 
+  // 打ち切った後も、順番待ちの移行確認や写しの再試行がある。前の組を閉じて
+  // 台帳の人がログインと一致するまで、次の読み書きも通信できない時と同じに扱う。
+  function forCurrentPerson(place) {
+    const guard = call => async (...args) => {
+      if (known() && data.user !== (session.owner()?.uid ?? null)) throw new ItemError('OFFLINE');
+      return call(...args);
+    };
+    return { ...place, read: guard(place.read), write: guard(place.write) };
+  }
+
   // 写しは前の通信が終わるまで切り替わらない。契約だけが変わった時は止めない。
   function cancelPrevious(uid) {
     if (plusUid && plusUid !== uid) places.placeOf(`plus:${plusUid}`)?.cancelPending();
@@ -125,7 +135,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     plusUid = uid;
     if (uid) {
       // 契約だけが変わっても、進行中の読み書きを同じクライアントで追い続ける。
-      const client = places.placeOf(`plus:${uid}`) ?? createItemsClient(sendAs(uid));
+      const client = places.placeOf(`plus:${uid}`) ?? forCurrentPerson(createItemsClient(sendAs(uid)));
       places.provide(`plus:${uid}`, { ...client, personalReadOnly: grace });
     }
   }
@@ -288,7 +298,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     provideServer(target, place) {
       const url = target.slice('server:'.length);
       if (place) serverUrl = url; else if (serverUrl === url) serverUrl = null;
-      places.provide(target, place);
+      places.provide(target, place && forCurrentPerson(place));
       if (!place) return onChange();
       if (known()) void data.refresh();
       return void data.catchUp();
