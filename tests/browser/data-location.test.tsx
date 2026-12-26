@@ -62,7 +62,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
   });
   const source = createLocationSource({
     invoke, team: () => '', device: 'pc',
-    plus: { get status() { return status; }, send: vi.fn(async () => {}), subscribe(fn) { changed = fn; } },
+    plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(), connectService: vi.fn(),
   });
@@ -144,10 +144,11 @@ test('PC だけ・空の PC・チームの席だけでは聞かない', async ()
 
 test('選択からのログインでは契約の判明まで待ち、確認を重ねない', async () => {
   const { setAccount, snapshot, location } = await fromHost(state({ ask: 'plus' }), { signedIn: false });
-  act(() => {
+  await act(async () => {
     location.show({ type: 'choose', choice: 'plus', go: true });
     location.actions.login({ ask: false });
   });
+  expect(snapshot().account.loggingIn).toBe(true);
   await setAccount({ signedIn: true, uid: paid.uid });
   expect(snapshot().account.loggingIn).toBe(true);
   await setAccount(paid);

@@ -1,3 +1,4 @@
+import { relayHost } from '../../remote-parts.mjs';
 import { createDataLocation } from './location';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
@@ -8,14 +9,14 @@ type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed'
   previous: Omit<NonNullable<State['previous']>, 'services'> | null;
 };
 type Status = {
-  uid?: string; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
+  uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string } };
 };
 type Inputs = {
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
   team(): string;
-  plus: { readonly status: Status | null; send(command: string): Promise<void>; subscribe(fn: () => void): unknown };
+  plus: { readonly status: Status | null; send(command: string): Promise<{ started?: boolean } | void>; subscribe(fn: () => void): unknown };
   remote: {
     readonly status: { relayUrl?: string; connection?: { state?: string } } | null;
     saveRelay(patch: { relayUrl: string; enrollSecret: string }): Promise<boolean>;
@@ -44,7 +45,7 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
 function serverOf(status: Inputs['remote']['status']): ServerLink | null {
   if (!status?.relayUrl) return null;
   const state = status.connection?.state;
-  return { name: new URL(status.relayUrl).host, status: state === 'connected' ? 'connected'
+  return { name: relayHost(status.relayUrl), status: state === 'connected' ? 'connected'
     : state === 'connecting' ? 'connecting' : 'unreachable' };
 }
 
@@ -71,8 +72,8 @@ export function createLocationSource(input: Inputs) {
       login = options;
       skipAsk = !options.ask;
       paint();
-      void plus.send('plusLogin').then(() => {
-        if (login === options && !plus.status?.signedIn && !pending()) {
+      void plus.send('plusLogin').then(result => {
+        if (login === options && !result?.started && !plus.status?.signedIn && !pending()) {
           login = null;
           paint();
         }
@@ -80,10 +81,11 @@ export function createLocationSource(input: Inputs) {
     },
     cancelLogin() { login = null; paint(); void plus.send('plusLoginCancel'); },
     async connectServer({ url, code }) {
-      connecting = { status: 'connecting', name: url };
+      const name = relayHost(url);
+      connecting = { status: 'connecting', name };
       paint();
       const ok = await remote.saveRelay({ relayUrl: url, enrollSecret: code });
-      connecting = ok ? null : { status: 'unreachable', name: url };
+      connecting = ok ? null : { status: 'unreachable', name };
       await refresh();
     },
     openLink: input.openLink,
@@ -143,6 +145,12 @@ export function createLocationSource(input: Inputs) {
     if (!status?.signedIn && !pending()) login = null;
     void refresh();
   });
-  remote.subscribe(paint);
+  let server = serverOf(remote.status);
+  remote.subscribe(() => {
+    const next = serverOf(remote.status);
+    if (server?.name === next?.name && server?.status === next?.status) return;
+    server = next;
+    if (!connecting) void refresh();
+  });
   return { location, refresh };
 }
