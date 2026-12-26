@@ -365,7 +365,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (desktopHost() || remoteBridge(window)?.shell === 'desktop' || window.top !== window) openExternalLink(url);
     else location.assign(url);
   };
-  mountAppFrame(byId('appFrameMount'), store, {
+  const unmount = mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
     onExternal: openLink, navHistory,
@@ -432,7 +432,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       applyDom(button);
     }
   }).observe(outlets.body, { childList: true, subtree: true });
-  store.subscribe((next, previous) => {
+  const unsubscribe = store.subscribe((next, previous) => {
     if (next.frame.areas !== previous.frame.areas || next.frame.settings !== previous.frame.settings || next.frame.nativeLists !== previous.frame.nativeLists) {
       if (!settingsArea(frame().route.area) && !nativeArea(frame().route.area) && frame().route.area !== 'pages' &&
           !next.frame.areas.some(area => area.id === frame().route.area)) commit(selectedNative, { replace: true });
@@ -468,6 +468,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
 
   const frameApi = {
+    dispose() { unsubscribe(); unmount(); },
     settingsChanged, ownsSettingBody, noteNative, noteHostChannel, listOpen, navigate,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
