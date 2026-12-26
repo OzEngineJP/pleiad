@@ -13,6 +13,7 @@ type Status = {
 type Inputs = {
   peers?: Peers;
   hostName?(): string;
+  hostId?(): string;
   openPc?(id: string): void;
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
@@ -72,6 +73,17 @@ export function createLocationSource(input: Inputs) {
   const owner = () => plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
     && plus.status.account?.status !== 'disabled' ? identity || null : null;
   const peers = input.peers && createPeers(input.peers, owner, paint, refresh, input.report);
+  // 同じホストにつないだ別端末には伝えない。保存が禁止された画面でも、開いている間は覚える。
+  const hidden = new Set<string>();
+  type Notice = State['dismissed'][number];
+  const noticeKey = (notice: Notice) => 'pleiad-place:' + JSON.stringify([
+    input.device, input.hostId?.(), identity, data?.current.kind, notice, notice === 'split' ? data?.split : null,
+  ]);
+  function dismissed(notice: Notice) {
+    const key = noticeKey(notice);
+    if (hidden.has(key)) return true;
+    try { return globalThis.localStorage?.getItem(key) === '1'; } catch { return false; }
+  }
   const location = createDataLocation({
     startHere: () => run('startHere'),
     logout: () => { void plus.send('plusLogout'); },
@@ -81,7 +93,12 @@ export function createLocationSource(input: Inputs) {
     decline: () => run('decline'),
     removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
     deletePrevious: () => run('deletePrevious'),
-    dismissNotice: notice => run('dismiss', { notice }),
+    dismissNotice(notice) {
+      const key = noticeKey(notice);
+      hidden.add(key);
+      try { globalThis.localStorage?.setItem(key, '1'); } catch { /* この画面だけ */ }
+      paint();
+    },
     check() { connecting = null; void remote.refresh(); void refresh(); },
     login(options) {
       login = options;
@@ -119,7 +136,8 @@ export function createLocationSource(input: Inputs) {
       && current.kind === 'this-pc' && current.link === 'ok' && !data.split && !data.move && !left.some(item => item.kind === 'plus');
     location.update({
       ...data, move: peers?.move ?? data.move, device: input.device, workspace: team ? 'team' : 'personal',
-      account,
+      account, dismissed: (['split', 'left'] as const).filter(notice =>
+        (notice === 'split' ? data?.split : left.some(item => item.kind === 'this-pc')) && dismissed(notice)),
       openPc: offer ? () => {
         opened = true;
         if (browserPc) input.openPc?.(browserPc.id);

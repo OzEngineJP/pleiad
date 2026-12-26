@@ -123,6 +123,21 @@ test('ブラウザーでは設定と隅に期限を出し、移行や変更は�
   expect(within(corner()).getByText('支払い方法を更新')).toBeTruthy();
 });
 
+test('× は端末ごとに記憶し、ホストに残る古い印は他の端末に反映しない', async () => {
+  localStorage.clear();
+  const place = state({ current: { kind: 'plus' }, left: [left('mine', 'this-pc')], dismissed: ['left'] });
+  const pc = await fromHost(place);
+  press('閉じる');
+  expect(pc.snapshot().dismissed).toEqual(['left']);
+  expect(pc.invoke).not.toHaveBeenCalledWith('place.dismiss', expect.anything());
+  cleanup();
+  expect((await fromHost(place)).snapshot().dismissed).toEqual(['left']);
+  cleanup();
+  expect((await fromHost({ ...place, device: 'phone' })).snapshot().dismissed).toEqual([]);
+  expect(screen.getByText('この PC に未移行のデータがあります')).toBeTruthy();
+  localStorage.clear();
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};
@@ -132,7 +147,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: 'pc', peers,
+    invoke, team: () => '', device: initial.device, peers,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),

@@ -312,6 +312,7 @@ export function createClientSettings(dependencies) {
           connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
         },
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
+        hostId: () => dependencies.runtime.hostCaps?.hostId || remoteBridge(window)?.hostId,
         hostName: () => dependencies.runtime.hostName || remoteBridge(window)?.hostName,
         report: error => notify(error.message),
         openLink(link) {
