@@ -52,8 +52,15 @@ const corner = () => screen.getByRole('complementary', { name: '隅' });
 const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
 
 type Inputs = Parameters<typeof createLocationSource>[0];
+test.each([
+  ['状態未着', null], ['設定未着', { signedIn: false, state: null }],
+  ...['locked', 'undecryptable', 'save_failed'].map(code => [code, { signedIn: false, state: 'on', error: { code } }] as const),
+] as const)('%s の間はログアウトの画面を出さない', async (_, status) => {
+  await fromHost(state({ current: { kind: 'plus' } }), status);
+  expect(document.querySelector('.plus-entrance')).toBeNull();
+});
 test('Plus のログアウト後と契約終了後は一覧を隠し、この PC で始められる', async () => {
-  const { invoke, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), { signedIn: false });
+  const { invoke, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), { signedIn: false, state: 'on' });
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
   expect(screen.getByText('Pleiad Plus にログイン')).toBeTruthy();
   press('この PC に保存して始める');

@@ -5,7 +5,7 @@ import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { CloseIcon } from '../frame/icons';
 import type { DataLocation } from './location';
-import { daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
+import { coveredByEntrance, daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
 import { CheckButton, dayText, nameInText, spaced } from './parts';
 import './data-location.css';
 
@@ -14,10 +14,7 @@ export function DataLocationNotice({ location }: { location: DataLocation }) {
   const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
   if (state?.openPc && state.pc) return <Entrance state={state} location={location} />;
-  if (state?.current.kind === 'plus' && !logout && (state.account.login === 'stopped' || state.account.login === 'none' ||
-    (state.workspace === 'personal' && state.account.login === 'in' && state.account.plan === 'ended'))) {
-    return <Entrance state={state} location={location} />;
-  }
+  if (state && !logout && coveredByEntrance(state)) return <Entrance state={state} location={location} />;
   if (!state || !kind) return null;
   const { text, note, buttons } = contentOf(kind, state, location);
   const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;

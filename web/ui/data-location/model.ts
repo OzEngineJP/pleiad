@@ -35,7 +35,7 @@ export interface LeftData extends StoredData {
 }
 
 export interface Account {
-  login: 'none' | 'in' | 'expired' | 'stopped';
+  login: 'unknown' | 'none' | 'in' | 'expired' | 'stopped';
   /** ブラウザーでのログインを待っている。契約の有無が分かってから false にする */
   loggingIn: boolean;
   /** 個人の契約。'grace' は終わってから 30 日以内、'ended' はその後 */
@@ -141,8 +141,8 @@ export type DismissibleNotice = Extract<NoticeKind, 'split' | 'left'>;
 const leftVisible = ({ account, current, split }: DataLocationState) => account.login !== 'none' || current.kind === 'server' || split === 'server';
 
 /** 全画面の案内（ログイン・停止・契約の終了・Plus の案内）が出ていて、個人の画面が無い */
-const coveredByEntrance = ({ account, current }: DataLocationState) => current.kind === 'plus'
-  && (account.login === 'none' || account.login === 'stopped' || (account.login === 'in' && (account.plan === 'none' || account.plan === 'ended')));
+export const coveredByEntrance = ({ account, current, workspace }: DataLocationState) => current.kind === 'plus'
+  && (account.login === 'none' || account.login === 'stopped' || (account.login === 'in' && workspace === 'personal' && account.plan === 'ended'));
 
 /** 隅に出す順と、出す条件。上にある物を 1 つだけ出す。解約の予定は設定にだけ出す */
 const NOTICES: readonly (readonly [NoticeKind, (state: DataLocationState) => boolean])[] = [

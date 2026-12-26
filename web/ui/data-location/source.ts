@@ -6,7 +6,7 @@ import type { Account, DataLocationActions, DataLocationState, ServerLink } from
 type State = DataLocationState;
 export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'>;
 type Status = {
-  uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
+  state?: string | null; uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
@@ -37,7 +37,8 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
   const ended = access?.mode === 'blocked' && access.reason !== 'never_used';
   const expired = status?.error?.code === 'relogin';
   return {
-    login: expired ? 'expired' : !status?.signedIn ? 'none' : account?.status === 'disabled' ? 'stopped' : 'in',
+    login: expired ? 'expired' : status?.signedIn ? (account?.status === 'disabled' ? 'stopped' : 'in')
+      : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
     plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
     paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
