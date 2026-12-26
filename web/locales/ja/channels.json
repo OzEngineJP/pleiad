@@ -362,6 +362,8 @@
     "expiresLabel": "期日",
     "forgetAt": "{{date}} に消える",
     "until": "{{date}} まで",
+    "learnedOn": "{{name}} で覚えた",
+    "otherHost": "別のホスト（{{id}}）",
     "tier": {
       "none": "渡す場面は未定",
       "standard": "それ以外",

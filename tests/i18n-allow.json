@@ -16,6 +16,7 @@
     "agent:prompts.suggest.action",
     "agent:prompts.memoryReview",
     "agent:prompts.learn.tiers",
+    "agent:prompts.learn.otherHost",
     "agent:prompts.learn.head",
     "agent:prompts.learn.concerns",
     "agent:prompts.episode",
