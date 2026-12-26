@@ -110,6 +110,19 @@ test('スマホとブラウザーでは Plus が空なら保存中の PC を開�
   }
 });
 
+test('ブラウザーでは設定と隅に期限を出し、移行や変更は出さない', () => {
+  const { update } = open(state({ device: 'browser', current: { kind: 'plus' },
+    account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' } }));
+  expect(settings().getByText('Pleiad Plus')).toBeTruthy();
+  expect(settings().queryByText('変更')).toBeNull();
+  expect(within(corner()).getByRole('status').textContent).toContain('1月11日まで読めます');
+  expect(screen.queryByText('移行')).toBeNull();
+  expect(screen.getByText('書き出す')).toBeTruthy();
+  update(state({ device: 'browser', current: { kind: 'plus' }, account: { ...PLUS, paymentFailed: true } }));
+  expect(within(corner()).getAllByRole('status')).toHaveLength(1);
+  expect(within(corner()).getByText('支払い方法を更新')).toBeTruthy();
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};

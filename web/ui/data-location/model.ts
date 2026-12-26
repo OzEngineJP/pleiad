@@ -103,7 +103,7 @@ export interface MoveRequest {
   from: string;
   to: PlaceKind;
 }
-export type DataLocationLink = 'support' | 'resume' | 'subscribe' | 'billing' | 'privacy';
+export type DataLocationLink = 'support' | 'resume' | 'subscribe' | 'billing' | 'privacy' | 'export';
 
 /** 画面が呼び返す操作。どれも結果は待たず、次の状態で受け取る */
 export interface DataLocationActions {

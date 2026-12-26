@@ -143,7 +143,7 @@ import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/w
 import { openExternalLink } from '../link-open.mjs';
 import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
-import { PersonalBanner, StorageBanner } from './storage/StorageBanner';
+import { StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export const mountDictation = mountDetached(presentDictation);
@@ -1046,7 +1046,7 @@ function ChatStorageBanner({ store }: { store: Store }) {
   // 読めなければ帯は出ない
   const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <><PersonalBanner /><StorageBanner client={client} enabled={Boolean(client)} openStorage={open} /></>;
+  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */

@@ -11,6 +11,7 @@ import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountDataLocation } from '../../generated/react.mjs';
+import { personalAccess } from '../../plus-personal-access.mjs';
 import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { billingContracts, managementLink, plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
@@ -291,6 +292,13 @@ export function createClientSettings(dependencies) {
       dataLocation = mountDataLocation($('dataLocationHost'), {
         device: 'browser', team: currentWorkspaceName, plus: plusSettings, remote: remoteSettings,
         report: error => notify(error.message),
+        openLink(link) {
+          const access = personalAccess();
+          if (!access) return;
+          if (link === 'export') return location.assign(access.download);
+          const path = link === 'billing' || access.unpaid ? '/billing/manage' : '/billing/plans';
+          location.assign(new URL(path, access.accountUrl).href);
+        },
         async openPc(hostId) {
           await frame.navigate({ area: 'chats', path: [] });
           await dependencies.startNew({ hostId, lazy: true, keepDrawer: true });
@@ -328,9 +336,10 @@ export function createClientSettings(dependencies) {
   // ブラウザーからは許可済みの本人の PC だけを読む。共有や別の人に切り替わった接続は使わない。
   function browserLocation({ account, tenant }) {
     const { plusHost, hostConnections } = dependencies;
+    const uid = account.uid ?? account.accountId;
+    const status = { signedIn: true, uid, account: { status: 'plus', personalAccess: tenant?.own ? account.personalAccess : undefined } };
+    dataLocation.browser(status, null, null);
     if (!tenant?.own || !plusHost) return;
-    const uid = account.accountId;
-    const status = { signedIn: true, uid, account: { status: 'plus', personalAccess: account.personalAccess } };
     let detach, generation = 0;
     function check({ hosts, accountId, tenant: active }) {
       const ticket = ++generation;

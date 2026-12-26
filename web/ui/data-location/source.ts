@@ -52,6 +52,12 @@ function serverOf(status: Inputs['remote']['status']): ServerLink | null {
     : state === 'connecting' ? 'connecting' : 'unreachable' };
 }
 
+function emptyPlus(): PlaceState {
+  const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
+    activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
+  return { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+}
+
 /** place.status はこの人の分だけを返す。閉じた控えは previous 専用で、left に混ぜない。 */
 export function createLocationSource(input: Inputs) {
   const { plus, remote } = input;
@@ -123,7 +129,7 @@ export function createLocationSource(input: Inputs) {
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : name ? { kind: 'pc', name } : null,
       server: connecting ?? serverOf(remote.status),
       // 認証が切れると Plus の接続も外れる。通信障害より先にログインを案内する。
-      current: { ...current, contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link },
+      current: { ...current, ...(browserPc && { kind: 'pc' as const }), contents, link: current.kind === 'plus' && plus.status?.error?.code === 'relogin' ? 'ok' : current.link },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });
@@ -160,9 +166,7 @@ export function createLocationSource(input: Inputs) {
       data = null;
       location.reset(!!login);
       if (hide) {
-        const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
-          activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
-        data = { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+        data = emptyPlus();
         paint();
       }
     }
@@ -179,10 +183,12 @@ export function createLocationSource(input: Inputs) {
   });
   function browser(status: Status, host: typeof browserPc, state: PlaceState | null) {
     browserStatus = status;
-    browserPc = host;
-    data = state;
-    if (data) paint();
-    else location.reset(false);
+    const local = state && !state.split && !state.move && state.current.link === 'ok'
+      && !state.left.some(item => item.kind === 'plus');
+    browserPc = local ? host : null;
+    data = emptyPlus();
+    if (local && host) data.current = { ...state.current, name: host.name };
+    paint();
   }
   return { location, refresh, refreshPeers: () => peers?.load(), browser };
 }

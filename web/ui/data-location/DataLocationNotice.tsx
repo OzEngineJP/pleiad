@@ -45,7 +45,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
   return createPortal(<div className="plus-entrance">
     <section className="plus-entrance-panel">
       <h1>Pleiad</h1>
-      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.over') : t('plusEntrance.login')}</p>
+      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.ended') : t('plusEntrance.login')}</p>
       {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
       <div className="plus-entrance-actions">
         {pc ? <Button className="btn btn-primary" onClick={state.openPc}>{t('plusEntrance.openPc', { pc })}</Button> : stopped ? <>
@@ -75,7 +75,8 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
         text: account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
         note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
         buttons: <>
-          {button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
+          {state.device === 'browser' ? button(t('plusEntrance.export'), () => actions.openLink('export'))
+            : button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
           {button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
         </>,
       };
