@@ -125,8 +125,12 @@ async function threadGate(t) {
     await consent(false);
     t.ok('共有していても、持ち主が同意していなければ始めない', refused(await post(team)));
     await consent(true);
+    server.plus.route('GET', `/v1/tenants/${TEAM}/directory`, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: PLUS_ACCOUNT.uid, role: 'member' }] }));
+    });
     const root = await post(team);
-    t.ok('共有していて同意もあれば始められる', Boolean(root.result?.id), JSON.stringify(root));
+    t.ok('共有していて同意もあれば、普通のメンバーの PC でも、持ち主の入っているチャンネルで始められる', Boolean(root.result?.id), JSON.stringify(root));
     await consent(false);
     const reply = await post(team, { threadId: root.result?.id });
     t.ok('始めた後のスレッドへの返信は断らない', reply.result?.threadId === root.result?.id, JSON.stringify(reply));

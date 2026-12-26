@@ -214,6 +214,7 @@ import { createHostPlace } from './rows/place.mjs';
 import { createRowViews } from './rows/views.mjs';
 import { createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
+import { isTeamHost } from '../relay/items/contract.mjs';
 import { runningProjection, waitingProjection } from '../web/work-status.mjs';
 import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
 import { createAgentPort } from './remote/agent-port.mjs';
@@ -706,7 +707,7 @@ import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs'
 import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf, taskRowsUnder, LIVE_TASK } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
-import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation, channelMuted } from './channels/types.mjs';
+import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation, channelCreatedBy, channelMuted, channelPeople } from './channels/types.mjs';
 import { executionBudget, budgetLine, elapsedLine } from './execution-budget.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
 import { TITLE_SCHEMA, parseTitleReply } from './title-pick.mjs';
@@ -1648,11 +1649,17 @@ async function requireWorkspaceHost(workspaceId) {
 }
 /**
  * 組織のチャンネル・DM のスレッドを始めてよいホストか。組織に共有していても、持ち主が同意していない PC は
- * ほかの人の接続を断る（題だけ見えて開けないスレッドになる）ので始めない
+ * ほかの人の接続を断る（題だけ見えて開けないスレッドになる）ので始めない。普通のメンバーの PC は、持ち主が入っている所だけ
+ * （中身がその PC に残る。relay/items/contract.mjs の isTeamHost）
  */
-async function requireThreadHost(workspaceId) {
-  if (workspaceId && !sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
+async function requireThreadHost(workspaceId, channel) {
+  if (!workspaceId) return;
+  if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.workspaceHostRequired'));
   await requireWorkspaceHost(workspaceId);
+  const uid = hostOwnerUid();
+  if (channel.kind === 'dm' ? channelCreatedBy(channel, uid) === uid : channelPeople(channel, uid).some(p => p.uid === uid)) return;
+  const role = sharedHostCloud ? null : await orgRoles.roleOf(workspaceId, uid);
+  if (!isTeamHost({ shared: true, cloud: sharedHostCloud, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,

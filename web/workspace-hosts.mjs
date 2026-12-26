@@ -201,14 +201,17 @@ export function channelHosts(host, purpose = 'directory') {
 
 /**
  * チャンネル・DM のスレッドを始めるホスト。組織では、ほかの人も開ける共有ホスト（共有したクラウドを含む）だけで、
- * 自分だけの PC と共有していない自分のクラウドは出さない。始めてよいかの最後の判定はホスト（core/server.mjs の requireThreadHost）。
+ * 自分だけの PC と共有していない自分のクラウドは出さない。普通のメンバーの PC は、持ち主がこのチャンネルに入っている時だけ出す。
+ * 始めてよいかの最後の判定はホスト（core/server.mjs の requireThreadHost）。
  * @param {object} host チャンネルの部品の host
+ * @param {{ people?: readonly { uid: string }[] }} channel 始める先のチャンネル・DM
  * @param {string|null} [usual] 最初に選ぶホスト（bot との DM は bot のメインのホスト、人どうしの DM は前に使ったホスト）
  * @returns {{ hosts: object[], id: string|null }} hosts は pickerHosts の行（name・ownerName・available・tip）。id は最初に選ぶ行で、始められるホストが無ければ null
  */
-export function threadHosts(host, usual = null) {
+export function threadHosts(host, channel, usual = null) {
   const scope = workspaceScope(host.workspace?.());
-  const opened = h => h.workspaces?.some(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase());
+  const opened = h => h.workspaces?.some(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()
+    && (h.kind === 'cloud' || w.ownerRole !== 'member' || channel.people?.some(p => p.uid === w.ownerUid)));
   const workspace = scope && { ...scope, localShared: scope.localAccepts === true, hosts: (scope.hosts ?? []).filter(opened) };
   const hosts = channelHosts(Object.assign(Object.create(host), { workspace: () => workspace }), 'place');
   return { hosts, id: defaultMainHost(hosts, { localId: host.ownHostId?.() ?? '', workspace, preferred: usual }) };
