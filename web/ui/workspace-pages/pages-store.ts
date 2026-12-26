@@ -51,7 +51,7 @@ export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefin
 
 const askedList = { all: true, showInternal: true };
 
-export type PageLocation = () => Promise<{ current: { kind: KeptOn; link?: string } }>;
+export type PageLocation = () => Promise<{ current: { kind: KeptOn; id?: string | null; link?: string } }>;
 
 export function createPagesStore(base: WorkspaceClient, location?: PageLocation) {
   const store = createWorkspaceUiStore<State>({
@@ -68,11 +68,38 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       if (current.group !== 'personal') return 'plus';
     }
     if (!location) throw new Error('Page location unavailable');
-    const { kind, link } = (await location()).current;
+    const { kind, link, id } = (await location()).current;
     if (link && link !== 'ok') throw new Error('Page location unavailable');
     if (kind !== 'this-pc' && kind !== 'plus' && kind !== 'server') throw new Error('Unknown page location');
+    lastPlace = id ?? kind;
     return kind;
   }
+  // Keep the edit queues and the editor mounted across moves. A read started
+  // before the switch must finish before we request the replacement tree.
+  let lastPlace: string | undefined;
+  async function refreshLocation() {
+    if (!base.places) return;
+    await reads.get('location')?.catch(() => {});
+    const before = store.getState().keptOn;
+    if (!before && !store.getState().treeError) return;
+    const previous = lastPlace;
+    const after = await destination().catch(() => undefined);
+    if (!after) {
+      set({ keptOn: undefined, treeError: t('workspacePages.pages.listLoadFailed') });
+      return;
+    }
+    if (before === after && previous === lastPlace) return;
+    for (const [id, entry] of lives) {
+      if (entry.page) endLive(id, entry);
+    }
+    await reads.get(treeKey);
+    await loadTree();
+    refreshViews();
+    for (const [id, entry] of lives) {
+      if (entry.refs && !queues.has(id)) void showPage(id);
+    }
+  }
+
   function destination() {
     return readOnce('location', async () => {
       const kind = await resolveLocation();
@@ -82,7 +109,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   }
   const client: WorkspaceClient = !base.places ? base : Object.assign(Object.create(base) as WorkspaceClient, {
     async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
-      const kind = store.getState().keptOn ?? await destination();
+      const kind = reads.has('location') ? await destination() : store.getState().keptOn ?? await destination();
       return base.request<T>(operation, { ...input, place: kind === 'this-pc' ? 'pc' : kind }, options);
     },
   });
@@ -729,7 +756,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   }
 
   return Object.assign(store, {
-    client: viewClient, screenClient, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, listTrash, purgeTrash, postComment,
+    client: viewClient, screenClient, refreshLocation, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, listTrash, purgeTrash, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);

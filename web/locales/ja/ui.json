@@ -6884,6 +6884,9 @@
       "outdated": "サーバーのバージョンが古いため、まとめられません。{{version}} 以降に更新してください。"
     },
     "progress": {
+      "cancel": "移行をやめる",
+      "cancelTitle": "移行をやめますか？",
+      "cancelMessage": "移行がまだ終わっていなければ、元の保存先のまま使えます。",
       "startedOn": "{{name}}のデータを{{to}}に移行",
       "moving": "移行しています",
       "restoring": "戻しています",

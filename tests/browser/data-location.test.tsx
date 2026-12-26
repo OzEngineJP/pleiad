@@ -38,7 +38,7 @@ const plusData = left('plus', 'plus');
 
 function open(input: DataLocationState | null) {
   const actions = {
-    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), cancelMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
     removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
@@ -411,6 +411,11 @@ test('この PC の未移行分だけを現在の件数に足し、別の人に�
   expect(snapshot().previous).toBeNull();
 });
 
+test('移行と追加の窓ではアイコン・名前・件数が横一列に並ぶ', () => {
+  open(state({ ask: 'plus', account: PLUS }));
+  expect(getComputedStyle(document.querySelector('.wp-move-line')!).display).toBe('flex');
+});
+
 test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
   const { actions } = open(state({ ask: 'plus', account: PLUS }));
   const dialog = within(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に移行しますか' }));
@@ -502,6 +507,22 @@ test('自分のサーバーは URL と登録コードでつなぎ、失敗した
   expect(screen.getByRole('textbox', { name: '登録コード' })).toHaveProperty('value', 'K7QF-2M9D');
   update(state({ server: SERVER }));
   expect(screen.getByRole('dialog', { name: 'pleiad.example.net に移行' })).toBeTruthy();
+});
+
+test('ほかの PC の移行は閉じたまま見られ、確認してからやめられる', () => {
+  const move: Move = { kind: 'move', from: plusData, to: { kind: 'server', name: '' }, status: 'running', startedOn: 'Windows PC' };
+  const next = state({ current: { kind: 'plus' }, account: PLUS, move });
+  const { actions, update } = open(next);
+  press('閉じる', within(screen.getByRole('dialog')));
+  update(next);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(actions.closeMove).not.toHaveBeenCalled();
+  press('移行をやめる', within(corner()));
+  expect(actions.cancelMove).not.toHaveBeenCalled();
+  press('移行をやめる', within(screen.getByRole('dialog')));
+  expect(actions.cancelMove).toHaveBeenCalledOnce();
+  update(state());
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('移行している間は閉じられず、失敗したら元のまま使えて、もう一度始められる', () => {

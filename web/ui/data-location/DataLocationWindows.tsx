@@ -60,10 +60,17 @@ export function DataLocationWindows({ location }: { location: DataLocation }) {
       </Window>;
     case 'moving': {
       const { move } = view, close = closing(() => actions.closeMove());
-      return <Window key={round} step={move.status} title={move.status === 'done' ? doneTitle(move) : movingTitle(move)} onClose={move.status === 'running' ? undefined : close}>
+      const host = move.status === 'running' ? move.startedOn : undefined;
+      const watch = closing(() => { if (host !== undefined) show({ type: 'watch', host }); });
+      if (host !== undefined && open?.type === 'cancel-move') return <ConfirmDialog key={round}
+        title={t('dataLocation.progress.cancelTitle')} message={t('dataLocation.progress.cancelMessage')}
+        confirmLabel={t('dataLocation.progress.cancel')} onClose={dismiss}
+        onConfirm={() => { watch(); actions.cancelMove(); }} />;
+      return <Window key={round} step={move.status} title={move.status === 'done' ? doneTitle(move) : movingTitle(move)} onClose={host !== undefined ? watch : move.status === 'running' ? undefined : close}>
         {move.status === 'running' ? <Waiting>{move.kind === 'restore' ? t('dataLocation.progress.restoring') : t('dataLocation.progress.moving')}</Waiting>
           : move.status === 'failed' ? <Foot problem={failureText(move)}><Button className="btn btn-primary" onClick={() => actions.retry()}>{t('dataLocation.action.again')}</Button></Foot>
             : <DoneBody move={move} onClose={close} />}
+        {host !== undefined && <Foot><Button className="btn" onClick={() => show({ type: 'cancel-move', host })}>{t('dataLocation.progress.cancel')}</Button></Foot>}
       </Window>;
     }
   }

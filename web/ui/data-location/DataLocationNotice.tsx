@@ -60,6 +60,8 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
     case 'link-down': return { text: spaced(t('dataLocation.notice.down', { place: nameInText(current) })), buttons: <CheckButton location={location} state={state} /> };
     case 'login-expired': return { text: t('dataLocation.notice.loginExpired'), buttons: login };
     case 'account-stopped': return { text: t('dataLocation.notice.accountStopped'), buttons: button(t('dataLocation.action.support'), () => actions.openLink('support')) };
+    case 'moving': return { text: t('dataLocation.progress.moving'),
+      buttons: button(t('dataLocation.progress.cancel'), () => location.show({ type: 'cancel-move', host: state.move!.startedOn! })) };
     case 'plan-ended': {
       const days = account.readableUntil ? daysUntil(account.readableUntil) : 0;
       return {

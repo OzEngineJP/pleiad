@@ -7022,6 +7022,9 @@
       "outdated": "The server is too old to combine your data on. Update it to {{version}} or later."
     },
     "progress": {
+      "cancel": "Stop moving",
+      "cancelTitle": "Stop moving data?",
+      "cancelMessage": "If the move is still in progress, your data will stay in its original location.",
       "startedOn": "Move data from {{name}} to {{to}}",
       "moving": "Moving",
       "restoring": "Restoring",

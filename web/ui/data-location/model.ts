@@ -118,6 +118,7 @@ export interface DataLocationActions {
   retry(): void;
   /** 失敗・終わりの窓を閉じた。move を null にする */
   closeMove(): void;
+  cancelMove(): void;
   /** 聞く窓を断った（［あとで］［この PC のまま使う］・×）。ask と restore を null にし、もう聞かない。
       追加とまとめるを断った時の開き先は、つなぐ側が states.md の表どおりに決める */
   decline(): void;
@@ -137,7 +138,7 @@ export interface DataLocationActions {
 
 // ---- 隅の知らせ -----------------------------------------------------------------------------
 
-export type NoticeKind = 'link-down' | 'login-expired' | 'account-stopped' | 'plan-ended' | 'payment-failed' | 'team-login' | 'split' | 'left';
+export type NoticeKind = 'moving' | 'link-down' | 'login-expired' | 'account-stopped' | 'plan-ended' | 'payment-failed' | 'team-login' | 'split' | 'left';
 export type DismissibleNotice = Extract<NoticeKind, 'split' | 'left'>;
 
 /** 未移行のデータは、ログインしているか自分のサーバーを使っている間だけ見せる（ログアウト中は、誰が見ているか分からない） */
@@ -152,6 +153,7 @@ const NOTICES: readonly (readonly [NoticeKind, (state: DataLocationState) => boo
   ['link-down', s => s.current.link !== 'ok'],
   ['login-expired', s => s.current.kind === 'plus' && s.account.login === 'expired'],
   ['account-stopped', s => s.account.login === 'stopped'],
+  ['moving', s => s.move?.status === 'running' && s.move.startedOn !== undefined],
   ['plan-ended', s => s.current.kind === 'plus' && s.account.plan === 'grace'],
   ['payment-failed', s => s.account.paymentFailed],
   ['team-login', s => s.account.login === 'expired' && Boolean(s.account.team)],
@@ -277,6 +279,7 @@ function planAsk(state: DataLocationState): MovePlan | null {
 
 /** 人が開いた窓。go は、選んだ先へ進むボタンを押した後（ログインや接続が済むと、確認へ進む） */
 export type OpenWindow =
+  | { type: 'watch' | 'cancel-move'; host: string }
   | { type: 'choose'; choice: Choice; go: boolean }
   | { type: 'add' | 'remove'; id: string }
   | { type: 'merge' }
@@ -338,9 +341,16 @@ function chooseWindow(state: DataLocationState, { choice, go }: Extract<OpenWind
   };
 }
 
+function watching(state: DataLocationState, open: { host: string }) {
+  return state.move?.status === 'running' && state.move.startedOn === open.host;
+}
+
 /** 出す窓を 1 つに決める。進んでいる移行 → ログイン待ち → 人が開いた窓 → 写しから戻す → 直後に聞く窓、の順 */
 export function windowFor(state: DataLocationState, open: OpenWindow | null): WindowView | null {
-  if (state.move) return { type: 'moving', move: state.move };
+  if (state.move) {
+    if (open?.type === 'watch' && watching(state, open)) return null;
+    return { type: 'moving', move: state.move };
+  }
   if (state.account.loggingIn) return { type: 'login', back: open?.type === 'choose' };
   switch (open?.type) {
     case 'choose': return chooseWindow(state, open);
@@ -360,6 +370,7 @@ export function windowFor(state: DataLocationState, open: OpenWindow | null): Wi
 
 /** 状態が変わった後も、開いたままにする窓。用が済んだ窓は閉じる（後で同じ窓が勝手に開かないように） */
 export function keepOpen(state: DataLocationState, open: OpenWindow | null): OpenWindow | null {
+  if (open?.type === 'watch' || open?.type === 'cancel-move') return watching(state, open) ? open : null;
   if (state.move) return null;
   if (open?.type === 'reconnect' && (state.restore || state.current.link === 'ok')) return null;
   return open && (open.type === 'choose' || state.account.loggingIn || windowFor(state, open)) ? open : null;

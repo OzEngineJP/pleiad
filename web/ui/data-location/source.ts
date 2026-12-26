@@ -104,6 +104,7 @@ export function createLocationSource(input: Inputs) {
       return run('start', request);
     },
     retry: () => peers?.move ? peers.run('retry') : run('retry'),
+    cancelMove: () => peers?.move ? peers.run('cancelMove') : run('cancelMove'),
     closeMove: () => peers?.move ? peers.run('closeMove') : run('closeMove'),
     decline: () => run('decline', location.getSnapshot().state?.split === 'server' ? { merge: true } : {}),
     removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
@@ -186,7 +187,9 @@ export function createLocationSource(input: Inputs) {
       const changingServer = data?.serverId !== next.serverId;
       const changedPlace = data?.current.id !== next.current.id;
       if (changingServer) peers?.reset();
+      const reconnected = data?.current.link !== 'ok' && next.current.link === 'ok';
       data = next;
+      if (changedPlace || reconnected) window.dispatchEvent(new Event('pleiad:place-changed'));
       const checking = !!(data.split || data.checkServer || batch || adding);
       peers?.check(checking);
       if (!checking && (changingServer || changedPlace)) void peers?.load();
