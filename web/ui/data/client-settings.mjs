@@ -279,6 +279,7 @@ export function createClientSettings(dependencies) {
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
+      confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size, dependencies.unsentCount()),
       refreshBilling(reconcile) {
         const command = 'plusBillingRefresh';
         const args = { reconcile };
@@ -287,7 +288,7 @@ export function createClientSettings(dependencies) {
     });
     mountPlusApproval(plusSettings);
     if (!plusBrowser) {
-      dataLocation = mountDataLocation({
+      dataLocation = mountDataLocation($('dataLocationHost'), {
         invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
         report: error => notify(error.message),

@@ -816,10 +816,9 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
-export const mountDataLocation = mountDetached((root, input: Parameters<typeof createLocationSource>[0]) => {
+export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0]) => {
   const source = createLocationSource(input);
-  root.render(<><DataLocationWindows location={source.location} />
-    {createPortal(<DataLocationNotice location={source.location} />, document.body)}</>);
+  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} /></>);
   return source;
 });
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);

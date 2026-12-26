@@ -155,6 +155,7 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
   const lastFocus = useRef(state.focusRequest);
   useEffect(() => { void source.refresh(); }, [source]);
   useEffect(() => { source.openMain(); }, [source]);
+  const status = state.status as Status | null;
   useLayoutEffect(() => {
     const request = state.focusRequest;
     if (!root.current || !request || request === lastFocus.current) return;
@@ -167,7 +168,8 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
       <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
     </div></div>}
     <AccountSettings {...{ source, openExternal, state, t }} />
-    {(state.status as Status | null)?.account?.status === 'plus' && <PlusSync view={state.sync} />}
+    {status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
+      && <PlusSync view={state.sync} />}
     {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;
 }

@@ -13,9 +13,13 @@ import './data-location.css';
 
 /** データの保存先の窓。出すのは 1 つだけで、段が進んでも同じ窓の中身が替わる */
 export function DataLocationWindows({ location }: { location: DataLocation }) {
-  const { state, open } = useSyncExternalStore(location.subscribe, location.getSnapshot);
+  const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   /** 閉じた回数。閉じた後に次の窓（聞く窓など）があれば、新しい窓として開き直す */
   const [round, setRound] = useState(0);
+  if (logout) return <ConfirmDialog title={t('settings.plus.signOut')} confirmLabel={t('settings.plus.signOut')}
+    message={[logout.running && t('settings.plus.logoutRunning', { count: logout.running }),
+      logout.unsent && t('settings.plus.logoutUnsent', { count: logout.unsent })].filter(Boolean).join(' ')}
+    onClose={() => logout.answer(false)} onConfirm={() => logout.answer(true)} />;
   const view = state && windowFor(state, open);
   if (!state || !view) return null;
   const { actions, show } = location;

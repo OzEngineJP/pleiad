@@ -9,8 +9,8 @@ import './data-location.css';
 
 /** 画面の隅の知らせ。1 つだけ出し、窓が開いている間は出さない */
 export function DataLocationNotice({ location }: { location: DataLocation }) {
-  const { state, open } = useSyncExternalStore(location.subscribe, location.getSnapshot);
-  const kind = state && !windowFor(state, open) ? noticeFor(state) : null;
+  const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
+  const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
   if (!state || !kind) return null;
   const { text, note, buttons } = contentOf(kind, state, location);
   const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;

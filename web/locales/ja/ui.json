@@ -631,6 +631,8 @@
         "limitReached": "上限に達しました",
         "manage": "アカウントを管理",
         "signOut": "ログアウト",
+        "logoutRunning": "この PC で実行中の会話 {{count}} 件は止まります。",
+        "logoutUnsent": "未送信の {{count}} 件は、送られずに消えます。",
         "disabled": "このアカウントは使えなくなっています",
         "maintenance": "Pleiad Plus はメンテナンス中です",
         "needsUpdate": "Pleiad を更新してください",

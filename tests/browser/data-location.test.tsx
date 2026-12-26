@@ -5,6 +5,7 @@ import { DataLocationNotice } from '../../web/ui/data-location/DataLocationNotic
 import { DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
 import { DataLocationWindows } from '../../web/ui/data-location/DataLocationWindows';
 import { createDataLocation, type DataLocation } from '../../web/ui/data-location/location';
+import { createLocationSource } from '../../web/ui/data-location/source';
 import type { DataLocationActions, DataLocationState, Move } from '../../web/ui/data-location/model';
 import { dataLocationState as state, leftData as left, previousData as previous } from '../lib/data-location-state';
 
@@ -49,6 +50,128 @@ function open(input: DataLocationState | null) {
 const settings = () => within(screen.getByRole('region', { name: '設定' }));
 const corner = () => screen.getByRole('complementary', { name: '隅' });
 const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
+
+type Inputs = Parameters<typeof createLocationSource>[0];
+const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
+async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid) {
+  let changed = () => {};
+  let saved = initial;
+  const invoke = vi.fn(async (op: string, _args?: object) => {
+    if (op === 'place.decline') saved = state({ current: { kind: 'plus' }, left: [left('local', 'this-pc')] });
+    return saved;
+  });
+  const source = createLocationSource({
+    invoke, team: () => '', device: 'pc',
+    plus: { get status() { return status; }, send: vi.fn(async () => {}), subscribe(fn) { changed = fn; } },
+    remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
+    report: vi.fn(), openLink: vi.fn(), connectService: vi.fn(),
+  });
+  await source.refresh();
+  const { location } = source;
+  render(<><DataLocationSettings location={location} /><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
+  return { location, invoke, refresh: source.refresh,
+    setAccount: (next: typeof status) => act(async () => { status = next; changed(); }),
+    snapshot: () => location.getSnapshot().state!,
+  };
+}
+
+test.each([
+  ['この PC', 'this-pc', [], '移行する', 'move'],
+  ['2 台目', 'this-pc', [plusData], '追加する', 'add'],
+  ['自分のサーバー', 'server', [], '移行する', 'move'],
+] as const)('%s からログインして保存先を決める', async (_, kind, items, action, expected) => {
+  const { invoke } = await fromHost(state({ current: { kind }, ask: 'plus', left: [...items] }));
+  await act(async () => { press(action); });
+  expect(invoke).toHaveBeenLastCalledWith('place.start', { kind: expected, from: 'current', to: 'plus' });
+});
+
+test('あとでを選ぶと Plus が開き、未移行の分を隅に知らせる', async () => {
+  const { invoke, snapshot } = await fromHost(state({ ask: 'plus', left: [plusData] }));
+  await act(async () => { press('あとで'); });
+  expect(invoke).toHaveBeenLastCalledWith('place.decline', {});
+  expect(snapshot().current.kind).toBe('plus');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelectorAll('.dl-notice')).toHaveLength(1);
+});
+
+test('ログアウトの前に、実行中と未送信のうち残っているものだけを知らせる', async () => {
+  const { location } = await fromHost(state({ current: { kind: 'plus' } }));
+  expect(location.confirmLogout(0, 0)).toBeUndefined();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  let answer: Promise<boolean> | undefined;
+  act(() => { answer = location.confirmLogout(1, 0); });
+  expect(screen.getByRole('dialog').textContent).toContain('この PC で実行中の会話 1 件は止まります。');
+  expect(screen.getByRole('dialog').textContent).not.toContain('未送信');
+  press('ログアウト');
+  expect(await answer).toBe(true);
+  act(() => { answer = location.confirmLogout(0, 2); });
+  expect(screen.getByRole('dialog').textContent).not.toContain('実行中');
+  expect(screen.getByRole('dialog').textContent).toContain('未送信の 2 件');
+  press('閉じる');
+  expect(await answer).toBe(false);
+});
+
+test('移行中に開き直して失敗を知り、もう一度を押す', async () => {
+  const move: Move = { from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, kind: 'move', status: 'running' };
+  const { invoke, refresh } = await fromHost(state({ move }));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  invoke.mockResolvedValueOnce(state({ move: { ...move, status: 'failed' } }));
+  await act(refresh);
+  invoke.mockResolvedValueOnce(state({ move: { ...move, status: 'done' } }));
+  await act(async () => { press('もう一度'); });
+  expect(invoke).toHaveBeenLastCalledWith('place.retry', {});
+});
+
+test('Plus の設定からこの PC に戻す', async () => {
+  const { invoke } = await fromHost(state({ current: { kind: 'plus' } }));
+  press('変更');
+  fireEvent.click(screen.getByRole('radio', { name: /^この PC/ }));
+  press('次へ');
+  await act(async () => { press('移行する'); });
+  expect(invoke).toHaveBeenLastCalledWith('place.start', { kind: 'move', from: 'current', to: 'this-pc' });
+});
+
+test('PC だけ・空の PC・チームの席だけでは聞かない', async () => {
+  await fromHost(state(), { signedIn: false });
+  expect(document.querySelector('dialog, .dl-notice')).toBeNull();
+  cleanup();
+  await fromHost(state({ ask: 'plus', current: { contents: { sessions: 0, channels: 0, pages: 0, bots: 0 } } }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  cleanup();
+  await fromHost(state({ ask: 'plus' }), { ...paid, account: { status: 'free' } });
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('選択からのログインでは契約の判明まで待ち、確認を重ねない', async () => {
+  const { setAccount, snapshot, location } = await fromHost(state({ ask: 'plus' }), { signedIn: false });
+  act(() => {
+    location.show({ type: 'choose', choice: 'plus', go: true });
+    location.actions.login({ ask: false });
+  });
+  await setAccount({ signedIn: true, uid: paid.uid });
+  expect(snapshot().account.loggingIn).toBe(true);
+  await setAccount(paid);
+  expect(snapshot().account.loggingIn).toBe(false);
+  expect(snapshot().ask).toBeNull();
+  expect(screen.getByRole('button', { name: '戻る' })).toBeTruthy();
+  act(() => location.show(null));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('この PC の未移行分だけを現在の件数に足し、別の人には前の応答を渡さない', async () => {
+  const old = state({ left: [left('old', 'this-pc')], previous: previous('server') });
+  const { invoke, refresh, snapshot, setAccount } = await fromHost(old);
+  expect(snapshot().current.contents.sessions).toBe(146);
+  expect(snapshot().left).toEqual([]);
+  const delayed = Promise.withResolvers<DataLocationState>();
+  invoke.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(state());
+  const pending = refresh();
+  await setAccount({ ...paid, uid: 'other' });
+  delayed.resolve(old);
+  await pending;
+  expect(snapshot().current.contents.sessions).toBe(128);
+  expect(snapshot().previous).toBeNull();
+});
 
 test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
   const { actions } = open(state({ ask: 'plus', account: PLUS, current: { services: ['Slack'] } }));
