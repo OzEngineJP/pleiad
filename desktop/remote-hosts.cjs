@@ -458,6 +458,7 @@ function createRemoteHosts(deps) {
       ok: plusRes ? plusRes.ok !== false : false,
       state: plusRes?.state ?? 'on',
       status: plusRes?.status ?? null,
+      uid: plusRes?.uid ?? null,
       email: plusRes?.email ?? null,
       error: Boolean(plusRes?.error || (!plusRes && workerRequest)),
       reason: plusRes?.reason ?? plusRes?.error ?? null,
@@ -694,9 +695,15 @@ function createRemoteHosts(deps) {
         return { ok: true };
       } catch (e) { return fail(e); }
     });
-    ipcMain.handle('pleiad:hosts-remove', async (event, hostId, via = 'own') => {
+    ipcMain.handle('pleiad:hosts-remove', async (event, hostId, via = 'own', uid) => {
       trust.check(event, ['local']);
       try {
+        if (via === 'plus' && uid !== undefined) {
+          const connected = (await (await device()).list()).some(h => h.hostId === hostId && h.via === via && h.state === 'connected');
+          if (connected || isCloudHost(hostId)) return { ok: false };
+          const result = await workerRequest('plus-remove-host', { hostId, uid }, { timeoutMs: 20000 });
+          if (!result?.ok) return { ok: false, reauth: result?.reauth };
+        }
         onBeforeRemoveHost(hostId, via);
         await (await device()).remove(hostId, via);
         await agentBridge?.refresh();

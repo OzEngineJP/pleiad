@@ -272,7 +272,7 @@ export function createClientSettings(dependencies) {
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
     remoteSettings = createRemoteSettings({
-      request: requestHost, open: onboarding.open, plusHosts,
+      request: requestHost, open: onboarding.open, plusHosts, otherRows: dependencies.otherRows,
       // ワークスペースのホストは、新しい Plus は plus-workspace の hosts の節、古い Plus は plus-organization、デスクトップ版は workspace のページ
       workspaceHosts: workspaceHostsLink(frame, (page, path) => settingsConnection.openSettings(page, path)),
     });

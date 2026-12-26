@@ -857,6 +857,8 @@
         "renameLabel": "PC name",
         "renameSave": "Rename",
         "remove": "Delete",
+        "detachTitle": "Remove {{host}}",
+        "detachBody": "Chats and threads started on {{host}} ({{count}}) will also disappear from the list.",
         "removeConfirm": "Delete \"{{host}}\" from this PC? It stays in the other PC's device list, so revoke it there when you no longer use it.",
         "removeYes": "Delete",
         "revoked": "Revoked",

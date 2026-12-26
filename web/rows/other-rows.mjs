@@ -1,7 +1,8 @@
 // ほかのホストの会話とスレッドの行。どのホストを、どこから読むかは、ここだけで決める。
 //
-//   PC・個人のクラウド                      保存先（storedRows）。つながっていなくても読める
-//   組織・保存先に行の無い PC やクラウド     そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
+//   個人の PC   今の保存先に届いた行だけ。送信途中・旧版と、未移行の PC は区別できない
+//   個人のクラウド   Plus を最後まで読んでもそのホストの行が無い間だけ直接読む。停止中は起こさずに読む
+//   組織   そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
 //
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
 import { createRowList } from '../row-list.mjs';
@@ -49,38 +50,32 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
   const cached = () => { try { return JSON.parse(storage.getItem(STORE_KEY)); } catch { return null; } };
 
   // ---- 読み元
-  /** 保存先。行のあったホストは、そこから読む（送ったことの無い PC は、保存先に行が無い） */
   function stored(at, source) {
     const note = reply => {
-      let found = false;
       for (const { hostId, online } of reply.hosts ?? []) at.online.set(hostId, online);
-      for (const { hostId } of reply.rows ?? []) if (!isOwnHost(hostId) && !at.owners.has(hostId)) { at.owners.set(hostId, source.key); found = true; }
-      if (found) update(at);
+      if (source.plus) {
+        let switched = false;
+        for (const { hostId } of reply.rows ?? []) {
+          at.storedHosts.add(hostId);
+          if (at.links.delete(hostId)) switched = true;
+        }
+        if (switched) update(at);
+      }
       return reply;
     };
-    const answered = () => { if (at.waiting.delete(source.key)) update(at); };
-    const ask = call => call.then(note, error => { answered(); throw error; });
     return { ...source,
-      async list(query) {
-        const page = await ask(source.list(query));
-        if (!page.next) answered();
-        return page;
-      },
-      changes: query => ask(source.changes(query)),
+      list: query => source.list(query).then(note),
+      changes: query => source.changes(query).then(note),
     };
   }
 
   function sourcesOf(at) {
+    if (!at.workspace && !at.plusReady) return at.stored;
     const list = [...at.stored];
     for (const h of readable()) {
-      if (at.owners.has(h.id)) continue;
+      if (!at.workspace && (at.storedHosts.has(h.id) || !connectionOf(h.id)?.cloud)) continue;
       const askable = h.askable || h.state === 'cloud-stopped';
-      if (!at.links.has(h.id)) {
-        if (!askable) continue;
-        // クラウドは自分の中継には送らないので、その返事は待たない
-        const waiting = connectionOf(h.id).cloud ? at.stored.some(s => s.via === 'plus' && at.waiting.has(s.key)) : at.waiting.size;
-        if (waiting) continue;
-      }
+      if (!at.links.has(h.id) && !askable) continue;
       const connection = connectionOf(h.id), held = at.links.get(h.id);
       if (held?.connection !== connection) at.links.set(h.id, { connection, source: { key: h.id, ...hostRows(connection, at.workspace) }, renewed: Boolean(held) });
       list.push(at.links.get(h.id).source);
@@ -101,23 +96,27 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const cacheKey = sources.length ? key : null;
     const cache = workspace ? null : cached();
     const parts = cache?.cacheKey === cacheKey ? cache.parts : [];
-    const whole = new Set(parts.filter(part => !part.next).map(part => part.key));
     const at = now = {
-      key, workspace,
-      owners: new Map(),                     // ホスト → 行のあった保存先
-      links: new Map(),                      // そのまま読むホスト → { connection, source }
-      waiting: new Set(sources.map(s => s.key).filter(k => !whole.has(k))),   // まだ最後まで読んでいない保存先
+      key, workspace, removed: new Set(),
+      links: new Map(),
+      plusReady: false,
+      storedHosts: new Set(parts.filter(p => p.key === sources[0]?.key).flatMap(p => p.rows.map(r => r.hostId))),
       online: new Map(),
       homes: new Set(parts.length ? cache.homes : []),
     };
     at.stored = sources.map(source => stored(at, source));
-    for (const part of parts) {
-      if (sources.some(s => s.key === part.key)) for (const { hostId } of part.rows) at.owners.set(hostId, part.key);
-      else at.links.set(part.key, {});
-    }
     shapes = new WeakMap();
     at.list = createRowList({
-      sources: sourcesOf(at), owner: hostId => isOwnHost(hostId) ? null : at.owners.get(hostId) ?? hostId, onChange,
+      sources: sourcesOf(at),
+      owner: hostId => isOwnHost(hostId) || at.removed.has(hostId) ? null : workspace || at.links.has(hostId) ? hostId : sources[0]?.key,
+      onChange(snapshot) {
+        // 控えが先頭のページだけなら、続きと差分を読み終わってから直接読むか決める。
+        if (sources[0]?.plus && !at.plusReady && snapshot.complete) {
+          at.plusReady = true;
+          update(at);
+        }
+        onChange();
+      },
       ...(workspace ? {} : { cacheKey, storage: {
         get: () => cache,
         set(value) {
@@ -136,8 +135,8 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     const mine = ++turn;
     await workspaceReady();   // 組織の画面に、個人の行を一瞬でも出さない
     const workspace = workspaceId();
-    const sources = workspace ? [] : await stores().catch(() => null);
-    if (mine !== turn || !sources || !ownHostIdOrNull()) return;
+    const sources = workspace ? [] : await stores().catch(() => []);
+    if (mine !== turn || !ownHostIdOrNull()) return;
     const key = JSON.stringify([workspace, ...sources.map(s => s.key)]);
     if (now?.key === key) update(now);
     else {
@@ -179,6 +178,14 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     sync,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
     view: current,
+    countHost(hostId) {
+      return now && !now.workspace && !workspaceId() ? now.list.snapshot().rows.filter(r => r.hostId === hostId && !isPostOnly(r)).length : 0;
+    },
+    forgetHost(hostId) {
+      if (!now || now.workspace) return;
+      now.removed.add(hostId);
+      now.list.forgetHost(hostId);
+    },
     find: (hostId, id) => current().rows.find(row => row.hostId === hostId && row.id === id) ?? null,
     offline: hostId => current().offline.has(hostId),
     /** チャンネルのスレッドの行を、ほかのホストごとに返す（つながっているホストは、行が無くても入る。投稿だけの行も入る）。省くと全部のチャンネル */
@@ -196,7 +203,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
      * @param {[id: string, readAt: number][]} reads id は会話か、スレッドの根
      */
     readOffline(hostId, reads) {
-      if (!current().offline.has(hostId) || (connectionOf(hostId).cloud && !now.owners.has(hostId))) return false;
+      if (!current().offline.has(hostId) || (connectionOf(hostId).cloud && !now.storedHosts.has(hostId))) return false;
       now.list.read(reads.map(([id, readAt]) => ({ hostId, id, readAt })));
       return true;
     },

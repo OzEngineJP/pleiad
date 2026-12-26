@@ -8,7 +8,7 @@ import { createNoticeCarry } from '../../web/rows/notice-carry.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'other-rows';
-export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織はホストから・個人のクラウドは保存先から・オフライン・控えとログアウト・題の先見せ';
+export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・個人は保存先と未送信の Plus クラウド・組織はホストから・オフライン・控えとログアウト・題の先見せ';
 
 const [OWN, A, B, C] = ['a', 'b', 'c', 'd'].map(c => c.repeat(26));
 const tick = () => wait(15);
@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, via: key === 'plus' ? 'plus' : 'own', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -86,7 +86,7 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });
     await side.other.sync();
     await tick();
-    t.ok('PC は保存先から読み、保存先に行の無い PC だけホストから読む。手元の行は入れない', sorted(side.titles()) === 'A1,B1' && side.links[A].lists === 0, side.titles());
+    t.ok('保存先に無い行は直接読まない。手元の行は入れない', side.titles() === 'A1' && !side.links[A].calls.length && !side.links[B].calls.length, side.titles());
     t.ok('変わらない間は同じ物を返す', side.other.view() === side.other.view());
 
     store.rows = [...store.rows, row(B, 'B1', { title: '保存先のB1' })];
@@ -115,7 +115,10 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, 'A1')]), [B]: link([row(B, 'B1')], { state: 'offline' }) } });
     await side.other.sync();
     await tick();
-    t.ok('保存先の無い中継では、つながっているホストから読む', side.titles() === 'A1' && side.links[B].calls.length === 0, side.titles());
+    t.ok('保存先の無い中継は、つながっていても個人の一覧に入れない', !side.titles() && !side.links[A].calls.length && !side.links[B].calls.length);
+    side.workspace = 'org';
+    await side.other.sync();
+    await tick();
     side.links[A].rows = [row(A, 'A1', { title: '変えた題', activityAt: 200 })];
     side.links[A].changed();
     await tick();
@@ -137,26 +140,50 @@ export default async function (t) {
     side.other.dispose();
   }
   {
+    const cloud = link([row(C, '直接')], { cloud: true });
+    const store = shelf([]);
+    const side = openSide({ links: { [C]: cloud, [B]: link([row(B, 'PC')]) } });
+    await side.other.sync();
+    await tick();
+    t.ok('この PC が保存先ならクラウドも別の PC も読まない', !side.titles() && !cloud.calls.length && !side.links[B].calls.length);
+    side.stores = [['plus', store]];
+    await side.other.sync();
+    await tick();
+    t.ok('Plus に未送信の起動中のクラウドだけを直接読む', side.titles() === '直接' && !side.links[B].calls.length);
+    store.rows = [row(C, '保存先')];
+    store.signal();
+    await tick();
+    t.ok('Plus に行が届いたらクラウドからの読み取りを外す', side.titles() === '保存先', side.titles());
+    side.other.dispose();
+  }
+  {
+    const cloud = link([row(C, '直接')], { cloud: true });
+    const store = shelf([...Array.from({ length: 40 }, (_, i) => row(A, String(i))), row(C, '最後')]);
+    const side = openSide({ stores: [['plus', store]], links: { [C]: cloud } });
+    await side.other.sync();
+    await tick();
+    t.ok('次のページにクラウドの行があれば直接読まない', !cloud.calls.length && side.titles() === '最後', side.titles());
+    side.other.dispose();
+  }
+  {
     const store = shelf([row(A, '個人のA')], { [A]: true, [C]: false });
     const cloud = link([row(C, 'クラウド')], { state: 'cloud-stopped', cloud: true });
     cloud.epoch = 'stopped';
     const gate = Promise.withResolvers();
     store.gate = gate.promise;
-    const relay = shelf([]);
-    const stalled = Promise.withResolvers();
-    relay.gate = stalled.promise;
-    const side = openSide({ stores: [['own', relay], ['plus', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
     await side.other.sync();
     await tick();
-    t.ok('クラウドも PC も、保存先の答えを待つ', side.titles() === '' && side.links[A].lists === 0 && cloud.lists === 0, side.titles());
+    t.ok('個人のクラウドも保存先を待つ', !side.titles() && !cloud.calls.length && side.other.offline(C) && side.links[A].lists === 0, side.titles());
     gate.resolve();
     await tick();
-    t.ok('保存先に行の無いクラウドは、止まったまま読む', side.other.offline(C) && cloud.lists === 1);
-    t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
-    t.ok('自分の中継が応答しない間も、Plus に行の無い旧版クラウドの題が出る', relay.lists === 1 && side.titles().includes('クラウド'), side.titles());
-    stalled.resolve();
+    t.ok('保存先の行が加わる', side.titles() === '個人のA', side.titles());
+    side.stores = [['plus', store]];
+    await side.other.sync();
     await tick();
-    t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
+    t.ok('Plus に未送信の停止中のクラウドは起こさずに読む', sorted(side.titles()) === sorted('クラウド,個人のA') &&
+      side.other.offline(C) && cloud.calls.length === 1 && cloud.calls[0][0] === 'rows.list');
+    t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
     side.workspace = 'org';
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
     await side.other.sync();
@@ -251,6 +278,9 @@ export default async function (t) {
     const threads = side.other.view().rows.filter(r => r.thread);
     t.ok('ほかの人の投稿だけの行は、脇に出さない', sorted(side.titles()) === sorted('前,動作中,返信あり'), side.titles());
     t.ok('脇の未読は、返信のあるスレッドだけに付く', threads.filter(r => r.completedAt > r.readAt).map(r => r.title).join() === '返信あり');
+    t.ok('外す件数にはチャットとスレッドを含め、投稿だけの行は除く', side.other.countHost(A) === 3);
+    side.other.forgetHost(A);
+    t.ok('外した PC の行が一覧とチャンネルから消える', !side.other.view().rows.length && !side.other.channel('ch').some(h => h.rows.length));
     side.other.dispose();
   }
   {

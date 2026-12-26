@@ -68,6 +68,12 @@ async function checkOrganizationWrite(op, workspaceId, canManage, locale) {
   throw new OpError('ORG_ADMIN_ONLY', agentT(locale, 'ops.errors.ORG_ADMIN_ONLY', { id: op.id }));
 }
 
+async function checkChats(canSee, actor, args, locale) {
+  if (!canSee) return;
+  const outside = await firstOutsideSession(args, canSee, [actor?.sessionId]);
+  if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
+}
+
 /** 会話を名指す、最上位の入力の欄（sessionIds・parentSessionIds は配列） */
 export const SESSION_ARG_KEYS = Object.freeze(['sessionId', 'parentSessionId', 'sourceSessionId']);
 
@@ -356,8 +362,9 @@ export function narrowNotifications(inbox, visible) {
  *   組織のワークスペースでは、渡さない・uid が無いときは bot の設定・削除を断る
  * @param {string} [o.locale]
  */
-export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, statusesFor = null, nonOwner = false, actorUid = null, canManageBots = null, locale }) {
+export function createFixedScopeNarrow({ canSeeSession, workspaceId, delegation, access, belongings, statusesFor = null, nonOwner = false, actorUid = null, canManageBots = null, locale }) {
   return async (actor, args, op) => {
+    await checkChats(canSeeSession, actor, args, locale);
     await checkOrganizationWrite(op, workspaceId, creating => Boolean(actorUid && canManageBots) && canManageBots(workspaceId, actorUid, creating), locale);
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
@@ -408,8 +415,9 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, statusesFor = null, delegation, belongings, isNonOwner = null, isOrgBotTurn = null, canManageBots = null, sessionExists = null, locale }) {
+export function createOpsNarrow({ canSeeSession, workspaceOfActor, access, sessionsFor, appFor, statusesFor = null, delegation, belongings, isNonOwner = null, isOrgBotTurn = null, canManageBots = null, sessionExists = null, locale }) {
   return async (actor, args, op) => {
+    await checkChats(canSeeSession, actor, args, locale);
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
     const orgBot = agent && isOrgBotTurn && (createsInWorkspace(op) || isHostWideWriteOp(op) || isBotManageOp(op)) && await isOrgBotTurn(actor, workspaceId);

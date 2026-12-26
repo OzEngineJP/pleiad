@@ -329,6 +329,13 @@ async function checkPlusServer(t, dir) {
     await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: [PLUS_ACCOUNT.uid] } });
     await until(() => rowCalls.some(c => c.name === 'put' && (c.body.rows ?? []).some(r => r.id === sessionId)), 'Plus に行が届く');
     t.ok('Plus には案内を書いた後、照合してから行を送り始める', rowCalls[0]?.name === 'check' && rowCalls.some(c => c.name === 'put'), JSON.stringify(rowCalls.map(c => c.name)));
+    const sent = rowCalls.length;
+    await host.cmd('invoke', { op: 'place.startHere', args: {} });
+    await host.runTurn({ prompt: 'echo:PCだけ', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
+    await sleep(1200);
+    const after = rowCalls.slice(sent);
+    t.ok('PC に替えると、本人のホストの古い写しだけを空の照合で外す', after.length === 1 &&
+      after[0].name === 'check' && after[0].body.rows.length === 0 && after[0].host === rowCalls[0].host, JSON.stringify(after.map(c => c.name)));
     t.ok('Plus の行の要求にはホストの印が付く', rowCalls.every(c => typeof c.host === 'string' && c.host.length === 26), JSON.stringify(rowCalls.map(c => c.host)));
   } finally {
     host.close();

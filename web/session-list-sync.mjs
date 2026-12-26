@@ -489,8 +489,9 @@ export function mountSessionSidebar(ports) {
       const items = screenItems();
       if (items?.localOnly?.()) return [];
       const key = items?.sourceKey?.();
+      if (!key) return [];
       const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) });
-      return key ? sources.filter(source => source.key === key) : sources;
+      return sources.filter(source => source.key === key);
     },
     hosts: () => screenItems()?.localOnly?.() ? [] : searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),

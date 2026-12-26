@@ -853,6 +853,8 @@
         "renameLabel": "PC の名前",
         "renameSave": "変更",
         "remove": "削除",
+        "detachTitle": "{{host}}を外す",
+        "detachBody": "{{host}}で始めたチャットとスレッド {{count}} 件も、一覧から消えます。",
         "removeConfirm": "「{{host}}」をこの PC から削除しますか。相手の PC の端末の一覧には残るので、使わなくなったら相手の PC で取り消してください。",
         "removeYes": "削除する",
         "revoked": "取り消されました",

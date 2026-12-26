@@ -74,7 +74,7 @@ export function agentLine(host) {
 }
 
 /** @param onChange 見え方が変わった（設定 › リモートが描き直す） */
-export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspaces }) {
+export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspaces, onForget }) {
   const bridge = typeof window !== 'undefined' && !remoteBridge(window) ? desktopBridge(window)?.hosts : null;
   /** ホストの一覧・この PC の資格情報を暗号化できるか・読めなかった理由 */
   let hosts = [], loadError = '', inited = null;
@@ -166,6 +166,19 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   }
 
   // ---- 描く
+  function withRemoval(row, host, name) {
+    if (!onForget || host.cloud || !['offline', 'host-offline', 'closed', 'stopped', 'unpaired'].includes(host.state)) return row;
+    const via = host.via ?? 'own';
+    const uid = via === 'plus' ? plus.uid : undefined;
+    if (via === 'plus' ? !uid || !plus.hosts.some(h => h.hostId === host.hostId && h.online === false)
+      : !['offline', 'host-offline'].includes(host.state)) return row;
+    const box = el('div', 'hs-other-ws-head');
+    const remove = button(t('settings.remote.relays.detach'), () => onForget({ hostId: host.hostId, name, via, uid }));
+    remove.setAttribute('aria-label', t('settings.remote.hosts.detachTitle', { host: name }));
+    box.append(row, remove);
+    return box;
+  }
+
   function build() {
     if (!inited) init();
     const host = detailId && hosts.find(h => h.hostId === detailId);
@@ -252,7 +265,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
                   else openDetail(h.hostId);
                 },
               });
-              plusSec.append(pcWorkspaces?.row(row, h.hostId, line.name) ?? row);
+              plusSec.append(withRemoval(pcWorkspaces?.row(row, h.hostId, line.name) ?? row, h, line.name));
             }
           }
         }
@@ -267,13 +280,13 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       ownSec.append(groupHead(t('settings.remote.groups.own')));
       for (const h of ownHosts) {
         const line = hostLine(h);
-        ownSec.append(listRow({
+        ownSec.append(withRemoval(listRow({
           icon: deviceIcon(h),
           name: line.name,
           sub: line.sub,
           key: `host-${h.hostId}`,
           onclick: () => openDetail(h.hostId),
-        }));
+        }), h, line.name));
       }
       out.push(ownSec);
     }

@@ -439,6 +439,22 @@ export default async function (t) {
     };
 
     {
+      const calls = [];
+      const h = setupHarness({ workerRequest: async (kind, args) => {
+        if (kind !== 'plus-remove-host') return { ok: true, hosts: [] };
+        calls.push(args);
+        return { ok: args.uid === 'owner' };
+      } });
+      try {
+        const remove = (id, uid) => h.invokeIpc('pleiad:hosts-remove', h.localWin, id, 'plus', uid);
+        t.ok('接続中の PC は外さない', !(await remove('zzzzzzzzzzzzzzzzzzzzzzzzzz', 'owner')).ok && !calls.length);
+        t.ok('Plus が断ったら手元にも失敗を返す', !(await remove(hostId2, 'previous')).ok);
+        t.ok('外す確認の時のアカウントと PC を渡す', (await remove(hostId2, 'owner')).ok &&
+          calls.length === 2 && calls[1].hostId === hostId2 && calls[1].uid === 'owner');
+      } finally { h.cleanup(); }
+    }
+
+    {
       const unpairedId = 'cdefghijklmnopqrstuvwxyzab';
       const h = setupHarness({ workerRequest: async kind => kind === 'plus-hosts' ? { ok: true, hosts: [
         { hostId: hostId1, online: false },
