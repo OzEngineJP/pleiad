@@ -78,6 +78,7 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
   let serverUrl = null;
   let noticedUids = [];
   let orgs = null;            // { uid, list }
+  let readyForRows = false;
   let person = '';            // refresh に渡し終えた、人と契約
   let said = null;
   const counted = new Map();
@@ -98,10 +99,10 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
   }
 
   /** uid の人の物としてだけ送る。途中で別の人に替わったら、送らずに投げる */
-  const sendAs = uid => async (route, init) => {
+  const sendAs = (uid, valid = () => true) => async (route, init) => {
     const attempt = async (force) => {
       const token = await session.getIdToken({ force });
-      if (session.owner()?.uid !== uid) throw new ItemError('UNAUTHORIZED');
+      if (session.owner()?.uid !== uid || !valid()) throw new ItemError('UNAUTHORIZED');
       return fetch(apiBase + route, { ...init, redirect: 'error',
         headers: { ...init.headers, authorization: `Bearer ${token}`, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' } });
     };
@@ -254,7 +255,12 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
 
   return {
     /** 操作 place.* の本体（ctx.place） */
-    data,
+    data, sendAs,
+    get rowTarget() {
+      if (!known() || !readyForRows) return null;
+      return data.at;
+    },
+    get serverTarget() { return serverUrl && `server:${serverUrl}`; },
     /** 途中で止まった移行を片付け、今の人の物を開く @param {{ signIn: Promise<unknown>, noticed: string[] }} o signIn: 保管してあるログインの読み込み */
     async start({ signIn, noticed }) {
       noticedUids = noticed;
@@ -262,6 +268,8 @@ export function createPlaceHost({ dataDir, hostId, places, openStore, session, a
       await signIn;
       started = true;
       await follow();
+      readyForRows = true;
+      onChange();
     },
     /** 自分のサーバーにつながった（place）・切れた（null）。target は 'server:<中継の URL>' */
     provideServer(target, place) {

@@ -1422,11 +1422,30 @@ const ROWS_TIMEOUT_MS = 60_000;
 const rowsSignal = signal => AbortSignal.any([signal, AbortSignal.timeout(ROWS_TIMEOUT_MS)]);
 const rowSenders = {
   own: createRowSender({ place: hostPlace, log: line => console.log(`  relay ${line}`),
-    post: (name, body, signal) => remote.postRelay(ROWS_PATH + name, body, rowsSignal(signal)) }),
+    post: (name, body, signal) => {
+      if (!placeHost?.serverTarget || placeHost.rowTarget !== placeHost.serverTarget) throw new Error('place changed');
+      return remote.postRelay(ROWS_PATH + name, body, rowsSignal(signal));
+    } }),
   plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`),
-    post: (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name,
-      { body, signal: rowsSignal(signal), headers: { 'x-pleiad-host': remote.hostInfo().hostId } }) }),
+    post: async (name, body, signal) => {
+      const { uid, hostId, clear } = plusRows;
+      const valid = () => !signal.aborted && plusRowOwner(uid, hostId) && Boolean(placeHost.rowTarget) &&
+        (placeHost.rowTarget !== `plus:${uid}`) === clear;
+      if (!valid() || (clear && (name !== 'check' || body.rows.length))) throw new Error('place changed');
+      const response = await placeHost.sendAs(uid, valid)(ROWS_PATH + name, {
+        method: 'POST', body: JSON.stringify(body), signal: rowsSignal(signal),
+        headers: { 'content-type': 'application/json', 'x-pleiad-host': hostId },
+      });
+      if (!response.ok) throw Object.assign(new Error('rows'), { status: response.status });
+      return response.json();
+    } }),
 };
+let plusRows = null;
+function plusRowOwner(uid, hostId) {
+  const host = plusHost.host();
+  return uid && hostId && host.state === 'registered' && host.hostId === hostId && remote.hostInfo()?.hostId === hostId &&
+    plusSession.snapshot().account?.uid === uid && plusSession.owner()?.uid === uid && placeHost?.data.user === uid;
+}
 let rowsReady = false;   // 会話の一覧を読み終えたか（足りない一覧で照合すると、置き場の行が消える）
 let rowsNoticeDestinations = [];
 // 自分の中継に保存先があるかの確かめ。0 件の check は題を出さないが、そのホストの写しを消すので、
@@ -1480,8 +1499,14 @@ async function syncRowSenders(status) {
   rowsNoticeDestinations = needed;
   if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
   const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
-  rowSenders.own.connect(key(status.links.own, 'relay'));
-  rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
+  const at = placeHost?.rowTarget;
+  rowSenders.own.connect(at && at === placeHost.serverTarget ? key(status.links.own, 'relay') : null);
+  const hostId = remote.hostInfo()?.hostId;
+  const plusKey = at && plusRowOwner(uid, hostId) && key(status.links.plus, uid);
+  // 旧版が案内の後にこの人の Plus へ送った、このホストの写しだけを外す。
+  const clear = at !== `plus:${uid}`;
+  plusRows = plusKey ? { uid, hostId, clear } : null;
+  rowSenders.plus.connect(plusKey ? `${plusKey} ${hostId} ${clear}` : null, { clear });
 }
 // このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
 // リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
@@ -1529,6 +1554,7 @@ const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   onError: code => console.error(`  place: ${code}`),
 });
 function placeChanged() {
+  if (rowsReady) void remote.status().then(syncRowSenders).catch(console.error);
   touchThreadRows(null);
   emitGlobal({ type: 'placeChanged', sessionId: null });
   emitGlobal({ type: 'sessionsChanged', sessionId: null });

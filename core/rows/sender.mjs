@@ -72,10 +72,14 @@ export function createRowSender({ place, post, log }) {
     }
   }
 
-  async function run(signal) {
+  async function run(signal, clear) {
     let wait = RETRY_MS.min;
     while (!signal.aborted) {
       try {
+        if (clear) {
+          await post('check', { rows: [] }, signal);
+          return;
+        }
         await follow(signal, () => { wait = RETRY_MS.min; });
       } catch (error) {
         if (signal.aborted) return;
@@ -93,12 +97,12 @@ export function createRowSender({ place, post, log }) {
 
   return {
     /** 行き先とのつながり。つながり直すたびに違う値を渡す（同じ値なら何もしない）。null なら送るのをやめる（送った写しは残る） */
-    connect(next) {
+    connect(next, { clear = false } = {}) {
       if (next === connection) return;
       connection = next;
       abort?.abort();
       abort = next === null ? null : new AbortController();
-      if (abort) void run(abort.signal);
+      if (abort) void run(abort.signal, clear);
     },
   };
 }
