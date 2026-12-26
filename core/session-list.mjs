@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isAutomatedOrigin } from './external-origin.mjs';
+import { chatOrigin, OUTSIDE } from './place/ledger.mjs';
 import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const NORMAL_LIMIT = 100;
@@ -75,14 +76,11 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
     return storedWorkspace((managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId);
   }
 
-  // ネイティブ id を名指されても、元の会話と同じ判定。外で始めた会話は最初の PC の組に限る。
-  function originOf(id) {
-    const record = managed.get(id) ?? managed.get(owners.get(id));
-    return record?.hold ?? side.get(owners.get(id) ?? id)?.hold;
-  }
+  // ネイティブ id を名指されても、元の会話と同じ判定
+  const recordOf = id => managed.get(id) ?? managed.get(owners.get(id));
+  const originOf = id => chatOrigin(recordOf(id), side.get(owners.get(id) ?? id)?.hold);
   function canSee(id, owns = ownsChats) {
-    const record = managed.get(id) ?? managed.get(owners.get(id));
-    return Boolean(storedWorkspace(record?.info?.workspaceId)) || owns(originOf(id));
+    return Boolean(storedWorkspace(recordOf(id)?.info?.workspaceId)) || owns(originOf(id));
   }
 
   /** 読み込んだ記録の行に刻まれた作成元（外で作った・自動で走った会話だけが持つ。Pleiad の会話は持たない） */
@@ -324,7 +322,8 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
     return source.loadingAll;
   }
 
-  const externalSources = ({ workspaceId, backends } = {}) => workspaceId != null ? [] : [...native.values()]
+  // 外で作った会話は個人の一覧だけの物。出さない人には、読み足しも「続きがある」の知らせもしない
+  const externalSources = ({ workspaceId, backends } = {}) => workspaceId != null || !ownsChats(OUTSIDE) ? [] : [...native.values()]
     .filter(({ backend }) => backend.listsExternal && (!backends?.length || backends.includes(backend.id)));
 
   /** 源ごとの、一覧に出せる「外で作った会話」の数（Pleiad が持った会話・内部の会話は数えない。automated: 自動で走った会話も数える） */
@@ -432,10 +431,7 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
      * 読み足した行は onExternalChange（sessionsChanged）で画面へ知らせる
      */
     async ensureExternal(count, { automated = false, workspaceId } = {}) {
-      if (!ownsChats()) return;
-      // 外で作った会話は workspaceId を持たず個人扱いなので、組織のワークスペースでは読み足しを始めない
-      if (workspaceId !== null && workspaceId !== undefined) return;
-      await Promise.all(externalSources().map(source => deepenUntil(source,
+      await Promise.all(externalSources({ workspaceId }).map(source => deepenUntil(source,
         () => (externalCounts({ automated, workspaceId }).get(source.backend.id) ?? 0) >= count)));
     },
     /**
@@ -443,16 +439,12 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
      * 読む範囲を倍にして読み直す回の間は EXTERNAL_DEEPEN_GAP_MS 空ける（数万件でも、1 回の占有を短く区切って主スレッドを譲る）
      */
     async ensureAll(scope) {
-      if (!ownsChats()) return;
       await Promise.all(externalSources(scope).map(loadAll));
     },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを読み足すかの判断） */
     externalMore(externalLimit, { automated = false, workspaceId } = {}) {
-      if (!ownsChats()) return false;
-      // 組織のワークスペースに出る外の会話は無いので、続きは無いものとして画面に読み足させない
-      if (workspaceId !== null && workspaceId !== undefined) return false;
       const counts = externalCounts({ automated, workspaceId });
-      return externalSources().some(source => deepenable(source) || (counts.get(source.backend.id) ?? 0) > externalLimit);
+      return externalSources({ workspaceId }).some(source => deepenable(source) || (counts.get(source.backend.id) ?? 0) > externalLimit);
     },
     /**
      * 外で作った会話に、まだ読み込めていない古い方が残っているか（読み足しの途中・読み足しが投げた後の待ちの間も残る）。

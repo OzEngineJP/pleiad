@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { OpError, defineOp } from './registry.mjs';
 import { run } from './redact.mjs';
 import { agentT } from '../i18n.mjs';
+import { ItemError } from '../../relay/items/contract.mjs';
 
 const D = (id, key) => `agent:ops.place.${id}.${key}`;
 const surfaces = { ui: true, mcp: false, cli: false };
@@ -43,7 +44,7 @@ const ask = (ctx, fn) => run(ctx, () => {
 
 const write = (id, riskReason, input, handler) => defineOp({
   whenStopped: 'unavailable', id: `place.${id}`, summary: D(id, 'summary'), risk: 'write', riskReason, input: z.object(input), output: placeState, surfaces,
-  handler: (ctx, args) => ask(ctx, data => handler(data, args)),
+  handler: (ctx, args) => ask(ctx, data => handler(data, args, ctx)),
 });
 
 // 固定の状態は毎回返す。保存先・組織・名前が変わった bot の合計を 1 ページ分に収める。
@@ -83,5 +84,10 @@ export const placeOps = [
   write('removeLeft', 'Takes a place that can no longer be reached off the list. The data there is not touched.', {
     id: z.string().min(1).describe(D('removeLeft', 'id')),
   }, (data, { id }) => data.removeLeft(id)),
-  write('deletePrevious', 'Deletes the copy left in the previous place after a move. The current place is not touched.', {}, data => data.deletePrevious()),
+  write('deletePrevious', 'Deletes the copy left in the previous place after a move. The current place is not touched.', {}, async (data, _args, ctx) => {
+    try { return await data.deletePrevious(); } catch (error) {
+      if (!(error instanceof ItemError)) throw error;
+      throw new OpError(error.code, agentT(ctx.locale, 'ops.errors.PLACE_NOT_DELETED'));
+    }
+  }),
 ];

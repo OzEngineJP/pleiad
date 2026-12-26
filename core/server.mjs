@@ -1600,7 +1600,7 @@ const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
     const roots = await botHost?.opsDeps().channels.localRoots(channels, owns) ?? new Map();
     return { roots, sessions: chats.length + [...roots.values()].reduce((n, count) => n + count, 0) };
   },
-  serverPages: () => remote.ownPages(), personalTenant: cloudPersonalTenant,
+  serverPages: () => remote.ownPages(), usesServer: url => remote.usesServer(url), personalTenant: cloudPersonalTenant,
   cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
   confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
   pinVoices: value => { voiceHost.pinVoicesIn(value); },
@@ -16349,8 +16349,12 @@ wss.on("connection", (ws, req) => {
         // リモート（ホスト側）。秘密・トークンは返さない（core/remote/connector.mjs）
         case 'remoteStatus':
           return await viaOp('remote.status');
-        case 'setRemoteSettings':
-          return reply(true, withResident(await remote.setSettings(msg.args ?? {})));
+        case 'setRemoteSettings': {
+          const status = await remote.setSettings(msg.args ?? {});
+          // サーバーにつながるのを待って開いていない物があれば、使うのをやめた後は待たない
+          void placeHost?.data.catchUp();
+          return reply(true, withResident(status));
+        }
         case 'setRemoteResident':
           return await viaOp('remote.setResident');
         case 'remotePairingStart':

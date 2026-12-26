@@ -674,6 +674,19 @@ test('以前の保存先は、メニューから元に戻すか、確かめて�
   expect(actions.deletePrevious).toHaveBeenCalledTimes(1);
 });
 
+test('契約が終わって読むだけの Plus にある以前の保存先は、理由を出して消せなくする', async () => {
+  const { actions, update } = open(state({ account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' }, previous: previous('plus') }));
+  press('以前の保存先の操作');
+  const item = await screen.findByRole('menuitem', { name: /削除/ });
+  expect((item as HTMLButtonElement).disabled).toBe(true);
+  expect(item.textContent).toContain('契約が終わっています');
+  fireEvent.click(item);
+  expect(screen.queryByRole('dialog', { name: '以前の保存先を削除' })).toBeNull();
+  expect(actions.deletePrevious).not.toHaveBeenCalled();
+  update(state({ account: PLUS, previous: previous('plus') }));
+  expect((screen.getByRole('menuitem', { name: '削除' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 test('自分のサーバーを作り直したら、この PC の写しから戻せる', () => {
   const down = { server: SERVER, current: { kind: 'server', name: SERVER.name, link: 'down' } } as const;
   const { actions, update } = open(state(down));

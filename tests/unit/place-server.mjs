@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { openData } from '../../core/data-schema.mjs';
-import { conversationTable } from '../../core/db.mjs';
+import { conversationTable, loadSqlite } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { readPlaceStatus } from '../../web/ui/data-location/status.mjs';
@@ -171,10 +172,10 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     try {
       server = await startServer({ dataDir, timeoutMs: 30_000, env: { ...env, PLEIAD_PLUS_API: plus.url, PLEIAD_HANDOVER: 'on', PLEIAD_RUNTIME_ROOT: runtime } });
       client = await open({ port: server.port, token: server.token });
-      const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
+      const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args }), log = () => server.tail(30);
       const first = await early({ cmd, invoke });
       main = await connectMain(dataDir);
-      await late({ cmd, invoke }, first);
+      await late({ cmd, invoke, log }, first);
       client.close();
       main.postMessage({ type: 'shutdown', stopHeld: true });
       await until(() => server.child.exitCode !== null, 'サーバーの終了');
@@ -191,8 +192,17 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     ...(await invoke('routines.list')).routines.map(routine => [routine.id, routine.runsHere])].filter(([, here]) => here !== undefined).map(row => row.join('=')).sort().join();
   /** 止まっていた間のルーティンの実行（部屋のもの） */
   const runs = async ({ invoke }) => (await invoke('channels.read', { channelId: 'c_room0001' })).posts.filter(post => post.routine).map(({ routine }) => `${routine.routineId}=${routine.missed ?? routine.reason}`).sort().join();
-  const readyState = async () => (await until(() => (fs.existsSync(path.join(dataDir, 'place-host.json')) && !saved('data-place.json').unread
-    && saved('place-host.json').people[saved('place-host.json').now].was.length === 0 ? saved('place-host.json') : null), '鍵とログインを読む'));
+  /** ログインしていれば、このホストの鍵ができて、その番号に替わるまで待つ */
+  const readyState = async (stable, log) => {
+    let host, unread;
+    const read = () => {
+      ({ unread } = saved('data-place.json'));
+      host = fs.existsSync(path.join(dataDir, 'place-host.json')) ? saved('place-host.json') : null;
+      const one = host?.people[host.now];
+      return !unread && one && !one.was.length && (!login || one.id !== stable) ? host : null;
+    };
+    return until(read, '鍵とログインを読む').catch((error) => { throw new Error(`${error.message} unread=${unread} ${JSON.stringify(host)} stable=${stable}\n${log()}`); });
+  };
   let id, works, mine, another;
 
   await boot(async (host) => {
@@ -204,7 +214,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     return { names, stable };
   }, async (host, { names, stable }) => {
     if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
-    const { now, people } = await readyState();
+    const { now, people } = await readyState(stable, host.log);
     ({ id } = people[now]);
     const { hostId } = await host.cmd('remoteStatus'), ledger = saved('data-place.json');
     t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)} stable=${stable} ${hostId}`);
@@ -269,11 +279,11 @@ async function openRelay(dir) {
   const enrollSecret = randomBytes(32).toString('base64url');
   const relay = createRelay({ enrollSecret, logger: () => {}, rows });
   const { port } = await relay.listen(0, '127.0.0.1');
-  return { hooks, enrollSecret, url: `http://127.0.0.1:${port}`, close: () => relay.close() };
+  return { hooks, enrollSecret, items: rows.items, url: `http://127.0.0.1:${port}`, close: () => relay.close() };
 }
 
 /** 止めて起こし直しても、同じデータと同じ Plus につながるホスト 1 台 */
-export function hostOn({ dataDir, plus, capture, relayUrl }) {
+export function hostOn({ dataDir, plus, capture, relayUrl, more }) {
   let server, client;
   const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
   const status = () => invoke('place.status');
@@ -281,7 +291,7 @@ export function hostOn({ dataDir, plus, capture, relayUrl }) {
     cmd, invoke, status, get client() { return client; }, get port() { return server.port; }, get token() { return server.token; },
     async start() {
       server = await startServer({ dataDir, timeoutMs: 60_000, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-        env: { ...env, PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry', PLEIAD_RELAY_URL: relayUrl } });
+        env: { ...env, PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry', PLEIAD_RELAY_URL: relayUrl, ...more } });
       client = await open({ port: server.port, token: server.token });
     },
     async stop() {
@@ -621,6 +631,168 @@ async function checkMoves(t, root) {
   }
 }
 
+/** 2 台が同じ自分のサーバーを使う。片方が保存先を移しても、もう片方で始めたチャットは、いつもその PC の一覧にある */
+async function checkTwoPcs(t, root) {
+  const relay = await openRelay(path.join(root, 'relay')), plus = await startFakePlus(), serverId = `server:${relay.url}`;
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  const [one, two] = ['one', 'two'].map(name => hostOn({ dataDir: path.join(root, name), plus, capture: path.join(root, `${name}.log`), relayUrl: relay.url }));
+  try {
+    for (const [name, host] of [['one', one], ['two', two]]) {
+      await oldHome(path.join(root, name));
+      await host.start();
+      await host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName: name });
+      await until(async () => (await host.status()).ask === 'server', 'サーバーを使うかを聞く');
+    }
+    const chats = [(await importChat(two.invoke, '一つ目')).sessionId];
+    const listed = async () => { const ids = (await two.cmd('listSessions')).map(row => row.id); return chats.every(id => ids.includes(id)); };
+    const share = async () => {
+      await one.move({ kind: 'move', from: 'current', to: 'server' });
+      await two.move({ kind: 'add', from: 'current', to: 'server' });
+      await two.at(serverId, 'もう 1 台も同じサーバー');
+    };
+    await share();
+    chats.push((await importChat(two.invoke, '二つ目')).sessionId);
+    const back = await one.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const left = await until(async () => { const now = await two.status(); return now.current.kind === 'this-pc' && now; }, 'もう 1 台が付いていく');
+    t.ok('1 台が自分の PC に戻しても、もう 1 台で始めたチャットは、開いたままの一覧に残る', back?.status === 'done' && await listed() && left.current.contents.sessions >= 2, `${JSON.stringify(left.current)} ${two.log()}`);
+    await two.stop();
+    await two.start();
+    await two.at(left.current.id, '起動し直す');
+    t.ok('起動し直しても同じ', await listed());
+
+    // サーバーから Plus へ。もう 1 台は止まっていて、次の起動でログインの期限が切れている
+    await share();
+    for (const host of [one, two]) await host.signIn(ANA);
+    await until(async () => (await two.status()).ask === 'plus', 'Plus へ移すかを聞く');
+    await two.stop();
+    const toPlus = await one.move({ kind: 'move', from: 'current', to: 'plus' });
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await two.start();
+    await until(async () => (await two.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
+    await two.at(serverId, '前の保存先のまま待つ');
+    await sleep(500);
+    t.ok('起動した時にログインの期限が切れていれば、移り先が Plus でも、替えずに待つ', toPlus?.status === 'done' && (await two.status()).current.id === serverId && await listed(), `${JSON.stringify((await two.status()).current)} ${two.log()}`);
+    plus.state.refreshError = null;
+    await two.signIn(ANA);
+    await two.at(`plus:${ANA}`, 'ログインし直すと Plus を開く');
+    t.ok('ログインし直すと Plus が開き、チャットも付いていく', await listed());
+  } finally {
+    await one.stop();
+    await two.stop();
+    await relay.close();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
+/** 1 台が、Plus から、もう 1 台のまだ知らないサーバーへ移す。サーバーには、id の違う一時チャットがもうある */
+async function checkLaterServer(t, root) {
+  const relay = await openRelay(path.join(root, 'relay')), plus = await startFakePlus();
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  await relay.items.write(scopeOf(null), viewer, [{ kind: 'channel', id: 'c_homesrv1', base: 0, data: { ...SAMPLES.channel, people: undefined, home: true, name: 'home' } }]);
+  const [one, two] = ['one', 'two'].map(name => hostOn({ dataDir: path.join(root, name), plus, capture: path.join(root, `${name}.log`), relayUrl: relay.url }));
+  const connect = (host, hostName) => host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName });
+  const read = args => two.invoke('channels.read', args).then(({ posts }) => posts.map(({ text }) => text).join(), error => `読めない ${error.message}`);
+  try {
+    for (const [host, kind] of [[one, 'move'], [two, 'add']]) {
+      await oldHome(path.join(root, host === one ? 'one' : 'two'));
+      await host.start();
+      await host.signIn(ANA);
+      await until(async () => (await host.status()).ask === 'plus', 'Plus を使うかを聞く');
+      await host.move({ kind, from: 'current', to: 'plus' });
+      await host.at(`plus:${ANA}`, '2 台とも Plus');
+    }
+    const threads = {};
+    await one.invoke('bots.update', { botId: 'b_owl00001', backend: 'fake' });
+    await until(async () => (await two.invoke('bots.list')).bots.some(({ id, backend }) => id === 'b_owl00001' && backend === 'fake'), 'bot の設定が届く');
+    await two.invoke('bots.update', { botId: 'b_owl00001', folders: [{ path: ROOT, access: 'rw' }] });
+    for (const [channelId, what] of [['c_room0001', '部屋'], ['c_home0001', '一時チャット'], ['c_dmowl001', 'DM']]) {
+      const { threadId } = await carry(two.invoke, { channelId, last: true, chunk: JSON.stringify({
+        workspaceId: null, channelId, title: what, botIds: ['b_owl00001'], messages: [{ role: 'user', text: `${what}の頼み`, postId: 'p_ask' }, { role: 'assistant', text: `${what}の返事`, postId: 'p_answer', botId: 'b_owl00001' }],
+      }) });
+      threads[channelId] = threadId;
+    }
+    const bodies = async (ids) => {
+      const found = [];
+      for (const [from, threadId] of Object.entries(threads)) found.push(await read({ channelId: ids[from] ?? from, threadId }));
+      return found.join('\n');
+    };
+    const before = await bodies({});
+    t.ok('もう 1 台で始めたスレッドが、本文ごと読める', before === '部屋の頼み,部屋の返事\n一時チャットの頼み,一時チャットの返事\nDMの頼み,DMの返事', before);
+
+    await connect(one, 'one');
+    await until(async () => (await one.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
+    const moved = await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await until(async () => (await two.status()).current.kind === 'this-pc', 'もう 1 台が付いていく');
+    t.ok('もう 1 台がサーバーにつなぐまでは、チャンネルがサーバーにあるので開けない', moved?.status === 'done' && (await read({ channelId: 'c_room0001', threadId: threads.c_room0001 })).startsWith('読めない'), two.log());
+    await two.stop();
+    await two.start();
+    await connect(two, 'two');
+    await two.at(`server:${relay.url}`, '後からつなぐ');
+    const after = await bodies({ c_home0001: 'c_homesrv1' });
+    t.ok('後からつなぐと、もう 1 台で始めたスレッドが、本文ごと開ける', after === before, `${after} ${two.log()}`);
+  } finally {
+    await one.stop();
+    await two.stop();
+    await relay.close();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
+/** ターミナルで始めた会話 1 つがある PC。保存先が替わっても出て、別の人には、一覧・件数・検索のどれにも出ない */
+async function checkOutside(t, root) {
+  const home = path.join(root, 'home'), cli = path.join(home, '.gemini', 'antigravity-cli'), plus = await startFakePlus();
+  fs.mkdirSync(cli, { recursive: true });
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  for (const uid of [ANA, BEN]) plus.state.accounts[uid] = { ...PLUS_ACCOUNT, uid };
+  const { DatabaseSync } = loadSqlite(), db = new DatabaseSync(path.join(cli, 'conversation_summaries.db'));
+  db.exec(`create table conversation_summaries (conversation_id text primary key, title text, preview text, step_count integer, last_modified_time text,
+    workspace_uris text, agent_name text, parent_conversation_id text, nesting_depth integer)`);
+  db.prepare('insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('ext-1', '外の会話', '', 3, new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'), JSON.stringify([pathToFileURL(root).href]), null, null, 0);
+  db.close();
+  const host = hostOn({ dataDir: path.join(root, 'data'), plus, capture: path.join(root, 'opened.log'),
+    more: { PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, USERPROFILE: home, HOME: home } });
+  const shown = async () => {
+    const rows = await host.cmd('listSessions', { externalLimit: 20 }), found = await host.invoke('sessions.search', { query: '', filters: { origin: 'external' }, limit: 5 });
+    return [rows.filter(row => row.id === 'ext-1').length, found.total, Boolean(found.partial), (await host.status()).current.contents.sessions].join();
+  };
+  try {
+    await host.start();
+    await until(async () => await shown() === '1,1,false,1', '外の会話が出る');
+    await host.signIn(ANA);
+    await until(async () => (await host.status()).ask === 'plus', 'Plus へ移すかを聞く');
+    await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    t.ok('保存先が Plus になっても、外の会話が同じ一覧に出る', await shown() === '1,1,false,1', await shown());
+    await host.signOut();
+    await host.invoke('place.startHere');
+    await until(async () => (await host.status()).current.kind === 'this-pc', 'ログアウトして始める');
+    t.ok('ログアウトして、この PC で始めても出る', await shown() === '1,1,false,1', await shown());
+    await host.signIn(BEN);
+    await host.at(`plus:${BEN}`, '別の人の Plus');
+    t.ok('別の人には、一覧・検索・件数のどれにも出ない', await shown() === '0,0,false,0', await shown());
+    await host.stop();
+    await host.start();
+    await host.at(`plus:${BEN}`, '別の人のまま起動する');
+    await sleep(500);
+    t.ok('起動し直しても出ない', await shown() === '0,0,false,0', await shown());
+    await host.signOut();
+    await host.signIn(ANA);
+    await host.at(`plus:${ANA}`, 'この PC の持ち主');
+    await until(async () => await shown() === '1,1,false,1', '持ち主が戻ると、また出る');
+  } finally {
+    await host.stop();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
 async function openTitles(dir) {
   const store = openWorkspaceStore(dir);
   try { return store.listPages({ all: true }).map(({ title }) => title); } finally { store.close(); }
@@ -677,5 +849,8 @@ export default async function (t) {
     await checkMember(t, path.join(root, 'member'));
     await checkMainLater(t, root);
     await checkMoves(t, root);
+    await checkTwoPcs(t, path.join(root, 'two-pcs'));
+    await checkLaterServer(t, path.join(root, 'later-server'));
+    await checkOutside(t, path.join(root, 'outside'));
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }

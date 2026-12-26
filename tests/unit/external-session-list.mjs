@@ -2,6 +2,7 @@
 // 件数は Pleiad の会話の 100 件とは別にエージェントごとに数え、足りなければ古い方を読み足し、読み切れば止まること。
 // 自動で走った会話は数えず出さないこと。浅い読み直しが読み足した分を捨てないこと。Pleiad で続けた会話が外の印を保つこと。
 import assert from 'node:assert/strict';
+import { OUTSIDE } from '../../core/place/ledger.mjs';
 import { createSessionList, EXTERNAL_DEEPEN_GAP_MS, EXTERNAL_DEEPEN_RETRY_MS, searchWithExternal } from '../../core/session-list.mjs';
 
 export const name = 'external-session-list';
@@ -56,6 +57,22 @@ export default async function (t) {
     assert.ok(!view.get('old') && !view.canSee('native') && !view.canSee('external'));
     at = 'pc';
     assert.ok(view.get('old') && view.canSee('native') && !view.get('now'));
+  }
+  {
+    // 外の会話は、保存先を持たない。出すかどうかは、組ではなく 1 つの判定（OUTSIDE）で決まる
+    const rows = Array.from({ length: 3 }, (_, i) => ({ sessionId: `o${i}`, title: `外 ${i}`, lastModified: at(i), origin: { by: 'external', place: 'terminal' } }));
+    const outside = fakeAgent('x', Array.from({ length: 600 }, (_, i) => rows[i] ?? { ...rows[0], sessionId: `o${i}`, lastModified: at(i) }));
+    let shows = true;
+    const { view } = await build(outside, { ownsChats: origin => (origin === OUTSIDE ? shows : origin === 'plus:a'),
+      managed: [['old', { backend: 'x', info: {}, nativeId: 'o1' }], ['now', { backend: 'x', hold: 'plus:a', info: {} }]], side: { o2: { hold: 'server:s', backend: 'x' } } });
+    const ids = () => view.list({ externalLimit: 3 }).map(r => r.id).sort().join();
+    t.ok('外の会話は、保存先がどこでも一覧に出る。Pleiad の記録がある物は、その保存先の時だけ', ids() === 'now,o0,o3,o4' && view.canSee('o0') && !view.canSee('o1') && !view.canSee('o2') && view.externalMore(3), ids());
+    shows = false;
+    const asked = outside.asked.length;
+    await view.ensureExternal(700, { workspaceId: null });
+    await view.ensureAll({ workspaceId: null });
+    t.ok('出さない人には、一覧にも、開く時も、続きの知らせにも出さず、読み足しもしない', ids() === 'now' && !view.canSee('o0') && !view.get('o0') && !view.externalMore(3) && !view.externalUnread({ workspaceId: null })
+      && !view.statusRows(outside).some(row => row.sessionId === 'o0') && outside.asked.length === asked, ids());
   }
   // 5 件ごとに Pleiad の会話（印なし）・7 件ごとに自動で走った会話・残りは人が外で作った会話
   const kind = i => (i % 5 === 0 ? 'pleiad' : i % 7 === 3 ? 'automated' : 'external');

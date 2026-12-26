@@ -15,7 +15,7 @@ import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
 import { PLACE_SCHEMA } from '../place/first-run.mjs';
-import { chatPlace } from '../place/ledger.mjs';
+import { chatOrigin, chatPlace, openOf, OUTSIDE, showsOutside } from '../place/ledger.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
 import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
 import { openStoppedPlaces } from './places.mjs';
@@ -203,9 +203,9 @@ export function createStoppedReader({
       if (file) {
         const ledger = JSON.parse(file.toString('utf8'));
         const person = ledger.people[ledger.user ?? ''];
-        const at = person?.asking ?? person?.at;
+        const at = person && openOf(person);
         const owner = ledger.user ?? ledger.holds[at]?.owner;
-        chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && chatPlace(ledger, origin) === at };
+        chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && (origin === OUTSIDE ? Boolean(at) && showsOutside(ledger, activeOwnerUid) : chatPlace(ledger, origin) === at) };
       }
       before = opened.schema < PLACE_SCHEMA ? { ownerUid } : null;
       places = await openStoppedPlaces(dataDir, { scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, before ? READ_INDEX_CAP : READ_DB_CAP), before });
@@ -245,7 +245,7 @@ export function createStoppedReader({
           holds.set(row.session_id, JSON.parse(row.value));
         }
       }
-      scope = conversationScope(entries, chats && ((origin, id) => chats.ownsChats(origin ?? holds.get(id))));
+      scope = conversationScope(entries, chats && ((record, id) => chats.ownsChats(chatOrigin(record, holds.get(id)))));
       await channels.start();
       await bots.start();
     } catch (e) {

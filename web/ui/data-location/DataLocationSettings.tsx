@@ -62,16 +62,18 @@ function CurrentRow({ location, state, view }: { location: DataLocation; state: 
   </>;
 }
 
-/** まだ追加できない理由。つながるほかの PC には「オンライン」と出す */
-function statusOf({ data, lock }: LeftRow) {
+/** まだ追加できない・消せない理由 */
+function lockText(lock: LeftRow['lock']) {
   switch (lock) {
     case 'account-stopped': return t('dataLocation.row.accountStopped');
     case 'login-expired': return t('dataLocation.row.loginExpired');
     case 'plan-ended': return t('dataLocation.row.planOver');
     case 'offline': return t('dataLocation.row.offline');
-    case null: return data.kind === 'pc' || data.kind === 'server' ? t('dataLocation.row.online') : null;
+    case null: return null;
   }
 }
+/** つながるほかの PC には「オンライン」と出す */
+const statusOf = ({ data, lock }: LeftRow) => lockText(lock) ?? (data.kind === 'pc' || data.kind === 'server' ? t('dataLocation.row.online') : null);
 
 function LeftDataRow({ row, account, location }: { row: LeftRow; account: Account; location: DataLocation }) {
   const { data, plan, action } = row, { actions } = location, name = nameInText(data);
@@ -92,10 +94,10 @@ function LeftDataRow({ row, account, location }: { row: LeftRow; account: Accoun
 
 function PreviousRow({ previous, account, location }: { previous: NonNullable<SettingsView['previous']>; account: Account; location: DataLocation }) {
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const { data, plan, canRestore } = previous, label = t('dataLocation.row.previousMenu');
+  const { data, plan, canRestore, lock } = previous, label = t('dataLocation.row.previousMenu');
   const items: MenuItem[] = [
     ...(canRestore ? [{ label: t('dataLocation.action.switchBack'), icon: undoIcon, onClick: () => location.show({ type: 'choose', choice: choiceOf(data.kind), go: true }) }] : []),
-    { label: t('dataLocation.action.delete'), icon: trashIcon, danger: true, onClick: () => location.show({ type: 'delete-previous' }) },
+    { label: t('dataLocation.action.delete'), icon: trashIcon, danger: true, disabled: lock !== null, note: lockText(lock) ?? undefined, onClick: () => location.show({ type: 'delete-previous' }) },
   ];
   return <div className="hs-sub">
     <div className="hs-sub-head"><h4>{t('dataLocation.row.previous')}</h4></div>

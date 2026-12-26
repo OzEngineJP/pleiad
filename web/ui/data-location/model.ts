@@ -396,12 +396,19 @@ export interface SettingsView {
   left: LeftRow[];
   /** 未移行のデータの見出しの［まとめる］。出ている間、行の［追加する］は出さない */
   merge: boolean;
-  previous: { data: PreviousData; plan: PlanNote; canRestore: boolean } | null;
+  /** lock は、消せない理由。契約が終わった後の Plus は読むだけ */
+  previous: { data: PreviousData; plan: PlanNote; canRestore: boolean; lock: LeftRow['lock'] } | null;
 }
 
 function planNote({ plan, endsAt }: Account, kind: PlaceKind): PlanNote {
   if (kind !== 'plus') return null;
   return plan === 'grace' ? 'grace' : plan !== 'active' ? null : endsAt ? 'ends' : 'active';
+}
+
+function previousLock({ login, plan }: Account, kind: PlaceKind): LeftRow['lock'] {
+  if (kind !== 'plus') return null;
+  if (login !== 'in') return login === 'stopped' ? 'account-stopped' : 'login-expired';
+  return plan === 'active' ? null : 'plan-ended';
 }
 
 function leftAction({ account, split }: DataLocationState, data: LeftData): Pick<LeftRow, 'lock' | 'action'> {
@@ -422,7 +429,7 @@ export function settingsFor(state: DataLocationState): SettingsView {
     plan: planNote(account, current.kind), down, reconnect: down && current.kind === 'server',
     left, merge: state.split !== null && left.length > 0,
     previous: previous && {
-      data: previous, plan: previousPlan,
+      data: previous, plan: previousPlan, lock: previousLock(account, previous.kind),
       canRestore: previous.whole && (previous.kind !== 'plus' || previousPlan === 'active' || previousPlan === 'ends'),
     },
   };

@@ -15,7 +15,7 @@ import { toBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { additions, hashOf, putClosed, readAll } from '../../core/place/copy.mjs';
 import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
 import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
-import { createLedger } from '../../core/place/ledger.mjs';
+import { createLedger, OUTSIDE } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
@@ -60,6 +60,7 @@ async function held(place) {
   return Object.fromEntries([...items.values()].filter(({ kind }) => kind !== CLOSED).map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
 }
 const hashes = items => Object.fromEntries(items.map(({ kind, id, data }) => [`${kind}/${id}`, hashOf(data)]).sort());
+const ledgerIn = host => JSON.parse(fs.readFileSync(path.join(host.dir, 'data-place.json'), 'utf8'));
 const closedIn = async place => [...(await readAll(sideOf(place), [CLOSED])).items.values()][0]?.data ?? null;
 
 const BLANK = toBase64(snapshotOf(createPageDocument()));
@@ -99,10 +100,10 @@ function outside(dir) {
  * 1 台のホスト。fault は外へ出る呼び出し 1 回ごとに聞かれ、'before'・'after'（済んだが返事を失う）で落とす。
  * dieAt 番目で落ちると、以後の全部が失敗する（プロセスが落ちたのと同じ）
  */
-async function openHost({ dir, id = 'h', world, account = null, server = null, first = {}, fault = null }) {
+async function openHost({ dir, id = 'h', world, account = null, server = null, first = {}, fault = null, chats = [], down = [] }) {
   fs.mkdirSync(dir, { recursive: true });
   createLedger(dir, first);
-  const state = { account, server, down: new Set(), calls: 0, fault, moved: [], errors: [], beforeWrite: null };
+  const state = { account, server, chats, usesServer: null, down: new Set(down), calls: 0, fault, moved: [], errors: [], beforeWrite: null };
   const guard = (hold, port) => Object.fromEntries(Object.entries(port).map(([op, fn]) => [op, typeof fn !== 'function' || op === 'watch' || op === 'close' ? fn : async (...args) => {
     if (state.down.has(hold)) throw new TypeError('fetch failed');
     const where = state.fault?.(++state.calls, `${hold} ${op}`);
@@ -127,9 +128,9 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   const data = createDataPlace({
     dataDir: dir, hostId: () => id, places: seen, openStore, now: () => state.time ?? T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
-    countRows: async (_, owns) => ({ sessions: 0, cloud: 0, otherHosts: 0,
+    countRows: async (_, owns) => ({ sessions: state.chats.filter(owns).length, cloud: 0, otherHosts: 0,
       ...(state.thread && owns(state.thread) && { sessions: 1, roots: new Map([['pc-room', 1]]) }) }),
-    plus: () => state.account, server: () => state.server, teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
+    plus: () => state.account, server: () => (state.down.has(`server:${state.server?.id}`) ? null : state.server), usesServer: async server => server === (state.usesServer ?? state.server?.id), teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
     onMoved: async moved => { const where = state.fault?.(++state.calls, 'onMoved'); if (where) throw new Error('落ちた'); state.moved.push(moved); },
     dropPages: async hold => { world.pages(pageKey(hold)).pages.clear(); }, onChange() {}, onError: error => state.errors.push(error),
   });
@@ -175,8 +176,9 @@ export default async function run(t) {
     await checkCrashes(t, { filled, hostIn, world, space });
     await checkBlips(t, { filled });
     await checkAdd(t, { filled, world });
-    await checkPeople(t, { filled, hostIn, world });
+    await checkPeople(t, { filled, hostIn, world, space });
     await checkTwoHosts(t, { filled, hostIn, world });
+    await checkFollowedChats(t, { filled, hostIn, world, space });
     await checkOnboarding(t, { filled, hostIn, world });
     await checkServer(t, { filled, world });
     await checkFailures(t, { filled });
@@ -208,6 +210,23 @@ async function checkWhole(t, { filled }) {
 
   const again = await host.move(TO_PLUS);
   t.ok('控えがある所へもう一度移すと、控えは置き換わり、二重にならない', again.move.status === 'done' && same(await held(plus), now) && same([...host.pages('plus:a').values()], ['議事録']) && await closedIn(plus) === null);
+
+  // 契約が終わった後の Plus は読むだけ。印は書けるが、中身は断られる
+  const returned = await host.move({ kind: 'move', from: 'current', to: 'this-pc' }), copy = await held(plus), mark = await closedIn(plus);
+  const refused = async () => {
+    const code = await host.data.deletePrevious().then(() => 'deleted', error => error.code), { previous } = await host.data.status();
+    return `${code} ${previous?.kind} ${previous?.contents.bots} ${same(await held(plus), copy) && same(await closedIn(plus), mark) && host.pages('plus:a').size === 1} ${ledgerIn(host).leftovers.length}`;
+  };
+  host.state.beforeWrite = (hold, items) => { if (hold === 'plus:a' && !items.every(({ kind }) => kind === CLOSED)) throw new ItemError('FORBIDDEN'); };
+  const race = await refused();
+  host.state.account = { uid: 'a', plan: 'grace' };
+  await host.data.refresh();
+  const grace = await refused();
+  await host.data.catchUp();
+  t.ok('読むだけの Plus の控えは削除を断り、印も中身も控えの行も元のまま', returned.previous?.kind === 'plus' && race === 'FORBIDDEN plus 1 true 0' && grace === race && (await host.data.status()).previous?.kind === 'plus', `${race} / ${grace}`);
+  host.state.beforeWrite = null;
+  await host.login('a');
+  await host.move(TO_PLUS);
 
   const kept = host.data.at, cleared = await host.data.deletePrevious();
   t.ok('以前の保存先を削除すると、今の保存先だけが残る', cleared.previous === null && host.data.at === kept && same(await held(plus), now) && !Object.keys(await held(host.main)).length && !host.pages(PC).size && host.place(back.current.id) === undefined);
@@ -330,7 +349,68 @@ async function checkAdd(t, { filled, world }) {
 
 const QUIET = state => state.move === null && !state.left.length && state.previous === null && state.ask === null && Object.values(state.current.contents).every(count => count === 0);
 
-async function checkPeople(t, { filled, hostIn, world }) {
+async function checkPeople(t, { filled, hostIn, world, space }) {
+  // Pleiad の外で始めた会話
+  const outside = async (host) => { const { current, left } = await host.data.status(); return `${host.data.ownsChats(OUTSIDE)} ${current.contents.sessions} ${left.length}`; };
+  {
+    const all = world(), host = await hostIn({ world: all, server: { id: 's', name: 'home' }, chats: [OUTSIDE] });
+    const start = await outside(host);
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    t.ok('誰もログインしたことが無ければ、外の会話はいつも出る', start === 'true 1 0' && await outside(host) === 'true 1 0', `${start} / ${await outside(host)}`);
+    await host.login('a');
+    const mine = [await outside(host)];
+    await host.move(TO_PLUS);
+    mine.push(await outside(host));
+    await host.login('a', 'unknown');
+    mine.push(await outside(host));
+    await host.login('a', 'ended');
+    mine.push(await outside(host));
+    t.ok('この PC の持ち主には、どの保存先でも、期限切れ・契約の終わりでも出る', mine.every(now => now === 'true 1 0'), mine.join(' / '));
+    await host.login(null);
+    await host.data.startHere();
+    t.ok('ログアウトして、この PC で始めた時も出る', await outside(host) === 'true 1 0', await outside(host));
+    await host.login('b');
+    t.ok('別の人には、件数にも出さない', await outside(host) === 'false 0 0', await outside(host));
+    const id = host.dir;
+    await host.close();
+    const again = await hostIn({ world: all, dir: id, account: { uid: 'b', plan: 'active' }, chats: [OUTSIDE] });
+    await again.data.refresh();
+    t.ok('起動し直しても、別の人には出さない', await outside(again) === 'false 0 0', await outside(again));
+    await again.login('a');
+    t.ok('この PC の持ち主が戻ると、また出る', await outside(again) === 'true 1 0', await outside(again));
+  }
+  {
+    // 何も無い PC で、契約のある人が最初にログインすると、聞かずに Plus が開く
+    const host = await hostIn({ world: world() });
+    await host.login('a');
+    host.state.chats = [OUTSIDE];
+    t.ok('最初の保存先が Plus でも、外の会話が同じ一覧に出る', host.data.at === 'plus:a' && await outside(host) === 'true 1 0', await outside(host));
+    await host.login(null);
+    await host.login('b');
+    t.ok('そのあとの別の人には出さない', host.data.at === 'plus:b' && await outside(host) === 'false 0 0', await outside(host));
+  }
+  {
+    // この PC の持ち主。外の会話と、印の無い画面の記録は、いつも同じ人に出す
+    const answers = async (user, over) => {
+      const dir = space(), all = world();
+      createLedger(dir, { user });
+      const file = path.join(dir, 'data-place.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const people = Object.fromEntries((over.people ?? [user ?? '']).map(uid => [uid, { ...saved.people[user ?? ''], at: uid === user ? over.at ?? PC : PC }]));
+      fs.writeFileSync(file, JSON.stringify({ ...saved, ...over.ledger, people, holds: { ...saved.holds, ...over.holds } }));
+      const host = await hostIn({ world: all, dir, account: user && { uid: user, plan: 'active' } });
+      return `${host.data.ownsChats(OUTSIDE)} ${host.data.screenOwner === ''}`;
+    };
+    const plusB = { at: 'plus:b', holds: { [PC]: { owner: 'a' }, 'plus:b': { owner: 'b' } } };
+    const none = [await answers(null, {}), await answers('a', {}), await answers('a', { at: 'plus:a', holds: { [PC]: { owner: null }, 'plus:a': { owner: 'a' } } })];
+    t.ok('持ち主の記録が無い台帳でも、誰もログインしていない PC と、最初からログイン中の人には出る', none.every(now => now === 'true true'), none.join(' / '));
+    const old = await answers('b', plusB);
+    t.ok('持ち主の記録が無くても、最初の組が別の人の物なら出さない', old === 'false false', old);
+    const orders = [];
+    for (const people of [['a', 'b'], ['b', 'a']]) {
+      orders.push(await answers('b', { ...plusB, people, ledger: { firstOwner: 'a' } }), await answers('b', { ...plusB, people, ledger: { firstOwner: 'b' } }));
+    }
+    t.ok('台帳の人の並び順に左右されず、記録した持ち主に従う', orders.join() === 'false false,true true,false false,true true', orders.join());
+  }
   const names = host => ['channel', 'bot', 'memory', 'heading'].flatMap(kind => host.places.of(null).list(kind));
   {
     const host = await filled();
@@ -493,6 +573,149 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     const other = await two.data.status();
     t.ok('1 台が自分の PC に戻すと、ほかの PC は空の自分の保存先になり、前の一覧を出し続けない', home.current.kind === 'this-pc' && other.current.kind === 'this-pc' && QUIET(other) && await closedIn(two.place(two.data.at)) === null && (await closedIn(all.store('plus:a'))).to === `${one.data.at}@h1`, why(two, other));
   }
+}
+
+// ── ほかの PC が移した時の、この PC のチャット ────────────────────────────────────
+
+async function checkFollowedChats(t, { filled, hostIn, world, space }) {
+  const S = { id: 's', name: 'home' };
+  /** 2 台とも Plus を使っている。two のチャットは、最初の版の物と Plus で作った物 */
+  const pair = async ({ dir = space() } = {}) => {
+    const all = world(), one = await filled({ world: all, id: 'h1' });
+    await one.move(TO_PLUS);
+    const two = await hostIn({ world: all, dir, id: 'h2', account: A, first: { user: 'a' } });
+    await two.data.refresh();
+    two.state.chats = [PC, 'plus:a'];
+    return { all, one, two };
+  };
+  const sees = async host => (await host.data.status()).current.contents.sessions;
+  const connect = async (host) => { host.state.server = S; host.state.down.clear(); host.link(); await host.data.refresh(); };
+  const toServer = async (one) => { await connect(one); return one.move({ kind: 'move', from: 'current', to: 'server' }); };
+  const toPc = one => one.move({ kind: 'move', from: 'current', to: 'this-pc' });
+  {
+    const { one, two } = await pair();
+    await toPc(one);
+    await two.data.catchUp();
+    const now = await two.data.status(), at = two.data.at;
+    t.ok('ほかの PC が自分の PC に戻しても、この PC で作ったチャットは残って見える', now.current.kind === 'this-pc' && now.current.contents.sessions === 2 && now.current.contents.channels === 0, why(two, now));
+    two.state.chats = [...two.state.chats, at];
+    await connect(two);
+    const asked = await two.data.status();
+    t.ok('その後この PC で作ったチャットがあれば、動かさずに聞く', two.data.at === at && asked.ask === 'server' && asked.current.contents.sessions === 3, why(two, asked));
+    await two.move({ kind: 'add', from: 'current', to: 'server' });
+    t.ok('追加すると、3 つとも付いていく', two.data.at === 'server:s' && await sees(two) === 3);
+  }
+  {
+    const { one, two } = await pair();
+    await toServer(one);
+    await two.data.catchUp();
+    t.ok('この PC が使っていないサーバーへ移った時も、チャットは残って見える', (await two.data.status()).current.kind === 'this-pc' && await sees(two) === 2);
+    await connect(two);
+    t.ok('そのサーバーにつなぐと、聞かずに開き、チャットも付いていく', two.data.at === 'server:s' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+  {
+    // 自分の移行を済ませた PC（サーバーのことも、もう聞かない）。行き先の方に寄せた一時チャットは、開く前に付け替える
+    const all = world(), one = await filled({ world: all, id: 'h1' });
+    await one.move(TO_PLUS);
+    const two = await hostIn({ world: all, id: 'h2', account: A, first: { user: 'a' } });
+    await put(two.main, [item('bot', 'x')]);
+    await two.data.refresh();
+    await two.move({ kind: 'add', from: 'current', to: 'plus' });
+    two.state.chats = ['plus:a'];
+    await put(all.store('server:s'), [item('channel', 'server-home', { home: true, name: 'home' })]);
+    await toServer(one);
+    two.state.moved = [];
+    await two.data.catchUp();
+    t.ok('まだ開けなくても、寄せた先のチャンネルにスレッドを付け替える', two.data.at.startsWith('pc:') && two.state.moved.some(({ channels }) => channels['pc-home'] === 'server-home'), JSON.stringify(two.state.moved));
+    await connect(two);
+    t.ok('前に別の移行を済ませた PC でも、つなぐとサーバーを開き、チャットも付いていく', two.data.at === 'server:s' && await sees(two) === 1, why(two, await two.data.status()));
+
+    // サーバーから 1 台の PC へ、そこから次のサーバーへ
+    await toPc(one);
+    await two.data.catchUp();
+    await two.data.refresh();
+    t.ok('中身の移ったサーバーは、つながっていても開き直さない', two.data.at.startsWith('pc:') && (await two.data.status()).ask === null, why(two, await two.data.status()));
+    const next = { id: 'next', name: 'office' };
+    for (const host of [one, two]) { host.state.server = next; host.link(); }
+    await one.data.refresh();
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.data.refresh();
+    t.ok('次のサーバーにつなぐと、それを開く', two.data.at === 'server:next' && await sees(two) === 1, why(two, await two.data.status()));
+  }
+  {
+    // ログアウト中のサーバーから、Plus へ
+    const all = world(), one = await filled({ world: all, id: 'h1', account: null, first: {}, server: S });
+    await one.data.refresh();
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    const two = await hostIn({ world: all, id: 'h2', server: S });
+    await two.data.refresh();
+    two.state.chats = [PC, 'server:s'];
+    await one.login('a');
+    await one.move(TO_PLUS);
+    await two.data.catchUp();
+    t.ok('ログインしていない PC では、移り先の Plus を開けないので、この PC に残る', (await two.data.status()).current.kind === 'this-pc' && await sees(two) === 2);
+    await two.login('a');
+    t.ok('ログインすると Plus が開き、チャットも付いていく', two.data.at === 'plus:a' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+
+  // 行き先は分かっていて、まだ用意ができていない
+  for (const [what, before] of [
+    ['起動の途中（ログインを読む前）', () => {}],
+    ['ログインの期限切れ', async (host) => { host.state.account = { uid: 'a', plan: 'unknown' }; await host.data.refresh(); }],
+  ]) {
+    const all = world(), dir = space(), one = await hostIn({ world: all, id: 'h1', account: { uid: 'a', plan: 'none' }, server: S, first: { user: 'a' } }), two = await hostIn({ world: all, dir, id: 'h2', account: A, server: S, first: { user: 'a' } });
+    await put(two.main, [item('bot', 'x')]);
+    await two.data.refresh();
+    await two.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.close();
+    await one.data.refresh();
+    await one.login('a');
+    await one.move(TO_PLUS);
+    const back = await hostIn({ world: all, dir, id: 'h2', server: S, chats: ['server:s'], down: ['plus:a'] });
+    await back.data.catchUp();
+    await before(back);
+    await back.data.catchUp();
+    const waiting = await back.data.status(), saved = JSON.parse(fs.readFileSync(path.join(dir, 'data-place.json'), 'utf8'));
+    t.ok(`${what}: 移り先を開けるようになるまで、替えずに待つ`, back.data.at === 'server:s' && waiting.current.contents.sessions === 1 && !Object.keys(saved.holds).some(hold => hold.startsWith('pc:')), why(back, waiting));
+    back.state.account = A;
+    back.state.down.clear();
+    back.link();
+    await back.data.refresh();
+    t.ok(`${what}: 開けるようになると付いていき、チャットも見える`, back.data.at === 'plus:a' && await sees(back) === 1, why(back, await back.data.status()));
+  }
+  {
+    const { one, two } = await pair();
+    two.state.usesServer = 's';
+    await toServer(one);
+    await two.data.catchUp();
+    t.ok('使っているサーバーにつながらない間は、替えずに待つ', two.data.at === 'plus:a' && await sees(two) === 2);
+    await connect(two);
+    t.ok('サーバーにつながると付いていき、チャットも見える', two.data.at === 'server:s' && await sees(two) === 2, why(two, await two.data.status()));
+  }
+
+  // 付いていく途中で落ちる
+  const lost = [];
+  let cases = 0;
+  for (const to of [toPc, toServer]) for (const where of ['before', 'after']) for (let at = 1; ; at++) {
+    const dir = space(), { all, one, two } = await pair({ dir });
+    await to(one);
+    let dead = false;
+    two.state.calls = 0;
+    two.state.fault = (call) => { if (dead) return 'before'; if (call !== at) return null; dead = true; return where; };
+    if (to === toServer) await connect(two); else await two.data.catchUp();
+    const { chats } = two.state;
+    await two.close();
+    if (!dead) break;
+    cases++;
+    const back = await hostIn({ world: all, dir, id: 'h2', account: A, server: to === toServer ? S : null, chats });
+    if (await sees(back) !== 2) lost.push(`${to.name} ${where} ${at} 起動`);
+    await back.data.catchUp();
+    await back.data.refresh();
+    if (await sees(back) !== 2 || await closedIn(back.place(back.data.at)) !== null) lost.push(`${to.name} ${where} ${at} 片付け`);
+    await back.close();
+    await one.close();
+  }
+  t.ok('付いていく途中のどこで落ちても、この PC のチャットはいつも今の保存先にある', cases > 4 && !lost.length, `${cases} か所 ${lost.join(' / ')}`);
 }
 
 // ── 直後に聞く窓 ───────────────────────────────────────────────────
