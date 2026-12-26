@@ -14,12 +14,13 @@ import { createItemsClient } from '../../relay/items/client.mjs';
 import { createRemoteHost } from '../../core/remote/connector.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 import { createPagesClient } from '../../core/workspace-data/client.mjs';
-import { change, checkContract, checkPlace } from '../../relay/items/conformance.mjs';
+import { change, checkContract, checkPlace, checkTeamPlace } from '../../relay/items/conformance.mjs';
 import { parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createItemViews } from '../../core/ops/items.mjs';
 import { browserCommandTarget, resolveStatusWorkspace, CLAIMED_WORKSPACE_OPS } from '../../core/remote/browser-workspace.mjs';
+import { openTeamPlace } from '../lib/team-place.mjs';
 
 export const name = 'relay-items';
 export const title = '中継側の正本: 口の決まり・SQLite の置き場・HTTP の往復・端末のトークンと取り消し・再起動・保存先なし・画面の操作';
@@ -340,6 +341,7 @@ export default async function (t) {
     checkContract(t);
     const open = openSqlite(dir);
     await checkPlace(t, open);
+    await checkTeamPlace(t, async () => openTeamPlace(openItemStore({ file: path.join(dir, 'team.db') })));
 
     const { place, close } = await open({});
     const count = 20_000;
