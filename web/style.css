@@ -3131,6 +3131,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   /* 広がるとチップは 6px 下から浮かび、送信が出る */
   .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
+  .cbox[data-pill] > .crow > .send:disabled{opacity:calc(.35 * var(--pill-t))}   /* 薄さは .btn-primary:disabled と同じ */
   .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
   .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open{visibility:hidden}
   /* 次のメッセージの候補（web/composer/suggestion.mjs）は 1 行。収まらない分は本文の末尾を … で切り、Tab の印は切らずに末尾に残す。
