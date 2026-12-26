@@ -79,7 +79,7 @@ function Window({ step, title, sub, onClose, dismissOutside, children }: { step:
     const node = body.current;
     if (node && !node.contains(node.ownerDocument.activeElement)) node.focus();
   }, [step]);
-  return <Dialog label={title} className="wp-sharing wp-move-dialog dl-window" onClose={onClose} dismissOutside={dismissOutside}>
+  return <Dialog label={title} className={`wp-sharing wp-move-dialog dl-window${step === 'login' ? ' dl-login' : ''}`} onClose={onClose} dismissOutside={dismissOutside}>
     <div ref={body} className="dl-window-body" tabIndex={-1}>
       <header className="wp-sharing-head"><div><h2>{title}</h2>{sub && <p className="wp-sharing-sub">{sub}</p>}</div>{onClose && <DialogClose onClose={onClose} />}</header>
       {children}
