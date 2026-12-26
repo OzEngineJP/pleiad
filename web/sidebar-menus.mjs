@@ -8,7 +8,7 @@ import { externalPlace } from './row-origin.mjs';
 export function createSidebarMenus({
   side, writes, sidebarActions, sessions, statuses, currentId, showGitEntry, gitData, openGit,
   patch, paintSidebar, refresh, showMenu, sideNote, t, openConversation, commitTitle,
-  capsOf, labelOf, forkTail, showRowCompactionError, selectedMode, endpointOf, loadVocab,
+  capsOf, labelOf, forkTail, carryItems = () => [], showRowCompactionError, selectedMode, endpointOf, loadVocab,
   effortsLoader, rowConnItems, openChangeLog, formatDate,
 }) {
   const $ = id => document.getElementById(id);
@@ -102,6 +102,7 @@ export function createSidebarMenus({
       // 会話の設定を誰がいつ変えたか（AI が変えた状態・タイトルもここで辿れる。会話の中には行を出さない）
       ...(view ? [] : [{ label: t("changeLog.menu"), onClick: () => showChangeLog(s) }]),
       ...(view || capsOf(s.backend).fork === false ? [] : [{ label: t("session.menu.forkTail"), disabled: Boolean(s.deletedBot), onClick: () => forkTail(s.id) }]),
+      ...(view ? [] : carryItems(s)),
       ...groupItems(s),
       ...(view ? [] : [
       { sep: true },

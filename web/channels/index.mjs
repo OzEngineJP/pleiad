@@ -1,3 +1,4 @@
+import { carryItems } from './carry.mjs';
 import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { hostItems, storedOperation, unreachable } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
@@ -327,6 +328,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
   const api = {
+    carryItems(row) {
+      if (!row.thread) return carryItems(host, row);
+      if (!row.bot?.botId) return [];
+      const channel = host.items?.list('channel')?.find(c => c.id === row.thread.channelId);
+      return carryItems(host, { ...row, threadId: row.thread.threadId }, channel ?? { id: row.thread.channelId });
+    },
     botCall(at, bot) {
       const entry = botCallEntry(sidebar, host.conversationCalls, at, bot);
       // 組織のクラウドでは、今の画面で音声が使えるときだけ bot の通話ボタンを出す。
@@ -363,7 +370,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
         const revision = ++displayRevision;
         await host.workspaceHostsSettled?.();
-        if (revision !== displayRevision || signal.aborted || host.blockedHost?.(hostOrOwnOrNull(view.hostId))) return false;
+        if (revision !== displayRevision || signal.aborted) return false;
+        if (host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
+          if (view.threadId) notify(t('session.menu.carryUnshared'));
+          return false;
+        }
       }
       if (view.kind === 'channel' && view.id && isOtherHost(view.hostId)) {
         if (sidebar.hasChannel?.(null, view.id) === false) {

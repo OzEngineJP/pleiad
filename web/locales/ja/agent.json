@@ -1078,6 +1078,17 @@
         "beforeMessageId": "この発言（uuid）の手前まで写す。",
         "reasonKey": "画面の定型理由のキー。", "reasonParams": "定型理由に入れる値。", "backend": "会話のエージェント。"
       },
+      "carry": {
+        "summary": "別のホストでチャットかスレッドを新しく始める。画面だけ。",
+        "workspaceId": "ワークスペースの id（個人は null）。",
+        "requestId": "転送ごとの id。",
+        "sessionId": "元のチャットの id。",
+        "channelId": "同じチャンネルか DM の id。",
+        "threadId": "元のスレッドの id。",
+        "offset": "転送済みの文字数。",
+        "chunk": "引き継ぎの一部。",
+        "last": "最後の部分か。"
+      },
       "new": {
         "summary": "新しい会話（まだ送っていない下書き）を作る。作るだけで、発言を送るのは人。承認モード・接続先は選べない（引き継ぎ元か既定）。",
         "sourceSessionId": "設定の引き継ぎ元の会話の id（エージェント・モデル・思考の強さ・承認モードを継ぐ）。",

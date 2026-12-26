@@ -753,7 +753,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       return sessions.retarget(sessionId, { ...selection, bot });
     },
 
-    async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection, needsFolder = false }) {
+    async createSession({ botId, channel = null, threadId = null, kind, routineId, rootText = '', backend = null, cwd = null, selection, needsFolder = false, handoff }) {
       if (!sessions) throw new Error('bots: createSession needs the host');
       return withActivity(botId, () => {
         const bot = getBot(botId);
@@ -763,7 +763,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
         if (!bot.plain && !cwd && !channel?.cwd && !bot.folders.length && (needsFolder || (!bot.onMainHost && !unrestrictedMode(entry)))) {
           throw new BotError('BOT_NEEDS_FOLDER', agentT(host.currentLocale?.() ?? 'ja', 'guide.bot.needsFolder', { bot: bot.name }), { id: bot.id });
         }
-        return sessions.create({ bot, channel, threadId, kind, routineId, rootText, backend, cwd, selection });
+        return sessions.create({ bot, channel, threadId, kind, routineId, rootText, backend, cwd, selection, handoff });
       });
     },
 

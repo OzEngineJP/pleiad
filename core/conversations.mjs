@@ -454,9 +454,9 @@ export async function conversationForCreation(requestId) {
   return null;
 }
 
-export async function createConversation(backend, info) {
+export async function createConversation(backend, info, messages = []) {
   const id = crypto.randomUUID();
-  (await all())[id] = { backend: backend.id, nativeId: null, base: 0, messages: [], segments: [], info, _dirty: true };
+  (await all())[id] = { backend: backend.id, nativeId: null, base: messages.length, messages, segments: [], info, _dirty: true };
   try { await save(); } catch (e) { delete records[id]; throw e; }
   return id;
 }

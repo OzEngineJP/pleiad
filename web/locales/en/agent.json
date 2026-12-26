@@ -1079,6 +1079,17 @@
         "beforeMessageId": "Copy up to before this message (uuid).",
         "reasonKey": "A predefined reason key from the UI.", "reasonParams": "Values for the predefined reason.", "backend": "Conversation agent."
       },
+      "carry": {
+        "summary": "Start a new chat or thread on another host. UI only.",
+        "workspaceId": "Workspace ID, null for personal.",
+        "requestId": "Transfer ID.",
+        "sessionId": "Source chat ID.",
+        "channelId": "Channel or DM ID.",
+        "threadId": "Source thread ID.",
+        "offset": "Characters transferred.",
+        "chunk": "Part of the history.",
+        "last": "Final part."
+      },
       "new": {
         "summary": "Create a new conversation (an unsent draft). It only creates it; a person sends the first message. The approval mode and the connection cannot be chosen (inherited or default).",
         "sourceSessionId": "Id of the conversation to inherit settings from (agent, model, effort, approval mode).",

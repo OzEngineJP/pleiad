@@ -282,9 +282,13 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
       if (typeof op === 'function') op = op(entry.posts);
       await fs.mkdir(dir, { recursive: true });
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
-      await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');
-      const post = foldOp(entry.posts, op);
-      if (post?.author?.kind === 'bot') entry.lastBot = null;
+      const batch = Array.isArray(op) ? op : [op];
+      await fs.appendFile(file, prefix + batch.map(row => JSON.stringify(row) + '\n').join(''), 'utf8');
+      let post;
+      for (const row of batch) {
+        post = foldOp(entry.posts, row);
+        if (post?.author?.kind === 'bot') entry.lastBot = null;
+      }
       return post ? structuredClone(post) : null;
     }),
     // 候補と bot の投稿が同じ間は、直前の問い合わせの答えだけを再利用する。

@@ -176,7 +176,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
   }
 
   return {
-    async create({ bot, channel = null, threadId = null, kind, routineId, rootText = '', cwd: cwdHint = null, backend: backendHint = null, selection }) {
+    async create({ bot, channel = null, threadId = null, kind, routineId, rootText = '', cwd: cwdHint = null, backend: backendHint = null, selection, handoff }) {
       const target = selection?.target;
       const { backend, mode, cwd, model, effort, endpoint } = target
         ? { ...target, cwd: cwdHint ?? pickCwd(bot, channel, target.backend.modes()[target.mode]) }
@@ -184,11 +184,11 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       const workspaceId = await botOwnedWorkspaceId(bot, () => channel?.workspaceId);
       const info = { title: sessionTitle(bot, channel, rootText), cwd, createdAt: now(), lastModified: now(),
         ...(workspaceId ? { workspaceId } : {}) };
-      const sessionId = await host.createConversation(backend, info);
+      const sessionId = await host.createConversation(backend, info, handoff?.messages);
       const sidecar = {
         botId: bot.id, kind, channelId: channel?.id ?? null, threadId: threadId ?? null,
         ...(routineId ? { routineId } : {}), ...(selection?.candidate ? { routingCandidate: selection.candidate } : {}),
-        memRev: 0, snapshotDue: true, delivered: [], postCursor: null, workNotesVersion: WORK_NOTES_VERSION,
+        memRev: 0, snapshotDue: true, delivered: [], postCursor: handoff?.postCursor ?? null, workNotesVersion: WORK_NOTES_VERSION,
       };
       try {
         const { store } = host;

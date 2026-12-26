@@ -5,7 +5,7 @@ import { isOtherHost, isOwnHost } from '../host-ref.mjs';
 import { channelHosts, threadHosts, workspaceScope } from '../workspace-hosts.mjs';
 
 /** 選べるホスト。一覧の行が止まっていると知っている PC は、接続の一覧がまだ古くても選べない（止まっているクラウドは送る時に起こす） */
-function withStopped(host, hosts) {
+export function withStopped(host, hosts) {
   const rows = host.otherRows?.();
   const status = t('composer.place.status.offline');
   return hosts.map((row) => (row.available !== false && rows?.offline(row.id) && !host.hostConnections?.hostConnection(row.id)?.cloud
@@ -15,8 +15,19 @@ function withStopped(host, hosts) {
 /** 止まっていて送れない理由。止まっているクラウドは送る時に起こすので null */
 const blockedBy = (row) => (row.available !== false ? null : row.state === 'offline' ? t('ui:chat.sys.hostOffline', { host: row.name }) : row.status);
 
+export function unshared(host, hostId) {
+  const scope = workspaceScope(host.workspace?.());
+  if (!scope?.id || !scope.hosts) return null;
+  const id = hostId || host.ownHostId?.();
+  if (!id || (id === host.ownHostId?.() && scope.localAccepts)) return null;
+  const shared = scope.hosts.find(h => h.id === id)?.workspaces?.some(w => w.shared && w.tenantId?.toLowerCase() === scope.id.toLowerCase());
+  return shared ? null : t('session.menu.carryUnshared');
+}
+
 /** そのホストのスレッドへ送れない理由（自分のホスト・一覧に無いホストは null） */
 export function hostBlocked(host, hostId) {
+  const removed = unshared(host, hostId);
+  if (removed) return removed;
   const row = isOtherHost(hostId) ? withStopped(host, channelHosts(host, 'place')).find((h) => h.id === hostId) : null;
   return row ? blockedBy(row) : null;
 }

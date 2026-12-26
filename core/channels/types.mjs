@@ -72,6 +72,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   callEnd?: import('../call/contract.mjs').Notice['_output'], // チャンネルの開始投稿に付ける終了情報
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
  *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先）
+ *   carriedBy?: string,                                // 別のホストから写した人の uid（組織の根だけ。受け側で付ける）
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。
  *   copyOf?: string,                                     // 分けたスレッドへ写した投稿の、元の投稿の id
  *   clientId?: string,                                   // 入力欄が送るたびに作る id（人の投稿だけ）。同じ id の投稿はもう一度作らない（送り直し・予定の送信）

@@ -53,6 +53,7 @@ export function wireLists() {
     createSaveOperation, openChangeLog,
     get applySessionListDelta() { return app.applySessionListDelta; }, get refresh() { return app.refresh; },
     get openConversation() { return app.openConversation; }, get commitTitle() { return app.commitTitle; },
+    carryItems: row => app.channelsUi?.carryItems(row) ?? [],
     get forkTail() { return app.forkTail; }, get selectedMode() { return app.selectedMode; },
     get rowConnItems() { return app.rowConnItems; },
   }));

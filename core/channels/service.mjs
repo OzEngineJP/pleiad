@@ -1217,6 +1217,24 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       return saved;
     },
 
+    async threadHistory(channelId, threadId) {
+      const th = await threadStore.get(channelId, threadId);
+      const posts = (await store.snapshot(channelId)).filter(p => (p.id === threadId || p.threadId === threadId) && !p.deletedAt && !p.notice);
+      if (posts[0]?.id !== threadId || posts[0].threadId || !Object.keys(th?.sessions ?? {}).length) throw invalid('missing thread');
+      const messages = posts.map(p => ({
+        role: p.author.kind === 'bot' ? 'assistant' : 'user', text: p.text ?? '', at: p.at, postId: p.id,
+        ...(p.author.uid ? { uid: p.author.uid } : {}), ...(p.taint ? { taint: p.taint } : {}),
+        ...(p.author.kind === 'bot' ? { botId: p.author.botId } : {}),
+      }));
+      return { title: th.title ?? '', botIds: Object.keys(th.sessions), messages };
+    },
+
+    // まとめて追記し、全件が読めるようになってから根を知らせる。写した @ で bot を起こさない。
+    async publishHistory(channelId, posts) {
+      await store.append(channelId, posts.map(post => ({ op: 'post', post })));
+      emit({ type: 'channelPost', channelId, op: 'add', post: posts[0], ...await lastOf(channelId, posts.at(-1)) });
+    },
+
     /**
      * スレッドを、ある投稿（atPostId）のところで分ける（channels.branchThread）。根から atPostId までの投稿を新しい id で黙って写す
      * （hooks.posted を呼ばない＝写した @ で bot を起こさない）。author・at・text・添付・提示・mentions・ターンは残し、ターンの会話は sessions で付け替える。
@@ -1245,6 +1263,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
           ...(p.turn ? { turn: { ...clone(p.turn), ...(sessions[p.turn.sessionId] ? { sessionId: sessions[p.turn.sessionId] } : {}) } } : {}),
           ...(p.taint ? { taint: p.taint } : {}), ...(p.routine ? { routine: clone(p.routine) } : {}), ...(p.to ? { to: p.to } : {}),
           ...(p.answerTo && idMap.has(p.answerTo) ? { answerTo: idMap.get(p.answerTo) } : {}),
+          ...(!root && p.carriedBy ? { carriedBy: p.carriedBy } : {}),
           ...(root ? {} : { branchOf: { channelId, threadId, postId: atPostId } }),
         };
         const saved = await store.append(channelId, { op: 'post', post: copy });
