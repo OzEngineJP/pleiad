@@ -421,7 +421,8 @@ export function createThreadComposer(createRoot: MountRoot, {
   const serverPending = new Map<string, { text: string; editing: Loose | null; at: number; timer: ReturnType<typeof setTimeout> | null }>();
   const serverWrites = new Map<string, Promise<unknown>>();
   // ホストを区別するのは端末だけ。画面の切り替え後も元のホストに元のキーで読み書きする。
-  function serverDraft(owner: string, op: 'drafts.save' | 'drafts.load', data: Loose = {}) {
+  // 宛先の無い画面（自分のホストが無く、PC も全部止まっている）では呼ぶ時点で投げるので、async で約束の失敗にする（書きかけは端末に残る）
+  async function serverDraft(owner: string, op: 'drafts.save' | 'drafts.load', data: Loose = {}) {
     const place = parsePlaceKey(owner);
     const args = { key: place?.id ?? owner, ...data };
     return host.invokeOn ? host.invokeOn(place?.hostId ?? null, op, args) : host.invoke(op, args);
