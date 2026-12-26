@@ -81,7 +81,7 @@ try {
   await shot('2-picked');
 
   // 話しかけると、選んだモデルで走る
-  const channel = await call('channels.create', { name: 'pick', members: [bot.id] });
+  const channel = await call('channels.create', { name: 'pick', members: [bot.id], cwd });
   const root = await call('channels.post', { channelId: channel.id, text: '@Manager echo:hello' });
   const [session] = await until(async () => {
     const list = (await client.cmd('listSessions')).filter(row => row.bot?.threadId === root.id);

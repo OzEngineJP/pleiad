@@ -262,7 +262,7 @@ test('会話、チャンネル、スレッド、bot の同じ操作には同じ�
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
-  const channel = await invoke('channels.create', { name: 'icons', members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'icons', cwd: rig.work, members: [bot.id] });
   const post = await invoke('channels.post', { channelId: channel.id, text: 'echo:題', to: bot.id });
   const go = path => page.evaluate(path => { location.hash = '#pleiad/channels/' + path; }, path);
   const checkOverlay = async (history, composer) => {

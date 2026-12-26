@@ -105,7 +105,7 @@ try {
 
   // --- bot のスレッド ---
   const bot = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });
-  const channel = await invoke('channels.create', { name: 'viz-keep', purpose: '可視化の確認', members: [bot.id] });
+  const channel = await invoke('channels.create', { name: 'viz-keep', purpose: '可視化の確認', cwd: rig.work, members: [bot.id] });
   const m0 = rig.client.mark();
   const post = await invoke('channels.post', { channelId: channel.id, text: `@Owl steps:${JSON.stringify(first)}` });
   await rig.client.waitFor((e) => e.type === 'turnEnd', { from: m0, ms: 30_000 });

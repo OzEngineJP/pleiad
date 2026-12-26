@@ -74,7 +74,7 @@ try {
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const { sessionId } = await rig.client.runTurn({ backend: 'fake', cwd: rig.work, prompt: 'echo:コードの確認' });
   await runScript(rig, sessionId, writeScript(rig.work, 'code', { steps: [{ text: CHAT_BODY }] }));
-  const channel = await invoke('channels.create', { name: 'code-label' });
+  const channel = await invoke('channels.create', { name: 'code-label', cwd: rig.work });
   const post = await invoke('channels.post', { channelId: channel.id, text: 'コードの話', new: true });
   await invoke('channels.post', { channelId: channel.id, threadId: post.id, text: BODY });
 

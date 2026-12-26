@@ -565,8 +565,18 @@ export default async function (t) {
       const future = await call(agent('s_chat'), 'channels.markRead', { channelId: made.id, at: 9_000_000_000_000_000 });
       t.ok('markRead: at に未来の時刻を入れても、既読の位置は今で頭打ち（AI・CLI も呼べる write なので）', future.ok && future.result.readAt <= Date.now() && future.result.readAt > 0, JSON.stringify(future.result));
 
-      t.ok('チャンネルは作業場所を持たない（cwd は知らない引数）', (await call(HUMAN, 'channels.update', { channelId: made.id, cwd: path.join(tmp, 'work') })).code === 'INVALID'
-        && (await call(HUMAN, 'channels.create', { name: 'with-cwd', cwd: path.join(tmp, 'work') })).code === 'INVALID');
+      // S-4: AI が作業場所（cwd）を決める・変えるのは承認
+      const cwdMark = asked.length;
+      const cwdAsk = await call(agent('s_chat'), 'channels.update', { channelId: made.id, cwd: path.join(tmp, 'work') });
+      t.ok('S-4: AI が channels.update で cwd を変えるのは承認（before・after の行・loosens）。許可前は変わらない', cwdAsk.pending === true && asked.length === cwdMark + 1 && asked.at(-1).change.rows[0].path === 'cwd'
+        && asked.at(-1).change.rows[0].after === path.join(tmp, 'work') && asked.at(-1).change.loosens === true && (await reviewChannels.get({ channelId: made.id })).cwd === null);
+      await asked.at(-1).proceed();
+      t.ok('S-4: 許可されたら変わる。同じ値・外す（null）・cwd 以外の変更は承認なし', (await reviewChannels.get({ channelId: made.id })).cwd === path.join(tmp, 'work')
+        && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, cwd: path.join(tmp, 'work') })).ok === true && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, purpose: '目的だけ' })).ok === true && asked.length === cwdMark + 1
+        && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, cwd: null })).ok === true && asked.length === cwdMark + 1);
+      t.ok('S-4: 人は cwd を承認なしで変えられる。AI が cwd つきで作るのも承認、cwd なしの作成は承認なし', (await call(HUMAN, 'channels.update', { channelId: made.id, cwd: path.join(tmp, 'work') })).ok === true
+        && (await call(agent('s_chat'), 'channels.create', { name: 'with-cwd', cwd: path.join(tmp, 'work') })).pending === true
+        && (await call(agent('s_chat'), 'channels.create', { name: 'without-cwd' })).ok === true);
 
       // ここでの決まり（memo）は人も AI も同じく承認なしで書ける。bot のターンへは書いた者に依らず同じに包んで渡る
       const memoMark = asked.length;

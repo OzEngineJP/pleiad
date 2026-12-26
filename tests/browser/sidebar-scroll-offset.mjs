@@ -15,7 +15,7 @@ try {
   await invoke('settings.set', { key: 'botEnabled', value: true });
   for (let i = 0; i < 40; i++) {
     await makeRoot(rig, 'echo:chat ' + i);
-    await invoke('channels.create', { name: 'channel ' + i });
+    await invoke('channels.create', { name: 'channel ' + i, cwd: rig.work });
   }
   await openPage(rig);
   const groups = page.locator('#groups');

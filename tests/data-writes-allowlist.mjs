@@ -452,7 +452,7 @@ export const DATA_WRITES = [
     { name: 'channels/inbox.json', limit: '送り終えた（sent）・結果不明（unknown）は新しい KEEP_DONE=100 件だけ。pending・delivering は配り終えると sent になる一時のもの', reason: 'bot へ届ける前の出来事の保存（保存できなければ受け付けない）。件数は一時の数と 100 に収まる' },
   ] },
   { file: 'core/channels/store.mjs', sites: 2, targets: [
-    { name: 'channels/host.json', limit: 'オーナーの既読・最後の投稿の時刻（チャンネルの数）と、片付け中のチャンネルの id', reason: 'このホストに残す印の台帳。定義は正本の置き場（place.db）にある。チャンネルの数に比例し、チャンネルを消すと消える' },
+    { name: 'channels/host.json', limit: 'オーナーの既読・最後の投稿の時刻・作業フォルダー（チャンネルの数）と、片付け中のチャンネルの id', reason: 'このホストに残す印の台帳。定義は正本の置き場（place.db）にある。チャンネルの数に比例し、チャンネルを消すと消える' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
   ] },
   { file: 'core/place/kinds/channel.mjs', sites: 1, targets: [

@@ -3,12 +3,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { adoptHome, readOld } from '../../core/place/kinds/channel.mjs';
+import { adoptHome, readOld, upgradeOld } from '../../core/place/kinds/channel.mjs';
 import { parseWrite } from '../../relay/items/contract.mjs';
 import { memoryPlaces, memoryStore, putChannel } from '../lib/places.mjs';
 
 export const name = 'place-channels';
-export const title = 'チャンネルの定義の正本: 前の形から移す・2 つのホストで改名と削除が伝わる・一時チャットは 1 つ';
+export const title = 'チャンネルの定義の正本: 前の形から移す・2 つのホストで改名と削除が伝わる・作業フォルダーはホストごと・一時チャットは 1 つ';
 
 const HUMAN = { kind: 'human' };
 const TEAM = 'w_team';
@@ -56,6 +56,31 @@ export default async function (t) {
     t.ok('readOld: 組織の分は、オーナーが分からなければ投げる', await readOld(old, { workspaceId: TEAM }).then(() => false, () => true));
     t.ok('readOld: チャンネルの無い置き場は空', (await readOld(path.join(tmp, 'none'), {})).length === 0);
 
+    // 前の版のフォルダーが残っている置き場から、移した後に開く
+    const moved = path.join(tmp, 'moved');
+    await fs.mkdir(path.join(moved, 'channels'), { recursive: true });
+    await fs.writeFile(path.join(moved, 'channels', 'index.json'), JSON.stringify({ version: 1, channels: [
+      { ...base, id: 'c_0000000fixed0', kind: 'channel', name: 'fixed', cwd: '/work/fixed', threadFolders: [{ id: 'f1', name: 'あとで', threadIds: [] }] },
+      { ...base, id: 'c_00000000free0', kind: 'channel', name: 'free', cwd: null },
+    ], reads: {} }));
+    await upgradeOld(moved);
+    const movedPlaces = memoryPlaces();
+    const writes = await readOld(moved, {});
+    await movedPlaces.of(null).write(() => writes);
+    const cwds = async () => {
+      const service = createChannelService({ dir: path.join(moved, 'channels'), places: movedPlaces, listBots: async () => [] });
+      try {
+        await service.start();
+        const seen = (await service.list()).map((c) => c.cwd);
+        await service.post({ channelId: 'c_00000000free0', text: 'host.json を書かせる' }, HUMAN);
+        return JSON.stringify(seen);
+      } finally { await service.close(); }
+    };
+    const firstOpen = await cwds();
+    const secondOpen = await cwds();
+    t.ok('移した後も、前の形の作業フォルダーがそのまま残る（開き直しても）', firstOpen === JSON.stringify(['/work/fixed', null]) && secondOpen === firstOpen, firstOpen + secondOpen);
+    t.ok('作業フォルダーのパスは、正本へ書かない', !JSON.stringify(movedPlaces.all('channel')).includes('/work/fixed'));
+
     // ================================================================ 2 つのホスト
     const store = memoryStore();
     const host = async (label, places = memoryPlaces(store)) => {
@@ -77,6 +102,23 @@ export default async function (t) {
     await b.service.organizeThreads({ channelId: made.id, action: 'createStatus', name: 'レビュー' });
     t.ok('状態の組も同じ物を見る', await until(async () => (await a.service.get({ channelId: made.id })).threadStatuses[0]?.name === 'レビュー'));
 
+    // 作業フォルダーは、ホストごとの設定
+    const cwdOf = async (h) => (await h.service.get({ channelId: made.id })).cwd;
+    const savedCwd = async (h, id) => JSON.parse(await fs.readFile(path.join(h.dir, 'channels', 'host.json'), 'utf8')).cwd[id];
+    b.events.length = 0;
+    const changed = await a.service.update({ channelId: made.id, cwd: '/work/a' }, HUMAN);
+    t.ok('片方で作業フォルダーを決めても、もう片方の値と画面は変わらない', changed.cwd === '/work/a' && await cwdOf(a) === '/work/a' && await cwdOf(b) === null
+      && a.events.at(-1).channel?.cwd === '/work/a' && !b.events.length);
+    await b.service.update({ channelId: made.id, cwd: '/work/b', purpose: 'b から' }, HUMAN);
+    await until(async () => (await a.service.get({ channelId: made.id })).purpose === 'b から');
+    t.ok('2 台で別々の作業フォルダーを持てる', await cwdOf(a) === '/work/a' && await cwdOf(b) === '/work/b' && (await a.service.list()).find((c) => c.id === made.id).cwd === '/work/a');
+    t.ok('どちらのパスも、正本には無い', !JSON.stringify(a.places.all('channel')).includes('/work/'));
+    const refusedUpdate = await a.service.update({ channelId: made.id, cwd: '/work/c', name: '' }, HUMAN).then(() => false, () => true);
+    t.ok('断られた変更では、作業フォルダーも変わらない', refusedUpdate && await cwdOf(a) === '/work/a');
+    const brief = await a.service.create({ name: 'brief', cwd: '/work/brief' }, HUMAN);
+    await a.service.update({ channelId: brief.id, cwd: null }, HUMAN);
+    t.ok('作る時に決められ、null で外せる', brief.cwd === '/work/brief' && (await a.service.get({ channelId: brief.id })).cwd === null && await savedCwd(a, brief.id) === undefined);
+
     // 同じ時に別の欄を直しても、どちらも残る
     await Promise.all([a.service.update({ channelId: made.id, purpose: 'A の目的' }, HUMAN), b.service.update({ channelId: made.id, memo: 'B の決まり' }, HUMAN)]);
     t.ok('2 つのホストが同時に別の欄を直しても、どちらも残る', await until(async () => {
@@ -91,16 +133,18 @@ export default async function (t) {
     await a.service.archive({ channelId: made.id, on: true }, HUMAN);
     await a.service.deleteChannel({ channelId: made.id }, HUMAN);
     t.ok('片方で消すと、もう片方の一覧からも消え、投稿の記録も片付く', await until(async () => await nameOnB() === undefined && !await exists(log)));
+    t.ok('消したホストでも、もう片方でも、作業フォルダーの値が消える', await until(async () => await savedCwd(a, made.id) === undefined && await savedCwd(b, made.id) === undefined));
 
     const shared = await a.service.create({ name: 'team', workspaceId: TEAM }, { kind: 'human', uid: 'u_owner' });
     b.places.of(TEAM);
     await until(async () => (await b.service.list()).some((c) => c.id === shared.id));
+    await b.service.update({ channelId: shared.id, cwd: '/work/team' }, HUMAN);
     await b.service.post({ channelId: shared.id, text: '組織の投稿' }, { kind: 'human', uid: 'u_owner' });
     await a.service.archive({ channelId: shared.id, on: true }, HUMAN);
     await a.service.deleteChannel({ channelId: shared.id }, HUMAN);
     await until(async () => !(await b.service.list()).some((c) => c.id === shared.id));
     await b.service.close();
-    t.ok('組織のチャンネルが一覧から消えても、手元の投稿の記録は残す（見える人から外れただけのことがある）', await exists(path.join(b.dir, 'channels', `${shared.id}.jsonl`)));
+    t.ok('組織のチャンネルが一覧から消えても、手元の投稿の記録は残す（見える人から外れただけのことがある）。作業フォルダーの値は消す', await exists(path.join(b.dir, 'channels', `${shared.id}.jsonl`)) && await savedCwd(b, shared.id) === undefined);
     Object.assign(b, await host('b', b.places));
 
     const [homeA, homeB] = await Promise.all([a.service.ensureHome(), b.service.ensureHome()]);

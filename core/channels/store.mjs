@@ -1,7 +1,7 @@
-// チャンネル・DM の定義と、このホストに残す既読・投稿（S1）。
+// チャンネル・DM の定義と、このホストに残す既読・作業フォルダー・投稿（S1）。
 // 定義とスレッドの状態の組の正本は中継側にあり（relay/items/contract.mjs の `channel`）、ここは写し（core/place/index.mjs）から読む。
-//   <data>/channels/host.json         { version: 1, reads: { [channelId]: { readAt, mentionAt } }, lastPostAt: { [channelId]: ms }, gone: channelId[] }
-//                                     … オーナーの既読・最後の投稿の時刻・ほかで消されて、まだ片付けていないチャンネル
+//   <data>/channels/host.json         { version: 1, reads: { [channelId]: { readAt, mentionAt } }, lastPostAt: { [channelId]: ms }, cwd: { [channelId]: path }, gone: channelId[] }
+//                                     … オーナーの既読・最後の投稿の時刻・このホストでの作業フォルダー（フルパスなので、正本へは書かない）・ほかで消されて、まだ片付けていないチャンネル
 //   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react・gather）。読むときに畳んで投稿の並びにする
 // host.json は writeAtomic で全体を置き換える（1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
 // ルーティンが毎日書くチャンネルでも、1 投稿の保存が 1 行の追記で済む。
@@ -13,9 +13,10 @@
 //   createChannelStore({ dir, places }) → ChannelStore
 //     channels(): Promise<Channel[]>・channel(id): Promise<Channel|null>
 //     put(workspaceId, make): Promise<Channel>               … make(そのワークスペースの Channel[]) が返した物を書く。受け取った物をそのまま返せば書かない。
-//                                                               ほかのホストと食い違えば、読み直して make をもう一度呼ぶ
+//                                                               ほかのホストと食い違えば、読み直して make をもう一度呼ぶ。cwd は書かない（setCwd）
 //     remove(id): Promise<void>                              … 定義と、そこへ投稿するルーティンを 1 回で消す
-//     forget(id): Promise<void>                              … このホストの既読・投稿の記録を消す
+//     setCwd(id, cwd): Promise<void>                         … このホストでの作業フォルダー。null で消す
+//     forget(id): Promise<void>                              … このホストの既読・作業フォルダー・投稿の記録を消す
 //     gone(): Promise<string[]>・markGone(id): Promise<void> … ほかで消されて、片付けの済んでいない id（forget で外れる）
 //     readState(channelId): Promise<{ readAt, mentionAt }>・allReadStates(): Promise<{ [channelId]: {...} }>
 //     setReadState(channelId, { readAt, mentionAt }): Promise<{ readAt, mentionAt }>   … 進める向きにだけ動く
@@ -133,13 +134,13 @@ export function foldLines(text) {
 /** スレッドの状態の組（web/channels/thread-statuses.mjs）を持つか。一時チャットと人どうしの DM のスレッドは持たない */
 export const usesStatusSet = (channel) => Boolean(channel) && channel.kind !== 'direct' && !channel.home;
 
-/** 正本の 1 件を、ホストが扱う形（types.mjs の Channel）にする。最後の投稿の時刻は、このホストの物 */
-function channelOf({ workspaceId, id, data }, lastPostAt) {
+/** 正本の 1 件を、ホストが扱う形（types.mjs の Channel）にする。最後の投稿の時刻と作業フォルダーは、このホストの物 */
+function channelOf({ workspaceId, id, data }, { lastPostAt, cwd }) {
   const { statuses, ...rest } = structuredClone(data);
-  return { id, ...rest, ...(workspaceId ? { workspaceId } : {}), ...(usesStatusSet(data) ? { threadStatuses: statuses ?? [] } : {}), lastPostAt: lastPostAt ?? data.createdAt };
+  return { id, ...rest, ...(workspaceId ? { workspaceId } : {}), ...(usesStatusSet(data) ? { threadStatuses: statuses ?? [] } : {}), cwd: cwd[id] ?? null, lastPostAt: lastPostAt[id] ?? data.createdAt };
 }
 /** channelOf の逆。知らない欄は残す */
-function dataOf({ id: _id, workspaceId: _workspaceId, lastPostAt: _lastPostAt, threadStatuses, ...data }) {
+function dataOf({ id: _id, workspaceId: _workspaceId, lastPostAt: _lastPostAt, cwd: _cwd, threadStatuses, ...data }) {
   return { ...data, statuses: threadStatuses ?? null };
 }
 
@@ -179,9 +180,11 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
     if (!data) {
       // 初めて開く時だけ、定義と一緒だった頃の index.json から取る（index.json は変えない）
       const old = await readChannelFile(dir, 'index.json', readText);
-      data = { reads: old?.reads, lastPostAt: Object.fromEntries((old?.channels ?? []).map((c) => [c.id, c.lastPostAt])) };
+      const channels = old?.channels ?? [];
+      data = { reads: old?.reads, lastPostAt: Object.fromEntries(channels.map((c) => [c.id, c.lastPostAt])), cwd: Object.fromEntries(channels.filter((c) => c.cwd).map((c) => [c.id, c.cwd])) };
     }
-    return (host = { version: 1, reads: isObject(data.reads) ? data.reads : {}, lastPostAt: isObject(data.lastPostAt) ? data.lastPostAt : {}, gone: Array.isArray(data.gone) ? data.gone : [] });
+    return (host = { version: 1, reads: isObject(data.reads) ? data.reads : {}, lastPostAt: isObject(data.lastPostAt) ? data.lastPostAt : {},
+      cwd: isObject(data.cwd) ? data.cwd : {}, gone: Array.isArray(data.gone) ? data.gone : [] });
   }
   /** host.json の読み → 変更 → 保存。fn は写しを受け取って書き換える */
   const mutateHost = (fn) => serial('host', async () => {
@@ -221,14 +224,14 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
   }
 
   return {
-    channels: () => serial('host', async () => { const { lastPostAt } = await loadHost(); return places.all('channel').map((item) => channelOf(item, lastPostAt[item.id])); }),
-    channel: (id) => serial('host', async () => { const { lastPostAt } = await loadHost(); const item = find(id); return item ? channelOf(item, lastPostAt[id]) : null; }),
+    channels: () => serial('host', async () => { const mine = await loadHost(); return places.all('channel').map((item) => channelOf(item, mine)); }),
+    channel: (id) => serial('host', async () => { const mine = await loadHost(); const item = find(id); return item ? channelOf(item, mine) : null; }),
     // 出来事の配信が、相手を選ぶのに同期で読む
     directPeople: (id) => { const data = find(id)?.data; return data?.kind === 'direct' ? data.people : undefined; },
     async put(workspaceId, make) {
       refuseWrite();
-      const { lastPostAt } = await serial('host', loadHost);
-      const read = (item) => channelOf({ workspaceId, ...item }, lastPostAt[item.id]);
+      const mine = await serial('host', loadHost);
+      const read = (item) => channelOf({ workspaceId, ...item }, mine);
       let next;
       await places.of(workspaceId).write((mirror) => {
         const here = mirror.list('channel').map(read);
@@ -245,12 +248,13 @@ export function createChannelStore({ dir, places, readOnly = false, readFile = n
         ? [mirror.change('channel', id, null), ...mirror.list('routine').filter((routine) => routine.data.channelId === id).map((routine) => mirror.change('routine', routine.id, null))]
         : []));
     },
+    setCwd: (id, cwd) => mutateHost((next) => { if (cwd && find(id)) next.cwd[id] = cwd; else delete next.cwd[id]; }),
     /** 投稿の記録を先に消し、失敗したときは片付けをやり直せるようにする */
     forget: (id) => serial(`log:${id}`, async () => {
       refuseWrite();
       await fs.rm(logFile(id), { force: true });
       folded.delete(id);
-      await mutateHost((next) => { delete next.reads[id]; delete next.lastPostAt[id]; next.gone = next.gone.filter((x) => x !== id); });
+      await mutateHost((next) => { delete next.reads[id]; delete next.lastPostAt[id]; delete next.cwd[id]; next.gone = next.gone.filter((x) => x !== id); });
     }),
     gone: () => serial('host', async () => [...(await loadHost()).gone]),
     markGone: (id) => mutateHost((next) => { next.gone = [...new Set([...next.gone, id])]; }),

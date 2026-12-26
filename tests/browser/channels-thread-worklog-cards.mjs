@@ -79,7 +79,7 @@ async function delegateFinish() {
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
     const plainBot = await invoke('bots.create', { name: 'Mole', backend: 'fake' });
-    const channel = await invoke('channels.create', { name: 'Finish', members: [bot.id, plainBot.id] });
+    const channel = await invoke('channels.create', { name: 'Finish', cwd: rig.work, members: [bot.id, plainBot.id] });
     const root = await invoke('channels.post', { channelId: channel.id, text: '根の投稿' });
     const delegateArgs = { backend: 'fake', kind: 'mechanical', title: '委譲 A', task: 'echo:child done' };
     await invoke('channels.post', { channelId: channel.id, threadId: root.id,

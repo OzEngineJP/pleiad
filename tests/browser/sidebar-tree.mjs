@@ -172,7 +172,7 @@ try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const bot = await invoke('bots.create', { name: 'TestBot', backend: 'fake' });
-  for (const name of ['Z', 'A', 'C', 'B']) await invoke('channels.create', { name, members: [bot.id] });
+  for (const name of ['Z', 'A', 'C', 'B']) await invoke('channels.create', { name, cwd: rig.work, members: [bot.id] });
   await openPage(rig);
   await run(rig.page);
   console.log('PASS sidebar-tree');

@@ -1481,7 +1481,7 @@
     {
       "id": "channels.create",
       "risk": "write",
-      "riskOf": false,
+      "riskOf": true,
       "scope": "global",
       "modeGate": true,
       "hostScreenOnly": false,
@@ -1499,7 +1499,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "08fe73e2d6a6"
+      "input": "d63f6603a488"
     },
     {
       "id": "channels.delete",
@@ -1996,7 +1996,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "e48031658b13"
+      "input": "4e4cac605f9f"
     },
     {
       "id": "channels.wake",
