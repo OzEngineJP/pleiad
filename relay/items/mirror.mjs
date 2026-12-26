@@ -316,6 +316,11 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
       const { rev, data } = see(kind, id);
       return data ? { id, rev, data } : undefined;
     },
+    /**
+     * 今のつなぎ先で、確かに消された物か。見つからないだけ（読めていない・つなぎ先を替えた・見える人から外れた）なら false。
+     * 手元に残した物を消してよいかは、get が無いことではなく、これで決める
+     */
+    isRemoved: (kind, id) => copy.gone.has(keyOf({ kind, id })) && !see(kind, id).data,
     /** write へ渡す 1 件。data が null なら消す */
     change: (kind, id, data) => ({ kind, id, base: see(kind, id).rev, data }),
 
