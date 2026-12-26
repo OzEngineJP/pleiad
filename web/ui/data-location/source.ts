@@ -1,5 +1,6 @@
 import { readPlaceStatus } from './status.mjs';
 import { relayHost } from '../../remote-parts.mjs';
+import { personalPlan } from '../../plus-profile.mjs';
 import { createDataLocation } from './location';
 import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
@@ -36,17 +37,17 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
   const account = status?.account;
   const billing = account?.billing;
   const access = account?.personalAccess;
-  const grace = access?.mode === 'read_only';
-  const ended = access?.mode === 'blocked' && access.reason !== 'never_used';
+  const plan = personalPlan(account);
+  const grace = plan === 'grace', ended = plan === 'ended';
   const expired = status?.error?.code === 'relogin';
   return {
     login: status?.loginKnown === false ? 'unknown' : expired ? 'expired' : status?.signedIn ? (account?.status === 'disabled' ? 'stopped' : 'in')
       : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
-    plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
+    plan,
     paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
     endsAt: grace || ended ? access?.endedAt ?? billing?.endsAt ?? null : billing?.state === 'canceling' ? billing.endsAt ?? null : null,
-    readableUntil: grace ? access.readOnlyUntil ?? null : null, team,
+    readableUntil: grace ? access?.readOnlyUntil ?? null : null, team,
   };
 }
 

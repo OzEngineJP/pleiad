@@ -129,17 +129,6 @@ function parseListPart(request) {
   return { part, channelId: id('channelId'), after: id('after') };
 }
 
-function readJsonOptional(rootDir, file, cap = READ_INDEX_CAP) {
-  const buf = readBufferOptionalSync(rootDir, file, cap);
-  if (buf === null) return null;
-  try {
-    const parsed = JSON.parse(buf.toString('utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 止まったホストのデータ置き場に対する読み取り専用リーダーを作る。
  * close() でコピーした DB の接続を閉じ、scratchDir の一時フォルダーを片付ける。
