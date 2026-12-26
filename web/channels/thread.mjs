@@ -242,7 +242,7 @@ export function createThread(host) {
       unlimitedFolders: places.isUnlimited(bot),
       place: {
         hosts,
-        mainHostId: localId,
+        mainHostId: hosts[0]?.id ?? localId,
         localHostId: localId,
         singleLocal,
         childHostIds: child.childHostIds,
@@ -254,7 +254,12 @@ export function createThread(host) {
     };
   }
 
-  const placeHosts = () => channelHosts(host, 'place');
+  /** 入力欄のホストの一覧。このスレッドが動くホスト（メイン）を先頭にする。個人の一覧は手元が先頭なので並べ直す */
+  function placeHosts() {
+    const rows = channelHosts(host, 'place');
+    const main = S.hostId;
+    return main ? [...rows].sort((a, b) => Number(b.id === main) - Number(a.id === main)) : rows;
+  }
   /** ホストが止まった・戻った: 送れるかを描き直す */
   function paintHeld() {
     const held = hostBlocked(host, S.hostId);
@@ -263,15 +268,16 @@ export function createThread(host) {
     composer.refresh();
   }
 
-  /** スレッドの入力欄のメインのホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
+  /** この画面のホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
   function placeHostJudgement(hosts) {
-    const localId = hosts[0]?.id ?? ownHostIdOrNull();
+    const ownHostId = host.ownHostId?.() ?? ownHostIdOrNull() ?? '';
+    const localId = ownHostId || (hosts[0]?.id ?? null);
     return {
       localId,
       singleLocal: singleLocalHost({
         local: { id: localId, cloud: Boolean(host.plusHost) },
         remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(), workspace: host.workspace?.() ?? null,
-        ownHostId: host.ownHostId?.() ?? ownHostIdOrNull() ?? '',
+        ownHostId,
       }),
     };
   }

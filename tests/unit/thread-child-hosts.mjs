@@ -159,6 +159,17 @@ export default async function (t) {
     }, { thread: { placeChoice: { owl: { cwd: 'D:/work/notes' } } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', remoteHosts: () => ({}), plusHosts: () => [], workspace: () => null } });
   }
 
+  // ほかのホストのスレッドの返信欄は、この画面のホストではなく、そのスレッドのホストを出す
+  const FAR = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
+  await withChannel(async ({ composers }) => {
+    const { options, view } = composers[1];
+    const state = options.placeState();
+    view.refresh();
+    const chip = view.el.querySelector('#thCwdChip');
+    t.ok('ほかのホストのスレッドは、返信欄のメインと札がそのホストになる', state?.hostName === 'Far' && state.place.mainHostId === FAR
+      && chip?.textContent.includes('Far') && !chip.textContent.includes('この PC'), JSON.stringify({ state: state?.place, chip: chip?.textContent }));
+  }, { thread: { sessions: { owl: null } }, services: { ownHostId: () => 'hostownzzzzzzzzzzzzl56od73', viewHostId: () => FAR, remoteHosts: () => ({ [FAR]: { name: 'Far' } }), plusHosts: () => [], workspace: () => null } });
+
   // 一覧が届いていない・取得に失敗した間は今の表示のまま。running の知らせ（hostsChanged）は判定が変わった時だけ描き直す
   let plus = null;
   await withChannel(async ({ composers, pane }) => {
