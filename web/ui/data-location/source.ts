@@ -5,7 +5,7 @@ import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'> & {
+export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' | 'move' | 'current' | 'left' | 'previous'> & {
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
@@ -60,7 +60,7 @@ function serverOf(status: Inputs['remote']['status']): ServerLink | null {
 function emptyPlus(): PlaceState {
   const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
     activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
-  return { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+  return { current, left: [], previous: null, split: null, ask: null, restore: null, move: null };
 }
 
 /** place.status はこの人の分だけを返す。閉じた控えは previous 専用で、left に混ぜない。 */

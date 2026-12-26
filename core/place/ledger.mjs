@@ -17,7 +17,6 @@ const VERSION = 1;
  * @property {string[]} answered     もう聞かないこと（'plus'・'server'・'restore:<保存先>'）
  * @property {'plus'|'server'|'check'|null} split  データが分かれている時の、まとめる先。'check' は、前の版から上げた後、まだ調べていない
  * @property {{ hold: string, whole: boolean }|null} previous
- * @property {string[]} dismissed
  * @property {Record<string, object>} seen  つながらない間に出す、最後に読めた件数
  */
 /**
@@ -39,7 +38,7 @@ const VERSION = 1;
  * @property {Record<string, string>} channels            まだ付け替えていないチャンネル（元 → 今）
  */
 
-export const person = () => ({ at: null, asking: null, answered: [], split: null, previous: null, dismissed: [], seen: {} });
+export const person = () => ({ at: null, asking: null, answered: [], split: null, previous: null, seen: {} });
 
 export const team = owner => ({ owner, wrote: [], left: [], channels: {} });
 

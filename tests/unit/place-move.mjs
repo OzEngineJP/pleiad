@@ -470,8 +470,6 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
     await put(all.store('plus:a'), dataset('cloud'));
     const later = await host.data.decline();
     t.ok('2 台目の PC は、［あとで］でも Plus が開き、この PC の分は未移行のデータに残る', later.current.kind === 'plus' && later.ask === null && same(later.left.map(({ id }) => id), [PC]));
-    await host.data.dismiss('left');
-    t.ok('× で消した知らせを覚える', same((await host.data.status()).dismissed, ['left']));
   }
   {
     const all = world(), host = await hostIn({ world: all, account: A, first: { user: 'a', split: 'plus' } });
