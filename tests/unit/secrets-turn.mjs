@@ -109,6 +109,7 @@ export default async function (t) {
     load = () => late.promise;
     const started = reader.read(main);
     await Promise.resolve();
+    gen++;
     load = () => result('NEWER');
     await reader.read(main);
     late.resolve(result('EARLIER'));
@@ -129,4 +130,59 @@ export default async function (t) {
   t.ok('失敗時に一覧を取り消さず、回復時に重ねて知らせない', kept.used.secrets === heading && !kept.changes.length &&
     !freezeParts(kept.next, 'test', { secrets: heading }).changes.length);
   t.ok('本当に削除したときは伝える', freezeParts(kept.next, 'test', { secrets: null }).changes.length === 1);
+
+  const fresh = name => ({ vars: { [name]: 'cached-dummy' }, entries: [{ name }], unreadable: [] });
+  let cacheGen = 0, cacheReads = 0, loadNow = () => { cacheReads++; return fresh('FIRST'); };
+  const cachedReader = createSecretsReader({ secrets: { envFor: () => loadNow() }, generation: () => cacheGen, waitMs: 100 });
+  await cachedReader.read(cwd);
+  t.ok('初回は読んで覚える', cacheReads === 1);
+  const refreshing = Promise.withResolvers();
+  loadNow = () => { cacheReads++; return refreshing.promise; };
+  const quick = cachedReader.read(cwd);
+  let quickSettled = false;
+  quick.then(() => { quickSettled = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('全部そろった覚えがあれば、読み直しを待たずに前の値を返す', quickSettled && cacheReads === 2 && (await quick).vars.FIRST === 'cached-dummy');
+  refreshing.resolve(fresh('SECOND'));
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('裏の読み直しで覚えを新しくする', (await cachedReader.read(cwd)).vars.SECOND === 'cached-dummy');
+
+  cacheGen++;
+  const changed = Promise.withResolvers();
+  loadNow = () => changed.promise;
+  const reread = cachedReader.read(cwd);
+  let rereadSettled = false;
+  reread.then(() => { rereadSettled = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('世代が進んだら覚えを返さず読み直す', !rereadSettled);
+  changed.resolve(fresh('CHANGED'));
+  t.ok('読み直した世代の値を返す', (await reread).vars.CHANGED === 'cached-dummy');
+
+  let sharedReads = 0;
+  const shared = Promise.withResolvers();
+  const sharedReader = createSecretsReader({
+    secrets: { envFor: () => { sharedReads++; return shared.promise; } },
+    generation: () => cacheGen,
+    waitMs: 100,
+  });
+  const firstShared = sharedReader.read(cwd);
+  const secondShared = sharedReader.read(cwd);
+  await Promise.resolve();
+  t.ok('同じ条件の同時の読みは 1 本にする', sharedReads === 1, `reads=${sharedReads}`);
+  shared.resolve(fresh('SHARED'));
+  await Promise.all([firstShared, secondShared]);
+
+  const lateRead = Promise.withResolvers();
+  let attempts = 0;
+  const limited = createSecretsReader({
+    secrets: { envFor: () => { attempts++; return lateRead.promise; } },
+    generation: () => cacheGen, waitMs: 10,
+  });
+  const timedOut = await limited.read(cwd);
+  const next = limited.read(cwd);
+  await Promise.resolve();
+  lateRead.resolve(fresh('LATE'));
+  t.ok('時間切れ後も未完了の読みを共有する', timedOut.failed === 'SECRETS_TIMEOUT' &&
+    Object.hasOwn((await next).vars, 'LATE') && attempts === 1);
 }

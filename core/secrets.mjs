@@ -255,17 +255,20 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       throw new SecretsError(l.brokenCode);
     }
   }
-  async function save(layer) {
+  async function save(layer, state) {
     const l = L[layer];
     await fs.mkdir(dataDir, { recursive: true });
-    await writeAtomic(l.file, JSON.stringify(l.state, null, 2) + '\n', { mode: 0o600 });
+    await writeAtomic(l.file, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
     l.missing = false;
   }
   const mutate = (layer, fn) => serial(async () => {
     const l = L[layer];
-    const before = structuredClone(l.state);
-    try { const out = await fn(l.state); await save(layer); return out; }
-    catch (e) { l.state = before; throw e; }
+    // 保存に失敗した変更を、並行する読み取りが覚えないようにする。
+    const next = structuredClone(l.state);
+    const out = await fn(next);
+    await save(layer, next);
+    l.state = next;
+    return out;
   });
   async function init() {
     for (const layer of LAYERS) {
@@ -324,9 +327,9 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
 
   const publicItem = (item, layer) => ({ ...structuredClone(item), layer });
 
-  async function secretValue(layer, item) {
+  async function secretValue(layer, item, get = key => values.get(key)) {
     if (item.kind === 'var') return item.value ?? '';
-    const stored = await values.get(valueKey(layer, item.id));
+    const stored = await get(valueKey(layer, item.id));
     return item.kind === 'login' ? stored?.password ?? null : stored?.value ?? null;
   }
 
@@ -520,15 +523,16 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      * AI に見せる一覧（値を持たない。変数の値は持つ）。両方の層と、環境変数かメモのある API キー。
      * only（id の集まり）を渡すと、その id の項目・API キーだけにする（共有ホストのワークスペースの登録。core/remote/shared-host-policy.mjs）
      */
-    async agentList({ only = null } = {}) {
+    async agentList({ only = null, loginsOnly = false } = {}) {
       await ensure();
       const ok = id => !only || only.has(id);
       // API キーの一覧は、使い道を選んだキーがあるときだけ引く（引くと暗号化の状態を確かめ、main が居ない間は待つため。ターンを始めるたびに呼ばれる）
-      const keyMap = Object.keys(L.host.state.keyUses).some(ok) ? await apiKeyMap() : new Map();
+      const keyMap = !loginsOnly && Object.keys(L.host.state.keyUses).some(ok) ? await apiKeyMap() : new Map();
       const shown = (i, layer) => ({ id: i.id, kind: i.kind, layer, label: i.label, ...(i.note ? { note: i.note } : {}),
         ...(i.kind === 'login' ? { username: i.username, sites: i.sites } : {}), ...(i.kind === 'var' ? { value: i.value } : {}),
         env: i.env, by: i.by, ...(i.lastUse ? { lastUse: { at: i.lastUse.at, site: i.lastUse.site } } : {}) });
-      const items = [...L.host.state.items.filter(i => ok(i.id)).map(i => shown(i, 'host')), ...L.account.state.items.filter(i => ok(i.id)).map(i => shown(i, 'account'))];
+      const items = ['host', 'account'].flatMap(layer => L[layer].state.items.filter(i => ok(i.id) && (!loginsOnly || i.kind === 'login')).map(i => shown(i, layer)));
+      if (loginsOnly) return { items };
       for (const [id, use] of Object.entries(L.host.state.keyUses)) {
         if (!ok(id)) continue;
         const k = keyMap.get(id);
@@ -732,7 +736,14 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
      */
     async envFor(cwd, { only = null } = {}) {
       await ensure();
-      const { places, unknown } = await placesOf(cwd);
+      // 場所の判定と並べて値のファイルを 1 回だけ読む。復号は範囲・優先順位が決まった項目だけ。
+      const needsValues = Object.values(L).some(l => l.state.items.some(i =>
+        i.env && i.kind !== 'var' && (!only || only.has(i.id))));
+      const [place, snapshot] = await Promise.allSettled([
+        placesOf(cwd), needsValues && values.snapshot ? values.snapshot() : undefined,
+      ]);
+      if (place.status === 'rejected') throw place.reason;
+      const { places, unknown } = place.value;
       // 本体のフォルダーが分からないとき、そこに合うかもしれない使い道（cwd に合わないフォルダーを持つもの）
       const hidden = [];
       const chosen = new Map();   // 大文字の名前 -> 候補
@@ -772,23 +783,29 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
         unreadable.push(name);
         if (code !== 'SECRET_UNDECRYPTABLE' && (code !== 'SECRET_LOCKED' || error?.pending === true)) errored.push(name);
       }
-      let keyListError;
-      let keyMap = new Map();
+      let readKey, keyListError;
       if ([...chosen.values()].some(c => !c.source.item)) {
-        try { keyMap = await apiKeyMap({ strict: true }); }
-        catch (e) { keyListError = e ?? new Error(); }
+        try {
+          const api = keys();
+          if (api?.envSnapshot) readKey = await api.envSnapshot();
+          else {
+            const map = await apiKeyMap({ strict: true });
+            readKey = async id => map.has(id) && { ...map.get(id), value: await api?.keyValue?.(id) };
+          }
+        } catch (e) { keyListError = e ?? new Error(); }
       }
       for (const { source, name } of chosen.values()) {
         try {
           if (source.item) {
-            const v = await secretValue(source.layer, source.item);
+            if (snapshot.status === 'rejected' && source.item.kind !== 'var') throw snapshot.reason;
+            const v = await secretValue(source.layer, source.item, snapshot.value);
             if (v == null || v === '' && source.item.kind !== 'var') { unreadable.push(name); continue; }
             vars[name] = v;
             entries.push({ name, kind: source.item.kind, layer: source.layer, label: source.item.label, ...(source.item.note ? { note: source.item.note } : {}), secret: source.item.kind !== 'var' });
           } else {
             if (keyListError) { readFailure(name, keyListError); continue; }
-            const k = keyMap.get(source.keyId);
-            const v = k ? await keys()?.keyValue?.(source.keyId) : null;
+            const k = await readKey(source.keyId);
+            const v = k?.value;
             if (!v) { unreadable.push(name); continue; }
             vars[name] = v;
             entries.push({ name, kind: 'apiKey', layer: 'host', label: k.label || k.provider, ...(source.note ? { note: source.note } : {}), secret: true });

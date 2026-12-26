@@ -53,7 +53,12 @@ export default async function (t) {
   let mode = { scope: 'workspace', autonomy: 'never' };
   let turnSignal = null;
   let notice;
-  const port = bridge.open({ origin, locale: 'ja', owner: async () => ({ sessionId: 's1', cwd: dir, mode, signal: turnSignal, notice, env: { PLEIAD_TEST_SHELL_PROBE: 'probe-value' } }) });
+  let secretReads = 0;
+  const owner = async ({ secrets: needsSecrets = true } = {}) => {
+    if (needsSecrets) secretReads++;
+    return { sessionId: 's1', cwd: dir, mode, signal: turnSignal, notice: needsSecrets ? notice : null, env: needsSecrets ? { PLEIAD_TEST_SHELL_PROBE: 'probe-value' } : {} };
+  };
+  const port = bridge.open({ origin, locale: 'ja', owner });
   // 短い run が裏の一覧に出ないことを見る専用の橋。出し始めるまでの時間を 60 秒にして、この PC の Git Bash の起動（300 ms を超えることがある）に左右されないようにする。
   // 上の橋の 300 ms は、「少し走った run が一覧に出る」側の試験を短く済ませるためのもの
   const changedLong = [];
@@ -251,6 +256,11 @@ export default async function (t) {
     // 終わったジョブ・知らないジョブは waitMs があっても今までどおり
     const finished = await timed(() => call('output', { jobId: soonId, waitMs: 60_000 }));
     t.ok('終わったジョブは、waitMs があってもすぐ返る（出力と終了コード）', finished.ms < 2000 && finished.value.text.includes('soon-2') && /終了コード 0/.test(finished.value.text), `${finished.ms}ms`);
+    const secretReadsBefore = secretReads;
+    await call('output', { jobId: soonId });
+    await call('stop', { jobId: soonId });
+    await call('list');
+    t.ok('output・stop・list では秘密情報を読まない', secretReads === secretReadsBefore, `reads=${secretReads - secretReadsBefore}`);
     const missingWait = await timed(() => call('output', { jobId: 'sh-missing', waitMs: 60_000 }));
     t.ok('知らないジョブは、waitMs があっても待たずに断る', missingWait.ms < 2000 && missingWait.value.isError && missingWait.value.text.includes('sh-missing'), `${missingWait.ms}ms ${missingWait.value.text}`);
     await bridge.stop('s1', chattyId);

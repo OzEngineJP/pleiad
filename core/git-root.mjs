@@ -87,7 +87,20 @@ export function slashPath(p) {
 // 上の canonicalRoot とは別の規則: あちらは Claude CLI の近似、こちらは本物の git の探し方に合わせる。
 // 見ないもの: GIT_DIR などの環境変数、safe.directory の所有者の確認、include 先の core.worktree。
 
-const REPO_IO = { readFile: fs.readFile, stat: fs.stat, realpath: fs.realpath };   // realpath は OS の実装（git と同じく大文字小文字を実物に直す）
+// 小さな管理ファイルはサイズ確認と読み取りを並べる。短い読みや長い設定でも末尾を落とさない。
+async function readGitFile(file) {
+  const handle = await fs.open(file, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(8192);
+    const [{ bytesRead }, stat] = await Promise.all([handle.read(buffer), handle.stat()]);
+    const first = buffer.subarray(0, bytesRead);
+    if (bytesRead === stat.size) return first.toString('utf8');
+    const rest = await handle.readFile();
+    return Buffer.concat([first, rest]).toString('utf8');
+  } finally { void handle.close().catch(() => {}); }
+}
+
+const REPO_IO = { readFile: readGitFile, stat: fs.stat, realpath: fs.realpath };   // realpath は OS の実装（git と同じく大文字小文字を実物に直す）
 const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
 
 /** 存在しないときだけ null。それ以外の失敗（EMFILE・EBUSY・EIO など一時的なもの）は投げる: 呼び出し側が「場所が分からない」と扱う */
@@ -132,17 +145,26 @@ async function gitDirectory(dir, P, io) {
   const file = P.join(dir, 'HEAD');
   const stat = await absent(io.stat(file));
   if (!stat?.isFile() || stat.size > 4096) return null;
-  const head = await io.readFile(file, 'utf8');
+  const [head, common] = await Promise.all([
+    io.readFile(file, 'utf8'), absent(io.readFile(P.join(dir, 'commondir'), 'utf8')),
+  ]);
   if (head === null || !/^(ref:\s*refs\/|[0-9a-f]{40})/.test(String(head))) return null;
-  const common = await absent(io.readFile(P.join(dir, 'commondir'), 'utf8'));
   const commonDir = common === null ? dir : P.resolve(dir, String(common).trim());
-  for (const name of ['objects', 'refs']) if (!(await absent(io.stat(P.join(commonDir, name))))?.isDirectory()) return null;
-  return { commonDir, linked: common !== null };
+  const [objects, refs, config] = await Promise.allSettled([
+    absent(io.stat(P.join(commonDir, 'objects'))), absent(io.stat(P.join(commonDir, 'refs'))),
+    absent(io.readFile(P.join(commonDir, 'config'), 'utf8')),
+  ]);
+  for (const check of [objects, refs]) {
+    if (check.status === 'rejected') throw check.reason;
+    if (!check.value?.isDirectory()) return null;
+  }
+  if (config.status === 'rejected') throw config.reason;
+  return { commonDir, linked: common !== null, config: config.value };
 }
 
 /** 見つけた git のフォルダーから、作業ツリーの場所を決める。bare は null。here は .git があった場所（git のフォルダーの中にいるときは null） */
 async function workTreeInfo(here, gitDir, found, P, io) {
-  const config = readConfig(await absent(io.readFile(P.join(found.commonDir, 'config'), 'utf8')), {});
+  const config = readConfig(found.config, {});
   if (config.worktreeConfig) readConfig(await absent(io.readFile(P.join(gitDir, 'config.worktree'), 'utf8')), config);
   // 追加の worktree は、本体の config の bare・worktree を受けない（extensions.worktreeConfig があるときは受ける）
   const own = !found.linked || config.worktreeConfig;
@@ -150,8 +172,8 @@ async function workTreeInfo(here, gitDir, found, P, io) {
   if (own && config.worktree) root = P.resolve(gitDir, config.worktree);
   else if (own && config.bare) return null;
   if (!root) return null;
-  const real = p => io.realpath(p);
-  return { root: slashPath(await real(root)), gitDir: slashPath(await real(gitDir)), commonDir: slashPath(await real(found.commonDir)), linked: found.linked };
+  const [actual, git, common] = await Promise.all([root, gitDir, found.commonDir].map(p => io.realpath(p)));
+  return { root: slashPath(actual), gitDir: slashPath(git), commonDir: slashPath(common), linked: found.linked };
 }
 
 /** cwd の { root, gitDir, commonDir, linked }（core/git-info.mjs の repoInfo と同じ形・同じ答え）。git 管理外・bare・cwd が無いは null */

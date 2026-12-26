@@ -187,7 +187,7 @@ export function defaultCipher({ mainPort = getMainPort() } = {}) {
  * 秘密の key-value ストア。値は JSON にしてから 1 件ずつ暗号化する。
  * 形式: { version: 1, entries: { <key>: { enc: 'safeStorage' | 'plain', data: string, at } } }
  */
-export function createSecretStore({ file, cipher = plainCipher }) {
+export function createSecretStore({ file, cipher = plainCipher, onWrite = () => {} }) {
   let queue = Promise.resolve();
   const lock = `${file}.lock`;
   async function readFile() {
@@ -202,6 +202,7 @@ export function createSecretStore({ file, cipher = plainCipher }) {
     }
   }
   async function writeFile(data) {
+    onWrite();   // 台帳の保存に失敗しても、置き換え前の値を再利用させない
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${crypto.randomUUID()}.tmp`;
     try {
@@ -269,6 +270,12 @@ export function createSecretStore({ file, cipher = plainCipher }) {
     async get(key) {
       await queue.catch(() => {});
       return open((await readFile()).entries[key]);
+    },
+    // 1 回の読みで指定された項目だけを復号する。読み出し失敗は使う側で項目ごとに扱う。
+    async snapshot() {
+      await queue.catch(() => {});
+      const { entries } = await readFile();
+      return key => open(entries[key]);
     },
     async keys(prefix = '') {
       await queue.catch(() => {});
