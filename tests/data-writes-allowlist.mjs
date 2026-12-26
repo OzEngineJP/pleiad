@@ -437,7 +437,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
-  { file: 'core/bots/store.mjs', sites: 3, targets: [
+  { file: 'core/bots/store.mjs', sites: 1, targets: [
     { name: 'bots.host.json', limit: 'このホストに残す bot の物（組み込みの bot 1 件と、bot ごとの顔の画像の場所・消している途中の印・DM を作った人の id）。人が 1 件ずつ作る bot の数だけ', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [

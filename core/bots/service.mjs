@@ -352,8 +352,8 @@ export function createBotService({ dataDir = '', places, hostId, channels, host 
     async ensurePlain() {
       requireStore();
       return once('plain', async () => {
-        const known = store.list().find((b) => b.plain);
-        if (known) return known;
+        const existing = store.list().find((b) => b.plain);
+        if (existing) return existing;
         const prefs = await host?.store?.getPrefs?.().catch(() => null);
         const backendId = (prefs?.backend && backendOf(prefs.backend) ? prefs.backend : null) ?? host?.listBackends?.()[0]?.id ?? '';
         if (!backendId) throw invalid('backend: required');

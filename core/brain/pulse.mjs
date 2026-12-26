@@ -113,11 +113,8 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const locale = () => host?.currentLocale?.() ?? 'ja';
   /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（PLEIAD_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
-  // スレッドの気がかりは、そのスレッドのあるホストが見る。スレッドの無いもの（bot 全体の ToDo）は、メインのホストだけが見る
-  const openLoops = (bot) => workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.filter((loop) => {
-    const threadId = concernThread(loop), channelId = threadId && concernChannel(loop, threadId);
-    return threadId ? !channelId || !channels.threads.peek || Boolean(channels.threads.peek(channelId, threadId)) : bot.onMainHost !== false;
-  });
+  // スレッドの気がかりは、そのスレッドのあるホストにだけある。スレッドの無いもの（bot 全体の ToDo）は、メインのホストだけが見る
+  const openLoops = (bot) => workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.filter((loop) => bot.onMainHost !== false || concernThread(loop));
 
   // ------------------------------------------------------------ 材料
 

@@ -578,6 +578,29 @@ export default async function (t) {
         && Object.values(shown).includes(clock) && Object.values(shown).includes(clock - MIN) && table.rev('bot', bot.id) === rev);
     } finally { db.release(); }
     slotPulse.stop();
+
+    // ---- メインでないホスト（正本の bot は同じ）: 自分のスレッドに見る物がある時だけ動く。bot 全体の ToDo と、何も無い時の心拍は、メインのホストの 1 台だけ
+    brain.applyLoops(bot.id, brain.loops(bot.id, 'open').map(({ id }) => ({ op: 'resolve', id })));
+    const beats = async (onMainHost) => {
+      bot.onMainHost = onMainHost;
+      clock += 11 * MIN;
+      prompts.length = 0;
+      const result = await pulse.beat(bot.id);
+      return { ...result, calls: prompts.length, prompt: prompts[0] ?? '' };
+    };
+    await beats(true);   // ここまでの投稿を読み終える
+    const quietMain = await beats(true), quietOther = await beats(false);
+    t.ok('何も無い時の心拍は、メインのホストだけがモデルを呼ぶ', quietMain.calls === 1 && quietOther.calls === 0 && quietOther.skipped === 'notMain' && brain.state(bot.id).nextAt === clock + 10 * MIN,
+      JSON.stringify([quietMain.skipped, quietOther.skipped]));
+    brain.applyLoops(bot.id, [{ op: 'add', id: 'wide', text: 'ZZWIDEZZ 全体の件' }]);
+    const wideOther = await beats(false), wideMain = await beats(true);
+    t.ok('bot 全体の ToDo は、メインのホストだけが見る', wideOther.calls === 0 && wideMain.calls === 1 && wideMain.prompt.includes('ZZWIDEZZ'));
+    const ownThread = await channels.post({ channelId: home.id, text: 'このホストのスレッド' }, human);
+    const postOther = await beats(false);
+    t.ok('メインでなくても、このホストのチャンネルの新しい投稿は見る。bot 全体の ToDo は渡さない', postOther.calls === 1 && postOther.prompt.includes('このホストのスレッド') && !postOther.prompt.includes('ZZWIDEZZ'));
+    brain.applyLoops(bot.id, [{ op: 'add', id: 'local', text: 'ZZLOCALZZ スレッドの件', wakeOn: { thread: ownThread.id } }]);
+    const threadOther = await beats(false);
+    t.ok('このホストのスレッドの気がかりは、メインでなくても見る', threadOther.calls === 1 && threadOther.prompt.includes('ZZLOCALZZ') && !threadOther.prompt.includes('ZZWIDEZZ'));
   } finally {
     pulse.stop();
     brain.close();
