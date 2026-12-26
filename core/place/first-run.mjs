@@ -5,13 +5,13 @@
 // （間に前の版で使われていても、その分まで入る）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { ItemError, parseWrite } from '../../relay/items/contract.mjs';
+import { childOfBot, ItemError, parseWrite } from '../../relay/items/contract.mjs';
 import { isOrg } from '../../web/workspace-key.mjs';
 import { readChannelFile } from '../channels/store.mjs';
 import { openData } from '../data-schema.mjs';
 import { OWNER } from '../rows/place.mjs';
 import { createSchemaBackup, writeSchemaFile } from '../schema-migration.mjs';
-import { checkItems, hashOf, readAll } from './copy.mjs';
+import { checkItems, hashOf, keyOf, readAll } from './copy.mjs';
 import { scopeOf, viewer } from './index.mjs';
 import * as bot from './kinds/bot.mjs';
 import * as channel from './kinds/channel.mjs';
@@ -64,7 +64,40 @@ async function readOldFiles(dataDir, { hostId, prefs, ownerUid }) {
   return found;
 }
 
-const schemaOf = dataDir => JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8')).schema;
+/**
+ * 置き場に入る物だけを選ぶ。1 件の形か大きさが合わない物・同じ id の 2 件目と、それに付く物（bot の子・DM・ルーティン、記憶の履歴と使った時刻）は、
+ * 前のファイルに残す。1 件のために起動を止めない
+ * @returns {{ fitted: [string|null, object[]][], left: Record<string, number> }} left は、残した物の種類 → 件数
+ */
+function fitting(found) {
+  const left = {}, kept = new Set(), lost = { bot: new Set(), channel: new Set(), memory: new Set() };
+  const leave = kind => { left[kind] = (left[kind] ?? 0) + 1; };
+  const parsed = [...found].map(([workspaceId, writes]) => {
+    const scope = scopeOf(workspaceId);
+    return [workspaceId, JSON.parse(JSON.stringify(writes)).flatMap((write) => {
+      try {
+        const [item] = parseWrite({ items: [write] }, scope);
+        if (!kept.has(keyOf(item))) { kept.add(keyOf(item)); return [item]; }
+      } catch (error) {
+        if (error.code !== 'INVALID') throw error;
+        lost[write.kind]?.add(write.id);
+      }
+      leave(write.kind);
+      return [];
+    })];
+  });
+  const gone = (kind, id) => lost[kind].has(id) && !kept.has(keyOf({ kind, id }));
+  const drop = (item) => { leave(item.kind); lost[item.kind]?.add(item.id); kept.delete(keyOf(item)); };
+  const without = (items, orphan) => items.filter(item => !orphan(item) || drop(item));
+  // ルーティンは DM に投稿することもあるので、先に DM を決める
+  const rooms = parsed.map(([workspaceId, items]) => [workspaceId, without(items, ({ kind, data }) => kind === 'channel' && data.kind === 'dm' && gone('bot', data.botId))]);
+  const fitted = rooms.map(([workspaceId, items]) => [workspaceId, without(items, ({ kind, id, data }) => (childOfBot(kind) && gone('bot', data.botId))
+    || (kind === 'memory_log' && gone('memory', data.id)) || (kind === 'memory_use' && gone('memory', id))
+    || (kind === 'routine' && (gone('bot', data.botId) || gone('channel', data.channelId))))]);
+  return { fitted, left };
+}
+
+const schemaOf = dataDir =>JSON.parse(fs.readFileSync(path.join(dataDir, 'data-schema.json'), 'utf8')).schema;
 
 /** 前のファイルが残っているか、保存先を覚えるファイルがまだ無い。どちらでもなければ firstRun は要らない */
 export const needsFirstRun = dataDir => schemaOf(dataDir) < PLACE_SCHEMA || !fs.existsSync(path.join(dataDir, 'data-place.json'));
@@ -76,7 +109,7 @@ export const needsFirstRun = dataDir => schemaOf(dataDir) < PLACE_SCHEMA || !fs.
  * @param {object} o.prefs 今の設定。bot ごとになる前の、記憶の自動整理の設定を読む
  * @param {string|null} o.ownerUid ホストの持ち主。チームのチャンネルの見える人に入る。まだ分からなければ null（ログインを読めた時に move.mjs が入れる）
  * @param {(file: string) => import('../../relay/items/contract.mjs').Place & { close: () => void }} o.openStore
- * @returns {Promise<{ backup: string, written: number }|null>} 作り変えた時だけ
+ * @returns {Promise<{ backup: string, written: number, left: Record<string, number> }|null>} 作り変えた時だけ
  */
 export async function firstRun({ dataDir, hostId, prefs, ownerUid, openStore, now = () => new Date() }) {
   const schema = schemaOf(dataDir);
@@ -89,12 +122,12 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, openStore, no
   fs.rmSync(path.join(dataDir, 'data-place.json'), { force: true });
 
   let written = 0;
-  const old = await readOldFiles(dataDir, { hostId, prefs, ownerUid });
+  const old = await readOldFiles(dataDir, { hostId, prefs, ownerUid }), { fitted, left } = fitting(old);
   const store = openStore(file);
   try {
-    for (const [workspaceId, found] of old) {
-      if (!found.length) continue;
-      const scope = scopeOf(workspaceId), items = parseWrite({ items: JSON.parse(JSON.stringify(found)) }, scope), side = { place: store, scope, viewer };
+    for (const [workspaceId, items] of fitted) {
+      if (!items.length) continue;
+      const scope = scopeOf(workspaceId), side = { place: store, scope, viewer };
       const { revs } = await store.write(scope, viewer, items);
       if (!revs) throw new ItemError('CONFLICT');
       await checkItems(side, items.map(({ kind, id, data }, n) => ({ kind, id, hash: hashOf(data), rev: revs[n] })));
@@ -109,5 +142,5 @@ export async function firstRun({ dataDir, hostId, prefs, ownerUid, openStore, no
   let backup;
   try { backup = createSchemaBackup(dataDir, db, { from: schema, now: now(), files: oldFiles(dataDir) }); } finally { release(); }
   writeSchemaFile(dataDir, PLACE_SCHEMA);
-  return { backup, written };
+  return { backup, written, left };
 }

@@ -36,7 +36,7 @@ async function botWorkspaces(dataDir) {
     catch (e) { if (e.code === 'ENOENT') return undefined; throw new Error(`cannot read ${name} (${e.code ?? 'not valid JSON'})`); }
   };
   const [bots = [], copies = {}] = [await read('bots.json'), await read('bots.workspaces.json')];
-  return new Map(bots.map(bot => [bot.id, bot.workspaceId || copies[bot.id] || null]));
+  return new Map(bots.map(bot => [bot?.id, bot?.workspaceId || copies[bot?.id] || null]));   // 空の行があっても止めない
 }
 
 /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId に直す。済んでいれば何もしない。途中で落ちても、やり直せば同じ結果になる */
@@ -69,7 +69,7 @@ export async function readOld(dataDir, { workspaceId = null, ownerUid = null }) 
   if (!old) return [];
   if (old.version < THREAD_STATUS_VERSION) throw new Error('call upgradeOld before readOld');
   const botWorkspace = await botWorkspaces(dataDir);
-  const mine = old.channels.filter(c => channelWorkspaceId(c, id => botWorkspace.get(id)) === workspaceId);
+  const mine = old.channels.filter(c => c && channelWorkspaceId(c, id => botWorkspace.get(id)) === workspaceId);
   if (workspaceId !== null && !ownerUid && mine.length) throw new Error('the owner of this host is unknown');
   return mine.map((channel) => {
     const { id, workspaceId: _workspaceId, cwd: _cwd, lastPostAt: _lastPostAt, threadFolders: _threadFolders, budget: _budget, ...rest } = channel;
@@ -78,7 +78,8 @@ export async function readOld(dataDir, { workspaceId = null, ownerUid = null }) 
       data.createdBy = rest.createdBy ?? ownerUid;
       const people = rest.kind === 'dm' ? [{ uid: data.createdBy, addedBy: null, addedAt: rest.createdAt }] : rest.people ?? [];
       // 人どうしの DM は当事者 2 人だけ
-      data.people = rest.kind === 'direct' || people.some(p => p.uid === ownerUid) ? people : [{ uid: ownerUid, addedBy: null, addedAt: rest.createdAt }, ...people];
+      // 並びの形が違う物は、そのまま返す（置き場の検査が、この 1 件を残す）
+      data.people = !Array.isArray(people) || rest.kind === 'direct' || people.some(p => p?.uid === ownerUid) ? people : [{ uid: ownerUid, addedBy: null, addedAt: rest.createdAt }, ...people];
     }
     return { kind: 'channel', id, base: 0, data };
   });

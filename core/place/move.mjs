@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
+import { CLOSED, ItemError, itemBytes, LIMITS } from '../../relay/items/contract.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { withOwner } from './kinds/channel.mjs';
 import { chatPlace, moveChats, openLedger, ownFirst, person } from './ledger.mjs';
@@ -25,7 +25,14 @@ const NOTHING = Object.freeze({ sessions: 0, channels: 0, bots: 0, pages: 0 });
 const RETRY_MS = 10_000;
 /** 待てばつながるかもしれない断り。通信の失敗には、決まった code が無い */
 const UNREACHABLE = ['OFFLINE', 'UNAVAILABLE','UNAUTHORIZED', 'LIMIT', 'FAILED'];
-const failureOf = error => (typeof error?.code !== 'string' || UNREACHABLE.includes(error.code) || /^E[A-Z]+$/.test(error.code) ? 'unreachable' : 'other');
+const failureOf = error => (['FULL', 'TOO_LARGE'].includes(error?.code) ? 'full'
+  : typeof error?.code !== 'string' || UNREACHABLE.includes(error.code) || /^E[A-Z]+$/.test(error.code) ? 'unreachable' : 'other');
+/** 1 回で送れる大きさを超える量は、Plus にも自分のサーバーにも入らない。送ると途中で切れて「つながらない」に見えるので、書く前に断る */
+function fitsOneWrite(items) {
+  let bytes = 0;
+  for (const item of items.values()) bytes += itemBytes(JSON.stringify(item));
+  return bytes <= LIMITS.writeBytes;
+}
 
 const isPc = hold => hold.startsWith('pc');
 const kindOf = hold => (isPc(hold) ? 'this-pc' : hold.slice(0, hold.indexOf(':')));
@@ -303,6 +310,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const rev = await putClosed(from, 0, mark);
     if (rev === null) throw new Busy((await readClosed(from))?.data);
     const all = await readAll(from);
+    if (!isPc(dest) && !fitsOneWrite(all.items)) throw new ItemError('FULL');
     if (replace && await putClosed(to, there.closed.rev, null) === null) throw new ItemError('CONFLICT');
     const { wrote, channels, renamed } = await copyItems(all, to, { replace, before: items => saveMove({ wrote: items }) });
     await checkItems(to, wrote);

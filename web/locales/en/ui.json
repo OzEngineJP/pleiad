@@ -7027,6 +7027,7 @@
       "restoring": "Restoring",
       "unreachable": "Can't connect to {{place}}. Your data is unchanged and you can keep using it.",
       "failed": "Couldn't move the data. It is unchanged and you can keep using it.",
+      "full": "The data doesn't fit in {{place}}, so it wasn't moved. It is unchanged and you can keep using it.",
       "restoreFailed": "Couldn't restore the data. The copy on this PC is still there.",
       "moved": "Moved to {{to}}",
       "added": "Added to {{to}}",

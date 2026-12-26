@@ -525,6 +525,14 @@ test('移行している間は閉じられず、失敗したら元のまま使�
   expect(actions.closeMove).toHaveBeenCalledTimes(1);
 });
 
+test('行き先に入りきらない時は、その理由を出して、元のまま使える', () => {
+  const move: Move = { kind: 'move', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'running' };
+  const { update } = open(state({ ask: 'plus', account: PLUS }));
+  update(state({ account: PLUS, move }));
+  update(state({ account: PLUS, move: { ...move, status: 'failed', failure: 'full' } }));
+  expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('Pleiad Plus に入りきらないため、移行できません。データは元のまま使えます。');
+});
+
 test('終わった窓には、名前が変わった bot だけを出す', () => {
   const move: Move = { kind: 'add', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'done', renamedBots: [{ from: 'レポート係', to: 'レポート係 2' }] };
   const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, move }));

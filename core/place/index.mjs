@@ -39,7 +39,7 @@ export async function openPlaces({ dataDir, teams = [], onError }) {
   const { DatabaseSync } = loadSqlite();
   // 静的に読むと、node:sqlite の警告が loadSqlite より先に出る
   const { openItemStore } = await import('../../relay/items/sqlite.mjs');
-  const pc = openItemStore({ file: path.join(dataDir, 'place.db') });
+  const pc = openItemStore({ file: path.join(dataDir, 'place.db'), capBytes: Infinity });   // 合計の上限は、Plus と自分のサーバーの物
   let db;
   try {
     db = new DatabaseSync(path.join(dataDir, 'place-mirror.db'));

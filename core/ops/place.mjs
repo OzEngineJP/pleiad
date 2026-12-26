@@ -28,7 +28,7 @@ export const placeState = z.object({
   restore: stored.shape.contents.nullable(),
   move: z.object({
     kind: z.enum(['move', 'add', 'merge', 'restore']), from: place, to: place, status: z.enum(['running', 'failed', 'done']),
-    startedOn: z.string().optional(), failure: z.enum(['unreachable', 'other']).optional(),
+    startedOn: z.string().optional(), failure: z.enum(['unreachable', 'full', 'other']).optional(),
     renamedBots: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
   }).nullable(),
   previous: stored.extend({ whole: z.boolean() }).nullable(),
