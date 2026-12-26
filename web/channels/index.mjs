@@ -1,5 +1,6 @@
-import { remoteBridge } from '../shell-bridge.mjs';
-import { creationGate } from '../workspace-hosts.mjs';
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
+import { storedOperation, unreachable } from '../items/screen.mjs';
+import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
@@ -12,7 +13,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
-import { enteringWorkspace } from '../current-workspace.mjs';
+import { currentWorkspaceId, enteringWorkspace } from '../current-workspace.mjs';
 import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
@@ -33,6 +34,7 @@ import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 //     side                          … web/side.mjs の返り（Chats の脇。行の描き方・バックエンドのロゴ）
 //     todo(o)                       … ToDo の部品（web/session-todo.mjs の createSessionTodo を client.mjs の道具つきで作る）。o = { host, header, entry, narrow, openTask, moreButton? }。スレッドと DM の頭が使う
 //     t                             … 訳（'channels:feed.empty' のように名前空間を付ける）
+//     items?                        … 保存先のチャンネル・bot・見出しの読み元（web/ui/data/screen-items.mjs の createScreenItems）。使う保存先が無ければ list は null
 //
 //   部品（part）: { onEvent?(ev, replay): void, show?(view): void, hide?(): void, sideTabChanged?(tab): void, contextForPanel?(anchor): { sessionId, at } | null,
 //                  openThread?(channelId, threadId, { postId }?): void }
@@ -50,7 +52,7 @@ import { createCallPagesSync } from '../call/pages.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
-import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, openChannelSettings as defaultOpenChannelSettings, createHostMemoryPageOperations, createMemoryPageOperations } from '../generated/react.mjs';
+import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, openChannelSettings as defaultOpenChannelSettings, createHostMemoryPageOperations, createMemoryPageOperations, createScreenItems, storedPlaces } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
@@ -89,7 +91,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
+  const hostRows = () => channelHosts(host);
   host.invokeOn = (hostId, op, args = {}, extra = {}, options) => {
+    // 届かないホストのチャンネル・bot の名前などは、保存先へ直接書く
+    const stored = storedOperation(host.items, hostRows, hostId, op, args);
+    if (stored) return stored;
     if (hostId == null || isOwnHost(hostId)) return invokeBase(op, args, { ...extra, hostId: hostId ?? localHostId() }, options);
     if (invokeOnBase) return invokeOnBase(hostId, op, args, extra, options);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args, options);
@@ -131,6 +137,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.openChannelSettings = async (channel, returnTo) => {
     if (channel?.kind === 'dm') return;   // DM には設定（メモ・通知）が無い。サーバーも DM のメモ・通知は使わない（core/channels/types.mjs の channelMemoOf・channelMuted）
     const at = channel?.hostId ?? ownHostIdOrNull();
+    const held = host.items?.list('channel')?.find(c => c.id === channel.id && unreachable(hostRows, at));
+    if (held) return defaultOpenChannelSettings({ host, channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
     const waking = connection ? settleForSend(connection) : null;
     const botsOf = () => host.invokeOn(at, 'bots.list', {});
@@ -260,7 +268,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     }
     const enablement = organization ? host.botEnablementOn(target) : host.botEnablement;
     // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
-    try { answer = creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
+    const stored = host.items?.current() && unreachable(hostRows, target);
+    try { answer = stored || creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
       if (!current()) return;
@@ -469,8 +478,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       hold(false);
       each('hide');
       each('dispose');
+      host.items?.close();
     },
   };
+  /** 保存先の読み元。調べ直すのは一覧の行と同じ時（web/session-list-sync.mjs） */
+  api.items = host.items ?? null;
   if (legacyEvents) {
     document.addEventListener('channels:show', event => host.navigate(event.detail), { signal });
     document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
@@ -574,7 +586,15 @@ export function mountClientChannels(ports) {
     present: (event, deferred) => channelHistory.present({ ...event, mediaHost: mediaHost() }, deferred),
     toolImage: (target, props, deferred) => channelHistory.toolImage(target, { ...props, mediaHost: mediaHost() }, deferred),
   });
+  // 保存先のチャンネル・bot・見出し。届いたら Chats の一覧の見出しも描き直す（脇の bot の面は自分で受ける）
+  const items = createScreenItems({
+    places: () => storedPlaces({ desktop: desktopBridge(globalThis), plusHost }),
+    workspaceId: currentWorkspaceId,
+    storage: (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
+  });
+  items.onChange(() => renderSessions());
   const channelsUi = setupChannels({
+    items,
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     conversationOnly: () => runtime.conversationOnly,
@@ -739,6 +759,7 @@ export function mountClientChannels(ports) {
     renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
   }, { legacyEvents: false });
   mediaHost = channelsUi.currentHostId;
+  void items.sync();
 
   return {
     botEnablement, channelsUi,
