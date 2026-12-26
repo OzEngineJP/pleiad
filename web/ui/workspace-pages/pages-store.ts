@@ -195,7 +195,8 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     });
   }
 
-  function errorFor(error: unknown) {
+  /** `unknown` is what to say when the answer names no reason: a page that was only being opened has no change to lose. */
+  function errorFor(error: unknown, unknown: string) {
     const code = codeOf(error);
     // The workspace is scheduled for deletion: Plus reads it and refuses every write. Not an overlap with someone else's change.
     if (code === 'UPDATE_REQUIRED' || code === 'update_required') return t('settings.plus.needsUpdate');
@@ -207,7 +208,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     if (['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'GENERATION', 'SCOPE'].includes(code ?? '')) {
       return t('workspacePages.pages.unavailable');
     }
-    return t('workspacePages.pages.saveFailed');
+    return unknown;
   }
 
   function clearError(id: string) {
@@ -215,9 +216,9 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   }
 
   /** Shows why `id` could not be read or saved. After READ_ONLY (or for a page Plus refused to create) asking again gets the same answer, so no "retry". */
-  function fail(id: string, error: unknown) {
+  function fail(id: string, error: unknown, unknown = t('workspacePages.pages.saveFailed')) {
     const final = ['READ_ONLY', 'UPDATE_REQUIRED', 'update_required'].includes(codeOf(error) ?? '') || whyRefused.has(id) || undefined;
-    set(state => ({ errors: { ...state.errors, [id]: errorFor(error) }, final: { ...state.final, [id]: final } }));
+    set(state => ({ errors: { ...state.errors, [id]: errorFor(error, unknown) }, final: { ...state.final, [id]: final } }));
   }
 
   async function showPage(id: string) {
@@ -225,7 +226,8 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       if ((await loadPage(id)).id !== id) return;
       await loadComments(id);
     } catch (error) {
-      fail(id, error);
+      // A change that could not be saved is still waiting: keep saying that
+      if (!(queues.has(id) && store.getState().errors[id])) fail(id, error, t('settings.plus.loadFailed'));
       return;
     }
     const entry = lives.get(id);
