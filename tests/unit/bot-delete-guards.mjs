@@ -29,7 +29,7 @@ export default async function(t) {
     const host = { dataDir: dir, currentLocale: () => 'ja', store: { getAll: async () => ({}) }, getBackend: () => backend, modeSource: async () => backend, listBackends: () => [backend], resolveModel: async () => '', resolveEffort: async () => '' };
     const places = await testPlaces();
     const bots = createBotService({ dataDir: dir, places, hostId: 'h1', channels: { createDm: places.createDm }, host });
-    places.onChange((_workspaceId, marks) => bots.placeChanged(marks));
+    places.onChange(bots.placeChanged);
     await bots.start();
     const make = name => bots.create({ name, backend: 'fake' }, human);
     const pulseBot = await make('Pulse');

@@ -223,7 +223,7 @@ export function createBotHost(deps) {
     await memory.purgeBot(botId);
     await host.botRemoved(botId);
   };
-  places.onChange((_workspaceId, marks) => { bots.placeChanged(marks); routines.placeChanged(marks); });
+  places.onChange((workspaceId, marks) => { bots.placeChanged(workspaceId, marks); routines.placeChanged(marks); });
 
   const services = [channels, bots, memory, dispatch, routines, webhook, learner, pulse, wakes];
   // つなぎ目は、bot の側の失敗でターン・承認・起動を巻き込まない
