@@ -24,8 +24,7 @@ import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { storedDirectory } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
-import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -93,12 +92,13 @@ export function createSidebar(host, getTabs) {
   // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
   const HOST_WAIT_MS = 8000;
   const invokeBase = (op, args = {}) => (host.invokeBase ?? host.invoke)(op, args);
-  // extra: 送り先の接続に渡す外側の欄。状態の読み・修復は workspaceClaim()（いま見ているワークスペース）を添え、
-  // scope の無い PC 同士の接続でも、受け側が今選んでいるワークスペースの表を読み書きしないようにする
   const invokeAt = (hostId, op, args = {}, extra = {}) => (host.invokeOn
     ? host.invokeOn(hostId, op, args, extra)
     : hostId && !isOwnHost(hostId) ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args, extra));
-  const hostList = () => channelHosts(host);
+  const hostList = () => {
+    const rows = channelHosts(host);
+    return host.items?.localOnly?.() ? rows.filter(h => isOwnHost(h.id)) : rows;
+  };
   const answersByHost = new Map();
   const pageLimit = () => {
     const height = side?.channelHeight?.() ?? 720;
@@ -195,7 +195,6 @@ export function createSidebar(host, getTabs) {
     lookups.delete(id);
     answersByHost.delete(id);
     pending.delete(id);
-    unreachedHosts.delete(id);
     watched.get(id)?.off();
     watched.delete(id);
   }
@@ -259,24 +258,19 @@ export function createSidebar(host, getTabs) {
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
     if (host.plusHost?.status?.freshCloud && h.id === host.plusHost.status.host?.id) {
-      return { hostId: h.id, channels: [], candidates: [], bots: [], statuses: [], renames: [] };
+      return { hostId: h.id, channels: [], candidates: [], bots: [] };
     }
     if (h.id.startsWith('cloud:')) return { hostId: h.id, unreached: { state } };
     if (h.state !== 'ready' && h.state !== 'cloud-stopped') return { hostId: h.id, unreached: { state } };
     try {
-      // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
-      // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
-      const claim = !host.items?.current() && (isOwnHost(h.id) || currentWorkspaceReady()) ? workspaceClaim() : null;
       const limit = pageLimit();
-      const [c, b, st, rn, direct] = await withTimeout(Promise.all([
+      const [c, b, direct] = await withTimeout(Promise.all([
         readChannels(h.id, { sidebar: true, ...(limit ? { limit } : { summaryOnly: true }) }),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
           if (error?.code === 'bots-unavailable') return { unavailable: true };
           if (error?.code === 'SESSION_NOT_FOUND') return null;
           throw error;
         }),
-        claim ? invokeAt(h.id, 'statuses.list', {}, claim).catch(() => null) : null,
-        claim ? invokeAt(h.id, 'statuses.renames', {}, claim).catch(() => null) : null,
         invokeAt(h.id, 'channels.direct', {}).catch(() => null),
       ]));
       return {
@@ -285,40 +279,11 @@ export function createSidebar(host, getTabs) {
         ...(b?.unavailable ? { partial: true, unreached: { state: 'error' } } : {}),
         channels: c?.channels ?? [], next: c?.next, attention: c?.attention, candidates: direct?.candidates ?? [],
         bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
-        statuses: Array.isArray(st) ? st : st?.statuses ?? [],
-        renames: rn?.renames ?? [],
       };
     } catch (error) {
       return { hostId: h.id, unreached: { state: error?.state ?? state } };
     }
   }
-  // 改名に間に合わなかったホストが「届かない」から「届く」に変わったときだけ、旧名を改名の記録に合わせて直す（手元の PC は対象外）。
-  // 修復から送る rename は repair: true を付け、改名の記録を残さない
-  const unreachedHosts = new Set();
-  function collectRecovered(answers) {
-    const recovered = new Set();
-    for (const a of answers) {
-      if (!a?.hostId || isOwnHost(a.hostId)) continue;
-      if (a.unreached) unreachedHosts.add(a.hostId);
-      // 止まっているクラウドは一覧を読めただけ（起こさない）。修復は起動して ready になってから（今は旧名の修復を送れない）
-      else if (a.stopped) continue;
-      else if (unreachedHosts.delete(a.hostId)) recovered.add(a.hostId);
-    }
-    return recovered;
-  }
-  function repairStatuses(answers, targets) {
-    if (!targets?.size || host.items?.current()) return;
-    // ワークスペースの一覧を読み終えるまでは、どのワークスペースを直すか決められないので送らない（ready 後に読み直す）
-    if (!currentWorkspaceReady()) return;
-    const actions = planStatusRepair(answers, { targets, workspaceId: currentWorkspaceId() }).actions;
-    if (!actions.length) return;
-    // 計画を立てたワークスペースと同じ値を、受け側へはっきり渡す（受け側が今選んでいるワークスペースを直さない）
-    const claim = workspaceClaim();
-    Promise.allSettled(actions.map((act) =>
-      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true }, claim)
-    )).then(() => reloadSoon());
-  }
-
   const channelForm = secs.channels;
   if (channelForm) channelForm.startCreate = startCreate;
 
@@ -460,8 +425,6 @@ export function createSidebar(host, getTabs) {
         if (!current()) return;
         const answers = S.hosts.map(h => answersByHost.get(h.id));
         directoryLoaded(answers);
-        const recovered = collectRecovered(answers);
-        repairStatuses(answers, recovered);
       } catch {
         if (current()) { S.stale = true; reloadAll = true; }
       } finally {
@@ -474,17 +437,13 @@ export function createSidebar(host, getTabs) {
     return loading;
   }
 
-  // ワークスペースの一覧を読み終えた（ready になった）ら、送らなかったほかのホストの状態の読みと修復をやり直す。
-  // 切り替えたときも同じ（ホストの一覧はワークスペースで絞る）
-  const offWorkspaceReady = onCurrentWorkspace(() => {
+  function resetDirectory() {
     lookups.clear();
-    if (!currentWorkspaceReady()) return;
     generation++;
     loading = null;
     for (const id of watched.keys()) forget(id);
     pending.clear();
     answersByHost.clear();
-    unreachedHosts.clear();
     S.hosts = [];
     S.bots = [];
     S.channels = [];
@@ -495,14 +454,20 @@ export function createSidebar(host, getTabs) {
     useRoutineStores();
     paint();
     S.stale = true;
-    load();
-  });
+    if (currentWorkspaceReady()) load();
+  }
+  const offWorkspaceReady = onCurrentWorkspace(resetDirectory);
 
   function directoryLoaded(answers) {
     S.loaded = Boolean(host.items?.current()) || answers.some(a => !a.unreached || a.partial);
     if (S.loaded && wantDefault && getTabs?.()?.tab === 'channels' && !S.view) void openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
   }
+  let source = host.items?.current();
   const offItems = host.items?.onChange(() => {
+    if (source !== host.items.current()) {
+      source = host.items.current();
+      resetDirectory();
+    }
     publishDirectory();
     directoryLoaded([...answersByHost.values()]);
   });

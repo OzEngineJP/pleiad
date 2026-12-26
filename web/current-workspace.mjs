@@ -1,5 +1,5 @@
 // 画面が今選んでいるワークスペース（会話の workspaceId と同じ形。個人は null）。
-// workspace-pages の切り替えが読めたときに写し、脇の複数ホストへの fanout と状態の好みが使う。
+// workspace-pages の切り替えが読めたときに写し、脇の読み元と状態の好みが使う。
 let current = null;
 let ready = false;
 // 切り替えを持たない画面だと画面が明示したか。既定は「まだ登録されていない」＝待つ（起動の順で、脇の一覧は切り替えの登録より先に読みを始める）。
@@ -29,7 +29,7 @@ export function watchCurrentWorkspace(workspaces) {
     const state = workspaces?.getState?.();
     const nextReady = state?.status === 'ready' && state?.fallback !== 'unreachable';
     const next = nextReady ? read(workspaces) : null;
-    // current が null から null のままでも、ready になったことは知らせる（送らなかった読みと修復をやり直すため）
+    // current が null から null のままでも、ready になったことは知らせる（一覧の読みをやり直すため）
     const changed = next !== current || nextReady !== ready;
     ready = nextReady;
     current = next;

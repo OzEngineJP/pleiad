@@ -15,7 +15,6 @@ import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
 import { headingEntries } from '../place/kinds/heading.mjs';
-import { filterStatusRenames } from '../store.mjs';
 import { openStoppedPlaces } from './places.mjs';
 import {
   READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
@@ -282,10 +281,6 @@ export function createStoppedReader({
           loadStatusEntries: (ws) => headingEntries(places.of(ws)),
         });
       },
-      renames: async () => {
-        const raw = readJsonOptional(dataDir, path.join(dataDir, 'status-renames.json'), READ_INDEX_CAP);
-        return filterStatusRenames(raw, { now: now(), workspaceId });
-      },
       setIcon: async () => { throw new Error('statuses store is read-only'); },
       create: async () => { throw new Error('statuses store is read-only'); },
       rename: async () => { throw new Error('statuses store is read-only'); },
@@ -520,7 +515,6 @@ export function createStoppedReader({
       if (opId === 'bots.list') return { state: 'ready', ok: true, result: { bots: [] } };
       if (opId === 'channels.list') return { state: 'ready', ok: true, result: { channels: [] } };
       if (opId === 'statuses.list') return { state: 'ready', ok: true, result: [] };
-      if (opId === 'statuses.renames') return { state: 'ready', ok: true, result: { renames: [] } };
       return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND', error: 'channel not found' };
     }
     if (args.channelId && !await resolveVisibleChannel(st, who, args.channelId)) {

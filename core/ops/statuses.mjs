@@ -61,7 +61,7 @@ export const statusOps = [
 
   // グループの名前を替える（付いている会話の状態を全部、空にすればグループを消して状態を外す）。会話ごとに変更の記録が残る
   defineOp({
-    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { is: ['repair', true] } },
+    whenStopped: 'wake',
     id: 'statuses.rename',
     summary: 'agent:ops.statuses.rename.summary',
     risk: 'write',
@@ -69,25 +69,10 @@ export const statusOps = [
     input: z.object({
       from: z.string().trim().min(1).max(60).describe(D('rename', 'from')),
       to: z.string().trim().max(60).optional().describe(D('rename', 'to')),
-      repair: z.boolean().optional().describe(D('rename', 'repair')),
     }),
     output: z.object({ moved: z.number().int(), failed: z.number().int().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'rename'], positional: ['from', 'to'] } },
     legacyCommand: 'renameStatus',
-    handler: (ctx, { from, to, repair }) => fromHost(() => (repair
-      ? ctx.statuses.rename(from, to ?? '', ctx.actor, { record: false })
-      : ctx.statuses.rename(from, to ?? '', ctx.actor))),
-  }),
-
-  // 人が替えた・消したグループの記録（90 日分）。複数のホストの画面が、改名の時に届かなかったホストの旧名を直すために読む。AI には出さない
-  defineOp({
-    whenStopped: 'read',
-    id: 'statuses.renames',
-    summary: 'agent:ops.statuses.renames.summary',
-    risk: 'read',
-    input: z.object({}),
-    output: z.object({ renames: z.array(z.object({ from: z.string(), to: z.string().nullable(), at: z.string(), by: z.enum(['human', 'agent']), workspaceId: z.string().nullable().optional() })) }),
-    surfaces: { ui: true, mcp: false, cli: false },
-    handler: async (ctx) => ({ renames: await fromHost(() => ctx.statuses.renames()) }),
+    handler: (ctx, { from, to }) => fromHost(() => ctx.statuses.rename(from, to ?? '', ctx.actor)),
   }),
 ];
