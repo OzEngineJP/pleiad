@@ -2,7 +2,7 @@
 // 本物の git を呼ばないので、遅い・止まる動きを時間どおりに作れる。リポジトリは要らない（cwd のフォルダーだけあればよい）。
 //
 // 環境変数（呼び出し側のプロセスで決める。run() は process.env を子へ渡す）:
-//   FAKE_GIT_LOG  呼ばれるたびに 1 行（`pid<TAB>名前`）を足すファイル。呼び出しの数え・止まった子の pid を拾うのに使う
+//   FAKE_GIT_LOG  呼ばれるたびに 1 行（`pid<TAB>名前<TAB>時刻`）を足すファイル。呼び出しの数え・止まった子の pid を拾うのに使う
 //   FAKE_GIT_CTL  動きを決める JSON のファイル（呼ばれるたびに読む。試験の途中で書き換えられる）
 //                 { "unborn": true, "rules": { "<名前>": { "delayMs": 400 } | { "hang": true } | { "exit": 1 } } }
 // 名前: rev-parse-root（--show-toplevel）・rev-parse-head（HEAD の確認）・rev-parse-index（--git-path）・それ以外はサブコマンドそのまま
@@ -22,7 +22,7 @@ try { ctl = JSON.parse(fs.readFileSync(process.env.FAKE_GIT_CTL, 'utf8')); } cat
 const name = sub === 'rev-parse'
   ? (args.includes('--show-toplevel') ? 'rev-parse-root' : args.includes('--git-path') ? 'rev-parse-index' : 'rev-parse-head')
   : sub;
-if (process.env.FAKE_GIT_LOG) { try { fs.appendFileSync(process.env.FAKE_GIT_LOG, `${process.pid}\t${name}\n`); } catch { /* 数えられなくても動く */ } }
+if (process.env.FAKE_GIT_LOG) { try { fs.appendFileSync(process.env.FAKE_GIT_LOG, `${process.pid}\t${name}\t${Date.now()}\n`); } catch { /* 数えられなくても動く */ } }
 
 const rule = ctl.rules?.[name] ?? {};
 if (rule.delayMs) await new Promise((resolve) => setTimeout(resolve, rule.delayMs));

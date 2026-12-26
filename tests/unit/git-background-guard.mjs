@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import * as git from '../../core/git-info.mjs';
 import { createGitActivity } from '../../core/git-activity.mjs';
 import { registry } from '../../core/ops/index.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'git-background-guard';
 export const title = 'git の裏の作業の見張り: 止まらない git は BUSY・続く時間切れは REST・同じ種類は 1 本・隠し ref の片付けは 1 回・撮影の口は無い（偽の git）';
@@ -32,7 +33,7 @@ export default async function (t) {
   process.env.FAKE_GIT_CTL = ctlFile;
   const mkRepo = (n) => { const dir = path.join(scratch, n); fs.mkdirSync(dir, { recursive: true }); return dir; };
   const control = (rules = {}, extra = {}) => fs.writeFileSync(ctlFile, JSON.stringify({ rules, ...extra }));
-  const lines = () => { try { return fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => { const [pid, n] = l.split('\t'); return { pid: Number(pid), name: n }; }); } catch { return []; } };
+  const lines = () => { try { return fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => { const [pid, n, at] = l.split('\t'); return { pid: ownPid(Number(pid), Number(at)), name: n }; }); } catch { return []; } };
   const count = (n) => lines().filter((l) => l.name === n).length;
   const reset = () => { fs.writeFileSync(logFile, ''); control(); git.placeGuard.reset(); };
   const waitFor = async (cond, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await cond()) return true; await sleep(25); } return false; };
@@ -78,7 +79,7 @@ export default async function (t) {
       t.ok('変更の一覧・履歴・数え・状態は BUSY の間 null（git を起こさない）',
         await activity.changes(repo, 's') === null && await activity.commits(repo) === null && await activity.changeCount(repo) === null && await activity.status(repo, { fresh: true }) === null && lines().length === before);
       // 子が本当に終われば自動で戻る
-      for (const l of lines()) { try { process.kill(l.pid); } catch { /* もう居ない */ } }
+      for (const l of lines()) stopOwn(l.pid);
       t.ok('子が終わると BUSY は自動で解ける', await waitFor(() => git.placeBlocked(repo) === null, 5000));
       control();
       const ok = await git.readGit(repo, ['rev-parse', '--show-toplevel']);
@@ -272,7 +273,7 @@ export default async function (t) {
     }
   } finally {
     harvest();
-    for (const pid of strays) { try { process.kill(pid); } catch { /* もう居ない */ } }
+    for (const pid of strays) stopOwn(pid);
     git.setGitBin(process.env.PLEIAD_GIT_BIN || null);
     git.placeGuard.reset();
     if (keep.log === undefined) delete process.env.FAKE_GIT_LOG; else process.env.FAKE_GIT_LOG = keep.log;

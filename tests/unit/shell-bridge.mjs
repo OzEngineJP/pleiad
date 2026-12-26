@@ -15,6 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { createShellBridge, shellTools, SHELL_TOOL_NAMES, RUN_WAIT_MS, RUN_WAIT_MAX_MS, JOB_TIMEOUT_MS } from '../../core/shell-bridge.mjs';
 import { agentT } from '../../core/i18n.mjs';
+import { ownAlive, ownPidsIn, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'shell-bridge';
 export const title = 'pleiad_shell: run・start・output・stop・承認の関門・裏に残ったプロセスを待たない・run は待ちを過ぎたら裏へ移す・output は waitMs で待てる';
@@ -90,9 +91,9 @@ export default async function (t) {
     const t0 = Date.now();
     r = await call('run', { command: `${node} -e "require('fs').writeFileSync('${pidFile}', String(process.pid)); setTimeout(() => {}, 15000)" & echo spawned` });
     const took = Date.now() - t0;
-    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-    try { process.kill(pid); } catch {}
-    for (let i = 0; i < 100; i++) { try { process.kill(pid, 0); } catch { break; } await sleep(50); }
+    const [pid] = ownPidsIn(pidFile);
+    stopOwn(pid);
+    for (let i = 0; i < 100 && ownAlive(pid); i++) await sleep(50);
     t.ok('run: 裏に残ったプロセスがあっても戻り、そのことを書く', took < 9000 && r.text.includes('spawned') && r.text.includes('出力を握ったまま'), `${took}ms ${r.text}`);
 
     // ---- run は待ちを過ぎても止めず、裏のジョブ（start と同じ扱い）へ移す

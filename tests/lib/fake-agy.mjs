@@ -39,6 +39,7 @@ if (process.env.FAKE_AGY_PID_FILE && !forSuggestion) {
     const list = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
     list.push(process.pid);
     writeList(file, list);
+    fs.writeFileSync(`${file}.${process.pid}`, "");   // 起きた時刻の印（終わった後に pid が使い回されても見分けられる）
   } catch {}
 }
 if (process.env.FAKE_AGY_ARGS_FILE && !forSuggestion) {

@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run, runBackground, runSync, detach, spawnChild, pidIsGone, procStatIsDead } from '../../core/process.mjs';
 import { spawnOffloaded, spawnPoolStats, maxSpawnWorkers, defaultSpawnWorkers, warmSpawnPool } from '../../core/spawn-pool.mjs';
 import { killUnder, trackedChildren } from '../../core/proc-track.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'process-offload';
 export const title = '子の起動を起動専用プロセスへ: 遅い起動で主ループが止まらない・結果は今までと同じ・起動前の kill・期限・taskkill が遅い起動の後ろで待たない・鍵なしでパイプを受け継がない・死';
@@ -257,7 +258,7 @@ export default async function (t) {
       t.ok('spawnOffloaded は子のハンドルを返す（pid は起きるまで無い・stdin / stdout / stderr）', child && child.pid === undefined && child.pending === true && child.stdin && child.stdout && child.stderr);
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       t.ok('起きたら pid が決まり、生きている', Number.isInteger(child.pid) && alive(child.pid) && child.pending === false, `pid=${child.pid}`);
-      stray.push(child.pid);
+      stray.push(ownPid(child.pid));
       const done = closed(child);
       child.kill('SIGKILL');
       const info = await done;
@@ -343,7 +344,7 @@ export default async function (t) {
         });
         await Promise.race([up, sleep(15_000)]);
         const victimPid = trackedChildren().find(item => item.cwd === place)?.pid;
-        if (victimPid) stray.push(victimPid);
+        if (victimPid) stray.push(ownPid(victimPid));
         // 止めるための専用が準備できるまで（2 回目）
         if (round.startsWith('止めるための専用が起きた後')) await until(() => spawnPoolStats().ready >= spawnPoolStats().helpers, 10_000);
         const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 20_000 }));
@@ -422,13 +423,13 @@ export default async function (t) {
     {
       const before = spawnPoolStats().offloaded;
       const info = await detach(NODE, ['-e', 'setTimeout(() => {}, 5000)'], { cwd: dir });
-      stray.push(info.pid);
+      stray.push(ownPid(info.pid));
       t.ok('detach は pid を返し、その子は生きている（起動専用プロセスは使わない）', Number.isInteger(info.pid) && info.pid > 0 && alive(info.pid) && spawnPoolStats().offloaded === before, JSON.stringify({ info, before, after: spawnPoolStats().offloaded }));
       t.ok('detach した子も追跡に載る（cwd で止められる）', trackedChildren().some(item => item.pid === info.pid && item.cwd === dir));
       let error = null;
       await detach('pleiad-no-such-command-xyz', []).catch((e) => { error = e; });
       t.ok('detach で起こせない子は ENOENT で投げる（今までと同じ）', error?.code === 'ENOENT', String(error?.message));
-      try { process.kill(info.pid); } catch { /* 既に終わっている */ }
+      stopOwn(info.pid);
     }
 
     // ---- 鍵なし: ホストが直に起こす長く生きる子と重なっても、短い子の close は遅れない
@@ -445,7 +446,7 @@ export default async function (t) {
         const keeper = spawnChild(NODE, ['-e', `setTimeout(() => {}, ${HOLD_MS})`], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         const r = await short;
         rows.push({ i, gap: r.gap, ms: r.ms, ok: r.code === 0 && r.out === 'g' && !r.error });
-        stray.push(keeper.pid);
+        stray.push(ownPid(keeper.pid));
         const gone = closed(keeper, 10_000);
         keeper.kill('SIGKILL');
         await gone;
@@ -463,7 +464,7 @@ export default async function (t) {
         const keeper = spawnChild(NODE, ['-e', `setTimeout(() => {}, ${HOLD_MS})`], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         const r = await git;
         if (!(r.code === 0 && /git version/.test(r.out ?? '') && !r.error) || !(r.gap <= HOLD_MS / 4)) lateRows.push({ i, gap: r.gap, ms: r.ms, code: r.code, error: r.error });
-        stray.push(keeper.pid);
+        stray.push(ownPid(keeper.pid));
         const gone = closed(keeper, 10_000);
         keeper.kill('SIGKILL');
         await gone;
@@ -509,7 +510,7 @@ export default async function (t) {
       const done = closed(child, 20_000);
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       pid = child.pid;
-      stray.push(pid);
+      stray.push(ownPid(pid));
       info = await done;
       gone = await until(() => !alive(pid));
       t.ok('起きた後に起動専用プロセスが落ちたら、その子を止めて close を出す（出力も入力も届かなくなるため）', info !== null && gone, JSON.stringify({ info, pid }));
@@ -610,11 +611,11 @@ export default async function (t) {
           `require('node:fs').writeFileSync(${JSON.stringify(zombieFile)}, String(child.pid));`,
           `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);`,
         ].join('\n')], { stdio: 'ignore' });
-        stray.push(parent.pid);
+        stray.push(ownPid(parent.pid));
         const zombiePid = () => { try { return Number(fs.readFileSync(zombieFile, 'utf8')) || 0; } catch { return 0; } };
         const written = await until(() => zombiePid() > 0, 20_000);
         const pid = zombiePid();
-        if (pid) stray.push(pid);
+        if (pid) stray.push(ownPid(pid));
         const gone = await until(() => pidIsGone(pid), 20_000);
         // 前提: 回収されていない（signal 0 は成功する。今までの判定なら「居る」）
         const stillSignalable = alive(pid);
@@ -658,14 +659,14 @@ export default async function (t) {
       // 前提: 起動が遅れなければ、この子は終わった後もパイプが閉じない（close を待たず、猶予で締めて leftover）
       const control = await run(NODE, [parentScript], { timeoutMs: 20_000, exitCloseGraceMs: 400 });
       const controlGrand = grandPid();
-      if (controlGrand) stray.push(controlGrand);
+      if (controlGrand) stray.push(ownPid(controlGrand));
       fs.rmSync(pidFile, { force: true });
       t.ok('前提: 孫がパイプを握った子は、終わった後も close が来ない（猶予で締めて leftover・終了コード 0）', controlGrand > 0 && control.leftover === true && control.exitCode === 0, JSON.stringify({ controlGrand, control: shape(control) }));
       // 本番: exitCloseGraceMs は既定（0）。子が終わった後に、別の起動で起動専用プロセスを STALL_MS 止める（時間切れの時刻は、その間に来る）
       const p = run(NODE, [parentScript], { timeoutMs: TIMEOUT_MS });
       const started = await until(() => grandPid() > 0, 20_000);
       const grand = grandPid();
-      if (grand) stray.push(grand);
+      if (grand) stray.push(ownPid(grand));
       const slow = callWith({ PLEIAD_TEST_SPAWN_STALL_MS: STALL_MS }, () => run(NODE, ['-e', '0'], { timeoutMs: 30_000 }));
       const r = await Promise.race([p, sleep(GRAND_MS + 5_000).then(() => null)]);
       const grandAliveAtReturn = grand > 0 && alive(grand);
@@ -688,7 +689,7 @@ export default async function (t) {
       const written = () => { try { return Number(fs.readFileSync(progressFile, 'utf8')) || 0; } catch { return 0; } };
       await warmSpawnPool();
       const child = spawnOffloaded(NODE, [flood], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-      child.once('spawn', () => stray.push(child.pid));
+      child.once('spawn', () => stray.push(ownPid(child.pid)));
       const done = closed(child, 60_000);
       child.stderr.resume();
       // stdout を読まない（data も readable も付けない）。起動専用プロセスが窓（256 KiB）まで送って読むのをやめ、子が詰まる
@@ -715,7 +716,7 @@ export default async function (t) {
         `for (let i = 1; i <= ${TOTAL_CHUNKS}; i++) fs.writeSync(1, chunk);`,
       ].join('\n'));
       const child = spawnOffloaded(NODE, [flood], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-      child.once('spawn', () => stray.push(child.pid));
+      child.once('spawn', () => stray.push(ownPid(child.pid)));
       const done = closed(child, 60_000);
       child.stderr.resume();
       let received = 0, discarded = false;
@@ -891,7 +892,7 @@ export default async function (t) {
       // 起動専用プロセスの側の終わり方: IPC が切れたら、起こした子を木ごと止めて自分も終わる（Windows ではホストが落ちるとジョブごと終わるが、
       // それ以外と、ホストが生きたまま切れる場合のための経路）
       const proc = spawn(NODE, [HELPER, String(process.pid)], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true, cwd: dir });
-      stray.push(proc.pid);
+      stray.push(ownPid(proc.pid));
       const messages = [];
       proc.on('message', message => messages.push(message));
       proc.stderr.resume();
@@ -901,7 +902,7 @@ export default async function (t) {
       proc.send({ t: 'spawn', id: 1, command: NODE, args: HANG, options: { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: process.env, cwd: dir } }, () => {});
       const spawned = await wait('spawn');
       const childPid = messages.find(message => message.t === 'spawn')?.pid;
-      stray.push(childPid);
+      stray.push(ownPid(childPid));
       const childAlive = Number.isInteger(childPid) && alive(childPid);
       proc.disconnect();
       const info = await Promise.race([exited, sleep(15_000).then(() => null)]);
@@ -909,7 +910,7 @@ export default async function (t) {
     }
   } finally {
     restoreWorkers();
-    for (const pid of stray) { if (Number.isInteger(pid) && pid > 0) { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わっている */ } } }
+    for (const pid of stray) stopOwn(pid, 'SIGKILL');
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 後で消える */ }
   }
 }

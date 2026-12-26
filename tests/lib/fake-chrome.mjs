@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { createFakeBrowser } from './fake-chrome-browser.mjs';
+import { listenLocal } from './listen-local.mjs';
 
 const CRLF = String.fromCharCode(13, 10);
 
@@ -66,8 +67,7 @@ export async function startFakeChrome({ permission = 'auto', product = 'Chrome/1
       socket.on('close', () => { const i = pending.indexOf(entry); if (i >= 0) pending.splice(i, 1); if (dialogs.has(entry.dialogId)) dialogs.get(entry.dialogId).stale = true; });
       for (const fn of [...dialogListeners]) fn(entry.dialogId);
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    port = server.address().port;
+    port = await listenLocal(server);
     wsPath = `/devtools/browser/${crypto.randomUUID()}`;
     await writeFile();
   }

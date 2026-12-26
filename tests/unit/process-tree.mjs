@@ -8,6 +8,7 @@ import * as tree from "../../core/process-tree.mjs";
 import * as background from "../../core/backends/antigravity-background.mjs";
 import { systemTool } from "../../core/win-system.mjs";
 import { redactCommandLine, redactForPeer } from "../../core/redact.mjs";
+import { ownPid, stopOwn } from "../lib/own-process.mjs";
 
 export const name = "process-tree";
 export const title = "プロセスの木（一覧・子孫・祖先・木ごと落とす）の中立の部品";
@@ -131,11 +132,12 @@ export default async function (t) {
   const grandchild = "setInterval(()=>{},1000)";
   const parentScript = `const { spawn } = require('node:child_process'); const g = spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore', windowsHide: true }); process.stdout.write('GRANDCHILD ' + g.pid + '\\n'); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, ["-e", parentScript], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  ownPid(child.pid);
   let grandPid = null;
   try {
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
-    t.ok("本物の木: 子が孫を起こす", await until(() => (grandPid = Number(/GRANDCHILD (\d+)/.exec(out)?.[1]) || null), 10_000) && alive(child.pid) && alive(grandPid), out);
+    t.ok("本物の木: 子が孫を起こす", await until(() => (grandPid = ownPid(Number(/GRANDCHILD (\d+)/.exec(out)?.[1]) || null)), 10_000) && alive(child.pid) && alive(grandPid), out);
     const direct = await listProcesses({ parent: child.pid });
     t.ok("本物の木: parent を渡した一覧に孫が見える", direct.some((p) => p.pid === grandPid && p.ppid === child.pid), JSON.stringify(direct.map((p) => p.pid)));
     const all = await listProcesses();
@@ -146,6 +148,6 @@ export default async function (t) {
     const gone = await until(() => !alive(child.pid) && !alive(grandPid), 10_000);
     t.ok("本物の木: killTree は子と孫を木ごと落とす", gone, JSON.stringify({ child: alive(child.pid), grandchild: alive(grandPid) }));
   } finally {
-    for (const pid of [child.pid, grandPid]) if (Number.isInteger(pid) && alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    for (const pid of [child.pid, grandPid]) stopOwn(pid, "SIGKILL");
   }
 }

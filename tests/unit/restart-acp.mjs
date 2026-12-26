@@ -12,6 +12,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'restart-acp';
 export const title = '途中でサーバーを止めて起こし直す: Devin・Grok の ACP のターン（保持役の子）が続く';
@@ -58,7 +59,7 @@ export default async function (t) {
   try {
     // 保持役を先に起こしておく（detached。サーバーが入れ替わっても子は残る）
     const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     server = await startServer({ env, dataDir, timeoutMs: 30_000 });
@@ -183,7 +184,7 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     for (const pid of childPids) await until(() => !alive(pid), 10_000, `子（${pid}）が終わる`).catch(() => {});
     uninstallRestartMode();

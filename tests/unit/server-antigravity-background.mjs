@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { ownAlive, ownPid } from "../lib/own-process.mjs";
 import { killTree, listProcesses } from "../../core/process-tree.mjs";
 
 export const name = "server-antigravity-background";
@@ -41,7 +42,7 @@ export default async function (t) {
 
   // 会話の外で、同じコマンドを走らせておく（止める口が当ててはいけない）
   const outside = spawn(COMMAND, { shell: true, stdio: "ignore", windowsHide: true });
-  leftovers.add(outside.pid);
+  leftovers.add(ownPid(outside.pid));
 
   // 既定が先から分かっている状態を作る一覧の写し。無いと、ターンのあいだに一覧が届いて渡すモデルが変わり、会話を --conversation で起こし直して揺れる
   const modelsDir = path.join(scratch, "data", "antigravity");
@@ -98,8 +99,8 @@ export default async function (t) {
     // シェルの下の node（Windows の cmd は子を起こす。sh は exec して子を持たないことがある）
     let inner = [];
     if (shell) await until(async () => (inner = (await listProcesses({ parent: shell }).catch(() => [])).map((p) => p.pid)).length > 0, 3_000);
-    if (shell) leftovers.add(shell);
-    for (const pid of inner) leftovers.add(pid);
+    if (shell) leftovers.add(ownPid(shell));
+    for (const pid of inner) leftovers.add(ownPid(pid));
     // 会話の agy の pid（控えには送信の関所・裏の一覧取得も残る。会話の起こしは先頭の引数が acp）
     const agyPids = JSON.parse(await fs.readFile(pidFile, "utf8"));
     const agyArgs = JSON.parse(await fs.readFile(argsFile, "utf8"));
@@ -132,11 +133,11 @@ export default async function (t) {
     const aborted = c.runTurn({ prompt: "hang-command again", sessionId, cwd: ROOT, backend: "antigravity", mode: "yolo" }, { ms: 60_000 });
     await c.waitFor((e) => e.type === "background" && e.sessionId === sessionId && e.tasks?.length === 1, { from: abortFrom, ms: 15_000 });
     const second = await commandPid();
-    if (second) leftovers.add(second);
+    if (second) leftovers.add(ownPid(second));
     // 中断で agy が落ちると、Windows ではシェルが先に消えてその子の node が親無しで残る。後片付けのために先に控える
     if (second) {
       await until(async () => (await listProcesses({ parent: second }).catch(() => [])).some((p) => /setInterval/.test(p.command)), 3_000);
-      for (const p of await listProcesses({ parent: second }).catch(() => [])) leftovers.add(p.pid);
+      for (const p of await listProcesses({ parent: second }).catch(() => [])) leftovers.add(ownPid(p.pid));
     }
     await c.cmd("abort", { sessionId });
     await aborted;
@@ -148,7 +149,7 @@ export default async function (t) {
   } finally {
     c.close();
     await server.stop?.();
-    for (const pid of leftovers) if (safeToKill(pid) && alive(pid)) await killTree(pid).catch(() => {});
+    for (const pid of leftovers) if (safeToKill(pid) && ownAlive(pid)) await killTree(pid).catch(() => {});
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
 }

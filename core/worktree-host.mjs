@@ -19,7 +19,7 @@ export const writesScope = (entry) => scopeRank(modePosition(entry).scope) > sco
 
 export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => [], activeTasks = () => [], getTask = () => null, background = () => new Map(), emit = () => {},
   reason = () => ({}), now = Date.now, log = () => {}, worktreeOptions = {},
-  // 消す直前に、その中を cwd に持つプロセス（外部 MCP など）を畳む（server.mjs が contextBridge・mcpLedger を結線。Issue #142）
+  // 消す直前に、その中を cwd に持つプロセス（外部 MCP など）を畳む（server.mjs が contextBridge などを結線。Issue #142）
   unhold = async () => {},
   // cwd の git のルートを調べる関数（試験が差し込む）。既定は git rev-parse を 1 本起こす core/git-info.mjs の repoInfo
   repoInfo = git.repoInfo }) {

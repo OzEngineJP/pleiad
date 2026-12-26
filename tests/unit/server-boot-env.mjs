@@ -23,6 +23,7 @@ import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { serverBaseEnv } from '../lib/inherited-env.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'server-boot-env';
 export const title = '起動用の変数を子へ渡さない: 一覧・外し方・env を組む所ごと・サーバー越しの `!` の行と Codex の CLI';
@@ -39,7 +40,7 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) 
 async function waitGone(pid) {
   const end = Date.now() + 10_000;
   while (alive(pid) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 50));
-  if (alive(pid)) { try { process.kill(pid); } catch { /* 既に終わっている */ } }
+  stopOwn(pid);
 }
 
 // 起動用の変数を一通り付けた env（値は偽物。実行場所は一時ディレクトリ）
@@ -136,6 +137,7 @@ export default async function (t) {
   // 実行場所の置き場があるので `!` の行は保持役の子に載る（無停止の更新 段階 3）。保持役はテストが先に起こし（detached）、終わりに止める
   // （サーバーが起こした保持役は、止めるまで実行場所のファイルを持ち、一時ディレクトリを消せない）
   const holder = await ensureHolder({ dataDir, root: values.PLEIAD_RUNTIME_ROOT, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
+  ownPid(holder.pid);
   holder.client.close();
   const server = await startServer({
     env: { ...values, PLEIAD_BACKENDS: 'fake,codex', PLEIAD_CODEX_BIN: `node "${codexWrapper}"`, FAKE_CODEX_LOG: path.join(scratch, 'codex.log') },

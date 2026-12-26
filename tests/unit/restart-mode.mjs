@@ -13,6 +13,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions, readUsage } from '../lib/data-store.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
+import { ownAlive, ownPid, stopOwn } from '../lib/own-process.mjs';
 import { PLEIAD_SHELL_MARK } from '../../core/pleiad-shell-held.mjs';
 
 export const name = 'restart-mode';
@@ -56,7 +57,7 @@ export default async function (t) {
   try {
     // 保持役を先に起こしておく（detached。サーバーが入れ替わっても子は残る）
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 60_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     server = await startServer({ env, dataDir, timeoutMs: 30_000 });
@@ -117,7 +118,7 @@ export default async function (t) {
     const startResult = c.since(startFrom).find(event => event.type === 'tool.result' && /ジョブ sh-[a-f0-9]+/.test(String(event.text ?? '')));
     const jobId = /sh-[a-f0-9]+/.exec(String(startResult?.text ?? ''))?.[0] ?? null;
     assert.ok(jobId, `pleiad_shell の start がジョブの id を返す: ${startResult?.text}`);
-    const jobPid = await until(() => fs.readFile(pidFile, 'utf8').then(text => Number(text) || null, () => null), WAIT_MS, 'ジョブの pid');
+    const jobPid = ownPid(await until(() => fs.readFile(pidFile, 'utf8').then(text => Number(text) || null, () => null), WAIT_MS, 'ジョブの pid'));
     assert.ok(alive(jobPid), 'ジョブは走っている');
 
     server = await restart(controller);
@@ -141,7 +142,7 @@ export default async function (t) {
     t.ok('ジョブの出力も、起こし直した後に output で読める（tick が続いている）', /tick/.test(outputText), outputText);
 
     // 後片付け: 走ったままのジョブ（残っていれば）を止める
-    if (alive(jobPid)) {
+    if (ownAlive(jobPid)) {
       if (process.platform === 'win32') {
         const { spawnSync } = await import('node:child_process');
         spawnSync('taskkill', ['/PID', String(jobPid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
@@ -169,7 +170,7 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     for (const pid of childPids) await until(() => !alive(pid), 10_000, `子（${pid}）が終わる`).catch(() => {});
     uninstallRestartMode();

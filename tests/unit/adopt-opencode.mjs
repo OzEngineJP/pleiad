@@ -20,6 +20,7 @@ import { readSessions, readUsage } from '../lib/data-store.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerLink, readLinkInfo } = require('../../desktop/server-link.cjs');
@@ -71,7 +72,7 @@ export default async function (t) {
   const sessionMeta = id => readSessions(dataDir)[id] ?? null;
   const usageOf = id => (readUsage(dataDir)?.records ?? []).filter(r => r.sessionId === id).length;
   /** 身代わりの OpenCode が起こされた回数と pid（FAKE_OPENCODE_STARTED_FILE） */
-  const starts = async () => (await fs.readFile(startedFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+  const starts = async () => (await fs.readFile(startedFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => ownPid(...line.split(' ').map(Number)));
   const env = {
     PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: `node "${fake}"`, PLEIAD_OPENCODE_DATA: ocData, FAKE_OPENCODE_STARTED_FILE: startedFile,
     PLEIAD_RUNTIME_ROOT: root, ...gates.env,
@@ -99,7 +100,7 @@ export default async function (t) {
   try {
     // 保持役は、子も親も居ない間が idleMs 続くと終わる。遅い環境（WSL など）で 1 の起動とターンの間に終わらないよう長めにする（後片付けで止める）
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 120_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // 1. 載せるかの切り替え: off では保持役の子にならない
@@ -275,10 +276,10 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     await cleanupTestHolder(dataDir, root);
-    for (const pid of await starts()) if (alive(pid)) { await until(() => !alive(pid), 5_000, `身代わりの OpenCode（${pid}）が終わる`).catch(() => { try { process.kill(pid); } catch { /* 既に終わっている */ } }); }
+    for (const pid of await starts()) if (alive(pid)) { await until(() => !alive(pid), 5_000, `身代わりの OpenCode（${pid}）が終わる`).catch(() => { stopOwn(pid); }); }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
   t.ok('後片付け: 保持役・身代わりの OpenCode が残らない', true);

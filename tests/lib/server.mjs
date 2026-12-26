@@ -16,6 +16,7 @@ import { connectHolder } from '../../core/holder/client.mjs';
 import { assertNotGuarded } from "../../core/test-guard.mjs";
 import { serverBaseEnv } from "./inherited-env.mjs";
 import { restartMode } from "./restart.mjs";
+import { ownAlive, ownPid, stopOwn } from "./own-process.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -30,7 +31,7 @@ export async function waitForTestHolders({ timeoutMs = 12_000 } = {}) {
   const found = (await Promise.all(entries.map(async entry => {
     try {
       const client = await connectHolder(entry);
-      const holder = { ...entry, client, pid: client.pid };
+      const holder = { ...entry, client, pid: ownPid(client.pid) };
       client.close();
       return holder;
     } catch (error) {
@@ -40,11 +41,7 @@ export async function waitForTestHolders({ timeoutMs = 12_000 } = {}) {
   }))).filter(Boolean);
   if (!found.length) return [];
 
-  const alive = holder => {
-    if (!holder.pid) return false;
-    try { process.kill(holder.pid, 0); return true; }
-    catch (error) { return error.code === 'EPERM'; }
-  };
+  const alive = holder => ownAlive(holder.pid);
   const end = Date.now() + timeoutMs;
   while (Date.now() < end && found.some(alive)) await new Promise(resolve => setTimeout(resolve, 100));
   const remaining = found.filter(alive);
@@ -59,7 +56,7 @@ export async function waitForTestHolders({ timeoutMs = 12_000 } = {}) {
   while (Date.now() < forcedEnd && remaining.some(alive)) await new Promise(resolve => setTimeout(resolve, 100));
   for (const client of connected) client?.close();
   // 置き場が消えていてつなげない保持役は、試験が起こしたものの pid なので直に止める
-  for (const holder of remaining) if (alive(holder)) { try { process.kill(holder.pid); } catch { /* 既に終わっている */ } }
+  for (const holder of remaining) stopOwn(holder.pid);
   await new Promise(resolve => setTimeout(resolve, 200));
   // 回収できても漏れとして出す（idle で終わらない保持役は、本番でも残る。黙って止めると次の漏れが見えない）
   return remaining.map(holder => `保持役 pid ${holder.pid} が子も親も無いのに ${timeoutMs}ms で終わらなかった（${alive(holder) ? '止めても残った' : '最後に止めた'}。${holder.dataDir}）`);

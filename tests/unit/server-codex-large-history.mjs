@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 
 export const name = 'server-codex-large-history';
@@ -32,7 +33,7 @@ async function withServer(label, extraEnv, fn) {
   let server = null, c = null, holderPid = null;
   try {
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
     server = await startServer({ dataDir, timeoutMs: 40_000, env: {
       PLEIAD_BACKENDS: 'fake,codex', HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
@@ -54,7 +55,7 @@ async function withServer(label, extraEnv, fn) {
       probe?.shutdown();
       probe?.close();
       for (let i = 0; i < 200 && alive(holderPid); i++) await sleep(50);
-      if (alive(holderPid)) { try { process.kill(holderPid); } catch { /* 既に終わっている */ } }
+      stopOwn(holderPid);
     }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

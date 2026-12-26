@@ -1123,9 +1123,7 @@
       "metadataListFailed": "The MCP {{kind}} list could not be loaded.",
       "invalidToken": "Invalid context token.",
       "tooManyServers": "Up to 32 MCP servers per session. Narrow the search.",
-      "aborted": "Stopped.",
-      "mcpReaped": "mcp: reaped {{name}} (pid {{pid}}) — the parent is gone",
-      "mcpFolded": "mcp: folded {{name}} (pid {{pid}}) — its workspace is being removed"
+      "aborted": "Stopped."
     },
     "mcp": {
       "plainValue": "{{label}} must be a string of up to 8 KiB without line breaks.",

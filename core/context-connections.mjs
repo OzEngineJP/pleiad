@@ -59,7 +59,7 @@ const catalogFields = ({ tools, caps, resources, prompts }) => ({
 const borrowable = snapshot => snapshot?.varies ? undefined : snapshot;
 
 // 接続と一覧だけを共有する。認可・ターンの有効性は利用側の binding が持つ。
-// snapshots（core/mcp-ledger.mjs）があるとき、一覧の写しはデータ置き場にも残す。写しのある MCP は
+// snapshots（core/mcp-tool-cache.mjs）があるとき、一覧の写しはデータ置き場にも残す。写しのある MCP は
 // ツールを snapshot で広告したまま standby にし、最初の呼び出し（wake）でプロセスを起こす（遅延起動）。
 //
 // 鍵は 2 つ。プロセス（接続）の鍵は作業フォルダーを含み、フォルダーの違う会話はプロセスを共有しない。

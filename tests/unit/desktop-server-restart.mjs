@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerRestarter, MAX_CRASHES, CRASH_WINDOW_MS, MAX_SLOW_CRASHES, SLOW_CRASH_WINDOW_MS } = require('../../desktop/server-restart.cjs');
@@ -38,7 +39,7 @@ function fake({ job = { mode: 'detached', reason: 'test' }, located = OLD, prepa
       if (startError) throw startError;
       await options.launch();
     },
-    launchServer: async options => { calls.launched.push(options); return { pid: 222 }; },
+    launchServer: async options => { calls.launched.push(options); return { pid: 222, stop: () => { if (alive) calls.killed.push(222); return alive; } }; },
   };
   const restarter = createServerRestarter({
     link, getReady: () => LAST, prepared: Promise.resolve(prepared), root: 'R', dataDir: 'D', resourcesPath: 'C:\\inst\\resources', execPath: 'C:\\inst\\Ply.exe', systemLocale: 'ja-JP', cwd: 'C:\\home', env: { Path: 'x' },
@@ -95,12 +96,8 @@ export default async function (t) {
   }
   {
     const { restarter, calls } = fake({ readyError: Object.assign(new Error('no ready'), { code: 'timeout' }), alive: true });
-    const killed = [];
-    const original = process.kill;
-    process.kill = pid => { killed.push(pid); };
-    let result;
-    try { result = await restarter.restart(); } finally { process.kill = original; }
-    t.ok('起こせない: つながっても ready が来なければ失敗し、自分が起こした（立ちかけた）プロセスだけを止める', result.ok === false && killed.join() === '222' && calls.left.join() === 'restart-failed');
+    const result = await restarter.restart();
+    t.ok('起こせない: つながっても ready が来なければ失敗し、自分が起こした（立ちかけた）プロセスだけを止める', result.ok === false && calls.killed.join() === '222' && calls.left.join() === 'restart-failed');
   }
 
   // ---- 続けて落ちる
@@ -191,7 +188,7 @@ export default async function (t) {
       const env1 = boot.serverEnv({ baseEnv, root, key: 'test-1.0.0', logFile: boot.serverLogFile(root), port: 0 });
       const first = await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(root), timeoutMs: 60_000,
         launch: () => boot.launchServer({ mode: 'detached', nodeExe: process.execPath, args: [path.join(ROOT, 'core', 'server.mjs')], cwd: ROOT, env: env1 }) });
-      pids.push(first.pid);
+      pids.push(ownPid(first.pid));
       const ready1 = await waitFor(() => messages.find(m => m.type === 'ready'), 15_000, 'ready');
 
       // 強制終了（クラッシュの代わり。bye は送られない）
@@ -207,7 +204,7 @@ export default async function (t) {
         job: () => ({ inspectJob: () => ({}), decideLaunch: () => ({ mode: 'detached', reason: 'test' }) }),
         runtimeLib: () => ({ locate: async () => null, stableCliEnv: () => ({}), activateCli: async () => {} }) });
       const result = await restarter.restart();
-      if (result.ready?.pid) pids.push(result.ready.pid);
+      if (result.ready?.pid) pids.push(ownPid(result.ready.pid));
       t.ok('本物: この main が起こしたサーバーの終了コードが記録に出る', new RegExp(`^the server stopped \\(pid ${first.pid}, (exit code \\d+|signal SIGKILL)\\): no diagnostic report$`).test(logs[0]), logs[0]);
       t.ok('本物: 起こし直すと同じトークン・同じポートで立ち、別のプロセス（古い control.json・main-link.json は新しいものに替わる）', result.ok === true && result.ready.token === ready1.token && result.ready.port === ready1.port
         && result.ready.pid !== first.pid && boot.readControl(dataDir)?.pid === result.ready.pid, JSON.stringify({ ...result, ready: undefined, error: result.error?.message }));
@@ -220,7 +217,7 @@ export default async function (t) {
       await waitFor(() => !boot.isAlive(result.ready.pid), 15_000, 'server exit');
       t.ok('本物: 起こし直したサーバーも終わらせる握手で終わる', !boot.isAlive(result.ready.pid));
     } finally {
-      for (const pid of pids) if (boot.isAlive(pid)) { try { process.kill(pid); } catch { /* 済み */ } }
+      for (const pid of pids) stopOwn(pid);
       const holder = await connectHolder({ dataDir, root }).catch(() => null);
       if (holder) {
         const heldPids = holder.welcome.children.filter(child => child.pid && child.alive).map(child => child.pid);

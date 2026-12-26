@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run, runBackground, BACKGROUND_KILL_DEADLINE_MS } from '../../core/process.mjs';
+import { ownPid, ownPidsIn, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'process-background';
 export const title = '裏の作業の子: 止めても終われない子を待たずに上限で戻る（stuck・onLeftover）・終われる子は今までどおり・taskkill は非同期';
@@ -31,7 +32,7 @@ export default async function (t) {
       const started = Date.now();
       const r = await run(process.execPath, HANG, { timeoutMs: 200, killDeadlineMs: 300, killWith: () => {}, onLeftover: (info) => { left = info; } });
       const elapsed = Date.now() - started;
-      if (left?.pid) stray.push(left.pid);
+      if (left?.pid) stray.push(ownPid(left.pid));
       t.ok('kill が効かない子でも、上限 + killDeadlineMs で戻る（出力のパイプが閉じるのを待たない）', elapsed < 2500, `${elapsed}ms`);
       t.ok('結果は stuck・timedOut（終了コードなし）', r.stuck === true && r.timedOut === true && r.exitCode === null, JSON.stringify(r));
       t.ok('生き残りの pid と、終わったとき解ける ended を onLeftover に 1 回渡す', Number.isInteger(left?.pid) && left.pid > 0 && typeof left.ended?.then === 'function' && left.command === process.execPath, JSON.stringify({ pid: left?.pid }));
@@ -47,9 +48,9 @@ export default async function (t) {
       const started = Date.now();
       const r = await run(process.execPath, HANG, { signal: ctl.signal, killDeadlineMs: 300, killWith: () => {}, onLeftover: (info) => { left = info; } });
       const elapsed = Date.now() - started;
-      if (left?.pid) stray.push(left.pid);
+      if (left?.pid) stray.push(ownPid(left.pid));
       t.ok('signal で止めた子も、終われなければ待たずに戻る（stopped・stuck）', elapsed < 2500 && r.stuck === true && r.stopped === true && !r.timedOut, `${elapsed}ms ${JSON.stringify(r)}`);
-      if (left?.pid) { try { process.kill(left.pid); } catch { /* 既に終わっている */ } }
+      stopOwn(left?.pid);
     }
 
     // ---- 終われる子は今までどおり
@@ -91,8 +92,7 @@ export default async function (t) {
       const r = await runBackground(process.execPath, [path.join(dir, 'parent.cjs'), path.join(dir, 'grand.cjs'), grandPid], { timeoutMs: 20_000 });
       const elapsed = Date.now() - started;
       for (let i = 0; i < 60 && !fs.existsSync(grandPid); i++) await sleep(50);
-      const pid = Number(fs.existsSync(grandPid) ? fs.readFileSync(grandPid, 'utf8') : NaN);
-      if (Number.isInteger(pid)) stray.push(pid);
+      stray.push(...ownPidsIn(grandPid));
       t.ok('終わった子が残したプロセスがパイプを握っていても、2 秒ほどで待たずに戻る（leftover）', elapsed < 6500 && r.leftover === true && r.exitCode === 0 && r.stdout.includes('parent done'), `${elapsed}ms ${JSON.stringify(r)}`);
     }
 
@@ -123,7 +123,7 @@ export default async function (t) {
       syncBuiltinESMExports();
       try {
         const result = await run(process.execPath, HANG, { timeoutMs: 200, killTree: true, killDeadlineMs: 5000,
-          onLeftover: ({ pid }) => stray.push(pid) });
+          onLeftover: ({ pid }) => stray.push(ownPid(pid)) });
         t.ok('Windows の終了処理中も別の処理が進む', progressed && result.timedOut && !result.stuck);
       } finally {
         childProcess.spawn = spawn;
@@ -133,7 +133,7 @@ export default async function (t) {
       }
     }
   } finally {
-    for (const pid of stray) { try { process.kill(pid); } catch { /* 既に終わっている */ } }
+    for (const pid of stray) stopOwn(pid);
     await sleep(100);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }

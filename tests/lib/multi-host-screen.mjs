@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
+import { listenLocal } from './listen-local.mjs';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
 import { writeConversationIndex, writeSessions } from './data-store.mjs';
@@ -174,10 +175,9 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
     });
     upstream.on('close', () => socket.end());
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  const port = await listenLocal(server);
   return {
-    origin: `http://127.0.0.1:${server.address().port}`,
+    origin: `http://127.0.0.1:${port}`,
     calls,
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
