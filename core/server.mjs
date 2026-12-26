@@ -16138,6 +16138,7 @@ wss.on("connection", (ws, req) => {
             if (!Array.isArray(folders) || !Array.isArray(secretIds)) return reply(false, t('remote.sharedHostPolicyInvalid'));
             try { await sharedHostPolicy.setWorkspace(tenantId, { folders, secrets: secretIds }); }
             catch (e) { if (e instanceof SharedHostPolicyError) return reply(false, t('remote.sharedHostPolicyInvalid')); throw e; }
+            emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
           }
           return reply(true, await sharedHostPolicyView());
         }
@@ -16156,12 +16157,14 @@ wss.on("connection", (ws, req) => {
           ]);
           await plusHost.confirmWorkspaces();
           const ownRow = ownRows?.workspaces?.find(w => w.id?.toLowerCase() === wanted);
+          const localAccepts = sharedHostOn() && sharedTurns.isShared(wanted);
           const rows = catalog.filter(h => h.id !== ownHostId).map(({ id, name, kind, status, workspaces, mine, ownerName, updateRequired }) =>
             ({ id, name, kind, status: kind === 'cloud' && status === 'offline' ? 'stopped' : status, workspaces, mine, ownerName, updateRequired }));
           return reply(true, {
             workspaceId,
             localShared: catalog.some(h => h.id === ownHostId),
-            localAccepts: sharedHostOn() && sharedTurns.isShared(wanted),
+            localAccepts,
+            localNeedsFolder: localAccepts && !sharedHostCloud && !sharedHostPolicy.workspace(wanted).folders.length,
             pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
             hosts: rows,
           });

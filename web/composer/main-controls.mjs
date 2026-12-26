@@ -347,6 +347,7 @@ export function createMainControls(ports) {
     request: async (command, args) => ports.transport.request(command, args),
     // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
     includePersonal: !ports.plusHost,
+    refreshHosts: ports.plusHost ? () => ports.plusHost.refreshHosts() : undefined,
     onError: () => { if (!ports.plusHost) ports.notify?.(t('app.noReply')); },
     read: (workspaceId) => ports.plusHost
       ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost.hosts, localId: baseHost()?.id ?? '' })

@@ -68,12 +68,20 @@ export default async function (t) {
   t.ok('外す: 自分だけを抜く。bot の分は残る', off['👍'].length === 1 && off['👍'][0].botId === 'b_owl');
   t.ok('最後の 1 人が外すと絵文字ごと消える', !('🎉' in withReaction({ '🎉': [you] }, '🎉', false)) && Object.keys(withReaction({}, '🙏', true)).join('') === '🙏');
 
-  // ---- ルーティンを飛ばした理由
-  const shown = lang, reasons = [];
-  for (const locale of ['ja', 'en']) { await setLanguage(locale); reasons.push(['previousRunning', 'botMissing', 'channelArchived', 'channelMissing'].map(skipReasonText)); }
-  await setLanguage(shown);
-  t.ok('ルーティンを飛ばした理由は、日英の文で出す。知らない理由の内部名は出さない', reasons[0][0] === '前の実行がまだ終わっていません' && reasons[1][0] === 'The previous run has not finished yet'
-    && reasons.flat().every((text) => text.includes(' ') || /[ぁ-ん]/.test(text)) && skipReasonText('unknownReason') === null, JSON.stringify(reasons));
+  // 言語の変更は同じ worker の React 部品にも届くため、画面がある間に切り替えて戻す。
+  await withPage(async () => {
+    const shown = lang, reasons = [];
+    try {
+      for (const locale of ['ja', 'en']) {
+        await setLanguage(locale);
+        reasons.push(['previousRunning', 'botMissing', 'channelArchived', 'channelMissing'].map(skipReasonText));
+      }
+    } finally {
+      await setLanguage(shown);
+    }
+    t.ok('ルーティンを飛ばした理由は、日英の文で出す。知らない理由の内部名は出さない', reasons[0][0] === '前の実行がまだ終わっていません' && reasons[1][0] === 'The previous run has not finished yet'
+      && reasons.flat().every((text) => text.includes(' ') || /[ぁ-ん]/.test(text)) && skipReasonText('unknownReason') === null, JSON.stringify(reasons));
+  });
 
   // ---- 日と時刻の文言（今日は時分だけ、別の日は月日も）
   const now = new Date(2026, 9, 3, 15, 0).getTime();

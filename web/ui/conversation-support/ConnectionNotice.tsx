@@ -25,6 +25,7 @@ const hidden: ConnectionView = { kind: 'hidden' };
 export type ConnectionNoticeProps = {
   store: ReturnType<typeof createUiStore>;
   noteHost: HTMLElement;
+  fallback?: ConnectionView;
   sideHost?: HTMLElement;
   liveHost?: HTMLElement;
   recheck: () => void;
@@ -37,9 +38,9 @@ function ConnectionResult({ result }: { result?: string }) {
   return <Shown className="conn-result" shown={Boolean(result)} kind="fast">{result}</Shown>;
 }
 
-export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act }: ConnectionNoticeProps) {
+export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act, fallback }: ConnectionNoticeProps) {
   const current = useStore(store, state => state.connectionNotice);
-  const view = sideHost || current.id === 'placeExpired' ? current : hidden;
+  const view = sideHost || current.id === 'placeExpired' ? current : fallback ?? hidden;
   const announcement = useStore(store, state => state.connectionAnnouncement);
   const note = useShownMotion<HTMLDivElement>(view.kind !== 'hidden');
   // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
