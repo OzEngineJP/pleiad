@@ -8,6 +8,9 @@
 // ── 口 ─────────────────────────────────────────────────────────
 //   POST /v1/items/read   { kinds?, epoch?, since?, limit? } → { epoch, seq, items: [Item], removed: [{ kind, id, rev }], more } か { reset: true }
 //   POST /v1/items/write  { items: [{ kind, id, base, data | null }] } → { seq, revs: [rev] } か { conflicts: [{ kind, id, rev }] }
+//   どちらの本文にも workspaceId?: string を付けられる。チームの物は、その組織の id を必ず書く。無ければ個人の物。
+//     資格で使えない組織・個人の区切りの id・形の違う id は FORBIDDEN。1 つの区切りだけの資格（クラウドホスト）でも省かず、違えば FORBIDDEN。
+//     チームの物を受け取らない置き場は NO_TEAM。
 //   変化の合図は、一覧の行と同じ GET /v1/rows/events に載せる（中身は無い）。
 //   断り: { error: code }。code は ERRORS の鍵。
 //
@@ -25,8 +28,8 @@
 // 個人: 資格の合った持ち主のホストと端末が、全部を読み書きできる。
 // チーム: canReadItem が真の物だけを返し、canWriteItems が真の write だけを書く。絞るのは置き場で、受け取った側では絞らない。
 //   人が直接書けるのは、今ホストの操作でできることだけ。種類ごとの決まりは canWriteItems にある。
-//   全部を読み書きするのは、isTeamHost が真のホスト（組織のクラウドと、持ち主が owner・admin の PC）だけ。ほかの PC は、共有していても、
-//   その持ち主本人として読み書きする（PC の持ち主は、その PC にある写しを読める）。役割は要求のたびに引くので、下がれば次の読み書きから狭くなる。
+//   全部を読み書きするのは、isTeamHost が真のホスト（持ち主が owner・admin の共有ホスト）だけ。ほかのホストは、共有していても、PC でもクラウドでも、
+//   その持ち主本人として読み書きする（ホストの持ち主は、そのホストにある写しを読める）。役割は要求のたびに引くので、下がれば次の読み書きから狭くなる。
 // 中身と名前を、ログ・例外の文・要求の path・監査の記録に入れない（見出しは id が名前なので、id も入れない）。
 
 export const LIMITS = Object.freeze({
@@ -254,9 +257,10 @@ const manages = viewer => ['owner', 'admin'].includes(viewer.role);
 
 /**
  * チームの物を全部読み書きできるホストか（Viewer.host）。偽なら、その持ち主本人として読み書きする。
- * @param {{ shared: boolean, cloud: boolean, role?: string|null }} host shared: その組織に共有しているか。cloud: 組織のクラウドか。role: 持ち主の今の役割
+ * クラウドにも持ち主の個人がいて、普通のメンバーも共有できるので、PC と区別しない。
+ * @param {{ shared: boolean, role?: string|null }} host shared: その組織に共有しているか。role: 持ち主の今の役割
  */
-export const isTeamHost = ({ shared, cloud, role }) => shared && (cloud || manages({ role }));
+export const isTeamHost = ({ shared, role }) => shared && manages({ role });
 
 /** そのチャンネルを読める人か。人の並びだけで決める（役割では広げない。人どうしの DM は当事者の 2 人だけになる） */
 export const canReadChannel = (viewer, channel) => channel.people.some(p => p.uid === viewer.uid);

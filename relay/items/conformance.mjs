@@ -10,6 +10,7 @@
 //   outside    { scope, viewer }。別の区切り（置き場が持ち主を区別するなら別の持ち主、しないなら別のワークスペース）
 //   reopen()   閉じて同じ保存先を開き直し、新しい place を返す
 //   rollback(write)  バックアップを取り、write(place) を行ってから、その置き場の手順でバックアップへ戻し、新しい place を返す
+//   settled()  （任意）ここまでの書き込みの合図が届き終わるのを待つ。合図が write の返事より遅れて届きうる置き場だけが持つ
 //   close()
 import { botHostId, canReadItem, canWriteItems, CLOSED, isTeamHost, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
 
@@ -147,6 +148,7 @@ export async function checkPlace(t, open) {
     t.ok('同時に作っても、1 つだけが通る', race.filter(r => r.revs).length === 1 && race.filter(r => r.conflicts).length === 1);
 
     await mine.sync();
+    await ctx.settled?.();
     t.ok('変わると合図が来る', await nudges(ctx, () => write(change('heading', '合図', 0))));
     let after = 0, leaked = 0;
     const stop = await place.watch(scope, viewer, () => { after++; });
@@ -156,10 +158,12 @@ export async function checkPlace(t, open) {
     await theirs.sync();
     t.ok('別の区切りからは、何も読めない', !theirs.keys().length);
     await place.write(outside.scope, outside.viewer, parseWrite({ items: [change('bot', 'b1', 0, { name: '外' })] }, outside.scope));
+    await ctx.settled?.();
     leaked = 0;
     await write(change('bot', 'b1', mine.rev('bot', 'b1'), { name: '新しい名前' }));
     await mine.sync();
     await theirs.sync();
+    await ctx.settled?.();
     t.ok('同じ id でも、別の区切りの物は混ざらず、合図も届かない', mine.data('bot', 'b1').name === '新しい名前' && theirs.data('bot', 'b1').name === '外' && leaked === 0);
     await stopOutside();
     t.ok('やめた後は合図が来ない', after === 0);
@@ -256,13 +260,16 @@ export function checkContract(t) {
   t.ok('チームのチャンネルと、人どうしの DM は、並びに居る人だけが読める', Object.values(channels).every(c => sees(a, 'channel', c) && !sees(admin, 'channel', c) && sees(host, 'channel', c)));
   t.ok('ルーティンは、投稿先のチャンネルを読める人だけが読める', ['open', 'dm'].every(channelId => sees(a, 'routine', { channelId }) && !sees(admin, 'routine', { channelId })) && !sees(a, 'routine', { channelId: '無い' }));
   t.ok('bot は全員、その記憶とホストごとの設定は管理する人だけが読める', sees(a, 'bot', SAMPLES.bot) && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(a, kind, SAMPLES[kind]) && sees(admin, kind, SAMPLES[kind])));
-  const pc = (role, over) => isTeamHost({ shared: true, cloud: false, role, ...over });
-  t.ok('全部を読み書きするのは、共有した owner・admin の PC と、共有したクラウドだけ', pc('owner') && pc('admin') && pc('member', { cloud: true })
-    && ['member', 'guest', null, undefined].every(role => !pc(role)) && !pc('owner', { shared: false }) && !pc('owner', { shared: false, cloud: true }));
-  const memberPc = { uid: 'c', role: 'member', host: pc('member') };
-  t.ok('普通のメンバーの PC は、共有していても、持ち主の入っていないチャンネル・ほかの人どうしの DM・bot の記憶を読めない',
-    Object.values(channels).every(c => !sees(memberPc, 'channel', c)) && !sees(memberPc, 'routine', { channelId: 'open' })
-    && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(memberPc, kind, SAMPLES[kind])) && sees({ ...memberPc, uid: 'a' }, 'channel', channels.open));
+  const hostOf = (role, shared = true) => isTeamHost({ shared, role });
+  t.ok('全部を読み書きするのは、持ち主が owner・admin の共有ホストだけ', hostOf('owner') && hostOf('admin')
+    && ['member', 'guest', null, undefined].every(role => !hostOf(role)) && !hostOf('owner', false));
+  const memberHost = { uid: 'c', role: 'member', host: hostOf('member') };
+  t.ok('普通のメンバーが共有した PC・クラウドは、持ち主の入っていないチャンネル・ほかの人どうしの DM・bot の記憶を読めない',
+    Object.values(channels).every(c => !sees(memberHost, 'channel', c)) && !sees(memberHost, 'routine', { channelId: 'open' })
+    && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(memberHost, kind, SAMPLES[kind])));
+  t.ok('普通のメンバーが共有した PC・クラウドは、持ち主本人として、入っているチャンネルを読み書きする', Object.values(channels).every(c => sees({ ...memberHost, uid: 'a' }, 'channel', c))
+    && [['a', true], ['c', false]].every(([uid, ok]) => canWriteItems({ ...memberHost, uid }, [{ kind: 'channel', id: 'open', base: 1, data: { ...channels.open, name: '新' } }], (_kind, id) => channels[id], () => true) === ok)
+    && !canWriteItems({ ...memberHost, uid: 'a' }, [change('heading', '新', 0)], () => undefined, () => true));
   checkTeamWrites(t);
 }
 
