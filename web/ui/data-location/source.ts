@@ -12,7 +12,7 @@ export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' 
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
-  state?: string | null; loginKnown?: boolean; uid?: string | null; signedIn?: boolean; reachable?: boolean; login?: { phase?: string }; error?: { code?: string };
+  state?: string | null; loginKnown?: boolean; uid?: string | null; signedIn?: boolean; reachable?: boolean; login?: { phase?: string; abandoned?: boolean }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
@@ -26,7 +26,11 @@ type Inputs = {
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
   team(): string;
-  plus: { readonly status: Status | null; send(command: string): Promise<{ started?: boolean } | void>; subscribe(fn: () => void): unknown };
+  plus: {
+    readonly status: Status | null; send(command: string): Promise<{ started?: boolean } | void>; subscribe(fn: () => void): unknown;
+    /** message は直前の send が断られた理由（設定の Plus の欄が出す文） */
+    getSnapshot(): { message: string };
+  };
   remote: {
     readonly status: { relayUrl?: string; connection?: { state?: string } } | null;
     saveRelay(patch: { relayUrl: string; enrollSecret: string }): Promise<boolean>;
@@ -37,7 +41,7 @@ type Inputs = {
   report(error: unknown): void;
 };
 
-function accountOf(status: Status | null, waiting: boolean, team: string): Account {
+function accountOf(status: Status | null, waiting: boolean, team: string, pressed: boolean): Account {
   const account = status?.account;
   const billing = account?.billing;
   const access = account?.personalAccess;
@@ -46,7 +50,8 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
   const expired = status?.error?.code === 'relogin';
   return {
     login: status?.loginKnown === false ? 'unknown' : expired ? 'expired' : status?.signedIn ? (account?.status === 'disabled' ? 'stopped' : 'in')
-      : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
+      // 保存の失敗は、この画面で［ログイン］を押した後ならログアウトのまま。入口を残して理由を出す
+      : status?.signedIn === false && status.state && (!status.error || (pressed && status.error.code === 'save_failed')) ? 'none' : 'unknown',
     loggingIn: waiting,
     plan,
     paymentFailed: !ended && (access?.reason === 'payment_failed' || (!grace && billing?.state === 'past_due')),
@@ -76,6 +81,10 @@ export function createLocationSource(input: Inputs) {
   let poll: ReturnType<typeof setTimeout> | undefined;
   let login: { ask: boolean } | null = null;
   let skipAsk = false;
+  // 押した［ログイン］の結果待ちと、失敗した時の理由
+  let press = 0;
+  let awaiting = false;
+  let loginError = '';
   let connecting: ServerLink | null = null;
   let identity = plus.status?.uid;
   let batch: (() => Promise<void>) | undefined;
@@ -84,7 +93,7 @@ export function createLocationSource(input: Inputs) {
   function owner() {
     const team = input.team();
     if (team) return null;
-    const { login } = accountOf(plus.status, false, team);
+    const { login } = accountOf(plus.status, false, team, press > 0);
     if (login === 'none' && !identity && data?.serverId) return '';
     return login === 'in' ? identity || null : null;
   }
@@ -101,7 +110,7 @@ export function createLocationSource(input: Inputs) {
     try { return globalThis.localStorage?.getItem(key) === '1'; } catch { return false; }
   }
   const location = createDataLocation({
-    startHere: () => run('startHere'),
+    startHere: () => { loginError = ''; return run('startHere'); },
     logout: () => { void plus.send('plusLogout'); },
     start(request) {
       if (request.from.startsWith('other:')) return peers?.run('start', request);
@@ -124,15 +133,20 @@ export function createLocationSource(input: Inputs) {
     login(options) {
       login = options;
       skipAsk = !options.ask;
+      loginError = '';
+      awaiting = true;
+      const mine = ++press;
       paint();
       void plus.send('plusLogin').then(result => {
-        if (login === options && !result?.started && !plus.status?.signedIn && !pending()) {
-          login = null;
-          paint();
-        }
+        // 始まる前に断られた（メンテナンス中・更新が必要・つながらない）
+        if (mine !== press || result?.started || pending()) return;
+        awaiting = false;
+        login = null;
+        loginError = plus.getSnapshot().message;
+        paint();
       });
     },
-    cancelLogin() { login = null; paint(); void plus.send('plusLoginCancel'); },
+    cancelLogin() { press++; awaiting = false; login = null; paint(); void plus.send('plusLoginCancel'); },
     async connectServer({ url, code }) {
       const name = relayHost(url);
       const attempt: ServerLink = { status: 'connecting', name };
@@ -165,7 +179,7 @@ export function createLocationSource(input: Inputs) {
     const waiting = data.checkServer && peers && peers.paired === null;
     const server = connecting ?? serverOf(remote.status);
     const move = data.move;
-    const account = accountOf(browserStatus ?? plus.status, !!login, team);
+    const account = { ...accountOf(browserStatus ?? plus.status, !!login, team, press > 0), ...(loginError && { loginError }) };
     const name = input.device === 'phone' ? input.hostName?.() : browserPc?.name;
     const offer = !opened && name && !team && account.login === 'in' && account.plan === 'active'
       && current.kind === 'this-pc' && current.link === 'ok' && !split && !waiting && !data.move && !left.some(item => item.kind === 'plus');
@@ -242,12 +256,15 @@ export function createLocationSource(input: Inputs) {
   let status = plus.status;
   plus.subscribe(() => {
     if (input.device === 'browser' || status === plus.status) return;
+    const phaseBefore = status?.login?.phase ?? '';
     status = plus.status;
     if (owner() === null) peers?.reset();
     if (identity !== status?.uid) {
       peers?.reset();
       batch = undefined;
       identity = status?.uid;
+      awaiting = false;
+      loginError = '';
       if (!login) skipAsk = false;
       const hide = data?.current.kind === 'plus' && !status?.signedIn && status?.error?.code !== 'relogin';
       data = null;
@@ -256,6 +273,13 @@ export function createLocationSource(input: Inputs) {
         data = emptyPlus();
         paint();
       }
+    }
+    // ブラウザーから戻った後の失敗。自分でやめた時（abandoned）は何も出さない
+    if (awaiting && ['waiting', 'finishing'].includes(phaseBefore) && status?.login?.phase === 'failed') {
+      awaiting = false;
+      login = null;
+      if (!status.login.abandoned) loginError = t(status.error?.code === 'save_failed' ? 'settings.plus.saveFailed' : 'settings.plus.signInFailed');
+      paint();
     }
     if (!status?.signedIn && !pending()) login = null;
     void peers?.load();

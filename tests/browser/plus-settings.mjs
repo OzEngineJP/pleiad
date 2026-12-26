@@ -375,10 +375,14 @@ try {
   await openPlus();
 
   // ---- 9. maintenance（ログインのたびに config を取り直すので、入り直して出す） ----
-  // 理由は設定の欄に出る。保存先が Plus の入口には出ないので、この PC に保存して始めてから設定の欄で確かめる
   await signOut({ entrance: true });
-  await startHere();
   plus.state.state = 'maintenance';
+  await page.locator('.plus-entrance-panel button:has-text("ログイン")').first().click();
+  await page.waitForSelector('.plus-entrance-panel [role="alert"]:text("Pleiad Plus はメンテナンス中です")', { timeout: 15_000 });
+  ok('maintenance: 入口に理由が 1 行出て、ログインを待つ窓は残らない', await page.locator('dialog.dl-login').count() === 0);
+  await shots(page, 'maintenance-entrance');
+  // この PC に保存して始めた後は、設定の欄に同じ理由が出る
+  await startHere();
   await page.locator('#plusPanel button:has-text("ログイン")').first().click().catch(() => {});
   await reopenPlus();
   await page.waitForSelector('#plusPanel :text("Pleiad Plus はメンテナンス中です")', { timeout: 15_000 });

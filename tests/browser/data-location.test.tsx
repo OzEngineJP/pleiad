@@ -169,7 +169,7 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
   const sendNotice = vi.fn();
   const source = createLocationSource({
     invoke, team: () => initial.workspace === 'team' ? 'Team' : '', device: initial.device, peers, otherRows, sendNotice,
-    plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
+    plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; }, getSnapshot: () => ({ message: '' }) },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),
   });
@@ -436,6 +436,58 @@ test('ログインの後にアカウントを読めないときは、待つ窓�
   await setAccount({ signedIn: true, uid: paid.uid, reachable: false });
   expect(snapshot().account.loggingIn).toBe(false);
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('入口で［ログイン］が失敗したら理由を 1 行出し、次に押すと消す。人がやめた時は出さない', async () => {
+  let changed = () => {};
+  let status: NonNullable<Inputs['plus']['status']> = { signedIn: false, state: 'on' };
+  let message = '';
+  let reply: { started?: boolean } | undefined;
+  const { location, refresh } = createLocationSource({
+    invoke: async () => state({ current: { kind: 'plus' } }), team: () => '', device: 'pc',
+    plus: { get status() { return status; }, send: async () => reply, subscribe(fn) { changed = fn; }, getSnapshot: () => ({ message }) },
+    remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() }, report: vi.fn(), openLink: vi.fn(),
+  });
+  await refresh();
+  render(<><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
+  const press = () => act(async () => { fireEvent.click(document.querySelector('.plus-entrance-actions .btn-primary')!); });
+  const push = (next: typeof status) => act(async () => { status = { signedIn: false, state: 'on', ...next }; changed(); });
+  const error = () => document.querySelector('.plus-entrance [role="alert"]')?.textContent ?? null;
+
+  // 始まる前に断られる
+  message = 'Pleiad Plus はメンテナンス中です';
+  await press();
+  expect(error()).toBe(message);
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  // 次に押すと消す。ブラウザーから戻った後の失敗
+  reply = { started: true };
+  await press();
+  expect(error()).toBeNull();
+  await push({ login: { phase: 'waiting' } });
+  await push({ login: { phase: 'failed' } });
+  expect(error()).toBe('ログインできませんでした');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  // ブラウザーを閉じた・ログインの画面で取り消した
+  await press();
+  await push({ login: { phase: 'waiting' } });
+  await push({ login: { phase: 'failed', abandoned: true } });
+  expect(error()).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  // 待つ窓で取り消した
+  await press();
+  await push({ login: { phase: 'waiting' } });
+  await act(async () => location.actions.cancelLogin());
+  await push({ login: { phase: 'idle' } });
+  expect(error()).toBeNull();
+
+  // ログイン情報の保存の失敗でも入口に残って理由を出す
+  await press();
+  await push({ login: { phase: 'waiting' } });
+  await push({ login: { phase: 'failed' }, error: { code: 'save_failed' } });
+  expect(error()).toBe('認証には成功しましたが、この PC にログイン情報を保存できませんでした。');
 });
 
 test('選択からのログインでは契約の判明まで待ち、確認を重ねない', async () => {
