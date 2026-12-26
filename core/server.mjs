@@ -722,6 +722,7 @@ import { textForTitleModel } from './prompt-title.mjs';
 import { TITLE_SCHEMA, parseTitleReply } from './title-pick.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
+import { chatHistory, createHostCarry } from './host-carry.mjs';
 import { conversationBackend, nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
@@ -7368,25 +7369,25 @@ async function narrowRemoteChildHosts(sessionId, list) {
 const sessionCreations = new Map();
 const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
 // workspaceId: 作る会話のワークスペース（個人は null）。undefined なら、デスクトップで選んでいるワークスペース
-async function createSession(args, workspaceId = undefined, actor = undefined, screen) {
+async function createSession(args, workspaceId = undefined, actor = undefined, screen, handoff) {
   if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: true });
   // 組織につないでいるかは、作るときでなく送るとき（prepareTurn・acceptWritableSend）に確かめる。
   // 画面はワークスペースを開くたびに下書きを作るので、ここで断ると開くだけで失敗の通知が出る（下書きはホストで何も動かさない）
   if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor, screen);
   const { requestId, ...input } = args;
-  const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
+  const fingerprint = sha256(JSON.stringify(handoff ? [workspaceId, input, handoff] : workspaceId === null ? input : [workspaceId, input]));
   const pending = sessionCreations.get(requestId);
   if (pending) {
     if (pending.fingerprint !== fingerprint) throw new Error(t('queue.idConflict'));
     return pending.work;
   }
-  const work = initializeSession(input, { requestId, fingerprint }, workspaceId, actor, screen);
+  const work = initializeSession(input, { requestId, fingerprint }, workspaceId, actor, screen, handoff);
   sessionCreations.set(requestId, { fingerprint, work });
   try { return await work; }
   finally { sessionCreations.delete(requestId); }
 }
 
-async function initializeSession(args, creation, workspaceId, actor = undefined, screen) {
+async function initializeSession(args, creation, workspaceId, actor = undefined, screen, handoff) {
   const timing = measureSessionCreation && creation ? [performance.now()] : null;
   assertBackendAllowed(args?.backend);
   const existing = creation && await conversationForCreation(creation.requestId);
@@ -7420,13 +7421,13 @@ async function initializeSession(args, creation, workspaceId, actor = undefined,
   const now = Date.now();
   timing?.push(performance.now());
   // 既定のタイトルは保存しない（空）。画面が今の言語で既定名を出す（web/style.css の .row-t:empty など）。過去の記録には「新しいセッション」が残っている
-  const info = { title: "", cwd, tag: status, createdAt: now, lastModified: now };
+  const info = { title: handoff?.title ?? "", cwd, tag: status, createdAt: now, lastModified: now };
   const sessionId = existing?.id ?? await createConversation(backend, {
     ...info, ...(workspaceId === null ? {} : { workspaceId }), ...(creation ? { creation } : {}),
-  });
+  }, handoff?.messages);
   timing?.push(performance.now());
   try {
-    await store.setMeta(sessionId, { backend: backend.id, ...info, status, unsent: true });
+    await store.setMeta(sessionId, { backend: backend.id, ...info, status, unsent: !handoff });
     // 互換の接続先（決定 2・3）: 同じエージェントの引き継ぎなら元の会話の接続先（予約中ならそれ）を継ぐ。
     // それ以外は設定で「既定にする」を押した接続先（無ければ公式）。削除済みは継がない
     let endpoint = '';
@@ -7485,7 +7486,13 @@ async function initializeSession(args, creation, workspaceId, actor = undefined,
     if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
     if (!existing) screen?.created(sessionId);
-  } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
+  } catch (e) {
+    if (handoff) await deleteHiddenConversation(sessionId, getBackend);
+    else await deleteUnsentConversation(sessionId);
+    await store.removeSession(sessionId);
+    releaseAgentConnection(sessionId);
+    throw e;
+  }
   const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
   // workspaceId: 作った会話のワークスペース（個人は null）。行がまだ一覧に載っていない作成でも、sendTo が別の所の画面へ行を渡さないために載せる
   emitGlobal({ type: "sessionsChanged", sessionId, session, workspaceId, requestId: creation?.requestId });
@@ -8130,6 +8137,19 @@ const opsActorIsOrgBotTurn = async (actor, workspaceId) => {
 };
 
 const opsConversations = {
+  carry: createHostCarry({
+    requireWorkspaceHost, requireThreadHost,
+    async readChat(id, workspaceId) {
+      const meta = await store.get(id);
+      if (meta?.bot || meta?.unsent || await conversationWorkspaceId(id) !== workspaceId || await isInternalSessionId(id)) throw new Error(t('session.sourceNotFound'));
+      const backend = await resolveBackendForSession(id);
+      if (!backend) throw new Error(t('session.sourceNotFound'));
+      const messages = await backend.getMessages(id);
+      const record = await conversationMeta(id);
+      return { title: meta?.title || record?.info?.title || '', messages: chatHistory(messages, record?.contextStart) };
+    },
+    createChat: ({ requestId, ...handoff }, workspaceId) => createSession({ requestId }, workspaceId, undefined, undefined, handoff),
+  }),
   // workspaceId は関所が決めた主体のワークスペース（ctx.actorWorkspaceId）。無ければデスクトップで選んでいるワークスペース
   create: (args, { actor, workspaceId } = {}) => createSession(args, workspaceId, actor),
   deleteUnsent: (sessionId) => deleteUnsentSessionOf({ sessionId }),

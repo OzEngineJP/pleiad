@@ -1,3 +1,4 @@
+import { HostPickerList, type HostPickerListProps } from '../patterns/HostPickerList';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
 import { checkIcon } from '../../icons.mjs';
@@ -23,6 +24,7 @@ type Row = Action & {
   hintTitle?: string;
   note?: string;
   sub?: () => MenuItem[];
+  picker?: () => Pick<HostPickerListProps, 'hosts' | 'explanation' | 'onSelectMain'>;
   dialog?: boolean;
   action?: { label: string; sub: () => MenuItem[] };
 };
@@ -93,6 +95,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
   focusRequest?: number;
 }) {
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
+  const [picker, setPicker] = useState<ReturnType<NonNullable<Row['picker']>>>();
   const [confirmed, setConfirmed] = useState<string | number | null>(null);
   const first = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -211,14 +214,14 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}${confirmed === key ? ' done' : ''}`}
       {...(hasSubmenu && !item.action ? triggerProps : {
         'aria-haspopup': item.dialog ? 'dialog' : undefined,
-        onClick: () => (item.confirm ? confirmThenChoose(item, key) : choose(item)),
+        onClick: () => item.picker ? setPicker(item.picker()) : (item.confirm ? confirmThenChoose(item, key) : choose(item)),
         onPointerEnter: () => delay(() => setSubmenu(null), 250),
       })}>
       <Icon value={confirmed === key ? checkIcon : item.icon} /><span className="lbl">{item.label}</span>
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading ? <span className="visually-hidden">{labels.loading}</span> : null}<span className="rm-skel" aria-hidden="true" /></span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
-      {(item.dialog || hasSubmenu) && !item.action && <span className="more">▸</span>}
+      {(item.dialog || item.picker || hasSubmenu) && !item.action && <span className="more">▸</span>}
     </Button>;
     return item.action ? <div key={key} className="menu-row" role="none">{row}
       <Button role="menuitem" className="menu-action" data-menu-key={item.key} aria-label={item.action.label} {...triggerProps}>⋮</Button>
@@ -237,7 +240,8 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       }}>
       {sheet && <div ref={grabZone} className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
       {titleText && <div className={wraps ? 'head wrap' : 'head'}>{titleText}</div>}
-      {items.map((item, index) => {
+      {picker ? <HostPickerList {...picker} mainHostId="" childHostIds={[]} open
+        onOpenChange={() => setPicker(undefined)} onSelectMain={id => { onChoose(); picker.onSelectMain?.(id); }} /> : items.map((item, index) => {
         const key = activeKey(item, index);
         if ('sep' in item) return <div key={key} role="separator" className="sep" />;
         if ('head' in item) return <div key={key} className={item.wrap ? 'head wrap' : 'head'}>{item.head}</div>;
@@ -258,7 +262,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
         return renderRow(item, key);
       })}
     </Popover>
-    {submenu && childItems && <MenuLevel key={submenu.key} items={childItems} title={subItem?.action ? undefined : subItem?.label}
+    {!picker && submenu && childItems && <MenuLevel key={submenu.key} items={childItems} title={subItem?.action ? undefined : subItem?.label}
       anchor={{ x: 0, y: 0, beside: submenu.trigger }} opener={submenu.trigger} container={container}
       focusRequest={submenu.focusRequest} onClose={() => setSubmenu(null)} onChoose={onChoose} labels={labels} />}
   </>;

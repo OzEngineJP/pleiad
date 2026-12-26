@@ -501,6 +501,7 @@ export function mountSessionSidebar(ports) {
   // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
   remoteBridge(globalThis)?.account?.onState?.(syncStores);
   const otherRowActions = createOtherRowActions({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
     showMenu: (...args) => ports.showSidebarMenu(...args), copy: (...args) => ports.copy(...args),
@@ -522,6 +523,7 @@ export function mountSessionSidebar(ports) {
   });
   const { refresh: loadThreadIndex } = threadIndex;
   const threads = createSidebarThreads({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
     showSidebarMenu: (...args) => ports.showSidebarMenu(...args), sideNote, t,
     copy: (...args) => ports.copy(...args),

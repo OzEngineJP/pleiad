@@ -1,3 +1,4 @@
+import { carryItems } from './carry.mjs';
 // チャンネルの流れ（W2、モック 02）。
 // #channelsBody の中に section#chFeed.ch-feed を作る: 投稿の列（.ch-log）と入力欄（#chFeedComposer）。見出し（# 名前・目的・メンバー）は
 // メインの頭（#channelsView > .top）に出す。読み書きはすべて channels.* の操作を invoke で呼ぶ（新しい WS コマンドは足さない）。
@@ -977,7 +978,8 @@ export function createFeed(services) {
     const id = p.id;
     const th = threadOf(id);
     const row = rowOf(id) ?? { threadId: id, statusId: statusIdOfRoot(id), title: th?.title ?? '', sessions: th?.sessions ?? {} };
-    return threadMenuItems({ t, row, statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
+    return threadMenuItems({ t, row, carry: carryItems(host, { ...row, hostId: others.get(id)?.hostId ?? S.hostId, threadId: id }, S.channel),
+      statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
       notify, botName: (botId) => S.bots.get(botId)?.name ?? botId, renamed: reloadRows }) });
   }
   // ---------------------------------------------------------------- ボード（web/ui/channels/ChannelBoard.tsx）

@@ -145,7 +145,7 @@ const HUMAN_SCOPED_WRITE_AREAS = new Set(['bots', 'brain', 'channels', 'routines
 /** 人の、id を指した書き込みのうち、今のワークスペースの外の持ち物を断る op か（読む op は今までどおり断らない） */
 export function refusesOutsideHumanWrite(op) {
   if (!op || typeof op.id !== 'string' || op.risk === 'read') return false;
-  return HUMAN_SCOPED_WRITE_AREAS.has(op.id.split('.')[0]);
+  return op.id === 'sessions.carry' || HUMAN_SCOPED_WRITE_AREAS.has(op.id.split('.')[0]);
 }
 /** channels.* だけで bot を指す欄（投稿・予約投稿の宛先）と、memory.* だけで bot を指す欄（記憶の層） */
 const BOT_ARG_KEYS_BY_AREA = Object.freeze({ channels: ['to'], memory: ['layer'] });

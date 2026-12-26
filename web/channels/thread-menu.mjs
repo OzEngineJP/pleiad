@@ -103,7 +103,7 @@ export function statusMenuItems({ t, statuses, current, move, create }) {
  *   rename: (title: string) => void, copy: (text: string, ok: string, failed: string) => void, botName?: (botId: string) => string }} o.act
  * @param {boolean} [o.writable] 書けないとき（読み取り専用・アーカイブ済みのチャンネル・つながりが切れた窓）は押せない
  */
-export function threadMenuItems({ t, row, statuses, act, writable = true }) {
+export function threadMenuItems({ t, row, statuses, act, writable = true, carry = [] }) {
   const current = row?.statusId ?? '';
   const archived = current === ARCHIVE_STATUS;
   const off = !writable;
@@ -118,6 +118,7 @@ export function threadMenuItems({ t, row, statuses, act, writable = true }) {
     { label: t('session.menu.rename'), icon: editTextIcon, disabled: off, sub: () => [
       { input: { placeholder: t('session.menu.newTitle'), value: row?.title ?? '', onCommit: (v) => { const title = String(v ?? '').trim(); if (title && title !== row?.title) act.rename(title); } } },
     ] },
+    ...(writable && sessions.length ? carry : []),
   ];
   const tail = [
     { label: t('session.menu.copyCwd'), icon: folderIcon, hint: row?.cwd ?? '', hintTitle: row?.cwd ?? '', disabled: !row?.cwd,

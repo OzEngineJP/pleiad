@@ -5265,6 +5265,21 @@
       "input": "fab80600bbbe"
     },
     {
+      "id": "sessions.carry",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "e76ebabe4f5e"
+    },
+    {
       "id": "sessions.changes",
       "risk": "read",
       "riskOf": false,
