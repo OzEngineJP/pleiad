@@ -1464,6 +1464,7 @@ export function createChannelService({ dir, places, chats, emit = () => {}, hook
     threads: {
       get: (channelId, threadId) => threadStore.get(channelId, threadId),
       peek: (channelId, threadId) => threadStore.peek(channelId, threadId),
+      originOf: threadStore.originOf,
       list: (channelId) => threadStore.list(channelId),
       /** 会話と同じ状態のグループ（status の名前）を使うスレッド。チャンネルのスレッドはチャンネルの状態の組を使うので含めない */
       async withChatStatus() {

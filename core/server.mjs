@@ -7363,7 +7363,7 @@ function catchUpHeadings(workspaceId) {
 places.onChange((workspaceId, marks) => {
   for (const { kind, id } of marks ?? [{ kind: 'heading', id: null }]) {
     if (kind !== 'heading') continue;
-    if (id === RENAME_LOG || id === null) void catchUpHeadings(workspaceId);
+    if (remoteEmitReady && (id === RENAME_LOG || id === null)) void catchUpHeadings(workspaceId);
     if (id === RENAME_LOG) continue;
     const icon = (id && places.of(workspaceId).get('heading', id)?.data.icon) || null;
     emitGlobal({ type: "statusIcon", sessionId: null, status: id, icon, workspaceId });
@@ -8139,9 +8139,9 @@ async function applyHeadings(workspaceId, actor, request) {
   const rows = headingRenames(mirror);
   if (!rows.length) return { moved: 0 };
   const groups = new Map();
-  function collect(item, since, kind) {
+  function collect(item, since, kind, origin) {
     if (!item.status) return;
-    const change = renamedStatus(rows, item.status, since);
+    const change = renamedStatus(rows, item.status, since, placeHost?.data.chatJoinedAt(workspaceId, origin));
     if (!change) return;
     const key = JSON.stringify([item.status, change.at]);
     if (!groups.has(key)) groups.set(key, { from: item.status, next: change.to ?? '', at: change.at, hit: [], threadHits: [] });
@@ -8150,7 +8150,7 @@ async function applyHeadings(workspaceId, actor, request) {
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
   for (const x of await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })) {
     const created = typeof x.createdAt === 'number' ? x.createdAt : Date.parse(x.createdAt);
-    collect(x, Date.parse(x.statusChangedAt) || created || 0, 'hit');
+    collect(x, Date.parse(x.statusChangedAt) || created || 0, 'hit', sessionView.originOf(x.id));
   }
   const channels = botHost?.opsDeps().channels;
   // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はチャンネルごとの別の組で、会話の状態とは混ぜない）
@@ -8163,7 +8163,9 @@ async function applyHeadings(workspaceId, actor, request) {
     return threadWorkspace.get(channelId);
   };
   for (const th of threadRows) {
-    if (th.status && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) collect(th, th.statusAt ?? 0, 'threadHits');
+    if (th.status && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) {
+      collect(th, th.statusAt ?? 0, 'threadHits', channels.threads.originOf(th.channelId, th.threadId));
+    }
   }
   let result = { moved: 0 };
   let failed = false;
@@ -17590,7 +17592,6 @@ mainPort.on('connect', () => {
 });
 
 async function announce() {
-  for (const workspaceId of places.workspaces()) await catchUpHeadings(workspaceId);
   const { port } = server.address();
   // OpenCode の中継の口の宛先（OpenCode の共有のサーバーは、これが決まってから起こす。core/backends/opencode.mjs）
   opencodeRelay.setOrigin(localOrigin());
@@ -17611,6 +17612,7 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
+  for (const workspaceId of places.workspaces()) void catchUpHeadings(workspaceId);
   void refreshSessionView().then(() => { rowsReady = true; return remote.status(); }).then(syncRowSenders).catch(console.error);
   setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
   setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();

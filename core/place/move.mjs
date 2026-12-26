@@ -309,8 +309,9 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const checkSource = await copyPages(ledger.state.move, replace);
     saveMove({ channels, renamed });
     await checkSource();
-    if (await putClosed(from, rev, { ...mark, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
-    markMoved();
+    const joinedAt = now();
+    if (await putClosed(from, rev, { ...mark, at: joinedAt, to: isPc(dest) ? `${dest}@${hostId()}` : dest }) === null) throw new ItemError('CONFLICT', 'closed');
+    markMoved(joinedAt);
   }
 
   /** 無くしたサーバーの代わりに、手元の写しを新しいサーバーへ入れる。元には触れない */
@@ -328,11 +329,11 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   }
 
   /** 決まった後。つなぎ先・持ち主・控えを 1 回で替える */
-  function markMoved() {
+  function markMoved(joinedAt = now()) {
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
-      moveChats(state, move.source, move.dest);
+      moveChats(state, move.source, move.dest, joinedAt);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
       add(one.answered, 'plus', 'server');
@@ -402,7 +403,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         await undo(closed);
         return false;
       }
-      markMoved();
+      markMoved(closed.data.at);
     }
     await finish();
     return true;
@@ -428,7 +429,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     else ({ channels } = additions(await readAll(side(at)), await readAll(side(next))));
     await change((state) => {
       const one = me(state);
-      if (!elsewhere) moveChats(state, at, next);
+      if (!elsewhere) moveChats(state, at, next, closed.data.at);
       Object.assign(one, { at: next, asking: null });
       add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
     });
@@ -614,6 +615,11 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   return {
     status, catchUp, refresh, ownsChats,
+    // 時刻のない旧台帳は、以前から参加していたものとして停止中の変更を拾う。
+    chatJoinedAt(workspaceId, origin = PC) {
+      if (!workspaceId) return ledger.state.chatJoined?.[origin] ?? 0;
+      return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
+    },
     get user() { return ledger.state.user; },
     get restricted() {
       const state = ledger.state;
@@ -688,7 +694,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         const one = state.people[userOf(state)] ??= person();
         Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
-        if (from) moveChats(state, from, one.at);
+        if (from) moveChats(state, from, one.at, now());
       });
       if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),

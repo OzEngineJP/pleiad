@@ -39,10 +39,10 @@ export function headingChange(mirror, from, to) {
 }
 
 // 状態を付けた時刻より後の操作を保存順にたどる。途中の名前には書き換えない。
-export function renamedStatus(rows, status, since) {
+export function renamedStatus(rows, status, since, joinedAt = 0) {
   let last;
   for (const row of rows) {
-    if (row.from !== status || row.at < since) continue;
+    if (row.from !== status || row.at < since || row.at <= joinedAt) continue;
     last = row;
     status = row.to;
   }

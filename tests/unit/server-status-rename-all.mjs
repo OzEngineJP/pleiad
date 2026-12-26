@@ -34,9 +34,13 @@ export default async function (t) {
   const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_NATIVE_SESSIONS: seed }, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
   try {
-    const before = await c.cmd('listSessions');
-    t.ok('停止中の連続改名と、器の無い状態の削除に起動後追いつく',
-      before.find(s => s.id === 'old-1')?.status === '着地' && !before.find(s => s.id === 'old-2')?.status);
+    const caughtUp = rows => rows.find(s => s.id === 'old-1')?.status === '着地' && rows.some(s => s.id === 'old-2' && !s.status);
+    let before = await c.cmd('listSessions');
+    for (const end = Date.now() + 5000; !caughtUp(before) && Date.now() < end;) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      before = await c.cmd('listSessions');
+    }
+    t.ok('停止中の連続改名と、器の無い状態の削除に起動後追いつく', caughtUp(before));
     t.ok('前提: 一番古い会話は一覧（上位の件数）に入らず、上位の会話は「古い器」で出る',
       !before.some((s) => s.id === 'old-599') && before.find((s) => s.id === 'old-0')?.status === '古い器', String(before.length));
 
