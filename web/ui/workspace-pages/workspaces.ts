@@ -159,7 +159,10 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
           set({ status: 'unavailable', items: [], current: undefined, local: undefined, fallback: undefined });
           return;
         }
-        const changed = key !== undefined && key !== answer.key;
+        // While Plus could not be reached, this PC stood in for the personal workspace under its own key. Hearing from Plus that
+        // the personal one is open is not a move to another workspace (the page on screen stays open); a team's one is
+        const back = state.fallback === 'unreachable' && !local && answer.items.find(item => item.id === answer.current)?.group === 'personal';
+        const changed = key !== undefined && key !== answer.key && !back;
         key = answer.key;
         set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local, fallback: local ? fallback : undefined });
         if (changed) advance();

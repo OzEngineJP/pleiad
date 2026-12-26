@@ -87,6 +87,30 @@ test('a local answer because Plus was unreachable is marked unreachable; one bec
   expect(offline.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'offline', current: 'me' });
 });
 
+test('Plus answering again after this PC stood in for the personal workspace keeps what the screen loaded; a team open there, or signing in, does not', async () => {
+  const cases = [
+    { failure: 'UNAVAILABLE', current: 'me', advances: 0 },
+    { failure: 'UNAVAILABLE', current: 'acme', advances: 1 },
+    { failure: 'UNAUTHORIZED', current: 'me', advances: 1 },
+  ];
+  for (const { failure, current, advances } of cases) {
+    let down = true;
+    const store = createWorkspaceSwitcher({
+      places: true,
+      requestWorkspace: async (_operation: string, input: Record<string, unknown> = {}) => {
+        if (input.place === 'pc') return { key: 'local', current: 'personal', items: [{ ...personal, id: 'personal' }] };
+        if (down) throw Object.assign(new Error(failure), { code: failure });
+        return { key: `user-1:${current}`, current, items: [personal, acme] };
+      },
+    });
+    await store.refresh();
+    down = false;
+    await store.refresh();
+    expect(store.getState()).toMatchObject({ current, local: false });
+    expect([failure, current, store.scope.getSnapshot()]).toEqual([failure, current, advances]);
+  }
+});
+
 test('choosing a workspace tells the host and advances the scope so the screen drops what it loaded', async () => {
   const { transport, request } = host([personal, acme]);
   const store = createWorkspaceSwitcher(transport);
