@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { DataLocationNotice } from '../../web/ui/data-location/DataLocationNotice';
+import { DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
+import { DataLocationWindows } from '../../web/ui/data-location/DataLocationWindows';
+import { createDataLocation, type DataLocation } from '../../web/ui/data-location/location';
+import type { DataLocationActions, DataLocationState, Move } from '../../web/ui/data-location/model';
+import { dataLocationState as state, leftData as left, previousData as previous } from '../lib/data-location-state';
+
+// 文言は states.md を正とするので、日本語の辞書をそのまま引く
+vi.mock('../../web/i18n.mjs', async () => {
+  const { default: ja } = await import('../../web/locales/ja/ui.json');
+  const find = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], ja);
+  return {
+    t: (key: string, params: Record<string, unknown> = {}) => String(find(key) ?? find(`${key}_other`) ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
+    fmt: {
+      number: String, list: (items: string[]) => items.join('、'),
+      dateTime: (day: string) => { const date = new Date(day); return `${date.getMonth() + 1}月${date.getDate()}日`; },
+    },
+  };
+});
+vi.hoisted(() => {
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
+});
+beforeAll(() => {
+  if (HTMLDialogElement.prototype.showModal) return;
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+});
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const PLUS = { login: 'in', plan: 'active' } as const;
+const SERVER = { name: 'pleiad.example.net', status: 'connected' } as const;
+const plusData = left('plus', 'plus');
+
+function open(input: DataLocationState | null) {
+  const actions = {
+    start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    connectService: vi.fn(), removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
+  } satisfies DataLocationActions;
+  const location: DataLocation = createDataLocation(actions);
+  if (input) location.update(input);
+  render(<><section aria-label="設定"><DataLocationSettings location={location} /></section>
+    <aside aria-label="隅"><DataLocationNotice location={location} /></aside><DataLocationWindows location={location} /></>);
+  return { actions, location, update: (next: DataLocationState) => act(() => location.update(next)) };
+}
+const settings = () => within(screen.getByRole('region', { name: '設定' }));
+const corner = () => screen.getByRole('complementary', { name: '隅' });
+const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
+
+test('契約の直後に、移るものと移らないものを出して 1 回だけ聞く', () => {
+  const { actions } = open(state({ ask: 'plus', account: PLUS, current: { services: ['Slack'] } }));
+  const dialog = within(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に移行しますか' }));
+  for (const text of ['会話の一覧', 'チャンネル', 'bot と記憶', 'ページ', 'チャットとスレッドの中身・添付', 'この PC に残り、この PC がつながっている時に開けます', '外部サービス 1 件', '移るものは Pleiad Plus のサーバーに保存されます。']) {
+    expect(dialog.getByText(text, { exact: false })).toBeTruthy();
+  }
+  press('移行する');
+  expect(actions.start).toHaveBeenCalledWith({ kind: 'move', from: 'current', to: 'plus' });
+  press('この PC のまま使う');
+  expect(actions.decline).toHaveBeenCalledTimes(1);
+  press('閉じる', within(screen.getByRole('dialog')));
+  expect(actions.decline).toHaveBeenCalledTimes(2);
+});
+
+test('行き先にもデータがあれば「追加しますか」。答えるまで止まる bot を知らせる', () => {
+  open(state({ ask: 'plus', account: PLUS, current: { activeBots: 1 }, left: [plusData] }));
+  expect(screen.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に追加しますか' })).toBeTruthy();
+  expect(screen.getByText('追加するまで、この PC の bot 1 件は止まります')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'あとで' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '追加する' })).toBeTruthy();
+});
+
+test('自分のサーバーの人には、サーバーのデータとして聞く', () => {
+  open(state({ ask: 'plus', account: PLUS, server: SERVER, current: { kind: 'server', name: SERVER.name } }));
+  expect(screen.getByRole('dialog', { name: '自分のサーバーのデータを Pleiad Plus に移行しますか' })).toBeTruthy();
+  expect(screen.getByText('始めたホストに残り、そのホストがつながっている時に開けます')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '自分のサーバーのまま使う' })).toBeTruthy();
+});
+
+test('まとめる先のサーバーが古ければ、［まとめる］の代わりに更新を案内する', () => {
+  const { actions } = open(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.50' }, left: [left('mac', 'pc', { name: 'MacBook' })] }));
+  const dialog = within(screen.getByRole('dialog', { name: 'データを 1 つにまとめます' }));
+  expect(dialog.getByRole('alert').textContent).toContain('0.50 以降に更新してください');
+  expect(dialog.queryByRole('button', { name: 'まとめる' })).toBeNull();
+  press('再試行', dialog);
+  expect(actions.check).toHaveBeenCalledTimes(1);
+});
+
+test('この PC に戻す時は、一覧から外れる件数を、契約の終了後はクラウドの件数も出す', () => {
+  const { actions, update } = open(state({ account: PLUS, current: { kind: 'plus', otherHostSessions: 12, cloudSessions: 8 } }));
+  press('変更');
+  fireEvent.click(screen.getByRole('radio', { name: /^この PC/ }));
+  press('次へ');
+  expect(screen.getByRole('dialog', { name: 'この PC に移行' })).toBeTruthy();
+  expect(screen.getByText('ほかのホストで始めた 12 件', { exact: false })).toBeTruthy();
+  expect(screen.queryByText('クラウドで始めた 8 件の中身')).toBeNull();
+  update(state({ account: { login: 'in', plan: 'grace', endsAt: '2026-12-20T00:00:00', readableUntil: '2027-01-19T00:00:00' }, current: { kind: 'plus', otherHostSessions: 12, cloudSessions: 8 } }));
+  expect(screen.getByText('クラウドで始めた 8 件の中身')).toBeTruthy();
+  expect(screen.getByText('Pleiad Plus の契約は 12月20日に終わりました。1月19日まで移行できます。')).toBeTruthy();
+  press('移行する');
+  expect(actions.start).toHaveBeenCalledWith({ kind: 'move', from: 'current', to: 'this-pc' });
+  press('戻る');
+  expect(screen.getByRole('radio', { name: /^この PC/ })).toHaveProperty('checked', true);
+});
+
+test('保存先は 1 組のラジオで選び、ログインが済むと確認へ進む', () => {
+  const { actions, update } = open(state());
+  press('変更');
+  const pc = screen.getByRole('radio', { name: /^この PC/ });
+  expect(pc).toHaveProperty('checked', true);
+  expect(screen.getByRole('button', { name: '次へ' })).toHaveProperty('disabled', true);
+  const plus = screen.getByRole('radio', { name: /^Pleiad Plus/ });
+  fireEvent.click(plus);
+  expect(plus).toHaveProperty('checked', true);
+  expect(pc).toHaveProperty('checked', false);
+  expect(plus.getAttribute('name')).toBe(pc.getAttribute('name'));
+  press('ログイン', within(screen.getByRole('dialog')));
+  expect(actions.login).toHaveBeenCalledWith({ ask: false });
+  update(state({ account: { loggingIn: true } }));
+  expect(screen.getByRole('dialog', { name: 'Pleiad Plus にログイン' })).toBeTruthy();
+  update(state({ account: PLUS }));
+  expect(screen.getByRole('dialog', { name: 'Pleiad Plus に移行' })).toBeTruthy();
+});
+
+test('自分のサーバーは URL と登録コードでつなぎ、失敗した理由をその場に出す', () => {
+  const { actions, update } = open(state());
+  press('変更');
+  fireEvent.click(screen.getByRole('radio', { name: /^自分のサーバー/ }));
+  const connect = () => screen.getByRole('button', { name: '接続' });
+  expect(connect()).toHaveProperty('disabled', true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'サーバーの URL' }), { target: { value: ' https://pleiad.example.net ' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '登録コード' }), { target: { value: 'K7QF-2M9D' } });
+  fireEvent.click(connect());
+  expect(actions.connectServer).toHaveBeenCalledWith({ url: 'https://pleiad.example.net', code: 'K7QF-2M9D' });
+  update(state({ server: { name: SERVER.name, status: 'connecting' } }));
+  expect(screen.getByRole('button', { name: '接続中…' })).toHaveProperty('disabled', true);
+  update(state({ server: { name: SERVER.name, status: 'unreachable' } }));
+  expect(screen.getByRole('alert').textContent).toContain('接続できません');
+  expect(screen.getByRole('textbox', { name: '登録コード' })).toHaveProperty('value', 'K7QF-2M9D');
+  update(state({ server: SERVER }));
+  expect(screen.getByRole('dialog', { name: 'pleiad.example.net に移行' })).toBeTruthy();
+});
+
+test('移行している間は閉じられず、失敗したら元のまま使えて、もう一度始められる', () => {
+  const move: Move = { kind: 'move', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'running' };
+  const { actions, update } = open(state({ ask: 'plus', account: PLUS }));
+  const dialog = screen.getByRole('dialog');
+  update(state({ account: PLUS, move }));
+  expect(screen.getByRole('dialog', { name: 'Pleiad Plus に移行' })).toBe(dialog);
+  expect(within(dialog).getByRole('status').textContent).toBe('移行しています');
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  expect(within(dialog).queryByRole('button')).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(actions.closeMove).not.toHaveBeenCalled();
+  update(state({ account: PLUS, move: { ...move, startedOn: 'Windows PC' } }));
+  expect(screen.getByRole('dialog', { name: 'Windows PC のデータを Pleiad Plus に移行' })).toBe(dialog);
+  update(state({ account: PLUS, move: { ...move, status: 'failed', failure: 'unreachable' } }));
+  expect(within(dialog).getByRole('alert').textContent).toBe('Pleiad Plus に接続できません。データは元のまま使えます。');
+  press('もう一度', within(dialog));
+  expect(actions.retry).toHaveBeenCalledTimes(1);
+  press('閉じる', within(dialog));
+  expect(actions.closeMove).toHaveBeenCalledTimes(1);
+});
+
+test('終わった窓には、再設定が必要な物と、名前が変わった bot だけを出す', () => {
+  const move: Move = { kind: 'add', from: { kind: 'this-pc', name: '' }, to: { kind: 'plus', name: '' }, status: 'done', renamedBots: [{ from: 'レポート係', to: 'レポート係 2' }] };
+  const { actions, update } = open(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'todo' }] }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Pleiad Plus に追加しました' }));
+  expect(dialog.getByText('同じ名前の bot「レポート係」は「レポート係 2」になりました。')).toBeTruthy();
+  press('Slack を接続', dialog);
+  expect(actions.connectService).toHaveBeenCalledWith('slack');
+  update(state({ account: PLUS, current: { kind: 'plus' }, move, services: [{ id: 'slack', name: 'Slack', status: 'done' }] }));
+  expect(dialog.getByText('接続済み')).toBeTruthy();
+  update(state({ account: PLUS, current: { kind: 'plus' }, move: { ...move, renamedBots: [] } }));
+  expect(dialog.queryByText('再設定が必要')).toBeNull();
+  press('完了', dialog);
+  expect(actions.closeMove).toHaveBeenCalledTimes(1);
+});
+
+test('設定には、今の保存先と、PC ごとの未移行のデータを出す', () => {
+  const { actions } = open(state({
+    account: PLUS, current: { kind: 'plus' }, dismissed: ['left'],
+    left: [left('this', 'this-pc', { stoppedBots: 1 }), left('mac', 'pc', { name: 'MacBook' }), left('old', 'pc', { name: '経理のノート', online: false })],
+  }));
+  const text = screen.getByRole('region', { name: '設定' }).textContent;
+  for (const part of ['会話 128・ページ 24', '未移行のデータ', '会話 18・ページ 3 · bot 停止中', '会話 18・ページ 3 · オンライン', '次に接続したときに追加できます']) expect(text).toContain(part);
+  press('経理のノートを外す', settings());
+  expect(screen.getByText('この一覧から外します。経理のノートの中のデータは消えません。')).toBeTruthy();
+  press('外す', within(screen.getByRole('dialog')));
+  expect(actions.removeLeft).toHaveBeenCalledWith('old');
+  press('MacBook のデータを追加する', settings());
+  press('追加する', within(screen.getByRole('dialog', { name: 'Pleiad Plus に追加' })));
+  expect(actions.start).toHaveBeenCalledWith({ kind: 'add', from: 'mac', to: 'plus' });
+});
+
+test('契約が終わった・停止された Plus は、開けない行と次の手を出す', () => {
+  const { actions, update } = open(state({ account: { login: 'in', plan: 'ended' }, left: [plusData] }));
+  expect(settings().getByText('契約が終わっています')).toBeTruthy();
+  press('Pleiad Plus を再開', settings());
+  expect(actions.openLink).toHaveBeenLastCalledWith('resume');
+  update(state({ account: { login: 'stopped', plan: 'active' }, left: [plusData] }));
+  expect(settings().getByText('アカウントの停止中')).toBeTruthy();
+  press('お問い合わせ', settings());
+  expect(actions.openLink).toHaveBeenLastCalledWith('support');
+});
+
+test('以前の保存先は、メニューから元に戻すか、確かめてから消す', async () => {
+  const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, previous: previous('this-pc') }));
+  press('以前の保存先の操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: '元に戻す' }));
+  expect(screen.getByRole('dialog', { name: 'この PC に移行' })).toBeTruthy();
+  press('閉じる', within(screen.getByRole('dialog')));
+  press('以前の保存先の操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: '削除' }));
+  expect(screen.getByRole('dialog', { name: '以前の保存先を削除' }).textContent).toContain('チャットとスレッドの中身は消えません');
+  press('削除', within(screen.getByRole('dialog')));
+  expect(actions.deletePrevious).toHaveBeenCalledTimes(1);
+});
+
+test('自分のサーバーを作り直したら、この PC の写しから戻せる', () => {
+  const down = { server: SERVER, current: { kind: 'server', name: SERVER.name, link: 'down' } } as const;
+  const { actions, update } = open(state(down));
+  press('つなぎ直す');
+  fireEvent.change(screen.getByRole('textbox', { name: 'サーバーの URL' }), { target: { value: 'https://pleiad.example.net' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '登録コード' }), { target: { value: 'K7QF-2M9D' } });
+  press('接続');
+  expect(actions.connectServer).toHaveBeenCalledTimes(1);
+  update(state({ ...down, restore: { sessions: 128, channels: 4, bots: 6, pages: 24 } }));
+  const dialog = within(screen.getByRole('dialog', { name: 'サーバーにデータがありません' }));
+  expect(dialog.getByText('サーバーのバックアップにある分だけ戻せます')).toBeTruthy();
+  press('この PC の写しから戻す', dialog);
+  expect(actions.start).toHaveBeenCalledWith({ kind: 'restore', from: 'current', to: 'server' });
+});
+
+test('隅の知らせは 1 つだけで、窓が開いている間は出さない', () => {
+  const both = state({ account: { ...PLUS, paymentFailed: true }, current: { kind: 'plus' }, left: [left('this', 'this-pc')] });
+  const { actions, update } = open(both);
+  expect(corner().querySelectorAll('.update-notice')).toHaveLength(1);
+  expect(corner().textContent).toBe('お支払いを確認できませんでした支払い方法を更新');
+  expect(within(corner()).queryByRole('button', { name: '閉じる' })).toBeNull();
+  update({ ...both, account: { ...both.account, paymentFailed: false } });
+  expect(within(corner()).getByRole('status').textContent).toBe('この PC に未移行のデータがあります');
+  press('閉じる', within(corner()));
+  expect(actions.dismissNotice).toHaveBeenCalledWith('left');
+  press('追加する', within(corner()));
+  expect(screen.getByRole('dialog', { name: 'Pleiad Plus に追加' })).toBeTruthy();
+  expect(corner().textContent).toBe('');
+});
+
+test('まとめる先が Plus でログインが切れていれば、先にログインする', () => {
+  const { actions, update } = open(state({ account: { login: 'expired', plan: 'active' }, split: 'plus', left: [plusData] }));
+  press('まとめる', within(corner()));
+  expect(actions.login).toHaveBeenCalledWith({ ask: true });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  update(state({ account: PLUS, split: 'plus', left: [plusData] }));
+  press('まとめる', within(corner()));
+  press('あとで');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(actions.decline).not.toHaveBeenCalled();
+});
+
+test('契約が終わった知らせには、読める日と残りの日数を出す', () => {
+  const until = new Date();
+  until.setDate(until.getDate() + 26);
+  const { actions } = open(state({ account: { login: 'in', plan: 'grace', endsAt: '2026-12-20T00:00:00', readableUntil: until.toISOString() }, current: { kind: 'plus' } }));
+  expect(within(corner()).getByRole('status').textContent).toBe(`契約が終了しました。${until.getMonth() + 1}月${until.getDate()}日まで読めます（あと 26 日）`);
+  press('Pleiad Plus を再開', within(corner()));
+  expect(actions.openLink).toHaveBeenCalledWith('resume');
+  press('移行', within(corner()));
+  expect(screen.getByRole('radio', { name: /^この PC/ })).toHaveProperty('checked', true);
+});
+
+test('状態が届くまでは、本物と同じ行の骨組みだけを出す', async () => {
+  const { location } = open(null);
+  await waitFor(() => expect(settings().getByRole('status')).toBeTruthy());
+  const row = () => screen.getByRole('region', { name: '設定' }).querySelector('.setting-row')!;
+  expect(row().querySelectorAll('.history-line')).toHaveLength(3);
+  expect(settings().getByRole('button', { name: '変更' })).toHaveProperty('disabled', true);
+  act(() => location.update(state()));
+  expect(row().querySelectorAll('.history-line')).toHaveLength(0);
+  expect(settings().getByRole('button', { name: '変更' })).toHaveProperty('disabled', false);
+});

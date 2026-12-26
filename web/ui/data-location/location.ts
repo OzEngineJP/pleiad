@@ -1,0 +1,22 @@
+import { createStore } from 'zustand/vanilla';
+import { keepOpen, type DataLocationActions, type DataLocationState, type OpenWindow } from './model';
+
+/** つなぐ側が 1 つ作り、設定の節・隅の知らせ・窓の 3 つの部品に同じ物を渡す。最初の update までは読み込み中になる */
+export function createDataLocation(actions: DataLocationActions) {
+  const store = createStore<{ state: DataLocationState | null; open: OpenWindow | null }>(() => ({ state: null, open: null }));
+  const show = (open: OpenWindow | null) => store.setState({ open });
+  return {
+    actions, show,
+    subscribe: store.subscribe,
+    getSnapshot: store.getState,
+    /** 状態が変わるたびに、全体を渡す */
+    update: (state: DataLocationState) => store.setState(({ open }) => ({ state, open: keepOpen(state, open) })),
+    /** ［まとめる］。まとめる先が Plus でログインが切れていれば、先にログインする（終わると ask で窓が出る） */
+    merge() {
+      const { state } = store.getState();
+      if (state?.split === 'plus' && state.account.login !== 'in') actions.login({ ask: true });
+      else show({ type: 'merge' });
+    },
+  };
+}
+export type DataLocation = ReturnType<typeof createDataLocation>;
