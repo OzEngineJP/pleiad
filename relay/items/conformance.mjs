@@ -18,7 +18,7 @@
 //   place、scope、settled、close  上と同じ
 //   as(who)    その資格の、今の Viewer。要求のたびに呼ぶ
 //   change(who, { role?, shared? })  持ち主の役割か、共有を変える
-import { botHostId, canReadItem, canWriteItems, childOfBot, CLOSED, hostMarkOf, isTeamHost, ItemError, LIMITS, parseRead, parseWrite, viewerOf } from './contract.mjs';
+import { botHostId, canReadItem, canWriteItems, childOfBot, CLOSED, hostMarkOf, isTeamHost, itemBytes, ItemError, LIMITS, parseRead, parseWrite, viewerOf } from './contract.mjs';
 
 const T0 = 1_800_000_000_000;
 const RUN = { backend: 'claude', model: '', effort: '', mode: '' };
@@ -182,6 +182,16 @@ export async function checkPlace(t, open) {
     const back = follower(ctx);
     await back.sync();
     t.ok('開き直しても、中身と版が変わらない', same(back.keys(), held) && same(held.map(key => back.rev(...key.split('/'))), revs));
+  });
+
+  await using(open, {}, async (ctx, write) => {
+    const many = Array.from({ length: 20 }, (_, n) => change('memory', `big${n}`, 0, { text: 'x'.repeat(LIMITS.itemBytes - 1024) }));
+    await write(change('bot', 'b1', 0), ...many);
+    const first = await ctx.place.read(ctx.scope, ctx.viewer, parseRead({}));
+    const size = first.items.reduce((sum, { data }) => sum + itemBytes(JSON.stringify(data)), 0);
+    const all = follower(ctx);
+    await all.sync();
+    t.ok('大きい中身は 1 回の返事を大きさで区切り、続きで全部を読める', first.more && size <= LIMITS.readBytes && all.keys().length === many.length + 1, `${size} ${all.keys().length}`);
   });
 
   await using(open, {}, async (ctx, write) => {
