@@ -3,7 +3,8 @@
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 import { readOld } from '../../core/place/kinds/bot.mjs';
 import { createBotStore, normalizeBot, normalizeFolders, nameProblem, iconProblem, colorProblem, personaProblem, nameKey, BotStoreError, PERSONA_MAX_CHARS } from '../../core/bots/store.mjs';
 
@@ -17,9 +18,9 @@ const code = async (fn) => { try { await fn(); return null; } catch (e) { return
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bots-store-'));
   try {
-    const place = memoryPlace();
+    const place = memoryStore();
     const open = async (dataDir, options = {}) => createBotStore({ dataDir, places: await testPlaces({ store: place, ...options }), hostId: 'h1' });
-    const fresh = (dataDir) => open(dataDir, { store: memoryPlace() });
+    const fresh = (dataDir) => open(dataDir, { store: memoryStore() });
     const store = await open(dir);
     await store.load();
     t.ok('無ければ空で始まる', store.list().length === 0 && store.problem === null);
@@ -161,7 +162,7 @@ export default async function (t) {
     t.ok('真偽値でないものは止めたまま・読めない時刻は 02:00・負の since は 0', !badMem.autoLearn && badMem.at === '02:00' && badMem.since === 0);
     t.ok('normalizeBot は workspaceId を残す（空・文字列でないものは持たない＝個人）', normalizeBot({ id: 'b', name: 'n', workspaceId: 'tenant-a' }).workspaceId === 'tenant-a'
       && !('workspaceId' in normalizeBot({ id: 'b', name: 'n', workspaceId: '' })) && !('workspaceId' in normalizeBot({ id: 'b', name: 'n', workspaceId: 7 })) && !('workspaceId' in normalizeBot({ id: 'b', name: 'n' })));
-    const wsStore = await open(path.join(dir, 'ws'), { store: memoryPlace(), workspaces: [null, 'tenant-a'] });
+    const wsStore = await open(path.join(dir, 'ws'), { store: memoryStore(), workspaces: [null, 'tenant-a'] });
     await wsStore.put(bot('b_p', 'Personal'));
     await wsStore.put(bot('b_t', 'Team', { workspaceId: 'tenant-a' }));
     t.ok('bot はそのワークスペースの正本に入り、一覧はまとめて出る', wsStore.get('b_t').workspaceId === 'tenant-a' && wsStore.get('b_p').workspaceId === undefined && wsStore.list().length === 2);

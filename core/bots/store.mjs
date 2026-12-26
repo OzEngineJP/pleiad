@@ -27,6 +27,7 @@ import path from 'node:path';
 import { botHostId } from '../../relay/items/contract.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
+import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 import { candidateId, parseCandidate } from '../delegation-routing.mjs';
 import { validateBotRouting } from './routing.mjs';
 
@@ -398,7 +399,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
       if (Object.keys(fields).length) await setLocal(next.id, fields);
       const parts = placeBot(next, hostId);
       try {
-        await write(next.workspaceId ?? null, (mirror) => {
+        await write(storedWorkspace(recordWorkspace(next)), (mirror) => {
           checkName(next);
           return [mirror.change('bot', next.id, parts.bot), mirror.change('bot_host', botHostId(next.id, hostId), parts.host)];
         });

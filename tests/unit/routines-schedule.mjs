@@ -6,11 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from '../lib/ws-client.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { memoryPlaces } from '../lib/places.mjs';
+import { memoryStore } from '../lib/places.mjs';
 import { createRoutineService, RoutineError } from '../../core/routines/service.mjs';
 import { createRoutineStore, RoutineStoreError, normalizeRoutine } from '../../core/routines/store.mjs';
 import { START_GRACE_MS, DRY_RUN_WAIT_MS, DRY_RUN_APPROVAL_MAX_MIN } from '../../core/routines/runner.mjs';
-import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'routines-schedule';
 export const title = 'ルーティンのサービス: 予約と発火・取りこぼしは最新 1 回・一時停止と再開・実行の状態・走っている間はスキップ・承認の期限・イベントのトリガ・試しの実行・広げる向き・保存';
@@ -60,9 +60,8 @@ function manualClock(start) {
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'routines-schedule-'));
   const byDir = new Map();      // 同じ置き場を開き直すと、同じ正本を見る
-  const placeOf = (dataDir) => byDir.get(dataDir) ?? byDir.set(dataDir, memoryPlace()).get(dataDir);
+  const placeOf = (dataDir) => byDir.get(dataDir) ?? byDir.set(dataDir, memoryStore()).get(dataDir);
   const channelServices = [];   // 後片付けで DB の接続（スレッドの状態）を離す
-  const opened = new Map();   // dataDir → 正本。同じ所を開き直すと、同じ物を見る
   let n = 0;
   try {
     /** 1 つの世界: 本物のチャンネル・ルーティンのサービス、身代わりの bot・会話・dispatch */
@@ -79,8 +78,8 @@ export default async function (t) {
         sessions: [],
         async createSession(args) { const sessionId = `sess-${bots.sessions.length + 1}`; bots.sessions.push({ sessionId, ...args }); return { sessionId, backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: botList.find((b) => b.id === args.botId)?.mode ?? 'default' }; },
       };
-      if (!opened.has(dataDir)) opened.set(dataDir, memoryPlaces());
-      const channels = createChannelService({ places: opened.get(dataDir), ownerUid: () => 'u_owner', dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
+      const places = await testPlaces({ store: placeOf(dataDir), workspaces: [null, 'ws-team'] });
+      const channels = createChannelService({ places, ownerUid: () => 'u_owner', dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
       channelServices.push(channels);
       await channels.start();
       const hostSessions = {};
@@ -111,7 +110,6 @@ export default async function (t) {
           return { sessionId: made.sessionId, itemId: null };
         },
       };
-      const places = await testPlaces({ store: placeOf(dataDir), workspaces: [null, 'ws-team'] });
       const service = createRoutineService({ dataDir, places, hostId: 'h1', channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
       places.onChange((_workspaceId, marks) => service.placeChanged(marks));
       const channel = (await channels.list()).find((c) => c.kind === 'channel' && c.name === 'ops') ?? await channels.create({ name: 'ops' }, { kind: 'human' });

@@ -1,26 +1,26 @@
-// 試験用の、中継側の正本の写し。置き場は SQLite の実装（メモリの中）をそのまま使う。同じ store を渡すと、2 台のホストが 1 つの正本を見る形になる。
-import { openItemStore } from '../../relay/items/sqlite.mjs';
-import { createMirror } from '../../relay/items/mirror.mjs';
+// tests/lib/places.mjs の置き場に、チャンネルの service を使わずに bot・ルーティンを試すための道具を足した物。
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { openPlaces } from '../../core/place/index.mjs';
+import { memoryPlaces } from './places.mjs';
 
-export const memoryPlace = () => openItemStore({ file: ':memory:' });
+/** サーバーを起こす前のデータ置き場を開き、fn({ places, hostId }) で正本へ置く。hostId は、起こしたサーバーが自分の id として使う物 */
+export async function seedPlaces(dataDir, fn) {
+  const hostId = 'a'.repeat(26);
+  await fs.writeFile(path.join(dataDir, 'own-host-id'), hostId);
+  const places = await openPlaces({ dataDir, onError: (code) => { throw new Error(code); } });
+  try { return await fn({ places, hostId }); } finally { places.close(); }
+}
 
-/** @returns places（of・all・onChange）に、試験の道具（put・dm・settle・cut）を足した物 */
-export async function testPlaces({ store = memoryPlace(), workspaces = [null] } = {}) {
-  const mirrors = new Map();
-  const listeners = new Set();
-  for (const workspaceId of workspaces) {
-    const mirror = createMirror({ key: 'test', scope: { workspaceId, ownerUid: 'owner' }, viewer: { uid: 'owner', host: true } });
-    mirror.onChange((marks) => { for (const listener of listeners) listener(workspaceId, marks); });
-    await mirror.connect(store);
-    mirrors.set(workspaceId, mirror);
-  }
-  const places = {
-    of: (workspaceId) => mirrors.get(workspaceId ?? null),
-    all: (kind) => [...mirrors].flatMap(([workspaceId, mirror]) => mirror.list(kind).map((item) => ({ workspaceId, ...item }))),
-    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+/** @returns places（of・all・onChange）に、put・channel・createDm・cut を足した物。つながってから返る */
+export async function testPlaces({ store, workspaces = [null] } = {}) {
+  const places = memoryPlaces(store);
+  await Promise.all(workspaces.map((workspaceId) => places.of(workspaceId).write(() => [])));
+  return Object.assign(places, {
     put: (kind, id, data, workspaceId = null) => places.of(workspaceId).write((mirror) => [mirror.change(kind, id, data)]),
     channel: (id, data = {}, workspaceId = null) => places.put('channel', id, {
-      kind: 'channel', name: id, purpose: '', memo: '', members: [], statuses: null, createdAt: 1, updatedAt: 1, ...data,
+      kind: 'channel', name: id, purpose: '', memo: '', members: [], statuses: null, createdAt: 1,
+      ...(workspaceId ? { people: [{ uid: 'owner', addedBy: null, addedAt: 1 }] } : {}), ...data,
     }, workspaceId),
     /** createChannelService の createDm の代わり（正本に DM を作る） */
     async createDm({ bot }) {
@@ -29,7 +29,6 @@ export async function testPlaces({ store = memoryPlace(), workspaces = [null] } 
       return { id, kind: 'dm', name: bot.name, botId: bot.id, members: [bot.id] };
     },
     /** 置き場から切る（写しは残る） */
-    cut: () => Promise.all([...mirrors.values()].map((mirror) => mirror.connect(null))),
-  };
-  return places;
+    cut: () => Promise.all(workspaces.map((workspaceId) => places.of(workspaceId).connect(null))),
+  });
 }

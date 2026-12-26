@@ -3,14 +3,14 @@
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
 // 置き場（<data> = AGENT_HOST_DATA）:
-//   正本の置き場（core/place/index.mjs）   チャンネル・DM の定義とスレッドの状態の組
+//   正本の置き場（core/place/index.mjs）   チャンネル・DM の定義とスレッドの状態の組、bot・ルーティンの定義
 //   <data>/channels/host.json         オーナーの既読と、最後の投稿の時刻
 //   <data>/channels/<channelId>.jsonl 投稿・編集・リアクション（追記だけの操作の記録）
 //   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
-//   <data>/bots.json                  bot の定義
+//   <data>/bots.host.json             組み込みの bot と、bot のこのホストだけの物（顔の画像・消している途中の印）
 //   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
-//   <data>/routines.json              ルーティン
+//   <data>/routines.host.json         ルーティンの最後の実行と、予定の数え始め
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
 import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INNER_TAG, ROUTINE_PAYLOAD_TAG, splitLeadingNotes } from '../system-messages.mjs';
@@ -126,6 +126,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memory.backend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
  *   memory: { autoLearn: boolean, paused: boolean, at: string, backend: string, since: number },   // 記憶の自動整理（bot ごと。以前は全体の memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。既定は止めたまま。at = HH:MM（既定 02:00）、backend = 整理に使うエージェント（空なら会話の既定）、since = 入れた時刻（ms。これより前の発言は読まない）
  *   dmChannelId: string,
+ *   usualHostId?: string|null, onMainHost?: boolean, ownRun?: boolean,   // メインのホスト・このホストがメインか・このホスト専用の動かし方か。組み込みの bot には無い
  *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない
  *   createdAt: number, updatedAt: number }} Bot */
 
@@ -160,6 +161,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
+ *   hostId: string,                                       // 動かすホスト。armedAt・last はこのホストにだけある
  *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
  *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。web/channels/routine-schedule.mjs の zoneOf）
  *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く

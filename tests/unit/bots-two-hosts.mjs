@@ -7,7 +7,8 @@ import { botCandidates, botRoutingSettings } from '../../core/bots/routing.mjs';
 import { createRoutineService } from '../../core/routines/service.mjs';
 import { readOld as readOldBots } from '../../core/place/kinds/bot.mjs';
 import { readOld as readOldRoutines } from '../../core/place/kinds/routine.mjs';
-import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bots-two-hosts';
 export const title = 'bot とルーティンを 2 台で動かす: 移す前と同じに動く・メインと同じ／専用・アカウントは同じ人だけ・ルーティンは 1 台だけ・消すのは 1 回の書き込み';
@@ -73,7 +74,7 @@ export default async function (t) {
     await fs.writeFile(path.join(dirs.a, 'routines.json'), JSON.stringify({ version: 1, routines: [routine] }));
     const before = await fs.readFile(path.join(dirs.a, 'bots.json'), 'utf8');
 
-    const place = memoryPlace();
+    const place = memoryStore();
     const seed = await testPlaces({ store: place });
     const writes = [...await readOldBots(dirs.a, { hostId: 'a' }), ...await readOldRoutines(dirs.a, { hostId: 'a' })];
     t.ok('readOld は個人の bot とそのホストの動かし方・ルーティンだけを返す（組み込みの bot・組織の bot は入らない）',
