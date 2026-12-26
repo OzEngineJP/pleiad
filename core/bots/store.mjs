@@ -184,12 +184,10 @@ async function readRows(file, key, readText) {
 export async function readOldBots(dataDir, { readText = (file) => fs.readFile(file, 'utf8'), learning = null } = {}) {
   const data = await readRows(path.join(dataDir, 'bots.json'), 'bots', readText);
   if (!data) return [];
-  let owners = {};
+  // 控えが読めないと、組織の bot か個人の bot かが分からない。行に印を付け、中身を決めつけない
+  let owners = {}, unreadable = false;
   try { owners = JSON.parse(await readText(path.join(dataDir, 'bots.workspaces.json')))?.bots ?? {}; }
-  catch (e) {
-    // 控えが読めないと、組織の bot が個人の bot に見える。中身を決めつけずに止める
-    if (e?.code !== 'ENOENT') throw new BotStoreError('BOTS_UNREADABLE', `bots.workspaces.json could not be read (${e.code ?? 'not valid JSON'})`);
-  }
+  catch (e) { unreadable = e?.code !== 'ENOENT'; }
   // 1 度写した後に設定の消えた行（古い版が書き直した）は、止めたままにする
   const seeded = await readText(path.join(dataDir, 'bots.memory-seeded')).then(() => true, () => false);
   const rows = Array.isArray(data.bots) ? data.bots : [];
@@ -198,6 +196,7 @@ export async function readOldBots(dataDir, { readText = (file) => fs.readFile(fi
   // 色を持たない前の版の bot には、作った順の色を付ける
   const byCreation = bots.filter((b) => !b.plain).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   byCreation.forEach((b, i) => { if (!colorValue(b.color)) b.color = (i % BOT_COLOR_COUNT) + 1; });
+  if (unreadable) for (const b of byCreation) if (!b.workspaceId) b.workspaceUnavailable = true;
   return bots;
 }
 
@@ -284,8 +283,7 @@ export function createBotStore({ dataDir, places, hostId: ownId, people = () => 
     if (broken) throw broken;
     const before = { hostId, plain, local };
     const result = fn();
-    await fs.mkdir(dataDir, { recursive: true });
-    try { await save(); } catch (e) { ({ hostId, plain, local } = before); throw e; }
+    try { await fs.mkdir(dataDir, { recursive: true }); await save(); } catch (e) { ({ hostId, plain, local } = before); throw e; }
     return result;
   });
   const setLocal = (id, patch) => changeLocal(() => {

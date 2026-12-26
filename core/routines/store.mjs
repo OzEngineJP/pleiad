@@ -159,8 +159,7 @@ export function createRoutineStore({ dataDir, places, hostId: ownId }) {
     const next = fn(now);
     if (next === null) return get(id);
     local = next ? { ...rest, [id]: next } : rest;
-    await fs.mkdir(dataDir, { recursive: true });
-    try { await save(); } catch (e) { local = before; throw e; }
+    try { await fs.mkdir(dataDir, { recursive: true }); await save(); } catch (e) { local = before; throw e; }
     return get(id);
   });
 

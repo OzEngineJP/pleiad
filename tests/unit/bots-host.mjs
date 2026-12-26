@@ -10,6 +10,7 @@ import { EVENTS } from '../../core/protocol.mjs';
 import { scriptOf } from '../../core/backends/fake.mjs';
 import { channelEnvelope, memoryCoreEnvelope } from '../../core/channels/types.mjs';
 import { readUsage } from '../lib/data-store.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'bots-host';
 export const title = 'bot・Channels の土台: つなぎ目は空でも何も変えず・例外を出さない・使用量の sessionId・fake の台本';
@@ -19,8 +20,9 @@ export default async function (t) {
   const hosts = [];
   try {
     const events = [];
+    const places = await testPlaces();
     const sessions = { s1: { bot: { botId: 'b_x', kind: 'thread' } }, s2: {} };
-    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, emitGlobal: (e) => events.push(e) });
+    const host = createBotHost({ store: { get: async (id) => sessions[id] ?? {} }, dataDir: dir, places, hostId: 'h1', emitGlobal: (e) => events.push(e) });
     hosts.push(host);
 
     // ---- 空のつなぎ目: 何も返さず・何も出さない
@@ -42,7 +44,7 @@ export default async function (t) {
       && (await host.opsDeps().memory.search()).length === 0 && (await host.opsDeps().routines.list()).length === 0);
 
     // ---- つなぎ目は bot の側の失敗でターンを巻き込まない
-    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, emitGlobal: () => {} });
+    const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, places, hostId: 'h1', emitGlobal: () => {} });
     hosts.push(broken);
     t.ok('botOfSession は store が落ちても null', (await broken.opsDeps().botOfSession('s1')) === null);
 
