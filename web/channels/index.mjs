@@ -447,6 +447,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       each('hostsChanged');
       if (retryOnHosts && tabs.tab === 'channels' && host.defaultHost?.()) void checkAccess(retryOnHosts);
     },
+    /** ほかのホストのエージェントの一覧が届いた（bot のページ。web/host-agents.mjs） */
+    hostAgentsChanged() { each('hostAgentsChanged'); },
     /** WS が戻った（スレッドの ToDo などを読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
       void host.items?.sync();
@@ -591,7 +593,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend, hostActivity,
+    hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend, hostActivity, hostAgents,
   } = ports;
 
   let chatsRepainted = false;
@@ -655,7 +657,7 @@ export function mountClientChannels(ports) {
     voice: voiceUi,
     ...channelActions,
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
-    state, hostActivity, filePreview, side, t, callOptions: ports.callOptions,
+    state, hostActivity, hostAgents, filePreview, side, t, callOptions: ports.callOptions,
     mountCommentTray: ports.mountCommentTray, previewComments: ports.previewComments,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）

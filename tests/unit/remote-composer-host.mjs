@@ -142,6 +142,26 @@ export default async function (t) {
     t.ok('つなぎ直したホストは読み直す', asked.some(a => a.command === 'backends' && a.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'));
   }
 
+  // ---- 一覧だけの読み直し（reloadList）は、ログインの状態を待たない ----
+  {
+    const host = 'hosteezzzzzzzzzzzzxxxxxxx1';
+    let fail = false, listed = 0;
+    const agents = createHostAgents({
+      request: async (command) => {
+        if (command === 'backends') { listed++; if (fail) throw new Error('offline'); return [{ id: 'codex', label: 'Codex' }]; }
+        if (command === 'prefs') return {};
+        return new Promise(() => {});   // ログインの確認が終わらない
+      },
+    });
+    await agents.reloadList(host);
+    t.ok('一覧が届いたところで戻る', agents.listOn(host)?.[0].id === 'codex');
+    await agents.reloadList('hostownzzzzzzzzzzzzl56od73');
+    t.ok('手元のホストには聞かない', listed === 1);
+    fail = true;
+    await agents.reloadList('hostfzzzzzzzzzzzzzxxxxxxx2');
+    t.ok('読めなくても戻る', listed === 2 && agents.listOn('hostfzzzzzzzzzzzzzxxxxxxx2') === null);
+  }
+
   // ---- 止まったクラウドの一覧（Pleiad エージェント 1 件）は、起きたら本物の答えに入れ替わる（30 秒の読み直し待ちを残さない）
   {
     const host = 'hostdzzzzzzzzzzzzzzxxxxxxx';
