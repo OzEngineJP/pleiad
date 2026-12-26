@@ -343,8 +343,15 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     return out;
   }
 
-  function renameLine(host, name) {
+  function confirmation(content, cancel, accept) {
     const box = el('div', 'rm-confirm');
+    const acts = el('div', 'rm-acts');
+    acts.append(cancel, accept);
+    box.append(content, acts);
+    return box;
+  }
+
+  function renameLine(host, name) {
     const input = textInput({ key: 'renameInput' });
     input.value = host.label || name;
     input.maxLength = 80;
@@ -360,15 +367,13 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
     };
-    const acts = el('div', 'rm-acts');
-    acts.append(button(t('settings.remote.wizard.cancel'), cancel, 'btn btn-quiet'), button(t('settings.remote.hosts.renameSave'), save, 'btn btn-primary'));
-    box.append(field(t('settings.remote.hosts.renameLabel'), input), acts);
+    const box = confirmation(field(t('settings.remote.hosts.renameLabel'), input),
+      button(t('settings.remote.wizard.cancel'), cancel, 'btn btn-quiet'), button(t('settings.remote.hosts.renameSave'), save, 'btn btn-primary'));
     queueMicrotask(() => { input.focus(); input.select(); });
     return box;
   }
 
   function removeLine(host, name) {
-    const box = el('div', 'rm-confirm');
     const keep = button(t('settings.remote.wizard.cancel'), () => { removing = false; onChange(); }, 'btn btn-quiet');
     keep.dataset.fk = 'keep';
     const yes = button(t('settings.remote.hosts.removeYes'), async () => {
@@ -378,9 +383,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       if (r.ok) detailId = '';
       await refresh();
     }, 'btn btn-primary');
-    const acts = el('div', 'rm-acts');
-    acts.append(keep, yes);
-    box.append(el('p', null, t('settings.remote.hosts.removeConfirm', { host: name })), acts);
+    const box = confirmation(el('p', null, t('settings.remote.hosts.removeConfirm', { host: name })), keep, yes);
     queueMicrotask(() => keep.focus());
     return box;
   }

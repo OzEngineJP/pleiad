@@ -36,7 +36,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
   return <PlusEntranceLayer>
     <section className="plus-entrance-panel">
       <h1>Pleiad</h1>
-      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('plusEntrance.ended') : t('plusEntrance.login')}</p>
+      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('dataLocation.choose.planEnded') : t('plusEntrance.login')}</p>
       {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
       <div className="plus-entrance-actions">
         {pc ? <Button className="btn btn-primary" onClick={state.openPc}>{t('plusEntrance.openPc', { pc })}</Button> : stopped ? <>

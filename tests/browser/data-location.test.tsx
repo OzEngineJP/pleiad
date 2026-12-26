@@ -53,6 +53,7 @@ const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) =
 
 type Inputs = Parameters<typeof createLocationSource>[0];
 test.each([
+  ['鍵の読み取り前', { signedIn: false, state: 'on', loginKnown: false }],
   ['状態未着', null], ['設定未着', { signedIn: false, state: null }],
   ...['locked', 'undecryptable', 'save_failed'].map(code => [code, { signedIn: false, state: 'on', error: { code } }] as const),
 ] as const)('%s の間はログアウトの画面を出さない', async (_, status) => {
@@ -66,7 +67,7 @@ test('Plus のログアウト後と契約終了後は一覧を隠し、この PC
   press('この PC に保存して始める');
   expect(invoke).toHaveBeenCalledWith('place.startHere', {});
   await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'ended' } } });
-  expect(screen.getByText('Pleiad Plus の契約が終了しています')).toBeTruthy();
+  expect(screen.getByText('Pleiad Plus の契約が終了しています。')).toBeTruthy();
   press('この PC に保存して始める');
   await setAccount(paid);
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);
@@ -250,13 +251,13 @@ function serverPeers() {
 test('自分のサーバーの全ページから本人の別の PC の分だけ数え、途中で失敗したら件数を出さない', async () => {
   const peers = serverPeers();
   const initial = { ...state({ current: { id: 'server:s', kind: 'server', otherHostSessions: null } }), serverId: 'server:s' };
-  const { snapshot } = await fromHost(initial, { signedIn: false }, peers);
+  const { snapshot } = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
   await waitFor(() => expect(snapshot().current.otherHostSessions).toBe(2));
   expect(snapshot().left.map(row => row.name)).toEqual(['pc2']);
   cleanup();
   const { call } = peers.desktop.rowStores;
   call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'));
-  const again = await fromHost(initial, { signedIn: false }, peers);
+  const again = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
   expect(again.snapshot().current.otherHostSessions).toBeNull();
 });
@@ -265,7 +266,7 @@ test('Plus なしでも同じサーバーにペアリングした PC があれ�
   const peers = serverPeers();
   const source = createLocationSource({
     invoke: async () => ({ ...state({ ask: 'server' }), checkServer: true, outdated: true, serverId: 'server:s' }),
-    device: 'pc', team: () => '', plus: { status: { signedIn: false }, send: vi.fn(), subscribe: vi.fn() },
+    device: 'pc', team: () => '', plus: { status: { signedIn: false, state: 'on' }, send: vi.fn(), subscribe: vi.fn() },
     remote: { status: { relayUrl: 'https://s', connection: { state: 'connected' } }, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     peers, report: vi.fn(), openLink: vi.fn(),
   });

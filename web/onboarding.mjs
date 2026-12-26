@@ -115,9 +115,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     $('onboardingTitle').textContent = none ? t('dialog.onboarding.noneTitle') : t('dialog.onboarding.title');
     $('onboardingSubtitle').textContent = none ? t('dialog.onboarding.noneSubtitle') : t('dialog.onboarding.subtitle');
     // 作業ディレクトリと「会話を始める」は最初の案内だけ。再び出る案内は、使えるものができたら自分で閉じる
-    $('onboardingCwd').hidden = none;
-    $('onboardingPlace').hidden = none;
-    document.querySelector('.onboarding-actions').hidden = none;
+    for (const section of [$('onboardingCwd'), $('onboardingPlace'), document.querySelector('.onboarding-actions')]) section.hidden = none;
     welcome.classList.toggle('none', none);   // 下に続く欄が無いので、一覧の下の余白を詰める
     welcome.classList.remove('leaving');
     if (!welcome.open) { openDialog(welcome); $('onboardingTitle').focus({ preventScroll: true }); }   // 歯車に枠が出ないよう、見出しへ（読み上げは見出しから始まる）
