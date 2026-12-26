@@ -6106,22 +6106,7 @@
         }
       },
       "legacyCommand": "renameStatus",
-      "input": "60421e43b8fa"
-    },
-    {
-      "id": "statuses.renames",
-      "risk": "read",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
+      "input": "23e6ec4470ab"
     },
     {
       "id": "statuses.setIcon",

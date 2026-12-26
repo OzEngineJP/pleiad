@@ -413,7 +413,7 @@ export function mountSessionSidebar(ports) {
   // 状態の見出しの作成・改名・アイコンを、届くほかのホストにも同じく届ける（U-4-3。ports.hostTargets は client-wire/session.mjs）
   // 見出しの名前・アイコンは、手元のホストに届かない時だけ保存先へ直接書く（web/items/screen.mjs）
   const screenItems = () => ports.channelsUi?.items;
-  const sidebarActions = storedHeadingActions(createSidebarActions(requestHost, ports.hostTargets), screenItems,
+  const sidebarActions = storedHeadingActions(createSidebarActions(requestHost), screenItems,
     () => unreachable(() => searchHosts.hosts(), null));
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); };
   const channelActions = createChannelActions(requestHost);
@@ -480,8 +480,14 @@ export function mountSessionSidebar(ports) {
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
-    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost }),
-    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection,
+    stores: async () => {
+      const items = screenItems();
+      if (items?.localOnly?.()) return [];
+      const key = items?.sourceKey?.();
+      const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost });
+      return key ? sources.filter(source => source.key === key) : sources;
+    },
+    hosts: () => screenItems()?.localOnly?.() ? [] : searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
     isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),
     onChange() {

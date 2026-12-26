@@ -33,7 +33,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
       const hosts = list.sort((a, b) => (a.hostId < b.hostId ? -1 : 1));
       return {
         key: keyOf('own', relayUrl, hosts.map(h => h.hostId)),
-        via: 'own',
+        via: 'own', target: 'server:' + relayUrl,
         send: (route, init) => fetch(relayWsUrl(relayUrl, route).replace(/^ws/, 'http'), { ...init, redirect: 'error', headers: { ...init.headers,
           authorization: `Bearer ${hosts.map(h => h.token).join(',')}`, 'x-pleiad-host': hosts.map(h => h.hostId).join(','), 'x-pleiad-device': hosts.map(h => h.deviceId).join(',') } }),
       };
@@ -47,7 +47,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
     if (!who?.uid || !who.apiBase) return [];
     return [{
       key: keyOf('plus', who.apiBase, who.uid),
-      via: 'plus',
+      via: 'plus', target: 'plus:' + who.uid,
       async send(route, init) {
         const attempt = async force => {
           const token = await workerRequest('plus-token', { force });
@@ -86,9 +86,9 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
       return watches;
     }
 
-    ipcMain.handle('pleiad:row-stores', async event => {
+    ipcMain.handle('pleiad:row-stores', async (event, selected) => {
       trust.check(event, ['local']);
-      return (await stores()).map(({ key, via }) => ({ key, via }));
+      return (await stores()).map(({ key, via, target }) => ({ key, via, selected: selected === target }));
     });
     // 例外は IPC で code が落ちるので、値で返す
     ipcMain.handle('pleiad:row-store-call', async (event, key, name, body) => {
@@ -97,7 +97,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
       const [folder, create, method] = CALLS[name];
       try {
         const client = await clientOf(key, folder, create);
-        const result = folder === 'items' ? await client[method]({ workspaceId: null }, null, body) : await client[method](body);
+        const result = folder === 'items' ? await client[method]({ workspaceId: body.workspaceId }, null, body.value) : await client[method](body);
         return { ok: true, result };
       }
       catch (error) { return { ok: false, code: typeof error?.code === 'string' ? error.code : 'FAILED' }; }

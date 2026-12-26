@@ -13,12 +13,34 @@ const WRITES = {
   'bots.update': { kind: 'bot', key: 'botId', fields: ['name', 'icon', 'color', 'persona'] },
 };
 
+/** スマホはつないでいるホストの資格で読む。合図は一覧の行と同じ。 */
+export function hostItems(transport, hostId, workspaceId, target) {
+  const call = (op, args) => transport.request('invoke', { op, args, workspaceId });
+  return {
+    key: JSON.stringify([hostId, target]),
+    place: {
+      read: (_scope, _viewer, query) => call('items.read', query),
+      write: (_scope, _viewer, items) => call('items.write', { items }),
+      async watch(_scope, _viewer, change) {
+        const off = transport.subscribe(frame => {
+          if (frame.kind === 'event' && frame.event?.type === 'rowsChanged') change();
+        });
+        void call('rows.watch', { on: true }).then(change, () => {});
+        return () => {
+          off();
+          void call('rows.watch', { on: false }).catch(() => {});
+        };
+      },
+    },
+  };
+}
+
 const byId = rows => new Map(rows.map(row => [row.id, row]));
 
 /**
  * 脇の一覧（web/host-scoped-merge.mjs の結果。同じ id は 1 行）に保存先を重ねる
  * @param {{ list: (kind: string) => object[]|null }|null|undefined} items
- * @param {{ channels: object[], bots: object[], unreached: object[] }} merged
+ * @param {{ channels: object[], bots: object[] }} merged
  */
 export function storedDirectory(items, merged) {
   const channels = items?.list('channel');
@@ -67,7 +89,7 @@ export function storedOperation(items, hosts, hostId, op, args = {}) {
   const write = Object.hasOwn(WRITES, op) ? WRITES[op] : null;
   const readBot = op === 'bots.get';
   const kind = readBot ? 'bot' : write?.kind;
-  if (!kind || !items?.current() || !unreachable(hosts, hostId)) return null;
+  if (!kind || !items?.current() || !items.workspaceId?.() && !unreachable(hosts, hostId)) return null;
   const row = items.list(kind).find(x => x.id === args[readBot ? 'botId' : write.key]);
   if (!row) return null;
   const result = value => kind === 'bot' ? { ...value.run, folders: [], ...value } : value;
@@ -92,7 +114,8 @@ export function storedOperation(items, hosts, hostId, op, args = {}) {
 export function storedHeadingActions(actions, items, down) {
   const through = (name, write) => async (...args) => {
     const stored = items();
-    if (stored?.current() && down() && await write(stored, ...args)) return { workspaceId: null };
+    const workspaceId = stored?.workspaceId?.() ?? null;
+    if (stored?.current() && (workspaceId || down()) && await write(stored, ...args)) return { workspaceId };
     return actions[name](...args);
   };
   return {

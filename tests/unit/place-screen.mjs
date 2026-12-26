@@ -15,7 +15,7 @@ import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/ui/d
 const { createRowStores } = createRequire(import.meta.url)('../../desktop/row-stores.cjs');
 
 export const name = 'place-screen';
-export const title = '画面の読み元（保存先の写し）: ホスト無しで読めて名前を変えられる・Plus が先・移った先と保存先の無い時は今までどおり・資格は画面へ出ない';
+export const title = '画面の読み元（保存先の写し）: ホスト無しで読めて名前を変えられる・保存先を指定・移った先と保存先の無い時は今までどおり・資格は画面へ出ない';
 
 const personal = { workspaceId: null, ownerUid: 'owner' }, viewer = { uid: 'owner' };
 
@@ -56,6 +56,17 @@ function server(store, state = {}) {
         return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
       }
       const body = JSON.parse(init.body);
+      if (body.workspaceId) {
+        state.workspace = body.workspaceId;
+        if (route.endsWith('/write')) return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+        const id = body.workspaceId;
+        const items = id === 'old' || id === 'hidden' ? [] : [
+          { kind: 'channel', id: 'same', rev: 2, data: { name: id, kind: 'channel' } },
+          { kind: 'bot', id: 'bot', rev: 3, data: { name: id } },
+          { kind: 'heading', id, rev: 4, data: { icon: '', order: 1 } },
+        ];
+        return Response.json({ epoch: id, seq: id === 'old' ? 0 : 4, items: items.filter(i => i.rev > body.since), removed: [], more: false });
+      }
       try {
         const result = route.endsWith('/read')
           ? await store.read(personal, viewer, parseRead(body))
@@ -109,7 +120,7 @@ export default async function (t) {
       const empty = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }) });
       await empty.sync();
       await until(() => api.requests.some(r => r.route.endsWith('/read')));
-      t.ok('中身の無い保存先は使わない', empty.list('bot') === null && empty.withHeadings(counted) === counted);
+      t.ok('空の保存先でも古い一覧に戻らない', empty.list('bot').length === 0 && !empty.withHeadings(counted).some(h => h.kept));
     }
     {
       const api = server(await newStore(), { absent: true });
@@ -117,7 +128,7 @@ export default async function (t) {
       await old.sync();
       await until(() => api.requests.length > 0);
       await new Promise(resolve => setTimeout(resolve, 1300));
-      t.ok('口の無い古い保存先は、聞き直し続けない', api.requests.length <= 3 && old.list('bot') === null, String(api.requests.length));
+      t.ok('口の無い古い保存先は、聞き直し続けない', api.requests.length <= 3 && old.list('bot')?.length === 0, String(api.requests.length));
     }
 
     // ── ホストが 1 台も無くても読めて、名前を変えられる（ブラウザー版の Plus） ──
@@ -170,11 +181,11 @@ export default async function (t) {
     t.ok('ほかで変わった名前が届く', await until(() => names(items, 'bot') === '別の端末の名前'));
 
     workspace = 'team-1';
-    t.ok('チームのワークスペースでは使わない', items.list('bot') === null && items.withHeadings(counted) === counted);
+    t.ok('組織に切り替えた瞬間から個人の写しを使わない', items.list('bot') === null && items.withHeadings(counted) === counted);
     workspace = null;
 
     // ── つながらない時は控え ──
-    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')['plus:u1']?.copy?.items?.length > 0);
+    await until(() => JSON.parse(storage.getItem(ITEMS_CACHE_KEY) ?? '{}')[JSON.stringify(['plus:u1', null])]?.copy?.items?.length > 0);
     await new Promise(resolve => setTimeout(resolve, 1200));
     items.close();
     api.down = true;
@@ -186,8 +197,45 @@ export default async function (t) {
     offline.close();
     const other = screen({ places: () => storedPlaces({ plusHost: browserPlus(api, 'u2') }), storage });
     await other.sync();
-    t.ok('別のアカウントには前の人の控えを出さず、残しもしない', other.list('channel') === null && !storage.getItem(ITEMS_CACHE_KEY).includes('雑談部屋'), storage.getItem(ITEMS_CACHE_KEY));
+    t.ok('別のアカウントには前の人の控えを出さず、残しもしない', other.list('channel')?.length === 0 && !storage.getItem(ITEMS_CACHE_KEY).includes('雑談部屋'), storage.getItem(ITEMS_CACHE_KEY));
     other.close();
+
+    {
+      const connection = browserPlus(server(await newStore(filled())));
+      const account = () => connection.rowStore.key;
+      const live = screen({ account, places: () => storedPlaces({ plusHost: connection }), storage: memoryStorage() });
+      await live.sync();
+      t.ok('ブラウザーは個人の Plus を読む', await until(() => live.list('channel')?.length > 0));
+      connection.rowStore = browserPlus(server(await newStore()), 'u2').rowStore;
+      t.ok('ログインが変わった瞬間に前の写しを使えなくする', !live.current());
+      await live.sync();
+      t.ok('同じ画面で空のアカウントに切り替えても前の人の物が出ない', names(live, 'channel') === '');
+    }
+
+    {
+      const mobileStore = await newStore(filled());
+      let online = true;
+      const options = { storage: memoryStorage(), places: async () => [], hostId: () => 'mobile-host',
+        status: async () => {
+          if (!online) throw new Error('offline');
+          return { current: { kind: 'plus', id: 'plus:u1' } };
+        },
+        throughHost: () => ({ key: 'mobile-host:u1', place: {
+          read: async (...args) => {
+            if (!online) throw new Error('offline');
+            return mobileStore.read(...args);
+          }, watch: async () => () => {},
+        } }),
+      };
+      const phone = screen(options);
+      await phone.sync();
+      t.ok('スマホは接続中のホストの指定を使う', await until(() => phone.list('channel')?.length > 0));
+      phone.close();
+      online = false;
+      const restarted = screen(options);
+      await restarted.sync();
+      t.ok('ホストに届かず再起動したスマホは最後の指定と控えを使う', restarted.list('channel')?.length > 0);
+    }
 
     // ── 移った先がある保存先は使わない ──
     {
@@ -223,10 +271,19 @@ export default async function (t) {
         passed.push(value);
         return value;
       };
-      const bridge = { list: () => invoke('pleiad:row-stores'), call: (...args) => invoke('pleiad:row-store-call', ...args),
+      const bridge = { list: target => invoke('pleiad:row-stores', target), call: (...args) => invoke('pleiad:row-store-call', ...args),
         watch: (...args) => invoke('pleiad:row-store-watch', ...args), onChange: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
 
-      const desk = screen({ places: () => storedPlaces({ desktop: { rowStores: bridge } }) });
+      const relay = { kind: 'server', id: 'server:http://127.0.0.1:1' };
+      let current = { kind: 'this-pc', id: 'pc' }, team = null;
+      const status = async () => {
+        if (!current) throw new Error('offline');
+        return { current };
+      };
+      const desk = screen({ status, storage: memoryStorage(), workspaceId: () => team, places: target => storedPlaces({ desktop: { rowStores: bridge }, target }) });
+      await desk.sync();
+      t.ok('この PC の間はペアリング済みの中継に聞かない', desk.localOnly() && !own.requests.length);
+      current = relay;
       await desk.sync();
       t.ok('中継の正本が読める', await until(() => names(desk, 'channel') === '中継の部屋'));
       t.ok('main が資格を付けて送り、画面へは出さない', own.requests.some(r => r.route === '/v1/items/read' && r.authorization === 'Bearer SECRET-TOKEN')
@@ -235,11 +292,48 @@ export default async function (t) {
 
       signedIn = true;
       await desk.sync();
-      t.ok('Plus に中身があれば Plus が先', await until(() => names(desk, 'channel') === 'Plus の部屋'), String(names(desk, 'channel')));
+      t.ok('Plus に中身があっても指定した中継を使う', names(desk, 'channel') === '改名' && !plus.requests.length);
+      current = { kind: 'this-pc', id: 'pc' };
+      await desk.sync();
+      t.ok('あとでを選ぶと手元だけに戻る', desk.localOnly() && !desk.current() && !plus.requests.length);
+      team = 'A';
+      await desk.sync();
+      t.ok('個人はこの PC でも、共有ホストなしで組織の一覧が出る', await until(() => names(desk, 'channel') === 'A')
+        && plus.workspace === 'A' && storedDirectory(desk, { channels: [], bots: [] }).bots[0]?.name === 'A'
+        && desk.withHeadings([])[0]?.status === 'A');
+      plus.workspace = null;
+      t.ok('組織への書き込みの断りをそのまま返す', await desk.addHeading('new').catch(e => e.code) === 'FORBIDDEN' && plus.workspace === 'A');
+      team = 'B';
+      const switching = desk.sync();
+      t.ok('次の組織が届く前に前の組織を隠す', !desk.current() && !desk.withHeadings([]).length);
+      await switching;
+      t.ok('同じ id でも次の組織だけを出す', await until(() => names(desk, 'channel') === 'B'));
+      team = 'hidden';
+      await desk.sync();
+      t.ok('移行後に読める物が 0 件の組織でも元に戻らない', await until(() => names(desk, 'channel') === ''));
+      team = 'old';
+      await desk.sync();
+      t.ok('未移行の組織はホストから読む', await until(() => plus.workspace === 'old') && !desk.current());
+      team = null;
+      plus.requests.length = 0;
+      current = { kind: 'plus', id: 'plus:another' };
+      await desk.sync();
+      t.ok('別の人の Plus は読まない', desk.localOnly() && !plus.requests.length);
+      current = { kind: 'server', id: 'server:another' };
+      await desk.sync();
+      t.ok('別の中継は読まない', desk.localOnly());
+      current = { kind: 'plus', id: 'plus:u1' };
+      await desk.sync();
+      t.ok('保存先を切り替えると Plus に替わる', await until(() => names(desk, 'channel') === 'Plus の部屋'), String(names(desk, 'channel')));
 
       // 一覧の行と同じ線を分け合う。片方がやめても、もう片方には届き続ける
+      current = null;
+      await desk.sync();
+      t.ok('ホストに届かなければ最後の保存先を使う', names(desk, 'channel') === 'Plus の部屋');
+      current = relay;
       signedIn = false;
       await desk.sync();
+      await until(() => names(desk, 'channel') === '改名');
       const [{ key }] = await bridge.list();
       let calls = 0;
       const off = bridge.onChange(changed => { if (changed === key) calls++; });

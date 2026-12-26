@@ -238,7 +238,6 @@ const stoppedOps = new Map([
     rows: listedSessions((await readLists(hostId, options, { part: 'sessions' })).sessions).map(s => sessionRow(s, { hostId, workspaceId: storedWorkspace(s.workspaceId) })),
   })],
   ['statuses.list', () => ([])],
-  ['statuses.renames', () => ({ renames: [] })],
   // 止まっているクラウドが選べるエージェント。クラウドが選べるのは Pleiad エージェントだけ（core/backends/host-policy.mjs）なので、
   // 起きている時の agents.list と同じ形の一覧（web/stopped-agents.generated.mjs。正本は describeBackends）を返す。起こして本物の答えが取れたら置き換わる。
   // モデル・承認モード・思考の強さ（agents.models など）はホストに聞かないと分からないので、ここでは答えない

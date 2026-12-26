@@ -1,5 +1,5 @@
 // 複数のホストの Channels・bot・状態の見出しを 1 つの並びにまとめる純粋な関数（web/host-scoped-merge.mjs）
-import { mergeHostScoped, HOST_STATES } from '../../web/host-scoped-merge.mjs';
+import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
 
 export const name = 'host-scoped-merge';
 export const title = 'ホストをまたぐまとめ: 同じ id は 1 行・未読の合計・保存した色のまま・届かないホストの分け方';
@@ -48,16 +48,13 @@ export default async function (t) {
   const many = mergeHostScoped([{ hostId: HOST_H, bots: Array.from({ length: 10 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, createdAt: i, color: 8 - (i % 8) })) }]);
   t.ok('作った順や人数に関係なく、保存した色のまま', many.bots.map((b) => b.color).join() === '8,7,6,5,4,3,2,1,8,7');
 
-  t.ok('届かないホストは行に混ぜず unreached に', merged.unreached.length === 1 && merged.unreached[0].hostId === HOST_OFF && merged.unreached[0].state === 'offline'
-    && !merged.channels.some((c) => c.hostId === HOST_OFF));
+  t.ok('届かないホストは行に混ぜない', !merged.channels.some((c) => c.hostId === HOST_OFF));
 
   const twice = mergeHostScoped([A, { ...A }, { hostId: '' , channels: [{ id: 'x', name: 'x' }] }]);
   t.ok('同じホストが 2 回来ても行が増えない・hostId が無いホストは捨てる', twice.channels.length === 2 && twice.bots.length === 2);
   const dup = mergeHostScoped([{ hostId: HOST_H, channels: [{ id: 'c', name: 'a' }, { id: 'c', name: 'b' }] }]);
   t.ok('同じ (hostId, id) は先のものだけ', dup.channels.length === 1 && dup.channels[0].name === 'a');
 
-  t.ok('一覧に無い状態は error になる', mergeHostScoped([{ hostId: HOST_H, unreached: { state: 'wat', reason: 'x' } }]).unreached[0].state === 'error');
-  t.ok('ホストの状態は 8 つ', HOST_STATES.length === 8 && ['update-required', 'cloud-stopped', 'approval-required'].every((s) => HOST_STATES.includes(s)));
   const empty = mergeHostScoped(undefined);
-  t.ok('入力が無くても空で返る', empty.channels.length === 0 && empty.bots.length === 0 && empty.unreached.length === 0);
+  t.ok('入力が無くても空で返る', empty.channels.length === 0 && empty.bots.length === 0);
 }

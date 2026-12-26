@@ -123,7 +123,7 @@ const desktopBridge = {
   },
   // 一覧の行の保存先（desktop/row-stores.cjs）。資格は main が持つ
   rowStores: {
-    list: () => ipcRenderer.invoke('pleiad:row-stores'),
+    list: target => ipcRenderer.invoke('pleiad:row-stores', target),
     call: (key, name, body) => ipcRenderer.invoke('pleiad:row-store-call', key, name, body),
     watch: (key, on) => ipcRenderer.invoke('pleiad:row-store-watch', key, on),
     onChange: listener => {

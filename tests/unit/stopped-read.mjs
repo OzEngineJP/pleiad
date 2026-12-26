@@ -440,7 +440,6 @@ export default async function (t) {
         const statuses = await ask({ op: 'statuses.list' });
         assert.equal(statuses.ok, true);
         assert.equal(JSON.stringify(statuses.result).includes('sample'), workspaceId === 'org_a');
-        assert.equal((await ask({ op: 'statuses.renames' })).ok, true);
       }
       t.ok('全閲覧者・全チャンネル・全 bot・全会話を照合', true);
     } finally { await reader.close(); }
