@@ -168,6 +168,18 @@ export default async function (t) {
   }, { bots: [bot], posts: [{ ...second, text: 'reply', at: 100 }],
     thread: { sessions: { gone: 'old' }, deletedBot: { id: 'gone', name: 'Gone' } } });
 
+  await withChannel(({ host }) => {
+    const visits = [];
+    host.navigateHere = view => visits.push(view);
+    const notice = document.querySelector('[data-post-id="missing"]');
+    const choose = notice?.querySelector('.post-acts button');
+    choose?.click();
+    t.ok('使える候補がない理由と、投稿したホストの動かし方を開くボタンを出す',
+      notice?.querySelector('.post-state.waiting')?.textContent.includes('使える候補') &&
+      choose?.textContent === tr('channels:bot.hosts.choose') && visits[0]?.id === 'owl' && host.botFocus?.section === 'run');
+  }, { posts: [{ id: 'P', author: { kind: 'human' }, at: 90, text: '@Owl' }, { id: 'missing', threadId: 'P', author: { kind: 'system' }, at: 100, text: 'Owl はこのホストで使える候補がありません。',
+    notice: { kind: 'noCandidate', botId: 'owl' } }] });
+
   const threadUsage = [];
   await withChannel(async ({ composers, host, pane }) => {
     const visits = [];

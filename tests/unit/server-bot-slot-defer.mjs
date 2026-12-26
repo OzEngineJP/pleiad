@@ -89,10 +89,17 @@ export default async function (t) {
     t.ok('試しの実行も次の候補の、読むだけのモードで動く', dry.state === 'done' && dry.mode === 'plan', JSON.stringify(dry));
     t.ok('先頭のエージェントが無効でも、無いモードは断る', await call('routines.update', { routineId: routine.id, mode: 'nope' }).then(() => false, (e) => /mode/.test(e.message)));
 
-    await setFirst(['claude:', 'claude:opus']);
-    const mark = c.mark();
-    await call('channels.post', { channelId: bot.dmChannelId, text: 'control-info' });
-    t.ok('全部の候補が無効なら動かない', await c.waitFor((e) => e.type === 'turnStart' || e.type === 'turnEnd', { from: mark, ms: 1500 }).then(() => false, () => true));
+    for (const tiers of [['claude:', 'claude:opus'], ['claude:']]) {
+      await setFirst(tiers);
+      t.ok('試しの実行でも候補が使えないまま始めない', await call('routines.run', { routineId: routine.id, dryRun: true })
+        .then(() => false, e => e.message.includes('使える候補')));
+      const mark = c.mark();
+      const root = await call('channels.post', { channelId: bot.dmChannelId, text: 'control-info' });
+      t.ok('全部の候補が無効なら動かない', await c.waitFor((e) => e.type === 'turnStart' || e.type === 'turnEnd', { from: mark, ms: 1500 }).then(() => false, () => true));
+      const { posts } = await call('channels.read', { channelId: bot.dmChannelId, threadId: root.id });
+      const notices = posts.filter(p => p.notice?.kind === 'noCandidate' && p.notice.botId === bot.id);
+      t.ok(`候補が${tiers.length}件で全滅したら投稿先に理由を一度だけ残す`, notices.length === 1 && notices[0].text.includes('使える候補'));
+    }
   } finally {
     await shutDown();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

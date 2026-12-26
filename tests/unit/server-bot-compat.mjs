@@ -100,9 +100,9 @@ export default async function (t) {
     await call('channels.post', { channelId: owl.dmChannelId, threadId: root.id, text: 'after delete' });
     await sleep(1500);
     const afterDelete = await turnsAfter(before);
-    const failedPost = (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).posts.filter((p) => p.state === 'failed').at(-1);
+    const failedPost = (await call('channels.read', { channelId: owl.dmChannelId, threadId: root.id })).posts.filter((p) => p.notice?.kind === 'noCandidate' && p.notice.botId === owl.id).at(-1);
     const refusal = failedPost?.failure ?? failedPost?.text ?? '';
-    t.ok('接続先を消した bot の会話は、公式へ黙って戻さず送信を止め、選び直しを求める', afterDelete.length === 0 && failedPost?.author.kind === 'bot' && refusal.includes('削除されています'), `${afterDelete.length} turns / ${refusal}`);
+    t.ok('接続先を消した bot の会話は、公式へ黙って戻さず送信を止め、選び直しを求める', afterDelete.length === 0 && failedPost?.author.kind === 'system' && refusal.includes('削除されています'), `${afterDelete.length} turns / ${refusal}`);
     before = (await turns()).length;
     const failedRun = await call('routines.run', { routineId: routine.id }).catch((e) => ({ state: 'failed', error: e.message }));
     await sleep(1000);

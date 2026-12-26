@@ -708,6 +708,7 @@ function BotPageInner({ host, mountPoints, bind }: {
             memHeadRef.current?.scrollIntoView?.({ block: 'start' });
           }
           if (focus?.section === 'run' && S.visible && S.id === view.id) {
+            setTabHost(S.hostId);
             runHeadRef.current?.scrollIntoView?.({ block: 'start' });
             runHeadRef.current?.focus({ preventScroll: true });
           }

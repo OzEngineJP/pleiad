@@ -3087,7 +3087,8 @@ function botSlotBlocked(backend, model, account) {
 async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
   const settings = botRoutingSettings(bot);
   const candidates = botCandidates(settings);
-  if (bot.plain || candidates.length < 2) return undefined;
+  if (bot.plain) return undefined;
+  if (!candidates.length) return null;
   const primary = candidates[0];
   const parse = candidate => parseCandidate(candidate, { allowDefault: true });
   const pinned = candidates.includes(meta?.bot?.routingCandidate) ? meta.bot.routingCandidate : primary;
@@ -3103,8 +3104,12 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
   // 断られた記録は後回しにするだけ（候補からは外さない）。今の候補に記録が無く使えるならそのまま使う。
   // 記録がある・使えない（ログイン切れを含む）・今回のターンが上限かログイン切れで断られたときは、候補を選び直す（全部に記録があれば段の順の先頭）
-  const hitLimit = !getBackend(original?.backend) || limited || !state.ok || Boolean(state.deferred);
-  if (!hitLimit) {
+  const usable = state.ok && original && installation(original.backend).installed
+    && await confirmRoutingTarget(original, cwd).catch(() => null);
+  // 1 件なら会話の設定も、上限で待って再開する処理もそのまま使う。
+  if (candidates.length === 1 && state.detail === 'no_endpoint') return { unavailable: t('accounts.deleted') };
+  if (candidates.length === 1) return usable ? undefined : null;
+  if (usable && !limited && !state.deferred) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
       const mode = resolveBotRoutingMode(bot.mode, await modeSource(bot.backend), getBackend(meta.backend));
@@ -3145,6 +3150,7 @@ async function pickBotCandidate(settings, { rejected, blocked, endpointStates, u
     const { target, tier } = routing;
     const candidate = targetCandidate(target);
     try {
+      if (!installation(target.backend).installed) throw new Error('Candidate unavailable');
       const confirmed = await confirmRoutingTarget(target, cwd, { usePreferences: true });
       if (!confirmed) throw new Error('Candidate unavailable');
       const { backend, model, account, endpoint } = confirmed;

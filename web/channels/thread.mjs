@@ -1142,7 +1142,7 @@ export function createThread(host) {
   const describeSystem = (p) => {
     const call = describeCall(calls, host.viewHostId?.(), p, ctx);
     if (call) return call;
-    if (p.author?.kind !== 'system') return undefined;
+    if (p.author?.kind !== 'system' || p.notice?.kind === 'noCandidate') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
     if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
     // 通話の終わり: 自分の PC に写したページがあれば、その下に「開く」の行（自分の画面だけ。web/call/pages.mjs）

@@ -121,6 +121,7 @@ const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.lengt
   ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
   if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
+  if (notice?.kind === 'noCandidate' && typeof notice.botId === 'string' && notice.botId) return { kind: 'noCandidate', botId: notice.botId };
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
   // ログイン切れで失敗した知らせ（bot の失敗の投稿）。切れた接続先の id と表示名を持つ

@@ -19,7 +19,7 @@ import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
-import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
+import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
@@ -504,6 +504,14 @@ export function fillPost(root, post, ctx, keep = null) {
   } else if (isTurnFailure(post) || (post.turn && !hasText(post))) {
     // 本文は出さない（失敗は「✕ 失敗 · 理由」、待つ間は「考えている」の行が返事の場所を占める。「…」は待ちの印で、読ませない）
     body.hidden = true;
+  } else if (info.kind === 'system' && post.notice?.kind === 'noCandidate') {
+    const { botId } = post.notice;
+    const row = el('div', 'post-state waiting fix');
+    row.append(el('span', 'post-state-mark', '◆'), el('span', 'post-state-text', post.text));
+    body.append(row);
+    if (ctx.bots.has(botId)) body.append(actionRow('post-acts', [
+      { cls: 'btn', label: t('channels:bot.hosts.choose'), run: () => openBotRun(ctx.host, botId) },
+    ]));
   } else if (notice) {
     if (notice.kind === 'limitSwitched') {
       // 設定の跡と同じ行: 文の右端に時刻（頭は隠す。web/channels-feed.css の .post.sys.trace）

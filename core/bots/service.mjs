@@ -742,7 +742,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
     },
 
     async routeSession({ bot, sessionId, ...options }) {
-      if (botCandidates(botRoutingSettings(bot)).length < 2) return undefined;
+      if (bot.plain) return undefined;
       const meta = sessionId ? await host.store.get(sessionId) : null;
       return host.routeBotSession?.(bot, meta, { ...options, sessionId });
     },

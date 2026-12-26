@@ -2635,6 +2635,7 @@
     "childHostsFailed": "{{bot}} の「子にも許可」を設定できなかったため、応答を始めませんでした: {{error}}",
     "turn": {
       "failed": "失敗しました: {{error}}",
+      "noCandidate": "{{bot}} はこのホストで使える候補がありません。",
       "loginExpired": "接続先「{{name}}」のログインが切れているため、応答できませんでした。設定 › エージェント設定の接続先でログインし直してください。",
       "limitFailed": "{{bot}} は使用量の上限で断られました（解除の目安 {{time}}）。",
       "limitFailedNoTime": "{{bot}} は使用量の上限で断られました。",

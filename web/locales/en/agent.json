@@ -2636,6 +2636,7 @@
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
     "turn": {
       "failed": "Failed: {{error}}",
+      "noCandidate": "{{bot}} has no usable candidates on this host.",
       "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
       "limitFailed": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
       "limitFailedNoTime": "{{bot}} was refused at its usage limit.",
