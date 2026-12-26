@@ -862,6 +862,7 @@ export function mountAppFrame(element: HTMLElement, store: Store, { navHistory, 
   const root = createRoot(element);
   // Existing controllers attach to the generated buttons once during client startup.
   flushSync(() => root.render(<ConnectedFrame store={store} {...wiring} />));
+  return () => root.unmount();
 }
 
 function register<K extends 'areas' | 'settings'>(key: K, entry: FrameState[K][number]) {

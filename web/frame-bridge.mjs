@@ -365,7 +365,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (desktopHost() || remoteBridge(window)?.shell === 'desktop' || window.top !== window) openExternalLink(url);
     else location.assign(url);
   };
-  mountAppFrame(byId('appFrameMount'), store, {
+  const dispose = mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
     onExternal: openLink, navHistory,
@@ -468,6 +468,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
 
   const frameApi = {
+    dispose,
     settingsChanged, ownsSettingBody, noteNative, noteHostChannel, listOpen, navigate,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
