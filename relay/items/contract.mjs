@@ -8,6 +8,9 @@
 // ── 口 ─────────────────────────────────────────────────────────
 //   POST /v1/items/read   { kinds?, epoch?, since?, limit? } → { epoch, seq, items: [Item], removed: [{ kind, id, rev }], more } か { reset: true }
 //   POST /v1/items/write  { items: [{ kind, id, base, data | null }] } → { seq, revs: [rev] } か { conflicts: [{ kind, id, rev }] }
+//   どちらの本文にも workspaceId?: string を付けられる。チームの物は、その組織の id を必ず書く。無ければ個人の物。
+//     資格で使えない組織・個人の区切りの id・形の違う id は FORBIDDEN。1 つの区切りだけの資格（クラウドホスト）でも省かず、違えば FORBIDDEN。
+//     チームの物を受け取らない置き場は NO_TEAM。
 //   変化の合図は、一覧の行と同じ GET /v1/rows/events に載せる（中身は無い）。
 //   断り: { error: code }。code は ERRORS の鍵。
 //
@@ -23,7 +26,10 @@
 //
 // ── 誰が何をできるか ───────────────────────────────────────────────
 // 個人: 資格の合った持ち主のホストと端末が、全部を読み書きできる。
-// チーム: canReadItem が真の物だけを返す。絞るのは置き場で、受け取った側では絞らない。
+// チーム: canReadItem が真の物だけを返し、canWriteItems が真の write だけを書く。絞るのは置き場で、受け取った側では絞らない。
+//   人が直接書けるのは、今ホストの操作でできることだけ。種類ごとの決まりは canWriteItems にある。
+//   全部を読み書きするのは、isTeamHost が真のホスト（持ち主が owner・admin の共有ホスト）だけ。ほかのホストは、共有していても、PC でもクラウドでも、
+//   その持ち主本人として読み書きする（ホストの持ち主は、そのホストにある写しを読める）。役割は要求のたびに引くので、下がれば次の読み書きから狭くなる。
 // 中身と名前を、ログ・例外の文・要求の path・監査の記録に入れない（見出しは id が名前なので、id も入れない）。
 
 export const LIMITS = Object.freeze({
@@ -66,7 +72,8 @@ export class ItemError extends Error {
  */
 /**
  * 読み書きする人。要求の資格から決める。
- * @typedef {{ uid: string, role?: string|null, host?: boolean }} Viewer role: チームでの役割。host: チームの共有ホストの資格か
+ * @typedef {{ uid: string, role?: string|null, host?: boolean }} Viewer uid・role: 読み書きする人（ホストの資格なら、その持ち主）と、チームでの今の役割。
+ *   host: ホストの資格で、isTeamHost が真か
  */
 /**
  * @typedef {object} Item
@@ -90,6 +97,8 @@ export class ItemError extends Error {
  *   読む間に変わった物は、後ろの rev で届く。epoch が違うか、since が今の番号より進んでいれば reset
  * @property {(scope: Scope, viewer: Viewer, items: Write[]) => Promise<{ seq: number, revs: number[] } | { conflicts: Mark[] }>} write
  *   1 回の取引で全部を書くか、何も書かない。revs は items と同じ並び。conflicts の rev は今の番号（一度も無ければ 0）。
+ *   チームでは、同じ取引の中で次の順に見る: 今ある物が canReadItem で偽なら FORBIDDEN（番号を返さない）→ 版の食い違いを conflicts で返す
+ *   → 中身が今と同じ物を除いた残りが、canWriteItems で偽なら FORBIDDEN。
  *   bot を消すと、その bot の子（childOfBot）も同じ取引で消える。無い bot の子は書けない（conflicts に、その bot が返る）
  * @property {(scope: Scope, viewer: Viewer, onChange: () => void) => Promise<() => void>} watch
  *   変わるたびに、書き込みが済んでから知らせる（まとめてよい）。返り値でやめる
@@ -117,7 +126,12 @@ export class ItemError extends Error {
  * @property {number} [archivedAt]
  */
 /** id は見出しの名前（同じ名前は 1 つになる）。改名は、消すのと足すのを 1 回で書く @typedef {{ icon: string, order: number }} HeadingData */
-/** bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object }} BotRun */
+/**
+ * bot の動かし方。候補にその PC に無いアカウントがあれば、ホストが飛ばす。
+ * accounts は、使うアカウントの番号 → 持ち主の目印（組織とメールから作った SHA-256 の 16 進）。番号はホストごとに違うので、別のホストは、
+ * 目印の同じ自分のアカウントへ読み替える。bot はチームの全員が読めるので、メールや組織の名前そのものは断る。
+ * @typedef {{ backend: string, model: string, effort: string, mode: string, routing?: object, accounts?: Record<string, string> }} BotRun
+ */
 /**
  * @typedef {object} BotData
  * @property {string} name
@@ -165,7 +179,8 @@ const isIds = v => Array.isArray(v) && v.every(isId);
 const optional = check => v => v === undefined || check(v);
 const nullable = check => v => v === null || check(v);
 const oneOf = (...values) => v => values.includes(v);
-const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing);
+const isAccounts = v => isObject(v) && Object.entries(v).every(([id, owner]) => isId(id) && isString(owner) && /^[0-9a-f]{64}$/.test(owner));
+const isRun = v => isObject(v) && [v.backend, v.model, v.effort, v.mode].every(isString) && optional(isObject)(v.routing) && optional(isAccounts)(v.accounts);
 const isPerson = v => isObject(v) && isId(v.uid) && nullable(isId)(v.addedBy) && isTime(v.addedAt) && optional(oneOf('all', 'mentions', 'off'))(v.notify);
 const isPeople = v => Array.isArray(v) && v.every(isPerson) && new Set(v.map(p => p.uid)).size === v.length;
 const isFolder = v => isObject(v) && isString(v.path) && v.path.length > 0 && oneOf('ro', 'rw')(v.access);
@@ -243,6 +258,16 @@ export function parseRead(body) {
 
 // ── チームで見える範囲 ───────────────────────────────────────────────
 
+/** 組織の bot を管理する人か */
+const manages = viewer => ['owner', 'admin'].includes(viewer.role);
+
+/**
+ * チームの物を全部読み書きできるホストか（Viewer.host）。偽なら、その持ち主本人として読み書きする。
+ * クラウドにも持ち主の個人がいて、普通のメンバーも共有できるので、PC と区別しない。
+ * @param {{ shared: boolean, role?: string|null }} host shared: その組織に共有しているか。role: 持ち主の今の役割
+ */
+export const isTeamHost = ({ shared, role }) => shared && manages({ role });
+
 /** そのチャンネルを読める人か。人の並びだけで決める（役割では広げない。人どうしの DM は当事者の 2 人だけになる） */
 export const canReadChannel = (viewer, channel) => channel.people.some(p => p.uid === viewer.uid);
 
@@ -250,7 +275,7 @@ export const canReadChannel = (viewer, channel) => channel.people.some(p => p.ui
  * チームの物を、その人に返してよいか。個人の物には使わない（区切りだけで決まる）。
  * チャンネルに付く物は、そのチャンネルが読める人だけ。bot・見出し・移行の印は全員。
  * 記憶・記憶の履歴・bot 全体の ToDo・bot のホストごとの設定（フォルダーのパス）は、組織の owner と admin だけ。
- * 共有ホストは bot を動かすので全部を読み、つないできた人への絞りは今までどおりホストがする。
+ * viewer.host のホストは全部を読み、つないできた人への絞りは今までどおりホストがする。
  * @param {Viewer} viewer
  * @param {{ kind: string, id: string, data: object }} item
  * @param {(channelId: string) => ChannelData|undefined} channelOf
@@ -262,5 +287,64 @@ export function canReadItem(viewer, { kind, data }, channelOf) {
     const channel = channelOf(data.channelId);
     return Boolean(channel) && canReadChannel(viewer, channel);
   }
-  return !childOfBot(kind) || ['owner', 'admin'].includes(viewer.role);
+  return !childOfBot(kind) || manages(viewer);
+}
+
+// ── チームで書ける範囲 ───────────────────────────────────────────────
+
+/** 欄の並び順を問わない比べ方（保存先が並びを変えることがある） */
+function equal(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equal(a[key], b[key]));
+}
+const joins = (viewer, person, isMember) => isMember(person.uid) && person.addedBy === viewer.uid && person.notify === undefined;
+
+function canCreateChannel(viewer, data, isMember, createsBot) {
+  if (!canReadChannel(viewer, data) || !data.people.every(p => joins(viewer, p, isMember))) return false;
+  if (data.kind === 'direct') return data.createdBy === undefined || data.createdBy === viewer.uid;
+  return data.createdBy === viewer.uid && (data.kind === 'channel' || (data.people.length === 1 && createsBot(data.botId)));
+}
+
+function canChangeChannel(viewer, before, data, isMember) {
+  // 変える前の並びで見る。書く中身の並びに自分を足しても、書けるようにはならない
+  if (!canReadChannel(viewer, before) || before.kind === 'direct') return false;
+  const removes = manages(viewer) || before.createdBy === viewer.uid;
+  if (data === null) return before.kind === 'channel' && before.archivedAt !== undefined && removes;
+  if (!['kind', 'botId', 'createdBy', 'createdAt'].every(field => before[field] === data[field])) return false;
+  if (before.kind === 'dm') return equal(before.people, data.people);
+  const next = new Map(data.people.map(p => [p.uid, p]));
+  return before.people.every(p => (next.has(p.uid) ? equal(p, next.get(p.uid)) : removes || p.uid === viewer.uid))
+    && data.people.every(p => before.people.some(old => old.uid === p.uid) || joins(viewer, p, isMember));
+}
+
+/**
+ * チームの 1 回の write を、その人が書いてよいか。1 件でも書けなければ偽で、何も書かない。個人の物には使わない。
+ * - チャンネル: 作るのはメンバー（作った人は自分。入れるのは組織に居る人だけ）。直すのは、変える前の並びに居る人。
+ *   人を外す・アーカイブした物を消すのは、並びに居る人のうち、作った人と owner・admin。自分が抜けるのは誰でもできる。
+ *   いま居る人の欄・作った人・種類は書き換えられない
+ * - 人どうしの DM: 作るのは当事者。作った後は変えられない
+ * - bot の DM: bot と同じ write で、自分だけのものとして作る。人は足せない
+ * - bot: 作るのはメンバー（使用量による選び方と、心拍の投稿先は入れられない）。直す・消すのは owner と admin
+ * - 記憶・使った時刻・bot 全体の ToDo・bot のホストごとの設定: 読める人（owner と admin）。記憶の履歴は足すだけ
+ * - 見出し・ルーティン・移行の印: viewer.host のホストだけ
+ * viewer.host のホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
+ * @param {Viewer} viewer
+ * @param {Write[]} writes 中身が今と変わる物だけ
+ * @param {(kind: string, id: string) => object|undefined} dataOf 書く前の中身。無い物と消した物は undefined
+ * @param {(uid: string) => boolean} isMember その組織に今居る人か
+ */
+export function canWriteItems(viewer, writes, dataOf, isMember) {
+  if (viewer.host) return true;
+  if (!manages(viewer) && viewer.role !== 'member') return false;
+  const createsBot = id => !dataOf('bot', id) && writes.some(w => w.kind === 'bot' && w.id === id && w.data !== null);
+  return writes.every(({ kind, id, base, data }) => {
+    const before = dataOf(kind, id);
+    // 消した物を同じ id で戻すのは、作るのとは違う（今の操作に無い）
+    if (!before && (base !== 0 || data === null)) return false;
+    if (kind === 'channel') return before ? canChangeChannel(viewer, before, data, isMember) : canCreateChannel(viewer, data, isMember, createsBot);
+    if (kind === 'bot') return manages(viewer) || (!before && data.run.routing === undefined && !data.pulse.channelId);
+    return childOfBot(kind) && manages(viewer) && (kind !== 'memory_log' || !before);
+  });
 }

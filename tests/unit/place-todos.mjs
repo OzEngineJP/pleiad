@@ -5,15 +5,84 @@ import assert from 'node:assert/strict';
 import { createTodos } from '../../core/todos.mjs';
 import { createBotTodos, readOld } from '../../core/place/kinds/todo.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
+import { createPulse } from '../../core/brain/pulse.mjs';
+import { createChannelService } from '../../core/channels/service.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
-import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'place-todos';
+
+async function twoHosts(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-pulse-hosts-'));
+  const store = memoryStore();
+  const now = () => 1800000000000;
+  const setup = async (hostId, onMainHost) => {
+    const dataDir = path.join(dir, hostId);
+    const places = await testPlaces({ store });
+    const bot = { ...SAMPLES.bot, id: 'b1', backend: 'fake', onMainHost, pulse: { on: true, everyMin: 10 } };
+    const bots = { list: async () => [bot], get: async () => bot };
+    const channels = createChannelService({ dir: path.join(dataDir, 'channels'), places, now, listBots: bots.list });
+    await channels.start();
+    const todos = createTodos({ dataDir, botTodos: createBotTodos(places, { hostId }) });
+    const brain = createBrainStore({ dataDir, todos, now });
+    const prompts = [];
+    const pulse = createPulse({ dataDir, brain, bots, channels, now, host: { store: { getPrefs: async () => ({}) } }, dispatch: {},
+      ask: async prompt => { prompts.push(prompt); return { text: '{"do":"none"}' }; } });
+    return { brain, pulse, places, prompts, todos, channels, async close() {
+      pulse.stop();
+      brain.close();
+      todos.close();
+      await channels.close();
+      places.of(null).close();
+    } };
+  };
+  const main = await setup('main', true);
+  await main.places.put('bot', 'b1', SAMPLES.bot);
+  await main.channels.create({ name: 'home', members: ['b1'] }, { kind: 'human' });
+  const other = await setup('other', false);
+  try {
+    const add = (host, id) => host.brain.applyLoops('b1', [{ op: 'add', id, text: id, wakeOn: { thread: id, at: now() } }]);
+    add(other, 'otherThread');
+    await other.places.of(null).write(() => []);
+    const [loop] = other.brain.loops('b1');
+    const data = other.places.of(null).get('todo', loop.todoId).data;
+    const { threadHostId, ...old } = data.external.followUp;
+    assert.equal(threadHostId, 'other');
+    await other.places.put('todo', 'old', { ...data, text: 'oldThread', external: { followUp: { ...old, id: 'oldThread', wakeOn: { thread: 'oldThread', at: now() } } } });
+    await main.places.of(null).connect(store);
+    await main.todos.update({ kind: 'bot', id: 'b1' }, { changes: [{ id: loop.todoId, title: 'edited' }] });
+    await other.places.of(null).connect(store);
+    t.ok('両方に同じ気がかりが見え、別のホストで編集しても担当は変わらない',
+      [main, other].every(h => h.brain.loops('b1').length === 2 && h.brain.loops('b1').some(l => l.threadHostId === 'other')));
+    for (const h of [main, other]) {
+      const result = await h.pulse.beat('b1');
+      assert.equal(result.reason, 'loop', JSON.stringify(result));
+    }
+    const fired = h => Object.keys(h.brain.state('b1').timeFired);
+    assert.deepEqual(fired(main), ['oldThread']);
+    assert.deepEqual(fired(other), ['otherThread']);
+    t.ok('同じ時刻でも担当だけが起き、担当のない共有項目はメインだけが見る',
+      main.prompts[0].includes('oldThread') && !main.prompts[0].includes('otherThread') && other.prompts[0].includes('otherThread') && !other.prompts[0].includes('oldThread'));
+    main.pulse.stop();
+    await main.places.cut();
+    add(other, 'aloneThread');
+    await other.places.of(null).write(() => []);
+    await other.pulse.beat('b1');
+    t.ok('メインの停止中も自分のスレッドの時刻で起きる', fired(other).includes('aloneThread') && other.prompts.at(-1).includes('aloneThread'));
+  } finally {
+    await main.close();
+    await other.close();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
 export const title = 'bot 全体の ToDo の移行、2 台での編集と削除、スレッドからの移動と気がかり';
 
 export default async function (t) {
+  await twoHosts(t);
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-place-todos-'));
-  const store = memoryPlace();
+  const store = memoryStore();
   const a = await testPlaces({ store }), b = await testPlaces({ store });
   const bot = { kind: 'bot', id: 'b1' }, thread = { kind: 'thread', id: 'b1:th' };
   const by = { kind: 'user' };
@@ -27,6 +96,12 @@ export default async function (t) {
       { id: 'b1', name: 'one' }, { id: 'b2', name: 'two', workspaceId: 'team' }, { id: 'b3', name: 'three', plain: true },
     ] }));
     for (const id of ['b1', 'b2', 'b3']) local.add({ ...bot, id }, { entries: [{ title: id, humanWaiting: true }], by, origin: 's' });
+    local.add({ kind: 'bot', id: 'b2' }, { entries: [{ text: 'thread', followUp: {
+      type: 'concern', botId: 'b2', id: 'before', sources: [{ threadId: 'before' }],
+    } }], by });
+    const migrated = await readOld(dataDir, { workspaceId: 'team', hostId: 'other' });
+    t.ok('移行時に元のホストが分かれば、投稿元だけにスレッドがある項目もそのホストへ割り当てる',
+      migrated.some(row => row.data.external?.followUp?.threadHostId === 'other'));
     const old = await readOld(dataDir);
     assert.deepEqual(old, await readOld(dataDir));
     t.ok('組み込みの bot と別の組織の項目は混ぜない', old.length === 1 && old[0].base === 0 && old[0].data.botId === 'b1'

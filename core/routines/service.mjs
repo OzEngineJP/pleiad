@@ -1,5 +1,5 @@
 // ルーティン（P2 の R1）。core/ops/routines.mjs の handler は `ctx.routines` としてこれを呼ぶ。
-// 形の正本は core/channels/types.mjs の Routine。式・次の発火・イベントの選び方・1 回の実行は core/routines/{cron,schedule,events,runner}.mjs、保存は store.mjs（<data>/routines.json）。
+// 形の正本は core/channels/types.mjs の Routine。式・次の発火・イベントの選び方・1 回の実行は core/routines/{cron,schedule,events,runner}.mjs、保存は store.mjs（定義は正本の置き場、このホストだけの物は <data>/routines.host.json）。
 //
 // createRoutineService({ dataDir, places, hostId, channels, bots, dispatch, host, emit, now, clock }) → RoutineService
 //   emit  … routinesChanged（{ routine? , removed? }）を出す

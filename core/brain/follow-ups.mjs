@@ -3,6 +3,8 @@ import { brainTable, memoryStateTable, todoTable, transaction, wakeTable } from 
 import { threadTodoScopeId, todoScopeOf } from '../bots/todo-scope.mjs';
 import { fromStored, toStored } from '../todos.mjs';
 
+export const concernThread = loop => loop?.wakeOn?.thread ?? loop?.sources?.find(source => source.threadId)?.threadId ?? null;
+
 /**
  * Compatibility views for the heartbeat and reservation scheduler over the ToDo rows.
  * bot-wide rows live in the shared place (service.botTodos). They are visible to readers at once and sent in the background;
@@ -151,7 +153,16 @@ export function followUpTable(db, now, service) {
         return before.external.followUp.botId;
       });
     },
-    loops: (botId, status) => list('concern', botId, status).sort((a, b) => a.updatedAt - b.updatedAt),
+    // 心拍だけ担当を絞る。共有前のスレッドの項目は手元にしかない。共有済みで出所が不明ならメインが見る。
+    loops: (botId, status, { onMainHost } = {}) => read('concern', botId)
+      .filter(({ item, value }) => {
+        if (status && value.status !== status) return false;
+        if (onMainHost === undefined) return true;
+        if (!concernThread(value)) return onMainHost;
+        if (!shared(item.scope)) return true;
+        return value.threadHostId ? value.threadHostId === botTodos.hostId : onMainHost;
+      })
+      .map(row => row.value).sort((a, b) => a.updatedAt - b.updatedAt),
     loop: (botId, id) => find('concern', botId, id)?.value ?? null,
     putLoop(botId, id, status, updatedAt, data, runId) {
       const row = find('concern', botId, id);
