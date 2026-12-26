@@ -46,6 +46,14 @@ export function watchCurrentWorkspace(workspaces) {
 
 const sameWorkspace = (a, b) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
 
+/** 別の窓で切り替えた直後は、通知が示す行き先と一覧の選択がそろってから先頭を開く。 */
+export async function workspaceSelected(id) {
+  const workspaces = switcher;
+  if (!id || !workspaces || noSwitcher) return true;
+  if (!sameWorkspace(workspaces.getState().current, id)) await workspaces.refresh();
+  return switcher === workspaces && ready && sameWorkspace(workspaces.getState().current, id);
+}
+
 /** 切り替えの知らせ（pleiad:workspace-switched）が、開いた先のために enterWorkspace が始めたものか。受け手は既定の画面を開かない（開いた先を開くのは呼んだ側） */
 export function enteringWorkspace(workspaceId) {
   return entering !== null && typeof workspaceId === 'string' && sameWorkspace(workspaceId, entering);

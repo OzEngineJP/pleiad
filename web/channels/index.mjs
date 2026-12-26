@@ -14,7 +14,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
-import { currentWorkspaceId, enteringWorkspace } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, enteringWorkspace, onCurrentWorkspace, workspaceSelected } from '../current-workspace.mjs';
 import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
@@ -540,10 +540,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   }
   // bot の面にいれば、新しいワークスペースの一番上（脇の既定の行: 最初の bot の DM・最初のチャンネル）を開く。
   // 新しい一覧を読み終えてから決める（読み込み中の一覧は前のワークスペースのもの）。読めなければ何も開かない（前のものを開かない）
-  async function openWorkspaceTop() {
+  async function openWorkspaceTop(workspaceId) {
     const revision = displayRevision;
     const current = () => !signal.aborted && revision === displayRevision && tabs.tab === 'channels';
     if (!current() || access?.checking) return;   // 設定を確かめている途中なら、その確かめが記憶の消えた後の既定を開く
+    if (workspaceId && (!await workspaceSelected(workspaceId) || !current())) return;
     if (!await sidebar.loadFresh?.()) return;
     await sidebar.openDefault({ current });
   }
@@ -562,7 +563,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       const routinesReloaded = sidebar.forgetWorkspace?.();
       // 通知などから別のワークスペースのチャンネル・スレッドを開くための切り替え（web/current-workspace.mjs の enterWorkspace）なら、
       // 一番上は開かない。開いた先は、切り替えの後に呼んだ側が開く（ここで開くと、その後の開いた先と取り合う）
-      if (!enteringWorkspace(event?.detail?.workspaceId)) await openWorkspaceTop();
+      const id = event?.detail?.workspaceId;
+      if (!enteringWorkspace(id)) await openWorkspaceTop(id);
       await routinesReloaded;
     } finally {
       release();
@@ -573,7 +575,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   let startupChecked = false;
   async function checkStartupView(view) {
     const belongs = await sidebar.belongsToWorkspace?.(view);
-    if (belongs !== false || signal.aborted || tabs.tab !== 'channels' || !sameView(lastView, view)) return;
+    if (belongs !== false || signal.aborted || !host.isCurrentView(view)) return;
     closeWorkspaceViews();
     await openWorkspaceTop();
   }
@@ -582,7 +584,22 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     noteStartup(view);
     if (startupChecked || !view?.id) return;
     startupChecked = true;
-    void checkStartupView(view);
+    // 選択や保存先が未確定の間は、空の一覧で起動時の所属確認を済ませない。
+    const check = () => {
+      if (!offWorkspace || !currentWorkspaceReady() || host.items?.pending?.() === 'loading') return;
+      stop();
+      if (!signal.aborted && host.isCurrentView(view)) void checkStartupView(view);
+    };
+    let offWorkspace = onCurrentWorkspace(check);
+    const offItems = host.items?.onChange(check);
+    function stop() {
+      offWorkspace?.();
+      offWorkspace = null;
+      offItems?.();
+      signal.removeEventListener('abort', stop);
+    }
+    signal.addEventListener('abort', stop);
+    check();
   };
   return api;
 }

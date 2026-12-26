@@ -23,7 +23,7 @@ await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'j
 
 let server, client, browser;
 try {
-  server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
+  server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '', HOME: cwd, USERPROFILE: cwd } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
   const acmeWorkspace = plus.addWorkspace({ name: 'Acme', role: 'owner' });
   client = await open(server);
@@ -120,6 +120,9 @@ try {
   }
   assert.ok(ownHost, 'この PC が Plus に登録される');
   ownHost.workspaces = [{ tenantId: acmeWorkspace.tenantId, kind: 'organization', name: 'Acme', shared: true }];
+  // チームの新しいスレッドには Plus の共有先と、この PC での同意・作業フォルダーが要る。
+  await client.cmd('sharedHostPolicySet', { consent: true });
+  await client.cmd('sharedHostPolicySet', { tenantId: acmeWorkspace.tenantId, folders: [cwd], secrets: [] });
   await choose('Acme');
   const acme = await seed('Acme', 'acme', ['Acme: 設計レビュー', 'Acme: 採用の面談']);
   const personalTop = channelHash(personal.bot.dmChannelId);

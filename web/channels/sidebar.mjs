@@ -996,9 +996,11 @@ export function createSidebar(host, getTabs) {
      */
     async belongsToWorkspace(view) {
       if (!view?.id || view.id === 'new' || (view.hostId && !isOwnHost(view.hostId))) return null;
-      if (host.blockedHost?.(ownHostIdOrNull())) return false;
       if (view.kind === 'channel' && view.id === 'home') return true;
-      if (!await loadFresh()) return null;
+      // 共有先の読み込み中にも一時的に blockedHost になる。確定後の一覧で判断する。
+      const fresh = await loadFresh();
+      if (host.blockedHost?.(ownHostIdOrNull())) return false;
+      if (!fresh) return null;
       // ほかのホストの成功や前回の一覧では、手元の場所の所属は判定できない。
       const answer = answersByHost.get(ownHostIdOrNull());
       if (!answer || answer.unreached) return null;
