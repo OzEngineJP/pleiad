@@ -1,6 +1,8 @@
 import { readPlaceStatus } from './status.mjs';
 import { relayHost } from '../../remote-parts.mjs';
-import { personalPlan } from '../../plus-profile.mjs';
+import { t } from '../../i18n.mjs';
+import { graceNotice } from './parts';
+import { personalPlan, personalWriteBlock } from '../../plus-profile.mjs';
 import { createDataLocation } from './location';
 import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
@@ -17,6 +19,7 @@ type Status = {
 type Inputs = {
   peers?: Peers;
   otherRows?(): { countOthers(target: string): number | null; subscribe(fn: () => void): () => void } | undefined;
+  sendNotice?(notice: { id: string; title: string; text: string; actionLabel: string; action: string; run(): void; secondary?: { label: string; run(): void } } | null): void;
   hostName?(): string;
   hostId?(): string;
   openPc?(id: string): void;
@@ -186,6 +189,12 @@ export function createLocationSource(input: Inputs) {
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
         ...(peers?.left() ?? [])],
     });
+    const state = location.getSnapshot().state!;
+    const id = !team && personalWriteBlock(state.current.kind, account.login === 'expired', account.plan);
+    input.sendNotice?.(!id ? null : id === 'placeExpired' ? {
+      id, title: t('dataLocation.notice.loginExpired'), text: t('app.hostNotice.placeExpired.body'),
+      action: 'login', actionLabel: t('dataLocation.action.login'), run: () => location.actions.login({ ask: false }),
+    } : graceNotice(state, location));
   }
 
   const pending = () => ['waiting', 'finishing'].includes(plus.status?.login?.phase ?? '');

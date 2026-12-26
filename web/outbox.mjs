@@ -86,6 +86,7 @@ export function createChatOutbox(ports, renderOutbox) {
   function initSubmissions() {
     const submittingMessages = new Set();
     scheduleActions = {
+      get sendBlocked() { return ports.connStatus?.sendBlocked; },
       now: entry => schedules.sendNow(entry.id),
       cancel: entry => schedules.cancel(entry.id),
       async edit(entry) {

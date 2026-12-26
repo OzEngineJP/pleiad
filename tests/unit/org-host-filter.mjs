@@ -428,6 +428,29 @@ export default async function (t) {
         await gate.settled();
         t.ok('通知の移動先を判定する前に、新しい接続で組織の共有先を取り直す', gate.value?.localShared === true);
       }
+      {
+        const document = Object.assign(new EventTarget(), { hidden: true });
+        let tick, delay, calls = 0, paints = 0, hosts = [];
+        const target = { document, setTimeout(fn, ms) { tick = fn; delay = ms; } };
+        const browser = createWorkspaceHostGate({
+          target, enabled: () => true, onChange() { paints++; },
+          read: () => ({ workspaceId: 'org-1', hosts }),
+          async refreshHosts() {
+            calls++;
+            hosts = [{ id: 'shared' }];
+            await browser.load(); // Plus の subscribeHosts
+          },
+        });
+        await browser.load();
+        await tick();
+        t.ok('ブラウザー版は非表示のまま 60 秒過ぎても問い合わせない', delay === 60000 && !calls);
+        document.hidden = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await browser.settled();
+        t.ok('表示に戻ると Plus の一覧を一度取り直す', calls === 1 && browser.value?.hosts[0]?.id === 'shared');
+        await tick();
+        t.ok('同じ一覧なら描き直さない', calls === 2 && paints === 2);
+      }
       desktop = false;
       t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
 

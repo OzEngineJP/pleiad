@@ -206,15 +206,21 @@ export function channelHosts(host, purpose = 'directory') {
  * @param {object} host チャンネルの部品の host
  * @param {{ people?: readonly { uid: string }[] }} channel 始める先のチャンネル・DM
  * @param {string|null} [usual] 最初に選ぶホスト（bot との DM は bot のメインのホスト、人どうしの DM は前に使ったホスト）
- * @returns {{ hosts: object[], id: string|null }} hosts は pickerHosts の行（name・ownerName・available・tip）。id は最初に選ぶ行で、始められるホストが無ければ null
+ * @returns {{ hosts: object[], hasShared: boolean, id: string|null }} hosts は pickerHosts の行（name・ownerName・available・tip）。id は最初に選ぶ行で、始められるホストが無ければ null
  */
 export function threadHosts(host, channel, usual = null) {
   const scope = workspaceScope(host.workspace?.());
-  const opened = h => h.workspaces?.some(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id.toLowerCase()
-    && (w.ownerRole !== 'member' || channel.people?.some(p => p.uid === w.ownerUid)));
-  const workspace = scope && { ...scope, localShared: scope.localAccepts === true, hosts: (scope.hosts ?? []).filter(opened) };
+  let hasShared = false;
+  const opened = h => {
+    if ((host.hostStateOf?.(h.id) ?? h.status) === 'no-access') return false;
+    const team = h.workspaces?.find(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id?.toLowerCase());
+    if (!team) return false;
+    hasShared = true;
+    return team.ownerRole !== 'member' || channel.people?.some(p => p.uid === team.ownerUid);
+  };
+  const workspace = scope && { ...scope, localShared: scope.localAccepts === true && !scope.localNeedsFolder, hosts: (scope.hosts ?? []).filter(opened) };
   const hosts = channelHosts(Object.assign(Object.create(host), { workspace: () => workspace }), 'place');
-  return { hosts, id: defaultMainHost(hosts, { localId: host.ownHostId?.() ?? '', workspace, preferred: usual }) };
+  return { hosts, hasShared, id: defaultMainHost(hosts, { localId: host.ownHostId?.() ?? '', workspace, preferred: usual }) };
 }
 
 /**
@@ -235,7 +241,7 @@ export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], loc
 
 /**
  * localAccepts はデスクトップだけ: この PC を組織に共有していて、持ち主が 設定 › 共有 で同意している
- * @typedef {{ id?: string, name: string, localShared: boolean, localAccepts?: boolean, pcNotAllowed?: boolean,
+ * @typedef {{ id?: string, name: string, localShared: boolean, localAccepts?: boolean, localNeedsFolder?: boolean, pcNotAllowed?: boolean,
  *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean, ownerName?: string, mine?: boolean }[] }} WorkspaceHosts
  */
 

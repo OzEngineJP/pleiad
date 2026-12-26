@@ -20,9 +20,10 @@ export default async function(t) {
   const dataDir = path.join(root, 'home'), plus = await startFakePlus();
   const host = hostOn({ dataDir, plus, capture: path.join(root, 'opened.log') });
   let stall, release;
-  const cloud = installPlusPlace(plus, root, { beforeRead(uid, query) {
+  const cloud = installPlusPlace(plus, root);
+  cloud.hooks.beforeRead = (uid, query) => {
     if (uid === 'ana' && query.kinds?.join() === 'closed') return stall?.();
-  } });
+  };
   const pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'pages') });
   let browser;
   try {

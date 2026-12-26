@@ -15946,8 +15946,6 @@ wss.on("connection", (ws, req) => {
     // デスクトップは今の値をすぐ使い、起動の直後の種類の覚え直しを待つのは会話を作る op だけ
     // 状態のグループ・一覧の行・正本は、呼び出しが渡す workspaceId に従う（scope の無い PC 同士の接続）。ブラウザー版は scope で決め、違えば断る。
     // 渡さない古い版の端末は個人として扱う。どれも受け側が今選んでいるワークスペースへは書かない（resolveStatusWorkspace）
-    // 画面からの新規送信だけを止める。受理済みの送信、bot、委譲、ルーティンは共通のターン処理を通す。
-    const expiredPlus = () => plusSession.owner()?.expired && placeHost?.data.current.kind === 'plus';
     const uiOpsScope = async (id) => {
       let workspaceId;
       if (CLAIMED_WORKSPACE_OPS.has(id)) {
@@ -16023,6 +16021,20 @@ wss.on("connection", (ws, req) => {
         browserTarget = target ?? null;
       }
       const operation = msg.command === 'invoke' ? opsRegistry.get(msg.args?.op) : opsRegistry.getLegacy(msg.command);
+      // 人が画面から新しく送る時だけ。送信待ちや bot、委譲、ルーティンの開始には掛けない。
+      const op = operation?.id ?? msg.command;
+      const input = msg.command === 'invoke' ? args?.args : args;
+      const scheduled = op === 'sessions.sendScheduledNow' ? schedule.get(input?.id) : null;
+      const post = scheduled?.kind === 'post' || ['channels.post', 'channels.edit', 'channels.schedulePost'].includes(op);
+      if (post || scheduled?.kind === 'send' || ['sendMessage', 'sessions.resume', 'sessions.scheduleSend'].includes(op)) {
+        const reason = placeHost?.writeBlock;
+        if (reason) {
+          const target = scheduled ?? input;
+          const team = post ? target?.channelId !== 'home' && await botHost.opsDeps().channels.workspaceOf(target?.channelId)
+            : await conversationWorkspaceId(target?.sessionId);
+          if (!team) throw new OpError('FAILED', t(reason === 'placeExpired' ? 'plus.notSignedIn' : 'plus.personalReadOnly'));
+        }
+      }
       // Only definitions guaranteed to remain reads can be abandoned during
       // shutdown. Dynamic risks and unknown commands keep protecting writes.
       const readOnly = operation?.risk === 'read' && !operation.riskOf;
@@ -16142,6 +16154,7 @@ wss.on("connection", (ws, req) => {
             if (!Array.isArray(folders) || !Array.isArray(secretIds)) return reply(false, t('remote.sharedHostPolicyInvalid'));
             try { await sharedHostPolicy.setWorkspace(tenantId, { folders, secrets: secretIds }); }
             catch (e) { if (e instanceof SharedHostPolicyError) return reply(false, t('remote.sharedHostPolicyInvalid')); throw e; }
+            emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
           }
           return reply(true, await sharedHostPolicyView());
         }
@@ -16160,12 +16173,14 @@ wss.on("connection", (ws, req) => {
           ]);
           await plusHost.confirmWorkspaces();
           const ownRow = ownRows?.workspaces?.find(w => w.id?.toLowerCase() === wanted);
+          const localAccepts = sharedHostOn() && sharedTurns.isShared(wanted);
           const rows = catalog.filter(h => h.id !== ownHostId).map(({ id, name, kind, status, workspaces, mine, ownerName, updateRequired }) =>
             ({ id, name, kind, status: kind === 'cloud' && status === 'offline' ? 'stopped' : status, workspaces, mine, ownerName, updateRequired }));
           return reply(true, {
             workspaceId,
             localShared: catalog.some(h => h.id === ownHostId),
-            localAccepts: sharedHostOn() && sharedTurns.isShared(wanted),
+            localAccepts,
+            localNeedsFolder: localAccepts && !sharedHostCloud && !sharedHostPolicy.workspace(wanted).folders.length,
             pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
             hosts: rows,
           });
@@ -16502,7 +16517,6 @@ wss.on("connection", (ws, req) => {
           return;
         }
         case 'sendMessage': {
-          if (expiredPlus() && !(await conversationWorkspaceId(msg.args?.sessionId))) throw new OpError('FAILED', t('plus.notSignedIn'));
           const { sessionId, messageId, prompt, attachments, cwd, mode, rewind, settings: snapshot } = msg.args ?? {};
           if (!sessionId || !(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
           const settings = sendSettings(snapshot);
@@ -16906,10 +16920,6 @@ wss.on("connection", (ws, req) => {
         // 操作の一覧（core/ops/）の汎用の口。画面は新しい機能をここから呼ぶ（protocol.mjs を触らずに増やせる）
         // call: チャンネルの通話の合図（core/ops/call.mjs）。この接続に結び付くので、ここ（/ws の invoke）でだけ渡す
         case 'invoke': {
-          if (msg.args?.op === 'channels.post' && expiredPlus()) {
-            const id = msg.args.args?.channelId;
-            if (id === 'home' || !(await botHost.opsDeps().channels.workspaceOf(id))) throw new OpError('FAILED', t('plus.notSignedIn'));
-          }
           const notifyRows = () => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'rowsChanged', sessionId: null } })); };
           const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, msg.args?.op, msg.args?.args, { ...opsDeps(locale.lang, await uiOpsScope(msg.args?.op)), chromeNavigate,
             rows: rowViews.for(ws, notifyRows),

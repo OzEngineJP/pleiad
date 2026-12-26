@@ -181,6 +181,7 @@ export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabel
 export function mountConnectionNotice(props: ConnectionNoticeProps) {
   const root = createRoot(document.createDocumentFragment());
   root.render(<ConnectionNotice {...props} />);
+  return () => root.unmount();
 }
 
 export function createUpdateNoticesPresentation(host: HTMLElement, rowsHost: HTMLElement) {

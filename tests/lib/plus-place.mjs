@@ -11,18 +11,21 @@ function uidOf(req) {
   try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).sub; } catch { throw new ItemError('UNAUTHORIZED'); }
 }
 
-/** @returns {{ put: (uid: string, items: object[]) => Promise<object>, rows: Record<string, object[]>, close: () => void }} rows は、アカウント → 一覧の行 */
-export function installPlusPlace(plus, dir, { beforeRead } = {}) {
-  const stores = new Map(), rows = {};
+/** rows はアカウントごとの一覧の行。hooks.beforeRead で Plus の応答待ちを再現できる。 */
+export function installPlusPlace(plus, dir) {
+  const stores = new Map(), rows = {}, hooks = {};
   function storeOf(uid) {
     if (!stores.has(uid)) stores.set(uid, openItemStore({ file: path.join(dir, `plus-${uid}.db`) }));
     return stores.get(uid);
   }
   const http = createItemsHttp({
-    place: { async read({ ownerUid }, _viewer, query) {
-      await beforeRead?.(ownerUid, query);
-      return storeOf(ownerUid).read(scope, viewer, query);
-    }, write: ({ ownerUid }, _viewer, items) => storeOf(ownerUid).write(scope, viewer, items) },
+    place: {
+      async read({ ownerUid }, _viewer, query) {
+        if (hooks.beforeRead) await hooks.beforeRead(ownerUid, query);
+        return storeOf(ownerUid).read(scope, viewer, query);
+      },
+      write: ({ ownerUid }, _viewer, items) => storeOf(ownerUid).write(scope, viewer, items),
+    },
     whoOf: req => ({ scope: { workspaceId: null, ownerUid: uidOf(req) }, viewer }), onError: error => { throw error; },
   });
   plus.route('POST', /^\/v1\/items\//, (req, res) => http.handle(req, res));
@@ -34,5 +37,13 @@ export function installPlusPlace(plus, dir, { beforeRead } = {}) {
     const stop = await storeOf(uidOf(req)).watch(scope, viewer, () => res.write('data: {}\n\n'));
     req.once('close', stop);
   });
-  return { put: (uid, items) => storeOf(uid).write(scope, viewer, items), rows, close() { for (const store of stores.values()) store.close(); } };
+  return {
+    put: (uid, items) => storeOf(uid).write(scope, viewer, items),
+    hooks,
+    async memories(uid) {
+      const page = await storeOf(uid).read(scope, viewer, { kinds: ['memory'], epoch: null, since: 0, limit: 100 });
+      return page.items.map(item => item.id);
+    },
+    rows, close() { for (const store of stores.values()) store.close(); },
+  };
 }

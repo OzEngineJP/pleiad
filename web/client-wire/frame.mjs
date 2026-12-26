@@ -44,7 +44,12 @@ export function wireFrame() {
   app.connStatus = createClientConnectionStatus({ token: app.token, remote: remoteBridge(window), t,
     present: connectionNotice => app.uiStore.setState({ connectionNotice }),
     announce: connectionAnnouncement => app.uiStore.setState({ connectionAnnouncement }),
-    time: fmt.time, reconnect: () => app.connect(), onChange: () => { app.syncRunState(); app.childComposer?.sync(); } });
+    time: fmt.time, reconnect: () => app.connect(), onChange: () => {
+      app.syncRunState();
+      app.childComposer?.sync();
+      app.paintOutbox?.();
+      if (app.childComposer?.childId) app.childComposer.paintOutbox();
+    } });
   // 作ったばかりで、いま select している会話の id。開き直しと違い入力欄が正本（saveDraft・送信の予約・送信ボタンが見る）
   app.freshSessionId = null;
 

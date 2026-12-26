@@ -11,7 +11,7 @@ import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { LIMITS } from '../../relay/rows/contract.mjs';
 import { relayHost } from '../../web/remote-parts.mjs';
 import { createRowsClient } from '../../web/rows/client.mjs';
-import { personalPlan } from '../../web/plus-profile.mjs';
+import { personalPlan, personalWriteBlock } from '../../web/plus-profile.mjs';
 import { tenantKind, tenantWorkspace } from '../../web/workspace-key.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants } from '../plus/workspace-pages.mjs';
 import { openWorkspaceStore } from '../workspace-data/index.mjs';
@@ -67,6 +67,8 @@ export function openAllPages(dataDir) {
 export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, apiBase, appVersion, localRows, serverPages, personalTenant, cloudHostId,
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
+  let readOnly = false;
+  let itemsSession = null;
   let plusUid = null;         // 置き場を渡してある人
   let serverUrl = null;
   let noticedUids = [];
@@ -107,11 +109,22 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
 
   function providePlus() {
     const owner = session.owner(), uid = owner && !owner.expired ? owner.uid : null;
-    if (uid === plusUid) return;
-    if (plusUid) places.provide(`plus:${plusUid}`, null);
+    const grace = plus()?.plan === 'grace';
+    if (uid === plusUid && readOnly === grace) return;
+    readOnly = grace;
+    if (uid !== plusUid) {
+      // 写しの切り替えは進行中の通信が終わるまで待つ。前の人の通信をここで打ち切る。
+      itemsSession?.abort();
+      itemsSession = uid ? new AbortController() : null;
+      if (plusUid) places.provide(`plus:${plusUid}`, null);
+    }
     counted.clear();
     plusUid = uid;
-    if (uid) places.provide(`plus:${uid}`, createItemsClient(sendAs(uid)));
+    if (uid) {
+      const send = sendAs(uid), { signal } = itemsSession;
+      const client = createItemsClient((route, init) => send(route, { ...init, signal: AbortSignal.any([signal, init.signal]) }));
+      places.provide(`plus:${uid}`, { ...client, personalReadOnly: grace });
+    }
   }
 
   function plusPagesOf(uid) {
@@ -253,6 +266,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   return {
     /** 操作 place.* の本体（ctx.place） */
     data, sendAs,
+    get writeBlock() { return personalWriteBlock(data.current.kind, session.owner()?.expired, plus()?.plan); },
     get rowTarget() {
       if (!known() || !readyForRows) return null;
       return data.at;
@@ -298,6 +312,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     async close() {
       for (const stop of stops) stop?.();
       started = false;
+      itemsSession?.abort();
       clearTimeout(teamsTimer);
       await data.close();
     },

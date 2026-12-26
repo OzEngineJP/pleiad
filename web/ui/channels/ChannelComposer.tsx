@@ -1,5 +1,5 @@
 import type { MountRoot } from '../entry';
-import { ConnectionNotice, type ConnectionNoticeProps } from '../conversation-support/ConnectionNotice';
+import { ConnectionNotice, type ConnectionNoticeProps, type ConnectionView } from '../conversation-support/ConnectionNotice';
 import { ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
 import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
@@ -208,6 +208,8 @@ export type ThreadComposerOptions = {
   };
   /** 送れない理由（始めるホストが止まっている）。書くことはできる */
   blocked?: () => string | null;
+  hostNotice?: () => Omit<ConnectionView, 'kind'> | undefined;
+  openSharing?: () => void;
   /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
   waitPlace?: () => string | null;
   /** この入力欄のコメントの束の scope（読むたびに聞く）。無ければ束を出さない（流れの欄など） */
@@ -219,7 +221,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  connection, prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null,
+  connection, prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null, hostNotice, openSharing,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -504,12 +506,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const mountResendBand = ((note: HTMLElement, row: HTMLElement, actions: WakeActions) =>
     (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
-  const expired = () => connection?.store.getState().connectionNotice.id === 'placeExpired';
+  const sendBlocked = () => Boolean(connection?.store.getState().connectionNotice.sendBlocked);
   const edit = c.useEdit({
     mountBand: mountResendBand,
     kind: 'reply', texts: { running: t('channels:thread.resend.running'), editorLabel: labels ? t(labels.input) : undefined }, announce: (text: string) => announce(text),
     host: {
-      blocked: expired,
+      blocked: sendBlocked,
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
       write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
       send: (ctx: Loose) => editHost.send(ctx), branch: (ctx: Loose) => editHost.branch(ctx),
@@ -566,6 +568,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     ? host.invokeOn(entry.hostId, op, { id: entry.id })
     : host.invoke(op, { id: entry.id });
   const scheduleActions = {
+    get sendBlocked() { return sendBlocked(); },
     now: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.sendScheduledNow'); },
     cancel: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.cancelSchedule'); },
     edit: async (entry: Loose) => {
@@ -593,7 +596,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const sendTitle = els.send.title;
   function syncSend() {
     const reason = blocked();
-    els.send.disabled = expired() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
+    els.send.disabled = sendBlocked() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
     els.send.title = reason ?? sendTitle;
   }
 
@@ -706,8 +709,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     return answerTo ? { ...body, answerTo } : body;
   }
   async function submit({ at = null }: { at?: number | null } = {}) {
+    if (sendBlocked()) return;
     if (edit.active) return edit.send();
-    if (expired() || busy() || disabled || pendingWake) return;
+    if (busy() || disabled || pendingWake) return;
     if (c.shell?.active) return runShell();
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
@@ -881,12 +885,19 @@ export function createThreadComposer(createRoot: MountRoot, {
   }
   const noteHost = els.connNoteHost;
   const connectionRoot = connection && noteHost ? createRoot(new DocumentFragment()) : null;
+  function paintNotice() {
+    if (!connection || !noteHost) return;
+    const notice = hostNotice?.();
+    connectionRoot?.render(<ConnectionNotice {...connection} noteHost={noteHost} recheck={() => {}} leave={() => {}}
+      fallback={notice && { ...notice, kind: 'host', action: 'openSharing' }}
+      act={action => action === 'openSharing' ? openSharing?.() : connection.act(action)} />);
+  }
   if (connection && noteHost) {
-    connectionRoot?.render(<ConnectionNotice {...connection} noteHost={noteHost} recheck={() => {}} leave={() => {}} />);
+    paintNotice();
     syncSend();
   }
   const unsubscribe = connection?.store.subscribe((next, prev) => {
-    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); }
+    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); paintSchedules(); }
   });
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);
@@ -925,11 +936,12 @@ export function createThreadComposer(createRoot: MountRoot, {
       els.attach.disabled = disabled;
       form.classList.toggle('disabled', disabled);
       paintPlace();
+      paintNotice();
       syncSend();
       say(on ? reason : '', true);
       paintHint();
     },
-    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); syncSend(); commentTray?.sync(); c.fit(); },
+    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); paintNotice(); syncSend(); commentTray?.sync(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
       // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
       if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
