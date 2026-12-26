@@ -14,7 +14,7 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { mountPlusEntrance, mountPcAppHandoffView, mountStorageBanner, readLinkedAttachment, readLinkedPage, readPageTarget, refreshWorkspaces, registerPlusBrowserSettings,
+import { mountPlusEntrance, mountPersonCheck, mountPcAppHandoffView, mountStorageBanner, readLinkedAttachment, readLinkedPage, readPageTarget, refreshWorkspaces, registerPlusBrowserSettings,
   registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
@@ -191,7 +191,7 @@ export const socketUrl = query => `ws://${location.host}/ws?token=${encodeURICom
 export function startForPerson(start) {
   function startClient({ owner, session, socket }) {
     if (owner === '') migrateLegacyStorage();
-    const changed = startPerson({ root: pageRoot(), owner, session, flush: () => app.flushDraft?.() });
+    const changed = startPerson({ root: pageRoot(), owner, session, flush: () => app.flushDraft?.(), checking: () => mountPersonCheck(t) });
     start({ changed, session, socket });
   }
   const stamp = meta('pleiad-person');

@@ -506,8 +506,13 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   }
 
   function retryLater() {
-    clearTimeout(timer);
-    timer = setTimeout(() => { void catchUp(); }, RETRY_MS);
+    if (timer) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      // 読み取りや以前の組を閉じる所で失敗した時は、先に人を替える。
+      if (ledger.state.user !== (plus()?.uid ?? null)) await refresh();
+      if (ledger.state.user === (plus()?.uid ?? null)) await catchUp();
+    }, RETRY_MS);
     timer.unref?.();
   }
 

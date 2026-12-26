@@ -1324,10 +1324,13 @@ async function getPlusHosts({ fresh = false } = {}) {
 }
 
 const reviewPlusLogin = startReviewPlusLogin({ session: plusSession, log: line => console.log(`  ${line}`) });
+let placeHost;
 plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
   clearCloudCache();
-  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
+  // ログインの通知で入口が閉じる前に、各窓が持ち主を照合できるようにする。
+  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null,
+    ...(status.signedIn && placeHost && { screenOwner: screenOwner() }) });
   // まだ自動選択にキーが無ければ Plus を選ぶ。
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、画面の状態を更新する
@@ -1592,7 +1595,7 @@ const thisHost = await openThisHost({ dataDir: store.dataDir, places,
   },
   log: line => console.log(`  place: ${line}`) });
 // 個人のデータの保存先（Plus・自分のサーバー・この PC）。組織のクラウドは 1 人の物ではないので持たない
-const placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
+placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
   dataDir: store.dataDir, hostId: thisHost.hostId, isThisHost: thisHost.isThisHost, places, openStore, session: plusSession, apiBase: plusConfig.apiBase, appVersion: APP_VERSION,
   async localRows(owns, channels) {
     await startSessionView();
@@ -15787,6 +15790,7 @@ wss.on("connection", (ws, req) => {
   ws.send(JSON.stringify({
     kind: P.READY,
     screenOwner: windowOwner,
+    checkingPerson: windowOwner === null && plusSession.snapshot().signedIn,
     ...(switched && selection && switchOwner && switchOwner === connectedUid && workspaceSelection.get(connectedUid) === selection.workspaceId
       ? { workspaceSwitch: selection } : {}),
     protocolVersion: P.PROTOCOL_VERSION,

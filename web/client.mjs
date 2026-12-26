@@ -217,7 +217,8 @@ function connect(socket = null) {
 }
 
 function onHostMessage(m) {
-    if (!app.plusBrowser && personChanged(m.kind === 'ready' ? m.screenOwner : m.event?.screenOwner)) return;
+    const notice = m.kind === 'ready' ? m : m.event;
+    if (!app.plusBrowser && personChanged(notice?.screenOwner, notice?.checkingPerson || notice?.type === 'plusStatus')) return;
     if (m.kind === "ready") {
       // Plus reads the current screen grant from the transport.
       app.runtime.receiveVoice(m); app.voiceUi.refresh();

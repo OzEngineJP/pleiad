@@ -69,7 +69,6 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let readOnly = false;
-  let itemsSession = null;
   let plusUid = null;         // 置き場を渡してある人
   let serverUrl = null;
   let noticedUids = [];
@@ -108,22 +107,23 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     return attempt(true);
   };
 
+  // 写しは前の通信が終わるまで切り替わらない。契約だけが変わった時は止めない。
+  function cancelPrevious(uid) {
+    if (plusUid && plusUid !== uid) places.placeOf(`plus:${plusUid}`)?.cancelPending();
+    if (serverUrl && data.user !== uid) places.placeOf(`server:${serverUrl}`)?.cancelPending();
+  }
+
   function providePlus() {
     const owner = session.owner(), uid = owner && !owner.expired ? owner.uid : null;
     const grace = plus()?.plan === 'grace';
     if (uid === plusUid && readOnly === grace) return;
     readOnly = grace;
-    if (uid !== plusUid) {
-      // 写しの切り替えは進行中の通信が終わるまで待つ。前の人の通信をここで打ち切る。
-      itemsSession?.abort();
-      itemsSession = uid ? new AbortController() : null;
-      if (plusUid) places.provide(`plus:${plusUid}`, null);
-    }
+    if (plusUid && uid !== plusUid) places.provide(`plus:${plusUid}`, null);
     counted.clear();
     plusUid = uid;
     if (uid) {
-      const send = sendAs(uid), { signal } = itemsSession;
-      const client = createItemsClient((route, init) => send(route, { ...init, signal: AbortSignal.any([signal, init.signal]) }));
+      // 契約だけが変わっても、進行中の読み書きを同じクライアントで追い続ける。
+      const client = places.placeOf(`plus:${uid}`) ?? createItemsClient(sendAs(uid));
       places.provide(`plus:${uid}`, { ...client, personalReadOnly: grace });
     }
   }
@@ -245,6 +245,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   /** ログイン・ログアウト・契約・組織の変化 */
   async function follow() {
     if (!known()) return;
+    cancelPrevious(plus()?.uid ?? null);
     providePlus();
     const now = JSON.stringify([plus(), plusUid]);
     if (now !== person) {
@@ -311,7 +312,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     async close() {
       for (const stop of stops) stop?.();
       started = false;
-      itemsSession?.abort();
+      cancelPrevious();
       clearTimeout(teamsTimer);
       await data.close();
     },

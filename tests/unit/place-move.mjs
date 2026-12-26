@@ -172,6 +172,17 @@ export default async function run(t) {
     return host;
   };
   try {
+    const switching = await filled();
+    switching.state.fault = (_, call) => {
+      if (call !== 'pc read') return;
+      switching.state.fault = null;
+      return 'before';
+    };
+    switching.state.account = { uid: 'b', plan: 'none' };
+    await switching.data.refresh();
+    t.ok('切り替え前の PC の読み取りが一度失敗した', switching.data.user === 'a' && switching.state.errors.length === 1);
+    for (const end = Date.now() + 13000; switching.data.user !== 'b' && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
+    t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn, world, space });
     await checkBlips(t, { filled });
