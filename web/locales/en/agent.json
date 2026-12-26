@@ -1324,6 +1324,7 @@
       "BOT_NAME_TAKEN": "The bot name \"{{name}}\" is already used. Choose another name.",
       "BOT_FOLLOWS_MAIN": "This PC runs the bot with the same settings as the main host. Change them on the main host, or switch this PC to its own settings.",
       "PLACE_OFFLINE": "The change was not saved because the place where your data is stored cannot be reached. Try again when it is connected.",
+      "ROUTINE_FORBIDDEN": "This host does not have permission to change this routine where it is stored.",
       "ROUTINE_OTHER_HOST": "Routine \"{{id}}\" runs on another host. Use that host for this.",
       "ROUTINE_NOT_FOUND": "Routine \"{{id}}\" was not found. Look it up with routines.list.",
       "MEMORY_SOURCE": "Cannot write to memory. The grounds are missing: {{reason}}",

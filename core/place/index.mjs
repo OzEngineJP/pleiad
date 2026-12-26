@@ -85,7 +85,7 @@ export async function openPlaces({ dataDir, onError }) {
         said = code;
       },
     });
-    // 移行で残った物は読み取りだけに使い、書き込みの基準や Plus の写しには混ぜない。
+    // 移行で残った物は、書き込みの基準や Plus の写しには混ぜない。
     let local;
     const active = () => local?.target === mirror.key;
     const view = Object.create(mirror);
@@ -97,6 +97,34 @@ export async function openPlaces({ dataDir, onError }) {
       }
       return list;
     };
+    function forget(source, marks) {
+      source.onTaken(marks);
+      for (const { kind, id } of marks) source.items.get(kind).delete(id);
+    }
+    view.write = async build => {
+      if (!active()) return mirror.write(build);
+      const source = local;
+      let removed;
+      const result = await mirror.write(() => {
+        if (!active() || local !== source) throw new ItemError('CONFLICT');
+        // 食い違いで作り直すたびに、今も PC だけにある削除対象を分ける。
+        removed = [];
+        return build(view).filter(({ kind, id, data }, index) => {
+          if (data !== null || !source.items.get(kind)?.has(id) || mirror.get(kind, id)) return true;
+          removed.push({ kind, id, index });
+          return false;
+        });
+      });
+      // 一緒に送る変更が断られた時は、PC の物も残す。
+      if (removed.length) {
+        const marks = removed.map(({ kind, id }) => ({ kind, id }));
+        forget(source, marks);
+        if (active() && local === source) changed(marks);
+        // Plus に無い物の版は 0。返す番号の並びを要求に合わせる。
+        for (const { index } of removed) result.revs?.splice(index, 0, 0);
+      }
+      return result;
+    };
     function changed(marks) {
       // 一度 Plus に入った物は、以後見えなくなっても古い参加者の並びなどを復活させない。
       if (active()) {
@@ -104,10 +132,7 @@ export async function openPlaces({ dataDir, onError }) {
         for (const [kind, items] of local.items) for (const id of items.keys()) {
           if (mirror.get(kind, id)?.rev > 0 || mirror.isRemoved(kind, id)) taken.push({ kind, id });
         }
-        if (taken.length) {
-          local.onTaken(taken);
-          for (const { kind, id } of taken) local.items.get(kind).delete(id);
-        }
+        if (taken.length) forget(local, taken);
       }
       said = null;
       for (const listener of listeners) listener(workspaceId, marks);
@@ -117,7 +142,7 @@ export async function openPlaces({ dataDir, onError }) {
       const items = new Map();
       for (const { kind, id, rev, data } of left) {
         if (!items.has(kind)) items.set(kind, new Map());
-        items.get(kind).set(id, { id, rev, data });
+        items.get(kind).set(id, { id, rev, data, localOnly: true });
       }
       local = left.length ? { target, items, onTaken } : null;
       if (mirror.key === target) changed(null);
