@@ -19,14 +19,14 @@ export function openTeamPlace(store) {
   const watchers = new Set();
   const keep = ({ kind, id, data }) => {
     const past = kept.get(keyOf({ kind, id })) ?? { seen: [] };
-    const seen = { kind, data: kind === 'routine' ? { channelId: data.channelId } : null, hostId: hostMarkOf({ kind, data }) };
+    const seen = { kind, data: kind === 'routine' ? { channelId: data.channelId } : kind === 'channel' ? { people: data.people } : null, hostId: hostMarkOf({ kind, data }) };
     kept.set(keyOf({ kind, id }), { hostId: seen.hostId, seen: [...past.seen, seen] });
   };
   const all = async () => new Map((await store.read(scope, null, ALL)).items.map(item => [keyOf(item), item]));
   const channelOf = held => id => held.get(keyOf({ kind: 'channel', id }))?.data;
-  /** 今は無いか読めない物を、前に読めたか */
-  const couldRead = (viewer, item, held) => (['bot', 'heading', 'closed'].includes(item.kind) ? true : item.kind === 'channel' ? viewer.host
-    : (kept.get(keyOf(item))?.seen ?? []).some(seen => canReadItem(viewer, seen, channelOf(held))));
+  /** 今は無いか読めない物を、前に読めたか。チャンネルは、最後の人の並びだけで見る（読めるチャンネルが替われば、全部を読み直す） */
+  const couldRead = (viewer, item, held) => (['bot', 'heading', 'closed'].includes(item.kind) ? true
+    : (kept.get(keyOf(item))?.seen ?? []).slice(item.kind === 'channel' ? -1 : 0).some(seen => canReadItem(viewer, seen, channelOf(held))));
 
   const place = {
     async read(_scope, viewer, { kinds, epoch, since, limit }) {
