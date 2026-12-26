@@ -17,6 +17,7 @@ import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { DB_FILE } from '../../core/db.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 // 書き込み失敗の注入用（データ置き場のロック・接続の共有を回らない、別の素の接続）
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -38,7 +39,7 @@ export default async function (t) {
     const channels = createChannelService({ dir: path.join(dir, 'channels') });
     cleanup.push(() => channels.close());
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels });
     cleanup.push(() => memory.stop());
     await memory.start();
     const side = new Map();

@@ -9,6 +9,7 @@ import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-bots';
 export const title = '夜の整理の設定は bot ごと: 1 つでも ON なら ON・全部止めたら paused・時刻は動いている bot の最早・全体の設定は読まない・ON でない bot には書かない';
@@ -28,7 +29,7 @@ export default async function (t) {
     const side = new Map();
     const channels = createChannelService({ dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL, FOX]), channels });
     await memory.start();
     // 全体の設定は ON・05:00・paused だが、読まれない
     const host = { store: { getAll: async () => Object.fromEntries(side), get: async (id) => side.get(id) ?? {},

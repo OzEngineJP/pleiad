@@ -8,7 +8,7 @@
 //   SQLite の channel_threads  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
 //   <data>/bots.json                  bot の定義
-//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。で user.md を廃した）
+//   <data>/memory/index.sqlite        記憶の索引（作り直せる。記憶と変更履歴の正本は中継側の置き場）
 //   <data>/routines.json              ルーティン
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
@@ -134,7 +134,8 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印。残っていても読まない
  *   botId: string, kind: 'thread'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
- *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
+ *   memRev: number,                                       // 末尾の差分をどこまで渡したか（bot の記憶の変更履歴の番号）
+ *   memPlace?: string,                                    // memRev を数えたつなぎ先（core/place/index.mjs の key。無ければこの PC）。替わったら核の写しから渡し直す
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
  *   todoVersions?: Record<string,string>,                 // 会話の ToDo を項目ごとに最後に渡した版（差分だけ渡す。圧縮・巻き戻しで空に）
  *   botTodoVersions?: Record<string,string>,              // bot の ToDo（全スレッド共通）を最後に渡した版（同上）

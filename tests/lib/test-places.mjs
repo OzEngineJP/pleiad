@@ -5,11 +5,11 @@ import { createMirror } from '../../relay/items/mirror.mjs';
 export const memoryPlace = () => openItemStore({ file: ':memory:' });
 
 /** @returns places（of・all・onChange）に、試験の道具（put・dm・settle・cut）を足した物 */
-export async function testPlaces({ store = memoryPlace(), workspaces = [null] } = {}) {
+export async function testPlaces({ store = memoryPlace(), workspaces = [null], key = 'test' } = {}) {
   const mirrors = new Map();
   const listeners = new Set();
   for (const workspaceId of workspaces) {
-    const mirror = createMirror({ key: 'test', scope: { workspaceId, ownerUid: 'owner' }, viewer: { uid: 'owner', host: true } });
+    const mirror = createMirror({ key, scope: { workspaceId, ownerUid: 'owner' }, viewer: { uid: 'owner', host: true } });
     mirror.onChange((marks) => { for (const listener of listeners) listener(workspaceId, marks); });
     await mirror.connect(store);
     mirrors.set(workspaceId, mirror);

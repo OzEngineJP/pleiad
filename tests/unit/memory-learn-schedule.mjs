@@ -9,6 +9,7 @@ import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly } from '../../core/db.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn-schedule';
 export const title = '夜の整理: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・種類と重み';
@@ -28,7 +29,7 @@ export default async function (t) {
     const side = new Map();
     const channels = createChannelService({ dir: path.join(dir, 'channels') });
     await channels.start();
-    const memory = createMemoryService({ dataDir: dir, channels, now: () => at });
+    const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels, now: () => at });
     await memory.start();
     const runFake = async (id, prompt) => fake.runTurn({ sessionId: id, prompt, cwd: dir, mode: 'default', model: '',
       emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
@@ -154,7 +155,7 @@ export default async function (t) {
     const dir2 = path.join(dir, 'limits');
     const channels2 = createChannelService({ dir: path.join(dir2, 'channels') });
     await channels2.start();
-    const memory2 = createMemoryService({ dataDir: dir2, channels: channels2, now: () => at });
+    const memory2 = createMemoryService({ dataDir: dir2, places: await memoryPlaces([OWL]), channels: channels2, now: () => at });
     await memory2.start();
     const convs = new Map();   // id → { meta, messages }
     const said = (n, when) => ({ role: 'user', uuid: `u-${n}`, text: `覚えて: 今後、合成の発言 ${n} 番目のメモです`, at: when });

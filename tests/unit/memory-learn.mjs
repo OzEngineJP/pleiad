@@ -9,6 +9,7 @@ import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { openReadOnly, openCount } from '../../core/db.mjs';
 import { clock } from '../../core/routines/clock.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-learn';
 export const title = '夜の整理は人の発言だけを、その発言を受けた bot の記憶にし、出どころとカーソルを残す（bot に向けていない発言は記憶にしない）';
@@ -23,7 +24,7 @@ try {
   const side = new Map();
   const channels = createChannelService({ dir: path.join(dir, 'channels') });
   await channels.start();
-  const memory = createMemoryService({ dataDir: dir, channels });
+  const memory = createMemoryService({ dataDir: dir, places: await memoryPlaces([OWL]), channels });
   await memory.start();
   const chat = `fake-${crypto.randomUUID()}`;
   const runFake = async (id, prompt) => fake.runTurn({ sessionId: id, prompt, cwd: dir, mode: 'default', model: '',
