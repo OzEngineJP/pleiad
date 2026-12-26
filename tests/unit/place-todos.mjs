@@ -6,6 +6,7 @@ import { createTodos } from '../../core/todos.mjs';
 import { createBotTodos, readOld } from '../../core/place/kinds/todo.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse } from '../../core/brain/pulse.mjs';
+import { BOTS_VERSION, createBotStore } from '../../core/bots/store.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { memoryStore } from '../lib/places.mjs';
@@ -17,8 +18,8 @@ async function twoHosts(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-pulse-hosts-'));
   const store = memoryStore();
   const now = () => 1800000000000;
-  const setup = async (hostId, onMainHost) => {
-    const dataDir = path.join(dir, hostId);
+  const setup = async (hostId, onMainHost, folder = hostId) => {
+    const dataDir = path.join(dir, folder);
     const places = await testPlaces({ store });
     const bot = { ...SAMPLES.bot, id: 'b1', backend: 'fake', onMainHost, pulse: { on: true, everyMin: 10 } };
     const bots = { list: async () => [bot], get: async () => bot };
@@ -40,7 +41,7 @@ async function twoHosts(t) {
   const main = await setup('main', true);
   await main.places.put('bot', 'b1', SAMPLES.bot);
   await main.channels.create({ name: 'home', members: ['b1'] }, { kind: 'human' });
-  const other = await setup('other', false);
+  let other = await setup('other', false);
   try {
     const add = (host, id) => host.brain.applyLoops('b1', [{ op: 'add', id, text: id, wakeOn: { thread: id, at: now() } }]);
     add(other, 'otherThread');
@@ -70,6 +71,31 @@ async function twoHosts(t) {
     await other.places.of(null).write(() => []);
     await other.pulse.beat('b1');
     t.ok('メインの停止中も自分のスレッドの時刻で起きる', fired(other).includes('aloneThread') && other.prompts.at(-1).includes('aloneThread'));
+
+    add(other, 'afterRename');
+    await other.places.of(null).write(() => []);
+    await other.close();
+    other = await setup('newId', false, 'other');
+    const dataDir = path.join(dir, 'other');
+    await fs.writeFile(path.join(dataDir, 'bots.host.json'), JSON.stringify({ version: BOTS_VERSION, hostId: 'other', bots: {} }));
+    const bots = createBotStore({ dataDir, places: other.places, hostId: 'newId' });
+    const separate = memoryStore();
+    const account = await testPlaces({ store: separate });
+    try {
+      await account.put('bot', 'b1', SAMPLES.bot);
+      await account.put('todo', loop.todoId, data);
+      await bots.load();
+      await bots.rehost();
+      await other.pulse.beat('b1');
+      t.ok('ホストの id 変更後も自分のスレッドの気がかりで起きる',
+        fired(other).includes('afterRename') && other.prompts.at(-1).includes('afterRename'));
+      await account.of(null).connect(separate);
+      t.ok('別のアカウントの保存先にある同じ id の項目は付け替えない',
+        account.of(null).get('todo', loop.todoId).data.external.followUp.threadHostId === 'other');
+    } finally {
+      account.of(null).close();
+      separate.close();
+    }
   } finally {
     await main.close();
     await other.close();
