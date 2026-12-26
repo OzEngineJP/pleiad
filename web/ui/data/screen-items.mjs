@@ -10,128 +10,132 @@ import { bridgeWatch, mobileStores } from '../../rows/sources.mjs';
 
 export { ITEMS_CACHE_KEY };
 export const SCREEN_KINDS = Object.freeze(['channel', 'heading', 'bot', 'bot_host', 'todo', 'routine']);
-// 画面が読むのは個人の物だけ。区切りは置き場が資格から決めるので、ここの値は書く形の検査にだけ使う
-const SCOPE = Object.freeze({ workspaceId: null, ownerUid: 'owner' });
 const VIEWER = Object.freeze({ uid: 'owner' });
 /** この返事の保存先には正本の口が無い。次の sync まで聞き直さない */
 const ABSENT = new Set(['NOT_FOUND', 'NO_STORAGE']);
 
-const placeOf = ({ read, write, watch }) => ({
-  read: (_scope, _viewer, query) => read(query),
-  write: (_scope, _viewer, items) => write(items),
-  watch: async (_scope, _viewer, onChange) => watch(onChange),
-});
-
-/**
- * 保存先の置き場。Pleiad Plus を先に並べる。変化の合図は一覧の行と同じ線
- * @param {{ mobile?: { rows?: object } | null, desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null }} o web/rows/sources.mjs の storedRows と同じ
- * @returns {Promise<{ key: string, place: object }[]>}
- */
-export async function storedPlaces({ desktop = null, plusHost = null, mobile = null }) {
+/** 一覧の行と同じ資格と変化の合図を使う。target は place.status の current.id。 */
+export async function storedPlaces({ desktop = null, plusHost = null, mobile = null, target = null }) {
   const bridge = desktop?.rowStores;
   if (bridge) {
-    const found = await bridge.list();
-    return [...found.filter(s => s.via === 'plus'), ...found.filter(s => s.via !== 'plus')].map(({ key }) => {
+    const found = await bridge.list(target);
+    return found.map(({ key, selected, via }) => {
       const call = async (name, body) => {
         const reply = await bridge.call(key, name, body);
         if (!reply.ok) throw Object.assign(new Error(`items: ${reply.code}`), { code: reply.code });
         return reply.result;
       };
-      return { key, place: placeOf({ read: query => call('itemsRead', query), write: items => call('itemsWrite', items), watch: bridgeWatch(bridge, key) }) };
+      return { key, target: selected ? target : null, via, place: {
+        read: ({ workspaceId }, _viewer, value) => call('itemsRead', { workspaceId, value }),
+        write: ({ workspaceId }, _viewer, value) => call('itemsWrite', { workspaceId, value }),
+        watch: async (_scope, _viewer, change) => bridgeWatch(bridge, key)(change),
+      } };
     });
   }
   const key = plusHost?.rowStore?.key;
   if (!key) return (await mobileStores(mobile)).filter(s => s.items)
     .sort((a, b) => Number(b.plus) - Number(a.plus))
-    .map(({ key, send }) => ({ key, place: createItemsClient(send) }));
+    .map(({ key, send, plus }) => ({ key, via: plus ? 'plus' : 'server', target: key, place: createItemsClient(send) }));
   // つなぎ直すと send は作り直される。別のアカウントに替わったら、前の人の読み元としては送らない
   const send = async (route, init) => {
     const store = plusHost.rowStore;
     if (store?.key !== key) throw Object.assign(new Error('items: not signed in'), { code: 'UNAUTHORIZED' });
     return store.send(route, init);
   };
-  return [{ key, place: createItemsClient(send) }];
+  return [{ key, target: key, via: 'plus', place: createItemsClient(send) }];
 }
 
 /**
- * 画面の読み元。個人のワークスペースで、画面に出す物が入っている保存先があれば、それを使う（Plus が先）。
- * 移った先がある保存先（closed.to）は使わない。
- * @param {object} o
- * @param {() => Promise<{ key: string, place: object }[]>} o.places storedPlaces。ホストやログインが変わったら sync で呼び直す
- * @param {() => string|null} [o.workspaceId] 見ているワークスペース（null は個人）
- * @param {Pick<Storage, 'getItem'|'setItem'>|null} [o.storage] 控えを残す先
- * @param {(error: unknown) => void} [o.onError]
+ * 個人は手元のホストが選んだ保存先（ブラウザー版は Plus）、組織は Plus のその組織。
+ * 同時に購読するのは表示中の 1 つだけ。控えは接続先・アカウント・組織ごとに分ける。
  */
-export function createScreenItems({ places, workspaceId = () => null, storage = null, onError = () => {} }) {
-  const held = new Map();   // 鍵 → { mirror, place, off, stopped }
+export function createScreenItems({ places, status, hostId = () => null, account, throughHost,
+  workspaceId = () => null, storage = null, onError = () => {} }) {
   const listeners = new Set();
-  let order = [], syncing = null, again = false, closed = false;
-
+  let uid;
+  let entry, last, generation = 0, closed = false;
   const notify = () => { for (const listener of listeners) try { listener(); } catch (error) { onError(error); } };
-
   const readDisk = () => { try { return JSON.parse(storage.getItem(ITEMS_CACHE_KEY)) ?? {}; } catch { return {}; } };
-  const writeDisk = all => storage.setItem(ITEMS_CACHE_KEY, JSON.stringify(all));
-  const diskOf = key => storage && {
-    load: () => readDisk()[key] ?? null,
-    save({ copy, ...state }) {
-      if (!held.has(key)) return; // ログアウト後に close が書き戻す控えは捨てる
-      const all = readDisk();
-      if (copy) state.copy = copy();
-      writeDisk({ ...all, [key]: { ...all[key], ...state } });
-    },
-  };
+  function save(all) {
+    try { storage?.setItem(ITEMS_CACHE_KEY, JSON.stringify(all)); } catch (error) { onError(error); }
+  }
 
   function active() {
-    if (!order.length || workspaceId() !== null) return null;
-    for (const key of order) {
-      const entry = held.get(key);
-      if (entry?.selected && !entry.mirror.get(CLOSED, CLOSED)?.data.to) return entry.mirror;
-    }
-    return null;
+    if (!entry || entry.workspace !== workspaceId() || entry.account !== account?.() || entry.host !== hostId()) return null;
+    const { mirror, workspace } = entry;
+    if (throughHost && entry.stopped) return null;
+    if (mirror.get(CLOSED, CLOSED)?.data.to) return null;
+    // 組織で一度も書き込みがない間だけホストの答えを使う。移行の印だけでも番号が進む。
+    if (workspace && !mirror.seq) return null;
+    return mirror;
   }
 
-  function open({ key, place }) {
-    const entry = { place, stopped: false };
-    entry.mirror = createMirror({ key, scope: SCOPE, viewer: VIEWER, kinds: SCREEN_KINDS, disk: diskOf(key), onError(error) {
-      if (ABSENT.has(error?.code) && !entry.stopped) {
-        entry.stopped = true;
-        queueMicrotask(() => { if (held.get(key) === entry) void entry.mirror.connect(null); });
-      }
-      onError(error);
-    } });
-    // 一度使い始めた保存先は、最後の 1 件を消した時にもホストの古い一覧へ戻さない。
-    const select = () => { entry.selected ||= SCREEN_KINDS.some(kind => entry.mirror.list(kind).length); };
-    select();
-    entry.off = entry.mirror.onChange(() => { select(); notify(); });
-    held.set(key, entry);
-    void entry.mirror.connect(place);
+  function drop() {
+    const old = entry;
+    old?.off();
+    old?.mirror.close();
+    entry = null;
   }
 
-  async function reconcile() {
-    const found = await places();
+  async function sync() {
     if (closed) return;
-    const keys = new Set(found.map(p => p.key));
-    let changed = found.some(({ key }, i) => order[i] !== key);
-    for (const [key, entry] of held) {
-      if (keys.has(key)) continue;
-      held.delete(key);
-      entry.off();
-      entry.mirror.close();
-      changed = true;
+    const run = ++generation, workspace = workspaceId(), user = account?.(), host = hostId();
+    if (entry && (entry.workspace !== workspace || entry.account !== user || entry.host !== host)) {
+      drop();
+      notify();
     }
-    for (const one of found) {
-      const entry = held.get(one.key);
-      if (!entry) { open(one); changed = true; }
-      else if (entry.stopped) { entry.stopped = false; void entry.mirror.connect(entry.place); }
+    const current = !workspace && status ? await status().then(s => s.current).catch(() => null) : null;
+    const known = last ?? readDisk().last;
+    const found = await places(current?.id ?? known?.current?.id);
+    if (closed || generation !== run || workspace !== workspaceId() || account?.() !== user || host !== hostId()) return;
+    const plus = found.find(p => p.via === 'plus');
+    const identity = JSON.stringify([host, plus?.key ?? uid]);
+    if (current) last = { identity, current: { id: current.id, kind: current.kind } };
+    const selected = current ?? (known?.identity === identity ? known.current : null);
+    const target = workspace || !status ? plus?.target : selected?.id;
+    let source = workspace ? plus : found.find(p => target && p.target === target);
+    if (!workspace && !source && !selected && (!status || throughHost)) source = plus ?? found[0];
+    if (!source && host && throughHost && (workspace || selected && selected.kind !== 'this-pc')) {
+      source = throughHost(host, workspace, target);
     }
-    order = found.map(p => p.key);
-    // ログアウトした保存先の控えは残さない。1 つも分からない時（起動直後・つながらない）は消さない
-    if (storage && keys.size) {
-      const all = readDisk();
-      const kept = Object.entries(all).filter(([key]) => keys.has(key));
-      if (kept.length !== Object.keys(all).length) try { writeDisk(Object.fromEntries(kept)); } catch (error) { onError(error); }
+    const key = source && JSON.stringify([source.key, workspace, throughHost ? uid : null]);
+    const switching = entry?.key !== key || entry?.stopped;
+    if (switching) drop();
+    const all = readDisk();
+    if (storage) {
+      const valid = new Set(found.map(p => p.key));
+      if (source) valid.add(source.key);
+      const keep = Object.fromEntries(Object.entries(all).filter(([, v]) => valid.has(v?.source)));
+      if (last || all.last) keep.last = last ?? all.last;
+      if (current && (all.last?.identity !== identity || all.last?.current?.id !== current.id) || Object.keys(keep).length !== Object.keys(all).length) save(keep);
     }
-    if (changed) notify();
+    if (!switching) {
+      if (entry && throughHost && !entry.mirror.online) void entry.mirror.connect(source.place);
+      return;
+    }
+    if (source) {
+      const disk = !storage || throughHost && workspace && !uid ? null : {
+        load: () => all[key],
+        save(state) {
+          if (entry?.key !== key) return;
+          const cache = readDisk();
+          const copy = state.copy?.();
+          save({ ...cache, [key]: { ...cache[key], ...state, ...(copy && { copy }), source: source.key } });
+        },
+      };
+      const mirror = createMirror({ key, scope: { workspaceId: workspace, ownerUid: 'owner' }, viewer: VIEWER,
+        kinds: SCREEN_KINDS, disk, onError(error) {
+          if (entry?.mirror === mirror && ABSENT.has(error?.code)) {
+            entry.stopped = true;
+            void mirror.connect(null);
+            notify();
+          }
+          onError(error);
+        } });
+      entry = { key, sourceKey: source.key, mirror, workspace, host, account: user, off: mirror.onChange(notify) };
+      void mirror.connect(source.place);
+    }
+    notify();
   }
 
   /** 見出しの 1 回の書き込み。保存先を使っていなければ false */
@@ -144,14 +148,18 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
 
   return {
     /** 保存先を調べ直す。起動と、ホスト・ログイン・ワークスペースが変わった時に呼ぶ */
-    sync() {
-      if (closed) return Promise.resolve();
-      if (syncing) { again = true; return syncing; }
-      syncing = (async () => {
-        do { again = false; await reconcile(); } while (again && !closed);
-      })().catch(onError).finally(() => { syncing = null; });
-      return syncing;
+    sync: () => sync().catch(onError),
+    accountChanged(next) {
+      if (account || uid === next && next !== undefined) return;
+      uid = next;
+      last = null;
+      drop();
+      notify();
+      return sync().catch(onError);
     },
+    workspaceId,
+    sourceKey: () => active() ? entry.sourceKey : null,
+    localOnly: () => !workspaceId() && Boolean(status) && !active(),
 
     /** 使っている写し。使う保存先が無ければ null。細かい書き込みは mirror.write を使う */
     current: active,
@@ -229,8 +237,7 @@ export function createScreenItems({ places, workspaceId = () => null, storage = 
 
     close() {
       closed = true;
-      for (const entry of held.values()) { entry.off(); entry.mirror.close(); }
-      held.clear();
+      drop();
       listeners.clear();
     },
   };

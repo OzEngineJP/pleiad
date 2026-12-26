@@ -4,7 +4,6 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { backend as fake } from '../../core/backends/fake.mjs';
-import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';

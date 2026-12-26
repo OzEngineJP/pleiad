@@ -1,19 +1,17 @@
 import { relayHost } from '../../remote-parts.mjs';
 import { createDataLocation } from './location';
+import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed'> & {
-  current: Omit<State['current'], 'services'>;
-  left: Omit<State['left'][number], 'services'>[];
-  previous: Omit<NonNullable<State['previous']>, 'services'> | null;
-};
+export type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'>;
 type Status = {
   uid?: string | null; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
   account?: { status?: string; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
 type Inputs = {
+  peers?: Peers;
   invoke(op: string, args?: object): Promise<PlaceState>;
   device: State['device'];
   team(): string;
@@ -25,7 +23,6 @@ type Inputs = {
     subscribe(fn: () => void): unknown;
   };
   openLink: DataLocationActions['openLink'];
-  connectService: DataLocationActions['connectService'];
   report(error: unknown): void;
 };
 
@@ -63,12 +60,15 @@ export function createLocationSource(input: Inputs) {
   let skipAsk = false;
   let connecting: ServerLink | null = null;
   let identity = plus.status?.uid;
+  const owner = () => plus.status?.signedIn && !input.team() && plus.status.error?.code !== 'relogin'
+    && plus.status.account?.status !== 'disabled' ? identity || null : null;
+  const peers = input.peers && createPeers(input.peers, owner, paint, refresh, input.report);
   const location = createDataLocation({
-    start: request => run('start', request),
-    retry: () => run('retry'),
-    closeMove: () => run('closeMove'),
+    start: request => request.from.startsWith('other:') ? peers?.run('start', request) : run('start', request),
+    retry: () => peers?.move ? peers.run('retry') : run('retry'),
+    closeMove: () => peers?.move ? peers.run('closeMove') : run('closeMove'),
     decline: () => run('decline'),
-    removeLeft: id => run('removeLeft', { id }),
+    removeLeft: id => id.startsWith('other:') ? peers?.remove(id) : run('removeLeft', { id }),
     deletePrevious: () => run('deletePrevious'),
     dismissNotice: notice => run('dismiss', { notice }),
     check() { connecting = null; void remote.refresh(); void refresh(); },
@@ -93,28 +93,22 @@ export function createLocationSource(input: Inputs) {
       await refresh();
     },
     openLink: input.openLink,
-    connectService: input.connectService,
-  });
+  }, peers?.watch);
 
   function paint() {
     if (!data) return;
     const team = input.team();
-    const { current, left, previous } = data;
-    const contents = { ...current.contents };
-    if (current.kind === 'this-pc') {
-      for (const item of left) if (item.kind === 'this-pc') {
-        for (const key of Object.keys(contents) as (keyof typeof contents)[]) contents[key] += item.contents[key];
-      }
-    }
+    const { current, left } = data;
+    const contents = currentContents(data);
     location.update({
-      ...data, device: input.device, workspace: team ? 'team' : 'personal',
+      ...data, move: peers?.move ?? data.move, device: input.device, workspace: team ? 'team' : 'personal',
       account: accountOf(plus.status, !!login, team),
       ask: skipAsk && data.ask === 'plus' ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
       server: connecting ?? serverOf(remote.status),
-      current: { ...current, contents, services: [] },
-      left: left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc').map(item => ({ ...item, services: [] })),
-      previous: previous && { ...previous, services: [] }, services: [],
+      current: { ...current, contents },
+      left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),
+        ...(peers?.left() ?? [])],
     });
   }
 
@@ -140,13 +134,16 @@ export function createLocationSource(input: Inputs) {
   plus.subscribe(() => {
     if (status === plus.status) return;
     status = plus.status;
+    if (!owner()) peers?.reset();
     if (identity !== status?.uid) {
+      peers?.reset();
       identity = status?.uid;
       if (!login) skipAsk = false;
       data = null;
       location.reset(!!login);
     }
     if (!status?.signedIn && !pending()) login = null;
+    void peers?.load();
     void refresh();
   });
   let server = serverOf(remote.status);
@@ -156,5 +153,5 @@ export function createLocationSource(input: Inputs) {
     server = next;
     if (!connecting) void refresh();
   });
-  return { location, refresh };
+  return { location, refresh, refreshPeers: () => peers?.load() };
 }

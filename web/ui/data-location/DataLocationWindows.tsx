@@ -6,8 +6,8 @@ import { Input, Radio } from '../components/Input';
 import { RemoteSpinner } from '../components/RemoteSpinner';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { DataLocation } from './location';
-import { windowFor, type Account, type ChooseView, type Contents, type Move, type MovePlan, type Place, type ServiceSetup, type ServerProblem, type Stay, type WindowView } from './model';
-import { ContentIcon, dayText, nameInText, PlaceIcon, placeName, ServiceRow, sizeText, spaced } from './parts';
+import { windowFor, type Account, type ChooseView, type Contents, type Move, type MovePlan, type Place, type ServerProblem, type Stay, type WindowView } from './model';
+import { ContentIcon, dayText, nameInText, PlaceIcon, placeName, sizeText, spaced } from './parts';
 import '../workspace-pages/pages.css';
 import './data-location.css';
 
@@ -64,7 +64,7 @@ export function DataLocationWindows({ location }: { location: DataLocation }) {
       return <Window key={round} step={move.status} title={move.status === 'done' ? doneTitle(move) : movingTitle(move)} onClose={move.status === 'running' ? undefined : close}>
         {move.status === 'running' ? <Waiting>{move.kind === 'restore' ? t('dataLocation.progress.restoring') : t('dataLocation.progress.moving')}</Waiting>
           : move.status === 'failed' ? <Foot problem={failureText(move)}><Button className="btn btn-primary" onClick={() => actions.retry()}>{t('dataLocation.action.again')}</Button></Foot>
-            : <DoneBody move={move} services={state.services} location={location} onClose={close} />}
+            : <DoneBody move={move} onClose={close} />}
       </Window>;
     }
   }
@@ -227,7 +227,6 @@ function StayLine({ stay, merging }: { stay: Stay; merging: boolean }) {
       : merging ? t('dataLocation.confirm.chatPcs') : t('dataLocation.confirm.chatHosts')} />;
     case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
     case 'cloud': return <Line icon={<ContentIcon name="cloud" />} label={t('dataLocation.confirm.cloud', { count: stay.count })} value={t('dataLocation.confirm.cloudEffect')} />;
-    case 'services': return <Line icon={<ContentIcon name="link" />} label={t('dataLocation.confirm.services', { count: stay.names.length })} hint={fmt.list(stay.names)} value={t('dataLocation.confirm.servicesEffect')} />;
     case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
     case 'pc-settings': return <Line icon={<ContentIcon name="settings" />} label={spaced(t('dataLocation.confirm.settings', { name: placeName(stay.place) }))} value={t('dataLocation.confirm.settingsEffect')} />;
   }
@@ -239,7 +238,9 @@ function PlanNotes({ plan, account, location }: { plan: MovePlan; account: Accou
     {stoppingBots > 0 && <p className="wp-sharing-note">{t('dataLocation.confirm.botsStop', { count: stoppingBots })}</p>}
     {note && <p className="wp-sharing-note">
       {note === 'plan-continues' ? t('dataLocation.confirm.planContinues')
-        : note === 'plan-ended' ? t('dataLocation.confirm.planEnded', { ended: dayText(account.endsAt), until: dayText(account.readableUntil) })
+        : note === 'plan-ended' ? account.endsAt && account.readableUntil
+          ? t('dataLocation.confirm.planEnded', { ended: dayText(account.endsAt), until: dayText(account.readableUntil) })
+          : account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver')
           : <>{t('dataLocation.confirm.storedOnPlus')}{' '}<Button className="dl-link" onClick={() => location.actions.openLink('privacy')}>{t('dataLocation.confirm.privacy')}</Button></>}
     </p>}
   </>;
@@ -294,12 +295,8 @@ function failureText({ failure, from, kind, to }: Move) {
   return kind === 'restore' ? t('dataLocation.progress.restoreFailed') : t('dataLocation.progress.failed');
 }
 
-/** 終わった窓。出すのは、再設定が要る物と、名前が変わった bot だけ */
-function DoneBody({ move, services, location, onClose }: { move: Move; services: ServiceSetup[]; location: DataLocation; onClose: () => void }) {
-  return <>
-    {services.length > 0 && <Column title={t('dataLocation.row.services')}>{services.map(service => <ServiceRow key={service.id} service={service} location={location} />)}</Column>}
-    <Foot notes={move.renamedBots?.map(bot => <p key={bot.to} className="wp-sharing-note">{t('dataLocation.progress.renamed', bot)}</p>)}>
-      <Button className="btn btn-primary" onClick={onClose}>{t('dataLocation.action.done')}</Button>
-    </Foot>
-  </>;
+function DoneBody({ move, onClose }: { move: Move; onClose: () => void }) {
+  return <Foot notes={move.renamedBots?.map(bot => <p key={bot.to} className="wp-sharing-note">{t('dataLocation.progress.renamed', bot)}</p>)}>
+    <Button className="btn btn-primary" onClick={onClose}>{t('dataLocation.action.done')}</Button>
+  </Foot>;
 }

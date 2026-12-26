@@ -52,7 +52,7 @@ export const BROKEN_JSON = "BROKEN_JSON";
 const MAX_BROKEN = 5;
 
 /**
- * 設定など、上限が決まっている小さな JSON ファイル（prefs.json・status-renames.json）。読みは一度きりでキャッシュ、
+ * 設定など、上限が決まっている小さな JSON ファイル（prefs.json）。読みは一度きりでキャッシュ、
  * 書きは一時ファイルへ書いてから置き換える（書き込み中に落ちても既存を壊さない）。
  * 無いときは空から始める。壊れている・オブジェクトでないときは、読みは whileUnreadable()（既定は空）を返し、
  * 書くときに同じフォルダーの <名前>.broken-<時刻>.json へ移して残してから書く（人のデータを黙って捨てない。context-mcp-was.json と同じ決まり）。
@@ -392,56 +392,6 @@ export async function markComputerIntroduced() {
     const all = imported({ ...read, computerUse: { ...(read.computerUse && typeof read.computerUse === 'object' ? read.computerUse : {}), ...current, introduced: true } });
     await prefs.write(all);
     return { ...all };
-  });
-}
-
-// ---- 状態グループの改名の記録（status-renames.json） --------------------------
-// 複数のホストの画面（web/status-rename-repair.mjs）が、改名の時に届かなかったホストの旧名を直すための記録。
-// 形は { version: 2, renames: [{ from, to, at, by, workspaceId }] }（to は null = グループの削除。at は ISO 時刻。workspaceId は null = 個人）。
-// 人の操作だけを残す（AI の改名は残さない）。version 1 の行は workspaceId が無いので個人として読む。
-// 保持は STATUS_RENAME_RETENTION_MS（書くとき・読むときに古いものを落とす）と STATUS_RENAME_MAX 件（多ければ古い方から）。
-const STATUS_RENAMES = path.join(DIR, "status-renames.json");
-const statusRenames = jsonFile(STATUS_RENAMES);
-export const STATUS_RENAME_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-export const STATUS_RENAME_MAX = 200;
-
-const cleanRename = (r) => {
-  const at = typeof r?.at === "string" ? Date.parse(r.at) : NaN;
-  if (typeof r?.from !== "string" || !r.from || !Number.isFinite(at)) return null;
-  return {
-    from: r.from, to: typeof r.to === "string" && r.to ? r.to : null, at: new Date(at).toISOString(), by: r.by === "agent" ? "agent" : "human",
-    workspaceId: typeof r.workspaceId === "string" && r.workspaceId ? r.workspaceId : null,
-  };
-};
-const liveRenames = (list, now) => (Array.isArray(list) ? list : []).map(cleanRename)
-  .filter((r) => r && now - Date.parse(r.at) <= STATUS_RENAME_RETENTION_MS)
-  .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-STATUS_RENAME_MAX);
-
-/** 読んだ status-renames.json の中身から保持期間内の記録だけを返す（書き込みなし。stopped-read 用） */
-export function filterStatusRenames(raw, { now = Date.now(), workspaceId } = {}) {
-  const rows = liveRenames(raw?.renames, now);
-  if (workspaceId === undefined) return rows;
-  const wanted = typeof workspaceId === "string" && workspaceId ? workspaceId : null;
-  return rows.filter((r) => r.workspaceId === wanted);
-}
-
-/** 保持の中にある改名の記録（古い順）。workspaceId を渡すとそのワークスペースだけ。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
-export async function getStatusRenames({ now = Date.now(), workspaceId } = {}) {
-  return filterStatusRenames(await statusRenames.read(), { now, workspaceId });
-}
-
-/** 人の改名・削除を 1 件残す。to が空なら削除。AI の操作（by が human でない）は残さない */
-export async function recordStatusRename({ from, to, by = "human", at = new Date().toISOString(), now = Date.now(), workspaceId = null }) {
-  if (by !== "human") return null;
-  return exclusive(async () => {
-    const entry = cleanRename({ from, to, at, by, workspaceId });
-    if (!entry) return null;
-    const current = await statusRenames.read();
-    // 同じワークスペースの同じ from/to の記録は重ねず、最新の時刻の 1 件だけを残す
-    const rest = (current.renames ?? []).filter((r) => !(r?.from === entry.from && (r?.to ?? null) === entry.to
-      && (typeof r?.workspaceId === "string" && r.workspaceId ? r.workspaceId : null) === entry.workspaceId));
-    await statusRenames.write({ ...current, version: 2, renames: liveRenames([...rest, entry], now) });
-    return entry;
   });
 }
 

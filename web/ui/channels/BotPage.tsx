@@ -319,7 +319,7 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const routingModels = useCallback(async (backend: string, account = '', { refresh = false } = {}) => {
     const S = stateRef.current;
-    return (await vocabOf(backend, '', botCwd(S.runBot), account, '', { refresh, at: S.runHost })).models;
+    return (await vocabOf(backend, '', botCwd(S.runHost ? S.runBot : S.bot), account, '', { refresh, at: S.runHost })).models;
   }, [vocabOf]);
 
   /** 「動かし方」の操作は、選んでいるタブのホストへ */

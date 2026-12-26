@@ -1,5 +1,5 @@
 import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
-import { storedOperation, unreachable } from '../items/screen.mjs';
+import { hostItems, storedOperation, unreachable } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
@@ -262,16 +262,16 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     let answer;
     const target = requestedView?.target?.hostId ?? host.defaultHost?.();
     const organization = host.workspace?.();
-    if (organization && (!target || host.blockedHost?.(target))) {
+    const stored = host.items?.current() && (!target || unreachable(hostRows, target));
+    if (organization && !stored && (!target || host.blockedHost?.(target))) {
       attempt.checking = false;
       retryOnHosts = button;
       cancelRequestedView();
       hold(false);
       return;
     }
-    const enablement = organization ? host.botEnablementOn(target) : host.botEnablement;
+    const enablement = organization && !stored ? host.botEnablementOn(target) : host.botEnablement;
     // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
-    const stored = host.items?.current() && unreachable(hostRows, target);
     try { answer = stored || creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
     catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
@@ -343,6 +343,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
     onEvent(ev, replay = false, sourceHost) {
       if (signal.aborted) return false;
+      if (!replay && (!sourceHost || isOwnHost(sourceHost))) {
+        if (ev.type === 'placeChanged') void host.items?.sync();
+        if (ev.type === 'plusStatus') void host.items?.accountChanged(ev.status?.uid);
+      }
       // 別のホストの出来事（ev.hostId）は、そのホストを見ている面（スレッド・チャンネル）へ渡さない。脇・通話・ルーティンなどは自分でホストを見分ける
       const foreign = isForeignChannelEvent(host, ev, viewHostId);
       for (const part of parts) {
@@ -445,6 +449,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     /** WS が戻った（スレッドの ToDo などを読み直す。web/channels/thread.mjs・feed.mjs） */
     reconnected() {
+      void host.items?.sync();
       each('reconnected');
       // つながっていない間に押して読めなかった bot の面は、つながったときに読み直す
       const button = retryOnReady;
@@ -494,6 +499,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   };
   /** 保存先の読み元。調べ直すのは一覧の行と同じ時（web/session-list-sync.mjs） */
   api.items = host.items ?? null;
+  if (host.items) {
+    const off = host.plusHost?.subscribeStatus?.(() => { void host.items.sync(); });
+    if (off) signal.addEventListener('abort', off);
+    host.items.onChange(() => {
+      if (retryOnHosts && tabs.tab === 'channels' && host.items.current()) void checkAccess(retryOnHosts);
+    });
+  }
   if (legacyEvents) {
     document.addEventListener('channels:show', event => host.navigate(event.detail), { signal });
     document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
@@ -598,12 +610,25 @@ export function mountClientChannels(ports) {
     toolImage: (target, props, deferred) => channelHistory.toolImage(target, { ...props, mediaHost: mediaHost() }, deferred),
   });
   // 保存先のチャンネル・bot・見出し。届いたら Chats の一覧の見出しも描き直す（脇の bot の面は自分で受ける）
+  const bridge = desktopBridge(globalThis);
   const items = createScreenItems({
-    places: () => storedPlaces({ desktop: desktopBridge(globalThis), plusHost, mobile: remoteBridge(globalThis) }),
+    account: plusHost ? () => plusHost.rowStore?.key : undefined,
+    hostId: plusHost ? undefined : () => ownHostIdOrNull() ?? remoteBridge(globalThis)?.hostId,
+    status: plusHost ? undefined : () => transport.request('invoke', { op: 'place.status', args: {} }),
+    throughHost: !plusHost && !bridge?.rowStores ? (id, workspaceId, target) => hostItems(transport, id, workspaceId, target) : undefined,
+    places: target => storedPlaces({ desktop: bridge, plusHost, target, mobile: remoteBridge(globalThis) }),
     workspaceId: currentWorkspaceId,
     storage: (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
   });
-  items.onChange(() => renderSessions());
+  let previous = items.sourceKey();
+  items.onChange(() => {
+    const key = items.sourceKey();
+    if (previous !== key) {
+      previous = key;
+      void ports.otherRows?.()?.sync();
+    }
+    renderSessions();
+  });
   const channelsUi = setupChannels({
     items,
     openTocSheet, createTocRowsPresentation, renderOutbox,
