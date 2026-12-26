@@ -78,6 +78,22 @@ export function openLedger(dataDir) {
   };
 }
 
+/** 今の保存先。答えるまでは、聞いている元のデータ */
+export const openOf = one => one.asking ?? one.at;
+
+/** Pleiad の外で始めた会話（Pleiad の記録が無い）の作成元。どの組の物でもなく、今開いている保存先の一覧に出す */
+export const OUTSIDE = 'outside';
+/** 会話の作成元。saved は、会話ごとの覚え（store）に先に入る作成時の組 */
+export const originOf = (record, saved) => record?.hold ?? saved ?? (record ? PC : OUTSIDE);
+/**
+ * Pleiad の外で始めた会話を、uid の人（ログアウト中は null）に出すか。この PC の持ち主（最初にログインした人）と違う人には出さない。
+ * people は、その人が初めてログインした時に足し、消さないので、並びがログインした順になる。holds の owner は、保存先が PC でない人では空のままのことがある
+ */
+export function showsOutside(state, uid) {
+  const first = Object.keys(state.people).find(Boolean);
+  return !uid || !first || uid === first;
+}
+
 /** 印の無い会話は最初の PC の組。移行を何度繰り返しても 1 回で引けるよう、移った元も一緒に更新する。 */
 export const chatPlace = (state, origin = PC) => state.chats?.[origin] ?? origin;
 

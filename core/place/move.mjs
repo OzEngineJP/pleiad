@@ -15,7 +15,7 @@ import path from 'node:path';
 import { CLOSED, ItemError } from '../../relay/items/contract.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { withOwner } from './kinds/channel.mjs';
-import { chatPlace, moveChats, openLedger, ownFirst, person } from './ledger.mjs';
+import { chatPlace, moveChats, openLedger, openOf, OUTSIDE, ownFirst, person, showsOutside } from './ledger.mjs';
 import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
@@ -107,7 +107,6 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   const userOf = state => state.user ?? '';
   const me = (state = ledger.state) => state.people[userOf(state)] ?? person();
-  const openOf = one => one.asking ?? one.at;
   /** まとめる先。まだ調べていない間は、無いのと同じ */
   const splitOf = ({ split }) => (split === 'check' ? null : split);
   const here = () => openOf(me());
@@ -143,6 +142,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
   }
   function ownsChats(origin, hold = here()) {
     const { user, holds } = ledger.state;
+    if (origin === OUTSIDE) return Boolean(hold) && hold === here() && showsOutside(ledger.state, user);
     const owner = holds[hold]?.owner;
     return Boolean(hold) && (!user || !owner || owner === user) && chatPlace(ledger.state, origin) === hold;
   }
@@ -165,9 +165,13 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     return count(hold, COUNTED.flatMap(kind => mirror.list(kind).map(item => ({ kind, ...item }))), await countPages(hold).catch(() => pageCounts.get(hold) ?? 0));
   }
 
-  const isLive = async (hold, owns) => { const { closed, contents } = await look(hold, owns); return !closed?.data.to && !isEmpty(contents); };
+  /** Pleiad の外で始めた会話はどの保存先にも出るので、最初の組にだけ数える */
+  const isLive = async (hold, counts = () => true) => {
+    const { closed, contents } = await look(hold, origin => (origin === OUTSIDE ? hold === PC : counts(origin)) && ownsChats(origin, hold));
+    return !closed?.data.to && !isEmpty(contents);
+  };
   /** 前の保存先から付いてきたチャットのほかに、中身があるか。無ければ、聞かずに次の保存先を開いてよい（チャットは一緒に付いていく） */
-  const isUsed = hold => isLive(hold, (origin = PC) => origin === hold && ownsChats(origin, hold));
+  const isUsed = hold => isLive(hold, (origin = PC) => origin === hold);
   /** 今は開いていない、この PC の中のデータ。移行済みの控えと空の物は除く */
   async function livePcs() {
     const found = [];

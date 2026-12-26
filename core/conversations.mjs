@@ -418,6 +418,7 @@ export async function conversationWorkspaceAccess(workspaceId) {
   return conversationScope(await all()).access(workspaceId);
 }
 
+/** ownsChats(記録（無ければ null）, 会話の id): 個人の会話を、今の人に見せるか */
 export function conversationScope(entries, ownsChats) {
   const owners = indexOwners(entries);
   const recordOf = id => {
@@ -427,7 +428,7 @@ export function conversationScope(entries, ownsChats) {
   const infoOf = id => recordOf(id)?.info;
   const workspaceOf = id => storedWorkspace(infoOf(id)?.workspaceId);
   const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId)
-    && (!ownsChats || workspaceOf(id) || ownsChats(recordOf(id)?.hold, owners.get(id) ?? id));
+    && (!ownsChats || workspaceOf(id) || ownsChats(recordOf(id), owners.get(id) ?? id));
   return { workspaceOf, access };
 }
 

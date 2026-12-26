@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { openData } from '../../core/data-schema.mjs';
-import { conversationTable } from '../../core/db.mjs';
+import { conversationTable, loadSqlite } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { readPlaceStatus } from '../../web/ui/data-location/status.mjs';
@@ -254,7 +255,7 @@ async function openRelay(dir) {
 }
 
 /** 止めて起こし直しても、同じデータと同じ Plus につながるホスト 1 台 */
-function hostOn({ dataDir, plus, capture, relayUrl }) {
+function hostOn({ dataDir, plus, capture, relayUrl, more }) {
   let server, client;
   const cmd = (...args) => client.cmd(...args), invoke = (op, args = {}) => cmd('invoke', { op, args });
   const status = () => invoke('place.status');
@@ -262,7 +263,7 @@ function hostOn({ dataDir, plus, capture, relayUrl }) {
     cmd, invoke, status, get client() { return client; }, get port() { return server.port; }, get token() { return server.token; },
     async start() {
       server = await startServer({ dataDir, timeoutMs: 60_000, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-        env: { ...env, PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry', PLEIAD_RELAY_URL: relayUrl } });
+        env: { ...env, PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry', PLEIAD_RELAY_URL: relayUrl, ...more } });
       client = await open({ port: server.port, token: server.token });
     },
     async stop() {
@@ -590,6 +591,55 @@ async function checkTwoPcs(t, root) {
   }
 }
 
+/** ターミナルで始めた会話 1 つがある PC。保存先が替わっても出て、別の人には、一覧・件数・検索のどれにも出ない */
+async function checkOutside(t, root) {
+  const home = path.join(root, 'home'), cli = path.join(home, '.gemini', 'antigravity-cli'), plus = await startFakePlus();
+  fs.mkdirSync(cli, { recursive: true });
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  for (const uid of [ANA, BEN]) plus.state.accounts[uid] = { ...PLUS_ACCOUNT, uid };
+  const { DatabaseSync } = loadSqlite(), db = new DatabaseSync(path.join(cli, 'conversation_summaries.db'));
+  db.exec(`create table conversation_summaries (conversation_id text primary key, title text, preview text, step_count integer, last_modified_time text,
+    workspace_uris text, agent_name text, parent_conversation_id text, nesting_depth integer)`);
+  db.prepare('insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('ext-1', '外の会話', '', 3, new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'), JSON.stringify([pathToFileURL(root).href]), null, null, 0);
+  db.close();
+  const host = hostOn({ dataDir: path.join(root, 'data'), plus, capture: path.join(root, 'opened.log'),
+    more: { PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`, USERPROFILE: home, HOME: home } });
+  const shown = async () => {
+    const rows = await host.cmd('listSessions', { externalLimit: 20 }), found = await host.invoke('sessions.search', { query: '', filters: { origin: 'external' }, limit: 5 });
+    return [rows.filter(row => row.id === 'ext-1').length, found.total, Boolean(found.partial), (await host.status()).current.contents.sessions].join();
+  };
+  try {
+    await host.start();
+    await until(async () => await shown() === '1,1,false,1', '外の会話が出る');
+    await host.signIn(ANA);
+    await until(async () => (await host.status()).ask === 'plus', 'Plus へ移すかを聞く');
+    await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    t.ok('保存先が Plus になっても、外の会話が同じ一覧に出る', await shown() === '1,1,false,1', await shown());
+    await host.signOut();
+    await host.invoke('place.startHere');
+    await until(async () => (await host.status()).current.kind === 'this-pc', 'ログアウトして始める');
+    t.ok('ログアウトして、この PC で始めても出る', await shown() === '1,1,false,1', await shown());
+    await host.signIn(BEN);
+    await host.at(`plus:${BEN}`, '別の人の Plus');
+    t.ok('別の人には、一覧・検索・件数のどれにも出ない', await shown() === '0,0,false,0', await shown());
+    await host.stop();
+    await host.start();
+    await host.at(`plus:${BEN}`, '別の人のまま起動する');
+    await sleep(500);
+    t.ok('起動し直しても出ない', await shown() === '0,0,false,0', await shown());
+    await host.signOut();
+    await host.signIn(ANA);
+    await host.at(`plus:${ANA}`, 'この PC の持ち主');
+    await until(async () => await shown() === '1,1,false,1', '持ち主が戻ると、また出る');
+  } finally {
+    await host.stop();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
 async function openTitles(dir) {
   const store = openWorkspaceStore(dir);
   try { return store.listPages({ all: true }).map(({ title }) => title); } finally { store.close(); }
@@ -646,5 +696,6 @@ export default async function (t) {
     await checkMainLater(t, root);
     await checkMoves(t, root);
     await checkTwoPcs(t, path.join(root, 'two-pcs'));
+    await checkOutside(t, path.join(root, 'outside'));
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }

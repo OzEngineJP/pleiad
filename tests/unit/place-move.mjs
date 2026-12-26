@@ -14,7 +14,7 @@ import { toBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { additions, hashOf, putClosed, readAll } from '../../core/place/copy.mjs';
 import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
 import { openPlaces, PC, scopeOf, viewer } from '../../core/place/index.mjs';
-import { createLedger } from '../../core/place/ledger.mjs';
+import { createLedger, OUTSIDE } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
@@ -324,6 +324,45 @@ async function checkAdd(t, { filled, world }) {
 const QUIET = state => state.move === null && !state.left.length && state.previous === null && state.ask === null && Object.values(state.current.contents).every(count => count === 0);
 
 async function checkPeople(t, { filled, hostIn, world }) {
+  // Pleiad の外で始めた会話
+  const outside = async (host) => { const { current, left } = await host.data.status(); return `${host.data.ownsChats(OUTSIDE)} ${current.contents.sessions} ${left.length}`; };
+  {
+    const all = world(), host = await hostIn({ world: all, server: { id: 's', name: 'home' }, chats: [OUTSIDE] });
+    const start = await outside(host);
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    t.ok('誰もログインしたことが無ければ、外の会話はいつも出る', start === 'true 1 0' && await outside(host) === 'true 1 0', `${start} / ${await outside(host)}`);
+    await host.login('a');
+    const mine = [await outside(host)];
+    await host.move(TO_PLUS);
+    mine.push(await outside(host));
+    await host.login('a', 'unknown');
+    mine.push(await outside(host));
+    await host.login('a', 'ended');
+    mine.push(await outside(host));
+    t.ok('この PC の持ち主には、どの保存先でも、期限切れ・契約の終わりでも出る', mine.every(now => now === 'true 1 0'), mine.join(' / '));
+    await host.login(null);
+    await host.data.startHere();
+    t.ok('ログアウトして、この PC で始めた時も出る', await outside(host) === 'true 1 0', await outside(host));
+    await host.login('b');
+    t.ok('別の人には、件数にも出さない', await outside(host) === 'false 0 0', await outside(host));
+    const id = host.dir;
+    await host.close();
+    const again = await hostIn({ world: all, dir: id, account: { uid: 'b', plan: 'active' }, chats: [OUTSIDE] });
+    await again.data.refresh();
+    t.ok('起動し直しても、別の人には出さない', await outside(again) === 'false 0 0', await outside(again));
+    await again.login('a');
+    t.ok('この PC の持ち主が戻ると、また出る', await outside(again) === 'true 1 0', await outside(again));
+  }
+  {
+    // 何も無い PC で、契約のある人が最初にログインすると、聞かずに Plus が開く
+    const host = await hostIn({ world: world() });
+    await host.login('a');
+    host.state.chats = [OUTSIDE];
+    t.ok('最初の保存先が Plus でも、外の会話が同じ一覧に出る', host.data.at === 'plus:a' && await outside(host) === 'true 1 0', await outside(host));
+    await host.login(null);
+    await host.login('b');
+    t.ok('そのあとの別の人には出さない', host.data.at === 'plus:b' && await outside(host) === 'false 0 0', await outside(host));
+  }
   const names = host => ['channel', 'bot', 'memory', 'heading'].flatMap(kind => host.places.of(null).list(kind));
   {
     const host = await filled();

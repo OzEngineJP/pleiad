@@ -470,6 +470,24 @@ export default async function (t) {
       assert.equal(JSON.parse(await fs.readFile(schema)).schema, version);
     }
     t.ok('形式 6〜今の形式はそのまま読み、範囲外は拒否', true);
+    {
+      await json(schema, { schema: DATA_SCHEMA });
+      const opened = acquire(dataDir), at = 'plus:' + owner;
+      sessionTable(opened.db).writeAll('terminal', { title: 'terminal', backend });
+      opened.release();
+      const ledger = path.join(dataDir, 'data-place.json');
+      const listed = async (people) => {
+        await json(ledger, { version: 1, user: owner, people, holds: { pc: { owner: null } }, move: null, leftovers: [], teams: {} });
+        const r = createStoppedReader(options);
+        try { return ids((await r.handle({ ...ownerA, workspaceId: null, kind: 'lists' })).sessions).join(); } finally { await r.close(); }
+      };
+      const mine = await listed({ '': { at: 'pc' }, [owner]: { at } }), others = await listed({ first: { at: 'pc' }, [owner]: { at } });
+      await fs.rm(ledger);
+      const { db: again, release: done } = acquire(dataDir);
+      sessionTable(again).remove('terminal');
+      done();
+      t.ok('止まっていても、外で始めた会話は、この PC の持ち主が今開いている保存先の一覧にだけ出る', mine === 'terminal' && others === '', `${mine} / ${others}`);
+    }
 
     // 会話のファイルの形（core/conversation-file.mjs）: 圧縮した形も同じに読む。壊れたもの・展開すると大きすぎるものは、展開せずに断る
     {
