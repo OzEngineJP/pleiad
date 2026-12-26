@@ -55,7 +55,7 @@ import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine
 import { createMemoryIndex } from './index.mjs';
 import { MemoryError, checkText, checkSources, sourceResolvers, capWeight } from './guard.mjs';
 import { strengthOf, fadedAt, isForgettable, FADED_BELOW, FORGET_AFTER_DAYS } from './strength.mjs';
-import { foldDelta, pickTieredCore, coreFitCounts, coreSnapshot, turnContext as turnContextText, sameWorkspace, fitEntries, SEARCH_MAX, SEARCH_TOTAL_TOKENS, RELATED_MAX } from './tail.mjs';
+import { foldDelta, pickTieredCore, coreFitCounts, coreSnapshot, turnContext as turnContextText, sameWorkspace, sameHostedWorkspace, hostNameFor, shortHostId, fitEntries, SEARCH_MAX, SEARCH_TOTAL_TOKENS, RELATED_MAX } from './tail.mjs';
 
 export { MemoryError };
 
@@ -87,17 +87,17 @@ const withStrength = (entry, at, used = new Map(), { usedSince = 0 } = {}) => {
 };
 
 /** 関係する記憶として渡してよいか（始めに渡す記憶・保存だけ・約束・期日を過ぎたものは外す。薄れたものも、人の発言に関係するときは渡す。仕様・出来事の記憶が毎ターン入らないよう、使い道が決まった事実・場面のふるまいと、まだ見直していない段なしの記憶だけ） */
-const relatable = (here, at, used) => (entry) => {
+const relatable = (here, at, used, foreignHostOf) => (entry) => {
   if (archived(entry) || entry.kind === 'promise' || pastDue(entry, at)) return false;
   if (entry.use === 'rule' || entry.use === 'dated') return false;
-  if (entry.tier === 'workspace' && !sameWorkspace(entry.workspace, here)) return false;
+  if (entry.tier === 'workspace' && !sameHostedWorkspace(entry, here, foreignHostOf)) return false;
   return true;
 };
 
 /** 会話の作業場所（here）から見える記憶か。保存だけ（archive）は見えない。「この作業場所で」は here と同じ作業場所のものだけ（here が無ければ見えない）。
  *  段の無い記憶・「いつも」はどの会話にも見える。memory.search だけはほかの作業場所も引ける（これは使わない） */
-const visibleIn = (here) => (entry) => entry.kind !== 'promise' && (
-  (entry.tier === 'always' && !entry.workspace) || (entry.tier === 'workspace' && sameWorkspace(entry.workspace, here))
+const visibleIn = (here, foreignHostOf) => (entry) => entry.kind !== 'promise' && (
+  (entry.tier === 'always' && !entry.workspace) || (entry.tier === 'workspace' && sameHostedWorkspace(entry, here, foreignHostOf))
 );
 
 // 「いつも」は公開の印ではない。通話には記憶の本文を出さず、今も同じ場所で読める出典だけを使う。
@@ -108,11 +108,22 @@ export function callMemoryQuotes(entries, channelId, posts) {
     .flatMap(e => e.sources.map(src => src.quote)).slice(-8);
 }
 
-export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace } = {}) {
+export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace, hostId = null, hostNameOf = null } = {}) {
   const dir = path.join(dataDir, 'memory');
+  const ownHostId = () => (typeof hostId === 'function' ? hostId() : hostId) ?? null;
   const titleOf = () => agentT(localeOf(), 'memory.title.bot');
   const store = createMemoryStore({ dir, now, titleOf });
   const index = createMemoryIndex({ file: path.join(dir, 'index.sqlite'), ...(loadSqlite ? { loadSqlite } : {}), log });
+  /** 別のホストで覚えた記憶なら、その hostId。印が無い・今の hostId・このホストが前に使った hostId は null */
+  const foreignHostOf = (entry) => {
+    const own = ownHostId();
+    return entry?.hostId && own && entry.hostId !== own && !store.isOwnHost(entry.hostId) ? entry.hostId : null;
+  };
+  /** 一覧・検索で返す形。別のホストの記憶にだけ otherHost を足す */
+  const withHost = (entry) => {
+    const id = foreignHostOf(entry);
+    return id ? { ...entry, otherHost: { id: shortHostId(id), name: hostNameFor(hostNameOf, id) } } : entry;
+  };
   let started = false;
   let starting = null;
   let indexed = null;   // 索引に渡した正本の印（store.hash）
@@ -259,6 +270,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
   const aiGrounded = (sources) => Array.isArray(sources) && sources.some((s) => s?.author?.kind === 'ai') && !sources.some((s) => s?.author?.kind === 'human');
 
   const service = {
+    foreignHostOf,
+
     async purgeBot(botId) {
       needLayer(botId);
       await catchUp();
@@ -278,7 +291,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const at = now();
       const used = store.usedAt();
       const since = store.usedSince(at);
-      return (layer ? store.entries(layer) : store.entries()).map((e) => withStrength(e, at, used, { usedSince: since }));
+      return (layer ? store.entries(layer) : store.entries()).map((e) => withHost(withStrength(e, at, used, { usedSince: since })));
     },
     async get({ id } = {}) {
       await catchUp();
@@ -293,12 +306,12 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const place = workspace !== undefined ? placeOf(workspace) : await hereOf({ sessionCwd });
       const scoped = workspace !== undefined || sessionCwd !== undefined;
       const hits = await index.search({ query, ...(scope ? { layers: scope } : {}), limit: max,
-        accept: e => !archived(e) && (!scoped || !e.workspace || sameWorkspace(e.workspace, place)) });
+        accept: e => !archived(e) && (!scoped || !e.workspace || sameHostedWorkspace(e, place, foreignHostOf)) });
       const found = fitEntries(hits, { max, perItem: RESULT_TOKENS, total: SEARCH_TOTAL_TOKENS });
       // 検索で返した記憶は「使った」ことにする（薄れた記憶も、使われれば戻る。DB の memory.use）
       store.markUsed(found.map((e) => e.id), at);
       const used = store.usedAt();
-      return found.map((e) => withStrength(e, at, used));
+      return found.map((e) => withHost(withStrength(e, at, used)));
     },
 
     // スレッドの場所が決まる前に、投稿の一部と重なる記憶を bot の層から拾う。
@@ -317,7 +330,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       needLayer(layer);
       await catchUp();
       const place = placeOf(workspace);
-      const fit = coreFitCounts(store.entries(layer).filter((e) => !archived(e)), { workspace: place, now: now(), usedAt: store.usedAt() });
+      const fit = coreFitCounts(store.entries(layer).filter((e) => !archived(e)), { workspace: place, now: now(), usedAt: store.usedAt(), foreignHostOf });
       return { layer, workspace: place, ...fit };
     },
 
@@ -341,7 +354,11 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const fp = fingerprintOf(clean);
       if (store.entries(layer).some((e) => fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       const tags = { kind, weight: capWeight(weight, { human, kind, humanQuotes: proven.humanQuotes }), status, ...placement, ...labels };
-      const added = await store.add({ layer, text: clean, why: note, sources: proven.sources, by: author, via: ctx.sessionId, unique: true, runId: ctx.runId, reason: note, ...tags });
+      // 覚えたホストの印。人が書いた記憶はどのホストでも同じ意味なので付けない。置き換えの行は元の行の印を引き継ぐ（ctx.hostId）
+      const learnedOn = ctx.hostId !== undefined ? ctx.hostId : human ? null : ownHostId();
+      if (learnedOn && learnedOn === ownHostId()) store.noteOwnHost(learnedOn);
+      const added = await store.add({ layer, text: clean, why: note, sources: proven.sources, by: author, via: ctx.sessionId, unique: true, runId: ctx.runId, reason: note,
+        hostId: learnedOn, ...tags });
       if (added.duplicate) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       const { entry } = added;
       announce(layer);
@@ -527,7 +544,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const channel = channelId ? await channels?.get({ channelId }).catch(() => null) : null;
       const channelPlace = channelId ? await hereOf({ sessionCwd: channel?.cwd || bot?.folders?.[0]?.path }) : sessionPlace;
       const here = sameWorkspace(sessionPlace, channelPlace) ? sessionPlace : null;
-      const visible = visibleIn(here);
+      const visible = visibleIn(here, foreignHostOf);
       let delivered = due ? [] : [...(session.delivered ?? [])];
       const notes = [];
       let delta = [];
@@ -535,8 +552,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       if (due) {
         // 核の写しが今の全体を含むので、差分は要らない。保存だけ（archive）は入れない。入りきらなかった数は返りの omitted に（段ごと）
         const live = (layer) => store.entries(layer).filter((e) => !archived(e));
-        const core = pickTieredCore(bot?.id ? live(bot.id) : [], { workspace: here, locale, now: at, usedAt: store.usedAt() });
-        const snapshot = coreSnapshot({ core, locale });
+        const core = pickTieredCore(bot?.id ? live(bot.id) : [], { workspace: here, locale, now: at, usedAt: store.usedAt(), foreignHostOf });
+        const snapshot = coreSnapshot({ core, locale, foreignHostOf, hostNameOf });
         if (snapshot) notes.push(snapshot);
         delivered = core.ids;
         omitted = core.omittedByTier;
@@ -552,19 +569,21 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       if (bot?.id && typeof text === 'string' && text.trim()) {
         await ensureIndex();
         const used = store.usedAt();
-        const hits = await index.related({ text, layers: [bot.id], exclude: delivered, limit: RELATED_MAX * 2, accept: relatable(here, at, used) });
+        const hits = await index.related({ text, layers: [bot.id], exclude: delivered, limit: RELATED_MAX * 2, accept: relatable(here, at, used, foreignHostOf) });
         related = fitEntries(hits.map((hit) => hit.entry), { max: RELATED_MAX, perItem: RESULT_TOKENS, total: RELATED_MAX * RESULT_TOKENS });
         store.markUsed(related.map((e) => e.id), at);
         delivered = [...delivered, ...related.map((e) => e.id)];
       }
       delivered = [...new Set(delivered)].slice(-DELIVERED_MAX);
-      notes.push(turnContextText({ now: at, delta, related, locale, budget }));
+      // 変更の記録は印を持たないので、今の記憶（忘れたものは忘れる前の写し）から引く
+      delta = delta.map((d) => ({ ...d, hostId: (store.get(d.id) ?? store.forgottenEntry(d.id))?.hostId }));
+      notes.push(turnContextText({ now: at, delta, related, locale, budget, foreignHostOf, hostNameOf }));
       return { notes, memRev: rev, delivered, snapshotDue: false, ...(omitted ? { omitted } : {}) };
     },
   };
   let operations = Promise.resolve();
   for (const [name, operation] of Object.entries(service)) {
-    if (['rev', 'stop', 'now', 'emit'].includes(name) || typeof operation !== 'function') continue;
+    if (['rev', 'stop', 'now', 'emit', 'foreignHostOf'].includes(name) || typeof operation !== 'function') continue;
     service[name] = (...args) => {
       const execute = async () => {
         if (['write', 'edit', 'forget', 'unforget', 'place'].includes(name)) await catchUp();

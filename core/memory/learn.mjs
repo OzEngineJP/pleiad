@@ -49,9 +49,10 @@ import { agentT } from '../i18n.mjs';
 import { localDay } from '../local-day.mjs';
 import { canonicalWorkspace } from '../git-root.mjs';
 import { MemoryError } from './guard.mjs';
+import { hostBound, shortHostId } from './tail.mjs';
 import { isLayer } from './store.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
-import { SORT_BATCH_ITEMS, SORT_SCHEMA, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, refOfSources } from './sort.mjs';
+import { SORT_BATCH_ITEMS, SORT_SCHEMA, otherHostNote, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, refOfSources } from './sort.mjs';
 import { tierOfUse } from './store.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
@@ -972,7 +973,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const old = existing.find((e) => e.id === candidate.id);
         const humanWritten = old?.by?.kind === 'human' || old?.origBy?.kind === 'human';
         if (old?.kind === 'promise') continue;
-        if (old && old.layer === layer && !humanWritten) {
+        // 別のホストで覚えた行へ、このホストの環境の事実を混ぜない（別の行として足す）。好みや決まりは今までどおり 1 行へまとめる
+        const hostSplit = Boolean(old) && Boolean(memory.foreignHostOf(old)) && (hostBound(old) || hostBound({ text: candidate.text }));
+        if (old && old.layer === layer && !humanWritten && !hostSplit) {
           await memory.edit({ id: old.id, text: candidate.text, why: candidate.why, sources, ...tags }, author, ctx);
         } else {
           // 人が書いた行は AI が書き換えず・消さない。覆す決定は別の行として足す（古い人の行は人が消す）。
@@ -1001,7 +1004,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     for (const change of parseTierChanges(raw, sent.map((e) => e.id))) {
       if (budget.left <= 0) break;
       const entry = sent.find((e) => e.id === change.id);
-      const workspace = change.tier === 'workspace' && !entry.workspace ? await resolver.ofEntry(entry) : null;
+      // 別のホストの記憶に、このホストの作業場所は付けない（付けると、どの会話にも渡らなくなる）
+      const workspace = change.tier === 'workspace' && !entry.workspace && !memory.foreignHostOf(entry) ? await resolver.ofEntry(entry) : null;
       const decided = decideNightlyTier(change, entry, workspace);
       if (decided.skip) continue;
       const gate = await mayWrite(entry.layer);
@@ -1087,9 +1091,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const concernPrompt = concerns.length
       ? `${agentT('en', 'prompts.learn.concerns')}\nConcerns: ${JSON.stringify(concerns.map(({ id, botId, text }) => ({ id, botId, text })))}\n`
       : '';
-    const picked = selectNightlyCandidates(await memory.list(), { workspaces, layers,
+    const picked = selectNightlyCandidates(await memory.list(), { workspaces, layers, foreignHostOf: memory.foreignHostOf,
       budget: nightlyMemoryBudget(estimateTokens(head + concernPrompt + statements)) });
-    const prompt = `${head}${concernPrompt}Existing memories: ${JSON.stringify(picked.entries.map(nightlyItemOf))}\n${statements}`;
+    const shownItems = picked.entries.map((e) => nightlyItemOf(e, { foreignHostOf: memory.foreignHostOf }));
+    const prompt = `${head}${concernPrompt}${otherHostNote(shownItems)}Existing memories: ${JSON.stringify(shownItems)}\n${statements}`;
     if (!(await mayWrite())) return { changed: 0, retiered: 0, stopped: true };   // memory.list の await 中に OFF/停止/世代替わりがあり得るので、ask の直前に確かめ直す
     const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite, 'learner', billing, owner);
     const answer = parseAnswer(typeof response === 'string' ? response : response.text);
@@ -1144,8 +1149,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       && (p.author?.kind === 'human' || (p.author?.kind === 'bot' && p.author.botId === botId)))
       .map((p) => ({ from: p.author.kind, humanIndex: p.author.kind === 'human' ? human.findIndex((h) => h.id === p.id) : null,
         text: p.text.slice(0, 1200) }));
-    const prompt = `<pleiad-memory-episode>\n${agentT('en', 'prompts.episode', { layer: botId })}\n` +
-      `Previous summary: ${JSON.stringify(previous.slice(0, 500))}\nExisting bot memories: ${JSON.stringify([...existing].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 40).map((e) => ({ id: e.id, text: e.text.slice(0, 180), kind: e.kind, weight: e.weight, by: e.by })))}\nPosts: ${JSON.stringify(transcript)}\n</pleiad-memory-episode>`;
+    const known = [...existing].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 40).map((e) => ({ id: e.id, text: e.text.slice(0, 180), kind: e.kind, weight: e.weight, by: e.by,
+      ...(memory.foreignHostOf(e) ? { host: shortHostId(memory.foreignHostOf(e)) } : {}) }));
+    const prompt = `<pleiad-memory-episode>\n${agentT('en', 'prompts.episode', { layer: botId })}\n${otherHostNote(known)}` +
+      `Previous summary: ${JSON.stringify(previous.slice(0, 500))}\nExisting bot memories: ${JSON.stringify(known)}\nPosts: ${JSON.stringify(transcript)}\n</pleiad-memory-episode>`;
     let result, response;
     try {
       if (!(await mayWriteSummary(gen))) return null;   // ask 直前にも確かめる（memory.list 等の await 中に OFF/停止され得る）
@@ -1776,7 +1783,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (answer.overturned && !human) {
       const other = entries.get(answer.overturned);
       // 覆す側が同じ層にあり・自分も消される側でなく・新しい（古い方だけを消す）ときだけ
-      if (other && other.layer === entry.layer && !deleted.has(other.id) && (other.at ?? 0) >= (entry.at ?? 0)) {
+      // 別のホストの事実どうしは、覆したことにしない（それぞれのホストで正しい）
+      if (other && other.layer === entry.layer && !deleted.has(other.id) && (other.at ?? 0) >= (entry.at ?? 0)
+        && !(memory.foreignHostOf(other) !== memory.foreignHostOf(entry) && (hostBound({ ...entry, use: answer.use }) || hostBound(other)))) {
         if (!(await mayContinue())) return out;
         const gone = await memory.forgetAuto({ ids: [{ id: entry.id, ...sent }], reason: 'overturned' });
         if (gone.length) { deleted.add(entry.id); return { ...out, ok: true, deleted: true }; }
@@ -1803,12 +1812,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (!labeled) return out;
     out.ok = true;
     out.use = labels.use;
-    const tier = tierOfUse(labels.use, { hasWorkspace: Boolean(place) });
+    // 別のホストの記憶の作業場所は、付いているものだけ（このホストの作業場所は付けない）
+    const ownPlace = memory.foreignHostOf(entry) ? (entry.workspace ?? null) : place;
+    const tier = tierOfUse(labels.use, { hasWorkspace: Boolean(ownPlace) });
     if (entry.tier !== 'archive' && await mayContinue()) {
       try {
         // 「いつも」は作業場所を持たない（作業場所付きの always は会話の始めにも差分にも渡らず、関係する記憶でも rule は外すので、どこへも届かない）。
         // 外す前の作業場所は、place の変更記録（from）に残り、取り消しで戻る
-        const done = await memory.place({ id: entry.id, tier, workspace: tier === 'workspace' ? place : tier === 'always' ? null : (entry.workspace ?? null),
+        const done = await memory.place({ id: entry.id, tier, workspace: tier === 'workspace' ? ownPlace : tier === 'always' ? null : (entry.workspace ?? null),
           reason: effectiveAnswer.reason || labels.use, migration, runId, expect: { tier: entry.tier ?? null, workspace: entry.workspace ?? null }, unlessHumanPlaced: Boolean(entry.tier) });
         if (done.placed) { out.tier = tier; out.unknown = labels.use === 'scene' && tier !== 'workspace'; }
       } catch (e) { if (!(e instanceof MemoryError)) throw e; log('review place rejected:', e.code ?? e.message); }
@@ -1818,7 +1829,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (!current || current.updatedAt !== sent.updatedAt || current.text !== sent.text) return out;   // 待つ間に人が直した・消した行の、古い本文からの置き換えは足さない
       try {
         await memory.write({ layer: entry.layer, text: effectiveAnswer.body, why: entry.why, sources, ...(entry.kind ? { kind: entry.kind } : {}), ...labels,
-          ...(tier === 'workspace' && place ? { workspace: place } : {}) }, author, ctx);
+          ...(tier === 'workspace' && ownPlace ? { workspace: ownPlace } : {}) }, author, { ...ctx, hostId: entry.hostId ?? null });
         out.replaced = true;
       } catch (e) { if (!(e instanceof MemoryError)) throw e; log('review replacement rejected:', e.code ?? e.message); }
     }
@@ -1896,7 +1907,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const backendId = backend || defaultBackendId(currentPrefs);
         const key = refusalKey(billingKey(billing), backendId);
         const groupPrefs = learnBots ? { ...currentPrefs, memoryLearnBackend: backend } : currentPrefs;
-        const batch = sortBatchOf(chunk.map((entry) => sortItemOf(entry, places.get(entry.id))));
+        const batch = sortBatchOf(chunk.map((entry) => sortItemOf(entry, places.get(entry.id), memory.foreignHostOf)));
         const entries = new Map(chunk.map((entry) => [entry.id, entry]));
         for (const item of batch) attempted.add(item.id);
         const owner = learnBots && !ask ? await bots.get({ botId: layer }).catch(() => null) : null;

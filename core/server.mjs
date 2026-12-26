@@ -12616,6 +12616,7 @@ function makeBotHost() {
     // 入力欄で選んだ作業場所を、いる会話へ効かせる（次のターンの予約と「子にも許可」。channels.setThreadPlace。フォルダーは dispatch が先に通している）
     reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd, keepPrefs: true }),
     setChildHosts: (sessionId, hosts) => changeChildHosts(sessionId, hosts, { via: 'ui' }),
+    memoryHostId: () => ownHostIdNow(),
     hostNameOf: (id) => (remoteAgentBridge?.hosts ?? []).find((h) => h.hostId === id)?.name || id,
   });
 }

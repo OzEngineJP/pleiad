@@ -9,7 +9,7 @@
 //   - 本文 <!-- {"id":"m_…","at":…,"up":…,"by":{…},"why":"…","src":[{…}],"k":"promise","w":3,"st":"open"} -->
 //   1 行 1 件。本文は人が読めて直せる。メタは行末の HTML コメントの JSON（読めない・無い行は「出どころ不明」の人の記憶として読む）。
 //   k（種類）・w（重み 1〜3）・st（状態）は任意（無い行は strength.mjs の既定）。tier（段 always/workspace/archive）・ws（作業場所。
-//   スラッシュ形・末尾なし・500 字まで）も任意で、無い行は未振り分け（公開の欄は tier / workspace）。知らないキーは捨てずに、書き直しでもそのまま残す
+//   スラッシュ形・末尾なし・500 字まで）も任意で、無い行は未振り分け（公開の欄は tier / workspace）。h（覚えたホストの hostId）も任意で、無い行はこのホストと同じに扱う（このホストの hostId は変わりうるので、印を付けた ID は DB の memory_state kind memory.ownHost に覚える）。知らないキーは捨てずに、書き直しでもそのまま残す
 //   （新しい版が足した欄を古い版が読んで書き直しても消さないため。版の印 v1 は変えない）。
 //   使い道のラベルも任意: use（rule/scene/fact/dated）・org（human/bot）・exp（期日 YYYY-MM-DD）・ref（置き場所。issue:/msg:/post:）・scn（場面）。
 //   段・種類には新しい値を足さず、渡し方（段）は use から決める（tierOfUse）。使った時刻は md ではなく DB の memory_state（kind memory.use）に持つ。
@@ -36,6 +36,7 @@ import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 export const MEMORY_TEXT_MAX = 300;
 /** 使った時刻の記録（memory_state の kind） */
 const USE_KIND = 'memory.use';
+const OWN_HOST_KIND = 'memory.ownHost';
 const USE_SINCE_KIND = 'memory.use-since';
 const USE_SINCE_ID = 'since';
 /** 使った時刻を書き直す最短の間隔（1 時間。検索のたびに DB を書かないため） */
@@ -50,6 +51,8 @@ export const WORKSPACE_MAX = 500;
 /** 作業場所の形か（スラッシュ形・末尾なし・500 字まで）。canonical は core/git-root.mjs の canonicalWorkspace が作る */
 export const isWorkspace = (value) => typeof value === 'string' && value.length >= 1 && value.length <= WORKSPACE_MAX
   && !value.includes('\\') && !value.includes('\0') && !/[\r\n]/.test(value) && (value.length === 1 || !value.endsWith('/') || /^[A-Za-z]:\/$/.test(value));
+/** 覚えたホストの印（markdown の h・公開の欄は hostId）。自分のホストの安定した ID と同じ形 */
+export const isHostMark = (value) => typeof value === 'string' && /^[a-z2-7]{26}$/.test(value);
 
 /** 層の id か（bot の id）。ファイル名になるので、それ以外は通さない */
 export const isLayer = (layer) => isId(layer, 'bot');
@@ -86,7 +89,7 @@ export const SCENE_MAX = 200;
 export const isScene = (value) => typeof value === 'string' && value.length >= 1 && value.length <= SCENE_MAX && !/[\r\n\0]/.test(value);
 
 /** メタの JSON のうち、この版が読むキー。ほかは extraMeta に入れて、書き直しで戻す */
-const META_KEYS = new Set(['id', 'at', 'up', 'by', 'ob', 'why', 'src', 'k', 'w', 'st', 'tier', 'ws', 'use', 'org', 'exp', 'ref', 'scn']);
+const META_KEYS = new Set(['id', 'at', 'up', 'by', 'ob', 'why', 'src', 'k', 'w', 'st', 'tier', 'ws', 'use', 'org', 'exp', 'ref', 'scn', 'h']);
 
 /** 種類・重み・状態・段・作業場所・使い道・話の軸・期日・置き場所・場面（どれも任意）。正しくない値は無いものとして読む */
 const tagsOf = (value) => ({
@@ -131,6 +134,7 @@ export function parseLayer(markdown, layer) {
       updatedAt: Number.isFinite(meta?.up) ? meta.up : Number.isFinite(meta?.at) ? meta.at : 0,
       by: isAuthor(meta?.by) ? meta.by : { kind: 'human' },
       ...(isAuthor(meta?.ob) ? { origBy: meta.ob } : {}),
+      ...(isHostMark(meta?.h) ? { hostId: meta.h } : {}),
       ...tagsOf({ kind: meta?.k, weight: meta?.w, status: meta?.st, tier: meta?.tier, workspace: meta?.ws,
         use: meta?.use, org: meta?.org, expires: meta?.exp, ref: meta?.ref, scene: meta?.scn }),
       ...(Object.keys(extra).length ? { extraMeta: extra } : {}),
@@ -146,7 +150,7 @@ export function renderLayer(layer, entries, title) {
     ...(e.extraMeta ?? {}),
     id: e.id, at: e.at, up: e.updatedAt, by: e.by, ...(e.origBy ? { ob: e.origBy } : {}), ...(e.why ? { why: e.why } : {}), src: e.sources ?? [],
     ...(e.kind ? { k: e.kind } : {}), ...(e.weight ? { w: e.weight } : {}), ...(e.status ? { st: e.status } : {}),
-    ...(e.tier ? { tier: e.tier } : {}), ...(e.workspace ? { ws: e.workspace } : {}),
+    ...(e.hostId ? { h: e.hostId } : {}), ...(e.tier ? { tier: e.tier } : {}), ...(e.workspace ? { ws: e.workspace } : {}),
     ...(e.use ? { use: e.use } : {}), ...(e.org ? { org: e.org } : {}), ...(e.expires ? { exp: e.expires } : {}),
     ...(e.ref ? { ref: e.ref } : {}), ...(e.scene ? { scn: e.scene } : {}),
   })} -->`);
@@ -196,6 +200,13 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
   const useMap = () => {
     if (!uses) { try { uses = new Map(Object.entries(openJournal().ofKind(USE_KIND)).filter(([, at]) => Number.isFinite(at))); } catch { uses = new Map(); } }
     return uses;
+  };
+
+  // このホストがこれまで印に使った hostId（kind memory.ownHost・id = hostId）。リモートの入切やアカウントの切り替えで hostId が変わっても、前の印を別のホストにしない
+  let ownHosts = null;
+  const ownHostSet = () => {
+    if (!ownHosts) { try { ownHosts = new Set(Object.keys(openJournal().ofKind(OWN_HOST_KIND))); } catch { return new Set(); } }
+    return ownHosts;
   };
 
   /** 変更・読み込みを 1 本に並べる */
@@ -350,7 +361,7 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     get: (id) => { for (const list of cache.values()) { const e = list.find((x) => x.id === id); if (e) return publicEntry(e); } return null; },
     layers: () => [...cache.keys()],
     rev: () => rev,
-    close() { handle?.release(); handle = null; journal = null; uses = null; ready = false; },
+    close() { handle?.release(); handle = null; journal = null; uses = null; ownHosts = null; ready = false; },
     // bot 削除では「忘れる」の取り消しも残さない。
     purgeLayer: (layer) => serial(async () => {
       if (!isLayer(layer)) throw new Error('invalid bot memory layer');
@@ -383,13 +394,13 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     hash: () => crypto.createHash('sha256').update(JSON.stringify([...cache.keys()].sort().map((l) => [l, cache.get(l).map((e) => [e.id, e.text, e.why ?? '', e.updatedAt, e.tier ?? '', e.workspace ?? ''])]))).digest('hex'),
 
     /** 追加。by は発言者、via は書いた会話。entry は id・at 以外が入った形 */
-    add: ({ layer, text, why, sources = [], by, via, unique = false, kind, weight, status, tier, workspace, use, org, expires, ref, scene, runId, reason }) => serial(async () => {
+    add: ({ layer, text, why, sources = [], by, via, unique = false, kind, weight, status, tier, workspace, use, org, expires, ref, scene, runId, reason, hostId }) => serial(async () => {
       await ensureReady(); await syncNow();
       // 同じ文を同時に 2 回書いても、直列化の中で見れば後の 1 つは弾ける（呼び出し側の事前の検査は直列化の外）
       if (unique && (cache.get(layer) ?? []).some((e) => fingerprintOf(e.text) === fingerprintOf(text))) return { duplicate: true };
       const at = now();
       const entry = { id: newId('memory', at), layer, text: oneLine(text), ...(why ? { why } : {}), sources, at, updatedAt: at, by,
-        ...tagsOf({ kind, weight, status, tier, workspace, use, org, expires, ref, scene }), hadMeta: true };
+        ...(isHostMark(hostId) ? { hostId } : {}), ...tagsOf({ kind, weight, status, tier, workspace, use, org, expires, ref, scene }), hadMeta: true };
       const previous = cache.get(layer) ?? [];
       const record = { op: 'add', layer, id: entry.id, text: entry.text, fp: fingerprintOf(entry.text), by, ...(via ? { via } : {}),
         ...(runId ? { runId, reason, after: keptEntry(entry) } : {}) };
@@ -542,6 +553,14 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
       }
       return null;
     }),
+
+    /** このホストが印に使う hostId を覚える */
+    noteOwnHost(id) {
+      if (!isHostMark(id) || ownHostSet().has(id)) return;
+      openJournal().save([[OWN_HOST_KIND, id, true]]);
+      ownHostSet().add(id);
+    },
+    isOwnHost: (id) => ownHostSet().has(id),
 
     /** 使った時刻（検索で返した・関係する記憶として渡した）を残す。ms。USE_WRITE_GAP 以内の重ねての記録は書かない。書いた id の配列を返す */
     markUsed(ids, at = now()) {

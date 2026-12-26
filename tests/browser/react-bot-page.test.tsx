@@ -248,6 +248,24 @@ test('a failed PC-wide organization shows its line and the retry button under th
   page.dispose();
 });
 
+test('only a memory learned on another host names that host on its origin line', async () => {
+  const { host } = fakeHost(bot());
+  const base = host.invoke;
+  const entry = (id: string, extra: Loose = {}) => ({ id, layer: 'b1', text: id, sources: [], at: 1, updatedAt: 1, by: { kind: 'bot', botId: 'b1' }, use: 'rule', ...extra });
+  host.invoke = vi.fn(async (op: string, args: Loose) => (op === 'memory.list'
+    ? [entry('here'), entry('there', { otherHost: { id: 'abcd', name: 'Windows PC' } })]
+    : base(op, args)));
+  const page = createBotPage(createRoot, host, {
+    body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelectorAll('.mem-origin')).toHaveLength(2));
+  const origins = Array.from(body.querySelectorAll('.mem-origin'), node => node.textContent);
+  const source = t('channels:memory.source.none');
+  expect(origins).toEqual([source, `${t('channels:memory.learnedOn', { name: 'Windows PC' })} · ${source}`]);
+  page.dispose();
+});
+
 // ほかのホストの口の身代わり。画面は本物の createHostMemoryPageOperations を通して、この口へ送る
 function studioLink({ waiting = false, state = 'ready', missing = [] as string[] } = {}) {
   const sent: Array<[string, Loose]> = [];

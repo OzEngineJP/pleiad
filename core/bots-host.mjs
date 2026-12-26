@@ -190,7 +190,8 @@ export function createBotHost(deps) {
   });
   host.onNextActionReply = (args) => nextActions.complete(args).catch((err) => console.error('  bot next action:', err?.name ?? 'Error'));
   // ---- memory（S3）
-  const memory = createMemoryService({ dataDir, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja' });
+  const memory = createMemoryService({ dataDir, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja',
+    hostId: deps.memoryHostId ?? null, hostNameOf: deps.hostNameOf ?? null });
   // ---- dispatch（S4）
   const dispatch = createDispatcher({ channels, bots, memory, brain, host, emit, now: routinesClock.now });
   host.refuseBotRemoval = async botId => {

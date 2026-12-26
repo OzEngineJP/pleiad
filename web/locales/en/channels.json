@@ -365,6 +365,8 @@
     "expiresLabel": "Due date",
     "forgetAt": "forgotten on {{date}}",
     "until": "until {{date}}",
+    "learnedOn": "Learned on {{name}}",
+    "otherHost": "another host ({{id}})",
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",

@@ -93,6 +93,34 @@ export function pickCore(entries, { layerTokens = CORE_LAYER_TOKENS, now = Date.
 const cleanWorkspace = (v) => String(v ?? '').replaceAll('\\', '/').replace(/\/+$/, '');
 /** 2 つの作業場所が同じか（\ と末尾の / はそろえて比べる）。どちらかが無ければ同じではない（作業場所の無い会話は「この作業場所で」を受けない） */
 export const sameWorkspace = (a, b) => Boolean(a) && Boolean(b) && cleanWorkspace(a) === cleanWorkspace(b);
+/** 別のホストで覚えた記憶なら、その hostId（このホストの分・印の無い分は null）。判定は service の foreignHostOf を渡す（渡さなければ、どれもこのホスト） */
+const noForeign = () => null;
+/** 作業場所付きの記憶が、このホストのその作業場所のものか */
+export const sameHostedWorkspace = (entry, workspace, foreignHostOf = noForeign) => sameWorkspace(entry?.workspace, workspace) && !foreignHostOf(entry);
+const HOST_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/]|~[\\/]|\\\\[\w?.]|(?<![\w./-])\/(?:Users|home|mnt|Volumes|var|opt|tmp|etc|usr|workspaces?|data)\//;
+/** そのホストだけの事実になりうる記憶（事実と置き場所・作業場所に付くもの・パスを含むもの）。ほか（好み・決まり）はホストをまたいで 1 つにまとめてよい */
+export const hostBound = (entry) => entry?.use === 'fact' || entry?.tier === 'workspace' || HOST_PATH.test(entry?.text ?? '');
+/** 分かっているホストの名前（分からなければ null） */
+export const hostNameFor = (hostNameOf, hostId) => { const name = hostNameOf?.(hostId); return name && name !== hostId ? name : null; };
+export const shortHostId = (hostId) => hostId.slice(0, 4);
+/** このホストと印の無いものを先に今までどおり並べ、別のホストの分は最初に出た順に、ホストの見出しの下へまとめる */
+function linesByHost(entries, lineOf, { locale, foreignHostOf = noForeign, hostNameOf = null }) {
+  const lines = [];
+  const others = new Map();
+  for (const entry of entries) {
+    const hostId = foreignHostOf(entry);
+    if (!hostId) lines.push(lineOf(entry));
+    else if (others.has(hostId)) others.get(hostId).push(lineOf(entry));
+    else others.set(hostId, [lineOf(entry)]);
+  }
+  for (const [hostId, rows] of others) {
+    const name = hostNameFor(hostNameOf, hostId);
+    const heading = name ? agentT(locale, 'memory.host.heading', { name }) : agentT(locale, 'memory.host.unknownHeading', { id: shortHostId(hostId) });
+    if (lines.length) lines.push('');
+    lines.push(heading, ...rows);
+  }
+  return lines;
+}
 
 /** 本文を tokens トークンに収まるまで切った行（収まっていればそのまま） */
 export function clipEntry(entry, tokens) {
@@ -134,7 +162,7 @@ export const tieredOrder = (a, b) => {
  * 「保存だけ」は返さない。「この作業場所で」は workspace が今の作業場所と同じものだけ。合わないものは入りきらなかった数に入れない。
  * 返りは pickCore と同じ形に、omittedByTier・inactiveWorkspace を足したもの。
  */
-export function pickTieredCore(entries, { workspace = null, locale = 'ja', now = Date.now(), usedAt = null,
+export function pickTieredCore(entries, { workspace = null, locale = 'ja', now = Date.now(), usedAt = null, foreignHostOf = noForeign,
   alwaysTokens = CORE_ALWAYS_TOKENS, workspaceTokens = CORE_WORKSPACE_TOKENS } = {}) {
   // 薄れた記憶（使った時刻を起点にしても FADED_BELOW 未満）は、始めには渡さない（検索でだけ出す。消すのは夜の整理）
   const faded = entries.filter((e) => e.kind !== 'promise' && isFaded(e, now, { recalledAt: usedAt?.get(e.id) ?? 0 }));
@@ -152,8 +180,8 @@ export function pickTieredCore(entries, { workspace = null, locale = 'ja', now =
     return { picked, omitted: list.length - picked.length };
   };
   const always = take(all.filter((e) => e.tier === 'always' && !e.workspace), alwaysTokens);
-  const matching = all.filter((e) => e.tier === 'workspace' && sameWorkspace(e.workspace, workspace));
-  const inactiveWorkspace = all.filter((e) => e.tier === 'workspace' && !sameWorkspace(e.workspace, workspace)).length;
+  const matching = all.filter((e) => e.tier === 'workspace' && sameHostedWorkspace(e, workspace, foreignHostOf));
+  const inactiveWorkspace = all.filter((e) => e.tier === 'workspace' && !sameHostedWorkspace(e, workspace, foreignHostOf)).length;
   const local = take(matching, workspaceTokens);
   const keep = new Set([...always.picked, ...local.picked].map((e) => e.id));
   const bot = entries.filter((e) => keep.has(e.id));
@@ -167,14 +195,14 @@ export function pickTieredCore(entries, { workspace = null, locale = 'ja', now =
  * workspace を渡せばその作業場所で見たとき、省けば作業場所ごとに見て入りきらなかった数の合計。保存だけ（archive）は数えない。
  * 返りは { omitted: { untiered, always, workspace }, total, inactiveWorkspace }（inactiveWorkspace は今の作業場所に合わず、渡さない件。作業場所を省くと 0）
  */
-export function coreFitCounts(entries, { workspace = null, now = Date.now(), usedAt = null } = {}) {
-  const base = pickTieredCore(entries, { workspace, now, usedAt });
+export function coreFitCounts(entries, { workspace = null, now = Date.now(), usedAt = null, foreignHostOf = noForeign } = {}) {
+  const base = pickTieredCore(entries, { workspace, now, usedAt, foreignHostOf });
   let local = base.omittedByTier.workspace;
   if (!workspace) {
     const places = new Map();
-    for (const e of entries) if (e.tier === 'workspace' && e.workspace) places.set(cleanWorkspace(e.workspace), e.workspace);
+    for (const e of entries) if (e.tier === 'workspace' && e.workspace && !foreignHostOf(e)) places.set(cleanWorkspace(e.workspace), e.workspace);
     local = 0;
-    for (const place of places.values()) local += pickTieredCore(entries, { workspace: place, now, usedAt }).omittedByTier.workspace;
+    for (const place of places.values()) local += pickTieredCore(entries, { workspace: place, now, usedAt, foreignHostOf }).omittedByTier.workspace;
   }
   const omitted = { untiered: base.omittedByTier.untiered, always: base.omittedByTier.always, workspace: local };
   return { omitted, total: omitted.untiered + omitted.always + omitted.workspace, inactiveWorkspace: workspace ? base.inactiveWorkspace : 0 };
@@ -189,9 +217,10 @@ const coreLine = (locale, e) => {
 };
 
 /** 核の写しの notes 1 件。記憶が 1 つも無いときは null（始まりに空の包みを足さない） */
-export function coreSnapshot({ core, locale }) {
+export function coreSnapshot({ core, locale, foreignHostOf = noForeign, hostNameOf = null }) {
   if (!core.bot.length) return null;
-  const lines = [agentT(locale, 'memory.core.intro'), '', agentT(locale, 'memory.core.bot'), ...core.bot.map((e) => coreLine(locale, e))];
+  const lines = [agentT(locale, 'memory.core.intro'), '', agentT(locale, 'memory.core.bot'),
+    ...linesByHost(core.bot, (e) => coreLine(locale, e), { locale, foreignHostOf, hostNameOf })];
   if (core.omitted) lines.push('', agentT(locale, 'memory.more', { n: core.omitted }));
   return memoryCoreEnvelope(lines.join('\n'));
 }
@@ -201,20 +230,22 @@ export function coreSnapshot({ core, locale }) {
  *   now … ms。delta … foldDelta の items
  *   budget … 実行の予算の 1 行（core/execution-budget.mjs。開始時刻を含む）。あれば、時刻の行の代わりに 1 行にまとめて入れる
  */
-export function turnContext({ now, delta = [], related = [], locale, budget = null }) {
+export function turnContext({ now, delta = [], related = [], locale, budget = null, foreignHostOf = noForeign, hostNameOf = null }) {
   const time = budget || agentT(locale, 'memory.turn.time', { time: formatNow(now, locale) });
+  const host = { locale, foreignHostOf, hostNameOf };
+  const changeLine = (d) => `- ${agentT(locale, `memory.turn.${d.kind}`, { text: d.text })}`;
   const build = (shown, withRelated = true) => {
     const lines = [time];
-    if (delta.length) lines.push('', agentT(locale, 'memory.turn.changes'), ...shown);
+    if (delta.length) lines.push('', agentT(locale, 'memory.turn.changes'), ...linesByHost(shown, changeLine, host));
     if (delta.length > shown.length) lines.push(`- ${agentT(locale, 'memory.more', { n: delta.length - shown.length })}`);
     // この発言に関係する記憶（差分の上限とは別の枠。RELATED_MAX 件・1 件 RESULT_TOKENS まで）
-    if (withRelated && related.length) lines.push('', agentT(locale, 'memory.turn.related'), ...related.slice(0, RELATED_MAX).map((e) => `- ${e.text}`));
+    if (withRelated && related.length) lines.push('', agentT(locale, 'memory.turn.related'),
+      ...linesByHost(related.slice(0, RELATED_MAX), (e) => `- ${e.text}`, host));
     return turnContextEnvelope(lines.join('\n'));
   };
   const shown = [];
   for (const d of delta.slice(-DELTA_MAX).reverse()) {
-    const line = `- ${agentT(locale, `memory.turn.${d.kind}`, { text: d.text })}`;
-    if (estimateTokens(build([line, ...shown], false)) <= 300) shown.unshift(line);
+    if (estimateTokens(build([d, ...shown], false)) <= 300) shown.unshift(d);
   }
   return build(shown);
 }

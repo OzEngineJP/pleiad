@@ -14,6 +14,7 @@ import { estimateTokens } from '../../web/token-estimate.mjs';
 import { localDay } from '../local-day.mjs';
 import { agentT } from '../i18n.mjs';
 import { MEMORY_USES, MEMORY_ORGS, isExpires, isScene, oneLine } from './store.mjs';
+import { shortHostId } from './tail.mjs';
 
 export const SORT_TAG = 'pleiad-memory-review';
 /** 1 回の呼び出しに送る記憶の件数と、その合計の見積もり（トークン）の上限 */
@@ -34,8 +35,9 @@ const dayOf = localDay;
 export const workspaceNameOf = (workspace) => (typeof workspace === 'string' && workspace ? chars(path.posix.basename(workspace.replace(/\/+$/, '')) || workspace, NAME_MAX) : null);
 
 /** 送る 1 件。human は人が書いた行（AI は本文を書き換えられない） */
-export const sortItemOf = (entry, workspace = null) => ({
+export const sortItemOf = (entry, workspace = null, foreignHostOf = () => null) => ({
   id: entry.id, body: entry.text,
+  ...(foreignHostOf(entry) ? { host: shortHostId(foreignHostOf(entry)) } : {}),
   ...(entry.why ? { why: chars(entry.why, WHY_CHARS) } : {}),
   ...(entry.kind ? { kind: entry.kind } : {}),
   ...(workspace ? { workspace: workspaceNameOf(workspace) } : {}),
@@ -70,7 +72,9 @@ export const SORT_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
-export const sortPrompt = (batch, today = dayOf(Date.now())) => `<${SORT_TAG}>\n${agentT('en', 'prompts.memoryReview', { today, bodyMax: SORT_BODY_MAX, reasonMax: SORT_REASON_MAX })}\nMemories: ${JSON.stringify(batch)}\n</${SORT_TAG}>`;
+/** 別のホストの記憶が混ざる束にだけ足す指示（夜の整理・要約と同じ文） */
+export const otherHostNote = (items) => (items.some((item) => item.host) ? `${agentT('en', 'prompts.learn.otherHost')}\n` : '');
+export const sortPrompt = (batch, today = dayOf(Date.now())) => `<${SORT_TAG}>\n${agentT('en', 'prompts.memoryReview', { today, bodyMax: SORT_BODY_MAX, reasonMax: SORT_REASON_MAX })}\n${otherHostNote(batch)}Memories: ${JSON.stringify(batch)}\n</${SORT_TAG}>`;
 
 /**
  * AI の返りを読む。構造が壊れていたら例外（呼び出し側が 1 回取り直す）。1 件ずつの不正（知らない id・重複・use の綴り違い）は、その記憶を答え無しにして飛ばす。

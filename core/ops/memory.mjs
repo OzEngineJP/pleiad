@@ -35,6 +35,8 @@ const entryOut = z.object({
   sources: z.array(z.unknown()), at: z.number(), updatedAt: z.number(), by: z.unknown(), origBy: z.unknown().optional(),
   kind: z.enum(MEMORY_KINDS).optional(), weight: z.number().int().optional(), status: z.enum([...MEMORY_STATUSES, 'expired']).optional(),
   tier: z.enum(MEMORY_TIERS).optional(), workspace: z.string().optional(),
+  // 別のホストで覚えた記憶にだけ付く（name は分からなければ null・id は hostId の頭 4 字）
+  otherHost: z.object({ id: z.string(), name: z.string().nullable() }).optional(),
   // 使い道（use）・話の軸（org）・期日（expires）・置き場所（ref）・場面（scene）。どれも任意（無い記憶は今の段だけで扱う）
   use: z.enum(MEMORY_USES).optional(), org: z.enum(MEMORY_ORGS).optional(), expires: z.string().optional(), ref: z.string().optional(), scene: z.string().optional(),
   strength: z.number().optional(), faded: z.boolean().optional(),
@@ -96,6 +98,8 @@ const asOpError = (ctx, err) => {
   return new OpError(err.code, err.reason === 'promiseTodoAdded' ? `${message} (${err.detail})` : message);
 };
 const guarded = async (ctx, fn) => { try { return await fn(); } catch (err) { throw asOpError(ctx, err); } };
+/** 返す記憶から覚えたホストの生の ID を外す（別のホストの記憶は otherHost で分かる） */
+const shown = ({ hostId: _hostId, ...entry }) => entry;
 
 /** 呼び出した主体: { author, botId }。author が無い（書けない）主体は NEEDS_UI。read は author なしで通す */
 async function whoIs(ctx, { write = true } = {}) {
@@ -207,7 +211,7 @@ export const memoryOps = [
       const who = await whoIs(ctx, { write: false });
       const name = layerOf(ctx, who, layer);
       const entries = await ctx.memory.list({ layer: name });
-      if (who.author?.kind !== 'human') return entries.filter(entry => entry.tier !== 'archive' && entry.kind !== 'promise');
+      if (who.author?.kind !== 'human') return entries.filter(entry => entry.tier !== 'archive' && entry.kind !== 'promise').map(shown);
       // 画面の一覧は本物の記憶だけ。やりかけ・完了・期限を過ぎた気がかりと時刻の予約は ToDo の側で見せる（2026-12-03 承認）
       const titles = new Map();
       async function withTitle(source) {
@@ -227,7 +231,7 @@ export const memoryOps = [
         return title ? { ...source, threadId, threadTitle: title } : source;
       }
       return Promise.all(entries.map(async (entry) => ({
-        ...entry, sources: await Promise.all(entry.sources.map(withTitle)),
+        ...shown(entry), sources: await Promise.all(entry.sources.map(withTitle)),
       })));
     },
   }),
@@ -251,7 +255,7 @@ export const memoryOps = [
       const scope = await scopeOf(ctx, who, layer);
       // 層の絞り込みが空（見える bot が居ない）のとき、記憶の側は「絞らない」と読むので、検索せず空で返す
       if (scope.layers && !scope.layers.length) return [];
-      return guarded(ctx, () => ctx.memory.search({ query, limit: limit ?? 5, workspace, sessionCwd, ...scope }));
+      return guarded(ctx, async () => (await ctx.memory.search({ query, limit: limit ?? 5, workspace, sessionCwd, ...scope })).map(shown));
     },
   }),
 
@@ -300,8 +304,8 @@ export const memoryOps = [
       const call = await callCtx(ctx, who);
       return guarded(ctx, async () => {
         try {
-          return await ctx.memory.write({ layer, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
-            tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call);
+          return shown(await ctx.memory.write({ layer, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
+            tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call));
         } catch (err) {
           return redirectPromise(ctx, who, err, { text: args.text, sources });
         }
@@ -348,8 +352,8 @@ export const memoryOps = [
       await visibleEntry(ctx, who, args.id);
       const sources = await scopedSources(ctx, args.sources);
       const call = await callCtx(ctx, who);
-      return guarded(ctx, () => ctx.memory.edit({ id: args.id, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
-        tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call));
+      return guarded(ctx, async () => shown(await ctx.memory.edit({ id: args.id, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
+        tier: args.tier, workspace: args.workspace, use: args.use, org: args.org, expires: args.expires, ref: args.ref, scene: args.scene }, who.author, call)));
     },
   }),
 
@@ -368,7 +372,7 @@ export const memoryOps = [
     handler: async (ctx, { id }) => {
       const who = await whoIs(ctx);
       await visibleEntry(ctx, who, id);
-      return guarded(ctx, async () => ctx.memory.forget({ id }, who.author, await callCtx(ctx, who)));
+      return guarded(ctx, async () => shown(await ctx.memory.forget({ id }, who.author, await callCtx(ctx, who))));
     },
   }),
 
@@ -452,7 +456,7 @@ export const memoryOps = [
       if (gone && ((who.botId && gone.layer !== who.botId) || !(await layerInWorkspace(ctx, gone.layer)))) {
         throw new OpError('MEMORY_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MEMORY_NOT_FOUND', { id }));
       }
-      return guarded(ctx, async () => ctx.memory.unforget({ id }, who.author, await callCtx(ctx, who)));
+      return guarded(ctx, async () => shown(await ctx.memory.unforget({ id }, who.author, await callCtx(ctx, who))));
     },
   }),
 ];
