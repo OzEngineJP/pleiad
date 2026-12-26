@@ -118,7 +118,7 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   link();
   const pageKey = hold => (hold.startsWith('pc') ? `${id}/${hold}` : hold);
   const data = createDataPlace({
-    dataDir: dir, hostId: id, places: seen, openStore, now: () => T0,
+    dataDir: dir, hostId: () => id, places: seen, openStore, now: () => T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
     countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }),
     plus: () => state.account, server: () => state.server, teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,

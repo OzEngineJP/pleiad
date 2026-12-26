@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createPlusConfig, parseAuthConfig } from '../../core/plus/config.mjs';
-import { createPlusSession, PlusError } from '../../core/plus/session.mjs';
+import { createPlusSession, PlusError, savedUid } from '../../core/plus/session.mjs';
 import { createPlusProfile } from '../../core/plus/profile.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
@@ -235,7 +235,17 @@ export default async function (t) {
     plus.state.refreshError = 'TOKEN_EXPIRED';
     const err = await session.getIdToken({ force: true }).then(() => null, e => e);
     const st = await session.status();
-    t.ok('TOKEN_EXPIRED → 未ログイン', err?.code === 'unauthenticated' && st.signedIn === false && (await secrets.get('plus:session')) === undefined);
+    t.ok('TOKEN_EXPIRED → 期限切れ。誰のログインだったかは覚えている', err?.code === 'unauthenticated' && st.signedIn === false && st.error?.code === 'relogin' && (await secrets.get('plus:session')) === undefined
+      && session.owner()?.expired === true && await savedUid(secrets) === session.owner().uid);
+    await session.logout();
+    t.ok('ログアウトすると、期限切れの人も忘れる', session.owner() === null && (await session.status()).error === null && await savedUid(secrets) === null);
+    await plus.close();
+  }
+  {
+    const { plus, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'USER_NOT_FOUND';
+    await session.getIdToken({ force: true }).catch(() => {});
+    t.ok('もう無いアカウントは、期限切れではなくログアウトになる', session.owner() === null && (await session.status()).error === null && await savedUid(secrets) === null);
     await plus.close();
   }
 

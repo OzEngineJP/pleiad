@@ -18,7 +18,8 @@ const notice = z.enum(['split', 'left']);
 
 /** web/ui/data-location/model.ts の DataLocationState のうち、このホストが知っている欄 */
 export const placeState = z.object({
-  current: stored.extend({ link: z.enum(['ok', 'checking', 'down']), activeBots: count, cloudSessions: count, otherHostSessions: count }),
+  /** id は保存先の名前（plus:<uid>・server:<中継の URL>・pc…）。まだ選んでいない（ログインの画面）なら null */
+  current: stored.extend({ id: z.string().nullable(), link: z.enum(['ok', 'checking', 'down']), activeBots: count, cloudSessions: count, otherHostSessions: count }),
   left: z.array(stored.extend({ id: z.string(), online: z.boolean(), stoppedBots: count })),
   split: target.nullable(),
   ask: target.nullable(),

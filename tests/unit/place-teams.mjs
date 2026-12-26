@@ -94,7 +94,7 @@ async function openHost({ dir, id = 'h', org, uid = 'a', shared = true, noticed 
   link();
   const pages = { count: async () => 0 };
   const data = createDataPlace({
-    dataDir: dir, hostId: id, openStore: file => openItemStore({ file }), now: () => T0,
+    dataDir: dir, hostId: () => id, openStore: file => openItemStore({ file }), now: () => T0,
     places: { ...places, placeOf: hold => guard(hold, hold === PC ? main : places.placeOf(hold)), switchTo: (...args) => step('switch', () => places.switchTo(...args)) },
     pagesOf: () => pages, countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }), dropPages: async () => {},
     plus: () => state.uid && { uid: state.uid, plan: 'none' }, server: () => null, hostName: host => host,
