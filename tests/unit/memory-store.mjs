@@ -7,6 +7,7 @@ import { createMemoryStore, fingerprintOf, oneLine, tierOfUse, MEMORY_TIERS } fr
 import { memoryPlaces } from '../lib/memory-places.mjs';
 import { memoryStore } from '../lib/places.mjs';
 import { until } from '../lib/computer-harness.mjs';
+import { openPlaces, PC } from '../../core/place/index.mjs';
 
 export const name = 'memory-store';
 export const title = '記憶の読み書き: 正本の写し・墓石・履歴・ラベル・使った時刻・2 台のホスト・切れている間';
@@ -158,6 +159,29 @@ export default async function (t) {
     t.ok('数え始めた時刻は初めて聞かれたときの 1 回だけ残る', store.usedSince(5_000) === 5_000 && store.usedSince(9_000) === 5_000);
     await store.forget({ id, by: { kind: 'system' }, tombstone: false });
     t.ok('消した記憶の使った時刻は残さない', !store.usedAt().has(id) && !usedInPlace());
+
+    // 正本へ届かなかった分は、写しから再送する。
+    const dataDir = path.join(root, 'offline');
+    await fs.mkdir(dataDir);
+    const disk = await openPlaces({ dataDir, onError: () => {} });
+    const mirror = disk.of(null);
+    await mirror.write(m => [m.change('bot', BOT, places.of(null).get('bot', BOT).data)]);
+    const offline = createMemoryStore({ dataDir, places: disk, now });
+    let pending;
+    try {
+      await mirror.connect({ ...disk.placeOf(PC), write: async () => { throw new Error('切断'); } });
+      pending = (await offline.add({ layer: BOT, text: '切断中の記憶', by: HUMAN })).entry;
+      t.ok('切断中は手元で読め、履歴は未送信', offline.get(pending.id)?.text === pending.text
+        && !mirror.online && !offline.recordsSince(0, BOT).length);
+    } finally { offline.close(); disk.close(); }
+    const again = await openPlaces({ dataDir, onError: () => {} });
+    const reader = createMemoryStore({ dataDir, places: again, now });
+    try {
+      await again.of(null).connect(again.placeOf(PC));
+      const logs = reader.recordsSince(0, BOT);
+      t.ok('再起動してつなぎ直しても記憶と追加履歴は 1 件ずつ', reader.entries(BOT).length === 1
+        && logs.length === 1 && logs[0].id === pending.id && logs[0].text === pending.text && reader.get(pending.id)?.text === pending.text);
+    } finally { reader.close(); again.close(); }
 
     // ---- 純関数
     t.ok('oneLine は連続の空白と改行を畳む', oneLine('  a \n\n b\t c ') === 'a b c');

@@ -83,6 +83,15 @@ export default async function (t) {
     t.ok('bot と一緒の 1 回で書け、全部が入る', revs.length === all.length && ['memory', 'memory_log', 'memory_use'].every((kind) => places.all(kind).length === moved.writes.filter((w) => w.kind === kind).length));
     t.ok('置き場の番号も、履歴の古い順に付く', same(places.all('memory_log').sort((a, b) => a.rev - b.rev).map((r) => r.data.oldRev), moved.log.map((r) => r.oldRev)));
 
+    const originalTexts = ['全角　空白と  半角', 'か\u3099 と が ☕️ 👩‍💻', '引用 <!-- 本文 --> と "記号" & `コード`'];
+    const exact = await old({ bots: [{ id: OWL }], layers: { [OWL]: originalTexts.map((text, i) => row('m_exact00' + i, text)) } });
+    const target = await testPlaces();
+    const batch = [...await readOldBots(exact, { hostId: MINE }), ...await readOld(exact, { hostId: MINE })];
+    await target.of(null).write(() => batch);
+    t.ok('移行後の本文と追加履歴は空白・結合文字・記号まで元の文と一致する', originalTexts.every((text, i) =>
+      target.of(null).get('memory', 'm_exact00' + i)?.data.text === text
+      && target.all('memory_log').find(({ data }) => data.id === 'm_exact00' + i)?.data.text === text));
+
     // ---- ワークスペースごと
     const mixed = await old({ bots: [{ id: OWL }, { id: TEAM, workspaceId: 'tenant-a' }], layers: { [OWL]: [row('m_own0001', '個人')], [TEAM]: [row('m_team001', '組織')] } });
     t.ok('ワークスペースごとに、その bot の分だけを返す', Object.keys((await read(mixed)).memory).join() === 'm_own0001' && Object.keys((await read(mixed, { workspaceId: 'tenant-a' })).memory).join() === 'm_team001');

@@ -3,6 +3,18 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { openData } from '../../core/data-schema.mjs';
 import { memoryStateTable } from '../../core/db.mjs';
+import { readOld } from '../../core/place/kinds/memory.mjs';
+import { memoryPlaces } from './memory-places.mjs';
+
+export async function migrateMarkdown(dataDir, id, markdown) {
+  await writeOldMemory(dataDir, { bots: [{ id }] });
+  await fs.writeFile(path.join(dataDir, 'memory', 'bots', id + '.md'), markdown);
+  const writes = await readOld(dataDir, { hostId: 'a'.repeat(26) });
+  const places = await memoryPlaces([id]);
+  await places.of(null).write(() => writes);
+  const rows = writes.filter((w) => w.kind === 'memory');
+  return { places, parsed: rows.map((w) => w.data), again: rows.map((w) => places.of(null).get('memory', w.id).data) };
+}
 
 /** 前の版の markdown の 1 行（本文の後ろに、メタの JSON を HTML のコメントで付ける） */
 export const oldLine = ({ id, text, at, updatedAt, by, origBy, why, sources = [], kind, weight, status, hostId, tier, workspace, use, org, expires, ref, scene, extraMeta = {} }) => {
