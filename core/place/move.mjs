@@ -627,8 +627,8 @@ export function createDataPlace({ dataDir, hostId, places, openStore, pagesOf, c
       const ask = at && askOf(one, at, (await lookHere(at)).contents);
       if (!ask) return undefined;
       const dest = ask === 'plus' ? plusHold() : serverHold();
-      // 行き先にもうデータがあれば、［あとで］でも行き先が開く。まとめる時の［あとで］は、この PC のまま
-      const opens = !merge && !splitOf(one) && await isLive(dest);
+      // この PC から追加する［あとで］だけ行き先を開く。自分のサーバーと「まとめる」は元のまま。
+      const opens = isPc(at) && !merge && !splitOf(one) && await isLive(dest);
       return change((state) => {
         const next = me(state);
         if (merge && ask === 'server') next.split = ask;

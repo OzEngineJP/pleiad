@@ -471,6 +471,17 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
 // ── 自分のサーバー ──────────────────────────────────────────────────
 
 async function checkServer(t, { filled, world }) {
+  {
+    const cloud = world(), local = await filled({ world: cloud, account: null, first: {}, server: { id: 's', name: 'home' } });
+    await local.data.refresh();
+    await local.move({ kind: 'move', from: 'current', to: 'server' });
+    await local.data.closeMove();
+    await put(cloud.store('plus:a'), dataset('other'));
+    const question = await local.login('a');
+    const kept = await local.data.decline();
+    t.ok('自分のサーバーのまま使うと答えれば、追加先の Plus に替わらない',
+      question.ask === 'plus' && question.left.some(row => row.kind === 'plus') && kept.current.id === 'server:s' && kept.ask === null);
+  }
   const old = await filled({ account: null, first: { split: 'check' }, server: { id: 's', name: 'home' } });
   await old.data.refresh();
   const before = await old.data.status();
