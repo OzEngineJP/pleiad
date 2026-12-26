@@ -266,6 +266,42 @@ export default async function (t) {
     await until(() => agent.link.state === 'host-offline', 15_000, 'host-offline（3 回目）');
     const absent = await timed(delegate);
     t.ok('ホストが居ない（host-offline）ときの委譲は、待たずに HOST_OFFLINE で失敗する', !absent.ok && absent.error === 'HOST_OFFLINE' && absent.ms < 1000, JSON.stringify(absent));
+
+    // ---- 起動し直した橋: hosts.json の読み直しが接続より遅くても、ready とホストの便りを取りこぼさない
+    await within(enable(), 10_000, 'ホストの有効化（4 回目）');
+    service.close();
+    await dev.closeAll();
+    const readHosts = dev.store.hosts.bind(dev.store);
+    // 線がある間の読みは、その線が ready になるまで返さない（遅い読みの順番を時間に頼らず作る）
+    dev.store.hosts = async () => {
+      const line = dev.agent(hostId);
+      if (line) await until(() => line.status.state === 'ready', 15_000, '読み直しの前に線が ready');
+      return readHosts();
+    };
+    const posted = [];
+    const late = createRemoteAgentService({ getDevice: async () => dev, post: m => posted.push(m) });
+    closers.push({ close: () => late.close() });
+    const readies = () => posted.filter(m => m.type === 'remote-agent-ready').length;
+    const synced = () => posted.filter(m => m.type === 'remote-agent-event' && m.event.t === 'synced').length;
+    await late.refresh();
+    await late.refresh();
+    t.ok('一覧の読み直しが接続より遅くても、ready がサーバーへ 1 回だけ届く', readies() === 1, JSON.stringify(posted.map(m => m.type)));
+    await late.handle({ type: 'remote-agent', id: 'late-sync', action: 'sync', hostId, taskIds: [] });
+    await until(() => synced() > 0, 8000, 'synced の便り');
+    await sleep(200);
+    t.ok('ホストの便りは二重に届かない', synced() === 1, String(synced()));
+
+    // ホストを外すと線は残らず、同じ橋で後からペアリングし直す線にも聞き手は 1 つ
+    const saved = await dev.store.credentials(hostId);
+    const savedKey = await dev.store.keyFor(hostId);
+    await dev.remove(hostId);
+    await late.refresh();
+    const removed = dev.agent(hostId) === null && readies() === 1;
+    await dev.store.saveHost({ ...saved, keyPair: savedKey });
+    await late.refresh();
+    await until(() => readies() > 1, 8000, '入れ直した後の ready').catch(() => {});
+    await sleep(200);
+    t.ok('外したホストの線は残らず、入れ直した線の ready も 1 回', removed && readies() === 2, JSON.stringify({ removed, readies: readies() }));
   } finally {
     for (const c of closers.reverse()) { try { await c.close(); } catch {} }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
