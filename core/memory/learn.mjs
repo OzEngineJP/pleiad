@@ -397,7 +397,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       memoryLearnAt: [...live, ...rows].map((bot) => bot.memory.at).sort()[0] ?? DEFAULT_LEARN_AT,
       memoryLearnBackend: '',
       memoryLearnFrom: sinces.length ? Math.max(...sinces) : 0, memoryLearnFloor: sinces.length ? Math.min(...sinces) : 0,
-      learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, workspaceId: storedWorkspace(bot.workspaceId),
+      learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, onMainHost: bot.onMainHost, workspaceId: storedWorkspace(bot.workspaceId),
         ...(bot.workspaceUnavailable === true ? { workspaceUnavailable: true } : {}) }])) };
   }
   async function readPrefs() {
@@ -730,13 +730,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (full()) break;
     }
     if (!full()) {
-      let channelIndex = channelList;
-      if (!channelIndex) {
-        if (channels.dir) {
-          try { channelIndex = JSON.parse(await fs.readFile(path.join(channels.dir, 'index.json'), 'utf8')).channels; }
-          catch (e) { if (e.code !== 'ENOENT') throw e; channelIndex = []; }
-        } else channelIndex = await channels.list();
-      }
+      const channelIndex = channelList ?? await channels.list({ metadataOnly: true });
       for (const channel of channelIndex) {
         if (channel.kind === 'direct') continue;
         if (channelScope && !channelScope.has(channel.id)) continue;
@@ -1302,14 +1296,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           let cachedChannels = null;
           const getAllSessions = async () => (allSessions ??= await sessionRows());
           const getSessions = async () => (scope && !scope.sessionIds?.length ? [] : getAllSessions());
-          const getChannels = async () => {
-            if (cachedChannels) return cachedChannels;
-            if (channels.dir) {
-              try { cachedChannels = JSON.parse(await fs.readFile(path.join(channels.dir, 'index.json'), 'utf8')).channels; }
-              catch (e) { if (e.code !== 'ENOENT') throw e; cachedChannels = []; }
-            } else cachedChannels = await channels.list();
-            return cachedChannels;
-          };
+          const getChannels = async () => (cachedChannels ??= await channels.list({ metadataOnly: true }));
           const waits = state.status.groupLimits ??= {};
           for (const key of Object.keys(waits)) if (!resolved.groups.has(key)) delete waits[key];
           const active = [...resolved.groups.values()].map(g => ({
@@ -1742,7 +1729,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
 
   const isHumanEntry = (entry) => entry.by?.kind === 'human' || entry.origBy?.kind === 'human';
   /** 見直す記憶: 使い道のラベルがまだ無く、約束でなく、保存だけ（archive。AI へ渡さないと決めたもの）でなく、夜の整理が ON の bot の層のもの（learnBots が無い＝試験が渡した設定のときは bot では絞らない） */
-  const reviewable = (entry, learnBots) => isLayer(entry.layer) && !entry.use && entry.kind !== 'promise' && entry.tier !== 'archive' && (!learnBots || learnBots.has(entry.layer));
+  // 見直しと掃除は、bot ごとに 1 台（メインのホスト）だけがする。会話から覚える所は、各ホストが自分の会話だけ
+  const reviewsHere = (learnBots, layer) => learnBots.has(layer) && learnBots.get(layer).onMainHost !== false;
+  const reviewable = (entry, learnBots) => isLayer(entry.layer) && !entry.use && entry.kind !== 'promise' && entry.tier !== 'archive' && (!learnBots || reviewsHere(learnBots, entry.layer));
   /** その bot（記憶の層）の夜の整理が、今も ON か。世代（gen）は動いている bot の since の最大値なので、別の bot を ON のまま 1 つの bot だけ OFF にしても世代は変わらない。
    *  消す・書き直す直前にこれを読み直す（learnBots が無い＝試験が渡した設定のときは bot では絞らない） */
   const layerStillOn = async (layer) => { const { learnBots } = await readPrefs(); return !learnBots || learnBots.has(layer); };
@@ -1973,7 +1962,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    */
   async function sweepForgettable(gen, prefs) {
     try {
-      const layers = prefs.learnBots ? [...prefs.learnBots.keys()] : [...new Set((await memory.list()).map((e) => e.layer))].filter(isLayer);
+      const layers = prefs.learnBots ? [...prefs.learnBots.keys()].filter((layer) => reviewsHere(prefs.learnBots, layer)) : [...new Set((await memory.list()).map((e) => e.layer))].filter(isLayer);
       const { forget } = await memory.forgettable({ layers });
       let forgotten = 0;
       for (const reason of ['expired', 'unused']) {

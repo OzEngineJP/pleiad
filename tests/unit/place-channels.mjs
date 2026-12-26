@@ -1,0 +1,139 @@
+// チャンネルの定義の正本: 前の形から移す（core/place/kinds/channel.mjs の readOld・adoptHome）と、2 つのホストで同じ定義を見ること。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createChannelService } from '../../core/channels/service.mjs';
+import { adoptHome, readOld } from '../../core/place/kinds/channel.mjs';
+import { parseWrite } from '../../relay/items/contract.mjs';
+import { memoryPlaces, memoryStore, putChannel } from '../lib/places.mjs';
+
+export const name = 'place-channels';
+export const title = 'チャンネルの定義の正本: 前の形から移す・2 つのホストで改名と削除が伝わる・一時チャットは 1 つ';
+
+const HUMAN = { kind: 'human' };
+const TEAM = 'w_team';
+const until = async (check) => {
+  for (let i = 0; i < 200; i++) { if (await check()) return true; await new Promise((r) => setTimeout(r, 10)); }
+  return false;
+};
+const exists = (file) => fs.stat(file).then(() => true, () => false);
+
+export default async function (t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'place-channels-'));
+  const open = [];
+  try {
+    // ================================================================ readOld
+    const old = path.join(tmp, 'old');
+    await fs.mkdir(path.join(old, 'channels'), { recursive: true });
+    const base = { purpose: '', members: [], memo: '', createdAt: 100, lastPostAt: 900 };
+    const channels = [
+      { ...base, id: 'c_room', kind: 'channel', name: 'room', cwd: '/work', budget: 3, notify: false, later: 'x' },
+      { ...base, id: 'c_home', kind: 'channel', name: 'home', home: true },
+      { ...base, id: 'c_dm', kind: 'dm', name: 'Owl', botId: 'b_owl', members: ['b_owl'] },
+      { ...base, id: 'c_team', kind: 'channel', name: 'team', workspaceId: TEAM, createdBy: 'u_member', people: [{ uid: 'u_member', addedBy: null, addedAt: 120 }] },
+      { ...base, id: 'c_teamdm', kind: 'dm', name: 'Fox', botId: 'b_fox', members: ['b_fox'], createdBy: 'u_member' },
+      { ...base, id: 'c_direct', kind: 'direct', name: 'DM', workspaceId: TEAM, people: [{ uid: 'u_member', addedBy: null, addedAt: 1 }, { uid: 'u_other', addedBy: null, addedAt: 1 }] },
+    ];
+    const set = [{ id: 's1', name: 'レビュー' }];
+    await fs.writeFile(path.join(old, 'channels', 'index.json'), JSON.stringify({ version: 1, channels, reads: { c_room: { readAt: 800, mentionAt: 0 } } }));
+    await fs.writeFile(path.join(old, 'channels', 'thread-statuses.json'), JSON.stringify({ version: 1, threadStatusVersion: 1, threadStatuses: { c_room: set } }));
+    await fs.writeFile(path.join(old, 'bots.json'), JSON.stringify({ bots: [{ id: 'b_owl' }, { id: 'b_fox', workspaceId: TEAM }] }));
+    const mine = await readOld(old, {});
+    const team = await readOld(old, { workspaceId: TEAM, ownerUid: 'u_owner' });
+    const dataOf = (writes, id) => writes.find((w) => w.id === id)?.data;
+    t.ok('readOld: ワークスペースごとに分かれる。DM は、欄が無ければ bot の持ち主に従う',
+      mine.map((w) => w.id).join() === 'c_room,c_home,c_dm' && team.map((w) => w.id).join() === 'c_team,c_teamdm,c_direct', JSON.stringify([mine, team]));
+    const room = dataOf(mine, 'c_room');
+    t.ok('readOld: 作業フォルダー・時刻・使っていない欄を落とし、状態の組と知らない欄を持っていく',
+      !['cwd', 'budget', 'lastPostAt', 'workspaceId', 'id'].some((key) => key in room) && room.later === 'x' && room.notify === false && JSON.stringify(room.statuses) === JSON.stringify(set)
+      && dataOf(mine, 'c_home').statuses === null && dataOf(mine, 'c_home').home === true);
+    const uids = (id) => dataOf(team, id).people.map((p) => p.uid).join();
+    t.ok('readOld: 組織の分は、オーナーも含めて見える人を全員書く。人どうしの DM は 2 人だけ',
+      uids('c_team') === 'u_owner,u_member' && uids('c_teamdm') === 'u_owner,u_member' && uids('c_direct') === 'u_member,u_other');
+    let refused = null;
+    try { parseWrite({ items: mine }, { workspaceId: null, ownerUid: 'u_owner' }); parseWrite({ items: team }, { workspaceId: TEAM, ownerUid: 'u_owner' }); } catch (e) { refused = e; }
+    t.ok('readOld の返りは、置き場がそのまま受け取れる', refused === null, String(refused?.message));
+    t.ok('readOld: 組織の分は、オーナーが分からなければ投げる', await readOld(old, { workspaceId: TEAM }).then(() => false, () => true));
+    t.ok('readOld: チャンネルの無い置き場は空', (await readOld(path.join(tmp, 'none'), {})).length === 0);
+
+    // ================================================================ 2 つのホスト
+    const store = memoryStore();
+    const host = async (label, places = memoryPlaces(store)) => {
+      const events = [];
+      const dir = path.join(tmp, label);
+      const service = createChannelService({ dir: path.join(dir, 'channels'), places, emit: (e) => events.push(e), listBots: async () => [] });
+      open.push(service);
+      await service.start();
+      return { service, events, dir, places };
+    };
+    const a = await host('a'), b = await host('b');
+    const made = await a.service.create({ name: 'dev' }, HUMAN);
+    const nameOnB = async () => (await b.service.list()).find((c) => c.id === made.id)?.name;
+    t.ok('片方で作ったチャンネルが、もう片方の一覧に出る', await until(async () => await nameOnB() === 'dev'));
+    b.events.length = 0;
+    await a.service.update({ channelId: made.id, name: 'renamed' }, HUMAN);
+    t.ok('片方の改名が、もう片方の channels.list に出る', await until(async () => await nameOnB() === 'renamed'));
+    t.ok('もう片方の画面へも知らせる', await until(() => b.events.some((e) => e.type === 'channelsChanged' && e.channel?.name === 'renamed')));
+    await b.service.organizeThreads({ channelId: made.id, action: 'createStatus', name: 'レビュー' });
+    t.ok('状態の組も同じ物を見る', await until(async () => (await a.service.get({ channelId: made.id })).threadStatuses[0]?.name === 'レビュー'));
+
+    // 同じ時に別の欄を直しても、どちらも残る
+    await Promise.all([a.service.update({ channelId: made.id, purpose: 'A の目的' }, HUMAN), b.service.update({ channelId: made.id, memo: 'B の決まり' }, HUMAN)]);
+    t.ok('2 つのホストが同時に別の欄を直しても、どちらも残る', await until(async () => {
+      const [x, y] = await Promise.all([a, b].map((h) => h.service.get({ channelId: made.id })));
+      return [x, y].every((c) => c.purpose === 'A の目的' && c.memo === 'B の決まり');
+    }));
+
+    const posted = await b.service.post({ channelId: made.id, text: 'B の投稿' }, HUMAN);
+    const log = path.join(b.dir, 'channels', `${made.id}.jsonl`);
+    t.ok('投稿と最後の投稿の時刻は、書いたホストにだけある', await exists(log) && !await exists(path.join(a.dir, 'channels', `${made.id}.jsonl`))
+      && (await b.service.get({ channelId: made.id })).lastPostAt === posted.at && (await a.service.get({ channelId: made.id })).lastPostAt === made.createdAt);
+    await a.service.archive({ channelId: made.id, on: true }, HUMAN);
+    await a.service.deleteChannel({ channelId: made.id }, HUMAN);
+    t.ok('片方で消すと、もう片方の一覧からも消え、投稿の記録も片付く', await until(async () => await nameOnB() === undefined && !await exists(log)));
+
+    const shared = await a.service.create({ name: 'team', workspaceId: TEAM }, { kind: 'human', uid: 'u_owner' });
+    b.places.of(TEAM);
+    await until(async () => (await b.service.list()).some((c) => c.id === shared.id));
+    await b.service.post({ channelId: shared.id, text: '組織の投稿' }, { kind: 'human', uid: 'u_owner' });
+    await a.service.archive({ channelId: shared.id, on: true }, HUMAN);
+    await a.service.deleteChannel({ channelId: shared.id }, HUMAN);
+    await until(async () => !(await b.service.list()).some((c) => c.id === shared.id));
+    await b.service.close();
+    t.ok('組織のチャンネルが一覧から消えても、手元の投稿の記録は残す（見える人から外れただけのことがある）', await exists(path.join(b.dir, 'channels', `${shared.id}.jsonl`)));
+    Object.assign(b, await host('b', b.places));
+
+    const [homeA, homeB] = await Promise.all([a.service.ensureHome(), b.service.ensureHome()]);
+    t.ok('一時チャットは、2 つのホストが同時に作っても 1 つ', homeA.id === homeB.id && await until(async () => (await Promise.all([a, b].map((h) => h.service.home()))).every((c) => c.id === homeA.id)), JSON.stringify([homeA, homeB]));
+
+    const bot = { id: 'b_owl', name: 'Owl' };
+    const dms = await Promise.all([a.service.createDm({ bot }), b.service.createDm({ bot })]);
+    t.ok('bot との DM も、同時に作って 1 つ', dms[0].id === dms[1].id, JSON.stringify(dms));
+
+    // ================================================================ 後から足したホストの一時チャットの付け替え
+    const own = path.join(tmp, 'late');
+    const latePlaces = memoryPlaces();
+    await putChannel(latePlaces, { id: 'c_0000000oldhome', kind: 'channel', home: true, name: 'home', createdAt: 1 });
+    const late = createChannelService({ dir: path.join(own, 'channels'), places: latePlaces, listBots: async () => [] });
+    await late.start();
+    const lateHome = await late.ensureHome();
+    const root = await late.post({ channelId: lateHome.id, text: '後から足したホストの話' }, HUMAN);
+    await late.post({ channelId: lateHome.id, threadId: root.id, text: '続き' }, HUMAN);
+    await late.threads.update(lateHome.id, root.id, { title: '題' });
+    const { readAt } = await late.markRead({ channelId: lateHome.id, at: root.at });
+    await late.close();
+    adoptHome(own, { from: lateHome.id, to: homeA.id });
+    adoptHome(own, { from: lateHome.id, to: homeA.id });   // やり直しても同じ
+    const joined = createChannelService({ dir: path.join(own, 'channels'), places: memoryPlaces(store), listBots: async () => [] });
+    open.push(joined);
+    await joined.start();
+    await until(async () => await joined.home());
+    const { posts } = await joined.read({ channelId: homeA.id, threadId: root.id });
+    const { threads } = await joined.threadIndex({ channelId: homeA.id, perChannel: 50 });
+    t.ok('足したホストのスレッド・投稿・既読が、置き場の一時チャットの物になる', posts.length === 2 && threads.some((th) => th.threadId === root.id && th.title === '題')
+      && (await joined.readPosition({ channelId: homeA.id })) === readAt && !await exists(path.join(own, 'channels', `${lateHome.id}.jsonl`)), JSON.stringify([posts, threads, readAt, await joined.readPosition({ channelId: homeA.id })]));
+  } finally {
+    for (const service of open) await service.close();
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+}

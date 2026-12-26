@@ -1,5 +1,7 @@
 // 状態グループの改名・一覧が、本物のサーバーでワークスペースごとに閉じること。
 // 偽の Plus（tests/lib/fake-plus.mjs）で個人と 2 つの組織を選び直し、会話・スレッド・空の器・アイコンをそれぞれに置く。
+import { parseRead } from '../../relay/items/contract.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +9,15 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { openRaw, dbPath } from '../../core/db.mjs';
+
+/** サーバーの正本の置き場にある、そのワークスペースの状態の見出し（名前 → 中身） */
+async function headingsIn(dataDir, workspaceId) {
+  const store = openItemStore({ file: path.join(dataDir, 'place.db') });
+  try {
+    const page = await store.read({ workspaceId, ownerUid: 'owner' }, { uid: 'owner' }, parseRead({ kinds: ['heading'] }));
+    return Object.fromEntries(page.items.map(({ id, data }) => [id, data]));
+  } finally { store.close(); }
+}
 
 export const name = 'server-status-workspaces';
 export const title = '状態グループのワークスペース: 改名・器・アイコン・スレッド・AI の一覧はそのワークスペースだけ';
@@ -255,11 +266,10 @@ export default async function (t) {
     try { db.exec('DROP TABLE channel_threads'); } finally { db.close(); }
     const failed = await invoke('statuses.rename', { from: '失敗状態', to: '移せない' });
     t.ok('スレッドの書き換えに失敗すると failed を返し、移した数に入れない', failed.moved === 0 && failed.failed === 1, JSON.stringify(failed));
-    const personalFile = JSON.parse(await fs.readFile(path.join(dir, 'statuses.json'), 'utf8'));
-    t.ok('失敗が残るときは旧名の器（アイコン）を残す', personalFile['失敗状態']?.icon === '!' && !personalFile['移せない'], JSON.stringify(personalFile).slice(0, 500));
-    t.ok('個人の表は古い版が読む平らな statuses.json のまま（組織の定義も version・workspaces も入らない）',
-      !Object.hasOwn(personalFile, 'version') && !Object.hasOwn(personalFile, 'workspaces') && personalFile['個人の修復後']?.icon === '個'
-      && !Object.hasOwn(personalFile, 'Aだけ') && !Object.hasOwn(personalFile, 'Bだけ'), JSON.stringify(personalFile).slice(0, 500));
+    const personal = await headingsIn(dir, null);
+    t.ok('失敗が残るときは旧名の器（アイコン）を残す', personal['失敗状態']?.icon === '!' && !personal['移せない'], JSON.stringify(personal).slice(0, 500));
+    t.ok('個人の見出しは個人の置き場にだけ入る（組織の見出しは混ざらない）',
+      personal['個人の修復後']?.icon === '個' && !Object.hasOwn(personal, 'Aだけ') && !Object.hasOwn(personal, 'Bだけ'), JSON.stringify(personal).slice(0, 500));
 
     const renames = JSON.parse(await fs.readFile(path.join(dir, 'status-renames.json'), 'utf8')).renames;
     const hit = renames.find((x) => x.from === '共有状態' && x.to === 'Aの状態');

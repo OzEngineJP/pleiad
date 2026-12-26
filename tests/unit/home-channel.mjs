@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { ChannelError, createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { pickHome } from '../../core/brain/pulse.mjs';
 
 export const name = 'home-channel';
@@ -18,7 +19,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'home-channel-'));
   try {
     let clock = 5000;
-    const channels = createChannelService({ dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
     await channels.start();
     const deps = { locale: 'ja', channels, botOfSession: async () => null, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }), audit: () => {} };
     const run = (id, args) => registry.invoke(HUMAN, id, args, deps);
@@ -68,7 +69,7 @@ export default async function (t) {
     t.ok('pulse.channelId に一時チャットを指していても選ばない', pickHome({ id: 'b_owl', pulse: { channelId: home.id } }, list) === null);
 
     // ---- 直したときの @ も、投稿と同じく書く側のワークスペースの bot だけを解く
-    const split = createChannelService({ dir: path.join(tmp, 'split'), now: () => (clock += 10),
+    const split = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'split'), now: () => (clock += 10),
       listBots: async () => [{ id: 'b_mine', name: 'Owl' }, { id: 'b_team', name: 'Lynx', workspaceId: 'w_team' }] });
     await split.start();
     const inPersonal = (id, args) => registry.invoke(HUMAN, id, args, { ...deps, channels: split, actorWorkspaceId: null });

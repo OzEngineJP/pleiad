@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { createDb, memoryStateTable } from '../../core/db.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createCallJournal } from '../../core/call/journal.mjs';
 import * as contract from '../../core/call/contract.mjs';
 import { POST_LIMIT, TEXT_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
@@ -49,7 +50,7 @@ async function journalTests(t, dir) {
   const file = path.join(dir, 'journal.sqlite');
   let db = createDb(file);
   const events = [];
-  const channels = createChannelService({ dir: path.join(dir, 'channels'), emit: e => events.push(e) });
+  const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), emit: e => events.push(e) });
   try {
     await channels.start();
     const { id: channelId } = await channels.create({ name: 'journal' }, human(null));

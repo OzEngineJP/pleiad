@@ -1,0 +1,211 @@
+// bot とルーティンを 2 台のホストで動かす（正本は 1 つ。core/bots/{store,service}.mjs・core/routines/{store,service}.mjs・core/place/kinds/{bot,routine}.mjs）。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createBotService } from '../../core/bots/service.mjs';
+import { botCandidates, botRoutingSettings } from '../../core/bots/routing.mjs';
+import { createRoutineService } from '../../core/routines/service.mjs';
+import { readOld as readOldBots } from '../../core/place/kinds/bot.mjs';
+import { readOld as readOldRoutines } from '../../core/place/kinds/routine.mjs';
+import { memoryPlace, testPlaces } from '../lib/test-places.mjs';
+
+export const name = 'bots-two-hosts';
+export const title = 'bot とルーティンを 2 台で動かす: 移す前と同じに動く・メインと同じ／専用・アカウントは同じ人だけ・ルーティンは 1 台だけ・消すのは 1 回の書き込み';
+
+const HUMAN = { kind: 'human' };
+const MODES = { ask: { label: 'ask', scope: 'workspace', autonomy: 'ask' }, full: { label: 'full', scope: 'full', autonomy: 'never' } };
+const backend = (id) => ({ id, modes: () => MODES, capabilities: { accounts: 'token', compatEndpoints: true } });
+const BACKENDS = { claude: backend('claude'), codex: backend('codex') };
+const code = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e); } };
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
+
+export default async function (t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bots-two-hosts-'));
+  const dirs = { a: path.join(root, 'a'), b: path.join(root, 'b'), work: path.join(root, 'work') };
+  for (const dir of Object.values(dirs)) await fs.mkdir(dir);
+  let now = new Date(2026, 0, 5, 8, 0).getTime();
+  const services = [];
+
+  /** 1 台のホスト。bot とルーティンの定義は store の 1 つを見る */
+  async function openHost(id, store, people = [], hostId = id) {
+    const places = await testPlaces({ store });
+    const sessions = {}, events = [], runs = [], timers = new Set(), cleaned = [];
+    const host = {
+      getBackend: (name_) => BACKENDS[name_] ?? null, listBackends: () => Object.values(BACKENDS), currentLocale: () => 'ja',
+      resolveModel: async (_s, model) => model ?? '', resolveEffort: async (_s, effort) => effort ?? '',
+      accountPeople: () => people, accountList: async () => people.filter((p) => p.account).map((p) => ({ id: p.account, name: p.account, ready: true })),
+      accountBackend: async (base, account) => { if (!people.some((p) => p.account === account)) throw Object.assign(new Error('no account'), { code: 'NO_ACCOUNT' }); return base; },
+      createConversation: async () => `s_${id}_${Object.keys(sessions).length + 1}`,
+      cleanupBot: async (bot) => { cleaned.push(bot); }, deleteHidden: async () => true,
+      store: {
+        getAll: async () => sessions, get: async (sid) => sessions[sid] ?? {}, getPrefs: async () => ({}), removeSession: async (sid) => { delete sessions[sid]; },
+        setMeta: async (sid, patch) => { sessions[sid] = { ...sessions[sid], ...patch }; },
+        setMode: async (sid, mode) => { sessions[sid].mode = mode; }, setModel: async (sid, model) => { sessions[sid].model = model; },
+        setSessionData: async (sid, key, value) => { sessions[sid] = { ...sessions[sid], [key]: value }; },
+      },
+    };
+    const dataDir = dirs[id] ?? path.join(root, id);
+    const bots = createBotService({ dataDir, places, hostId, channels: { createDm: places.createDm }, host, emit: (e) => events.push(e), now: () => now });
+    const clock = { now: () => now, setTimer: (fn, delay) => { const timer = { fn, at: now + delay }; timers.add(timer); return timer; }, clearTimer: (timer) => timers.delete(timer) };
+    const channels = { get: async ({ channelId }) => ({ id: channelId, kind: 'channel' }), workspaceOf: async () => null };
+    const routines = createRoutineService({ dataDir, places, hostId, channels, bots, dispatch: {}, host, emit: (e) => events.push(e), clock });
+    Object.assign(routines.runner, { run: async (r, { source }) => { runs.push(`${id}:${r.name}:${source}`); return { postId: 'p', runId: 'r', state: 'done' }; }, restoreRun: async () => {}, settleLost: async () => {} });
+    places.onChange((_ws, marks) => { bots.placeChanged(marks); routines.placeChanged(marks); });
+    services.push(routines);
+    return { id, places, bots, routines, sessions, events, runs, cleaned, host,
+      start: async () => { await bots.start(); await routines.start(); await bots.finishRemovals(); await settle(); },
+      tick: async () => { for (const timer of [...timers]) if (timer.at <= now) { timers.delete(timer); timer.fn(); } await settle(); } };
+  }
+
+  try {
+    // ---- 前の形のファイルから
+    const routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['claude@acct-aaaaaaaaaaaa:opus', 'codex:gpt'] }, efforts: { level_1: { 'claude@acct-aaaaaaaaaaaa:opus': 'high' } } };
+    const old = {
+      id: 'bot_1', name: 'Owl', icon: '', iconImage: path.join(dirs.a, 'icon.png'), persona: 'p', color: 3, backend: 'claude', model: 'opus', effort: 'high', mode: 'full', account: 'acct-aaaaaaaaaaaa', endpoint: '',
+      routing, folders: [{ path: dirs.work, access: 'ro' }], sendToOthers: false, pulse: { on: true, everyMin: 20, backend: '', model: '', channelId: '' },
+      memory: { autoLearn: true, paused: false, at: '03:00', backend: '', since: 5 }, dmChannelId: 'dm_bot_1', createdAt: 1, updatedAt: 2,
+    };
+    const limited = { ...old, id: 'bot_2', name: 'Fox', mode: 'ask', account: '', model: '', effort: '', routing: undefined, folders: [], iconImage: '' };
+    await fs.writeFile(path.join(dirs.a, 'bots.json'), JSON.stringify({ version: 1, bots: [old, limited, { ...limited, id: 'bot_p', name: 'Agent', plain: true }, { ...limited, id: 'bot_t', name: 'Team' }] }));
+    await fs.writeFile(path.join(dirs.a, 'bots.workspaces.json'), JSON.stringify({ version: 1, bots: { bot_t: 'tenant_1' } }));
+    const routine = { id: 'routine_1', name: 'morning', botId: 'bot_1', channelId: 'channel_1', prompt: 'x', trigger: { kind: 'daily', at: '09:00' }, mode: 'full', approvalTimeoutMin: 5, notify: 'all',
+      paused: false, createdBy: HUMAN, createdAt: 1, armedAt: now, last: { at: now - 1000, runId: 'run_1', state: 'done' } };
+    await fs.writeFile(path.join(dirs.a, 'routines.json'), JSON.stringify({ version: 1, routines: [routine] }));
+    const before = await fs.readFile(path.join(dirs.a, 'bots.json'), 'utf8');
+
+    const place = memoryPlace();
+    const seed = await testPlaces({ store: place });
+    const writes = [...await readOldBots(dirs.a, { hostId: 'a' }), ...await readOldRoutines(dirs.a, { hostId: 'a' })];
+    t.ok('readOld は個人の bot とそのホストの動かし方・ルーティンだけを返す（組み込みの bot・組織の bot は入らない）',
+      writes.map((w) => `${w.kind}/${w.id}/${w.base}`).join() === 'bot/bot_1/0,bot_host/bot_1:a/0,bot/bot_2/0,bot_host/bot_2:a/0,routine/routine_1/0', writes.map((w) => `${w.kind}/${w.id}`).join());
+    t.ok('組織の bot は、そのワークスペースを渡すと返る', (await readOldBots(dirs.a, { hostId: 'a', workspaceId: 'tenant_1' })).map((w) => w.id).join() === 'bot_t,bot_t:a');
+    await seed.of(null).write(() => writes);
+    await seed.channel('dm_bot_1', { kind: 'dm', botId: 'bot_1', members: ['bot_1'] });
+    await seed.channel('channel_1', { members: ['bot_1', 'bot_2'] });
+
+    const personA = { org: 'org', email: 'me@example.com' };
+    const a = await openHost('a', place, [{ account: '', org: 'org', email: 'other@example.com' }, { account: 'acct-aaaaaaaaaaaa', ...personA }]);
+    await a.start();
+    const same = (bot, from) => ['name', 'icon', 'iconImage', 'persona', 'color', 'backend', 'model', 'effort', 'mode', 'account', 'endpoint', 'folders', 'sendToOthers', 'pulse', 'memory', 'dmChannelId', 'createdAt', 'updatedAt']
+      .filter((key) => JSON.stringify(bot[key]) !== JSON.stringify(from[key]));
+    const owl = await a.bots.get({ botId: 'bot_1' });
+    t.ok('1 台で使っている人の bot は、候補・承認モード・フォルダー・アカウントを含めて移す前と同じ', same(owl, old).length === 0 && JSON.stringify(botCandidates(botRoutingSettings(owl))) === JSON.stringify(routing.tiers.level_1), same(owl, old));
+    t.ok('移したホストがメインのホストになる', owl.usualHostId === 'a' && owl.onMainHost && !owl.ownRun);
+    t.ok('組み込みの bot は、このホストに残る', (await a.bots.list()).some((bot) => bot.id === 'bot_p' && bot.plain));
+    t.ok('最後に動いた時刻も引き継ぐ', (await a.routines.get({ routineId: 'routine_1' })).last?.runId === 'run_1');
+    t.ok('前の形のファイルは変えない', await fs.readFile(path.join(dirs.a, 'bots.json'), 'utf8') === before);
+    await a.bots.notePeople();
+    const stored = JSON.stringify(a.places.all('bot'));
+    t.ok('アカウントの持ち主は、メールも組織も置き場に出さない', /"accounts":\{"acct-aaaaaaaaaaaa":"[0-9a-f]{64}"\}/.test(stored) && !stored.includes('me@example.com') && !stored.includes('"org"'));
+
+    // ---- 2 台目: アカウント
+    const b = await openHost('b', place, [{ account: '', org: 'org', email: 'other@example.com' }]);
+    await b.start();
+    const onB = async () => b.bots.get({ botId: 'bot_1' });
+    t.ok('2 台目は何もしなくても「メインのホストと同じ」で、フォルダーは空', (await onB()).mode === 'full' && !(await onB()).onMainHost && !(await onB()).ownRun && (await onB()).folders.length === 0);
+    t.ok('同じ人のアカウントが無いホストでは、番号をそのまま残す（ログイン中のアカウントに替えない）', (await onB()).account === 'acct-aaaaaaaaaaaa' && botCandidates(botRoutingSettings(await onB()))[0] === 'claude@acct-aaaaaaaaaaaa:opus');
+    const c = await openHost('c', place, [{ account: '', org: 'org2', email: 'x@example.com' }, { account: 'acct-cccccccccccc', org: 'org', email: 'ME@example.com' }]);
+    await c.start();
+    const onC = await c.bots.get({ botId: 'bot_1' });
+    t.ok('同じ人のアカウントがあれば、そのホストの番号に読み替える（候補も、強さの鍵も）', onC.account === 'acct-cccccccccccc' && onC.routing.tiers.level_1.join() === 'claude@acct-cccccccccccc:opus,codex:gpt'
+      && onC.routing.efforts.level_1['claude@acct-cccccccccccc:opus'] === 'high', JSON.stringify(onC.routing));
+    const half = await openHost('d', place, [{ account: 'acct-dddddddddddd', email: 'me@example.com' }]);
+    t.ok('メールだけの一致では当てない', (await half.bots.get({ botId: 'bot_1' })).account === 'acct-aaaaaaaaaaaa');
+
+    // ---- 動かし方: 同じ・専用・メイン
+    t.ok('「同じ」のホストからは、候補も承認モードも変えられない', await code(() => b.bots.setMode({ botId: 'bot_1', mode: 'ask' }, HUMAN)) === 'BOT_FOLLOWS_MAIN'
+      && await code(() => b.bots.update({ botId: 'bot_1', model: 'sonnet' }, HUMAN)) === 'BOT_FOLLOWS_MAIN' && (await a.bots.get({ botId: 'bot_1' })).mode === 'full');
+    b.events.length = 0;
+    await a.bots.setMode({ botId: 'bot_1', mode: 'ask' }, HUMAN); await settle();
+    t.ok('メインで変えると「同じ」のホストも変わり、画面へ知らせる', (await onB()).mode === 'ask' && b.events.some((e) => e.type === 'botsChanged' && e.bot?.mode === 'ask'));
+    await a.bots.setMode({ botId: 'bot_1', mode: 'full' }, HUMAN); await settle();
+    const own = await b.bots.setHost({ botId: 'bot_1', own: true });
+    t.ok('専用にすると、今のメインの写しから始まる', own.ownRun && own.mode === 'full' && botCandidates(botRoutingSettings(own)).length === 2);
+    await b.bots.setMode({ botId: 'bot_1', mode: 'ask' }, HUMAN); await settle();
+    t.ok('専用の変更は、メインにもほかのホストにも出ない', (await a.bots.get({ botId: 'bot_1' })).mode === 'full' && (await c.bots.get({ botId: 'bot_1' })).mode === 'full' && (await onB()).mode === 'ask');
+    await b.bots.setHost({ botId: 'bot_1', own: false });
+    const followed = (await onB()).mode;
+    await b.bots.setHost({ botId: 'bot_1', own: true });
+    t.ok('「同じ」に戻すとメインの設定になり、もう一度専用にすると前の専用の設定が戻る', followed === 'full' && (await onB()).mode === 'ask');
+    t.ok('フォルダーはホストごと', (await b.bots.update({ botId: 'bot_1', folders: [{ path: dirs.b, access: 'rw' }] }, HUMAN)).folders[0].path === dirs.b && (await a.bots.get({ botId: 'bot_1' })).folders[0].path === dirs.work);
+    t.ok('bots.get の hosts に、メイン・専用が出る', JSON.stringify((await b.bots.overview({ botId: 'bot_1' }))[0].hosts) === JSON.stringify([{ hostId: 'a', main: true, own: false }, { hostId: 'b', main: false, own: true }]));
+    await b.bots.setHost({ botId: 'bot_1', main: true }); await settle();
+    const [nextA, nextB] = [await a.bots.get({ botId: 'bot_1' }), await onB()];
+    t.ok('専用のホストをメインにしても、前のメインはその時の設定のまま動く', nextB.onMainHost && nextB.mode === 'ask' && !nextA.onMainHost && nextA.ownRun && nextA.mode === 'full' && nextA.account === 'acct-aaaaaaaaaaaa');
+    t.ok('own と main は、どちらか 1 つだけ', await code(() => b.bots.setHost({ botId: 'bot_1' })) === 'INVALID' && await code(() => b.bots.setHost({ botId: 'bot_1', own: true, main: true })) === 'INVALID');
+    await a.bots.setHost({ botId: 'bot_1', main: true }); await settle();
+    t.ok('メインのホストは専用にできない', await code(() => a.bots.setHost({ botId: 'bot_1', own: true })) === 'INVALID');
+
+    // ---- 承認モードとフォルダー
+    const channel = { id: 'channel_1', name: 'x', kind: 'channel' };
+    const start = (host, botId) => host.bots.createSession({ botId, channel, threadId: 'p', kind: 'thread' });
+    t.ok('範囲を限るモードで、フォルダーが選ばれていないホストでは始めない', await code(() => start(b, 'bot_2')) === 'BOT_NEEDS_FOLDER' && Object.keys(b.sessions).length === 0);
+    t.ok('メインのホストでは、フォルダーが無くても今までどおり始まる', (await start(a, 'bot_2')).mode === 'ask');
+    await a.bots.setMode({ botId: 'bot_2', mode: 'full' }, HUMAN); await settle();
+    t.ok('範囲を限らないモードなら、フォルダーを選ばなくても始まる', (await start(b, 'bot_2')).mode === 'full');
+    t.ok('アカウントの無いホストでは、別のアカウントで始めずに止まる', await code(() => c.bots.createSession({ botId: 'bot_1', channel, threadId: 'p', kind: 'thread' })) === null && await code(async () => {
+      const e = await openHost('e', place, [{ account: '', org: 'org', email: 'other@example.com' }]);
+      await e.bots.createSession({ botId: 'bot_1', channel, threadId: 'p', kind: 'thread' });
+    }) === 'NO_ACCOUNT');
+
+    // ---- ルーティン
+    now = new Date(2026, 0, 5, 9, 0).getTime();
+    await a.tick(); await b.tick(); await c.tick();
+    t.ok('ルーティンは、定義の hostId のホストだけが 1 回動かす', a.runs.join() === 'a:morning:schedule' && !b.runs.length && !c.runs.length, [...a.runs, ...b.runs, ...c.runs].join());
+    t.ok('別のホストからは、手でも webhook でも動かせず、秘密も作れない', await code(() => b.routines.run({ routineId: 'routine_1' })) === 'ROUTINE_OTHER_HOST' && await code(() => b.routines.fire('routine_1')) === 'ROUTINE_OTHER_HOST'
+      && await code(() => b.routines.rotateSecret({ routineId: 'routine_1' })) === 'ROUTINE_OTHER_HOST');
+    await b.routines.update({ routineId: 'routine_1', trigger: { kind: 'daily', at: '08:30' } }); await settle();
+    await a.tick();
+    t.ok('別のホストから時刻を変えると、動かすホストが予約し直す。過ぎた時刻は取りこぼしに数えない', a.runs.length === 1
+      && (await a.routines.get({ routineId: 'routine_1' })).nextAt === new Date(2026, 0, 6, 8, 30).getTime());
+    now = new Date(2026, 0, 6, 8, 30).getTime();
+    await b.tick(); await a.tick();
+    t.ok('変えた時刻に、動かすホストで 1 回動く', a.runs.length === 2 && !b.runs.length);
+    a.routines.stop();
+    now = new Date(2026, 0, 9, 12, 0).getTime();
+    const again = await openHost('a', place, []);
+    const [once, other] = [again, await openHost('b', place, [])];
+    await once.start(); await other.start();
+    t.ok('止まっていた間の分は、動かすホストが最新の 1 回だけ動かす', once.runs.join() === 'a:morning:missed' && !other.runs.length, [...once.runs, ...other.runs].join());
+
+    // ---- このホストの id が変わった（リモートを有効にした・鍵を作り直した）
+    once.routines.stop();
+    const renamed = await openHost('a', place, [], 'a2');
+    await renamed.start();
+    const moved = await renamed.bots.get({ botId: 'bot_1' });
+    const rows = renamed.places.of(null);
+    t.ok('ホストの id が変わっても、メインのホスト・フォルダー・ルーティンは引き継ぐ', moved.onMainHost && moved.usualHostId === 'a2' && moved.folders[0]?.path === dirs.work && rows.get('routine', 'routine_1').data.hostId === 'a2'
+      && !rows.list('bot_host').some((row) => row.data.hostId === 'a') && await code(() => renamed.routines.run({ routineId: 'routine_1' })) === null);
+    renamed.routines.stop();
+    const back = await openHost('a', place, []);
+    await back.start();
+    t.ok('元の id へも戻せる', (await back.bots.get({ botId: 'bot_1' })).onMainHost && rows.get('routine', 'routine_1').data.hostId === 'a');
+
+    // ---- メインのホストが無い bot
+    const lone = a.places.of(null).get('bot', 'bot_2').data;
+    await a.places.put('bot', 'bot_2', { ...lone, usualHostId: null }); await settle();
+    const claimed = [a, b, c].map((host) => host.places.of(null).get('bot', 'bot_2').data.usualHostId);
+    t.ok('メインのホストが決まっていない bot は、1 台だけがなる', claimed[0] && new Set(claimed).size === 1
+      && (await Promise.all([a, b, c].map((host) => host.bots.get({ botId: 'bot_2' })))).filter((bot) => bot.onMainHost).length === 1, claimed.join());
+
+    // ---- 削除
+    const selection = { candidate: 'codex:gpt', target: { backend: BACKENDS.codex, mode: 'full', model: 'gpt', effort: '', account: '', endpoint: '' } };
+    const thread = await b.bots.createSession({ botId: 'bot_1', channel, threadId: 'p', kind: 'thread', selection });
+    const seen = [];
+    c.places.onChange((_ws, marks) => seen.push(marks.map((m) => `${m.kind}/${m.id}`).sort().join()));
+    await a.bots.remove({ botId: 'bot_1' }, HUMAN); await settle();
+    const left = c.places.of(null);
+    t.ok('bot・DM・参加・ルーティンの停止が 1 回で届く', seen.length === 1 && !left.get('bot', 'bot_1') && !left.list('bot_host').some((row) => row.data.botId === 'bot_1')
+      && left.get('channel', 'dm_bot_1').data.archivedAt && left.get('channel', 'channel_1').data.members.join() === 'bot_2' && left.get('routine', 'routine_1').data.paused, seen.join(' | '));
+    t.ok('別のホストで消した bot の会話も、閲覧用になり片付く', b.sessions[thread.sessionId].bot === null && b.sessions[thread.sessionId].deletedBot?.name === 'Owl' && b.cleaned.some((bot) => bot.id === 'bot_1')
+      && b.events.some((e) => e.type === 'botsChanged' && e.removed === 'bot_1'));
+
+    // ---- つながらない時
+    await b.places.cut();
+    t.ok('つながらない間の変更は断り、読むのは写しから続ける', await code(() => b.bots.update({ botId: 'bot_2', name: 'Wolf' }, HUMAN)) === 'OFFLINE' && (await b.bots.get({ botId: 'bot_2' })).name === 'Fox');
+  } finally {
+    for (const service of services) service.stop();
+    await settle();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}

@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createHostPlace } from '../../core/rows/place.mjs';
 import { createRowViews } from '../../core/rows/views.mjs';
+import { isUnread } from '../../relay/rows/contract.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
@@ -29,7 +31,7 @@ async function checkTeam(t, dir) {
     readChat: async () => { chatReads.push(uid); },
     readThread: (channelId, threadId, at) => service.markRead({ channelId, threadId, at, ...(uid ? { uid } : {}) }),
   }) });
-  const service = createChannelService({ dir: path.join(dir, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, onEvent: () => {} });
+  const service = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, onEvent: () => {} });
   await service.start();
   const screens = new Map([OWNER, MEMBER, OTHER].map(uid => [uid, { nudges: 0 }]));
   const ask = async (uid, op, args = {}, workspaceId = 'w1') => {
@@ -98,6 +100,55 @@ async function checkTeam(t, dir) {
   }
 }
 
+/** 返信の無い投稿の行。未読の数は、チャンネルの一覧（channels.list）の数と比べる */
+async function checkPosts(t, dir) {
+  let clock = 1000;
+  const service = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'posts', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+  await service.start();
+  const everywhere = { visible: () => true };
+  const human = uid => ({ kind: 'human', uid }), bot = { kind: 'bot', botId: 'b1' };
+  try {
+    const { id: channelId } = await service.create({ name: 'posts' }, human(OWNER));
+    await service.update({ channelId, people: [{ uid: MEMBER, addedAt: 1, addedBy: OWNER }] }, human(OWNER));
+    const post = async (text, author, threadId = null) => (await service.post({ channelId, threadId, text }, author)).id;
+    const rows = async uid => (await service.threadRows(null, { ...everywhere, uid })).get(channelId);
+    const ids = async uid => (await rows(uid)).map(r => r.threadId).sort().join();
+    const counts = async uid => {
+      const channel = (await service.list({ uid })).find(c => c.id === channelId), list = await rows(uid);
+      return { posts: channel.directUnread, threads: channel.unreadThreads,
+        rowPosts: list.filter(r => !r.count && isUnread(r)).length, rowThreads: list.filter(r => r.count && isUnread(r)).length };
+    };
+    const agree = c => c.posts === c.rowPosts && c.threads === c.rowThreads;
+
+    const mine = await post('持ち主の投稿', human(OWNER)), theirs = await post('メンバーの投稿', human(MEMBER)), bots = await post('bot の投稿', bot);
+    const notice = await post('Pleiad の知らせ', { kind: 'system' });
+    t.ok('自分以外が書いた投稿は、返信が無くても行になる。自分の投稿はならない',
+      await ids() === [theirs, bots, notice].sort().join() && await ids(MEMBER) === [mine, bots, notice].sort().join());
+    t.ok('channels.threads には、返信の無い投稿は出ない', !(await service.threadIndex({ channelId })).threads.length);
+    let owner = await counts(), member = await counts(MEMBER);
+    t.ok('未読の投稿の数は、チャンネルの一覧と同じ', agree(owner) && owner.posts === 3 && agree(member) && member.posts === 3, JSON.stringify([owner, member]));
+
+    await service.markRead({ channelId, at: clock });
+    await service.markRead({ channelId, at: clock, uid: MEMBER });
+    [owner, member] = [await counts(), await counts(MEMBER)];
+    t.ok('投稿一覧を読むと、返信の無い投稿の行も既読になる', agree(owner) && !owner.posts && agree(member) && !member.posts, JSON.stringify([owner, member]));
+
+    const later = await post('後の投稿', bot);
+    owner = await counts();
+    await service.markRead({ channelId, threadId: later, at: clock });
+    t.ok('行を 1 つ読むと、その投稿だけが既読になる', agree(owner) && owner.posts === 1 && agree(await counts()) && !(await counts()).posts && (await counts(MEMBER)).rowPosts === 1);
+    await service.markRead({ channelId, at: clock, uid: MEMBER });
+
+    await post('返信', bot, theirs);
+    [owner, member] = [await counts(), await counts(MEMBER)];
+    t.ok('返信が付いた投稿は、返信の未読として 1 回だけ数える', agree(owner) && owner.threads === 1 && !owner.posts && agree(member) && member.threads === 1 && !member.posts, JSON.stringify([owner, member]));
+    await service.remove({ channelId, postId: later }, bot);
+    t.ok('消した投稿の行は消える', !(await rows()).some(r => r.threadId === later));
+  } finally {
+    await service.close();
+  }
+}
+
 async function checkServer(t, dir) {
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(dir, 'data'), timeoutMs: 30_000 });
   let screen, other;
@@ -130,6 +181,7 @@ export default async function (t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-rows-ops-')));
   try {
     await checkTeam(t, dir);
+    await checkPosts(t, dir);
     await checkServer(t, dir);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

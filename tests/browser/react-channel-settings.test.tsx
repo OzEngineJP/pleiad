@@ -44,7 +44,7 @@ test('チャンネルの名前・目的・作業フォルダー・メンバー�
   fireEvent.change(shown.querySelector<HTMLTextAreaElement>('textarea.cs-memo')!, { target: { value: 'rule' } });
   await submit();
   expect(host.invoke).toHaveBeenCalledWith('channels.update',
-    { channelId: 'c1', memo: 'rule', name: 'dev2', purpose: '', cwd: null, members: ['b1', 'b2'] });
+    { channelId: 'c1', memo: 'rule', name: 'dev2', purpose: '', members: ['b1', 'b2'] });
   expect(dialog()).toBeNull();
 });
 
