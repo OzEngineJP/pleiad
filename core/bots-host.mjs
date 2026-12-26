@@ -3,12 +3,12 @@
 //
 //   createBotHost(deps) → BotHost
 //   deps（server.mjs が渡す。足りない口が見つかったらここと docs/specs/host.md に足す）:
-//     store, dataDir, usageStore, sessionSearch, runtime（走っているターンの表）, outbox（人の送信待ち）,
+//     store, dataDir, places（正本の写し。core/place/index.mjs）, usageStore, sessionSearch, runtime（走っているターンの表）, outbox（人の送信待ち）,
 //     createConversation, runTurn(args, onStarted, hooks), noticeTarget, noticeBlocked, abortSessions, emitGlobal,
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）
 //     sessionReplaced(oldSessionId, newSessionId)（bot の会話が新しい会話で置き換えられたとき。置き換えを待っている知らせの配り先を見直す合図。省略可）
 //     getBackend(id), listBackends(), resolveModel, resolveEffort, agentLocaleFor(sessionId), agentT, currentLocale(),
-//     places（中継側の正本の写し。of(workspaceId)・all(kind)・onChange((workspaceId, marks) => …)）, hostId（このホストの id）,
+//     hostId（正本の中で、このホストを指す id）,
 //     accountPeople(backendId)（このホストのアカウントと持ち主 [{ account, org?, email? }]。同期。別の PC で選んだアカウントを、同じ人のこの PC の登録に当てる）、
 //     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う）、
 //     endpointHas(backendId, id)（そのエージェントに登録した互換の接続先か。bots.setAccount の検査）・endpointRow(id)（一覧の行。キー無し。段の確かめ）・
@@ -148,7 +148,7 @@ export function createBotHost(deps) {
   };
   const channels = createChannelService({
     // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない）
-    dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
+    dir: path.join(dataDir, 'channels'), places, emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
     // 人の表示名（組織の名簿）。同意の無い PC ではホストが空を返す（人の @ は解かない）
     listPeople: deps.listPeople ?? null,
     hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost, personRead: (read) => deps.personRead?.(read),
@@ -192,7 +192,7 @@ export function createBotHost(deps) {
   });
   host.onNextActionReply = (args) => nextActions.complete(args).catch((err) => console.error('  bot next action:', err?.name ?? 'Error'));
   // ---- memory（S3）
-  const memory = createMemoryService({ dataDir, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja' });
+  const memory = createMemoryService({ dataDir, places, channels, emit, withLayer: (layer, fn) => bots.withActivity(layer, fn), localeOf: () => deps.currentLocale?.() ?? 'ja' });
   // ---- dispatch（S4）
   const dispatch = createDispatcher({ channels, bots, memory, brain, host, emit, now: routinesClock.now });
   host.refuseBotRemoval = async botId => {
