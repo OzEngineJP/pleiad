@@ -117,7 +117,7 @@ export function createLocationSource(input: Inputs) {
       account: accountOf(plus.status, !!login, team),
       ask: waiting || (skipAsk && data.ask === 'plus') || (data.outdated && !split) ? null : data.ask,
       pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
-      server: data.outdated && server ? { ...server, status: 'outdated', requiredVersion: '0.50' } : server,
+      server: data.outdated && server ? { ...server, status: 'outdated', requiredVersion: '0.49.5' } : server,
       current: { ...current, contents, otherHostSessions: current.kind === 'server' && current.id === data.serverId
         ? peers?.otherSessions ?? null : current.otherHostSessions },
       left: [...left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc'),

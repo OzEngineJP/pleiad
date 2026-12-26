@@ -75,8 +75,8 @@ describe('ログイン・契約・接続の直後に聞くこと', () => {
     expect(own.requiredVersion).toBeNull();
   });
   test('サーバーの版が古ければ、まとめる前に更新を案内する', () => {
-    const plan = planOf(windowFor(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.50' }, left: [macBook] }), null));
-    expect(plan.requiredVersion).toBe('0.50');
+    const plan = planOf(windowFor(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.49.5' }, left: [macBook] }), null));
+    expect(plan.requiredVersion).toBe('0.49.5');
   });
 });
 

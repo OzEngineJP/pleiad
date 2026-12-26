@@ -348,9 +348,9 @@ test('自分のサーバーの人には、サーバーのデータとして聞�
 });
 
 test('まとめる先のサーバーが古ければ、［まとめる］の代わりに更新を案内する', () => {
-  const { actions } = open(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.50' }, left: [left('mac', 'pc', { name: 'MacBook' })] }));
+  const { actions } = open(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.49.5' }, left: [left('mac', 'pc', { name: 'MacBook' })] }));
   const dialog = within(screen.getByRole('dialog', { name: 'データを 1 つにまとめます' }));
-  expect(dialog.getByRole('alert').textContent).toContain('0.50 以降に更新してください');
+  expect(dialog.getByRole('alert').textContent).toContain('0.49.5 以降に更新してください');
   expect(dialog.queryByRole('button', { name: 'まとめる' })).toBeNull();
   press('再試行', dialog);
   expect(actions.check).toHaveBeenCalledTimes(1);
