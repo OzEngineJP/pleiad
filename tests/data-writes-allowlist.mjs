@@ -456,10 +456,6 @@ export const DATA_WRITES = [
   { file: 'core/place/kinds/channel.mjs', sites: 1, targets: [
     { name: 'channels/thread-statuses.json', limit: '前の形の状態の組（チャンネルの数）。移す時に 1 回だけ（2 度書く）', reason: '前の版のフォルダーが残っている置き場を、正本へ移す前に状態の組へ直す。途中で落ちてもやり直せるように、組を先に、済んだ印を後に書く' },
   ] },
-  { file: 'core/memory/store.mjs', sites: 2, targets: [
-    { name: 'memory/bots/<botId>.md', limit: '層ごとの記憶の件数（1 件は MEMORY_TEXT_MAX=300 字。層の件数の上限はコードに無い）', reason: '記憶の正本は人が読んで直せる markdown（全 bot 共通の層は無くした）。変更のたびに 1 層を丸ごと書く。DB の行へ移すと、人が直せる形をやめることになるので、別の決定が要る', unbounded: true },
-    { name: 'memory/log.jsonl', limit: '記憶の変更（add・edit・forget・unforget）の数', reason: '変更の記録（rev・墓石）。追記だけで、1 変更が 1 行', appendOnly: true },
-  ] },
   { file: 'core/hooks-config.mjs', sites: 2, targets: [
     { name: '(置き場の外) 利用者の ~/.claude・~/.codex・プロジェクトの hooks 設定', limit: '利用者の設定ファイル', reason: 'データ置き場ではない' },
   ] },
