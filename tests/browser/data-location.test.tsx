@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { DataLocationNotice } from '../../web/ui/data-location/DataLocationNotice';
-import { DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
+import { FirstLocation, DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
 import { DataLocationWindows } from '../../web/ui/data-location/DataLocationWindows';
 import { createDataLocation, type DataLocation } from '../../web/ui/data-location/location';
 import { createLocationSource } from '../../web/ui/data-location/source';
@@ -38,7 +38,7 @@ const plusData = left('plus', 'plus');
 
 function open(input: DataLocationState | null) {
   const actions = {
-    start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
     removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
@@ -52,6 +52,100 @@ const corner = () => screen.getByRole('complementary', { name: '隅' });
 const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
 
 type Inputs = Parameters<typeof createLocationSource>[0];
+test.each([
+  ['鍵の読み取り前', { signedIn: false, state: 'on', loginKnown: false }],
+  ['状態未着', null], ['設定未着', { signedIn: false, state: null }],
+  ...['locked', 'undecryptable', 'save_failed'].map(code => [code, { signedIn: false, state: 'on', error: { code } }] as const),
+] as const)('%s の間はログアウトの画面を出さない', async (_, status) => {
+  await fromHost(state({ current: { kind: 'plus' } }), status);
+  expect(document.querySelector('.plus-entrance')).toBeNull();
+});
+test('Plus のログアウト後と契約終了後は一覧を隠し、この PC で始められる', async () => {
+  const { invoke, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), { signedIn: false, state: 'on' });
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
+  expect(screen.getByText('Pleiad Plus にログイン')).toBeTruthy();
+  press('この PC に保存して始める');
+  expect(invoke).toHaveBeenCalledWith('place.startHere', {});
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'ended' } } });
+  expect(screen.getByText('Pleiad Plus の契約が終了しています。')).toBeTruthy();
+  press('この PC に保存して始める');
+  await setAccount(paid);
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);
+});
+
+test('期限切れで契約情報と接続が消えても、Plus だけログインを促す', async () => {
+  const expired = { signedIn: false, error: { code: 'relogin' } };
+  await fromHost(state({ current: { kind: 'plus', link: 'down' } }), expired);
+  expect(screen.getByText('ログインの期限が切れました')).toBeTruthy();
+  for (const kind of ['this-pc', 'server'] as const) {
+    cleanup();
+    await fromHost(state({ current: { kind } }), expired);
+    expect(screen.queryByText('ログインの期限が切れました')).toBeNull();
+  }
+});
+
+test('停止された Plus は一覧を覆い、問い合わせと別アカウントと PC 開始を出す', async () => {
+  await fromHost(state({ current: { kind: 'plus' } }), { ...paid, account: { status: 'disabled' } });
+  expect(screen.getByText('アカウントが停止されています')).toBeTruthy();
+  for (const name of ['お問い合わせ', '別のアカウントでログイン', 'この PC に保存して始める']) {
+    expect(screen.getByRole('button', { name })).toBeTruthy();
+  }
+});
+
+test('最初の案内の変更からログインと自分のサーバーを選べ、ログイン後は Plus を示す', () => {
+  const { location, update } = open(state());
+  const row = render(<FirstLocation location={location} />).container;
+  expect(row.textContent).toContain('この PC');
+  press('変更', within(row));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('自分のサーバー')).toBeTruthy();
+  fireEvent.click(dialog.getByText('Pleiad Plus'));
+  expect(dialog.getByRole('button', { name: 'ログイン' })).toBeTruthy();
+  update(state({ current: { kind: 'plus' }, account: PLUS }));
+  expect(row.textContent).toContain('Pleiad Plus');
+});
+
+test('スマホとブラウザーでは Plus が空なら保存中の PC を開ける', () => {
+  for (const device of ['phone', 'browser'] as const) {
+    const openPc = vi.fn();
+    const { update } = open({ ...state({ account: PLUS, current: { kind: 'this-pc' } }), device, openPc, pc: { kind: 'pc', name: 'Windows PC' } });
+    expect(screen.getByText('データは Windows PC に保存されています')).toBeTruthy();
+    press('Windows PC を開く');
+    expect(openPc).toHaveBeenCalledOnce();
+    update({ ...state({ account: PLUS, left: [plusData] }), device });
+    expect(screen.queryByText('データは Windows PC に保存されています')).toBeNull();
+    cleanup();
+  }
+});
+
+test('ブラウザーでは設定と隅に期限を出し、移行や変更は出さない', () => {
+  const { update } = open(state({ device: 'browser', current: { kind: 'plus' },
+    account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' } }));
+  expect(settings().getByText('Pleiad Plus')).toBeTruthy();
+  expect(settings().queryByText('変更')).toBeNull();
+  expect(within(corner()).getByRole('status').textContent).toContain('1月11日まで読めます');
+  expect(screen.queryByText('移行')).toBeNull();
+  expect(screen.getByText('書き出す')).toBeTruthy();
+  update(state({ device: 'browser', current: { kind: 'plus' }, account: { ...PLUS, paymentFailed: true } }));
+  expect(within(corner()).getAllByRole('status')).toHaveLength(1);
+  expect(within(corner()).getByText('支払い方法を更新')).toBeTruthy();
+});
+
+test('× は端末ごとに記憶し、ホストに残る古い印は他の端末に反映しない', async () => {
+  localStorage.clear();
+  const place = state({ current: { kind: 'plus' }, left: [left('mine', 'this-pc')], dismissed: ['left'] });
+  const pc = await fromHost(place);
+  press('閉じる');
+  expect(pc.snapshot().dismissed).toEqual(['left']);
+  expect(pc.invoke).not.toHaveBeenCalledWith('place.dismiss', expect.anything());
+  cleanup();
+  expect((await fromHost(place)).snapshot().dismissed).toEqual(['left']);
+  cleanup();
+  expect((await fromHost({ ...place, device: 'phone' })).snapshot().dismissed).toEqual([]);
+  expect(screen.getByText('この PC に未移行のデータがあります')).toBeTruthy();
+  localStorage.clear();
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};
@@ -61,13 +155,13 @@ async function fromHost(initial: DataLocationState, status: Inputs['plus']['stat
     return saved;
   });
   const source = createLocationSource({
-    invoke, team: () => '', device: 'pc', peers,
+    invoke, team: () => '', device: initial.device, peers,
     plus: { get status() { return status; }, send: vi.fn(async () => ({ started: true })), subscribe(fn) { changed = fn; } },
     remote: { status: null, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
     report: vi.fn(), openLink: vi.fn(),
   });
   await source.refresh();
-  if (peers) expect(peers.list).not.toHaveBeenCalled();
+  if (peers && !initial.split) expect(peers.list).not.toHaveBeenCalled();
   const { location } = source;
   render(<><DataLocationSettings location={location} /><DataLocationNotice location={location} /><DataLocationWindows location={location} /></>);
   return { location, invoke, refresh: source.refresh,
@@ -101,7 +195,7 @@ test('別の PC は本人の未移行分だけを設定で読み、切断中は�
   });
   const { snapshot, invoke } = await fromHost(state({ current: { kind: 'plus' } }), paid, { list, connect } as Inputs['peers']);
   await screen.findByText('MacBook');
-  expect(connect.mock.calls.flat()).toEqual(['mac', 'old', 'switched', 'moved']);
+  expect(connect.mock.calls.flat()).toEqual(['mac', 'shared', 'old', 'switched', 'moved']);
   expect(switched).toHaveBeenCalledTimes(1);
   expect(snapshot().left).toMatchObject([{ kind: 'pc', name: 'MacBook', contents: { sessions: 18 }, online: true, stoppedBots: 1 }]);
   expect(document.querySelector('.dl-notice')).toBeNull();
@@ -115,10 +209,20 @@ test('別の PC は本人の未移行分だけを設定で読み、切断中は�
   expect(request.mock.calls.flat()).not.toContain('place.start');
   press('MacBook のデータを追加する');
   await act(async () => { press('追加する', within(screen.getByRole('dialog'))); });
-  expect(request).toHaveBeenCalledWith('place.start', { kind: 'add', from: 'pc:42', to: 'plus' });
+  expect(request).toHaveBeenCalledWith('place.start', { kind: 'add', from: 'pc:42', to: 'plus', peer: { uid: 'demo', dest: 'plus:demo', source: 'pc:42' } });
   expect(snapshot().move?.from).toEqual({ kind: 'pc', name: 'MacBook' });
   expect(snapshot().left).toEqual([]);
   expect(invoke.mock.calls.flat()).not.toContain('place.start');
+});
+
+test('初めから停止中の本人の共有 PC は件数なしで示し、他人の PC は出さない', async () => {
+  const pc = { id: 'mine', name: 'Notebook', mine: true, shared: true, kind: 'pc', status: 'offline' };
+  const list = vi.fn(async () => ({ hosts: [pc, { ...pc, id: 'theirs', mine: false }] }));
+  const { snapshot } = await fromHost(state({ current: { kind: 'plus' } }), paid, { list, connect: () => null });
+  await screen.findByText('Notebook');
+  expect(snapshot().left).toHaveLength(1);
+  expect(screen.getByText(/次に接続したときに追加できます/).textContent).not.toContain('0 件');
+  expect(screen.queryByRole('button', { name: 'Notebook のデータを追加する' })).toBeNull();
 });
 
 test('別の PC の応答を待つ間に利用者が替わったら、前の人の件数を捨てる', async () => {
@@ -133,6 +237,65 @@ test('別の PC の応答を待つ間に利用者が替わったら、前の人�
   await setAccount({ ...paid, uid: 'another' });
   await act(async () => finish(state()));
   expect(snapshot().left).toEqual([]);
+});
+
+function serverPeers() {
+  const list = vi.fn(async () => [{ key: 's', via: 'own', selected: true, hostIds: ['pc1', 'pc2'] }]);
+  const call = vi.fn(async (_key: string, _op: string, { cursor }: { cursor: string | null }) => ({
+    ok: true, result: { rows: (cursor ? ['pc2'] : ['pc1', 'pc2', 'other']).map(hostId => ({ hostId })), next: cursor ? null : 'more' },
+  }));
+  const hosts = ['pc1', 'pc2', 'other'].map(hostId => ({ hostId, name: hostId, via: 'own' }));
+  return { desktop: { rowStores: { list, call }, hosts: { list: async () => ({ hosts }) } }, here: () => 'pc1', list: vi.fn(), connect: () => null };
+}
+
+test('自分のサーバーの全ページから本人の別の PC の分だけ数え、途中で失敗したら件数を出さない', async () => {
+  const peers = serverPeers();
+  const initial = { ...state({ current: { id: 'server:s', kind: 'server', otherHostSessions: null } }), serverId: 'server:s' };
+  const { snapshot } = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
+  await waitFor(() => expect(snapshot().current.otherHostSessions).toBe(2));
+  expect(snapshot().left.map(row => row.name)).toEqual(['pc2']);
+  cleanup();
+  const { call } = peers.desktop.rowStores;
+  call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'));
+  const again = await fromHost(initial, { signedIn: false, state: 'on' }, peers);
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
+  expect(again.snapshot().current.otherHostSessions).toBeNull();
+});
+
+test('Plus なしでも同じサーバーにペアリングした PC があればまとめる。保存できない版は更新を案内する', async () => {
+  const peers = serverPeers();
+  const source = createLocationSource({
+    invoke: async () => ({ ...state({ ask: 'server' }), checkServer: true, outdated: true, serverId: 'server:s' }),
+    device: 'pc', team: () => '', plus: { status: { signedIn: false, state: 'on' }, send: vi.fn(), subscribe: vi.fn() },
+    remote: { status: { relayUrl: 'https://s', connection: { state: 'connected' } }, subscribe: vi.fn(), saveRelay: vi.fn(), refresh: vi.fn() },
+    peers, report: vi.fn(), openLink: vi.fn(),
+  });
+  await source.refresh();
+  await waitFor(() => expect(source.location.getSnapshot().state).toMatchObject({ split: 'server', server: { status: 'outdated' } }));
+  expect(peers.desktop.rowStores.list).toHaveBeenCalledWith('server:s');
+});
+
+test('まとめるでは手元の完了後に接続済みの PC だけを順に追加し、失敗した分を残す', async () => {
+  const calls: string[] = [];
+  const list = vi.fn(async () => ({ hosts: ['a', 'b', 'c'].map(id => ({ id, name: id, kind: 'pc', mine: true })) }));
+  const connect = (id: string) => ({ state: 'ready', onState: () => () => {}, async request(op: string) {
+    if (op === 'plus.status') return paid;
+    if (op === 'place.start') {
+      calls.push(id);
+      if (id === 'b') throw new Error('offline');
+      return state({ current: { kind: 'plus' }, move: { kind: 'add', status: 'done', from: left('pc', 'this-pc'), to: plusData } });
+    }
+    return state();
+  } });
+  const { location, snapshot, invoke } = await fromHost(state({ split: 'plus', ask: 'plus', left: [plusData] }), paid, { list, connect } as Inputs['peers']);
+  await waitFor(() => expect(snapshot().left).toHaveLength(4));
+  const move = { kind: 'merge', from: snapshot().current, to: plusData, status: 'running' } as const;
+  invoke.mockResolvedValueOnce(state({ move }));
+  await act(async () => location.actions.start({ kind: 'merge', from: 'current', to: 'plus' }));
+  expect(calls).toEqual([]);
+  invoke.mockResolvedValue(state({ current: { kind: 'plus' }, move: { ...move, status: 'done' } }));
+  await waitFor(() => expect(calls).toEqual(['a', 'b', 'c']), { timeout: 2500 });
+  expect(snapshot().left.map(row => row.name)).toEqual(['b']);
 });
 
 test('支払いの失敗、解約の予定、契約後の読み取り期限は別に扱う', async () => {
@@ -278,9 +441,9 @@ test('自分のサーバーの人には、サーバーのデータとして聞�
 });
 
 test('まとめる先のサーバーが古ければ、［まとめる］の代わりに更新を案内する', () => {
-  const { actions } = open(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.50' }, left: [left('mac', 'pc', { name: 'MacBook' })] }));
+  const { actions } = open(state({ ask: 'server', split: 'server', server: { name: SERVER.name, status: 'outdated', requiredVersion: '0.49.5' }, left: [left('mac', 'pc', { name: 'MacBook' })] }));
   const dialog = within(screen.getByRole('dialog', { name: 'データを 1 つにまとめます' }));
-  expect(dialog.getByRole('alert').textContent).toContain('0.50 以降に更新してください');
+  expect(dialog.getByRole('alert').textContent).toContain('0.49.5 以降に更新してください');
   expect(dialog.queryByRole('button', { name: 'まとめる' })).toBeNull();
   press('再試行', dialog);
   expect(actions.check).toHaveBeenCalledTimes(1);

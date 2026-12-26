@@ -168,6 +168,18 @@ export default async function (t) {
   }, { bots: [bot], posts: [{ ...second, text: 'reply', at: 100 }],
     thread: { sessions: { gone: 'old' }, deletedBot: { id: 'gone', name: 'Gone' } } });
 
+  await withChannel(({ host }) => {
+    const visits = [];
+    host.navigateHere = view => visits.push(view);
+    const notice = document.querySelector('[data-post-id="missing"]');
+    const choose = notice?.querySelector('.post-acts button');
+    choose?.click();
+    t.ok('使える候補がない理由と、投稿したホストの動かし方を開くボタンを出す',
+      notice?.querySelector('.post-state.waiting')?.textContent.includes('使える候補') &&
+      choose?.textContent === tr('channels:bot.hosts.choose') && visits[0]?.id === 'owl' && host.botFocus?.section === 'run');
+  }, { posts: [{ id: 'P', author: { kind: 'human' }, at: 90, text: '@Owl' }, { id: 'missing', threadId: 'P', author: { kind: 'system' }, at: 100, text: 'Owl はこのホストで使える候補がありません。',
+    notice: { kind: 'noCandidate', botId: 'owl' } }] });
+
   const threadUsage = [];
   await withChannel(async ({ composers, host, pane }) => {
     const visits = [];
@@ -195,6 +207,28 @@ export default async function (t) {
     document.querySelector('button.ch-nm')?.click();
     t.ok('DM の名前から同じ面の bot を開く', target?.kind === 'bot' && target.id === 'owl');
   }, { channel: { kind: 'dm', botId: 'owl' }, bots: [{ id: 'owl', name: 'Owl', backend: 'claude' }] });
+
+  await withPage(async () => {
+    const { createMemoryList } = await import('../../web/channels/memory-list.mjs');
+    const entries = [
+      { id: 'rule1', use: 'rule', text: '要点を先に書く', otherHost: { id: 'abcd', name: 'MacBook Pro' } },
+      { id: 'rule2', use: 'rule', text: '日付には曜日を添える', otherHost: { id: 'efgh' } },
+    ];
+    const host = {
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      remoteHosts: () => ({ pcbzzzzzzzzzzzzzzzzc7vwhhi: { name: 'MacBook Pro', online: true } }),
+      invoke: async () => entries,
+    };
+    const memory = createMemoryList(host, {});
+    memory.setBot({ id: 'owl', name: 'Owl' });
+    await tick();
+    const labels = () => [...memory.el.querySelectorAll('.mem-origin')].map(el => el.textContent).join(' ');
+    t.ok('別のホストで覚えた記憶は名前を出し、不明でも識別子を出さない',
+      labels().includes('MacBook Pro') && labels().includes('不明なホスト') && !labels().includes('efgh'), labels());
+    host.remoteHosts = () => ({});
+    memory.repaint();
+    t.ok('1 台だけなら以前の記憶にもホストの表示を足さない', !labels().includes('で覚えた'), labels());
+  });
 
   await withPage(async ui => {
     let target;

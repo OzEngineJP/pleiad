@@ -10,7 +10,8 @@
 import { randomUUID } from 'node:crypto';
 import { canWriteItems, childOfBot, hostMarkOf, isTeamHost, ItemError, viewerOf } from '../../relay/items/contract.mjs';
 import { OWNER } from '../rows/place.mjs';
-import { checkItems, copyItems, keyOf, offerItems, putClosed, readAll, readClosed } from './copy.mjs';
+import { withHostMark } from './this-host.mjs';
+import { checkItems, closedOf, copyItems, keyOf, offerItems, putClosed, readAll, readClosed } from './copy.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { team as newTeam } from './ledger.mjs';
 
@@ -107,11 +108,30 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     return Boolean(closed?.data.to);
   }
 
+  // 移行元は閉じたまま。元の印は closed.by にある。台帳の鍵は元のままにして、
+  // 読む時と追加する時にだけ現在の番号を使う（bot_host は行の id も変わる）。
+  async function leftSource(workspaceId, uid) {
+    const pc = await readAll(side(PC, workspaceId)), from = closedOf(pc)?.data.by;
+    const { items } = ownedBy(pc, uid, from ?? hostId());
+    const kept = new Map(recordOf(workspaceId).left.map(keyOf).map(key => [key, items.get(key)]));
+    return id => {
+      const rows = new Map(), originals = new Map();
+      for (const item of recordOf(workspaceId).left) {
+        const key = keyOf(item), original = kept.get(key);
+        if (!original) continue;
+        const row = from && from !== id ? withHostMark(original, mark => mark === from, id) : original;
+        rows.set(keyOf(row), row);
+        originals.set(keyOf(row), key);
+      }
+      return { rows, originals };
+    };
+  }
+
   /** 前は受け取られなかった物を足す。その後に消された bot の物は、もう要らない */
   async function addLeft(workspaceId, team) {
     const uid = ledger.state.user, to = side(`plus:${uid}`, workspaceId);
-    const wanted = new Set(recordOf(workspaceId).left.map(keyOf));
-    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId()), there = await readAll(to);
+    const read = await leftSource(workspaceId, uid), there = await readAll(to);
+    const { rows: items } = read(hostId()), wanted = new Set(items.keys());
     const alive = ({ kind, data }) => !childOfBot(kind) || [there.items, wanted].some(held => held.has(keyOf({ kind: 'bot', id: data.botId })));
     // 初回の移行直後に落ちた時も、今回の対象外の物を取り消さない。
     const record = recordOf(workspaceId);
@@ -127,11 +147,15 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
   async function showLeft(workspaceId, uid) {
     const { left } = recordOf(workspaceId);
     if (!left.length || loaded.has(workspaceId)) return;
-    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId());
-    places.setLeft(workspaceId, `plus:${uid}`, left.map(item => items.get(keyOf(item))).filter(Boolean), (taken) => {
-      const keys = new Set(taken.map(keyOf));
-      save(workspaceId, { left: recordOf(workspaceId).left.filter(item => !keys.has(keyOf(item))) });
-    });
+    const read = await leftSource(workspaceId, uid);
+    const install = id => {
+      const { rows, originals } = read(id);
+      places.setLeft(workspaceId, `plus:${uid}`, [...rows.values()], taken => {
+        const keys = new Set(taken.map(item => originals.get(keyOf(item))));
+        save(workspaceId, { left: recordOf(workspaceId).left.filter(item => !keys.has(keyOf(item))) });
+      }, next => { if (next !== id && ledger.state.user === uid) install(next); });
+    };
+    install(hostId());
     loaded.add(workspaceId);
   }
 

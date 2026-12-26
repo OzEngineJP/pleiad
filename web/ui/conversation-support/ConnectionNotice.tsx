@@ -20,11 +20,13 @@ export type ConnectionView = {
   checking?: boolean;
 };
 
+const hidden: ConnectionView = { kind: 'hidden' };
+
 export type ConnectionNoticeProps = {
   store: ReturnType<typeof createUiStore>;
   noteHost: HTMLElement;
-  sideHost: HTMLElement;
-  liveHost: HTMLElement;
+  sideHost?: HTMLElement;
+  liveHost?: HTMLElement;
   recheck: () => void;
   leave: () => void;
   /** 案内のボタンが押された（view.action を渡す） */
@@ -36,7 +38,8 @@ function ConnectionResult({ result }: { result?: string }) {
 }
 
 export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act }: ConnectionNoticeProps) {
-  const view = useStore(store, state => state.connectionNotice);
+  const current = useStore(store, state => state.connectionNotice);
+  const view = sideHost || current.id === 'placeExpired' ? current : hidden;
   const announcement = useStore(store, state => state.connectionAnnouncement);
   const note = useShownMotion<HTMLDivElement>(view.kind !== 'hidden');
   // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
@@ -62,9 +65,9 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
     : body.kind === 'host' ? () => act(body.action ?? '')
       : leave;
   return <>
-    {createPortal(<Shown className="conn-lost" id="connLost" shown={Boolean(view.side)}
+    {sideHost && createPortal(<Shown className="conn-lost" id="connLost" shown={Boolean(view.side)}
       data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{sideText}</Shown>, sideHost)}
-    {createPortal(<div ref={note} className="conn-note" id="connNote"
+    {createPortal(<div ref={note} className="conn-note" id={sideHost ? 'connNote' : undefined}
       data-kind={body.kind === 'hidden' ? undefined : body.kind}
       data-notice={body.kind === 'host' && body.id ? body.id : undefined} tabIndex={-1}>
       {detailed ? <>
@@ -78,6 +81,6 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
         <span>{body.kind === 'paused' ? body.title : body.text}</span>
       </>}
     </div>, noteHost)}
-    {createPortal(<div className="visually-hidden" id="connLive" role="status">{announcement}</div>, liveHost)}
+    {liveHost && createPortal(<div className="visually-hidden" id="connLive" role="status">{announcement}</div>, liveHost)}
   </>;
 }

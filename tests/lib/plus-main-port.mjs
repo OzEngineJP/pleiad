@@ -18,4 +18,5 @@ setMainPortSource({
     return true;
   },
 });
-await import('../../core/server.mjs');
+// クラウドのホストとして立てる試験は、別の入口（cloud-host-main.mjs）を PLUS_SERVER_ENTRY で渡す
+await import(process.env.PLUS_SERVER_ENTRY ?? '../../core/server.mjs');

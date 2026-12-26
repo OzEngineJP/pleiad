@@ -120,7 +120,8 @@ async function openHost({ dir, id = 'h', world, account = null, server = null, f
   const data = createDataPlace({
     dataDir: dir, hostId: () => id, places: seen, openStore, now: () => T0,
     pagesOf: hold => guard(hold, localPagesOf(pageKey(hold)).port),
-    countRows: async () => ({ sessions: 0, cloud: 0, otherHosts: 0 }),
+    countRows: async (_, owns) => ({ sessions: 0, cloud: 0, otherHosts: 0,
+      ...(state.thread && owns(state.thread) && { sessions: 1, roots: new Map([['pc-room', 1]]) }) }),
     plus: () => state.account, server: () => state.server, teams: () => [], noticed: () => true, hostName: host => `PC ${host}`,
     onMoved: async moved => { const where = state.fault?.(++state.calls, 'onMoved'); if (where) throw new Error('落ちた'); state.moved.push(moved); },
     dropPages: async hold => { world.pages(pageKey(hold)).pages.clear(); }, onChange() {}, onError: error => state.errors.push(error),
@@ -185,7 +186,7 @@ export default async function run(t) {
 async function checkWhole(t, { filled }) {
   const host = await filled(), before = await held(host.main);
   const asked = await host.data.status();
-  t.ok('ログインの直後、行き先が空なら移行を聞く。件数は正本とページから数える', asked.ask === 'plus' && asked.current.kind === 'this-pc' && same(asked.current.contents, { sessions: 0, channels: 1, bots: 1, pages: 1 }), JSON.stringify(asked.current));
+  t.ok('ログインの直後、行き先が空なら移行を聞く。件数は正本とページから数える', asked.ask === 'plus' && asked.current.kind === 'this-pc' && same(asked.current.contents, { sessions: 0, channels: 1, bots: 1, pages: 1, memories: 1 }), JSON.stringify(asked.current));
   const after = await host.move(TO_PLUS), plus = host.place('plus:a');
   t.ok('移行すると、全部の件数と中身が行き先にある', after.move.status === 'done' && same(await held(plus), before) && same([...host.pages('plus:a').values()], ['議事録']), why(host, after));
   t.ok('今の保存先が替わり、元は以前の保存先になる。未移行のデータには出ない', after.current.kind === 'plus' && after.previous?.kind === 'this-pc' && after.previous.whole && !after.left.length && after.ask === null);
@@ -286,6 +287,18 @@ async function checkBlips(t, { filled }) {
 
 async function checkAdd(t, { filled, world }) {
   const all = world(), host = await filled({ world: all }), plus = all.store('plus:a');
+  const only = await filled();
+  const remote = only.place('plus:a');
+  await put(remote, dataset('remote'));
+  only.places.provide('plus:a', null);
+  t.ok('行き先を読めない間は移行も追加も聞かない', (await only.data.status()).ask === null);
+  // 新規の書き込みには親 bot が必要。読み取り結果だけを記憶のみの組にする。
+  only.places.provide('plus:a', { ...remote, async read(...args) {
+    const page = await remote.read(...args);
+    return { ...page, items: page.items.filter(row => row.kind === 'memory') };
+  } });
+  const again = await only.data.status();
+  t.ok('読めた行き先に記憶だけがあれば追加を聞く', again.ask === 'plus' && again.left[0]?.contents.memories === 1);
   const cloud = dataset('cloud');
   await put(plus, [...cloud, item('memory', 'pc-m-other', { botId: 'cloud-bot' })]);
   const asked = await host.data.status();
@@ -319,17 +332,32 @@ async function checkPeople(t, { filled, hostIn, world }) {
     const out = await host.login(null);
     t.ok('保存先がこの PC なら、ログアウトしても変わらない', out.current.kind === 'this-pc' && out.current.contents.bots === 1);
     const other = await host.login('b');
+    t.ok('別の人は印の無い会話も前の人の会話も開けない', !host.data.ownsChats() && !host.data.ownsChats(PC) && host.data.ownsChats('plus:b'));
     t.ok('別の人がログインすると、前の人のデータは件数も出ず、写しにも残らない', QUIET(other) && host.data.at === 'plus:b' && !names(host).length, JSON.stringify(other));
     await put(host.place('plus:b'), dataset('b'));
     const moved = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
     t.ok('別の人がこの PC に戻しても、前の人のデータと混ざらない', moved.move.status === 'done' && host.data.at !== PC && same(await held(host.place(host.data.at)), hashes(dataset('b'))) && same(await held(host.main), mine));
+    const second = host.data.at;
+    t.ok('Plus から PC へ移した会話だけを開く', host.data.ownsChats('plus:b') && host.data.ownsChats(second) && !host.data.ownsChats());
     const back = await host.login('a');
+    t.ok('前の人には古い会話が戻る', host.data.ownsChats() && !host.data.ownsChats(second) && !host.data.ownsChats('plus:b'));
     t.ok('前の人がログインし直すと、そのまま戻る', host.data.at === PC && back.current.contents.bots === 1 && back.ask === null && !back.left.length && same(await held(host.main), mine) && names(host).every(({ id, data }) => id !== 'b-bot' && data.botId !== 'b-bot'));
   }
   {
     const host = await filled();
     await host.move(TO_PLUS);
+    host.state.thread = 'plus:a';
+    await host.login('a', 'ended');
+    const started = await host.data.startHere();
+    t.ok('本文のあるチャンネルだけを残す', started.current.contents.sessions === 1 && same(names(host).map(c => c.id), ['pc-room']));
+    t.ok('契約終了後に PC で始めると本人の旧会話と Plus の会話が残る', host.data.at.startsWith('pc') && host.data.ownsChats() && host.data.ownsChats('plus:a'));
+  }
+  {
+    const host = await filled();
+    await host.move(TO_PLUS);
+    t.ok('移した先で古い会話を開ける', host.data.ownsChats());
     const out = await host.login(null);
+    t.ok('ログアウトしても Plus の会話は PC に戻らない', !host.data.ownsChats() && !host.data.ownsChats('plus:a'));
     t.ok('保存先が Plus なら、ログアウトで、控えも件数も出さずにログインの画面になる', QUIET(out) && host.data.at === null && !names(host).length);
     const other = await host.login('b');
     t.ok('前の人の以前の保存先は、別の人に見せない', QUIET(other) && host.data.at === 'plus:b');
@@ -459,6 +487,23 @@ async function checkOnboarding(t, { filled, hostIn, world }) {
 // ── 自分のサーバー ──────────────────────────────────────────────────
 
 async function checkServer(t, { filled, world }) {
+  {
+    const cloud = world(), local = await filled({ world: cloud, account: null, first: {}, server: { id: 's', name: 'home' } });
+    await local.data.refresh();
+    await local.move({ kind: 'move', from: 'current', to: 'server' });
+    await local.data.closeMove();
+    await put(cloud.store('plus:a'), dataset('other'));
+    const question = await local.login('a');
+    const kept = await local.data.decline();
+    t.ok('自分のサーバーのまま使うと答えれば、追加先の Plus に替わらない',
+      question.ask === 'plus' && question.left.some(row => row.kind === 'plus') && kept.current.id === 'server:s' && kept.ask === null);
+  }
+  const old = await filled({ account: null, first: { split: 'check' }, server: { id: 's', name: 'home' } });
+  await old.data.refresh();
+  const before = await old.data.status();
+  t.ok('前からの利用者のサーバーは、端末の名簿と照らす', before.checkServer && before.serverId === 'server:s');
+  await old.data.decline({ merge: true });
+  t.ok('サーバーへまとめるのを後にしても PC を開く', old.data.at === PC && (await old.data.status()).split === 'server');
   const all = world(), host = await filled({ world: all, account: null, first: {}, server: { id: 'old', name: 'home' } });
   await host.data.refresh();
   const asked = await host.data.status();

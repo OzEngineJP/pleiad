@@ -3,6 +3,7 @@ import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslat
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
 import { createLocationSource } from './data-location/source';
+import { FirstLocation } from './data-location/DataLocationSettings';
 import { DataLocationNotice } from './data-location/DataLocationNotice';
 import { DataLocationWindows } from './data-location/DataLocationWindows';
 import { presentCallWindow } from './call-window';
@@ -142,7 +143,7 @@ import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/w
 import { openExternalLink } from '../link-open.mjs';
 import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
-import { PersonalBanner, StorageBanner } from './storage/StorageBanner';
+import { StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export const mountDictation = mountDetached(presentDictation);
@@ -816,9 +817,10 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
-export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0]) => {
+export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0], first?: HTMLElement | null) => {
   const source = createLocationSource(input);
-  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} /></>);
+  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} />
+    {first && createPortal(<FirstLocation location={source.location} />, first)}</>);
   return source;
 });
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
@@ -1043,7 +1045,7 @@ function ChatStorageBanner({ store }: { store: Store }) {
   // 読めなければ帯は出ない
   const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <><PersonalBanner /><StorageBanner client={client} enabled={Boolean(client)} openStorage={open} /></>;
+  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */

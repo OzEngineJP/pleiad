@@ -1241,7 +1241,13 @@ ${text}`;
       const predecessorCar = predecessorId ? await sidecarOf(predecessorId).catch(() => null) : null;
       const predecessor = predecessorCar?.botId === bot.id && predecessorCar.channelId === channel.id && predecessorCar.threadId === threadId ? predecessorId : null;
       const selection = await choose(existing);
-      if (selection === null) return null;
+      if (selection === null || selection?.unavailable) {
+        if (post && !limitedSession && !closed && await allowed() && !await threadStopped(channel.id, threadId)) {
+          await systemPost(channel.id, threadId, selection?.unavailable || agentT(locale(), 'channel.turn.noCandidate', { bot: botLabel(bot) }),
+            undefined, post.taint, { kind: 'noCandidate', botId: bot.id });
+        }
+        return null;
+      }
       if (existing && selection?.retarget) {
         await bots.retargetSession(existing, selection);
         return existing;

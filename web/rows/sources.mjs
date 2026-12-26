@@ -12,14 +12,14 @@ export const ROWS_CACHE_KEY = 'pleiad-rows';
  * ホストやログインが変わったら呼び直す。key が同じなら同じ読み元（key は、つなぎ先と、アカウントか読めるホストの組で決まる）
  * @param {{ desktop?: { rowStores?: object } | null, plusHost?: { rowStore?: { key: string, send: Function } | null } | null, mobile?: { rows?: object } | null }} o
  *   desktop: デスクトップの橋（web/shell-bridge.mjs）。plusHost: ブラウザー版の Plus（web/plus-host-transport.mjs）。mobile: アプリの殻（window.pleiadRemote）
- * @returns {Promise<{ key: string, via: string, list: Function, changes: Function, read: Function, watch: Function }[]>}
+ * @returns {Promise<{ key: string, plus: boolean, list: Function, changes: Function, read: Function, watch: Function }[]>}
  */
 export async function storedRows({ desktop = null, plusHost = null, mobile = null }) {
   const bridge = desktop?.rowStores;
-  if (bridge) return (await bridge.list()).map(({ key, via }) => ({ ...bridged(bridge, key), via }));
+  if (bridge) return (await bridge.list()).map(({ key, via }) => ({ ...bridged(bridge, key), plus: via === 'plus' }));
   const store = plusHost?.rowStore;
-  if (store) return [{ key: store.key, via: 'plus', ...createRowsClient(store.send) }];
-  return (await mobileStores(mobile)).map(({ key, via, send }) => ({ key, via, ...createRowsClient(send) }));
+  if (store) return [{ key: store.key, plus: true, ...createRowsClient(store.send) }];
+  return (await mobileStores(mobile)).map(({ key, send, via }) => ({ key, plus: via === 'plus', ...createRowsClient(send) }));
 }
 
 /** 一覧と正本の共通の送信口。正本に対応する前の殻は key だけを返す。 */
@@ -129,7 +129,7 @@ export const bridgeWatch = (bridge, key) => (onChange) => {
 };
 
 /**
- * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行と、保存先の無い中継のホストの行を読む。
+ * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行を読む。
  * 止まっているクラウドは、起こさずに読めた分を list が返す（web/stopped-cloud-read.mjs）
  * @param {object} connection ホストの口（web/host-connection.mjs の hostConnection）
  * @param {string|null} [workspaceId] 見ているワークスペース（null は個人）

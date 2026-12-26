@@ -1,3 +1,4 @@
+import { channelHosts } from '../workspace-hosts.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { isComposingKey } from '../keyboard.mjs';
@@ -155,7 +156,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     return box;
   }
 
-  function rowNode(entry) {
+  function rowNode(entry, showHosts) {
     const row = el('div', 'mem');
     row.dataset.id = entry.id;
     const tx = el('span', 'tx');
@@ -199,7 +200,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       const prefix = folder === 'idle' && entry.forgetAt ? t('channels:memory.forgetAt', { date: dayMonth(entry.forgetAt) })
         : folder === 'dated' && entry.expires ? t('channels:memory.until', { date: dateMonth(entry.expires) }) : '';
       // 別のホストで覚えた記憶にだけ、覚えたホストの名前を同じ薄い行に足す（1 台だけなら何も足さない）
-      const learned = entry.otherHost ? t('channels:memory.learnedOn', { name: entry.otherHost.name ?? t('channels:memory.otherHost', { id: entry.otherHost.id }) }) : '';
+      const learned = showHosts && entry.otherHost ? t('channels:memory.learnedOn', { name: entry.otherHost.name?.trim() || t('channels:memory.otherHost') }) : '';
       toggle.append(el('span', 'mem-origin', [prefix, learned, origin].filter(Boolean).join(' · ')));
       toggle.onclick = () => {
         detail = detail === entry.id ? null : entry.id;
@@ -241,6 +242,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       core.replaceChildren(el('div', 'mem-empty', state.error || t('channels:memory.loading')));
       return;
     }
+    const showHosts = state.entries.some(entry => entry.otherHost) && channelHosts(host, 'create').length > 1;
     const buckets = new Map(FOLDERS.map((key) => [key, []]));
     const sorted = [...state.entries].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     let count = 0;
@@ -285,7 +287,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       };
       if (expanded) {
         const limit = limits.get(key) ?? PAGE_SIZE;
-        records.append(...entries.slice(0, limit).map((entry) => rowNode(entry)));
+        records.append(...entries.slice(0, limit).map((entry) => rowNode(entry, showHosts)));
         if (entries.length > limit) {
           const more = el('button', 'btn link mem-more', t('channels:memory.more', { n: entries.length - limit }));
           more.type = 'button';

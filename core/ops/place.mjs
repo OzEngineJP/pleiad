@@ -12,15 +12,17 @@ const surfaces = { ui: true, mcp: false, cli: false };
 const count = z.number().int().nonnegative();
 const kind = z.enum(['this-pc', 'server', 'plus']);
 const place = z.object({ kind, name: z.string() });
-const stored = place.extend({ contents: z.object({ sessions: count, channels: count, bots: count, pages: count }) });
+const stored = place.extend({ contents: z.object({ sessions: count, channels: count, bots: count, pages: count, memories: count.optional() }) });
 const target = z.enum(['plus', 'server']);
 const notice = z.enum(['split', 'left']);
 
 /** web/ui/data-location/model.ts の DataLocationState のうち、このホストが知っている欄 */
 export const placeState = z.object({
   /** id は保存先の名前（plus:<uid>・server:<中継の URL>・pc…）。まだ選んでいない（ログインの画面）なら null */
-  current: stored.extend({ id: z.string().nullable(), link: z.enum(['ok', 'checking', 'down']), activeBots: count, cloudSessions: count, otherHostSessions: count }),
+  current: stored.extend({ id: z.string().nullable(), link: z.enum(['ok', 'checking', 'down']), activeBots: count, cloudSessions: count, otherHostSessions: count.nullable() }),
   left: z.array(stored.extend({ id: z.string(), online: z.boolean(), stoppedBots: count })),
+  serverId: z.string().nullable().optional(), checkServer: z.boolean().optional(), outdated: z.boolean().optional(),
+  unreadable: z.array(target).optional(),
   split: target.nullable(),
   ask: target.nullable(),
   restore: stored.shape.contents.nullable(),
@@ -54,12 +56,13 @@ export const placeOps = [
   write('start', 'Copies the personal data to another place and switches to it after checking the copy. The old place keeps its data.', {
     kind: z.enum(['move', 'add', 'merge', 'restore']).describe(D('start', 'kind')),
     from: z.string().min(1).describe(D('start', 'from')),
+    peer: z.object({ uid: z.string().nullable(), dest: z.string(), source: z.string() }).optional(),
     to: kind.describe(D('start', 'to')),
   }, (data, request) => data.start(request)),
   write('retry', 'Runs the failed move again.', {}, data => data.retry()),
   write('closeMove', 'Closes the result of a finished or failed move. No data changes.', {}, data => data.closeMove()),
   write('cancelMove', 'Lets the current place be changed again when the host that started a move does not come back. Nothing is deleted.', {}, data => data.cancelMove()),
-  write('decline', 'Records that the person chose not to move now, so the question is not asked again. No data moves.', {}, data => data.decline()),
+  write('decline', 'Records that the person chose not to move now, so the question is not asked again. No data moves.', { merge: z.boolean().optional() }, (data, args) => data.decline(args)),
   write('startHere', 'Opens a new personal data store on this PC. The other places keep their data.', {}, data => data.startHere()),
   write('removeLeft', 'Takes a place that can no longer be reached off the list. The data there is not touched.', {
     id: z.string().min(1).describe(D('removeLeft', 'id')),

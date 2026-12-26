@@ -1,4 +1,5 @@
 import type { MountRoot } from '../entry';
+import { ConnectionNotice, type ConnectionNoticeProps } from '../conversation-support/ConnectionNotice';
 import { ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
 import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
@@ -143,6 +144,7 @@ export type ThreadPlaceState = {
 };
 
 export type ThreadComposerOptions = {
+  connection?: Pick<ConnectionNoticeProps, 'store' | 'act'>;
   host: Loose;
   kit: ThreadComposerKit;
   /** 部品の id の頭（スレッド 'th'・チャンネルの流れ 'chFeed'）。#thPrompt・#chFeedPrompt のように付く */
@@ -216,7 +218,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null,
+  connection, prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -579,10 +581,11 @@ export function createThreadComposer(createRoot: MountRoot, {
   els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });
   els.fileIn.onchange = () => { att.attachFiles([...els.fileIn.files]); els.fileIn.value = ''; };
 
+  const expired = () => connection?.store.getState().connectionNotice.id === 'placeExpired';
   const sendTitle = els.send.title;
   function syncSend() {
     const reason = blocked();
-    els.send.disabled = busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
+    els.send.disabled = expired() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
     els.send.title = reason ?? sendTitle;
   }
 
@@ -693,7 +696,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   }
   async function submit({ at = null }: { at?: number | null } = {}) {
     if (edit.active) return edit.send();
-    if (busy() || disabled || pendingWake) return;
+    if (expired() || busy() || disabled || pendingWake) return;
     if (c.shell?.active) return runShell();
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
@@ -865,6 +868,15 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (node) stripWatch.observe(node);
     }
   }
+  const noteHost = els.connNoteHost;
+  const connectionRoot = connection && noteHost ? createRoot(new DocumentFragment()) : null;
+  if (connection && noteHost) {
+    connectionRoot?.render(<ConnectionNotice {...connection} noteHost={noteHost} recheck={() => {}} leave={() => {}} />);
+    syncSend();
+  }
+  const unsubscribe = connection?.store.subscribe((next, prev) => {
+    if (next.connectionNotice.id !== prev.connectionNotice.id) syncSend();
+  });
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);
   // 段の左の「あなた待ち」（web/ui/composer/WaitsBar.tsx）。一覧を開くときは @・/ の候補を閉じる
@@ -965,6 +977,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     destroy() {
       leave();
       unwatchComments?.();
+      unsubscribe?.();
+      connectionRoot?.unmount();
       commentTray?.destroy?.();
       dictation?.destroy();
       abortConfirm.dispose();

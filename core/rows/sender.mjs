@@ -25,8 +25,6 @@ function sendable({ hostId: _, ...row }) {
  * @param {(line: string) => void} o.log
  */
 export function createRowSender({ place, post, log }) {
-  let connection = null, abort = null;
-
   async function put(rows, signal) {
     for (let at = 0; at < rows.length; at += LIMITS.putRows) await post('put', { rows: rows.slice(at, at + LIMITS.putRows) }, signal);
   }
@@ -72,11 +70,22 @@ export function createRowSender({ place, post, log }) {
     }
   }
 
-  async function run(signal) {
+  return createRowConnection(async (signal, caughtUp, clear) => {
+    if (!clear) return follow(signal, caughtUp);
+    await post('check', { rows: [] }, signal);
+    return true;
+  }, log);
+}
+
+/** 一覧の送信と、送ってよいかの確認で、接続中の再試行を共用する。処理が true を返したら完了。 */
+export function createRowConnection(follow, log) {
+  let connection = null, abort = null;
+
+  async function run(signal, clear) {
     let wait = RETRY_MS.min;
     while (!signal.aborted) {
       try {
-        await follow(signal, () => { wait = RETRY_MS.min; });
+        if (await follow(signal, () => { wait = RETRY_MS.min; }, clear)) return;
       } catch (error) {
         if (signal.aborted) return;
         // 例外の文には行の中身が入りうるので、状態だけを残す
@@ -93,12 +102,12 @@ export function createRowSender({ place, post, log }) {
 
   return {
     /** 行き先とのつながり。つながり直すたびに違う値を渡す（同じ値なら何もしない）。null なら送るのをやめる（送った写しは残る） */
-    connect(next) {
+    connect(next, { clear = false } = {}) {
       if (next === connection) return;
       connection = next;
       abort?.abort();
       abort = next === null ? null : new AbortController();
-      if (abort) void run(abort.signal);
+      if (abort) void run(abort.signal, clear);
     },
   };
 }

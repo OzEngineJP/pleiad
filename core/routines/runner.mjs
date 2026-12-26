@@ -233,7 +233,8 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     if (!bot) throw new RunnerError('BOT_NOT_FOUND', routine.botId);
     host.assertBackendAllowed?.(bot.backend);
     const channel = await channels.get({ channelId: routine.channelId }).catch(() => null);
-    const selection = await bots.routeSession({ bot, channel }) ?? undefined;
+    const selection = await bots.routeSession({ bot, channel });
+    if (selection === null || selection?.unavailable) throw new RunnerError('NO_CANDIDATE', selection?.unavailable || agentT(locale(), 'channel.turn.noCandidate', { bot: bot.name }));
     const backend = selection?.target?.backend ?? host.getBackend(bot.backend);
     const modes = backend?.modes() ?? {};
     const plan = modes.plan?.scope === 'readonly' ? 'plan' : Object.entries(modes).find(([, m]) => m?.scope === 'readonly' || m?.scope === 'none')?.[0];

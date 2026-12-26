@@ -33,7 +33,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
       const hosts = list.sort((a, b) => (a.hostId < b.hostId ? -1 : 1));
       return {
         key: keyOf('own', relayUrl, hosts.map(h => h.hostId)),
-        via: 'own', target: 'server:' + relayUrl,
+        hostIds: hosts.map(h => h.hostId), via: 'own', target: 'server:' + relayUrl,
         send: (route, init) => fetch(relayWsUrl(relayUrl, route).replace(/^ws/, 'http'), { ...init, redirect: 'error', headers: { ...init.headers,
           authorization: `Bearer ${hosts.map(h => h.token).join(',')}`, 'x-pleiad-host': hosts.map(h => h.hostId).join(','), 'x-pleiad-device': hosts.map(h => h.deviceId).join(',') } }),
       };
@@ -88,7 +88,7 @@ function createRowStores({ device, workerRequest, usesPlus, fetch = globalThis.f
 
     ipcMain.handle('pleiad:row-stores', async (event, selected) => {
       trust.check(event, ['local']);
-      return (await stores()).map(({ key, via, target }) => ({ key, via, selected: selected === target }));
+      return (await stores()).map(({ key, via, target, hostIds }) => ({ key, via, selected: selected === target, ...(hostIds && selected === target && { hostIds }) }));
     });
     // 例外は IPC で code が落ちるので、値で返す
     ipcMain.handle('pleiad:row-store-call', async (event, key, name, body) => {

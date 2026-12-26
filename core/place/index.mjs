@@ -150,13 +150,17 @@ export async function openPlaces({ dataDir, teams = [], onError }) {
       for (const listener of listeners) listener(workspaceId, marks);
     }
     mirror.onChange(changed);
-    function setLeft(target, left, onTaken) {
+    view.forHost = id => {
+      if (active()) local.onHost(id);
+      return mirror;
+    };
+    function setLeft(target, left, onTaken, onHost) {
       const items = new Map();
       for (const { kind, id, rev, data } of left) {
         if (!items.has(kind)) items.set(kind, new Map());
         items.get(kind).set(id, { id, rev, data, localOnly: true });
       }
-      local = left.length ? { target, items, onTaken } : null;
+      local = left.length ? { target, items, onTaken, onHost } : null;
       if (mirror.key === target) changed(null);
     }
     const entry = { mirror: view, setLeft, ready: mirror.connect(places.get(mirror.key) ?? null) };
@@ -185,8 +189,8 @@ export async function openPlaces({ dataDir, teams = [], onError }) {
     /** そのワークスペースの写し（null は個人）。初めてのワークスペースは空で始まり、読めたら onChange(null) が来る */
     of,
     /** 元の持ち主が同じ組織を開いている間だけ、PC に残った物を補う */
-    setLeft(workspaceId, target, items, onTaken) {
-      (mirrors.get(workspaceId) ?? open(workspaceId)).setLeft(target, items, onTaken);
+    setLeft(workspaceId, target, items, onTaken, onHost) {
+      (mirrors.get(workspaceId) ?? open(workspaceId)).setLeft(target, items, onTaken, onHost);
     },
     /** 一度でも of で開いた、全部のワークスペースの物 */
     all: kind => [...mirrors].flatMap(([workspaceId, { mirror }]) => mirror.list(kind).map(item => ({ workspaceId, ...item }))),

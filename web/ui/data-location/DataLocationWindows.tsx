@@ -78,7 +78,7 @@ function Window({ step, title, sub, onClose, dismissOutside, children }: { step:
     const node = body.current;
     if (node && !node.contains(node.ownerDocument.activeElement)) node.focus();
   }, [step]);
-  return <Dialog label={title} className="wp-sharing wp-move-dialog dl-window" onClose={onClose} dismissOutside={dismissOutside}>
+  return <Dialog label={title} className={`wp-sharing wp-move-dialog dl-window${step === 'login' ? ' dl-login' : ''}`} onClose={onClose} dismissOutside={dismissOutside}>
     <div ref={body} className="dl-window-body" tabIndex={-1}>
       <header className="wp-sharing-head"><div><h2>{title}</h2>{sub && <p className="wp-sharing-sub">{sub}</p>}</div>{onClose && <DialogClose onClose={onClose} />}</header>
       {children}
@@ -226,7 +226,7 @@ function StayLine({ stay, merging }: { stay: Stay; merging: boolean }) {
       : merging ? t('dataLocation.confirm.chatPcs') : t('dataLocation.confirm.chatHosts')} />;
     case 'other-hosts': return <Line icon={<ContentIcon name="sessions" />} label={t('dataLocation.confirm.otherHosts', { count: stay.count })} hint={t('dataLocation.confirm.otherHostsHint')} value={t('dataLocation.confirm.otherHostsEffect')} />;
     case 'cloud': return <Line icon={<ContentIcon name="cloud" />} label={t('dataLocation.confirm.cloud', { count: stay.count })} value={t('dataLocation.confirm.cloudEffect')} />;
-    case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
+    case 'offline': return <Line icon={<PlaceIcon place={stay.place} />} label={stay.count === undefined ? placeName(stay.place) : spaced(t('dataLocation.confirm.offline', { name: placeName(stay.place), count: stay.count }))} hint={t('dataLocation.row.offline')} />;
     case 'pc-settings': return <Line icon={<ContentIcon name="settings" />} label={spaced(t('dataLocation.confirm.settings', { name: placeName(stay.place) }))} value={t('dataLocation.confirm.settingsEffect')} />;
   }
 }

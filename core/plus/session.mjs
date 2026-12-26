@@ -114,16 +114,18 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     },
     onAuthFailure: () => void clearSession({ code: 'relogin' }),
     onNotPlus: () => { void fetchAccount(); },
-    onAccountDisabled: () => { if (account) { account = { ...account, status: 'disabled' }; emit('account'); } },
+    onAccountDisabled: () => { if (signedIn()) { account = { uid: stored.uid, ...account, status: 'disabled' }; emit('account'); } },
   });
 
   const signedIn = () => Boolean(stored?.refreshToken);
 
+  const known = () => read && !['locked', 'undecryptable'].includes(error?.code);
   function statusShape() {
     const d = config.derive(cachedCfg);
     return {
       available: d.available,
       state: d.state,
+      loginKnown: known(),
       needsUpdate: d.needsUpdate,
       signedIn: signedIn(),
       login: { phase: loginPhase },
@@ -535,7 +537,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     },
     getIdToken,
     /** 保管してあるログインが分かっているか。読む前と、鍵を読めない間は偽（ログアウト中とは限らない） */
-    known: () => read && !['locked', 'undecryptable'].includes(error?.code),
+    known,
     /** ログイン中の人。期限が切れただけの人も、ログアウトするまでは同じ人として返す。誰もいない・known が偽の間は null */
     owner: () => (stored?.uid ? { uid: stored.uid, expired: false } : expired ? { uid: expired.uid, expired: true } : null),
     /**

@@ -1,9 +1,10 @@
+import { PlusEntranceLayer } from '../frame/PlusEntrance';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { CloseIcon } from '../frame/icons';
 import type { DataLocation } from './location';
-import { daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
+import { coveredByEntrance, daysUntil, noticeFor, windowFor, type DataLocationState, type NoticeKind } from './model';
 import { CheckButton, dayText, nameInText, spaced } from './parts';
 import './data-location.css';
 
@@ -11,6 +12,8 @@ import './data-location.css';
 export function DataLocationNotice({ location }: { location: DataLocation }) {
   const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
+  if (state?.openPc && state.pc) return <Entrance state={state} location={location} />;
+  if (state && !logout && coveredByEntrance(state)) return <Entrance state={state} location={location} />;
   if (!state || !kind) return null;
   const { text, note, buttons } = contentOf(kind, state, location);
   const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;
@@ -23,6 +26,30 @@ export function DataLocationNotice({ location }: { location: DataLocation }) {
       <CloseIcon />
     </Button>}
   </div>;
+}
+
+function Entrance({ state, location }: { state: DataLocationState; location: DataLocation }) {
+  const { actions } = location;
+  const pc = state.openPc && state.pc?.name;
+  const stopped = state.account.login === 'stopped';
+  const ended = !pc && state.account.login === 'in';
+  return <PlusEntranceLayer>
+    <section className="plus-entrance-panel">
+      <h1>Pleiad</h1>
+      <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('dataLocation.choose.planEnded') : t('plusEntrance.login')}</p>
+      {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
+      <div className="plus-entrance-actions">
+        {pc ? <Button className="btn btn-primary" onClick={state.openPc}>{t('plusEntrance.openPc', { pc })}</Button> : stopped ? <>
+          <Button className="btn btn-primary" onClick={() => actions.openLink('support')}>{t('dataLocation.action.support')}</Button>
+          <Button className="btn" onClick={() => actions.login({ ask: true })}>{t('plusEntrance.other')}</Button>
+        </> : ended
+          ? <Button className="btn btn-primary" onClick={() => actions.openLink('resume')}>{t('plusEntrance.resume')}</Button>
+          : <Button className="btn btn-primary" onClick={() => actions.login({ ask: true })}>{t('plusEntrance.loginButton')}</Button>}
+        {state.device === 'pc' && <Button className="btn" onClick={actions.startHere}>{t('plusEntrance.startHere')}</Button>}
+        {ended && <Button className="btn" onClick={actions.logout}>{t('plusEntrance.logout')}</Button>}
+      </div>
+    </section>
+  </PlusEntranceLayer>;
 }
 
 function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLocation): { text: string; note?: string; buttons: ReactNode } {
@@ -39,7 +66,8 @@ function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLoc
         text: account.readableUntil ? t('dataLocation.notice.planEnded', { date: dayText(account.readableUntil) }) : t('dataLocation.row.planOver'),
         note: days > 0 ? t('dataLocation.notice.daysLeft', { count: days }) : undefined,
         buttons: <>
-          {button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
+          {state.device === 'browser' ? button(t('plusEntrance.export'), () => actions.openLink('export'))
+            : button(t('dataLocation.notice.move'), () => location.show({ type: 'choose', choice: state.pc ? 'pc' : 'server', go: false }))}
           {button(t('dataLocation.action.resume'), () => actions.openLink('resume'))}
         </>,
       };

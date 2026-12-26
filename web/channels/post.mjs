@@ -19,7 +19,7 @@ import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
-import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
+import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
@@ -306,6 +306,15 @@ export function paintActivity(slot, thread, posts, ctx) {
   return activity.length > 0;
 }
 
+function stateRow(css, mark, text) {
+  const row = el('div', `post-state ${css}`);
+  if (mark) row.append(mark);
+  row.append(el('span', 'post-state-text', text));
+  return row;
+}
+
+const waitingMark = () => el('span', 'post-state-mark', '◆');
+
 function stateLine(post, ctx) {
   const state = post.state;
   if (!state) return null;
@@ -317,23 +326,22 @@ function stateLine(post, ctx) {
   // 止めた返事: 文章が残っていれば止めた記録はスレッドの「■ 中断しました · 時刻」の行が持つ。何も書けずに止めたときだけ、返事の場所に 1 行
   if (state === 'stopped' && post.turn) {
     if (hasText(post)) return null;
-    const row = el('div', 'post-state stopped');
-    row.append(el('span', 'post-state-sq'), el('span', 'post-state-text', t('channels:feed.state.stopped')));
-    return row;
+    return stateRow('stopped', el('span', 'post-state-sq'), t('channels:feed.state.stopped'));
   }
   // ログイン切れで止まった返事: 送り直し中は「考えている」、それ以外は理由に切れた接続先の名前を出す（英語の生の文・終了コードは出さない）
   const loginExpired = loginExpiredOf(post);
   const loginUi = loginExpired && ctx?.loginExpired ? ctx.loginExpired : null;
   if (loginUi && loginUi.phase(post.id) === 'resending') return workingLine(undefined, false);
   const softFailure = state === 'failed' && post.turn && post.failedWithBody;
-  const row = el('div', `post-state ${loginUi ? 'failed fix' : softFailure ? 'failed-body' : state}`);
-  if (state === 'working') row.append(runMark(t('channels:feed.state.working')));
-  else if (state === 'waiting') row.append(el('span', 'post-state-mark', '◆'));
-  else if (state === 'failed' && !softFailure) row.append(el('span', 'post-state-mark', '✕'));
+  let mark;
+  if (state === 'working') mark = runMark(t('channels:feed.state.working'));
+  else if (state === 'waiting') mark = waitingMark();
+  else if (state === 'failed' && !softFailure) mark = el('span', 'post-state-mark', '✕');
   // i18n-dynamic: channels:feed.state.
   const label = t(`channels:feed.state.${softFailure ? 'failedWithBody' : state}`);
   const reason = post.routine?.missed ? t('channels:feed.state.missed') : post.routine?.reason;
-  row.append(el('span', 'post-state-text', reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label));
+  const row = stateRow(loginUi ? 'failed fix' : softFailure ? 'failed-body' : state, mark,
+    reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label);
   // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
   const whyText = loginUi
     ? (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
@@ -488,7 +496,9 @@ export function fillPost(root, post, ctx, keep = null) {
   }
   // 弱い字の札: ルーティン・呼んだ人（人の入る組織のチャンネルの bot のターンだけ。第 2 段 A7）・
   // 分けたスレッドの根（channels.branchThread。元のスレッドと同じ本文が並ぶので、枝だと分かる札）
-  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx), post.branchOf && !post.threadId && t('channels:feed.branch')];
+  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx),
+    !post.threadId && post.branchOf && t('channels:feed.branch'),
+    !post.threadId && post.carriedBy && t('channels:feed.carried')];
   for (const kind of kinds) if (kind) head.append(el('span', 'post-kind', kind));
   const when = el('time', 'post-when', whenText(post.at));
   when.dateTime = new Date(post.at).toISOString();
@@ -504,6 +514,12 @@ export function fillPost(root, post, ctx, keep = null) {
   } else if (isTurnFailure(post) || (post.turn && !hasText(post))) {
     // 本文は出さない（失敗は「✕ 失敗 · 理由」、待つ間は「考えている」の行が返事の場所を占める。「…」は待ちの印で、読ませない）
     body.hidden = true;
+  } else if (info.kind === 'system' && post.notice?.kind === 'noCandidate') {
+    const { botId } = post.notice;
+    body.append(stateRow('waiting fix', waitingMark(), post.text));
+    if (ctx.bots.has(botId)) body.append(actionRow('post-acts', [
+      { cls: 'btn', label: t('channels:bot.hosts.choose'), run: () => openBotRun(ctx.host, botId) },
+    ]));
   } else if (notice) {
     if (notice.kind === 'limitSwitched') {
       // 設定の跡と同じ行: 文の右端に時刻（頭は隠す。web/channels-feed.css の .post.sys.trace）

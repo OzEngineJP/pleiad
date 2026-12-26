@@ -418,14 +418,16 @@ export async function conversationWorkspaceAccess(workspaceId) {
   return conversationScope(await all()).access(workspaceId);
 }
 
-export function conversationScope(entries) {
+export function conversationScope(entries, ownsChats) {
   const owners = indexOwners(entries);
-  const infoOf = id => {
+  const recordOf = id => {
     const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
-    return Object.hasOwn(entries, owner) ? entries[owner]?.info : null;
+    return Object.hasOwn(entries, owner) ? entries[owner] : null;
   };
+  const infoOf = id => recordOf(id)?.info;
   const workspaceOf = id => storedWorkspace(infoOf(id)?.workspaceId);
-  const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId);
+  const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId)
+    && (!ownsChats || workspaceOf(id) || ownsChats(recordOf(id)?.hold, owners.get(id) ?? id));
   return { workspaceOf, access };
 }
 
@@ -454,9 +456,15 @@ export async function conversationForCreation(requestId) {
   return null;
 }
 
-export async function createConversation(backend, info) {
+let personalHold;
+export function setConversationHold(current) {
+  personalHold = current;
+}
+
+export async function createConversation(backend, info, messages = []) {
+  const hold = info?.workspaceId ? undefined : personalHold?.();
   const id = crypto.randomUUID();
-  (await all())[id] = { backend: backend.id, nativeId: null, base: 0, messages: [], segments: [], info, _dirty: true };
+  (await all())[id] = { ...(hold && { hold }), backend: backend.id, nativeId: null, base: messages.length, messages, segments: [], info, _dirty: true };
   try { await save(); } catch (e) { delete records[id]; throw e; }
   return id;
 }
@@ -1319,7 +1327,7 @@ export function wrapBackend(native) {
           })) };
         }
       }
-      await save({ [child]: { backend: native.id, nativeId: forkIds?.nativeId ?? null, base: forkIds ? 0 : messages.length,
+      await save({ [child]: { ...(r?.hold && { hold: r.hold }), backend: native.id, nativeId: forkIds?.nativeId ?? null, base: forkIds ? 0 : messages.length,
         messages: structuredClone(messages), presents: structuredClone(presents),
         segments: forkIds ? [{ backend: native.id, nativeId: forkIds.nativeId }] : [], ...(forkIds ? { forkIds } : {}), info,
         ...(r?.contextStart ? { contextStart: Math.min(classifySystemMessages(r.messages.slice(0, r.contextStart)).length, messages.length), contextSince: r.contextSince } : {}), _dirty: true } });

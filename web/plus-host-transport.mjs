@@ -637,6 +637,16 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     mount(connection, connection.host);
   }
 
+  // ページから開いても、許可済みの PC に保存先を聞けるようにする。クラウドには接続しない。
+  async function personalHosts({ account, tenant }) {
+    if (active || !isOwnPersonal(tenant) || account.personalAccess?.mode === 'read_only'
+      || !hostMemory.read(account.accountId, tenant.id).approved.length) return;
+    const connection = replace(tenant.id);
+    Object.assign(connection, { account, tenant, tenants: account.tenants, csrf: account.csrf });
+    await listHosts(connection, { notify: false });
+    if (connection === active) return { hosts: connection.hosts, accountId: account.accountId, tenant };
+  }
+
   async function connect({ tenantId } = {}) {
     const connection = replace(tenantId);
     publish('loading-hosts');
@@ -803,7 +813,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       statusListeners.add(listener);
       return () => statusListeners.delete(listener);
     },
-    connect,
+    connect, personalHosts,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
     openWindow,
     openConnection,

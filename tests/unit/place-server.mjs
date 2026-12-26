@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { conversationTable } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { placeOps } from '../../core/ops/place.mjs';
@@ -30,6 +32,11 @@ import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'place-server';
 export const title = 'データの保存先（本物のサーバー）: 前の版のデータから起動し、移して戻しても・途中で落ちても失わず、別の人に見せない';
+
+const carry = (invoke, args) => invoke('sessions.carry', { requestId: randomUUID(), workspaceId: null, offset: 0, ...args });
+const importChat = (invoke, title) => carry(invoke, { last: true, chunk: JSON.stringify({
+  workspaceId: null, title, messages: [{ role: 'user', text: title }],
+}) });
 
 const env = { PLEIAD_BACKENDS: 'fake' };
 const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
@@ -95,8 +102,14 @@ async function marksIn(dataDir) {
 async function checkMainLater(t, root) {
   const before = path.join(root, 'before'), plus = await startFakePlus();
   fs.mkdirSync(before);
-  const cloud = installPlusPlace(plus, before);
+  const cloud = installPlusPlace(plus, before), pages = installFakePlusWorkspace(plus, { dir: path.join(before, 'plus-pages') });
   plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  for (const id of ['w', 'v']) {
+    const team = pages.addWorkspace({ name: id, role: 'member' });
+    pages.state.workspaces.delete(team.tenantId);
+    team.tenantId = id;
+    pages.state.workspaces.set(id, team);
+  }
   const signedIn = hostOn({ dataDir: before, plus, capture: path.join(root, 'later.log') });
   try {
     await signedIn.start();
@@ -109,6 +122,7 @@ async function checkMainLater(t, root) {
   } finally {
     await plus.close();
     cloud.close();
+    pages.close();
   }
 }
 
@@ -122,7 +136,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
   if (remote) {
     const store = createRemoteStore({ dataDir, cipher: osCipher });
     key = (await store.identity()).hostId;
-    await store.saveSettings({ enabled: true, relayUrl: 'http://127.0.0.1:9', hostName: 'desk' });
+    await store.saveSettings({ enabled: true, relayUrl: plus.url, hostName: 'desk' });
   }
   /** main をつながずに起こし、early を聞いてから main をつなぎ、late を聞いて終わらせる */
   async function boot(early, late) {
@@ -150,7 +164,7 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     ...(await invoke('routines.list')).routines.map(routine => [routine.id, routine.runsHere])].filter(([, here]) => here !== undefined).map(row => row.join('=')).sort().join();
   const readyState = async () => (await until(() => (fs.existsSync(path.join(dataDir, 'place-host.json')) && !saved('data-place.json').unread
     && saved('place-host.json').people[saved('place-host.json').now].was.length === 0 ? saved('place-host.json') : null), '鍵とログインを読む'));
-  let id, works;
+  let id, works, mine, another;
 
   await boot(async (host) => {
     const names = await seen(host.invoke), stable = fs.readFileSync(path.join(dataDir, 'own-host-id'), 'utf8').trim();
@@ -160,18 +174,35 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
       && !works.includes('=false') && !fs.existsSync(path.join(dataDir, 'place-host.json')) && await marksIn(dataDir) === stable, `${names.join()} ${works} ${await marksIn(dataDir)}`);
     return { names, stable };
   }, async (host, { names, stable }) => {
+    if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
     const { now, people } = await readyState();
     ({ id } = people[now]);
     const { hostId } = await host.cmd('remoteStatus'), ledger = saved('data-place.json');
-    t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)}`);
+    t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)} stable=${stable} ${hostId}`);
     t.ok(`${what}: 物の持ち主が正しい`, ledger.user === (login ? ANA : null) && ledger.holds.pc.owner === ledger.user && ledger.teams.w.owner === ledger.user);
-    if (login) await until(async () => (await host.invoke('place.status')).ask === 'plus', 'Plus へ移すかを聞く');
     const status = await host.invoke('place.status');
     t.ok(`${what}: 同じ物が、この PC の物として見える`, status.current.id === 'pc' && !status.left.length && same(await seen(host.invoke), names), JSON.stringify(status));
+    if (login && remote) {
+      mine = (await importChat(host.invoke, '本人の会話')).sessionId;
+      another = (await importChat(host.invoke, '前の人の会話')).sessionId;
+    }
   });
 
   const kept = saved('place-host.json');
+  if (another) {
+    const disk = openData(dataDir);
+    try {
+      const table = conversationTable(disk.db);
+      table.save([[another, JSON.stringify({ ...table.loadAll()[another], hold: `plus:${BEN}` })]]);
+    } finally { disk.release(); }
+  }
+  const from = plus.state.calls.length;
   await boot(async (host) => {
+    if (mine) {
+      const ids = (await host.cmd('listSessions')).map(row => row.id);
+      t.ok('鍵を待つ間は本人の会話だけが見え、ログアウトと扱わない', ids.includes(mine) && !ids.includes(another) && (await host.cmd('plusStatus')).loginKnown === false);
+      t.ok('鍵を待つ間に一覧を送らない', !plus.state.calls.slice(from).some(call => call.path.startsWith('/v1/rows/')));
+    }
     t.ok(`${what}: 次の起動は、main がつながる前から本当の番号で動き、覚えた番号も持ち主も書き換えない`, await running(host) === works && await marksIn(dataDir) === id
       && same(saved('place-host.json'), kept) && saved('data-place.json').user === (login ? ANA : null) && (await host.invoke('place.status')).current.id === 'pc', `${await running(host)} ${await marksIn(dataDir)}`);
   }, async (host) => {
@@ -285,12 +316,24 @@ async function checkMoves(t, root) {
   try {
     await host.start();
     const start = await used(host), { current } = await host.status();
-    t.ok('ログインする前は、この PC の正本', current.id === 'pc' && current.kind === 'this-pc' && same(itemsOf(current.contents), { channels: 1, bots: 1, pages: 1 }) && start.length >= 8, `${JSON.stringify(current)} ${start.join(' ')}`);
+    t.ok('ログインする前は、この PC の正本', current.id === 'pc' && current.kind === 'this-pc' && same(itemsOf(current.contents), { channels: 1, bots: 1, pages: 1, memories: 1 }) && start.length >= 8, `${JSON.stringify(current)} ${start.join(' ')}`);
     const kept = async (what, id) => {
       const now = await host.at(id, what), names = await used(host);
       t.ok(`${what}: 一覧・チャンネル・bot・記憶・ルーティン・見出し・ページが同じ`, same(names, start) && same(itemsOf(now.current.contents), itemsOf(current.contents)), `${JSON.stringify(now.current)} ${names.join(' ')}`);
     };
 
+    async function checkLocalSend(kind) {
+      plus.state.refreshError = 'TOKEN_EXPIRED';
+      await host.stop();
+      await host.start();
+      await until(async () => (await host.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
+      await until(async () => (await host.status()).current.kind === kind, kind);
+      const { sessionId } = await host.cmd('newSession', { backend: 'fake', cwd: dataDir });
+      const result = await host.cmd('sendMessage', { sessionId, messageId: randomUUID(), prompt: 'echo:local' });
+      t.ok('期限切れでも画面から送れる ' + kind, Boolean(result));
+      plus.state.refreshError = null;
+      await host.signIn(ANA);
+    }
     const said = await host.invoke('channels.post', { channelId: 'c_home0001', text: 'ana のひとこと' });
     const posts = async () => (await host.invoke('channels.read', { channelId: 'home' })).posts.map(({ text }) => text).join();
 
@@ -306,17 +349,24 @@ async function checkMoves(t, root) {
     t.ok('ページは Plus にある', (await openTitles(pages.state.dataDir)).join() === '日誌');
     t.ok('この PC に残る控えのページは、画面にも出さない', await titlesOn(host, 'pc') === 503 && await titlesOn(host, 'server') === 503);
     const { hostId } = await host.cmd('remoteStatus');
+    const beforeImport = (await host.status()).current.contents.sessions;
+    const { sessionId: carried } = await importChat(host.invoke, '引き継いだ会話');
+    await importChat(host.invoke, 'もう一つの会話');
     cloud.rows[ANA] = [hostId, hostId, 'another'].map((id, n) => ({ hostId: id, id: `s${n}` }));
     await host.stop();
+    const disk = openData(dataDir);
+    try { t.ok('引き継いだ会話に作成時の保存先が残る', conversationTable(disk.db).loadAll()[carried]?.hold === `plus:${ANA}`); }
+    finally { disk.release(); }
     await host.start();
     await kept('起動し直した後', `plus:${ANA}`);
-    const counted = await until(async () => { const now = (await host.status()).current; return now.contents.sessions === 3 && now; }, 'Plus のチャットを数える');
-    t.ok('Plus のチャットは、Plus の一覧から数え、ほかの PC の分を分ける', counted.otherHostSessions === 1 && counted.cloudSessions === 0, JSON.stringify(counted));
+    const counted = await until(async () => { const now = (await host.status()).current; return now.contents.sessions === beforeImport + 3 && now; }, 'Plus のチャットを数える');
+    t.ok('この PC の会話は手元で数え、Plus の一覧からほかの PC の分だけを足す', counted.otherHostSessions === 1 && counted.cloudSessions === 0, JSON.stringify(counted));
     const back = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
     t.ok('この PC への移行が終わる', back?.status === 'done', `${JSON.stringify(back)} ${host.log()}`);
     const home = (await host.status()).current.id;
     await kept('この PC へ戻した後', home);
 
+    await checkLocalSend('this-pc');
     // 自分のサーバーへ。最初の書き込みの直後に落ちる
     await host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName: 'desk' });
     const linked = () => until(async () => (await host.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
@@ -333,6 +383,8 @@ async function checkMoves(t, root) {
     await kept('自分のサーバーへ移した後', serverId);
     t.ok('画面が、サーバーのページを読む', same(await titlesOn(host, 'server'), ['日誌']) && await titlesOn(host, 'pc') === 503);
 
+    await checkLocalSend('server');
+    await linked();
     // 画面が作る名前（desktop/row-stores.cjs）
     const offer = await host.cmd('remotePairingStart'), from = host.client.mark();
     const pairing = pairDevice({ payload: offer.payload, name: 'laptop' });
@@ -374,6 +426,14 @@ async function checkMoves(t, root) {
     // 人の入れ替わり
     await host.move({ kind: 'move', from: 'current', to: 'plus' });
     await kept('もう一度 Plus へ移した後', `plus:${ANA}`);
+    const channelId = 'c_room0001';
+    await host.invoke('bots.update', { botId: 'b_owl00001', backend: 'fake', folders: [{ path: ROOT, access: 'rw' }] });
+    const { threadId } = await carry(host.invoke, { channelId, last: true, chunk: JSON.stringify({
+      workspaceId: null, channelId, title: '前の人のスレッド', botIds: ['b_owl00001'],
+      messages: [{ role: 'user', text: '前の人の投稿', postId: 'p_before01' }],
+    }) });
+    const sources = [{ sessionId: carried }, { channelId, threadId }];
+    for (const source of sources) await carry(host.invoke, source);
     await host.signOut();
     const nobody = await until(async () => { const now = await host.status(); return now.current.id === null && now; }, 'ログインの画面');
     const mine = name => start.includes(name);
@@ -383,6 +443,8 @@ async function checkMoves(t, root) {
     pages.state.workspaces.delete(pages.state.tenantId);
     await host.signIn(BEN);
     const other = await until(async () => { const now = await host.status(); return now.current.id && now; }, '別の人の保存先');
+    const denied = await Promise.all(sources.map(source => carry(host.invoke, source).then(() => false, error => error.code ?? error.message)));
+    t.ok('別の人には前の人のチャットもスレッドも引き継げない', denied[0] === 'SESSION_NOT_FOUND' && denied[1] === 'CHANNEL_NOT_FOUND', JSON.stringify(denied));
     t.ok('別の人でログインすると、前の人の物も、あることも見えない', other.current.kind === 'this-pc' && ![settled.current.id, home, 'pc'].includes(other.current.id) && !other.left.length && other.previous === null
       && !(await used(host)).some(mine) && other.current.contents.pages === 0, `${JSON.stringify(other)} ${(await used(host)).join(' ')}`);
     t.ok('前の人のページも、この PC とサーバーのどちらからも見えない', same(await titlesOn(host, 'pc'), []) && await titlesOn(host, 'server') === 503);
@@ -414,6 +476,15 @@ async function checkMoves(t, root) {
     await kept('元の人でログインし直した後', `plus:${ANA}`);
     t.ok('この PC にあるスレッドは、何度移しても、人が替わっても残る', said.id && await posts() === 'ana のひとこと', await posts());
 
+    await host.cmd('authLogin', { backend: 'fake' });
+    await host.cmd('completeSetup', { backend: 'fake' });
+    await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    const bot = await host.invoke('bots.create', { name: 'Night', backend: 'fake' });
+    const room = await host.invoke('channels.create', { name: 'night', members: [bot.id] });
+    const routine = await host.invoke('routines.create', { name: 'night', prompt: 'echo:night', paused: true,
+      botId: bot.id, channelId: room.id, trigger: { kind: 'cron', expr: '* * * * *' } });
+    await host.move({ kind: 'move', from: 'current', to: 'plus' });
+    const beforeExpiry = await used(host);
     // 期限切れは、ログアウトではない
     plus.state.refreshError = 'TOKEN_EXPIRED';
     await host.stop();
@@ -421,7 +492,25 @@ async function checkMoves(t, root) {
     await until(async () => (await host.cmd('plusStatus')).error?.code === 'relogin', '期限切れ');
     await sleep(300);
     const expired = await host.status();
-    t.ok('ログインの期限が切れても、写しが読める', expired.current.id === `plus:${ANA}` && same(await used(host), start), JSON.stringify(expired.current));
+    const { sessionId } = await host.cmd('newSession', { backend: 'fake', cwd: dataDir });
+    const rejected = async request => request.then(() => false, e => e.message);
+    const refusal = await rejected(host.cmd('sendMessage', { sessionId, messageId: randomUUID(), prompt: 'person' }));
+    t.ok('Plus 期限切れで画面の発言を断る', Boolean(refusal), String(refusal));
+    for (const channelId of ['home', 'c_home0001', 'c_dmowl001', 'c_room0001']) {
+      const reason = await rejected(host.invoke('channels.post', { channelId, text: 'person' }));
+      t.ok('Plus 期限切れで人の投稿を断る ' + channelId, refusal && reason === refusal, String(reason));
+    }
+    t.ok('ログインの期限が切れても、写しが読める', expired.current.id === `plus:${ANA}` && same(await used(host), beforeExpiry), JSON.stringify(expired.current));
+    const reply = await rejected(host.invoke('channels.post', { channelId: 'c_home0001', threadId: said.id, text: 'person' }));
+    t.ok('Plus 期限切れでスレッドの返信を断る', reply === refusal);
+    const run = prompt => host.client.runTurn({ backend: 'fake', cwd: dataDir, prompt }, { ms: 15000 });
+    const call = (name, args) => JSON.stringify({ name, arguments: args });
+    const sent = await run('control:' + call('call_op', { op: 'sessions.send', args: { sessionId, text: 'echo:night' } }));
+    t.ok('期限切れでも sessions.send を受け付ける', sent.events.some(e => e.type === 'tool.result' && e.text.includes('messageId')), JSON.stringify(sent.events.filter(e => e.type === 'tool.result')));
+    await run('ply:' + call('pleiad_delegate', { backend: 'fake', kind: 'mechanical', title: 'night', task: 'echo:child' }));
+    t.ok('期限切れでも委譲した子が完了する', await until(async () => (await host.cmd('agentTasks')).some(row => row.status === 'completed'), '子の会話'));
+    await host.invoke('routines.run', { routineId: routine.id });
+    t.ok('期限切れでもルーティンが bot のターンを完了する', await until(async () => (await host.invoke('routines.get', { routineId: routine.id })).last?.state === 'done', 'ルーティン'));
   } finally {
     device?.close();
     await host.stop();

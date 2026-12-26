@@ -44,7 +44,7 @@ const PREFS = path.join(DIR, "prefs.json");
 
 // sidecar が持つメタ情報のうち、外から丸ごと上書きしてよいもの。
 // history / parent / mode / model は専用の口があるので、ここには入れない。
-const META_KEYS = new Set(["backend", "title", "status", "cwd", "createdAt", "lastModified", "completedAt", "unsent", "interrupted", "turnStartedAt", "compacting", "taskLinkFailed"]);
+const META_KEYS = new Set(["hold", "backend", "title", "status", "cwd", "createdAt", "lastModified", "completedAt", "unsent", "interrupted", "turnStartedAt", "compacting", "taskLinkFailed"]);
 
 /** 壊れた JSON のファイル（中身が JSON のオブジェクトでない）の誤りの code。読めない（I/O の失敗）と分ける */
 export const BROKEN_JSON = "BROKEN_JSON";

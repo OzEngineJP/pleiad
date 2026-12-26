@@ -121,6 +121,7 @@ const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.lengt
   ? { kind: 'callEnded', call: n.call, startedAt: n.startedAt, endedAt: n.endedAt, keep: n.keep } : null);
 function noticeOf(notice) {
   if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
+  if (notice?.kind === 'noCandidate' && typeof notice.botId === 'string' && notice.botId) return { kind: 'noCandidate', botId: notice.botId };
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
   // ログイン切れで失敗した知らせ（bot の失敗の投稿）。切れた接続先の id と表示名を持つ
@@ -252,13 +253,13 @@ function checkText(text, { allowEmpty = false } = {}) {
 /** 置き場に 1 つしか無いチャンネル（一時チャット・bot との DM・人どうしの DM）の id。決まった値にして、2 つのホストが同時に作っても 1 つにする */
 const singleId = (...of) => `c_${crypto.createHash('sha256').update(JSON.stringify(of)).digest('hex').slice(0, 24)}`;
 
-export function createChannelService({ dir, places, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
+export function createChannelService({ dir, places, chats, emit = () => {}, hooks = {}, now = Date.now, listBots = null, listPeople = null, wrapThreadStoreForTest = null, ownerUid = () => null, readOnly = false, db = null, readFile = null } = {}) {
   const adopted = new Map();   // 付け替えたチャンネル（元 → 今）。走っているターンは元の id を持ったまま書きに来る
   const idNow = (id) => { while (adopted.has(id)) id = adopted.get(id); return id; };
-  const store = createChannelStore({ dir, places, readOnly, readFile, idNow });
+  const store = createChannelStore({ dir, places, chats, readOnly, readFile, idNow });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
-  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel, readOnly, db, idNow }));
+  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, chats, canSee: store.canSee, beforeWrite: requireWritableChannel, readOnly, db, idNow }));
   const personReads = createPersonReads({ dataDir: path.dirname(dir), readOnly, db });
   const refuseWrite = () => { if (readOnly) throw new Error('channel service is read-only'); };
   const hostUid = () => { try { const uid = ownerUid?.(); return typeof uid === 'string' && uid ? uid : null; } catch { return null; } };
@@ -600,6 +601,19 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
 
   const service = {
     directPeople: store.directPeople,
+    // 移行の件数は今の一覧に出ていない組についても調べる。本文は返さない。
+    async localRoots(channels, owns) {
+      const counts = new Map();
+      for (const channel of channels) {
+        if (channel.archivedAt) continue;
+        const posts = await store.snapshot(channel.id, owns);
+        const states = new Map((await threadStore.list(channel.id, owns)).map(t => [t.threadId, t]));
+        const viewer = viewerOf();
+        const count = threadsIn(posts, id => states.get(id), post => !viewer.self(post, channel)).length;
+        if (count) counts.set(channel.id, count);
+      }
+      return counts;
+    },
     idNow,
     /** このホストのスレッドを、チャンネル from から to へ付け替える。rewrite が、投稿と表の保存を書き換える */
     adopt: (from, to, rewrite) => store.rewrite([from, to], () => threadStore.rewrite(async () => {
@@ -638,12 +652,14 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       return Promise.all(channels.map(async (channel) => {
         const check = unreadOf(channel);
         const unreadThreads = new Set();
-        let unread = 0, directUnread = 0, mentions = 0;
+        const unreadRoots = new Set();
+        let unreadPosts = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || viewer.self(p, channel)) continue;
           const state = check(p);
           if (state.unread) {
-            unread++;
+            if (channel.home) unreadPosts++;
+            else unreadRoots.add(p.threadId ?? p.id);
             if (!p.threadId) directUnread++;
             else unreadThreads.add(p.threadId);
           }
@@ -657,7 +673,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
             homeUnread.set(status, (homeUnread.get(status) ?? 0) + 1);
           }
         }
-        return { ...channel, unread, directUnread,
+        return { ...channel, unread: channel.home ? unreadPosts : unreadRoots.size, directUnread,
           unreadThreads: unreadThreads.size, ...(channel.home && { homeUnread: [...homeUnread] }), mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
     },
@@ -1226,6 +1242,24 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       return saved;
     },
 
+    async threadHistory(channelId, threadId) {
+      const th = await threadStore.get(channelId, threadId);
+      const posts = (await store.snapshot(channelId)).filter(p => (p.id === threadId || p.threadId === threadId) && !p.deletedAt && !p.notice);
+      if (posts[0]?.id !== threadId || posts[0].threadId || !Object.keys(th?.sessions ?? {}).length) throw invalid('missing thread');
+      const messages = posts.map(p => ({
+        role: p.author.kind === 'bot' ? 'assistant' : 'user', text: p.text ?? '', at: p.at, postId: p.id,
+        ...(p.author.uid ? { uid: p.author.uid } : {}), ...(p.taint ? { taint: p.taint } : {}),
+        ...(p.author.kind === 'bot' ? { botId: p.author.botId } : {}),
+      }));
+      return { title: th.title ?? '', botIds: Object.keys(th.sessions), messages };
+    },
+
+    // まとめて追記し、全件が読めるようになってから根を知らせる。写した @ で bot を起こさない。
+    async publishHistory(channelId, posts) {
+      await store.append(channelId, posts.map(post => ({ op: 'post', post })));
+      emit({ type: 'channelPost', channelId, op: 'add', post: posts[0], ...await lastOf(channelId, posts.at(-1)) });
+    },
+
     /**
      * スレッドを、ある投稿（atPostId）のところで分ける（channels.branchThread）。根から atPostId までの投稿を新しい id で黙って写す
      * （hooks.posted を呼ばない＝写した @ で bot を起こさない）。author・at・text・添付・提示・mentions・ターンは残し、ターンの会話は sessions で付け替える。
@@ -1254,6 +1288,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
           ...(p.turn ? { turn: { ...clone(p.turn), ...(sessions[p.turn.sessionId] ? { sessionId: sessions[p.turn.sessionId] } : {}) } } : {}),
           ...(p.taint ? { taint: p.taint } : {}), ...(p.routine ? { routine: clone(p.routine) } : {}), ...(p.to ? { to: p.to } : {}),
           ...(p.answerTo && idMap.has(p.answerTo) ? { answerTo: idMap.get(p.answerTo) } : {}),
+          ...(!root && p.carriedBy ? { carriedBy: p.carriedBy } : {}),
           ...(root ? {} : { branchOf: { channelId, threadId, postId: atPostId } }),
         };
         const saved = await store.append(channelId, { op: 'post', post: copy });

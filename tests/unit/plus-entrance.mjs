@@ -139,8 +139,8 @@ export default async function (t) {
   const notPlus = await kinds(403, { error: { code: 'not_plus', message: 'x' } });
   assert.equal(notPlus.kind, 'inviteOnly');
   assert.equal(notPlus.login, undefined);
-  assert.equal((await kinds(403, { error: { code: 'account_disabled' } })).kind, 'inviteOnly');
-  t.ok('403 not_plus・account_disabled は「招待制」（ログインのボタンは出さない）', true);
+  assert.equal((await kinds(403, { error: { code: 'account_disabled' } })).kind, 'stopped');
+  t.ok('403 の停止は招待制と区別する', true);
   assert.equal((await kinds(403, { error: { code: 'forbidden', message: 'seat_limit' } })).kind, 'seatLimit');
   assert.equal((await kinds(500, { error: { message: 'oops' } })).kind, 'failed');
   assert.equal((await run({ outcome: new Error('Incompatible Plus startup contract') })).last.kind, 'failed');

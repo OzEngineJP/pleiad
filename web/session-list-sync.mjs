@@ -6,6 +6,7 @@ import { paintSidebar } from './sidebar-rows.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
 import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
+import { createNoticeCarry } from './rows/notice-carry.mjs';
 import { storedRows } from './rows/sources.mjs';
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
@@ -415,7 +416,11 @@ export function mountSessionSidebar(ports) {
   const screenItems = () => ports.channelsUi?.items;
   const sidebarActions = storedHeadingActions(createSidebarActions(requestHost), screenItems,
     () => unreachable(() => searchHosts.hosts(), null));
-  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); };
+  const carryNotice = createNoticeCarry({
+    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
+    shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
+  });
+  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
@@ -484,8 +489,9 @@ export function mountSessionSidebar(ports) {
       const items = screenItems();
       if (items?.localOnly?.()) return [];
       const key = items?.sourceKey?.();
+      if (!key) return [];
       const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) });
-      return key ? sources.filter(source => source.key === key) : sources;
+      return sources.filter(source => source.key === key);
     },
     hosts: () => screenItems()?.localOnly?.() ? [] : searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
@@ -501,6 +507,7 @@ export function mountSessionSidebar(ports) {
   // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
   remoteBridge(globalThis)?.account?.onState?.(syncStores);
   const otherRowActions = createOtherRowActions({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
     showMenu: (...args) => ports.showSidebarMenu(...args), copy: (...args) => ports.copy(...args),
@@ -522,6 +529,7 @@ export function mountSessionSidebar(ports) {
   });
   const { refresh: loadThreadIndex } = threadIndex;
   const threads = createSidebarThreads({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
     showSidebarMenu: (...args) => ports.showSidebarMenu(...args), sideNote, t,
     copy: (...args) => ports.copy(...args),
@@ -562,7 +570,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, otherRows, listVisible,
+    loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }

@@ -1,3 +1,4 @@
+import { carryItems } from './carry.mjs';
 // スレッド（W3）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
@@ -19,7 +20,7 @@ import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
-import { hostBlocked } from './start-host.mjs';
+import { hostBlocked, unshared } from './start-host.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
@@ -118,6 +119,8 @@ export function createThread(host) {
   const older = el('div', 'ch-older', t('channels:feed.older'));
   older.hidden = true;
   // 投稿の列は Chats と同じ列の入れ物（.col-lane。style.css の「列」）で真ん中に置く（可視化の［広げる］の基準もこの箱）
+  const originLine = (text) => el('p', 'th-branch-from', text);
+  const carried = originLine('');
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
@@ -542,7 +545,8 @@ export function createThread(host) {
       const id = S.threadId;
       const row = { threadId: id, statusId: S.thread?.statusId ?? '', title: threadTitle(), cwd: S.thread?.initialCwd ?? null, sessions: S.thread?.sessions ?? {} };
       if (row.statusId && row.statusId !== ARCHIVE_STATUS && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
-      const { head: top, tail } = threadMenuItems({ t, row, statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
+      const { head: top, tail } = threadMenuItems({ t, row, carry: carryItems(host, { ...row, hostId: S.hostId }, S.channel),
+        statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
         act: threadActs(paneWrites, id, { notify, botName: (botId) => S.bots.get(botId)?.name ?? botId }) });
       items.push({ sep: true }, ...top, { sep: true }, ...tail);
     }
@@ -1142,7 +1146,7 @@ export function createThread(host) {
   const describeSystem = (p) => {
     const call = describeCall(calls, host.viewHostId?.(), p, ctx);
     if (call) return call;
-    if (p.author?.kind !== 'system') return undefined;
+    if (p.author?.kind !== 'system' || p.notice?.kind === 'noCandidate') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
     if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
     // 通話の終わり: 自分の PC に写したページがあれば、その下に「開く」の行（自分の画面だけ。web/call/pages.mjs）
@@ -1208,6 +1212,13 @@ export function createThread(host) {
 
   function paintAll() {
     const first = S.posts[0];
+    const uid = first?.carriedBy;
+    if (uid) {
+      const self = getSelfPerson();
+      const name = S.personOf?.(uid)?.name || (uid === self.uid && self.name) || t('channels:feed.unknownPerson');
+      carried.textContent = t('channels:thread.carriedBy', { name });
+      if (!carried.parentNode) rootSlot.before(carried);
+    } else carried.remove();
     firstPost.show({ posts: first ? [first] : [] });
     paintReplies();
     older.hidden = !S.nextBefore;
@@ -1236,6 +1247,7 @@ export function createThread(host) {
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
     syncShellRows();
+    carried.remove();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1265,6 +1277,8 @@ export function createThread(host) {
     S.queue = [];
     firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
+      const removed = unshared(host, S.hostId);
+      if (removed) throw new Error(removed);
       const [page, channel] = await Promise.all([
         host.invoke('channels.read', { channelId, threadId, around, limit: pageSize(log, true, Boolean(around)) }),
         host.invoke('channels.get', { channelId }).catch(() => null),
@@ -1325,12 +1339,13 @@ export function createThread(host) {
       if (seq !== S.seq) return;
       retryLoad = () => load(around);
       // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
-      const row = host.offlineText?.(err) ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
+      const unavailable = unshared(host, S.hostId) ?? host.offlineText?.(err);
+      const row = unavailable ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
       if (row) {
         head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
         composer.setPlaceholder(t('channels:thread.composer.placeholder'));
       }
-      firstPost.show({ error: { message: host.offlineText?.(err) ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
+      firstPost.show({ error: { message: unavailable ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: retryLoad } });
     }
   }
@@ -1768,7 +1783,8 @@ export function createThread(host) {
     }
     for (const n of log.querySelectorAll('.th-branch')) n.remove();
     if (rootPost.branchOf) {
-      const line = el('p', 'th-branch th-branch-from', t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      const line = originLine(t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      line.classList.add('th-branch');
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
