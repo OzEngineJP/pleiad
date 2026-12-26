@@ -23,7 +23,7 @@ import { wireSession, wireWorkspaceConnection } from './client-wire/session.mjs'
 import { wireWork } from './client-wire/work.mjs';
 import { wirePanels } from './client-wire/panels.mjs';
 import { wireLists } from './client-wire/lists.mjs';
-import { wireSettings, preferencesEvent } from './client-wire/settings.mjs';
+import { wireSettings } from './client-wire/settings.mjs';
 import { wireStartup } from './client-wire/startup.mjs';
 import { app } from './client-app.mjs';
 
@@ -102,7 +102,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
   if (!replay && app.modalChild && app.routeModalChild(ev)) return;
-  if (preferencesEvent(ev)) return;
+  if (app.clientSettings.preferencesEvent(ev)) return;
   if (ev.type === 'schedules') return app.chatOutbox.receiveSchedules(ev);
   if (app.clientSettings.settingsChangeEvent(ev)) return;
   if (app.receiveHistorySettings(ev)) return;

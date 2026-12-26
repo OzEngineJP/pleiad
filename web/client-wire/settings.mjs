@@ -10,11 +10,6 @@ import { app } from '../client-app.mjs';
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { openMemorySettings, openSettings });
 
-export function preferencesEvent(ev) {
-  if (ev.type === 'prefs' && ev.prefs?.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice();
-  return app.clientSettings.preferencesEvent(ev);
-}
-
 export function wireSettings() {
   // ---------------------------------------------------------------- 操作
 
@@ -46,6 +41,7 @@ export function wireSettings() {
   app.interrupt.bindResumeInput();
 
   app.clientSettings = createClientSettings({
+    prefsChanged: prefs => { if (prefs.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice(); },
     state: app.state, agentConnections: app.agentConnections, applyLocale: app.applyLocale, panels: app.panels, chatSuggestion: app.chatSuggestion, voiceUi: app.voiceUi, compatEndpoints: app.compatEndpoints,
     claudeAccounts: app.claudeAccounts, connectorsLoginEvent: app.connectorsLoginEvent, runtime: app.runtime, completionNotifications: app.completionNotifications, sessionTodo: app.sessionTodo, paintSideFoot: app.paintSideFoot,
     renderAuth: app.renderAuth, usageSource: app.usageSource, usageLogin: app.usageLogin, setupComposerUsage: app.setupComposerUsage, frame: app.frame, $: app.$, requestHost: app.requestHost, authCancelling: app.authCancelling, agentRows: app.agentRows, loadConfirmedEndpoints: app.loadConfirmedEndpoints,
