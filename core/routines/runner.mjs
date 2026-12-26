@@ -131,6 +131,8 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     } catch (e) {
       if (running.get(routine.id) === entry) running.delete(routine.id);
       if (e.code === 'BOT_DISABLED') return disabled;
+      // 始まりの投稿を書けなかった（組織に共有していないホストなど）。スレッドが無いので、最後の実行に残す
+      if (!entry.postId) await record(routine.id, { at: clock.now(), runId, state: 'failed' });
       throw e;
     }
   }
