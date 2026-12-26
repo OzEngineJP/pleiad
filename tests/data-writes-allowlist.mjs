@@ -21,13 +21,10 @@ export const DATA_WRITES = [
   { file: 'core/paths.cjs', sites: 2, targets: [
     { name: '既定のデータ置き場の改名と未完成の移動先の退避', limit: '通常版・開発版に各 1 回。コピーなし', reason: '以前の版の利用者が起動したときに、同じホーム内でデータを引き継ぐ' },
   ] },
-  { file: 'core/store.mjs', sites: 8, targets: [
+  { file: 'core/store.mjs', sites: 5, targets: [
     { name: 'prefs.json', limit: '設定。computerUse.alwaysAllowed は COMPUTER_APP_LIMIT=500。agentSitePermissions だけ上限が無い（エージェント×origin）', reason: '設定。読むのは起動時と変更時だけで、通常は数 KB', unbounded: true },
-    { name: 'statuses.json', limit: '個人の会話の状態グループ（古い版と同じ平らな表）。ユーザーが数個作る', reason: '台帳。数十行以下。version・workspaces は入れない（古い版が状態の名前として読むため）' },
-    { name: 'statuses.workspaces.json', limit: '組織の会話の状態グループ（{ version: 2, workspaces: { <tenant id>: 表 } }）。組織ごとにユーザーが数個作る', reason: '台帳。数十行以下。個人の表を statuses.json に残すため、組織の定義は古い版が読まない別のファイルに置く' },
-    { name: 'statuses.pre-split-<時刻>.json', limit: '開発中の { version: 2, workspaces } 形の statuses.json を、個人の平らな表と組織の別ファイルへ分け直す 1 回だけ（分ける前の写し。分け終えた後は作らない・書き換えない）', reason: '移行の前の写し。元の形のまま残し、手で戻せるようにする' },
-    { name: 'status-renames.json', limit: 'STATUS_RENAME_MAX=200 件・STATUS_RENAME_RETENTION_MS=90 日（書くとき・読むときに古いものを落とす）', reason: '状態グループの人の改名・削除の記録。改名の時に届かなかったホストの旧名を、画面が直すために読む。statuses.json に混ぜると古い版が「状態の名前」として読むので別のファイルにした' },
-    { name: 'prefs.broken-<時刻>.json / statuses.broken-<時刻>.json / statuses.workspaces.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
+    { name: 'status-renames.json', limit: 'STATUS_RENAME_MAX=200 件・STATUS_RENAME_RETENTION_MS=90 日（書くとき・読むときに古いものを落とす）', reason: '状態グループの人の改名・削除の記録。改名の時に届かなかったホストの旧名を、画面が直すために読む' },
+    { name: 'prefs.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
   ] },
   { file: 'core/atomic-file.mjs', sites: 2, targets: [
     { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
@@ -51,6 +48,9 @@ export const DATA_WRITES = [
   { file: 'core/data-schema.mjs', sites: 3, targets: [
     { name: '(置き場の外) pleiad-ro-*/pleiad.db と pleiad.db-wal', limit: '読み取り中の 2 ファイル。各 READ_DB_CAP（256 MiB）まで', reason: '停止中の元データを変更せずに SQLite で読むための一時コピー。解放時と失敗時に削除する' },
     { name: 'fresh-install.json', limit: '固定（{ createdAt }）。flag wx で 1 回だけ', reason: '新しく入れた置き場の印。最初の起動が、データの形を作る前に書く。増えない' },
+  ] },
+  { file: 'core/stopped-read/places.mjs', sites: 1, targets: [
+    { name: '(置き場の外) pleiad-ro-place-*/', limit: '読み取り中の place.db・place-mirror.db と -wal の写し。各 READ_DB_CAP（256 MiB）まで', reason: '停止中の元データを変更せずに正本を読むための一時コピー。解放時と失敗時にフォルダーごと消す' },
   ] },
   { file: 'core/stopped-read/safe-fs.mjs', sites: 1, targets: [
     { name: '(置き場の外) pleiad-ro-*/pleiad.db と pleiad.db-wal', limit: '各 READ_DB_CAP（256 MiB）まで', reason: 'openDataReadOnly が指定した一時コピー先に、上限を確認しながら分割して書く' },

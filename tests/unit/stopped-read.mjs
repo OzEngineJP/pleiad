@@ -18,6 +18,8 @@ import { registry } from '../../core/ops/index.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
+import { openPlaces } from '../../core/place/index.mjs';
+import { createHeading } from '../../core/place/kinds/heading.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
 
 const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
@@ -44,18 +46,19 @@ async function withStoppedReadWorld(check) {
   // 初期設定を 1 秒目とし、進捗表示などの Date.now() では世界の時計を進めない。
   let clock = Date.UTC(2026, 0, 1, 0, 0, 1);
   const now = () => (clock += 1000);
-  let channels = null;
+  let channels = null, places = null;
   try {
     const dataDir = path.join(tmp, 'data');
     await fs.mkdir(path.join(dataDir, 'channels'), { recursive: true });
     const botsRef = { service: null };
-    channels = createChannelService({ dir: path.join(dataDir, 'channels'), now, ownerUid: () => OWNER, listBots: async () => botsRef.service.list() });
+    places = await openPlaces({ dataDir, onError: (code) => { throw new Error(code); } });
+    channels = createChannelService({ places, dir: path.join(dataDir, 'channels'), now, ownerUid: () => OWNER, listBots: async () => botsRef.service.list() });
     const enablement = { requireEnabled: async () => {}, load: async () => ({ enabled: true }) };
     const host = {
       getBackend: () => ({ modes: () => ({ default: { label: 'Default' } }), traits: {} }), listBackends: () => [{ id: 'fake' }],
       store: { getPrefs: async () => ({}) }, botEnablement: enablement, currentLocale: () => 'ja',
     };
-    const bots = botsRef.service = createBotService({ dataDir, channels, host, now });
+    const bots = botsRef.service = createBotService({ dataDir, places, hostId: 'stopped-host', channels, host, now });
     await channels.start();
     await bots.start();
 
@@ -136,7 +139,7 @@ async function withStoppedReadWorld(check) {
       answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people });
     }
 
-    await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, ctxOf, belongings });
+    await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, places, ctxOf, belongings });
   } finally {
     await channels?.close().catch(() => {});
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
@@ -171,7 +174,7 @@ export default async function (t) {
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
   assert.equal(parseCliArgs(['--data-dir', 'explicit'], { STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'explicit');
   t.ok('データ置き場は引数・読み取り専用の環境変数・ホストの環境変数の順で、未指定なら起動しない', true);
-  await withStoppedReadWorld(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
+  await withStoppedReadWorld(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, places, ctxOf, belongings }) => {
     const byReader = Object.fromEntries(answers.map(reader => [reader.id, reader]));
     const realId = new Map([...aliases].map(([id, label]) => [label, id]));
     const labels = rows => rows.map(row => aliases.get(row.id) ?? row.id).sort();
@@ -252,7 +255,8 @@ export default async function (t) {
     await reply('bob');
     await reply('alice');
     const last = await reply('bob');
-    await json(path.join(dataDir, 'statuses.json'), { version: 2, workspaces: { org_a: { sample: { createdAt: 1 } } } });
+    await createHeading(places.of('org_a'), 'sample');
+    places.close();   // 置き場のファイルを書き切ってから、停止中の中身を撮る
     const nativeMessages = historyMessages((await readAgentHistory('native', agentDir)).messages);
     const before = await snapshot(tmp);
     assert.ok(before[path.join('data', 'pleiad.db-wal')]);

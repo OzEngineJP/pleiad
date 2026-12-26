@@ -259,7 +259,7 @@ export const COMMANDS = new Set([
   "suggestTitle",    // AI にタイトルを考えてもらう
   "sessionChanges",  // { sessionId } -> { changes: [{ at, by, field, from, to, reason, reasonKey?, reasonParams? }] }。会話の変更の記録（会話の記録の history。古い順）
   "setStatusIcon",   // { status, icon }。空なら「なし」（既定）に戻す
-  "createStatus",    // { status }。空のグループを作る（statuses.json にある限り存在する）
+  "createStatus",    // { status }。空のグループを作る（状態の見出しがある限り存在する）
   "lineage",         // { sessionId } -> 同じ根を持つセッション群（分岐の筋を描く材料）
   // エージェントの Chrome の窓の映像を見る・操作する（core/browser-screencast.mjs、core/chrome/screencast.mjs）。どれも args.source: 'chrome'。
   // ホストの画面もリモートの端末も受ける。入力は core/browser-screencast.mjs の screencastCommand（窓が無ければ no-window）
@@ -398,7 +398,7 @@ export const EVENTS = new Set([
   "status",       // 状態が変わった
   "read",         // { reads: [[sessionId, readAt], ...] } 完了を確認した。どの端末・窓からの確認も全接続へ（sessionId は null）
   "group",        // { ungrouped } fork のグループから外れた / 戻った
-  "statusIcon",   // { status, icon } 状態グループのアイコンが変わった（sessionId は null）
+  "statusIcon",   // { status, icon } 状態の見出しが変わった（作成・改名・削除・アイコン。sessionId は null。全部が替わった時は status が null）
   "title",        // タイトルが変わった
   "fork",         // 分岐した
   "rewind",       // { renumbered, removed: { messages, userMessages } } 同じ会話の中で発言の手前まで巻き戻した（sendMessage の rewind）。画面は履歴を読み直す。renumbered は残る発言の uuid が変わった（Codex が別スレッドに差し替えた）
