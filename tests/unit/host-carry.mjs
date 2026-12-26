@@ -62,7 +62,9 @@ export default async function (t) {
       }
       const { threadId } = await carryHistory(invoke, f.local, f.remote, { workspaceId: null, channelId, threadId: root.id }, crypto.randomUUID(), () => {});
       const newThread = await thread(threadId, f.remote);
-      assert.deepEqual(newThread.posts.map(p => p.text), (await thread(root.id)).posts.map(p => p.text));
+      const content = p => [p.text, p.at];
+      assert.deepEqual(newThread.posts.map(content), (await thread(root.id)).posts.map(content));
+      assert.equal(newThread.posts[0].carriedBy, undefined);
       await invoke(f.remote, 'channels.post', { channelId, threadId, text: 'echo:B' });
       for (let i = 0; i < 150; i++) {
         if ((await thread(threadId, f.remote)).posts.some(p => p.turn?.botId === bot.id && p.state === 'done')) break;

@@ -488,7 +488,9 @@ export function fillPost(root, post, ctx, keep = null) {
   }
   // 弱い字の札: ルーティン・呼んだ人（人の入る組織のチャンネルの bot のターンだけ。第 2 段 A7）・
   // 分けたスレッドの根（channels.branchThread。元のスレッドと同じ本文が並ぶので、枝だと分かる札）
-  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx), post.branchOf && !post.threadId && t('channels:feed.branch')];
+  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx),
+    !post.threadId && post.branchOf && t('channels:feed.branch'),
+    !post.threadId && post.carriedBy && t('channels:feed.carried')];
   for (const kind of kinds) if (kind) head.append(el('span', 'post-kind', kind));
   const when = el('time', 'post-when', whenText(post.at));
   when.dateTime = new Date(post.at).toISOString();

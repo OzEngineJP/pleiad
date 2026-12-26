@@ -2,13 +2,14 @@
 // 1 回の要求を小さくし、大きな会話でも画面のほかの通信を塞がない。
 import { z } from 'zod';
 import { t } from './i18n.mjs';
+import { channelHasPerson } from './ops/workspace-scope.mjs';
 import { newId } from './channels/types.mjs';
 
 const message = z.object({ role: z.enum(['user', 'assistant']), text: z.string(), at: z.union([z.number(), z.string()]).optional() });
 const history = z.object({
   workspaceId: z.string().nullable(), title: z.string(),
   channelId: z.string().optional(), botIds: z.array(z.string().regex(/^b_[a-z0-9]+$/)).optional(),
-  messages: z.array(message.extend({ botId: z.string().optional(), postId: z.string().optional(),
+  messages: z.array(message.extend({ at: message.shape.at.catch(undefined), botId: z.string().optional(), postId: z.string().optional(),
     uid: z.string().optional(), taint: z.enum(['web', 'webhook']).optional() })).min(1),
 });
 const conflict = () => new Error(t('queue.idConflict'));
@@ -77,12 +78,24 @@ async function importThread(ctx, channel, { messages, title, botIds }, requestId
   const channelId = channel.id;
   const threadId = 'p_' + requestId.replaceAll('-', '');
   if (!botIds?.length || (channel.kind === 'dm' && botIds.some(id => id !== channel.botId)) || !messages.every(m => m.postId)) throw conflict();
+  // 発言者は写しの情報。写した人だけは受け側で認証済みの主体から決める。
+  const owner = ctx.ownerUid?.();
+  const carriedBy = ctx.actorWorkspaceId ? ctx.actorUid || owner : null;
+  if (ctx.actorWorkspaceId && !carriedBy) throw conflict();
+  const bots = new Set(botIds);
+  for (const m of messages) {
+    if (m.uid !== undefined && !(ctx.actorWorkspaceId ? channelHasPerson(channel, m.uid) : owner && m.uid === owner)) throw conflict();
+    if (m.botId !== undefined && (!bots.has(m.botId) || m.uid !== undefined)) throw conflict();
+  }
   const existing = await ctx.channels.threads.get(channelId, threadId);
   if (existing && await ctx.channels.getPost({ channelId, postId: threadId }).catch(() => null)) return { threadId };
+  const now = Date.now();
   const posts = messages.map((m, i) => ({
     id: i ? newId('post') : threadId, channelId, threadId: i ? threadId : null,
+    ...(!i && carriedBy ? { carriedBy } : {}),
     author: m.botId ? { kind: 'bot', botId: m.botId } : { kind: 'human', ...(m.uid ? { uid: m.uid } : {}) },
-    text: m.text, mentions: [], at: Date.now(), reactions: {}, proxy: null, copyOf: m.postId, ...(m.taint ? { taint: m.taint } : {}),
+    text: m.text, mentions: [], at: Number.isSafeInteger(m.at) && m.at >= 0 && m.at <= now ? m.at : now,
+    reactions: {}, proxy: null, copyOf: m.postId, ...(m.taint ? { taint: m.taint } : {}),
   }));
   for (const botId of botIds) {
     if (existing?.sessions?.[botId]) continue;

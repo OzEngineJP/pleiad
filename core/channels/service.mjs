@@ -1222,7 +1222,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
       const posts = (await store.snapshot(channelId)).filter(p => (p.id === threadId || p.threadId === threadId) && !p.deletedAt && !p.notice);
       if (posts[0]?.id !== threadId || posts[0].threadId || !Object.keys(th?.sessions ?? {}).length) throw invalid('missing thread');
       const messages = posts.map(p => ({
-        role: p.author.kind === 'bot' ? 'assistant' : 'user', text: p.text ?? '', postId: p.id,
+        role: p.author.kind === 'bot' ? 'assistant' : 'user', text: p.text ?? '', at: p.at, postId: p.id,
         ...(p.author.uid ? { uid: p.author.uid } : {}), ...(p.taint ? { taint: p.taint } : {}),
         ...(p.author.kind === 'bot' ? { botId: p.author.botId } : {}),
       }));
@@ -1263,6 +1263,7 @@ export function createChannelService({ dir, places, emit = () => {}, hooks = {},
           ...(p.turn ? { turn: { ...clone(p.turn), ...(sessions[p.turn.sessionId] ? { sessionId: sessions[p.turn.sessionId] } : {}) } } : {}),
           ...(p.taint ? { taint: p.taint } : {}), ...(p.routine ? { routine: clone(p.routine) } : {}), ...(p.to ? { to: p.to } : {}),
           ...(p.answerTo && idMap.has(p.answerTo) ? { answerTo: idMap.get(p.answerTo) } : {}),
+          ...(!root && p.carriedBy ? { carriedBy: p.carriedBy } : {}),
           ...(root ? {} : { branchOf: { channelId, threadId, postId: atPostId } }),
         };
         const saved = await store.append(channelId, { op: 'post', post: copy });
