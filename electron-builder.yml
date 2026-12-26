@@ -47,6 +47,7 @@ files:
   - web/ui/side-tools/panel-host.mjs
   - web/ui/data/frame-presentation.mjs
   - web/ui/data/client-settings.mjs
+  - web/ui/data-location/status.mjs
   - web/ui/shown-state.mjs
   - web/ui/composer/waits-strip.mjs
   # core/plus/workspace-pages.mjs が直接 import する（SERVED_UI_MODULES の最後の行と同じ）
