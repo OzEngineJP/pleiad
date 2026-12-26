@@ -5,10 +5,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
+import { ensureDataSchemaSync, FILES_SCHEMA } from '../../core/data-schema.mjs';
 import { createDb, dbPath, memoryStateTable, openRaw, personReadTable, sessionTable, threadTable, todoTable, wakeTable, brainTable } from '../../core/db.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 import { createChannelStore, foldLines } from '../../core/channels/store.mjs';
+import { memoryPlaces, putChannel } from '../lib/places.mjs';
 
 export const name = 'dm-threads-migration';
 export const title = '形式 9 → 10（bot との DM をスレッドへ）: 何も失わない・何度流しても同じ・どの段で落ちてもやり直せる';
@@ -117,7 +118,7 @@ export default async function (t) {
     {
       const posts = await postsOf(dir);
       const at = Object.fromEntries(posts.map((p) => [p.id, p.threadId]));
-      t.ok('形式は今の番号になる', (await schemaOf(dir)) === DATA_SCHEMA && result.counts.dms === 1 && result.counts.conversations === 2);
+      t.ok('形式は今の番号になる', (await schemaOf(dir)) === FILES_SCHEMA && result.counts.dms === 1 && result.counts.conversations === 2);
       t.ok('投稿の記録は書き直さず、末尾に 1 行だけ足す', (await read(dir)).startsWith(before.raw) && (await read(dir)).slice(before.raw.length).trim().split('\n').length === 1);
       t.ok('投稿の数と中身（本文・添付・リアクション・編集・状態）は、スレッドと宛先のほか 1 つも変わらない',
         posts.length === before.posts.size && posts.every((p) => isDeepStrictEqual(without(p), without(before.posts.get(p.id)))));
@@ -156,7 +157,9 @@ export default async function (t) {
       await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":9}\n');
       ensureDataSchemaSync(dir);
       t.ok('2 回流しても同じ（控えも増えない）', isDeepStrictEqual(await stateOf(dir), done) && (await backupsOf(dir)).length === 1);
-      const store = createChannelStore({ dir: path.join(dir, 'channels') });
+      const places = memoryPlaces();
+      await putChannel(places, { id: DM, kind: 'dm', name: 'Owl', botId: BOT, createdAt: 1 });
+      const store = createChannelStore({ dir: path.join(dir, 'channels'), places });
       await store.append(DM, human(20, '新しい話'));
       const fresh = (await postsOf(dir)).find((p) => p.id === pid(20));
       t.ok('移した後の新しい投稿は、それぞれのスレッドの始まりのまま', fresh.threadId === null);
@@ -197,7 +200,7 @@ export default async function (t) {
     // ================================================================ 端の場面
     {
       const empty = await seed(root, 'empty', { sessions: {}, dmSessionId: null });
-      t.ok('空の DM: スレッドも控えも作らず、番号だけ', ensureDataSchemaSync(empty) === null && !(await read(empty)) && !Object.keys(threadsOf(empty)).length && !(await backupsOf(empty)).length && (await schemaOf(empty)) === DATA_SCHEMA);
+      t.ok('空の DM: スレッドも控えも作らず、番号だけ', ensureDataSchemaSync(empty) === null && !(await read(empty)) && !Object.keys(threadsOf(empty)).length && !(await backupsOf(empty)).length && (await schemaOf(empty)) === FILES_SCHEMA);
 
       const silent = await seed(root, 'silent');
       ensureDataSchemaSync(silent);

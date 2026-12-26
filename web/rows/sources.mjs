@@ -16,12 +16,17 @@ export const ROWS_CACHE_KEY = 'pleiad-rows';
  */
 export async function storedRows({ desktop = null, plusHost = null, mobile = null }) {
   const bridge = desktop?.rowStores;
-  if (bridge) return (await bridge.list()).map(({ key, plus }) => ({ ...bridged(bridge, key), plus }));
+  if (bridge) return (await bridge.list()).map(({ key, via }) => ({ ...bridged(bridge, key), plus: via === 'plus' }));
   const store = plusHost?.rowStore;
   if (store) return [{ key: store.key, plus: true, ...createRowsClient(store.send) }];
+  return (await mobileStores(mobile)).map(({ key, send, via }) => ({ key, plus: via === 'plus', ...createRowsClient(send) }));
+}
+
+/** 一覧と正本の共通の送信口 */
+export async function mobileStores(mobile, target) {
   const rows = mobile?.rows;
   if (typeof rows?.stores === 'function' && typeof rows?.post === 'function' && typeof rows?.events === 'function') {
-    return (await rows.stores()).map(({ key, plus }) => ({ key, plus, ...createRowsClient(mobileSend(rows, key)) }));
+    return (await rows.stores(target)).map(({ key, items, via, selected }) => ({ key, items, via, selected, send: mobileSend(rows, key) }));
   }
   return [];
 }
@@ -100,28 +105,34 @@ function mobileEvents(rows, key, path, signal, responseOf, encode) {
   });
 }
 
+/** main に 1 回頼む（web/ui/data/screen-items.mjs も使う） */
+export const bridgeCall = (bridge, key) => async (name, body) => {
+  const reply = await bridge.call(key, name, body);
+  if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
+  return reply.result;
+};
+
 /** 資格を持つ main（desktop/row-stores.cjs）が送る */
 function bridged(bridge, key) {
-  const call = async (name, body) => {
-    const reply = await bridge.call(key, name, body);
-    if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
-    return reply.result;
-  };
+  const call = bridgeCall(bridge, key);
   return {
     key,
     list: query => call('list', query),
     changes: query => call('changes', query),
     read: async reads => { await call('read', reads); },
-    watch(onChange) {
-      const off = bridge.onChange(changed => { if (changed === key) onChange(); });
-      void bridge.watch(key, true);
-      return () => { off(); void bridge.watch(key, false); };
-    },
+    watch: bridgeWatch(bridge, key),
   };
 }
 
+/** main に変化の合図を頼む watch。同じ保存先を読む物は、1 本の線を分け合う（web/ui/data/screen-items.mjs も使う） */
+export const bridgeWatch = (bridge, key) => (onChange) => {
+  const off = bridge.onChange(changed => { if (changed === key) onChange(); });
+  void bridge.watch(key, true);
+  return () => { off(); void bridge.watch(key, false); };
+};
+
 /**
- * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行と、保存先の無い中継のホストの行を読む。
+ * つながっているホストに直接聞く読み元（core/ops/rows.mjs）。チームの行を読む。
  * 止まっているクラウドは、起こさずに読めた分を list が返す（web/stopped-cloud-read.mjs）
  * @param {object} connection ホストの口（web/host-connection.mjs の hostConnection）
  * @param {string|null} [workspaceId] 見ているワークスペース（null は個人）

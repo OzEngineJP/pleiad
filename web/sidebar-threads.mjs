@@ -6,7 +6,7 @@ export function threadOfRow(id) {
 }
 
 export function createSidebarThreads({
-  channelActions, loadThreadIndex, getIndex, sessions, showSidebarMenu, sideNote, t, copy, channelMenu,
+  channelActions, loadThreadIndex, getIndex, sessions, showSidebarMenu, sideNote, t, copy, channelMenu, carryItems = () => [],
 }) {
   /** スレッドの bot の会話の作業場所（最初に見つかった会話の cwd）。無ければ空 */
   function threadCwd(s) {
@@ -40,6 +40,7 @@ export function createSidebarThreads({
     const { threadId } = s.thread;
     const cwd = s.cwd || threadCwd(s);
     showSidebarMenu(x, y, [
+      ...carryItems(s),
       // 作業フォルダー（スレッドの bot の会話の作業場所）と ID のコピー（Chats の会話の行と同じ）
       ...(s.workFolders ? [{
         label: t('sidebar.workFolders', { count: s.workFolders.length }),

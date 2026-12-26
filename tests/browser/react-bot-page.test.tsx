@@ -19,6 +19,7 @@ import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createHostMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
 import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
+import { createHostAgents } from '../../web/host-agents.mjs';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
@@ -245,6 +246,26 @@ test('a failed PC-wide organization shows its line and the retry button under th
   expect(retry).toBeDefined();
   retry!.click();
   await vi.waitFor(() => expect((host.memoryOps as Loose).retry).toHaveBeenCalledTimes(1));
+  page.dispose();
+});
+
+test('only a memory learned on another host names that host on its origin line', async () => {
+  const { host } = fakeHost(bot());
+  host.ownHostId = () => OWN;
+  host.remoteHosts = () => ({ [STUDIO]: { name: 'Windows PC', online: true } });
+  const base = host.invoke;
+  const entry = (id: string, extra: Loose = {}) => ({ id, layer: 'b1', text: id, sources: [], at: 1, updatedAt: 1, by: { kind: 'bot', botId: 'b1' }, use: 'rule', ...extra });
+  host.invoke = vi.fn(async (op: string, args: Loose) => (op === 'memory.list'
+    ? [entry('here'), entry('there', { otherHost: { id: STUDIO, name: 'Windows PC' } })]
+    : base(op, args)));
+  const page = createBotPage(createRoot, host, {
+    body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelectorAll('.mem-origin')).toHaveLength(2));
+  const origins = Array.from(body.querySelectorAll('.mem-origin'), node => node.textContent);
+  const source = t('channels:memory.source.none');
+  expect(origins).toEqual([source, `${t('channels:memory.learnedOn', { name: 'Windows PC' })} · ${source}`]);
   page.dispose();
 });
 
@@ -589,7 +610,9 @@ function stubComposer() {
   form.append(cbox);
   const base: Loose = {
     el: form,
+    input: document.createElement('textarea'),
     composer: { els: { cbox } },
+    input: document.createElement('textarea'),
     work: { usageChip: document.createElement('span'), wrap: document.createElement('div') },
     nextActions: { load: () => {}, refresh: () => {} },
   };
@@ -651,7 +674,9 @@ test('remote and local channel feeds both show the routines heading button', asy
   let viewHostId: string | null = null;
   const host: Loose = {
     invokeBase,
+    viewHostId: () => viewHostId,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, viewHostId ? { ...args, hostId: viewHostId } : args),
+    invokeOn: (hostId: string, op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId }),
     state: { backends: [], sessions: [] },
     createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
@@ -779,7 +804,9 @@ test('offline remote routine entries stay visible but disabled with a hover reas
   });
   const host: Loose = {
     invokeBase,
+    viewHostId: () => STUDIO,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: STUDIO }),
+    invokeOn: (hostId: string, op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId }),
     hostStateOf: () => 'offline',
     state: { backends: [], sessions: [] },
     createThreadComposer: () => stubComposer(),
@@ -817,7 +844,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
   page.dispose();
 });
 
-// bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す（sidebar.mjs の createHostLabel と同じ）
+// bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す
 test('the create-bot host picker shows the local host by name, falling back to thisPc only when nameless', async () => {
   const mount = async (localName?: string) => {
     const { host } = fakeHost(bot());
@@ -928,4 +955,247 @@ test.each([PRIVATE_PC, CLOUD])('bot creation shows the only organization cloud o
     off();
     watchCurrentWorkspace(null)();
   }
+});
+
+// ホストごとの動かし方（PC 2 台）。手元がメインで、Studio は「メインのホストと同じ」から始まる
+async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, mode = 'default' } = {}) {
+  const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['fake:one'] }, efforts: {} };
+  const routing = (usable: boolean) => ({ settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {},
+    candidates: [{ candidate: 'fake:one', backend: 'fake', model: 'one', usable, ...(usable ? {} : { reason: 'unavailable', detail: 'not_installed' }) }] });
+  const current = bot({ mode, usualHostId: OWN, onMainHost: true, ownRun: false, hosts: [{ hostId: OWN, main: true, own: false }], routing: routing(true) });
+  let own = studioOwn;
+  const sent: Array<[string, string, Loose]> = [];
+  const { host, calls } = fakeHost(current);
+  host.ownHostId = () => OWN;
+  host.localHost = () => ({ id: OWN, name: 'Desk' });
+  host.remoteHosts = () => ({ [STUDIO]: { name: 'Studio', online: true } });
+  const onStudio = () => bot({ mode, usualHostId: OWN, onMainHost: false, ownRun: own, folders: [{ path: '/studio', access: 'ro' }] });
+  host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}) => {
+    sent.push([at, op, args]);
+    if (op === 'bots.routing') return routing(studioUsable);
+    if (op === 'bots.setHost') { own = args.own ?? own; return onStudio(); }
+    if (op === 'bots.update') return { ...onStudio(), ...args };
+    return onStudio();
+  });
+  host.forHost = () => ({ loadModes: host.loadModes, loadModels: host.loadModels, routing: host.routing, listDirs: vi.fn(async () => ({ entries: [] })) });
+  const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelectorAll('.bp-hosts [role="tab"]')).toHaveLength(2));
+  const tab = (name: string) => [...body.querySelectorAll<HTMLButtonElement>('.bp-hosts [role="tab"]')].find(node => node.title === name)!;
+  const run = () => body.querySelector<HTMLElement>('#botRun')!;
+  const folderPaths = () => [...run().querySelectorAll('.bp-fold .p')].map(node => node.textContent);
+  return { page, host, calls, sent, tab, run, folderPaths };
+}
+
+test('work updates do not reload unchanged hosts but a disconnected host is reflected', async () => {
+  const { page, host, sent } = await openedOnTwoHosts();
+  await vi.waitFor(() => expect(sent.some(([, op]) => op === 'bots.routing')).toBe(true));
+  sent.length = 0;
+  page.hostsChanged?.();
+  page.hostsChanged?.();
+  expect(sent).toEqual([]);
+  host.remoteHosts = () => ({});
+  page.hostsChanged?.();
+  await vi.waitFor(() => expect(body.querySelector('.bp-hosts')).toBeNull());
+  page.dispose();
+});
+
+test('one PC shows no host controls and asks no other host', async () => {
+  const { host, page } = await opened(bot({ usualHostId: OWN, onMainHost: true, ownRun: false }));
+  host.invokeOn = vi.fn();
+  host.hostAgents = { listOn: vi.fn(), reloadList: vi.fn() };
+  await vi.waitFor(() => expect(body.querySelector('#botRun .rt-tier')).not.toBeNull());
+  expect(body.querySelector('.bp-hosts')).toBeNull();
+  expect(body.querySelector('.bp-follow')).toBeNull();
+  expect(host.invokeOn).not.toHaveBeenCalled();
+  expect(host.hostAgents.listOn).not.toHaveBeenCalled();
+  page.dispose();
+});
+
+test('a second host follows the main host read-only, keeps its own folders, and can switch to its own settings', async () => {
+  const { page, sent, tab, run, folderPaths } = await openedOnTwoHosts();
+  // メインのタブが先頭で、選ばれている
+  expect([...body.querySelectorAll<HTMLElement>('.bp-hosts [role="tab"]')].map(node => node.title)).toEqual(['Desk', 'Studio']);
+  expect(tab('Desk').getAttribute('aria-selected')).toBe('true');
+  expect(run().querySelector('.bp-follow')).toBeNull();
+
+  fireEvent.click(tab('Studio'));
+  await vi.waitFor(() => expect(folderPaths()).toEqual(['/studio']));
+  const select = () => run().querySelector<HTMLSelectElement>('.bp-follow select')!;
+  expect(select().value).toBe('same');
+  await vi.waitFor(() => expect(run().querySelector('.rt-picker-chip')?.getAttribute('aria-disabled')).toBe('true'));
+  expect(run().querySelector('#botModeChip')?.getAttribute('aria-disabled')).toBe('true');
+  expect(run().querySelector('.rt-add')).toBeNull();
+
+  // フォルダーは「同じ」でも、そのホストの分を変える
+  fireEvent.click(run().querySelector('.bp-fold-acc')!);
+  await vi.waitFor(() => expect(sent).toContainEqual([STUDIO, 'bots.update', { botId: 'b1', folders: [{ path: '/studio', access: 'rw' }] }]));
+
+  fireEvent.change(select(), { target: { value: 'own' } });
+  await vi.waitFor(() => expect(sent).toContainEqual([STUDIO, 'bots.setHost', { botId: 'b1', own: true }]));
+  await vi.waitFor(() => expect(run().querySelector('.rt-add')).not.toBeNull());
+  expect(run().querySelector('.rt-picker-chip')?.getAttribute('aria-disabled')).toBeNull();
+
+  fireEvent.click(run().querySelector('.bp-tomain')!);
+  await vi.waitFor(() => expect(sent).toContainEqual([STUDIO, 'bots.setHost', { botId: 'b1', main: true }]));
+  page.dispose();
+});
+
+test('a host with no usable candidate says so and offers to choose for that host only', async () => {
+  const { page, sent, tab, run } = await openedOnTwoHosts({ studioUsable: false });
+  await vi.waitFor(() => expect(tab('Studio').querySelector('svg')).not.toBeNull());
+  expect(tab('Desk').querySelector('svg')).toBeNull();
+  fireEvent.click(tab('Studio'));
+  await vi.waitFor(() => expect(run().querySelector('.bp-host-warn')?.textContent).toContain('bot.hosts.dead'));
+  fireEvent.click(run().querySelector('.bp-host-warn button')!);
+  await vi.waitFor(() => expect(sent).toContainEqual([STUDIO, 'bots.setHost', { botId: 'b1', own: true }]));
+  page.dispose();
+});
+
+test('choosing an unrestricted mode on the main host names the hosts that follow it', async () => {
+  const { page, run } = await openedOnTwoHosts();
+  await vi.waitFor(() => expect(run().querySelector('#botModeChip')?.textContent).toContain('Default'));
+  fireEvent.click(run().querySelector('#botModeChip')!);
+  await vi.waitFor(() => expect(document.querySelector('#botModePop .bp-also')?.textContent).toContain('bot.hosts.also'));
+  expect(document.querySelectorAll('#botModePop .bp-also')).toHaveLength(1);
+  page.dispose();
+});
+
+// ホストごとのエージェント。手元は Alpha と Shared、Studio は Beta と Shared、Annex は Gamma。
+// Gone は候補に入っているが、どのホストにも入っていない
+const ANNEX = 'annex'.padEnd(26, 'z');
+async function openedWithHostAgents(answer: (hostId: string) => Promise<Loose[]>) {
+  const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['gone:one', 'shared:shared-m'] }, efforts: {} };
+  const routing = { settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {}, usageRead: true, candidates: [
+    { candidate: 'gone:one', backend: 'gone', model: 'one', account: null, usable: false, reason: 'unavailable', detail: 'not_installed' },
+    { candidate: 'shared:shared-m', backend: 'shared', model: 'shared-m', account: null, usable: true }] };
+  const own = (extra: Loose) => bot({ backend: 'shared', usualHostId: OWN, ownRun: true, folders: [{ path: '/work', access: 'rw' }], ...extra });
+  const { host, calls } = fakeHost(own({ onMainHost: true, ownRun: false, routing }));
+  host.state.backends = [{ id: 'alpha', label: 'Alpha' }, { id: 'shared', label: 'Shared here' }];
+  host.loadModels = vi.fn(async ({ backend }: Loose) => ({ [`${backend}-m`]: { label: `${backend} model` } }));
+  host.ownHostId = () => OWN;
+  host.localHost = () => ({ id: OWN, name: 'Desk' });
+  host.remoteHosts = () => ({ [STUDIO]: { name: 'Studio', online: true }, [ANNEX]: { name: 'Annex', online: true } });
+  const sent: Array<[string, string, Loose]> = [];
+  host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}) => {
+    sent.push([at, op, args]);
+    return op === 'bots.routing' ? routing : own({ onMainHost: false });
+  });
+  host.forHost = () => ({ loadModes: host.loadModes, loadModels: host.loadModels, routing: host.routing, listDirs: vi.fn(async () => ({ entries: [] })) });
+  const asked: string[] = [];
+  let page: ReturnType<typeof createBotPage>;
+  host.hostAgents = createHostAgents({
+    onChange: () => page.hostAgentsChanged?.(),
+    request: async (command: string, { hostId }: Loose) => {
+      if (command === 'backends') { asked.push(hostId); return answer(hostId); }
+      return command === 'prefs' ? {} : { supported: false };
+    },
+  });
+  page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelectorAll('.bp-hosts [role="tab"]')).toHaveLength(3));
+  const run = () => body.querySelector<HTMLElement>('#botRun')!;
+  const picker = () => document.body.querySelector<HTMLElement>('.rt-picker');
+  const item = (key: string) => picker()?.querySelector<HTMLButtonElement>(`[data-key="${key}"]`) ?? null;
+  return {
+    page, host, calls, sent, asked, run, picker, item,
+    pickTab: (name: string) => fireEvent.click([...body.querySelectorAll<HTMLButtonElement>('.bp-hosts [role="tab"]')].find(node => node.title === name)!),
+    /** 候補の追加を開いて、エージェントの一覧まで進む */
+    async openAgents() {
+      await vi.waitFor(() => expect(run().querySelector('.rt-add')).not.toBeNull());
+      fireEvent.click(run().querySelector('.rt-add')!);
+      await vi.waitFor(() => expect(item('nav:agent')).not.toBeNull());
+      fireEvent.click(item('nav:agent')!);
+    },
+    listed: () => [...picker()!.querySelectorAll<HTMLElement>('[data-key^="backend:"]')].map(node => node.dataset.key!.slice('backend:'.length)).sort(),
+  };
+}
+const agentsOfHost: Record<string, Loose[]> = {
+  [STUDIO]: [{ id: 'beta', label: 'Beta' }, { id: 'shared', label: 'Shared there' }],
+  [ANNEX]: [{ id: 'gamma', label: 'Gamma' }],
+};
+
+test('another host offers its own agents: one that only it has can be added, one that only this PC has is not listed', async () => {
+  const h = await openedWithHostAgents(async hostId => agentsOfHost[hostId]);
+  try {
+    h.pickTab('Studio');
+    await vi.waitFor(() => expect(h.run().textContent).toContain('Shared there'));
+    expect(h.run().textContent).not.toContain('Shared here');
+    await h.openAgents();
+    await vi.waitFor(() => expect(h.item('backend:beta')?.disabled).toBe(false));
+    // Alpha は手元にだけある。Gone は候補に入っているので、選べない行として残る
+    expect(h.listed()).toEqual(['beta', 'gone', 'shared']);
+    expect(h.item('backend:beta')!.textContent).toContain('Beta');
+    expect(h.item('backend:gone')!.disabled).toBe(true);
+    expect(h.item('backend:gone')!.textContent).toContain('not_installed');
+    expect(h.run().querySelector('[data-candidate="gone:one"]')?.classList.contains('off')).toBe(true);
+
+    // モデルを選ばずに足す（そのエージェントの既定のモデル）
+    fireEvent.click(h.item('backend:beta')!);
+    await vi.waitFor(() => expect(h.item('confirm')?.disabled).toBe(false));
+    fireEvent.click(h.item('confirm')!);
+    await vi.waitFor(() => expect(h.sent.some(([at, op, args]) => at === STUDIO && op === 'bots.setRouting'
+      && args.settings.tiers.l1.includes('beta:'))).toBe(true));
+    expect(h.calls.some(([op]) => op === 'bots.setRouting')).toBe(false);
+  } finally { h.page.dispose(); }
+});
+
+test.each(['waiting', 'failed'])('while the agents of another host are %s, the agents of this PC do not stand in', async kind => {
+  const h = await openedWithHostAgents(() => (kind === 'waiting' ? new Promise<Loose[]>(() => {}) : Promise.reject(new Error('offline'))));
+  try {
+    h.pickTab('Studio');
+    await vi.waitFor(() => expect(h.asked).toContain(STUDIO));
+    await h.openAgents();
+    if (kind === 'failed') await vi.waitFor(() => expect(h.asked.filter(id => id === STUDIO).length).toBeGreaterThan(1));
+    // 出るのは、既に候補に入っている物だけ
+    expect(h.listed()).toEqual(['gone', 'shared']);
+    expect(h.run().textContent).not.toContain('Shared here');
+    expect(h.picker()!.textContent).not.toContain('Shared here');
+  } finally { h.page.dispose(); }
+});
+
+test('switching tabs quickly never leaves the agents of the previous host', async () => {
+  let answerStudio = (_list: Loose[]) => {};
+  const h = await openedWithHostAgents(hostId => (hostId === STUDIO ? new Promise(resolve => { answerStudio = resolve; }) : Promise.resolve(agentsOfHost[hostId])));
+  try {
+    h.pickTab('Studio');
+    await vi.waitFor(() => expect(h.asked).toContain(STUDIO));
+    h.pickTab('Annex');
+    // 前のホストの答えが、後から届く
+    answerStudio(agentsOfHost[STUDIO]);
+    await h.openAgents();
+    await vi.waitFor(() => expect(h.item('backend:gamma')?.disabled).toBe(false));
+    expect(h.listed()).toEqual(['gamma', 'gone', 'shared']);
+    expect(h.item('backend:shared')!.disabled).toBe(true);
+    expect(h.run().textContent).not.toContain('Shared there');
+
+    // 手元へ戻れば、手元の一覧
+    h.pickTab('Desk');
+    await vi.waitFor(() => expect(h.run().textContent).toContain('Shared here'));
+    await h.openAgents();
+    await vi.waitFor(() => expect(h.item('backend:alpha')?.disabled).toBe(false));
+    expect(h.listed()).toEqual(['alpha', 'gone', 'shared']);
+  } finally { h.page.dispose(); }
+});
+
+test('a bot opened on another host picks its memory agent from that host', async () => {
+  const h = await openedWithHostAgents(async hostId => agentsOfHost[hostId]);
+  try {
+    h.page.show({ kind: 'bot', id: 'b1', hostId: STUDIO });
+    const options = () => [...body.querySelectorAll<HTMLOptionElement>('#botLearnBackend option')].map(node => node.value);
+    await vi.waitFor(() => expect(options()).toEqual(['', 'beta', 'shared']));
+  } finally { h.page.dispose(); }
+});
+
+test('on opening, every candidate shows the name of its model', async () => {
+  const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['fake:one', 'other:two'] }, efforts: {} };
+  const candidate = (backend: string, model: string) => ({ candidate: `${backend}:${model}`, backend, model, account: null, usable: true });
+  const { host } = fakeHost(bot({ usualHostId: OWN, onMainHost: true, ownRun: false, folders: [{ path: '/work', access: 'rw' }],
+    routing: { settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {}, candidates: [candidate('fake', 'one'), candidate('other', 'two')] } }));
+  host.state.backends.push({ id: 'other', label: 'Other' });
+  host.loadModels = vi.fn(async ({ backend }: Loose) => (backend === 'other' ? { two: { label: 'Two name' } } : { one: { label: 'One name' } }));
+  const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelector('#botRun .rt-tier')?.textContent).toContain('Two name'));
+  page.dispose();
 });

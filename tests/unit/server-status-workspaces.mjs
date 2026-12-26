@@ -1,5 +1,8 @@
 // 状態グループの改名・一覧が、本物のサーバーでワークスペースごとに閉じること。
 // 偽の Plus（tests/lib/fake-plus.mjs）で個人と 2 つの組織を選び直し、会話・スレッド・空の器・アイコンをそれぞれに置く。
+import { parseRead } from '../../relay/items/contract.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,17 +11,28 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { openRaw, dbPath } from '../../core/db.mjs';
 
+/** サーバーの正本の置き場にある、そのワークスペースの状態の見出し（名前 → 中身） */
+async function headingsIn(dataDir, workspaceId) {
+  const store = openItemStore({ file: path.join(dataDir, 'place.db') });
+  try {
+    const page = await store.read({ workspaceId, ownerUid: 'owner' }, { uid: 'owner' }, parseRead({ kinds: ['heading'] }));
+    return Object.fromEntries(page.items.map(({ id, data }) => [id, data]));
+  } finally { store.close(); }
+}
+
 export const name = 'server-status-workspaces';
 export const title = '状態グループのワークスペース: 改名・器・アイコン・スレッド・AI の一覧はそのワークスペースだけ';
 
 const ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'google.com', status: 'plus', plan: { name: 'Pleiad Plus' },
   limits: { hosts: 3, creditsPerMonth: 500, syncBytes: 100 }, usage: { credits: 120, resetAt: '2026-11-01T00:00:00+09:00' }, sync: { enabled: false } };
 const PERSONAL = 'tenant-personal';
-const TEAM_A = 'tenant-team-a';
-const TEAM_B = 'tenant-team-b';
+const TEAM_A = randomUUID();
+const TEAM_B = randomUUID();
 
 export default async function (t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-status-ws-server-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-status-ws-server-'));
+  const dir = path.join(root, 'data'), cwd = path.join(root, 'work');
+  await fs.mkdir(cwd);
   const capture = path.join(dir, 'external.log');
   const selectionFile = path.join(dir, 'plus-workspace.json');
   const plus = await startFakePlus();
@@ -57,7 +71,7 @@ export default async function (t) {
     await until(async () => (await client.cmd('plusStatus')).signedIn === true, 10_000);
   };
   const makeConversation = async (status) => {
-    const sessionId = (await client.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    const sessionId = (await client.cmd('newSession', { backend: 'fake', cwd })).sessionId;
     await client.cmd('setStatus', { sessionId, status });
     return sessionId;
   };
@@ -84,7 +98,7 @@ export default async function (t) {
     return { channelId: root.channelId, threadId: root.id };
   };
   const controlToken = async (sessionId) => {
-    await client.runTurn({ sessionId, cwd: dir, backend: 'fake', mode: 'bypass', prompt: 'control-info' }, { ms: 30_000 });
+    await client.runTurn({ sessionId, cwd, backend: 'fake', mode: 'bypass', prompt: 'control-info' }, { ms: 30_000 });
     const loaded = await client.cmd('loadSession', { sessionId });
     return JSON.parse(loaded.messages.at(-1).text).token;
   };
@@ -108,6 +122,8 @@ export default async function (t) {
     let ownHost = null;
     await until(() => (ownHost = Object.values(plus.state.hosts).find((host) => host.uid === ACCOUNT.uid) ?? null), 10_000);
     if (!ownHost) throw new Error('この PC が Plus に登録されない');
+    await client.cmd('sharedHostPolicySet', { consent: true });
+    for (const tenantId of [TEAM_A, TEAM_B]) await client.cmd('sharedHostPolicySet', { tenantId, folders: [cwd], secrets: [] });
     ownHost.workspaces = [TEAM_A, TEAM_B].map((tenantId) => ({ tenantId, kind: 'organization', shared: true }));
 
     // 個人・A・B に同じ状態を付け、器とアイコンも別々に作る
@@ -164,7 +180,7 @@ export default async function (t) {
     await restartTo(TEAM_A, 'organization');
 
     // 端末（scope の無い非ローカルの接続。PC 同士・中継越し）の操作は、受け側が今選んでいる A ではなく、送り側が渡した workspaceId の表に書く。
-    // 渡さない古い版の端末は個人として扱う。同じ接続で修復（repair）も、渡した範囲だけを直す
+    // 渡さない古い版の端末は個人として扱う。同じ接続で改名（repair）も、渡した範囲だけを直す
     const device = await open({ port: server.port, token: server.token, headers: { 'x-forwarded-for': 'pleiad-remote' } });
     try {
       const rowsOf = (value) => (Array.isArray(value) ? value : value.statuses ?? []);
@@ -185,7 +201,7 @@ export default async function (t) {
         (await deviceNames(null)).includes('古い端末') && !selectedNames.includes('古い端末') && !(await deviceNames(TEAM_A)).includes('古い端末'));
       t.ok('workspaceId を渡さない端末の読みも個人の表', (await deviceNames(undefined)).includes('古い端末') && !(await deviceNames(undefined)).includes('Aだけ'));
 
-      // 画面の fanout が送る形（setStatusIcon・createStatus・renameStatus の直接のコマンド）も同じ
+      // 画面の 操作 が送る形（setStatusIcon・createStatus・renameStatus の直接のコマンド）も同じ
       await device.cmd('createStatus', { status: '直送の器', workspaceId: null });
       await device.cmd('setStatusIcon', { status: '直送の器', icon: '端', workspaceId: null });
       await device.cmd('renameStatus', { from: '直送の器', to: '直送の改名', workspaceId: null });
@@ -208,7 +224,7 @@ export default async function (t) {
       t.ok('直接の listStatuses に個人を渡すと個人の表を返す',
         directPersonalList.includes('個人だけ') && !directPersonalList.includes('Aだけ'), JSON.stringify(directPersonalList));
 
-      // 直接の renameStatus（脇の一覧の fanout が呼ぶ形）も、組織の workspaceId を付けても INVALID にならず、その組織だけを改名する
+      // 直接の renameStatus（脇の一覧の 操作 が呼ぶ形）も、組織の workspaceId を付けても INVALID にならず、その組織だけを改名する
       const madeA = await device.cmd('createStatus', { status: 'Aの直送', workspaceId: TEAM_A });
       const iconedA = await device.cmd('setStatusIcon', { status: 'Aの直送', icon: '直', workspaceId: TEAM_A });
       const directRename = await device.cmd('renameStatus', { from: 'Aの直送', to: 'Aの直送改名', workspaceId: TEAM_A }).then(
@@ -216,21 +232,19 @@ export default async function (t) {
       t.ok('直接の renameStatus に組織の workspaceId を付けても INVALID にならず、その組織だけが改名される',
         directRename.ok === true && (await deviceNames(TEAM_A)).includes('Aの直送改名') && !(await deviceNames(TEAM_A)).includes('Aの直送')
         && !(await deviceNames(null)).includes('Aの直送改名'), JSON.stringify(directRename));
-      t.ok('直接の createStatus・setStatusIcon・renameStatus は、実際に書いた workspaceId を返す（fanout の送り先に使う）',
+      t.ok('直接の createStatus・setStatusIcon・renameStatus は、実際に書いた workspaceId を返す（操作 の送り先に使う）',
         madeA?.workspaceId === TEAM_A && iconedA?.workspaceId === TEAM_A && directRename.value?.workspaceId === TEAM_A,
         JSON.stringify({ madeA, iconedA, directRename: directRename.value }));
 
-      // 修復（repair: true の改名）も、渡した範囲だけを直す。受け側が選んでいる A の会話は動かない
-      const repaired = await asDevice('statuses.rename', { from: '共有状態', to: '個人の修復後', repair: true }, null);
-      t.ok('個人を渡した修復は個人の会話だけを移す', repaired.moved === 1 && !repaired.failed, JSON.stringify(repaired));
-      const personalRepaired = await deviceRow(null, '個人の修復後');
+      // 改名（repair: true の改名）も、渡した範囲だけを直す。受け側が選んでいる A の会話は動かない
+      const repaired = await asDevice('statuses.rename', { from: '共有状態', to: '個人の改名後' }, null);
+      t.ok('個人を渡した改名は個人の会話だけを移す', repaired.moved === 1 && !repaired.failed, JSON.stringify(repaired));
+      const personalRepaired = await deviceRow(null, '個人の改名後');
       const afterRepair = await rows();
-      t.ok('修復は A の会話と器を動かさず、個人の表へだけ新しい名前を足す',
+      t.ok('改名は A の会話と器を動かさず、個人の表へだけ新しい名前を足す',
         personalRepaired?.currentCount === 1 && afterRepair.find((x) => x.id === convA)?.status === 'Aの状態'
-        && !(await deviceNames(TEAM_A)).includes('個人の修復後') && !selectedNames.includes('個人の修復後'),
+        && !(await deviceNames(TEAM_A)).includes('個人の改名後') && !selectedNames.includes('個人の改名後'),
         JSON.stringify({ personalRepaired, a: await deviceNames(TEAM_A) }));
-      const afterRepairRecord = JSON.parse(await fs.readFile(path.join(dir, 'status-renames.json'), 'utf8').catch(() => '{"renames":[]}')).renames;
-      t.ok('修復は改名の記録を残さない', !afterRepairRecord.some((x) => x.to === '個人の修復後'), JSON.stringify(afterRepairRecord));
 
       // 渡した値の型が違う・空のものは断る（受け側の選択へ落とさない）
       t.ok('型の違う workspaceId は WORKSPACE_MISMATCH で断る',
@@ -241,13 +255,21 @@ export default async function (t) {
       // ホストの PC の画面（ローカル）も、渡せば渡した範囲。渡さなければ選んでいる A
       const localPersonal = rowsOf(await client.cmd('invoke', { op: 'statuses.list', args: {}, workspaceId: null })).map((x) => x.status);
       t.ok('ホストの画面でも workspaceId を渡せばその範囲を読み、渡さなければ選んでいる A',
-        localPersonal.includes('個人の修復後') && !localPersonal.includes('Aだけ') && selectedNames.includes('Aだけ') && !selectedNames.includes('個人の修復後'), JSON.stringify({ localPersonal, selectedNames }));
+        localPersonal.includes('個人の改名後') && !localPersonal.includes('Aだけ') && selectedNames.includes('Aだけ') && !selectedNames.includes('個人の改名後'), JSON.stringify({ localPersonal, selectedNames }));
     } finally {
       device.close?.();
     }
 
-    // スレッドの書き換えに失敗したときは、その件数を移した数に入れず、旧名の器と改名の記録を残さないままにする（一時チャットのスレッドは個人の範囲）
+    // 一時チャットも改名し、同じ状態を後で付けたスレッドは再起動で動かさない。
     await restartTo(PERSONAL, 'personal');
+    const original = await makeHomeThread('status-original', '再利用');
+    await invoke('statuses.rename', { from: '再利用', to: '移動後' });
+    const newer = await makeHomeThread('status-newer', '再利用');
+    const newChat = await makeConversation('再利用');
+    await restartTo(PERSONAL, 'personal');
+    t.ok('改名後に旧名を付けた会話は再起動後も旧名のまま', (await rows()).find(row => row.id === newChat)?.status === '再利用');
+    t.ok('改名後に旧名を付けたスレッドは再起動後も旧名のまま',
+      await threadStatus(original.threadId) === '移動後' && await threadStatus(newer.threadId) === '再利用');
     const failing = await makeHomeThread('status-fail', '失敗状態');
     await invoke('statuses.setIcon', { status: '失敗状態', icon: '!' });
     await threadStatus(failing.threadId);   // スレッドの索引をサーバー側の cache に載せてから、保存表だけを落とす
@@ -255,20 +277,16 @@ export default async function (t) {
     try { db.exec('DROP TABLE channel_threads'); } finally { db.close(); }
     const failed = await invoke('statuses.rename', { from: '失敗状態', to: '移せない' });
     t.ok('スレッドの書き換えに失敗すると failed を返し、移した数に入れない', failed.moved === 0 && failed.failed === 1, JSON.stringify(failed));
-    const personalFile = JSON.parse(await fs.readFile(path.join(dir, 'statuses.json'), 'utf8'));
-    t.ok('失敗が残るときは旧名の器（アイコン）を残す', personalFile['失敗状態']?.icon === '!' && !personalFile['移せない'], JSON.stringify(personalFile).slice(0, 500));
-    t.ok('個人の表は古い版が読む平らな statuses.json のまま（組織の定義も version・workspaces も入らない）',
-      !Object.hasOwn(personalFile, 'version') && !Object.hasOwn(personalFile, 'workspaces') && personalFile['個人の修復後']?.icon === '個'
-      && !Object.hasOwn(personalFile, 'Aだけ') && !Object.hasOwn(personalFile, 'Bだけ'), JSON.stringify(personalFile).slice(0, 500));
-
-    const renames = JSON.parse(await fs.readFile(path.join(dir, 'status-renames.json'), 'utf8')).renames;
-    const hit = renames.find((x) => x.from === '共有状態' && x.to === 'Aの状態');
-    t.ok('改名の記録にはワークスペース A が残る', hit?.workspaceId === TEAM_A, JSON.stringify(renames));
-    t.ok('失敗した改名は修復用の記録に残さない', !renames.some((x) => x.from === '失敗状態'), JSON.stringify(renames));
+    const personal = await headingsIn(dir, null);
+    t.ok('このホストで失敗しても保存先の改名を戻さず、再適用できる記録を残す',
+      !personal['失敗状態'] && personal['移せない']?.icon === '!'
+      && Object.values(personal).some(data => data.renames?.some(r => r.from === '失敗状態' && r.to === '移せない')));
+    t.ok('個人の見出しは個人の置き場にだけ入る（組織の見出しは混ざらない）',
+      personal['個人の改名後']?.icon === '個' && !Object.hasOwn(personal, 'Aだけ') && !Object.hasOwn(personal, 'Bだけ'), JSON.stringify(personal).slice(0, 500));
   } finally {
     client?.close?.();
     await server?.stop().catch(() => {});
     await plus.close();
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 }

@@ -74,12 +74,13 @@ export function voicesReferenceCheck({ refs, complete }) {
 }
 
 /**
- * この PC のページの店（core/workspace-data の openWorkspaceStore）を一度に全部たどって、整理の判定を作る（core/server.mjs が使う）。
+ * この PC のページの店（core/workspace-data の openWorkspaceStore）の全部を一度にたどって、整理の判定を作る（core/server.mjs が使う）。
  * 読めないページ・ゴミ箱の中身が 1 つでもあれば、その回は「全部読めた」としない（false を出さない）
  */
-export function voicesReferenceCheckOf(pages, log = () => {}) {
+export function voicesReferenceCheckOf(stores, log = () => {}) {
   const refs = new Set();
-  const { skipped } = pages.transfer.eachPageBlocks(blocks => voicesRefsOfBlocks(blocks, refs));
+  let skipped = 0;
+  for (const pages of stores) skipped += pages.transfer.eachPageBlocks(blocks => voicesRefsOfBlocks(blocks, refs)).skipped;
   if (skipped) log('notes.voices_sweep_partial', { skipped });
   return voicesReferenceCheck({ refs, complete: skipped === 0 });
 }

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from '../lib/ws-client.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { quoteBlocks, quotedPost, QUOTE_MIN_CHARS } from '../../core/bots/quotes.mjs';
 
@@ -56,6 +57,7 @@ export default async function (t) {
   const turns = new Map();
   let d = null;
   const channels = createChannelService({
+    places: memoryPlaces(),
     dir: path.join(tmp, 'channels'), ownerUid: () => OWNER, listBots: async () => BOTS, listPeople: async () => PEOPLE,
     hooks: { posted: (...a) => d.onPosted(...a), reacted: (...a) => d.onReacted(...a), stopThread: (...a) => d.stopThread(...a), botPost: (a) => d.claimPost(a) },
   });

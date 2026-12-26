@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createBotService } from '../../core/bots/service.mjs';
-import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
+import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow, withRowCounts } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
@@ -26,6 +26,8 @@ import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { paintSidebar, sidebarRows } from '../../web/sidebar-rows.mjs';
 import { groupMarkState } from '../../web/sidebar-marks.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'channels-side-ui';
 export const title = '脇の Channels: 並べ方・bot の状態・タブの点・検索の行・開く先・配線';
@@ -74,6 +76,25 @@ export default async function (t) {
         bgWaiting: new Map(), sessionsLoaded: true, threadsLoaded: false, stopped: true,
       });
       t.ok(kind + ' 停止中に取得しないスレッド一覧を待たない', pending === false);
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
+  // ブラウザー版で、クラウドのホストをまだ作っていない（仮の行 cloud:new は ID を持たない）時の保存先のチャンネル
+  await withPage(async () => {
+    const cloud = creationCloud('personal');
+    let directory;
+    const sidebar = createSidebar({
+      ...cloud.host, hostConnections: undefined,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      items: { current: () => ({}), pending: () => null, localOnly: () => false, onChange: () => () => {},
+        list: kind => kind === 'channel' ? [{ id: 'news', name: 'News', kind: 'channel' }] : [] },
+      plusHosts: () => [{ id: 'cloud:new', kind: 'cloud', status: 'offline' }, { id: PC, status: 'online' }],
+      hostStateOf: id => id === PC ? 'ready' : 'cloud-stopped',
+      invokeOn: async () => ({ channels: [], bots: [] }),
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      const hosts = directory?.channels.find(c => c.id === 'news')?.hosts;
+      t.ok('保存先のチャンネルは ID の無い仮のホストを持たない', hosts?.includes(PC) && !hosts.includes('cloud:new'), JSON.stringify(hosts));
     } finally { sidebar.dispose(); cloud.dispose(); }
   });
   const requests = [];
@@ -176,7 +197,8 @@ export default async function (t) {
         createConversation: async () => 'unused', runtime,
         store: { getAll: async () => metas, get: async (id) => metas[id] ?? {}, setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {} },
       };
-      const svc = createBotService({ dataDir: scratch, host, channels: { createDm: async ({ bot }) => ({ id: `dm_${bot.id}`, kind: 'dm' }) } });
+      const places = await testPlaces();
+      const svc = createBotService({ dataDir: scratch, places, hostId: () => 'h1', host, channels: { createDm: places.createDm } });
       await svc.start();
       const made = await svc.create({ name: 'Manager', backend: 'fake' }, { kind: 'human' });
       metas.th = { bot: { botId: made.id, channelId: 'c_1', threadId: 'p_1', kind: 'thread' } };
@@ -227,6 +249,20 @@ export default async function (t) {
   t.ok('チャンネル → その行。DM → bot の行。bot のページ → bot の行。作る画面・無し → 無し',
     selectedRow({ kind: 'channel', id: 'c_1' }, bots)?.id === 'c_1' && JSON.stringify(selectedRow({ kind: 'channel', id: 'c_d' }, bots)) === '{"kind":"bot","id":"b_owl"}'
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
+
+  // ---- 何台ものホストが持つチャンネル・bot
+  {
+    const [HERE, THERE] = ['a', 'b'].map((c) => c.repeat(26));
+    const shared = [{ id: 'b_owl', dmChannelId: 'c_d', hostId: HERE, hosts: [HERE, THERE] }];
+    t.ok('ほかのホストのスレッドを開いていても、選ばれるのは同じ bot の行', selectedRow({ kind: 'channel', id: 'c_d', hostId: THERE }, shared)?.id === 'b_owl');
+    t.ok('bot の状態は、ほかのホストでの状態と合わせて強い方', botState({ id: 'b_x', elsewhere: ['idle', 'waiting'] }, {}) === 'waiting'
+      && botState({ id: 'b_x', rowState: 'working', elsewhere: ['idle'] }, {}) === 'working' && botState({ id: 'b_x', elsewhere: ['idle'] }, {}) === 'idle');
+    const row = (channelId, newsAt, readAt, mentionAt = null) => ({ channelId, newsAt, readAt, mentionAt });
+    const counted = withRowCounts([{ id: 'c_1', unread: 1, mentions: 0 }, { id: 'c_2', unread: 0, mentions: 0 }],
+      [{ ...row('c_1', 5, null), id: 'a' }, { ...row('c_1', 5, null), id: 'a' }, { ...row('c_1', 5, 4, 5), id: 'b' }, row('c_1', 5, 5, 5), row('c_2', null, null)]);
+    t.ok('答えの無いホストの未読は、行の未読のスレッドの数。@ は読んでいない物だけ',
+      JSON.stringify(counted.map((c) => [c.unread, c.mentions])) === '[[3,1],[0,0]]', JSON.stringify(counted));
+  }
 
   for (const kind of ['personal', 'organization']) await withPage(async () => {
     const cloud = creationCloud(kind);
@@ -757,9 +793,7 @@ export default async function (t) {
         && app.currentActivity('hostbzzzzzzzzzzzzzzq4kuqxt').stopping.has('away'), JSON.stringify(sent));
     } finally {
       app.frame?.dispose();
-      app.otherRows?.dispose();
-      app.side?.dispose();
-      app.threadIndex?.dispose();
+      app.sessionSidebar?.dispose();
       app.hostConnections?.closeAll();
       installHostMedia(before.hostRouter);
       for (const key of Object.keys(app)) if (!Object.hasOwn(before, key)) delete app[key];
@@ -786,12 +820,13 @@ export default async function (t) {
       createBotPage: () => ({}), noteNativeAddress() {}, renderSessions() {}, channelPresence: { report() {} },
       openLightbox(src, caption, path, origin, options) { opened = { path, origin, ...options }; },
     });
-    await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
-    const image = document.querySelector('.post-body .msg-att-zoom img');
-    image?.click();
-    t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
-      opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
-    channelsUi.hide();
+    try {
+      await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
+      const image = document.querySelector('.post-body .msg-att-zoom img');
+      image?.click();
+      t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
+        opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
+    } finally { channelsUi.dispose(); }
   });
 
   await withPage(async ui => {
@@ -853,11 +888,162 @@ export default async function (t) {
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
       navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
-    faces.querySelector('[data-face="channels"]').click();
-    await new Promise(resolve => setImmediate(resolve));
-    await new Promise(resolve => setImmediate(resolve));
-    t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
-      channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
+    try {
+      faces.querySelector('[data-face="channels"]').click();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('PC 版の形: 停止中の組織のクラウドで bot のタブを開いても、bots.enabled を読まず起こさない',
+        channels && faces.querySelector('[data-face="channels"]') && enabledOn.length === 0 && !calls.length, JSON.stringify({ enabledOn, calls }));
+    } finally { channels.dispose(); }
+  });
+
+  // 自分のホストが無い画面（クラウドを起動していないブラウザー版）: bot の有効を聞く相手がいないので聞かずに、つながっている PC の行き先を開く
+  await withPage(async ui => {
+    const PC = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
+    // Plus のホストの一覧が届く前は、自分のホストの有無も分からない（再読み込みで Channels の面が開いた直後）
+    const listeners = new Set();
+    let status = { state: 'loading-hosts' };
+    const plusHost = { get status() { return status; }, subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+    setOwnHostSource(() => '', () => Boolean(status.freshCloud));
+    const asked = [];
+    const navigated = [];
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const invokeOn = async (at, op) => {
+      if (at !== PC) throw new Error('未接続');
+      if (op === 'channels.list') return { channels: [{ id: 'first', name: 'first', kind: 'channel', unread: 0, mentions: 0 }], next: null };
+      if (op === 'bots.list') return { bots: [], next: null };
+      return { routines: [], next: null };
+    };
+    const channels = setupChannels({
+      ...ui, plusHost, invoke: (op, args) => invokeOn(null, op, args), invokeOn,
+      botEnablement: { check: async () => { asked.push('bots.enabled'); throw new Error('未接続'); } },
+      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'online' }],
+      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? 'ready' : 'offline'),
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate(view) { navigated.push(view); }, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    try {
+      faces.querySelector('[data-face="channels"]').click();
+      for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+      t.ok('ホストの一覧が届く前は、bot の有効を聞かずに待つ', !asked.length && !navigated.length, JSON.stringify({ asked, navigated }));
+      status = { state: 'cloud-stopped', freshCloud: true };
+      for (const fn of [...listeners]) fn(status);
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+      t.ok('自分のホストが無い画面で Channels を開くと、bot の有効を聞かずに、つながっている PC のチャンネルを開く',
+        !asked.length && navigated.at(-1)?.id === 'first' && navigated.at(-1)?.hostId === PC, JSON.stringify({ asked, navigated }));
+    } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
+  });
+
+  // 同じ画面の再読み込み: 住所の無い依頼が、PC がつながる前（一覧がまだ無い間）に処理される
+  await withPage(async ui => {
+    const PC = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
+    setOwnHostSource(() => '', () => true);
+    let pcState = 'connecting';
+    const listeners = new Set();
+    let status = { state: 'loading-hosts' };
+    const plusHost = { get status() { return status; }, subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+    const navigated = [];
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const invokeOn = async (at, op) => {
+      if (at !== PC || pcState !== 'ready') throw new Error('未接続');
+      if (op === 'channels.list') return { channels: [{ id: 'first', name: 'first', kind: 'channel', unread: 0, mentions: 0 }], next: null };
+      if (op === 'bots.list') return { bots: [], next: null };
+      return { routines: [], next: null };
+    };
+    const channels = setupChannels({
+      ...ui, plusHost, invoke: (op, args) => invokeOn(null, op, args), invokeOn,
+      botEnablement: { check: async () => { throw new Error('未接続'); } },
+      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'online' }],
+      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'offline'),
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate(view) { navigated.push(view); }, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    try {
+      // 起動の順: 面の確かめがホストの一覧を待つ間に、住所の表示の依頼が来る。一覧はまだ 1 つも無い
+      faces.querySelector('[data-face="channels"]').click();
+      void channels.show(null);
+      status = { state: 'cloud-stopped', freshCloud: true };
+      for (const fn of [...listeners]) fn(status);
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+      pcState = 'ready';
+      channels.hostsChanged();
+      channels.hostReady(PC);
+      for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      t.ok('一覧が届く前に開いた Channels の面は、PC がつながって一覧が届いたら、そのチャンネルを開く',
+        navigated.at(-1)?.id === 'first' && navigated.at(-1)?.hostId === PC, JSON.stringify(navigated));
+    } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
+  });
+
+  // 自分のホストが無い画面で PC が全部止まっている: チャンネルは保存先の定義で開き、PC が戻ったら読み直す
+  await withPage(async ui => {
+    const PC = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
+    setOwnHostSource(() => '', () => true);
+    let pcState = 'offline';
+    const asked = [];
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const channel = { id: 'first', name: 'first', kind: 'channel', members: [] };
+    const items = {
+      current: () => items, list: kind => (kind === 'channel' ? [channel] : []), pending: () => null, localOnly: () => false,
+      workspaceId: () => null, withHeadings: rows => rows, onChange: () => () => {}, sync: async () => {}, accountChanged() {}, close() {},
+    };
+    const invokeOn = async (at, op) => {
+      asked.push(`${op}@${at}`);
+      if (at !== PC || pcState !== 'ready') throw new Error('未接続');
+      if (op === 'channels.get') return { ...channel, unread: 0, mentions: 0, unreadThreads: 0 };
+      if (op === 'channels.read') return { posts: [{ id: 'p1', channelId: 'first', at: 1, text: 'from the PC', author: { kind: 'human' } }], summaries: {}, threads: [] };
+      if (op === 'channels.list') return { channels: [channel], next: null };
+      if (op === 'bots.list') return { bots: [], next: null };
+      return { routines: [], next: null };
+    };
+    const channels = setupChannels({
+      ...ui, items, invoke: (op, args) => invokeOn(null, op, args), invokeOn,
+      botEnablement: { check: async () => 'enabled', request: async () => 'enabled' },
+      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'offline' }],
+      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'cloud-stopped'),
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      loadModes: async () => ({}), loadSkills: async () => [], renderAssistantMarkdown: text => text,
+    }, { legacyEvents: false });
+    const settle = async () => { await new Promise(resolve => setTimeout(resolve, 400)); };
+    try {
+      await channels.show({ kind: 'channel', id: 'first' });
+      await settle();
+      const feed = document.querySelector('#chFeed');
+      t.ok('PC が全部止まっていても、チャンネルは保存先の定義で開き、投稿の流れを読みに行かず、止まった PC にも聞かない',
+        !feed.hidden && !document.querySelector('#chDeck .ch-failed') && document.querySelector('#channelsView').textContent.includes('first')
+        && !asked.some(x => x.startsWith('channels.read@') || x.endsWith(`@${PC}`)), JSON.stringify({ asked, text: document.querySelector('#chDeck').textContent.slice(0, 200) }));
+      pcState = 'ready';
+      channels.hostsChanged();
+      channels.hostReady(PC);
+      await settle();
+      t.ok('PC が戻ったら、開いたままの流れをその PC から読み直す', feed.textContent.includes('from the PC'), feed.textContent.slice(0, 200));
+    } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
+  });
+
+  // 止まったまま読み込んだチャンネルの住所は、接続できなかった時の始め方でも開く（チャットに置き換えない）
+  await withPage(async () => {
+    const { createUiStore } = await import('../../web/generated/store.mjs');
+    const { setupFrame } = await import('../../web/frame-bridge.mjs');
+    location.hash = '#pleiad/channels/channel/c_first';
+    const applied = [];
+    const frame = setupFrame(createUiStore(), {
+      getSettings: () => ({ isOpen: () => false, close() {} }),
+      getNativeNavigation: () => ({ applyRoute: async route => { applied.push(route.path.join('/')); return route; }, invalidate() {} }),
+    });
+    frame.start({ nativeAlreadyRestored: true });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    t.ok('接続できずに始めても、住所のチャンネルは開き、チャットに置き換えない',
+      applied.includes('channel/c_first') && location.hash === '#pleiad/channels/channel/c_first', JSON.stringify({ applied, hash: location.hash }));
   });
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
@@ -1197,6 +1383,8 @@ export default async function (t) {
     document.documentElement = mk('html');
     document.body = mk('body');
     document.querySelector = () => null;
+    const events = [];
+    document.dispatchEvent = event => { events.push(event.type); return true; };
     const faceGroup = mk('div', 'sideFace', 'side-face');
     const faceChats = mk('button', 'faceChats'); faceChats.dataset.face = 'chats';
     const chatWrap = mk('span', 'faceChatsWrap', 'side-face-ico-wrap');
@@ -1219,7 +1407,9 @@ export default async function (t) {
       faceGroup.dataset.on === 'chats' && faceChats.getAttribute('aria-pressed') === 'true'
       && !chatIco.classList.contains('play') && !channelIco.classList.contains('play'));
 
+    events.length = 0;
     tabs.set('channels');
+    t.ok('チャンネルへ切り替えた時に入力欄の変更を知らせる', events.includes('pleiad:composer-surfaces-changed'));
     t.ok('チャンネルへ切り替えると data-on が channels になり、チャンネル側だけに play が付く',
       faceGroup.dataset.on === 'channels' && faceChannels.getAttribute('aria-pressed') === 'true'
       && channelIco.classList.contains('play') && !chatIco.classList.contains('play'));

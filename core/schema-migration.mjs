@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { assertNotGuarded } from './test-guard.mjs';
 import { dbPath, checkDb, loadSqlite, transaction } from './db.mjs';
 import { acquireDataLock } from './data-lock.mjs';
+import { TRANSIENT_RENAME } from './atomic-file.mjs';
 
 const exists = file => { try { fs.accessSync(file); return true; } catch { return false; } };
 const stamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
@@ -21,12 +22,20 @@ const BACKUP_NAME = /^backup-schema([1-9]\d*)-(\d{8}-\d{6})(?:-([2-9]|[1-9]\d+))
 /** このプロセスで形の変換を走らせた置き場。その起動では控えを消さない */
 const migratedDirs = new Set();
 
-/** ファイルを 1 回で置き換える（一時ファイルへ書いてから rename。同期） */
+/** 置き換えを待ってやり直す時間（ms）。同期で待つ間はほかの処理も止まるので、合計 150 ms で諦める */
+const REPLACE_DELAYS = [10, 20, 40, 80];
+const still = new Int32Array(new SharedArrayBuffer(4));
+/** ファイルを 1 回で置き換える（一時ファイルへ書いてから rename。同期）。Windows では、ほかのプログラムが開いている間は置き換えられないので、短く待つ（atomic-file.mjs） */
 export function replaceFileSync(file, text) {
   const tmp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, file);
+    for (let tries = 0; ; tries++) {
+      try { fs.renameSync(tmp, file); break; } catch (error) {
+        if (tries >= REPLACE_DELAYS.length || !TRANSIENT_RENAME.includes(error?.code)) throw error;
+        Atomics.wait(still, 0, 0, REPLACE_DELAYS[tries]);
+      }
+    }
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 

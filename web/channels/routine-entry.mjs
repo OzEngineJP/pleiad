@@ -109,7 +109,8 @@ export function botBlock(host) {
   };
   const paint = () => {
     const mine = botId ? sortForSide(store.forBot(botId)) : [];
-    const reason = routineHostUnavailable(host, hostId);
+    // bot が無い間（畳んでいる間）はホストを調べない。自分のホストが無い画面では宛先が決まらず NO_HOST になる
+    const reason = botId ? routineHostUnavailable(host, hostId) : '';
     fold.setValue(mine.length ? t('channels:bot.fold.count', { n: mine.length }) : t('channels:bot.fold.none'));
     const rows = mine.map((r) => {
       const row = el('button', `bp-rt${r.paused ? ' paused' : ''}`);

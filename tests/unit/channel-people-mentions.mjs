@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { parseMentions, personMention, mentionedPerson, isBotMention, isPersonMention, stripLeadingMentions } from '../../core/channels/mentions.mjs';
 import { groupTargets, expandGroups, HERE_PEOPLE_MS } from '../../core/channels/group-mentions.mjs';
 import { personNotify, normalizePeople } from '../../core/channels/types.mjs';
@@ -73,7 +74,7 @@ export default async function (t) {
     // ---- サービス: 人ごとの未読・@
     let clock = 10_000;
     const personReads = [];
-    const svc = createChannelService({ dir: path.join(tmp, 'svc', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS, listPeople: async () => DIRECTORY, hooks: { personRead: (r) => personReads.push(r) } });
+    const svc = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'svc', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS, listPeople: async () => DIRECTORY, hooks: { personRead: (r) => personReads.push(r) } });
     closers.push(() => svc.close());
     await svc.start();
     const ch = await svc.create({ name: 'team' }, H());
@@ -109,7 +110,7 @@ export default async function (t) {
     // ---- 人の @ は、同意した PC でだけ解く（server の listPeople は sharedHostOn のときだけ名簿を返し、同意の無い PC では空）。
     // 同意の前・外した後は、チャンネルに人が残っていても解かない
     let consented = false;
-    const gated = createChannelService({ dir: path.join(tmp, 'gated', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS,
+    const gated = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'gated', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS,
       listPeople: async () => (consented ? DIRECTORY : []) });
     closers.push(() => gated.close());
     await gated.start();
@@ -125,7 +126,8 @@ export default async function (t) {
       && !(afterWithdraw.mentions ?? []).includes(personMention(MEMBER)), JSON.stringify([beforeConsent.mentions, afterConsent.mentions, afterWithdraw.mentions]));
 
     // ---- 回帰: オーナー 1 人のチャンネル（people が無い・人を渡さない）の数え方は今までと同じ
-    const solo2 = createChannelService({ dir: path.join(tmp, 'solo', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS });
+    const soloPlaces = memoryPlaces();
+    const solo2 = createChannelService({ places: soloPlaces, dir: path.join(tmp, 'solo', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS });
     closers.push(() => solo2.close());
     await solo2.start();
     const sc = await solo2.create({ name: 'solo' }, H());
@@ -137,7 +139,7 @@ export default async function (t) {
     const soloAsOwner = (await solo2.list({ uid: OWNER })).find((c) => c.id === sc.id);
     t.ok('回帰（オーナー 1 人）: 未読は人以外の投稿 2 件・@あなた 1 件。uid にオーナーを渡しても同じ', soloRow.unread === 2 && soloRow.mentions === 1 && soloAsOwner.unread === 2 && soloAsOwner.mentions === 1, JSON.stringify([soloRow, soloAsOwner]));
     const evs = [];
-    const solo3 = createChannelService({ dir: path.join(tmp, 'solo', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS, emit: (e) => evs.push(e) });
+    const solo3 = createChannelService({ places: soloPlaces, dir: path.join(tmp, 'solo', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER, listBots: async () => BOTS, emit: (e) => evs.push(e) });
     closers.push(() => solo3.close());
     await solo3.markRead({ channelId: sc.id, at: mine.at });
     t.ok('回帰（オーナー 1 人）: オーナーの既読は今までどおり channelRead を出して 0 件にする', evs.some((e) => e.type === 'channelRead' && e.channelId === sc.id) && (await solo3.list()).find((c) => c.id === sc.id).unread === 0);

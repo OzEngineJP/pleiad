@@ -11,10 +11,14 @@ import { formatBytes } from '../folder-upload.mjs';
 import { createPasteImages } from '../paste-images.mjs';
 import { createAttachmentOperations } from '../attachment-operations.mjs';
 import { attachFolderHints } from '../composer-layout.mjs';
+import { attachmentLine } from '../timeline.mjs';
 import { attachedKey, composeBody } from '../channels/ch-attach-model.mjs';
 
 /** 添付の + （入力欄の行の先頭） */
 export const PLUS = 'M12 5v14M5 12h14';
+
+// 下書きのコピーには引き継ぎ、保存する JSON には含めない。
+const deviceFile = Symbol('deviceFile');
 
 /** 添付の画像を大きく見る URL（/local-file。認証はクッキー）。パスが無ければ縮小の data URI */
 export const attachedImageSrc = (a) => (a.path ? `/local-file?path=${encodeURIComponent(a.path)}` : a.dataUri);
@@ -55,6 +59,7 @@ export async function thumbnailOf(file) {
 export function createComposerAttachments({ host, owner, bucket = null, store = null, accepts = () => true, say, notify = say, onChange = () => {},
   changeOnAtoms = true, onRender = () => {}, adopt, controls = false, thumbnails = false,
   locale = () => lang, sendFile = sendAttachment }) {
+  const upload = options => sendFile({ cmd: host.cmd, online: host.whenOnline, ...options });
   let own = [];
   const items = store ?? { get: () => own, set: (v) => { own = v; } };
   const uploads = new Map();
@@ -214,7 +219,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     try {
       const isImage = /^image\//.test(file.type);
       const [r, thumb] = await Promise.all([
-        sendFile({ operations: host.operations, cmd: host.cmd, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
+        upload({ operations: host.operations, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled,
           onProgress: (sent) => { u.sent = sent; paint(u); } }),
         thumbnails && isImage ? thumbnailOf(file).catch(() => null) : null,
       ]);
@@ -240,6 +245,10 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
    * 持ち主は届いた時点で読む（新しい会話を作っている間に始めたものは、できた会話の id に付け替わっている: adoptOwner）
    */
   async function settleUpload(u, item) {
+    if (bucket && u.hostId) {
+      item.uploadHost = u.hostId;
+      if (u.file) item[deviceFile] = u.file;
+    }
     if (u.owner === (owner() ?? null)) {
       uploads.delete(u.id);
       attached().push(item);
@@ -362,6 +371,24 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       return attached().map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map((x) => x.a);
     },
     /** 送るもの（本文と、channels.post の attachments） */
+    async forHost(body, target, cancelled) {
+      const paths = new Map();
+      const attachments = [];
+      for (const a of body.attachments) {
+        const item = byPath(a.path);
+        if (!item?.uploadHost || item.uploadHost === target) { attachments.push(a); continue; }
+        const file = item[deviceFile];
+        if (!file) throw new Error(t('channels:feed.composer.reattach', { name: a.name }));
+        if (cancelled()) return null;
+        const result = await upload({ file, sessionId: bucket(), hostId: target, cancelled });
+        if (!result) return null;
+        paths.set(attachmentLine(locale(), a.path), attachmentLine(locale(), result.path));
+        attachments.push({ ...a, path: result.path });
+      }
+      if (!paths.size) return body;
+      const text = body.text.split('\n').map(line => paths.get(line) ?? line).join('\n');
+      return { ...body, text, attachments };
+    },
     compose: (value) => composeBody(value, attached(), editor.attachmentKeys(), locale()),
     /** 持ち主の付け替え（新しい会話の欄で始めた添付 → できた会話・切り離した "" の欄） */
     adoptOwner(from, to) { for (const u of uploads.values()) if (u.owner === from) u.owner = to; },

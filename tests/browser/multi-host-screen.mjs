@@ -9,7 +9,7 @@ import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { callParent, delegateChild, waitChildDone } from '../lib/child-modal-rig.mjs';
 import { chromium } from 'playwright-core';
 import { startDesktopHosts } from '../lib/desktop-hosts.mjs';
@@ -78,10 +78,14 @@ async function seedLocal(local) {
   await invoke('channels.post', { channelId: channel.id, text: 'local channel root' });
 }
 
-// ほかのホストは、保存先のある本物の中継につなぐ（最初の画面は保存先を使わず、最後の画面だけが使う）
+// 手元とほかのホストは、同じ本物の中継を保存先にする（個人の一覧に出るのは、今の保存先の行だけ）
 const desktopDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-desktop-hosts-'));
 const desktop = await startDesktopHosts(desktopDir);
-const fixture = await startMultiHostScreenFixture({ remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join,
+// 2 台は 1 つの PC の上で動くので、ほかのホストのホームだけを別にする（画面のホームと取り違えると、返信欄のフォルダー名で分かる）
+const remoteHome = path.join(desktopDir, 'remote-home-dir');
+await mkdir(remoteHome, { recursive: true });
+const fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep },
+  remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join, env: { HOME: remoteHome, USERPROFILE: remoteHome },
   conversations: [{ id: 'remote-kept', title: 'remote kept', text: 'remote kept body' }] }] });
 let browser;
 const failures = [];
@@ -94,6 +98,16 @@ try {
   // 手元に届いてはいけない id（ほかのホストの会話・チャンネル・worktree・同じ id の会話）
   const needles = [remoteSeed.sessionId, remoteSeed.wtSession, remoteSeed.threadSession, remoteSeed.worktree.id,
     remoteSeed.channel.id, remoteSeed.root.id, fixture.sharedId];
+  // チャンネルは保存先の物なので、そのページ（流れ・下書き・在席）は手元に聞く。スレッドと会話の分は、ここに入れない
+  const channelPage = ({ command, args }) => {
+    const id = remoteSeed.channel.id;
+    if (command === 'presence') return args.slot === 'channel' && args.sessionId === `channel:${id}::`;
+    if (command !== 'invoke') return false;
+    const { op, args: input } = args;
+    if (op === 'channels.get') return input.channelId === id;
+    if (op === 'channels.read') return input.channelId === id && input.channelFeed === true && !input.threadId && !input.around;
+    return (op === 'drafts.load' || op === 'drafts.save') && input.key === `ch:${id}`;
+  };
 
   /**
    * 1 つの場面。終わった後に、場面の間に手元へ漏れた呼び出しが無いかも確かめる。
@@ -103,7 +117,7 @@ try {
     const mark = fixture.proxy.mark();
     try {
       await fn();
-      const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES });
+      const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES }).filter(call => !channelPage(call));
       assert.deepEqual(touches, [], `手元のサーバーへ届いた: ${JSON.stringify(touches).slice(0, 600)}`);
       if (xfail) failures.push(`${label}: 既知の失敗（${xfail}）の印が残ったまま通った。直ったので印を外す`);
       else results.push(`PASS  ${label}`);
@@ -122,6 +136,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  // 保存先の読み口はデスクトップの本物。ホストへの口は、後から足す試験の代理が受け持つ（手元への漏れを数える）
+  await desktop.attach(page);
   await page.addInitScript(multiHostInitScript(fixture));
   await page.goto(fixture.url);
   await page.locator('html[data-agent-gate="off"]').waitFor(WAIT);
@@ -149,13 +165,16 @@ try {
     }
   };
   const thread = page.locator('#thread');
-  const remoteRow = (sessionId) => page.locator(`[data-remote-session="${sessionId}"][data-host="${hostId}"]`);
+  const remoteSelector = (sessionId) => `[data-remote-session="${sessionId}"][data-host="${hostId}"]`;
+  const remoteRow = (sessionId) => page.locator(remoteSelector(sessionId));
   // ほかのホストの行は、手元のサーバーの running が運ぶホストの一覧（fixture が足す hostId）から出る
   await remoteRow(remoteSeed.sessionId).waitFor(WAIT);
 
   await scenario('行の 2 行目は「ホスト名 / フォルダー名」と右端の日時で、幅が足りなければ長い方の名前だけを縮める', async () => {
-    // 名前の長さを差し替えて測る。縮んだ幅と、日時の右端・はみ出しを返す
-    const measure = (row, host, folder) => row.evaluate((node, [host, folder]) => {
+    // 名前の長さを差し替えて測る。縮んだ幅と、日時の右端・はみ出しを返す。
+    // 一覧は行を作り直すので、行を探すのと測るのを 1 回で済ませる（分けると、間に外れた古い行を測る）
+    const measure = (row, host, folder) => page.evaluate(([row, host, folder]) => {
+      const node = document.querySelector(row);
       const part = name => node.querySelector(`.row-place > .row-${name}`);
       part('host').textContent = host;
       part('cwd').textContent = folder;
@@ -165,9 +184,10 @@ try {
       return { hostCut: cut(part('host')), folderCut: cut(part('cwd')), whenCut: cut(when),
         hostWidth: part('host').getBoundingClientRect().width, folderWidth: part('cwd').getBoundingClientRect().width,
         gap: Math.abs(meta.getBoundingClientRect().right - when.getBoundingClientRect().right), over: cut(meta) };
-    }, [host, folder]);
+    }, [row, host, folder]);
     const LONG = 'a-very-long-name-that-never-fits-in-the-sidebar-row-of-any-width';
     const check = async (row, label) => {
+      await page.locator(row).first().waitFor(WAIT);
       for (const [host, folder, hostCut, folderCut] of [['PC', 'work', false, false], ['PC', LONG, false, true], [LONG, 'work', true, false], [LONG, LONG, true, true]]) {
         const got = await measure(row, host, folder);
         assert.deepEqual([got.hostCut, got.folderCut, got.whenCut, got.over], [hostCut, folderCut, false, false], `${label}: ${JSON.stringify(got)}`);
@@ -175,29 +195,32 @@ try {
         if (hostCut && folderCut) assert.ok(Math.abs(got.hostWidth - got.folderWidth) <= 1, `${label}: 半分ずつでない ${JSON.stringify(got)}`);
       }
     };
-    const own = page.locator(`#groups .row[data-session="${fixture.sharedId}"]`);
-    await check(own, '見ているホストの行');
-    await check(remoteRow(remoteSeed.sessionId), 'ほかのホストの行');
+    await check(`#groups .row[data-session="${fixture.sharedId}"]`, '見ているホストの行');
+    await check(remoteSelector(remoteSeed.sessionId), 'ほかのホストの行');
     await page.locator('#q').fill('shared');
-    const found = page.locator('#groups .row.res').filter({ has: page.locator('.row-host') });
-    // 幅を測ると名前を差し替えるので、その前に、両方のホストの行に出た名前を確かめる
-    for (const [title, name, host] of [['local shared id', os.hostname(), fixture.local], ['remote-1 shared id', fixture.remote.name, fixture.remote]]) {
-      const place = found.filter({ hasText: title }).locator('.row-place');
-      await place.waitFor(WAIT);
-      assert.equal(await place.textContent(), `${name} / ${path.basename(host.cwd)}`, `${title} の検索結果の場所`);
+    try {
+      const result = '#groups .row.res:has(.row-host)', found = page.locator(result);
+      // 幅を測ると名前を差し替えるので、その前に、両方のホストの行に出た名前を確かめる
+      for (const [title, name, host] of [['local shared id', os.hostname(), fixture.local], ['remote-1 shared id', fixture.remote.name, fixture.remote]]) {
+        const place = found.filter({ hasText: title }).locator('.row-place');
+        await place.waitFor(WAIT);
+        assert.equal(await place.textContent(), `${name} / ${path.basename(host.cwd)}`, `${title} の検索結果の場所`);
+      }
+      await check(result, '検索の結果');
+      await page.setViewportSize({ width: 390, height: 860 });
+      if (!await found.first().isVisible()) await page.locator('#openSidebar').click(WAIT);
+      await check(result, 'スマホの幅の検索の結果');
+    } finally {
+      // 検索の結果が残ると、後の場面が全部「行が無い」で落ちて、元の失敗が分からなくなる
+      await page.setViewportSize({ width: 1360, height: 860 });
+      await page.locator('#q').fill('');
     }
-    await check(found.first(), '検索の結果');
-    await page.setViewportSize({ width: 390, height: 860 });
-    if (!await found.first().isVisible()) await page.locator('#openSidebar').click(WAIT);
-    await check(found.first(), 'スマホの幅の検索の結果');
-    await page.setViewportSize({ width: 1360, height: 860 });
-    await page.locator('#q').fill('');
     await remoteRow(remoteSeed.sessionId).waitFor(WAIT);
   });
 
   // ---------------------------------------------------------------- Channels
-  // 脇の行の鍵は `c:<hostId>\0<channelId>`（区切りは NUL。CSS の属性値には書けないので前後で合わせる）
-  const channelRow = page.locator(`[data-key^="c:${hostId}"][data-key$="${remoteSeed.channel.id}"]`);
+  // チャンネルはホストに属さないので、脇の行の鍵は `c:<channelId>`
+  const channelRow = page.locator(`[data-key="c:${remoteSeed.channel.id}"]`);
   await page.locator('#faceChannels').click();
   await page.locator('#channelsBody:not([inert])').waitFor(WAIT);
 
@@ -224,6 +247,17 @@ try {
       .some(text => text.trim() === 'remote thread todo'), 'remote thread todo in the thread ToDo');
   });
   await page.keyboard.press('Escape');
+
+  await scenario('ほかのホストのスレッドの返信欄の場所は、そのホストの名前とそのホストのフォルダー', async () => {
+    // 実際に動く場所はホストが自分のホームで決める。ほかのホストの会話の行は手元の一覧に無いので、返信欄の場所は画面が同じ決め方で推す
+    const rows = await fixture.remote.client.cmd('listSessions', { limit: 100 });
+    assert.equal(path.resolve(rows.find(row => row.id === remoteSeed.threadSession)?.cwd ?? ''), path.resolve(remoteHome));
+    const want = `${fixture.remote.name} / ${path.basename(remoteHome)}`;
+    const chip = page.locator('#chThread #thCwdChip');
+    let got = '';
+    await until(async () => (got = (await chip.isVisible()) ? (await chip.textContent()).trim() : '') === want, '返信欄の場所')
+      .catch(() => assert.equal(got, want, '返信欄の場所'));
+  });
 
   // ---------------------------------------------------------------- Chats
   // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
@@ -301,9 +335,20 @@ try {
     const heading = page.locator('#groups .grp', { has: page.locator('.grp-name', { hasText: '確認中' }) });
     await heading.locator(`[data-remote-session="${remoteSeed.wtSession}"]`).waitFor(WAIT);
     await until(async () => (await onHost()).status === '確認中', '状態がそのホストに届く');
-    await row.dragTo(page.locator('#groups .grp', { has: page.locator('.grp-name.none') }).locator('.grp-head'));
+    // 人が運ぶ時と同じに、落とし先が受ける印（.over）を見てから離す。dragTo は「上に来た」を 1 回しか送らないので、その時に一覧が描き直されると落とせない
+    const none = page.locator('#groups .grp', { has: page.locator('.grp-name.none') });
+    await row.hover(WAIT);
+    await page.mouse.down();
+    await until(async () => {
+      const box = await none.locator('.grp-head').boundingBox();
+      if (!box) return false;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      return none.and(page.locator('.over')).count();
+    }, '落とし先が行を受ける');
+    await page.mouse.up();
     await until(async () => !(await onHost()).status, 'ドラッグで外した状態がそのホストに届く');
-    await page.locator('#sideUndo').getByRole('button', { name: '元に戻す' }).click(WAIT);
+    // 1 つ前の「状態を変えた」の知らせにも同じボタンがある。外した知らせに替わってから押す
+    await page.locator('#sideUndo', { hasText: '状態なし' }).getByRole('button', { name: '元に戻す' }).click(WAIT);
     await until(async () => (await onHost()).status === '確認中', '元に戻した状態がそのホストに届く');
     await heading.locator(`[data-remote-session="${remoteSeed.wtSession}"]`).waitFor(WAIT);
   });

@@ -12,6 +12,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { connectHolder } from '../../core/holder/client.mjs';
 import { defaultHolderRoot } from '../../core/process.mjs';
 import { hash } from '../../core/context-runtime.mjs';
+import { openPlaces } from '../../core/place/index.mjs';
 import { ROOT, startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
@@ -608,11 +609,13 @@ export default async function (t) {
     client.close();
     await server.stop();
     // 旧版の PC に残る会話と、先頭の候補が Pleiad Agent の bot。
-    const botsFile = path.join(desktopDir, 'bots.json');
-    const saved = JSON.parse(await fs.readFile(botsFile, 'utf8'));
-    const oldBot = saved.bots.find(b => b.id === bot.id);
-    oldBot.routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] } };
-    await fs.writeFile(botsFile, JSON.stringify(saved));
+    const places = await openPlaces({ dataDir: desktopDir, onError: (code) => { throw new Error(code); } });
+    await places.of(null).write((mirror) => {
+      const { data } = mirror.get('bot', bot.id);
+      const routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] }, efforts: {} };
+      return [mirror.change('bot', bot.id, { ...data, run: { ...data.run, routing } })];
+    });
+    await places.close();
     server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, ...clockEnv, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
     client = await open(server);
     const fallbackPost = await hostOp('channels.post', { channelId: channel.id, text: '@Owl PC fallback' });

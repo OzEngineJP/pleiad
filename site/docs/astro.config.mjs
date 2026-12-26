@@ -30,6 +30,11 @@ export default defineConfig({
           items: [{ autogenerate: { directory: "agents" } }],
         },
         {
+          label: "データの保存先",
+          translations: { en: "Data location" },
+          items: [{ label: "データの保存先", translations: { en: "Data location" }, slug: "data-location" }],
+        },
+        {
           label: "記憶",
           translations: { en: "Memory" },
           items: [{ label: "記憶", translations: { en: "Memory" }, slug: "memory" }],

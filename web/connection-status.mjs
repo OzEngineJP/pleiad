@@ -47,6 +47,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   // 組織のワークスペースで、選んだホストでは送れない理由 { id, params, action, run }（web/workspace-host-notice.mjs が決める）。
   // 線の状態とは別: 開き直しの時計を止めず、ready でも消さない。ほかの案内が出ている間はそちらを先に出す
   let placeNotice = null;
+  let sendNotice = null;
   let result = null;       // 案内の中の確認の結果 { kind: checking | stale | unreachable, at }
   let manual = false;       // 「再確認」から戻ろうとしている
   let done = null;          // 「再確認」から戻った時刻（しばらく出して消す）
@@ -78,6 +79,10 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     return result.kind === 'stale' ? t('app.authStale.stillStale', at) : t('app.authStale.unreachable', at);
   }
   function render() {
+    if (sendNotice) {
+      const { id, title, text, actionLabel, action, secondary } = sendNotice;
+      return present({ kind: 'host', id, title, text, actionLabel, action, secondaryLabel: secondary?.label, sendBlocked: true });
+    }
     if (hostNotice) return present(hostView());
     if (held) {
       const kind = held === 'paused' ? 'paused' : 'stop';
@@ -279,9 +284,17 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
       }
       if (changed) onChange();
     },
+    setSendNotice(next) {
+      const previous = sendNotice;
+      sendNotice = next;
+      if (previous?.id === next?.id && previous?.title === next?.title) return;
+      render();
+      onChange();
+    },
+    get sendBlocked() { return Boolean(sendNotice); },
     /** 案内のボタン・確認のダイアログが押された（action は setHostNotice で渡したもの） */
     hostAction(action) {
-      const owner = hostNotice ?? placeNotice;
+      const owner = (action === 'secondary' ? sendNotice?.secondary : sendNotice) ?? hostNotice ?? placeNotice;
       try { Promise.resolve(owner?.run?.(action)).catch(() => {}); } catch {}
     },
     recheck,
@@ -291,7 +304,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
      * 送れば起動する案内（hostNotice.sendable）だけは押せる。wake: false の道（シェル）は起こさないので、その案内でも押せない
      * @param {{ wake?: boolean }} [o]
      */
-    blocksSend: ({ wake = true } = {}) => phase === 'stale' || held != null || (hostNotice != null && !(wake && hostNotice.sendable)),
+    blocksSend: ({ wake = true } = {}) => Boolean(sendNotice) || phase === 'stale' || held != null || (hostNotice != null && !(wake && hostNotice.sendable)),
     /** 組織のワークスペースの案内が出ているか（送るを押したら案内のボタンへ焦点を移す。web/workspace-host-notice.mjs） */
     get placeBlocked() { return placeNotice != null; },
     get phase() { return phase; },

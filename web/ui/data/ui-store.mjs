@@ -3,7 +3,7 @@ export { createSaveOperation } from './save-operation.mjs';
 export { createSessionSettings, nextSettingsFields } from './session-settings.mjs';
 
 /** @typedef {{ id: number, sessionId: string | null, startedAt: number }} HistoryWait */
-/** @typedef {{ id: string | null, title: string, titleStatus: 'saving' | 'unknown' | null, busy: boolean, suggest: boolean, unsent: boolean }} ConversationHeader */
+/** @typedef {{ id: string | null, title: string, titleStatus: 'saving' | 'unknown' | null, busy: boolean, suggest: boolean, unsent: boolean, locked?: boolean }} ConversationHeader */
 /** @typedef {{ hidden: boolean, label: string, title: string, expanded: boolean, count: number, mark: string, shortcut: string }} BrowserEntry */
 /** @typedef {{ hidden: boolean, expanded: boolean, label: string, unread: boolean, mark: boolean }} TodoEntry mark: 人の返事を待っている項目があり、会話が走っていない（◆） */
 /** @typedef {{ visible: boolean, text: string, failed: boolean, canResume: boolean, busy: boolean }} ResumeStrip */

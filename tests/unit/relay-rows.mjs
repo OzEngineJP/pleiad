@@ -218,6 +218,7 @@ export default async function (t) {
     let refused = false;
     try { createRelay({ enrollSecret: SECRET, rows, authz: {} }); } catch { refused = true; }
     rows.store.close();
+    rows.items.close();
     t.ok('認可の差し込みとは一緒に使えない', refused);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -96,7 +96,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
             // 1 台 1 行。via はタップで開く経路（PlusHostList.combine）、both は両方の経路でペアリング済みの印。
-            let rows = PlusHostList.combine(try device.store.hosts(), fetched.hosts, usePlus && fetched.error != "no-relay",
+            let rows = PlusHostList.combine(try device.store.hosts(), fetched.hosts, (usePlus && fetched.error != "no-relay") || fetched.error == "signed-out",
                                           device.connectedVia(), ledgerRead)
             var arr = [Any]()
             for row in rows {

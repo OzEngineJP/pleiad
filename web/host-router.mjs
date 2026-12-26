@@ -5,7 +5,7 @@ import { stoppedMessageKey, stoppedTreatment } from './stopped-treatment.mjs';
 import { failureOf, HOST_READY } from './host-connection.mjs';
 import { t } from './i18n.mjs';
 import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
-import { hostIdOf, noHost } from './host-ref.mjs';
+import { hostIdOf, isHostId, noHost } from './host-ref.mjs';
 
 function makeResponse(reply) {
   // 生の Response（デスクトップの端末内プロキシへの直接取得）はそのまま返す。stream を捨てて作り直さない
@@ -201,8 +201,8 @@ export function createHostRouter({
 
   // localHostId は関数でも文字列でも受ける（host-connection.mjs と同じ形）
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
-  /** 今開いているホスト。何も開いていなければ自分のホスト。どちらも分からなければ null */
-  const currentNow = () => openHostId ?? (localIdNow() || null);
+  /** 今開いているホスト。何も開いていなければ自分のホスト。どちらも分からなければ null（クラウド未起動の仮の ID もホストではない） */
+  const currentNow = () => openHostId ?? (isHostId(localIdNow()) ? localIdNow() : null);
   const isOwn = (hostId) => hostId !== null && hostId === localIdNow();
 
   function noteSessionHost(sessionId, hostId) {

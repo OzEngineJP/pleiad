@@ -6,13 +6,14 @@ export const app = {};
 export {
   noop as wireComposer, noop as wireRuntime, noop as subscribeRuntimeHost, noop as wireHosts,
   noop as handleOtherHostSessionEvent,
-  noop as wireFrame, noop as enterPlus, noop as wirePlusSettingsContract, noop as wireConversation,
+  noop as wireFrame, noop as openPlusFrame, noop as socketUrl, noop as wireConversation,
   noop as wireHistory, noop as wireSession, noop as wireWork, noop as wirePanels, noop as wireLists,
   noop as wireSettings, noop as setupHostBar, noop as setupLongPress, noop as createMobileNotifyBand,
   noop as watchShellBack, noop as restoreConversationAtStartup, noop as notify, noop as browserEmbedded,
-  noop as createHostSocket, noop as createPlusHostLink, noop as plusSettingsNavigation, noop as t,
+  noop as createHostSocket, noop as createPlusHostLink, noop as t,
   noop as savedEvent, noop as escText, noop as html,
 };
+export const startForPerson = start => start({ changed: () => false });
 export const wireWorkspaceConnection = () => ({ query: '', disconnected: noop, receive: () => false, resume: () => true });
 export const createClientTransport = () => ({ transport: { attach: noop } });
 export const createUserActivityReporter = () => ({ start: noop });

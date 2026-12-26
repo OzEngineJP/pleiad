@@ -124,6 +124,25 @@ test('Esc while renaming leaves the title as it was', async () => {
   expect(request).not.toHaveBeenCalledWith('updatePage', expect.anything());
 });
 
+test.each(['personal', 'organization'])('trash locations in %s', async group => {
+  const state = { current: 'w', items: [{ id: 'w', group, name: '制作チーム' }] };
+  const rows = [page('x', 'メモ'), page('y', '会議', 'a'), page('z', '資料')];
+  const store = createPagesStore({
+    workspaces: { subscribe: () => () => {}, getState: () => state },
+    request: async (op: string) => op === 'listPages' ? [page('a', '企画')] : rows.map(row => ({
+      ...row, deletionId: row.id, pageIds: row.id === 'z' ? ['z', 'child'] : [row.id],
+    })),
+  } as unknown as WorkspaceClient);
+  await store.loadTree();
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
+  const dialog = await screen.findByRole('dialog');
+  await within(dialog).findByText('メモ');
+  const places = [...dialog.querySelectorAll('.wp-trash-item')].map(row => row.querySelector('small')?.textContent);
+  const root = group === 'personal' ? undefined : 'workspacePages.pages.workspace';
+  expect(places).toEqual([root, '企画', (root ? root + ' · ' : '') + 'workspacePages.trash.withChildren:{"count":1}']);
+});
+
 test('the trash list reads the deleted pages and restores one from its row', async () => {
   const { store, request } = host();
   render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
@@ -185,8 +204,9 @@ test.each([
   expect(screen.getByText('古いメモ')).toBeTruthy();
 });
 
-test('when the organization trash cannot be read, the PC list stays and only that place gets one line', async () => {
-  const { store, request } = host();
+test('trash reads only the current location', async () => {
+  const { request } = host();
+  const store = createPagesStore({ request, places: true } as unknown as WorkspaceClient, async () => ({ current: { kind: 'this-pc' } }));
   request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'capabilities') return {};
     if (operation === 'listPages') return [page('a', '企画')];
@@ -198,12 +218,9 @@ test('when the organization trash cannot be read, the PC list stays and only tha
   });
   render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
   await act(async () => { await store.loadTree(); });
-  act(() => store.setState({ placeStates: { pc: true, plus: 'ready' } }));
   fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
   expect(await screen.findByText('古いメモ')).toBeTruthy();
-  const lines = await screen.findAllByRole('status');
-  expect(lines.some(line => line.textContent?.startsWith('workspacePages.trash.placeLoadFailed'))).toBe(true);
-  expect(screen.queryByText('workspacePages.trash.loadFailed')).toBeNull();
+  expect(request.mock.calls.filter(([op]) => op === 'listTrash').map(([, input]) => (input as { place?: string }).place)).toEqual(['pc']);
 });
 
 test('choosing a hit inside the body goes to that paragraph and leaves the title alone; a title hit focuses the title', async () => {
@@ -319,22 +336,22 @@ test('a hit that the place search already returns is not listed twice when its n
   expect(options[0].querySelector('.wp-search-hit-title strong')?.textContent).toBe('議事録');
 });
 
-test('with both places ready the window asks each place and lists a page once when only its own place answers it', async () => {
-  const { store, request } = host();
+test('search reads only the current location', async () => {
+  const { request } = host();
+  const store = createPagesStore({ request, places: true } as unknown as WorkspaceClient, async () => ({ current: { kind: 'plus' } }));
   await store.loadTree();
-  act(() => store.setState({ placeStates: { pc: true, plus: 'ready' } }));
   request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => operation === 'search'
     ? (input.place === 'plus' ? [{ pageId: 'b', blockId: 'blk-1', title: '議事録', text: '段落の文', source: 'body' }] : []) : []);
   render(<SearchPalette store={store} open={() => {}} onClose={() => {}} />);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '段落' } });
   await screen.findByRole('option');
   expect(screen.getAllByRole('option')).toHaveLength(1);
-  expect(request.mock.calls.filter(call => call[0] === 'search').map(call => (call[1] as { place?: string }).place).sort()).toEqual(['pc', 'plus']);
+  expect(request.mock.calls.filter(call => call[0] === 'search').map(call => (call[1] as { place?: string }).place).sort()).toEqual(['plus']);
 });
 
 test('a page link is the Plus app address with the workspace for a Plus page, and this window address for a page on this PC', () => {
   const here = { origin: 'http://127.0.0.1:4000', pathname: '/' };
-  expect(pageLink({ id: 'p1', place: 'pc' }, 'ws-1', here)).toBe('http://127.0.0.1:4000/#pleiad/pages/p1');
-  expect(pageLink({ id: 'p1', place: 'plus' }, 'ws-1', here)).toMatch(/\?workspace=ws-1#pleiad\/pages\/p1$/);
-  expect(pageLink({ id: 'p1', place: 'pc' }, 'ws-1', here)).not.toMatch(/token|reason/);
+  expect(pageLink('p1', undefined, here)).toBe('http://127.0.0.1:4000/#pleiad/pages/p1');
+  expect(pageLink('p1', 'ws-1', here)).toMatch(/\?workspace=ws-1#pleiad\/pages\/p1$/);
+  expect(pageLink('p1', undefined, here)).not.toMatch(/token|reason/);
 });

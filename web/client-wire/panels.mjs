@@ -1,3 +1,4 @@
+import { personStorage } from '../person-storage.mjs';
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { desktopBridge } from '../shell-bridge.mjs';
@@ -87,7 +88,7 @@ export function wirePanels() {
     current: app.modalWatchId, visible: app.watchingNow, shown: app.displayed.shownUpTo });
   ({ modalRightPane: app.modalRightPane } = app.conversationPanels.bindBrowserEntries());
   app.nativeAddress = null;
-  app.lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
+  app.lastChannelAddress = toShowDetail(readLegacyBotView(personStorage()));
   ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, reloadView: app.reloadView, forgetChannelViews: app.forgetChannelViews, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
     frame: app.frame, state: app.state, plusBrowser: app.plusBrowser,
     get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
@@ -105,7 +106,8 @@ export function wirePanels() {
     },
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createBotPage, createChannelPosts, createComposerNotices,
-    createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createDeleteConfirmation, createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createThreadComposer: options => createThreadComposer({ ...options, connection: { store: app.uiStore, act: app.connStatus.hostAction } }),
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoPage, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport: app.transport, $: app.$, sessionStore: app.sessionStore, initialNativeRoute: app.initialNativeRoute, nativeNavigation: app.nativeNavigation,
@@ -120,8 +122,9 @@ export function wirePanels() {
     commandMsg: app.commandMsg, showMenu: app.showMenu, get closeMenu() { return app.closeMenu; }, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,
     // ほかのホストの Channels・bot の一覧と操作（U-4-3）
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
-    get hostActivity() { return app.hostActivity; },
+    get hostActivity() { return app.hostActivity; }, get hostAgents() { return app.hostAgents; },
     readOffline: (hostId, reads) => app.otherRows.readOffline(hostId, reads),
+    otherRows: () => app.otherRows,
     conversationHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),   // Chats で開いている会話のホスト
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
     desktop: () => Boolean(desktopBridge(globalThis)),

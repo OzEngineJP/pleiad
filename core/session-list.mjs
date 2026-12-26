@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isAutomatedOrigin } from './external-origin.mjs';
+import { chatOrigin, OUTSIDE } from './place/ledger.mjs';
 import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const NORMAL_LIMIT = 100;
@@ -47,7 +48,7 @@ export async function searchWithExternal({ view, ready = async () => {}, search 
 
 // Rebuildable view of the two saved conversation sources. An entry is replaced, never
 // mutated after publication, so the WebSocket can reuse its presentation and fingerprint.
-export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange,
+export function createSessionList({ ownsChats = () => true, backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange,
   deepenGapMs = EXTERNAL_DEEPEN_GAP_MS, deepenRetryMs = EXTERNAL_DEEPEN_RETRY_MS, pause = defaultPause, now = Date.now }) {
   const side = new Map();
   const managed = new Map();
@@ -73,6 +74,13 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
   /** 会話のワークスペース（info.workspaceId。個人・Pleiad が持たない会話は null）。conversationWorkspaceAccess と同じ決まり */
   function workspaceOf(id) {
     return storedWorkspace((managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId);
+  }
+
+  // ネイティブ id を名指されても、元の会話と同じ判定
+  const recordOf = id => managed.get(id) ?? managed.get(owners.get(id));
+  const originOf = id => chatOrigin(recordOf(id), side.get(owners.get(id) ?? id)?.hold);
+  function canSee(id, owns = ownsChats) {
+    return Boolean(storedWorkspace(recordOf(id)?.info?.workspaceId)) || owns(originOf(id));
   }
 
   /** 読み込んだ記録の行に刻まれた作成元（外で作った・自動で走った会話だけが持つ。Pleiad の会話は持たない） */
@@ -107,7 +115,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       for (const id of group.ids) {
         const entry = entries.get(id);
         entry.row = exists ? entry.composed : { ...entry.composed, place: null };
-        if (announce && !entry.hidden) changes.push({ id, place: entry.row.place });
+        if (announce && !entry.hidden && canSee(id)) changes.push({ id, place: entry.row.place });
       }
       if (changes.length) onPlaceChange(changes);
     }).finally(() => { group.pending = null; });
@@ -314,7 +322,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return source.loadingAll;
   }
 
-  const externalSources = ({ workspaceId, backends } = {}) => workspaceId != null ? [] : [...native.values()]
+  // 外で作った会話は個人の一覧だけの物。出さない人には、読み足しも「続きがある」の知らせもしない
+  const externalSources = ({ workspaceId, backends } = {}) => workspaceId != null || !ownsChats(OUTSIDE) ? [] : [...native.values()]
     .filter(({ backend }) => backend.listsExternal && (!backends?.length || backends.includes(backend.id)));
 
   /** 源ごとの、一覧に出せる「外で作った会話」の数（Pleiad が持った会話・内部の会話は数えない。automated: 自動で走った会話も数える） */
@@ -322,7 +331,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     const counts = new Map();
     for (const entry of ordered) {
       const origin = entry.row.origin;
-      if (!origin || entry.hidden || listedIndependentlyOfNativeHistory(entry.id)) continue;
+      if (!canSee(entry.id) || !origin || entry.hidden || listedIndependentlyOfNativeHistory(entry.id)) continue;
       if (isAutomatedOrigin(origin) && !automated) continue;
       if (workspaceId !== undefined && workspaceOf(entry.id) !== workspaceId) continue;
       counts.set(entry.row.backend, (counts.get(entry.row.backend) ?? 0) + 1);
@@ -375,7 +384,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       const sources = [...native.values()].filter(({ backend }) => backend.capabilities?.tag && backend.setTag);
       const lists = await Promise.all(sources.map(async ({ backend }) => {
         const rows = await backend.listNativeSessions(Number.MAX_SAFE_INTEGER).catch(() => []);
-        return rows.filter(row => row?.sessionId && !managed.has(row.sessionId) && visible(row.sessionId, backend)
+        return rows.filter(row => row?.sessionId && canSee(row.sessionId) && !managed.has(row.sessionId) && visible(row.sessionId, backend)
           && !isInternal(side.get(row.sessionId)) && !isInternal(side.get(owners.get(row.sessionId))))
           .map(row => compose(backend, row, side.get(row.sessionId), row.sessionId));
       }));
@@ -386,22 +395,23 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     statusRows(backend) {
       const rows = [];
       for (const row of native.get(backend.id)?.rows.values() ?? []) {
-        if (!managed.has(row.sessionId) && visible(row.sessionId, backend)) rows.push(row);
+        if (canSee(row.sessionId) && !managed.has(row.sessionId) && visible(row.sessionId, backend)) rows.push(row);
       }
       for (const [id, record] of managed) {
-        if (record.backend === backend.id) rows.push(managedInfo(id, record, side.get(id)));
+        if (record.backend === backend.id && canSee(id)) rows.push(managedInfo(id, record, side.get(id)));
       }
       return rows;
     },
-    workspaceOf,
+    workspaceOf, canSee, originOf,
     /**
      * 画面の一覧。externalLimit: 外で作った会話を、エージェントごとに新しい方から何件まで出すか（Pleiad の会話の 100 件とは別に数える）。
      * automated: 人が打たずに走った会話（codex exec・claude -p など）も、その数に入れて出す。limit が NORMAL_LIMIT より大きければ、読み込んだ全部
      */
-    list({ limit = NORMAL_LIMIT, includeInternal = false, workspaceId, externalLimit = 0, automated = false } = {}) {
+    list({ owns = ownsChats, limit = NORMAL_LIMIT, includeInternal = false, workspaceId, externalLimit = 0, automated = false } = {}) {
       const shown = new Map();
       return ordered.filter(entry => {
         const id = entry.id;
+        if (!canSee(id, owns)) return false;
         if (!includeInternal && entry.hidden) return false;
         if (workspaceId !== undefined && workspaceOf(id) !== workspaceId) return false;
         if (listedIndependentlyOfNativeHistory(id)) return true;
@@ -421,9 +431,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
      * 読み足した行は onExternalChange（sessionsChanged）で画面へ知らせる
      */
     async ensureExternal(count, { automated = false, workspaceId } = {}) {
-      // 外で作った会話は workspaceId を持たず個人扱いなので、組織のワークスペースでは読み足しを始めない
-      if (workspaceId !== null && workspaceId !== undefined) return;
-      await Promise.all(externalSources().map(source => deepenUntil(source,
+      await Promise.all(externalSources({ workspaceId }).map(source => deepenUntil(source,
         () => (externalCounts({ automated, workspaceId }).get(source.backend.id) ?? 0) >= count)));
     },
     /**
@@ -435,10 +443,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを読み足すかの判断） */
     externalMore(externalLimit, { automated = false, workspaceId } = {}) {
-      // 組織のワークスペースに出る外の会話は無いので、続きは無いものとして画面に読み足させない
-      if (workspaceId !== null && workspaceId !== undefined) return false;
       const counts = externalCounts({ automated, workspaceId });
-      return externalSources().some(source => deepenable(source) || (counts.get(source.backend.id) ?? 0) > externalLimit);
+      return externalSources({ workspaceId }).some(source => deepenable(source) || (counts.get(source.backend.id) ?? 0) > externalLimit);
     },
     /**
      * 外で作った会話に、まだ読み込めていない古い方が残っているか（読み足しの途中・読み足しが投げた後の待ちの間も残る）。
@@ -448,7 +454,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       return externalSources(scope).some(source => !source.exhausted);
     },
     get(id) {
-      return entries.get(id)?.row;
+      return canSee(id) ? entries.get(id)?.row : undefined;
     },
     refreshWorktree(contains) {
       for (const { id, row } of ordered) if (row.cwd && contains(row.cwd)) update(id);

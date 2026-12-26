@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 import { isOtherHost, placeKey } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 
@@ -13,12 +14,12 @@ const boardArgs = ({ tenantId, workspaceId, databaseId, viewId }) => ({ tenantId
 
 function saved() {
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey));
+    const value = JSON.parse(personStorage().getItem(storageKey));
     return { conversations: value?.conversations ?? {}, recent: value?.recent ?? [] };
   } catch { return { conversations: {}, recent: [] }; }
 }
 function save(value) {
-  try { localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* Storage is optional. */ }
+  try { personStorage().setItem(storageKey, JSON.stringify(value)); } catch { /* Storage is optional. */ }
 }
 const boardInfo = board => [board.workspaceName, board.viewName].filter(Boolean).join(' · ');
 

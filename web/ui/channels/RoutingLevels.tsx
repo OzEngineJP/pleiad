@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import type { KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { tierText, skipText, usageSummary, splitCandidate, kindText } from '../../delegation-routing-view.mjs';
 import { shortTime } from '../../channels/bot-model.mjs';
@@ -37,7 +37,12 @@ export type RoutingLevelsProps = {
   /** 候補の面を開くたびに、エージェントの一覧を読み直す（失敗・空でも、見たことのあるエージェントは消えない） */
   reloadAgents?: () => Promise<unknown> | unknown;
   openConns?: ((backend: string) => void) | null;
-  openAccount?: (backend: string, account: string) => void;
+  /** null … 入り直しの入口を出さない（別のホストの並びを見ている時） */
+  openAccount?: ((backend: string, account: string) => void) | null;
+  /** 見るだけ（bot のページの「メインのホストと同じ」・止まっているホスト）。レベルの切り替えだけができる */
+  readOnly?: boolean;
+  /** 「候補を追加」のボタン（外の案内から追加の面を開く） */
+  addRef?: MutableRefObject<HTMLButtonElement | null>;
   recheckEndpoint?: (id: string) => Promise<Loose>;
   loadEfforts: (args: Loose) => Promise<Loose>;
   announceOrder?: (msg: string) => void;
@@ -141,8 +146,8 @@ function BackHead({ title, back }: { title: string; back: () => void }) {
   </Button>;
 }
 
-function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer }: {
-  lv: string; name: string; list: string[]; data: Loose; saveEfforts: (efforts: Loose) => void; portalContainer?: HTMLElement | null;
+function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer, readOnly }: {
+  lv: string; name: string; list: string[]; data: Loose; saveEfforts: (efforts: Loose) => void; portalContainer?: HTMLElement | null; readOnly: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -175,13 +180,13 @@ function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer 
 
   return <span className="ef-wrap">
     <Button ref={buttonRef} type="button" className={changed ? 'ef-btn changed' : 'ef-btn'}
-      data-focus-key={`${lv}|*`} aria-haspopup="listbox" aria-expanded={open}
-      aria-label={t('routing.effort.tierLabel', { tier: name, value: shown })} onClick={toggle}>
+      data-focus-key={`${lv}|*`} aria-haspopup="listbox" aria-expanded={open} aria-disabled={readOnly || undefined}
+      aria-label={t('routing.effort.tierLabel', { tier: name, value: shown })} onClick={readOnly ? undefined : toggle}>
       <span>{t('routing.effort.tierDefault')}</span>
       <span className="ef-v">{shown}</span>
       <SmallChev />
     </Button>
-    {open && <Popover className="pop ef-pop" role="listbox" label={t('routing.effort.tierHead', { tier: name })}
+    {open && !readOnly && <Popover className="pop ef-pop" role="listbox" label={t('routing.effort.tierHead', { tier: name })}
       anchor={anchor} opener={() => buttonRef.current} container={portalContainer} onClose={() => setOpen(false)}>
       <div className="ef-head">{t('routing.effort.tierHead', { tier: name })}</div>
       {rows.map((row, idx) => {
@@ -764,7 +769,7 @@ export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
   agents = () => [], agentOf = () => null, reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
-  allowDefault = false, contextKind = allowDefault ? 'bot' : 'delegation', minCandidates = 0, portalContainer, levelReset,
+  allowDefault = false, contextKind = allowDefault ? 'bot' : 'delegation', minCandidates = 0, portalContainer, levelReset, readOnly = false, addRef,
 }: RoutingLevelsProps) {
   const levels = (data?.settings?.levels ?? []) as { id: string; name?: string }[];
   const kinds = (data?.settings?.kinds ?? []) as { id: string; name?: string }[];
@@ -900,7 +905,7 @@ export function RoutingLevels({
     } else if (st) sub.push(st.until ? t('usage.header.limitUntil', { time: shortTime(Date.parse(st.until)) }) : skipText(st.reason, st.detail));
     if (st?.modelNotListed) sub.push(skipText('model_unknown'));
     if (!sub.length) return { st, lines: [] };
-    const relogin = scoped && parsed.account && st?.detail === 'no_token' ? parsed.account : '';
+    const relogin = openAccount && scoped && parsed.account && st?.detail === 'no_token' ? parsed.account : '';
     return {
       st,
       lines: [{
@@ -910,7 +915,7 @@ export function RoutingLevels({
         ...(relogin ? {
           login: {
             label: t('routing.settings.relogin'),
-            run: () => openAccount(parsed.backend, relogin),
+            run: () => openAccount?.(parsed.backend, relogin),
             accessibleName: t('routing.settings.reloginLabel', { account: accountText(parsed.backend, relogin) }),
           },
         } : {}),
@@ -994,10 +999,9 @@ export function RoutingLevels({
       ...levels.map(l => ({
         key: l.id, label: levelName(l.id), checked: l.id === lv,
         onClick: () => { setSelectedLevel(l.id); setDeletingLevel(null); setPendingFocus('lvsel'); },
-        action: { label: t('routing.settings.levelActions', { name: levelName(l.id) }), sub: () => levelActions(l.id) },
+        ...(readOnly ? {} : { action: { label: t('routing.settings.levelActions', { name: levelName(l.id) }), sub: () => levelActions(l.id) } }),
       })),
-      { sep: true },
-      { label: t('routing.settings.levelAdd'), disabled: levels.length >= LEVELS_MAX, onClick: addLevel },
+      ...(readOnly ? [] : [{ sep: true }, { label: t('routing.settings.levelAdd'), disabled: levels.length >= LEVELS_MAX, onClick: addLevel }]),
     ], null, {
       opener: () => focusRefs.current.get('lvsel') ?? null,
       onClose: () => setLevelMenuOpen(false),
@@ -1111,9 +1115,9 @@ export function RoutingLevels({
     ? (deleteTarget && deleteTarget !== deletingLevel && levelAt(deleteTarget) >= 0 ? deleteTarget : (levels.find(l => l.id !== deletingLevel)?.id ?? null))
     : null;
 
-  return <div ref={tierRoot} className="rt-tier" data-tier={lv ?? undefined}>
+  return <div ref={tierRoot} className={readOnly ? 'rt-tier read' : 'rt-tier'} data-tier={lv ?? undefined}>
     <div className="rt-tier-head">
-      {renaming && lv ? (
+      {renaming && lv && !readOnly ? (
         <Input ref={renameInputRef} type="text" className="rt-lv-in" data-fk="lvin"
           aria-label={t('routing.settings.levelRenameAria')} value={renameDraft}
           onChange={e => setRenameDraft(e.currentTarget.value)}
@@ -1128,12 +1132,12 @@ export function RoutingLevels({
           <span className="ef-v">{levelName(lv)}</span>
           <SmallChev />
         </Button>
-        <LevelEffortSelect lv={lv} name={levelName(lv)} list={list} data={data} saveEfforts={saveEfforts} portalContainer={portalContainer} />
+        <LevelEffortSelect lv={lv} name={levelName(lv)} list={list} data={data} saveEfforts={saveEfforts} portalContainer={portalContainer} readOnly={readOnly} />
         {tierReset && <SettingResetButton reset={tierReset} />}
       </> :<span className="rt-tier-name">{t('routing.settings.levelEmpty')}</span>}
     </div>
 
-    {lv && deletingLevel === lv && <div className="mp-confirm" role="group" aria-label={t('routing.settings.levelDeleteAria')}>
+    {lv && !readOnly && deletingLevel === lv && <div className="mp-confirm" role="group" aria-label={t('routing.settings.levelDeleteAria')}>
       <p className="q">{t('routing.settings.levelDelConfirm', { name: levelName(lv) })}</p>
       {usersOfDeleting.length > 0 && resolvedDeleteTo && <span className="to">
         {t('routing.settings.levelDelTo', { names: usersOfDeleting.map(k => kindName(k.id)).join(t('routing.settings.nameJoin')) })}
@@ -1179,7 +1183,7 @@ export function RoutingLevels({
           const removeLabel = t('routing.settings.candidateRemove', { name });
           return <li key={candidate} className={`rt-cand-row${st && !st.usable ? ' off' : ''}`} data-candidate={candidate}>
             <Button ref={registerFocus(`order|${lv}|${candidate}`)} type="button" className="btn btn-icon rt-grip"
-              data-fk={`order|${lv}|${candidate}`} disabled={list.length < 2}
+              data-fk={`order|${lv}|${candidate}`} disabled={readOnly || list.length < 2}
               aria-haspopup="menu" aria-label={t('common.reorder.label', { name })} aria-description={t('common.reorder.help')}
               onKeyDown={e => handleGripKeyDown(lv!, candidate, j, e)}
               onPointerDown={e => handleGripPointerDown(lv!, candidate, name, e)}
@@ -1191,8 +1195,9 @@ export function RoutingLevels({
                 <span className="rt-n">{j + 1}.</span>
                 <Button ref={registerFocus(`picker|${lv}|${j}`)} type="button" className="chip model rt-picker-chip"
                   data-fk={`picker|${lv}|${j}`} title={chipLabel} aria-label={chipLabel}
-                  aria-haspopup="dialog" aria-expanded={isOpen}
+                  aria-haspopup="dialog" aria-expanded={isOpen} aria-disabled={readOnly || undefined}
                   onClick={e => {
+                    if (readOnly) return;
                     if (isOpen) { setOpenPicker(null); return; }
                     setOpenPicker({ tier: lv!, candidate, position: j, opener: e.currentTarget });
                   }}>
@@ -1211,7 +1216,7 @@ export function RoutingLevels({
             </div>
             <div className="rt-cand-actions">
               <Button type="button" className="btn btn-icon rt-move" title={removeLabel} aria-label={removeLabel}
-                disabled={totalCandidates <= minCandidates}
+                disabled={readOnly || totalCandidates <= minCandidates}
                 onClick={() => saveNested('tiers', { ...data.settings.tiers, [lv!]: list.filter(c => c !== candidate) })}>
                 <Glyph paths={[CLOSE_PATH]} />
               </Button>
@@ -1221,7 +1226,7 @@ export function RoutingLevels({
       </ol>
     )}
 
-    {lv && <Button ref={registerFocus(`add|${lv}`)} type="button" className="btn rt-add" data-fk={`add|${lv}`}
+    {lv && !readOnly && <Button ref={node => { registerFocus(`add|${lv}`)(node); if (addRef) addRef.current = node; }} type="button" className="btn rt-add" data-fk={`add|${lv}`}
       aria-haspopup="dialog" aria-expanded={openPicker?.tier === lv && openPicker.candidate === null}
       onClick={e => {
         if (openPicker?.tier === lv && openPicker.candidate === null) { setOpenPicker(null); return; }
@@ -1230,7 +1235,7 @@ export function RoutingLevels({
       {t('routing.settings.addCandidate')}
     </Button>}
 
-    {openPicker && <CandidatePickerPopover
+    {openPicker && !readOnly && <CandidatePickerPopover
       key={`${openPicker.tier}|${openPicker.candidate ?? 'add'}`}
       tier={openPicker.tier}
       tierName={levelName(openPicker.tier)}

@@ -1,7 +1,7 @@
 // 止まったクラウドホストの読み取り専用リーダー本体。
 // Pleiad 本体の op（defineOp の whenStopped === 'read' から自動導出）と createFixedScopeNarrow・
 // createChannelService({ readOnly: true })・createBotService({ readOnly: true }) を使って答える。
-// 元のデータ置き場には一切書かない。pleiad.db（と -wal）は scratchDir へ写してから読み取り専用で開く。
+// 元のデータ置き場には一切書かない。DB の開き方は open-db.mjs。
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../ops/index.mjs';
@@ -14,9 +14,14 @@ import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
 import { listStatuses } from '../history.mjs';
-import { filterStatusRenames, readStatusesFromObjects } from '../store.mjs';
+import { PLACE_SCHEMA } from '../place/first-run.mjs';
+import { chatOrigin, chatPlace, openOf, OUTSIDE, showsOutside } from '../place/ledger.mjs';
+import { headingEntries } from '../place/kinds/heading.mjs';
+import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
+import { stoppedDbs } from './open-db.mjs';
+import { openStoppedPlaces } from './places.mjs';
 import {
-  READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
+  READ_FILE_CAP, READ_INDEX_CAP,
   ReadTooLargeError, UnsafePathError,
   copyFileSafeSync, readBufferOptionalSync, readTextSafe, readTextSafeSync,
 } from './safe-fs.mjs';
@@ -126,20 +131,9 @@ function parseListPart(request) {
   return { part, channelId: id('channelId'), after: id('after') };
 }
 
-function readJsonOptional(rootDir, file, cap = READ_INDEX_CAP) {
-  const buf = readBufferOptionalSync(rootDir, file, cap);
-  if (buf === null) return null;
-  try {
-    const parsed = JSON.parse(buf.toString('utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 止まったホストのデータ置き場に対する読み取り専用リーダーを作る。
- * close() でコピーした DB の接続を閉じ、scratchDir の一時フォルダーを片付ける。
+ * close() で DB の接続を閉じ、scratchDir に写しを作っていれば片付ける。
  */
 export function createStoppedReader({
   dataDir,
@@ -158,21 +152,40 @@ export function createStoppedReader({
   let state = null;
   let closed = false;
   let queue = Promise.resolve();
+  const dbs = stoppedDbs(dataDir, scratchDir);
 
   const safeDataReadFile = (file, kind) => readTextSafe(dataDir, file, kind === 'log' ? READ_FILE_CAP : READ_INDEX_CAP);
 
-  async function ensureState() {
+  /** 開くのに失敗した時と、使い終わった時。置き場（places）は先に閉じておく */
+  function closeDb(db) {
+    try { db?.close(); } catch { /* 閉じるだけ */ }
+    dbs.release();
+  }
+
+  async function release() {
+    const cur = state;
+    state = null;
+    if (cur?.ok) {
+      await cur.channels.close().catch(() => {});
+      cur.places.release();
+      closeDb(cur.db);
+    }
+  }
+
+  async function ensureState(ownerUid) {
     if (closed) throw new Error('stopped reader is closed');
-    if (state) return state;
+    // 前の形を作り変えた中身は、組織のチャンネルの見える人に持ち主を入れている。違う持ち主の要求が来たら作り直す
+    if (state && (!state.before || !ownerUid || state.before.ownerUid === ownerUid)) return state;
+    await release();
 
     let opened;
     try {
       opened = openDataReadOnly(dataDir, {
-        scratchDir,
         readFile: (file) => readTextSafeSync(dataDir, file, READ_INDEX_CAP),
-        copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP),
+        openDb: dbs.open,
       });
     } catch (e) {
+      dbs.release();
       if (e instanceof ReadTooLargeError) {
         return { ok: false, tooLarge: true };
       }
@@ -180,6 +193,7 @@ export function createStoppedReader({
     }
 
     if (!opened.ok) {
+      dbs.release();
       return {
         ok: false,
         unavailable: {
@@ -192,33 +206,61 @@ export function createStoppedReader({
     }
 
     const db = opened.db;
+    let places, chats, before;
+    try {
+      const file = readBufferOptionalSync(dataDir, path.join(dataDir, 'data-place.json'), READ_INDEX_CAP);
+      if (file) {
+        const ledger = JSON.parse(file.toString('utf8'));
+        const person = ledger.people[ledger.user ?? ''];
+        const at = person && openOf(person);
+        const owner = ledger.user ?? ledger.holds[at]?.owner;
+        chats = { at, ownsChats: origin => (!owner || owner === activeOwnerUid) && (origin === OUTSIDE ? Boolean(at) && showsOutside(ledger, activeOwnerUid) : chatPlace(ledger, origin) === at) };
+      }
+      before = opened.schema < PLACE_SCHEMA ? { ownerUid, scratchDir, copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_INDEX_CAP) } : null;
+      places = await openStoppedPlaces(dataDir, { openDb: dbs.open, before });
+    } catch (e) {
+      closeDb(db);
+      if (e instanceof ReadTooLargeError) return { ok: false, tooLarge: true };
+      throw e;
+    }
     const botsRef = { service: null };
     const channels = createChannelService({
-      dir: path.join(dataDir, 'channels'),
+      dir: path.join(dataDir, 'channels'), chats,
       now,
       ownerUid: () => activeOwnerUid,
       listBots: async () => botsRef.service.list(),
       readOnly: true,
       db,
       readFile: safeDataReadFile,
-    });
-    const bots = botsRef.service = createBotService({
-      dataDir,
-      channels,
-      now,
-      readOnly: true,
-      readFile: safeDataReadFile,
+      places,
     });
 
-    let entries, scope;
+    let bots, entries, scope;
     try {
+      const thisHost = await safeDataReadFile(path.join(dataDir, THIS_HOST_FILE)).catch((e) => { if (e?.code === 'ENOENT') return null; throw e; });
+      bots = botsRef.service = createBotService({
+        dataDir,
+        places,
+        ...thisHostIn(thisHost),
+        channels,
+        now,
+        readOnly: true,
+        readFile: safeDataReadFile,
+      });
       entries = db ? conversationTable(db).loadAll() : {};
-      scope = conversationScope(entries);
+      const holds = new Map();
+      if (chats && db) {
+        for (const row of db.prepare("SELECT session_id, value FROM session_fields WHERE field = 'hold'").iterate()) {
+          holds.set(row.session_id, JSON.parse(row.value));
+        }
+      }
+      scope = conversationScope(entries, chats && ((record, id) => chats.ownsChats(chatOrigin(record, holds.get(id)))));
       await channels.start();
       await bots.start();
     } catch (e) {
       await channels.close().catch(() => {});
-      opened.release();
+      places.release();
+      closeDb(db);
       if (e instanceof ReadTooLargeError) {
         return { ok: false, tooLarge: true };
       }
@@ -247,12 +289,6 @@ export function createStoppedReader({
       return sidecarCache;
     };
 
-    const loadStatusEntries = (workspaceId) => {
-      const statusesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.json'), READ_INDEX_CAP);
-      const workspacesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.workspaces.json'), READ_INDEX_CAP);
-      return readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId);
-    };
-
     const statusesFor = (workspaceId = null) => ({
       list: async () => {
         const rows = await channels.threads.withChatStatus().catch(() => []);
@@ -271,20 +307,16 @@ export function createStoppedReader({
           extra,
           workspaceId,
           workspaceOf: workspaceOfSession,
-          loadSidecar,
-          loadStatusEntries,
+          loadSidecar: () => Object.fromEntries(Object.entries(loadSidecar()).filter(([id]) => sessionAccess(workspaceId)(id))),
+          loadStatusEntries: (ws) => headingEntries(places.of(ws)),
         });
-      },
-      renames: async () => {
-        const raw = readJsonOptional(dataDir, path.join(dataDir, 'status-renames.json'), READ_INDEX_CAP);
-        return filterStatusRenames(raw, { now: now(), workspaceId });
       },
       setIcon: async () => { throw new Error('statuses store is read-only'); },
       create: async () => { throw new Error('statuses store is read-only'); },
       rename: async () => { throw new Error('statuses store is read-only'); },
     });
 
-    state = { ok: true, opened, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
+    state = { ok: true, opened, before, places, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
     return state;
   }
 
@@ -513,7 +545,6 @@ export function createStoppedReader({
       if (opId === 'bots.list') return { state: 'ready', ok: true, result: { bots: [] } };
       if (opId === 'channels.list') return { state: 'ready', ok: true, result: { channels: [] } };
       if (opId === 'statuses.list') return { state: 'ready', ok: true, result: [] };
-      if (opId === 'statuses.renames') return { state: 'ready', ok: true, result: { renames: [] } };
       return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND', error: 'channel not found' };
     }
     if (args.channelId && !await resolveVisibleChannel(st, who, args.channelId)) {
@@ -584,7 +615,7 @@ export function createStoppedReader({
       return { state: 'error', ok: false, code: 'INVALID_REQUEST' };
     }
     let st;
-    try { st = await ensureState(); }
+    try { st = await ensureState(who.hostOwnerUid); }
     catch (e) {
       if (e instanceof UnsafePathError) return { state: 'error', ok: false, code: e.code };
       throw e;
@@ -628,12 +659,7 @@ export function createStoppedReader({
       if (closed) return;
       await queue.catch(() => {});
       closed = true;
-      const cur = state;
-      state = null;
-      if (cur?.ok) {
-        await cur.channels.close().catch(() => {});
-        cur.opened.release();
-      }
+      await release();
     },
   };
 }

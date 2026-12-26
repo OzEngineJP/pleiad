@@ -19,6 +19,8 @@ import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { createWorkPlaces, whereRows } from '../../channels/work-places.mjs';
 import { channelSettingsArgs, saveChannelSettings, matchPeople } from '../../channels/channel-settings-model.mjs';
 import { loadChannelPeople, hasPeople } from '../../channels/channel-people.mjs';
+import { channelHosts } from '../../workspace-hosts.mjs';
+import { hostOrOwnOrNull } from '../../host-ref.mjs';
 import { PersonFace, getSelfPerson } from '../parts/PersonFace';
 
 type Loose = Record<string, any>;
@@ -70,6 +72,9 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   const [members, setMembers] = useState(() => new Set<string>(channel.members ?? []));
   const [notify, setNotify] = useState(channel.notify !== false);
   const [cwd, setCwd] = useState(() => String(channel.cwd ?? '').trim());
+  // 作業フォルダーだけはホストごとの設定。ホストが 2 台以上ある時は、どのホストの物かを見出しに添える
+  const hosts: Loose[] = channelHosts(host);
+  const cwdHost = hosts.length > 1 ? hosts.find(row => row.id === hostOrOwnOrNull(channel.hostId))?.name : null;
   const [where, setWhere] = useState<WhereRow[]>([]);
   const [popOpen, setPopOpen] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -273,7 +278,7 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
           : <Sk className="cs-sk-line" />}
       </label>
       <div className="cs-field">
-        <span className="cs-label" id="csCwdLabel">{t('channels:feed.settings.cwd')}</span>
+        <span className="cs-label" id="csCwdLabel">{t('channels:feed.settings.cwd')}{cwdHost && ` · ${cwdHost}`}</span>
         <div className="folder-row">
           {live
             ? <span className={`cs-input cpath${cwd ? '' : ' empty'}`} id="csCwdPath" role="textbox" aria-readonly="true"

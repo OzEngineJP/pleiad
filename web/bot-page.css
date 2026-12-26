@@ -81,6 +81,26 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bot-page .rt-tier-head>.ef-btn:first-child{margin-inline-start:-12px}
 .bot-page .rt-tier-head>.ef-wrap{margin-inline-end:-10px}
 
+/* ---- 動かし方: ホストごとのタブ（BotHosts.tsx。PC 2 台より多い時だけ） */
+.bp-hosts.shared-tablist{width:fit-content;max-width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.bp-hosts button[aria-selected=true]{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
+.bp-host{display:inline-flex;align-items:center;gap:5px}
+.bp-host .tn{max-width:10em;overflow:hidden;text-overflow:ellipsis}
+.bp-host.down .tn{opacity:.6}
+.bp-host .mainmark{flex:none;font-size:var(--fs-xs);font-weight:400;color:var(--ink-weak)}
+.bp-hosts .bp-host svg.i{flex:none;width:13px;height:13px;color:var(--ink-strong)}
+.bp-follow{margin-top:4px;gap:0 8px}
+.bp-follow+.rt-tier,.bp-hosts+.rt-tier{margin-top:4px}
+.bot-page .bp-tomain{font-size:var(--fs-s)}
+.bp-err.bp-host-warn{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:6px 0 4px}
+.bot-page .bp-host-warn .btn{padding-inline:0;font-size:var(--fs-s)}
+.bot-page .bp-host-skip{margin:6px 6px 0}
+.copt .bp-also{color:var(--ink-strong);font-weight:600}
+/* 見るだけ（メインのホストと同じ・止まっているホスト） */
+.bp-read :is(.rt-picker-chip,#botModeChip,.ef-btn)[aria-disabled=true]{pointer-events:none}
+.bp-read [aria-disabled=true] :is(.caret,.ef-chev){display:none}
+.bp-read :is(.rt-grip,.rt-move){visibility:hidden}
+
 /* ---- 人格 */
 .bp-persona{display:block;width:100%;resize:none;overflow-y:auto;box-sizing:border-box;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
   box-shadow:inset 0 0 0 1px var(--line);padding:10px 12px;font:400 13px/1.7 var(--font);min-height:72px;outline:none}

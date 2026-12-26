@@ -243,6 +243,15 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
   return {
     snapshot,
     setSources,
+    forgetHost(hostId) {
+      for (const s of active.values()) {
+        if (!s.data) continue;
+        for (const [key, row] of s.data.rows) if (row.hostId === hostId) s.data.rows.delete(key);
+        for (const [key, row] of s.reads) if (row.hostId === hostId) s.reads.delete(key);
+      }
+      changed();
+      if (saving) { clearTimeout(saving); save(); }
+    },
     read(reads) {
       for (const r of reads) {
         const s = active.get(owner(r.hostId));

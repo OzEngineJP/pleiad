@@ -431,8 +431,9 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             onOpenPair?()
         // The rows stores (Plus and own relays). The page passes only a store key and a rows path; RowsBridge adds credentials.
         case "rows.stores":
+            let target = m["target"] as? String
             HostViewController.rowsCalls.async { [weak self, rows] in
-                let stores = rows.keys()
+                let stores = rows.keys(target)
                 DispatchQueue.main.async { self?.replyTo(reqId, ["stores": .array(stores)]) }
             }
         case "rows.post":
@@ -730,7 +731,10 @@ private final class RowsBridge {
 
     private func store(_ key: String?) -> Rows.Store? { stores().first { $0.key == key } }
 
-    func keys() -> [JSON] { stores().map { ["key": .string($0.key), "plus": .bool($0.plus)] } }
+    func keys(_ target: String?) -> [JSON] {
+        stores().map { ["key": .string($0.key), "items": .bool(true),
+                        "via": .string($0.plus ? "plus" : "own"), "selected": .bool($0.matches(target))] }
+    }
 
     /// POST one rows endpoint. The result is always { status, body }; a transport failure is status 0.
     func post(_ key: String?, _ path: String?, _ body: String) -> JSON {
@@ -745,9 +749,9 @@ private final class RowsBridge {
                 return reply(r.status, r.body)
             }
             // another account signed in since the page took the key: never send as them
-            guard let plus, plus.currentUid() == store.uid, let token = plus.idToken() else { return signedOut }
+            guard let plus, let uid = store.uid, let token = try? plus.idTokenForUid(uid) else { return signedOut }
             var r = try RowsHttp.post(url, headers: store.headers(plusToken: token), body: body)
-            if r.status == 401, let again = plus.currentIdToken(), plus.currentUid() == store.uid {
+            if r.status == 401, let again = try? plus.idTokenForUid(uid, force: true) {
                 r = try RowsHttp.post(url, headers: store.headers(plusToken: again), body: body)
             }
             return reply(r.status, r.body)
@@ -769,8 +773,8 @@ private final class RowsBridge {
             guard let store = store(key) else { return refuse(501) }
             var token: String?
             if store.plus {
-                guard let plus, plus.currentUid() == store.uid,
-                      let fresh = staleToken ? plus.currentIdToken() : plus.idToken() else { return refuse(401) }
+                guard let plus, let uid = store.uid,
+                      let fresh = try? plus.idTokenForUid(uid, force: staleToken) else { return refuse(401) }
                 token = fresh
                 staleToken = false
             }

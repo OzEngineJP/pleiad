@@ -98,7 +98,7 @@ const desktopBridge = {
     cancelPair: () => ipcRenderer.invoke('pleiad:hosts-pair-cancel'),
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:hosts-open', hostId, opts),
     rename: (hostId, label, via) => ipcRenderer.invoke('pleiad:hosts-rename', hostId, label, via),
-    remove: (hostId, via) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via),
+    remove: (hostId, via, uid) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via, uid),
     onCode: listener => {
       const handler = (_event, code) => listener(code);
       ipcRenderer.on('pleiad:hosts-code', handler);
@@ -123,7 +123,7 @@ const desktopBridge = {
   },
   // 一覧の行の保存先（desktop/row-stores.cjs）。資格は main が持つ
   rowStores: {
-    list: () => ipcRenderer.invoke('pleiad:row-stores'),
+    list: target => ipcRenderer.invoke('pleiad:row-stores', target),
     call: (key, name, body) => ipcRenderer.invoke('pleiad:row-store-call', key, name, body),
     watch: (key, on) => ipcRenderer.invoke('pleiad:row-store-watch', key, on),
     onChange: listener => {

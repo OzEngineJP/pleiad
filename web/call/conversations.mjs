@@ -1,4 +1,4 @@
-import { hostOrOwn, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 /**
  * bot の会話から始める通話。DM のスレッドなら、そのスレッドの部屋。ほかの bot の会話からは始めない（{}）。
  * 部屋の一覧が届くまでも {} を返し、旧来の音声入力を起動しない。bot の会話でなければ null
@@ -27,8 +27,8 @@ export function createConversationCalls(host, options, ui) {
   const missed = new Map();
   const reads = new Map();
   const listeners = new Set();
-  // 通話の部屋の鍵のホスト。ホストを持たない行（自分のホスト自身の通知）は自分のホストの ID
-  const canonical = id => hostOrOwn(id);
+  // 通話の部屋の鍵のホスト。ホストを持たない行（自分のホスト自身の通知）は自分のホストの ID。自分のホストが無い画面では null（部屋を持たない）
+  const canonical = id => hostOrOwnOrNull(id);
   let hidden = false;
   let view;
   let disposed = false;
@@ -121,9 +121,10 @@ export function createConversationCalls(host, options, ui) {
       changed(at);
     }
   }
-  const reload = at => notifications(at).catch(() => {});
+  const reload = at => (at ? notifications(at).catch(() => {}) : Promise.resolve());
   function refresh(hostId) {
     const at = canonical(hostId);
+    if (!at) return;
     void controller.refresh(at).catch(() => {});
     void reload(at);
   }

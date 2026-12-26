@@ -6,9 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from '../lib/ws-client.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryStore } from '../lib/places.mjs';
 import { createRoutineService, RoutineError } from '../../core/routines/service.mjs';
 import { createRoutineStore, RoutineStoreError, normalizeRoutine } from '../../core/routines/store.mjs';
 import { START_GRACE_MS, DRY_RUN_WAIT_MS, DRY_RUN_APPROVAL_MAX_MIN } from '../../core/routines/runner.mjs';
+import { testPlaces } from '../lib/test-places.mjs';
 
 export const name = 'routines-schedule';
 export const title = 'ルーティンのサービス: 予約と発火・取りこぼしは最新 1 回・一時停止と再開・実行の状態・走っている間はスキップ・承認の期限・イベントのトリガ・試しの実行・広げる向き・保存';
@@ -35,7 +37,11 @@ function manualClock(start) {
     state,
     clock: {
       now: () => state.now,
-      setTimer(fn, delay) { const timer = { at: state.now + delay, fn, off: false }; state.timers.push(timer); return timer; },
+      setTimer(fn, delay) {
+        const timer = { at: state.now + delay, fn, off: false };
+        if (delay > 0) state.timers.push(timer); else setImmediate(() => { if (!timer.off) fn(); });   // 本物と同じく、待ち 0 は時計を進めなくても来る
+        return timer;
+      },
       clearTimer(timer) { if (timer) timer.off = true; },
     },
     pending: () => state.timers.filter((x) => !x.off).length,
@@ -57,11 +63,13 @@ function manualClock(start) {
 
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'routines-schedule-'));
+  const byDir = new Map();      // 同じ置き場を開き直すと、同じ正本を見る
+  const placeOf = (dataDir) => byDir.get(dataDir) ?? byDir.set(dataDir, memoryStore()).get(dataDir);
   const channelServices = [];   // 後片付けで DB の接続（スレッドの状態）を離す
   let n = 0;
   try {
     /** 1 つの世界: 本物のチャンネル・ルーティンのサービス、身代わりの bot・会話・dispatch */
-    const world = async ({ start = at(2026, 10, 5, 10, 0, 30), dataDir = path.join(tmp, `w${++n}`), modes = MODES, botMode = 'default' } = {}) => {
+    const world = async ({ start = at(2026, 10, 5, 10, 0, 30), dataDir = path.join(tmp, `w${++n}`), modes = MODES, botMode = 'default', hostIds = ['h1'], instant = false } = {}) => {
       await fs.mkdir(dataDir, { recursive: true });
       const mc = manualClock(start);
       const events = [];
@@ -71,16 +79,19 @@ export default async function (t) {
         list: async () => botList,
         modesOf: (backend) => (backend === 'agy' ? { yolo: { label: 'yolo', scope: 'full', autonomy: 'never' } } : modes),
         approvalOf: async ({ botId }) => { const b = botList.find((x) => x.id === botId); return b ? { id: b.id, mode: b.mode, label: b.mode, entry: modes[b.mode] } : null; },
+        routeSession: async () => undefined,
         sessions: [],
         async createSession(args) { const sessionId = `sess-${bots.sessions.length + 1}`; bots.sessions.push({ sessionId, ...args }); return { sessionId, backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: botList.find((b) => b.id === args.botId)?.mode ?? 'default' }; },
       };
-      const channels = createChannelService({ dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
+      const places = await testPlaces({ store: placeOf(dataDir), workspaces: [null, 'ws-team'] });
+      const channels = createChannelService({ places, ownerUid: () => 'u_owner', dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
       channelServices.push(channels);
       await channels.start();
       const hostSessions = {};
       const host = {
         currentLocale: () => 'ja',
-        getBackend: (id) => (id === 'agy' ? { modes: () => bots.modesOf('agy') } : { modes: () => modes }),
+        getBackend: (id) => ({ modes: () => bots.modesOf(id) }),
+        modeSource: async (id) => host.getBackend(id),
         store: {
           get: async (id) => hostSessions[id] ?? {},
           async setMode(id, mode) { (host.modeSet ??= []).push([id, mode]); hostSessions[id] = { ...hostSessions[id], mode }; },
@@ -102,10 +113,15 @@ export default async function (t) {
           await channels.threads.update(args.channel.id, args.threadId, { sessions: { [args.botId]: made.sessionId } });
           host.runtime.turns.set(made.sessionId, {});
           if (args.onSession && await args.onSession(made.sessionId) === false) return null;
+          if (instant) {
+            host.runtime.turns.delete(made.sessionId);
+            await service.onTurnEnd({ info: { sessionId: made.sessionId } }, { outcome: 'ok', interrupted: null });
+          }
           return { sessionId: made.sessionId, itemId: null };
         },
       };
-      const service = createRoutineService({ dataDir, channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
+      const service = createRoutineService({ dataDir, places, hostId: () => hostIds.at(-1), isThisHost: (id) => hostIds.includes(id), channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
+      places.onChange((_workspaceId, marks) => service.placeChanged(marks));
       const channel = (await channels.list()).find((c) => c.kind === 'channel' && c.name === 'ops') ?? await channels.create({ name: 'ops' }, { kind: 'human' });
       const dm = await channels.createDm({ bot: botList[0] });
       const roots = async () => (await channels.read({ channelId: channel.id })).posts.filter((p) => p.author.kind === 'routine');
@@ -119,7 +135,7 @@ export default async function (t) {
         return sessionId;
       };
       const stateOf = async (root) => (await channels.getPost({ channelId: channel.id, postId: root.id })).state;
-      return { mc, events, bots, channels, host, hostSessions, wakes, service, channel, dm, dataDir, botList, roots, threadPosts, endTurn, stateOf };
+      return { mc, events, places, bots, channels, host, hostSessions, wakes, service, channel, dm, dataDir, botList, roots, threadPosts, endTurn, stateOf };
     };
     const everyMinute = { kind: 'cron', expr: '* * * * *' };
     const base = (w, over = {}) => ({ name: '毎分のまとめ', botId: 'b_owl', channelId: w.channel.id, prompt: 'まとめて', trigger: everyMinute, ...over });
@@ -139,8 +155,8 @@ export default async function (t) {
       const made = await w.service.create(base(w), { kind: 'human' });
       t.ok('create: id は r_・既定のモードは bot の今のモード・承認の期限は 30 分・通知は毎回（all）・一時停止でない・次の実行は次の分の頭（nextAt）', made.id.startsWith('r_') && made.mode === 'default' && made.approvalTimeoutMin === 30 && made.notify === 'all' && made.paused === false
         && made.nextAt === at(2026, 10, 5, 10, 1) && made.createdBy.kind === 'human' && !made.last, JSON.stringify(made));
-      t.ok('create: routinesChanged が出る（nextAt つき）・routines.json に保存される', w.events.some((e) => e.type === 'routinesChanged' && e.routine?.id === made.id && e.routine.nextAt === made.nextAt)
-        && JSON.parse(await fs.readFile(path.join(w.dataDir, 'routines.json'), 'utf8')).routines[0].id === made.id);
+      t.ok('create: routinesChanged が出る（nextAt つき）・正本に保存される', w.events.some((e) => e.type === 'routinesChanged' && e.routine?.id === made.id && e.routine.nextAt === made.nextAt)
+        && w.places.all('routine')[0].id === made.id);
       const strong = await w.service.create(base(w, { name: '強い', mode: 'bypass' }), { kind: 'agent', sessionId: 's' });
       t.ok('create: モードを指定でき、作った人（createdBy）が残る', strong.mode === 'bypass' && strong.createdBy.kind === 'agent');
       t.ok('create の承認カード用: 弱くないモード（bypass）は loosens・既定の弱いモードは loosens でない', (await w.service.planCreate(base(w, { mode: 'bypass' }))).loosens === true && (await w.service.planCreate(base(w))).loosens === false);
@@ -272,6 +288,13 @@ export default async function (t) {
       const arch = await w.service.run({ routineId: r.id }, { kind: 'human' });
       t.ok('チャンネルがアーカイブされていれば投稿できないので、投稿なしで last だけ skipped（reason は channelArchived）', arch.state === 'skipped' && arch.reason === 'channelArchived' && arch.postId === null && (await w.roots()).length === 1);
       await w.channels.archive({ channelId: w.channel.id, on: false }, { kind: 'human' });
+      const { post } = w.channels;
+      w.channels.post = async () => { throw new Error('this host is not shared'); };
+      const unwritten = await w.service.run({ routineId: r.id }, { kind: 'human' }).then(() => null, e => e.message);
+      w.channels.post = post;
+      const last = (await w.service.get({ routineId: r.id })).last;
+      t.ok('始まりの投稿を書けなければ理由を返し、投稿なしで last に failed を残す', unwritten === 'this host is not shared' && last.state === 'failed' && !last.postId
+        && !w.service.isRunning(r.id) && (await w.roots()).length === 1, JSON.stringify({ unwritten, last }));
       // 会話を作れなかった: 根の投稿は failed・スレッドに理由
       const w2 = await world();
       await w2.service.start();
@@ -358,6 +381,44 @@ export default async function (t) {
       t.ok('再開した直後も、止めていた間の分は走らせない（次は翌日 9:00）', (await w5.roots()).length === 0 && (await w5.service.get({ routineId: p.id })).nextAt === at(2026, 10, 8, 9));
       w5.service.stop();
       void [daily, pausedOne, ev];
+    }
+
+    // ================================================================ 起動の途中の知らせ: 止まっていた間の分は、予約し直しが重なっても 1 回だけ
+    {
+      const rename = (w, change) => w.places.of(null).write((m) => m.list('routine').map(({ id, data }) => m.change('routine', id, { ...data, ...change })));
+      const news = {
+        'ホストの番号が替わる': async (w, hostIds, step) => { if (step === 0) { hostIds.push('h2'); w.service.placeChanged(null); void rename(w, { hostId: 'h2' }); } else w.service.placeChanged(null); },
+        'つなぎ先が替わる': async (w) => { w.service.placeChanged(null); },
+        '自分の書き込みの知らせが来る': async (w, _hostIds, step) => { void rename(w, { approvalTimeoutMin: 10 + step }); },
+      };
+      for (const [what, tell] of Object.entries(news)) for (const instant of [false, true]) {
+        const dataDir = path.join(tmp, `overlap-${++n}`), w = await world({ dataDir });
+        await w.service.start();
+        for (const name of ['一', '二', '三']) await w.service.create(base(w, { name, trigger: { kind: 'daily', at: '09:00' } }), { kind: 'human' });
+        w.service.stop();
+        const hostIds = ['h1'], again = await world({ dataDir, start: at(2026, 10, 6, 12, 0), hostIds, instant });
+        await again.service.recover();
+        const starting = again.service.start();
+        for (let step = 0; step < 40; step++) { await tell(again, hostIds, step); await sleep(step % 4); }
+        await starting;
+        await until(async () => again.wakes.length >= 3, { label: `${what}: 3 件` });
+        await sleep(150);
+        const roots = await again.roots();
+        t.ok(`起動の途中で${what}: 取りこぼした分は 1 回だけ動き、止まっていた間の印が付く（${instant ? '先の実行がすぐ終わる' : '先の実行が続いている'}）`,
+          again.wakes.length === 3 && roots.length === 3 && new Set(roots.map((p) => p.routine.routineId)).size === 3 && roots.every((p) => p.routine.missed === true && p.state !== 'skipped')
+          && (await again.service.list()).every((r) => r.nextAt === at(2026, 10, 7, 9)), `${again.wakes.length} ${JSON.stringify(roots.map((p) => [p.text.slice(0, 1), p.state, p.routine]))}`);
+        again.service.stop();
+      }
+
+      const w = await world();
+      await w.service.start();
+      const { id } = await w.service.create(base(w, { trigger: { kind: 'daily', at: '09:00' } }), { kind: 'human' });
+      w.service.stop();
+      const store = createRoutineStore({ dataDir: w.dataDir, places: w.places, hostId: () => 'h1' }), due = at(2026, 10, 6, 9);
+      await store.load();
+      const both = await Promise.all([store.claim(id, due, due + 5), store.claim(id, due, due + 6)]);
+      t.ok('1 つの予定の分を取れるのは 1 回だけ。先の実行が終わった後に来ても取れず、次の予定の分は取れる',
+        both[0]?.armedAt === due + 5 && both[1] === null && await store.claim(id, due, due + MIN) === null && (await store.claim(id, at(2026, 10, 7, 9), at(2026, 10, 7, 9)))?.id === id);
     }
 
     // ================================================================ 終わりが記録されなかった実行（Pleiad が止まった）は stopped
@@ -603,32 +664,35 @@ export default async function (t) {
       w.service.stop();
     }
 
-    // ================================================================ 保存（routines.json）
+    // ================================================================ 保存
     {
-      const file = path.join(tmp, 'store', 'routines.json');
-      const store = createRoutineStore({ file });
+      const dataDirOf = (name_) => path.join(tmp, name_);
+      const openStore = async (dataDir) => createRoutineStore({ dataDir, places: await testPlaces({ store: placeOf(dataDir) }), hostId: () => 'h1' });
+      const store = await openStore(dataDirOf('store'));
       await store.load();
-      const routine = { id: 'r_000000000aaaaaa', name: 'x', botId: 'b_1', channelId: 'c_1', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1, armedAt: 2, last: { at: 3, runId: 'run_1', state: 'done', postId: 'p_1' } };
-      await store.put(routine);
-      const again = createRoutineStore({ file });
+      const routine = { id: 'r_000000000aaaaaa', name: 'x', botId: 'b_1', channelId: 'c_1', hostId: 'h1', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1 };
+      await store.put(routine, null);
+      await store.adopt(routine.id, 5);
+      await store.setLast(routine.id, () => ({ at: 7, runId: 'run', state: 'done', postId: 'p_1' }));
+      const again = await openStore(dataDirOf('store'));
       await again.load();
-      t.ok('保存: routines.json（version 1）に書かれ、読み直しても同じ（armedAt・last.postId も）', JSON.parse(await fs.readFile(file, 'utf8')).version === 1 && JSON.stringify(again.get(routine.id)) === JSON.stringify(routine));
-      t.ok('保存: update の fn が null を返したら書かずに今の値を返す', JSON.stringify(await again.update(routine.id, () => null)) === JSON.stringify(routine));
+      const local = JSON.parse(await fs.readFile(again.file, 'utf8'));
+      t.ok('保存: 読み直しても同じ（armedAt・last.postId も）', JSON.stringify(again.get(routine.id)) === JSON.stringify({ ...routine, armedAt: 5, last: { at: 7, runId: 'run', state: 'done', postId: 'p_1' } }), JSON.stringify(again.get(routine.id)));
+      t.ok('保存: このホストのファイルには、最後の実行と予定の数え始めだけを置く', local.version === 1 && Object.keys(local.routines[routine.id]).sort().join() === 'armedAt,last,schedule' && !JSON.stringify(local).includes('b_1'));
+      t.ok('保存: update の fn が null を返したら書かずに今の値を返す', JSON.stringify(await again.update(routine.id, () => null)) === JSON.stringify(again.get(routine.id)));
       t.ok('保存: 知らない id の update は ROUTINE_NOT_FOUND', await again.update('r_none', (r) => r).then(() => null, (e) => (e instanceof RoutineStoreError ? e.code : e.message)) === 'ROUTINE_NOT_FOUND');
       t.ok('整える: 必須の欄が足りない・トリガが読めない行は読み込まない（null）', normalizeRoutine({ ...routine, botId: '' }) === null && normalizeRoutine({ ...routine, trigger: { kind: 'x' } }) === null && normalizeRoutine({ ...routine, name: '' }) === null && normalizeRoutine({ ...routine, prompt: ' ' }) === null);
       t.ok('整える: 承認の期限が不正なら既定の 30 分・paused は真偽・last の state が不明なら stopped', normalizeRoutine({ ...routine, approvalTimeoutMin: 0 }).approvalTimeoutMin === 30 && normalizeRoutine({ ...routine, paused: 'yes' }).paused === false
         && normalizeRoutine({ ...routine, last: { at: 1, runId: 'r', state: 'weird' } }).last.state === 'stopped');
       t.ok('整える: 通知（notify）は all・attention・off のどれか。無い（前の版の行）・知らない値は既定の all', normalizeRoutine({ ...routine, notify: undefined }).notify === 'all' && normalizeRoutine({ ...routine, notify: 'weird' }).notify === 'all' && normalizeRoutine({ ...routine, notify: 'off' }).notify === 'off');
-      const broken = path.join(tmp, 'store-broken');
-      await fs.mkdir(broken, { recursive: true });
-      await fs.writeFile(path.join(broken, 'routines.json'), '{ nope');
-      const bs = createRoutineStore({ file: path.join(broken, 'routines.json') });
-      t.ok('壊れた routines.json は読み込まず、上書きもしない（ROUTINES_CORRUPT）', await bs.load().then(() => null, (e) => e.code) === 'ROUTINES_CORRUPT'
-        && await bs.put(routine).then(() => null, (e) => e.code) === 'ROUTINES_CORRUPT' && (await fs.readFile(path.join(broken, 'routines.json'), 'utf8')) === '{ nope');
-      const future = path.join(tmp, 'store-future');
-      await fs.mkdir(future, { recursive: true });
-      await fs.writeFile(path.join(future, 'routines.json'), JSON.stringify({ version: 2, routines: [] }));
-      t.ok('読めない版は読み込まない（ROUTINES_UNSUPPORTED_VERSION）', await createRoutineStore({ file: path.join(future, 'routines.json') }).load().then(() => null, (e) => e.code) === 'ROUTINES_UNSUPPORTED_VERSION');
+      for (const file of ['routines.host.json', 'routines.json']) {
+        const broken = dataDirOf(`broken-${file}`), future = dataDirOf(`future-${file}`);
+        for (const [dir_, text] of [[broken, '{ nope'], [future, JSON.stringify({ version: 2, routines: [] })]]) { await fs.mkdir(dir_, { recursive: true }); await fs.writeFile(path.join(dir_, file), text); }
+        const bs = await openStore(broken);
+        t.ok(`壊れた ${file} は読み込まず、上書きもしない（ROUTINES_CORRUPT）`, await bs.load().then(() => null, (e) => e.code) === 'ROUTINES_CORRUPT'
+          && await bs.put(routine, null).then(() => null, (e) => e.code) === 'ROUTINES_CORRUPT' && (await fs.readFile(path.join(broken, file), 'utf8')) === '{ nope');
+        t.ok(`${file} の読めない版は読み込まない（ROUTINES_UNSUPPORTED_VERSION）`, await (await openStore(future)).load().then(() => null, (e) => e.code) === 'ROUTINES_UNSUPPORTED_VERSION');
+      }
       // サービスは壊れた保存でも立ち上がり（ルーティンは止まる）、上書きしない
       const dataDir = path.join(tmp, 'service-broken');
       await fs.mkdir(dataDir, { recursive: true });

@@ -19,7 +19,7 @@ import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
-import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
+import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
@@ -31,6 +31,11 @@ export const postMedia = (ctx) => ({ hostId: hostOrOwnOrNull(ctx.host?.viewHostI
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
 }
+
+/** ルーティンの実行を飛ばした理由（core/routines/runner.mjs の skipped）で、文があるもの */
+const SKIP_REASONS = new Set(['previousRunning', 'botMissing', 'channelArchived', 'channelMissing']);
+// i18n-dynamic: channels:feed.skipReason.
+export const skipReasonText = (reason) => (SKIP_REASONS.has(reason) ? t(`channels:feed.skipReason.${reason}`) : null);
 
 // 末尾の行に続けて置ける入れ物（段落・項目・見出し・引用・畳みの残り）。コード・表・添付の枠の中には入れない
 const TRAILING_BLOCK = /^(P|UL|OL|LI|BLOCKQUOTE|H[1-6])$/;
@@ -306,6 +311,15 @@ export function paintActivity(slot, thread, posts, ctx) {
   return activity.length > 0;
 }
 
+function stateRow(css, mark, text) {
+  const row = el('div', `post-state ${css}`);
+  if (mark) row.append(mark);
+  row.append(el('span', 'post-state-text', text));
+  return row;
+}
+
+const waitingMark = () => el('span', 'post-state-mark', '◆');
+
 function stateLine(post, ctx) {
   const state = post.state;
   if (!state) return null;
@@ -317,23 +331,22 @@ function stateLine(post, ctx) {
   // 止めた返事: 文章が残っていれば止めた記録はスレッドの「■ 中断しました · 時刻」の行が持つ。何も書けずに止めたときだけ、返事の場所に 1 行
   if (state === 'stopped' && post.turn) {
     if (hasText(post)) return null;
-    const row = el('div', 'post-state stopped');
-    row.append(el('span', 'post-state-sq'), el('span', 'post-state-text', t('channels:feed.state.stopped')));
-    return row;
+    return stateRow('stopped', el('span', 'post-state-sq'), t('channels:feed.state.stopped'));
   }
   // ログイン切れで止まった返事: 送り直し中は「考えている」、それ以外は理由に切れた接続先の名前を出す（英語の生の文・終了コードは出さない）
   const loginExpired = loginExpiredOf(post);
   const loginUi = loginExpired && ctx?.loginExpired ? ctx.loginExpired : null;
   if (loginUi && loginUi.phase(post.id) === 'resending') return workingLine(undefined, false);
   const softFailure = state === 'failed' && post.turn && post.failedWithBody;
-  const row = el('div', `post-state ${loginUi ? 'failed fix' : softFailure ? 'failed-body' : state}`);
-  if (state === 'working') row.append(runMark(t('channels:feed.state.working')));
-  else if (state === 'waiting') row.append(el('span', 'post-state-mark', '◆'));
-  else if (state === 'failed' && !softFailure) row.append(el('span', 'post-state-mark', '✕'));
+  let mark;
+  if (state === 'working') mark = runMark(t('channels:feed.state.working'));
+  else if (state === 'waiting') mark = waitingMark();
+  else if (state === 'failed' && !softFailure) mark = el('span', 'post-state-mark', '✕');
   // i18n-dynamic: channels:feed.state.
   const label = t(`channels:feed.state.${softFailure ? 'failedWithBody' : state}`);
-  const reason = post.routine?.missed ? t('channels:feed.state.missed') : post.routine?.reason;
-  row.append(el('span', 'post-state-text', reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label));
+  const reason = post.routine?.missed ? t('channels:feed.state.missed') : skipReasonText(post.routine?.reason);
+  const row = stateRow(loginUi ? 'failed fix' : softFailure ? 'failed-body' : state, mark,
+    reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label);
   // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
   const whyText = loginUi
     ? (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
@@ -378,6 +391,9 @@ export function renderSummary(post, ctx) {
   const s = ctx.summaryOf?.(post.id);
   const th = ctx.threadOf?.(post.id);
   const row = ctx.rowOf?.(post.id) ?? null;
+  const place = ctx.hostNameOf?.(post) ?? null;
+  if (post.away) return threadFoot({ count: s?.count ?? 0, title: row?.title || t('session.untitled'), unread: row?.unread ? unreadMark() : null,
+    status: { kind: s?.count ? 'last' : 'at', when: whenText(s?.lastAt ?? post.at), marks: [] }, chip: null, place, showEmpty: true, onOpen: () => ctx.actions.openThread(post), onChip: () => {} });
   const chip = ctx.chipOf?.(post.id) ?? null;
   const count = s?.count ?? 0;
   // 印は脇のスレッドの行と同じ状態と部品（呼ぶ側の marksOf。web/sidebar-rows.mjs の threadMarkState・web/side.mjs の threadMarkNodes）。
@@ -403,7 +419,7 @@ export function renderSummary(post, ctx) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
   return threadFoot({
-    count, title: footTitle(row), last: lastReply(s?.last, ctx), unread: row?.unread ? unreadMark() : null, status, chip,
+    count, title: footTitle(row), last: lastReply(s?.last, ctx), unread: row?.unread ? unreadMark() : null, status, chip, place,
     onOpen: () => ctx.actions.openThread(post),
     onChip: (button) => ctx.actions.chip?.(post, button),
   });
@@ -425,6 +441,13 @@ function botPostRun(post, ctx) {
   return postRun(post, { row, bot: ctx.bots.get(post.author?.botId) });
 }
 
+function moreButton(post, ctx) {
+  const more = iconButton('more', t('channels:feed.more'), moreIcon());
+  more.setAttribute('aria-haspopup', 'menu');
+  more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
+  return more;
+}
+
 /**
  * React が用意した行に投稿の中身を（再）描画する。
  * @param {HTMLElement} root
@@ -433,21 +456,28 @@ function botPostRun(post, ctx) {
  * @param {{ main: HTMLElement, box: HTMLElement } | null} [keep] 描き直しても動かさない提示の枠（thread.mjs の keptPresents）。root の今の .post-main の中にある
  */
 export function fillPost(root, post, ctx, keep = null) {
+  const main = el('div', 'post-main');
+  root.dataset.postId = post.id;
+  // 止まっているホストのスレッドは顔と題の位置を保ち、名前と本文を出さない。
+  if (post.away) {
+    root.className = 'post away';
+    delete root.dataset.author;
+    const av = ctx.people?.()?.enabled ? postFace() : selfFace('post-av you');
+    main.append(renderSummary(post, ctx));
+    return mountPost(root, post, ctx, av, main);
+  }
   const info = authorInfo(post.author, ctx);
   // 使用量の上限の知らせ（Post.notice）: 値（エージェント・モデル）をロゴつきの太字にする。記録の無い・読めない知らせは今までの本文
   const notice = info.kind === 'system' && !post.deletedAt ? postNoticeParts(post, ctx) : null;
   // システム側の投稿（Pleiad の知らせ）は、Chats のシステム側の行と同じく小さく中立に出す（道具・リアクションは無い）。
   // 切り替えた知らせ（trace）はチャットの設定の跡と同じ小さい行で、時刻は右端
   root.className = `post${post.deletedAt ? ' deleted' : ''}${info.you ? ' mine' : ''}${info.kind === 'system' ? ' sys' : ''}${notice?.kind === 'limitSwitched' ? ' trace' : ''}`;
-  root.dataset.postId = post.id;
   root.dataset.author = info.kind;
   // 顔: bot は定義のアイコン、人は人の顔の部品（画像があれば画像、無ければ名前の 1 字。見た目は今の .post-av.you）。
   // 人の顔は前に描いた器を渡して同じ根で描き直す（読んだ画像を捨てない）
   const av = info.kind === 'bot' ? botIcon(ctx.bots.get(post.author.botId), 'post-av')
     : info.kind === 'human' ? personFace({ uid: info.uid ?? undefined, name: info.name, avatarVersion: info.avatarVersion, className: 'post-av you' }, root.firstElementChild)
-      : el('span', 'post-av', info.avatar);
-  av.setAttribute('aria-hidden', 'true');
-  const main = el('div', 'post-main');
+      : postFace(info.avatar);
 
   const head = el('div', 'post-head');
   head.append(el('b', 'post-name', info.name));
@@ -471,7 +501,9 @@ export function fillPost(root, post, ctx, keep = null) {
   }
   // 弱い字の札: ルーティン・呼んだ人（人の入る組織のチャンネルの bot のターンだけ。第 2 段 A7）・
   // 分けたスレッドの根（channels.branchThread。元のスレッドと同じ本文が並ぶので、枝だと分かる札）
-  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx), post.branchOf && !post.threadId && t('channels:feed.branch')];
+  const kinds = [post.routine && t('channels:feed.routine'), requesterLabel(post, ctx),
+    !post.threadId && post.branchOf && t('channels:feed.branch'),
+    !post.threadId && post.carriedBy && t('channels:feed.carried')];
   for (const kind of kinds) if (kind) head.append(el('span', 'post-kind', kind));
   const when = el('time', 'post-when', whenText(post.at));
   when.dateTime = new Date(post.at).toISOString();
@@ -487,6 +519,12 @@ export function fillPost(root, post, ctx, keep = null) {
   } else if (isTurnFailure(post) || (post.turn && !hasText(post))) {
     // 本文は出さない（失敗は「✕ 失敗 · 理由」、待つ間は「考えている」の行が返事の場所を占める。「…」は待ちの印で、読ませない）
     body.hidden = true;
+  } else if (info.kind === 'system' && post.notice?.kind === 'noCandidate') {
+    const { botId } = post.notice;
+    body.append(stateRow('waiting fix', waitingMark(), post.text));
+    if (ctx.bots.has(botId)) body.append(actionRow('post-acts', [
+      { cls: 'btn', label: t('channels:bot.hosts.choose'), run: () => openBotRun(ctx.host, botId) },
+    ]));
   } else if (notice) {
     if (notice.kind === 'limitSwitched') {
       // 設定の跡と同じ行: 文の右端に時刻（頭は隠す。web/channels-feed.css の .post.sys.trace）
@@ -577,6 +615,15 @@ export function fillPost(root, post, ctx, keep = null) {
     if (summary) main.append(summary);
   }
 
+  return mountPost(root, post, ctx, av, main, keep, body);
+}
+
+function postFace(text) {
+  return el('span', 'post-av', text);
+}
+
+function mountPost(root, post, ctx, av, main, keep, body) {
+  av.setAttribute('aria-hidden', 'true');
   if (keep?.main.parentNode === root) {
     // 提示（iframe の可視化）を含む枠は動かさない。DOM の中で動かすと iframe が読み直され、枠の中のスクロールと［広げる］が失われる。
     // 古い .post-main の提示以外を捨て、新しい中身を提示の前後に差し込む（本文までを前、状態・リアクションなどを後ろ）
@@ -590,24 +637,24 @@ export function fillPost(root, post, ctx, keep = null) {
     box.after(...fresh.slice(split));
     oldAvatar.replaceWith(av);
   } else root.replaceChildren(av, main);
-  if (!post.deletedAt) {
+  if (post.away || !post.deletedAt) {
     const tools = el('div', 'post-tools');
     tools.setAttribute('role', 'toolbar');
     tools.setAttribute('aria-label', t('channels:feed.tools'));
-    const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
-    quick.onclick = () => ctx.actions.quick(post, '👍');
-    const add = addReactionButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
-    // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
-    const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
-    reply.onclick = () => ctx.actions.openThread(post, reply);
-    // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
-    const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
-    copy.append(...copyGlyphs());
-    copy.onclick = () => copyToClipboard(post.text ?? '', copy);
-    const more = iconButton('more', t('channels:feed.more'), moreIcon());
-    more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); ctx.actions.menu(post, r.right, r.bottom + 4, more); };
-    tools.append(quick, add, copy, reply, more);
+    if (!post.away) {
+      const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
+      quick.onclick = () => ctx.actions.quick(post, '👍');
+      const add = addReactionButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
+      // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
+      const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
+      reply.onclick = () => ctx.actions.openThread(post, reply);
+      // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
+      const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
+      copy.append(...copyGlyphs());
+      copy.onclick = () => copyToClipboard(post.text ?? '', copy);
+      tools.append(quick, add, copy, reply);
+    }
+    tools.append(moreButton(post, ctx));
     root.append(tools);
     fitToolsOnHover(root, tools);
   }

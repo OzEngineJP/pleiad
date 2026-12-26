@@ -10,7 +10,7 @@
 // 間隔（interval）は「前に動いた時刻から minutes 後」。時間帯（window）つきなら、その時刻が帯の外のとき次の帯の頭（from）へ寄せる。
 // baseline は、予定を数え始める時刻（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ。core/routines/service.mjs の baselineOf）。
 import { parseCron, nextCron, CronError } from './routine-cron.mjs';
-import { hostZone, isZone, wallClock, wallToInstant } from './routine-zone.mjs';
+import { DAY_MS, hostZone, isZone, wallClock, wallToInstant } from './routine-zone.mjs';
 
 export class TriggerError extends Error {
   constructor(detail) { super(detail); this.name = 'TriggerError'; this.detail = detail; }
@@ -127,15 +127,19 @@ export function nextFireAt(trigger, baseline) {
   return nextCron(parseCron(cronOf(trigger)), baseline, zone);
 }
 
-// 頻度の目安を数える基準の週（月曜 0 時から 7 日。夏時間の影響を受けにくい冬の週）
-const WEEK_FROM = new Date(2024, 0, 1, 0, 0, 0, 0).getTime();
-const WEEK_TO = new Date(2024, 0, 8, 0, 0, 0, 0).getTime();
+// 頻度の目安を数える基準の月曜。読み込み時のホストの時刻帯に固定しない。
+const MONDAY = Date.UTC(2024, 0, 1);
 const COUNT_CAP = 10_080;
 
 export function firesPerWeek(trigger) {
   if (!isTimed(trigger)) return null;
   let n = 0;
-  // 間隔は baseline からの相対なので、基準の週の頭から数える（時間帯つきは帯の頭から始まる）
-  for (let at = nextFireAt(trigger, WEEK_FROM - 1); at !== null && at < WEEK_TO && n < COUNT_CAP; at = nextFireAt(trigger, at)) n++;
+  // 時間帯つきの間隔は、夜をまたぐ場合も最初の帯の途中から数えない。
+  const window = trigger.kind === 'interval' && trigger.window;
+  const start = MONDAY + (window ? minutesOf(window.from) * 60_000 : 0);
+  const zone = zoneOf(trigger);
+  const from = wallToInstant(start, zone).at;
+  const to = wallToInstant(start + 7 * DAY_MS, zone).at;
+  for (let at = window ? from : nextFireAt(trigger, from - 1); at !== null && at < to && n < COUNT_CAP; at = nextFireAt(trigger, at)) n++;
   return n;
 }

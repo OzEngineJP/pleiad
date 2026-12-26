@@ -2,7 +2,8 @@
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createMemoryStore, parseLayer, renderLayer } from '../../core/memory/store.mjs';
+import { createMemoryStore } from '../../core/memory/store.mjs';
+import { migrateMarkdown } from '../lib/old-memory.mjs';
 import { strengthOf, weightOf, halfLifeOf, isFaded, FADED_BELOW } from '../../core/memory/strength.mjs';
 import { pickCore, coreSnapshot } from '../../core/memory/tail.mjs';
 import { capWeight } from '../../core/memory/guard.mjs';
@@ -45,27 +46,19 @@ export default async function (t) {
     '- 値の壊れた行 <!-- {"id":"m_0bad000000001","at":5,"up":6,"by":{"kind":"human"},"src":[],"k":"???","w":9,"st":"later"} -->',
     '- メタの無い手書きの行',
   ].join('\n');
-  const parsed = parseLayer(md, OWL);
-  t.ok('古い形（k・w・st の無い行）はそのまま読める', parsed[0].text === '古い形の行' && !('kind' in parsed[0]) && !('weight' in parsed[0]) && parsed[0].by.botId === 'b_learner');
-  t.ok('k・w・st を読む', parsed[1].kind === 'promise' && parsed[1].weight === 3 && parsed[1].status === 'open');
-  t.ok('正しくない種類・重み・状態は無いものとして読む', !('kind' in parsed[2]) && !('weight' in parsed[2]) && !('status' in parsed[2]));
-  t.ok('メタの無い手書きの行は人の行（重み 3）', parsed[3].by.kind === 'human' && weightOf(parsed[3]) === 3);
-  const rendered = renderLayer(OWL, parsed, 'あなたについて');
-  t.ok('書き直しても知らないキー（future）と k・w・st が残る', rendered.includes('"future":{"x":1}') && rendered.includes('"k":"promise"') && rendered.includes('"w":3') && rendered.includes('"st":"open"'));
-  const again = parseLayer(rendered, OWL);
-  t.ok('書き直した形を読み戻すと同じ', again[1].kind === 'promise' && again[1].weight === 3 && again[1].status === 'open' && again[1].extraMeta.future.x === 1 && again[0].text === '古い形の行');
-
-  // ---- store: 種類・重みの追加と直し、忘れて戻しても知らないキーが残る
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-strength-'));
-  const dir = path.join(root, 'memory');
   const opened = new Set();
   try {
-    await fs.mkdir(path.join(dir, 'bots'), { recursive: true });
-    await fs.writeFile(path.join(dir, 'bots', `${OWL}.md`), md);
+    const { places, parsed, again } = await migrateMarkdown(root, OWL, md);
+    t.ok('古い形（k・w・st の無い行）はそのまま読める', parsed[0].text === '古い形の行' && !('kind' in parsed[0]) && !('weight' in parsed[0]) && parsed[0].by.botId === 'b_learner');
+    t.ok('k・w・st を読む', parsed[1].kind === 'promise' && parsed[1].weight === 3 && parsed[1].status === 'open');
+    t.ok('正しくない種類・重み・状態は無いものとして読む', !('kind' in parsed[2]) && !('weight' in parsed[2]) && !('status' in parsed[2]));
+    t.ok('メタの無い手書きの行は人の行（重み 3）', parsed[3].by.kind === 'human' && weightOf(parsed[3]) === 3);
+    t.ok('正本に知らないキーと種類・重み・状態が残る', again[1].extraMeta.future.x === 1 && again[1].kind === 'promise' && again[1].weight === 3 && again[1].status === 'open');
+    t.ok('書き込んだ全行を読み戻すと同じ', JSON.stringify(again) === JSON.stringify(parsed));
     let clock = NOW;
-    const open = () => { const next = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' }); opened.add(next); return next; };
+    const open = () => { const next = createMemoryStore({ dataDir: root, places, now: () => ++clock }); opened.add(next); return next; };
     const store = open();
-    await store.init();
     t.ok('前の版の置き場（k・w の無い行）をそのまま開ける', store.entries(OWL).length === 4 && store.get('m_0old000000001').text === '古い形の行');
     t.ok('外へ出す行に extraMeta は出ない', !('extraMeta' in store.get('m_0new000000001')));
     const added = await store.add({ layer: OWL, text: '分担の行', by: AI, kind: 'share', weight: 2, sources: [] });
@@ -76,13 +69,12 @@ export default async function (t) {
     t.ok('edit の null は外す', !('weight' in cleared.entry) && cleared.entry.kind === 'decision');
     const humanTag = await store.edit({ id: 'm_0new000000001', weight: 2, by: AI });
     t.ok('本文の変わらない直しでは by は替わらない（AI が人の行を自分の行にしない）', humanTag.entry.by.kind === 'human' && !('origBy' in humanTag.entry)
-      && store.recordsSince(0).at(-1).by.botId === 'b_learner');
+      && store.recordsSince(0, OWL).at(-1).by.botId === 'b_learner');
     await store.forget({ id: 'm_0new000000001', by: HUMAN });
     await store.unforget({ id: 'm_0new000000001', by: HUMAN });
     const reread = open();
-    await reread.init();
-    const back = await fs.readFile(path.join(dir, 'bots', `${OWL}.md`), 'utf8');
-    t.ok('忘れて戻しても、種類・重み・知らないキーが残る', reread.get('m_0new000000001').kind === 'promise' && reread.get('m_0new000000001').weight === 2 && back.includes('"future":{"x":1}'));
+    const back = places.of(null).get('memory', 'm_0new000000001').data;
+    t.ok('忘れて戻しても、種類・重み・知らないキーが残る', reread.get('m_0new000000001').kind === 'promise' && reread.get('m_0new000000001').weight === 2 && back.extraMeta.future.x === 1);
   } finally {
     for (const item of opened) item.close();
     await fs.rm(root, { recursive: true, force: true });

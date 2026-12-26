@@ -30,7 +30,7 @@ import { actorArgs, actorFromArgs } from '../remote/shared-host.mjs';
 export const INBOX_STATUSES = Object.freeze(['pending', 'delivering', 'sent', 'unknown']);
 const KEEP_DONE = 100;
 
-export function createInboxStore({ dir, now = Date.now } = {}) {
+export function createInboxStore({ dir, now = Date.now, idNow = (id) => id } = {}) {
   const file = path.join(dir, 'inbox.json');
   let cache = null;
   let queue = Promise.resolve();
@@ -79,13 +79,13 @@ export function createInboxStore({ dir, now = Date.now } = {}) {
       }
       const at = now();
       const payer = actorFromArgs(actorArgs(actor));
-      const item = { id: newId('inbox', at), sessionId, botId, channelId, threadId, postId, ...(payer ? { actor: payer } : {}), ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(notice ? { notice } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), status: 'pending', at, updatedAt: at };
+      const item = { id: newId('inbox', at), sessionId, botId, channelId: idNow(channelId), threadId, postId, ...(payer ? { actor: payer } : {}), ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(notice ? { notice } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), status: 'pending', at, updatedAt: at };
       data.items.push(item);
       return clone(item);
     }),
     list: ({ sessionId, status, channelId, threadId } = {}) => serial(async () => (await load()).items
       .filter((i) => (!sessionId || i.sessionId === sessionId) && (!status || i.status === status)
-        && (!channelId || i.channelId === channelId) && (threadId === undefined || i.threadId === threadId))
+        && (!channelId || i.channelId === idNow(channelId)) && (threadId === undefined || i.threadId === threadId))
       .map(clone)),
     mark: (ids, status, extra = {}) => mutate((data) => {
       if (!INBOX_STATUSES.includes(status)) throw new Error(`inbox status must be one of ${INBOX_STATUSES.join(' / ')}: ${status}`);
@@ -98,6 +98,8 @@ export function createInboxStore({ dir, now = Date.now } = {}) {
       }
       return changed;
     }),
+    /** inbox.json を、ほかに読み書きさせずに fn が書き換える。終わったら読み直す */
+    rewrite: (fn) => serial(async () => { try { return await fn(); } finally { cache = null; } }),
     remove: (ids) => mutate((data) => {
       const wanted = new Set(ids);
       const before = data.items.length;

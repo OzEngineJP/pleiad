@@ -1,5 +1,5 @@
 // 画面が今選んでいるワークスペース（会話の workspaceId と同じ形。個人は null）。
-// workspace-pages の切り替えが読めたときに写し、脇の複数ホストへの fanout と状態の好みが使う。
+// workspace-pages の切り替えが読めたときに写し、脇の読み元と状態の好みが使う。
 let current = null;
 let ready = false;
 // 切り替えを持たない画面だと画面が明示したか。既定は「まだ登録されていない」＝待つ（起動の順で、脇の一覧は切り替えの登録より先に読みを始める）。
@@ -29,7 +29,7 @@ export function watchCurrentWorkspace(workspaces) {
     const state = workspaces?.getState?.();
     const nextReady = state?.status === 'ready' && state?.fallback !== 'unreachable';
     const next = nextReady ? read(workspaces) : null;
-    // current が null から null のままでも、ready になったことは知らせる（送らなかった読みと修復をやり直すため）
+    // current が null から null のままでも、ready になったことは知らせる（一覧の読みをやり直すため）
     const changed = next !== current || nextReady !== ready;
     ready = nextReady;
     current = next;
@@ -45,6 +45,14 @@ export function watchCurrentWorkspace(workspaces) {
 }
 
 const sameWorkspace = (a, b) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+
+/** 別の窓で切り替えた直後は、通知が示す行き先と一覧の選択がそろってから先頭を開く。 */
+export async function workspaceSelected(id) {
+  const workspaces = switcher;
+  if (!id || !workspaces || noSwitcher) return true;
+  if (!sameWorkspace(workspaces.getState().current, id)) await workspaces.refresh();
+  return switcher === workspaces && ready && sameWorkspace(workspaces.getState().current, id);
+}
 
 /** 切り替えの知らせ（pleiad:workspace-switched）が、開いた先のために enterWorkspace が始めたものか。受け手は既定の画面を開かない（開いた先を開くのは呼んだ側） */
 export function enteringWorkspace(workspaceId) {

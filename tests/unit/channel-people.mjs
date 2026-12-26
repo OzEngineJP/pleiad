@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { createChannelStore } from '../../core/channels/store.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { isAuthor, authorKey, humanUid, isOwnHumanPost, normalizePeople, channelPeople, channelCreatedBy, personReadFloor } from '../../core/channels/types.mjs';
 import { createNotifications, notificationRecipient } from '../../core/notifications.mjs';
 import { openData } from '../../core/data-schema.mjs';
@@ -56,7 +56,8 @@ export default async function (t) {
     const dataDir = path.join(tmp, 'data');
     const dir = path.join(dataDir, 'channels');
     let ownerUid = OWNER;
-    const service = createChannelService({ dir, now: () => (clock += 10), ownerUid: () => ownerUid });
+    const places = memoryPlaces();
+    const service = createChannelService({ dir, places, now: () => (clock += 10), ownerUid: () => ownerUid });
     closers.push(() => service.close());
     await service.start();
     const ch = await service.create({ name: 'team' }, { kind: 'human' });
@@ -76,25 +77,16 @@ export default async function (t) {
     const badPeople = await service.update({ channelId: ch.id, people: [{ uid: '' }] }, { kind: 'human' }).then(() => null, (e) => e.code);
     t.ok('update: 形の違う people は INVALID', badPeople === 'INVALID', String(badPeople));
 
-    // ---- 前の版の書き直し（{...c, ...patch}。今の store.updateChannel も同じ形）で people・createdBy が残る
-    const indexFile = path.join(dir, 'index.json');
-    const raw = JSON.parse(await fs.readFile(indexFile, 'utf8'));
-    const oldWrite = { version: raw.version, channels: raw.channels.map((c) => (c.id === ch.id ? { ...c, ...{ purpose: '前の版が直した' } } : c)), reads: raw.reads };
-    await fs.writeFile(indexFile, JSON.stringify(oldWrite));
     await service.close();
     closers.length = 0;
-    const store = createChannelStore({ dir });
-    await store.updateChannel(ch.id, (c) => ({ ...c, name: 'team2' }));
-    const kept = await store.channel(ch.id);
-    t.ok('前の版の書き直し（index.json を {...c, ...patch} で書く）の後も people・createdBy が残る',
-      kept?.purpose === '前の版が直した' && kept.name === 'team2' && kept.people?.[0]?.uid === MEMBER && kept.createdBy === OWNER, JSON.stringify(kept));
 
-    // ---- 人ごとの既読: オーナーは index.json、メンバーは SQLite の表。招かれた時より前は既読
+    // ---- 人ごとの既読: オーナーは host.json、メンバーは SQLite の表。招かれた時より前は既読
     const events = [];
-    const service2 = createChannelService({ dir, now: () => (clock += 10), ownerUid: () => OWNER, emit: (e) => events.push(e) });
+    const service2 = createChannelService({ dir, places, now: () => (clock += 10), ownerUid: () => OWNER, emit: (e) => events.push(e) });
     closers.push(() => service2.close());
     await service2.start();
-    const beforeIndex = await fs.readFile(indexFile, 'utf8');
+    const hostFile = path.join(dir, 'host.json');
+    const beforeHost = await fs.readFile(hostFile, 'utf8');
     t.ok('readPosition: メンバーの行が無ければ招かれた時刻から', (await service2.readPosition({ channelId: ch.id, uid: MEMBER })) === invitedAt);
     const memberRead = await service2.markRead({ channelId: ch.id, at: invitedAt + 50, uid: MEMBER });
     t.ok('markRead: メンバーの既読はその人の表を進める', memberRead.readAt === invitedAt + 50 && (await service2.readPosition({ channelId: ch.id, uid: MEMBER })) === invitedAt + 50);
@@ -102,13 +94,13 @@ export default async function (t) {
     t.ok('markRead: 既読は戻らない（進める向きだけ）', back.readAt === invitedAt + 50);
     const early = await service2.markRead({ channelId: ch.id, at: 5, uid: 'u_late' });
     t.ok('markRead: 欄に居ない人はチャンネルを作った時刻より前に戻らない', early.readAt === ch.createdAt);
-    t.ok('メンバーの既読では index.json を書かない', (await fs.readFile(indexFile, 'utf8')) === beforeIndex);
+    t.ok('メンバーの既読では host.json を書かない', (await fs.readFile(hostFile, 'utf8')) === beforeHost);
     const threadRead = await service2.markRead({ channelId: ch.id, threadId: p1.id, at: invitedAt + 70, uid: MEMBER });
     t.ok('markRead: スレッドの既読もその人の表', threadRead.readAt === invitedAt + 70 && (await service2.readPosition({ channelId: ch.id, threadId: p1.id, uid: MEMBER })) === invitedAt + 70);
     const ownerBefore = await service2.readPosition({ channelId: ch.id });
     t.ok('メンバーの既読はオーナーの既読を動かさない', ownerBefore !== invitedAt + 50);
     const ownerAsUid = await service2.markRead({ channelId: ch.id, at: invitedAt + 200, uid: OWNER });
-    t.ok('オーナーの uid を付けた既読は今までどおり index.json', ownerAsUid.readAt === invitedAt + 200 && JSON.parse(await fs.readFile(indexFile, 'utf8')).reads[ch.id]?.readAt === invitedAt + 200);
+    t.ok('オーナーの uid を付けた既読は今までどおり host.json', ownerAsUid.readAt === invitedAt + 200 && JSON.parse(await fs.readFile(hostFile, 'utf8')).reads[ch.id]?.readAt === invitedAt + 200);
     events.length = 0;
     await service2.markRead({ channelId: ch.id, at: invitedAt + 300, uid: MEMBER });
     t.ok('メンバーの既読は channelRead を出さない（画面と通知の既読はオーナーのもの）', !events.some((e) => e.type === 'channelRead'));
@@ -162,7 +154,7 @@ export default async function (t) {
     nHandle.release();
 
     // ---- ops: 投稿者の uid と、自分の投稿を uid で決める
-    const opsService = createChannelService({ dir: path.join(tmp, 'ops', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
+    const opsService = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'ops', 'channels'), now: () => (clock += 10), ownerUid: () => OWNER });
     closers.push(() => opsService.close());
     await opsService.start();
     const HUMAN = { by: 'human', via: 'ui', local: true };

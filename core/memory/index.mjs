@@ -1,7 +1,7 @@
 // 記憶の索引（派生）。node:sqlite の FTS5（tokenize='trigram'）で候補を引き、順位づけは JS で行う。
 // node:sqlite は Node 22.16 以降（package.json の engines）で使える。それでも読み込めない・FTS5 の trigram が無い・ファイルが壊れた
 // ときは、メモリ上の走査に切り替える（件数は数百〜数千。と同じ作り）。どちらの道でも候補は同じ集合になり、
-// 最後の絞り込みと順位づけは同じ JS の関数を通るので、結果は同じになる。壊れた索引ファイルは捨てて markdown から作り直す。
+// 最後の絞り込みと順位づけは同じ JS の関数を通るので、結果は同じになる。壊れた索引ファイルは捨てて正本から作り直す。
 //
 // createMemoryIndex({ file, loadSqlite, log }) → {
 //   sync(entries, hash)                          … 正本の写しを渡す。hash が前と違えば索引を作り直す（sqlite を使うときだけ重い）

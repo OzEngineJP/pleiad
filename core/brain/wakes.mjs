@@ -51,12 +51,12 @@ export class WakeError extends Error {
   constructor(code, detail = {}) { super(code); this.code = code; this.detail = detail; }
 }
 
-export function createWakes({ dataDir, channels, bots, dispatch, enablement, clock, now = () => clock.now(), emit = () => {}, localeOf = () => 'ja', tickMs = WAKE_TICK_MS, expireConcerns = () => {} } = {}) {
+export function createWakes({ dataDir, todos, channels, bots, dispatch, enablement, clock, now = () => clock.now(), emit = () => {}, localeOf = () => 'ja', tickMs = WAKE_TICK_MS, expireConcerns = () => {} } = {}) {
   let handle = null, table = null;
   let timer = null;
   let closed = true;
   let running = null;
-  const open = () => { if (!table) { handle = openData(dataDir); table = followUpTable(handle.db, now); } return table; };
+  const open = () => { if (!table) { handle = openData(dataDir); table = followUpTable(handle.db, now, todos); } return table; };
   const changed = (botId) => { try { emit({ type: 'brainChanged', botId }); } catch { /* 画面への知らせの失敗で保存を戻さない */ } };
   const save = (w) => { const { id, botId, status, at, ...data } = w; open().put(id, botId, status, at, data); return w; };
 

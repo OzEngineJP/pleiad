@@ -256,7 +256,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return active?.tenant?.id === connection.tenant.id ? active : null;
   }
   function notifyHosts(target) {
-    if (target === active) for (const listener of hostListeners) listener(target.hosts ?? []);
+    if (target !== active) return;
+    // status は状態を最後に知らせた時の写し。画面の多くは status.hosts を読むので、状態が変わらなくても新しい一覧に替える
+    // （替えないと、クラウドが止まったままの画面では、戻った PC がいつまでもオフラインに見える）
+    status = Object.freeze({ ...status, hosts: target.hosts ?? [] });
+    for (const listener of hostListeners) listener(target.hosts ?? []);
   }
   function markHost(connection, hostId, approved) {
     const target = sharedOf(connection);
@@ -307,11 +311,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return true;
   }
 
-  /** 一覧の行の口（web/rows/client.mjs の send）。このアカウントのセッションで送る */
+  /** 一覧の行と正本の口（web/rows/client.mjs・relay/items/client.mjs の send）。このアカウントのセッションで送る */
   async function sendRows(connection, path, init) {
     const signal = AbortSignal.any([connection.signal, init.signal]);
-    // ブラウザー版は Cookie と CSRF の口。デスクトップ版の ID トークンの口（/v1/rows/*）とは場所が違う
-    const browserPath = path.startsWith('/v1/rows/') ? '/session/rows/' + path.slice('/v1/rows/'.length) : path;
+    // ブラウザー版は Cookie と CSRF の口。デスクトップ版の ID トークンの口（/v1/rows/*・/v1/items/*）とは場所が違う
+    const browserPath = path.replace(/^\/v1\/(rows|items)\//, '/session/$1/');
     const attempt = () => send(browserPath, { ...init, signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: { ...init.headers, ...(init.method === 'POST' && { 'X-CSRF-Token': connection.csrf }) } });
     const used = connection.csrf;
@@ -637,6 +641,16 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     mount(connection, connection.host);
   }
 
+  // ページから開いても、許可済みの PC に保存先を聞けるようにする。クラウドには接続しない。
+  async function personalHosts({ account, tenant }) {
+    if (active || !isOwnPersonal(tenant) || account.personalAccess?.mode === 'read_only'
+      || !hostMemory.read(account.accountId, tenant.id).approved.length) return;
+    const connection = replace(tenant.id);
+    Object.assign(connection, { account, tenant, tenants: account.tenants, csrf: account.csrf });
+    await listHosts(connection, { notify: false });
+    if (connection === active) return { hosts: connection.hosts, accountId: account.accountId, tenant };
+  }
+
   async function connect({ tenantId } = {}) {
     const connection = replace(tenantId);
     publish('loading-hosts');
@@ -803,7 +817,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       statusListeners.add(listener);
       return () => statusListeners.delete(listener);
     },
-    connect,
+    connect, personalHosts,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
     openWindow,
     openConnection,

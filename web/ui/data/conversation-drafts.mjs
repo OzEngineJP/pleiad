@@ -1,3 +1,4 @@
+import { personStorage } from '../../person-storage.mjs';
 import { randomId } from '../../dom.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { t as translate } from '../../i18n.mjs';
@@ -228,7 +229,7 @@ export function mountMainConversationDrafts(ports) {
   const {
     state, conversationRequests, transport, chatEdit,
     $, chatAttach, editTarget,
-    storage = globalThis.localStorage, clock = draftClock,
+    storage = personStorage(), clock = draftClock,
     t = translate,
   } = ports;
 

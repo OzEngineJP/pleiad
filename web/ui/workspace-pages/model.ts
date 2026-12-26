@@ -1,12 +1,9 @@
 import { t } from '../../i18n.mjs';
 import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlockTypes } from '../../../core/workspace-data/document.mjs';
 /** Where a page is kept: on this PC only, or on Plus (synced and shareable). */
-export type Place = 'pc' | 'plus';
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
-  /** Set by the screen when the host keeps pages in both places (WorkspaceClient.places): the place the page was read from. */
-  place?: Place;
   access?: number;
   /** The reader's own permission and role in the workspace, when Plus tells it with the page (no one else's, no address). */
   viewer?: { access: 'read' | 'comment' | 'edit' | 'share'; role: string };
@@ -75,7 +72,7 @@ export type SearchResult = { pageId: string; blockId: string | null; title: stri
 /** One deletion in the workspace trash: the page it started from, and every page that went with it. */
 export type TrashEntry = {
   deletionId: string; pageId: string; title: string; kind: Page['kind']; parentId: string | null; position: number;
-  pageIds: string[]; deletedAt: string; place?: Place;
+  pageIds: string[]; deletedAt: string;
 };
 export type Segment = { blockId: string; path: number[]; segment: number };
 
@@ -177,8 +174,7 @@ export function moveTarget(pages: Page[], sourceId: string, targetId: string, re
     if (parent === sourceId) return;
     parent = pages.find(page => page.id === parent)?.parentId ?? null;
   }
-  // Each place (this PC / Plus) numbers its own top-level pages from 0: count only the target's place, or an edge drop lands at the wrong index
-  const siblings = pages.filter(page => page.id !== sourceId && page.parentId === parentId && (relation === 'inside' || page.place === target.place))
+  const siblings = pages.filter(page => page.id !== sourceId && page.parentId === parentId)
     .sort((left, right) => left.position - right.position);
   const position = relation === 'inside' ? siblings.length
     : siblings.findIndex(page => page.id === targetId) + Number(relation === 'after');

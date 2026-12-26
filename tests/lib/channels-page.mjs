@@ -42,7 +42,7 @@ export async function withPage(run) {
   }
 }
 
-export async function withChannel(run, { thread = {}, derived = [], channel = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {} } = {}) {
+export async function withChannel(run, { thread = {}, derived = [], channel = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {}, composerOptions = {} } = {}) {
   await withPage(async () => {
     const calls = [], composers = [];
     const host = {
@@ -55,7 +55,7 @@ export async function withChannel(run, { thread = {}, derived = [], channel = {}
       renderAssistantMarkdown: text => text,
       createTocRowsPresentation: ui.createTocRowsPresentation,
       createThreadComposer(options) {
-        const view = ui.createThreadComposer(options);
+        const view = ui.createThreadComposer({ ...options, ...composerOptions });
         composers.push({ options, view });
         return view;
       },
@@ -69,6 +69,7 @@ export async function withChannel(run, { thread = {}, derived = [], channel = {}
         };
         return {};
       },
+      invokeOn: (_hostId, op, args) => host.invoke(op, args),
       ...services,
     };
     const feed = createFeed(host);

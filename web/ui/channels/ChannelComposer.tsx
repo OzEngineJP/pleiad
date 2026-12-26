@@ -1,4 +1,5 @@
 import type { MountRoot } from '../entry';
+import { ConnectionNotice, type ConnectionNoticeProps, type ConnectionView } from '../conversation-support/ConnectionNotice';
 import { ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
 import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
@@ -132,6 +133,8 @@ export type ThreadPlaceState = {
     childHostIds: string[];
     singleLocal?: boolean | null;
     mainLocked?: boolean;
+    /** ホストだけを選ぶ（フォルダーと「子にも許可」は出さない） */
+    hostOnly?: boolean;
     childDisabled?: boolean;
     explanation?: string;
     summaryNote?: string;
@@ -141,6 +144,7 @@ export type ThreadPlaceState = {
 };
 
 export type ThreadComposerOptions = {
+  connection?: Pick<ConnectionNoticeProps, 'store' | 'act'>;
   host: Loose;
   kit: ThreadComposerKit;
   /** 部品の id の頭（スレッド 'th'・チャンネルの流れ 'chFeed'）。#thPrompt・#chFeedPrompt のように付く */
@@ -163,7 +167,7 @@ export type ThreadComposerOptions = {
   replyTo?: () => string | null;
   onSend: (post: Loose) => Promise<void>;
   receiver?: () => Loose | null;
-  session?: () => { sessionId: string | null; cwd: string; backend?: string } | null;
+  session?: () => { sessionId: string | null; cwd: string; backend?: string; guessed?: boolean } | null;
   sessionOf?: ((bot: Loose) => { sessionId: string | null; cwd: string; backend?: string } | null) | null;
   skills?: {
     key: (text: string) => string;
@@ -197,8 +201,15 @@ export type ThreadComposerOptions = {
   place?: {
     onCwd?: (path: string) => void;
     onChildHost?: (hostId: string, allowed: boolean) => void;
+    /** 始めるホストを選んだ（place.hostOnly の欄） */
+    onHost?: (hostId: string) => void;
+    chosenHost?: () => string | null;
     onOpen?: () => void;
   };
+  /** 送れない理由（始めるホストが止まっている）。書くことはできる */
+  blocked?: () => string | null;
+  hostNotice?: () => Omit<ConnectionView, 'kind'> | undefined;
+  openSharing?: () => void;
   /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
   waitPlace?: () => string | null;
   /** この入力欄のコメントの束の scope（読むたびに聞く）。無ければ束を出さない（流れの欄など） */
@@ -210,7 +221,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope,
+  connection, prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null, hostNotice, openSharing,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -329,6 +340,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       on: {
         cwd: (path: string) => placeHandlers?.onCwd?.(path),
         childHost: (id: string, allowed: boolean) => placeHandlers?.onChildHost?.(id, allowed),
+        mainHost: (id: string) => { placePanel?.hide(true); placeHandlers?.onHost?.(id); },
       },
       hide: (focus?: boolean) => placePanel?.hide(focus),
       listFolders,
@@ -342,7 +354,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       ...(state.allowedFolders !== undefined ? { allowedFolders: state.allowedFolders, unlimitedFolders: Boolean(state.unlimitedFolders) } : {}),
       place: {
         ...state.place,
-        mainLocked: state.place.mainLocked ?? true,
+        mainLocked: state.place.mainLocked ?? !state.place.hostOnly,
         childDisabled: Boolean(disabled || state.disabled || state.place.childDisabled),
       },
     };
@@ -357,7 +369,8 @@ export function createThreadComposer(createRoot: MountRoot, {
       return;
     }
     const folderName = placeState.cwd ? baseName(placeState.cwd) : t('chat.composer.cwd');
-    const label = placeLabel({ hostName: omitHostInSingleLocal(placeState.place) ? '' : placeState.hostName, folderName });
+    const label = placeState.place.hostOnly && !placeState.cwd ? placeState.hostName
+      : placeLabel({ hostName: omitHostInSingleLocal(placeState.place) ? '' : placeState.hostName, folderName });
     const branch = placeState.git ? (placeState.git.branch ?? (placeState.git.head ? t('git.detached', { hash: placeState.git.head }) : '')) : '';
     els.cwdChip.hidden = false;
     els.cwdChip.disabled = Boolean(disabled || placeState.disabled);
@@ -396,7 +409,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     saveTimer = null;
     if (!draftKey) return;
     const snap = edit.snapshot() ?? pendingEdit;
-    const d = { text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
+    const chosenHost = placeHandlers?.chosenHost?.();
+    const d = { ...(chosenHost ? { chosenHost } : {}), text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
     if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
     saveServerDraft();
@@ -407,7 +421,8 @@ export function createThreadComposer(createRoot: MountRoot, {
   const serverPending = new Map<string, { text: string; editing: Loose | null; at: number; timer: ReturnType<typeof setTimeout> | null }>();
   const serverWrites = new Map<string, Promise<unknown>>();
   // ホストを区別するのは端末だけ。画面の切り替え後も元のホストに元のキーで読み書きする。
-  function serverDraft(owner: string, op: 'drafts.save' | 'drafts.load', data: Loose = {}) {
+  // 宛先の無い画面（自分のホストが無く、PC も全部止まっている）では呼ぶ時点で投げるので、async で約束の失敗にする（書きかけは端末に残る）
+  async function serverDraft(owner: string, op: 'drafts.save' | 'drafts.load', data: Loose = {}) {
     const place = parsePlaceKey(owner);
     const args = { key: place?.id ?? owner, ...data };
     return host.invokeOn ? host.invokeOn(place?.hostId ?? null, op, args) : host.invoke(op, args);
@@ -492,10 +507,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const mountResendBand = ((note: HTMLElement, row: HTMLElement, actions: WakeActions) =>
     (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
+  const sendBlocked = () => Boolean(connection?.store.getState().connectionNotice.sendBlocked);
   const edit = c.useEdit({
     mountBand: mountResendBand,
     kind: 'reply', texts: { running: t('channels:thread.resend.running'), editorLabel: labels ? t(labels.input) : undefined }, announce: (text: string) => announce(text),
     host: {
+      blocked: sendBlocked,
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
       write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
       send: (ctx: Loose) => editHost.send(ctx), branch: (ctx: Loose) => editHost.branch(ctx),
@@ -539,7 +556,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     input.value = '';
     c.shell.exit();
     saveDraft();
-    try { await host.runShell({ sessionId: s.sessionId, runId: `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, command, ...(s.cwd ? { cwd: s.cwd } : {}) }); say(''); }
+    try { await host.runShell({ sessionId: s.sessionId, runId: `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, command, ...(s.cwd && !s.guessed ? { cwd: s.cwd } : {}) }); say(''); }
     catch (err: any) { c.shell.enter(); input.value = command; say(t('chat.shell.runFailed', { error: err?.message ?? String(err) }), true); }
   }
   const restoreOutboxText = (text: string) => {
@@ -548,12 +565,18 @@ export function createThreadComposer(createRoot: MountRoot, {
     input.focus();
     saveDraft();
   };
+  const scheduleRequest = (entry: Loose, op: string) => host.invokeOn
+    ? host.invokeOn(entry.hostId, op, { id: entry.id })
+    : host.invoke(op, { id: entry.id });
   const scheduleActions = {
-    now: async (entry: Loose) => { await host.invoke('sessions.sendScheduledNow', { id: entry.id }); },
-    cancel: async (entry: Loose) => { await host.invoke('sessions.cancelSchedule', { id: entry.id }); },
+    get sendBlocked() { return sendBlocked(); },
+    now: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.sendScheduledNow'); },
+    cancel: async (entry: Loose) => { await scheduleRequest(entry, 'sessions.cancelSchedule'); },
     edit: async (entry: Loose) => {
-      const taken = await host.invoke('sessions.cancelSchedule', { id: entry.id });
+      const taken = await scheduleRequest(entry, 'sessions.cancelSchedule');
       const text = taken?.entry?.args?.prompt ?? entry.args?.prompt ?? '';
+      const id = entry.hostId ?? ownHostIdOrNull();
+      if (id) placeHandlers?.onHost?.(id);
       restoreOutboxText(text);
     },
   };
@@ -571,7 +594,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });
   els.fileIn.onchange = () => { att.attachFiles([...els.fileIn.files]); els.fileIn.value = ''; };
 
-  function syncSend() { els.send.disabled = busy() || disabled || Boolean(att.blockReason()); }
+  const sendTitle = els.send.title;
+  function syncSend() {
+    const reason = blocked();
+    els.send.disabled = sendBlocked() || busy() || disabled || Boolean(reason) || Boolean(att.blockReason());
+    els.send.title = reason ?? sendTitle;
+  }
 
   function paintHint() {
     nextActions?.refresh();
@@ -640,7 +668,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];
     const text = commentMessage(body.text, notes, agentLang, null, inks);
-    const post = { ...body, text };
+    const post: Loose = { ...body, text };
     const clientId = clientIdOf(owner, post, at);
     sending.add(owner);
     failures.delete(owner);
@@ -658,8 +686,11 @@ export function createThreadComposer(createRoot: MountRoot, {
       }
       if ((draftKey ?? '') !== owner) return;
       if (target !== postHost()) { dismissWake(); return; }
+      const cancelled = () => (draftKey ?? '') !== owner || target !== postHost();
+      const ready = post.attachments.length ? await att.forHost(post, target, cancelled) : post;
+      if (!ready || cancelled()) return;
       taken = takeSent(version);
-      await onSend({ ...post, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
+      await onSend({ ...ready, target, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
       if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
@@ -679,6 +710,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     return answerTo ? { ...body, answerTo } : body;
   }
   async function submit({ at = null }: { at?: number | null } = {}) {
+    if (sendBlocked()) return;
     if (edit.active) return edit.send();
     if (busy() || disabled || pendingWake) return;
     if (c.shell?.active) return runShell();
@@ -686,6 +718,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     c.slash?.close();
     const body = composePost();
     if (!body.text.trim() && !body.attachments.length && !hasComments()) return;
+    const held = blocked();
+    if (held) { say(held); return; }
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
     // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない。コメントが付いているときは投稿に回す）
@@ -850,6 +884,22 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (node) stripWatch.observe(node);
     }
   }
+  const noteHost = els.connNoteHost;
+  const connectionRoot = connection && noteHost ? createRoot(new DocumentFragment()) : null;
+  function paintNotice() {
+    if (!connection || !noteHost) return;
+    const notice = hostNotice?.();
+    connectionRoot?.render(<ConnectionNotice {...connection} noteHost={noteHost} recheck={() => {}} leave={() => {}}
+      fallback={notice && { ...notice, kind: 'host', action: 'openSharing' }}
+      act={action => action === 'openSharing' ? openSharing?.() : connection.act(action)} />);
+  }
+  if (connection && noteHost) {
+    paintNotice();
+    syncSend();
+  }
+  const unsubscribe = connection?.store.subscribe((next, prev) => {
+    if (next.connectionNotice.id !== prev.connectionNotice.id) { syncSend(); edit.refresh(); paintSchedules(); }
+  });
   const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
   stripPhone.addEventListener('change', onStripPhoneChange);
   // 段の左の「あなた待ち」（web/ui/composer/WaitsBar.tsx）。一覧を開くときは @・/ の候補を閉じる
@@ -887,11 +937,12 @@ export function createThreadComposer(createRoot: MountRoot, {
       els.attach.disabled = disabled;
       form.classList.toggle('disabled', disabled);
       paintPlace();
+      paintNotice();
       syncSend();
       say(on ? reason : '', true);
       paintHint();
     },
-    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); commentTray?.sync(); c.fit(); },
+    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); paintNotice(); syncSend(); commentTray?.sync(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
       // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
       if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
@@ -950,6 +1001,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     destroy() {
       leave();
       unwatchComments?.();
+      unsubscribe?.();
+      connectionRoot?.unmount();
       commentTray?.destroy?.();
       dictation?.destroy();
       abortConfirm.dispose();

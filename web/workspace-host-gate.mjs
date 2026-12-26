@@ -1,10 +1,11 @@
 // 入力欄・一覧・作成画面で共有する組織のホストを読む。個人は null。
 // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決める（core/server.mjs の workspaceHosts）。
-// 読み直すのは、ワークスペースを切り替えたときと、この PC の共有を変えたとき（出来事 workspaceHostsChanged）。
+// ほかの人の共有変更は workspaceHostsChanged が届かない。組織を表示している間だけ補う。
 import { currentWorkspaceId, currentWorkspaceName, currentWorkspaceReady, onCurrentWorkspace } from './current-workspace.mjs';
 
 // 読み直しの間隔（回数 = 要素数）。起動直後にサーバーが組織の種類を覚え直すのを待つ。合わせて約 15 秒で打ち切る
 const WORKSPACE_HOSTS_RETRY_MS = [1000, 2000, 4000, 8000];
+const TEAM_REFRESH_MS = 60_000;
 
 /**
  * @param {object} o
@@ -14,10 +15,11 @@ const WORKSPACE_HOSTS_RETRY_MS = [1000, 2000, 4000, 8000];
  * @param {() => void} [o.onError] 一覧の取得失敗を知らせる
  * @param {() => void} o.onChange 値が変わったとき（入力欄の描き直し）
  * @param {(workspaceId: string) => Promise<any> | any} [o.read] 値の読み方（既定は手元のサーバーの workspaceHosts。ブラウザー版は Plus のホストの一覧から組む）
- * @param {{ addEventListener?: Function }} [o.target] 出来事を受ける窓（試験で差し替える）
+ * @param {() => Promise<void>} [o.refreshHosts] ブラウザー版で Plus の一覧を更新する（subscribeHosts が load を呼ぶ）
+ * @param {{ addEventListener?: Function, document?: Document, setTimeout?: Function, clearTimeout?: Function }} [o.target] 出来事を受ける窓（試験で差し替える）
  * @param {number[]} [o.retryMs] 読めなかったとき・組織の違う答えのときの読み直しの間隔（ミリ秒。要素数が上限の回数。試験で差し替える）
  */
-export function createWorkspaceHostGate({ request, enabled, onChange, onError, includePersonal = false, read = null, target = globalThis.window, retryMs = WORKSPACE_HOSTS_RETRY_MS }) {
+export function createWorkspaceHostGate({ request, enabled, onChange, onError, includePersonal = false, read = null, refreshHosts, target = globalThis.window, retryMs = WORKSPACE_HOSTS_RETRY_MS }) {
   /** @type {import('./workspace-hosts.mjs').WorkspaceHosts & { id: string } | null} */
   let value = null;
   let personalHosts = null;
@@ -25,6 +27,25 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
 
   let pending = null;
   let retryTimer = null;
+  let timer, overdue = false;
+  function schedule() {
+    if (currentWorkspaceId() && enabled()) timer = target?.setTimeout?.(check, TEAM_REFRESH_MS);
+  }
+
+  async function check() {
+    if (!currentWorkspaceId() || !enabled()) return;
+    overdue = Boolean(target?.document?.hidden);
+    if (overdue) return;
+    if (refreshHosts) {
+      const before = seq;
+      try { await refreshHosts(); } finally {
+        if (seq === before) schedule(); // 一覧を受け取れなかった
+      }
+    } else {
+      pending = refresh(0, true);
+    }
+  }
+  target?.document?.addEventListener('visibilitychange', () => { if (overdue) void check(); });
   function load() {
     clearTimeout(retryTimer);
     retryTimer = null;
@@ -43,8 +64,10 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
     retryTimer?.unref?.();
   }
 
-  async function refresh(attempt) {
+  async function refresh(attempt, background = false) {
     const mine = ++seq;
+    target?.clearTimeout?.(timer);
+    overdue = false;
     const workspaceId = currentWorkspaceId();
     // 同じ個人ワークスペースの再取得中に、ほかの PC の接続通知でクラウドが一覧から消えないようにする。
     if (workspaceId || !currentWorkspaceReady() || !enabled()) personalHosts = null;
@@ -55,20 +78,26 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
     // request/read が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
     const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {})).catch(() => null);
     if (mine !== seq) return;
+    const same = workspaceId && typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
+    const valid = same && Array.isArray(answer.hosts);
+    if (valid || background) schedule();
+    if (background && !valid) return; // 一時的に届かなくても、表示中の一覧を空にしない
     if (!Array.isArray(answer?.hosts)) onError?.();
     // 読めなかったとき・別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
     personalHosts = !workspaceId && !answer?.workspaceId && Array.isArray(answer?.hosts) ? answer.hosts : null;
-    const same = workspaceId && typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
-    value = same ? {
+    const next = same ? {
       id: workspaceId,
       name: currentWorkspaceName() || workspaceId,
       localShared: answer.localShared === true,
+      ...(answer.localAccepts !== undefined && { localAccepts: answer.localAccepts === true, localNeedsFolder: answer.localNeedsFolder === true }),
       pcNotAllowed: answer.pcNotAllowed === true,
       hosts: Array.isArray(answer.hosts) ? answer.hosts : [],
     } : null;
+    if (valid && JSON.stringify(next) === JSON.stringify(value)) return;
+    value = next;
     onChange();
     // 読み直すのは組織を開いているときだけ。個人では「読めない」が恒久の断り（ホスト自身の画面だけ等）のことがあり、読み直しても変わらない
-    if (workspaceId && (!Array.isArray(answer?.hosts) || !same)) scheduleRetry(attempt);
+    if (workspaceId && !valid) scheduleRetry(attempt);
   }
 
   onCurrentWorkspace(() => { void load(); });

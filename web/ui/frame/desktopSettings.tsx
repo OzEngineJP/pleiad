@@ -20,6 +20,7 @@ import type { SharingSettingsSource } from './settings/SharingSettings';
 const PlaceStatus = lazy(() => import('./settings/plugins/PlaceStatus').then(module => ({ default: module.PlaceStatus })));
 
 export interface DesktopSettingsSources {
+  location?: import('../data-location/location').DataLocation;
   /** 範囲つきの設定の読み書き。あれば、範囲を持つ項目の見出しが範囲を切り替える帯になる */
   scope?: SettingsScopeSource;
   input?: ReturnType<typeof createInputSettings>;
@@ -76,11 +77,12 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <NotificationSettings source={notifications} t={t} />;
     },
   });
-  if (plus) entries.push({
+  const location = sources.location;
+  if (location) entries.push({
     id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
     loadBody: async () => {
-      const { SyncSettings } = await import('./settings/SyncSettings');
-      return () => <SyncSettings source={plus.source} t={t} />;
+      const { DataLocationSettings } = await import('../data-location/DataLocationSettings');
+      return () => <DataLocationSettings location={location} />;
     },
   });
   if (setup) entries.push({

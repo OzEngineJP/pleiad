@@ -74,6 +74,10 @@ export default async function (t) {
   const per = (trigger) => firesPerWeek(trigger);
   t.ok('頻度: 毎日 = 週 7 回・平日だけ = 週 5 回・週 2 回 = 2', per(daily) === 7 && per({ ...daily, weekdaysOnly: true }) === 5 && per({ kind: 'weekly', days: [1, 4], at: '07:00' }) === 2);
   t.ok('頻度: 毎分の cron は週 10080 回（数える上限）・時間帯つきの 30 分おきは 1 日 19 回 × 7', per({ kind: 'cron', expr: '* * * * *' }) === 10080 && per(window) === 19 * 7, String(per(window)));
+  for (const timeZone of ['UTC', 'Asia/Tokyo', 'America/New_York']) {
+    t.ok(`頻度: ${timeZone} の 9 時と 18 時を毎日含む`, per({ ...window, timeZone }) === 19 * 7);
+    t.ok(`頻度: ${timeZone} の夜をまたぐ帯も両端を含む`, per({ ...window, timeZone, window: { from: '21:00', to: '06:00' } }) === 19 * 7);
+  }
   t.ok('頻度: 30 分おきより 60 分おきは少ない・出来事は数えない（null）', per({ kind: 'interval', minutes: 60 }) < per(every30) && per({ kind: 'event', on: 'done', scope: 'all' }) === null);
 
   // ---- イベントの選び方

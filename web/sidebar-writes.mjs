@@ -391,6 +391,7 @@ export function mountSidebarWrites(ports) {
   const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, schedulePaint: scheduleSessionPaint,
     setGrouped, joinGroup, moveGroup } = sidebarWrites;
   const menus = createSidebarMenus({
+    carryItems: ports.carryItems,
     side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
     currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
     gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),

@@ -162,7 +162,10 @@ final class PlusManager {
                                                  redirectUri: PlusAuth.CALLBACK_URL, clientTag: clientTag)
                 store.clearPending()
                 flowError = nil
+                hostsLock.lock()
+                if currentUid() != t.uid { hosts = []; hostsError = nil }
                 session.signIn(t)
+                hostsLock.unlock()
                 emit()
                 fetchAccount()
                 emit()
@@ -179,7 +182,11 @@ final class PlusManager {
     func logout() {
         worker.async { [self] in
             onSignOut?()   // APNs の登録は ID トークンが要る: 捨てる前に解除する
+            hostsLock.lock()
             session.signOut()
+            hosts = []
+            hostsError = nil
+            hostsLock.unlock()
             store.clearPending()
             flowError = nil
             emit()
@@ -273,6 +280,10 @@ final class PlusManager {
     /// 持っている ID トークンを期限ぎりぎりまで使う口（画面の呼び出しが 401 のあと currentIdToken を聞く）。
     func idToken() -> String? { session.idToken(config?.refreshUrl) }
 
+    func idTokenForUid(_ uid: String, force: Bool = false) throws -> String? {
+        try session.idTokenForUid(config?.refreshUrl, uid: uid, force: force)
+    }
+
     // 中継とホストの券。ここでは期限ぎりぎりまで使い（接続のたびに券を取るので）、
     // 401 なら新しくしてもう一度だけ聞く。
     private lazy var tickets = PlusTicketIssuer(
@@ -327,7 +338,7 @@ final class PlusManager {
         func token(force: Bool) throws -> String {
             let value: String?
             if let expectedUid {
-                value = try session.idTokenForUid(config?.refreshUrl, uid: expectedUid, force: force)
+                value = try idTokenForUid(expectedUid, force: force)
             } else {
                 value = force ? currentIdToken() : idToken()
             }
@@ -496,6 +507,15 @@ final class PlusManager {
     @discardableResult
     func fetchHosts() -> HostsResult {
         hostsLock.lock(); defer { hostsLock.unlock() }
+        func expiredHosts() -> HostsResult {
+            if session.signedIn() && session.error == "unreachable" { return HostsResult(hosts: hosts, error: "unreachable") }
+            session.signOut()
+            hostsError = "signed-out"
+            flowError = "relogin"
+            worker.async { [self] in emit() }
+            return HostsResult(hosts: hosts, error: hostsError)
+        }
+        if hostsError == "signed-out" && !session.signedIn() { return HostsResult(hosts: hosts, error: hostsError) }
         let account = session.account
         if config?.state != "on" || account?.status != "plus" {
             hosts = []
@@ -503,20 +523,20 @@ final class PlusManager {
             return HostsResult(hosts: [])
         }
         do {
-            guard var token = idToken() else { return HostsResult(hosts: hosts, error: "signed-out") }
+            guard var token = idToken() else { return expiredHosts() }
             let latest: [PlusHost]
             do {
                 latest = try PlusApi.fetchHosts(apiBase, idToken: token, clientTag: clientTag)
             } catch let e as PlusApiError {
                 guard e.status == 401 else { throw e }
                 guard let t = currentIdToken() else {
-                    session.signOut(); hosts = []; return HostsResult(hosts: [])
+                    return expiredHosts()
                 }
                 token = t
                 do {
                     latest = try PlusApi.fetchHosts(apiBase, idToken: token, clientTag: clientTag)
                 } catch let e2 as PlusApiError {
-                    if e2.status == 401 { session.signOut(); hosts = []; return HostsResult(hosts: []) }
+                    if e2.status == 401 { return expiredHosts() }
                     throw e2
                 }
             }
@@ -539,7 +559,15 @@ final class PlusManager {
         }
     }
 
-    func cachedHosts() -> HostsResult { hostsLock.lock(); defer { hostsLock.unlock() }; return HostsResult(hosts: hosts, error: hostsError) }
+    func cachedHosts() -> HostsResult {
+        hostsLock.lock(); defer { hostsLock.unlock() }
+        if !session.signedIn() && !hosts.isEmpty && hostsError != "signed-out" {
+            hostsError = "signed-out"
+            flowError = "relogin"
+            worker.async { [self] in emit() }
+        }
+        return HostsResult(hosts: hosts, error: hostsError)
+    }
     func currentRelayUrl() -> String? { config.flatMap { $0.relayUrl.isEmpty ? nil : $0.relayUrl } }
     func currentUid() -> String? { session.record()?.uid }
 

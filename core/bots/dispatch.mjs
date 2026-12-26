@@ -175,7 +175,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const allowed = () => enablement?.allowed() ?? true;
   const mayFinish = (rec) => !enablement || enablement.finishing(rec.sessionId)
     || (enablement.enabled() && rec.generation === enablement.generation());
-  const inbox = createInboxStore({ dir: channels?.dir ?? path.join(host?.dataDir ?? '.', 'channels'), now });
+  const inbox = createInboxStore({ dir: channels?.dir ?? path.join(host?.dataDir ?? '.', 'channels'), now, idNow: channels?.idNow });
   const addInbox = inbox.add;
   inbox.add = args => bots.withActivity ? bots.withActivity(args.botId, () => addInbox(args)) : addInbox(args);
   const active = new Map();        // sessionId → ターンの記録（begin から onTurnEnd まで）
@@ -1172,7 +1172,7 @@ ${text}`;
     if (cwd !== undefined) {
       if (cwd === null) choice.cwd = null;
       else {
-        const real = await usablePlaceCwd(bot.id, cwd, host.getBackend(bot.backend));
+        const real = await usablePlaceCwd(bot.id, cwd, await host.modeSource(bot.backend));
         if (!real) throw invalid('the folder is not one this bot may work in');
         choice.cwd = real;
       }
@@ -1216,7 +1216,7 @@ ${text}`;
   const readEffectiveChildHosts = (sessionId) => (host.store?.get ? readChildHosts(sessionId, (id) => host.store.get(id)) : Promise.resolve([]));
 
   /** この bot の、このスレッドの会話。無ければ作る */
-  async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, loginExpired = null, kind = 'thread', routineId = null, onApproval }) {
+  async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, loginExpired = null, kind = 'thread', routineId = null, needsFolder = false, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
         return botCandidates(botRoutingSettings(bot)).length > 1 ? { keep: true } : undefined;
@@ -1241,7 +1241,13 @@ ${text}`;
       const predecessorCar = predecessorId ? await sidecarOf(predecessorId).catch(() => null) : null;
       const predecessor = predecessorCar?.botId === bot.id && predecessorCar.channelId === channel.id && predecessorCar.threadId === threadId ? predecessorId : null;
       const selection = await choose(existing);
-      if (selection === null) return null;
+      if (selection === null || selection?.unavailable) {
+        if (post && !limitedSession && !closed && await allowed() && !await threadStopped(channel.id, threadId)) {
+          await systemPost(channel.id, threadId, selection?.unavailable || agentT(locale(), 'channel.turn.noCandidate', { bot: botLabel(bot) }),
+            undefined, post.taint, { kind: 'noCandidate', botId: bot.id });
+        }
+        return null;
+      }
       if (existing && selection?.retarget) {
         await bots.retargetSession(existing, selection);
         return existing;
@@ -1278,7 +1284,7 @@ ${text}`;
       const rootPost = threadId === post?.id ? post : await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null);
       const rootText = rootPost?.text ?? '';
       const previous = existing ?? predecessor;
-      const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
+      const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), ...(needsFolder ? { needsFolder } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
       // 「子にも許可」の初期値: 置き換え（existing・送り直しで外した predecessor）なら元の会話の実効の一覧をそのまま（null も含む。あとから絞った許可を placeChoice で広げ直さない。読めないときは []）。
       // 最初の会話なら、先に人が選んだ一覧があればそれ。根の投稿を読めなければ []（閉じる側）。
       // 人が始めたスレッド（この投稿または根が人のもの）の新しい会話は []（0 台。人のスレッドの中で bot が別の bot を @ で呼んだ会話も [] で、呼び出し元の許可は引き継がない）。
@@ -1343,9 +1349,9 @@ ${text}`;
    *   送信待ちの配り直しは積んだときの払い手、承認の後に起こす bot は承認待ちにしたときの払い手）が正。
    *   渡されなければ、人の投稿は書いた人から決め（オーナーでない人なら { uid, workspace }）、bot・AI の投稿は呼んだ会話の走っているターンの払い手を継ぐ。ルーティン・システムはオーナー
    */
-  async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
+  async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, needsFolder = false, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
     if (channel.kind === 'direct') return;
-    const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
+    const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, needsFolder, replyFrom, fromChannelId, onApproval, onSession, actor };
     let result;
     try {
       result = await (bots.withActivity ? bots.withActivity(botId, () => wakeOwned(args)) : wakeOwned(args));
@@ -1356,7 +1362,7 @@ ${text}`;
     }
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, needsFolder, replyFrom, fromChannelId, onApproval, onSession, actor }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1366,7 +1372,7 @@ ${text}`;
         : authorKind === 'bot' || authorKind === 'agent' ? liveActorOf(bySession) : null;
     const paid = payer ? { actor: payer } : {};
     const sessionBot = mode ? { ...bot, mode } : bot;
-    const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
+    const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), needsFolder, onApproval });
     if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     if (sessionId && onSession && await onSession(sessionId) === false) return null;
     if (!sessionId) return null;
@@ -2049,7 +2055,7 @@ ${text}`;
     const tail = rec.tail;
     updateSidecar(rec.sessionId, (sb) => ({
       ...sb,
-      ...(tail ? { memRev: tail.memRev, delivered: rec.compactedDuring ? [] : tail.delivered, snapshotDue: rec.compactedDuring ? true : tail.snapshotDue } : {}),
+      ...(tail ? { memRev: tail.memRev, memPlace: tail.memPlace, delivered: rec.compactedDuring ? [] : tail.delivered, snapshotDue: rec.compactedDuring ? true : tail.snapshotDue } : {}),
       ...(rec.cursor ? { postCursor: rec.cursor } : {}),
       ...(rec.changesAt ? { changesAt: rec.changesAt } : {}),
       ...(rec.personaKey ? { personaKey: rec.personaKey } : {}),
@@ -2932,6 +2938,11 @@ ${text}`;
       const state = await supersededState(sessionId, sb, sb.botId);
       return state.superseded ? { channelId: sb.channelId, threadId: sb.threadId, current: state.current } : null;
     },
+    /** チャンネルの付け替え（channels.adopt）の間に、届ける前の出来事と、走っているターンの行き先を替える */
+    adoptChannel: (from, to, rewrite) => inbox.rewrite(async () => {
+      await rewrite();
+      for (const map of [active, starting, waitingPlaces]) for (const rec of map.values()) if (rec.channelId === from) rec.channelId = to;
+    }),
     /** 同じ bot がそのスレッド（threadId。無ければ channelId の DM）でターンを始めている・走らせているか */
     threadBusy,
     /** テスト・診断用: 走っている bot のターンの数 */

@@ -3,7 +3,8 @@ import { withChannel, withPage } from '../lib/channels-page.mjs';
 // 描画・キー操作・出来事での更新は tests/browser/channels.cjs（実ブラウザー）。
 import { mentionToken, filterCandidates } from '../../web/ui/channels/mention-model.mjs';
 import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-model.mjs';
-import { whenText, dayText, unrepresentedActivity, liveBotIds } from '../../web/channels/post.mjs';
+import { whenText, dayText, unrepresentedActivity, liveBotIds, skipReasonText } from '../../web/channels/post.mjs';
+import { lang, setLanguage } from '../../web/i18n.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
 import { findPost } from '../../web/channels/post-navigation.mjs';
 import { hhmm, messageTime } from '../../web/client-format.mjs';
@@ -66,6 +67,21 @@ export default async function (t) {
   const off = withReaction(reactions, '👍', false);
   t.ok('外す: 自分だけを抜く。bot の分は残る', off['👍'].length === 1 && off['👍'][0].botId === 'b_owl');
   t.ok('最後の 1 人が外すと絵文字ごと消える', !('🎉' in withReaction({ '🎉': [you] }, '🎉', false)) && Object.keys(withReaction({}, '🙏', true)).join('') === '🙏');
+
+  // 言語の変更は同じ worker の React 部品にも届くため、画面がある間に切り替えて戻す。
+  await withPage(async () => {
+    const shown = lang, reasons = [];
+    try {
+      for (const locale of ['ja', 'en']) {
+        await setLanguage(locale);
+        reasons.push(['previousRunning', 'botMissing', 'channelArchived', 'channelMissing'].map(skipReasonText));
+      }
+    } finally {
+      await setLanguage(shown);
+    }
+    t.ok('ルーティンを飛ばした理由は、日英の文で出す。知らない理由の内部名は出さない', reasons[0][0] === '前の実行がまだ終わっていません' && reasons[1][0] === 'The previous run has not finished yet'
+      && reasons.flat().every((text) => text.includes(' ') || /[ぁ-ん]/.test(text)) && skipReasonText('unknownReason') === null, JSON.stringify(reasons));
+  });
 
   // ---- 日と時刻の文言（今日は時分だけ、別の日は月日も）
   const now = new Date(2026, 9, 3, 15, 0).getTime();

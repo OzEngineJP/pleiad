@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // Connect the React shell to the existing drawer, view address and settings controllers.
 import { remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
@@ -263,7 +264,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
       if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
-      commit(route);
+      commit(route, { replace: replace || target?.replace === true });
       if (restorePosition) navHistory.restoreScroll(route);
       return true;
     }
@@ -592,11 +593,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const target = messageTarget(readFrameRoute(location.hash), location.hash);
       if (plusBrowser && route && !nativeArea(route.area)) enterHost?.();
       if (getNativeNavigation?.()) {
-        if (nativeAlreadyRestored && !target && (!route || nativeArea(route.area))) {
+        // 復元済みとして扱うのはチャットだけ。止まったまま読み込んだチャンネルは、まだ誰も開いていない（定義は保存先から読める）
+        if (nativeAlreadyRestored && !target && (!route || route.area === 'chats')) {
           commit(selectedNative, { replace: true });
           return;
         }
-        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(personStorage()));
         void restore(next, { replace: true }, target).catch(console.error);
         return;
       }

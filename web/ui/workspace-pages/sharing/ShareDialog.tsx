@@ -16,9 +16,8 @@ import { failure, label, levelName, sender, type Grants, type Invitation, type S
  * that shows a database row shares the row's page even while the address bar still shows the database.
  */
 function shareLink(page: Page, workspaceId?: string) {
-  const plus = page.place !== 'pc' && Boolean(workspaceId);
-  if (!plus && (typeof location === 'undefined' || !/^https?:$/.test(location.protocol))) return;
-  return pageLink(page, workspaceId);
+  if (!workspaceId && (typeof location === 'undefined' || !/^https?:$/.test(location.protocol))) return;
+  return pageLink(page.id, workspaceId);
 }
 
 /** The person's own place on the page, for someone who cannot change the sharing: their permission and the link. */

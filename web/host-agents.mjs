@@ -58,6 +58,7 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
   /** hostId -> { backends, preferred, prefs, auth: Map, failedAt } */
   const entries = new Map();
   const loads = new Map();
+  const listing = new Map();   // hostId -> 一覧が読めた（読めなかった）ところまでの約束。ログインの状態は待たない
   const epochs = new Map();   // hostId -> forget した回数（読んでいる間につなぎ直したかを見分ける）
   const rowKits = new Map();
   const remoteOf = (hostId) => (!hostId || isOwnHost(hostId) ? null : hostId);
@@ -79,6 +80,8 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     const started = epochs.get(host) ?? 0;
     const forgotten = () => (epochs.get(host) ?? 0) !== started;
     const reload = () => { loads.delete(host); return load(host); };
+    let listed = () => {};
+    listing.set(host, new Promise(resolve => { listed = resolve; }));
     const promise = (async () => {
       const [list, prefs] = await Promise.all([
         request('backends', { hostId: host }),
@@ -92,6 +95,7 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
         auth: before?.auth ?? new Map(), failedAt: null };
       entries.set(host, entry);
       onChange(host);
+      listed();
       // ログインの状態は一覧を出した後に揃える（CLI を確かめる分だけ遅い。届くまでは「確認中」）
       entry.auth = await readAuth(host, list);
       if (entries.get(host) === entry) onChange(host);
@@ -102,7 +106,7 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
       entries.set(host, before ? { ...before, failedAt: now() } : { backends: null, prefs: {}, preferred: null, auth: new Map(), failedAt: now() });
       onChange(host);
       return entries.get(host);
-    }).finally(() => { if (loads.get(host) === promise) loads.delete(host); });
+    }).finally(() => { listed(); if (loads.get(host) === promise) loads.delete(host); });
     loads.set(host, promise);
     return promise;
   }
@@ -120,8 +124,16 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     return host ? ensure(host)?.backends ?? null : null;
   }
 
+  /** 一覧を読み直し、届くまで待つ（ログインの状態の確認は待たない） */
+  async function reloadList(hostId) {
+    const host = remoteOf(hostId);
+    if (!host) return;
+    void load(host);
+    await listing.get(host);
+  }
+
   return {
-    load, listOn,
+    load, listOn, reloadList,
     /** 手元以外のホストか */
     isRemote: (hostId) => remoteOf(hostId) !== null,
     /** そのホストの既定のエージェント（そのホストの prefs の既定。無い・使えなければ先頭）。読めていなければ null */

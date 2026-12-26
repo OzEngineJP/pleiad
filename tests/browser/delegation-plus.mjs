@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installPlusPlace } from '../lib/plus-place.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
@@ -29,6 +30,7 @@ function chromiumPath() {
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-deleg-plus-ui-'));
 const captureFile = path.join(dataDir, 'external.log');
 const plus = await startFakePlus();
+const place = installPlusPlace(plus, dataDir);
 let server, browser, failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
 const BASE_ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'google.com' };
@@ -66,10 +68,14 @@ async function prepareHost({ port, token }) {
 async function newPage(ctx, url) {
   const page = await ctx.newPage();
   await page.goto(url, { waitUntil: 'load' });
+  await openDelegation(page);
+  return page;
+}
+
+async function openDelegation(page) {
   await page.locator('#settings').click();
   await page.locator('#settingsNav #delegationTab').click();
   await page.waitForSelector('#delegationPanel .rm-opts');
-  return page;
 }
 
 try {
@@ -85,10 +91,10 @@ try {
   page.on('console', m => { if (m.type() === 'error') console.log('DBG console:', m.text()); });
   page.on('pageerror', e => console.log('DBG pageerror:', e.message));
 
-  /** 画面の中の「ログイン」→ 偽のログインのページを辿って入り直す */
-  async function signInViaRow(account) {
+  /** ログアウト後の入口の「ログイン」→ 偽のログインのページを辿って入り直す（保存先が Plus なので、行は入口の下にある） */
+  async function signInViaEntrance(account) {
     plus.state.accounts['user-1'] = account;
-    await plusRow(page).locator('button[data-fk="plusLogin"]').dispatchEvent('click');   // 行は aria-disabled でもリンクは押せる
+    await page.locator('.plus-entrance-panel button:has-text("ログイン")').first().click();
     const loginUrl = await nextExternal();
     const ext = await ctx.newPage();
     for (let i = 0; i < 3 && !(await ext.goto(loginUrl, { waitUntil: 'commit', timeout: 10_000 }).then(() => true).catch(() => false)); i++);
@@ -182,7 +188,7 @@ try {
 
   // ---- 5. 上限に達した → メール＋「今月の上限に達しました（… に戻ります）」・選べる ----
   await signOut();
-  await signInViaRow({ ...PLUS_ACCOUNT, usage: { credits: 500, resetAt: '2026-12-01T00:00:00+09:00' } });
+  await signInViaEntrance({ ...PLUS_ACCOUNT, usage: { credits: 500, resetAt: '2026-12-01T00:00:00+09:00' } });
   {
     const tx = await plusRow(page).innerText();
     ok('上限: メールと「今月の上限に達しました（… に戻ります）」', tx.includes('user@example.com') && tx.includes('今月の上限に達しました') && tx.includes('に戻ります'), tx);
@@ -195,6 +201,13 @@ try {
     const row = plusRow(page);
     if (!(await checked(row))) await row.click();
     await signOut();
+    // 保存先が Plus のログアウトは、ログインの入口へ戻る（states.md「ログアウト（保存先が Plus）」）。
+    // ［この PC に保存して始める］で画面が開き直るので、同じ設定を開き直して確かめる
+    await page.waitForSelector('.plus-entrance-panel :text("Pleiad Plus にログイン")');
+    const reopened = page.waitForEvent('load', { timeout: 15_000 });
+    await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
+    await reopened;
+    await openDelegation(page);
     await until(async () => (await plusRow(page).innerText()).includes('ログインしていません'), 'ログインしていません');
     ok('ログアウト: plus の印は残る・行は選べない', (await checked(plusRow(page))) && !(await selectable(plusRow(page))));
     ok('ログアウト: 効き目の行は「キーが無い」と同じ（難しさを「中」と扱う）', (await page.locator('#delegationPanel').innerText()).includes('キーが登録されていない'));
@@ -202,7 +215,11 @@ try {
   }
 
   // ---- 7. free ----
+  // PC に保存して始めた後の入り直しは、人が替わって画面が開き直る。待って同じ設定を開き直す
+  const reopenedByLogin = page.waitForEvent('load', { timeout: 15_000 });
   await plusLogin({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
+  await reopenedByLogin;
+  await openDelegation(page);
   await until(async () => (await plusRow(page).innerText()).includes('Pleiad Plus を使っていません'), 'free の文言');
   {
     const row = plusRow(page);
@@ -213,6 +230,10 @@ try {
   // ---- 8. disabled ----
   await signOut();
   await plusLogin({ ...BASE_ACCOUNT, status: 'disabled', plan: null, limits: null, usage: null, sync: null });
+  // 保存先が Plus の停止は入口で開かせない（states.md「停止」）。この PC に保存して始めると、下の設定に戻る
+  await page.waitForSelector('.plus-entrance-panel :text("アカウントが停止されています")', { timeout: 15_000 });
+  await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
+  await page.waitForSelector('.plus-entrance-panel', { state: 'detached' });
   await until(async () => (await plusRow(page).innerText()).includes('Pleiad Plus を使っていません'), 'disabled の文言');
   ok('disabled: 「Pleiad Plus を使っていません」・選べない', !(await selectable(plusRow(page))));
   await shot(page, 'disabled');
@@ -223,7 +244,7 @@ try {
     plus.state.state = 'off';
     await admin.cmd('plusLogin').catch(() => {});   // config を取り直させる（off で断られる）
     await until(async () => (await plusRow(page).count()) === 0, 'off で行が消える');
-    ok('state:off → Pleiad Plus の行ごと出さない', true);
+    ok('state:off → Pleiad Plus の行ごと出さない', await orRow(page).isVisible(), '委譲の設定が開いていない');
     await shot(page, 'state-off');
     plus.state.state = 'on';
   }
@@ -250,6 +271,7 @@ try {
   await browser?.close().catch(() => {});
   await server?.stop().catch(() => {});
   await plus.close().catch(() => {});
+  place.close();
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
 }
 if (failures) { console.error(`\n失敗 ${failures} 件`); process.exit(1); }

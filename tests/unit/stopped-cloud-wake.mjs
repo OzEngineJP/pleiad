@@ -45,8 +45,8 @@ function setup({ wakes }) {
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
 // 同じ op を呼び分ける書く op（whenStopped の backgroundWhen が引数で見分けるもの）: 人が押す形の引数と、裏で回す形の引数
-const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
-const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
+const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' } };
+const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 

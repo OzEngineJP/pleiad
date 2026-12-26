@@ -16,6 +16,17 @@ export default async function (t) {
 }
 
 async function conversationTests(t) {
+  {
+    // 自分のホストが無い画面（PC が全部止まっている）でも、ホストを持たない住所を受けて止まらない
+    setOwnHostSource(() => '', () => true);
+    const calls = createConversationCalls({ side: {}, navigate() {}, async invokeOn() { return {}; } },
+      { createController: () => ({ ...createCallFakes(), async refresh() { return { available: false }; } }) },
+      { contract: (await import('../../core/call/contract.mjs')), requestId: () => 'request', card: () => () => {} });
+    let thrown = null;
+    try { calls.show({ kind: 'channel', id: 'c1' }); calls.reconnected(); } catch (error) { thrown = error; }
+    t.ok('自分のホストが無い画面で、チャンネルを開いても通話の部屋の確かめで止まらない', !thrown, String(thrown?.message));
+    calls.dispose();
+  }
   setOwnHostSource(() => OWN);
   const { responses, notices } = fixtures;
   const live = { ...responses['call.rooms'].rooms[0], joined: false };

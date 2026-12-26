@@ -3,6 +3,7 @@
 import { t } from '../i18n.mjs';
 import { reducedMotion } from '../motion.mjs';
 import { unreadMark } from '../side.mjs';
+import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 
 const TABS = ['chats', 'channels'];
 // 読み上げの名前（キーは直書きで持つ。i18n-lint が使われているかを見るため）
@@ -57,6 +58,7 @@ export function createSideTabs({ initialTab, signal, onChange = () => {}, onSele
         btn.removeAttribute('title');
       }
     }
+    signalComposerSurfacesChanged(document);
   }
 
   function playSwitchIcon() {

@@ -31,7 +31,7 @@ vi.mock('../../web/composer/composer.mjs', () => ({
     const parts = ['contextStrip', 'contextMeterWrap', 'contextMeter', 'contextMeterPop', 'usageChip', 'contextStripStatus',
       'settingsError', 'skillList', 'composerNote', 'composerBusy', 'composerBusyText', 'slashHint', 'attach', 'cwdChip',
       'modelChip', 'abort', 'resume', 'resumeLabel', 'resumeNote', 'send', 'sendMore', 'cwdPop', 'modelPop', 'sendPop',
-      'outbox', 'armedChip', 'armedNote', 'draftSaved', 'draftFail', 'connNote', 'workEntry', 'nextSettings', 'sendVeil'];
+      'outbox', 'armedChip', 'armedNote', 'draftSaved', 'draftFail', 'connNoteHost', 'connNote', 'workEntry', 'nextSettings', 'sendVeil'];
     for (const part of parts) els[part] = mk();
     els.prompt = mk('textarea');
     els.cbox = mk();
@@ -195,6 +195,24 @@ function mountWorkComposer(overrides: Loose = {}) {
     submit: async () => { await st.onSubmit?.(); },
   };
 }
+
+test('child: expired login blocks send, the menu and submit until signed back in', async () => {
+  const connStatus = { sendBlocked: true };
+  const mountSendNotice = vi.fn();
+  const m = mountWorkComposer({ h: { connStatus, mountSendNotice } });
+  expect(mountSendNotice).toHaveBeenCalledWith(m.els.connNoteHost);
+  m.show('child-expired');
+  m.els.prompt.value = 'draft';
+  m.composer.sync();
+  expect(m.els.send.disabled).toBe(true);
+  expect(m.els.sendMore.disabled).toBe(true);
+  await m.submit();
+  expect(m.sent).toHaveLength(0);
+  expect(m.els.prompt.value).toBe('draft');
+  connStatus.sendBlocked = false;
+  m.composer.sync();
+  expect(m.els.send.disabled).toBe(false);
+});
 
 test('child: the tray shows only this child scope, not the main conversation, and opens the item', async () => {
   const scopes = ['main-scope', 'child-1'];

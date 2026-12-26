@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as httpServer } from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -163,7 +163,11 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   const run = async (...args) => (await promisify(execFile)(process.execPath, [
     path.join(plusRoot, 'services', 'api', 'scripts', 'app-release.mjs'), ...args,
   ])).stdout.trim();
-  const release = await run('build', path.resolve(webDir), releases, 'c'.repeat(40));
+  const bundled = path.join(fixture, 'web');
+  const settings = path.join(fixture, 'settings.json');
+  await cp(path.resolve(webDir), bundled, { recursive: true });
+  await promisify(execFile)(process.execPath, [path.join(plusRoot, 'services', 'api', 'scripts', 'settings-bundle.mjs'), bundled, settings]);
+  const release = await run('build', bundled, releases, 'c'.repeat(40), settings);
   const policy = path.join(fixture, 'policy.json');
   await writeFile(policy, JSON.stringify({ schema: 1, release, userIds: [uid], workspaceIds: [] }));
   await run('rollout', releases, policy);

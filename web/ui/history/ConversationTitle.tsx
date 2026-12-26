@@ -55,7 +55,7 @@ export function ConversationTitle({ store, actions, translations, ids = CHAT_TIT
 
   return <span className={busy ? 'title-field generating' : 'title-field'} id={ids.field} data-save-status={titleStatus ?? undefined}>
     <Input id={ids.edit} ref={input} placeholder={placeholder} aria-label={titleLabel} autoComplete="off"
-      disabled={!current || busy} aria-busy={busy || titleStatus === 'saving'}
+      disabled={!current || busy || (header.id === current && header.locked)} aria-busy={busy || titleStatus === 'saving'}
       onBlur={event => { if (current && !busy) actions.save(current, event.currentTarget.value.trim()); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
@@ -63,7 +63,7 @@ export function ConversationTitle({ store, actions, translations, ids = CHAT_TIT
         event.currentTarget.blur();
       }} />
     <ShownButton className={busy ? 'btn btn-icon busy' : 'btn btn-icon'} id={ids.wand} title={suggestLabel}
-      shown={Boolean(header.suggest)} kind="fast" disabled={!current || busy || !header.suggest || header.unsent} onClick={suggest}>
+      shown={Boolean(header.suggest)} kind="fast" disabled={!current || busy || header.locked || !header.suggest || header.unsent} onClick={suggest}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={WAND_PATH} /></svg>
     </ShownButton>
   </span>;

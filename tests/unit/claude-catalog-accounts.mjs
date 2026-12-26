@@ -11,6 +11,7 @@ import { currentLocale, setLocale } from '../../core/i18n.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse } from '../../core/brain/pulse.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createBotSessions } from '../../core/bots/sessions.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
 
@@ -565,7 +566,7 @@ export default async function (t) {
     const now = () => clock;
     const bot = { id: 'b_verified', name: 'ミソス', icon: '🦊', persona: '', backend: 'claude', account: 'acct-verified', model: '', pulse: normalizePulse({ on: true, everyMin: 10 }) };
     const bots = { list: async () => [bot], get: async ({ botId }) => botId === bot.id ? bot : null };
-    const channels = createChannelService({ dir: path.join(pulseDir, 'channels'), now, listBots: bots.list });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(pulseDir, 'channels'), now, listBots: bots.list });
     await channels.start();
     const home = await channels.create({ name: 'home', members: [bot.id] }, { kind: 'human' });
     clock += 11 * 60_000;

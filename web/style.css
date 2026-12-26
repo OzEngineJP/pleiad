@@ -1684,6 +1684,13 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
    （700px 以下の引き出し・広い画面で閉じたとき）。トークンが古い（操作が要る）は .next-settings と同じ面に強い字の見出しと次の一手で、脇の幅によらず出す */
 .conn-note{display:flex;align-items:center;gap:6px;font-size:var(--fs-s);color:var(--ink);padding:0 6px 6px;min-height:22px}
 .conn-note[hidden]{display:none}
+@media(min-width:701px){
+  :root:not(.side-closed):has(.dl-notice[data-notice=login-expired]) .conn-note[data-notice=placeExpired] .btn,
+  :root:not(.side-closed):has(.dl-notice[data-notice=plan-ended]) .conn-note[data-notice=placeGrace] .btn{display:none}
+}
+.conn-note[data-notice=placeGrace]{flex-wrap:wrap}
+.conn-note[data-notice=placeGrace] > div{flex:1 1 290px}
+.conn-note[data-notice=placeGrace] .btn + .btn{margin-left:0}
 .conn-note[data-kind=lost]{display:none}
 :root.side-closed .conn-note[data-kind=lost]:not([hidden]){display:flex}
 .conn-note[data-kind=stale],.conn-note[data-kind=stop],.conn-note[data-kind=host]{gap:12px;background:var(--surface-2);border-radius:var(--r-m);padding:10px 16px;margin-bottom:10px;overflow-wrap:anywhere}
@@ -3131,6 +3138,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   /* 広がるとチップは 6px 下から浮かび、送信が出る */
   .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
+  .cbox[data-pill] > .crow > .send:disabled{opacity:calc(.35 * var(--pill-t))}   /* 薄さは .btn-primary:disabled と同じ */
   .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
   .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open{visibility:hidden}
   /* 次のメッセージの候補（web/composer/suggestion.mjs）は 1 行。収まらない分は本文の末尾を … で切り、Tab の印は切らずに末尾に残す。

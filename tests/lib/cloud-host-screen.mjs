@@ -36,6 +36,8 @@ export async function startCloudScreenFixture({ root, state = 'stopped', mine = 
     },
     remoteOptions: [{ conversations, cloud: { get tenantId() { return org.tenantId; }, startAs: state, mine, ...(uid ? { uid } : {}), plusApi: local => local.server.plus.url } }],
   });
+  // 手元の PC にも会話があるので、画面は Plus への移行を聞く。ここで確かめるのはクラウドの操作なので、［この PC のまま使う］を選んだ後から始める
+  await fixture.local.client.cmd('invoke', { op: 'place.decline', args: {} });
   const plus = fixture.local.server.plus;
   const stoppedRead = installFakePlusStoppedRead(plus, { cloud: () => fixture.remote.client });
   const cloud = fixture.remote;

@@ -1,8 +1,12 @@
 // npm run build:web && node tests/browser/remote-satellite.mjs
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
+import { startDesktopHosts } from '../lib/desktop-hosts.mjs';
+import { startMultiHostScreenFixture } from '../lib/multi-host-screen.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { scrubInheritedEnv } from '../lib/inherited-env.mjs';
 
@@ -11,7 +15,10 @@ const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
 const shell = params => 'shell:' + JSON.stringify(params);
 const forever = { name: 'start', arguments: { command: `${node} -e "setInterval(() => {}, 1000)"` } };
 
-const fixture = await startMultiHostScreenFixture();
+// 個人の一覧に出るのは今の保存先の行だけなので、手元とほかの PC の保存先を、保存先のある本物の中継にする
+const desktopDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-remote-satellite-'));
+const desktop = await startDesktopHosts(desktopDir);
+const fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep }, remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join }] });
 const { server, cwd: work, hostId } = fixture.remote;
 let client, browser;
 try {
@@ -67,7 +74,7 @@ try {
       } else socket.send(raw);
     });
   });
-  await page.addInitScript(multiHostInitScript(fixture));
+  await desktop.attach(page);
   // 接続に失敗しても試験用の認証情報をログへ出さない。
   await page.goto(fixture.url).catch(error => {
     throw new Error(error.message.split(fixture.url).join(fixture.proxy.origin));
@@ -85,9 +92,10 @@ try {
   await page.locator(chatRow + ' .run.sat').waitFor({ state: 'detached', timeout: 10000 });
   assert.ok(await page.locator(chatRow).isVisible());
   await page.locator('#faceChannels').click();
-  const channelRow = `[data-key^="c:${hostId}"][data-key$="${channel.id}"]`;
+  // チャンネルと bot はホストに属さない 1 つの一覧（保存先の物）なので、行の鍵にホストは付かない
+  const channelRow = `[data-key="c:${channel.id}"]`, botRow = `[data-key="b:${bot.id}"]`;
   await satellite(channelRow);
-  await satellite(`[data-key^="b:${hostId}"][data-key$="${bot.id}"]`);
+  await satellite(botRow);
   await page.locator(channelRow).click();
   const summary = `#chFeed .post[data-post-id="${post.id}"] .thread-summary`;
   await satellite(summary);
@@ -103,7 +111,7 @@ try {
   for (const selector of [channelRow, summary, '#chThread .th-top']) {
     await page.locator(selector + ' .run.sat').waitFor({ state: 'detached' });
   }
-  await satellite(`[data-key^="b:${hostId}"][data-key$="${bot.id}"]`);
+  await satellite(botRow);
   // 開く前から走っていたターン。手元に同じ会話の開始イベントがなくても中断とコンテキストの判定は一致する。
   await client.cmd('runTurn', { sessionId: chatId, prompt: 'slow' });
   await page.locator('#faceChats').click();
@@ -125,5 +133,7 @@ try {
   } finally {
     client?.close();
     await fixture.close();
+    await desktop.close();
+    await fs.rm(desktopDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }

@@ -11,6 +11,7 @@ import { createMemoryStore } from '../../core/memory/store.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-promise';
 export const title = '約束は記憶に書かない・既存の約束は保存だけへ（AI なし・戻せる）・保存だけは配送・検索・夜の整理に出ない';
@@ -40,7 +41,7 @@ export default async function (t) {
   try {
     // ---- AI・夜の整理は約束を書けない（保存もしない）。人は書ける
     const clock = (() => { let c = 10_000; return () => ++c; })();
-    const svc = createMemoryService({ dataDir: path.join(root, 'write'), channels, now: clock });
+    const svc = createMemoryService({ dataDir: path.join(root, 'write'), places: await memoryPlaces([BOT]), channels, now: clock });
     await svc.start();
     const wPromise = (author, ctx, extra = {}) => svc.write({ layer: BOT, text: '来週までに見積もりを出す約束', sources: grounds, kind: 'promise', ...extra }, author, ctx);
     t.ok('AI が約束を書くと MEMORY_REJECTED（promiseTodo）。保存もされない',
@@ -68,7 +69,7 @@ export default async function (t) {
     svc.stop();
 
     // ---- ops: ToDo サービスへ保存できないときの案内
-    const svcOps = createMemoryService({ dataDir: path.join(root, 'ops'), channels });
+    const svcOps = createMemoryService({ dataDir: path.join(root, 'ops'), places: await memoryPlaces([BOT]), channels });
     await svcOps.start();
     const asked = [];
     const todos = { 'sbot-todo': [{ id: 'td_1', text: '見積もり' }], 'sbot-none': [] };
@@ -142,10 +143,10 @@ export default async function (t) {
 
     // ---- 既存の約束の一括移行（起動の最初の読み込みで 1 度。AI なし・updatedAt 据え置き・記録・戻せる・再起動で増えない）
     const dataDir = path.join(root, 'migrate');
+    const places = await memoryPlaces([BOT]);
     let c = 20_000;
     const tick = () => ++c;
-    const seed = createMemoryStore({ dir: path.join(dataDir, 'memory'), now: tick, titleOf: () => 'あなたについて' });
-    await seed.init();
+    const seed = createMemoryStore({ dataDir, places, now: tick });
     const oldPromise = (await seed.add({ layer: BOT, text: '段の無い古い約束（人が書いた）', by: HUMAN, kind: 'promise' })).entry;
     const botPromise = (await seed.add({ layer: BOT, text: 'bot が書いた古い約束', by: BOT_AUTHOR, kind: 'promise', sources: [] })).entry;
     const keep = (await seed.add({ layer: BOT, text: '段の無い普通の好み', by: HUMAN, kind: 'preference' })).entry;
@@ -154,7 +155,7 @@ export default async function (t) {
     seed.close();
 
     const events = [];
-    const mig = createMemoryService({ dataDir, channels, now: tick, emit: (e) => events.push(e) });
+    const mig = createMemoryService({ dataDir, places, channels, now: tick, emit: (e) => events.push(e) });
     await mig.start();
     const list0 = await mig.list({});
     const after = (id) => list0.find((e) => e.id === id);
@@ -162,31 +163,31 @@ export default async function (t) {
     t.ok('updatedAt・by・本文は動かさない（AI も通さない）', after(oldPromise.id).updatedAt === oldPromise.updatedAt && after(oldPromise.id).by.kind === 'human' && !after(oldPromise.id).origBy
       && after(oldPromise.id).text === oldPromise.text && after(botPromise.id).by.botId === BOT && after(botPromise.id).updatedAt === botPromise.updatedAt);
     t.ok('約束は以前の段に関わらず archive、未分類の記憶は段なしのまま', !after(keep.id).tier && !after(plainOld.id).tier && after(placed.id).tier === 'archive');
-    const logOf = (service, id) => service.store.recordsSince(0).filter((r) => r.id === id && r.op === 'edit');
+    const logOf = (service, id) => service.store.recordsSince(0, BOT).filter((r) => r.id === id && r.op === 'edit');
     const rec = logOf(mig, oldPromise.id);
     t.ok('変更記録に「システムが archive にした」と前後（place）・移行の名前（migration）が残る', rec.length === 1 && rec[0].migration === PROMISE_ARCHIVE_MIGRATION && rec[0].by.kind === 'system'
       && rec[0].place.from.tier === undefined && rec[0].place.to.tier === 'archive', JSON.stringify(rec));
     t.ok('移行は memoryChanged で知らせる', events.some((e) => e.type === 'memoryChanged'));
-    const rev1 = mig.rev();
+    const rev1 = mig.store.rev(BOT);
     mig.stop();
 
-    const again = createMemoryService({ dataDir, channels, now: tick });
+    const again = createMemoryService({ dataDir, places, channels, now: tick });
     await again.start();
     await again.list({});
-    t.ok('もう一度起動しても記録は増えない（同じ結果・rev も同じ）', again.rev() === rev1 && logOf(again, oldPromise.id).length === 1 && again.store.recordsSince(0).filter((r) => r.migration === PROMISE_ARCHIVE_MIGRATION).length === 3);
+    t.ok('もう一度起動しても記録は増えない（同じ結果・rev も同じ）', again.store.rev(BOT) === rev1 && logOf(again, oldPromise.id).length === 1 && again.store.recordsSince(0, BOT).filter((r) => r.migration === PROMISE_ARCHIVE_MIGRATION).length === 3);
     // 戻せる: 段を外すと段なしに戻り、次の起動でもやり直さない
     const restored = (await again.store.edit({ id: oldPromise.id, tier: null, by: HUMAN })).entry;
     t.ok('段を外すと元（段なし）に戻る。updatedAt・by は動かない', restored.tier === undefined && restored.updatedAt === oldPromise.updatedAt && restored.kind === 'promise' && restored.by.kind === 'human');
     const moved = await again.edit({ id: botPromise.id, tier: 'always' }, HUMAN, {});
     t.ok('サービスの edit でも別の段へ移せる（人の分類。updatedAt は動かない）', moved.tier === 'always' && moved.updatedAt === botPromise.updatedAt);
     again.stop();
-    const third = createMemoryService({ dataDir, channels, now: tick });
+    const third = createMemoryService({ dataDir, places, channels, now: tick });
     await third.start();
     t.ok('外した約束は次の起動でもう一度 archive にしない', (await third.get({ id: oldPromise.id })).tier === undefined && (await third.get({ id: botPromise.id })).tier === 'always');
     third.stop();   // 使った時刻の記録で保存の DB を開くので、閉じてから一時フォルダーを消す
 
     // ---- archive は turnContext（核の写し・差分・関係する記憶）・search に出ない。list・get には出る
-    const live = createMemoryService({ dataDir: path.join(root, 'deliver'), channels, now: tick });
+    const live = createMemoryService({ dataDir: path.join(root, 'deliver'), places: await memoryPlaces([BOT]), channels, now: tick });
     await live.start();
     const ask = (session, incomingText = '', extra = {}) => live.turnContext({ bot: { id: BOT }, session, incomingText, now: AT, locale: 'ja', ...extra });
     const noteOf = (r) => flat(r.notes);
@@ -223,7 +224,7 @@ export default async function (t) {
     live.stop();
 
     // ---- 段の無い記憶はこれまでどおり配送・検索される
-    const legacy = createMemoryService({ dataDir: path.join(root, 'legacy'), channels, now: tick });
+    const legacy = createMemoryService({ dataDir: path.join(root, 'legacy'), places: await memoryPlaces([BOT]), channels, now: tick });
     await legacy.start();
     await legacy.store.add({ layer: BOT, text: '段のない古い好み：コーヒーは濃いめ', by: HUMAN });
     const l0 = await legacy.turnContext({ bot: { id: BOT }, session: { snapshotDue: true, memRev: 0, delivered: [] }, incomingText: 'コーヒー', now: AT, locale: 'ja' });

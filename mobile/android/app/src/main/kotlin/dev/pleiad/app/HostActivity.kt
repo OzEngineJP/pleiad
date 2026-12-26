@@ -708,7 +708,7 @@ class HostActivity : ComponentActivity() {
                 }
                 // The rows stores (Plus and own relays). The page passes only a store key and a rows path; RowsBridge adds credentials.
                 "rows.stores" -> rowsCalls.execute {
-                    replyTo(reqId, JSONObject().put("stores", try { rowsBridge.keys() } catch (_: Exception) { org.json.JSONArray() }))
+                    replyTo(reqId, JSONObject().put("stores", try { rowsBridge.keys(msg?.optString("target")) } catch (_: Exception) { org.json.JSONArray() }))
                 }
                 "rows.post" -> rowsCalls.execute { replyTo(reqId, rowsBridge.post(msg?.optString("store"), msg?.optString("path"), msg?.optString("body"))) }
                 "rows.events" -> rowsStreams.execute {
@@ -802,7 +802,7 @@ class HostActivity : ComponentActivity() {
   });
   // The rows stores. post() answers { status, body }; events() calls back with open/data/end/error and returns close().
   const rows = Object.freeze({
-    stores: () => ask('rows.stores').then(r => (r && r.stores) || []),
+    stores: target => ask('rows.stores', { target }).then(r => (r && r.stores) || []),
     post: (store, path, body) => ask('rows.post', { store, path, body }),
     events: (store, path, onEvent) => {
       const id = ++nextId;

@@ -6,7 +6,7 @@ import { Button } from '../components/Button';
 import { Popover } from '../components/Popover';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { CreateFailure, WorkspaceItem, WorkspaceSwitcher } from '../workspace-pages/workspaces';
-import { singlePersonalWorkspace } from '../workspace-pages/workspaces';
+import { readableUntil, singlePersonalWorkspace } from '../workspace-pages/workspaces';
 import { sectionUrls } from './settings/plus-page';
 import type { FrameState, Translate } from './types';
 import { isPersonalKind } from '../../workspace-key.mjs';
@@ -174,7 +174,7 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
             onClick={() => { close(); void switcher.select(item.id); }}>
             <span className="workspace-mark" aria-hidden="true">{initialOf(item, account) || '?'}</span>
             <span className="lbl">{nameOf(item, account)}</span>
-            {item.deleteAt && <span className="hint">{t('app.frame.scheduledForDeletion')}</span>}
+            {item.deleteAt && <span className="hint">{isPersonalKind(item.kind) ? readableUntil(item.deleteAt) : t('app.frame.scheduledForDeletion')}</span>}
           </Button>;
         })}
       </div>

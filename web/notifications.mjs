@@ -372,10 +372,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › 設定同期の面を開く（前の版が残した 'plus' の行も同じ面へ）
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › Pleiad Plusの面を開く（前の版が残した 'plus' の行も同じ面へ）
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('sync', []);
+      void ports.settingsConnection.openSettings('plus', []);
       return;
     }
     // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く

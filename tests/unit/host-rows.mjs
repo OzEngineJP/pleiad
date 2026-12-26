@@ -231,6 +231,8 @@ async function checkServer(t, dir) {
     const probesBefore = zeroChecks.length;
     t.ok('保存先のある中継は、案内の対象になる前に 0 件の check で確かめる', probesBefore === 1, String(probesBefore));
     ({ hostId } = await host.cmd('remoteStatus'));
+    // 保存先が自分のサーバーになるのは、保管してあるログインを読み終えた後。その前に作った物はこの PC に入り、移すかを聞かれる
+    await until(async () => (await invoke('place.status', {})).current.kind === 'server', '保存先が自分のサーバーになる');
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake' });
     const channel = await invoke('channels.create', { name: 'dev' });
@@ -326,6 +328,13 @@ async function checkPlusServer(t, dir) {
     await host.cmd('invoke', { op: 'settings.set', args: { key: 'rowsNoticeShown', value: [PLUS_ACCOUNT.uid] } });
     await until(() => rowCalls.some(c => c.name === 'put' && (c.body.rows ?? []).some(r => r.id === sessionId)), 'Plus に行が届く');
     t.ok('Plus には案内を書いた後、照合してから行を送り始める', rowCalls[0]?.name === 'check' && rowCalls.some(c => c.name === 'put'), JSON.stringify(rowCalls.map(c => c.name)));
+    const sent = rowCalls.length;
+    await host.cmd('invoke', { op: 'place.startHere', args: {} });
+    await host.runTurn({ prompt: 'echo:PCだけ', sessionId: null, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 20_000 });
+    await sleep(1200);
+    const after = rowCalls.slice(sent);
+    t.ok('PC に替えると、本人のホストの古い写しだけを空の照合で外す', after.length === 1 &&
+      after[0].name === 'check' && after[0].body.rows.length === 0 && after[0].host === rowCalls[0].host, JSON.stringify(after.map(c => c.name)));
     t.ok('Plus の行の要求にはホストの印が付く', rowCalls.every(c => typeof c.host === 'string' && c.host.length === 26), JSON.stringify(rowCalls.map(c => c.host)));
   } finally {
     host.close();
@@ -363,7 +372,7 @@ async function checkCloudServer(t, dir, kind) {
     } });
   plusRef = server.plus;
   const host = await open({ port: server.port, token: server.token });
-  const { store } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
+  const { store, items } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
   const calls = [];
   const refuse = kind === 'organization' ? [] : [503];   // 最初の確かめだけ一時的に失敗させる
   for (const name of ['check', 'put', 'remove']) {
@@ -421,14 +430,15 @@ async function checkCloudServer(t, dir, kind) {
     host.close();
     await server.stop().catch(() => {});
     await officialRelay.close();
-    store.close?.();
+    await store.close();
+    items.close();
   }
 }
 
 /** 照合の前に 2 ページを読む件数で、読む間に最後の行が先頭へ動く */
 async function checkMovedWhileReading(t, dir) {
   const { place, sessions, show } = openTables();
-  const { store } = await openRows({ dataDir: dir });
+  const { store, items } = await openRows({ dataDir: dir });
   const scope = { workspaceId: null, ownerUid: RELAY_OWNER, hostId: HOST }, viewer = { uid: RELAY_OWNER, hostIds: [HOST] };
   const checks = [];
   let move = () => {};
@@ -460,6 +470,7 @@ async function checkMovedWhileReading(t, dir) {
   } finally {
     sender.connect(null);
     await store.close();
+    items.close();
   }
 }
 

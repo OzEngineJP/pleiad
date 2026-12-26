@@ -2,12 +2,17 @@ import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from './history/ConversationTitle';
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
+import { createLocationSource } from './data-location/source';
+import { FirstLocation } from './data-location/DataLocationSettings';
+import { DataLocationNotice } from './data-location/DataLocationNotice';
+import { DataLocationWindows } from './data-location/DataLocationWindows';
 import { presentCallWindow } from './call-window';
 import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
 import { PageLoading } from './workspace-pages/PageLoading';
+import { linkedPageTarget, type PagePlace } from './workspace-pages/page-location';
 import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { ScheduledOutbox } from './history/ScheduledOutbox';
@@ -74,6 +79,7 @@ import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDi
 import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
+import { watchRowsPrivacyPlacement } from '../rows-privacy-placement.mjs';
 import { mountDictation as presentDictation, mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
@@ -128,7 +134,7 @@ import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
-import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
+import { createCheckingHost, mountPlusEntrance as mountEntrance, PlusEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
 import { BellIcon, SolidRailIcon } from './frame/icons';
@@ -136,11 +142,10 @@ import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/workspace-client';
-import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
 import { openExternalLink } from '../link-open.mjs';
 import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
-import { PersonalBanner, StorageBanner } from './storage/StorageBanner';
+import { StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export const mountDictation = mountDetached(presentDictation);
@@ -177,9 +182,11 @@ export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabel
 export function mountConnectionNotice(props: ConnectionNoticeProps) {
   const root = createRoot(document.createDocumentFragment());
   root.render(<ConnectionNotice {...props} />);
+  return () => root.unmount();
 }
 
 export function createUpdateNoticesPresentation(host: HTMLElement, rowsHost: HTMLElement) {
+  watchRowsPrivacyPlacement(rowsHost);
   const root = createRoot(host);
   return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} rowsHost={rowsHost} />);
 }
@@ -311,7 +318,7 @@ export function personFace(props: PersonFaceProps, reuse?: Element | null): HTML
 
 /** 流れの根の投稿の足元（返信の要約と状態の札）。器は .post-foot の行。要約も札も無ければ null */
 export function threadFoot(props: ComponentProps<typeof ThreadFoot>) {
-  if (!props.count && !props.chip) return null;
+  if (!props.count && !props.chip && !props.showEmpty) return null;
   const host = plainHost();
   host.className = 'post-foot';
   flushSync(() => createRoot(host).render(<ThreadFoot {...props} />));
@@ -475,6 +482,7 @@ export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const openChannelSettings = mountChannelSettings.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export { createSidebarActions } from './data/sidebar-actions.mjs';
+export { createScreenItems, storedPlaces } from './data/screen-items.mjs';
 export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typeof createUiStore>) =>
   configureSidebarViewport(createRoot(document.createDocumentFragment()), scroll, store);
 export function createMessageOverlays() {
@@ -813,6 +821,12 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
+export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0], first?: HTMLElement | null) => {
+  const source = createLocationSource(input);
+  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} />
+    {first && createPortal(<FirstLocation location={source.location} />, first)}</>);
+  return source;
+});
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 /** The upload box and the controls of one attachment in the Markdown editor (a fresh root per attachment; md-editor.mjs unmounts it when the card leaves the editor) */
@@ -898,6 +912,12 @@ export { createDelegationPageOperations } from './data/delegation-page-settings.
 export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 /** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
+export function mountPersonCheck(translate: Translate) {
+  const host = createCheckingHost();
+  const root = createRoot(host);
+  root.render(<PlusEntrance screen={{ kind: 'loading' }} translate={translate} />);
+  return () => { root.unmount(); host.remove(); };
+}
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
   for (const entry of desktopSettingsEntries(sources, t)) registerAppSetting(entry);
@@ -933,10 +953,9 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
  * ページの一覧の「Plus でできること」の案内が出す 2 つの入口: ログイン（ホストの Plus へのログイン）と、Plus の支払いの画面。
  * ログインはデスクトップ版だけ（フレームがアカウントの操作を持つとき）。支払いは、設定の Plus の節の登録があればそれ、無ければ既定のリンク
  */
-function plusEntrance(store: Store): PlusEntrance {
+function plusEntrance(store: Store) {
   const frame = () => store.getState().frame;
   return {
-    signIn: () => { frame().accountActions?.signIn?.(); },
     billing: () => {
       const sections = frame().plusSections;
       if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
@@ -947,6 +966,7 @@ function plusEntrance(store: Store): PlusEntrance {
 
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
 let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
+let pageLocation: import('./workspace-pages/pages-store').PageLocation | undefined;
 
 function pagesArea(translate: (key: string) => string, options: Omit<FrameArea, 'id' | 'label' | 'icon'>): FrameArea {
   return { ...options, id: 'pages', get label() { return translate('app.frame.pages'); }, icon: <SolidRailIcon name="pages" /> };
@@ -970,7 +990,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
       return { ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
     });
     return transport;
-  }) {
+  }, location?: import('./workspace-pages/pages-store').PageLocation) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）。読み込みに失敗したら次の呼び出しでやり直す
   let transport: Promise<WorkspaceTransport> | undefined;
   let client: Promise<WorkspaceClient> | undefined;
@@ -983,6 +1003,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     return client;
   };
   loadWorkspaceClient = loadClient;
+  pageLocation = location;
   const openStorage = createStorageOpener(store, notify);
   const openPolicy = createWorkspaceSettingsOpener(store, notify);
   const loadArea = () => Promise.all([
@@ -996,7 +1017,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
     // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
-    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database });
+    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, location, plusEntrance: plusEntrance(store), ...database });
   });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
@@ -1037,7 +1058,7 @@ function ChatStorageBanner({ store }: { store: Store }) {
   // 読めなければ帯は出ない
   const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <><PersonalBanner /><StorageBanner client={client} enabled={Boolean(client)} openStorage={open} /></>;
+  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */
@@ -1060,34 +1081,25 @@ export function mountPcAppHandoffView(host: HTMLElement, browser: () => void) {
   return () => root.unmount();
 }
 
-/**
- * 会話の中のページのリンクのカード（web/message-refs.mjs）が、ページの画面と同じ client でページ 1 つを読む。
- * place: この PC（'pc'）か Plus（'plus'）。この PC のページを持たない画面（Plus のブラウザー版）では NOT_HERE で断る
- */
-async function linkedClient(place: 'pc' | 'plus') {
+/** 会話の中のページのリンクのカード（web/message-refs.mjs）は、ページの画面と同じ client と保存先の決め方で読む */
+async function linkedClient() {
   if (!loadWorkspaceClient) throw Object.assign(new Error('The pages are not registered'), { code: 'NOT_READY' });
-  const client = await loadWorkspaceClient();
-  if (place === 'pc' && !client.places) throw Object.assign(new Error('This screen has no pages of this PC'), { code: 'NOT_HERE' });
-  return client;
+  return loadWorkspaceClient();
 }
 
-export async function readLinkedPage(id: string, place: 'pc' | 'plus') {
-  const client = await linkedClient(place);
+/** リンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
+export async function readPageTarget(workspaceId: string | null, browserWorkspace: string | null) {
+  return linkedPageTarget(await linkedClient(), pageLocation, workspaceId, browserWorkspace);
+}
+
+export async function readLinkedPage(id: string, place: PagePlace) {
+  const client = await linkedClient();
   return client.request('getPage', client.places ? { id, place } : { id });
 }
 
-export async function readLinkedAttachment(id: string, pageId: string, place: 'pc' | 'plus') {
-  const client = await linkedClient(place);
+export async function readLinkedAttachment(id: string, pageId: string, place: PagePlace) {
+  const client = await linkedClient();
   return client.request('getAttachment', client.places ? { id, pageId, place } : { id, pageId });
-}
-
-/** ページの画面が今開いている Plus のワークスペースの id（分からない・Plus の一覧でない（この PC だけの一覧）ときは null） */
-export async function currentPagesWorkspace(): Promise<string | null> {
-  if (!loadWorkspaceClient) return null;
-  const client = await loadWorkspaceClient();
-  await client.workspaces?.ready();
-  const state = client.workspaces?.getState();
-  return state?.status === 'ready' && !state.local ? state.current ?? null : null;
 }
 
 /** Plus の設定でワークスペースの名前や削除予定が変わったとき、左の列と設定の見出しのワークスペース一覧を読み直す */

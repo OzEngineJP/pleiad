@@ -127,13 +127,16 @@ async function workspaceSwitchTests(t) {
       createWorkspaceSelection({ file }).conversationWorkspace('user-1') === acme.tenantId
       && createWorkspaceSelection({ file }).conversationWorkspace(null) === null);
 
-    const workspace = createWorkspaceOperations({ session, workspaceOf: async () => 'personal' });
+    const workspace = createWorkspaceOperations({ session, placeStatus: () => ({ current: { kind: 'plus' } }),
+      local: () => { throw new Error('Must not open unmigrated pages'); }, workspaceOf: async () => 'personal' });
     const actor = { by: 'agent', via: 'mcp', sessionId: 'bot-session' };
     const invoke = (op, input) => registry.invoke(actor, 'workspace.' + op, input, {
       workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }),
       approve: async (request) => { approval = request; return { pending: true, requestId: 'approval' }; },
     });
     let approval;
+    const personalPages = await invoke('get', { action: { operation: 'listPages' } });
+    t.ok('Plus の一覧だけを読み、未移行の PC のページを開かない', personalPages.ok && personalPages.result.every(row => row.place === 'plus'));
     const workspaces = await invoke('listWorkspaces', {});
     t.ok('Bot discovers its member organizations without changing the screen selection',
       workspaces.result?.items.some(item => item.id === beta.tenantId) && !Object.hasOwn(workspaces.result, 'email')
@@ -281,7 +284,7 @@ async function workspaceSwitchTests(t) {
     let heldTenants = false;
     const opened = [];
     const slowTenantsSession = { status: session.status, client: { request: async (method, requestPath, options) => {
-      if (!heldTenants && requestPath === '/v1/tenants') { heldTenants = true; await tenantsGate; }
+      if (!heldTenants && requestPath === '/v1/tenants?personalRead=1') { heldTenants = true; await tenantsGate; }
       if (requestPath.endsWith('/workspace')) opened.push(requestPath);
       return session.client.request(method, requestPath, options);
     } } };
@@ -412,6 +415,31 @@ async function workspaceSwitchTests(t) {
     account = { signedIn: false };
     t.ok('ログアウト中に作ると 401 UNAUTHORIZED', await code(making.run('createWorkspace', { name: 'Out' })) === 'UNAUTHORIZED' && tries() === before + 1);
     account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
+
+    // 契約が終わって読むだけの期間: 個人は、読める期限つきで一覧に残り、起動し直した後も読める。書く入口は出さない
+    {
+      const until = '2027-01-22T00:00:00.000Z', reading = relay();
+      const agent = createWorkspaceOperations({ session, placeStatus: () => ({ current: { kind: 'plus' } }), workspaceOf: async () => 'personal' });
+      const personal = async () => (await reading.run('workspaces', {})).items.find(item => item.kind === 'personal');
+      await reading.run('selectWorkspace', { id: fake.state.tenantId });
+      fake.primary.deleteAt = until;
+      const restarted = relay();
+      const listed = await personal(), screen = await agent.prepareScreen('conversation', undefined, 'plus');
+      t.ok('読むだけの期間の個人は、読める期限つき・書けない所として一覧に載る', listed?.id === fake.state.tenantId && listed.writable === false && listed.deleteAt === until);
+      t.ok('起動し直した後も個人のページが読め、作る・消す・動かす入口は出ない（書いても断られる）',
+        (await restarted.run('listPages', { all: true })).some(page => page.title === '個人のページ')
+        && (await restarted.run('capabilities', {})).structure === false && screen.tenantId === fake.state.tenantId
+        && await code(restarted.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' })) === 'READ_ONLY');
+
+      // 頼みを知らない古い Plus は、個人を返さない。今までと同じに動く
+      const asked = session.client.request;
+      session.client.request = (method, requestPath, options) => asked(method, requestPath.replace('?personalRead=1', ''), options);
+      t.ok('頼みを知らない Plus では、個人は一覧に出ない', await personal() === undefined);
+      session.client.request = asked;
+      delete fake.primary.deleteAt;
+      t.ok('契約を戻すと、期限は消えて書ける', (await personal()).writable === true && !('structure' in await relay().run('capabilities', {})));
+      await reading.run('selectWorkspace', { id: created.current });
+    }
 
     // Plus へ出ていく前に onWrite（ノートテイカーの声の特徴のファイルを pin する）を通す。onWrite が投げたら Plus へ送らない
     const seenWrites = [];

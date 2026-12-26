@@ -3,14 +3,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { withChannel } from '../lib/channels-page.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
 import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
-import { acquire, conversationTable, createDb, dbPath, sessionTable } from '../../core/db.mjs';
+import { acquire, conversationTable, createDb, dbPath, openRaw, sessionTable } from '../../core/db.mjs';
 import { conversationScope } from '../../core/conversations.mjs';
 import { isCompressed, writeConversationText } from '../../core/conversation-file.mjs';
 import { DATA_SCHEMA } from '../../core/data-schema.mjs';
@@ -18,7 +20,15 @@ import { registry } from '../../core/ops/index.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
+import { openPlaces } from '../../core/place/index.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
+import { openLedger } from '../../core/place/ledger.mjs';
+import { stoppedDbs } from '../../core/stopped-read/open-db.mjs';
+import { openStoppedPlaces } from '../../core/stopped-read/places.mjs';
+import { createHeading } from '../../core/place/kinds/heading.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+import { oldHome } from '../lib/old-home.mjs';
 
 const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
 const ORG_A = 'org_a', ORG_B = 'org_b';
@@ -44,18 +54,19 @@ async function withStoppedReadWorld(check) {
   // 初期設定を 1 秒目とし、進捗表示などの Date.now() では世界の時計を進めない。
   let clock = Date.UTC(2026, 0, 1, 0, 0, 1);
   const now = () => (clock += 1000);
-  let channels = null;
+  let channels = null, places = null;
   try {
     const dataDir = path.join(tmp, 'data');
     await fs.mkdir(path.join(dataDir, 'channels'), { recursive: true });
     const botsRef = { service: null };
-    channels = createChannelService({ dir: path.join(dataDir, 'channels'), now, ownerUid: () => OWNER, listBots: async () => botsRef.service.list() });
+    places = await openPlaces({ dataDir, onError: (code) => { throw new Error(code); } });
+    channels = createChannelService({ places, dir: path.join(dataDir, 'channels'), now, ownerUid: () => OWNER, listBots: async () => botsRef.service.list() });
     const enablement = { requireEnabled: async () => {}, load: async () => ({ enabled: true }) };
     const host = {
       getBackend: () => ({ modes: () => ({ default: { label: 'Default' } }), traits: {} }), listBackends: () => [{ id: 'fake' }],
       store: { getPrefs: async () => ({}) }, botEnablement: enablement, currentLocale: () => 'ja',
     };
-    const bots = botsRef.service = createBotService({ dataDir, channels, host, now });
+    const bots = botsRef.service = createBotService({ dataDir, places, hostId: () => 'stopped-host', channels, host, now });
     await channels.start();
     await bots.start();
 
@@ -78,8 +89,8 @@ async function withStoppedReadWorld(check) {
     await bot('dove', as(DAN, ORG_B), { name: 'Dove' });                        // 組織 B の bot（メンバーの Dan が作った）
     alias((await bots.ensurePlain()).id, 'b_plain');                            // 組み込みの bot（全員に）
     const channel = async (label, ctx, input) => { const c = await call('channels.create', ctx, input); alias(c.id, `c_${label}`); return c; };
-    await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（people の欄なし）
-    await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（people = Alice）
+    await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（参加者はオーナー）
+    await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（参加者はオーナーと Alice）
     // 招待時刻（addedAt）は op が Date.now() を直接読む。招待ごとに一度だけ進め、処理中は固定する。
     const invite = async (ctx, channelId, people) => {
       const realNow = Date.now;
@@ -136,7 +147,7 @@ async function withStoppedReadWorld(check) {
       answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people });
     }
 
-    await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, ctxOf, belongings });
+    await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, places, ctxOf, belongings });
   } finally {
     await channels?.close().catch(() => {});
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
@@ -165,13 +176,180 @@ const DIRECT_CHANNEL_STOPPED_KEYS = new Set([...CHANNEL_STOPPED_KEYS, 'people', 
 const PERSON_STOPPED_KEYS = new Set(['uid', 'name']);
 const extraKeys = (row, allowed) => Object.keys(row).filter(key => !allowed.has(key));
 
+const OLD_OWNER = { uid: 'a', owner: true, workspaceId: null };
+
+/** その人に見える物の全部。今の形と突き合わせる */
+async function everything(dataDir, scratchDir) {
+  const reader = createStoppedReader({ dataDir, scratchDir });
+  const answers = {};
+  // 新しい読み手は bot の並びで組み込みの bot を先に出し、前の版はファイルの順だった。並びは比べない
+  const plain = value => JSON.parse(JSON.stringify(value, (key, v) => (key === 'bots' && Array.isArray(v) ? [...v].sort((a, b) => a.id.localeCompare(b.id)) : v)));
+  const readers = [OLD_OWNER, { ...OLD_OWNER, workspaceId: 'w' }, { ...OLD_OWNER, workspaceId: 'v' }, { uid: 'm', owner: false, workspaceId: 'w' }];
+  try {
+    for (const who of readers) {
+      const ask = async (key, q) => { answers[`${who.uid}@${who.workspaceId} ${key}`] = plain(await reader.handle({ ...who, ...q })); };
+      await ask('lists', { kind: 'lists' });
+      for (const op of ['bots.list', 'channels.list', 'statuses.list']) await ask(op, { op });
+      for (const channelId of ['c_home0001', 'c_room0001', 'c_dmowl001', 'c_team0001', 'c_teamdm01']) {
+        for (const op of ['channels.get', 'channels.people']) await ask(`${op} ${channelId}`, { op, args: { channelId } });
+      }
+    }
+  } finally { await reader.close(); }
+  return answers;
+}
+
+/** 起動した時のサーバーと同じく、今の形へ作り変えて、置き場を一度開く */
+async function toCurrentForm(dataDir) {
+  await firstRun({ dataDir, hostId: 'h'.repeat(26), prefs: {}, ownerUid: 'a', openStore: file => openItemStore({ file, capBytes: Infinity }) });
+  (await openPlaces({ dataDir, teams: Object.keys(openLedger(dataDir).state.teams), onError: () => {} })).close();
+}
+
+/** 形式 6（組織の前）: bot と見出しを組織に分けるファイルが無く、チャンネルもワークスペースを持たない */
+async function toSchema6(dataDir) {
+  for (const name of ['bots.workspaces.json', 'statuses.workspaces.json']) await fs.rm(path.join(dataDir, name));
+  const file = path.join(dataDir, 'channels', 'index.json');
+  const index = JSON.parse(await fs.readFile(file, 'utf8'));
+  await json(file, { ...index, channels: index.channels.map(({ workspaceId: _, ...channel }) => channel) });
+}
+
+/** 正本が移る前の版のまま止まったホスト（place.db が無い）も、今の形と同じ物が見える。元の置き場には書かない */
+async function checkBeforePlace(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-before-'));
+  const scratchDir = path.join(tmp, 'scratch');
+  await fs.mkdir(scratchDir);
+  try {
+    for (const schema of [6, 8, PLACE_SCHEMA - 1]) {
+      const dataDir = await oldHome(path.join(tmp, `data${schema}`));
+      if (schema === 6) await toSchema6(dataDir);
+      await json(path.join(dataDir, 'data-schema.json'), { schema });
+      const before = await snapshot(dataDir);
+      const old = await everything(dataDir, scratchDir);
+      const seen = who => [...(old[`${who} lists`].bots ?? []).filter(bot => !bot.plain), ...(old[`${who} lists`].channels ?? [])].map(row => row.id).sort().join(' ');
+      const visible = [seen('a@null'), seen('a@w')].join(' | ');
+      t.ok(`形式 ${schema} のまま止まったホストでも、bot・チャンネル・見出しが見える`,
+        visible === (schema === 6 ? 'b_fox00001 b_owl00001 c_dmowl001 c_home0001 c_room0001 c_team0001 c_teamdm01 | '
+          : 'b_owl00001 c_dmowl001 c_home0001 c_room0001 | b_fox00001 c_team0001 c_teamdm01')
+        && ['進行中', '済み'].every(name => old['a@null statuses.list'].result?.some(row => row.status === name)), visible);
+      t.ok(`形式 ${schema}: 元の置き場には書かず、一時コピーも残らない`, isDeepStrictEqual(await snapshot(dataDir), before) && !(await fs.readdir(scratchDir)).length);
+      const current = path.join(tmp, `current${schema}`);
+      await fs.cp(dataDir, current, { recursive: true });
+      await toCurrentForm(current);
+      const now = await everything(current, scratchDir);
+      const differ = Object.keys(now).filter(key => !isDeepStrictEqual(now[key], old[key]));
+      t.ok(`形式 ${schema}: 今の形へ作り変えた後と、返事の中身が同じ`, !differ.length, differ.length ? `${differ[0]} ${JSON.stringify([old[differ[0]], now[differ[0]]]).slice(0, 600)}` : '');
+    }
+
+    // 今の形も、読み込むのは返事に出る種類だけ
+    const stocked = path.join(tmp, `current${PLACE_SCHEMA - 1}`);
+    const opened = await openStoppedPlaces(stocked, { openDb: stoppedDbs(stocked, scratchDir).open });
+    const loaded = ['channel', 'bot', 'bot_host', 'heading', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'].filter(kind => opened.all(kind).length);
+    opened.release();
+    t.ok('今の形も、記憶・ToDo・ルーティンは読み込まない', loaded.join() === 'channel,bot,bot_host,heading', loaded.join());
+
+    // 読むのは、返事に出る物の前のファイルだけ。記憶や会話の DB は写さず、置き場も作らない
+    const dataDir = path.join(tmp, `data${PLACE_SCHEMA - 1}`), copied = [];
+    const copyFile = (from, to) => {
+      copied.push(path.relative(dataDir, from).split(path.sep).join('/'));
+      if (!existsSync(from)) return false;
+      copyFileSync(from, to);
+      return true;
+    };
+    const places = await openStoppedPlaces(dataDir, { openDb: null, before: { ownerUid: 'a', scratchDir, copyFile } });
+    const kept = await fs.readdir(scratchDir);
+    const kinds = ['channel', 'bot', 'heading', 'memory', 'todo', 'routine'].filter(kind => places.all(kind).length);
+    places.release();
+    t.ok('前の形は、チャンネル・bot・見出しのファイルだけを読み、置き場を作らない',
+      copied.sort().join() === 'bots.json,bots.memory-seeded,bots.workspaces.json,channels/index.json,statuses.json,statuses.workspaces.json'
+      && !kept.length && kinds.join() === 'channel,bot,heading', `${copied.join()} | ${kept.join()} | ${kinds.join()}`);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+const DBS = ['pleiad.db', 'place.db', 'place-mirror.db'];
+
+/** DB は、-wal に中身がある時だけ写して開く。どの開き方でも答えは同じで、元の置き場には何も書かない */
+async function checkOpenedDbs(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-dbs-'));
+  const scratchDir = path.join(tmp, 'scratch');
+  await fs.mkdir(scratchDir);
+  try {
+    const none = await oldHome(path.join(tmp, 'none #1%'));
+    await toCurrentForm(none);
+    acquire(none).release();
+    assert.ok(!DBS.some(name => existsSync(path.join(none, `${name}-wal`))), '閉じた DB に -wal が残っている');
+    const copyOf = async (name) => { const dir = path.join(tmp, name); await fs.cp(none, dir, { recursive: true }); return dir; };
+    const empty = await copyOf('empty');
+    for (const name of DBS) await fs.writeFile(path.join(empty, `${name}-wal`), '');
+
+    // 落ちて止まったホスト: 最後の書き込みが -wal だけにある。SQLite は最後の接続を閉じる時に -wal を消すので、開いたまま写す
+    const filled = await copyOf('filled'), crashed = path.join(tmp, 'crashed');
+    const held = DBS.map(name => openRaw(path.join(filled, name)));
+    for (const db of held) db.exec('PRAGMA wal_autocheckpoint = 0; CREATE TABLE last_words (id INTEGER); DROP TABLE last_words;');
+    held[1].prepare("UPDATE items SET data = json_set(data, '$.name', 'only in wal') WHERE kind = 'channel' AND data IS NOT NULL").run();
+    await fs.cp(filled, crashed, { recursive: true, filter: from => !from.endsWith('-shm') });
+    held.forEach(db => db.close());
+
+    const read = async (dir) => {
+      const before = await snapshot(dir);
+      const answer = await everything(dir, scratchDir);
+      t.ok(`${path.basename(dir)}: 元の置き場に何も書かず（-shm も作らず）、一時コピーも残らない`, isDeepStrictEqual(await snapshot(dir), before) && !(await fs.readdir(scratchDir)).length);
+      return answer;
+    };
+    const kept = async (dir) => {
+      const dbs = stoppedDbs(dir, scratchDir);
+      const copied = [];
+      for (const name of DBS) {
+        const db = dbs.open(name);
+        db.prepare('SELECT count(*) FROM sqlite_master').get();
+        db.close();
+        copied.push(...(await fs.readdir(scratchDir, { recursive: true })).filter(file => path.basename(file) === name));
+      }
+      dbs.release();
+      return copied.length;
+    };
+    const answer = await read(none);
+    t.ok('-wal が無い時と 0 バイトの時は、同じ答えを写さずに返す', isDeepStrictEqual(await read(empty), answer) && await kept(none) === 0 && await kept(empty) === 0);
+    const last = await read(crashed), after = await read(filled);
+    t.ok('中身のある -wal が残る時は、3 つとも写して、-wal にだけある書き込みまで返す',
+      isDeepStrictEqual(last, after) && JSON.stringify(last).includes('only in wal') && !JSON.stringify(answer).includes('only in wal') && await kept(crashed) === DBS.length);
+
+    // 無い DB と、表を作る前に止まった DB は、空として読む
+    const bare = await copyOf('bare');
+    for (const name of DBS.slice(1)) await fs.rm(path.join(bare, name));
+    const half = await copyOf('half');
+    for (const name of DBS.slice(1)) await fs.writeFile(path.join(half, name), '');
+    const nothing = await read(bare);
+    t.ok('置き場の DB が無い時と、表がまだ無い時は、空の置き場として答える', isDeepStrictEqual(await read(half), nothing) && nothing['a@null channels.list'].ok && !nothing['a@null channels.list'].result.channels.length);
+
+    // Windows は、ファイルへのリンクを作るのに権限が要ることがある。フォルダーへのリンクはいつも作れて、断る所は同じ
+    const refused = [];
+    for (const name of DBS) for (const suffix of ['', '-wal']) {
+      const dir = await copyOf(`link-${name}${suffix}`), at = path.join(dir, name + suffix);
+      await fs.rm(at, { force: true });
+      if (process.platform === 'win32') await fs.symlink(none, at, 'junction');
+      else await fs.symlink(path.join(none, name), at);
+      const reader = createStoppedReader({ dataDir: dir, scratchDir });
+      try { refused.push((await reader.handle({ ...OLD_OWNER, kind: 'lists' })).code); } finally { await reader.close(); }
+    }
+    t.ok('どの DB も、本体か -wal がリンクなら断る', refused.length === 6 && refused.every(code => code === 'UNSAFE_PATH') && !(await fs.readdir(scratchDir)).length, refused.join());
+    const inside = path.join(none, 'scratch');
+    await fs.mkdir(inside);
+    assert.throws(() => stoppedDbs(none, inside).open('pleiad.db'), /outside the data directory/);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
 export default async function (t) {
+  await checkBeforePlace(t);
+  await checkOpenedDbs(t);
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host' }).dataDir, 'host');
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
   assert.equal(parseCliArgs(['--data-dir', 'explicit'], { STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'explicit');
   t.ok('データ置き場は引数・読み取り専用の環境変数・ホストの環境変数の順で、未指定なら起動しない', true);
-  await withStoppedReadWorld(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
+  await withStoppedReadWorld(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, places, ctxOf, belongings }) => {
     const byReader = Object.fromEntries(answers.map(reader => [reader.id, reader]));
     const realId = new Map([...aliases].map(([id, label]) => [label, id]));
     const labels = rows => rows.map(row => aliases.get(row.id) ?? row.id).sort();
@@ -192,12 +370,12 @@ export default async function (t) {
 
     const peopleOf = (readerId, label) => byReader[readerId].people[realId.get(label)];
     const sharedPeople = peopleOf('alice@org_a', 'c_shared');
-    assert.deepEqual(sharedPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [ALICE, ALICE], [BOB, ALICE]]);
+    assert.deepEqual(sharedPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, ALICE], [ALICE, ALICE], [BOB, ALICE]]);
     assert.deepEqual(sharedPeople.candidates.map(({ uid }) => uid), [CARL]);
     assert.equal(sharedPeople.canRemove, true);
     assert.equal(sharedPeople.viewerUid, ALICE);
     const betaPeople = peopleOf('bob@org_a', 'c_beta');
-    assert.deepEqual(betaPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [BOB, OWNER]]);
+    assert.deepEqual(betaPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, OWNER], [BOB, OWNER]]);
     assert.deepEqual(betaPeople.candidates.map(({ uid }) => uid), [ALICE, CARL]);
     assert.equal(betaPeople.canRemove, false);
     const directPeople = peopleOf('alice@org_a', 'c_direct_alice_bob');
@@ -206,7 +384,7 @@ export default async function (t) {
       canRemove: directPeople.canRemove, ownerUid: directPeople.ownerUid, viewerUid: directPeople.viewerUid,
     }, { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null });
     const hubPeople = peopleOf('dan@org_b', 'c_hub');
-    assert.deepEqual(hubPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [DAN, OWNER]]);
+    assert.deepEqual(hubPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, OWNER], [DAN, OWNER]]);
     assert.deepEqual(hubPeople.candidates, []);
     for (const [readerId, label] of [
       ['carl@org_a', 'c_general'], ['bob@org_a', 'c_alpha'], ['bob@org_a', 'c_dm_fox'],
@@ -252,7 +430,8 @@ export default async function (t) {
     await reply('bob');
     await reply('alice');
     const last = await reply('bob');
-    await json(path.join(dataDir, 'statuses.json'), { version: 2, workspaces: { org_a: { sample: { createdAt: 1 } } } });
+    await createHeading(places.of('org_a'), 'sample');
+    places.close();   // 置き場のファイルを書き切ってから、停止中の中身を撮る
     const nativeMessages = historyMessages((await readAgentHistory('native', agentDir)).messages);
     const before = await snapshot(tmp);
     assert.ok(before[path.join('data', 'pleiad.db-wal')]);
@@ -440,7 +619,6 @@ export default async function (t) {
         const statuses = await ask({ op: 'statuses.list' });
         assert.equal(statuses.ok, true);
         assert.equal(JSON.stringify(statuses.result).includes('sample'), workspaceId === 'org_a');
-        assert.equal((await ask({ op: 'statuses.renames' })).ok, true);
       }
       t.ok('全閲覧者・全チャンネル・全 bot・全会話を照合', true);
     } finally { await reader.close(); }
@@ -467,6 +645,25 @@ export default async function (t) {
       assert.equal(JSON.parse(await fs.readFile(schema)).schema, version);
     }
     t.ok('形式 6〜今の形式はそのまま読み、範囲外は拒否', true);
+    {
+      await json(schema, { schema: DATA_SCHEMA });
+      const opened = acquire(dataDir), at = 'plus:' + owner;
+      sessionTable(opened.db).writeAll('terminal', { title: 'terminal', backend });
+      opened.release();
+      const ledger = path.join(dataDir, 'data-place.json');
+      const listed = async (more) => {
+        await json(ledger, { version: 1, user: owner, people: { [owner]: { at } }, holds: { pc: { owner: null } }, move: null, leftovers: [], teams: {}, ...more });
+        const r = createStoppedReader(options);
+        try { return ids((await r.handle({ ...ownerA, workspaceId: null, kind: 'lists' })).sessions).join(); } finally { await r.close(); }
+      };
+      const mine = [await listed({ firstOwner: owner }), await listed({ holds: { pc: { owner } } }), await listed({})].join('|');
+      const others = [await listed({ firstOwner: 'first' }), await listed({ holds: { pc: { owner: 'first' } } })].join('|');
+      await fs.rm(ledger);
+      const { db: again, release: done } = acquire(dataDir);
+      sessionTable(again).remove('terminal');
+      done();
+      t.ok('止まっていても、外で始めた会話は、この PC の持ち主が今開いている保存先の一覧にだけ出る', mine === 'terminal|terminal|terminal' && others === '|', `${mine} / ${others}`);
+    }
 
     // 会話のファイルの形（core/conversation-file.mjs）: 圧縮した形も同じに読む。壊れたもの・展開すると大きすぎるものは、展開せずに断る
     {
@@ -509,14 +706,15 @@ export default async function (t) {
       finally { await limited.close(); }
     };
     const over256MiB = 256 * 1024 * 1024 + 1;
-    for (const [name, fileOf] of [
-      ['large-db', dir => dbPath(dir)],
-      ['large-wal', dir => `${dbPath(dir)}-wal`],
-    ]) {
-      const dir = await makeDataDir(name);
-      await extendFile(fileOf(dir), over256MiB);
-      assert.equal((await readLists(dir)).reason, 'too_large', name);
-    }
+    // 上限は写す時だけ。写さずに開く DB の大きさは断る理由にならない
+    const large = await makeDataDir('large-db');
+    await extendFile(dbPath(large), over256MiB);
+    assert.equal((await readLists(large)).reason, undefined);
+    await fs.writeFile(`${dbPath(large)}-wal`, 'x');
+    assert.equal((await readLists(large)).reason, 'too_large');
+    const largeWal = await makeDataDir('large-wal');
+    await extendFile(`${dbPath(largeWal)}-wal`, over256MiB);
+    assert.equal((await readLists(largeWal)).reason, 'too_large');
     const linkTarget = await makeDataDir('linked-target');
     const linked = path.join(tmp, 'linked-data');
     await fs.symlink(linkTarget, linked, 'junction');
@@ -531,6 +729,6 @@ export default async function (t) {
         await fs.rmdir(linked);
       }
     }
-    t.ok('リンクと 256 MiB を超える DB 本体・先行書き込みログを拒否', true);
+    t.ok('リンクを拒否し、写して開く時だけ 256 MiB を超える DB 本体・先行書き込みログも拒否', true);
   });
 }

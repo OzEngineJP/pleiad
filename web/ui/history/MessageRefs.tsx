@@ -169,7 +169,8 @@ function Avatar({ value }: { value: RefValue }) {
 function statusOf(value: RefValue) {
   const page = Boolean(value.page);
   switch (value.state) {
-    case 'gone': return { mark: <Glyph markup={trashIcon} />, text: page ? t('chat.refs.pageDeleted') : t('chat.refs.deleted'), gone: true };
+    // ページは、消えたのか別の保存先へ移ったのかを区別できないので、ごみ箱の印を付けない
+    case 'gone': return { mark: <Glyph markup={page ? fileIcon : trashIcon} />, text: page ? t('chat.refs.pageNotFound') : t('chat.refs.deleted'), gone: true };
     case 'deny': return { mark: <LockMark />, text: page ? t('chat.refs.pageNoAccess') : t('chat.refs.noAccess') };
     case 'ext': return { mark: <Glyph markup={openInBrowserIcon} />, text: page ? t('chat.refs.pageOtherPleiad') : t('chat.refs.otherPleiad'), host: value.host };
     case 'elsewhere': return { mark: <Glyph markup={linkIcon} />, text: page ? t('chat.refs.pageElsewhere') : t('chat.refs.elsewhere'),
