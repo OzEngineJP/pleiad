@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from '../lib/ws-client.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createRoutineService, RoutineError } from '../../core/routines/service.mjs';
 import { createRoutineStore, RoutineStoreError, normalizeRoutine } from '../../core/routines/store.mjs';
 import { START_GRACE_MS, DRY_RUN_WAIT_MS, DRY_RUN_APPROVAL_MAX_MIN } from '../../core/routines/runner.mjs';
@@ -58,6 +59,7 @@ function manualClock(start) {
 export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'routines-schedule-'));
   const channelServices = [];   // 後片付けで DB の接続（スレッドの状態）を離す
+  const opened = new Map();   // dataDir → 正本。同じ所を開き直すと、同じ物を見る
   let n = 0;
   try {
     /** 1 つの世界: 本物のチャンネル・ルーティンのサービス、身代わりの bot・会話・dispatch */
@@ -74,7 +76,8 @@ export default async function (t) {
         sessions: [],
         async createSession(args) { const sessionId = `sess-${bots.sessions.length + 1}`; bots.sessions.push({ sessionId, ...args }); return { sessionId, backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: botList.find((b) => b.id === args.botId)?.mode ?? 'default' }; },
       };
-      const channels = createChannelService({ dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
+      if (!opened.has(dataDir)) opened.set(dataDir, memoryPlaces());
+      const channels = createChannelService({ places: opened.get(dataDir), ownerUid: () => 'u_owner', dir: path.join(dataDir, 'channels'), emit: (e) => events.push(e), hooks: {}, listBots: async () => botList });
       channelServices.push(channels);
       await channels.start();
       const hostSessions = {};

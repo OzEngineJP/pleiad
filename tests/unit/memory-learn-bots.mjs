@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 
@@ -26,7 +27,7 @@ export default async function (t) {
     let at = new Date(2026, 9, 4, 3, 0).getTime();
     const clock = { now: () => at, setTimer: (fn) => fn, clearTimer: () => {} };
     const side = new Map();
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, channels });
     await memory.start();

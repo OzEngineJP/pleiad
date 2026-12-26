@@ -9,7 +9,7 @@ import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { createChannelStore } from '../../core/channels/store.mjs';
+import { seedChannels } from '../lib/places.mjs';
 import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 
@@ -111,8 +111,8 @@ async function threadGate(t) {
   await fs.writeFile(path.join(dir, 'plus-workspace.json'),
     JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
   const team = 'c_000000000aaaaaa';
-  await createChannelStore({ dir: path.join(dir, 'channels') }).saveChannel({ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
-    members: [], people: [{ uid: PLUS_ACCOUNT.uid, addedAt: Date.now() }], createdAt: Date.now() });
+  await seedChannels(dir, [{ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
+    people: [{ uid: PLUS_ACCOUNT.uid, addedBy: null, addedAt: Date.now() }], createdAt: Date.now() }]);
   const server = await startPlusHost({ env: ENV, dataDir: dir });
   const client = await open({ port: server.port, token: server.token });
   try {
@@ -157,10 +157,8 @@ async function cloudThreadGate(t, role) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-cloud-'));
   await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
   const [mine, others] = ['c_000000000aaaaaa', 'c_000000000bbbbbb'];
-  const store = createChannelStore({ dir: path.join(dir, 'channels') });
-  const direct = (id, uids) => store.saveChannel({ id, kind: 'direct', name: '', workspaceId: TEAM, members: [], people: uids.map(uid => ({ uid, addedAt: Date.now() })), createdAt: Date.now() });
-  await direct(mine, ['cloud-owner', 'user-x']);
-  await direct(others, ['user-x', 'user-y']);
+  const direct = (id, uids) => ({ id, kind: 'direct', name: '', workspaceId: TEAM, people: uids.map(uid => ({ uid, addedBy: null, addedAt: Date.now() })), createdAt: Date.now() });
+  await seedChannels(dir, [direct(mine, ['cloud-owner', 'user-x']), direct(others, ['user-x', 'user-y'])]);
   const plus = await startFakePlus();
   plus.route('POST', '/v1/cloud-runtime/directory', (_req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });

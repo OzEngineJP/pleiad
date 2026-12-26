@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { clock } from '../../core/routines/clock.mjs';
@@ -79,7 +80,7 @@ export default async function (t) {
     async function fixture(label, { call = null, prefs = { backend: 'fake', memoryAutoLearn: true } } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-nightly-${label}-`));
       roots.push(dir);
-      const channels = createChannelService({ dir: path.join(dir, 'channels') });
+      const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
       await channels.start();
       const memory = createMemoryService({ dataDir: dir, channels });
       await memory.start();

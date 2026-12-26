@@ -185,6 +185,19 @@ export default async function (t) {
     t.ok('ブラウザー版のログアウトでも控えを消す', !first.disk.has('pleiad-rows'));
   }
   {
+    const store = shelf([row(A, 'A1', { title: '前' }),
+      row(A, 'post', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, title: 'ほかの人の投稿' }),
+      row(A, 'busy', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, state: 'working', title: '動作中' }),
+      row(A, 'talk', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, replyCount: 1, title: '返信あり' })], { [A]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
+    await side.other.sync();
+    await tick();
+    const threads = side.other.view().rows.filter(r => r.thread);
+    t.ok('ほかの人の投稿だけの行は、脇に出さない', sorted(side.titles()) === sorted('前,動作中,返信あり'), side.titles());
+    t.ok('脇の未読は、返信のあるスレッドだけに付く', threads.filter(r => r.completedAt > r.readAt).map(r => r.title).join() === '返信あり');
+    side.other.dispose();
+  }
+  {
     const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });
     const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
     await side.other.sync();

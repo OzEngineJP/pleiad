@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { DB_FILE } from '../../core/db.mjs';
@@ -35,7 +36,7 @@ export default async function (t) {
   try {
     let at = new Date(2026, 9, 4, 3, 0).getTime();   // 現地時刻 03:00（その日の 02:00 を過ぎている）
     const clock = { now: () => at, setTimer: () => 0, clearTimer: () => {} };
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
     cleanup.push(() => channels.close());
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, channels });
