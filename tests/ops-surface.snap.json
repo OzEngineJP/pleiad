@@ -608,6 +608,21 @@
       "input": "348bfd875ed1"
     },
     {
+      "id": "bots.setHost",
+      "risk": "human-only",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "30775711f6ec"
+    },
+    {
       "id": "bots.setMode",
       "risk": "human-only",
       "riskOf": false,

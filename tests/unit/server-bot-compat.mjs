@@ -118,7 +118,7 @@ export default async function (t) {
     t.ok('公式へ戻した bot の会話は公式の provider で走る', officialTurn?.provider?.id === 'openai', shown(officialTurn));
     t.ok('会話の記録の接続先も外れる', ((await c.cmd('listSessions')).find((s) => s.id === dm)?.compatEndpoint ?? '') === '');
 
-    // ---- 立て直しても bot の接続先は残る（bots.json）
+    // ---- 立て直しても bot の接続先は残る
     const again = await call('bots.create', { name: 'Hawk', icon: '🦅', backend: 'codex' });
     const checked2 = await c.cmd('compatEndpointCheck', { input });
     const saved2 = await c.cmd('compatEndpointSave', { input, receipt: checked2.receipt });
