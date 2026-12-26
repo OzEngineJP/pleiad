@@ -22,6 +22,7 @@ import { createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages } from '../../core/plus/workspace-pages.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
+import { writeOldMemory } from '../lib/old-memory.mjs';
 
 export const name = 'place-move';
 export const title = 'データの保存先の移行・追加・戻す・やめる・作り変え: どこで落ちても失わず、別の人のデータを見せない';
@@ -647,7 +648,12 @@ async function oldHome(dir) {
     { ...room, id: 'c_team', name: '組の部屋', workspaceId: 'w' }, { ...room, id: 'c_teamdm', kind: 'dm', name: 'Fox', botId: 'b_fox', members: ['b_fox'] },
   ] });
   json('channels/thread-statuses.json', { version: 1, threadStatuses: { c_room: [{ id: 's1', name: 'レビュー' }] } });
-  json('bots.json', { version: 1, bots: [{ ...bot, id: 'b_owl', name: 'Owl' }, { ...bot, id: 'b_fox', name: 'Fox' }, { ...bot, id: 'b_plain', name: 'Agent', plain: true }] });
+  const memory = id => ({ id: `m_${id.slice(2)}001`, text: `${id} の覚え`, at: 5, updatedAt: 5, by });
+  await writeOldMemory(dir, {
+    bots: [{ ...bot, id: 'b_owl', name: 'Owl' }, { ...bot, id: 'b_fox', name: 'Fox' }, { ...bot, id: 'b_plain', name: 'Agent', plain: true }],
+    layers: Object.fromEntries(['b_owl', 'b_fox', 'b_gone'].map(id => [id, [memory(id)]])), uses: { m_owl001: 7 },
+    records: ['b_owl', 'b_fox', 'b_gone'].map((layer, n) => ({ rev: n + 1, at: 5, op: 'add', layer, id: `m_${layer.slice(2)}001`, text: `${layer} の覚え`, by })),
+  });
   json('bots.workspaces.json', { version: 1, bots: { b_fox: 'w' } });
   json('statuses.json', { 進行中: { icon: '' }, 済み: {} });
   json('statuses.workspaces.json', { version: 2, workspaces: { w: { 組の見出し: {} }, v: { 別の組: {} } } });
@@ -660,10 +666,10 @@ async function oldHome(dir) {
   todos.close?.();
   return dir;
 }
-/** ToDo の id は決められないので、bot の名前で比べる */
-const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' ? `todo/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
-const OLD_PERSONAL = 'bot/b_owl bot_host/b_owl:h channel/c_dm channel/c_home channel/c_room heading/済み heading/進行中 routine/r_own routine/r_plain todo/b_owl';
-const OLD_TEAM = 'bot/b_fox bot_host/b_fox:h channel/c_team channel/c_teamdm heading/組の見出し routine/r_team routine/r_teamplain todo/b_fox';
+/** ToDo と変更履歴の id は決められないので、bot の id で比べる */
+const oldKeys = items => [...items.values()].map(({ kind, id, data }) => (kind === 'todo' || kind === 'memory_log' ? `${kind}/${data.botId}` : `${kind}/${id}`)).sort().join(' ');
+const OLD_PERSONAL = 'bot/b_owl bot_host/b_owl:h channel/c_dm channel/c_home channel/c_room heading/済み heading/進行中 memory/m_owl001 memory_log/b_owl memory_use/m_owl001 routine/r_own routine/r_plain todo/b_owl';
+const OLD_TEAM = 'bot/b_fox bot_host/b_fox:h channel/c_team channel/c_teamdm heading/組の見出し memory/m_fox001 memory_log/b_fox routine/r_team routine/r_teamplain todo/b_fox';
 
 async function checkFirstRun(t, { space, hostIn, world }) {
   const schemaOf = dir => JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).schema;
@@ -677,7 +683,7 @@ async function checkFirstRun(t, { space, hostIn, world }) {
   const stored = async dir => (await inside(dir)).map(items => hashes([...items.values()]));
 
   const dir = old(), before = fs.readFileSync(path.join(dir, 'bots.json'), 'utf8'), result = await go(dir), [own, team, headings] = await inside(dir);
-  t.ok('前のファイルの全部が正本に入り、チームの物は、ルーティン・ToDo・DM まで分かれる', oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM && oldKeys(headings) === 'heading/別の組'
+  t.ok('前のファイルの全部が正本に入り、チームの物は、ルーティン・ToDo・DM・記憶まで分かれる。もう無い bot の分は入らない', oldKeys(own) === OLD_PERSONAL && oldKeys(team) === OLD_TEAM && oldKeys(headings) === 'heading/別の組'
     && result.written === own.size + team.size + headings.size, `${oldKeys(own)} | ${oldKeys(team)} | ${oldKeys(headings)}`);
   t.ok('スレッドの状態の組も入り、チームのチャンネルの見える人に、ホストの持ち主が入る', own.get('channel\nc_room')?.data.statuses?.[0]?.id === 's1' && team.get('channel\nc_team')?.data.people?.[0]?.uid === 'a');
   t.ok('形式番号が上がり、前の控えと元のファイルが残る', schemaOf(dir) === PLACE_SCHEMA && ['bots.json', 'pleiad.db', 'channels/index.json'].every(name => fs.existsSync(path.join(result.backup, name))) && fs.readFileSync(path.join(dir, 'bots.json'), 'utf8') === before);
