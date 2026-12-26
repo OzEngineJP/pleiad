@@ -469,8 +469,10 @@ test('入口で［ログイン］が失敗したら理由を 1 行出し、次�
   expect(error()).toBe('ログインできませんでした');
   expect(screen.queryByRole('dialog')).toBeNull();
 
-  // ブラウザーを閉じた・ログインの画面で取り消した
+  // ブラウザーを閉じた・ログインの画面で取り消した。始める前の idle の知らせでは、待つ窓は閉じない
   await press();
+  await push({ login: { phase: 'idle' } });
+  expect(screen.queryByRole('dialog')).not.toBeNull();
   await push({ login: { phase: 'waiting' } });
   await push({ login: { phase: 'failed', abandoned: true } });
   expect(error()).toBeNull();

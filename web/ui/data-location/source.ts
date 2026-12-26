@@ -281,7 +281,8 @@ export function createLocationSource(input: Inputs) {
       if (!status.login.abandoned) loginError = t(status.error?.code === 'save_failed' ? 'settings.plus.saveFailed' : 'settings.plus.signInFailed');
       paint();
     }
-    if (!status?.signedIn && !pending()) login = null;
+    // 始める途中の知らせ（前の失敗を片づける idle・設定の読み直し）では、待つ窓を閉じない
+    if (!status?.signedIn && !pending() && (!awaiting || ['waiting', 'finishing'].includes(phaseBefore))) login = null;
     void peers?.load();
     void refresh();
   });
