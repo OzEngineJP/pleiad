@@ -11,7 +11,7 @@
 //   reopen()   閉じて同じ保存先を開き直し、新しい place を返す
 //   rollback(write)  バックアップを取り、write(place) を行ってから、その置き場の手順でバックアップへ戻し、新しい place を返す
 //   close()
-import { botHostId, canReadItem, canWriteItems, CLOSED, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
+import { botHostId, canReadItem, canWriteItems, CLOSED, isTeamHost, ItemError, LIMITS, parseRead, parseWrite } from './contract.mjs';
 
 const T0 = 1_800_000_000_000;
 const RUN = { backend: 'claude', model: '', effort: '', mode: '' };
@@ -252,10 +252,17 @@ export function checkContract(t) {
   const person = uid => ({ uid, addedBy: null, addedAt: T0 });
   const channels = { open: { ...SAMPLES.channel, people: [person('a'), person('b')] }, dm: { ...SAMPLES.channel, kind: 'direct', people: [person('a'), person('b')] } };
   const sees = (viewer, kind, data) => canReadItem(viewer, { kind, id: 'x', data }, id => channels[id]);
-  const [a, admin, host] = [{ uid: 'a', role: 'member' }, { uid: 'z', role: 'admin' }, { uid: 'z', role: 'member', host: true }];
+  const [a, admin, host] = [{ uid: 'a', role: 'member' }, { uid: 'z', role: 'admin' }, { uid: 'z', role: 'admin', host: true }];
   t.ok('チームのチャンネルと、人どうしの DM は、並びに居る人だけが読める', Object.values(channels).every(c => sees(a, 'channel', c) && !sees(admin, 'channel', c) && sees(host, 'channel', c)));
   t.ok('ルーティンは、投稿先のチャンネルを読める人だけが読める', ['open', 'dm'].every(channelId => sees(a, 'routine', { channelId }) && !sees(admin, 'routine', { channelId })) && !sees(a, 'routine', { channelId: '無い' }));
   t.ok('bot は全員、その記憶とホストごとの設定は管理する人だけが読める', sees(a, 'bot', SAMPLES.bot) && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(a, kind, SAMPLES[kind]) && sees(admin, kind, SAMPLES[kind])));
+  const pc = (role, over) => isTeamHost({ shared: true, cloud: false, role, ...over });
+  t.ok('全部を読み書きするのは、共有した owner・admin の PC と、共有したクラウドだけ', pc('owner') && pc('admin') && pc('member', { cloud: true })
+    && ['member', 'guest', null, undefined].every(role => !pc(role)) && !pc('owner', { shared: false }) && !pc('owner', { shared: false, cloud: true }));
+  const memberPc = { uid: 'c', role: 'member', host: pc('member') };
+  t.ok('普通のメンバーの PC は、共有していても、持ち主の入っていないチャンネル・ほかの人どうしの DM・bot の記憶を読めない',
+    Object.values(channels).every(c => !sees(memberPc, 'channel', c)) && !sees(memberPc, 'routine', { channelId: 'open' })
+    && ['memory', 'memory_log', 'bot_host', 'todo'].every(kind => !sees(memberPc, kind, SAMPLES[kind])) && sees({ ...memberPc, uid: 'a' }, 'channel', channels.open));
   checkTeamWrites(t);
 }
 
@@ -263,7 +270,7 @@ export function checkContract(t) {
 function checkTeamWrites(t) {
   const by = (uid, addedBy, over) => ({ uid, addedBy, addedAt: T0, ...over });
   const [a, b, c, z] = [{ uid: 'a', role: 'member' }, { uid: 'b', role: 'member' }, { uid: 'c', role: 'member' }, { uid: 'z', role: 'admin' }];
-  const host = { ...b, host: true };
+  const host = { ...z, host: true };
   const people = [by('a', 'a'), by('b', 'a', { notify: 'off' })];
   const shared = { ...SAMPLES.channel, createdBy: 'a', people };
   const held = {
@@ -311,7 +318,7 @@ function checkTeamWrites(t) {
     return !writes(a, change(kind, 'new', 0)) && !writes(a, bot, change(kind, 'new', 0, { botId: 'b2' })) && writes(z, change(kind, 'new', 0))
       && !edit(a, kind, id, { later: 1 }) && edit(z, kind, id, { later: 1 }) === (kind !== 'memory_log');
   }));
-  t.ok('見出し・ルーティン・移行の印は、共有ホストだけが書ける', ['heading', 'routine', CLOSED].every((kind) => {
+  t.ok('見出し・ルーティン・移行の印は、全部を読めるホストだけが書ける', ['heading', 'routine', CLOSED].every((kind) => {
     const item = change(kind, idOf(kind, 'new'), 0);
     return !writes(a, item) && !writes({ ...z, role: 'owner' }, item) && writes(host, item);
   }));

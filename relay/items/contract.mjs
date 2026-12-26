@@ -25,6 +25,8 @@
 // 個人: 資格の合った持ち主のホストと端末が、全部を読み書きできる。
 // チーム: canReadItem が真の物だけを返し、canWriteItems が真の write だけを書く。絞るのは置き場で、受け取った側では絞らない。
 //   人が直接書けるのは、今ホストの操作でできることだけ。種類ごとの決まりは canWriteItems にある。
+//   全部を読み書きするのは、isTeamHost が真のホスト（組織のクラウドと、持ち主が owner・admin の PC）だけ。ほかの PC は、共有していても、
+//   その持ち主本人として読み書きする（PC の持ち主は、その PC にある写しを読める）。役割は要求のたびに引くので、下がれば次の読み書きから狭くなる。
 // 中身と名前を、ログ・例外の文・要求の path・監査の記録に入れない（見出しは id が名前なので、id も入れない）。
 
 export const LIMITS = Object.freeze({
@@ -67,7 +69,8 @@ export class ItemError extends Error {
  */
 /**
  * 読み書きする人。要求の資格から決める。
- * @typedef {{ uid: string, role?: string|null, host?: boolean }} Viewer role: チームでの役割。host: チームの共有ホストの資格か
+ * @typedef {{ uid: string, role?: string|null, host?: boolean }} Viewer uid・role: 読み書きする人（ホストの資格なら、その持ち主）と、チームでの今の役割。
+ *   host: ホストの資格で、isTeamHost が真か
  */
 /**
  * @typedef {object} Item
@@ -249,6 +252,12 @@ export function parseRead(body) {
 /** 組織の bot を管理する人か */
 const manages = viewer => ['owner', 'admin'].includes(viewer.role);
 
+/**
+ * チームの物を全部読み書きできるホストか（Viewer.host）。偽なら、その持ち主本人として読み書きする。
+ * @param {{ shared: boolean, cloud: boolean, role?: string|null }} host shared: その組織に共有しているか。cloud: 組織のクラウドか。role: 持ち主の今の役割
+ */
+export const isTeamHost = ({ shared, cloud, role }) => shared && (cloud || manages({ role }));
+
 /** そのチャンネルを読める人か。人の並びだけで決める（役割では広げない。人どうしの DM は当事者の 2 人だけになる） */
 export const canReadChannel = (viewer, channel) => channel.people.some(p => p.uid === viewer.uid);
 
@@ -256,7 +265,7 @@ export const canReadChannel = (viewer, channel) => channel.people.some(p => p.ui
  * チームの物を、その人に返してよいか。個人の物には使わない（区切りだけで決まる）。
  * チャンネルに付く物は、そのチャンネルが読める人だけ。bot・見出し・移行の印は全員。
  * 記憶・記憶の履歴・bot 全体の ToDo・bot のホストごとの設定（フォルダーのパス）は、組織の owner と admin だけ。
- * 共有ホストは bot を動かすので全部を読み、つないできた人への絞りは今までどおりホストがする。
+ * viewer.host のホストは全部を読み、つないできた人への絞りは今までどおりホストがする。
  * @param {Viewer} viewer
  * @param {{ kind: string, id: string, data: object }} item
  * @param {(channelId: string) => ChannelData|undefined} channelOf
@@ -309,8 +318,8 @@ function canChangeChannel(viewer, before, data, isMember) {
  * - bot の DM: bot と同じ write で、自分だけのものとして作る。人は足せない
  * - bot: 作るのはメンバー（使用量による選び方と、心拍の投稿先は入れられない）。直す・消すのは owner と admin
  * - 記憶・使った時刻・bot 全体の ToDo・bot のホストごとの設定: 読める人（owner と admin）。記憶の履歴は足すだけ
- * - 見出し・ルーティン・移行の印: 共有ホストだけ
- * 共有ホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
+ * - 見出し・ルーティン・移行の印: viewer.host のホストだけ
+ * viewer.host のホストは、つないできた人が書けるかを自分の関所で確かめてから書くので、全部を書ける。
  * @param {Viewer} viewer
  * @param {Write[]} writes 中身が今と変わる物だけ
  * @param {(kind: string, id: string) => object|undefined} dataOf 書く前の中身。無い物と消した物は undefined
