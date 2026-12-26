@@ -634,8 +634,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const rowHost = (hostId) => (showsHosts() ? knownHostName(hostOrOwnOrNull(hostId)) : null);
   /** 2 行目の class。並びと幅の決まりは、行ごとのホスト名の有無ではなく、ホスト名を添える一覧かで決める */
   const metaClass = () => (showsHosts() ? "row-meta by-host" : "row-meta");
-  /** チャンネル・bot の名前に添えるホスト名。何台も持っている物と、この端末のホスト（自分のホスト）の物には付けない */
-  const hostSuffix = (row) => (hostsOf(row).length === 1 && isRemoteHost(row.hostId) && showsHosts() ? hostName(row.hostId) : null);
+  /** チャンネル・bot の名前に添えるホスト名。保存先の物・何台も持っている物・この端末のホスト（自分のホスト）の物には付けない */
+  const hostSuffix = (row) => (!row.fromPlace && hostsOf(row).length === 1 && isRemoteHost(row.hostId) && showsHosts() ? hostName(row.hostId) : null);
   /** 一覧の持ち物（チャンネル・bot）を引く鍵。この PC の行は今までどおり素の id（既存の参照をそのまま通す） */
   const dirKey = (hostId, id) => (isRemoteHost(hostId) ? placeKey(hostId, id) : id);
   const channelOf = (hostId, id) => directory.channelsAt.get(dirKey(hostId, id));

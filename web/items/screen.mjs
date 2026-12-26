@@ -33,14 +33,15 @@ export function storedDirectory(items, merged) {
     channels: channels.map(def => {
       const row = { ...channelRows.get(def.id) };
       for (const field of OPTIONAL) delete row[field];
-      return { ...NO_COUNTS, ...row, ...def, hostId: row.hostId ?? own, ...row.lastPostAt && { lastPostAt: row.lastPostAt } };
+      // fromPlace: 保存先から読んだ行。ホストに属さないので、脇はホスト名を添えない（web/side.mjs）
+      return { ...NO_COUNTS, ...row, ...def, hostId: row.hostId ?? own, ...row.lastPostAt && { lastPostAt: row.lastPostAt }, fromPlace: true };
     }).sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)),
     bots: [
       ...bots.map(def => {
         const row = botRows.get(def.id);
         const dmChannelId = row?.dmChannelId ?? dms.get(def.id);
         return { ...row, id: def.id, ...Object.fromEntries(BOT_FIELDS.map(field => [field, def[field]])),
-          hostId: row?.hostId ?? def.usualHostId ?? own, ...dmChannelId && { dmChannelId } };
+          hostId: row?.hostId ?? def.usualHostId ?? own, ...dmChannelId && { dmChannelId }, fromPlace: true };
       }),
       // 組み込みの bot（bot なし）は保存先に無い。投稿の名前を引くので残す
       ...merged.bots.filter(b => b.plain && !bots.some(def => def.id === b.id)),

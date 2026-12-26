@@ -176,6 +176,13 @@ export default async function (t) {
     walk(root, (n) => { if (n.classList.contains('host-suffix')) suffixes.push(n.textContent); });
     t.ok('bot の行にも同じホスト名を添え、この端末のホストには付けない',
       !suffixes.includes(translate('sidebar.filter.thisPc')) && suffixes.includes('Studio'), JSON.stringify(suffixes));
+    // 保存先から読んだ行（web/items/screen.mjs の fromPlace）は、ホストに属さない
+    const placed = rows => rows.map(row => ({ ...row, fromPlace: true }));
+    side.setDirectory({ hosts: HOSTS, channels: placed(CHANNELS), bots: placed(BOTS) });
+    side.render([], { statuses: [{ status: 'A' }], threads: [] });
+    const left = [];
+    walk(root, (n) => { if (n.classList.contains('host-suffix') || n.dataset.host) left.push(n.textContent); });
+    t.ok('保存先のチャンネルと bot には、ホスト名を添えない', Boolean(titles().remote) && !left.length, JSON.stringify(left));
   } finally {
     browser.restore();
   }
