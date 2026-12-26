@@ -7,7 +7,7 @@ import { childOfBot, CLOSED, ItemError, LIMITS, parseWrite } from '../../relay/i
 /** 移す種類。印は含まない */
 const KINDS = ['channel', 'heading', 'bot', 'bot_host', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'];
 const TRIES = 5;
-const keyOf = ({ kind, id }) => `${kind}\n${id}`;
+export const keyOf = ({ kind, id }) => `${kind}\n${id}`;
 
 /** 欄の並び順を問わない要約値（保存先が並びを変えることがある） */
 export function hashOf(value) {
@@ -63,8 +63,8 @@ export async function putClosed(side, base, data) {
 
 // ── 行き先に合わせる ────────────────────────────────────────────────
 
-/** 置き場に 1 つだけのチャンネル。一時チャットと、bot ごとの DM */
-const onlyOne = ({ kind, data }) => (kind !== 'channel' ? null : data.home ? 'home' : data.kind === 'dm' ? `dm\n${data.botId}` : null);
+/** 置き場に 1 つだけのチャンネル。一時チャットと、bot ごとの DM（チームでは、人ごとにもう 1 つずつ） */
+const onlyOne = ({ kind, data }) => (kind !== 'channel' ? null : data.home ? 'home' : data.kind === 'dm' ? `dm\n${data.botId}\n${data.people?.[0]?.uid ?? ''}` : null);
 
 /** 同じ名前に付ける番号。bot の名前に空白は使えない */
 function numbered(name, taken) {
@@ -81,7 +81,7 @@ function numbered(name, taken) {
 export function additions(source, dest) {
   const from = [...source.items.values()].filter(({ kind }) => kind !== CLOSED), there = [...dest.items.values()];
   const kept = new Map(there.filter(onlyOne).map(item => [onlyOne(item), item.id]));
-  const channels = Object.fromEntries(from.filter(item => kept.has(onlyOne(item)) && kept.get(onlyOne(item)) !== item.id).map(item => [item.id, kept.get(onlyOne(item))]));
+  const channels = Object.fromEntries(from.filter(item => !dest.items.has(keyOf(item)) && kept.has(onlyOne(item))).map(item => [item.id, kept.get(onlyOne(item))]));
   const added = from.filter(item => !dest.items.has(keyOf(item)) && !(item.kind === 'channel' && channels[item.id]));
 
   const names = items => items.filter(({ kind }) => kind === 'bot').map(({ data }) => nameKey(data.name));
@@ -107,25 +107,80 @@ export function additions(source, dest) {
 
 // ── 写す・確かめる・外す ───────────────────────────────────────────────
 
+const stampOf = ({ kind, id, hash }) => `${kind}\n${id}\n${hash}`;
+const stampNow = ({ kind, id, data }) => stampOf({ kind, id, hash: hashOf(data) });
+
+/** 自分が書いたままの物のうち、消してよい物。ほかの人が子を足した bot は残し、bot と一緒に消える子は省く */
+function removable(live, isOurs) {
+  const ours = new Set(live.filter(isOurs));
+  const kept = new Set(live.filter(item => childOfBot(item.kind) && !ours.has(item)).map(({ data }) => data.botId));
+  const gone = live.filter(item => ours.has(item) && !kept.has(item.kind === 'bot' ? item.id : item.data.botId));
+  return without(gone, new Set(gone.filter(({ kind }) => kind === 'bot').map(({ id }) => id)));
+}
+const without = (items, bots) => items.filter(({ kind, data }) => !(childOfBot(kind) && bots.has(data.botId)));
+
+/** 同じ時に足したほかのホストの bot と、名前が重なったか。後に書いた方が番号を付け直す */
+async function isNamedLate(dest, wrote, items) {
+  const revs = new Map(wrote.map(item => [keyOf(item), item.rev])), bots = items.filter(({ kind }) => kind === 'bot');
+  if (!bots.length) return false;
+  const others = [...(await readAll(dest, ['bot'])).items.values()].filter(item => item.kind === 'bot' && !revs.has(keyOf(item)));
+  return bots.some(bot => others.some(({ data, rev }) => nameKey(data.name) === nameKey(bot.data.name) && rev < revs.get(keyOf(bot))));
+}
+
+/** 足す物を決める。自分が書いたままの物は無かったことにして、今の中身で決め直す */
+const planOf = (source, there, isOurs) => additions(source, { items: new Map([...there.items].filter(([, item]) => !isOurs(item))) });
+const oursOf = (sent) => { const ours = new Set(sent.map(stampOf)); return item => ours.has(stampNow(item)); };
+
+/**
+ * 書ける物だけを、組ごとに書く。断られた組は飛ばして left で返す。行き先で消された物は、足し直さない
+ * @param {{ kind: string, id: string, hash: string }[]} sent 前の回に書いた物
+ * @param {(items: object[], there: Map<string, object>) => object[][]} groupsOf 送る物を、1 回で書く組に分ける。書けない物は入れない
+ * @param {(wrote: { kind: string, id: string, hash: string }[]) => void} before
+ */
+export async function offerItems(source, dest, { sent, groupsOf, before }) {
+  const there = await readAll(dest), { items, channels } = planOf(source, there, oursOf(sent)), all = [...sent], wrote = [];
+  const wanted = items.filter(item => !there.gone.has(keyOf(item)) && (!there.items.has(keyOf(item)) || hashOf(there.items.get(keyOf(item)).data) !== hashOf(item.data)))
+    .map(item => ({ ...item, base: revOf(there, item) }));
+  for (const group of groupsOf(wanted, there.items)) {
+    const stamps = group.map(({ kind, id, data }) => ({ kind, id, hash: hashOf(data) }));
+    all.push(...stamps);
+    before(all);
+    try {
+      const { revs } = await write(dest, group);
+      if (!revs) throw new ItemError('CONFLICT');
+      wrote.push(...stamps.map((item, n) => ({ ...item, rev: revs[n] })));
+    } catch (error) { if (error?.code !== 'FORBIDDEN') throw error; }
+  }
+  const taken = new Set(wrote.map(keyOf));
+  return { wrote, channels, left: wanted.filter(item => !taken.has(keyOf(item))).map(({ kind, id }) => ({ kind, id })) };
+}
+
 /**
  * 足す物を 1 回で書く。行き先がほかで変わったら、読み直して決め直す。
- * @param {boolean} replace 行き先は移行済みの控えなので、そこにある物を全部置き換える
+ * @param {boolean} [replace] 行き先は移行済みの控えなので、そこにある物を全部置き換える
+ * @param {{ kind: string, id: string, hash: string }[]} [sent] 前の回に書いた物。書いたままなら、今の中身に合わせる
  * @param {(wrote: { kind: string, id: string, hash: string }[]) => void} before 書く直前に呼ぶ（返事を受け取れなくても、書いた物を後で見分けるため）
  */
-export async function copyItems(source, dest, { replace, before }) {
+export async function copyItems(source, dest, { replace = false, sent = [], before }) {
+  const ours = new Set(sent.map(stampOf)), all = [...sent];
   for (let tries = 0; tries < TRIES; tries++) {
     const there = await readAll(dest);
     if (closedOf(there)) throw new ItemError('CLOSED');
-    const plan = additions(source, replace ? { items: new Map() } : there);
+    const live = [...there.items.values()];
+    if (replace && tries === 0) for (const item of live) ours.add(stampNow(item));
+    const isOurs = item => ours.has(stampNow(item));
+    const plan = planOf(source, there, isOurs);
     const wrote = plan.items.map(({ kind, id, data }) => ({ kind, id, hash: hashOf(data) }));
     const kept = new Set(plan.items.map(keyOf));
-    // bot の子は、bot を消すと一緒に消える
-    const dropped = !replace ? [] : [...there.items.values()]
-      .filter(item => !kept.has(keyOf(item)) && !(childOfBot(item.kind) && !kept.has(keyOf({ kind: 'bot', id: item.data.botId }))));
+    const dropped = ours.size ? removable(live.filter(item => !kept.has(keyOf(item))), isOurs) : [];
     const items = [...plan.items, ...dropped.map(({ kind, id }) => ({ kind, id, data: null }))].map(item => ({ ...item, base: revOf(there, item) }));
-    before(wrote);
+    all.push(...wrote);
+    before(all);
     const { revs } = items.length ? await write(dest, items) : { revs: [] };
-    if (revs) return { ...plan, wrote: wrote.map((item, n) => ({ ...item, rev: revs[n] })) };
+    if (!revs) continue;
+    const done = wrote.map((item, n) => ({ ...item, rev: revs[n] }));
+    if (!await isNamedLate(dest, done, plan.items)) return { ...plan, wrote: done };
+    for (const item of wrote) ours.add(stampOf(item));
   }
   throw new ItemError('CONFLICT');
 }
@@ -143,15 +198,10 @@ export async function checkItems(dest, wrote) {
 
 /** やめた移行が書いた物を、行き先から外す。書いた後にほかで変わった物と、ほかの人が子を足した bot は残す */
 export async function removeItems(dest, wrote) {
-  const ours = new Map(wrote.map(item => [keyOf(item), item.hash]));
+  const isOurs = oursOf(wrote);
   for (let tries = 0; tries < TRIES; tries++) {
     const there = await readAll(dest);
-    const untouched = item => ours.get(keyOf(item)) === hashOf(item.data);
-    const live = [...there.items.values()], keptBots = new Set();
-    for (const item of live) if (childOfBot(item.kind) && !untouched(item)) keptBots.add(item.data.botId);
-    const removed = live.filter(item => untouched(item) && !keptBots.has(item.kind === 'bot' ? item.id : item.data.botId));
-    const bots = new Set(removed.filter(({ kind }) => kind === 'bot').map(({ id }) => id));
-    const items = removed.filter(item => !(childOfBot(item.kind) && bots.has(item.data.botId))).map(({ kind, id, rev }) => ({ kind, id, base: rev, data: null }));
+    const items = removable([...there.items.values()], isOurs).map(({ kind, id, rev }) => ({ kind, id, base: rev, data: null }));
     if (!items.length || (await write(dest, items)).revs) return;
   }
   throw new ItemError('CONFLICT');
@@ -170,7 +220,7 @@ export async function eraseItems(side, closed) {
   const live = [...(await readAll(side)).items.values()], old = live.filter(({ rev }) => rev < closed.rev);
   if (old.length < live.length) return false;
   const bots = new Set(old.filter(({ kind }) => kind === 'bot').map(({ id }) => id));
-  const items = old.filter(({ kind, data }) => !(childOfBot(kind) && bots.has(data.botId))).map(({ kind, id, rev }) => ({ kind, id, base: rev, data: null }));
+  const items = without(old, bots).map(({ kind, id, rev }) => ({ kind, id, base: rev, data: null }));
   if (items.length && !(await write(side, items)).revs) throw new ItemError('CONFLICT');
   await putClosed(side, 0, closed.data);
   return true;
