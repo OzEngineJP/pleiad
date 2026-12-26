@@ -54,4 +54,4 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
 }
 
 /** 操作の宛先にするホスト。自分のホストは null */
-export const startTarget = (start) => (start?.id && !isOwnHost(start.id) ? start.id : null);
+export const startTarget = (start, reading) => (start?.id ? (isOwnHost(start.id) ? null : start.id) : reading);

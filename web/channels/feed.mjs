@@ -42,7 +42,6 @@ import { runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
-import { currentWorkspaceId } from '../current-workspace.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
 import { startHostOf, startTarget } from './start-host.mjs';
@@ -91,7 +90,7 @@ export function createFeed(services) {
   // ---- 投稿を始めるホスト。入力欄の道具（添付・スキル・起こす前の確かめ）も、このホストへ向ける
   let chosenHost = null;   // 人が選んだホスト。チャンネルを替えると外れる
   const infoOn = new Map();   // ほかのホスト → そのホストでの bot とチャンネルの作業フォルダー（どちらもホストごとに違う）
-  const startAt = hostAt(services, () => startTarget(start()) ?? S.hostId);
+  const startAt = hostAt(services, () => startTarget(start(), S.hostId));
   const startPlaces = createWorkPlaces({ host: startAt, onReady: () => composer.refresh() });
   /** 書いている文で最初に呼んでいる bot。DM はその bot */
   function calledBot() {
@@ -99,14 +98,13 @@ export function createFeed(services) {
     const text = composer.input.value;
     return mentionableBots().map((bot) => ({ bot, at: text.indexOf(`@${bot.name}`) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.bot ?? null;
   }
-  /** 選ぶホストが無い間は null。個人で自分のホストが知らないチャンネルは、そのチャンネルのホストで始める */
   function start() {
-    if (!S.channel || (S.hostId && !currentWorkspaceId())) return null;
+    if (!S.channel) return null;
     return startHostOf(host, S.channel, { at: S.hostId ?? ownHostIdOrNull(), chosen: chosenHost, usual: calledBot()?.usualHostId ?? null });
   }
   /** そのホストでの bot（読めるまで空）と、チャンネルの作業フォルダー */
   function infoAt(hostId) {
-    if (!hostId || hostId === S.hostId) return { bots: S.bots, cwd: S.channel.cwd ?? null };
+    if (hostId === S.hostId) return { bots: S.bots, cwd: S.channel.cwd ?? null };
     const key = `${hostId}:${S.id}`;
     if (!infoOn.has(key)) {
       infoOn.set(key, { bots: new Map(), cwd: null });
@@ -161,7 +159,7 @@ export function createFeed(services) {
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
     // 流れへの投稿の予定（threadId が null の行。channels.schedulePost）。入力欄の上の「送信予定」に並ぶ
-    schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.id && (r.threadId ?? null) === null).sort((a, b) => a.at - b.at),
+    schedules: () => (startAt.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.id && (r.threadId ?? null) === null).sort((a, b) => a.at - b.at),
     // ↑ で呼び出す、自分が流れに送った投稿（新しい順）
     recall: () => shownPosts().filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
     // 「編集」（その場で直す）。流れには送り直し・分岐が無いので、帯は［保存］だけ（tail.save）
@@ -652,7 +650,7 @@ export function createFeed(services) {
   async function post({ text, attachments, confirmedWake, clientId, at }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id;
-    const startId = startTarget(start()) ?? S.hostId;
+    const startId = startTarget(start(), S.hostId);
     const send = (op, args) => (startId === S.hostId ? host.invoke(op, args) : host.invokeOn(startId, op, args));
     // 日時を指定した投稿は予定として置く（時刻が来たら人の投稿として流れに載る。channels.schedulePost の threadId 無し）
     if (at) {

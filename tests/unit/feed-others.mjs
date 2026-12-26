@@ -152,6 +152,12 @@ async function screen(t) {
     feed.forgetChannel();
     await feed.show({ kind: 'channel', id: 'c1' });
     t.ok('ホスト名を出さない間は、足元に何も足さない', !document.querySelector('#chFeed .ts-host'));
+    macState = 'ready'; offline = false;
+    await feed.show({ kind: 'channel', id: 'c1', hostId: MAC });
+    await wait(0);
+    t.ok('別のホストから読んでも既定の手元を表示する', !chip.hidden && chip.textContent.includes('Windows PC'));
+    await send('手元で始める');
+    t.ok('手元を読み先で上書きしない', calls.filter(c => c.op === 'channels.post').at(-1)?.hostId === null);
     await wait(400);   // 既読の遅れが、画面を片付けた後に走らないように
   });
 }
