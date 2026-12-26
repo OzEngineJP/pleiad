@@ -7,6 +7,9 @@ export function createDataLocation(actions: DataLocationActions) {
   const show = (open: OpenWindow | null) => store.setState({ open });
   return {
     actions, show,
+    reset(keepChoice = false) {
+      store.setState(({ open }) => ({ state: null, open: keepChoice && open?.type === 'choose' ? open : null }));
+    },
     subscribe: store.subscribe,
     getSnapshot: store.getState,
     /** 状態が変わるたびに、全体を渡す */

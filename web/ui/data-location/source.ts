@@ -1,0 +1,148 @@
+import { createDataLocation } from './location';
+import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
+
+type State = DataLocationState;
+type PlaceState = Pick<State, 'split' | 'ask' | 'restore' | 'move' | 'dismissed'> & {
+  current: Omit<State['current'], 'services'>;
+  left: Omit<State['left'][number], 'services'>[];
+  previous: Omit<NonNullable<State['previous']>, 'services'> | null;
+};
+type Status = {
+  uid?: string; signedIn?: boolean; login?: { phase?: string }; error?: { code?: string };
+  account?: { status?: string; billing?: { state?: string; endsAt?: string } };
+};
+type Inputs = {
+  invoke(op: string, args?: object): Promise<PlaceState>;
+  device: State['device'];
+  team(): string;
+  plus: { readonly status: Status | null; send(command: string): Promise<void>; subscribe(fn: () => void): unknown };
+  remote: {
+    readonly status: { relayUrl?: string; connection?: { state?: string } } | null;
+    saveRelay(patch: { relayUrl: string; enrollSecret: string }): Promise<boolean>;
+    refresh(): unknown;
+    subscribe(fn: () => void): unknown;
+  };
+  openLink: DataLocationActions['openLink'];
+  connectService: DataLocationActions['connectService'];
+  report(error: unknown): void;
+};
+
+function accountOf(status: Status | null, waiting: boolean, team: string): Account {
+  const account = status?.account;
+  const billing = account?.billing;
+  const expired = status?.error?.code === 'relogin';
+  return {
+    login: expired ? 'expired' : !status?.signedIn ? 'none' : account?.status === 'disabled' ? 'stopped' : 'in',
+    loggingIn: waiting,
+    plan: account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
+    paymentFailed: billing?.state === 'past_due',
+    endsAt: billing?.state === 'canceling' ? billing.endsAt ?? null : null,
+    readableUntil: null, team,
+  };
+}
+
+function serverOf(status: Inputs['remote']['status']): ServerLink | null {
+  if (!status?.relayUrl) return null;
+  const state = status.connection?.state;
+  return { name: new URL(status.relayUrl).host, status: state === 'connected' ? 'connected'
+    : state === 'connecting' ? 'connecting' : 'unreachable' };
+}
+
+/** place.status はこの人の分だけを返す。閉じた控えは previous 専用で、left に混ぜない。 */
+export function createLocationSource(input: Inputs) {
+  const { plus, remote } = input;
+  let data: PlaceState | null = null;
+  let sequence = 0;
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  let login: { ask: boolean } | null = null;
+  let skipAsk = false;
+  let connecting: ServerLink | null = null;
+  let identity = plus.status?.uid;
+  const location = createDataLocation({
+    start: request => run('start', request),
+    retry: () => run('retry'),
+    closeMove: () => run('closeMove'),
+    decline: () => run('decline'),
+    removeLeft: id => run('removeLeft', { id }),
+    deletePrevious: () => run('deletePrevious'),
+    dismissNotice: notice => run('dismiss', { notice }),
+    check() { connecting = null; void remote.refresh(); void refresh(); },
+    login(options) {
+      login = options;
+      skipAsk = !options.ask;
+      paint();
+      void plus.send('plusLogin').then(() => {
+        if (login === options && !plus.status?.signedIn && !pending()) {
+          login = null;
+          paint();
+        }
+      });
+    },
+    cancelLogin() { login = null; paint(); void plus.send('plusLoginCancel'); },
+    async connectServer({ url, code }) {
+      connecting = { status: 'connecting', name: url };
+      paint();
+      const ok = await remote.saveRelay({ relayUrl: url, enrollSecret: code });
+      connecting = ok ? null : { status: 'unreachable', name: url };
+      await refresh();
+    },
+    openLink: input.openLink,
+    connectService: input.connectService,
+  });
+
+  function paint() {
+    if (!data) return;
+    const team = input.team();
+    const { current, left, previous } = data;
+    const contents = { ...current.contents };
+    if (current.kind === 'this-pc') {
+      for (const item of left) if (item.kind === 'this-pc') {
+        for (const key of Object.keys(contents) as (keyof typeof contents)[]) contents[key] += item.contents[key];
+      }
+    }
+    location.update({
+      ...data, device: input.device, workspace: team ? 'team' : 'personal',
+      account: accountOf(plus.status, !!login, team),
+      ask: skipAsk && data.ask === 'plus' ? null : data.ask,
+      pc: input.device === 'pc' ? { kind: 'this-pc', name: '' } : null,
+      server: connecting ?? serverOf(remote.status),
+      current: { ...current, contents, services: [] },
+      left: left.filter(item => current.kind !== 'this-pc' || item.kind !== 'this-pc').map(item => ({ ...item, services: [] })),
+      previous: previous && { ...previous, services: [] }, services: [],
+    });
+  }
+
+  const pending = () => ['waiting', 'finishing'].includes(plus.status?.login?.phase ?? '');
+  async function run(action: string, args = {}) {
+    const ticket = ++sequence;
+    clearTimeout(poll);
+    try {
+      const next = await input.invoke('place.' + action, args);
+      if (ticket !== sequence) return;
+      data = next;
+      if (plus.status?.signedIn && plus.status.account?.status && !pending()) login = null;
+      paint();
+    } catch (error) {
+      if (ticket !== sequence) return;
+      if (action !== 'status') input.report(error);
+    }
+    if (data?.move?.status === 'running') poll = setTimeout(refresh, 1000);
+  }
+  function refresh() { return run('status'); }
+
+  let status = plus.status;
+  plus.subscribe(() => {
+    if (status === plus.status) return;
+    status = plus.status;
+    if (identity !== status?.uid) {
+      identity = status?.uid;
+      if (!login) skipAsk = false;
+      data = null;
+      location.reset(!!login);
+    }
+    if (!status?.signedIn && !pending()) login = null;
+    void refresh();
+  });
+  remote.subscribe(paint);
+  return { location, refresh };
+}
