@@ -2,7 +2,9 @@
 // 置き場の決まりは共通の試験（relay/items/conformance.mjs）を、SQLite と、中継に載せて HTTP の client ごしに呼ぶ形の 2 つに流す。
 // ほかに、SQLite のファイルの扱いと移行の大きさ、中継に載せたときの資格・取り消し・再起動・保存先なし・ログを見る。
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -175,9 +177,27 @@ async function checkCredentials(t, root) {
   t.ok('合図の線も、資格が合わなければ開けない', (await events({})).status === 401 && (await events(asHost(OTHER_SECRET))).status === 401);
   const feed = await events(asDevice('lost', lost));
   t.ok('取り消す前の端末は、読めて合図の線も開ける', await codeOf(ids(dropped)) === 'ok' && feed.status === 200);
+  // 本文の先頭が中継に届いたところで止め、取り消しの後に残りを送る。
+  async function begin(name, body) {
+    const received = once(running.relay.server, 'request');
+    const req = http.request(running.base + '/v1/items/' + name, { method: 'POST', headers: asDevice('lost', lost) });
+    const response = once(req, 'response');
+    req.write('{');
+    await received;
+    return async () => {
+      req.end(JSON.stringify(body).slice(1));
+      const [res] = await response;
+      res.resume();
+      return res.statusCode;
+    };
+  }
+  const finishRead = await begin('read', {});
+  const finishWrite = await begin('write', { items: [change('heading', '取り消し後', 0)] });
   ws.send(JSON.stringify({ type: 'revoke', id: 'lost' }));
   t.ok('取り消した端末は、読めず、書けない', await until(async () => await codeOf(ids(dropped)) === 'UNAUTHORIZED') && all(await both(dropped), 'UNAUTHORIZED'));
   t.ok('取り消した端末の、開いたままの合図も切れる', await Promise.race([feed.ended, new Promise(resolve => setTimeout(resolve, 2000, false))]));
+  const statuses = await Promise.all([finishRead(), finishWrite()]);
+  t.ok('送信の途中で取り消されても、読めず、書けない', statuses.every(status => status === 401) && await ids(host) === before, statuses);
 
   ws.close();
   await running.relay.close();

@@ -36,8 +36,10 @@ export function createItemsHttp({ place, whoOf, onError }) {
         const name = req.url.split('?')[0].slice(ITEMS_PATH.length);
         const route = req.method === 'POST' && Object.hasOwn(routes, name) ? routes[name] : null;
         if (!route) throw new ItemError('NOT_FOUND');
-        const { scope, viewer } = await whoOf(req);   // 本文を読む前に断る
+        await whoOf(req);   // 資格が無ければ大きな本文を読む前に断る
         const body = await bodyOf(req, route.max);
+        // 送信の途中で端末のトークンが取り消されることがある。
+        const { scope, viewer } = await whoOf(req);
         // この口が受けるのは個人の物だけ。チームの区切りを、個人の物として扱わない
         if (body?.workspaceId != null) throw new ItemError('NO_TEAM');
         sendJson(res, 200, await route.run(scope, viewer, body));
