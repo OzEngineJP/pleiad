@@ -6,6 +6,7 @@ import { paintSidebar } from './sidebar-rows.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
 import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
+import { createNoticeCarry } from './rows/notice-carry.mjs';
 import { storedRows } from './rows/sources.mjs';
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './current-workspace.mjs';
@@ -415,7 +416,11 @@ export function mountSessionSidebar(ports) {
   const screenItems = () => ports.channelsUi?.items;
   const sidebarActions = storedHeadingActions(createSidebarActions(requestHost), screenItems,
     () => unreachable(() => searchHosts.hosts(), null));
-  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); };
+  const carryNotice = createNoticeCarry({
+    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
+    shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
+  });
+  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
@@ -562,7 +567,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, otherRows, listVisible,
+    loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }

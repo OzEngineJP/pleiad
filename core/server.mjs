@@ -216,7 +216,7 @@ import { openThisHost } from './place/this-host.mjs';
 import { openPlaces, PC, scopeOf, viewer } from './place/index.mjs';
 import { createItemViews } from './ops/items.mjs';
 import { createRowViews } from './rows/views.mjs';
-import { createRowSender } from './rows/sender.mjs';
+import { createRowConnection, createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
 import { isTeamHost } from '../relay/items/contract.mjs';
 import { runningProjection, waitingProjection } from '../web/work-status.mjs';
@@ -1387,6 +1387,8 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
   // つないだままのメンバーのブラウザーが取り直した証（plusLink は下で作る。呼ばれるのは受け入れた後）
   actorProof: (scope, token) => plusLink.refreshActorProof(scope, token),
   reviewPlusUid: () => reviewPlusLogin?.uid() ?? null,
+  // 別の人がログインした（ホストの鍵・端末一覧・共有の同意が替わる）: 前の人の接続と登録の覚えを捨てる
+  onAccountSwitch: () => hostAccountSwitched(),
   agent: {
     attach: (stream, device) => remoteAgentPort.attach(stream, device),
     closeDevice: (deviceId, reason) => remoteAgentPort.closeDevice(deviceId, reason),
@@ -1417,12 +1419,18 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
 // 一覧の行の送り先。自分の中継と Plus で同じ部品を使い、違うのは宛先と資格だけ
 const ROWS_TIMEOUT_MS = 60_000;
 const rowsSignal = signal => AbortSignal.any([signal, AbortSignal.timeout(ROWS_TIMEOUT_MS)]);
+/** Plus の行の口を呼ぶ。クラウドのホストは人のサインインが無いので、起動時の資格と身元で呼ぶ */
+const postPlusRows = (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name, {
+  body, signal: rowsSignal(signal),
+  ...(cloudRuntime.tenantId
+    ? { auth: false, redirect: 'error', headers: { authorization: `Bearer ${cloudRuntime.token}`,
+      'x-pleiad-cloud-host': `${cloudRuntime.tenantId}.${cloudRuntime.cloudHostId}.${cloudRuntime.generation}` } }
+    : { headers: { 'x-pleiad-host': remote.hostInfo().hostId } }),
+});
 const rowSenders = {
   own: createRowSender({ place: hostPlace, log: line => console.log(`  relay ${line}`),
     post: (name, body, signal) => remote.postRelay(ROWS_PATH + name, body, rowsSignal(signal)) }),
-  plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`),
-    post: (name, body, signal) => plusSession.client.request('POST', ROWS_PATH + name,
-      { body, signal: rowsSignal(signal), headers: { 'x-pleiad-host': remote.hostInfo().hostId } }) }),
+  plus: createRowSender({ place: hostPlace, log: line => console.log(`  plus ${line}`), post: postPlusRows }),
 };
 let rowsReady = false;   // 会話の一覧を読み終えたか（足りない一覧で照合すると、置き場の行が消える）
 let rowsNoticeDestinations = [];
@@ -1438,6 +1446,23 @@ async function probeRelayRowsStorage() {
     return null;   // 一時的な失敗は確かめ直せるように覚えない
   }
 }
+// クラウドのホストは、個人のものだけが行を送れる（組織のものは置き場が断る）。案内の前に行を送らないよう、
+// 0 件の put（行も既読も変わらない）で確かめる。null はまだ分からない
+let cloudRowsPersonal = null;
+const cloudRowsProbe = createRowConnection(async signal => {
+  try {
+    await postPlusRows('put', { rows: [] }, signal);
+  } catch (error) {
+    if (error?.body?.error !== 'NO_TEAM') throw error;
+    if (!signal.aborted) cloudRowsPersonal = false;
+    return true;
+  }
+  if (!signal.aborted) {
+    cloudRowsPersonal = true;
+    await remote.status().then(syncRowSenders);
+  }
+  return true;
+}, line => console.log(`  plus ${line}`));
 /** 案内が要る行き先が変わったとき、remoteStatus を取り直した画面へ届ける */
 function publishRowsNoticeStatus() {
   void remoteStatus().then(next => emitGlobal({ type: 'remoteStatus', status: next, sessionId: null })).catch(() => {});
@@ -1449,9 +1474,13 @@ function publishRowsNoticeStatus() {
  */
 async function syncRowSenders(status) {
   const shown = (await store.getPrefs()).rowsNoticeShown ?? [];
-  const uid = plusSession.snapshot().account?.uid;
+  const cloud = Boolean(cloudRuntime.tenantId);
+  const uid = cloud ? cloudRuntime.uid : plusSession.snapshot().account?.uid;
+  const plus = status.links.plus;
+  if (cloud) cloudRowsProbe.connect(cloudRowsPersonal === null && plus.state === 'connected' ? plus.since : null);
+  const plusAllowed = !cloud || cloudRowsPersonal === true;
   const needed = [];
-  if (!cloudRuntime.tenantId && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);
+  if (plusAllowed && status.links.plus.state === 'connected' && uid && !shown.includes(uid)) needed.push(uid);
   if (status.links.own.state === 'connected' && !shown.includes('relay')) {
     const key = status.links.own.since;
     if (relayRowsProbe.key !== key) {
@@ -1478,7 +1507,7 @@ async function syncRowSenders(status) {
   if (rowsNoticeDestinations.join(' ') !== before) publishRowsNoticeStatus();
   const key = (link, destination) => (rowsReady && link.state === 'connected' && shown.includes(destination) ? `${destination} ${link.since}` : null);
   rowSenders.own.connect(key(status.links.own, 'relay'));
-  rowSenders.plus.connect(cloudRuntime.tenantId ? null : key(status.links.plus, uid));
+  rowSenders.plus.connect(plusAllowed ? key(status.links.plus, uid) : null);
 }
 // このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
 // リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
@@ -1586,7 +1615,7 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
   closeConnections: closeRemovedSharedConnections,
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // PC の同意と、組織ワークスペースごとに使ってよい秘密情報・作業フォルダー（B1-8。core/remote/shared-host-policy.mjs・設定 › 共有）
-const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir,
+const sharedHostPolicy = createSharedHostPolicy({ dataDir: store.dataDir, dir: () => remote.store.policyDir(),
   // 同意と登録を続けて変えるときも、保存した時点で以前の絞り込みを無効にする
   onChange: () => { secretsGen++; void refreshRunningSecrets(); },
   log: (ev, d) => console.warn(`  ${ev} ${JSON.stringify(d ?? {})}`) });
@@ -1683,7 +1712,8 @@ async function requireThreadHost(workspaceId, channel) {
   if (!isTeamHost({ shared: true, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
 }
 const plusHost = createPlusHost({
-  session: plusSession, store: remote.store, appVersion: APP_VERSION,
+  session: plusSession, store: remote.store, appVersion: APP_VERSION, prepare: () => useSignedInAccount(),
+  restore: BOOT_ENV.PLEIAD_KIND === 'cloud' ? undefined : remote.setAccount,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
@@ -1742,6 +1772,24 @@ const plusLink = createPlusLink({
 });
 remote.setPlusProvider(plusLink.provider);
 let lastPlusUid = null, sawSignedIn = false;
+/**
+ * ホストの鍵・端末一覧・共有の同意を、ログイン中の人のものにする（core/remote/host-accounts.mjs）。ログアウトでは変えない。
+ * クラウドのホストは 1 つの鍵のまま（台帳のホストは 1 つで、持ち主は起動の時に決まる）
+ */
+async function useSignedInAccount() {
+  const snap = plusSession.snapshot();
+  if (BOOT_ENV.PLEIAD_KIND === 'cloud' || !snap.signedIn || !snap.uid) return;
+  await remote.setAccount(snap.uid);
+}
+/** connector が持ち主を切り替えた（新しい鍵で張る前に呼ばれる） */
+function hostAccountSwitched() {
+  plusLink.update({ hostState: null });   // 前の人の登録で plus の link を張らない
+  plusHost.reset();
+  plusHostsCache = null;
+  plusHostRegistrationInputs = '';
+  secretsGen++;
+  void refreshRunningSecrets();
+}
 /** ログイン・アカウント・設定が変わったときに、登録とつながりの条件を見直す。 */
 async function syncPlusLink({ registerHost = true, signedInAgain = false } = {}) {
   const snap = plusSession.snapshot();
@@ -1749,6 +1797,8 @@ async function syncPlusLink({ registerHost = true, signedInAgain = false } = {})
   const registrationInputs = JSON.stringify([snap.signedIn === true, snap.account?.uid ?? null, snap.account?.status ?? null]);
   const shouldRegisterHost = registerHost && registrationInputs !== plusHostRegistrationInputs;
   if (registerHost) plusHostRegistrationInputs = registrationInputs;
+  // 端末一覧と登録を見る前に、置き場をログイン中の人のものにする
+  await useSignedInAccount().catch(e => console.log(`  plus: ホストの鍵の切り替えに失敗 (${e?.code ?? 'error'})`));
   const cfg = await plusConfig.known().catch(() => null);
   plusConfigLast = cfg ?? plusConfigLast;
   void thisHost.follow();   // ログインした人の鍵に決まった後。登録の状態が変わった時もここを通る

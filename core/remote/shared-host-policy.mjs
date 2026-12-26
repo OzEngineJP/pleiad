@@ -8,6 +8,8 @@
 //
 // 置き場は <dataDir>/shared-host.json（秘密情報の台帳とは別のファイル。古い版はこのファイルを知らないので消さない）。
 // 値は持たない（秘密情報は id だけ）。起動時に同期で読み、変えたら一時ファイル経由で置き換える。
+// 同意はアカウントごと（前の人の同意で、次の人の PC にメンバーを入れない）。置き場は呼ぶたびに dir() で決め、替わっていれば読み直す
+// （core/remote/host-accounts.mjs）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -88,48 +90,61 @@ export async function folderAllowedViaWorktree(cwd, folders, ledger, platform = 
 }
 
 /**
- * @param {{ dataDir: string, now?: () => number, onChange?: (state: object) => void, log?: (ev: string, d?: object) => void }} o
+ * @param {{ dataDir: string, dir?: () => string, now?: () => number, onChange?: (state: object) => void, log?: (ev: string, d?: object) => void }} o
+ *        dir は今のアカウントの置き場（省けば dataDir）
  */
-export function createSharedHostPolicy({ dataDir, now = Date.now, onChange = () => {}, log = () => {} }) {
-  const file = path.join(dataDir, POLICY_FILE);
-  let state = normalizeState(null);
-  try {
-    state = normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')));
-  } catch (e) {
-    if (e?.code !== 'ENOENT') log('sharedHostPolicy.read_failed', { code: String(e?.code ?? e?.name ?? '') });
+export function createSharedHostPolicy({ dataDir, dir = () => dataDir, now = Date.now, onChange = () => {}, log = () => {} }) {
+  let loaded = null, state = normalizeState(null);
+  /** 今の置き場のファイルを読んである状態にして、その場所を返す */
+  function load() {
+    const file = path.join(dir(), POLICY_FILE);
+    if (file === loaded) return file;
+    loaded = file;
+    state = normalizeState(null);
+    try {
+      state = normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (e) {
+      if (e?.code !== 'ENOENT') log('sharedHostPolicy.read_failed', { code: String(e?.code ?? e?.name ?? '') });
+    }
+    return file;
   }
+  load();
   let chain = Promise.resolve();
-  const save = (next) => {
+  // file は変える前の中身を読んだ場所。保存を待つ間にアカウントが替わっても、次の人の置き場へは書かない
+  const save = (file, next) => {
     const run = chain.then(async () => {
-      await fs.promises.mkdir(dataDir, { recursive: true });
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
       await writeAtomic(file, JSON.stringify(next, null, 2) + '\n');
-      state = next;
+      if (file === loaded) state = next;
       try { onChange(snapshot()); } catch { /* 知らせの失敗は保存に響かせない */ }
     });
     chain = run.catch(() => {});
     return run;
   };
-  const snapshot = () => structuredClone(state);
+  const snapshot = () => { load(); return structuredClone(state); };
   return {
     /** 同意しているか */
-    consented: () => Boolean(state.consent),
+    consented: () => { load(); return Boolean(state.consent); },
     snapshot,
     /** 組織ワークスペースの登録（無ければ空の登録＝何も使えない） */
     workspace(tenantId) {
       const t = normTenant(tenantId);
+      load();
       return t && state.workspaces[t] ? structuredClone(state.workspaces[t]) : { folders: [], secrets: [] };
     },
     async setConsent(on) {
+      const file = load();
       const next = { ...snapshot(), consent: on ? { at: new Date(now()).toISOString() } : null };
-      await save(next);
+      await save(file, next);
       return snapshot();
     },
     async setWorkspace(tenantId, value) {
       const t = normTenant(tenantId);
       if (!t) throw new SharedHostPolicyError('INVALID_WORKSPACE');
+      const file = load();
       const next = snapshot();
       next.workspaces[t] = normalizeWorkspacePolicy(value);
-      await save(next);
+      await save(file, next);
       return snapshot();
     },
   };
