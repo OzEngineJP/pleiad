@@ -1018,3 +1018,16 @@ test('choosing an unrestricted mode on the main host names the hosts that follow
   expect(document.querySelectorAll('#botModePop .bp-also')).toHaveLength(1);
   page.dispose();
 });
+
+test('on opening, every candidate shows the name of its model', async () => {
+  const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['fake:one', 'other:two'] }, efforts: {} };
+  const candidate = (backend: string, model: string) => ({ candidate: `${backend}:${model}`, backend, model, usable: true });
+  const { host } = fakeHost(bot({ usualHostId: OWN, onMainHost: true, ownRun: false, folders: [{ path: '/work', access: 'rw' }],
+    routing: { settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {}, candidates: [candidate('fake', 'one'), candidate('other', 'two')] } }));
+  host.state.backends.push({ id: 'other', label: 'Other' });
+  host.loadModels = vi.fn(async ({ backend }: Loose) => (backend === 'other' ? { two: { label: 'Two name' } } : { one: { label: 'One name' } }));
+  const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelector('#botRun .rt-tier')?.textContent).toContain('Two name'));
+  page.dispose();
+});

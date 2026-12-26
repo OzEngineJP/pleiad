@@ -302,7 +302,7 @@
       "same": "メインのホストと同じ",
       "own": "このホスト専用",
       "makeMain": "メインのホストにする",
-      "offlineWarn": "{{name}}がオフラインです",
+      "offlineWarn": "{{name}} がオフラインです",
       "dead": "使える候補がありません。{{name}}では動きません。",
       "chooseOwn": "このホスト専用で選ぶ",
       "choose": "候補を選ぶ",
