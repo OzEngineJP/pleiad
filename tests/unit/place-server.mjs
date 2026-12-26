@@ -279,7 +279,7 @@ async function openRelay(dir) {
   const enrollSecret = randomBytes(32).toString('base64url');
   const relay = createRelay({ enrollSecret, logger: () => {}, rows });
   const { port } = await relay.listen(0, '127.0.0.1');
-  return { hooks, enrollSecret, url: `http://127.0.0.1:${port}`, close: () => relay.close() };
+  return { hooks, enrollSecret, items: rows.items, url: `http://127.0.0.1:${port}`, close: () => relay.close() };
 }
 
 /** 止めて起こし直しても、同じデータと同じ Plus につながるホスト 1 台 */
@@ -619,6 +619,63 @@ async function checkTwoPcs(t, root) {
   }
 }
 
+/** 1 台が、Plus から、もう 1 台のまだ知らないサーバーへ移す。サーバーには、id の違う一時チャットがもうある */
+async function checkLaterServer(t, root) {
+  const relay = await openRelay(path.join(root, 'relay')), plus = await startFakePlus();
+  const cloud = installPlusPlace(plus, root), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  plus.state.accounts[ANA] = PLUS_ACCOUNT;
+  await relay.items.write(scopeOf(null), viewer, [{ kind: 'channel', id: 'c_homesrv1', base: 0, data: { ...SAMPLES.channel, people: undefined, home: true, name: 'home' } }]);
+  const [one, two] = ['one', 'two'].map(name => hostOn({ dataDir: path.join(root, name), plus, capture: path.join(root, `${name}.log`), relayUrl: relay.url }));
+  const connect = (host, hostName) => host.cmd('setRemoteSettings', { enrollSecret: relay.enrollSecret, enabled: true, hostName });
+  const read = args => two.invoke('channels.read', args).then(({ posts }) => posts.map(({ text }) => text).join(), error => `読めない ${error.message}`);
+  try {
+    for (const [host, kind] of [[one, 'move'], [two, 'add']]) {
+      await oldHome(path.join(root, host === one ? 'one' : 'two'));
+      await host.start();
+      await host.signIn(ANA);
+      await until(async () => (await host.status()).ask === 'plus', 'Plus を使うかを聞く');
+      await host.move({ kind, from: 'current', to: 'plus' });
+      await host.at(`plus:${ANA}`, '2 台とも Plus');
+    }
+    const threads = {};
+    await one.invoke('bots.update', { botId: 'b_owl00001', backend: 'fake' });
+    await until(async () => (await two.invoke('bots.list')).bots.some(({ id, backend }) => id === 'b_owl00001' && backend === 'fake'), 'bot の設定が届く');
+    await two.invoke('bots.update', { botId: 'b_owl00001', folders: [{ path: ROOT, access: 'rw' }] });
+    for (const [channelId, what] of [['c_room0001', '部屋'], ['c_home0001', '一時チャット'], ['c_dmowl001', 'DM']]) {
+      const { threadId } = await carry(two.invoke, { channelId, last: true, chunk: JSON.stringify({
+        workspaceId: null, channelId, title: what, botIds: ['b_owl00001'], messages: [{ role: 'user', text: `${what}の頼み`, postId: 'p_ask' }, { role: 'assistant', text: `${what}の返事`, postId: 'p_answer', botId: 'b_owl00001' }],
+      }) });
+      threads[channelId] = threadId;
+    }
+    const bodies = async (ids) => {
+      const found = [];
+      for (const [from, threadId] of Object.entries(threads)) found.push(await read({ channelId: ids[from] ?? from, threadId }));
+      return found.join('\n');
+    };
+    const before = await bodies({});
+    t.ok('もう 1 台で始めたスレッドが、本文ごと読める', before === '部屋の頼み,部屋の返事\n一時チャットの頼み,一時チャットの返事\nDMの頼み,DMの返事', before);
+
+    await connect(one, 'one');
+    await until(async () => (await one.cmd('remoteStatus')).links.own.state === 'connected', '中継への接続');
+    const moved = await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await until(async () => (await two.status()).current.kind === 'this-pc', 'もう 1 台が付いていく');
+    t.ok('もう 1 台がサーバーにつなぐまでは、チャンネルがサーバーにあるので開けない', moved?.status === 'done' && (await read({ channelId: 'c_room0001', threadId: threads.c_room0001 })).startsWith('読めない'), two.log());
+    await two.stop();
+    await two.start();
+    await connect(two, 'two');
+    await two.at(`server:${relay.url}`, '後からつなぐ');
+    const after = await bodies({ c_home0001: 'c_homesrv1' });
+    t.ok('後からつなぐと、もう 1 台で始めたスレッドが、本文ごと開ける', after === before, `${after} ${two.log()}`);
+  } finally {
+    await one.stop();
+    await two.stop();
+    await relay.close();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
 /** ターミナルで始めた会話 1 つがある PC。保存先が替わっても出て、別の人には、一覧・件数・検索のどれにも出ない */
 async function checkOutside(t, root) {
   const home = path.join(root, 'home'), cli = path.join(home, '.gemini', 'antigravity-cli'), plus = await startFakePlus();
@@ -725,6 +782,7 @@ export default async function (t) {
     await checkMainLater(t, root);
     await checkMoves(t, root);
     await checkTwoPcs(t, path.join(root, 'two-pcs'));
+    await checkLaterServer(t, path.join(root, 'later-server'));
     await checkOutside(t, path.join(root, 'outside'));
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }

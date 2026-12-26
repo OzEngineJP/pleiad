@@ -16,7 +16,7 @@ import { CLOSED, ItemError, itemBytes, LIMITS } from '../../relay/items/contract
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
 import { withOwner } from './kinds/channel.mjs';
 import { chatPlace, firstOwnerOf, moveChats, openLedger, openOf, OUTSIDE, ownFirst, person, showsOutside } from './ledger.mjs';
-import { additions, checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
+import { checkItems, closedOf, copyItems, eraseItems, mirrorAll, putClosed, readAll, readClosed, removeItems } from './copy.mjs';
 import { bundleHash, importedId, rootIdsOf } from './pages.mjs';
 import { createTeamPlaces } from './team.mjs';
 
@@ -209,13 +209,14 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     return isEmpty(contents) || !isEmpty((await look(to)).contents) ? null : { ...contents, pages: 0 };
   }
 
+  const isAnswered = (one, hold) => one.answered.includes(kindOf(hold)) || one.answered.includes(hold);
   /** 今、聞くこと */
   function askOf(one, at, contents) {
     const split = splitOf(one), { answered } = one;
     if (split) return answered.includes(split) ? null : split;
     if (isEmpty(contents)) return null;
     if (ready() && kindOf(at) !== 'plus' && !answered.includes('plus')) return 'plus';
-    return isPc(at) && serverHold() && isMine(serverHold()) && !answered.includes('server') ? 'server' : null;
+    return isPc(at) && serverHold() && isMine(serverHold()) && !isAnswered(one, serverHold()) ? 'server' : null;
   }
 
   // ── 状態 ──────────────────────────────────────────────────────
@@ -346,10 +347,10 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     const checkSource = await copyPages(ledger.state.move, replace);
     saveMove({ channels, renamed });
     await checkSource();
-    // 付いていくほかのホストも前のリンクをたどれるように、ページの requestId を印に添える
+    // 付いていくほかのホストも、行き先の方に寄せたチャンネルのスレッドを開け、前のリンクをたどれるように、印に添える
     const { requestId } = ledger.state.move.pages;
     const joinedAt = now();
-    if (await putClosed(from, rev, { ...mark, at: joinedAt, to: isPc(dest) ? `${dest}@${hostId()}` : dest, ...(requestId && { requestId }) }) === null) throw new ItemError('CONFLICT', 'closed');
+    if (await putClosed(from, rev, { ...mark, at: joinedAt, to: isPc(dest) ? `${dest}@${hostId()}` : dest, channels, ...(requestId && { requestId }) }) === null) throw new ItemError('CONFLICT', 'closed');
     markMoved(joinedAt);
   }
 
@@ -478,7 +479,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     if (!at || !places.placeOf(at)) return;
     const closed = await readClosed(side(at));
     if (!closed) return;
-    const { to, by, requestId } = closed.data;
+    const { to, by, requestId, channels = {} } = closed.data;
     if (to === null) {
       if (isThisHost(by)) await putClosed(side(at), closed.rev, null);
       return;
@@ -490,16 +491,18 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     if (when === 'later') return;
     // 開ける物が無い（別の PC・この PC が使っていないサーバー・別の人の Plus）なら、新しい 1 組から始める。この PC のチャットはここに残る（サーバーは、つないだ時に refresh が開く）
     const elsewhere = when === 'never';
-    const { channels } = elsewhere ? { channels: {} } : additions(await readAll(side(at)), await readAll(side(mine)));
+    // 移り先をまだ開けなくても付け替える。後で開いた時には、寄せた元が分からない
+    await onMoved({ channels, pages: {} });
     await change((state) => {
       const one = me(state), next = elsewhere ? newPc(state) : mine;
       moveChats(state, at, next, closed.data.at);
       // 移り先をまだ開けなくても、後で開いた時に前のリンクをたどれるように残す
       notePages(state, at, mine, requestId);
       Object.assign(one, { at: next, asking: null });
-      add(one.answered, ...(elsewhere ? [kindOf(at)] : ['plus', 'server']));
+      // 前にサーバーを選んでいても、中身の移った先のサーバーは、つないだ時に開く
+      if (elsewhere) one.answered = one.answered.filter(item => item !== 'server');
+      add(one.answered, ...(!elsewhere ? ['plus', 'server'] : kindOf(at) === 'plus' ? ['plus'] : [at]));
     });
-    await onMoved({ channels, pages: {} });
   }
 
   function retryLater() {
@@ -670,7 +673,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       if (!one.at || one.asking || !isPc(one.at)) return;
       const unused = !live.some(({ hold, used }) => hold === one.at && used);
       const next = unused && ready() && !one.answered.includes('plus') ? `plus:${uid}`
-        : unused && connected && isMine(to, state) && !one.answered.includes('server') ? to : null;
+        : unused && connected && isMine(to, state) && !isAnswered(one, to) ? to : null;
       if (next) {
         moveChats(state, one.at, next, now());
         one.at = next;

@@ -614,6 +614,35 @@ async function checkFollowedChats(t, { filled, hostIn, world, space }) {
     t.ok('そのサーバーにつなぐと、聞かずに開き、チャットも付いていく', two.data.at === 'server:s' && await sees(two) === 2, why(two, await two.data.status()));
   }
   {
+    // 自分の移行を済ませた PC（サーバーのことも、もう聞かない）。行き先の方に寄せた一時チャットは、開く前に付け替える
+    const all = world(), one = await filled({ world: all, id: 'h1' });
+    await one.move(TO_PLUS);
+    const two = await hostIn({ world: all, id: 'h2', account: A, first: { user: 'a' } });
+    await put(two.main, [item('bot', 'x')]);
+    await two.data.refresh();
+    await two.move({ kind: 'add', from: 'current', to: 'plus' });
+    two.state.chats = ['plus:a'];
+    await put(all.store('server:s'), [item('channel', 'server-home', { home: true, name: 'home' })]);
+    await toServer(one);
+    two.state.moved = [];
+    await two.data.catchUp();
+    t.ok('まだ開けなくても、寄せた先のチャンネルにスレッドを付け替える', two.data.at.startsWith('pc:') && two.state.moved.some(({ channels }) => channels['pc-home'] === 'server-home'), JSON.stringify(two.state.moved));
+    await connect(two);
+    t.ok('前に別の移行を済ませた PC でも、つなぐとサーバーを開き、チャットも付いていく', two.data.at === 'server:s' && await sees(two) === 1, why(two, await two.data.status()));
+
+    // サーバーから 1 台の PC へ、そこから次のサーバーへ
+    await toPc(one);
+    await two.data.catchUp();
+    await two.data.refresh();
+    t.ok('中身の移ったサーバーは、つながっていても開き直さない', two.data.at.startsWith('pc:') && (await two.data.status()).ask === null, why(two, await two.data.status()));
+    const next = { id: 'next', name: 'office' };
+    for (const host of [one, two]) { host.state.server = next; host.link(); }
+    await one.data.refresh();
+    await one.move({ kind: 'move', from: 'current', to: 'server' });
+    await two.data.refresh();
+    t.ok('次のサーバーにつなぐと、それを開く', two.data.at === 'server:next' && await sees(two) === 1, why(two, await two.data.status()));
+  }
+  {
     // ログアウト中のサーバーから、Plus へ
     const all = world(), one = await filled({ world: all, id: 'h1', account: null, first: {}, server: S });
     await one.data.refresh();
