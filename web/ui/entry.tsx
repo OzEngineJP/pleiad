@@ -3,6 +3,7 @@ import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslat
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
 import { createLocationSource } from './data-location/source';
+import { FirstLocation } from './data-location/DataLocationSettings';
 import { DataLocationNotice } from './data-location/DataLocationNotice';
 import { DataLocationWindows } from './data-location/DataLocationWindows';
 import { presentCallWindow } from './call-window';
@@ -818,7 +819,9 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const mountDataLocation = mountAt((root, input: Parameters<typeof createLocationSource>[0]) => {
   const source = createLocationSource(input);
-  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} /></>);
+  const first = document.getElementById('onboardingPlace');
+  root.render(<><DataLocationWindows location={source.location} /><DataLocationNotice location={source.location} />
+    {first && createPortal(<FirstLocation location={source.location} />, first)}</>);
   return source;
 });
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);

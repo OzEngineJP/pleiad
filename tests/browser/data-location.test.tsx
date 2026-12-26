@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { DataLocationNotice } from '../../web/ui/data-location/DataLocationNotice';
-import { DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
+import { FirstLocation, DataLocationSettings } from '../../web/ui/data-location/DataLocationSettings';
 import { DataLocationWindows } from '../../web/ui/data-location/DataLocationWindows';
 import { createDataLocation, type DataLocation } from '../../web/ui/data-location/location';
 import { createLocationSource } from '../../web/ui/data-location/source';
@@ -82,6 +82,19 @@ test('停止された Plus は一覧を覆い、問い合わせと別アカウ�
   for (const name of ['お問い合わせ', '別のアカウントでログイン', 'この PC に保存して始める']) {
     expect(screen.getByRole('button', { name })).toBeTruthy();
   }
+});
+
+test('最初の案内の変更からログインと自分のサーバーを選べ、ログイン後は Plus を示す', () => {
+  const { location, update } = open(state());
+  const row = render(<FirstLocation location={location} />).container;
+  expect(row.textContent).toContain('この PC');
+  press('変更', within(row));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('自分のサーバー')).toBeTruthy();
+  fireEvent.click(dialog.getByText('Pleiad Plus'));
+  expect(dialog.getByRole('button', { name: 'ログイン' })).toBeTruthy();
+  update(state({ current: { kind: 'plus' }, account: PLUS }));
+  expect(row.textContent).toContain('Pleiad Plus');
 });
 
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
