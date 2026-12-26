@@ -169,19 +169,18 @@ test('あとでを選ぶと Plus が開き、未移行の分を隅に知らせ�
   expect(document.querySelectorAll('.dl-notice')).toHaveLength(1);
 });
 
-test('ログアウトの前に、実行中と未送信のうち残っているものだけを知らせる', async () => {
+test('Plus からのログアウトは、この PC で実行中の会話があるときだけ確認する', async () => {
   const { location } = await fromHost(state({ current: { kind: 'plus' } }));
-  expect(location.confirmLogout(0, 0)).toBeUndefined();
+  expect(location.confirmLogout(0)).toBeUndefined();
   expect(screen.queryByRole('dialog')).toBeNull();
   let answer: Promise<boolean> | undefined;
-  act(() => { answer = location.confirmLogout(1, 0); });
+  act(() => { answer = location.confirmLogout(1); });
   expect(screen.getByRole('dialog').textContent).toContain('この PC で実行中の会話 1 件は止まります。');
   expect(screen.getByRole('dialog').textContent).not.toContain('未送信');
   press('ログアウト');
   expect(await answer).toBe(true);
-  act(() => { answer = location.confirmLogout(0, 2); });
-  expect(screen.getByRole('dialog').textContent).not.toContain('実行中');
-  expect(screen.getByRole('dialog').textContent).toContain('未送信の 2 件');
+  act(() => { answer = location.confirmLogout(2); });
+  expect(screen.getByRole('dialog').textContent).toContain('この PC で実行中の会話 2 件は止まります。');
   press('閉じる');
   expect(await answer).toBe(false);
 });
