@@ -1,3 +1,4 @@
+import { readPlaceStatus } from './status.mjs';
 import { relayHost } from '../../remote-parts.mjs';
 import { createDataLocation } from './location';
 import { createPeers, currentContents, type Peers } from './peers';
@@ -179,7 +180,8 @@ export function createLocationSource(input: Inputs) {
     const ticket = ++sequence;
     clearTimeout(poll);
     try {
-      const next = await input.invoke('place.' + action, args);
+      const next: PlaceState = action === 'status' ? await readPlaceStatus((page: object) => input.invoke('place.status', page))
+        : await input.invoke('place.' + action, args);
       if (ticket !== sequence) return;
       const changingServer = data?.serverId !== next.serverId;
       const changedPlace = data?.current.id !== next.current.id;

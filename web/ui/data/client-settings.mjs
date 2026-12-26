@@ -1,3 +1,4 @@
+import { readPlaceStatus } from '../data-location/status.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
 import { setupOnboarding } from '../../onboarding.mjs';
@@ -367,7 +368,7 @@ export function createClientSettings(dependencies) {
         if (connection.state !== 'ready') return dataLocation.browser(status, null, null);
         try {
           const owner = await connection.request('plus.status');
-          const place = valid() && owner.signedIn && owner.uid === uid ? await connection.request('place.status', {}) : null;
+          const place = valid() && owner.signedIn && owner.uid === uid ? await readPlaceStatus(page => connection.request('place.status', page)) : null;
           if (valid()) dataLocation.browser(status, pc, place?.current.kind === 'this-pc' ? place : null);
         } catch {
           if (valid()) dataLocation.browser(status, null, null);

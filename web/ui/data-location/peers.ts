@@ -1,3 +1,4 @@
+import { readPlaceStatus } from './status.mjs';
 import type { LeftData, Move, MoveRequest } from './model';
 import type { PlaceState } from './source';
 
@@ -162,7 +163,7 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
         try {
           const account = await connection.request('plus.status');
           if (!valid()) return;
-          const state = matches(uid, account) ? await connection.request('place.status', {}) : null;
+          const state = matches(uid, account) ? await readPlaceStatus((page: object) => connection.request('place.status', page)) : null;
           if (!valid()) return;
           checked.add(id);
           offline.delete(id);
@@ -213,7 +214,8 @@ export function createPeers(peers: Peers, owner: () => string | null, server: ()
       const dest = request?.to === 'server' ? server() : request?.to === 'plus' && uid ? 'plus:' + uid : null;
       const peer = dest && { uid: uid || null, dest, source: row.source };
       if (request && !peer) { active = null; return; }
-      const result = await row.connection.request('place.' + action, request ? { ...request, from: row.from, peer } : {});
+      const result: PlaceState = action === 'status' ? await readPlaceStatus((page: object) => row.connection.request('place.status', page))
+        : await row.connection.request('place.' + action, request ? { ...request, from: row.from, peer } : {});
       if (active !== row || owner() !== uid) return;
       move = result.move && { ...result.move, from: { kind: 'pc', name: row.data.name } };
       if (move?.status === 'running') timer = setTimeout(() => void run('status'), 1000);

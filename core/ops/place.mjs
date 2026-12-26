@@ -48,21 +48,39 @@ const write = (id, riskReason, input, handler) => defineOp({
   handler: (ctx, args) => ask(ctx, data => handler(data, args)),
 });
 
+// 固定の状態は毎回返す。保存先・組織・名前が変わった bot の合計を 1 ページ分に収める。
+function page(state, { limit = 100, offset = 0 }) {
+  let size = 0;
+  function take(rows) {
+    const start = offset - size;
+    size += rows.length;
+    return rows.slice(Math.max(0, start), Math.max(0, start + limit));
+  }
+  const left = take(state.left), teams = take(state.teams);
+  const move = state.move?.renamedBots ? { ...state.move, renamedBots: take(state.move.renamedBots) } : state.move;
+  return { ...state, left, teams, move, nextOffset: size > offset + limit ? offset + limit : null };
+}
+
 export const placeOps = [
   defineOp({
-    whenStopped: 'unavailable', id: 'place.status', summary: D('status', 'summary'), risk: 'read', input: z.object({}), output: placeState, surfaces,
-    handler: ctx => ask(ctx, data => data.status()),
+    whenStopped: 'unavailable', id: 'place.status', summary: D('status', 'summary'), risk: 'read', surfaces,
+    input: z.object({
+      limit: z.number().int().min(1).max(100).optional().describe(D('status', 'limit')),
+      offset: count.optional().describe(D('status', 'offset')),
+    }),
+    output: placeState.extend({ nextOffset: count.nullable() }),
+    handler: (ctx, args = {}) => ask(ctx, async data => page(await data.status(), args)),
   }),
   write('start', 'Copies the personal data to another place and switches to it after checking the copy. The old place keeps its data.', {
     kind: z.enum(['move', 'add', 'merge', 'restore']).describe(D('start', 'kind')),
     from: z.string().min(1).describe(D('start', 'from')),
-    peer: z.object({ uid: z.string().nullable(), dest: z.string(), source: z.string() }).optional(),
+    peer: z.object({ uid: z.string().nullable(), dest: z.string(), source: z.string() }).optional().describe(D('start', 'peer')),
     to: kind.describe(D('start', 'to')),
   }, (data, request) => data.start(request)),
   write('retry', 'Runs the failed move again.', {}, data => data.retry()),
   write('closeMove', 'Closes the result of a finished or failed move. No data changes.', {}, data => data.closeMove()),
   write('cancelMove', 'Lets the current place be changed again when the host that started a move does not come back. Nothing is deleted.', {}, data => data.cancelMove()),
-  write('decline', 'Records that the person chose not to move now, so the question is not asked again. No data moves.', { merge: z.boolean().optional() }, (data, args) => data.decline(args)),
+  write('decline', 'Records that the person chose not to move now, so the question is not asked again. No data moves.', { merge: z.boolean().optional().describe(D('decline', 'merge')) }, (data, args) => data.decline(args)),
   write('startHere', 'Opens a new personal data store on this PC. The other places keep their data.', {}, data => data.startHere()),
   write('removeLeft', 'Takes a place that can no longer be reached off the list. The data there is not touched.', {
     id: z.string().min(1).describe(D('removeLeft', 'id')),

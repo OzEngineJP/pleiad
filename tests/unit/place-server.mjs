@@ -11,6 +11,7 @@ import { openData } from '../../core/data-schema.mjs';
 import { conversationTable } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
+import { readPlaceStatus } from '../../web/ui/data-location/status.mjs';
 import { placeOps } from '../../core/ops/place.mjs';
 import { MAIN_COOKIE } from '../../core/page-auth.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
@@ -565,7 +566,22 @@ async function checkMember(t, dataDir) {
   }
 }
 
+async function checkPages(t) {
+  const op = placeOps.find(item => item.id === 'place.status');
+  const state = { current: { id: 'pc' }, left: [{ id: 'a' }], teams: [{ workspaceId: 'w' }, { workspaceId: 'v' }],
+    move: { status: 'done', renamedBots: [{ from: 'one', to: 'two' }, { from: 'a', to: 'b' }] } };
+  const offsets = [];
+  const all = await readPlaceStatus(async ({ offset = 0 }) => {
+    offsets.push(offset);
+    const page = await op.handler({ place: { status: async () => state } }, op.input.parse({ limit: 2, offset }));
+    t.ok('保存先・組織・改名の合計が上限以内', page.left.length + page.teams.length + page.move.renamedBots.length <= 2);
+    return page;
+  });
+  t.ok('保存先の続きから組織と改名まで画面で読み切る', same(offsets, [0, 2, 4]) && same(all, { ...state, nextOffset: null }));
+}
+
 export default async function (t) {
+  await checkPages(t);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'place-server-'));
   try {
     await checkBootNews(t, path.join(root, 'news'));
