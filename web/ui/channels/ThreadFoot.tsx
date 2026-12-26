@@ -19,6 +19,7 @@ export type FootStatus =
   | { kind: 'waiting'; name: string; marks: Element[] }
   | { kind: 'failed'; marks: Element[]; text?: string }
   | { kind: 'last'; when: string; marks: Element[] }
+  | { kind: 'at'; when: string; marks: Element[] }
   | null;
 
 /** 最後の返事。face は人か bot の顔（どちらでもない書き手は字）。文の無い返事は kind（種類の名前を出す） */
@@ -33,6 +34,8 @@ export type ThreadFootProps = {
   unread: Element | null;
   status: FootStatus;
   chip: { name: string; icon?: string } | null;
+  /** スレッドのあるホストの名前。一覧にホストが 2 つ以上ある時だけ */
+  place?: string | null;
   onOpen: () => void;
   onChip: (button: HTMLButtonElement) => void;
   /** 返信 0 件でも足元を出す（進行中の通話の開始のカードの「スレッドを開く」。ほかの投稿は出さないので既定は false） */
@@ -64,6 +67,8 @@ function StatusText({ status }: { status: FootStatus }) {
       return <span className="ts-status waiting">· <Marks marks={status.marks} /> {t('channels:feed.threadWaiting', { name: status.name })}</span>;
     case 'failed':
       return <span className="ts-status failed">· <Marks marks={status.marks} /> {status.text ?? t('channels:feed.state.failed')}</span>;
+    case 'at':
+      return <span className="ts-status">{status.when}</span>;
     default:
       return <span className="ts-status">· {t('channels:feed.lastReply', { when: status.when })}<Marks marks={status.marks} /></span>;
   }
@@ -85,24 +90,26 @@ function kindOf(kind: 'image' | 'code' | 'diagram') {
 /** 9 字分の幅（CSS の flex-basis）に収まる短い返事か。収まるなら、要る幅だけを取る（題の横で切れない） */
 const isShort = (text: string) => [...text].reduce((width, char) => width + (/[ -~]/.test(char) ? .6 : 1), 1.7) < 11;
 
-export function ThreadFoot({ count, title = '', last = null, unread, status, chip, onOpen, onChip, showEmpty = false }: ThreadFootProps) {
+export function ThreadFoot({ count, title = '', last = null, unread, status, chip, place = null, onOpen, onChip, showEmpty = false }: ThreadFootProps) {
   const openChip = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onChip(event.currentTarget);
   };
-  const empty = count === 0 && showEmpty;
+  const empty = count === 0 && showEmpty && !title;
   const line = <>
-    <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{empty ? t('channels:feed.openThreadEmpty') : t('channels:feed.replies', { count })}</span>
+    {(count > 0 || empty || unread) && <span className="ts-count">{unread ? <Existing node={unread} /> : '💬 '}{empty ? t('channels:feed.openThreadEmpty') : count > 0 && t('channels:feed.replies', { count })}</span>}
     <StatusText status={status} />
+    {place && <span className="ts-host">· {place}</span>}
   </>;
   const kind = last?.kind ? kindOf(last.kind) : null;
   const said = kind?.label ?? last?.text ?? '';
   const head = title ? <span className="ts-title">{title}</span> : null;
-  const label = !last ? title ? t('channels:feed.openThreadTitled', { count, title }) : t('channels:feed.openThread', { count })
+  const spoken = !last ? title ? t('channels:feed.openThreadTitled', { count, title }) : t('channels:feed.openThread', { count })
     : title ? t('channels:feed.openThreadTitledLast', { count, title, name: last.name, text: said }) : t('channels:feed.openThreadLast', { count, name: last.name, text: said });
+  const label = place ? `${spoken} · ${place}` : spoken;
   return <>
     {empty && <Button className="thread-summary" aria-label={t('channels:feed.openThreadEmpty')} onClick={onOpen}>{line}</Button>}
-    {count > 0 && (title || last
+    {(count > 0 || (showEmpty && title)) && (title || last
       ? <Button className="thread-summary titled" title={title || undefined} aria-label={label} onClick={onOpen}>
         {last ? <span className="ts-top">{head}
           <span className={isShort(said) ? 'ts-last short' : 'ts-last'}>{typeof last.face === 'string' ? <span className="ts-bot-icon">{last.face}</span> : <Existing node={last.face} />}

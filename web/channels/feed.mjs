@@ -41,7 +41,11 @@ import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs
 import { runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOtherHost } from '../host-ref.mjs';
+import { hostAt } from './host-at.mjs';
+import { createFeedOthers, rowUnread } from './feed-others.mjs';
+import { startHostOf, startTarget } from './start-host.mjs';
+import { createWorkPlaces } from './work-places.mjs';
 
 
 const NEAR_BOTTOM = 80;
@@ -49,7 +53,7 @@ const NEAR_BOTTOM = 80;
 const MEMBER_FACE_MAX = 5;
 const authorSame = (a, b) => JSON.stringify([a?.kind, a?.botId, a?.sessionId, a?.routineId]) === JSON.stringify([b?.kind, b?.botId, b?.sessionId, b?.routineId]);
 
-export function createFeed(host) {
+export function createFeed(services) {
   const body = document.getElementById('channelsBody');
   const top = document.querySelector('#channelsView > .top');
   const title = document.getElementById('channelsPageTitle');
@@ -64,6 +68,8 @@ export function createFeed(host) {
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
     people: PEOPLE_OFF,   // チャンネルの人（channels.people。組織のチャンネルで、同意した PC・クラウドのときだけ。web/channels/channel-people.mjs）
   };
+  // 流れの読み元のホスト（S.hostId）へ向けた束。横に別のホストのスレッドを開いていても、流れはそのまま
+  const host = hostAt(services, () => S.hostId);
   const titleI18n = title.getAttribute('data-i18n');
 
   // ---------------------------------------------------------------- DOM
@@ -81,9 +87,42 @@ export function createFeed(host) {
   }
   jump.type = 'button';
   showJump(false);
+  // ---- 投稿を始めるホスト。入力欄の道具（添付・スキル・起こす前の確かめ）も、このホストへ向ける
+  let chosenHost = null;   // 人が選んだホスト。チャンネルを替えると外れる
+  const botsOn = new Map();   // ほかのホスト → そのホストでの bot（動くフォルダーがホストごとに違う）
+  const startAt = hostAt(services, () => startTarget(start()) ?? S.hostId);
+  const startPlaces = createWorkPlaces({ host: startAt, onReady: () => composer.refresh() });
+  /** 書いている文で最初に呼んでいる bot。DM はその bot */
+  function calledBot() {
+    if (S.channel?.kind === 'dm') return S.bots.get(S.channel.botId) ?? null;
+    const text = composer.input.value;
+    return mentionableBots().map((bot) => ({ bot, at: text.indexOf(`@${bot.name}`) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.bot ?? null;
+  }
+  /** ホストが 1 つの間は null。自分のホストが知らないチャンネルは、そのチャンネルのホストで始める */
+  function start() {
+    if (!S.channel || S.hostId) return null;
+    return startHostOf(host, { chosen: chosenHost, usual: calledBot()?.usualHostId ?? null });
+  }
+  function botAt(hostId, bot) {
+    if (!hostId || !bot) return bot;
+    if (!botsOn.has(hostId)) {
+      botsOn.set(hostId, null);
+      host.invokeOn(hostId, 'bots.list').then((got) => { botsOn.set(hostId, new Map((got?.bots ?? []).map((b) => [b.id, b]))); composer.refresh(); }, () => botsOn.delete(hostId));
+    }
+    return botsOn.get(hostId)?.get(bot.id) ?? null;
+  }
+  function startPlace() {
+    const at = start();
+    if (!at) return null;
+    const bot = botAt(startTarget(at), calledBot());
+    if (bot) startPlaces.warm([bot]);
+    return { hostName: at.name, cwd: (bot ? startPlaces.of(bot, S.channel.cwd ?? null).cwd : S.channel.cwd) ?? '',
+      place: { hosts: at.hosts, mainHostId: at.id ?? '', childHostIds: [], hostOnly: true } };
+  }
   // 「/」のスキル候補: 宛先の bot（@ した bot。居なければメンバー。DM は DM の bot）が動く場所のスキル（web/channels/feed-skills.mjs）
   const feedSkills = createFeedSkills({
-    host,
+    host: startAt,
+    places: startPlaces,
     allBots: () => mentionableBots(),
     fallback: () => callableBots(),
     channelCwd: () => S.channel?.cwd ?? null,
@@ -91,7 +130,10 @@ export function createFeed(host) {
   // 入力欄はスレッド・チャットと同じ部品（web/ui/channels/ChannelComposer.tsx。#chFeedComposer・#chFeedPrompt）。
   // 流れの違い: 会話を持たないので `!` と /compact は無い。予約送信（▾）と ↑ の呼び出しはスレッドと同じに使える
   const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
-    host,
+    host: startAt,
+    place: { onHost: (hostId) => { chosenHost = hostId; composer.refresh(); } },
+    placeState: () => startPlace(),
+    blocked: () => start()?.blocked ?? null,
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
     kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
     prefix: 'chFeed',
@@ -108,13 +150,13 @@ export function createFeed(host) {
     blockPeople: () => blockPeopleOf(S.people, getSelfPerson().uid ?? null, t('channels:feed.you')),
     suggest: () => suggestion(),
     skills: feedSkills,
-    wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.id, text }),
+    wakePreview: (text) => startAt.invoke('channels.wakePreview', { channelId: S.id, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
     // 流れへの投稿の予定（threadId が null の行。channels.schedulePost）。入力欄の上の「送信予定」に並ぶ
     schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.id && (r.threadId ?? null) === null).sort((a, b) => a.at - b.at),
     // ↑ で呼び出す、自分が流れに送った投稿（新しい順）
-    recall: () => S.posts.filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
+    recall: () => shownPosts().filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
     // 「編集」（その場で直す）。流れには送り直し・分岐が無いので、帯は［保存］だけ（tail.save）
     edit: { target: (id) => saveTarget(id), send: (ctx) => savePost(ctx), branch: async () => false,
       decorate: (id, on) => editDecorate(id, on), locate: (id) => flashPost(postEls.get(id)) },
@@ -143,15 +185,15 @@ export function createFeed(host) {
   const calls = host.conversationCalls;
   const callHead = calls && conversationCallUI.head();
   function callRow(post) {
-    const row = describeCall(calls, S.hostId, post, ctx);
+    const row = post.away ? null : describeCall(calls, post.hostId ?? S.hostId, post, ctxOf(post));
     if (row && post.notice?.room?.kind === 'channel') {
-      row.call.reply = () => host.openThread(S.id, post.id);
-      row.call.lastAt = S.summaries[post.id]?.lastAt;
-      row.call.replies = S.summaries[post.id]?.count ?? 0;
+      row.call.reply = () => openThread(post);
+      row.call.lastAt = summaryOf(post.id)?.lastAt;
+      row.call.replies = summaryOf(post.id)?.count ?? 0;
     }
     return row;
   }
-  const posts = host.createChannelPosts(log, (node, post) => fillPost(node, post, ctx), callRow);
+  const posts = host.createChannelPosts(log, (node, post) => fillPost(node, post, ctxOf(post)), callRow);
   const updateCall = () => callHead?.(calls.entry(S.hostId, conversationRoom(S.channel)));
   calls?.subscribe(() => { if (S.ready && !root.hidden) { updateCall(); paintAll(); } });
   if (calls) host.callPages.subscribe(() => { if (S.ready && !root.hidden) paintAll(); });
@@ -159,6 +201,28 @@ export function createFeed(host) {
   // アーカイブしたスレッド（根の投稿の id）。流れには出さない。読み込んだ後のスレッドの知らせ（statusId）で増減する
   const archived = new Set();
   const isArchived = (id) => archived.has(id) || S.threads[id]?.statusId === ARCHIVE_STATUS;
+  // ほかのホストの分。投稿は hostId を持つ（web/channels/feed-others.mjs）
+  const others = createFeedOthers({
+    rows: (channelId) => host.otherRows?.()?.channel(channelId) ?? [],
+    invokeOn: (hostId, op, args) => host.invokeOn(hostId, op, args),
+    limit: () => pageSize(log),
+    keep: (list, summaries) => maskPending(list.filter((p) => shown(p, summaries))),
+    onChange: othersChanged,
+  });
+  const hostCtx = new Map();   // ホスト → そのホストの投稿を描く道具
+  const hostOf = (p) => {
+    if (!p?.hostId) return host;
+    return ctxOf(p).host;
+  };
+  function ctxOf(p) {
+    if (!p.hostId) return ctx;
+    if (!hostCtx.has(p.hostId)) hostCtx.set(p.hostId, Object.create(ctx, { host: { value: hostAt(services, () => p.hostId) } }));
+    return hostCtx.get(p.hostId);
+  }
+  const postOf = (id) => S.index.get(id) ?? others.get(id);
+  const summaryOf = (id) => S.summaries[id] ?? others.find(id)?.summary;
+  const threadOf = (id) => S.threads[id] ?? others.find(id)?.thread;
+  const rowOf = (id) => S.rows.get(id) ?? others.find(id)?.row;
   let archiveRevision = 0;
   let archivePostChanges = null;
   const narrow = () => window.matchMedia?.('(max-width: 700px)').matches;
@@ -179,11 +243,12 @@ export function createFeed(host) {
     person: (uid) => S.personOf?.(uid) ?? null,
     // チャンネルの人（bot の投稿の「〇〇さんの依頼」を出すか。post.mjs の requesterLabel）
     people: () => S.people ?? null,
-    summaryOf: (id) => S.summaries[id],
-    threadOf: (id) => S.threads[id],
+    summaryOf, threadOf,
+    // 要約の行の最後に出すホスト名（一覧の行と同じ条件。1 台だけ・1 台に絞っている間は null）
+    hostNameOf: (p) => host.side?.rowHost?.(p.hostId ?? S.hostId) ?? null,
     // 根の投稿は約 3 行で溶かす
     preview: () => true,
-    rowOf: (id) => S.rows.get(id) ?? null,
+    rowOf: (id) => rowOf(id) ?? null,
     chipOf: (id) => chipOf(id),
     marksOf: (id) => threadMarks('post', id),
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
@@ -334,30 +399,49 @@ export function createFeed(host) {
   watchComposerOverlay({ frame: root, composer: composer.el, pill: composer.composer.els.cbox, log, atBottom: nearBottom });
 
   /** 並べる投稿（末尾に続く消えた投稿は畳む。返信のある根は残す。web/channels/post-removal.mjs） */
-  const keepRow = (p) => (S.summaries[p.id]?.count ?? 0) > 0;
-  const shownPosts = () => shownRows(S.posts, keepRow);
+  const keepRow = (p) => (summaryOf(p.id)?.count ?? 0) > 0;
+  const shownPosts = () => shownRows(others.merge(S.posts, { older: Boolean(S.nextBefore), newer: Boolean(S.nextAfter) }), keepRow);
 
   function paintAll() {
     const rows = calls?.personal(S.hostId, conversationRoom(S.channel), shownPosts()) ?? shownPosts();
     const empty = !rows.length && (S.channel?.kind === 'direct' ? t('channels:feed.directMessage', { name: S.channel.name }) : S.channel?.kind === 'dm'
       ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
     posts.show({ posts: rows, dayLabel: dayText, empty,
-      older: S.nextBefore ? t('channels:feed.older') : undefined });
+      older: S.nextBefore || others.more() ? t('channels:feed.older') : undefined });
+  }
+  /** ほかのホストの分が動いた（文が届いた・つながった・切れた）。読んでいる所を動かさずに描き直す */
+  function othersChanged(ids) {
+    if (!S.ready) return;
+    if (boardOn()) { paintBoard(); return; }
+    if (!S.postsRead) return;
+    const stick = nearBottom(), last = shownPosts().at(-1)?.id;
+    const logTop = log.getBoundingClientRect().top;
+    const anchor = [...postEls].find(([, node]) => node.getBoundingClientRect().bottom > logTop);
+    const top = anchor?.[1].getBoundingClientRect().top;
+    paintAll();
+    for (const id of ids) repaint(id);
+    const latest = shownPosts().at(-1);
+    if (stick) { toBottom(); markRead(); }
+    else {
+      const node = anchor && postEls.get(anchor[0]);
+      if (node) log.scrollTop += node.getBoundingClientRect().top - top;
+      if (latest && latest.id !== last && ids.has(latest.id) && !latest.away) showJump(true);
+    }
   }
 
   function repaint(id) {
-    const p = S.index.get(id);
+    const p = postOf(id);
     const node = postEls.get(id);
     if (p && node && callRow(p)) return paintAll();
-    if (p && node) fillPost(node, p, ctx);
+    if (p && node) fillPost(node, p, ctxOf(p));
   }
   function repaintAll() {
     let redraw = false;
     for (const [id, node] of postEls) {
-      const post = S.index.get(id);
+      const post = postOf(id);
       if (!post) continue;
       if (callRow(post)) redraw = true;
-      else fillPost(node, post, ctx);
+      else fillPost(node, post, ctxOf(post));
     }
     if (redraw) paintAll();
   }
@@ -390,6 +474,7 @@ export function createFeed(host) {
     S.people = PEOPLE_OFF;
     S.personOf = null;
     posts.show({ loading: t('channels:feed.loading') });
+    others.open(id, S.hostId);
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
@@ -400,7 +485,10 @@ export function createFeed(host) {
       const [page] = await Promise.all([
         board || (S.viewThread && narrow()) ? null : host.invoke('channels.read', { channelId: id, around, limit: pageSize(log, false, Boolean(around)), channelFeed: true }),
         loadPeople(channel, seq),
+        board || (S.viewThread && narrow()) ? null : others.read(),
       ]);
+      if (seq !== S.seq) return;
+      if (around && page?.posts?.length) await others.readTo(page.posts[0].at);
       if (seq !== S.seq) return;
       S.channel = channel;
       if (channel.kind === 'dm' && channel.botId && !S.bots.has(channel.botId)) S.bots.set(channel.botId, botFromDm(channel));
@@ -428,12 +516,13 @@ export function createFeed(host) {
     posts.show({ error: { message: host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
       retryLabel: t('channels:feed.retry'), retry } });
   }
+  const olderMark = () => `${S.nextBefore}\n${others.mark()}`;
   /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
   const fillLog = (seq) => requestAnimationFrame(async () => {
     if (seq !== S.seq || boardOn() || !log.clientHeight || log.scrollHeight > log.clientHeight) return;
-    const from = S.nextBefore;
+    const from = olderMark();
     await loadOlder(false, 2);
-    if (S.nextBefore !== from) fillLog(seq);
+    if (olderMark() !== from) fillLog(seq);
   });
   /** 読んだ最初の頁を流れに入れる */
   function takeFeed(page) {
@@ -458,7 +547,7 @@ export function createFeed(host) {
     S.ready = false;
     posts.show({ loading: t('channels:feed.loading') });
     try {
-      const page = await host.invoke('channels.read', { channelId: id, limit: pageSize(log), channelFeed: true });
+      const [page] = await Promise.all([host.invoke('channels.read', { channelId: id, limit: pageSize(log), channelFeed: true }), others.read()]);
       if (seq !== S.seq) return;
       takeFeed(page);
       S.ready = true;
@@ -478,7 +567,7 @@ export function createFeed(host) {
 
   function loadOlder(newer = false, limit = scrollPageSize(log, false)) {
     if (S.loadingOlder) return S.loadingOlder;
-    if (archivePostChanges || !(newer ? S.nextAfter : S.nextBefore) || !S.ready) return;
+    if (archivePostChanges || !(newer ? S.nextAfter : S.nextBefore || others.more()) || !S.ready) return;
     const loading = readOlder(newer, limit);
     S.loadingOlder = loading;
     void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
@@ -489,6 +578,9 @@ export function createFeed(host) {
     const seq = S.seq;
     const revision = archiveRevision;
     try {
+      // ほかのホストの方が新しい所までしか読めていなければ、そちらの続きだけを読む
+      const floor = others.floor(), own = S.nextBefore ? S.posts[0]?.at ?? Infinity : -Infinity;
+      if (!newer && floor > own) { await others.readBefore(floor); return; }
       const page = await host.invoke('channels.read', { channelId: S.id, ...(newer ? { after: S.nextAfter } : { before: S.nextBefore }), limit, channelFeed: true });
       if (seq !== S.seq || revision !== archiveRevision) return;
       const older = maskPending((page.posts ?? []).filter((p) => !S.index.has(p.id) && shown(p, page.summaries)));
@@ -526,11 +618,18 @@ export function createFeed(host) {
       // ボードを見ているだけでは既読にしない（スレッドの既読は、開いたスレッドの面が付ける）
       if (!channelId || !S.ready || !S.postsRead || boardOn() || !active() || !nearBottom()) return;
       const at = shownReadPosition(S.posts);
+      for (const part of others.shown()) sendOtherRead(part.hostId, shownReadPosition(part.posts));
       if (at <= S.readSent) return;
       const seq = S.seq;
       S.readSent = at;
       host.invoke('channels.markRead', { channelId, at }).catch(() => { if (S.seq === seq && S.readSent === at) S.readSent = 0; });
     }, 300);
+  }
+  const otherRead = new Map();   // ホスト → 送った既読の位置
+  function sendOtherRead(hostId, at) {
+    if (at <= (otherRead.get(hostId) ?? 0)) return;
+    otherRead.set(hostId, at);
+    host.invokeOn(hostId, 'channels.markRead', { channelId: S.id, at }).catch(() => { if (otherRead.get(hostId) === at) otherRead.delete(hostId); });
   }
   document.addEventListener('visibilitychange', () => { if (active()) markRead(); });
 
@@ -544,9 +643,11 @@ export function createFeed(host) {
   async function post({ text, attachments, confirmedWake, clientId, at }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id;
+    const startId = startTarget(start()) ?? S.hostId;
+    const send = (op, args) => (startId === S.hostId ? host.invoke(op, args) : host.invokeOn(startId, op, args));
     // 日時を指定した投稿は予定として置く（時刻が来たら人の投稿として流れに載る。channels.schedulePost の threadId 無し）
     if (at) {
-      await host.invoke('channels.schedulePost', { channelId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
+      await send('channels.schedulePost', { channelId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
       return;
     }
     const viewAtSend = host.currentView?.() ?? null;
@@ -567,7 +668,7 @@ export function createFeed(host) {
     sendingRows.add(stopSending);
     if (clientId) sendingByClient.set(clientId, stopSending);
     try {
-      made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
+      made = await send('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     } catch (err) {
       stopSending();
       if (fromBoard) settlePending(fromBoard, null);
@@ -583,11 +684,14 @@ export function createFeed(host) {
     }
     const unmoved = viewAtSend ? host.isCurrentView?.(viewAtSend) === true : S.id === channelId;
     if (!unmoved) return;   // 投稿は届いた知らせ（channels の更新）で、そのチャンネルを開いたときに載る
-    if (made?.id && S.postsRead && !S.index.has(made.id) && !made.threadId) addPost(made);
+    if (made?.id && S.postsRead && !made.threadId) {
+      if (startId !== S.hostId) others.add(startId, made);
+      else if (!S.index.has(made.id)) addPost(made);
+    }
     toBottom();
     // bot に届いた投稿（@ で呼んだ・bot との DM）は新しいスレッドの根になる。送ったときの場所にまだいるときだけ、返事が見えるようスレッドを開く。
     // ボードから続けて書いているときは開かない（カードを押せば開く）
-    if (!fromBoard && made?.id && S.channel?.kind !== 'direct' && (made.to || (made.mentions ?? []).some((m) => m !== 'you'))) host.openThread?.(channelId, made.id);
+    if (!fromBoard && made?.id && S.channel?.kind !== 'direct' && (made.to || (made.mentions ?? []).some((m) => m !== 'you'))) host.openThread?.(channelId, made.id, ...(startId !== S.hostId ? [{ hostId: startId }] : []));
   }
 
   async function react(p, emoji, on, had) {
@@ -596,7 +700,7 @@ export function createFeed(host) {
     p.reactions = withReaction(prev, emoji, on);
     repaint(p.id);
     try {
-      const got = await host.invoke('channels.react', { channelId: p.channelId ?? S.id, postId: p.id, emoji, on });
+      const got = await hostOf(p).invoke('channels.react', { channelId: p.channelId ?? S.id, postId: p.id, emoji, on });
       if (got?.reactions) { p.reactions = got.reactions; repaint(p.id); }
     } catch (err) {
       p.reactions = prev;
@@ -606,14 +710,16 @@ export function createFeed(host) {
   }
 
   function openThread(p) {
-    host.openThread?.(p.channelId ?? S.id, p.threadId ?? p.id);
+    hostOf(p).openThread?.(p.channelId ?? S.id, p.threadId ?? p.id);
   }
 
   // ---------------------------------------------------------------- スレッドの目次・状態（web/channels/thread-menu.mjs）
   // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
   let rowsSeq = 0;
   let rowsTimer = null;
-  const statusIdOfRow = (id, row) => row?.statusId ?? S.threads[id]?.statusId ?? '';
+  const statusIdOfRow = (id, row) => row?.statusId ?? threadOf(id)?.statusId ?? statusIdNamed(row?.statusName);
+  /** 行の口の状態（名前）を、このチャンネルの状態の id にする */
+  const statusIdNamed = (name) => (name === 'archive' ? ARCHIVE_STATUS : (name && statusSet().find((s) => s.name === name)?.id) || '');
   // 返信がない投稿の足元に出るのは状態の札だけ。目次の初回取得で同じ表示を描き直すと、
   // 本文の引用カードまで作り直され、画像の開閉やスクロール位置が戻ってしまう。
   const rowSig = (id, r) => {
@@ -775,12 +881,13 @@ export function createFeed(host) {
   const markCache = { post: new Map(), board: new Map(), group: new Map() };
   const markSig = (m) => (m ? [m.kind, m.activityKind, m.waiting, m.answerWait, m.waitingCount, m.behind, m.stopped?.failed, m.stopped?.unread, m.unread].join('|') : '');
   function markStateOf(id) {
-    const row = S.rows.get(id);
-    const th = S.threads[id];
+    const row = rowOf(id);
+    const th = threadOf(id);
     if (!row && !th) return null;
+    const at = S.rows.has(id) || S.threads[id] ? S.hostId : others.get(id)?.hostId ?? S.hostId;
     // 動いていないスレッドの写しは live を持たない。出来事の写し（th）が新しいので、欠けた live は行の古い値で埋めない
     const live = th ? { live: th.live, liveSince: th.liveSince } : {};
-    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.activityForHost?.(S.hostId) ?? host.state ?? {}, { remote: Boolean(S.hostId) });
+    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.activityForHost?.(at) ?? host.state ?? {}, { remote: Boolean(at) });
   }
   function cachedNodes(scope, id, state, make) {
     const sig = markSig(state);
@@ -799,8 +906,20 @@ export function createFeed(host) {
   const clearMarks = () => { for (const m of Object.values(markCache)) m.clear(); lastBoardSig = null; };
   let lastBoardSig = null;
   const boardSig = () => [...S.rows.keys()].map((id) => `${id}:${markSig(markStateOf(id))}`).join('\n');
+  /** 始めるホストが替わった・止まった・戻った時だけ、入力欄を描き直す */
+  function paintStart() {
+    if (!S.channel || root.hidden) return;
+    const sig = JSON.stringify(start());
+    if (sig === startSig) return;
+    startSig = sig;
+    composer.refresh();
+  }
+  composer.input.addEventListener('input', paintStart);
   /** 走っている・待っている会話の集合が動いた（web/session-list-sync.mjs の renderSessions）: 印の変わった投稿とボードだけ描き直す */
+  let startSig = '';
   function workChanged() {
+    others.sync();
+    paintStart();
     if (!S.ready || root.hidden) return;
     for (const id of postEls.keys()) {
       const hit = markCache.post.get(id);
@@ -810,8 +929,9 @@ export function createFeed(host) {
   }
 
   const statusSet = () => S.channel?.threadStatuses ?? [];
-  const statusIdOfRoot = (id) => statusIdOfRow(id, S.rows.get(id));
+  const statusIdOfRoot = (id) => statusIdOfRow(id, rowOf(id));
   function chipOf(id) {
+    if (others.get(id)?.away) return null;   // 題・返信の数・日時だけ
     const sid = statusIdOfRoot(id);
     if (!sid || sid === ARCHIVE_STATUS) return null;
     const s = statusSet().find((x) => x.id === sid);
@@ -821,6 +941,7 @@ export function createFeed(host) {
   const organizable = () => !S.channel?.archivedAt && Array.isArray(S.channel?.threadStatuses);
   /** 目次と描いた行を先に動かす（知らせ channelThread が後で正す） */
   function setLocalStatus(threadId, statusId) {
+    if (others.get(threadId)) { others.setStatus(threadId, statusId, statusId === ARCHIVE_STATUS ? 'archive' : statusSet().find((s) => s.id === statusId)?.name ?? null); return; }
     const row = S.rows.get(threadId);
     const before = boardStatusOf(row ?? { statusId: S.threads[threadId]?.statusId ?? '' });
     if (boardTotals && before !== statusId) {
@@ -837,14 +958,15 @@ export function createFeed(host) {
     if (postEls.has(threadId)) repaint(threadId);
     paintBoard();
   }
-  const writes = threadWrites({ invoke: (op, args) => host.invoke(op, args), channelId: () => S.id, t, notify,
+  const writes = threadWrites({ invoke: (op, args) => hostOf(others.get(args.threadId)).invoke(op, args), channelId: () => S.id, t, notify,
     statusOf: statusIdOfRoot, local: setLocalStatus,
     statuses: (channel) => { if (S.channel) S.channel.threadStatuses = channel.threadStatuses; } });
   /** 根の投稿のスレッドの項目（流れの ⋯）。状態の組を持たない人どうしの DM・返信・古いホストには置かない */
   function threadItemsOf(p) {
     if (p.threadId || !Array.isArray(S.channel?.threadStatuses)) return null;
     const id = p.id;
-    const row = S.rows.get(id) ?? { threadId: id, statusId: statusIdOfRoot(id), title: S.threads[id]?.title ?? '', sessions: S.threads[id]?.sessions ?? {} };
+    const th = threadOf(id);
+    const row = rowOf(id) ?? { threadId: id, statusId: statusIdOfRoot(id), title: th?.title ?? '', sessions: th?.sessions ?? {} };
     return threadMenuItems({ t, row, statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
       notify, botName: (botId) => S.bots.get(botId)?.name ?? botId, renamed: reloadRows }) });
   }
@@ -873,8 +995,14 @@ export function createFeed(host) {
     const hide = new Set(waiting.map((p) => p.id).filter(Boolean));
     const ids = ['', ...statusSet().map((s) => s.id), ARCHIVE_STATUS];
     const paging = Object.fromEntries(ids.map((id) => [id, { hasMore: boardHasMore(id), page: boardPages.get(id)?.version ?? 0 }]));
-    const groups = boardGroups({ rows: hide.size ? [...S.rows.values()].filter((r) => !hide.has(r.threadId)) : S.rows.values(),
-      statuses: statusSet(), channelCwd: S.channel.cwd ?? null, markOf: (r) => markStateOf(r.threadId) ?? {}, totals: boardTotals, paging });
+    // ほかのホストのスレッドは、行の口が全部持っているので読み足さない
+    const away = others.rows().map((r) => ({ threadId: r.id, channelId: S.id, title: r.title, cwd: r.folder, count: r.replyCount, unread: rowUnread(r),
+      rootAt: r.createdAt, lastAt: r.activityAt, activeAt: r.activityAt, statusId: statusIdNamed(r.status) }));
+    const totals = boardTotals && away.length ? { ...boardTotals } : boardTotals;
+    if (totals !== boardTotals) for (const r of away) totals[r.statusId] = (totals[r.statusId] ?? 0) + 1;
+    const rows = [...S.rows.values(), ...away];
+    const groups = boardGroups({ rows: hide.size ? rows.filter((r) => !hide.has(r.threadId)) : rows,
+      statuses: statusSet(), channelCwd: S.channel.cwd ?? null, markOf: (r) => markStateOf(r.threadId) ?? {}, totals, paging });
     for (const g of groups) {
       for (const c of g.cards) c.marks = cachedNodes('board', c.threadId, c.mark, threadMarkNodes);
       g.marks = cachedNodes('group', g.id, g.mark, groupMarkNodes);
@@ -883,7 +1011,7 @@ export function createFeed(host) {
       groups,
       layout: layoutNow(), narrow: narrow(), selected: S.viewThread ?? null, fold: viewPref.fold, writable: organizable(),
       when: (at) => whenText(at),
-      onOpen: (threadId) => host.openThread(S.id, threadId),
+      onOpen: (threadId) => hostOf(others.get(threadId)).openThread(S.id, threadId),
       onCardMenu: cardMenu,
       onGroupMenu: groupMenu,
       onIcon: pickStatusIcon,
@@ -893,7 +1021,7 @@ export function createFeed(host) {
       draft: compose ? { group: compose.group, text: firstLine(), seq: compose.seq } : null,
       pending: waiting,
       focusNew,
-      onMove:(threadId, statusId) => void (statusId === ARCHIVE_STATUS ? writes.archive(threadId) : writes.move(threadId, statusId)),
+      onMove:(threadId, statusId) => void (others.offline(threadId) ? null : statusId === ARCHIVE_STATUS ? writes.archive(threadId) : writes.move(threadId, statusId)),
       onFold: (name, folded) => {
         const names = ['', ...statusSet().map((s) => s.name)];
         const mine = new Set(viewPref.fold.filter((n) => names.includes(n)));
@@ -1089,7 +1217,7 @@ export function createFeed(host) {
 
   /** 状態の札を押した: 状態の一覧を札の下に出す */
   function openChipMenu(p, button) {
-    if (!organizable()) return;
+    if (!organizable() || p.away) return;
     const id = p.id;
     const items = statusMenuItems({ t, statuses: statusSet(), current: statusIdOfRoot(id), move: (sid) => void writes.move(id, sid), create: (name) => void writes.create(id, name) });
     const r = button.getBoundingClientRect();
@@ -1105,7 +1233,7 @@ export function createFeed(host) {
     const seq = ++toldSeq;
     const channelId = S.id;
     told = { id, names: '' };
-    host.invoke('channels.deliveries', { channelId, postId: id }).then((got) => {
+    hostOf(postOf(id)).invoke('channels.deliveries', { channelId, postId: id }).then((got) => {
       if (seq !== toldSeq || S.id !== channelId) return;
       const names = [...new Set((got?.deliveries ?? []).map((d) => S.bots.get(d.botId)?.name).filter(Boolean))].join('、');
       told = { id, names };
@@ -1114,7 +1242,8 @@ export function createFeed(host) {
   }
   /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・アーカイブ）なら null */
   function saveTarget(id) {
-    const p = S.index.get(id);
+    const p = postOf(id);
+    if (p?.away) return null;
     if (!postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) }).edit) return null;
     if (told.id !== id) readTold(id);
     return { time: whenText(p.at), tail: saveTail(told.names) };
@@ -1127,12 +1256,12 @@ export function createFeed(host) {
   }
   /** ［保存］。添付は外したものも伝わるよう、いつも残すものすべてを渡す。失敗したら帯を残して理由を出す */
   async function savePost({ id, text }) {
-    const p = S.index.get(id);
+    const p = postOf(id);
     if (!saveTarget(id)) { composer.edit.targetLost(); return false; }
     const body = composer.attach.compose(text);
     const channelId = S.id;
     try {
-      const saved = await host.invoke('channels.edit', { channelId, postId: id, text: body.text, attachments: body.attachments });
+      const saved = await hostOf(p).invoke('channels.edit', { channelId, postId: id, text: body.text, attachments: body.attachments });
       announce(t('chat.resend.saved'));
       // @ で選んだ bot がメンバーでなかったので足した（投稿と同じ知らせ）
       if (saved?.addedMembers?.length) {
@@ -1141,7 +1270,7 @@ export function createFeed(host) {
         if (S.channel?.id === channelId) S.channel.members = [...new Set([...(S.channel.members ?? []), ...saved.addedMembers])];
       }
       // 知らせ（channelPost）より先に応答が届いたときも、直した本文をすぐ出す
-      if (saved?.id === id && S.index.get(id) === p) {
+      if (saved?.id === id && postOf(id) === p) {
         const { wake: _wake, addedMembers: _added, ...post } = saved;
         Object.assign(p, post);
         repaint(id);
@@ -1202,28 +1331,38 @@ export function createFeed(host) {
   const unwatchRemovals = watchRemovals({
     hide(entry) {
       if (entry.channelId !== S.id || !S.ready) return;
-      const cur = S.index.get(entry.post.id);
-      if (!cur || cur.deletedAt) return;
+      const cur = postOf(entry.post.id);
+      if (!cur || cur.away || cur.deletedAt) return;
       void dropRow(cur, () => { cur.deletedAt = entry.at; });
     },
     restore(entry) {
       if (entry.channelId !== S.id || !S.ready) return;
-      const cur = S.index.get(entry.post.id);
+      const cur = postOf(entry.post.id);
       // 消したのがこの画面の印（entry.at）のときだけ戻す（ほかの窓で本当に消えたものは戻さない）
       if (!cur || cur.deletedAt !== entry.at) return;
       bringBack(cur);
     },
   });
 
+  const awayItems = (p) => [
+    { label: t('session.menu.open'), onClick: () => openThread(p) },
+    { label: t('session.menu.copyId'), onClick: () => navigator.clipboard?.writeText(p.id).then(() => notify(t('session.menu.idCopied')), () => notify(t('session.menu.idCopyFailed'))) },
+  ];
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
+    // 止まっているホストのスレッド: 開くことと ID のコピーだけ（脇の行と同じ。web/rows/other-row-actions.mjs）
+    if (p.away) {
+      node?.classList.add('menu-open');
+      host.showChannelMenu({ x, y, alignRight }, awayItems(p), rowOf(p.id)?.title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { reveal: node });
+      return;
+    }
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
     const fix = postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,
       ...(fix.edit ? { editPost: () => beginEdit(p) } : {}),
-      ...(fix.remove ? { remove: () => removePost({ invoke: (op, args) => host.invoke(op, args), channelId: S.id, post: p }) } : {}),
+      ...(fix.remove ? { remove: () => removePost({ invoke: hostOf(p).invoke, channelId: S.id, post: p }) } : {}),
       reply: () => openThread(p),
       thread: threadItemsOf(p),
       pick: (emoji) => react(p, emoji, true, had(emoji)),
@@ -1239,7 +1378,7 @@ export function createFeed(host) {
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）
   setupPostMenu(log, (node, at) => {
-    const p = S.index.get(node.dataset.postId);
+    const p = postOf(node.dataset.postId);
     if (!p || p.deletedAt) return;
     const pt = menuPoint(node, at);
     openMenu(p, pt.x, pt.y, node, pt.alignRight);
@@ -1391,6 +1530,7 @@ export function createFeed(host) {
     S.seq++;
     clearSendingRows();
     S.id = S.hostId = S.channel = S.viewThread = null;
+    others.close();
     S.ready = false;
     S.boardRowsRead = false;
     S.queue = [];
@@ -1473,7 +1613,7 @@ export function createFeed(host) {
 
   /**
    * 流れの投稿へ送って、一瞬（1.2 秒）だけ強調する（通知の一覧から。動きを減らす設定では滑らせず、明滅もしない）。
-   * 流れに無い投稿（返信・アーカイブしたスレッド・前の版の DM の投稿）なら、その投稿があるスレッドの id を返す
+   * 流れに無い投稿（返信・アーカイブしたスレッド・前の版の DM の投稿）なら、その投稿があるスレッド { threadId, hostId? } を返す（hostId はほかのホストの時だけ）
    */
   async function revealPost(postId, current) {
     const seq = S.seq;
@@ -1489,7 +1629,14 @@ export function createFeed(host) {
     if (!here()) return null;
     if (node) { flashPost(node); return null; }
     const page = await host.invoke('channels.read', { channelId: S.id, threadId: postId, limit: 1 }).catch(() => null);
-    return page?.posts?.[0]?.id ?? null;
+    if (page?.posts?.[0]) return { threadId: page.posts[0].id };
+    const found = await others.locate(postId);
+    if (!here() || !found) return null;
+    if (found.threadId) return found;
+    await others.readTo(found.at);
+    while (here() && S.nextBefore && S.posts[0]?.at > found.at) { const was = S.nextBefore; await loadOlder(); if (S.nextBefore === was) break; }
+    if (here() && postEls.has(postId)) flashPost(postEls.get(postId));
+    return null;
   }
 
   return {
@@ -1501,7 +1648,7 @@ export function createFeed(host) {
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
-      const hostId = typeof view.hostId === 'string' && view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
+      const hostId = host.channelHost ? host.channelHost(view.id, view.hostId) : isOtherHost(view.hostId) ? view.hostId : null;
       const same = S.id === view.id && S.hostId === hostId && S.ready;
       S.id = view.id;
       S.hostId = hostId;
@@ -1514,8 +1661,9 @@ export function createFeed(host) {
       if (!same) {
         clearSendingRows();   // 前のチャンネルへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
         closeCompose({ refocus: false });
+        chosenHost = null;
         pendingThreads = [];
-        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; S.boardRowsRead = false; clearMarks(); paintHead();
+        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; S.boardRowsRead = false; otherRead.clear(); clearMarks(); paintHead();
       }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       // ほかの窓でボードから投稿へ替えていたら、読んでいない投稿をここで読む
@@ -1529,7 +1677,11 @@ export function createFeed(host) {
       hideFeed();
       calls?.placeStrip();
     },
-    onEvent(ev) { events[ev?.type]?.(ev); },
+    onEvent(ev) {
+      const from = isOtherHost(ev?.hostId) ? ev.hostId : null;
+      if (from === S.hostId) events[ev?.type]?.(ev);
+      else if (ev?.channelId && isHere(ev.channelId)) others.touched(from);
+    },
     sideTabChanged(tab) { if (tab === 'channels' && S.ready) markRead(); },
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,

@@ -160,7 +160,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
   // ほかのホストのチャンネルから開くスレッドは、そのホストのもの。hostId を添えないと URL の経路を通って手元の PC で開き、手元に無いチャンネルとして失敗する
-  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId, ...(viewHostId ? { hostId: viewHostId } : {}) });
+  host.openThread ??= (channelId, threadId, { postId, hostId = viewHostId } = {}) => host.navigate({ channelId, threadId, postId, ...(hostId ? { hostId } : {}) });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
@@ -168,6 +168,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const sidebar = createSidebar(host, () => tabs);
   parts.push(sidebar);
   host.reloadSidebar = sidebar.reloadSoon;
+  // チャンネルの流れの読み元。自分のホストが知っているチャンネルは自分のホストから読み、ほかのホストの分は流れが混ぜる（web/channels/feed-others.mjs）。
+  // スレッドの面のホスト（viewHostId）とは別に決まる
+  host.channelHost = (channelId, hostId) => (isOtherHost(hostId) && !sidebar.hasChannel(null, channelId) ? hostId : null);
 
   if (host.callOptions) {
     host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
@@ -334,7 +337,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       // 別のホストの出来事（ev.hostId）は、そのホストを見ている面（スレッド・チャンネル）へ渡さない。脇・通話・ルーティンなどは自分でホストを見分ける
       const foreign = isForeignChannelEvent(host, ev, viewHostId);
       for (const part of parts) {
-        if (foreign && (part === feed || part === thread)) continue;
+        if (foreign && part === thread) continue;   // 流れはホストの違うスレッドを並べるので、自分で見分ける
         part.onEvent?.(ev, replay, sourceHost);
       }
       if (ev?.type === 'channelsChanged' && ev.removed) removeChannelDrafts(ev.removed, isOtherHost(ev.hostId) ? ev.hostId : null);
@@ -342,12 +345,20 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
-      const { postId: ignored, ...view } = target ?? {};
+      let { postId: ignored, ...view } = target ?? {};
       if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
         // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
         const revision = ++displayRevision;
         await host.workspaceHostsSettled?.();
         if (revision !== displayRevision || signal.aborted || host.blockedHost?.(hostOrOwnOrNull(view.hostId))) return false;
+      }
+      if (view.kind === 'channel' && view.id && isOtherHost(view.hostId)) {
+        if (!sidebar.hasChannel(null, view.id)) {
+          const revision = ++displayRevision;
+          await sidebar.callChannel(null, view.id);
+          if (revision !== displayRevision || signal.aborted) return false;
+        }
+        if (!view.threadId) view = { ...view, hostId: host.channelHost(view.id, view.hostId) ?? undefined };
       }
       // この面がどのホストのものか（部品の invoke の行き先。手元の面は null）
       viewHostId = typeof view?.hostId === 'string' && view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
@@ -400,8 +411,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         if (current()) host.onThreadDisplayed?.(detail);
       } else if (postId) {
         host.noteView(view);
-        const threadId = await feed.revealPost(postId, current);
-        if (threadId && current()) return api.show({ ...view, threadId }, postId);
+        const found = await feed.revealPost(postId, current);
+        if (found && current()) return api.show({ ...view, ...found }, postId);
       }
       return current() ? view : false;
     },
@@ -588,7 +599,7 @@ export function mountClientChannels(ports) {
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
     workspace, workspaceHostsSettled, defaultHost: () => defaultHost ? defaultHost() : ownHostIdOrNull(), blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
-    readOffline: (hostId, reads) => ports.readOffline?.(hostId, reads) ?? false,
+    readOffline: (hostId, reads) => ports.readOffline?.(hostId, reads) ?? false, otherRows: () => ports.otherRows?.(),
     /** 止まっているほかのホストの中身を読めなかった時の文。ほかの失敗なら null */
     offlineText: (error) => error?.state === 'offline' && isOtherHost(error.hostId) ? t('ui:chat.sys.hostOffline', { host: side.hostName(error.hostId) }) : null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
@@ -603,7 +614,7 @@ export function mountClientChannels(ports) {
     mountCommentTray: ports.mountCommentTray, previewComments: ports.previewComments,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
-    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.currentHostId() }),
+    openImage: (src, caption, path, origin, hostId = channelsUi.currentHostId()) => ports.openLightbox(src, caption, path, origin, { hostId: hostOrOwnOrNull(hostId) }),
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
