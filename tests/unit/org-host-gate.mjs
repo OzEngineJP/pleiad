@@ -116,17 +116,21 @@ async function threadGate(t) {
   const server = await startPlusHost({ env: ENV, dataDir: dir });
   const client = await open({ port: server.port, token: server.token });
   try {
-    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message }));
+    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message, text: e.message }));
     const post = (channelId, args = {}) => invoke('channels.post', { channelId, text: 'hello', ...args });
     const consent = value => client.cmd('sharedHostPolicySet', { consent: value });
     const refused = r => r.code === 'HOST_NOT_IN_WORKSPACE';
     const share = async list => { (await ownHostOf(server)).workspaces = list; await sleep(FRESH_MS + 100); };
     await consent(true);
+    const says = async key => (await Promise.all(['ja', 'en'].map(async lang => JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/server.json`, import.meta.url), 'utf8')).remote[key])));
     await share([]);
     t.ok('チームに共有していないホストでは、チームのスレッドを始めない', refused(await post(team)));
-    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
     await consent(false);
-    t.ok('共有していても、持ち主が同意していなければ始めない', refused(await post(team)));
+    const unshared = await post(team);
+    t.ok('共有も同意も無ければ、共有していないことを先に知らせる', refused(unshared) && (await says('workspaceHostRequired')).includes(unshared.text), JSON.stringify(unshared));
+    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
+    const closed = await post(team);
+    t.ok('共有していても、持ち主が同意していなければ始めず、設定 › 共有 で許せることを知らせる', refused(closed) && (await says('hostConsentRequired')).includes(closed.text), JSON.stringify(closed));
     await consent(true);
     server.plus.route('GET', `/v1/tenants/${TEAM}/directory`, (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
