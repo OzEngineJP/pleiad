@@ -378,7 +378,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     ledger.update((state) => {
       const { move } = state, one = state.people[move.person ?? ''];
       move.moved = true;
-      moveChats(state, move.source, move.dest, joinedAt);
+      moveChats(state, move.source, move.dest, joinedAt, move.person);
       notePages(state, move.source, move.dest, move.pages?.requestId);
       claim(state, move.source, move.person);
       claim(state, move.dest, move.person);
@@ -505,13 +505,16 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     });
   }
 
+  /** 台帳を今の人・契約・つなぎ先に合わせる途中で失敗した。同じ人のままでも、やり直しがいる */
+  let unfinished = false;
   function retryLater() {
     if (timer) return;
     timer = setTimeout(async () => {
       timer = null;
-      // 読み取りや以前の組を閉じる所で失敗した時は、先に人を替える。
-      if (ledger.state.user !== (plus()?.uid ?? null)) await refresh();
-      if (ledger.state.user === (plus()?.uid ?? null)) await catchUp();
+      // 読み取りや以前の組を閉じる所で失敗した時は、先に人を替える。ログインを読めるまでは誰に替えるか分からず、読めた時に refresh が来る
+      const known = plus() !== undefined, isSame = () => !known || ledger.state.user === (plus()?.uid ?? null);
+      if (known && (unfinished || !isSame())) await refresh();
+      if (isSame()) await catchUp();
     }, RETRY_MS);
     timer.unref?.();
   }
@@ -652,6 +655,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
 
   /** ログイン・ログアウト・契約・サーバーへの接続・入っている組織と役割が変わった時と、お知らせを見せた時に呼ぶ。聞くことが無ければ、そのまま行き先を開く */
   const refresh = () => inTurn(async () => {
+    unfinished = true;
     const account = plus(), uid = account?.uid ?? null, known = account && account.plan !== 'unknown';
     if (ledger.state.unread) await ownAll(uid);
     const live = [];
@@ -686,6 +690,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       // ログインして使う分は、その人の物。聞いている間は、答えるまで PC の物
       else if (known && !ready()) claim(state, one.at, uid);
     });
+    unfinished = false;
     // 個人の保存先につながらなくても、チームの物は開く
     try { await follow(); } catch (error) { onError(error); retryLater(); }
     await moveTeams();
@@ -699,8 +704,8 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     // 時刻のない旧台帳は、以前から参加していたものとして停止中の変更を拾う。
     chatJoinedAt(workspaceId, origin = PC) {
       const { chatJoined: joined = {} } = ledger.state;
-      // 外で始めた会話は、最初の組と一緒に移るほか、［あとで］で行き先だけを開いた時にも移る
-      if (!workspaceId) return origin === OUTSIDE ? Math.max(joined[PC] ?? 0, joined[OUTSIDE] ?? 0) : joined[origin] ?? 0;
+      // 外で始めた会話の時刻が無い前の台帳では、最初の組と一緒に移ったものとする
+      if (!workspaceId) return joined[origin] ?? (origin === OUTSIDE ? joined[PC] : null) ?? 0;
       return places.targetOf(workspaceId) === PC ? 0 : ledger.state.teams[workspaceId]?.joinedAt ?? 0;
     },
     /** 移行の前のページの id が、今の保存先で何という id になったか（候補。無ければ空） */
@@ -763,6 +768,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         if (merge && ask === 'server') next.split = ask;
         add(next.answered, ask);
         claim(state, at, state.user);
+        // この PC の会話は残し、外で始めた会話だけが行き先に移る
         if (opens) {
           next.at = dest;
           (state.chatJoined ??= {})[OUTSIDE] = now();
@@ -790,10 +796,10 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
         }
       }
       await change((state) => {
-        const one = state.people[userOf(state)] ??= person();
-        Object.assign(one, { at: dest ?? newPc(state), asking: null, answered: one.answered.filter(item => item !== 'plus') });
+        const one = state.people[userOf(state)] ??= person(), next = dest ?? newPc(state);
+        if (from) moveChats(state, from, next, now());
+        Object.assign(one, { at: next, asking: null, answered: one.answered.filter(item => item !== 'plus') });
         claim(state, one.at, state.user);
-        if (from) moveChats(state, from, one.at, now());
       });
       if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
     }),

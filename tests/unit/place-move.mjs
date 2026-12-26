@@ -19,7 +19,10 @@ import { createLedger, OUTSIDE } from '../../core/place/ledger.mjs';
 import { createDataPlace } from '../../core/place/move.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { bundleHash, importedId, plusPages, rootIdsOf, storePages } from '../../core/place/pages.mjs';
+import { once } from 'node:events';
 import { Readable } from 'node:stream';
+import { Worker } from 'node:worker_threads';
+import { replaceFileSync } from '../../core/schema-migration.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
@@ -172,6 +175,16 @@ export default async function run(t) {
     return host;
   };
   try {
+    {
+      // ほかのプログラムが少しの間だけ開いていて、置き換えられない（Windows）
+      const file = path.join(space(), 'x.json');
+      fs.writeFileSync(file, '1');
+      const reader = new Worker(`const fs = require('node:fs'), { workerData, parentPort } = require('node:worker_threads');
+        const fd = fs.openSync(workerData, 'r'); parentPort.postMessage(''); setTimeout(() => fs.closeSync(fd), 50);`, { eval: true, workerData: file });
+      await once(reader, 'message');
+      replaceFileSync(file, '2');
+      t.ok('ほかのプログラムが少しの間だけ開いているファイルは、待って置き換える', fs.readFileSync(file, 'utf8') === '2');
+    }
     const switching = await filled();
     switching.state.fault = (_, call) => {
       if (call !== 'pc read') return;
@@ -179,9 +192,23 @@ export default async function run(t) {
       return 'before';
     };
     switching.state.account = { uid: 'b', plan: 'none' };
+    // 同じ人のままでも失敗した分はやり直し、ログインをまだ読めていない間は人を替えない
+    const same = await hostIn({ world: world(), account: { uid: 'a', plan: 'none' }, first: { user: 'a' } }), early = await filled();
+    await same.data.refresh();
+    same.state.account = A;
+    same.link();
+    early.state.account = undefined;
+    for (const [host, op] of [[same, 'refresh'], [early, 'catchUp']]) {
+      host.state.fault = (_, call) => { if (call !== 'pc read') return null; host.state.fault = null; return 'before'; };
+      await host.data[op]();
+    }
+    const failed = [same, early].every(host => host.state.errors.length === 1 && host.data.at === PC);
     await switching.data.refresh();
     t.ok('切り替え前の PC の読み取りが一度失敗した', switching.data.user === 'a' && switching.state.errors.length === 1);
     for (const end = Date.now() + 13000; switching.data.user !== 'b' && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => setTimeout(resolve, 500));
+    t.ok('同じ人の契約が変わった時の失敗も、後でやり直す', failed && same.data.at === 'plus:a', `${failed} ${same.data.at}`);
+    t.ok('ログインを読めないうちにやり直しても、ログアウトと扱わない', failed && early.data.user === 'a' && early.data.at === PC, `${early.data.user} ${early.data.at}`);
     t.ok('再ログインせずに新しい人の画面を開ける', switching.data.user === 'b' && switching.data.screenOwner === 'user:b');
     await checkWhole(t, { filled });
     await checkCrashes(t, { filled, hostIn, world, space });
@@ -491,6 +518,44 @@ async function checkPeople(t, { filled, hostIn, world, space }) {
     t.ok('復帰後も元からいた会話はログアウト中の操作に追いつく',
       applied(PC, '完了', T0 + 10)?.to === null && applied('plus:a', '調査', T0 + 10)?.to === '確認');
     t.ok('未移行のデータの行から追加できる', added.move.status === 'done' && !added.left.length && added.current.contents.bots === 2);
+  }
+  {
+    // Pleiad の外で始めた会話は、開いている保存先と一緒に移る
+    const all = world(), host = await filled({ world: all }), joined = () => host.data.chatJoinedAt(null, OUTSIDE);
+    await host.move(TO_PLUS);
+    await host.login(null);
+    await host.data.startHere();
+    const loose = host.data.at;
+    await put(host.place(loose), dataset('loose'));
+    host.state.server = { id: 's', name: 'home' };
+    host.link();
+    host.state.time = T0 + 20;
+    await host.move({ kind: 'move', from: 'current', to: 'server' });
+    const renames = at => renamedStatus([{ from: '調査', to: '確認', at }], '調査', T0 - 100, joined());
+    t.ok('後から作った組と一緒に移った時も、行き先に加わる前の改名は、外の会話に当てない', loose.startsWith('pc:') && host.data.at === 'server:s' && !renames(T0 + 10) && renames(T0 + 21)?.to === '確認', `${host.data.at} ${joined() - T0}`);
+  }
+  {
+    // 開いていない組の追加と、別の人の移行では、外の会話は動かない
+    const all = world(), host = await filled({ world: all }), joined = () => host.data.chatJoinedAt(null, OUTSIDE);
+    await put(all.store('plus:a'), [item('bot', 'there')]);
+    await host.data.refresh();
+    host.state.time = T0 + 10;
+    await host.data.decline();
+    host.state.time = T0 + 20;
+    const added = await host.move({ kind: 'add', from: PC, to: 'plus' });
+    const mine = joined();
+    await host.login('b');
+    await put(host.place('plus:b'), dataset('b'));
+    const other = await host.move({ kind: 'move', from: 'current', to: 'this-pc' });
+    t.ok('開いていない組を追加しても、別の人が移しても、外の会話の加わった時刻は変わらない', added.move.status === 'done' && other.move.status === 'done' && mine === T0 + 10 && joined() === mine, `${mine - T0} ${joined() - T0}`);
+  }
+  {
+    const dir = space();
+    createLedger(dir, { user: 'a' });
+    const file = path.join(dir, 'data-place.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, chatJoined: { [PC]: T0 } }));
+    const host = await hostIn({ world: world(), dir, account: A });
+    t.ok('外の会話の時刻が無い前の台帳では、最初の組が移った時刻を使う', host.data.chatJoinedAt(null, OUTSIDE) === T0 && host.data.chatJoinedAt(null, 'plus:a') === 0);
   }
   {
     const host = await hostIn({ world: world() });

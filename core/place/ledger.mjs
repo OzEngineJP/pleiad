@@ -99,10 +99,12 @@ export function showsOutside(state, uid) {
 /** 印の無い会話は最初の PC の組。移行を何度繰り返しても 1 回で引けるよう、移った元も一緒に更新する。 */
 export const chatPlace = (state, origin = PC) => state.chats?.[origin] ?? origin;
 
-export function moveChats(state, from, to, joinedAt = Date.now()) {
+/** from の会話を to へ移す。uid（ログアウト中は null）が from を開いていれば、外で始めた会話も一緒に移る。開いている保存先を替える前に呼ぶ */
+export function moveChats(state, from, to, joinedAt, uid = state.user) {
   if (from === to) return;
   const chats = state.chats ??= {};
   const joined = state.chatJoined ??= {};
+  if (openOf(state.people[uid ?? '']) === from && showsOutside(state, uid)) joined[OUTSIDE] = joinedAt;
   for (const [origin, at] of Object.entries(chats)) if (at === from) {
     chats[origin] = to;
     joined[origin] = joinedAt;

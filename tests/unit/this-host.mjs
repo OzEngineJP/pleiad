@@ -31,7 +31,7 @@ export default async function (t) {
   });
 
   /** 1 台の PC。key.person・key.id を変えて follow すると、ログイン・鍵の作り直しになる。follow: false は、まだ鍵を読んでいない起動の途中 */
-  async function openPc({ dir = path.join(root, String(++serial)), store = memoryStore(), team = null, who = null, person = null, id = null, ready, follow = true } = {}) {
+  async function openPc({ dir = path.join(root, String(++serial)), store = memoryStore(), team = null, who = null, person = null, id = null, ready, follow = true, retryMs } = {}) {
     await fs.mkdir(dir, { recursive: true });
     const personal = memoryPlaces(store), org = team && createMirror({ key: ORG, scope: team.scope, viewer: { uid: 'u' }, onError() {} });
     await personal.of(null).write(() => []);
@@ -43,7 +43,7 @@ export default async function (t) {
       workspaces: () => (org ? [null, ORG] : [null]),
     };
     const key = { person, id, error: null }, log = [];
-    const thisHost = await openThisHost({ dataDir: dir, places, person: () => key.person, stableId: 'stable', ready, log: line => log.push(line),
+    const thisHost = await openThisHost({ dataDir: dir, places, person: () => key.person, stableId: 'stable', ready, retryMs, log: line => log.push(line),
       keyId: async () => { if (key.error) throw key.error; return key.id; } });
     if (follow) await thisHost.follow();
     const marks = { hostId: thisHost.hostId, isThisHost: thisHost.isThisHost };
@@ -78,6 +78,17 @@ export default async function (t) {
     return pc;
   }
   const all = id => Array(5).fill(id).join();
+
+  {
+    const pc = await openPc({ id: 'key', follow: false, retryMs: 50 }), blocked = path.join(pc.dir, THIS_HOST_FILE);
+    await fs.mkdir(blocked);
+    await pc.thisHost.follow();
+    const failed = pc.log.some(line => line.startsWith('could not save'));
+    await fs.rmdir(blocked);
+    let saved = null;
+    for (const end = Date.now() + 5000; !saved && Date.now() < end; await new Promise(resolve => setTimeout(resolve, 20))) saved = await pc.saved().catch(() => null);
+    t.ok('覚えるファイルを書けなければ、後で書き直す', failed && saved?.people[saved.now].id === 'key', JSON.stringify({ saved, log: pc.log }));
+  }
   const OWN = 'true,true,true', NOT_OWN = 'false,false,false';
 
   try {
