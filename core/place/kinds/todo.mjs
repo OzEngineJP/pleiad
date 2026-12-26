@@ -5,7 +5,7 @@
 // 画面が新しいものだけを映せるように、手元にためた書き込みや裏で送っている書き込みで中身が変わった時も、必ず前より大きくする。
 import { isDeepStrictEqual } from 'node:util';
 import { BotStoreError, readOldBots } from '../../bots/store.mjs';
-import { followUpTable } from '../../brain/follow-ups.mjs';
+import { concernThread, followUpTable } from '../../brain/follow-ups.mjs';
 import { openData } from '../../data-schema.mjs';
 import { todoTable } from '../../db.mjs';
 import { fromStored } from '../../todos.mjs';
@@ -13,12 +13,17 @@ import { fromStored } from '../../todos.mjs';
 const KIND = 'todo';
 
 /** 項目 → 正本の中身。held（今の中身）にある知らない欄は残す */
-function toData(botId, item, held = {}) {
-  const { external: _external, ...kept } = held;
+function toData(botId, item, held, hostId) {
+  const followUp = item.external?.followUp;
+  // 初めて共有する時だけ、スレッドのあるホストを残す。ほかのホストからの編集で引き取らない。
+  const thread = concernThread(followUp);
+  const external = followUp?.type === 'concern' && thread && !followUp.threadHostId && !concernThread(held?.external?.followUp) && hostId
+    ? { ...item.external, followUp: { ...followUp, threadHostId: hostId } } : item.external;
+  const { external: _external, ...kept } = held ?? {};
   return {
     ...kept, botId, title: item.title ?? '', text: item.text ?? '', status: item.status, order: item.order, after: item.after ?? [], links: item.links ?? [],
     by: item.by ?? null, updatedBy: item.updatedBy ?? null, createdAt: item.createdAt ?? null, updatedAt: item.updatedAt ?? null,
-    ...(item.external ? { external: item.external } : {}),
+    ...(external ? { external } : {}),
   };
 }
 const fromData = (id, data) => ({
@@ -45,9 +50,9 @@ function changesBetween(before, after) {
 /**
  * bot 全体の ToDo の、このホストから見た読み書き。
  * @param {{ of: (workspaceId: string|null) => object, all: (kind: string) => object[], onChange: (listener: Function) => () => void }} places core/place/index.mjs
- * @param {{ onError?: (code: string) => void }} [o] 裏で送った書き込みが通らなかった時。中身は渡さない
+ * @param {{ hostId?: string, onError?: (code: string) => void }} [o] 裏で送った書き込みが通らなかった時。中身は渡さない
  */
-export function createBotTodos(places, { onError = () => {} } = {}) {
+export function createBotTodos(places, { hostId, onError = () => {} } = {}) {
   const sending = new Map();   // 項目の id → { botId, data（消すなら null）, token }。stage で裏へ回し、まだ終わっていないもの
   const listeners = new Set();
   const seen = new Map();      // botId → { rev, items }（最後に見た並び）
@@ -99,6 +104,7 @@ export function createBotTodos(places, { onError = () => {} } = {}) {
   return {
     /** この bot の ToDo が正本にあるか（bot が正本に居る） */
     has: botId => Boolean(botOf(botId)),
+    hostId,
     list,
     rev: botId => seen.get(botId)?.rev ?? 0,
     /** 全部の bot の項目 */
@@ -120,7 +126,7 @@ export function createBotTodos(places, { onError = () => {} } = {}) {
         const removed = next.removed.filter(id => mirror.get(KIND, id)).map(id => mirror.change(KIND, id, null));
         return [...removed, ...next.items.flatMap((item) => {
           const held = mirror.get(KIND, item.id)?.data;
-          const data = JSON.parse(JSON.stringify(toData(botId, item, held)));
+          const data = JSON.parse(JSON.stringify(toData(botId, item, held, hostId)));
           return isDeepStrictEqual(held, data) ? [] : [mirror.change(KIND, item.id, data)];
         })];
       });
@@ -135,7 +141,7 @@ export function createBotTodos(places, { onError = () => {} } = {}) {
       const token = Symbol('todo');
       const entries = [
         ...removed.map(id => [id, null]),
-        ...items.map(item => [item.id, JSON.parse(JSON.stringify(toData(botId, item, target.get(KIND, item.id)?.data)))]),
+        ...items.map(item => [item.id, JSON.parse(JSON.stringify(toData(botId, item, target.get(KIND, item.id)?.data, hostId)))]),
       ];
       for (const [id, data] of entries) sending.set(id, { botId, data, token });
       refresh();
@@ -153,10 +159,10 @@ export function createBotTodos(places, { onError = () => {} } = {}) {
 /**
  * このワークスペースの bot の ToDo を、前の形（pleiad.db の表）から作る。組み込みの bot の分は、このホストの表に残す。
  * @param {string} dataDir
- * @param {{ workspaceId?: string|null }} [o] null は個人
+ * @param {{ hostId?: string, workspaceId?: string|null }} [o] null は個人
  * @returns {Promise<import('../../../relay/items/contract.mjs').Write[]>}
  */
-export async function readOld(dataDir, { workspaceId = null } = {}) {
+export async function readOld(dataDir, { hostId, workspaceId = null } = {}) {
   const all = (await readOldBots(dataDir)).filter(bot => !bot.plain);
   if (all.some(bot => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
   const bots = all.filter(bot => (bot.workspaceId ?? null) === workspaceId);
@@ -166,6 +172,6 @@ export async function readOld(dataDir, { workspaceId = null } = {}) {
     // 気がかり・予約が ToDo の行になる前の版のデータは、ここで行にする（本体が最初に開く時と同じ 1 回だけの移し）
     followUpTable(handle.db, Date.now);
     const table = todoTable(handle.db);
-    return bots.flatMap(bot => table.list('bot', bot.id).map(fromStored).map(item => ({ kind: KIND, id: item.id, base: 0, data: toData(bot.id, item) })));
+    return bots.flatMap(bot => table.list('bot', bot.id).map(fromStored).map(item => ({ kind: KIND, id: item.id, base: 0, data: toData(bot.id, item, null, hostId) })));
   } finally { handle.release(); }
 }
