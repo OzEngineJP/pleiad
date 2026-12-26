@@ -176,10 +176,14 @@ export function createMemoryStore({ dataDir, places, now = Date.now, log = () =>
       if (!done) return [];
       const { id, data, record } = done;
       const { h } = data ?? record.entry;
+      // PC だけの物を忘れる時、元の内容を含む履歴を行き先に作らない。
+      const history = !data && mirror.get('memory', id)?.localOnly
+        ? mirror.list('memory_log').filter(row => row.localOnly && row.data.id === id).map(row => mirror.change('memory_log', row.id, null))
+        : [mirror.change('memory_log', key, { botId: layer, id, at, ...record, ...(h ? { h } : {}) })];
       return [
         mirror.change('memory', id, data),
         ...(!data && mirror.get('memory_use', id) ? [mirror.change('memory_use', id, null)] : []),
-        mirror.change('memory_log', key, { botId: layer, id, at, ...record, ...(h ? { h } : {}) }),
+        ...history,
       ];
     });
     return done && { entry: entryOf(done.id, done.data ?? done.record.entry) };

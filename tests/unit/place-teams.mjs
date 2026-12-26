@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { createRoutineService } from '../../core/routines/service.mjs';
+import { createMemoryStore } from '../../core/memory/store.mjs';
+import { registry } from '../../core/ops/index.mjs';
 import { createBelongingsScope } from '../../core/ops/workspace-scope.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { botHostId, canReadItem, canWriteItems, CLOSED, hostMarkOf, ItemError, viewerOf } from '../../relay/items/contract.mjs';
@@ -140,6 +143,7 @@ export default async function run(t) {
     await checkTwoHosts(t, { filled, org });
     await checkMember(t, { filled, org });
     await checkLeft(t, { filled, hostIn, org });
+    await checkRemove(t, { filled, hostIn, org });
     await checkPeople(t, { filled, hostIn, org });
     await checkUnknownOwner(t, { filled });
   } finally {
@@ -328,6 +332,53 @@ async function checkMember(t, { filled, org }) {
   t.ok('途中で切れた後に変わった物は、今の中身になる', cut.target === 'plus:a' && (await itemsIn(late.store)).find(({ id }) => id === 'x-room').data.name === '替えた名前', why(cut));
 }
 
+async function checkRemove(t, { filled, hostIn, org }) {
+  const both = org({ a: 'member' }), routineId = 'x-r2';
+  const items = dataset('x').map(one => one.id === routineId ? item('routine', routineId, {
+    ...one.data, prompt: '1', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false },
+  }) : one);
+  const host = await filled({ org: both, items });
+  await host.data.catchUp();
+  const timers = new Set();
+  const clock = { now: () => 1, setTimer(fn) { timers.add(fn); return fn; }, clearTimer(fn) { timers.delete(fn); } };
+  const service = createRoutineService({ dataDir: host.dir, places: host.places, hostId: 'x', bots: { get: async () => null }, clock });
+  const off = host.places.onChange((_workspace, marks) => service.placeChanged(marks));
+  try {
+    await service.start();
+    t.ok('残ったルーティンはこの PC で予約される', timers.size === 1 && (await service.get({ routineId }))?.runsHere);
+    const call = (op, args = {}) => registry.invoke({ by: 'human', via: 'ui', local: true }, op, { routineId, ...args },
+      { locale: 'ja', routines: service, audit: async () => {} });
+    const denied = reply => !reply.ok && reply.code === 'FORBIDDEN' && reply.error.includes('権限');
+    t.ok('投稿先を読めないルーティンの一時停止は権限不足を返す', denied(await call('routines.pause')) && (await service.get({ routineId }))?.paused === false);
+    t.ok('投稿先を読めないルーティンの変更も権限不足を返す', denied(await call('routines.update', { prompt: '2' })) && (await service.get({ routineId }))?.prompt === '1');
+    let writes = 0;
+    const plus = host.places.placeOf('plus:a'), write = plus.write;
+    plus.write = (...args) => { writes++; return write(...args); };
+    const removed = (await call('routines.delete')).ok;
+    t.ok('PC に残ったルーティンは Plus に送らず削除し、予約・一覧・残件から外す', removed && !writes && !timers.size
+      && !(await service.list()).some(one => one.id === routineId) && !(await host.team()).left.routine);
+  } finally { off(); service.stop(); }
+  await host.close();
+  const again = await hostIn({ org: both, dir: host.dir, id: 'x' });
+  await again.data.catchUp();
+  t.ok('再起動しても消したルーティンは戻らない', !again.seen('routine').includes(routineId) && !(await again.team()).left.routine);
+  both.roles.a = 'admin';
+  await again.data.refresh();
+  t.ok('管理者になっても消したルーティンは送らず、ほかの残りだけを移す', same(await held(both.store), hashes(moved(items.filter(one => one.id !== routineId)))));
+
+  const local = await filled({ org: org({ a: 'member' }), shared: false, items: [
+    item('bot', 'b', { pulse: { channelId: 'c' } }), item('channel', 'c', { people: people('z'), createdBy: 'z' }),
+    item('todo', 't', { botId: 'b' }),
+  ] });
+  await local.data.catchUp();
+  const kinds = ['bot', 'channel', 'todo'], mirror = local.places.of(W);
+  const deletes = view => kinds.flatMap(kind => view.list(kind).map(({ id }) => view.change(kind, id, null)));
+  const refused = await mirror.write(view => [...deletes(view), view.change('heading', 'h', SAMPLES.heading)]).catch(error => error.code);
+  t.ok('同時に送る変更が断られたら PC の削除も取り消す', refused === 'FORBIDDEN' && deletes(mirror).length === kinds.length);
+  const { revs } = await mirror.write(deletes);
+  t.ok('bot・チャンネル・ToDo の削除も同じ道で残件から外す', same(revs, [0, 0, 0]) && !deletes(mirror).length && same((await local.team()).left, {}));
+}
+
 async function checkLeft(t, { filled, hostIn, org }) {
   const both = org({ a: 'member', b: 'member' });
   const first = await filled({ org: both });
@@ -358,6 +409,17 @@ async function checkLeft(t, { filled, hostIn, org }) {
   const memory = ['memory', 'memory_log', 'memory_use'];
   t.ok('別のホストの記憶にはその印を使い、履歴も使用時刻も送らない', memory.every(kind => other.places.of(W).list(kind)[0]?.data.h === 'y')
     && !(await itemsIn(other.org.store)).some(one => memory.includes(one.kind)));
+  const memories = createMemoryStore({ dataDir: other.dir, places: other.places });
+  const plus = other.places.placeOf('plus:a'), write = plus.write;
+  let writes = 0;
+  plus.write = (...args) => { writes++; return write(...args); };
+  try {
+    const done = await memories.forget({ id: 'x-m', by: { kind: 'human' } }).catch(() => null);
+    t.ok('PC に残った記憶を忘れると内容も履歴も Plus に送らない', done && !memories.get('x-m') && !writes);
+  } finally { memories.close(); }
+  other.org.roles.a = 'admin';
+  await other.data.refresh();
+  t.ok('管理者になっても忘れた記憶・履歴・使用時刻を移さない', !(await itemsIn(other.org.store)).some(one => memory.includes(one.kind)) && other.target === 'plus:a');
   const privateHost = await filled({ org: org({ a: 'member' }), shared: false });
   await privateHost.data.catchUp();
   t.ok('共有していないホストは印による権限を持たない', (await itemsIn(privateHost.org.store)).every(one => !hostMarkOf(one)) && (await privateHost.team()).left.memory === 1);
