@@ -661,6 +661,7 @@ export function mountClientChannels(ports) {
     hostConnections, ownHostId, hostStateOf, desktop, workspace, desktopHosts, workspaceHostsSettled, defaultHost, blockedHost, defaultBackend, hostActivity, hostAgents,
   } = ports;
 
+  const homeDirs = new Map();   // ほかのホストの id → 最後に分かったホーム
   let chatsRepainted = false;
   // 画面に出ている会話の行を一覧に足す（一覧を閉じて一部だけ読んでいる間。web/session-list-sync.mjs の createListRowsEnsure）。足したら true
   // 手元のチャンネルから補う会話は、一覧の外でルーターがまだ宛先を知らないものも手元のホストに頼む。
@@ -704,8 +705,14 @@ export function mountClientChannels(ports) {
     // スレッドの頭のブラウザーの入口を出してよいか（そのホストが右の欄 browserUnify を返しているか。web/channels/thread.mjs の paintBrowser）
     browserAvailable: (hostId) => ports.browserAvailable?.(hostId) ?? false,
     localHost: () => ({ id: ownHostIdOrNull(), name: remoteHostDisplay(remoteBridge(window), runtime.hostName) }),
-    // そのホストのホーム（READY の homeDir）。null と自分のホストはこの画面の接続先
-    homeDirOf: (hostId) => (hostId && !isOwnHost(hostId) ? hostConnections?.hostConnection(hostId)?.ready?.homeDir : runtime.homeDir) ?? '',
+    // そのホストのホーム（READY の homeDir）。null と自分のホストはこの画面の接続先。
+    // ほかのホストは、切れて READY が無い間（つなぎ直している間も）は、前に分かった値を使う
+    homeDirOf: (hostId) => {
+      if (!hostId || isOwnHost(hostId)) return runtime.homeDir ?? '';
+      const home = hostConnections?.hostConnection(hostId)?.ready?.homeDir;
+      if (home) homeDirs.set(hostId, home);
+      return homeDirs.get(hostId) ?? '';
+    },
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,

@@ -196,6 +196,7 @@
       "addFolder": "Add a work folder for this team to post.",
       "otherHost": "Choose another shared host.",
       "chooseHost": "Choose a host",
+      "switchHost": "Choose another host to send.",
       "reattach": "The destination changed. Remove “{{name}}” and attach it again.",
       "noStartHost": "No hosts can start a thread here"
     },

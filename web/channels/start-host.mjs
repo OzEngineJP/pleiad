@@ -111,6 +111,11 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
       : canShare ? (scope.localNeedsFolder ? t('channels:feed.composer.addFolder') : t('channels:feed.composer.sharePC'))
         : reason?.noSharedHost ? undefined : t('channels:feed.composer.needSharedHost');
     notice = { title: blocked, text, ...(canShare && !alternative && { actionLabel: t('channels:feed.composer.openSharing') }) };
+  } else if (blocked) {
+    // 個人: 送れない理由を投稿欄にも出す。ほかに送れるホストがあれば、替えると送れることを添える。1 台も無いときは、選んでいるホストの状態を添える
+    const other = hosts.some(h => h.available !== false && h.id !== row?.id);
+    const own = row ? blockedBy(row) : null;
+    notice = { title: blocked, text: other ? t('channels:feed.composer.switchHost') : own !== blocked ? own ?? undefined : undefined };
   }
   if (removed) return { hosts, id: chosen, name: t('channels:feed.composer.chooseHost'), blocked, none, notice };
   return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked, none, notice };

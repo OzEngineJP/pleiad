@@ -168,6 +168,11 @@ export function createThread(host) {
     },
     placeState: () => placeState(),
     blocked: () => hostBlocked(host, S.hostId),
+    // 本文を読んだ後に止まったときは、理由を返信欄の上に出す（読めなかったときは本文に出ているので、重ねない）
+    hostNotice: () => {
+      const why = S.ready ? hostBlocked(host, S.hostId) : null;
+      return why ? { title: why } : undefined;
+    },
     // 入力欄の上の「あなた待ち」の、この入力欄の場所（サーバーの待ちの place.id と同じ形）
     waitPlace: () => (S.channelId && S.threadId ? `c/${S.channelId}/${S.threadId}` : null),
     bucket: () => S.channelId,

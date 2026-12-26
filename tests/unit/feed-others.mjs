@@ -366,6 +366,8 @@ function starting(t) {
   t.ok('個人でホストが 1 つなら選ばない', startHostOf(at(), channel, { at: HERE, chosen: null }) === null);
   const dead = startHostOf(at({ otherRows: () => ({ offline: () => true }), hostStateOf: () => 'offline' }), channel, { at: HERE, chosen: null });
   t.ok('ホストが 1 つでも止まっていれば、送れなくして理由を出す', Boolean(dead?.blocked) && dead.none === 'ここでスレッドを始められるホストがありません', JSON.stringify(dead));
+  t.ok('どのホストにも送れないときは、替える案内を出さず、そのホストの状態を添える',
+    dead?.notice?.title === 'ここでスレッドを始められるホストがありません' && dead.notice.text === 'Here がオフラインです', JSON.stringify(dead?.notice));
   t.ok('bot のメインのホストで始める', startHostOf(at(two), channel, { at: HERE, chosen: null, usual: MAC }).id === MAC);
   const stopped = startHostOf(at({ ...two, otherRows: () => off }), channel, { at: HERE, chosen: null, usual: MAC });
   t.ok('メインのホストが止まっていれば、つながっているホストを最初に選ぶ', stopped.id === HERE && !stopped.blocked
@@ -424,6 +426,10 @@ function starting(t) {
   const beside = first(ownless({ otherRows: () => down2, plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, sleeping] }),
     { usual: MAC });
   t.ok('一覧の止まっているクラウドへは自動で替えない', beside.id === MAC && Boolean(beside.blocked), JSON.stringify(beside));
+  // 個人: 送れない理由は、投稿欄の案内にも出す
+  t.ok('止まった PC を選んだままでも、ほかに送れるホストがあれば、替えると送れると出す',
+    onlyDown.notice?.title === 'Mac がオフラインです' && onlyDown.notice.text === '別のホストを選ぶと送れます' && !onlyDown.notice.actionLabel, JSON.stringify(onlyDown.notice));
+  t.ok('送れるホストを選んだら案内は出さない', !picked.notice && !second.notice, JSON.stringify([picked.notice, second.notice]));
   const base = (state) => at({ ...two, localHost: () => ({ name: 'Cloud' }), otherRows: () => down2,
     hostConnections: { hostConnection: (id) => (id === HERE ? { cloud: true, state } : null) } });
   const asleepBase = first(base('cloud-stopped'), { usual: MAC });
@@ -431,6 +437,38 @@ function starting(t) {
   t.ok('土台のクラウドがつながっていれば、そこへ替える', first(base('ready'), { usual: MAC }).id === HERE);
   t.ok('bot のメインが止まっているクラウドなら、そのクラウドで始める', (({ id, blocked }) => id === HERE && !blocked)(first(base('cloud-stopped'), { usual: HERE })));
   t.ok('組織の既定は、止まっていてもクラウド', startHostOf(org({ ...cloud, status: 'stopped' }, pc), channel, { at: HERE, chosen: null }).id === CLOUD);
+}
+
+/** スレッドの本文を読んだ後にそのホストが止まると、返信欄の上に理由を出す。戻ると消える */
+async function heldReply(t) {
+  const store = createStore(() => ({ connectionNotice: { kind: 'hidden' } }));
+  let down = false;
+  await withChannel(async ({ pane, composers }) => {
+    const reply = composers.at(-1).view;
+    const notice = () => document.querySelector('#chThread .conn-note[data-kind=host]:not([hidden])');
+    const submit = () => document.querySelector('#chThread .composer button[type=submit]');
+    reply.input.value = '金曜日でお願いします';
+    pane.workChanged();
+    await wait(30);
+    t.ok('つながっているホストのスレッドでは、返信欄の上に何も出さない', !notice());
+    down = true;
+    pane.workChanged();
+    await wait(30);
+    t.ok('開いた後に止まると、返信欄の上に理由が出て、書いた文は残り、送れない',
+      notice()?.textContent === 'MacBook Pro がオフラインです' && submit().disabled && reply.input.value === '金曜日でお願いします', notice()?.textContent);
+    down = false;
+    pane.workChanged();
+    await wait(30);
+    t.ok('戻ると理由が消えて、そのまま送れる', !notice() && !submit().disabled && reply.input.value === '金曜日でお願いします');
+  }, {
+    services: {
+      ownHostId: () => ownHostIdOrNull(), viewHostId: () => MAC, localHost: () => ({ id: ownHostIdOrNull(), name: 'Windows PC' }),
+      remoteHosts: () => ({ [MAC]: { name: 'MacBook Pro', online: true } }), plusHosts: () => [],
+      otherRows: () => ({ channel: () => [], offline: (id) => id === MAC && down }),
+    },
+    composerOptions: { connection: { store } },   // 案内の箱は、接続の状態の口がある欄だけが描く（web/client-wire/panels.mjs）
+    posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
+  });
 }
 
 export default async function (t) {
@@ -446,6 +484,7 @@ export default async function (t) {
     services: { ownHostId: ownHostIdOrNull, workspace: () => ({ id: 'org', localShared: true, localAccepts: false, hosts: [] }) },
     posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
   });
+  await heldReply(t);
   await paging(t);
   await screen(t);
 }
