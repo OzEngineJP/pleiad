@@ -37,7 +37,9 @@ export default async function (t) {
   };
   const sent = [];
   let outcomes = [];
+  const marks = [];
   const remote = createRemoteDelegation({ bridge, tasks: () => manager, agentT, locale: () => 'ja', log: () => {}, now: () => clock,
+    cards: { online: (hostId, flag) => marks.push(`${hostId}:${flag}`) },
     offlineMinutes: 10, offlineRepeatMinutes: 60, syncWaitMs: 60,
     deliverNotice: async (owner, build) => { sent.push({ owner, text: build('ja'), en: build('en') }); return outcomes.shift() ?? 'ok'; } });
   remote.start();
@@ -56,6 +58,9 @@ export default async function (t) {
   try {
     await adopt(1, 'parent', 'h1'); await adopt(2, 'parent', 'h1'); await adopt(3, 'other', 'h1'); await adopt(4, 'parent', 'h2');
     await adopt(5, 'parent', 'h1', { status: 'completed', result: 'done' });
+
+    for (const f of handlers.hosts) f(bridge.hosts);
+    t.ok('一覧が届いたら、中継のカードのオンラインの印を一覧の状態に合わせる（カードが一覧より先に開いた場合）', marks.join() === 'h1:true,h2:true', marks.join());
 
     // 短い切断では鳴らない
     setState('h2', 'offline'); clock += 3 * MIN; await check();
@@ -146,7 +151,6 @@ export default async function (t) {
       agent: () => agent,
       agentSync: async () => {},
       list: async () => [{ ...record, agent: old }],
-      store: { hosts: async () => [record] },
     });
     const port = new EventEmitter();
     port.resumable = port.connected = true;
