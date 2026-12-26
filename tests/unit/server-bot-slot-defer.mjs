@@ -15,8 +15,10 @@ export const title = 'bot の候補選び: 無効のエージェントは飛ば�
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-bot-slot-defer-'));
   let server, c;
+  const flag = path.join(scratch, 'fault-');
+  const preload = new URL('../lib/bot-routing-preload.mjs', import.meta.url).href;
   const boot = async () => {
-    server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on' } });
+    server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on', PLEIAD_BOT_FAULT: flag, NODE_OPTIONS: `--import=${preload}` } });
     c = await open({ port: server.port, token: server.token, autoAllow: true });
   };
   const shutDown = async () => { c?.close(); await server?.stop(); };
@@ -41,6 +43,41 @@ export default async function (t) {
       return { outcome: ev.outcome, model: row?.model ?? null, mode: row?.mode ?? null };
     };
     const future = () => Date.now() + 3 * 3600_000;
+
+    const attempt = async (fault, text, threadId) => {
+      if (fault) await fs.writeFile(flag + fault, '');
+      try {
+        const from = c.mark();
+        const channelId = bot.dmChannelId;
+        const root = await call('channels.post', { channelId, text, threadId });
+        const end = await c.waitFor(e => e.type === 'turnEnd', { from, ms: fault === 'missing' ? 1500 : 15_000 }).catch(() => null);
+        const row = end && (await c.cmd('listSessions')).find(r => r.id === end.sessionId);
+        // ターン終了の通知から失敗の投稿が確定するまでに間がある。
+        const read = () => call('channels.read', { channelId, threadId: threadId ?? root.id });
+        let { posts } = await read();
+        for (let i = 0; fault === 'expired' && end && !posts.some(p => p.state === 'failed') && i < 50; i++) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          ({ posts } = await read());
+        }
+        return { root, row, posts };
+      } finally {
+        if (fault) await fs.unlink(flag + fault);
+      }
+    };
+    await setRouting([A]);
+    const missing = await attempt('missing', 'control-info');
+    t.ok('候補が 1 つで未インストールなら開始しない', !missing.row && missing.posts.some(p => p.notice?.kind === 'noCandidate'));
+    const expired = await attempt('expired', 'fail-auth');
+    t.ok('候補が 1 つで使用量のログイン切れの印があっても、ターンの再ログイン案内が出る',
+      expired.row && expired.posts.some(p => p.notice?.kind === 'loginExpired'
+        && p.text.includes('接続先「ログイン中のアカウント」のログインが切れているため')
+        && p.text.includes('設定 › エージェント設定の接続先でログインし直してください')));
+    const single = await attempt('throw', 'echo:check');
+    t.ok('候補が 1 つで確認が投げてもターンが始まる', single.row?.model === 'smart');
+    await setRouting([A, B]);
+    const first = await attempt(null, 'echo:first');
+    const next = await attempt('throw', 'echo:check', first.root.id);
+    t.ok('確認が投げても続きの会話とモデルを変えない', first.row?.model === 'smart' && next.row?.id === first.row.id && next.row.model === 'smart', next.row?.model);
 
     // A だけを候補にして上限で断らせる（次の候補が無いので、そのターンは失敗で終わる）
     await setRouting([A]);
