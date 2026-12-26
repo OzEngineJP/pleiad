@@ -134,7 +134,7 @@ const oursOf = (sent) => { const ours = new Set(sent.map(stampOf)); return item 
 /**
  * 書ける物だけを、組ごとに書く。断られた組は飛ばして left で返す。行き先で消された物は、足し直さない
  * @param {{ kind: string, id: string, hash: string }[]} sent 前の回に書いた物
- * @param {(items: object[], there: Map<string, object>) => object[][]} groupsOf 送る物を、1 回で書く組に分ける。書けない物は入れない
+ * @param {(items: object[], there: Map<string, object>) => Iterable<object[]>} groupsOf 送る物を、1 回で書く組に分ける。書けない物は入れない
  * @param {(wrote: { kind: string, id: string, hash: string }[]) => void} before
  */
 export async function offerItems(source, dest, { sent, groupsOf, before }) {
@@ -148,6 +148,8 @@ export async function offerItems(source, dest, { sent, groupsOf, before }) {
     try {
       const { revs } = await write(dest, group);
       if (!revs) throw new ItemError('CONFLICT');
+      // 次の組の権限は、ここまでに書けた物で判定する。
+      for (const item of group) there.items.set(keyOf(item), item);
       wrote.push(...stamps.map((item, n) => ({ ...item, rev: revs[n] })));
     } catch (error) { if (error?.code !== 'FORBIDDEN') throw error; }
   }

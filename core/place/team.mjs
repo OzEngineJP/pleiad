@@ -5,10 +5,10 @@
 // 元はこの PC だけの物で、行き先には何台もが足す。行き先に書いた物は、途中で止まっても外さない（ほかの人がもう使っているかもしれない）。
 // 代わりに書いた物を覚えておき、やり直す時に、書いたままの物だけを今の中身に合わせる。
 //
-// 全部を書けるのは isTeamHost が真のホストだけ。ほかは持ち主本人として書ける物だけを足し、残りは PC に置いたまま、件数を status で見せる。
+// 全部を書けるのは管理者の共有ホストだけ。ほかは持ち主本人か、自分の印で書ける物を足し、残りは PC に置いたまま、件数を status で見せる。
 // その後 isTeamHost が真になれば、残りを足す。
 import { randomUUID } from 'node:crypto';
-import { canWriteItems, childOfBot, isTeamHost, ItemError } from '../../relay/items/contract.mjs';
+import { canWriteItems, childOfBot, hostMarkOf, isTeamHost, ItemError, viewerOf } from '../../relay/items/contract.mjs';
 import { OWNER } from '../rows/place.mjs';
 import { checkItems, copyItems, keyOf, offerItems, putClosed, readAll, readClosed } from './copy.mjs';
 import { NONE, PC, scopeOf, viewer } from './index.mjs';
@@ -18,23 +18,42 @@ import { team as newTeam } from './ledger.mjs';
  * ホストの持ち主の uid が分からない時に作り変えた物へ、今の持ち主を入れる。自分の行は、自分が足した物にする（本人として書く時の形）
  * @param {{ items: Map<string, object> }} all
  */
-function ownedBy(all, uid) {
+function ownedBy(all, uid, hostId) {
   const known = person => person.uid === uid;
   const people = list => (list.some(known) ? list.filter(person => person.uid !== OWNER) : list.map(person => (person.uid === OWNER ? { ...person, uid } : person)))
     .map(person => (known(person) ? { ...person, addedBy: person.addedBy ?? uid } : person));
-  return { items: new Map([...all.items].map(([key, item]) => [key, item.kind !== 'channel' ? item : { ...item, data: {
-    ...item.data, people: people(item.data.people), ...(item.data.createdBy === OWNER && { createdBy: uid }),
-  } }])) };
+  return { items: new Map([...all.items].map(([key, item]) => {
+    const { kind, id, data } = item;
+    if (kind === 'channel') return [key, { ...item, data: {
+      ...data, people: people(data.people), ...(data.createdBy === OWNER && { createdBy: uid }),
+    } }];
+    if (!['memory', 'memory_log', 'memory_use', 'todo'].includes(kind) || hostMarkOf(item)) return [key, item];
+    const memory = kind === 'memory_log' ? data.id : id;
+    const parent = kind === 'todo' ? null : all.items.get(keyOf({ kind: 'memory', id: memory }));
+    return [key, { ...item, data: { ...data, h: parent?.data.h ?? hostId } }];
+  })) };
 }
 
 /** 持ち主本人として書ける物を、1 回で送る組に分ける。bot は DM・記憶などと一緒に、ほかは 1 件ずつ */
-const groupsFor = person => (items, there) => {
-  const may = writes => canWriteItems(person, writes, (kind, id) => there.get(keyOf({ kind, id }))?.data, () => true);
-  const groups = Map.groupBy(items, ({ kind, id, data }) => (childOfBot(kind) || (kind === 'channel' && data.kind === 'dm') ? keyOf({ kind: 'bot', id: data.botId }) : keyOf({ kind, id })));
-  return [...groups].map(([key, group]) => {
-    const bot = group.filter(item => keyOf(item) === key && may([item]));
-    return [...bot, ...group.filter(item => keyOf(item) !== key && may([...bot, item]))];
-  }).filter(group => group.length);
+const groupsFor = person => function* groups(items, there) {
+  const at = (kind, id) => there.get(keyOf({ kind, id }));
+  const markOf = (kind, id) => hostMarkOf({ kind, data: at(kind, id)?.data });
+  const may = writes => canWriteItems(person, writes, (kind, id) => at(kind, id)?.data, () => true, markOf);
+  const groups = Map.groupBy(items.filter(item => item.kind !== 'routine'), ({ kind, id, data }) => (childOfBot(kind) || (kind === 'channel' && data.kind === 'dm') ? keyOf({ kind: 'bot', id: data.botId }) : keyOf({ kind, id })));
+  // チャンネルを先に送り、記憶はその履歴・使用時刻と一緒に送る。
+  for (const [key, group] of groups) {
+    const root = group.filter(item => keyOf(item) === key && may([item]));
+    const children = group.filter(item => keyOf(item) !== key);
+    const memories = children.filter(item => item.kind === 'memory' && may([...root, item]));
+    const byId = new Map(memories.map(item => [item.id, item]));
+    const rest = children.filter(item => {
+      if (item.kind === 'memory') return false;
+      const parent = item.kind === 'memory_log' ? byId.get(item.data.id) : item.kind === 'memory_use' ? byId.get(item.id) : null;
+      return may(parent ? [parent, item] : [...root, item]);
+    });
+    if (root.length || memories.length || rest.length) yield [...root, ...memories, ...rest];
+  }
+  for (const item of items) if (item.kind === 'routine' && may([item])) yield [item];
 };
 
 /**
@@ -53,6 +72,8 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     if (!place) throw new ItemError('OFFLINE');
     return { place, scope: scopeOf(workspaceId), viewer };
   }
+  // 移行済みの PC の中身はもう変わらない。読み直すのは起動時だけ。
+  const loaded = new Set();
   const recordOf = workspaceId => ledger.state.teams[workspaceId];
   const save = (workspaceId, part) => ledger.update((state) => { Object.assign(state.teams[workspaceId], part); });
   async function show(workspaceId, hold) {
@@ -64,7 +85,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     const sent = recordOf(workspaceId).wrote, before = wrote => save(workspaceId, { wrote });
     const { wrote, channels, left = [] } = isTeamHost(team)
       ? await copyItems(source, to, { sent, before })
-      : await offerItems(source, to, { sent, before, groupsOf: groupsFor({ uid: ledger.state.user, role: team.role, host: false, hostId }) });
+      : await offerItems(source, to, { sent, before, groupsOf: groupsFor(viewerOf({ uid: ledger.state.user, role: team.role, shared: team.shared, hostId })) });
     await checkItems(to, wrote);
     return { channels, left };
   }
@@ -74,7 +95,7 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     await readAll(to);   // つながらない・入れないなら、元に触らずに終わる
     const mark = { at: now(), by: hostId, to: null, token: randomUUID() };
     const rev = await putClosed(pc, 0, mark);
-    const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid), to, team);
+    const { channels, left } = await add(workspaceId, ownedBy(await readAll(pc), uid, hostId), to, team);
     save(workspaceId, { channels, left });
     if (await putClosed(pc, rev, { ...mark, to: `plus:${uid}` }) === null) throw new ItemError('CONFLICT', 'closed');
   }
@@ -90,10 +111,28 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
   async function addLeft(workspaceId, team) {
     const uid = ledger.state.user, to = side(`plus:${uid}`, workspaceId);
     const wanted = new Set(recordOf(workspaceId).left.map(keyOf));
-    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid), there = await readAll(to);
+    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId), there = await readAll(to);
     const alive = ({ kind, data }) => !childOfBot(kind) || [there.items, wanted].some(held => held.has(keyOf({ kind: 'bot', id: data.botId })));
+    // 初回の移行直後に落ちた時も、今回の対象外の物を取り消さない。
+    const record = recordOf(workspaceId);
+    save(workspaceId, { wrote: record.wrote.filter(item => wanted.has(keyOf(item))) });
     const { channels } = await add(workspaceId, { items: new Map([...items].filter(([key, item]) => wanted.has(key) && alive(item))) }, to, team);
-    save(workspaceId, { channels, left: [] });
+    save(workspaceId, { channels: { ...record.channels, ...channels }, wrote: [] });
+    // 既に Plus を開いていても、残りを読み直してから PC の補いを外す。
+    await places.switchTo(workspaceId, `plus:${uid}`);
+    places.setLeft(workspaceId, `plus:${uid}`, []);
+    save(workspaceId, { left: [] });
+  }
+
+  async function showLeft(workspaceId, uid) {
+    const { left } = recordOf(workspaceId);
+    if (!left.length || loaded.has(workspaceId)) return;
+    const { items } = ownedBy(await readAll(side(PC, workspaceId)), uid, hostId);
+    places.setLeft(workspaceId, `plus:${uid}`, left.map(item => items.get(keyOf(item))).filter(Boolean), (taken) => {
+      const keys = new Set(taken.map(keyOf));
+      save(workspaceId, { left: recordOf(workspaceId).left.filter(item => !keys.has(keyOf(item))) });
+    });
+    loaded.add(workspaceId);
   }
 
   async function settle(workspaceId) {
@@ -101,7 +140,10 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
     if (uid === null || (list && !team)) return show(workspaceId, NONE);
     const owner = recordOf(workspaceId)?.owner;
     // 起動した直後・つながらない間は、同じ人が前に開いていた物のまま
-    if (!list) return at === `plus:${uid}` || (at === PC && (owner === uid || owner === null)) ? undefined : show(workspaceId, NONE);
+    if (!list) {
+      if (at === `plus:${uid}`) return owner === uid ? showLeft(workspaceId, uid) : undefined;
+      return at === PC && (owner === uid || owner === null) ? undefined : show(workspaceId, NONE);
+    }
     if (!owner) {
       ledger.update((state) => { state.teams[workspaceId] = newTeam(uid); });
     } else if (owner !== uid) {
@@ -117,7 +159,9 @@ export function createTeamPlaces({ places, ledger, hostId, teams, noticed, onMov
           throw error;
         }
       }
-    } else if (recordOf(workspaceId).left.length && isTeamHost(team)) await addLeft(workspaceId, team);
+    }
+    await showLeft(workspaceId, uid);
+    if (recordOf(workspaceId).left.length && isTeamHost(team)) await addLeft(workspaceId, team);
     await show(workspaceId, `plus:${uid}`);
     const { channels } = recordOf(workspaceId);
     if (Object.keys(channels).length) await onMoved({ channels, pages: {} });
