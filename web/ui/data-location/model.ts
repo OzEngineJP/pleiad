@@ -40,6 +40,8 @@ export interface Account {
   login: 'unknown' | 'none' | 'in' | 'expired' | 'stopped';
   /** ブラウザーでのログインを待っている。契約の有無が分かってから false にする */
   loggingIn: boolean;
+  /** 直前の［ログイン］が失敗した理由（画面に出す文）。次に押すまで残る */
+  loginError?: string;
   /** 個人の契約。'grace' は終わってから 30 日以内、'ended' はその後 */
   plan: 'none' | 'active' | 'grace' | 'ended';
   paymentFailed: boolean;

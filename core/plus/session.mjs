@@ -90,6 +90,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   let error = null;             // { code: 'relogin' | 'locked' | 'undecryptable' | 'save_failed' } | null
   let host = null;              // B4 が埋める（この PC の登録の結果）
   let loginPhase = 'idle';      // 'idle' | 'waiting' | 'finishing' | 'failed'
+  let loginAbandoned = false;   // failed のうち、人が自分でやめたもの
   let flow = null;              // 進行中のログイン { server, state, verifier, redirectUri, timer }
   let refreshing = null;        // single-flight
   let cachedCfg = null;         // 最後に読めた /v1/auth/config
@@ -128,7 +129,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       loginKnown: known(),
       needsUpdate: d.needsUpdate,
       signedIn: signedIn(),
-      login: { phase: loginPhase },
+      login: { phase: loginPhase, ...(loginPhase === 'failed' && loginAbandoned && { abandoned: true }) },
       account,
       accountReadAt: accountReadAt || null,
       uid: stored?.uid ?? null,
@@ -297,6 +298,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   function failLogin(message, cause) {
     if (!flow) return;
+    // 戻って来なかった（ブラウザーを閉じた）・ログインの画面で取り消した。失敗の理由を出さない画面が見分ける
+    loginAbandoned = message === 'timeout' || message === 'authorization denied';
     // 外部から届いたエラー文や URL のパラメーターは記録しない。
     const code = ['SECRET_LOCKED', 'SECRET_FILE_BROKEN', 'SECRET_UNDECRYPTABLE', 'EACCES', 'EPERM', 'ENOSPC', 'EIO', 'EROFS'].includes(cause?.code)
       ? cause.code : error?.code === 'save_failed' ? 'save_failed' : 'login_failed';
@@ -376,7 +379,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     const errParam = url.searchParams.get('error');
     if (errParam) {
       page(res, 400, oauthErrorHtml(t('plus.signInFailed')));
-      return failLogin('authorization failed');
+      return failLogin(errParam === 'access_denied' ? 'authorization denied' : 'authorization failed');
     }
     const code = url.searchParams.get('code');
     if (!code) {

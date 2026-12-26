@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installPlusPlace } from '../lib/plus-place.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -19,6 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-wu-plus-'));
 const captureFile = path.join(dataDir, 'external.log');
 const plus = await startFakePlus();
+const place = installPlusPlace(plus, dataDir);
 let server, browser, failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
 const PLUS_ACCOUNT = { uid: 'user-1', email: 'user@example.com', provider: 'google.com', status: 'plus', plan: { name: 'Pleiad Plus' },
@@ -118,8 +120,9 @@ try {
   plus.state.accounts['user-1'] = { ...PLUS_ACCOUNT, usage: { ...PLUS_ACCOUNT.usage, credits: 500 } };
   await openPage('plus');
   await page.locator('#plusPanel button:has-text("ログアウト")').click();
-  await page.waitForSelector('#plusPanel :text("ログインしていません")');
-  await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+  // 保存先が Plus のログアウトは、設定の中に残らずログインの入口へ戻る。入口から同じアカウントに入り直す
+  await page.waitForSelector('.plus-entrance-panel :text("Pleiad Plus にログイン")');
+  await page.locator('.plus-entrance-panel').getByRole('button', { name: 'ログイン', exact: true }).click();
   {
     let seen = fs.readFileSync(captureFile, 'utf8').trim().split('\n').filter(Boolean);
     const before = seen.length;
@@ -186,6 +189,7 @@ try {
   await browser?.close();
   await server?.stop?.();
   await plus.close?.();
+  place.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
 }
 console.log(failures ? `\n  失敗 ${failures} 件` : '\n  全て通過');

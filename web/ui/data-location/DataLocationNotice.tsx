@@ -38,6 +38,7 @@ function Entrance({ state, location }: { state: DataLocationState; location: Dat
       <h1>Pleiad</h1>
       <p role="status">{pc ? t('plusEntrance.onPc', { pc }) : stopped ? t('plusEntrance.stopped') : ended ? t('dataLocation.choose.planEnded') : t('plusEntrance.login')}</p>
       {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
+      {!pc && !ended && state.account.loginError && <p className="plus-entrance-sub" role="alert">{state.account.loginError}</p>}
       <div className="plus-entrance-actions">
         {pc ? <Button className="btn btn-primary" onClick={state.openPc}>{t('plusEntrance.openPc', { pc })}</Button> : stopped ? <>
           <Button className="btn btn-primary" onClick={() => actions.openLink('support')}>{t('dataLocation.action.support')}</Button>
