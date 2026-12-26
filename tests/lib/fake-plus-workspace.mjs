@@ -384,8 +384,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     }
   }
 
-  plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
-    ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
+  // 契約が終わって読むだけの期間の個人（deleteAt は読める期限）は、頼まれた時だけ返す
+  plus.route('GET', '/v1/tenants', (req, res, url) => bearer(req)
+    ? send(res, 200, { tenants: [...workspaces.values()].filter(item => item.kind !== 'personal' || !item.deleteAt
+      || url.searchParams.get('personalRead') === '1').map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
       role: item.role, own: item.own === true, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
   // PC 版が読むワークスペース別の一覧。GET /v1/hosts と同じ登録から、ここにつないだ PC だけを返す。
@@ -777,6 +779,6 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       ...(preferredTenant && { preferredTenant }) });
   });
 
-  return { state, open, withStore, addWorkspace, removeWorkspace,
+  return { state, primary, open, withStore, addWorkspace, removeWorkspace,
     close() { collab.close(); for (const dir of [dataDir, ...extraDirs]) fs.rmSync(dir, { recursive: true, force: true }); } };
 }

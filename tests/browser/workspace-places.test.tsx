@@ -107,9 +107,9 @@ test('a direct link waits for the location and never probes Plus for a local pag
   expect(request.mock.calls.map(([op, input]) => [op, input.place])).toEqual([['getPage', 'pc']]);
 });
 
-const doomed = async (props: Partial<Parameters<typeof PageTree>[0]>) => {
-  const requestWorkspace = vi.fn(async () => ({ key: 'k', current: 'org-1', items: [
-    { id: 'personal', name: 'taro', kind: 'personal', group: 'personal' },
+const doomed = async (props: Partial<Parameters<typeof PageTree>[0]>, current = 'org-1') => {
+  const requestWorkspace = vi.fn(async () => ({ key: 'k', current, items: [
+    { id: 'personal', name: 'taro', kind: 'personal', group: 'personal', ...(current === 'personal' && { deleteAt: '2026-12-31T00:00:00.000Z' }) },
     { id: 'org-1', name: 'Seamth', kind: 'organization', group: 'organization', deleteAt: '2026-12-31T00:00:00.000Z' }] }));
   const workspaces = createWorkspaceSwitcher({ requestWorkspace, places: true });
   await workspaces.refresh();
@@ -119,11 +119,19 @@ const doomed = async (props: Partial<Parameters<typeof PageTree>[0]>) => {
     throw new Error(`unexpected ${operation}`);
   });
   const client = { request, places: true, workspaces } as unknown as WorkspaceClient;
-  const store = createPagesStore(client);
+  const store = createPagesStore(client, async () => ({ current: { kind: 'plus', link: 'ok' } }));
   render(<PageTree store={store} path={[]} open={() => {}} {...props} />);
   await act(async () => { await store.loadTree(); });
   return store;
 };
+
+test('the own workspace after the contract ended shows no entrance for writing and says nothing about a deletion', async () => {
+  await doomed({ onDelete: vi.fn(), onShare: vi.fn() }, 'personal');
+  expect(screen.getByText('チームのページ')).toBeTruthy();
+  expect(screen.getByText('workspacePages.move.readOnlyUntil')).toBeTruthy();
+  expect(screen.queryByText('workspacePages.pages.scheduledNote')).toBeNull();
+  for (const name of ['pageMore', 'create', 'addChild']) expect(screen.queryByRole('button', { name: 'workspacePages.pages.' + name })).toBeNull();
+});
 
 test('a workspace scheduled for deletion shows no delete, share, add or ⋯ (writes are refused there)', async () => {
   await doomed({ onDelete: vi.fn(), onShare: vi.fn() });

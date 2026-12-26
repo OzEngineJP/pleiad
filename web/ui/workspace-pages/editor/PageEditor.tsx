@@ -1095,7 +1095,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = readOnlyUntil ? t('workspacePages.move.readOnlyUntil', { date: readOnlyUntil })
+  const status = readOnlyUntil !== undefined ? readOnlyUntil
     : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;

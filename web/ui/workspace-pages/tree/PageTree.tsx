@@ -12,19 +12,23 @@ import { copyPageLink } from '../page-link';
 import { purgeConfirmation, purgeFailureText, type Notice } from '../delete-page';
 import { retryable, type PagesStore } from '../pages-store';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
-import type { WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspaces';
+import { readableUntil, type WorkspaceSwitcher, type WorkspaceSwitcherState } from '../workspaces';
+import { isPersonalKind } from '../../../workspace-key.mjs';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 
 /**
  * 削除予定の組織は読めるが書けない。開いたままの画面でその理由が分かるよう、一覧の上に日付つきで一行出す
  * （「この組織は 2026年12月29日 に削除される予定のため、読み取り専用です」。日付が読めないときは日付なしの文）。
+ * 契約が終わった後の個人は消えないので、読める期限だけを出す。
  * ワークスペースを選ぶのは左のアイコンの列のボタン（frame/WorkspaceRail.tsx）
  */
 function ScheduledNote({ switcher }: { switcher: WorkspaceSwitcher }) {
   const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
-  const deleteAt = state.items.find(item => item.id === state.current)?.deleteAt;
+  const current = state.items.find(item => item.id === state.current);
+  const deleteAt = current?.deleteAt;
   if (!deleteAt) return null;
+  if (isPersonalKind(current.kind)) return <p className="wp-ws-note">{readableUntil(deleteAt)}</p>;
   const date = fmt.dateTime(deleteAt, { year: 'numeric', month: 'long', day: 'numeric' });
   return <p className="wp-ws-note">{date ? t('workspacePages.pages.scheduledNote', { date }) : t('workspacePages.pages.readOnly')}</p>;
 }

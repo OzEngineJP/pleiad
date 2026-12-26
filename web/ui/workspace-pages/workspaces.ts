@@ -1,3 +1,4 @@
+import { fmt, t } from '../../i18n.mjs';
 import { announceWorkspaceSwitch } from '../../workspace-switch.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { isPersonalKind } from '../../workspace-key.mjs';
@@ -14,9 +15,15 @@ export type WorkspaceItem = {
   group: WorkspaceGroup;
   /** false for a workspace the person can only work inside (a guest): no page or database is created, deleted or moved there. */
   writable: boolean;
-  /** When the organization is deleted (ISO). Present only for one scheduled for deletion, which stays readable and refuses every write. */
+  /**
+   * Present only where every write is refused (ISO): when an organization scheduled for deletion is deleted, or until when the
+   * person's own workspace can be read after the contract ended (nothing is deleted then; see readableUntil).
+   */
   deleteAt?: string;
 };
+/** What the person's own workspace says after the contract ended, instead of the words for a deletion. */
+export const readableUntil = (deleteAt: string): string =>
+  t('workspacePages.move.readOnlyUntil', { date: fmt.dateTime(deleteAt, { month: 'long', day: 'numeric' }) });
 export type WorkspaceSwitcherState = {
   /** loading: not answered yet. unavailable: there is nothing to choose from (the local store) or the host could not be asked. */
   status: 'loading' | 'ready' | 'unavailable';

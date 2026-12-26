@@ -157,7 +157,8 @@ export const pagesCapabilities = Object.freeze({
 });
 
 /**
- * 削除予定の組織（Plus が /session の tenants に deleteAt を付ける）。Plus は書き込みを全部断るので、画面は書く入口を出さない。
+ * 削除予定の組織（Plus が /session の tenants に deleteAt を付ける）と、契約が終わって読むだけの期間の個人（deleteAt は読める期限で、
+ * 物は消えない）。Plus は書き込みを全部断るので、画面は書く入口を出さない。
  * deleteAt を知らない古い Plus は付けないので、その間は今までどおり（入口は出て、書くと READ_ONLY ではなく conflict で断られる）
  */
 export const scheduledForDeletion = tenant => typeof tenant?.deleteAt === 'string' && tenant.deleteAt !== '';
@@ -172,7 +173,7 @@ const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenantKind
 export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
 export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenantKind(tenant),
   role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' && !scheduledForDeletion(tenant),
-  // 削除予定の組織だけ、その日時（ISO 8601）を付ける。切り替えの一覧が「削除予定」と出す
+  // 削除予定の組織は消える日時、読むだけの期間の個人は読める期限（どちらも ISO 8601）。切り替えの一覧が「削除予定」「〜まで」と出す
   ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });
 /** 切り替えの一覧（POST /workspace-data/workspaces の答え） */
 export const workspaceList = ({ uid, email, displayName, tenants, current }) => ({

@@ -1,4 +1,4 @@
-import { fmt, t } from '../../i18n.mjs';
+import { t } from '../../i18n.mjs';
 import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
@@ -22,6 +22,7 @@ import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
 import type { WorkspaceClient } from './workspace-client';
+import { readableUntil } from './workspaces';
 import { isPersonalKind } from '../../workspace-key.mjs';
 import './pages.css';
 
@@ -79,8 +80,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const expiredPersonal = Boolean(!onPc && isPersonalKind(currentWorkspace?.kind) && currentWorkspace?.deleteAt);
   const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
-  const readOnlyUntil = expiredPersonal && !withoutContract
-    ? fmt.dateTime(currentWorkspace?.deleteAt ?? '', { month: 'long', day: 'numeric' }) : undefined;
+  const readOnlyUntil = expiredPersonal && !withoutContract ? readableUntil(currentWorkspace?.deleteAt ?? '') : undefined;
   // The tree already knows which pages are databases. Their views need no body, only the completed creation.
   if (row && !doc && !error) return null;
   if (!page || (creating && page.kind === 'database' && Database)) return error

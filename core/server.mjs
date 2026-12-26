@@ -164,7 +164,8 @@ import { redactForPeer } from './redact.mjs';
 import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
-import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
+import { createPlusWorkspacePages, listWorkspaceTenants } from './plus/workspace-pages.mjs';
+import { scheduledForDeletion } from './plus/workspace-operations.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
@@ -183,7 +184,7 @@ import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
-import { isPersonalKind, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
+import { isPersonalKind, ownPersonalTenant, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -1219,12 +1220,12 @@ const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
 const cloudCache = new Map();
 const workspaceCatalogs = new Map();
-let cloudTenant = null; // { uid, id }: ログインした人ごとの、自分の個人のワークスペース
+let ownTenant = null; // { uid, row }: ログインした人ごとの、自分の個人のワークスペース
 
 function clearCloudCache() {
   cloudCache.clear();
   workspaceCatalogs.clear();
-  cloudTenant = null;
+  ownTenant = null;
 }
 
 async function checkDesktopWorkspace({ uid, tenantId }) {
@@ -1243,14 +1244,19 @@ async function desktopCatalog(tenantId, fresh = false) {
   return result.hosts;
 }
 
-/** 自分の個人のワークスペース（Plus の own）。取れなければ null（隠す。名簿の外とは別）。覚えるのはログインした人ごと */
-async function cloudPersonalTenant() {
+/** 自分の個人のワークスペース（Plus の own）。取れなければ null。覚えるのはログインした人ごと。読むだけの期間の物は、契約を戻すと変わるので覚えない */
+async function ownPlusTenant() {
   const uid = plusSession.snapshot().uid;
-  if (cloudTenant && cloudTenant.uid === uid) return cloudTenant.id;
-  const res = await plusSession.client.request('GET', '/v1/tenants');
-  const id = personalTenantId(res);
-  if (id && uid) cloudTenant = { uid, id };
-  return id;
+  if (ownTenant && ownTenant.uid === uid) return ownTenant.row;
+  const row = ownPersonalTenant(await listWorkspaceTenants(plusSession.client));
+  if (row && uid && !scheduledForDeletion(row)) ownTenant = { uid, row };
+  return row;
+}
+
+/** クラウドを見る・起こす時の、自分の個人のワークスペースの id。読むだけの期間は無いのと同じ（起こす入口を出さない） */
+async function cloudPersonalTenant() {
+  const row = await ownPlusTenant();
+  return row && !scheduledForDeletion(row) ? personalTenantId([row]) : null;
 }
 
 /**
@@ -1603,7 +1609,7 @@ placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
     const roots = await botHost?.opsDeps().channels.localRoots(channels, owns) ?? new Map();
     return { roots, sessions: chats.length + [...roots.values()].reduce((n, count) => n + count, 0) };
   },
-  serverPages: () => remote.ownPages(), usesServer: url => remote.usesServer(url), personalTenant: cloudPersonalTenant,
+  serverPages: () => remote.ownPages(), usesServer: url => remote.usesServer(url), personalTenant: async () => personalTenantId([await ownPlusTenant()].filter(Boolean)),
   cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
   confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
   pinVoices: value => { voiceHost.pinVoicesIn(value); },
@@ -16177,6 +16183,8 @@ wss.on("connection", (ws, req) => {
             });
           }
           const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant();
+          // 個人のワークスペースが無い人・読むだけの期間の人には、ほかのホストが無いだけ（読めなかったのではない）
+          if (!workspaceId && !wanted) return reply(true, { workspaceId, hosts: [], localShared: false });
           if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) throw new Error('workspace unavailable');
           const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
           const [catalog, ownRows] = await Promise.all([
