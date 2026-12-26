@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createRoutineService } from '../../core/routines/service.mjs';
 import { testPlaces } from '../lib/test-places.mjs';
 
@@ -39,7 +40,7 @@ export default async function (t) {
       approvalOf: async ({ botId }) => { const b = botList.find((x) => x.id === botId); return b ? { id: b.id, mode: b.mode, label: b.mode, entry: MODES[b.mode] } : null; },
       createSession: async () => ({ sessionId: 'sess-dry', backend: 'fake', model: 'm', effort: 'e', cwd: '/', mode: 'default' }),
     };
-    const channels = createChannelService({ dir: path.join(dir, 'channels'), emit: () => {}, hooks: {}, listBots: async () => botList });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels'), emit: () => {}, hooks: {}, listBots: async () => botList });
     await channels.start();
     const ch = await channels.create({ name: 'ops' }, { kind: 'human' });
     const dm = await channels.createDm({ bot: botList[0] });

@@ -449,10 +449,12 @@ export const DATA_WRITES = [
   { file: 'core/bots/inbox.mjs', sites: 1, targets: [
     { name: 'channels/inbox.json', limit: '送り終えた（sent）・結果不明（unknown）は新しい KEEP_DONE=100 件だけ。pending・delivering は配り終えると sent になる一時のもの', reason: 'bot へ届ける前の出来事の保存（保存できなければ受け付けない）。件数は一時の数と 100 に収まる' },
   ] },
-  { file: 'core/channels/store.mjs', sites: 3, targets: [
-    { name: 'channels/index.json', limit: 'チャンネル・DM の定義と既読の印（channels と reads）。チャンネルを作るのは人と AI で、件数の上限はコードに無いが、通常は数個から数十', reason: '設定の台帳。投稿は入れない（投稿は下の追記ログ）' },
-    { name: 'channels/thread-statuses.json', limit: 'チャンネルごとのスレッドの状態の組（チャンネルの数。組の中の状態は 100 個まで）と、前の版のワークスペースごとの組（読むだけ）と、読み替えの印の数 1 つ', reason: '設定の台帳。チャンネルの数に比例し、チャンネルを消すと組も消す。index.json の外に置く（前の版が index.json を書き直しても消えないように）。変更のときだけ丸ごと書く' },
+  { file: 'core/channels/store.mjs', sites: 2, targets: [
+    { name: 'channels/host.json', limit: 'オーナーの既読・最後の投稿の時刻（チャンネルの数）と、片付け中のチャンネルの id', reason: 'このホストに残す印の台帳。定義は正本の置き場（place.db）にある。チャンネルの数に比例し、チャンネルを消すと消える' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
+  ] },
+  { file: 'core/place/kinds/channel.mjs', sites: 1, targets: [
+    { name: 'channels/thread-statuses.json', limit: '前の形の状態の組（チャンネルの数）。移す時に 1 回だけ（2 度書く）', reason: '前の版のフォルダーが残っている置き場を、正本へ移す前に状態の組へ直す。途中で落ちてもやり直せるように、組を先に、済んだ印を後に書く' },
   ] },
   { file: 'core/memory/store.mjs', sites: 2, targets: [
     { name: 'memory/bots/<botId>.md', limit: '層ごとの記憶の件数（1 件は MEMORY_TEXT_MAX=300 字。層の件数の上限はコードに無い）', reason: '記憶の正本は人が読んで直せる markdown（全 bot 共通の層は無くした）。変更のたびに 1 層を丸ごと書く。DB の行へ移すと、人が直せる形をやめることになるので、別の決定が要る', unbounded: true },

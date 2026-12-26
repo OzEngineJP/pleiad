@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { memoryStateTable } from '../../core/db.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
@@ -32,7 +33,7 @@ export default async function (t) {
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
     const clock = { now: () => at, setTimer: (fn) => fn, clearTimer: () => {} };
     const side = new Map();
-    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(dir, 'channels') });
     await channels.start();
     const memory = createMemoryService({ dataDir: dir, channels });
     await memory.start();

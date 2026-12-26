@@ -13,6 +13,7 @@ import { backend as opencode, setOpencodeInternalServerForTest } from '../../cor
 import { createGrokBackend } from '../../core/backends/grok.mjs';
 import { limitError, limitOf, markLimit } from '../../core/backends/limit-error.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createPulse } from '../../core/brain/pulse.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
@@ -241,7 +242,7 @@ export default async function (t) {
     const now = () => clock;
     const bot = { id: 'b_sora', name: 'ソラ', icon: '🦊', persona: '', backend: 'claude', model: '', pulse: normalizePulse({ on: true, everyMin: 10 }) };
     const bots = { list: async () => [bot], get: async () => bot };
-    const channels = createChannelService({ dir: path.join(scratch, 'channels'), now, listBots: bots.list });
+    const channels = createChannelService({ places: memoryPlaces(), dir: path.join(scratch, 'channels'), now, listBots: bots.list });
     await channels.start();
     const brain = createBrainStore({ dataDir: scratch, now });
     const limits = createSlotLimits({ now });
