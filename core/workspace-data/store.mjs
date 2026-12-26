@@ -10,7 +10,7 @@ import {
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from '../workspace-data-core/validation.mjs';
-import { WORKSPACE_MOVES_SCHEMA, WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_PROPERTY_TRASH_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
+import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_PROPERTY_TRASH_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const pageFields = 'id, parent_id AS parentId, position, title, kind, inline, generation, revision, created_at AS createdAt, updated_at AS updatedAt';
@@ -25,7 +25,7 @@ const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 // serve the store: this PC (http.mjs) and a self-hosted server (relay/pages.mjs).
 export const STORE_CAPABILITIES = Object.freeze({ groupBy: true, subItems: true, viewDelete: true });
 export const ERROR_STATUS = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
-  ['FORBIDDEN', 403], ['CAPACITY', 413], ['STOPPED', 409], ['MOVE_INCOMPLETE', 409], ['MOVE_ABANDONED', 409]]);
+  ['FORBIDDEN', 403], ['CAPACITY', 413]]);
 
 // db has the workspace tables (schema.mjs) and attachmentsDir holds the attached files; opening them is the caller's job
 // (index.mjs on this PC).
@@ -319,7 +319,6 @@ export function workspaceData(db, { attachmentsDir, clock = () => new Date(), ch
   }
   let trashReady = false;
   let propertyTrashReady = false;
-  let movesReady = false;
   function ensureTrash() {
     // Data directories made by beta.1 have no trash table, so make it the first time it is needed.
     if (trashReady) return;
@@ -955,41 +954,6 @@ export function workspaceData(db, { attachmentsDir, clock = () => new Date(), ch
     },
     putAttachment, once,
     transaction: fn => transaction(db, fn),
-    // Deletes a page subtree inside the caller's transaction (the move takes the moved pages away with the rest of its writes)
-    deleteSubtree: id => deletePage(id),
-    // Whether a deletion can still be restored here (the AI's restorePage goes to the place that has it)
-    inTrash(deletionId) {
-      ensureTrash();
-      return Boolean(query('SELECT 1 FROM workspace_trash WHERE id = ?').get(deletionId));
-    },
-    // Turns relations into columns that can no longer be followed (their database moved away); the values stay
-    cutRelations(id, propertyIds) {
-      const definition = needDatabase(id);
-      const properties = definition.properties.map(property => {
-        if (!propertyIds.includes(property.id)) return property;
-        const { pairedPropertyId: _pair, ...rest } = property;
-        return { ...rest, unavailable: true };
-      });
-      query('UPDATE workspace_databases SET properties = ?, revision = revision + 1 WHERE id = ?').run(encode(properties), id);
-    },
-    moves: {
-      get(id) {
-        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
-        movesReady = true;
-        const row = query('SELECT data FROM workspace_moves WHERE id = ?').get(id);
-        return row ? decode(row.data) : null;
-      },
-      put(id, record) {
-        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
-        movesReady = true;
-        query('INSERT INTO workspace_moves (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(id, encode(record));
-      },
-      list() {
-        if (!movesReady) db.exec(WORKSPACE_MOVES_SCHEMA);
-        movesReady = true;
-        return query('SELECT id, data FROM workspace_moves').all().map(row => ({ ...decode(row.data), id: row.id }));
-      },
-    },
     // Visits the blocks of every page, including pages in the trash (they can still be restored).
     // Returns how many pages (or trash entries) could not be read: the caller must treat any skip as "not sure".
     // Used by the notetaker's voice-feature cleanup (core/voice/notes-voices.mjs) to find which files are still referenced.

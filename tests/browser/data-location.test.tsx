@@ -131,13 +131,12 @@ test('ブラウザーでは設定と隅に期限を出し、移行や変更は�
   expect(within(corner()).getByText('支払い方法を更新')).toBeTruthy();
 });
 
-test('× は端末ごとに記憶し、ホストに残る古い印は他の端末に反映しない', async () => {
+test('× は端末ごとに記憶する', async () => {
   localStorage.clear();
-  const place = state({ current: { kind: 'plus' }, left: [left('mine', 'this-pc')], dismissed: ['left'] });
+  const place = state({ current: { kind: 'plus' }, left: [left('mine', 'this-pc')] });
   const pc = await fromHost(place);
   press('閉じる');
   expect(pc.snapshot().dismissed).toEqual(['left']);
-  expect(pc.invoke).not.toHaveBeenCalledWith('place.dismiss', expect.anything());
   cleanup();
   expect((await fromHost(place)).snapshot().dismissed).toEqual(['left']);
   cleanup();

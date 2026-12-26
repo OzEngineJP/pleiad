@@ -12,7 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inWorkspace } from '../../../web/workspace-key.mjs';
-import { BotStoreError, readOldBots } from '../../bots/store.mjs';
+import { readMovableBots } from '../../bots/store.mjs';
 import { openData } from '../../data-schema.mjs';
 import { memoryStateTable } from '../../db.mjs';
 import { isAuthor, isId } from '../../channels/types.mjs';
@@ -119,8 +119,7 @@ async function readRows(dataDir, layer) {
  */
 export async function readOld(dataDir, { hostId, workspaceId = null }) {
   if (workspaceId !== null && !isHostMark(hostId)) throw new ItemError('OFFLINE');
-  const bots = (await readOldBots(dataDir)).filter((bot) => !bot.plain);
-  if (bots.some((bot) => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
+  const bots = await readMovableBots(dataDir);
   const { records, uses, ownHosts } = await readState(dataDir);
   const host = { hostId, ownHosts, team: workspaceId !== null };
 

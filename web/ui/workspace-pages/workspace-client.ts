@@ -1,5 +1,4 @@
 import type { LiveDatabases, LivePages, WorkspaceTransport } from '../data/workspace-http';
-import type { Place } from './model';
 import { createWorkspaceSwitcher, type WorkspaceSwitcher } from './workspaces';
 import { watchCurrentWorkspace } from '../../current-workspace.mjs';
 
@@ -20,24 +19,6 @@ export interface WorkspaceClient {
    * origin (the Plus-served browser version: CSP `img-src 'self'`, no blob:). Absent: the bytes come with `getAttachment`.
    */
   attachmentUrls?: boolean;
-}
-
-const placed = new WeakMap<WorkspaceClient, Partial<Record<Place, WorkspaceClient>>>();
-
-/**
- * The same client, bound to one place: every request names it (unless the request already does). The pages kept on this PC have
- * no live copy and no database notices, so those are dropped for 'pc'. One derived client per (client, place), so a screen
- * that keys its reads by client keeps its reads.
- */
-export function withPlace(client: WorkspaceClient, place: Place): WorkspaceClient {
-  const bound = placed.get(client) ?? {};
-  placed.set(client, bound);
-  return bound[place] ??= Object.assign(Object.create(client) as WorkspaceClient, {
-    request(operation: string, input: Record<string, unknown> = {}, options?: { signal?: AbortSignal }) {
-      return client.request(operation, input.place === undefined ? { ...input, place } : input, options);
-    },
-    ...(place === 'pc' ? { live: undefined, liveDatabases: undefined } : {}),
-  });
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();

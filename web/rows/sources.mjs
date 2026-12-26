@@ -105,13 +105,16 @@ function mobileEvents(rows, key, path, signal, responseOf, encode) {
   });
 }
 
+/** main に 1 回頼む（web/ui/data/screen-items.mjs も使う） */
+export const bridgeCall = (bridge, key) => async (name, body) => {
+  const reply = await bridge.call(key, name, body);
+  if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
+  return reply.result;
+};
+
 /** 資格を持つ main（desktop/row-stores.cjs）が送る */
 function bridged(bridge, key) {
-  const call = async (name, body) => {
-    const reply = await bridge.call(key, name, body);
-    if (!reply.ok) throw Object.assign(new Error(`rows: ${reply.code}`), { code: reply.code });
-    return reply.result;
-  };
+  const call = bridgeCall(bridge, key);
   return {
     key,
     list: query => call('list', query),

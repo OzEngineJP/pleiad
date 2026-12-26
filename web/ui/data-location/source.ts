@@ -1,11 +1,12 @@
 import { readPlaceStatus } from './status.mjs';
 import { relayHost } from '../../remote-parts.mjs';
+import { personalPlan } from '../../plus-profile.mjs';
 import { createDataLocation } from './location';
 import { createPeers, currentContents, type Peers } from './peers';
 import type { Account, DataLocationActions, DataLocationState, ServerLink } from './model';
 
 type State = DataLocationState;
-export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' | 'move' | 'dismissed' | 'current' | 'left' | 'previous'> & {
+export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' | 'move' | 'current' | 'left' | 'previous'> & {
   serverId?: string | null; checkServer?: boolean; outdated?: boolean;
 };
 type Status = {
@@ -36,17 +37,17 @@ function accountOf(status: Status | null, waiting: boolean, team: string): Accou
   const account = status?.account;
   const billing = account?.billing;
   const access = account?.personalAccess;
-  const grace = access?.mode === 'read_only';
-  const ended = access?.mode === 'blocked' && access.reason !== 'never_used';
+  const plan = personalPlan(account);
+  const grace = plan === 'grace', ended = plan === 'ended';
   const expired = status?.error?.code === 'relogin';
   return {
     login: status?.loginKnown === false ? 'unknown' : expired ? 'expired' : status?.signedIn ? (account?.status === 'disabled' ? 'stopped' : 'in')
       : status?.signedIn === false && status.state && !status.error ? 'none' : 'unknown',
     loggingIn: waiting,
-    plan: grace ? 'grace' : ended ? 'ended' : account?.status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none',
+    plan,
     paymentFailed: !grace && !ended && (billing?.state === 'past_due' || access?.reason === 'payment_failed'),
     endsAt: grace || ended ? access?.endedAt ?? billing?.endsAt ?? null : billing?.state === 'canceling' ? billing.endsAt ?? null : null,
-    readableUntil: grace ? access.readOnlyUntil ?? null : null, team,
+    readableUntil: grace ? access?.readOnlyUntil ?? null : null, team,
   };
 }
 
@@ -60,7 +61,7 @@ function serverOf(status: Inputs['remote']['status']): ServerLink | null {
 function emptyPlus(): PlaceState {
   const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
     activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
-  return { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+  return { current, left: [], previous: null, split: null, ask: null, restore: null, move: null };
 }
 
 /** place.status はこの人の分だけを返す。閉じた控えは previous 専用で、left に混ぜない。 */

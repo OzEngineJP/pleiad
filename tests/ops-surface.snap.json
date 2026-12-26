@@ -4450,21 +4450,6 @@
       "input": "25c7d85c859a"
     },
     {
-      "id": "place.dismiss",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "b833c182900d"
-    },
-    {
       "id": "place.removeLeft",
       "risk": "write",
       "riskOf": false,

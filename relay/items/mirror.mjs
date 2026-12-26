@@ -202,7 +202,6 @@ export function createMirror({ key: firstKey, scope, viewer, kinds = null, disk 
     changed(null);
   }
 
-  /** ためた 1 回分を送り終える。移行中なら false */
   /** ためた 1 回分を送り、列から外す @returns {Promise<boolean>} 今は送れずに残した時は false */
   async function deliver(on, entry) {
     for (let tries = 0; tries < WRITE_TRIES; tries++) {

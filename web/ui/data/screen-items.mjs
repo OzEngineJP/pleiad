@@ -6,7 +6,7 @@ import { CLOSED } from '../../../relay/items/contract.mjs';
 import { createMirror } from '../../../relay/items/mirror.mjs';
 import { ITEMS_CACHE_KEY } from '../../items/cache-key.mjs';
 import { createItemsClient } from '../../../relay/items/client.mjs';
-import { bridgeWatch, mobileStores } from '../../rows/sources.mjs';
+import { bridgeCall, bridgeWatch, mobileStores } from '../../rows/sources.mjs';
 
 export { ITEMS_CACHE_KEY };
 export const SCREEN_KINDS = Object.freeze(['channel', 'heading', 'bot', 'bot_host', 'todo', 'routine']);
@@ -20,11 +20,7 @@ export async function storedPlaces({ desktop = null, plusHost = null, mobile = n
   if (bridge) {
     const found = await bridge.list(target);
     return found.map(({ key, selected, via }) => {
-      const call = async (name, body) => {
-        const reply = await bridge.call(key, name, body);
-        if (!reply.ok) throw Object.assign(new Error(`items: ${reply.code}`), { code: reply.code });
-        return reply.result;
-      };
+      const call = bridgeCall(bridge, key);
       return { key, target: selected ? target : null, via, place: {
         read: ({ workspaceId }, _viewer, value) => call('itemsRead', { workspaceId, value }),
         write: ({ workspaceId }, _viewer, value) => call('itemsWrite', { workspaceId, value }),

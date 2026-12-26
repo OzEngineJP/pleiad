@@ -2243,8 +2243,7 @@
       "decline": {"summary": "Record that the person declined the question about moving or adding data, so it is not asked again. A screen tool.", "merge": "Set to true to decline merging data on your own server."},
       "startHere": {"summary": "Start storing the personal data on this PC. Data in other places does not change. A screen tool."},
       "removeLeft": {"summary": "Take a place that can no longer be reached off the list of data not moved yet. The data there is not deleted. A screen tool.", "id": "An id from left in place.status."},
-      "deletePrevious": {"summary": "Delete the data left in the previous place after a move. A screen tool."},
-      "dismiss": {"summary": "Stop showing one notice about the data location on this host. A screen tool.", "notice": "The notice to hide: split (data is in several places) or left (data not moved yet)."}
+      "deletePrevious": {"summary": "Delete the data left in the previous place after a move. A screen tool."}
     },
     "items": {
       "read": {

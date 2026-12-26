@@ -5,7 +5,7 @@
 // 画面が新しいものだけを映せるように、手元にためた書き込みや裏で送っている書き込みで中身が変わった時も、必ず前より大きくする。
 import { isDeepStrictEqual } from 'node:util';
 import { inWorkspace } from '../../../web/workspace-key.mjs';
-import { BotStoreError, readOldBots } from '../../bots/store.mjs';
+import { readMovableBots } from '../../bots/store.mjs';
 import { concernThread, followUpTable } from '../../brain/follow-ups.mjs';
 import { openData } from '../../data-schema.mjs';
 import { todoTable } from '../../db.mjs';
@@ -168,9 +168,7 @@ export function createBotTodos(places, { hostId = () => null, isThisHost = id =>
  * @returns {Promise<import('../../../relay/items/contract.mjs').Write[]>}
  */
 export async function readOld(dataDir, { hostId, workspaceId = null } = {}) {
-  const all = (await readOldBots(dataDir)).filter(bot => !bot.plain);
-  if (all.some(bot => bot.workspaceUnavailable)) throw new BotStoreError('BOTS_UNREADABLE', 'bots.workspaces.json could not be read');
-  const bots = all.filter(bot => inWorkspace(bot, workspaceId));
+  const bots = (await readMovableBots(dataDir)).filter(bot => inWorkspace(bot, workspaceId));
   if (!bots.length) return [];
   const handle = openData(dataDir);
   try {

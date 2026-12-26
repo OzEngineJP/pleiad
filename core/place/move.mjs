@@ -240,7 +240,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
     // まだ選んでいない = ログインの画面。前の人のデータがあることは出さない
     if (!at) {
       return { current: { id: null, kind: 'plus', name: '', link: 'ok', contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 },
-        left: [], split: null, ask: null, restore: null, move: null, previous: null, dismissed: [], teams: team.status() };
+        left: [], split: null, ask: null, restore: null, move: null, previous: null, teams: team.status() };
     }
     const settled = places.targetOf(null) === at;
     const { contents, ...rest } = settled ? await lookHere(at) : { contents: NOTHING, activeBots: 0, cloudSessions: 0, otherHostSessions: 0 };
@@ -256,7 +256,7 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       current: { ...currentOf(at), contents, ...rest },
       left, unreadable, split: splitOf(one), ask: unreadable.includes(ask) ? null : ask, restore: await restorable().catch(() => null),
       move: shown ?? (closed?.to === null && !isThisHost(closed.by) ? moveOf(closed) : null),
-      previous: await previousOf(one), dismissed: one.dismissed, teams: team.status(),
+      previous: await previousOf(one), teams: team.status(),
     };
   }
 
@@ -714,7 +714,6 @@ export function createDataPlace({ dataDir, hostId, isThisHost = id => id === hos
       await clean();
       changed();
     }),
-    dismiss: then(async notice => change((state) => { add(me(state).dismissed, notice); })),
 
     async close() {
       clearTimeout(timer);
