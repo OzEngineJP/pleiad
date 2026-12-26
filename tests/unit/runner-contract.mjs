@@ -7,6 +7,7 @@
 //   - 流し直し: --retry-failed 1 は落ちた suite だけを新しい worker で 1 回流し直し、通れば緑・2 回目も落ちれば赤。流し直したことは端末・timings・Actions の注釈とまとめに残す。既定（指定なし）は流し直さない。ランナーの整合の失敗は流し直さない
 //   - 上限: 結果を返さない suite は、suite ごとの時間の上限（重みの 5 倍と 180 秒の大きい方。試験では PLEIAD_TEST_SUITE_TIMEOUT_MS で縮める）で、名前・そこまでの出力を出して worker を木ごと止め、失敗に数える。残りは新しい worker で続く。--retry-failed では流し直す。長い suite は「実行中: <名前>」を出す
 //   - 隔離: worker は親の AGENT_HOST_DATA を使わず、worker ごとの一時ディレクトリを作って消す。実行元の制御用の環境変数（PLEIAD_CONTROL_* など）はテストに届かない。子プロセスは残らない
+//   - 後片付け: 試験が後から pid で止めるのは、自分の物だと分かっていた時刻より前に作られたプロセスだけ（tests/lib/own-process.mjs）。使い回された pid の相手は止めない
 //   - global の戻し: suite の終わりに、ランナーが globalThis・document（代役）・N.prototype・process.env を suite の前の状態へ戻す（足された項目は消し、消された・替えられた項目は元へ）。ライブラリが 1 回だけ足す global（KEEP_GLOBALS）と環境変数（KEEP_ENV）は残す。--jobs 1（同じプロセス）と --jobs 2（worker）で同じ動き。戻せない項目・戻す処理の例外は suite の結果を変えない。値のある変化は suite の出力に 1 行で知らせ、PLEIAD_TEST_GLOBALS=diff で全部、off で昔の動き（戻さない）
 // 実際の tests/run.mjs は --list（走らせない）で見る。走らせるのは tests/lib/runner-fixtures/ の小さな試験用 suite（入口は tests/lib/runner-fixture-entry.mjs）。
 import { execFile, spawn } from "node:child_process";
@@ -20,6 +21,7 @@ import { isRetryable, buildRetryEntry, reportRetriesToCi } from "../lib/runner-r
 import { ArgError, DEFAULT_JOBS, parseArgs, extractSuiteName, extractSuiteTraits, loadRegistry, loadWeights, assignShards, heaviestFirst, weightOf, suiteLimitMs, readTimeoutEnv, SUITE_LIMIT_FLOOR_MS, SUITE_LIMIT_FACTOR, PROGRESS_MS } from "../lib/runner-plan.mjs";
 import { snapshotGlobals, restoreGlobals, formatReport, createGlobalGuard, defaultTargets, globalsModeFromEnv, KEEP_GLOBALS, KEEP_ENV, RUNNER_OWNED_GLOBALS } from "../lib/global-restore.mjs";
 import { RESTART_GLOBAL_KEY } from "../lib/restart.mjs";
+import { ownAlive, ownPid, ownPidsIn, stopOwn } from "../lib/own-process.mjs";
 
 export const name = "runner-contract";
 export const title = "テストランナー: 引数・登録・分割・worker・異常系・環境の隔離・global の戻し（--jobs / --shard）";
@@ -425,7 +427,7 @@ export default async function (t) {
       const orphan = readJsonIf(path.join(outDir, "child-fx-orphan.json"));
       const leak = readJsonIf(path.join(outDir, "child-fx-leak.json"));
       const pids = [orphan?.plain, orphan?.holder, orphan?.detached, leak?.child].filter(Boolean);
-      stray.push(...pids);
+      for (const name of ["orphan", "leak"]) stray.push(...ownPidsIn(path.join(outDir, `child-fx-${name}.json`)));
       // 止めるのは非同期（OS が片付けるまで少しかかる）ので、少し待って見る
       const gone = await waitFor(() => pids.every((p) => !alive(p)), 8000);
       const st = Object.fromEntries(O.suites.map((x) => [x.name, x.status]));
@@ -442,7 +444,7 @@ export default async function (t) {
       const rs = await fixtureRun(["./fx-pass-a.mjs", "./fx-shell.mjs"], ["--jobs", "2", "--timings", path.join(tmp, "sh.json")], { RUNNER_FIXTURE_OUT: shellOut });
       const SH = read(path.join(tmp, "sh.json"));
       const shellChild = readJsonIf(path.join(shellOut, "child-fx-shell.json"));
-      if (shellChild) stray.push(shellChild.child);
+      stray.push(...ownPidsIn(path.join(shellOut, "child-fx-shell.json")));
       const shellGone = shellChild && process.platform !== "win32" ? await waitFor(() => !alive(shellChild.child), 8000) : null;
       // Windows の Git Bash（msys）は、孫を自分の子として起こした後、仲介のプロセスが worker の死と一緒に消えると親子の鎖が切れる（孫の親が存在しない pid になる）。
       // 鎖で辿れず、ほかの作業のプロセスと区別する印も無いので、この場合だけは回収を保証しない（止められるのは worker が生きている間の取り消し・正常な終わり）。ここでは残りものを最後に止める
@@ -459,7 +461,7 @@ export default async function (t) {
       delete env.PLEIAD_DATA;
       const driver = spawn(process.execPath, [ENTRY, "--jobs", "2"], { cwd: ROOT, env, stdio: "ignore", windowsHide: true });
       const info = await waitFor(() => readJsonIf(path.join(outDir, "child-fx-hang.json")), 30_000);
-      if (info) stray.push(info.child, info.worker);
+      stray.push(...ownPidsIn(path.join(outDir, "child-fx-hang.json")));
       t.ok("取り消しの準備: suite が子を起こしてから待っている", !!info && alive(info.worker) && alive(info.child), JSON.stringify(info));
       driver.kill();
       const reaped = info ? await waitFor(() => !alive(info.worker) && !alive(info.child), 15_000) : null;
@@ -569,7 +571,7 @@ export default async function (t) {
       const R = read(path.join(tmp, "stall-1.json"));
       const by = Object.fromEntries(R.suites.map((x) => [x.name, x]));
       const info = readJsonIf(path.join(out1, "child-fx-stall.json"));
-      if (info) stray.push(info.child, info.worker);
+      stray.push(...ownPidsIn(path.join(out1, "child-fx-stall.json")));
       t.ok("上限を過ぎた suite は timeout の失敗に数え、終了コード 1。時間は上限の近く（その suite が 120 秒待たれない）",
         r.code === 1 && by["fx-stall"].status === "timeout" && by["fx-stall-once"].status === "timeout" && by["fx-stall"].ms >= 2400 && by["fx-stall"].ms < 15_000 && by["fx-stall"].limitMs === 2500 && R.ok === false, `${r.code} ${JSON.stringify(R.suites.map((x) => [x.name, x.status, x.ms]))}`);
       t.ok("名前・上限・そこまでの出力が出る（worker が抱えていた分も）", r.stdout.includes("── fx-stall") && r.stdout.includes("STALL-PARTIAL-OUTPUT") && r.stdout.includes("STALL-ONCE-OUTPUT") && r.stdout.includes("の時間内に終わる") && r.stdout.includes("fx-stall が") && r.stdout.includes("直近の出力"), r.stdout.slice(-900));
@@ -586,7 +588,7 @@ export default async function (t) {
       const RR = read(path.join(tmp, "stall-2.json"));
       const byR = Object.fromEntries(RR.suites.map((x) => [x.name, x]));
       const infoR = readJsonIf(path.join(out2, "child-fx-stall.json"));
-      if (infoR) stray.push(infoR.child, infoR.worker);
+      stray.push(...ownPidsIn(path.join(out2, "child-fx-stall.json")));
       const count = (file) => { try { return fs.readFileSync(path.join(out2, file), "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
       t.ok("--retry-failed 1: 1 回目だけ止まった suite は流し直しで通って緑、止まり続ける suite は 2 回止められて赤（終了コード 1）",
         rr.code === 1 && byR["fx-stall-once"].status === "pass" && byR["fx-stall-once"].retried?.outcome === "passed" && count("stall-once-attempts") === 2 && byR["fx-stall"].status === "timeout" && byR["fx-stall"].retried?.outcome === "failed" && count("stall-attempts") === 2 && RR.totals.retriedSuites === 2 && RR.totals.retriedPassed === 1, `${rr.code} ${JSON.stringify(RR.suites.map((x) => [x.name, x.status, x.retried?.outcome]))} ${rr.stdout.slice(-500)}`);
@@ -882,6 +884,27 @@ export default async function (t) {
       judge("PLEIAD_TEST_GLOBALS がおかしな値なら、何も走らせず終了コード 2（黙って既定に戻さない）", badMode.code === 2 && !badMode.stdout.includes("── fx-") && badMode.stderr.includes("PLEIAD_TEST_GLOBALS"), `${badMode.code} ${badMode.stderr.slice(0, 200)}`);
     }
 
+    // ---- 後片付け（own-process） ---------------------------------------------------------------
+    {
+      const idle = () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      const mine = idle(), other = idle();
+      try {
+        ownPid(mine.pid);
+        t.ok("自分が起こしたプロセスは、後から pid で止められる", ownAlive(mine.pid) && stopOwn(mine.pid, "SIGKILL") && await waitFor(() => !ownAlive(mine.pid)));
+        // 覚えた時刻より後に作られた = その pid は、間に終わって別のプロセスへ使い回された
+        ownPid(other.pid, Date.now() - 60_000);
+        const file = path.join(tmp, "old-pid.txt");
+        fs.writeFileSync(file, String(other.pid));
+        const reused = [ownAlive(other.pid), stopOwn(other.pid, "SIGKILL")];
+        fs.utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+        const [fromFile] = ownPidsIn(file);
+        reused.push(ownAlive(fromFile), stopOwn(fromFile, "SIGKILL"));
+        await new Promise((r) => setTimeout(r, 200));
+        t.ok("使い回された pid の相手（覚えた時刻より後に作られたプロセス）は、生きていると数えず、止めない", fromFile === other.pid && !reused.includes(true) && other.exitCode === null && other.signalCode === null && alive(other.pid), JSON.stringify(reused));
+        t.ok("覚えていない pid・無い pid・無いファイルは、何もしない", !stopOwn(bystander.pid) && !stopOwn(undefined) && !stopOwn(ownPid(null)) && !ownPidsIn(path.join(tmp, "none.txt")).length && alive(bystander.pid));
+      } finally { for (const child of [mine, other]) child.kill("SIGKILL"); }
+    }
+
     // ---- 不正な引数・登録は、何も走らせない -------------------------------------------------------------------------------------
     {
       const rs = await Promise.all([
@@ -893,7 +916,7 @@ export default async function (t) {
       t.ok("shard に割り当てる suite が無ければ終了コード 2（空の shard で成功にしない）", rs[6].code === 2 && !rs[6].stdout.includes("── fx-"), String(rs[6].code));
     }
   } finally {
-    for (const pid of stray) { try { process.kill(pid, "SIGKILL"); } catch { /* もう居ない */ } }
+    for (const pid of stray) stopOwn(pid, "SIGKILL");
     try { bystander.kill(); } catch { /* もう居ない */ }
     fs.rmSync(tmp, { recursive: true, force: true });
   }

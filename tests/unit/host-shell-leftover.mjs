@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runHostShell, powershellCommand, EXIT_CLOSE_GRACE_MS } from '../../core/host-shell.mjs';
+import { ownAlive, ownPidsIn, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'host-shell-leftover';
 export const title = 'ホストのシェル: 出力のパイプを握ったまま残ったプロセスを待たずに締める・PowerShell の出力を UTF-8 で読む';
@@ -22,11 +23,9 @@ function leftoverCommand(pidFile) {
 
 async function stopLeftover(pidFile) {
   for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await sleep(50);
-  const pid = Number(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : NaN);
-  if (Number.isInteger(pid) && pid > 0) {
-    try { process.kill(pid); } catch {}
-    for (let i = 0; i < 100; i++) { try { process.kill(pid, 0); } catch { break; } await sleep(50); }
-  }
+  const [pid] = ownPidsIn(pidFile);
+  stopOwn(pid);
+  for (let i = 0; i < 100 && ownAlive(pid); i++) await sleep(50);
   return pid;
 }
 

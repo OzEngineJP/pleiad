@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { browserConfigFile, browserEnvironment, browserSocketDirectory, daemonConfigFingerprint, locateAgentBrowser, prestartBrowserDaemon,
   settleBrowserEnvironment, sweepBrowserEnvironments } from '../../core/agent-browser.mjs';
 import { run, spawnChild } from '../../core/process.mjs';
+import { ownPidsIn, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'agent-browser-prestart';
 export const title = 'Windows で agent-browser のデーモンを Pleiad が先に起こす（子のシェルのパイプを持たせない）';
@@ -200,9 +201,7 @@ async function realBinary(t) {
       && (await fs.readFile(at('config'), 'utf8')).trim() === daemonConfigFingerprint({ idleTimeout: env.AGENT_BROWSER_IDLE_TIMEOUT_MS }));
   } finally {
     // 起こしたデーモンだけ落とす（CLI が起こし直していたら、その pid も）
-    for (const target of new Set([pid, Number(await fs.readFile(path.join(env?.AGENT_BROWSER_SOCKET_DIR ?? dataDir, `${env?.AGENT_BROWSER_SESSION}.pid`), 'utf8').catch(() => '0'))])) {
-      if (target > 0) try { process.kill(target); } catch { /* もう居ない */ }
-    }
+    for (const suffix of ['pleiad-prestart', 'pid']) for (const target of ownPidsIn(path.join(env?.AGENT_BROWSER_SOCKET_DIR ?? dataDir, `${env?.AGENT_BROWSER_SESSION}.${suffix}`))) stopOwn(target);
     await sleep(300);
     if (env) await fs.rm(env.AGENT_BROWSER_SOCKET_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

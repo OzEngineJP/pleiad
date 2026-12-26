@@ -15,6 +15,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions, readWaitingCards } from '../lib/data-store.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'restart-cards';
 export const title = '途中でサーバーを止めて起こし直す: 承認・質問のカード（保持役のターンは同じ id で出直す・載らないものとターンの外の待ちは取り下げを会話へ）';
@@ -46,7 +47,7 @@ export default async function (t) {
   try {
     // 保持役を先に起こしておく（detached。サーバーが入れ替わっても子は残る）
     const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // 設定の変更の承認（シナリオ 4）を guarded にする（既定は確認しない）。startServer は既存の prefs.json を残す
@@ -172,7 +173,7 @@ export default async function (t) {
       for (const child of probe?.welcome.children ?? []) if (child.pid) childPids.add(child.pid);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     for (const pid of childPids) await until(() => !alive(pid), 10_000, `子（${pid}）が終わる`).catch(() => {});
     uninstallRestartMode();

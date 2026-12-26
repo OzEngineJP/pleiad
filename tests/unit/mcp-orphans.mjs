@@ -135,7 +135,8 @@ export default async function (t) {
       t.ok('消す場所の中を cwd に持つ分だけ止めて台帳に残す（自分の子と孤児）。別サーバーの子・外・PID 再利用は残す', true);
     }
   } finally {
-    for (const c of children) { try { process.kill(process.platform === 'win32' ? c.pid : -c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch {} } }
+    // 終わった子は飛ばす（その pid は、もうほかのプロセスの物かもしれない）
+    for (const c of children) if (c.exitCode === null && c.signalCode === null) { try { process.kill(process.platform === 'win32' ? c.pid : -c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch {} } }
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

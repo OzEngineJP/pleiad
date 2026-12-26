@@ -17,6 +17,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { cloudModel, startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerLink, readLinkInfo } = require('../../desktop/server-link.cjs');
@@ -137,7 +138,7 @@ export default async function (t) {
   };
   try {
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: WAIT_MS, timeoutMs: WAIT_MS });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // a. モデルの応答の途中
@@ -220,7 +221,7 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     await cleanupTestHolder(dataDir, root);
     await first.close();

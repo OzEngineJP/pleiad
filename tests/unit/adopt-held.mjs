@@ -17,6 +17,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions, readUsage } from '../lib/data-store.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 
 export const name = 'adopt-held';
@@ -68,7 +69,7 @@ export default async function (t) {
   try {
     // 保持役を先に起こしておく（detached。誰もつながず子も無ければ 20 秒で終わる）。サーバーの fake は ensureHolder で同じ保持役につなぐ
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     a = await startServer({ env, dataDir, timeoutMs: 30_000 });
@@ -366,7 +367,7 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

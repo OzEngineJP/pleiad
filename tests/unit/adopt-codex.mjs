@@ -21,6 +21,7 @@ import { createFakeGates } from '../lib/fake-gate.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerLink, readLinkInfo } = require('../../desktop/server-link.cjs');
@@ -102,7 +103,7 @@ export default async function (t) {
   };
   try {
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // 1. 載せるかの切り替え: off では保持役の子にならない
@@ -457,7 +458,7 @@ ${b.tail(20)}`); });
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     await cleanupTestHolder(dataDir, root);
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

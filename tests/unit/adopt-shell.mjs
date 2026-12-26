@@ -13,6 +13,7 @@ import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions } from '../lib/data-store.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 
 
@@ -51,7 +52,7 @@ export default async function (t) {
   try {
     // 保持役を先に起こしておく（detached。誰もつながず子も無ければ 20 秒で終わる）。サーバーは同じ保持役につなぐ
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // ---- 1. PLEIAD_LINE_SHELL_HOLDER=off は今の流れ（別のデータ置き場・実行場所。保持役は起こさない）
@@ -216,11 +217,11 @@ export default async function (t) {
     if (holderPid) {
       // 終わるのを待つのは、今の時点で保持役が生きていると言う子だけ（終わった子の pid は使い回されうる）
       const probe = await collect();
-      if (probe) for (const child of probe.welcome.children) if (child.pid && child.alive) childPids.add(child.pid);
+      if (probe) for (const child of probe.welcome.children) if (child.pid && child.alive) childPids.add(ownPid(child.pid));
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
-      for (const pid of childPids) await until(() => !alive(pid), 10_000, `包み（${pid}）が終わる`).catch(() => { try { process.kill(pid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
+      for (const pid of childPids) await until(() => !alive(pid), 10_000, `包み（${pid}）が終わる`).catch(() => { stopOwn(pid); });
     }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

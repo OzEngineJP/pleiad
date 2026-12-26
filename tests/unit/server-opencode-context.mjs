@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 import { parseJsonc, mergeConfig, stripOwned, managedLaunch } from '../../core/backends/opencode-context.mjs';
 
 export const name = 'server-opencode-context';
@@ -151,7 +152,7 @@ export default async function (t) {
     t.ok('websearch: 全体の設定があれば差さない', userCfg.config.websearch === undefined, JSON.stringify(userCfg.config.websearch));
   } finally {
     client?.close(); await host?.stop();
-    for (const x of await launches()) if (alive(x.pid)) { try { process.kill(x.pid); } catch { /* 終わっている */ } }
+    for (const x of await launches()) stopOwn(ownPid(x.pid, x.at));
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

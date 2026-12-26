@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerRestarter, MAX_CRASHES, CRASH_WINDOW_MS, MAX_SLOW_CRASHES, SLOW_CRASH_WINDOW_MS } = require('../../desktop/server-restart.cjs');
@@ -191,7 +192,7 @@ export default async function (t) {
       const env1 = boot.serverEnv({ baseEnv, root, key: 'test-1.0.0', logFile: boot.serverLogFile(root), port: 0 });
       const first = await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(root), timeoutMs: 60_000,
         launch: () => boot.launchServer({ mode: 'detached', nodeExe: process.execPath, args: [path.join(ROOT, 'core', 'server.mjs')], cwd: ROOT, env: env1 }) });
-      pids.push(first.pid);
+      pids.push(ownPid(first.pid));
       const ready1 = await waitFor(() => messages.find(m => m.type === 'ready'), 15_000, 'ready');
 
       // 強制終了（クラッシュの代わり。bye は送られない）
@@ -207,7 +208,7 @@ export default async function (t) {
         job: () => ({ inspectJob: () => ({}), decideLaunch: () => ({ mode: 'detached', reason: 'test' }) }),
         runtimeLib: () => ({ locate: async () => null, stableCliEnv: () => ({}), activateCli: async () => {} }) });
       const result = await restarter.restart();
-      if (result.ready?.pid) pids.push(result.ready.pid);
+      if (result.ready?.pid) pids.push(ownPid(result.ready.pid));
       t.ok('本物: この main が起こしたサーバーの終了コードが記録に出る', new RegExp(`^the server stopped \\(pid ${first.pid}, (exit code \\d+|signal SIGKILL)\\): no diagnostic report$`).test(logs[0]), logs[0]);
       t.ok('本物: 起こし直すと同じトークン・同じポートで立ち、別のプロセス（古い control.json・main-link.json は新しいものに替わる）', result.ok === true && result.ready.token === ready1.token && result.ready.port === ready1.port
         && result.ready.pid !== first.pid && boot.readControl(dataDir)?.pid === result.ready.pid, JSON.stringify({ ...result, ready: undefined, error: result.error?.message }));
@@ -220,7 +221,7 @@ export default async function (t) {
       await waitFor(() => !boot.isAlive(result.ready.pid), 15_000, 'server exit');
       t.ok('本物: 起こし直したサーバーも終わらせる握手で終わる', !boot.isAlive(result.ready.pid));
     } finally {
-      for (const pid of pids) if (boot.isAlive(pid)) { try { process.kill(pid); } catch { /* 済み */ } }
+      for (const pid of pids) stopOwn(pid);
       const holder = await connectHolder({ dataDir, root }).catch(() => null);
       if (holder) {
         const heldPids = holder.welcome.children.filter(child => child.pid && child.alive).map(child => child.pid);

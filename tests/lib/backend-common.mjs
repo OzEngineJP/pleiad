@@ -34,6 +34,7 @@ import { backend as grok } from '../../core/backends/grok.mjs';
 import { backend as copilot } from '../../core/backends/copilot.mjs';
 import { opencodeRelay } from '../../core/opencode-relay.mjs';
 import { agyHooksFile, grokHooksFile } from '../../core/hooks-plan.mjs';
+import { ownPid, stopOwn } from './own-process.mjs';
 
 const node = (file) => `node "${path.join(ROOT, 'tests/lib', file)}"`;
 const dir = async (...parts) => { const p = path.join(...parts); await fs.mkdir(p, { recursive: true }); return p; };
@@ -336,7 +337,7 @@ async function relayOrigin() {
 async function killAgy(pidFile) {
   let pids = [];
   try { pids = JSON.parse(await fs.readFile(pidFile, 'utf8')); } catch { return; }
-  for (const pid of pids) { try { process.kill(pid); } catch { /* 終わっている */ } }
+  for (const pid of pids) stopOwn(ownPid(pid, await fs.stat(`${pidFile}.${pid}`).then((mark) => mark.mtimeMs, () => 0)));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

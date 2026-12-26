@@ -36,7 +36,7 @@ export default async function (t) {
     await second.ensure();
     assert.equal(process.listenerCount('exit'), before + 1);
     const gone = new Promise(resolve => second.onGone(resolve));
-    const pid = Number((await fs.readFile(started, 'utf8')).trim().split('\n').at(-1));
+    const pid = Number((await fs.readFile(started, 'utf8')).trim().split('\n').at(-1).split(' ')[0]);
     process.kill(pid);
     let timer;
     try { await Promise.race([gone, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('OpenCode child did not exit')), 10_000); })]); }

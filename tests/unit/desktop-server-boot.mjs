@@ -17,6 +17,7 @@ import { createLogSink, redactLine, redirectOutput } from '../../core/server-log
 import { isRuntimeInUse } from '../../core/runtime-use.mjs';
 import { connectHolder } from '../../core/holder/client.mjs';
 import { testDataDir, testDataOwned } from '../lib/test-env.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const boot = require('../../desktop/server-boot.cjs');
@@ -387,7 +388,7 @@ export default async function (t) {
       const seen = watchLink(link);
       const first = await boot.startAndConnect({ link, dataDir, logFile, timeoutMs: 60_000,
         launch: () => boot.launchServer({ mode: 'detached', nodeExe: process.execPath, args: [path.join(ROOT, 'core', 'server.mjs')], cwd: ROOT, env }) });
-      pid = first.pid;
+      pid = ownPid(first.pid);
       const ready = await waitFor(() => seen.messages.find(m => m.type === 'ready'), 15_000, 'ready');
       t.ok('本物: detached・stdio なしで起こしたサーバーにパイプでつながり、ready（ポート・トークン）が届く', first.attached === false && pid !== process.pid && Number.isInteger(ready.port) && ready.port > 0 && ready.token.length >= 16);
       t.ok('本物: 使用中の印（run\\<版>-<pid>.lock.db）をサーバーが持つ', await isRuntimeInUse({ root, key: 'test-1.0.0' }) === true);
@@ -418,7 +419,7 @@ export default async function (t) {
       if (holder) { holder.shutdown(); holder.close(); await waitFor(() => !boot.isAlive(holder.pid), 15_000, 'holder exit'); }
       t.ok('本物: 終わった後、使用中の印は外れている', await isRuntimeInUse({ root, key: 'test-1.0.0' }) === false);
     } finally {
-      if (pid && boot.isAlive(pid)) { try { process.kill(pid); } catch { /* 済み */ } await sleep(300); }
+      if (stopOwn(pid)) await sleep(300);
       const holder = await connectHolder({ dataDir, root }).catch(() => null);
       if (holder) { const holderPid = holder.pid; holder.shutdown(); holder.close(); await waitFor(() => !boot.isAlive(holderPid), 15_000, 'holder exit'); }
       rm(dataDir);
