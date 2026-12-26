@@ -59,7 +59,10 @@ export function DataLocationWindows({ location }: { location: DataLocation }) {
         <Foot><Button className="btn btn-primary" onClick={() => actions.start({ kind: 'restore', from: 'current', to: 'server' })}>{t('dataLocation.restore.start')}</Button></Foot>
       </Window>;
     case 'moving': {
-      const { move } = view, close = closing(() => actions.closeMove());
+      // 旧ホストの this-pc は移行を始めた側から見た名前。
+      const move: Move = view.move.startedOn !== undefined && view.move.to.kind === 'this-pc'
+        ? { ...view.move, to: { kind: 'pc', name: view.move.startedOn } } : view.move;
+      const close = closing(() => actions.closeMove());
       const host = move.status === 'running' ? move.startedOn : undefined;
       const watch = closing(() => { if (host !== undefined) show({ type: 'watch', host }); });
       if (host !== undefined && open?.type === 'cancel-move') return <ConfirmDialog key={round}

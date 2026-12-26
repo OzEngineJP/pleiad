@@ -418,6 +418,13 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     t.ok('終わると、2 台とも同じ保存先を開く', one.data.at === 'server:s' && two.data.at === 'server:s');
   }
   {
+    const { all, two } = await pair();
+    await putClosed(sideOf(all.store('plus:a')), 0, { at: T0, by: 'h1', to: null, token: 'back', kind: 'move', toward: 'this-pc' });
+    await two.data.refresh();
+    const { move } = await two.data.status();
+    t.ok('別の PC に戻す先は見ている PC ではなく始めた PC', move?.to.kind === 'pc' && move.to.name === 'PC h1', JSON.stringify(move));
+  }
+  {
     const { all, one, two, whole } = await pair(), plus = all.store('plus:a');
     let dead = false;
     one.state.fault = (_call, what) => { if (dead) return 'before'; if (what !== 'server:s write') return null; dead = true; return 'after'; };
@@ -426,6 +433,7 @@ async function checkTwoHosts(t, { filled, hostIn, world }) {
     const seen = async () => { for (let tries = 0; tries < 500; tries++) { const now = await two.data.status(); if (now.move) return now; await new Promise(resolve => setTimeout(resolve, 5)); } return two.data.status(); };
     const waiting = await seen();
     t.ok('始めたホストが戻らない間、ほかの端末には始めた PC の名前が出る', waiting.move?.status === 'running' && waiting.move.startedOn === 'PC h1' && waiting.move.to.kind === 'server');
+    t.ok('始めた PC が選んだサーバーの名前を伝える', waiting.move?.to.name === 'home');
     const freed = await two.data.cancelMove();
     await put(plus, [item('heading', '続き')]);
     t.ok('「移行をやめる」で、また書ける', await closedIn(plus) === null && freed.current.kind === 'plus');

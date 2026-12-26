@@ -9,10 +9,11 @@ import { createLocationSource } from '../../web/ui/data-location/source';
 import type { DataLocationActions, DataLocationState, Move } from '../../web/ui/data-location/model';
 import { dataLocationState as state, leftData as left, previousData as previous } from '../lib/data-location-state';
 
-// 文言は states.md を正とするので、日本語の辞書をそのまま引く
+const language = vi.hoisted(() => ({ en: false }));
 vi.mock('../../web/i18n.mjs', async () => {
   const { default: ja } = await import('../../web/locales/ja/ui.json');
-  const find = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], ja);
+  const { default: en } = await import('../../web/locales/en/ui.json');
+  const find = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], language.en ? en : ja);
   return {
     t: (key: string, params: Record<string, unknown> = {}) => String(find(key) ?? find(`${key}_other`) ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
     fmt: {
@@ -30,7 +31,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
 });
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { language.en = false; cleanup(); vi.unstubAllGlobals(); });
 
 const PLUS = { login: 'in', plan: 'active' } as const;
 const SERVER = { name: 'pleiad.example.net', status: 'connected' } as const;
@@ -541,6 +542,29 @@ test('自分のサーバーは URL と登録コードでつなぎ、失敗した
   expect(screen.getByRole('textbox', { name: '登録コード' })).toHaveProperty('value', 'K7QF-2M9D');
   update(state({ server: SERVER }));
   expect(screen.getByRole('dialog', { name: 'pleiad.example.net に移行' })).toBeTruthy();
+});
+
+test.each([
+  ['plus', '', 'Pleiad Plus', 'Pleiad Plus'],
+  ['server', '', '自分のサーバー', 'your own server'],
+  ['server', 'home.example', 'home.example', 'home.example'],
+  ['pc', 'Windows PC', 'Windows PC', 'Windows PC'],
+  ['this-pc', '', 'Windows PC', 'Windows PC'],
+] as const)('ほかの PC の移行先を日英で明示する %s %s', (kind, name, ja, en) => {
+  for (const english of [false, true]) {
+    language.en = english;
+    const move: Move = { kind: 'move', from: plusData, to: { kind, name }, status: 'running', startedOn: 'Windows PC' };
+    const { update } = open(state({ account: PLUS, move }));
+    const target = language.en ? en : ja;
+    const title = language.en ? 'Move data from Windows PC to ' + target
+      : 'Windows PC のデータを' + (target === '自分のサーバー' ? target : ' ' + target + ' ') + 'に移行';
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(title);
+    update(state({ account: PLUS, move: { ...move, status: 'failed', failure: 'unreachable' } }));
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(title);
+    update(state({ account: PLUS, move: { ...move, status: 'done' } }));
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toContain(target);
+    cleanup();
+  }
 });
 
 test('ほかの PC の移行は閉じたまま見られ、確認してからやめられる', () => {
