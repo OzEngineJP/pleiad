@@ -241,7 +241,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
   const serial = fn => { const run = queue.catch(() => {}).then(fn); queue = run; return run; };
   const emit = async change => {
     maskCache = null;
-    try { await onChange(change); } catch (e) { log('secrets.on_change_failed', { code: String(e?.code ?? '') }); }
+    try { await onChange(change); } catch (e) { log('secrets.on_change_failed', { code: String(e?.code ?? e?.name ?? '') }); }
   };
   const keys = () => apiKeys?.() ?? null;
   const uidNow = () => { try { return accountUid?.() ?? null; } catch { return null; } };

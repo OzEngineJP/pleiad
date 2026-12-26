@@ -55,6 +55,13 @@ async function seen(invoke) {
   return items.map(({ kind, id }) => `${kind}/${id}`).sort();
 }
 
+/** API キーの読み込みは、作り変えの間に終わる（前に起動したことのあるデータでは、後になることがある） */
+async function checkBootNews(t, dir) {
+  await oldHome(dir);
+  const cut = await serve(dir, ({ server }) => server.lines(/on_change_failed|before initialization/).map(({ line }) => line));
+  t.ok('作り変えの間に出た知らせは、受け取る側の用意を待って届き、その後の処理も切れない', !cut.length, cut.join());
+}
+
 async function checkFirstRun(t, dir) {
   await oldHome(dir);
   const index = path.join(dir, 'channels', 'index.json'), kept = fs.readFileSync(index);
@@ -162,6 +169,8 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
   /** このホストの物として動く bot とルーティン */
   const running = async ({ invoke }) => [...(await invoke('bots.list')).bots.map(bot => [bot.id, bot.onMainHost]),
     ...(await invoke('routines.list')).routines.map(routine => [routine.id, routine.runsHere])].filter(([, here]) => here !== undefined).map(row => row.join('=')).sort().join();
+  /** 止まっていた間のルーティンの実行（部屋のもの） */
+  const runs = async ({ invoke }) => (await invoke('channels.read', { channelId: 'c_room0001' })).posts.filter(post => post.routine).map(({ routine }) => `${routine.routineId}=${routine.missed ?? routine.reason}`).sort().join();
   const readyState = async () => (await until(() => (fs.existsSync(path.join(dataDir, 'place-host.json')) && !saved('data-place.json').unread
     && saved('place-host.json').people[saved('place-host.json').now].was.length === 0 ? saved('place-host.json') : null), '鍵とログインを読む'));
   let id, works, mine, another;
@@ -179,6 +188,9 @@ async function checkBoots(t, { root, what, plus, dataDir, login, remote }) {
     ({ id } = people[now]);
     const { hostId } = await host.cmd('remoteStatus'), ledger = saved('data-place.json');
     t.ok(`${what}: main がつながると、番号と、チームの物も含めた印の全部が、本当の番号に替わる`, id === (key ?? hostId ?? stable) && await marksIn(dataDir) === id && await running(host) === works, `${id} ${await marksIn(dataDir)} ${await running(host)} stable=${stable} ${hostId}`);
+    await until(async () => (await runs(host)).split(',').length >= 2, '止まっていた間のルーティン');
+    await sleep(300);
+    t.ok(`${what}: 起動の途中で番号が替わっても、止まっていた間のルーティンは 1 回ずつ動く`, await runs(host) === 'r_own00001=true,r_plain001=true', await runs(host));
     t.ok(`${what}: 物の持ち主が正しい`, ledger.user === (login ? ANA : null) && ledger.holds.pc.owner === ledger.user && ledger.teams.w.owner === ledger.user);
     const status = await host.invoke('place.status');
     t.ok(`${what}: 同じ物が、この PC の物として見える`, status.current.id === 'pc' && !status.left.length && same(await seen(host.invoke), names), JSON.stringify(status));
@@ -556,6 +568,7 @@ async function checkMember(t, dataDir) {
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'place-server-'));
   try {
+    await checkBootNews(t, path.join(root, 'news'));
     await checkFirstRun(t, path.join(root, 'old'));
     await checkMember(t, path.join(root, 'member'));
     await checkMainLater(t, root);

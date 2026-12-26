@@ -37,7 +37,11 @@ function manualClock(start) {
     state,
     clock: {
       now: () => state.now,
-      setTimer(fn, delay) { const timer = { at: state.now + delay, fn, off: false }; state.timers.push(timer); return timer; },
+      setTimer(fn, delay) {
+        const timer = { at: state.now + delay, fn, off: false };
+        if (delay > 0) state.timers.push(timer); else setImmediate(() => { if (!timer.off) fn(); });   // 本物と同じく、待ち 0 は時計を進めなくても来る
+        return timer;
+      },
       clearTimer(timer) { if (timer) timer.off = true; },
     },
     pending: () => state.timers.filter((x) => !x.off).length,
@@ -65,7 +69,7 @@ export default async function (t) {
   let n = 0;
   try {
     /** 1 つの世界: 本物のチャンネル・ルーティンのサービス、身代わりの bot・会話・dispatch */
-    const world = async ({ start = at(2026, 10, 5, 10, 0, 30), dataDir = path.join(tmp, `w${++n}`), modes = MODES, botMode = 'default' } = {}) => {
+    const world = async ({ start = at(2026, 10, 5, 10, 0, 30), dataDir = path.join(tmp, `w${++n}`), modes = MODES, botMode = 'default', hostIds = ['h1'], instant = false } = {}) => {
       await fs.mkdir(dataDir, { recursive: true });
       const mc = manualClock(start);
       const events = [];
@@ -109,10 +113,14 @@ export default async function (t) {
           await channels.threads.update(args.channel.id, args.threadId, { sessions: { [args.botId]: made.sessionId } });
           host.runtime.turns.set(made.sessionId, {});
           if (args.onSession && await args.onSession(made.sessionId) === false) return null;
+          if (instant) {
+            host.runtime.turns.delete(made.sessionId);
+            await service.onTurnEnd({ info: { sessionId: made.sessionId } }, { outcome: 'ok', interrupted: null });
+          }
           return { sessionId: made.sessionId, itemId: null };
         },
       };
-      const service = createRoutineService({ dataDir, places, hostId: () => 'h1', channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
+      const service = createRoutineService({ dataDir, places, hostId: () => hostIds.at(-1), isThisHost: (id) => hostIds.includes(id), channels, bots, dispatch, host, emit: (e) => events.push(e), clock: mc.clock });
       places.onChange((_workspaceId, marks) => service.placeChanged(marks));
       const channel = (await channels.list()).find((c) => c.kind === 'channel' && c.name === 'ops') ?? await channels.create({ name: 'ops' }, { kind: 'human' });
       const dm = await channels.createDm({ bot: botList[0] });
@@ -373,6 +381,44 @@ export default async function (t) {
       t.ok('再開した直後も、止めていた間の分は走らせない（次は翌日 9:00）', (await w5.roots()).length === 0 && (await w5.service.get({ routineId: p.id })).nextAt === at(2026, 10, 8, 9));
       w5.service.stop();
       void [daily, pausedOne, ev];
+    }
+
+    // ================================================================ 起動の途中の知らせ: 止まっていた間の分は、予約し直しが重なっても 1 回だけ
+    {
+      const rename = (w, change) => w.places.of(null).write((m) => m.list('routine').map(({ id, data }) => m.change('routine', id, { ...data, ...change })));
+      const news = {
+        'ホストの番号が替わる': async (w, hostIds, step) => { if (step === 0) { hostIds.push('h2'); w.service.placeChanged(null); void rename(w, { hostId: 'h2' }); } else w.service.placeChanged(null); },
+        'つなぎ先が替わる': async (w) => { w.service.placeChanged(null); },
+        '自分の書き込みの知らせが来る': async (w, _hostIds, step) => { void rename(w, { approvalTimeoutMin: 10 + step }); },
+      };
+      for (const [what, tell] of Object.entries(news)) for (const instant of [false, true]) {
+        const dataDir = path.join(tmp, `overlap-${++n}`), w = await world({ dataDir });
+        await w.service.start();
+        for (const name of ['一', '二', '三']) await w.service.create(base(w, { name, trigger: { kind: 'daily', at: '09:00' } }), { kind: 'human' });
+        w.service.stop();
+        const hostIds = ['h1'], again = await world({ dataDir, start: at(2026, 10, 6, 12, 0), hostIds, instant });
+        await again.service.recover();
+        const starting = again.service.start();
+        for (let step = 0; step < 40; step++) { await tell(again, hostIds, step); await sleep(step % 4); }
+        await starting;
+        await until(async () => again.wakes.length >= 3, { label: `${what}: 3 件` });
+        await sleep(150);
+        const roots = await again.roots();
+        t.ok(`起動の途中で${what}: 取りこぼした分は 1 回だけ動き、止まっていた間の印が付く（${instant ? '先の実行がすぐ終わる' : '先の実行が続いている'}）`,
+          again.wakes.length === 3 && roots.length === 3 && new Set(roots.map((p) => p.routine.routineId)).size === 3 && roots.every((p) => p.routine.missed === true && p.state !== 'skipped')
+          && (await again.service.list()).every((r) => r.nextAt === at(2026, 10, 7, 9)), `${again.wakes.length} ${JSON.stringify(roots.map((p) => [p.text.slice(0, 1), p.state, p.routine]))}`);
+        again.service.stop();
+      }
+
+      const w = await world();
+      await w.service.start();
+      const { id } = await w.service.create(base(w, { trigger: { kind: 'daily', at: '09:00' } }), { kind: 'human' });
+      w.service.stop();
+      const store = createRoutineStore({ dataDir: w.dataDir, places: w.places, hostId: () => 'h1' }), due = at(2026, 10, 6, 9);
+      await store.load();
+      const both = await Promise.all([store.claim(id, due, due + 5), store.claim(id, due, due + 6)]);
+      t.ok('1 つの予定の分を取れるのは 1 回だけ。先の実行が終わった後に来ても取れず、次の予定の分は取れる',
+        both[0]?.armedAt === due + 5 && both[1] === null && await store.claim(id, due, due + MIN) === null && (await store.claim(id, at(2026, 10, 7, 9), at(2026, 10, 7, 9)))?.id === id);
     }
 
     // ================================================================ 終わりが記録されなかった実行（Pleiad が止まった）は stopped

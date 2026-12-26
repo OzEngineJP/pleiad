@@ -320,6 +320,8 @@ let waitingInputs = new WeakMap();
 // 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
 // ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
 const secretStream = createStreamMasker(secretMasker, { ordered: ev => streamEvents.has(ev.type) || String(ev.type).startsWith('shell.') });
+// 起動の途中（ファイルを読む await の間）に出た出来事。受け取る側（通話・常駐の画面・送る口）を組み立て終えるまでためる。組み立てた後は null
+let heldEvents = [];
 
 // 一覧の行（docs/specs/remote-relay.md）。変化は emitOne（rowsObserve）・会話の保存・人の待ちから伝わる
 /** 外で作った会話を、エージェントごとに何件まで行にするか。画面の一覧が初めに頼む件数（web/session-list-sync.mjs の EXTERNAL_PAGE）と同じ */
@@ -6084,6 +6086,7 @@ async function cliSelectionSwitchNow(backendId) {
 const liveReads = new Set();
 let streamSequence = 0;
 function emitGlobal(event) {
+  if (heldEvents) { heldEvents.push(event); return; }
   // 秘密情報の値は、流れの切れ端にまたがっても伏せる（core/secret-mask.mjs の createStreamMasker）。
   // ここで伏せれば、読み上げ・走っているターンの写し・届け直しの置き場・画面のどれにも値が残らない
   for (const ev of secretStream.process(event)) emitOne(ev);
@@ -11652,6 +11655,9 @@ const startupHeldChildren = new Map();
 let startupHolder = null, startupHolderUnreadable = false;
 bootStage('setup');
 botHost = makeBotHost();
+const bootEvents = heldEvents;
+heldEvents = null;
+bootEvents.forEach(emitGlobal);
 await botHost.loadBots();
 calls = createCallHost({
   replyRoute: callRoutes.route, enabled: callPagesEnabled,

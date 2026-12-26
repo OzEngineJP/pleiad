@@ -6,7 +6,7 @@
 //     load(): Promise<void>               … このホストに残す物を読む。読めなければ RoutineStoreError を投げ、以後の書き込みも断る
 //     list(): Routine[]・get(id): Routine|null・isOwn(routine) … このホストが動かすルーティンか
 //     put(routine, workspaceId) / update(id, fn) / remove(id)   … 定義を正本へ書く
-//     adopt(id, at?) / fired(id, at) / setLast(id, fn) / forget(id) … このホストに残す物だけを変える
+//     adopt(id, at?) / claim(id, at, now) / setLast(id, fn) / forget(id) … このホストに残す物だけを変える
 //
 // last の任意の欄: postId（その実行の根の投稿。Pleiad が止まって終わりを記録できなかった実行を、起動時に stopped にするのに使う）。
 import fs from 'node:fs/promises';
@@ -202,8 +202,16 @@ export function createRoutineStore({ dataDir, places, hostId, isThisHost = (id) 
       const schedule = item && scheduleOf(item.data);
       return setLocal(id, (now) => (!item ? undefined : now?.schedule === schedule ? null : { ...now, armedAt: at ?? Math.min(item.rev, Date.now()), schedule }));
     },
-    /** 発火した時刻を、数え始めにする */
-    fired: (id, at) => setLocal(id, (now) => ({ ...now, armedAt: at })),
+    /** at の予定の分を、自分が動かすと取る。取れたら数え始めを now にして今の写しを返す。もう取られていれば null */
+    async claim(id, at, now) {
+      let taken = false;
+      const current = await setLocal(id, (mine) => {
+        if (mine?.armedAt >= at) return null;
+        taken = true;
+        return { ...mine, armedAt: now };
+      });
+      return taken ? current : null;
+    },
     /** 最後の実行。fn(今の last) が null を返したら書かない */
     setLast: (id, fn) => setLocal(id, (now) => { const last = fn(now?.last); return last && { ...now, last }; }),
     forget: (id) => (local[id] ? setLocal(id, () => undefined) : null),

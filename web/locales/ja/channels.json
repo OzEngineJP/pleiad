@@ -160,6 +160,12 @@
       "skipped": "スキップ",
       "missed": "Pleiad が止まっていた間の分"
     },
+    "skipReason": {
+      "previousRunning": "前の実行がまだ終わっていません",
+      "botMissing": "bot が見つかりません",
+      "channelArchived": "チャンネルがアーカイブされています",
+      "channelMissing": "チャンネルが見つかりません"
+    },
     "loginExpired": {
       "reason": "{{name}} のログインが切れています",
       "stopped": "ログインが切れたため止まりました",
