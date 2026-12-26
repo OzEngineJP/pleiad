@@ -312,7 +312,7 @@ async function screen(t) {
     let tick = () => {}, shared = false, failing = false;
     const target = Object.assign(new EventTarget(), { setTimeout(fn) { tick = fn; } });
     const gate = createWorkspaceHostGate({
-      target, enabled: () => true, retryMs: [],
+      target, enabled: () => workspaces.getState().status === 'ready', retryMs: [],
       request: async () => failing ? null : { workspaceId: 'org', localAccepts: false, localShared: false,
         hosts: shared ? [{ id: MAC, name: 'MacBook Pro', kind: 'pc', status: 'online', mine: false,
           workspaces: [{ tenantId: 'org', shared: true, ownerRole: 'admin' }] }] : [] },
@@ -330,24 +330,28 @@ async function screen(t) {
       workspaceId: () => 'org', workspaceReady: async () => {}, onChange: () => feed.workChanged(),
     });
     host.otherRows = () => others;
-    await gate.load();
-    feed.forgetChannel();
-    await feed.show({ kind: 'channel', id: 'c1' });
-    composer.input.value = '書きかけ';
-    const advance = async () => { tick(); await gate.settled(); await wait(30); };
-    t.ok('共有前は投稿先がない', !node('M') && submit.disabled);
-    shared = true;
-    await advance();
-    t.ok('開いたまま後から共有された PC の投稿が現れる', node('M')?.textContent.includes('本文 M'), node('M')?.textContent);
-    t.ok('共有された PC で投稿できる', !submit.disabled && notice()?.hidden);
-    failing = true;
-    await advance();
-    t.ok('読み直せない間も投稿が消えない', !!node('M'));
-    failing = shared = false;
-    await advance();
-    t.ok('共有を外すと候補が消え、案内と書きかけが残る', !gate.value?.hosts.length && submit.disabled && notice()?.hidden === false && composer.input.value === '書きかけ');
-    workspaces.setState({ current: null, status: 'loading' });
-    unwatch();
+    try {
+      await gate.load();
+      feed.forgetChannel();
+      await feed.show({ kind: 'channel', id: 'c1' });
+      composer.input.value = '書きかけ';
+      const advance = async () => { tick(); await gate.settled(); await wait(30); };
+      t.ok('共有前は投稿先がない', !node('M') && submit.disabled);
+      shared = true;
+      await advance();
+      t.ok('開いたまま後から共有された PC の投稿が現れる', node('M')?.textContent.includes('本文 M'), node('M')?.textContent);
+      t.ok('共有された PC で投稿できる', !submit.disabled && notice()?.hidden);
+      failing = true;
+      await advance();
+      t.ok('読み直せない間も投稿が消えない', !!node('M'));
+      failing = shared = false;
+      await advance();
+      t.ok('共有を外すと候補が消え、案内と書きかけが残る', !gate.value?.hosts.length && submit.disabled && notice()?.hidden === false && composer.input.value === '書きかけ');
+    } finally {
+      workspaces.setState({ current: null, status: 'loading' });
+      unwatch();
+      others.dispose();
+    }
     await wait(400);   // 既読の遅れが、画面を片付けた後に走らないように
   });
 }
