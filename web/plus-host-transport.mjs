@@ -256,7 +256,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return active?.tenant?.id === connection.tenant.id ? active : null;
   }
   function notifyHosts(target) {
-    if (target === active) for (const listener of hostListeners) listener(target.hosts ?? []);
+    if (target !== active) return;
+    // status は状態を最後に知らせた時の写し。画面の多くは status.hosts を読むので、状態が変わらなくても新しい一覧に替える
+    // （替えないと、クラウドが止まったままの画面では、戻った PC がいつまでもオフラインに見える）
+    status = Object.freeze({ ...status, hosts: target.hosts ?? [] });
+    for (const listener of hostListeners) listener(target.hosts ?? []);
   }
   function markHost(connection, hostId, approved) {
     const target = sharedOf(connection);

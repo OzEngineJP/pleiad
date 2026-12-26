@@ -66,6 +66,15 @@ function noHostReason(scope, hasShared) {
   return { title: t('channels:feed.composer.noSharedHost'), noSharedHost: true };
 }
 
+/** 自動では振り替え先にしないクラウド（まだ作っていない仮の行と、止まっている物）。人が選べば送る時に起こす */
+function asleep(host, row) {
+  if (row.id.startsWith('cloud:')) return true;
+  // この画面の土台の行は、一覧の状態がいつも ready なので口を見る
+  const base = row.id === host.ownHostId?.() ? host.hostConnections?.hostConnection(row.id) : null;
+  if (base) return base.cloud && base.state === 'cloud-stopped';
+  return (host.hostStateOf?.(row.id) ?? (row.cloudStopped ? 'cloud-stopped' : null)) === 'cloud-stopped';
+}
+
 /**
  * @param {object} host チャンネルの部品の host
  * @param {object} channel 始める先のチャンネル・DM
@@ -83,13 +92,15 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const scope = workspaceScope(host.workspace?.());
   const picked = hosts.find((row) => row.id === chosen);
   const removed = scope?.id && chosen && !picked;
-  if (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2) return null;
+  // 始められるホストが 1 台も無ければ、選ぶ道具の要らない 1 台だけの時も、送信を止めて理由を出す
+  const dead = hosts.length > 0 && hosts.every(h => h.available === false);
+  if (!dead && (scope ? !removed && hosts.length === 1 && hosts[0].id === at && hosts[0].available !== false : hosts.length < 2)) return null;
   const first = hosts.find((row) => row.id === listed.id);
-  const alternative = hosts.find(h => h.available !== false);
+  const alternative = hosts.find(h => h.available !== false && (scope || !asleep(host, h)));
   const row = picked ?? (first?.available === false ? alternative ?? first : first) ?? hosts[0];
   // 選んだ後に切れた時は、黙って別のホストに替えない
   const reason = hosts.length ? null : noHostReason(scope, listed.hasShared);
-  const none = reason?.title ?? null;
+  const none = reason?.title ?? (dead && !scope?.id ? t('channels:feed.composer.noStartHost') : null);
   let blocked = none;
   if (!blocked && removed) blocked = t('session.menu.carryUnshared');
   if (!blocked) blocked = row ? blockedBy(row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
@@ -100,6 +111,11 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
       : canShare ? (scope.localNeedsFolder ? t('channels:feed.composer.addFolder') : t('channels:feed.composer.sharePC'))
         : reason?.noSharedHost ? undefined : t('channels:feed.composer.needSharedHost');
     notice = { title: blocked, text, ...(canShare && !alternative && { actionLabel: t('channels:feed.composer.openSharing') }) };
+  } else if (blocked) {
+    // 個人: 送れない理由を投稿欄にも出す。ほかに送れるホストがあれば、替えると送れることを添える。1 台も無いときは、選んでいるホストの状態を添える
+    const other = hosts.some(h => h.available !== false && h.id !== row?.id);
+    const own = row ? blockedBy(row) : null;
+    notice = { title: blocked, text: other ? t('channels:feed.composer.switchHost') : own !== blocked ? own ?? undefined : undefined };
   }
   if (removed) return { hosts, id: chosen, name: t('channels:feed.composer.chooseHost'), blocked, none, notice };
   return { hosts, id: row?.id ?? null, name: row?.name ?? '', blocked, none, notice };

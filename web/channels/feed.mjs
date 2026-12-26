@@ -42,7 +42,7 @@ import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs
 import { runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
@@ -392,7 +392,8 @@ export function createFeed(services) {
     if (ch.kind !== 'direct') x(members);
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
-    if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, hostOrOwn(S.hostId)));   // ［ルーティン n］（W5）
+    const at = hostOrOwnOrNull(S.hostId);   // 自分のホストが無い画面で PC が全部止まっていれば、ルーティンを聞く相手が無い
+    if (at && ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, at));   // ［ルーティン n］（W5）
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
   }
@@ -487,7 +488,9 @@ export function createFeed(services) {
     S.people = PEOPLE_OFF;
     S.personOf = null;
     posts.show({ loading: t('channels:feed.loading') });
-    others.open(id, S.hostId);
+    // 読み元のホストから読めない時は、定義を保存先から読み（web/items/screen.mjs の storedRead）、そのホストのスレッドも行から並べる
+    const stored = host.readsStored?.(S.hostId) ?? false;
+    others.open(id, stored ? null : S.hostId);
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
@@ -496,7 +499,8 @@ export function createFeed(services) {
       const board = !around && channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
       // チャンネルの人（名前・@ の候補）は投稿と並べて読む。人を読まないチャンネルはすぐ PEOPLE_OFF
       const [page] = await Promise.all([
-        board || (S.viewThread && narrow()) ? null : host.invoke('channels.read', { channelId: id, around, limit: pageSize(log, false, Boolean(around)), channelFeed: true }),
+        board || (S.viewThread && narrow()) ? null : stored ? { posts: [] }
+          : host.invoke('channels.read', { channelId: id, around, limit: pageSize(log, false, Boolean(around)), channelFeed: true }),
         loadPeople(channel, seq),
         board || (S.viewThread && narrow()) ? null : others.read(),
       ]);
@@ -518,6 +522,7 @@ export function createFeed(services) {
       if (!around) toBottom();
       fillLog(seq);
       markRead();
+      if (stored) retryLoad = () => load(id, around);
     } catch (err) {
       if (seq !== S.seq) return;
       showLoadError(err, () => load(id));

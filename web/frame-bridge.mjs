@@ -593,7 +593,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const target = messageTarget(readFrameRoute(location.hash), location.hash);
       if (plusBrowser && route && !nativeArea(route.area)) enterHost?.();
       if (getNativeNavigation?.()) {
-        if (nativeAlreadyRestored && !target && (!route || nativeArea(route.area))) {
+        // 復元済みとして扱うのはチャットだけ。止まったまま読み込んだチャンネルは、まだ誰も開いていない（定義は保存先から読める）
+        if (nativeAlreadyRestored && !target && (!route || route.area === 'chats')) {
           commit(selectedNative, { replace: true });
           return;
         }

@@ -860,6 +860,7 @@ scenario('the host list can be read again and listened to; windows share it with
   await transport.refreshHosts();
   assert.deepEqual(seen, [[cloud.id, otherPc.id]]);
   assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id, otherPc.id]);
+  assert.deepEqual(transport.status.hosts, transport.hosts, 'the status carries the list read again, without a change of state');
   hosts = [cloud, otherPc, pc];
   const win = openPcWindow(transport, pc.id);
   await until(() => seen.at(-1)?.length === 3);

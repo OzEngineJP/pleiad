@@ -364,6 +364,10 @@ function starting(t) {
   const off = { offline: (id) => id === MAC };
   const two = { remoteHosts: () => ({ [MAC]: { name: 'Mac', online: true } }) };
   t.ok('個人でホストが 1 つなら選ばない', startHostOf(at(), channel, { at: HERE, chosen: null }) === null);
+  const dead = startHostOf(at({ otherRows: () => ({ offline: () => true }), hostStateOf: () => 'offline' }), channel, { at: HERE, chosen: null });
+  t.ok('ホストが 1 つでも止まっていれば、送れなくして理由を出す', Boolean(dead?.blocked) && dead.none === 'ここでスレッドを始められるホストがありません', JSON.stringify(dead));
+  t.ok('どのホストにも送れないときは、替える案内を出さず、そのホストの状態を添える',
+    dead?.notice?.title === 'ここでスレッドを始められるホストがありません' && dead.notice.text === 'Here がオフラインです', JSON.stringify(dead?.notice));
   t.ok('bot のメインのホストで始める', startHostOf(at(two), channel, { at: HERE, chosen: null, usual: MAC }).id === MAC);
   const stopped = startHostOf(at({ ...two, otherRows: () => off }), channel, { at: HERE, chosen: null, usual: MAC });
   t.ok('メインのホストが止まっていれば、つながっているホストを最初に選ぶ', stopped.id === HERE && !stopped.blocked
@@ -403,6 +407,92 @@ function starting(t) {
     startHostOf(org(member(pc), member(cloud)), { ...channel, people: [{ uid: 'u2' }] }, { at: HERE, chosen: null }).hosts.length === 2);
   const unread = startHostOf(at({ workspace: () => ({ name: 'Acme', localShared: false, hosts: [] }) }), channel, { at: HERE, chosen: null });
   t.ok('組織のホストの一覧を読めるまでは、送れないだけで「無い」とは言わない', Boolean(unread.blocked) && unread.none === null, JSON.stringify(unread));
+  // 個人: 使っていないクラウドを自動で選ばない
+  const down2 = { offline: (id) => id === MAC };
+  const first = (host, more = {}) => startHostOf(host, channel, { at: null, chosen: null, ...more });
+  const ownless = (more) => ({ ownHostId: () => 'cloud:new', localHost: () => ({ name: 'Pleiad Cloud' }), workspace: () => null,
+    remoteHosts: () => ({}), defaultHost: () => 'cloud:new', hostStateOf: () => undefined,
+    plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }], ...more });
+  t.ok('まだ作っていないクラウドは、PC があれば最初の値にしない', first(ownless()).id === MAC);
+  const onlyDown = first(ownless({ otherRows: () => down2 }));
+  t.ok('PC が全部止まっていれば、その PC のまま送れなくする', onlyDown.id === MAC && onlyDown.blocked === 'Mac がオフラインです', JSON.stringify(onlyDown));
+  const picked = first(ownless({ otherRows: () => down2 }), { chosen: 'cloud:new' });
+  t.ok('人がクラウドを選べば送れる', picked.id === 'cloud:new' && !picked.blocked, JSON.stringify(picked));
+  t.ok('PC を持たない人は、まだ作っていないクラウドのまま', first(ownless({ plusHosts: () => [] })) === null);
+  const second = first(ownless({ otherRows: () => down2,
+    plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, { id: HERE, name: 'Win', kind: 'pc', status: 'online' }] }));
+  t.ok('つながっている PC があれば、それを最初の値にする', second.id === HERE && !second.blocked, JSON.stringify(second));
+  const sleeping = { id: CLOUD, name: 'Cloud', kind: 'cloud', status: 'stopped' };
+  const beside = first(ownless({ otherRows: () => down2, plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, sleeping] }),
+    { usual: MAC });
+  t.ok('一覧の止まっているクラウドへは自動で替えない', beside.id === MAC && Boolean(beside.blocked), JSON.stringify(beside));
+  // 個人: 送れない理由は、投稿欄の案内にも出す
+  t.ok('止まった PC を選んだままでも、ほかに送れるホストがあれば、替えると送れると出す',
+    onlyDown.notice?.title === 'Mac がオフラインです' && onlyDown.notice.text === '別のホストを選ぶと送れます' && !onlyDown.notice.actionLabel, JSON.stringify(onlyDown.notice));
+  t.ok('送れるホストを選んだら案内は出さない', !picked.notice && !second.notice, JSON.stringify([picked.notice, second.notice]));
+  const base = (state) => at({ ...two, localHost: () => ({ name: 'Cloud' }), otherRows: () => down2,
+    hostConnections: { hostConnection: (id) => (id === HERE ? { cloud: true, state } : null) } });
+  const asleepBase = first(base('cloud-stopped'), { usual: MAC });
+  t.ok('土台のクラウドが止まっていれば、そこへは自動で替えない', asleepBase.id === MAC && Boolean(asleepBase.blocked), JSON.stringify(asleepBase));
+  t.ok('土台のクラウドがつながっていれば、そこへ替える', first(base('ready'), { usual: MAC }).id === HERE);
+  t.ok('bot のメインが止まっているクラウドなら、そのクラウドで始める', (({ id, blocked }) => id === HERE && !blocked)(first(base('cloud-stopped'), { usual: HERE })));
+  t.ok('組織の既定は、止まっていてもクラウド', startHostOf(org({ ...cloud, status: 'stopped' }, pc), channel, { at: HERE, chosen: null }).id === CLOUD);
+}
+
+/** スレッドの本文を読んだ後にそのホストが止まると、返信欄の上に理由を出す。戻ると消える */
+async function heldReply(t) {
+  const store = createStore(() => ({ connectionNotice: { kind: 'hidden' } }));
+  let down = false;
+  await withChannel(async ({ pane, composers }) => {
+    const reply = composers.at(-1).view;
+    const notice = () => document.querySelector('#chThread .conn-note[data-kind=host]:not([hidden])');
+    const submit = () => document.querySelector('#chThread .composer button[type=submit]');
+    reply.input.value = '金曜日でお願いします';
+    pane.workChanged();
+    await wait(30);
+    t.ok('つながっているホストのスレッドでは、返信欄の上に何も出さない', !notice());
+    down = true;
+    pane.workChanged();
+    await wait(30);
+    t.ok('開いた後に止まると、返信欄の上に理由が出て、書いた文は残り、送れない',
+      notice()?.textContent === 'MacBook Pro がオフラインです' && submit().disabled && reply.input.value === '金曜日でお願いします', notice()?.textContent);
+    down = false;
+    pane.workChanged();
+    await wait(30);
+    t.ok('戻ると理由が消えて、そのまま送れる', !notice() && !submit().disabled && reply.input.value === '金曜日でお願いします');
+  }, {
+    services: {
+      ownHostId: () => ownHostIdOrNull(), viewHostId: () => MAC, localHost: () => ({ id: ownHostIdOrNull(), name: 'Windows PC' }),
+      remoteHosts: () => ({ [MAC]: { name: 'MacBook Pro', online: true } }), plusHosts: () => [],
+      otherRows: () => ({ channel: () => [], offline: (id) => id === MAC && down }),
+    },
+    composerOptions: { connection: { store } },   // 案内の箱は、接続の状態の口がある欄だけが描く（web/client-wire/panels.mjs）
+    posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
+  });
+}
+
+/** 返信欄の `!` は、この画面に行が無い会話（ほかのホストの会話）へは、画面が推した作業場所を渡さない（サーバーが会話の記録を使う） */
+async function shellPlace(t) {
+  const runs = [];
+  await withChannel(async ({ host, composers }) => {
+    const reply = composers.at(-1).view;
+    const run = async (command) => {
+      reply.input.value = '';
+      reply.input.dispatchEvent(new window.InputEvent('beforeinput', { inputType: 'insertText', data: '!', bubbles: true, cancelable: true }));
+      reply.input.value = command;
+      document.querySelector('#chThread .composer button[type=submit]').click();
+      await wait(30);
+    };
+    await run('pwd');
+    t.ok('この画面に行が無い会話の `!` は、cwd を送らない', runs.length === 1 && runs[0].command === 'pwd' && !('cwd' in runs[0]), JSON.stringify(runs));
+    host.state.sessions = [{ id: 's1', cwd: '/Users/me/real', backend: 'claude' }];
+    await run('ls');
+    t.ok('行がある会話の `!` は、その会話の cwd を送る', runs.length === 2 && runs[1].cwd === '/Users/me/real', JSON.stringify(runs));
+  }, {
+    bots: [{ id: 'owl', name: 'Owl', backend: 'claude', folders: [{ path: '/Users/me/guess', access: 'rw' }] }],
+    services: { runShell: async (args) => { runs.push(args); } },
+    posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
+  });
 }
 
 export default async function (t) {
@@ -418,6 +508,8 @@ export default async function (t) {
     services: { ownHostId: ownHostIdOrNull, workspace: () => ({ id: 'org', localShared: true, localAccepts: false, hosts: [] }) },
     posts: [{ ...human('P', Date.now()), text: '公開日を確認します' }],
   });
+  await heldReply(t);
+  await shellPlace(t);
   await paging(t);
   await screen(t);
 }

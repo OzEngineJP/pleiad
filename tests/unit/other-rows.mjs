@@ -82,6 +82,23 @@ const sorted = titles => titles.split(',').sort().join();
 export default async function (t) {
   setOwnHostSource(() => OWN);
   {
+    // 止まっている間に開いた口は、ホストが戻っても自分ではつなぎ直さない。保存先がオンラインと言った時に張り直す
+    const store = shelf([row(A, '別1')], { [A]: false });
+    const retried = [];
+    const side = openSide({ stores: [['server:s', store]], links: { [A]: Object.assign(link([], { state: 'offline' }), { retry: () => retried.push(A) }) } });
+    await side.other.sync();
+    await tick();
+    t.ok('ホストが止まっている間は、口を張り直さない', !retried.length);
+    store.online[A] = true;
+    store.signal();
+    await tick();
+    t.ok('保存先がオンラインと言い出したら、止まっていた口を張り直す', retried.length === 1, String(retried.length));
+    store.signal();
+    await tick();
+    t.ok('オンラインのままの知らせでは繰り返さない', retried.length === 1, String(retried.length));
+    side.other.dispose();
+  }
+  {
     const store = shelf([row(OWN, '手元'), row(A, '別1'), row(B, '別2')]);
     let release;
     store.gate = new Promise(resolve => { release = resolve; });

@@ -414,4 +414,20 @@ export default async function (t) {
   } finally {
     searching.restore();
   }
+
+  // ---- 自分のホストが無い画面で PC が全部止まっていると、開いている面はどのホストの物でもない。チャンネルの行は id で選ぶ
+  const ownless = installDom();
+  try {
+    setOwnHostSource(() => '', () => true);
+    const side = createSide({ mountSidebarFilter: () => () => {}, onOpen() {} });
+    side.setFace('channels');
+    side.setDirectory({ hosts: [{ id: MAC, name: 'MacBook', state: 'offline' }], bots: [], selected: { kind: 'channel', id: 'news' },
+      channels: [{ id: 'news', name: 'News', kind: 'channel', hostId: MAC }] });
+    const rows = findAll(ownless.els.get('groups'), (n) => n.classList?.contains('channel-thread-face'));
+    t.ok('止まっている PC のチャンネルを開いていれば、左の一覧の行が選ばれる', rows.length === 1 && rows[0].getAttribute('aria-current') === 'page',
+      `${rows.length} ${rows[0]?.getAttribute('aria-current')}`);
+  } finally {
+    setOwnHostSource(() => OWN);
+    ownless.restore();
+  }
 }

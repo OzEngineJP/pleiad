@@ -109,6 +109,8 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
       permitted,
       // 選べない行には理由の吹き出しを付ける（オーナー名が副題にあっても理由が分かるように）
       ...(!available || !permitted ? { tip: reapprove ? t('composer.place.status.reapproveTip') : status } : {}),
+      // 見た目は ready と同じでも、自動の振り替え先にはしない（web/channels/start-host.mjs）
+      ...(state === 'cloud-stopped' ? { cloudStopped: true } : {}),
       ...extra,
     });
   };
@@ -220,7 +222,13 @@ export function threadHosts(host, channel, usual = null) {
   };
   const workspace = scope && { ...scope, localShared: scope.localAccepts === true && !scope.localNeedsFolder, hosts: (scope.hosts ?? []).filter(opened) };
   const hosts = channelHosts(Object.assign(Object.create(host), { workspace: () => workspace }), 'place');
-  return { hosts, hasShared, id: defaultMainHost(hosts, { localId: host.ownHostId?.() ?? '', workspace, preferred: usual }) };
+  const localId = host.ownHostId?.() ?? '';
+  if (workspace) return { hosts, hasShared, id: defaultMainHost(hosts, { localId, workspace, preferred: usual }) };
+  // 個人: bot のメイン（呼んでいなければ既定）を、止まっていても最初の値にする。つながっているホストへの振り替えは startHostOf がする。
+  // まだ作っていないクラウド（cloud:new）は、PC が 1 台でもあれば最初の値にしない
+  let main = hosts.find(h => h.id === usual) ?? hosts.find(h => h.id === localId);
+  if (main?.id.startsWith('cloud:')) main = hosts.find(h => !h.id.startsWith('cloud:') && !h.cloudStopped) ?? main;
+  return { hosts, hasShared, id: main?.id ?? localId };
 }
 
 /**
