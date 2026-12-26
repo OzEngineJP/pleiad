@@ -38,7 +38,7 @@ const plusData = left('plus', 'plus');
 
 function open(input: DataLocationState | null) {
   const actions = {
-    start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
+    startHere: vi.fn(), logout: vi.fn(), start: vi.fn(), retry: vi.fn(), closeMove: vi.fn(), decline: vi.fn(), check: vi.fn(), connectServer: vi.fn(), login: vi.fn(), cancelLogin: vi.fn(),
     removeLeft: vi.fn(), deletePrevious: vi.fn(), dismissNotice: vi.fn(), openLink: vi.fn(),
   } satisfies DataLocationActions;
   const location: DataLocation = createDataLocation(actions);
@@ -52,6 +52,19 @@ const corner = () => screen.getByRole('complementary', { name: '隅' });
 const press = (name: string, scope: Pick<typeof screen, 'getByRole'> = screen) => fireEvent.click(scope.getByRole('button', { name }));
 
 type Inputs = Parameters<typeof createLocationSource>[0];
+test('Plus のログアウト後と契約終了後は一覧を隠し、この PC で始められる', async () => {
+  const { invoke, setAccount } = await fromHost(state({ current: { kind: 'plus' } }), { signedIn: false });
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
+  expect(screen.getByText('Pleiad Plus にログイン')).toBeTruthy();
+  press('この PC に保存して始める');
+  expect(invoke).toHaveBeenCalledWith('place.startHere', {});
+  await setAccount({ ...paid, account: { status: 'free', personalAccess: { mode: 'blocked', reason: 'ended' } } });
+  expect(screen.getByText('Pleiad Plus の契約が終了しています')).toBeTruthy();
+  press('この PC に保存して始める');
+  await setAccount(paid);
+  expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);
+});
+
 const paid = { signedIn: true, uid: 'demo', account: { status: 'plus' } };
 async function fromHost(initial: DataLocationState, status: Inputs['plus']['status'] = paid, peers?: Inputs['peers']) {
   let changed = () => {};

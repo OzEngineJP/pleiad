@@ -64,6 +64,8 @@ export function createLocationSource(input: Inputs) {
     && plus.status.account?.status !== 'disabled' ? identity || null : null;
   const peers = input.peers && createPeers(input.peers, owner, paint, refresh, input.report);
   const location = createDataLocation({
+    startHere: () => run('startHere'),
+    logout: () => { void plus.send('plusLogout'); },
     start: request => request.from.startsWith('other:') ? peers?.run('start', request) : run('start', request),
     retry: () => peers?.move ? peers.run('retry') : run('retry'),
     closeMove: () => peers?.move ? peers.run('closeMove') : run('closeMove'),
@@ -139,8 +141,15 @@ export function createLocationSource(input: Inputs) {
       peers?.reset();
       identity = status?.uid;
       if (!login) skipAsk = false;
+      const hide = data?.current.kind === 'plus' && !status?.signedIn && status?.error?.code !== 'relogin';
       data = null;
       location.reset(!!login);
+      if (hide) {
+        const current = { kind: 'plus', link: 'ok', name: '', contents: { sessions: 0, channels: 0, bots: 0, pages: 0 },
+          activeBots: 0, cloudSessions: 0, otherHostSessions: 0 } as const;
+        data = { current, left: [], previous: null, dismissed: [], split: null, ask: null, restore: null, move: null };
+        paint();
+      }
     }
     if (!status?.signedIn && !pending()) login = null;
     void peers?.load();

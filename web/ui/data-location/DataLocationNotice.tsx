@@ -1,4 +1,6 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import '../frame/plus-entrance.css';
+import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { CloseIcon } from '../frame/icons';
@@ -11,6 +13,10 @@ import './data-location.css';
 export function DataLocationNotice({ location }: { location: DataLocation }) {
   const { state, open, logout } = useSyncExternalStore(location.subscribe, location.getSnapshot);
   const kind = state && !logout && !windowFor(state, open) ? noticeFor(state) : null;
+  if (state?.current.kind === 'plus' && !logout && (state.account.login === 'none' ||
+    (state.workspace === 'personal' && state.account.login === 'in' && state.account.plan === 'ended'))) {
+    return <Entrance state={state} location={location} />;
+  }
   if (!state || !kind) return null;
   const { text, note, buttons } = contentOf(kind, state, location);
   const dismiss = kind === 'split' || kind === 'left' ? () => location.actions.dismissNotice(kind) : null;
@@ -23,6 +29,30 @@ export function DataLocationNotice({ location }: { location: DataLocation }) {
       <CloseIcon />
     </Button>}
   </div>;
+}
+
+function Entrance({ state, location }: { state: DataLocationState; location: DataLocation }) {
+  const { actions } = location;
+  const ended = state.account.login === 'in';
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.add('plus-entrance-open');
+    return () => root.classList.remove('plus-entrance-open');
+  }, []);
+  return createPortal(<div className="plus-entrance">
+    <section className="plus-entrance-panel">
+      <h1>Pleiad</h1>
+      <p role="status">{ended ? t('plusEntrance.over') : t('plusEntrance.login')}</p>
+      {ended && <p className="plus-entrance-sub">{t('plusEntrance.continue')}</p>}
+      <div className="plus-entrance-actions">
+        {ended
+          ? <Button className="btn btn-primary" onClick={() => actions.openLink('resume')}>{t('plusEntrance.resume')}</Button>
+          : <Button className="btn btn-primary" onClick={() => actions.login({ ask: true })}>{t('plusEntrance.loginButton')}</Button>}
+        {state.device === 'pc' && <Button className="btn" onClick={actions.startHere}>{t('plusEntrance.startHere')}</Button>}
+        {ended && <Button className="btn" onClick={actions.logout}>{t('plusEntrance.logout')}</Button>}
+      </div>
+    </section>
+  </div>, document.body);
 }
 
 function contentOf(kind: NoticeKind, state: DataLocationState, location: DataLocation): { text: string; note?: string; buttons: ReactNode } {

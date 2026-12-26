@@ -106,6 +106,8 @@ export type DataLocationLink = 'support' | 'resume' | 'subscribe' | 'billing' | 
 
 /** 画面が呼び返す操作。どれも結果は待たず、次の状態で受け取る */
 export interface DataLocationActions {
+  startHere(): void;
+  logout(): void;
   /** ［移行する］［追加する］［まとめる］［この PC の写しから戻す］。聞いていた窓なら、答えたことになる */
   start(request: MoveRequest): void;
   /** 失敗した窓の［もう一度］ */
