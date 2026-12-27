@@ -835,6 +835,13 @@ async function checkFollowedChats(t, { filled, hostIn, world, space }) {
 
 async function checkOnboarding(t, { filled, hostIn, world }) {
   {
+    const all = world(), host = await hostIn({ world: all, account: A, first: { user: 'a', split: 'check' } });
+    await put(all.store('plus:a'), dataset('cloud'));
+    await host.data.refresh();
+    const now = await host.data.status();
+    t.ok('Plus だけに物がある人は、聞かずに Plus を開く', host.data.at === 'plus:a' && now.current.kind === 'plus' && now.ask === null && now.split === null && now.current.contents.bots === 1, why(host, now));
+  }
+  {
     const all = world(), host = await filled({ world: all });
     await put(all.store('plus:a'), dataset('cloud'));
     const later = await host.data.decline();

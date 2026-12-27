@@ -919,6 +919,62 @@ async function checkOutside(t, root) {
   }
 }
 
+/** beta.42 で PC 側に作った物がある招待の人が、直した版へ上げた時に、分かれているデータを Plus へまとめられる */
+async function checkInvitedRecovery(t, root) {
+  const dataDir = path.join(root, 'home'), plus = await startFakePlus();
+  const cloud = installPlusPlace(plus, path.join(root, 'plus-place')), pages = installFakePlusWorkspace(plus, { dir: path.join(root, 'plus-pages') });
+  const invited = { ...PLUS_ACCOUNT,
+    plan: { id: 'internal', name: 'Pleiad Plus（招待）' },
+    billing: { state: 'invited', source: null, contracts: [] } };
+  plus.state.accounts[ANA] = invited;
+  const host = hostOn({ dataDir, plus, capture: path.join(root, 'opened.log') });
+  try {
+    await oldHome(dataDir);
+    const pcPages = openWorkspaceStore(dataDir);
+    pcPages.createPage({ title: 'beta.42 のページ' });
+    pcPages.close();
+    const plusPagesStore = openWorkspaceStore(pages.state.dataDir);
+    plusPagesStore.createPage({ title: 'Plus のページ' });
+    plusPagesStore.close();
+    await cloud.put(ANA, [{ kind: 'channel', id: 'c_plus0001', base: 0, data: { ...SAMPLES.channel, people: undefined, name: 'Plus の部屋' } }]);
+
+    // いったん前の版のデータを移行し、beta.42 の間に PC へ作ったチャンネルと bot を足す。
+    await host.start();
+    await host.cmd('authLogin', { backend: 'fake' });
+    await host.cmd('completeSetup', { backend: 'fake' });
+    const room = await host.invoke('channels.create', { name: 'beta.42 の部屋' });
+    const bot = await host.invoke('bots.create', { name: 'Beta', backend: 'fake' });
+    await host.stop();
+
+    // beta.42 を抜けた時点の台帳: 前の版からの調査（split: check）は残り、PC に新しい物がある。
+    const ledgerFile = path.join(dataDir, 'data-place.json'), ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+    ledger.user = ANA;
+    ledger.holds.pc.owner = ANA;
+    ledger.people = { [ANA]: { at: 'pc', asking: null, answered: [], split: 'check', previous: null, seen: {} } };
+    fs.writeFileSync(ledgerFile, `${JSON.stringify(ledger)}\n`);
+
+    await host.start();
+    await host.signIn(ANA);
+    const asked = await until(async () => { const now = await host.status(); return now.ask === 'plus' && now.split === 'plus' && now; }, '招待の人にまとめるかを聞く');
+    t.ok('招待の人は、前の版からの調査が Plus と PC の両方に物があることを示すと「1 つにまとめるか」を聞く',
+      asked.current.kind === 'this-pc' && asked.left.some(row => row.kind === 'plus'), JSON.stringify(asked));
+
+    const merged = await host.move({ kind: 'merge', from: 'current', to: 'plus' });
+    const after = await host.at(`plus:${ANA}`, '招待の人のまとめ後');
+    const names = await used(host), titles = await openTitles(pages.state.dataDir);
+    t.ok('まとめると PC と Plus のチャンネル・bot・ページが消えずに残る', merged?.status === 'done' && after.split === null
+      && after.current.contents.channels === 3 && after.current.contents.bots === 2 && after.current.contents.pages === 2
+      && names.includes(`channel/${room.id}`) && names.includes(`bot/${bot.id}`) && names.includes('channel/c_plus0001')
+      && titles.includes('beta.42 のページ') && titles.includes('Plus のページ'),
+      `${JSON.stringify(after.current)} ${names.join(' ')} ${titles.join(' ')}`);
+  } finally {
+    await host.stop();
+    await plus.close();
+    pages.close();
+    cloud.close();
+  }
+}
+
 async function openTitles(dir) {
   const store = openWorkspaceStore(dir);
   try { return store.listPages({ all: true }).map(({ title }) => title); } finally { store.close(); }
@@ -975,6 +1031,7 @@ export default async function (t) {
     await checkBigData(t, path.join(root, 'big'));
     await checkMember(t, path.join(root, 'member'));
     await checkMainLater(t, root);
+    await checkInvitedRecovery(t, path.join(root, 'invited-recovery'));
     await checkMoves(t, root);
     await checkTwoPcs(t, path.join(root, 'two-pcs'));
     await checkLaterServer(t, path.join(root, 'later-server'));

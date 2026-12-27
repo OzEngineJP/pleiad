@@ -13,7 +13,7 @@ export type PlaceState = Pick<State, 'unreadable' | 'split' | 'ask' | 'restore' 
 };
 type Status = {
   state?: string | null; loginKnown?: boolean; uid?: string | null; signedIn?: boolean; reachable?: boolean; login?: { phase?: string; abandoned?: boolean }; error?: { code?: string };
-  account?: { status?: string; billing?: { state?: string; endsAt?: string };
+  account?: { status?: string; plan?: { id?: string; name?: string } | null; billing?: { state?: string; endsAt?: string };
     personalAccess?: { mode?: string; reason?: string; endedAt?: string; readOnlyUntil?: string } };
 };
 type Inputs = {
