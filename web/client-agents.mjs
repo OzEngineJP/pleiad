@@ -1,5 +1,5 @@
 import { personalNotice } from './plus-personal-access.mjs';
-import { setAgentBrands } from './agent-brands.mjs';
+import { PLEIAD_AGENT, setAgentBrands } from './agent-brands.mjs';
 import { preloadBrandMarks } from './brand-marks.mjs';
 import { vocabKey } from './composer-vocab.mjs';
 import { relTime } from './dom.mjs';
@@ -50,7 +50,7 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   }
 
   function labelOf(id) {
-    return backends.find((b) => b.id === id)?.label ?? id ?? "";
+    return backends.find((b) => b.id === id)?.label ?? (id === PLEIAD_AGENT ? 'Pleiad Agent' : id ?? "");
   }
 
   /** 一覧に2つ以上並ぶときだけ、どのエージェントのものか出す（1つなら情報にならない）。 */

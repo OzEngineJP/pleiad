@@ -410,6 +410,7 @@
       "botOffNote": "Bots are off, so memory is unavailable.",
       "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
       "enableTitle": "Turn on bots?",
+      "enableTitleHost": "Turn on bots on {{host}}?",
       "enable": "Turn on",
       "changes": {
         "title": "Last organization",

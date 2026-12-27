@@ -407,6 +407,7 @@
       "botOffNote": "bot がオフなので、記憶は使えません。",
       "botOffLink": "設定 › ホストと端末 › bot で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
+      "enableTitleHost": "{{host}}で bot をオンにしますか？",
       "enable": "オンにする",
       "changes": {
         "title": "前回の整理",

@@ -16,16 +16,31 @@ export function createOpenRemoteSession({ request, changed }) {
    * 開いている会話の行。まだ読んでいなければ読み始めて null を返し、読めたら changed で知らせる。
    * hostId が空（手元の会話・新しい会話の欄）なら持っている分を捨てる
    */
+  function read(entry) {
+    entry.reading = true;
+    const settle = () => {
+      entry.reading = false;
+      if (entry.queued) { entry.queued = false; read(entry); return true; }
+      return false;
+    };
+    Promise.resolve(request('invoke', { op: 'sessions.get', args: { sessionId: entry.id }, hostId: entry.hostId })).then((row) => {
+      if (held !== entry || row?.id !== entry.id) return;
+      entry.row = row;
+      entry.read = true;
+      if (!settle()) changed(entry.id);
+    }, () => { if (held === entry) settle(); });
+  }
+
   function rowOf(sessionId, hostId) {
     if (!sessionId || !hostId) { held = null; return null; }
-    if (held?.id === sessionId && held.hostId === hostId) return held.row;
-    const entry = { id: sessionId, hostId, row: null };
+    if (held?.id === sessionId && held.hostId === hostId) {
+      // 作成の応答で先に分かった行を出している間も、ホストの行で確かめる
+      if (held.row && !held.read && !held.reading) read(held);
+      return held.row;
+    }
+    const entry = { id: sessionId, hostId, row: null, read: false, reading: false };
     held = entry;
-    Promise.resolve(request('invoke', { op: 'sessions.get', args: { sessionId }, hostId })).then((row) => {
-      if (held !== entry || row?.id !== sessionId) return;
-      entry.row = row;
-      changed(sessionId);
-    }, () => {});
+    read(entry);
     return null;
   }
 
@@ -36,9 +51,32 @@ export function createOpenRemoteSession({ request, changed }) {
     return true;
   }
 
+  /** 作成の応答・ホストの一覧で分かった行を、開いている会話の行にする。読み直しは rowOf が続ける */
+  function adopt(row, hostId) {
+    if (!row?.id || !hostId) return false;
+    if (held && (held.id !== row.id || held.hostId !== hostId)) return false;
+    if (!held) held = { id: row.id, hostId, row: null, read: false, reading: false };
+    if (held.id !== row.id || held.hostId !== hostId) return false;
+    if (held.row && (row.lastModified ?? 0) < (held.row.lastModified ?? 0)) return false;
+    const before = JSON.stringify(held.row);
+    held.row = { ...(held.row ?? {}), ...row };
+    return JSON.stringify(held.row) !== before;
+  }
+
+  /** ターンの終わりなど、ホスト側の行が変わった直後に読み直す。手元の会話の一覧の取り直しにあたる */
+  function refresh(sessionId, hostId) {
+    if (held?.id !== sessionId || held.hostId !== hostId) return false;
+    held.read = false;
+    if (held.reading) held.queued = true;
+    else read(held);
+    return true;
+  }
+
   return {
     rowOf,
     patch,
+    adopt,
+    refresh,
     /** 停止中に開いた会話だけを再接続時に読み直す。古い応答は rowOf の entry の照合で捨てる */
     retry(hostId) {
       if (!held || held.hostId !== hostId || held.row) return;

@@ -353,6 +353,21 @@ test('failed bot settings lookup shows the reason and keeps the mention and mess
   m.composer.destroy();
 });
 
+test('channel-not-found posting errors are written for people with the host name', async () => {
+  const raw = 'チャンネル「c_missing」が見つかりません。channels.list で探してください。';
+  const error = Object.assign(new Error(raw), { code: 'CHANNEL_NOT_FOUND' });
+  const m = mountThreadComposer({
+    onSend: async () => { throw error; },
+    hostExtra: { viewHostId: () => 'studio', hostName: (id: string) => (id === 'studio' ? 'クラウド' : id) },
+  });
+  m.prompt.value = 'hello';
+  await m.submit();
+  expect(m.settingsError.textContent).toContain('クラウドがこのチャンネルをまだ読み込めていません');
+  expect(m.settingsError.textContent).not.toContain('c_missing');
+  expect(m.settingsError.textContent).not.toContain('channels.list');
+  m.composer.destroy();
+});
+
 test('posting to a remote channel enables bots only on its host', async () => {
   const m = mountThreadComposer();
   const consent = botConsent();

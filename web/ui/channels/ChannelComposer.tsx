@@ -655,6 +655,12 @@ export function createThreadComposer(createRoot: MountRoot, {
     persistDrafts();
     if (owner) serverDraft(owner, 'drafts.save', { text, at: Date.now() }).catch(() => {});
   }
+  function postErrorText(err: any, target: string | null) {
+    const raw = err?.message ?? String(err);
+    const channelMissing = err?.code === 'CHANNEL_NOT_FOUND' || /チャンネル「.+」が見つかりません|Channel .+ was not found/.test(raw);
+    if (!channelMissing) return raw;
+    return t('channels:feed.composer.channelUnavailable', { host: host.hostName?.(target) ?? '' });
+  }
   // 下書きのキーが同じでも、投稿と下書き保存に使う表示中のホストは変わり得る。
   const postHost = (): string | null => host.viewHostId?.() ?? ownHostIdOrNull();
   async function sendBody(body: Loose, target: string | null, confirmedWake?: string[] | null, at: number | null = null) {
@@ -696,7 +702,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
     } catch (err: any) {
       if (taken) putBack(owner, taken);
-      const msg = t('channels:feed.composer.failed', { error: err?.message ?? String(err) });
+      const msg = t('channels:feed.composer.failed', { error: postErrorText(err, target) });
       if ((draftKey ?? '') === owner) { dismissWake(); say(msg, true); } else failures.set(owner, msg);
     } finally {
       sending.delete(owner);
@@ -730,7 +736,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       const sent = input.value;
       sending.add(owner); syncSend();
       try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value === sent) { input.value = ''; saveDraft(); paintHint(); c.fit(); } }
-      catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); }
+      catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: postErrorText(err, postHost()) }), true); }
       finally { sending.delete(owner); syncSend(); }
       return;
     }
@@ -753,7 +759,7 @@ export function createThreadComposer(createRoot: MountRoot, {
           wakeButton.focus();
           return;
         }
-      } catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); return; }
+      } catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: postErrorText(err, target) }), true); return; }
       finally { sending.delete(owner); syncSend(); }
     }
     await sendBody(body, target);

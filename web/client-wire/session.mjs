@@ -261,6 +261,7 @@ export function wireSession() {
     get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
+    get openRemote() { return app.openRemote; },
     hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),

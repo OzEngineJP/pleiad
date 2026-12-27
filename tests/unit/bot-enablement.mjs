@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createBotEnablement as browserEnablement } from '../../web/bot-enablement.mjs';
+import { createBotEnablement as browserEnablement, createHostBotEnablements } from '../../web/bot-enablement.mjs';
 import { createBotEnablement } from '../../core/bots/enablement.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -15,6 +15,15 @@ export default async function (t) {
     return { value: op === 'settings.get' && args.key === 'botEnabled' };
   });
   t.ok('旧ホストで有効な bot に投稿できる', await legacy.request(null) === 'on');
+  const made = [];
+  const localEnablement = { request: async () => 'on' };
+  const enablementOn = createHostBotEnablements(localEnablement, async () => ({}), {
+    ownHostId: () => 'local', hostName: id => `name:${id}`,
+    create: (invoke, options) => { made.push(options); return localEnablement; },
+  });
+  t.ok('ほかのホストの確認にはホスト名を渡し、この PC は渡さない',
+    enablementOn('cloud') === localEnablement && made.length === 1 && made[0].hostName === 'name:cloud'
+      && enablementOn('local') === localEnablement && made.length === 1);
   let unreadable = true;
   let stored;
   const gate = createBotEnablement({
