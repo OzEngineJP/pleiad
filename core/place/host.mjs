@@ -50,6 +50,7 @@ export function openAllPages(dataDir) {
  * @param {Awaited<ReturnType<import('./index.mjs').openPlaces>>} o.places
  * @param {(file: string) => object} o.openStore この PC のファイル 1 つを開く
  * @param {ReturnType<import('../plus/session.mjs').createPlusSession>} o.session
+ * @param {{ tenantId: string, cloudHostId: string, generation: number, token: string, uid: string }|null} [o.cloud] 個人のクラウドのホストの資格。組織では渡さない
  * @param {string} o.apiBase
  * @param {string} o.appVersion
  * @param {Function} o.localRows 組に属するこのホストの会話の件数とスレッドのあるチャンネル
@@ -65,7 +66,7 @@ export function openAllPages(dataDir) {
  * @param {() => void} o.onChange 状態が変わった
  * @param {(code: string) => void} o.onError 続けて同じなら 1 回だけ
  */
-export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, apiBase, appVersion, localRows, serverPages, usesServer, personalTenant, cloudHostId,
+export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore, session, cloud = null, apiBase, appVersion, localRows, serverPages, usesServer, personalTenant, cloudHostId,
   confirmShared, isShared, pinVoices, hostName, onMoved, onChange, onError }) {
   let started = false;        // 保管してあるログインを読み終えたか。それまでは、ログアウト中と見分けられない
   let readOnly = false;
@@ -77,6 +78,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   let person = '';            // refresh に渡し終えた、人と契約
   let said = null;
   const counted = new Map();
+  const personalCloud = cloud?.tenantId && cloud?.uid ? cloud : null;
+  const currentUid = () => personalCloud?.uid ?? session.owner()?.uid ?? null;
 
   function failed(error) {
     const code = String(error?.code ?? error?.name ?? 'Error');
@@ -88,6 +91,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
 
   /** ログイン中の人。ログアウト中は null、保管してあるログインをまだ読めていなければ undefined */
   function plus() {
+    if (personalCloud) return { uid: personalCloud.uid, plan: 'active' };
     if (!session.known()) return undefined;
     const owner = session.owner();
     if (!owner) return null;
@@ -96,24 +100,32 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   }
 
   /** uid の人の物としてだけ送る。途中で別の人に替わったら、送らずに投げる */
-  const sendAs = (uid, valid = () => true) => async (route, init) => {
-    const attempt = async (force) => {
-      const token = await session.getIdToken({ force });
-      if (session.owner()?.uid !== uid || !valid()) throw new ItemError('UNAUTHORIZED');
+  const sendAs = (uid, valid = () => true) => {
+    if (personalCloud) return async (route, init) => {
+      if (uid !== personalCloud.uid || !valid()) throw new ItemError('UNAUTHORIZED');
       return fetch(apiBase + route, { ...init, redirect: 'error',
-        headers: { ...init.headers, authorization: `Bearer ${token}`, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' } });
+        headers: { ...init.headers, authorization: `Bearer ${personalCloud.token}`, 'x-pleiad-cloud-host': `${personalCloud.tenantId}.${personalCloud.cloudHostId}.${personalCloud.generation}`,
+          'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' } });
     };
-    const response = await attempt(false);
-    if (response.status !== 401) return response;
-    await response.body?.cancel();
-    return attempt(true);
+    return async (route, init) => {
+      const attempt = async (force) => {
+        const token = await session.getIdToken({ force });
+        if (session.owner()?.uid !== uid || !valid()) throw new ItemError('UNAUTHORIZED');
+        return fetch(apiBase + route, { ...init, redirect: 'error',
+          headers: { ...init.headers, authorization: `Bearer ${token}`, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' } });
+      };
+      const response = await attempt(false);
+      if (response.status !== 401) return response;
+      await response.body?.cancel();
+      return attempt(true);
+    };
   };
 
   // 打ち切った後も、順番待ちの移行確認や写しの再試行がある。前の組を閉じて
   // 台帳の人がログインと一致するまで、次の読み書きも通信できない時と同じに扱う。
   function forCurrentPerson(place) {
     const guard = call => async (...args) => {
-      if (known() && data.user !== (session.owner()?.uid ?? null)) throw new ItemError('OFFLINE');
+      if (known() && data.user !== currentUid()) throw new ItemError('OFFLINE');
       return call(...args);
     };
     return { ...place, read: guard(place.read), write: guard(place.write) };
@@ -126,8 +138,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   }
 
   function providePlus() {
-    const owner = session.owner(), uid = owner && !owner.expired ? owner.uid : null;
-    const grace = plus()?.plan === 'grace';
+    const owner = session.owner(), uid = personalCloud?.uid ?? (owner && !owner.expired ? owner.uid : null);
+    const grace = !personalCloud && plus()?.plan === 'grace';
     if (uid === plusUid && readOnly === grace) return;
     readOnly = grace;
     if (plusUid && uid !== plusUid) places.provide(`plus:${plusUid}`, null);
@@ -140,23 +152,34 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     }
   }
 
-  function plusPagesOf(uid) {
+  const emptyPages = Object.freeze({
+    count: async () => 0, roots: async () => [],
+    export: async () => ({ externalIds: [], attachments: [], databases: [], rows: [], comments: [], pages: [] }),
+    import: async (bundle) => {
+      if (bundle.pages.length) throw new ItemError('OFFLINE', 'pages');
+      return {};
+    },
+    remove: async () => {}, erase: async () => {},
+  });
+
+  function plusRunOf(uid) {
     let opened;
-    return plusPages(async (operation, input) => {
+    return async (operation, input) => {
       opened ??= personalTenant().then((tenantId) => {
         if (!tenantId) throw new ItemError('OFFLINE');
         return createPlusWorkspacePages({ session, dataDir, fixed: { uid, tenantId }, onWrite: (_operation, value) => pinVoices(value) });
       });
       return (await opened).run(operation, input);
-    });
+    };
   }
 
   // ── ページと件数 ─────────────────────────────────────────────────
 
-  const pcPages = hold => storePages(async (operation, input) => {
+  const pcRun = hold => async (operation, input) => {
     const store = openWorkspaceStore(pagesDirOf(dataDir, hold));
     try { return await store[operation](input); } finally { store.close(); }
-  });
+  };
+  const pcPages = hold => storePages(pcRun(hold));
 
   function pinBundle({ pages }) {
     for (const { snapshot } of pages) {
@@ -165,16 +188,23 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     }
   }
 
-  function pagesOf(hold) {
-    if (hold.startsWith(PC)) return pcPages(hold);
-    if (hold.startsWith('plus:')) return hold === `plus:${plusUid}` ? plusPagesOf(plusUid) : null;
+  function runOf(hold) {
+    if (hold.startsWith(PC)) return pcRun(hold);
+    if (hold.startsWith('plus:')) return hold === `plus:${plusUid}` ? plusRunOf(plusUid) : null;
     if (!serverUrl || hold !== `server:${serverUrl}`) return null;
-    return storePages(async (operation, input) => {
+    return async (operation, input) => {
       const pages = serverPages();
       if (!pages) throw new ItemError('OFFLINE');
       if (operation === 'importWorkspace') pinBundle(input.bundle);
       return pages.run(operation, input);
-    });
+    };
+  }
+
+  function pagesOf(hold) {
+    const run = runOf(hold);
+    if (!run) return null;
+    if (!hold.startsWith('plus:')) return storePages(run);
+    return personalCloud ? emptyPages : plusPages(run);
   }
 
   async function rowsOnPlus(uid) {
@@ -201,6 +231,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     const last = counted.get(hold);
     if (last && Date.now() - last.at < COUNT_MS) return combined(last.found);
     if (hold === `plus:${plusUid}`) {
+      // クラウドの資格では、人の一覧としての rows/list は読めない。個人の移行では行の件数で行き先を選ばない。
+      if (personalCloud) return { ...NO_ROWS, ...local, otherHosts: null };
       try {
         const found = await rowsOnPlus(plusUid);
         counted.set(hold, { at: Date.now(), found });
@@ -214,18 +246,19 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   // ── 組織 ──────────────────────────────────────────────────────
 
   function teams() {
+    if (personalCloud) return [];
     return orgs && orgs.uid === plusUid ? orgs.list.map(org => ({ ...org, shared: isShared(org.workspaceId) })) : null;
   }
   async function readTeams() {
     const uid = plusUid;
-    if (!uid) { orgs = null; return; }
+    if (!uid || personalCloud) { orgs = null; return; }
     const tenants = await listWorkspaceTenants(session.client, uid);
     await confirmShared();
     if (uid === plusUid) orgs = { uid, list: tenants.filter(row => tenantKind(row) === 'organization').map(row => ({ workspaceId: tenantWorkspace(row), role: row.role ?? null })) };
   }
 
   const data = createDataPlace({
-    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, usesServer, teams, hostName, onMoved, onChange, onError: failed,
+    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, usesServer, teams, hostName, onMoved, onChange, onError: failed, adopts: Boolean(personalCloud),
     server: () => (serverUrl ? { id: serverUrl, name: relayHost(serverUrl) } : null),
     noticed: uid => noticedUids.includes(uid),
     dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },   // wait: ほかのプログラムが読んでいる最中のファイル（Windows）
@@ -234,7 +267,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   // ── 追いつく ────────────────────────────────────────────────────
 
   /** ログインの保管が読めない間は、誰か分からない。ログアウトとはみなさず、前の人のまま待つ */
-  const known = () => started && session.known();
+  const known = () => started && (personalCloud || session.known());
 
   let teamsSeen = 'null', teamsTimer = null;
   async function followTeams() {
@@ -279,7 +312,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   return {
     /** 操作 place.* の本体（ctx.place） */
     data, sendAs,
-    get writeBlock() { return personalWriteBlock(data.current.kind, session.owner()?.expired, plus()?.plan); },
+    get writeBlock() { return personalWriteBlock(data.current.kind, !personalCloud && session.owner()?.expired, plus()?.plan); },
     get rowTarget() {
       if (!known() || !readyForRows) return null;
       return data.at;
@@ -288,11 +321,14 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     /** 途中で止まった移行を片付け、今の人の物を開く @param {{ signIn: Promise<unknown>, noticed: string[] }} o signIn: 保管してあるログインの読み込み */
     async start({ signIn, noticed }) {
       noticedUids = noticed;
+      if (personalCloud) providePlus();
       await data.catchUp();
       await signIn;
       started = true;
       await follow();
       readyForRows = true;
+      // クラウドに残っている物を足す。会話があるだけの組は「使っている」ので、refresh は聞こうとして移らない
+      data.adopt();
       onChange();
     },
     /** 自分のサーバーにつながった（place）・切れた（null）。target は 'server:<中継の URL>' */
@@ -319,6 +355,12 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
       const { at } = data;
       if (!at?.startsWith(PC)) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'The personal pages are not on this PC'), { status: 503 });
       return openWorkspaceStore(pagesDirOf(dataDir, at));
+    },
+    /** 今の個人の保存先（この PC・Plus・自分のサーバー）のページの操作を呼ぶ口 */
+    currentPagesRun() {
+      const run = data.at && runOf(data.at);
+      if (!run) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'The personal pages are unavailable'), { status: 503 });
+      return run;
     },
     /** 今の保存先が、つながっている自分のサーバーの時だけ、そのページ */
     ownPages: () => (serverUrl && data.at === `server:${serverUrl}` ? serverPages() : null),

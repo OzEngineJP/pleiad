@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
+import { createCallPages } from '../../core/call/pages.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -589,10 +590,71 @@ async function newerBlockTests(t) {
   }
 }
 
+// 終わった通話の記録: 個人の保存先が Plus の 2 台（控えは別々）
+async function callRecordTests(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-call-records-'));
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  const relay = () => createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: real }, dataDir: root });
+  const pc = name => {
+    const pages = relay();
+    return createCallPages({ file: path.join(root, name + '.json'), openPages: () => (operation, input) => pages.run(operation, input),
+      enabled: () => true, t: key => key });
+  };
+  const room = { kind: 'channel', channelId: 'channel-1' };
+  const call = { callId: 'call-plus', room, channelId: room.channelId, channelName: 'Channel', threadId: 'start-1', startId: 'start-1', noticeId: 'end-1',
+    startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000, workspaceId: null, keep: true };
+  const chunk = { hostId: 'host-1', call, selfId: 'person-1', selfName: 'Self', offset: 0, complete: true,
+    posts: [{ id: 'row-1', at: 1_800_000_000_100, author: { kind: 'person', id: 'person-1', name: 'Self' }, text: 'Hello' }] };
+  const all = () => fake.withStore(store => store.listPages({ all: true, showInternal: true }));
+  const pageOf = id => fake.withStore(store => store.getPage({ id }));
+  try {
+    const two = [pc('a'), pc('b')];
+    const first = await Promise.allSettled(two.map(one => one.save(chunk)));
+    // 重なった後の書き込みは Plus が断る（同じブロックの id）。断られた側は次の同期で合う
+    const [a, b] = await Promise.all(two.map((one, i) => first[i].value ?? one.save(chunk)));
+    const page = pageOf(a.pageId);
+    const records = () => pageOf(a.pageId).blocks.filter(block => block.type === 'notetaker');
+    const links = () => pageOf(page.parentId).blocks.filter(block => block.type === 'childPage');
+    t.ok('通話の記録: 2 台が同時に同期しても、Plus の親・ページ・本文は 1 つ', a.pageId === b.pageId && all().length === 2
+      && records().length === 1 && links().length === 1);
+    const screen = relay();
+    const revisionOf = async id => (await screen.run('getPage', { id })).revision;
+    const [original] = records();
+    const copies = [randomUUID(), randomUUID()];
+    await screen.run('editBlocks', { id: a.pageId, ifRevision: await revisionOf(a.pageId), edits: [
+      { type: 'duplicate', blockId: original.attrs.blockId, newBlockId: copies[0] },
+      { type: 'duplicate', blockId: original.attrs.blockId, newBlockId: copies[1] },
+      { type: 'attributes', blockId: copies[1], attributes: { title: 'Edited heading' } },
+    ] });
+    await screen.run('editBlocks', { id: page.parentId, ifRevision: await revisionOf(page.parentId), edits: [
+      { type: 'duplicate', blockId: links()[0].attrs.blockId, newBlockId: randomUUID() }] });
+    await pc('f').save(chunk);
+    t.ok('通話の記録: 人が複製したブロックとリンクは、控えの無い PC の同期でも残る',
+      copies.every(id => records().some(block => block.attrs.blockId === id)) && records().length === 3 && links().length === 2);
+    await screen.run('deletePage', { id: a.pageId, ifRevision: (await screen.run('getPage', { id: a.pageId })).revision });
+    const trashed = await pc('c').save(chunk);
+    t.ok('通話の記録: Plus のゴミ箱にある記録は作り直さない', trashed.reason === 'gone' && all().length === 1);
+    const trash = await screen.run('listTrash', {});
+    await screen.run('purgeTrash', { deletionId: trash.find(entry => entry.pageIds.includes(a.pageId)).deletionId });
+    const purged = await pc('d').save(chunk);
+    t.ok('通話の記録: Plus で完全に消した記録も作り直さない', purged.reason === 'gone' && all().length === 1);
+    await plus.close();
+    const offline = await pc('e').save({ ...chunk, call: { ...call, callId: 'call-offline' } }).then(() => false, () => true);
+    t.ok('通話の記録: Plus につながらなければ失敗にする（控えに書かず、次の同期で書き直す）', offline && !fs.existsSync(path.join(root, 'e.json')));
+  } finally {
+    fake.close();
+    await plus.close().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export default async function (t) {
   await clientErrorTests(t);
   await workspaceSwitchTests(t);
   await newerBlockTests(t);
+  await callRecordTests(t);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-pages-'));
   const dataDir = path.join(root, 'host');

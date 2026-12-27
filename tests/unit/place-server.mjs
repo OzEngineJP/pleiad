@@ -382,6 +382,12 @@ async function checkInterrupted(t, root, target) {
       await host.move({ kind: 'move', from: 'current', to: 'server' });
     }
     await host.at(key, target);
+    const room = { kind: 'channel', channelId: 'channel-1' };
+    const made = await host.invoke('callPages.save', { hostId: 'host-1', offset: 0, complete: true, selfId: 'person-1', selfName: 'Self', posts: [],
+      call: { callId: 'call-' + target, room, channelId: room.channelId, channelName: 'Channel', threadId: 'start-1', startId: 'start-1', noticeId: 'end-1',
+        startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000, workspaceId: null, keep: true } }).catch(error => ({ error: error.code ?? error.message }));
+    const titles = await titlesOn(host, target);
+    t.ok(`終わった通話の記録を、今の保存先（${target}）のページに作る`, Array.isArray(titles) && titles.includes(made.title), JSON.stringify({ made, titles }));
     for (const saved of [false, true]) {
       const text = target + (saved ? ' 保存済み' : ' 未着'), gate = Promise.withResolvers(), offline = Promise.withResolvers();
       let waiting = false, writes = 0;

@@ -20,10 +20,11 @@ export const PLUS_ACCOUNT = {
  * 偽の Plus とホストを起こす。signedIn（既定は true）なら Plus にログインして返す。
  * 返り値は startServer と同じ形（port・token・stop）に、plus（偽の Plus）と signIn / signOut を足したもの。
  */
-export async function startPlusHost({ dataDir, env = {}, signedIn = true, account = PLUS_ACCOUNT, plusOptions = {}, ...options } = {}) {
+export async function startPlusHost({ dataDir, env = {}, signedIn = true, account = PLUS_ACCOUNT, plusOptions = {}, prepare, ...options } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   const plus = await startFakePlus(plusOptions);
   const place = installPlusPlace(plus, path.join(dataDir, 'plus-place'));
+  prepare?.(plus);   // ホストが起動してすぐ呼ぶ口と名簿は、起動の前に用意する
   const capture = path.join(dataDir, 'plus-external.log');
   const server = await startServer({
     ...options, dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
@@ -59,6 +60,7 @@ export async function startPlusHost({ dataDir, env = {}, signedIn = true, accoun
   const stop = server.stop.bind(server);
   server.stop = async () => { try { await stop(); } finally { place.close(); await plus.close(); } };
   server.plus = plus;
+  server.plusPlace = place;
   server.signedIn = false;
   server.signIn = signIn;
   server.signOut = signOut;

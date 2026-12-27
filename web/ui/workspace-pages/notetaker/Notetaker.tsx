@@ -95,7 +95,7 @@ export type NotetakerOwner = { place: 'pc' | 'plus'; page: string; block: string
 export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patch: Record<string, unknown>, key?: string) => void; owner?: NotetakerOwner | null }) {
   const a = attrs as Attrs & { title?: string; memo?: Memo; transcript?: Transcript; summary?: Summary; format?: string; formatNote?: string;
     startedAt?: string; durationMs?: number; language?: string; split?: string; voices?: { ref?: string } | null;
-    origin?: { kind: 'call'; thread: string; call?: string; channel?: string; name?: string; dm?: boolean } };
+    origin?: { kind: 'call'; thread: string; call?: string; channel?: string; host?: string; name?: string; dm?: boolean } };
   const readOnly = !write;
   // 終わったチャンネルの通話から写したブロック（core/call/pages.mjs）。録らず、「要約を作る」とスレッドへの道だけ出す。話し手は投稿した人で、名前は付け直さない
   const call = a.origin?.kind === 'call' ? a.origin : null;
@@ -321,7 +321,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
 
   /** 通話のスレッドを開く（チャンネルの画面が受ける。web/call/pages.mjs の OPEN_THREAD_EVENT） */
   function openThread() {
-    if (call) dispatchEvent(new CustomEvent('pleiad:open-call-thread', { detail: { call: call.call, channel: call.channel, thread: call.thread } }));
+    if (call) dispatchEvent(new CustomEvent('pleiad:open-call-thread', { detail: { call: call.call, channel: call.channel, thread: call.thread, host: call.host } }));
   }
 
   const speakerButton = (key: string) => {

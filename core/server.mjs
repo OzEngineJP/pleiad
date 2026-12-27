@@ -1492,6 +1492,7 @@ const cloudRowsProbe = createRowConnection(async signal => {
   }
   if (!signal.aborted) {
     cloudRowsPersonal = true;
+    startCloudPlaceHost();
     await remote.status().then(syncRowSenders);
   }
   return true;
@@ -1592,23 +1593,42 @@ const thisHost = await openThisHost({ dataDir: store.dataDir, places,
     return Boolean(account) && (account.status !== 'plus' || (registered.state === 'registered' && registered.hostId === thisHost.hostId()));
   },
   log: line => console.log(`  place: ${line}`) });
-// 個人のデータの保存先（Plus・自分のサーバー・この PC）。組織のクラウドは 1 人の物ではないので持たない
-placeHost = cloudRuntime.tenantId ? null : createPlaceHost({
-  dataDir: store.dataDir, hostId: thisHost.hostId, isThisHost: thisHost.isThisHost, places, openStore, session: plusSession, apiBase: plusConfig.apiBase, appVersion: APP_VERSION,
-  async localRows(owns, channels) {
-    await startSessionView();
-    const chats = listedSessions(sessionView.list({ workspaceId: null, owns, externalLimit: EXTERNAL_ROWS }));
-    const roots = await botHost?.opsDeps().channels.localRoots(channels, owns) ?? new Map();
-    return { roots, sessions: chats.length + [...roots.values()].reduce((n, count) => n + count, 0) };
-  },
-  serverPages: () => remote.ownPages(), usesServer: url => remote.usesServer(url), personalTenant: async () => personalTenantId([await ownPlusTenant()].filter(Boolean)),
-  cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
-  confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
-  pinVoices: value => { voiceHost.pinVoicesIn(value); },
-  hostName: id => (thisHost.isThisHost(id) ? remote.hostInfo()?.hostName ?? os.hostname() : plusHostsCache?.hosts.find(host => host.hostId === id)?.name ?? ''),
-  onMoved: movedPlace, onChange: placeChanged,
-  onError: code => console.error(`  place: ${code}`),
-});
+// 個人のデータの保存先（Plus・自分のサーバー・この PC）。組織のクラウドは 1 人の物ではないので持たない。
+// 個人のクラウドは、Plus の行の口で個人と分かった時に作る。前の起動で作っていれば起動時に作る（移した後の、閉じた PC の写しを読まないように）。
+function buildPlaceHost(cloud = null) {
+  return createPlaceHost({
+    dataDir: store.dataDir, hostId: thisHost.hostId, isThisHost: thisHost.isThisHost, places, openStore, session: plusSession, cloud, apiBase: plusConfig.apiBase, appVersion: APP_VERSION,
+    async localRows(owns, channels) {
+      await startSessionView();
+      const chats = listedSessions(sessionView.list({ workspaceId: null, owns, externalLimit: EXTERNAL_ROWS }));
+      const roots = await botHost?.opsDeps().channels.localRoots(channels, owns) ?? new Map();
+      return { roots, sessions: chats.length + [...roots.values()].reduce((n, count) => n + count, 0) };
+    },
+    serverPages: () => remote.ownPages(), usesServer: url => remote.usesServer(url), personalTenant: async () => personalTenantId([await ownPlusTenant()].filter(Boolean)),
+    cloudHostId: async () => (await getCloudDesktop()).relayHostId ?? null,
+    confirmShared: () => plusHost.confirmWorkspaces(), isShared: workspaceId => sharedTurns.isShared(workspaceId),
+    pinVoices: value => { voiceHost.pinVoicesIn(value); },
+    hostName: id => (thisHost.isThisHost(id) ? remote.hostInfo()?.hostName ?? os.hostname() : plusHostsCache?.hosts.find(host => host.hostId === id)?.name ?? ''),
+    onMoved: movedPlace, onChange: placeChanged,
+    onError: code => console.error(`  place: ${code}`),
+  });
+}
+const knownPersonalCloud = Boolean(cloudRuntime.uid) && openLedger(store.dataDir).state.user === cloudRuntime.uid;
+placeHost = !cloudRuntime.tenantId ? buildPlaceHost() : knownPersonalCloud ? buildPlaceHost(cloudRuntime) : null;
+// 保存先を見せる・選ばせる操作は、クラウドには渡さない
+const screenPlace = () => (cloudRuntime.tenantId ? null : placeHost);
+let cloudPlaceStart = null;
+function startCloudPlaceHost() {
+  if (!cloudRuntime.tenantId || cloudRowsPersonal !== true || placeHost || cloudPlaceStart) return cloudPlaceStart;
+  cloudPlaceStart = (async () => {
+    const host = buildPlaceHost(cloudRuntime);
+    placeHost = host;
+    await host.start({ signIn: thisHost.follow(), noticed: (await store.getPrefs()).rowsNoticeShown ?? [] });
+  })().catch(error => console.error('  place:', error?.code ?? error?.name ?? error))
+    .finally(() => { cloudPlaceStart = null; });
+  return cloudPlaceStart;
+}
+
 let inboxRestricted = placeHost?.data.restricted;
 // 画面を配る時・接続時・保存先が変わった時に同じ印を渡す。ログインの途中はまだ決めない。
 function screenOwner() {
@@ -4355,10 +4375,10 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => placeHost.ope
 const ownPages = () => placeHost?.ownPages() ?? null;
 // Plus へ送る操作の入力に、この PC のノートテイカーの声の特徴の ref があれば、送る前に pin する（整理が消さない。core/voice/notes-voices.mjs）。
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
-// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
+// 終わった通話を個人のページの保存先（この PC・Plus・自分のサーバー）に残す（docs/specs/host.md）。クラウドのホストには個人の保存先が無い
 const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
-const callPages = localPages ? createCallPages({
-  file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
+const callPages = localPages && placeHost ? createCallPages({
+  file: path.join(store.dataDir, 'call-pages.json'), openPages: () => placeHost.currentPagesRun(),
   enabled: callPagesEnabled,
   t: (key, params) => agentT(currentLocale(), key, params),
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
@@ -8338,7 +8358,7 @@ async function markReads(reads) {
 const workspaceOperations = createWorkspaceOperations({
   movedPageIds,
   session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, ownPages,
-  placeStatus: () => ({ current: placeHost?.data.current }), onPlusWrite: pinVoicesForPlus,
+  placeStatus: () => ({ current: screenPlace()?.data.current }), onPlusWrite: pinVoicesForPlus,
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
@@ -10397,7 +10417,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     actorProofRef: actor?.actorProofRef ?? null,
     ownerUid: hostOwnerUid,
     // 個人のデータの保存先（core/ops/place.mjs）
-    place: placeHost?.data ?? null,
+    place: screenPlace()?.data ?? null,
     // 組織のチャンネルに人を入れる（第 2 段 A5）: 共有ホストが効いているか（同意した PC・クラウド）と、組織の名簿（{ uid, role, name }[]。読めなければ null）
     sharedHost: sharedHostOn(),
     directory: ws => cardRoster.list(ws),
@@ -12875,7 +12895,7 @@ function makeBotHost() {
     // 同意は動いている間に変わるので、呼ぶたびに見る
     listPeople: async channel => (sharedHostOn() ? channelDirectoryNames(channel?.workspaceId) : []),
     requireThreadHost,
-    chats: placeHost && { ownsChats: ownsChat, origin: chatOrigin, get at() { return placeHost.data.at; } },
+    chats: { ownsChats: ownsChat, origin: chatOrigin, get on() { return Boolean(placeHost); }, get at() { return placeHost?.data.at ?? null; } },
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える

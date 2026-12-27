@@ -1,6 +1,6 @@
-// 終わった通話を、入った人の「この PC › 通話の記録」のページへ写す画面の側（docs/specs/host.md）。
+// 終わった通話を、入った人の個人の保存先の「通話の記録」のページへ写す画面の側（docs/specs/host.md）。
 //   読む先    通話のホスト（call.ended・call.transcript）。手元のホストもほかのホストも同じ口で読む。
-//   書く先    いつも手元の PC（callPages.save）。ページを書くのは core/call/pages.mjs。Plus のブラウザー（PC の無い画面）では何もしない。
+//   書く先    手元のホストの個人の保存先（callPages.save）。ページを書くのは core/call/pages.mjs。書けるホストの無い Plus のブラウザーでは何もしない。
 //   いつ      開いた時（閉じていた間に終わった通話・直された投稿をまとめて合わせ直す）、通話の終わりの行が届いた時、
 //             写した通話のスレッドの投稿が直された・消された時、開いているホストを SYNC_MS ごとに。
 //   画面      スレッドの「通話が終わりました」の下の「開く」の行（saved）と、ブロックの頭のチャンネル（pleiad:open-call-thread）。
@@ -144,16 +144,17 @@ export function createCallPagesSync(host, deps = {}) {
     if (p.notice?.kind === 'callEnded') { void sync(at); return; }
   }
 
-  /** ブロックの頭のチャンネル: 写した通話のスレッドを、そのホストで開く */
-  async function openCallThread({ call, channel, thread } = {}) {
+  /** ブロックの頭のチャンネル: 写した通話のスレッドを、そのホストで開く。控えに無ければ、ブロックの origin のホスト（from）で開く */
+  async function openCallThread({ call, channel, thread, host: from } = {}) {
     if (!channel || !thread) return;
     if (call) {
       const info = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: [call] }).catch(() => null);
       const matches = info?.pages.filter(p => p.pageId && p.channelId === channel && (p.threadId ?? p.startId) === thread);
-      if (matches?.length !== 1) return;
+      if (!matches || matches.length > 1 || (!matches.length && !from)) return;
       const p = matches[0];
-      return host.navigate?.({ channelId: channel, ...(p.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
-        ...(!isOwnHost(hostKey(p.hostId)) ? { hostId: p.hostId } : {}) });
+      const at = p ? p.hostId : from;
+      return host.navigate?.({ channelId: channel, ...(p?.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
+        ...(!isOwnHost(hostKey(at)) ? { hostId: at } : {}) });
     }
     await host.navigate?.({ channelId: channel, threadId: thread });
   }
