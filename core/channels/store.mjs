@@ -222,7 +222,7 @@ export function createChannelStore({ dir, places, chats, readOnly = false, readF
   // 印はログの操作に置く。投稿の写しを配る時にアカウントやサーバー名を出さない。
   const visible = (entry, post, owns) => !post.withdrawnAt && (!owns || owns((post.threadId ? entry.posts.get(post.threadId) : post)?.[origin]));
   const filterOf = id => {
-    if (!chats) return null;
+    if (!chats || chats.on === false) return null;
     const channel = find(id);
     if (!channel) return () => false;
     return channel.workspaceId ? null : chats.ownsChats;

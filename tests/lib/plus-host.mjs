@@ -59,6 +59,7 @@ export async function startPlusHost({ dataDir, env = {}, signedIn = true, accoun
   const stop = server.stop.bind(server);
   server.stop = async () => { try { await stop(); } finally { place.close(); await plus.close(); } };
   server.plus = plus;
+  server.plusPlace = place;
   server.signedIn = false;
   server.signIn = signIn;
   server.signOut = signOut;
