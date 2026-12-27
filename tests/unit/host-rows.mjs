@@ -199,6 +199,14 @@ async function checkSender(t, dir) {
     t.ok('保存先の無い中継には、次につながるまで送り直さない', routes(from) === 'check', routes(from));
     t.ok('要求は 1 本ずつ送る', !overlapped);
     t.ok('ログに残るのは失敗の種類だけで、題も例外の文も出ない', logs.join() === 'rows: ECONNRESET', logs.join());
+
+    from = calls.length;
+    fail = Object.assign(new Error('秘密の題'), { status: 401 });
+    sender.connect('4');
+    await until(() => calls.length > from, '資格の断り');
+    place.touch();
+    await sleep(2500);
+    t.ok('資格が合わない（401）と、次につながるまで送り直さない', calls.length === from + 1 && logs.join() === 'rows: ECONNRESET,rows: 401', JSON.stringify([routes(from), logs]));
   } finally {
     sender.connect(null);
     await stores.relay.close();
@@ -372,9 +380,10 @@ async function checkCloudServer(t, dir, kind) {
       PLEIAD_BACKENDS: 'pleiad-agent', PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: tenantId, PLEIAD_CLOUD_HOST_ID: cloudHostId,
       PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: token, PLEIAD_CLOUD_UID: PLUS_ACCOUNT.uid,
   };
-  const server = await startPlusHost({ dataDir, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl }, env: cloudEnv });
+  const cloudRow = { uid: PLUS_ACCOUNT.uid, cloudHostId, generation: 1, ...(kind === 'organization' && { workspaceKind: 'org' }) };
+  const server = await startPlusHost({ dataDir, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl }, env: cloudEnv,
+    prepare: plus => { plus.state.cloudHosts[tenantId] = cloudRow; } });
   plusRef = server.plus;
-  plusRef.state.cloudHosts[tenantId] = { uid: PLUS_ACCOUNT.uid, cloudHostId, generation: 1, ...(kind === 'organization' && { workspaceKind: 'org' }) };
   // 持ち主の Plus にある個人の物。個人のクラウドはこれを開き、組織のクラウドは読まない
   if (kind !== 'startup') await server.plusPlace.put(PLUS_ACCOUNT.uid, [
     { kind: 'bot', id: 'b_plusbot', base: 0, data: { ...SAMPLES.bot, name: 'PlusOwl', run: { ...SAMPLES.bot.run, backend: 'pleiad-agent' }, pulse: { on: false } } },
@@ -469,9 +478,9 @@ async function checkCloudServer(t, dir, kind) {
           && JSON.stringify(thread).includes('クラウドで返事'), JSON.stringify({ lists, thread }).slice(0, 600));
     } finally { await reader.close(); }
     // 2 回目の起動。行の口が無く個人かを確かめられなくても、台帳の覚えで Plus の置き場を開く
-    const again = await startPlusHost({ dataDir, timeoutMs: 30_000, signedIn: false, env: cloudEnv });
+    const again = await startPlusHost({ dataDir, timeoutMs: 30_000, signedIn: false, env: cloudEnv,
+      prepare: plus => { plus.state.cloudHosts[tenantId] = cloudRow; } });
     try {
-      again.plus.state.cloudHosts[tenantId] = { uid: PLUS_ACCOUNT.uid, cloudHostId, generation: 1 };
       const client = await open({ port: again.port, token: again.token });
       try {
         const listed = await until(async () => {
@@ -482,6 +491,23 @@ async function checkCloudServer(t, dir, kind) {
         t.ok('前の起動で移したクラウドは、個人かの確かめを待たずに Plus の置き場を開いて書ける', listed.bots.length > 0);
       } finally { client.close(); }
     } finally { await again.stop(); }
+    // 3 回目の起動。資格が外れた後は、置き場も合図も 401（行の口の 401 は checkSender）
+    const revoked = await startPlusHost({ dataDir, timeoutMs: 30_000, signedIn: false, env: cloudEnv,
+      prepare: plus => { plus.state.cloudHosts[tenantId] = { ...cloudRow, revoked: true }; } });
+    try {
+      const paths = ['/v1/items/', '/v1/rows/events'];
+      const count = prefix => revoked.plus.state.calls.filter(call => call.path.startsWith(prefix)).length;
+      await until(() => paths.every(prefix => count(prefix) > 0), '外れた資格の要求が置き場と合図の口に届く', 30_000);
+      await sleep(2000);   // 起動の時に続けて読む分が済むまで
+      const before = paths.map(count);
+      await sleep(4000);
+      const sent = paths.map((prefix, n) => count(prefix) - before[n]);
+      const client = await open({ port: revoked.port, token: revoked.token });
+      try { await client.cmd('invoke', { op: 'bots.list', args: {} }); } finally { client.close(); }
+      // 試し直しは 1 秒から倍々。間をあけずに送れば、4 秒で何百件にもなる
+      t.ok('クラウドの資格が外れて 401 が返っても、サーバーは落ちず、間をあけずに送り続けない',
+        sent[0] <= 10 && sent[1] <= 3 && !revoked.tail(200).includes('[unhandledRejection]'), JSON.stringify({ sent, log: revoked.tail(8) }));
+    } finally { await revoked.stop(); }
   } finally {
     host.close();
     await server.stop().catch(() => {});

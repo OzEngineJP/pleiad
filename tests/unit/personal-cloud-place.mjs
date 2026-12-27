@@ -62,7 +62,8 @@ async function fixture(root, name) {
 async function openHost(dataDir, apiBase) {
   fs.mkdirSync(dataDir, { recursive: true });
   createLedger(dataDir, { user: null });
-  const places = await openPlaces({ dataDir, onError: code => { throw new Error(code); } });
+  // 製品の onError は記録するだけ（閉じる時に打ち切った読み取りもここに来る）。投げると試験のプロセスごと落ちる
+  const places = await openPlaces({ dataDir, onError: () => {} });
   const host = createPlaceHost({
     dataDir, hostId: () => 'cloud-host', places, openStore: file => openItemStore({ file }), session, cloud: runtime,
     apiBase, appVersion: 'test', localRows: async () => ({ roots: new Map(), sessions: 0 }), serverPages: () => null,
