@@ -3,7 +3,7 @@
 // ほかの人の共有変更は workspaceHostsChanged が届かない。組織を表示している間だけ補う。
 import { currentWorkspaceId, currentWorkspaceName, currentWorkspaceReady, onCurrentWorkspace } from './current-workspace.mjs';
 
-// 読み直しの間隔（回数 = 要素数）。起動直後にサーバーが組織の種類を覚え直すのを待つ。合わせて約 15 秒で打ち切る
+// 読み直しの間隔（回数 = 要素数）。起動直後の一時的な失敗と、サーバーが組織の種類を覚え直すのを待つ。合わせて約 15 秒で打ち切る
 const WORKSPACE_HOSTS_RETRY_MS = [1000, 2000, 4000, 8000];
 const TEAM_REFRESH_MS = 60_000;
 
@@ -12,12 +12,13 @@ const TEAM_REFRESH_MS = 60_000;
  * @param {(command: string, args?: object) => Promise<any>} o.request 手元のサーバーへの問い合わせ
  * @param {() => boolean} o.enabled ホストを絞る画面か。false なら読まない
  * @param {boolean} [o.includePersonal] PC 版では個人でも一覧を取る
- * @param {() => void} [o.onError] 一覧の取得失敗を知らせる
+ * @param {() => void} [o.onError] 一覧の取得失敗を知らせる（続けて失敗しても 1 回）
  * @param {() => void} o.onChange 値が変わったとき（入力欄の描き直し）
  * @param {(workspaceId: string) => Promise<any> | any} [o.read] 値の読み方（既定は手元のサーバーの workspaceHosts。ブラウザー版は Plus のホストの一覧から組む）
  * @param {() => Promise<void>} [o.refreshHosts] ブラウザー版で Plus の一覧を更新する（subscribeHosts が load を呼ぶ）
  * @param {{ addEventListener?: Function, document?: Document, setTimeout?: Function, clearTimeout?: Function }} [o.target] 出来事を受ける窓（試験で差し替える）
  * @param {number[]} [o.retryMs] 読めなかったとき・組織の違う答えのときの読み直しの間隔（ミリ秒。要素数が上限の回数。試験で差し替える）
+ *   答えの pending: true は「ログインを読み終えていない」。0 台とは覚えず、workspaceHostsChanged で読み直す
  */
 export function createWorkspaceHostGate({ request, enabled, onChange, onError, includePersonal = false, read = null, refreshHosts, target = globalThis.window, retryMs = WORKSPACE_HOSTS_RETRY_MS }) {
   /** @type {import('./workspace-hosts.mjs').WorkspaceHosts & { id: string } | null} */
@@ -28,6 +29,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
   let pending = null;
   let retryTimer = null;
   let timer, overdue = false;
+  let reported = false;
   function schedule() {
     if (currentWorkspaceId() && enabled()) timer = target?.setTimeout?.(check, TEAM_REFRESH_MS);
   }
@@ -53,7 +55,7 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
     return pending;
   }
 
-  // 読めなかった・組織の違う答えが返ったときは、間隔を置いて数回だけ読み直す（起動の直後はサーバーが種類を覚え直す途中で個人と答えることがある）。
+  // 読めなかった・組織の違う答えが返ったときは、間隔を置いて数回だけ読み直す（起動の直後は一時的に届かない・サーバーが種類を覚え直す途中で個人と答えることがある）。
   // 回数に上限を付ける。切り替え・出来事・手動の load はこの数え直しを打ち切って最初からにする
   function scheduleRetry(attempt) {
     if (attempt >= retryMs.length) return;
@@ -76,15 +78,20 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
       return;
     }
     // request/read が同期で投げても（手元のサーバーにまだつないでいない等）、読めなかったのと同じに扱う（load の Promise を reject させない）
-    const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {})).catch(() => null);
+    let failure = null;
+    const answer = await Promise.resolve().then(() => read ? read(workspaceId) : request('workspaceHosts', {}))
+      .catch(error => { failure = error; return null; });
     if (mine !== seq) return;
+    if (answer?.pending) { if (background) schedule(); return; }
     const same = workspaceId && typeof answer?.workspaceId === 'string' && answer.workspaceId.toLowerCase() === workspaceId.toLowerCase();
-    const valid = same && Array.isArray(answer.hosts);
+    const answered = Array.isArray(answer?.hosts);
+    const valid = same && answered;
     if (valid || background) schedule();
     if (background && !valid) return; // 一時的に届かなくても、表示中の一覧を空にしない
-    if (!Array.isArray(answer?.hosts)) onError?.();
-    // 読めなかったとき・別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
-    personalHosts = !workspaceId && !answer?.workspaceId && Array.isArray(answer?.hosts) ? answer.hosts : null;
+    if (answered) reported = false;
+    else if (!reported) { reported = true; onError?.(); }
+    // 個人で読めなかったときは、前に読めた一覧を残す。別のワークスペースの答えは使わない（workspaceScope が組織の候補を空にする）
+    if (answered || workspaceId) personalHosts = answered && !workspaceId && !answer.workspaceId ? answer.hosts : null;
     const next = same ? {
       id: workspaceId,
       name: currentWorkspaceName() || workspaceId,
@@ -96,8 +103,8 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
     if (valid && JSON.stringify(next) === JSON.stringify(value)) return;
     value = next;
     onChange();
-    // 読み直すのは組織を開いているときだけ。個人では「読めない」が恒久の断り（ホスト自身の画面だけ等）のことがあり、読み直しても変わらない
-    if (workspaceId && !valid) scheduleRetry(attempt);
+    // 個人は失敗だけ読み直す（読めた 0 台はそのまま）。host_only は恒久の断りなので、読み直しても変わらない
+    if (!valid && failure?.code !== 'host_only' && (workspaceId || failure)) scheduleRetry(attempt);
   }
 
   onCurrentWorkspace(() => { void load(); });

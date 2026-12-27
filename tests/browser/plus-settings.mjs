@@ -345,7 +345,7 @@ try {
   }
   await signInNoWait();
   // 入口からのログインは、契約が分かるまで窓で待つ。閉じて、下の設定の読み込み中を見る
-  await page.locator('dialog.dl-login').getByRole('button', { name: '閉じる' }).click();
+  await page.locator('dialog.dl-login .dialog-close').click();
   await openWorkspace();
   await page.waitForSelector('#workspacePanel .rm-skel', { timeout: 3000 });
   ok('読み込み中: プランは場所取りで「無料」と出さない', !(await workspaceText(page)).includes('無料'), await workspaceText(page));

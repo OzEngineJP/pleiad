@@ -4454,9 +4454,9 @@ function relearnWorkspaceKind() {
 plusSession.onChange(({ type }) => {
   if (type === 'signedIn' || type === 'account' || type === 'config') relearnWorkspaceKind();
 });
-// 起動の直後に読んだ workspaceHosts は、サインイン前・Plus に届く前だと Plus のホストの無い答え（空・失敗）になる。
-// 画面は個人のワークスペースでは読み直さないので、Plus に届くようになった（サインイン・アカウントを読めた・届かなかった後に届いた）
-// そのときに 1 回、一覧の取り直しを送る（relearnWorkspaceKind の組織の種類の覚え直しとは別。個人のままでも要る）
+// 起動の直後に読んだ workspaceHosts は、ログインが戻る前・Plus に届く前だと Plus のホストの無い答え（未定・失敗）になる。
+// ログインの状態が決まった・変わった、Plus に届くようになった（core/plus/reach-watch.mjs）そのときに 1 回、一覧の取り直しを送る
+// （relearnWorkspaceKind の組織の種類の覚え直しとは別。個人のままでも要る）
 const plusReached = createPlusReachWatch();
 plusSession.onChange(({ status }) => {
   if (plusReached(status)) emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
@@ -16185,7 +16185,9 @@ wss.on("connection", (ws, req) => {
           // Plus のブラウザー接続（共有先のメンバーを含む）には、この PC の情報を渡さない。
           if (!local && (browserScope || !via)) return reply(false, t('remote.hostOnly'), 'host_only');
           const workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: true });
-          if (!plusSession.snapshot().signedIn) return reply(true, { workspaceId, hosts: [], localShared: false });
+          // pending: ログインを読み終えていない（ホスト 0 台とは限らない）。決まったら workspaceHostsChanged が行く
+          const { signedIn, loginKnown } = plusSession.snapshot();
+          if (!signedIn) return reply(true, { workspaceId, hosts: [], localShared: false, ...(loginKnown === false && { pending: true }) });
           if (!local) {
             if (workspaceId) await plusHost.confirmWorkspaces();
             const localShared = Boolean(workspaceId && sharedTurns.isShared(workspaceId));
@@ -16195,13 +16197,15 @@ wss.on("connection", (ws, req) => {
               localNeedsFolder: localAccepts && !sharedHostCloud && !sharedHostPolicy.workspace(workspaceId).folders.length,
             });
           }
-          const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant();
+          // 読めなかったら、次に Plus に届いた時にもう 1 回知らせる
+          const missed = error => { plusReached.missed(); throw error; };
+          const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant().catch(missed);
           // 個人のワークスペースが無い人・読むだけの期間の人には、ほかのホストが無いだけ（読めなかったのではない）
           if (!workspaceId && !wanted) return reply(true, { workspaceId, hosts: [], localShared: false });
           if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) throw new Error('workspace unavailable');
           const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
           const [catalog, ownRows] = await Promise.all([
-            desktopCatalog(wanted, true),
+            desktopCatalog(wanted, true).catch(missed),
             ownHostId ? plusSession.client.request('GET', '/v1/hosts/' + ownHostId + '/workspaces').catch(() => null) : null,
           ]);
           await plusHost.confirmWorkspaces();

@@ -121,6 +121,53 @@ export default async function (t) {
   await answerRest();
   t.ok('接続を切り替えた後は、前の接続の返事を配らない', got.join() === '', got.join());
 
+  // ---- 行だけの取り直しが待っている・走っている時の全体の頼みは、行だけで終わらない
+  const merging = () => {
+    const calls = [];
+    const list = createSessionListRefresh({
+      actions: createSidebarActions((command, args) => new Promise(resolve => calls.push({ command, args, resolve }))),
+      publishRows() {}, publishStatuses() {}, publishPrefs() {}, publishBackends() {}, publishRunning() {},
+      hasBackends: () => false,
+    });
+    const rows = async () => {
+      calls.splice(calls.findIndex(call => call.command === 'listSessions'), 1)[0].resolve([]);
+      await tick();
+    };
+    const asked = () => calls.map(call => call.command).filter(command => command !== 'listSessions').sort().join();
+    return { list, rows, asked, lists: () => calls.filter(call => call.command === 'listSessions').length };
+  };
+  const rest = 'backends,listStatuses,prefs,running';
+  const only = { sessionsOnly: true, listedOnly: true };
+
+  let m = merging();
+  m.list.refresh(only);
+  m.list.refresh(only);
+  m.list.refresh({ listedOnly: true });
+  m.list.refresh(only);
+  await m.rows();
+  t.ok('待っている行だけの取り直しは、全体の頼みで全体になる', m.lists() === 1 && m.asked() === rest, `${m.lists()} ${m.asked()}`);
+
+  m = merging();
+  m.list.refresh(only);
+  m.list.refresh({ sharePending: true, listedOnly: true });
+  await m.rows();
+  t.ok('走っている行だけの取り直しには、全体の頼みは相乗りしない', m.lists() === 1 && m.asked() === rest, `${m.lists()} ${m.asked()}`);
+
+  m = merging();
+  m.list.refresh(only);
+  m.list.refresh(only);
+  m.list.refresh({ sharePending: true, listedOnly: true });
+  await m.rows();
+  t.ok('行だけの取り直しが走っていて待ってもいる時の全体の頼みも、全体になる', m.lists() === 1 && m.asked() === rest, `${m.lists()} ${m.asked()}`);
+
+  m = merging();
+  m.list.refresh({ listedOnly: true });
+  m.list.refresh({ sharePending: true, listedOnly: true });
+  m.list.refresh({ sharePending: true, ...only });
+  t.ok('走っている全体の取り直しには相乗りする（頼みは増えない）', m.lists() === 1 && m.asked() === rest, `${m.lists()} ${m.asked()}`);
+  await m.rows();
+  t.ok('相乗りだけなら次の取り直しは走らない', m.lists() === 0, `${m.lists()}`);
+
   // ---- 作成元の字
   t.ok('外で作った会話の場所を返す', externalPlace({ origin: { by: 'external', place: 'vscode' } }) === 'vscode');
   t.ok('Pleiad の会話・自動で走った会話・印の無い行は null', externalPlace({ origin: { by: 'automated', place: 'terminal' } }) === null
