@@ -310,7 +310,7 @@ export default async function (t) {
       }
       {
         // 個人では、読めない（ホスト自身の画面だけ等の恒久の断り）も正しい空の答えも、読み直さない
-        for (const [label, answer] of [['読めない', new Error('This can only be done on the host\'s own screen')], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
+        for (const [label, answer] of [['恒久の断り', Object.assign(new Error('host only'), { code: 'host_only' })], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
           let calls = 0;
           const personal = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
             request: async () => { calls++; if (answer instanceof Error) throw answer; return answer; }, onChange: () => {}, target: null, retryMs: [1, 1, 1] });
@@ -320,7 +320,7 @@ export default async function (t) {
         }
       }
       {
-        // 起動の直後（サインイン前の空・Plus に届かない失敗）の後に Plus に届くようになったら、
+        // 起動の直後（サインイン前の空・Plus に届かない失敗）の後にログインが決まる・Plus に届くようになったら、
         // サーバーが出す workspaceHostsChanged（core/plus/reach-watch.mjs）で個人の一覧に停止中のクラウドが出る
         const stoppedCloud = { id: 'personal-cloud', name: 'Cloud', kind: 'cloud', status: 'stopped' };
         const target = new EventTarget();
@@ -337,9 +337,9 @@ export default async function (t) {
         await personal.load();
         t.ok('起動の直後（サインイン前）は個人の一覧に Plus のホストが無い', personal.personalHosts?.length === 0);
         phase = 'unreachable';
-        announce({ signedIn: true, uid: 'u1' }); // サインインしたが、まだアカウントを読めていない = 届いた印ではない
+        announce({ signedIn: true, uid: 'u1' }); // サインインしたが、まだ Plus に届かない
         await personal.settled();
-        t.ok('アカウントを読めるまでは読み直させない（Plus のホストは出ないまま）', !personal.personalHosts?.length);
+        t.ok('サインインしただけで Plus に届かないうちは、Plus のホストは出ない', !personal.personalHosts?.length);
         phase = 'reachable';
         announce({ account: { uid: 'u1', status: 'plus' } });
         await personal.settled();
@@ -361,7 +361,7 @@ export default async function (t) {
         announce({ signedIn: false, account: null, uid: null });
         announce({ signedIn: true, uid: 'u2', account: { uid: 'u2', status: 'plus' } });
         await counting.settled();
-        t.ok('サインインし直したら（別のアカウントでも）1 回だけ読み直す', calls === before + 2, String(calls - before));
+        t.ok('ログアウトと、サインインし直し（別のアカウントでも）で 1 回ずつ読み直す', calls === before + 3, String(calls - before));
       }
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
