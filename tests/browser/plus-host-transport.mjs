@@ -43,14 +43,7 @@ async function until(read, label, ms = 20_000) {
   throw new Error('Timed out waiting for ' + label + (last ? ': ' + JSON.stringify(last).slice(0, 500) : ''));
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
-  '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.otf': 'font/otf', '.bcmap': 'application/octet-stream',
-};
-
-function fixtureServer({ app, relayWs, plus, hosts, challenges }) {
+function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
   const server = httpServer(async (req, res) => {
     const url = new URL(req.url, app);
     const json = (status, body) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
@@ -135,43 +128,38 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges }) {
       }
       if (url.pathname === `/session/billing/${tenant.id}` && req.method === 'GET') return json(200, { credits: null });
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(404, { error: { code: 'not_found' } });
-      if (url.pathname === '/vendor/i18next.mjs') {
-        const body = await readFile(path.join(ROOT, 'node_modules', 'i18next', 'dist', 'esm', 'i18next.js')).catch(() => null);
-        if (!body) return json(404, { error: { code: 'not_found' } });
-        res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
-        return res.end(body);
-      }
       // Plus serves this small integration module outside the OSS web tree. In this fixture there are no
       // legacy framed-host bundles, so the empty clearAll result is the production-shaped outcome.
       if (url.pathname === '/lib/host-cache.mjs') {
         res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
         return res.end('export function createHostCaches() { return { async clearAll() { return []; } }; }\n');
       }
-      const remoteModule = /^\/_pleiad-remote\/([\w-]+\.mjs)$/.exec(url.pathname)?.[1];
-      if (remoteModule) {
-        const body = await readFile(path.join(ROOT, 'web', 'remote', remoteModule)).catch(() => null);
-        if (!body) return json(404, { error: { code: 'not_found' } });
-        res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store', 'service-worker-allowed': '/' });
-        return res.end(body);
-      }
       if (url.pathname === '/_pleiad-remote/loader') {
         res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', 'service-worker-allowed': '/' });
         return res.end('<!doctype html><script type="module" src="/_pleiad-remote/browser-loader.mjs"></script>');
       }
-      const file = path.normalize(path.join(ROOT, 'web', decodeURIComponent(url.pathname === '/' ? 'index.html' : url.pathname)));
-      if (!file.startsWith(path.join(ROOT, 'web') + path.sep)) return json(403, { error: { code: 'forbidden' } });
-      let data = await readFile(file).catch(() => null);
-      if (!data) return json(404, { error: { code: 'not_found' } });
-      if (file.endsWith('index.html')) {
-        const styles = await readFile(path.join(ROOT, 'web', 'generated', 'styles.links'), 'utf8');
-        const preloads = await readFile(path.join(ROOT, 'web', 'generated', 'startup.links'), 'utf8').catch(() => '');
-        data = Buffer.from(String(data)
-          .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="0.0.0+test"><meta name="pleiad-plus-startup" content="/_app/releases/${release}/startup.json">`)
-          .replace('<!-- pleiad-react-styles -->', styles)
-          .replace('</head>', (preloads ? preloads + '\n' : '') + '</head>'));
+      const upstream = web.current;
+      if (!upstream) return json(503, { error: { code: 'web_upstream_not_ready' } });
+      const remoteModule = /^\/_pleiad-remote\/([\w-]+\.mjs)$/.exec(url.pathname)?.[1];
+      const target = new URL((remoteModule ? `/remote/${remoteModule}` : url.pathname) + url.search, upstream.origin);
+      target.searchParams.set('token', upstream.token);
+      const response = await fetch(target, { method: req.method, redirect: 'manual' });
+      const headers = {};
+      for (const name of ['content-type', 'cache-control', 'x-content-type-options']) {
+        const value = response.headers.get(name);
+        if (value) headers[name] = value;
       }
-      res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-      res.end(data);
+      if (remoteModule) headers['service-worker-allowed'] = '/';
+      if (url.pathname === '/' || url.pathname === '/index.html') {
+        const html = await response.text();
+        res.writeHead(response.status, headers);
+        return res.end(html.replace('</head>', `<meta name="pleiad-plus-startup" content="/_app/releases/${release}/startup.json"></head>`));
+      }
+      res.writeHead(response.status, headers);
+      if (!response.body) return res.end();
+      const stream = Readable.fromWeb(response.body);
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
     } catch (error) {
       json(500, { error: { code: 'fixture_error', message: error.message } });
     }
@@ -184,13 +172,11 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   const stops = [];
   t.after(async () => {
     for (const stop of stops.reverse()) {
-      if (debug) console.error('[cleanup] begin', stop.stopName ?? 'stop');
       // A stuck browser or server must not keep the test process (or CI) alive after a failure.
       let timer;
       const bounded = new Promise(resolve => { timer = setTimeout(resolve, 8_000); timer.unref?.(); });
       await Promise.race([Promise.resolve().then(() => stop()).catch(() => {}), bounded]);
       clearTimeout(timer);
-      if (debug) console.error('[cleanup] end', stop.stopName ?? 'stop');
     }
     await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
@@ -206,8 +192,7 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   });
   const ticketVerifier = createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl });
   const browserJtis = createJtiStore();
-  const debug = process.env.PHT_DEBUG === '1';
-  const relay = createRelay({ enrollSecret: randomBytes(32).toString('base64url'), trustProxy: false, logger: debug ? console.error : () => {},
+  const relay = createRelay({ enrollSecret: randomBytes(32).toString('base64url'), trustProxy: false, logger: () => {},
     authz: { ...hostAuthz, browserUpgrade({ route, headers }) {
       // The relay treats any returned thenable as opting into the browser-upgrade path.
       // Return null synchronously for ordinary host/device upgrades so PC hosts keep using header auth.
@@ -225,13 +210,13 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
       })();
     } } });
   const { port: relayPort } = await relay.listen(0, '127.0.0.1');
-  stops.push(Object.assign(() => relay.close(), { stopName: 'relay' }));
+  stops.push(() => relay.close());
   const relayWs = `ws://127.0.0.1:${relayPort}/v1/device`;
   // PC hosts append their route to this base URL. Browser tickets carry the complete device WebSocket URL.
   plus = await startFakePlus({ relayUrl: `http://127.0.0.1:${relayPort}` });
-  stops.push(Object.assign(() => plus.close(), { stopName: 'fake-plus' }));
+  stops.push(() => plus.close());
   const place = installPlusPlace(plus, path.join(scratch, 'plus-place'));
-  stops.push(Object.assign(() => place.close(), { stopName: 'plus-place' }));
+  stops.push(() => place.close());
   plus.state.accounts[uid] = { uid, status: 'plus', plan: { id: 'plus' }, limits: { hosts: 4, devicesPerHost: 16 }, sync: { enabled: false } };
 
   const challenges = new Map();
@@ -249,9 +234,10 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   const fixturePort = await listen(probe);
   await new Promise(resolve => probe.close(resolve));
   const app = `http://app.localhost:${fixturePort}`;
-  const appServer = fixtureServer({ app, relayWs, plus, hosts: hostRows, challenges });
+  const webUpstream = { current: null };
+  const appServer = fixtureServer({ app, relayWs, plus, hosts: hostRows, challenges, web: webUpstream });
   await listen(appServer, fixturePort);
-  stops.push(Object.assign(() => new Promise(resolve => { appServer.close(resolve); appServer.closeAllConnections?.(); }), { stopName: 'fixture-http' }));
+  stops.push(() => new Promise(resolve => { appServer.close(resolve); appServer.closeAllConnections?.(); }));
 
   async function startHost(label, kind) {
     const capture = path.join(scratch, `${label}-external.log`);
@@ -259,43 +245,36 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
       env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'en', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_REMOTE_BROWSER_ORIGIN: app, ...(kind === 'cloud' ? { PLEIAD_KIND: 'cloud',
           PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href } : {}) } });
-    stops.push(Object.assign(() => host.stop(), { stopName: label + '-server' }));
-    if (debug) {
-      host.child.stdout.on('data', chunk => process.stderr.write(`[${label} out] ${chunk}`));
-      host.child.stderr.on('data', chunk => process.stderr.write(`[${label} err] ${chunk}`));
-    }
+    stops.push(() => host.stop());
     const client = await open(host);
-    stops.push(Object.assign(() => client.terminate(), { stopName: label + '-client' }));
-    if (debug) console.error(`[fixture] ${label} plusLogin`);
+    stops.push(() => client.terminate());
     await client.cmd('plusLogin');
     const login = await until(async () => (await readFile(capture, 'utf8').catch(() => '')).trim().split(/\n/).at(-1), label + ' sign-in URL');
     assert.ok((await fetch(login)).ok);
     await until(async () => (await client.cmd('plusStatus')).signedIn, label + ' sign-in');
-    if (debug) console.error(`[fixture] ${label} signed in`);
     await client.cmd('setRemoteSettings', { enabled: true, plusConnect: true, hostName: label });
-    if (debug) console.error(`[fixture] ${label} remote settings`);
     const status = await until(async () => {
       const value = await client.cmd('remoteStatus');
       return value.links.plus.state === 'connected' && value;
     }, label + ' relay connection');
-    if (debug) console.error(`[fixture] ${label} relay connected`, status.hostId);
     const row = { id: status.hostId, publicKey: plus.state.hosts[status.hostId].publicKey, name: label, kind };
     row.origin = `http://${row.id}.hosts.localhost:${fixturePort}`;
     const backend = kind === 'cloud' ? 'pleiad-agent' : 'fake';
     await client.cmd('authLogin', { backend });
     await client.cmd('completeSetup', { backend });
-    return { ...row, client };
+    return { ...row, client, web: { origin: `http://127.0.0.1:${host.port}`, token: host.token } };
   }
 
   const [cloud, pc] = await Promise.all([startHost('Cloud Host', 'cloud'), startHost('Fixture PC', 'pc')]);
   hostRows.cloud = cloud;
   hostRows.pc = pc;
+  webUpstream.current = cloud.web;
   const work = path.join(scratch, 'work');
   await mkdir(work);
   const { sessionId } = await pc.client.cmd('newSession', { backend: 'fake', cwd: work });
 
   const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
-  stops.push(Object.assign(() => browser.close(), { stopName: 'browser' }));
+  stops.push(() => browser.close());
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
   await context.addInitScript(() => {
     localStorage.setItem('pleiad-lang', 'en');
@@ -304,12 +283,6 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  if (debug) {
-    page.on('pageerror', error => console.error('[pageerror]', error));
-    page.on('console', message => { if (message.type() === 'error') console.error('[console]', message.text()); });
-    page.on('requestfailed', request => console.error('[requestfailed]', request.url(), request.failure()?.errorText));
-    page.on('response', response => { if (response.status() >= 400) console.error('[response]', response.status(), response.url()); });
-  }
   await page.goto(app + '/?workspace=' + tenant.id);
   await page.locator('meta[name="pleiad-plus-startup"]').waitFor({ state: 'attached' });
   await page.evaluate(async () => {
@@ -361,30 +334,15 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   assert.equal(peerState.failed, undefined, JSON.stringify(peerState.states));
   assert.equal(peerState.states.at(-1).state, 'ready');
 
-  const command = async (name, args, options) => {
-    try {
-      return await page.evaluate(({ name, args, options }) =>
-        window.fixture.peer.request(name, args, { timeoutMs: 20_000, ...options }), { name, args, options });
-    } catch (error) {
-      if (debug) console.error(`[fixture] peer command ${name} failed`, error);
-      throw error;
-    }
-  };
-  if (debug) console.error('[fixture] peer states', peerState.states);
+  const command = (name, args, options) => page.evaluate(({ name, args, options }) =>
+    window.fixture.peer.request(name, args, { timeoutMs: 20_000, ...options }), { name, args, options });
   const listed = await command('listSessions', {});
-  if (debug) console.error('[fixture] listed type', Array.isArray(listed) ? 'array' : typeof listed, listed && Object.keys(listed).slice(0, 10), 'length', listed?.length ?? listed?.sessions?.length);
   assert.ok(listed.some(row => row.id === sessionId), 'PC conversation appears through the browser peer connection');
-  if (debug) console.error('[fixture] list assertion passed');
   const history = await command('loadSession', { sessionId }, { bulk: true });
-  if (debug) console.error('[fixture] history loaded', history && Object.keys(history).slice(0, 10));
   assert.deepEqual(history, await pc.client.cmd('loadSession', { sessionId }), 'browser reads conversation history from the PC');
-  if (debug) console.error('[fixture] history assertion passed');
   const prompt = 'Message sent from the Plus browser peer connection';
   await command('sendMessage', { sessionId, messageId: randomUUID(), prompt });
-  if (debug) console.error('[fixture] send command returned');
   await until(async () => JSON.stringify(await pc.client.cmd('loadSession', { sessionId })).includes(prompt), 'browser message in host history');
-  if (debug) console.error('[fixture] message visible in host history');
   assert.deepEqual(await page.evaluate(() => window.fixture.plusHost.clearHostCaches()), []);
-  if (debug) console.error('[fixture] page errors', errors);
   assert.deepEqual(errors, []);
 });
