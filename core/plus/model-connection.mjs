@@ -3,6 +3,7 @@ import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 import { issueTicket } from './tickets.mjs';
 import { ownPersonalTenant } from '../../web/workspace-key.mjs';
 import { ACTOR_PROOF_STOP_CODES } from './actor-proofs.mjs';
+import { PLUS_FALLBACK_MODELS } from './fallback-models.mjs';
 
 // AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md）。
 //   billing = { tenantId, actorUid, actorProofRef, purpose, source }
@@ -27,13 +28,7 @@ const TICKET_CACHE_MAX = 64;
 const HOST_STOP_MS = 60_000;              // この PC が外された・登録が無いと分かった覚え（PC ごと）。登録し直しを拾うため短く持つ
 // Plus lists its allowed models at GET /v1/models. This list is only the fallback for a Plus API
 // without that route (404/405), so it mirrors the models the Plus API allows.
-const BUILT_IN_MODELS = [
-  { id: 'qwen/qwen3.8-27b', name: 'Qwen3.8 27B', reasoning_efforts: ['low', 'medium', 'high'] },
-  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
-  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
-];
-/** Plus の一覧が読めないときの fallback と同じモデル。管理下のクラウドの自動委譲の既定候補に使う */
-export const PLUS_FALLBACK_MODEL_IDS = Object.freeze(BUILT_IN_MODELS.map(row => row.id));
+export { PLUS_FALLBACK_MODEL_IDS } from './fallback-models.mjs';
 
 /** 券を取る前に止めた理由（code: workspace_mismatch・plus_update_waiting・workspace_unavailable・pc_identity_missing・pc_removed・pc_not_registered） */
 export class PlusModelError extends Error {
@@ -180,7 +175,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
       } catch (error) {
         if (signal?.aborted) throw signal.reason;
         if (error.status !== 404 && error.status !== 405) throw error;
-        rows = BUILT_IN_MODELS;
+        rows = PLUS_FALLBACK_MODELS;
       }
       const { ids, info } = normalizeModels(rows);
       return Object.fromEntries(ids.map(id => {

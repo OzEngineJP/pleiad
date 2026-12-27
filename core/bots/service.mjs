@@ -50,14 +50,15 @@ import crypto from 'node:crypto';
 import { inspectFile } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
-import { parseCandidate } from '../delegation-routing.mjs';
+import { candidateId, parseCandidate } from '../delegation-routing.mjs';
 import { routingAttempt, routingChanges } from '../routing-history.mjs';
-import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
+import { botCandidates, botRoutingSettings, fitBotRunToHost, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
 import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT, NOT_REMOVING } from './store.mjs';
 import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions, unrestrictedMode } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
+import { backendAllowed, managedBackendIds, managedDefaultCandidates } from '../backends/host-policy.mjs';
 import { botRowState } from '../../web/channels/side-model.mjs';
 
 const DEFAULT_ICON = '';
@@ -78,7 +79,13 @@ const invalid = (detail) => new BotError('INVALID', detail, { detail });
 const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
 export function createBotService({ dataDir = '', places, hostId, isThisHost, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
-  const store = createBotStore({ dataDir, places, hostId, isThisHost, people: host?.accountPeople, readOnly, readFile });
+  const fallbackCandidates = () => {
+    if (managedBackendIds) return [...managedDefaultCandidates];
+    const first = host?.listBackends?.().find(({ id }) => backendAllowed(id))?.id;
+    return first ? [candidateId(first, null)] : [];
+  };
+  const fitRun = (run) => fitBotRunToHost(run, { allowedBackend: backendAllowed, fallbackCandidates: fallbackCandidates(), backendOf: (id) => host?.getBackend?.(id) ?? null });
+  const store = createBotStore({ dataDir, places, hostId, isThisHost, people: host?.accountPeople, readOnly, readFile, fitRun });
   const refuseWrite = () => { if (readOnly) throw new Error('bot service is read-only'); };
   const sessions = host ? createBotSessions({ host, now }) : null;
   const locks = new Map();          // 同じ bot への DM の作成を重ねない

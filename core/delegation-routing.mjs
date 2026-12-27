@@ -134,6 +134,15 @@ export function tierEndpoints(settings, backend = null) {
   return out;
 }
 
+/** そのホストで動かせる候補だけを残す。全部落ちた段は、そのホストの既定の候補にする（委譲の設定と bot のホスト専用の動かし方で同じ決まり） */
+export function filterRoutingCandidates(settings, allowedBackend, fallbackCandidates) {
+  const fallback = [...fallbackCandidates];
+  return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers ?? {}).map(([tier, candidates]) => {
+    const allowed = (candidates ?? []).filter(candidate => allowedBackend(parseCandidate(candidate, { allowDefault: true })?.backend));
+    return [tier, allowed.length ? allowed : [...fallback]];
+  })) };
+}
+
 /** 設定の検証で断る理由。code は辞書のキー（server の routing.settings.<code>）、detail は差し込む値 */
 export class RoutingSettingsError extends Error {
   constructor(code, detail = {}) { super(code); this.code = code; this.detail = detail; }
@@ -573,9 +582,10 @@ export function sameIdentity(a, b) {
  *   { reason: 'retry_waiting' | 'recently_limited', until? }（until は戻る見込みの時刻 ms）を返せば、その枠は後回し（ok: true, deferred: true, held: true）。
  *   候補からは外さない（記録の無い候補を先に試し、全部に記録があれば最初の候補へ送る）
  */
-export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false }) {
+export function checkCandidate(candidate, { usage, settings, now, blocked = () => null, endpoints = [], limitsOnly = false, allowedBackend = null }) {
   const parsed = parseCandidate(candidate, { allowDefault: true });
   const entry = parsed ? usage?.[parsed.backend] : null;
+  if (parsed && allowedBackend && !allowedBackend(parsed.backend)) return { ok: false, reason: 'unavailable', detail: 'host_policy', ...(parsed.account ? { account: parsed.account } : {}), ...(parsed.endpoint ? endpointOf(parsed, endpoints) : {}) };
   // 使用率の窓だけ既定のモデル名を解決する。上限の記録・解除は実行時の指定（既定なら空）で行う。
   const modelForUsage = parsed ? usageModel(entry, parsed) : null;
   if (limitsOnly && parsed && !parsed.endpoint) {
@@ -883,12 +893,12 @@ const modelKnownInUsage = (entry, parsed) => {
  * アカウントを持つ候補（scoped: アカウントを書いた候補・アカウントを登録したエージェントの候補）は、そのアカウントの行の使用量だけ
  * （account・accountLabel。ログイン中は ''）
  */
-export function candidateStates({ settings, usage, now = Date.now(), blocked, endpoints = [], limitsOnly = false }) {
+export function candidateStates({ settings, usage, now = Date.now(), blocked, endpoints = [], limitsOnly = false, allowedBackend = null }) {
   const order = levelOrder(settings);
   const ids = [...new Set(order.flatMap(level => settings.tiers[level] ?? []))];
   return ids.map(candidate => {
     const parsed = parseCandidate(candidate, { allowDefault: true });
-    const check = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly });
+    const check = checkCandidate(candidate, { usage, settings, now, blocked, endpoints, limitsOnly, allowedBackend });
     // 互換の接続先の候補: 使用量は読めない（windows は空）。画面は「使用量は読めない」と出す
     if (parsed?.endpoint) {
       return { candidate, backend: parsed.backend, model: parsed.model, account: null, endpoint: parsed.endpoint, endpointLabel: check.endpointLabel ?? null,

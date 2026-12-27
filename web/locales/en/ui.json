@@ -4956,6 +4956,7 @@
     "fallback": {
       "no_key": "no key",
       "key_unreadable": "key unreadable",
+      "host_policy": "not available on this host",
       "timeout": "timed out",
       "network": "can't connect",
       "http": "HTTP {{status}}",
@@ -4985,7 +4986,8 @@
       "no_account": "connection not registered",
       "no_endpoint": "connection not registered",
       "check_failed": "check failed",
-      "key_unreadable": "key unreadable"
+      "key_unreadable": "key unreadable",
+      "host_policy": "not available on this host"
     },
     "line": {
       "head": "{{kind}} · {{difficulty}} → {{target}}",

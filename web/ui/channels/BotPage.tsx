@@ -147,6 +147,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [vocab, setVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
   const [routingData, setRoutingData] = useState<Loose | null>(null);
   const [routingStatus, setRoutingStatus] = useState('');
+  const [routingError, setRoutingError] = useState('');
   const [paused, setPaused] = useState<boolean | null>(null);
   const [activityBusy, setActivityBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -493,6 +494,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     const updatedData = { ...current, settings: next };
     S.routingData = updatedData;
     setRoutingData(updatedData);
+    setRoutingError('');
     const serial = ++S.routingSerial;
     void queue(async () => {
       try {
@@ -508,13 +510,10 @@ function BotPageInner({ host, mountPoints, bind }: {
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
           if (serial === S.routingSerial && S.id === id) await refreshRouting();
-          if (S.id === id) {
-            if (host.notify) host.notify(messageOf(e));
-            else setErrorText(messageOf(e));
-          }
+          if (S.id === id) setRoutingError(t('channels:bot.saveFailed', { error: messageOf(e) }));
           return;
         }
-        if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
+        if (S.id === id) setRoutingError(t('channels:bot.saveFailed', { error: messageOf(e) }));
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
     });
@@ -1243,6 +1242,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               addRef={addCandidateRef}
             />}
             {same && usability.some && !usability.none && <p className="bp-nt bp-host-skip">{t('channels:bot.hosts.skip')}</p>}
+            {routingError && <p className="bp-err bp-host-warn" role="alert">{routingError}</p>}
             {routingStatus && <p className="bp-nt" role="status">{routingStatus}</p>}
 
             {modeId && <div className="bp-kvr bp-chips">

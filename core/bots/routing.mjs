@@ -1,6 +1,6 @@
-import { candidateId, EFFORT_LEVELS, LEVEL_ID, parseCandidate } from '../delegation-routing.mjs';
+import { candidateId, EFFORT_LEVELS, LEVEL_ID, parseCandidate, filterRoutingCandidates } from '../delegation-routing.mjs';
 import { validContextLimit } from '../compaction-settings.mjs';
-import { modeFor, modePosition, resolveDelegatedMode } from '../modes.mjs';
+import { defaultMode, modeFor, modePosition, resolveDelegatedMode } from '../modes.mjs';
 
 /** bot の保存したモードを、別の候補（child）のモードへ写す。保存値は modeFor で今の語彙に直してから比べる（'' は既定、語彙に無い値は控えめなもの） */
 export function resolveBotRoutingMode(stored, parent, child) {
@@ -33,6 +33,29 @@ export const botRoutingSettings = bot => bot.routing ?? botRoutingDefaults(bot);
  */
 export const botRoutingPlaceholder = bot => bot.routing || bot.model || bot.account || bot.endpoint ? null : candidateId(bot.backend, null);
 export const botCandidates = settings => settings.levels.flatMap(({ id }) => settings.tiers[id] ?? []);
+
+/** ホスト専用の動かし方を、そのホストで動かせる候補に合わせる。backend・model・アカウント・接続先・強さは、選び直した先頭の候補と揃える */
+export function fitBotRunToHost(run, { allowedBackend, fallbackCandidates, backendOf }) {
+  const modeOf = (from, to, stored) => {
+    if (from === to) return stored;
+    const child = backendOf(to);
+    const childModes = child?.modes();
+    if (stored && childModes?.[stored]) return stored;
+    return resolveBotRoutingMode(stored, backendOf(from), child) ?? (child ? defaultMode(childModes) : stored);
+  };
+  const applyCandidate = (base, settings) => {
+    const candidate = botCandidates(settings)[0];
+    const first = candidate ? parseCandidate(candidate, { allowDefault: true }) : null;
+    if (!first) return base;
+    const level = settings.levels.find(({ id }) => (settings.tiers[id] ?? []).length)?.id;
+    return { ...base, routing: settings, backend: first.backend, model: first.model ?? '', account: first.account ?? '', endpoint: first.endpoint ?? '',
+      effort: settings.efforts[level]?.[candidate] ?? settings.efforts[level]?.['*'] ?? '', mode: modeOf(base.backend, first.backend, base.mode) };
+  };
+  if (run.routing) return applyCandidate(run, filterRoutingCandidates(run.routing, allowedBackend, fallbackCandidates));
+  if (allowedBackend(run.backend)) return run;
+  const fallback = fallbackCandidates.map(id => parseCandidate(id, { allowDefault: true })).find(Boolean);
+  return fallback ? { ...run, backend: fallback.backend, model: fallback.model ?? '', account: fallback.account ?? '', endpoint: fallback.endpoint ?? '', effort: '', mode: modeOf(run.backend, fallback.backend, run.mode) } : run;
+}
 
 export function updateBotRouting(bot, patch) {
   const next = { ...bot, ...patch };
