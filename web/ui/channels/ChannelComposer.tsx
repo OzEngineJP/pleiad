@@ -1,6 +1,6 @@
 import type { MountRoot } from '../entry';
 import { ConnectionNotice, type ConnectionNoticeProps, type ConnectionView } from '../conversation-support/ConnectionNotice';
-import { ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
+import { isOwnHost, ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
 import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
@@ -656,10 +656,10 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (owner) serverDraft(owner, 'drafts.save', { text, at: Date.now() }).catch(() => {});
   }
   function postErrorText(err: any, target: string | null) {
-    const raw = err?.message ?? String(err);
-    const channelMissing = err?.code === 'CHANNEL_NOT_FOUND';
-    if (!channelMissing) return raw;
-    return t('channels:feed.composer.channelUnavailable', { host: host.hostName?.(target) ?? '' });
+    if (err?.code !== 'CHANNEL_NOT_FOUND') return err?.message ?? String(err);
+    if (target == null || isOwnHost(target)) return t('channels:feed.composer.channelMissing');
+    const name = host.hostName?.(target);
+    return name ? t('channels:feed.composer.channelUnavailable', { host: name }) : t('channels:feed.composer.channelUnavailableUnnamed');
   }
   // 下書きのキーが同じでも、投稿と下書き保存に使う表示中のホストは変わり得る。
   const postHost = (): string | null => host.viewHostId?.() ?? ownHostIdOrNull();

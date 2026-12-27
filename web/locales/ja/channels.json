@@ -187,6 +187,8 @@
       "sendKeys": "{{sendKeys}} で送信",
       "failed": "投稿できませんでした: {{error}}",
       "channelUnavailable": "{{host}}がこのチャンネルをまだ読み込めていません。少し待ってから送り直すか、別のホストを選んでください。",
+      "channelUnavailableUnnamed": "選んだホストがこのチャンネルをまだ読み込めていません。少し待ってから送り直すか、別のホストを選んでください。",
+      "channelMissing": "このチャンネルは見つかりません。削除された可能性があります。",
       "noSharedHost": "チームに共有しているホストがありません",
       "sharePC": "この PC を共有すると投稿できます",
       "needSharedHost": "チームに共有しているホストが必要です",

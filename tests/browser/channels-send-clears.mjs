@@ -100,6 +100,10 @@ try {
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => document.querySelector('#thComposer .settings-error')?.textContent, null, { timeout: 8000 });
   assert.equal(await value('#thPrompt'), '戻ってくる字', 'a failed send puts the text back into the input');
+  // この PC に無いチャンネルは、人向けの文で出す（エージェント向けの文と内部の id は出さない）
+  assert.equal(await page.locator('#thComposer .settings-error').textContent(),
+    '投稿できませんでした: このチャンネルは見つかりません。削除された可能性があります。');
+  assert.deepEqual(rig.pageErrors, []);
 
   // 送っている間に書き足していた: 戻す字を先に、書き足した分を後ろに残す（どちらも消さない）
   await page.locator('#thPrompt').click();

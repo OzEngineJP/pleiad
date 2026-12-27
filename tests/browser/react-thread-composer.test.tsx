@@ -369,6 +369,21 @@ test('channel-not-found posting errors are written for people with the host name
   m.composer.destroy();
 });
 
+test('channel-not-found falls back without a host name, and says deleted on this PC', async () => {
+  const error = Object.assign(new Error('raw channels.list'), { code: 'CHANNEL_NOT_FOUND' });
+  for (const [hostExtra, expected] of [
+    [{ viewHostId: () => 'studio', hostName: () => null }, '選んだホストがこのチャンネルをまだ読み込めていません'],
+    [{ viewHostId: () => null }, 'このチャンネルは見つかりません。削除された可能性があります。'],
+  ] as const) {
+    const m = mountThreadComposer({ onSend: async () => { throw error; }, hostExtra });
+    m.prompt.value = 'hello';
+    await m.submit();
+    expect(m.settingsError.textContent).toContain(expected);
+    expect(m.settingsError.textContent).not.toContain('channels.list');
+    m.composer.destroy();
+  }
+});
+
 test('bot enable dialog names the remote host in its visible title', async () => {
   const dialog = document.createElement('dialog'); dialog.id = 'botEnableDialog';
   const cancel = document.createElement('button'); cancel.id = 'botEnableCancel';
