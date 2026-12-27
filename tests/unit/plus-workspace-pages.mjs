@@ -610,12 +610,29 @@ async function callRecordTests(t) {
   const all = () => fake.withStore(store => store.listPages({ all: true, showInternal: true }));
   const pageOf = id => fake.withStore(store => store.getPage({ id }));
   try {
-    const [a, b] = await Promise.all([pc('a').save(chunk), pc('b').save(chunk)]);
+    const two = [pc('a'), pc('b')];
+    const first = await Promise.allSettled(two.map(one => one.save(chunk)));
+    // 重なった後の書き込みは Plus が断る（同じブロックの id）。断られた側は次の同期で合う
+    const [a, b] = await Promise.all(two.map((one, i) => first[i].value ?? one.save(chunk)));
     const page = pageOf(a.pageId);
+    const records = () => pageOf(a.pageId).blocks.filter(block => block.type === 'notetaker');
+    const links = () => pageOf(page.parentId).blocks.filter(block => block.type === 'childPage');
     t.ok('通話の記録: 2 台が同時に同期しても、Plus の親・ページ・本文は 1 つ', a.pageId === b.pageId && all().length === 2
-      && page.blocks.filter(block => block.type === 'notetaker').length === 1
-      && pageOf(page.parentId).blocks.filter(block => block.type === 'childPage').length === 1);
+      && records().length === 1 && links().length === 1);
     const screen = relay();
+    const revisionOf = async id => (await screen.run('getPage', { id })).revision;
+    const [original] = records();
+    const copies = [randomUUID(), randomUUID()];
+    await screen.run('editBlocks', { id: a.pageId, ifRevision: await revisionOf(a.pageId), edits: [
+      { type: 'duplicate', blockId: original.attrs.blockId, newBlockId: copies[0] },
+      { type: 'duplicate', blockId: original.attrs.blockId, newBlockId: copies[1] },
+      { type: 'attributes', blockId: copies[1], attributes: { title: 'Edited heading' } },
+    ] });
+    await screen.run('editBlocks', { id: page.parentId, ifRevision: await revisionOf(page.parentId), edits: [
+      { type: 'duplicate', blockId: links()[0].attrs.blockId, newBlockId: randomUUID() }] });
+    await pc('f').save(chunk);
+    t.ok('通話の記録: 人が複製したブロックとリンクは、控えの無い PC の同期でも残る',
+      copies.every(id => records().some(block => block.attrs.blockId === id)) && records().length === 3 && links().length === 2);
     await screen.run('deletePage', { id: a.pageId, ifRevision: (await screen.run('getPage', { id: a.pageId })).revision });
     const trashed = await pc('c').save(chunk);
     t.ok('通話の記録: Plus のゴミ箱にある記録は作り直さない', trashed.reason === 'gone' && all().length === 1);

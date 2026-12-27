@@ -323,6 +323,34 @@ async function sharedPageTests(t, root, base) {
     && pageOf(left.pageId).blocks.filter(b => b.type === 'notetaker').length === 1
     && pageOf(parentId).blocks.filter(b => b.attrs.pageId === left.pageId).length === 1);
 
+  const counted = () => {
+    const seen = { listPages: 0 };
+    const run = localRun(dir);
+    return { seen, openPages: () => (operation, input) => { if (operation === 'listPages') seen.listPages++; return run(operation, input); } };
+  };
+  const spy = counted();
+  const many = createCallPages({ file: path.join(dir, 'count.json'), openPages: spy.openPages, enabled: () => true, t: pageT });
+  await many.info(['count-1']);
+  await many.save(inputOf('count-1'));
+  const one = spy.seen.listPages;
+  await many.save(inputOf('count-2'));
+  const same = spy.seen.listPages;
+  await many.info(['count-3']);
+  withStore(dir, store => store.deletePage({ id: parentId, ifRevision: store.getPage({ id: parentId }).revision, subtree: true }));
+  withStore(dir, store => store.restorePage({ deletionId: store.listTrash().find(entry => entry.pageId === parentId).deletionId }));
+  t.ok('ページの一覧は、1 回の保存で 1 回まで、同じ同期の次の通話では読み直さない', one === 1 && same === 1);
+
+  // 人が親の名前を変え、別のページを「通話の記録」にしても、控えのある PC は控えの親を使う
+  const rename = (id, title) => withStore(dir, store => store.updatePage({ id, title }));
+  rename(parentId, '会議アーカイブ');
+  const decoy = '33333333-3333-4333-8333-333333333333';
+  withStore(dir, store => store.createPage({ id: decoy, title: '通話の記録', parentId: null }));
+  const stayed = await a.save(inputOf('kept-parent'));
+  t.ok('親は、控えの親があれば見出しの合う別のページより先に使う', pageOf(stayed.pageId).parentId === parentId);
+  rename(parentId, pageT('agent:callPages.parent'));
+  for (const id of [decoy, stayed.pageId]) remove(id);
+  for (const callId of ['count-1', 'count-2']) remove((await many.info([callId]))[0].pageId);
+
   withStore(dir, store => store.updatePage({ id: first.pageId, parentId: null }));
   await pcOf(dir, 'e').save(inputOf('same'));
   t.ok('人が移したページは、控えの無い PC も移し直さない', pageOf(first.pageId).parentId === null);
@@ -366,6 +394,7 @@ async function sharedPageTests(t, root, base) {
   remove(trashedId);
   const skipped = await pcOf(dir, 'k').save(titled);
   t.ok('前の版が作ってゴミ箱にある記録も作り直さない', skipped.reason === 'gone' && all().length === restored + 1);
+  t.ok('見出しだけで当たった通話は控えに残さない', !fs.existsSync(path.join(dir, 'k.json')));
 
   // 保存先を移すとページの id が替わる
   const moved = path.join(root, 'moved');

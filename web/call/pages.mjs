@@ -144,16 +144,17 @@ export function createCallPagesSync(host, deps = {}) {
     if (p.notice?.kind === 'callEnded') { void sync(at); return; }
   }
 
-  /** ブロックの頭のチャンネル: 写した通話のスレッドを、そのホストで開く */
-  async function openCallThread({ call, channel, thread } = {}) {
+  /** ブロックの頭のチャンネル: 写した通話のスレッドを、そのホストで開く。控えに無ければ、ブロックの origin のホスト（from）で開く */
+  async function openCallThread({ call, channel, thread, host: from } = {}) {
     if (!channel || !thread) return;
     if (call) {
       const info = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: [call] }).catch(() => null);
       const matches = info?.pages.filter(p => p.pageId && p.channelId === channel && (p.threadId ?? p.startId) === thread);
-      if (matches?.length !== 1) return;
+      if (!matches || matches.length > 1 || (!matches.length && !from)) return;
       const p = matches[0];
-      return host.navigate?.({ channelId: channel, ...(p.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
-        ...(!isOwnHost(hostKey(p.hostId)) ? { hostId: p.hostId } : {}) });
+      const at = p ? p.hostId : from;
+      return host.navigate?.({ channelId: channel, ...(p?.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
+        ...(!isOwnHost(hostKey(at)) ? { hostId: at } : {}) });
     }
     await host.navigate?.({ channelId: channel, threadId: thread });
   }

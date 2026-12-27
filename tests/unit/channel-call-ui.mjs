@@ -118,6 +118,12 @@ async function conversationTests(t) {
   t.ok('全分割を手元へ保存し同じ ID の別ホストを開かない', offsets.join() === '0,1' && opened === 'page');
   await sync.openCallThread({ call: record.callId, channel: channelId, thread: record.startId });
   t.ok('前の版の DM の記録は、開始の投稿の id で開く', target?.hostId === REMOTE && target.postId === record.startId && !target.threadId);
+  target = null;
+  await sync.openCallThread({ call: 'no-ledger', channel: channelId, thread: 'thread-1', host: REMOTE });
+  t.ok('控えの無い PC は、ブロックの origin のホストで元の会話を開く', target?.hostId === REMOTE && target.threadId === 'thread-1' && target.channelId === channelId);
+  target = null;
+  await sync.openCallThread({ call: 'no-ledger', channel: channelId, thread: 'thread-1' });
+  t.ok('控えもホストも分からなければ、何も開かない', target === null);
   host.callPages = sync;
   const post = { author: { kind: 'system' }, notice: notices[0], callEnd: { ...notices[1], call: record.callId, keep: true } };
   t.ok('返信を開かずに親で終了と記録を確認', Boolean(calls.describe(REMOTE, post).call.run));
