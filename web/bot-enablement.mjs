@@ -57,7 +57,9 @@ export function createBotEnablement(invoke, { hostName = null } = {}) {
     const enable = document.getElementById('botEnableConfirm');
     const feedback = document.getElementById('botEnableError');
     feedback.textContent = '';
-    document.getElementById('botEnableTitle').textContent = hostName ? t('settings.memory.enableTitleHost', { host: hostName }) : t('settings.memory.enableTitle');
+    const title = cancel.nextElementSibling;
+    const host = typeof hostName === 'function' ? hostName() : hostName;
+    title.textContent = host ? t('settings.memory.enableTitleHost', { host }) : t('settings.memory.enableTitle');
     dialog.returnValue = '';
     let closing = false;   // 閉じる動きの間に、もう一方のボタンで結果を替えない
     const finish = (value) => { if (closing) return; closing = true; closeDialog(dialog, value); };
@@ -155,7 +157,7 @@ export function createHostBotEnablements(local, invokeOn, { ownHostId = () => nu
     if (!local) return null;
     if (!hostId) throw noHost('botEnablement');
     if (hostId === ownHostId()) return local;
-    if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args), { hostName: hostName(hostId) }));
+    if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args), { hostName: () => hostName(hostId) }));
     return byHost.get(hostId);
   };
 }

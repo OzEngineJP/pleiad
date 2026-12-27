@@ -22,7 +22,7 @@ export default async function (t) {
     create: (invoke, options) => { made.push(options); return localEnablement; },
   });
   t.ok('ほかのホストの確認にはホスト名を渡し、この PC は渡さない',
-    enablementOn('cloud') === localEnablement && made.length === 1 && made[0].hostName === 'name:cloud'
+    enablementOn('cloud') === localEnablement && made.length === 1 && made[0].hostName() === 'name:cloud'
       && enablementOn('local') === localEnablement && made.length === 1);
   let unreadable = true;
   let stored;

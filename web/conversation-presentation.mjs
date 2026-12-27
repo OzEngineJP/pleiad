@@ -215,7 +215,7 @@ export function createMainHistory(dependencies) {
       behind: () => behindHere(),
       backgroundCounts: () => backgroundCounts(),
       turnStart: () => dependencies.turnStartHere(),
-      aiMsg: (opts) => dependencies.aiMsg({ backend: dependencies.selectedBackend?.() ?? undefined, model: state.switched?.turnLive && state.switched.sessionId === state.current ? state.switched.model : undefined, ...opts }),
+      aiMsg: (opts) => dependencies.aiMsg({ backend: activeBackendId() ?? undefined, model: state.switched?.turnLive && state.switched.sessionId === state.current ? state.switched.model : undefined, ...opts }),
       onActivity: () => syncWorkEntry(),
       stopComputer: (bundle) => dependencies.stopComputer(bundle),
       // 履歴の面

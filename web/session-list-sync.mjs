@@ -504,7 +504,7 @@ export function mountSessionSidebar(ports) {
       const host = ports.currentHostId?.();
       if (isOtherHost(host)) {
         const row = state.current ? otherRows.find(host, state.current) : null;
-        if (row && ports.openRemote?.adopt?.(row, host)) ports.syncTopbar?.().catch(() => {});
+        if (row && ports.openRemote?.adopt?.(row, host, { display: true })) ports.syncTopbar?.().catch(() => {});
         ports.syncTitleOnly?.();
       }
     },

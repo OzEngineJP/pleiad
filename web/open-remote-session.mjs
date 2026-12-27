@@ -51,8 +51,15 @@ export function createOpenRemoteSession({ request, changed }) {
     return true;
   }
 
-  /** 作成の応答・ホストの一覧で分かった行を、開いている会話の行にする。読み直しは rowOf が続ける */
-  function adopt(row, hostId) {
+  /** 作成の応答・ホストの一覧で分かった行を、開いている会話の行にする。読み直しは rowOf が続ける。display は脇の行の表示の値だけを使う印 */
+  function adopt(row, hostId, { display = false } = {}) {
+    if (display) {
+      const source = row;
+      row = { id: source?.id };
+      for (const key of ['title', 'status', 'state', 'lastModified', 'completedAt', 'readAt', 'unsent']) {
+        if (source?.[key] !== undefined) row[key] = source[key];
+      }
+    }
     if (!row?.id || !hostId) return false;
     if (held && (held.id !== row.id || held.hostId !== hostId)) return false;
     if (!held) held = { id: row.id, hostId, row: null, read: false, reading: false };

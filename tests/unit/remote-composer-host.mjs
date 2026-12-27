@@ -251,6 +251,11 @@ async function openRemoteRow(t) {
   t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt')?.backend === 'devin' && changed.join() === 'r1');
   t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').nextSettings.backend === 'codex'
     && held.patch('other', { nextSettings: {} }) === false);
+  held.adopt({ id: 'r1', title: '実際の題', cwd: '/work/team/repo', backend: 'devin', lastModified: 1000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  held.adopt({ id: 'r1', title: '表示の題', cwd: 'repo', backend: 'codex', lastModified: 2000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt', { display: true });
+  t.ok('脇の一覧の表示用の行は題と状態だけを写し、作業場所などの実データを上書きしない',
+    held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').title === '表示の題' && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').cwd === '/work/team/repo'
+      && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').backend === 'devin');
 
   // 読んでいる間に別の会話へ移ったら、前の会話の応答は使わない
   held.rowOf('r2', 'hostbzzzzzzzzzzzzzzq4kuqxt');

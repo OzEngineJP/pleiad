@@ -657,7 +657,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   }
   function postErrorText(err: any, target: string | null) {
     const raw = err?.message ?? String(err);
-    const channelMissing = err?.code === 'CHANNEL_NOT_FOUND' || /チャンネル「.+」が見つかりません|Channel .+ was not found/.test(raw);
+    const channelMissing = err?.code === 'CHANNEL_NOT_FOUND';
     if (!channelMissing) return raw;
     return t('channels:feed.composer.channelUnavailable', { host: host.hostName?.(target) ?? '' });
   }
