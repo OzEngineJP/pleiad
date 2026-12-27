@@ -59,12 +59,6 @@ export function planNotes({ info, state }) {
   return { current, groups: [group('past', '', all, '', { past: true })] };
 }
 
-const chevron = () => {
-  const svg = svgEl('svg', { class: 'rn-chev', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M6 3.5 10.5 8 6 12.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-  return svg;
-};
-
 /**
  * 本文に入った絶対の http(s) でないリンクから href を外す。GitHub の本文の相対リンク・`javascript:`・`#` を押すと、
  * 設定の画面は file-preview の横取りの外にあり、アプリの窓そのものが遷移してしまう。http(s) は target=_blank のまま（窓の外のブラウザーで開く）

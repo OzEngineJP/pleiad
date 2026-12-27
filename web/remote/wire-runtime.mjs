@@ -52,6 +52,6 @@ class BrowserEvents {
   }
 }
 
-const node = typeof process !== 'undefined' && Boolean(process.versions?.node);
+const node = Boolean(globalThis.process?.versions?.node);
 export const WireBytes = node ? globalThis.Buffer : BrowserBytes;
 export const WireEvents = node ? (await import('node:events')).EventEmitter : BrowserEvents;

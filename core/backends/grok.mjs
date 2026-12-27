@@ -335,7 +335,7 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
       return modelsFetch.get(key);
     },
     // 起動時に一覧を取り置く（初めての振り分けで CLI の起動を待たない）
-    async warmModels(cwd = process.cwd()) { await models(cwd); },
+    async warmModels(cwd = process.cwd()) { await this.models(cwd); },
     async listSessions({ cwd } = {}) {
       // Common conversations add their persisted rows without starting a CLI. An
       // explicit directory may also discover native sessions via session/list.
