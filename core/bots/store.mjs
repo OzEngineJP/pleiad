@@ -441,15 +441,16 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
         const { data } = now;
         const source = sourceOf(mirror, id, data);
         const row = source.mine ?? { botId: id, hostId: hostId(), own: false, run: null, account: '', endpoint: '', folders: [] };
-        const current = fitForHost(source.run, source.account, source.endpoint);
+        const current = { run: source.run, account: source.account, endpoint: source.endpoint };
+        const dedicated = fitForHost(source.run, source.account, source.endpoint);
         const put = (host, value) => mirror.change('bot_host', botHostId(id, host), value);
         if (main) {
           if (source.main) return [];
           const old = data.usualHostId;
           const oldRow = old && hostRow(mirror, id, old);
           return [
-            mirror.change('bot', id, { ...data, run: current.run, usualHostId: hostId(), updatedAt: at }),
-            put(hostId(), { ...row, own: false, account: current.account, endpoint: current.endpoint }),
+            mirror.change('bot', id, { ...data, run: (source.own ? dedicated : current).run, usualHostId: hostId(), updatedAt: at }),
+            put(hostId(), { ...row, own: false, account: (source.own ? dedicated : current).account, endpoint: (source.own ? dedicated : current).endpoint }),
             // 専用の動かし方でメインになる時は、前のメインが今のまま動くように、その動かし方を専用として残す
             ...(source.own && oldRow ? [put(old, { ...oldRow, own: true, run: data.run })] : []),
           ];
@@ -457,7 +458,7 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
         if (source.main) throw new BotStoreError('INVALID', 'own: this is the main host; its settings are the shared ones');
         if (own === row.own) return [];
         // 前に専用にしたことがあれば、その時の物へ戻す。初めてなら、今のメインの写しから始める
-        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId(), { ...row, ...(own && !row.run ? current : {}), own })];
+        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId(), { ...row, ...(own && !row.run ? dedicated : {}), own })];
       });
       return get(id);
     },

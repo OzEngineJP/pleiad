@@ -135,9 +135,10 @@ export function tierEndpoints(settings, backend = null) {
 }
 
 /** そのホストで動かせる候補だけを残す。全部落ちた段は、そのホストの既定の候補にする（委譲の設定と bot のホスト専用の動かし方で同じ決まり） */
-export function filterRoutingCandidates(settings, allowedBackend, fallbackCandidates) {
+export function filterRoutingCandidates(settings, allowedBackend, fallbackCandidates, { keepEmpty = false } = {}) {
   const fallback = [...fallbackCandidates];
   return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers ?? {}).map(([tier, candidates]) => {
+    if (keepEmpty && !(candidates ?? []).length) return [tier, []];
     const allowed = (candidates ?? []).filter(candidate => allowedBackend(parseCandidate(candidate, { allowDefault: true })?.backend));
     return [tier, allowed.length ? allowed : [...fallback]];
   })) };

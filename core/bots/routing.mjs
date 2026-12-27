@@ -51,7 +51,11 @@ export function fitBotRunToHost(run, { allowedBackend, fallbackCandidates, backe
     return { ...base, routing: settings, backend: first.backend, model: first.model ?? '', account: first.account ?? '', endpoint: first.endpoint ?? '',
       effort: settings.efforts[level]?.[candidate] ?? settings.efforts[level]?.['*'] ?? '', mode: modeOf(base.backend, first.backend, base.mode) };
   };
-  if (run.routing) return applyCandidate(run, filterRoutingCandidates(run.routing, allowedBackend, fallbackCandidates));
+  if (run.routing) {
+    const settings = filterRoutingCandidates(run.routing, allowedBackend, fallbackCandidates, { keepEmpty: true });
+    const changed = Object.entries(run.routing.tiers ?? {}).some(([tier, candidates]) => JSON.stringify(candidates ?? []) !== JSON.stringify(settings.tiers[tier] ?? []));
+    return changed ? applyCandidate(run, settings) : run;
+  }
   if (allowedBackend(run.backend)) return run;
   const fallback = fallbackCandidates.map(id => parseCandidate(id, { allowDefault: true })).find(Boolean);
   return fallback ? { ...run, backend: fallback.backend, model: fallback.model ?? '', account: fallback.account ?? '', endpoint: fallback.endpoint ?? '', effort: '', mode: modeOf(run.backend, fallback.backend, run.mode) } : run;

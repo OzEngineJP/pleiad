@@ -356,6 +356,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       S.routingData = latest;
       setRoutingData(latest);
       setRoutingStatus('');
+      setRoutingError('');
       await Promise.all((latest.candidates ?? []).filter((c: Loose) => c.backend && !c.endpoint)
         .map((c: Loose) => routingModels(c.backend, c.scoped ? c.account : '').catch(() => null)));
       if (serial === S.routingSerial && id === S.id) setModelsRevision(n => n + 1);
@@ -510,7 +511,10 @@ function BotPageInner({ host, mountPoints, bind }: {
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
           if (serial === S.routingSerial && S.id === id) await refreshRouting();
-          if (S.id === id) setRoutingError(t('channels:bot.saveFailed', { error: messageOf(e) }));
+          if (S.id === id) {
+            if (host.notify) host.notify(messageOf(e));
+            else setErrorText(messageOf(e));
+          }
           return;
         }
         if (S.id === id) setRoutingError(t('channels:bot.saveFailed', { error: messageOf(e) }));

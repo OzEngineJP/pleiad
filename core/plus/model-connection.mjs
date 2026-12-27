@@ -28,7 +28,6 @@ const TICKET_CACHE_MAX = 64;
 const HOST_STOP_MS = 60_000;              // この PC が外された・登録が無いと分かった覚え（PC ごと）。登録し直しを拾うため短く持つ
 // Plus lists its allowed models at GET /v1/models. This list is only the fallback for a Plus API
 // without that route (404/405), so it mirrors the models the Plus API allows.
-export { PLUS_FALLBACK_MODEL_IDS } from './fallback-models.mjs';
 
 /** 券を取る前に止めた理由（code: workspace_mismatch・plus_update_waiting・workspace_unavailable・pc_identity_missing・pc_removed・pc_not_registered） */
 export class PlusModelError extends Error {
