@@ -62,6 +62,8 @@ export function createOpenRemoteSession({ request, changed }) {
     }
     if (!row?.id || !hostId) return false;
     if (held && (held.id !== row.id || held.hostId !== hostId)) return false;
+    // 脇の一覧の表示の値は、ホストから読んだ（または作成の応答で得た）行へだけ重ねる。欠けた行を読めた会話と間違えない
+    if (display && !held?.row) return false;
     if (!held) held = { id: row.id, hostId, row: null, read: false, reading: false };
     if (held.id !== row.id || held.hostId !== hostId) return false;
     if (held.row && (row.lastModified ?? 0) < (held.row.lastModified ?? 0)) return false;

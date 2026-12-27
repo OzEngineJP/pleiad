@@ -57,9 +57,9 @@ export function createBotEnablement(invoke, { hostName = null } = {}) {
     const enable = document.getElementById('botEnableConfirm');
     const feedback = document.getElementById('botEnableError');
     feedback.textContent = '';
-    const title = cancel.nextElementSibling;
+    const title = [...dialog.children].find(element => element.tagName === 'H2');
     const host = typeof hostName === 'function' ? hostName() : hostName;
-    title.textContent = host ? t('settings.memory.enableTitleHost', { host }) : t('settings.memory.enableTitle');
+    if (title) title.textContent = host ? t('settings.memory.enableTitleHost', { host }) : t('settings.memory.enableTitle');
     dialog.returnValue = '';
     let closing = false;   // 閉じる動きの間に、もう一方のボタンで結果を替えない
     const finish = (value) => { if (closing) return; closing = true; closeDialog(dialog, value); };
