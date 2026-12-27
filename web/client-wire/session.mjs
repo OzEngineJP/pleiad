@@ -312,6 +312,19 @@ export function wireSession() {
   });
   ({ draftReview: app.draftReview, canEditDraft: app.canEditDraft, openFromSearch: app.openFromSearch, openGate: app.openGate, beginHistoryWait: app.beginHistoryWait, mostRecentSession: app.mostRecentSession, forkTail: app.forkTail, switchTo: app.switchTo } = app.mainConversationSelection);
 
+  let initialChatPreparation = null;
+  app.prepareInitialChat = () => {
+    if (app.state.current || app.creatingSession || app.composerWait.mode !== 'connect') return Promise.resolve(false);
+    return initialChatPreparation ??= (async () => {
+      try {
+        const lazy = Boolean(await app.deferDraftSettled?.());
+        if (app.state.current || app.creatingSession || app.channelsUi?.tab !== 'chats' || app.composerWait.mode !== 'connect') return false;
+        await app.startNew({ keepDrawer: true, lazy });
+        return true;
+      } finally { initialChatPreparation = null; }
+    })();
+  };
+
   // ワークスペースの切り替え（web/ui/workspace-pages/workspaces.ts が出す）: 会話の一覧を読み直し、そのワークスペースで前に
   // 開いていた会話（lastSessionId）を開く。無い・消えているときは今の会話を閉じて空の状態へ。素早く 2 回切り替えたときは、
   // 後から届いた古い答えで上書きしない（番号の大きい、最後の切り替えだけが画面を動かす）

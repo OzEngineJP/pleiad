@@ -222,6 +222,31 @@ async function checkNavigation(rig) {
   assert.equal(await page.evaluate(() => history.length), routineHistory);
   assert.deepEqual(rig.pageErrors, []);
   console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation, retry and routine');
+  await checkComposerAfterChannelStartup(rig, channel, post);
+}
+
+// Channels のスレッドから起動して Chats へ戻ったとき、初回の接続待ちが入力欄に残らない
+async function checkComposerAfterChannelStartup(rig, channel, post) {
+  const context = await rig.browser.newContext({ locale: 'ja-JP', viewport: rig.page.viewportSize() });
+  const errors = [];
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    const threadHash = '#pleiad/channels/channel/' + [channel.id, post.id].map(encodeURIComponent).join('/');
+    await page.goto(rig.url + threadHash);
+    await page.locator('#chThread [data-post-id="' + post.id + '"]').waitFor();
+    await page.locator('#faceChats').click();
+    await page.locator('#faceChats[aria-pressed="true"]').waitFor();
+    await page.waitForFunction(() => {
+      const prompt = document.querySelector('#prompt');
+      const box = document.querySelector('#cbox');
+      return prompt && !prompt.readOnly && !prompt.disabled && !box?.hasAttribute('aria-busy');
+    }, null, { timeout: 4000 });
+    await page.locator('#prompt').pressSequentially('abc');
+    assert.equal((await page.locator('#prompt').textContent()).trim(), 'abc');
+    assert.deepEqual(errors, []);
+    console.log('The composer is usable after starting on a channel thread and switching to Chats');
+  } finally { await context.close(); }
 }
 
 // bot の面を開く瞬間に、設定が読めない・切れている間に押しても、脇の一覧が押せないままにならない
