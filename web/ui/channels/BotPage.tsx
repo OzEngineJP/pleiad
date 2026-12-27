@@ -356,7 +356,6 @@ function BotPageInner({ host, mountPoints, bind }: {
       S.routingData = latest;
       setRoutingData(latest);
       setRoutingStatus('');
-      setRoutingError('');
       await Promise.all((latest.candidates ?? []).filter((c: Loose) => c.backend && !c.endpoint)
         .map((c: Loose) => routingModels(c.backend, c.scoped ? c.account : '').catch(() => null)));
       if (serial === S.routingSerial && id === S.id) setModelsRevision(n => n + 1);
@@ -558,6 +557,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.routingData = null;
     setRoutingData(null);
     setRoutingStatus('');
+    setRoutingError('');
     if (S.id !== id) { setPaused(null); S.activitySeq++; }
     S.id = id;
     S.gone = false;
@@ -881,6 +881,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.routingBase = { version: '', settings: null };
     setRoutingData(null);
     setRoutingStatus('');
+    setRoutingError('');
     setModeOpen(false);
     setFolderPickerOpen(false);
     void refreshRouting();

@@ -1052,6 +1052,29 @@ test('a host with no usable candidate says so and offers to choose for that host
   page.dispose();
 });
 
+test('a refused save stays next to the candidates until the host tab changes', async () => {
+  const { page, host, tab, run } = await openedOnTwoHosts({ studioOwn: true });
+  try {
+    const { routing } = routingFixture();
+    const invokeOn = host.invokeOn;
+    let reread = 0;
+    host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}) => {
+      if (op === 'bots.setRouting') throw new Error('refused');
+      if (op === 'bots.routing') { reread++; return routing; }
+      return invokeOn(at, op, args);
+    });
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(run().querySelectorAll('.rt-cand-actions .rt-move')).toHaveLength(2));
+    reread = 0;
+    fireEvent.click(run().querySelector('.rt-cand-actions .rt-move')!);
+    await vi.waitFor(() => expect(reread).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(run().querySelector('.bp-host-warn[role="alert"]')?.textContent).toContain('bot.saveFailed');
+    fireEvent.click(tab('Desk'));
+    await vi.waitFor(() => expect(run().querySelector('.bp-host-warn[role="alert"]')).toBeNull());
+  } finally { page.dispose(); }
+});
+
 test('choosing an unrestricted mode on the main host names the hosts that follow it', async () => {
   const { page, run } = await openedOnTwoHosts();
   await vi.waitFor(() => expect(run().querySelector('#botModeChip')?.textContent).toContain('Default'));
