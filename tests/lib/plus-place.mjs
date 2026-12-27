@@ -32,7 +32,7 @@ const refusing = handler => async (req, res) => {
   }
 };
 
-/** rows はアカウントごとの一覧の行。hooks.beforeRead で Plus の応答待ちを再現できる。 */
+/** rows はアカウントごとの一覧の行。hooks.beforeRead で Plus の応答待ちを、hooks.status で口の手前の 5xx を再現できる。 */
 export function installPlusPlace(plus, dir) {
   fs.mkdirSync(dir, { recursive: true });
   const stores = new Map(), rows = {}, hooks = {};
@@ -56,6 +56,8 @@ export function installPlusPlace(plus, dir) {
   const answer = (res, body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const teams = openItemStore({ file: path.join(dir, 'plus-teams.db') }), teamScope = workspaceId => ({ workspaceId, ownerUid: 'owner' });
   plus.route('POST', /^\/v1\/items\//, refusing(async (req, res) => {
+    const status = hooks.status?.(req.url);
+    if (status) { res.writeHead(status); res.end(); return; }
     const text = Buffer.concat(await req.toArray()), { workspaceId = null, ...body } = JSON.parse(text);
     if (workspaceId === null) return http.handle(Object.assign(Readable.from([text]), { url: req.url, method: req.method, headers: req.headers }), res);
     uidOf(req, plus, true);
@@ -76,6 +78,10 @@ export function installPlusPlace(plus, dir) {
     async closedRev(uid) {
       const page = await storeOf(uid).read(scope, viewer, { kinds: ['closed'], epoch: null, since: 0, limit: 10 });
       return page.items.at(-1).rev;
+    },
+    /** 個人の置き場の全部 */
+    async items(uid) {
+      return (await storeOf(uid).read(scope, viewer, { kinds: null, epoch: null, since: 0, limit: 200 })).items;
     },
     async memories(uid) {
       const page = await storeOf(uid).read(scope, viewer, { kinds: ['memory'], epoch: null, since: 0, limit: 100 });

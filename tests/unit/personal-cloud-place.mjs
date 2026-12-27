@@ -13,7 +13,7 @@ import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installPlusPlace } from '../lib/plus-place.mjs';
 
 export const name = 'personal-cloud-place';
-export const title = '個人のクラウドの保存先: Plus の個人の置き場を開き、クラウドに残っている物を 1 回だけ足す';
+export const title = '個人のクラウドの保存先: Plus の個人の置き場を開き、クラウドに残っている物を二重にせず足す';
 
 const UID = 'user-1';
 const tenantId = '11111111-1111-4111-8111-111111111111';
@@ -162,6 +162,77 @@ export default async function (t) {
       await sleep(500);
       t.ok('閉じた Plus には足さず、クラウドの物をクラウドに残す', one.host.data.at === 'pc' && one.places.of(null).list('bot').some(({ id }) => id === 'closed-bot')
         && !(await fake.place.memories(UID)).includes('closed-memory'), `${one.host.data.at} ${one.places.targetOf(null)}`);
+    }
+
+    // 移る途中で持ち主の PC が Plus からの移行を終えても、印と中身に触らない。when は閉じる瞬間
+    for (const when of ['行き先を読む直前', '行き先へ書く直前']) {
+      const fake = await fixture(root, `late-plus-${when}`); close.push(fake.close);
+      await fake.place.put(UID, [{ ...sample('bot', 'pc-bot'), base: 0 }]);
+      let mark = null;
+      const shut = async () => { mark = (await fake.place.put(UID, [{ kind: CLOSED, id: CLOSED, base: 0, data: { at: 1, by: 'pc', to: 'pc:abc@pc-host' } }])).revs[0]; };
+      if (when === '行き先を読む直前') fake.place.hooks.beforeRead = async (_uid, query) => { if (mark === null && query.kinds?.includes('channel')) await shut(); };
+      else fake.place.hooks.write = async (items, save) => { if (mark === null && items.some(({ kind }) => kind !== CLOSED)) await shut(); return save(); };
+      const dir = path.join(root, `late-${when}`);
+      await seed(dir, [sample('bot', 'cloud-bot', { name: 'cloud' })]);
+      const one = await openHost(dir, fake.plus.url); close.push(one.close);
+      await one.start();
+      await until(() => mark !== null, when);
+      await sleep(500);
+      const there = await fake.place.items(UID);
+      t.ok(`${when}に Plus が閉じたら、印も中身も触らず、クラウドの物はクラウドに残る`,
+        there.find(({ kind }) => kind === CLOSED)?.rev === mark && there.filter(({ kind }) => kind === 'bot').map(({ id }) => id).join() === 'pc-bot'
+          && one.host.data.at === 'pc' && one.places.of(null).list('bot').some(({ id }) => id === 'cloud-bot') && !one.places.of(null).get(CLOSED, CLOSED),
+        JSON.stringify({ at: one.host.data.at, mark, there: there.map(({ kind, id, rev }) => [kind, id, rev]) }));
+      await one.close();
+    }
+
+    // 最初の読み取りが 1 回失敗しても、次の起動を待たずに移る
+    {
+      const fake = await fixture(root, 'flaky-plus'); close.push(fake.close);
+      let failures = 0;
+      fake.place.hooks.status = url => (url.endsWith('/read') && !failures++ ? 503 : 0);
+      const dir = path.join(root, 'flaky');
+      await seed(dir, dataset('flaky'));
+      const one = await openHost(dir, fake.plus.url); close.push(one.close);
+      await one.start();
+      await until(() => failures, '失敗する読み取り');
+      await until(() => one.host.data.at === `plus:${UID}` && one.places.of(null).list('bot').length, '試し直しで移る', 30_000);
+      const ids = (await fake.place.items(UID)).map(({ kind, id }) => `${kind}/${id}`);
+      t.ok('最初の読み取りが 503 でも、間をあけた試し直しで移る', ids.includes('bot/flaky-bot') && ids.includes('memory/flaky-memory'), JSON.stringify(ids));
+      t.ok('試し直しで二重にならない', one.places.of(null).list('bot').length === 1 && one.places.of(null).list('channel').length === 3, JSON.stringify(ids));
+    }
+
+    // 書けた返事を失い、外すのにも続けて失敗する。残りがある間は足さない（足すと、後の片付けが今の分を消す）
+    {
+      const fake = await fixture(root, 'leftover-plus'); close.push(fake.close);
+      let lost = false, refused = 0;
+      fake.place.hooks.write = async (items, save) => {
+        if (items.every(({ data }) => data === null) && refused < 3) { refused++; throw new ItemError('LIMIT'); }
+        const result = await save();
+        if (!lost) { lost = true; throw new ItemError('NO_STORAGE'); }
+        return result;
+      };
+      const dir = path.join(root, 'leftover');
+      await seed(dir, [sample('bot', 'kept-bot')]);
+      const one = await openHost(dir, fake.plus.url); close.push(one.close);
+      await one.start();
+      await until(() => one.host.data.at === `plus:${UID}`, '残りを外してから移る', 45_000);
+      const { leftovers } = JSON.parse(fs.readFileSync(path.join(dir, 'data-place.json'), 'utf8'));
+      t.ok('外せていない残りがある間は足さず、外してから足す', refused === 3 && leftovers.length === 0 && (await fake.place.items(UID)).some(({ id }) => id === 'kept-bot'),
+        JSON.stringify({ refused, leftovers: leftovers.length }));
+    }
+
+    // 会話が無く、状態の見出しだけがあるクラウドでも、見出しを置いていかない
+    {
+      const fake = await fixture(root, 'heading-plus'); close.push(fake.close);
+      const dir = path.join(root, 'heading');
+      await seed(dir, [sample('heading', '残す', { order: 1 })]);
+      const one = await openHost(dir, fake.plus.url); close.push(one.close);
+      await one.start();
+      await until(() => one.host.data.at === `plus:${UID}`, '見出しだけのクラウドが Plus を開く');
+      await sleep(500);
+      t.ok('見出しだけのクラウドも、見出しを Plus へ足してから開く', one.places.of(null).list('heading').some(({ id }) => id === '残す'),
+        JSON.stringify(one.places.of(null).list('heading').map(({ id }) => id)));
     }
   } finally {
     for (const stop of close.reverse()) await stop().catch(() => {});
