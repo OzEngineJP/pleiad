@@ -119,7 +119,7 @@
     "unknownForSession": "Unknown agent for session {{sessionId}}.",
     "unknownId": "Unknown agent: {{id}}",
     "cloudOnly": "Pleiad Agent is available only on cloud hosts. Choose another agent to continue this conversation.",
-    "managedBackendDenied": "This managed host only runs Pleiad Agent. It cannot run {{id}}. Use a PC that supports that agent.",
+    "managedBackendDenied": "Cloud hosts can only run Pleiad Agent. Choose a PC that supports {{id}}.",
     "required": "Specify an agent.",
     "notFound": "Agent not found.",
     "unknown": "Unknown agent.",

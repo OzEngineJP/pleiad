@@ -33,7 +33,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { inspect, isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates, filterRoutingCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
 import { judgeDifficulty, JUDGE_USE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
@@ -150,7 +150,7 @@ import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
-import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
+import { createPlusModelConnection } from './plus/model-connection.mjs';
 import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -301,7 +301,7 @@ import {
 } from "./backends/index.mjs";
 import { backend as pleiadAgentBackend } from './backends/pleiad-agent.mjs';
 import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
-import { assertBackendAllowed, backendAllowed, managedBackendIds } from './backends/host-policy.mjs';
+import { assertBackendAllowed, backendAllowed, managedBackendIds, managedDefaultCandidates } from './backends/host-policy.mjs';
 import { takeBootEnv } from './boot-env.mjs';
 import { MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME } from './legacy-names.mjs';
 import { isReviewMode, prepareReviewHost, reviewWorkDir, commandAllowed } from './review-mode.mjs';
@@ -3035,15 +3035,10 @@ routing: () => routingSettingsCache.enabled });
 // 設定は prefs.json の delegationRouting（未設定の項目は既定値）。自動選択に使うキーは設定 › API キー（core/api-keys.mjs）で選んだもの
 // （uses の judge:routing。判定のモデルは OpenRouter でキーは 1 つ）で、画面へは hasKey と選んだキーの id（keyRef）だけ返す。選ぶまでは何も送らない
 // 前の版の判定の項目（judgeByKind・escalateToQwen・escalateToCerebras）とクリエイティブの段（tv）は読むときに今の形へ直し、次に保存するときに書き直す
-const managedDefaultCandidates = PLUS_FALLBACK_MODEL_IDS.map(model => `pleiad-agent:${model}`);
 function managedRoutingSettings(settings) {
-  if (!managedBackendIds) return settings;
-  return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers).map(([tier, candidates]) => {
-    const allowed = candidates.filter(candidate => backendAllowed(parseCandidate(candidate, { allowDefault: true })?.backend));
-    // 管理下のクラウドで選べるのは Pleiad Agent だけ。既定の段（他社の候補）が全部落ちたときは、
-    // Plus のモデルを低い段から順に試せるようにしておく（強さは段の既定が付ける）
-    return [tier, allowed.length ? allowed : managedDefaultCandidates];
-  })) };
+  // 管理下のクラウドで選べるのは Pleiad Agent だけ。既定の段（他社の候補）が全部落ちたときは、
+  // Plus のモデルを低い段から順に試せるようにしておく（強さは段の既定が付ける）
+  return managedBackendIds ? filterRoutingCandidates(settings, backendAllowed, managedDefaultCandidates) : settings;
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
 // Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ既定の組
@@ -3519,7 +3514,7 @@ async function delegationRoutingState(bot = null) {
   };
   const endpointStates = await routingEndpoints(bot ? botCandidates(settings).map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean) : []);
   const candidates = await Promise.all(candidateStates({ settings, usage, now: Date.now(), blocked: bot ? botSlotBlocked : slotBlocked,
-    endpoints: endpointStates, limitsOnly: Boolean(bot) }).map(async c => {
+    endpoints: endpointStates, limitsOnly: Boolean(bot), allowedBackend: backendAllowed }).map(async c => {
     const raw = c.backend ? getBackend(c.backend) : null;
     // 互換の接続先の候補は接続先の段（消えた接続先は段を持たない）
     if (raw && c.endpoint) {

@@ -257,7 +257,7 @@ function swapAccounts({ run, account }, swap) {
  * @param {(id: string) => boolean} [o.isThisHost] このホストを指す id か（付け替えが済んでいない前の id も）
  * @param {(backend: string) => { account: string, org?: string, email?: string }[]} [o.people] このホストのアカウント（'' はログイン中）と、その持ち主
  */
-export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => id === hostId(), people = () => [], readOnly = false, readFile = null }) {
+export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => id === hostId(), people = () => [], readOnly = false, readFile = null, fitRun = (run) => run }) {
   const file = path.join(dataDir, 'bots.host.json');
   const readText = (target) => (readFile ? readFile(target, 'index') : fs.readFile(target, 'utf8'));
   let plain = [];               // 組み込みの bot
@@ -313,6 +313,10 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
     const row = main || own ? mine : data.usualHostId ? hostRow(mirror, id, data.usualHostId) : null;
     return { mine, main, own, run: own ? mine.run : data.run, account: row?.account ?? '', endpoint: row?.endpoint ?? '' };
   }
+  const fitForHost = (run, account, endpoint) => {
+    const { account: nextAccount = '', endpoint: nextEndpoint = '', ...nextRun } = fitRun({ ...run, account, endpoint });
+    return { run: nextRun, account: nextAccount, endpoint: nextEndpoint };
+  };
   const registered = (backend, account) => people(backend).some((row) => row.account === account);
   /** 置き場の番号 → このホストの番号 */
   const toLocal = (run) => (backend, account) => {
@@ -324,11 +328,12 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
   function view({ workspaceId, id, data }) {
     const mirror = places.of(workspaceId);
     const source = sourceOf(mirror, id, data);
-    const { run, account } = swapAccounts(source, toLocal(source.run));
+    const swapped = swapAccounts(source, toLocal(source.run));
+    const { run, account, endpoint } = source.own ? fitForHost(swapped.run, swapped.account, source.endpoint) : { ...swapped, endpoint: source.endpoint };
     const dm = mirror.list('channel').find((c) => c.data.kind === 'dm' && c.data.botId === id);
     return {
       ...normalizeBot({
-        ...local[id], ...pick(data, SHARED_FIELDS), id, ...pick(run, [...RUN_FIELDS, 'routing']), account, endpoint: source.endpoint, folders: source.mine?.folders,
+        ...local[id], ...pick(data, SHARED_FIELDS), id, ...pick(run, [...RUN_FIELDS, 'routing']), account, endpoint, folders: source.mine?.folders,
         dmChannelId: dm?.id, workspaceId,
       }),
       usualHostId: source.main ? hostId() : data.usualHostId, onMainHost: source.main, ownRun: source.own,
@@ -437,14 +442,15 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
         const source = sourceOf(mirror, id, data);
         const row = source.mine ?? { botId: id, hostId: hostId(), own: false, run: null, account: '', endpoint: '', folders: [] };
         const current = { run: source.run, account: source.account, endpoint: source.endpoint };
+        const dedicated = fitForHost(source.run, source.account, source.endpoint);
         const put = (host, value) => mirror.change('bot_host', botHostId(id, host), value);
         if (main) {
           if (source.main) return [];
           const old = data.usualHostId;
           const oldRow = old && hostRow(mirror, id, old);
           return [
-            mirror.change('bot', id, { ...data, run: current.run, usualHostId: hostId(), updatedAt: at }),
-            put(hostId(), { ...row, own: false, account: current.account, endpoint: current.endpoint }),
+            mirror.change('bot', id, { ...data, run: (source.own ? dedicated : current).run, usualHostId: hostId(), updatedAt: at }),
+            put(hostId(), { ...row, own: false, account: (source.own ? dedicated : current).account, endpoint: (source.own ? dedicated : current).endpoint }),
             // 専用の動かし方でメインになる時は、前のメインが今のまま動くように、その動かし方を専用として残す
             ...(source.own && oldRow ? [put(old, { ...oldRow, own: true, run: data.run })] : []),
           ];
@@ -452,7 +458,7 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
         if (source.main) throw new BotStoreError('INVALID', 'own: this is the main host; its settings are the shared ones');
         if (own === row.own) return [];
         // 前に専用にしたことがあれば、その時の物へ戻す。初めてなら、今のメインの写しから始める
-        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId(), { ...row, ...(own && !row.run ? current : {}), own })];
+        return [mirror.change('bot', id, { ...data, updatedAt: at }), put(hostId(), { ...row, ...(own && !row.run ? dedicated : {}), own })];
       });
       return get(id);
     },

@@ -4839,6 +4839,7 @@
     "fallback": {
       "no_key": "キーが無い",
       "key_unreadable": "キーを読めない",
+      "host_policy": "このホストでは使えない",
       "timeout": "時間切れ",
       "network": "つながらない",
       "http": "HTTP {{status}}",
@@ -4868,7 +4869,8 @@
       "no_account": "接続先が登録に無い",
       "no_endpoint": "接続先が登録に無い",
       "check_failed": "確認に失敗",
-      "key_unreadable": "キーを読めない"
+      "key_unreadable": "キーを読めない",
+      "host_policy": "このホストでは使えない"
     },
     "line": {
       "head": "{{kind}}・{{difficulty}} → {{target}}",

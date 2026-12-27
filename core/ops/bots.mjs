@@ -211,7 +211,7 @@ export const botOps = [
 
   // 候補と接続先の設定は人だけが扱う
   defineOp({
-    whenStopped: 'wake',
+    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { option: 'background' } },
     id: 'bots.routing',
     summary: 'agent:ops.bots.routing.summary',
     risk: 'human-only',

@@ -147,6 +147,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [vocab, setVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
   const [routingData, setRoutingData] = useState<Loose | null>(null);
   const [routingStatus, setRoutingStatus] = useState('');
+  const [routingError, setRoutingError] = useState('');
   const [paused, setPaused] = useState<boolean | null>(null);
   const [activityBusy, setActivityBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -204,6 +205,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     /** 「動かし方」が向いているホスト。見ているホストなら null */
     runHost: null as string | null,
     runOff: false,
+    /** 人がホストのタブを押して、次の読み直しがその操作のもの */
+    picked: false,
     runBot: null as Loose | null,
     hostSerial: 0,
     hostSignature: '',
@@ -331,9 +334,13 @@ function BotPageInner({ host, mountPoints, bind }: {
   }, [vocabOf]);
 
   /** 「動かし方」の操作は、選んでいるタブのホストへ */
-  const invokeAt = useCallback((at: string | null, op: string, args: Loose) => (at ? host.invokeOn(at, op, args) : host.invoke(op, args)), [host]);
+  const invokeAt = useCallback((at: string | null, op: string, args: Loose, options?: Loose) => {
+    const rest = options ? [undefined, options] : [];
+    return at ? host.invokeOn(at, op, args, ...rest) : host.invoke(op, args, ...rest);
+  }, [host]);
 
-  const refreshRouting = useCallback(async (afterUpdate = false) => {
+  // human: 人の操作の読み取り。画面が自分で読み直すときは background で送り、止まったクラウドを起こさない
+  const refreshRouting = useCallback(async (afterUpdate = false, { human = false } = {}) => {
     const S = stateRef.current;
     const id = S.id;
     const base = S.routingBase;
@@ -343,7 +350,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     const serial = editing ? S.routingSerial : ++S.routingSerial;
     if (!id || S.draft || S.gone || S.bot?.plain) return;
     try {
-      const latest = await invokeAt(at, 'bots.routing', { botId: id });
+      const latest = await invokeAt(at, 'bots.routing', { botId: id }, human ? undefined : { background: true });
       if (id !== S.id || base !== S.routingBase || at !== S.runHost) return;
       // 名前などの保存で版だけ進んだら、待っているモデル編集の内容を残して版を引き継ぐ。
       if (afterUpdate && JSON.stringify(base.settings) === JSON.stringify(latest.settings)) {
@@ -359,6 +366,11 @@ function BotPageInner({ host, mountPoints, bind }: {
         .map((c: Loose) => routingModels(c.backend, c.scoped ? c.account : '').catch(() => null)));
       if (serial === S.routingSerial && id === S.id) setModelsRevision(n => n + 1);
     } catch (e) {
+      if ((e as Loose)?.code === 'stopped-unavailable') {
+        // 今の中身を残す。先に飛んでいる読み取りの返事も捨てないように番号を戻す
+        if (!editing && serial === S.routingSerial) S.routingSerial = serial - 1;
+        return;
+      }
       if (serial === S.routingSerial && id === S.id) setRoutingStatus(t('routing.settings.loadFailed', { error: messageOf(e) }));
     }
   }, [invokeAt, routingModels]);
@@ -380,7 +392,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       const at = view ? null : row.id;
       try {
         const answered = view ? null : await invokeAt(at, 'bots.get', { botId: id });
-        const routing = await Promise.resolve(invokeAt(at, 'bots.routing', { botId: id })).catch(() => null);
+        const routing = await Promise.resolve(invokeAt(at, 'bots.routing', { botId: id }, { background: true })).catch(() => null);
         return [row.id, { state: 'ok', bot: answered, routing }];
       } catch (e) {
         return [row.id, { state: (e as Loose)?.code === 'BOT_NOT_FOUND' ? 'absent' : 'off' }];
@@ -421,7 +433,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const updated = await invokeAt(at, 'bots.update', { botId: id, ...patch });
         if (S.id !== id) return;
         applyAt(at, updated);
-        await refreshRouting(true);
+        await refreshRouting(true, { human: true });
       } catch (e) {
         if (S.id === id) {
           setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -472,7 +484,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         S.routingData = null;
         setRoutingData(null);
         S.routingBase = { version: '', settings: null };
-        await refreshRouting();
+        await refreshRouting(false, { human: true });
         await loadHosts(S.bot);
       } catch (e) {
         if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -493,6 +505,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     const updatedData = { ...current, settings: next };
     S.routingData = updatedData;
     setRoutingData(updatedData);
+    setRoutingError('');
     const serial = ++S.routingSerial;
     void queue(async () => {
       try {
@@ -507,16 +520,16 @@ function BotPageInner({ host, mountPoints, bind }: {
         if (S.id === id) { applyAt(at, updatedBot); void loadHosts(S.bot); }
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
-          if (serial === S.routingSerial && S.id === id) await refreshRouting();
+          if (serial === S.routingSerial && S.id === id) await refreshRouting(false, { human: true });
           if (S.id === id) {
             if (host.notify) host.notify(messageOf(e));
             else setErrorText(messageOf(e));
           }
           return;
         }
-        if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
+        if (S.id === id) setRoutingError(t('channels:bot.saveFailed', { error: messageOf(e) }));
       }
-      if (serial === S.routingSerial && S.id === id) await refreshRouting();
+      if (serial === S.routingSerial && S.id === id) await refreshRouting(false, { human: true });
     });
   }, [applyAt, host, invokeAt, loadHosts, queue, refreshRouting]);
 
@@ -555,6 +568,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.routingData = null;
     setRoutingData(null);
     setRoutingStatus('');
+    setRoutingError('');
     if (S.id !== id) { setPaused(null); S.activitySeq++; }
     S.id = id;
     S.gone = false;
@@ -873,14 +887,17 @@ function BotPageInner({ host, mountPoints, bind }: {
     if (!visible || !S.id || (S.runHost === runHost && S.runOff === off)) return;
     S.runHost = runHost;
     S.runOff = off;
+    const human = S.picked;
+    S.picked = false;
     S.routingData = null;
     S.routingSerial += 1;
     S.routingBase = { version: '', settings: null };
     setRoutingData(null);
     setRoutingStatus('');
+    setRoutingError('');
     setModeOpen(false);
     setFolderPickerOpen(false);
-    void refreshRouting();
+    void refreshRouting(false, { human });
   }, [visible, runHost, off, refreshRouting]);
 
   const runCwd = botCwd(runBot);
@@ -1205,7 +1222,7 @@ function BotPageInner({ host, mountPoints, bind }: {
 
           <div id="botRun" className={read ? 'bp-blk bp-read' : 'bp-blk'}>
             <h4 ref={runHeadRef} tabIndex={-1}>{t('channels:bot.run.title')}</h4>
-            {each && <BotHostTabs tabs={hostTabs} selected={runId} panelId="botRun" pick={id => { closePanels(); setTabHost(id); }} />}
+            {each && <BotHostTabs tabs={hostTabs} selected={runId} panelId="botRun" pick={id => { closePanels(); stateRef.current.picked = id !== runId; setTabHost(id); }} />}
             {each && !isMain && <BotHostFollow name={nameOf(runId)} own={ownRun} disabled={off}
               change={own => { void setHostRun({ own }); }} makeMain={() => { void makeMain(); }} />}
             {off && <p className="bp-err bp-host-warn" role="status">{t('channels:bot.hosts.offlineWarn', { name: nameOf(runId) })}</p>}
@@ -1233,7 +1250,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               recheckEndpoint={runRouting?.recheckEndpoint}
               loadEfforts={runRouting?.loadEfforts}
               announceOrder={setRoutingStatus}
-              refreshUsage={refreshRouting}
+              refreshUsage={() => refreshRouting(false, { human: true })}
               workingDirectory={() => runCwd}
               allowDefault
               minCandidates={1}
@@ -1243,6 +1260,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               addRef={addCandidateRef}
             />}
             {same && usability.some && !usability.none && <p className="bp-nt bp-host-skip">{t('channels:bot.hosts.skip')}</p>}
+            {routingError && <p className="bp-err bp-host-warn" role="alert">{routingError}</p>}
             {routingStatus && <p className="bp-nt" role="status">{routingStatus}</p>}
 
             {modeId && <div className="bp-kvr bp-chips">
