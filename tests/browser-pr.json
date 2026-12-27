@@ -30,5 +30,6 @@
   "nav-history-titles.mjs": 5,
   "multi-host-screen.mjs": 15,
   "cloud-host-screen.mjs": 15,
+  "cloud-host-new-chat-meta.mjs": 12,
   "rows-privacy-notice.mjs": 20
 }

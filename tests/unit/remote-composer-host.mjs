@@ -251,6 +251,11 @@ async function openRemoteRow(t) {
   t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt')?.backend === 'devin' && changed.join() === 'r1');
   t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').nextSettings.backend === 'codex'
     && held.patch('other', { nextSettings: {} }) === false);
+  held.adopt({ id: 'r1', title: '実際の題', cwd: '/work/team/repo', backend: 'devin', lastModified: 1000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  held.adopt({ id: 'r1', title: '表示の題', cwd: 'repo', backend: 'codex', lastModified: 2000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt', { display: true });
+  t.ok('脇の一覧の表示用の行は題と状態だけを写し、作業場所などの実データを上書きしない',
+    held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').title === '表示の題' && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').cwd === '/work/team/repo'
+      && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').backend === 'devin');
 
   // 読んでいる間に別の会話へ移ったら、前の会話の応答は使わない
   held.rowOf('r2', 'hostbzzzzzzzzzzzzzzq4kuqxt');
@@ -265,6 +270,25 @@ async function openRemoteRow(t) {
   pending.get('r1')(null);
   await settle();
   t.ok('読めない（古いホスト・会話だけの権限）ときは null のまま', held.peek('r1') === null);
+
+  // 読めていない間に届いた脇の一覧の表示行は、欠けた会話行を作らない。題は脇の行の側が持つ
+  const unreadableAsked = [];
+  const unreadable = createOpenRemoteSession({
+    request: async (command, args) => { unreadableAsked.push(args.args.sessionId); throw new Error('offline'); },
+    changed: () => {},
+  });
+  unreadable.rowOf('gone', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  const unreadableBefore = unreadableAsked.length;
+  const adoptedDisplay = unreadable.adopt({ id: 'gone', title: '表示の題', lastModified: 2000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt', { display: true });
+  t.ok('読めていない会話には題だけの欠けた行を作らない', adoptedDisplay === false && unreadable.peek('gone') === null,
+    `adopted=${adoptedDisplay} peek=${JSON.stringify(unreadable.peek('gone'))}`);
+  for (let i = 0; i < 5; i++) unreadable.rowOf('gone', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  t.ok('読めていない間の描き直しで問い合わせを増やさない', unreadableAsked.length === unreadableBefore, JSON.stringify(unreadableAsked));
+  unreadable.retry('hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  t.ok('つながり直したら 1 回読み直す', unreadableAsked.length === unreadableBefore + 1, JSON.stringify(unreadableAsked));
 }
 
 /**

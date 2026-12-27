@@ -259,6 +259,27 @@ try {
       .catch(() => assert.equal(got, want, '返信欄の場所'));
   });
 
+  await scenario('ほかのホストで bot がオフなら、確認の見出しにそのホストの名前が出る', async () => {
+    const setBots = value => fixture.remote.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value } });
+    const prompt = page.locator('#chThread #thPrompt');
+    const dialog = page.locator('#botEnableDialog');
+    await setBots(false);
+    try {
+      await prompt.click();
+      await page.keyboard.insertText('bot off check');
+      await page.keyboard.press('Control+Enter');
+      await dialog.waitFor(WAIT);
+      assert.equal(await dialog.locator('h2').textContent(), `${fixture.remote.name}で bot をオンにしますか？`);
+      await page.locator('#botEnableCancel').click();
+      await dialog.waitFor({ ...WAIT, state: 'hidden' });
+    } finally {
+      await setBots(true);
+    }
+    await prompt.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+  });
+
   // ---------------------------------------------------------------- Chats
   // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
   const chatMark = fixture.proxy.mark();

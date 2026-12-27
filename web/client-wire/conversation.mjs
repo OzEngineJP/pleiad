@@ -208,7 +208,11 @@ export function wireConversation() {
   ({
     provisionalByMessage: app.provisionalByMessage, mainView: app.mainView, sessionLoads: app.sessionLoads, activity: app.activity, closeTurnEl: app.closeTurnEl, clearThread: app.clearThread, historyRow: app.historyRow, paintedFloor: app.paintedFloor,
   } = createMainHistory({
-    $: app.$, activeBackendId: app.activeBackendId, get aiMsg() { return app.aiMsg; }, backgroundCounts: app.backgroundCounts, behindHere: app.behindHere,
+    $: app.$, activeBackendId: () => {
+      const id = app.sessionAccess.currentId();
+      const host = id ? app.mainHostId?.() : null;
+      return (host && id ? app.openRemote?.peek?.(id, host)?.backend : null) ?? (host ? app.hostAgents?.defaultOn?.(host) : null) ?? app.activeBackendId();
+    }, get aiMsg() { return app.aiMsg; }, backgroundCounts: app.backgroundCounts, behindHere: app.behindHere,
     get branches() { return app.branches; }, cachedVocabFor: app.cachedVocabFor, chatEdit: app.chatEdit, conversationWrites: app.conversationWrites, historyBodies: app.historyBodies,
     get historyPresent() { return app.historyPresent; }, get isBoundaryTool() { return app.isBoundaryTool; },
     isRunningHere: app.isRunningHere, get linkDelegateCard() { return app.linkDelegateCard; }, log: app.log, markFailedMessage: app.markFailedMessage,

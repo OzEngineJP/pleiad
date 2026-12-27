@@ -500,8 +500,13 @@ export function mountSessionSidebar(ports) {
     isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),
     onChange() {
       renderSessions();
-      // ほかのホストで開いている会話の見出しの題は、この行から読む
-      if (isOtherHost(ports.currentHostId?.())) ports.syncTitleOnly?.();
+      // ほかのホストで開いている会話の見出しと入力欄は、この行から読む
+      const host = ports.currentHostId?.();
+      if (isOtherHost(host)) {
+        const row = state.current ? otherRows.find(host, state.current) : null;
+        if (row && ports.openRemote?.adopt?.(row, host, { display: true })) ports.syncTopbar?.().catch(() => {});
+        ports.syncTitleOnly?.();
+      }
     },
     storage: localStorage,
   });

@@ -301,6 +301,22 @@ export function onRemoteHostMessage(hostId, m) {
       return;
     }
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
+    if (ev.type === 'title' && ev.sessionId) {
+      const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;
+      if (current && app.openRemote?.patch?.(ev.sessionId, { title: ev.title })) {
+        void app.syncTopbar?.().catch(() => {});
+        app.syncTitleOnly?.();
+      }
+    }
+    // 会話ごとの sessionsChanged は手元の一覧へ入れず、開いている会話の行だけをそのホストの実物で更新する
+    if (ev.type === 'sessionsChanged' && ev.session?.id === ev.sessionId) {
+      const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;
+      if (current && app.openRemote?.adopt?.(ev.session, hostId)) {
+        void app.syncTopbar?.().catch(() => {});
+        app.syncTitleOnly?.();
+      }
+      return;
+    }
     if (ev.type === 'running') {
       app.taskIndex.update(ev.tasks, hostId);
       app.hostActivity?.setRunning(hostId, ev);

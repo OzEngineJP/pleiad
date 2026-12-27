@@ -126,6 +126,8 @@ export function wireLists() {
     sidebarActions: app.sidebarActions, state: app.state, titleSaves: app.titleSaves, sidebarWrites: app.sidebarWrites, turnSettings: app.turnSettings,
     renameHandoffCards: app.renameHandoffCards, syncSettingsHold: app.syncSettingsHold, readCompletions: app.readCompletions, composerWait: app.composerWait, $: app.$,
     listLoaded: app.listLoaded, renderSessions: app.renderSessions, syncTopbar: app.syncTopbar, panels: app.panels, loadBackends: app.loadBackends,
+    openRemote: app.openRemote,
+    currentHostId: () => app.hostRouter?.currentHostId,
     applyRunning: app.applyRunning,
     onSessionsRefreshed: () => app.channelsUi?.sessionsRefreshed?.(),
     get creatingSession() { return app.creatingSession; }, get branches() { return app.branches; },

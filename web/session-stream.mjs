@@ -118,6 +118,8 @@ export function createMainSessionRouting(ports) {
       ports.displayed.acknowledge(ev.sessionId, ev.completedAt);
     }
     (ports.currentActivity?.(sourceHost) ?? state).runningIds.delete(ev.sessionId);
+    // ほかのホストの会話は手元の一覧を取り直せないので、開いている行だけを読み直す（題は最初のターンの終わりに付く）
+    if (sourceHost && ev.sessionId === state.current && !ev.requeued) ports.openRemote?.refresh?.(ev.sessionId, sourceHost);
     if (!replay && !ev.requeued) ports.headerUsage.turnEnded(session?.backend);
     ports.renderSessions();
     if (ev.sessionId !== state.current) ports.scheduleRefresh().catch(() => {});

@@ -119,6 +119,7 @@ export function wireHistory() {
     state: app.state,
     get syncWorkEntry() { return app.syncWorkEntry; }, get syncTopbar() { return app.syncTopbar; },
     get mainView() { return app.mainView; }, displayed: app.displayed, get headerUsage() { return app.headerUsage; },
+    get openRemote() { return app.openRemote; },
     renderSessions: app.renderSessions, get scheduleRefresh() { return app.scheduleRefresh; },
     get rewindingNow() { return app.rewindingNow; }, select: app.select,
   });
