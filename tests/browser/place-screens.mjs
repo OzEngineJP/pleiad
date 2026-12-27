@@ -167,6 +167,15 @@ async function checkBrowser(browser, place) {
     await row(page, `c:${channel.id}`).waitFor();
     await row(page, `b:${bot.id}`).waitFor();
     await reachable();
+    // 名前の欄を出したまま脇の木が描き直されても、欄とフォーカスは残る
+    const nameInput = page.locator('#groups .cs-new-input:focus');
+    await page.locator('#groups [data-key="section:channels"] .cs-add').click();
+    await nameInput.waitFor();
+    const heading = await page.locator('#groups [data-key="section:channels"]').elementHandle();
+    await host.cmd('createStatus', { status: '描き直し' });
+    await page.waitForFunction(node => !node.isConnected, heading);
+    assert.equal(await nameInput.count(), 1, `${kind}: 描き直しで名前の欄が消える`);
+    await nameInput.press('Escape');
     const made = await create('新しい');
     await rename(made, '変えた');
     if (kind !== 'this-pc') {

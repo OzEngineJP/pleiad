@@ -402,8 +402,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   });
 
   function paintWindow(items, total) {
-    const focused = document.activeElement;
-    const addId = focused?.id?.startsWith('side-add-') && root.contains(focused) ? focused.id : null;
+    // 入れ物は描くたびに作り直すので、中の欄とボタンはフォーカスが外れる（空の名前の欄はそれで閉じる）。描いた後に戻す
+    const focused = root.contains(document.activeElement) ? document.activeElement : null;
     const byParent = new Map([[root, []]]);
     const nodes = byParent.get(root);
     const top = items[0]?.start ?? 0;
@@ -434,7 +434,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     if (bottom) nodes.push(afterWindow);
     for (const [parent, desired] of [...byParent].reverse()) placeSidebarChildren(parent, desired);
-    if (addId && focused !== document.activeElement) $(addId)?.focus({ preventScroll: true });
+    if (focused && focused !== document.activeElement) (focused.isConnected ? focused : $(focused.id))?.focus({ preventScroll: true });
     renderedRows = nextRows;
     if (!searchOn) paintActive();
     return measured;
