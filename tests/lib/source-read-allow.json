@@ -2,6 +2,7 @@
   ["tests/browser/browser-pages.cjs","web/**/*.{mjs,js,css,html}","試験サーバーがページと依存ファイルを配信"],
   ["tests/browser/browser-unify-tabs.cjs","web/**/*.{mjs,js,css,html}","試験サーバーがページと依存ファイルを配信"],
   ["tests/browser/chrome-downloads.cjs","web/**/*.{mjs,js,css,html}","試験サーバーがページと依存ファイルを配信"],
+  ["tests/browser/plus-host-transport.mjs","web/**/*.{mjs,js,css,html}","試験サーバーが Plus の画面とブラウザー接続のモジュールを配信"],
   ["tests/browser/remote-browser.mjs","web/remote/*.mjs","試験サーバーがブラウザーにモジュール全体を配信"],
   ["tests/browser/remote-noise.mjs","web/remote/noise.mjs","試験サーバーがブラウザーにモジュール全体を配信"],
   ["tests/lib/data-writes-scan.mjs","{bin,core,desktop}/**/*.{cjs,mjs}","書き込み箇所数の上限"],
