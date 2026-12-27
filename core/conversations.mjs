@@ -974,10 +974,10 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
 const rewinds = new WeakMap();
 
 /** 記録の行を画面に出す形にする（システム側の行を分けて置き換え、ツールの結果を切る）。止まっているホストの読み取りも使う。渡した行は書き換える */
-export function presentedRows(rows, { fullResults = false } = {}) {
+export function presentedRows(rows, { fullResults = false, locale } = {}) {
   const messages = classifySystemMessages(rows);
   if (!fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
-    if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
+    if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated", locale ? { lng: locale } : undefined));
   }
   return messages;
 }

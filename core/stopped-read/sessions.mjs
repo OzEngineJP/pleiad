@@ -164,8 +164,8 @@ async function readNativePleiadAgentMessages({ agentDir, nativeId }) {
 }
 
 /** 起きているホストの loadSession と同じ順で行を整えてから切り出す（番号も total も、整えた後の行で数える） */
-async function historyPage({ sessionId, sidecar, backend }, messages, limit, before) {
-  const { messages: prepared } = await transcriptRows(sessionId, presentedRows(structuredClone(messages)), sidecar);
+async function historyPage({ sessionId, sidecar, backend, locale }, messages, limit, before) {
+  const { messages: prepared } = await transcriptRows(sessionId, presentedRows(structuredClone(messages), { locale }), sidecar);
   const decorated = decorateRows(sessionId, prepared, sidecar, { backend: backend === pleiadAgent.id ? pleiadAgent : null, shellRuns });
   const { rows, total, nextBefore } = paged(decorated, limit, before);
   return { state: 'ready', messages: rows.map(sanitizeChatMessage), total, nextBefore };
@@ -216,7 +216,7 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
 
   if (stored.encrypted) return { state: 'ready', reason: 'encrypted' };
   const nativeId = record?.nativeId ?? null;
-  const page = rows => historyPage({ sessionId, sidecar: fields, backend }, rows, limit, before);
+  const page = rows => historyPage({ sessionId, sidecar: fields, backend, locale: who.locale }, rows, limit, before);
 
   if (backend !== pleiadAgent.id) {
     // pleiad-agent 以外でも、nativeId が無く conversations/<id>.json に本文が保存されていれば読める
