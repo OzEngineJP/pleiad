@@ -78,6 +78,34 @@ export default async function (t) {
       t.ok(kind + ' 停止中に取得しないスレッド一覧を待たない', pending === false);
     } finally { sidebar.dispose(); cloud.dispose(); }
   });
+  // 別の PC がつなぎ直しを繰り返しても、止まっているクラウドは読み直さない
+  await withPage(async () => {
+    const cloud = creationCloud('personal');
+    let pc = 'offline', askable = 0;
+    const access = createStoppedCloudAccess({ read: async () => ({ state: 'ready', sessions: [], channels: [], bots: [] }) });
+    const sidebar = createSidebar({
+      ...cloud.host, hostConnections: undefined,
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      plusHosts: () => [{ id: PC, status: 'online' }],
+      hostStateOf: id => id === PC ? pc : 'cloud-stopped',
+      invokeOn: async (id, op, args) => {
+        if (id === PC) return { channels: [], bots: [] };
+        askable++;
+        return access.request(id, op, args);
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+    try {
+      await sidebar.loadFresh();
+      const opened = askable;
+      for (let i = 0; i < 10; i++) {
+        pc = i % 2 ? 'offline' : 'connecting';
+        sidebar.hostsChanged();
+        await settle();
+      }
+      t.ok('別の PC の状態が 10 回変わっても、止まっているクラウドの一覧は読み直さない', opened > 0 && askable === opened, `${opened} → ${askable}`);
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
   // ブラウザー版で、クラウドのホストをまだ作っていない（仮の行 cloud:new は ID を持たない）時の保存先のチャンネル
   await withPage(async () => {
     const cloud = creationCloud('personal');

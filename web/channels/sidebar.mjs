@@ -212,6 +212,11 @@ export function createSidebar(host, getTabs) {
     // 古い返事を無効にする。別のホストのタイムアウトを待たずに読み直す。
     generation++;
     loading = null;
+    // 読み直すのは変わったホストだけ。1 台がつなぎ直すたびに、ほかのホスト（止まっているクラウド）まで読まない
+    for (const h of hosts) {
+      const before = S.hosts.find(row => row.id === h.id);
+      if (!before || before.state !== h.state || before.askable !== h.askable) reloadHosts.add(h.id);
+    }
     for (const h of S.hosts) {
       const next = hosts.find(row => row.id === h.id);
       if (!next) forget(h.id);
@@ -228,7 +233,9 @@ export function createSidebar(host, getTabs) {
     }
     S.hosts = hosts;
     publishDirectory();
-    void load();
+    const wanted = reloadAll ? undefined : [...reloadHosts];
+    reloadHosts.clear();
+    void load(wanted);
   }
 
   function watch(h) {
@@ -264,7 +271,7 @@ export function createSidebar(host, getTabs) {
     if (h.state !== 'ready' && h.state !== 'cloud-stopped') return { hostId: h.id, unreached: { state } };
     try {
       const limit = pageLimit();
-      const [c, b, direct] = await withTimeout(Promise.all([
+      const reading = Promise.all([
         readChannels(h.id, { sidebar: true, ...(limit ? { limit } : { summaryOnly: true }) }),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
           if (error?.code === 'bots-unavailable') return { unavailable: true };
@@ -272,7 +279,11 @@ export function createSidebar(host, getTabs) {
           throw error;
         }),
         invokeAt(h.id, 'channels.direct', {}).catch(() => null),
-      ]));
+      ]);
+      // 止まっているクラウドの読み取りは待ちの上限より長いことがある。遅れて届いたら、そのホストを出し直す
+      let waited = false;
+      if (h.state === 'cloud-stopped') reading.then(() => { if (waited) reloadSoon(h.id); }, () => {});
+      const [c, b, direct] = await withTimeout(reading).finally(() => { waited = true; });
       return {
         hostId: h.id,
         ...(h.state === 'cloud-stopped' ? { stopped: true } : {}),
@@ -404,9 +415,9 @@ export function createSidebar(host, getTabs) {
         for (const h of hosts) watch(h);
         S.hosts = hostList();
         publishDirectory();
-        // 一部のホストだけ読むのは、前回の答えが全ホストにあり、指されたホストが一覧にあるときだけ。それ以外は今までどおり全ホスト
-        const only = hostIds?.length && hostIds.every(id => S.hosts.some(h => h.id === id)) && S.hosts.every(h => answersByHost.has(h.id))
-          ? new Set(hostIds) : null;
+        // 一部だけ読むときは、指されたホストと、まだ答えの無い・読んでいる途中のホスト
+        const only = hostIds && new Set([...hostIds,
+          ...S.hosts.filter(h => !answersByHost.has(h.id) || pending.has(h.id)).map(h => h.id)]);
         await Promise.all(S.hosts.filter(h => !only || only.has(h.id)).map(async h => {
           // 別のホストの接続が変わっても、進行中の読み取りを重ねない。
           const request = pending.get(h.id) ?? fetchHost(h);

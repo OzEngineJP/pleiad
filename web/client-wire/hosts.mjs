@@ -103,6 +103,8 @@ export function wireHosts({ protocolVersion }) {
   setOwnHostSource(ownHostId, () => Boolean(app.plusHost?.status?.freshCloud || app.plusHost?.status?.readOnly));
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
+    scope: () => app.plusHost?.status?.tenant?.id ?? currentWorkspaceId() ?? '',
+    onRunning: hostId => { void Promise.resolve(app.hostConnections.hostConnection(hostId).retry()).catch(() => {}); },
     async read(hostId, kind, params, signal) {
       const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
@@ -212,9 +214,10 @@ export function wireHosts({ protocolVersion }) {
       knownHosts: known,
       // 止まったクラウドも、読み取りは stopped-read で答えるので開ける（送るときに起こす）
       stateOf: id => {
-        if (id === ownHostId()) return app.transport.connected ? 'ready' : 'connecting';
         const connection = app.hostConnections.hostConnection(id);
-        return connection.canReadStopped ? 'ready' : connection.state;
+        if (connection.canReadStopped) return 'ready';
+        if (id === ownHostId()) return app.transport.connected ? 'ready' : 'connecting';
+        return connection.state;
       },
     });
   };

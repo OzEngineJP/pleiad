@@ -171,6 +171,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const emit = () => { for (const listener of [...listeners]) listener(state); };
     const set = (next, details = {}) => {
       if (next === state && !details.force) return;
+      if (next === 'cloud-stopped') stoppedRead?.forget?.(hostId);
       state = next;
       if (next !== HOST_READY) { capabilities = null; capabilitiesPromise = null; }
       emit();
