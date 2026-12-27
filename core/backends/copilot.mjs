@@ -316,7 +316,7 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
       }
       return modelsFetch.get(key);
     },
-    async warmModels(cwd = process.cwd()) { await models(cwd); },
+    async warmModels(cwd = process.cwd()) { await this.models(cwd); },
     async listSessions({ cwd } = {}) {
       if (cwd && command()) {
         const client = await openClient(cwd).catch(() => null);

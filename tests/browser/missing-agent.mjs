@@ -224,6 +224,8 @@ const listShown = page => page.evaluate(() => { const e = document.getElementByI
 const sendDisabled = page => page.evaluate(() => document.getElementById('send').disabled);
 const backToChat = page => page.evaluate(() => document.getElementById('backToChat').click());
 const recheckButton = page => page.locator('#noAgent').getByRole('button', { name: '状態を再確認', exact: true });
+/** 一覧の行が描かれるまで待つ。枠（#noAgent）の隠れが外れるのは中身の描画より先なので、中身を読む前はこちら */
+const listFilled = page => page.waitForFunction(() => { const e = document.getElementById('noAgent'); return Boolean(e && !e.hidden && e.offsetParent && e.querySelector('.alist > *')); }, null, { timeout: 20_000 });
 
 try {
   browser = await chromium.launch({ executablePath: chromiumPath() });
@@ -535,7 +537,7 @@ try {
     await retryUntil(s.page, () => document.getElementById('settings').click(), () => Boolean(document.getElementById('refreshAgents')?.offsetParent));
     await retryUntil(s.page, () => document.getElementById('refreshAgents').click(), () => Boolean(document.querySelector('body.settings [data-act="login"]')));
     await backToChat(s.page);
-    await s.page.waitForFunction(() => { const e = document.getElementById('noAgent'); return e && !e.hidden && e.offsetParent; }, null, { timeout: 20_000 });
+    await listFilled(s.page);
     checkEdges(await leftEdges(s.page, '#noAgent'), '会話の中の一覧');
     // 送れなかった行
     s = await scene({ login: true, sdk: 'download', backends: 'claude', seed: true, init: sdkReadyProbe });
@@ -854,7 +856,7 @@ try {
     const s = await scene({ login: false, sdk: 'local', backends: 'claude', init: () => { window.plyRemote = { shell: 'desktop', hostId: 'abcdef012345', hostName: 'dev-host' }; } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
-    await page.waitForFunction(() => { const e = document.getElementById('noAgent'); return e && !e.hidden && e.offsetParent; }, null, { timeout: 20_000 }).catch(() => {});
+    await listFilled(page).catch(() => {});
     check(!(await dialogOpen(page)), 'リモートの窓には初回案内を出さない');
     check(await listShown(page), '会話の中の一覧が出る');
     const text = await page.innerText('#noAgent');

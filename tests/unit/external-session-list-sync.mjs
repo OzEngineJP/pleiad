@@ -85,6 +85,42 @@ export default async function (t) {
   await retry.loadMoreExternal();
   t.ok('失敗のあとは次の返事まで頼まない', asked() === count, `${count} → ${asked()}`);
 
+  // ---- 起動の返事より先に行だけの取り直しが始まっても、行以外の返事は捨てない
+  const pending = [], got = [];
+  const boot = createSessionListRefresh({
+    list: createSessionListSync({ externalPage: EXTERNAL_PAGE }),
+    actions: createSidebarActions((command, args) => new Promise(resolve => pending.push({ command, args, resolve }))),
+    publishRows() {}, publishStatuses: () => got.push('statuses'), publishPrefs: () => got.push('prefs'),
+    publishBackends: list => got.push(`backends:${list.length}`), publishRunning: () => got.push('running'),
+    hasBackends: () => false,
+  });
+  const answer = (command, value) => pending.splice(pending.findIndex(call => call.command === command), 1)[0].resolve(value);
+  const answerRest = async () => {
+    answer('listStatuses', []); answer('prefs', {}); answer('backends', [{ id: 'a' }]); answer('running', {});
+    await tick();
+  };
+  const booted = boot.refresh({ listedOnly: true });
+  answer('listSessions', { full: true, seq: 'd.1', rows: [], externalMore: true });
+  await booted;
+  const rowsOnly = boot.loadMoreExternal();
+  await answerRest();
+  answer('listSessions', { full: false, seq: 'd.2', rows: [], removed: [], externalMore: false });
+  await rowsOnly;
+  t.ok('行だけの取り直しは、エージェント・状態・設定・実行中の返事を捨てない', got.sort().join() === 'backends:1,prefs,running,statuses', got.join());
+
+  got.length = 0;
+  const older = boot.refresh({ listedOnly: true });
+  answer('listSessions', { full: true, seq: 'd.3', rows: [] });
+  await older;
+  const newer = boot.refresh({ listedOnly: true });
+  await answerRest();
+  t.ok('行以外も頼み直した取り直しは、前の返事を配らない', got.join() === '', got.join());
+  answer('listSessions', { full: true, seq: 'd.4', rows: [] });
+  await newer;
+  boot.invalidate();
+  await answerRest();
+  t.ok('接続を切り替えた後は、前の接続の返事を配らない', got.join() === '', got.join());
+
   // ---- 作成元の字
   t.ok('外で作った会話の場所を返す', externalPlace({ origin: { by: 'external', place: 'vscode' } }) === 'vscode');
   t.ok('Pleiad の会話・自動で走った会話・印の無い行は null', externalPlace({ origin: { by: 'automated', place: 'terminal' } }) === null
