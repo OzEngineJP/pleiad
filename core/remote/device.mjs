@@ -419,13 +419,12 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
 
   /** 窓の口を開く。線は ensureLink の 1 本を借り、張り直しを待っていれば待たずにつなぐ。経路は pickHostRecord だけが決める */
   async function open(hostId, scope = null) {
-    if (!scope && !(await ensureLink(hostId))) await ensureLink(hostId, { forWindow: true });
     if (proxies.has(hostId)) {
       const proxy = await proxies.get(hostId);
       await adoptWorkspaceProxy(proxy);
       if (scope && proxy.workspaceId && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
-      adopt(proxy);
-      if (proxy.link.running) proxy.link.retryNow();
+      // ワークスペースの券の線は links に載らず、開き直しだけが止まった線を起こす。共有の線は、止まり直した終端（blocked など）をここで起こさない
+      if (proxy.workspaceId || proxy.link.running) proxy.link.retryNow();
       return proxy;
     }
     const run = (async () => {
@@ -434,7 +433,17 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
         if (hostPublicKey.length !== 32 || hostIdFor(hostPublicKey) !== hostId) throw pairError('bad-host', t('remote.pair.keyMismatch'));
         const link = new DeviceLink({ creds: { hostId, hostPublicKey, relayUrl: scope.relayUrl, workspaceTicket: scope.ticket },
           keyPair: await store.identity(), via: 'plus', shell: 'browser', name, app, log });
-        const forward = status => events.emit('status', { hostId, ...status });
+        let lastLinkReport = null;
+        const forward = status => {
+          if (!['connected', 'connecting', 'stopped'].includes(status.state)) {
+            const key = `${status.state}:${status.diagnostic ?? ''}`;
+            if (key !== lastLinkReport) {
+              lastLinkReport = key;
+              log(`remote device host=${hostId} via=workspace state=${status.state}${status.retryAt ? ` retryAt=${status.retryAt}` : ''}${status.diagnostic ? ` diagnostic=${status.diagnostic}` : ''}`);
+            }
+          }
+          events.emit('status', { hostId, ...status });
+        };
         link.on('status', forward);
         const px = new DeviceProxy({ link, log });
         px.hostId = hostId;

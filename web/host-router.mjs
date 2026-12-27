@@ -52,9 +52,6 @@ const TIMED_OUT = Symbol('timed-out');
 const settleFlights = new WeakMap();
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
-// 起こした後の張り直しでは、端末内プロキシへの最初の接続がまだ付かず offline を一度通ることがある。
-// 起こす前から offline だった口をここに入れないよう、この待ちは wake() が受け付けられた後にだけ使う
-const WAKE_RECONNECT_STATES = new Set([...STARTING_STATES, 'offline']);
 // 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
 // op（invoke）のうち何を起こすかは、各 op の whenStopped（web/stopped-treatment.mjs）が決める。ここに op の名前の表は持たない
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
@@ -110,10 +107,7 @@ export function settleForSend(connection, { wakeReadyLimitMs = WAKE_READY_LIMIT_
       const woke = await withinLimit(connection.wake().catch(() => false), left(), timers);
       // wake() が返った時点では、口はまだ ready でないことがある。残りの時間で ready を待ってから判定する。
       // 起こせなかった（false）・上限に着いたときは、待っても来ないので待たずに判定へ進む
-      if (woke !== false && woke !== TIMED_OUT) {
-        const waiting = connection.kind === 'desktop' || connection.kind === 'peer' ? WAKE_RECONNECT_STATES : STARTING_STATES;
-        await awaitReady(connection, left(), { ...timers, waiting });
-      }
+      if (woke !== false && woke !== TIMED_OUT) await awaitReady(connection, left(), timers);
       return;
     }
     if (connection.state === 'connecting' && connection.cloud) {
