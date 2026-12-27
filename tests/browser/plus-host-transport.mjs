@@ -141,6 +141,12 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges }) {
         res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
         return res.end(body);
       }
+      // Plus serves this small integration module outside the OSS web tree. In this fixture there are no
+      // legacy framed-host bundles, so the empty clearAll result is the production-shaped outcome.
+      if (url.pathname === '/lib/host-cache.mjs') {
+        res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
+        return res.end('export function createHostCaches() { return { async clearAll() { return []; } }; }\n');
+      }
       const remoteModule = /^\/_pleiad-remote\/([\w-]+\.mjs)$/.exec(url.pathname)?.[1];
       if (remoteModule) {
         const body = await readFile(path.join(ROOT, 'web', 'remote', remoteModule)).catch(() => null);
@@ -378,6 +384,7 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   if (debug) console.error('[fixture] send command returned');
   await until(async () => JSON.stringify(await pc.client.cmd('loadSession', { sessionId })).includes(prompt), 'browser message in host history');
   if (debug) console.error('[fixture] message visible in host history');
+  assert.deepEqual(await page.evaluate(() => window.fixture.plusHost.clearHostCaches()), []);
   if (debug) console.error('[fixture] page errors', errors);
   assert.deepEqual(errors, []);
 });
