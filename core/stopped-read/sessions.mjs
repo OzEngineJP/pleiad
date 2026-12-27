@@ -3,9 +3,12 @@
 // Pleiad 本体の conversations/<id>.json の両方を読む。ディスクへは一切書かない。
 import path from 'node:path';
 import { backend as pleiadAgent, historyMessages, readAgentHistory } from '../backends/pleiad-agent.mjs';
-import { sessionFilePath, coveredRowIds, mergeMessages } from '../conversations.mjs';
+import { sessionFilePath, coveredRowIds, mergeMessages, presentedRows } from '../conversations.mjs';
 import { contentLength, isCompressed, unpackSync } from '../conversation-file.mjs';
 import { applyRewindMark, nativeUuid } from '../rewind.mjs';
+import { transcriptRows } from '../history.mjs';
+import { decorateRows } from '../load-session.mjs';
+import { createShellRuns } from '../shell-runs.mjs';
 import { READ_FILE_CAP, READ_INDEX_CAP, ReadTooLargeError, inspectFileSafeSync, readBufferOptionalSync } from './safe-fs.mjs';
 import { sanitizeChatMessage } from './sanitize.mjs';
 
@@ -14,6 +17,10 @@ export const AGENT_SESSION_ID = /^[a-z0-9][a-z0-9-]{0,127}$/;
 export const READ_LIMIT = 200;
 
 const ENCRYPTION_MAGIC = Buffer.from('PLEIADEA', 'ascii');
+// 行を整える関数だけを使う（コマンドは走らせないので、保存先も知らせ先も持たない）
+const shellRuns = createShellRuns({ store: null, emit() {} });
+// 起きているホストが行を整えるのに読む会話の値
+const ROW_FIELDS = ['taskNotices', 'relayed', 'deliveries', 'scheduledSends', 'shellExits', 'shellKept', 'shellPending'];
 const READ_SESSION_FIELDS = [
   'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'parent',
   'mode', 'model', 'effort', 'cwd', 'unsent', 'bot', 'lastModified', 'readAt',
@@ -156,9 +163,11 @@ async function readNativePleiadAgentMessages({ agentDir, nativeId }) {
   return { status: 'ok', messages: historyMessages(parsed.messages) };
 }
 
-function historyPage(messages, limit, before) {
-  const turns = messages.filter(m => m?.role === 'user' || m?.role === 'assistant');
-  const { rows, total, nextBefore } = paged(turns, limit, before);
+/** 起きているホストの loadSession と同じ順で行を整えてから切り出す（番号も total も、整えた後の行で数える） */
+async function historyPage({ sessionId, sidecar, backend, locale }, messages, limit, before) {
+  const { messages: prepared } = await transcriptRows(sessionId, presentedRows(structuredClone(messages), { locale }), sidecar);
+  const decorated = decorateRows(sessionId, prepared, sidecar, { backend: backend === pleiadAgent.id ? pleiadAgent : null, shellRuns });
+  const { rows, total, nextBefore } = paged(decorated, limit, before);
   return { state: 'ready', messages: rows.map(sanitizeChatMessage), total, nextBefore };
 }
 
@@ -183,9 +192,10 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
   const known = db.prepare('SELECT 1 AS found FROM sessions WHERE session_id = ?').get(sessionId);
   if (!known) return { state: 'ready', reason: 'not_found' };
 
+  const names = ['bot', 'unsent', 'backend', 'rewind', ...ROW_FIELDS];
   const fieldRows = db.prepare(
-    "SELECT field, value FROM session_fields WHERE session_id = ? AND field IN ('bot', 'unsent', 'backend', 'rewind')",
-  ).all(sessionId);
+    `SELECT field, value FROM session_fields WHERE session_id = ? AND field IN (${names.map(() => '?').join(',')})`,
+  ).all(sessionId, ...names);
   const fields = {};
   for (const row of fieldRows) {
     try { fields[row.field] = JSON.parse(row.value); } catch { /* 壊れた欄は無視 */ }
@@ -206,11 +216,12 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
 
   if (stored.encrypted) return { state: 'ready', reason: 'encrypted' };
   const nativeId = record?.nativeId ?? null;
+  const page = rows => historyPage({ sessionId, sidecar: fields, backend, locale: who.locale }, rows, limit, before);
 
   if (backend !== pleiadAgent.id) {
     // pleiad-agent 以外でも、nativeId が無く conversations/<id>.json に本文が保存されていれば読める
     if (!nativeId && stored.messages.length > 0) {
-      return historyPage(stored.messages, limit, before);
+      return page(stored.messages);
     }
     return { state: 'ready', reason: 'unsupported_backend' };
   }
@@ -218,7 +229,7 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
   // nativeId が無い場合: conversations/<id>.json に本文があればそれを返し、無ければ未送信の空チャット
   if (nativeId === null) {
     if (stored.corrupt) return { state: 'ready', reason: 'no_snapshot' };
-    return historyPage(stored.messages, limit, before);
+    return page(stored.messages);
   }
 
   let nativeResult;
@@ -240,7 +251,7 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
   if (nativeResult.status !== 'ok') {
     // ネイティブのスナップショットが無くても、conversations/<id>.json に保存された履歴があればそれを返す
     if (!stored.corrupt && stored.messages.length > 0) {
-      return historyPage(stored.messages, limit, before);
+      return page(stored.messages);
     }
     return { state: 'ready', reason: 'no_snapshot' };
   }
@@ -250,26 +261,19 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
     : null;
   const recent = applyRewindMark(nativeResult.messages, mark);
 
-  let shown;
-  if (stored.messages.length > 0) {
-    // メモリ上の写しだけで mergeMessages を走らせる（元のレコードにもディスクにも書かない）
-    const draft = {
-      ...(record ?? {}),
-      nativeId,
-      base: Number.isInteger(record?.base) ? record.base : 0,
-      messages: structuredClone(stored.messages),
-    };
-    if (recent.length > 0) {
-      mergeMessages(draft, recent, backend);
-    }
-    shown = draft.messages;
-    if (recent.length > 0) {
-      const dropped = coveredRowIds(shown, recent, executionMessageIds(draft, backend));
-      if (dropped.size) shown = shown.filter((m) => !dropped.has(m.uuid));
-    }
-  } else {
-    shown = recent;
+  // 起きているホストと同じく、写しが空でも重ねる（行の backend と uuid はここで付く）。メモリ上だけで、レコードにもディスクにも書かない
+  const draft = {
+    ...(record ?? {}),
+    nativeId,
+    base: Number.isInteger(record?.base) ? record.base : 0,
+    messages: structuredClone(stored.messages),
+  };
+  if (recent.length > 0) mergeMessages(draft, recent, backend);
+  let shown = draft.messages;
+  if (recent.length > 0) {
+    const dropped = coveredRowIds(shown, recent, executionMessageIds(draft, backend));
+    if (dropped.size) shown = shown.filter((m) => !dropped.has(m.uuid));
   }
 
-  return historyPage(shown, limit, before);
+  return page(shown);
 }

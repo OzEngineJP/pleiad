@@ -88,11 +88,16 @@ export async function loadTranscript(sessionId, backend, options) {
   ]);
   const presents = await withLegacyBundles(shownPresents(stored));
   const preparing = performance.now();
-  const messages = await prepareMessages(sessionId, raw);
-  // 圧縮の要約は発言ではなく区切りの中身。分けて返し、server が区切りに入れる（core/compaction-history.mjs の attachCompactSummaries）
-  const compactSummaries = messages.filter(m => m?.kind === 'compactSummary');
+  const { messages, compactSummaries } = await transcriptRows(sessionId, raw);
   options?.timing?.('history.prepare', performance.now() - preparing);
-  return { messages: compactSummaries.length ? messages.filter(m => m?.kind !== 'compactSummary') : messages, presents, compactSummaries };
+  return { messages, presents, compactSummaries };
+}
+
+/** 発言の行と圧縮の要約に分ける。要約は発言ではなく区切りの中身で、server が区切りに入れる（core/compaction-history.mjs の attachCompactSummaries） */
+export async function transcriptRows(sessionId, raw, sidecar) {
+  const messages = await prepareMessages(sessionId, raw, sidecar);
+  const compactSummaries = messages.filter(m => m?.kind === 'compactSummary');
+  return { messages: compactSummaries.length ? messages.filter(m => m?.kind !== 'compactSummary') : messages, compactSummaries };
 }
 
 /**

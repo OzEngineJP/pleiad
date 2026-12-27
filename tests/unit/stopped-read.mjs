@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { isDeepStrictEqual } from 'node:util';
+import { execFile, spawnSync } from 'node:child_process';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { withChannel } from '../lib/channels-page.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
@@ -27,7 +27,7 @@ import { openLedger } from '../../core/place/ledger.mjs';
 import { stoppedDbs } from '../../core/stopped-read/open-db.mjs';
 import { openStoppedPlaces } from '../../core/stopped-read/places.mjs';
 import { createHeading } from '../../core/place/kinds/heading.mjs';
-import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+import { sanitizeBotRow, sanitizeChannelRow, sanitizePost } from '../../core/stopped-read/sanitize.mjs';
 import { oldHome } from '../lib/old-home.mjs';
 
 const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
@@ -168,6 +168,28 @@ async function snapshot(root) {
 }
 
 const json = (file, value) => fs.writeFile(file, JSON.stringify(value));
+
+// 本体は tests/lib/stopped-read-rows-worker.mjs（起きている時の読み方は本物の loadSession。データ置き場を作業用に向けるため別のプロセス）
+const ROW_CHECKS = [
+  ['fixture', '比べる会話は、切り分けた行・`!`・中断・長いツール結果を持つ'],
+  ['unsaved', '起きているホストが写しを保存する前でも、止まっている時の行は起きている時と同じ（backend・uuid を含む）'],
+  ['saved', '写しを保存した後も、止まっている時の行は起きている時と同じ'],
+  ['stored', 'ネイティブの会話が無い保存分だけの会話も、同じ行になる'],
+  ['pages', 'ページ送りの total と before は、整えた後の行で数える'],
+  ['screen', '画面の読み足し（web/stopped-cloud-read.mjs）で、行の重なりも抜けも出ない'],
+];
+
+async function checkSameRows(t) {
+  const worker = fileURLToPath(new URL('../lib/stopped-read-rows-worker.mjs', import.meta.url));
+  const run = await promisify(execFile)(process.execPath, [worker], { timeout: 60_000 })
+    .catch(error => ({ stdout: error.stdout ?? '', stderr: `${error.stderr ?? ''}\n${error.message}` }));
+  for (const [key, label] of ROW_CHECKS) t.ok(label, run.stdout.includes(`${key} contracts passed`), `${run.stdout}\n${run.stderr ?? ''}`.slice(-3000));
+
+  const post = { id: 'p', failedWithBody: true, callEnd: { kind: 'callEnded', call: 'c' }, branchOf: { postId: 'q' }, carriedBy: 'u', secret: 'x' };
+  const { secret: _secret, ...shown } = post;
+  t.ok('投稿の失敗の形・通話の終わり・分岐元・写した人は、止まっていても残る', isDeepStrictEqual(sanitizePost(post), shown));
+}
+
 const ids = rows => rows.map(r => r.id).sort();
 // 停止中読み取りが外へ出してよい項目。実装の表を参照せず、ここで固定して漏れの追加を試験で止める。
 const BOT_STOPPED_KEYS = new Set(['id', 'name', 'icon', 'color', 'backend', 'plain', 'createdAt']);
@@ -342,6 +364,7 @@ async function checkOpenedDbs(t) {
 }
 
 export default async function (t) {
+  await checkSameRows(t);
   await checkBeforePlace(t);
   await checkOpenedDbs(t);
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
@@ -610,7 +633,8 @@ export default async function (t) {
           if (reason) continue;
           assert.deepEqual(chat, { state: 'ready', ...load.result });
           if (sessionId === 'chat') {
-            assert.deepEqual(chat.messages, nativeMessages.slice(-1));
+            // 起きている時と同じく、行に生成元の backend と、その実行の名前を付けた uuid が付く
+            assert.deepEqual(chat.messages, nativeMessages.slice(-1).map(m => ({ ...m, backend: 'pleiad-agent', uuid: `pleiad-agent:native:${m.uuid}` })));
             assert.equal(chat.messages[0].text, 'assistant');
             assert.equal(chat.nextBefore, 1);
             assert.equal((await ask({ kind: 'chat', sessionId, before: 1 })).messages[0].text, 'user');

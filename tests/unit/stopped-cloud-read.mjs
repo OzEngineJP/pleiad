@@ -313,7 +313,7 @@ export default async function (t) {
     const src = scripted([
       ({ params }) => (params.before === undefined
         ? { state: 'ready', messages: [{ i: 8 }, { i: 9 }], total: 10, nextBefore: 8 }
-        : { state: 'ready', messages: [{ i: 6 }, { i: 7 }], total: 10, nextBefore: 6 }),
+        : { state: 'ready', messages: [{ i: 6, role: 'assistant' }, { i: 7, role: 'user' }], total: 10, nextBefore: 6 }),
     ]);
     const access = createStoppedCloudAccess({ read: src.read });
     const first = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'loadSession', { sessionId: 's1', tail: 2 });
@@ -321,6 +321,9 @@ export default async function (t) {
     const older = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'loadSession', { sessionId: 's1', older: { before: 8, count: 2 } });
     t.ok('古い側を読む（窓の番号を写す）', older.older === true && older.messages.length === 2 && older.base === 6 && older.until === 8 && src.calls.length === 2);
     t.ok('chat 以外（lists）は読んでいない', src.calls.every((call) => call.kind === 'chat'));
+    t.ok('読み足しの before は画面の番号のまま送る', src.calls[1].params.before === 8);
+    t.ok('古い版のクラウドの行に backend が無ければ、返事は Pleiad Agent にする',
+      older.messages[0].backend === 'pleiad-agent' && !older.messages[1].backend);
   }
 
   // ---- チャンネルの履歴
