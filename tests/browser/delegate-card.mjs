@@ -11,8 +11,9 @@ import { open } from '../lib/ws-client.mjs';
 
 fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
 const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'delegate-card-'));
-const work = path.join(base, 'work');
+const work = path.join(base, 'work'), gates = path.join(base, 'gates');
 fs.mkdirSync(work);
+fs.mkdirSync(gates);
 const shots = process.env.DELEGATE_CARD_SHOTS;
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 const page = await browser.newPage();
@@ -29,7 +30,7 @@ const selector = '.tc[data-tool$="pleiad_delegate"]';
 let server, client;
 try {
   // やり直しの候補が使えると分かるには、使用量を取っている必要がある（テストの既定は off。fake だけなので子プロセスは起こさない）
-  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_ROUTING_USAGE: 'on' } });
+  server = await startServer({ dataDir: path.join(base, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_ROUTING_USAGE: 'on', PLEIAD_FAKE_GATE_DIR: gates } });
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -134,6 +135,34 @@ try {
   await page.locator('.rt-retry .rt-retry-actions .btn-primary').click();
   await retried.locator('.rt-retried-row').waitFor({ state: 'attached', timeout: 15_000 });
   console.log('PASS: live starts, cancellation, three delegates, history, child arrow and retry');
+
+  // ターン中に開いて読み返した古い行は、ターンが終わった後の静かな読み直し（応答は画面の高さ分の窓）でも残る
+  const lines = '\n\nline a\n\nline b\n\nline c\n\nline d';
+  const long = (await client.runTurn({ backend: 'fake', cwd: work, prompt: `echo:turn 0${lines}` })).sessionId;
+  for (let n = 1; n < 8; n++) await client.runTurn({ sessionId: long, prompt: `echo:turn ${n}${lines}` });
+  const steps = [...[1, 2, 3, 4, 5].map(n => ({ text: `L${n}${lines}` })), { gate: 'read-back' }];
+  const running = client.cmd('runTurn', { sessionId: long, prompt: 'steps:' + JSON.stringify({ steps }) });
+  const reader = await browser.newPage();
+  await reader.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`);
+  await reader.locator(`#groups .row[data-session="${long}"]`).waitFor();
+  await reader.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await reader.locator(`#groups .row[data-session="${long}"]`).click();
+  await reader.waitForFunction(() => document.getElementById('thread').textContent.includes('L5'));
+  const rows = () => reader.evaluate(() => [...document.querySelectorAll('#thread > .mw[data-key^="m:"]')].map(row => Number(row.dataset.key.slice(2))));
+  const opened = (await rows())[0];
+  for (let round = 0; round < 3; round++) {
+    const top = (await rows())[0];
+    await reader.evaluate(() => { const log = document.getElementById('log'); log.scrollTop = 0; log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); });
+    await wait(async () => (await rows())[0] < top, 'older rows');
+  }
+  const before = await rows();
+  assert.ok(before[0] < opened, 'read back past the opened window');
+  fs.writeFileSync(path.join(gates, 'read-back'), '');
+  await running;
+  await wait(async () => (await rows()).at(-1) > before.at(-1), 'saved reply after the turn');
+  const after = await rows();
+  assert.ok(before.every(key => after.includes(key)), `older rows kept: ${before[0]} -> ${after[0]}`);
+  console.log('PASS: rows read back during a turn stay after the quiet reload');
 } finally {
   await browser.close();
   client?.close();

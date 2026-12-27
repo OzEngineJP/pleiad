@@ -10,7 +10,7 @@ import { createSessionLoads } from "../../web/session-stream.mjs";
 import { createSessionStore } from "../../web/session-store.mjs";
 import { buildItems } from "../../web/timeline.mjs";
 import {
-  readHistoryUpdate, serveHistory, serveFrom, serveOlder, joinReply, joinOlder, syncRequest, windowStart, presentBaseFor, stubPresent, messageSig, anchorSig, presentSig, subagentCalls, subagentToolSet,
+  readHistoryUpdate, serveHistory, serveFrom, serveOlder, joinReply, joinOlder, keepDepth, syncRequest, windowStart, presentBaseFor, stubPresent, messageSig, anchorSig, presentSig, subagentCalls, subagentToolSet,
   WINDOW_MESSAGES, WINDOW_BYTES, LAZY_MIN,
 } from "../../web/history-sync.mjs";
 
@@ -128,6 +128,24 @@ export default async function (t) {
     joinOlder({ ...have, base: 5, messages: have.messages.slice(5), presents: have.presents }, older, request) === null
     && joinOlder({ messages: win.messages, presents: win.presents, base: win.base, presentBase: win.presentBase }, { ...older, until: older.until + 1 }, request) === null
     && joinOlder({ messages: win.messages, presents: win.presents, base: win.base, presentBase: win.presentBase }, { stale: true }, request) === null);
+
+  // 静かな読み直し: 応答の窓が画面より狭いとき、画面の深さまで遡ってから描く
+  const asked = [];
+  const loader = async page => { asked.push(page); return serveHistory(clone(server), { lazy: true, older: page }); };
+  const deep = win.base - 100;
+  const kept = await keepDepth(clone(win), () => deep, loader);
+  t.ok("読み直し: 画面が持つ先頭まで遡ってつなぐ（64 件ずつ）",
+    kept.base === deep && same(kept.messages, server.messages.slice(deep)) && asked.length === 2 && kept.total === win.total, `base ${kept.base} / ${asked.length} 回`);
+  let now = win.base - 10;
+  const followed = await keepDepth(clone(win), () => now, async page => { const reply = await loader(page); now = deep; return reply; });
+  t.ok("読み直し: 待つ間に画面が手前を読み足したら、そこまで遡る", followed.base === deep, `base ${followed.base}`);
+  asked.length = 0;
+  const wide = clone(win);
+  t.ok("読み直し: 応答が画面より狭くなければ、そのまま返して頼まない", await keepDepth(wide, () => win.base, loader) === wide && asked.length === 0);
+  const narrow = clone(win);
+  t.ok("読み直し: 手前が読めない（切れた・書き換わった）なら、応答をそのまま使う",
+    await keepDepth(narrow, () => deep, async () => { throw new Error("offline"); }) === narrow
+    && await keepDepth(narrow, () => deep, async () => ({ stale: true })) === narrow);
 
   // 照合の署名は、サーバーが後から付ける印（終了コード・渡していない印・予定の時刻）に依らない。
   // 走っているターンで開いた窓は印を付ける前の発言から切られ、遡りは印を付けた発言から切られる

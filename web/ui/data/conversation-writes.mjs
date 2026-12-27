@@ -4,7 +4,7 @@ import { desktopBridge } from '../../shell-bridge.mjs';
 import { randomId } from '../../dom.mjs';
 import { createOpenGate } from '../../child-route.mjs';
 import { html as formatted, escText } from '../../client-format.mjs';
-import { retainPlan } from '../../history-sync.mjs';
+import { keepDepth, retainPlan } from '../../history-sync.mjs';
 import { isInterrupted, interruptReadPoint } from '../../interrupt.mjs';
 import { forkPending } from '../../branch-view.mjs';
 import { show, closeDialog } from '../../motion.mjs';
@@ -616,6 +616,11 @@ export function createMainConversationSelection(ports) {
           { window: true, bulk: true, open: true, onRequest: key => { historyRequestId = key; }, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;
+      if (quiet && keepUpTo === undefined && !latest && !jump && !empty) {
+        data = await keepDepth(data,
+          () => state.current === id && state.displayLoad === load && state.messages.length ? state.base : Infinity,
+          (older) => sessionStore.loadOlderHistory(id, older));
+      }
       if (jump?.offset != null && data.target >= 0) jump.uuid = data.messages[data.target - data.base]?.uuid;
       probe?.load(data);
     } catch (e) {

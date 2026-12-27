@@ -111,7 +111,7 @@ export function createSessionListRefresh({
         if (restCurrent() && value) publishRunning(value);
       }),
     ];
-    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed });
+    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed, full: !sessionsOnly });
     active = run;
     return run;
   }
@@ -119,16 +119,22 @@ export function createSessionListRefresh({
   function refresh({ sharePending = false, listedOnly = false, sessionsOnly = false } = {}) {
     if (disposed) return Promise.resolve();
     let run = active;
-    if (queued && !sharePending) run = queued;
-    else if (!run) run = startRefresh(sessionsOnly);
-    else if (!sharePending) {
+    // 走っている取り直しへの相乗りは、頼みを満たすときだけ（行だけの取り直しは全体の頼みを満たさない）
+    const share = sharePending && run && (run.full || sessionsOnly);
+    if (!share && queued) {
+      queued.full ||= !sessionsOnly;   // 待っている取り直しを全体に格上げする
+      run = queued;
+    } else if (!share && !run) run = startRefresh(sessionsOnly);
+    else if (!share) {
       const previous = generation;
       const next = run.listed.then(() => {
         if (previous !== generation) return null;
+        const { full } = queued;
         queued = null;
-        return disposed ? null : active ?? startRefresh(sessionsOnly);
+        return disposed ? null : startRefresh(!full);
       });
       run = queued = Object.assign(next.then(pass => pass), {
+        full: !sessionsOnly,
         listed: next.then(pass => pass?.listed).catch(() => {}),
       });
     }
