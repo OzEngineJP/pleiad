@@ -24,7 +24,16 @@ export default async function (t) {
   const cloudDir = path.join(dir, 'cloud');
   await fs.mkdir(cloudDir);
   await seedPlaces(cloudDir, async ({ places, hostId }) => {
-    await createBotStore({ dataDir: cloudDir, places, hostId: () => hostId }).put(normalizeBot({ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }));
+    const bots = createBotStore({ dataDir: cloudDir, places, hostId: () => hostId });
+    await bots.put(normalizeBot({ id: 'old-bot', name: 'Old Bot', backend: 'fake', mode: 'ask' }));
+    await bots.put(normalizeBot({
+      id: 'mixed-bot', name: 'Mixed Bot', backend: 'devin', model: 'devin-model', mode: 'default',
+      routing: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['devin:devin-model', 'antigravity:agy-model'] }, efforts: { level_1: {} } },
+    }));
+    await places.of(null).write((mirror) => {
+      const row = mirror.get('bot', 'mixed-bot');
+      return row ? [mirror.change('bot', 'mixed-bot', { ...row.data, usualHostId: 'pc-main' })] : [];
+    });
     await createRoutineStore({ dataDir: cloudDir, places, hostId: () => hostId }).put(normalizeRoutine({ id: 'old-routine', name: 'Old Routine', botId: 'old-bot', channelId: 'old-channel',
       prompt: 'echo:unexpected', trigger: { kind: 'daily', at: '09:00' }, paused: true }), null);
   });
@@ -89,6 +98,22 @@ export default async function (t) {
     await denied('他社バックエンドの MCP 設定を読めない', cmd('listMcpConfig', { format: 'codex', scope: 'user' }));
     await denied('他社バックエンドの MCP 設定を取り込めない', invoke('mcp.import', { items: [{ format: 'codex', scope: 'user', name: 'test' }] }));
     await denied('他社 CLI のログインを起動できない', cmd('claudeLoginStart', { kind: 'claude', name: 'Blocked' }));
+    await invoke('bots.setHost', { botId: 'mixed-bot', own: true });
+    const mixedView = await invoke('bots.routing', { botId: 'mixed-bot' });
+    const mixedIds = Object.values(mixedView.settings.tiers).flat();
+    t.ok('クラウドで他社候補の bot を専用にすると、候補は Pleiad Agent だけになる',
+      mixedIds.length > 0 && mixedIds.every(candidate => candidate.startsWith('pleiad-agent:')), mixedIds.join());
+    const pickSettings = source => structuredClone({ levels: source.levels, tiers: source.tiers, efforts: source.efforts, ...(source.contexts ? { contexts: source.contexts } : {}) });
+    const added = pickSettings(mixedView.settings);
+    const level = added.levels.find(({ id }) => added.tiers[id]?.length)?.id;
+    added.tiers[level] = [...added.tiers[level], 'pleiad-agent:example/other-model'];
+    const saved = await invoke('bots.setRouting', { botId: 'mixed-bot', settings: added, version: mixedView.version });
+    t.ok('Pleiad Agent の別のモデルを足した保存が通る', saved.routingVersion && saved.routingVersion !== mixedView.version);
+    const removed = pickSettings(mixedView.settings);
+    removed.tiers[level] = [...removed.tiers[level], 'pleiad-agent:example/other-model'];
+    removed.tiers[level].splice(0, 1);
+    const savedAgain = await invoke('bots.setRouting', { botId: 'mixed-bot', settings: removed, version: saved.routingVersion });
+    t.ok('候補を 1 つ外した保存も通る', Boolean(savedAgain.routingVersion));
     const delegate = async args => {
       const r = await cloudWs.runTurn({
         backend: 'pleiad-agent', cwd: ROOT,

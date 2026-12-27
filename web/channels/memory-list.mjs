@@ -314,11 +314,12 @@ export function createMemoryList(host, { lookup, openSource }) {
     // 続けて呼ばれたときは最後の 1 回だけを当てる。別の bot に替わっていたら捨てる
     const stale = () => S.bot?.id !== layer || S.seq !== seq;
     try {
-      const entries = await host.invoke('memory.list', { layer });
+      // memoryChanged などで画面が自分で読み直すので、止まったクラウドは起こさない
+      const entries = await host.invoke('memory.list', { layer }, undefined, { background: true });
       if (stale()) return;
       S.own = { entries: Array.isArray(entries) ? entries : [], error: '' };
     } catch (e) {
-      if (stale()) return;
+      if (stale() || e?.code === 'stopped-unavailable') return;
       S.own = { entries: S.own.entries, error: t('channels:memory.loadFailed', { error: message(e) }) };
     }
     paint();

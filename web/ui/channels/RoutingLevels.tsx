@@ -872,8 +872,8 @@ export function RoutingLevels({
 
   function candidateUsageLines(candidate: string): { st: Loose | null; lines: RoutingUsageLine[] } {
     // まだ読んでいない間は、使えない・アカウントなしなどの判定を出さず、骨組みの 1 行だけ（読めたら描き直す）
-    if (unread) return { st: null, lines: [{ pending: true, text: t('routing.settings.loading') }] };
     const st = stateOf(candidate);
+    if (unread && !(st?.reason === 'unavailable' && st.detail === 'host_policy')) return { st: null, lines: [{ pending: true, text: t('routing.settings.loading') }] };
     const parsed = splitCandidate(candidate);
     const join = t('routing.line.join');
     if (parsed.endpoint) {

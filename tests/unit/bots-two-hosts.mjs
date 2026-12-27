@@ -141,6 +141,55 @@ export default async function (t) {
     await a.bots.setHost({ botId: 'bot_1', main: true }); await settle();
     t.ok('メインのホストは専用にできない', await code(() => a.bots.setHost({ botId: 'bot_1', own: true })) === 'INVALID');
 
+    // ---- ホストで動かせない候補を持つ動かし方
+    const cloudOnly = {
+      levels: [{ id: 'level_1', name: '' }, { id: 'level_2', name: '' }],
+      tiers: { level_1: ['pleiad-agent:plus-a'], level_2: ['pleiad-agent:plus-b'] },
+      efforts: { level_1: { 'pleiad-agent:plus-a': 'high' }, level_2: { 'pleiad-agent:plus-b': 'low' } },
+    };
+    const flat2 = a.places.of(null).get('bot', 'bot_2').data;
+    await a.places.put('bot', 'bot_2', { ...flat2, run: { ...flat2.run, backend: 'pleiad-agent', model: 'plus-a', routing: cloudOnly } });
+    await settle();
+    const dedicated = await b.bots.setHost({ botId: 'bot_2', own: true });
+    const dedicatedIds = botCandidates(botRoutingSettings(dedicated));
+    t.ok('専用にするとき、メインの写しからこのホストで動かせない候補を全部のレベルで落とす。全部落ちたらこのホストの既定にする',
+      dedicated.ownRun && dedicatedIds.length === 2 && dedicatedIds.every((id) => id.startsWith('claude:')) && dedicated.backend === 'claude', dedicatedIds.join());
+    const ownRow = b.places.of(null).get('bot_host', 'bot_2:b').data;
+    await b.places.put('bot_host', 'bot_2:b', { ...ownRow, run: { ...ownRow.run, backend: 'pleiad-agent', model: 'plus-a', routing: cloudOnly } });
+    await settle();
+    const reread = await b.bots.get({ botId: 'bot_2' });
+    const rereadIds = botCandidates(botRoutingSettings(reread));
+    t.ok('すでに保存されている専用の動かし方も、読むときに同じ決まりで直す（移行の処理は要らない）',
+      rereadIds.length === 2 && rereadIds.every((id) => id.startsWith('claude:')) && reread.backend === 'claude', rereadIds.join());
+    const validRouting = {
+      levels: [{ id: 'level_1', name: '' }, { id: 'level_2', name: '' }, { id: 'level_3', name: '' }],
+      tiers: { level_1: ['claude@acct-flat:opus'], level_2: [], level_3: ['codex:gpt'] },
+      efforts: { level_1: { 'claude@acct-flat:opus': 'high' }, level_2: {}, level_3: { 'codex:gpt': 'low' } },
+    };
+    const validRun = { backend: 'claude', model: 'flat-model', effort: 'medium', mode: 'ask', routing: validRouting };
+    await b.places.put('bot_host', 'bot_2:b', { ...ownRow, own: true, run: validRun, account: 'acct-other', endpoint: 'ep-flat', folders: [] });
+    await settle();
+    const exact = await b.bots.get({ botId: 'bot_2' });
+    t.ok('動かせない候補の無い専用の動かし方は、空のレベル・上の階の値・アカウント・接続先まで読んでも同じ',
+      JSON.stringify(exact.routing) === JSON.stringify(validRouting)
+      && exact.backend === 'claude' && exact.model === 'flat-model' && exact.effort === 'medium' && exact.account === 'acct-other' && exact.endpoint === 'ep-flat', JSON.stringify(exact.routing));
+
+    await b.bots.setHost({ botId: 'bot_2', own: false });
+    await a.places.put('bot', 'bot_2', flat2);
+    await settle();
+    await a.places.put('bot', 'bot_2', { ...flat2, run: { ...flat2.run, backend: 'pleiad-agent', model: 'plus-a', routing: cloudOnly } });
+    await settle();
+    const sharedBefore = structuredClone(a.places.of(null).get('bot', 'bot_2').data.run);
+    await b.bots.setHost({ botId: 'bot_2', main: true }); await settle();
+    const sharedOnB = structuredClone(a.places.of(null).get('bot', 'bot_2').data.run);
+    t.ok('共通に従っているホストをメインにしても、共通の候補・エージェント・モデルは変わらない', JSON.stringify(sharedOnB) === JSON.stringify(sharedBefore), JSON.stringify(sharedOnB));
+    await a.bots.setHost({ botId: 'bot_2', main: true }); await settle();
+    const sharedBack = structuredClone(a.places.of(null).get('bot', 'bot_2').data.run);
+    t.ok('前のメインに戻しても、共通の候補・エージェント・モデルは変わらない', JSON.stringify(sharedBack) === JSON.stringify(sharedBefore), JSON.stringify(sharedBack));
+    await a.places.put('bot', 'bot_2', flat2);
+    await settle();
+
+
     // ---- 承認モードとフォルダー
     const channel = { id: 'channel_1', name: 'x', kind: 'channel' };
     const start = (host, botId) => host.bots.createSession({ botId, channel, threadId: 'p', kind: 'thread' });
