@@ -36,7 +36,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/schema-migration.mjs', sites: 4, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
-    { name: 'backup-schema<元の番号>-<日時>/（pleiad.db・data-schema.json と、9→10 では channels/ の変えるファイルの写し）', limit: '移行の試行ごとに 2 ファイル（9→10 は送信待ちと bot の DM の記録も）。移行開始時の大きさで固定し、その後は書き換えない。最新の 1 つを残して、移行の無い起動の後に消す', reason: '形式の移行（6→7→8→10）の復旧用の写し。DB は VACUUM INTO で写す' },
+    { name: 'backup-schema<元の番号>-<日時>/（pleiad.db・data-schema.json と、移行で変えるファイルの写し）', limit: '1 回の更新で上がる全段で 1 つの控え。移行開始時の大きさで固定し、既にあるファイルは書き換えない。最新の 1 つを残して、移行の無い起動の後に消す', reason: '形式の移行（6→7→8→10→11）の復旧用の写し。DB は VACUUM INTO で写し、続く段は不足分だけ足す' },
   ] },
   { file: 'core/dm-threads-migration.mjs', sites: 1, targets: [
     { name: 'channels/<DM の id>.jsonl', limit: '移行の 1 回に、DM 1 つあたり 2 行まで足す', reason: '形式 9→10 で、bot との DM の流れを 1 本のスレッドに集める印。投稿の記録は追記だけで、書き直さない' },

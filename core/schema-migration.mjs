@@ -5,6 +5,7 @@
 //   2. 1 つのトランザクションで移し、読み戻して確かめる（違えば失敗）
 //   3. 成功してから data-schema.json を新しい番号にする
 // 失敗したら番号は元のまま（移した内容は取り消される）。全部同期で動く。起動の途中の 1 回きりで、その間に別の書き込みは無い。
+// 1 回の更新で何段か続けて上がるとき、控えは最初の 1 つにまとめる。後の段は、まだ入っていないファイルだけを足し、DB・data-schema.json・既にあるファイルは上書きしない。
 // 控えは最新の 1 つだけ残し、変換の走らなかった起動の後に古いものを消す（pruneSchemaBackups）。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,8 +20,8 @@ const exists = file => { try { fs.accessSync(file); return true; } catch { retur
 const stamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
 /** 下の createSchemaBackup が作る控えの名前: backup-schema<元の番号>-<stamp>[-<連番 2 以上>] */
 const BACKUP_NAME = /^backup-schema([1-9]\d*)-(\d{8}-\d{6})(?:-([2-9]|[1-9]\d+))?$/;
-/** このプロセスで形の変換を走らせた置き場。その起動では控えを消さない */
-const migratedDirs = new Set();
+/** このプロセスで形の変換を走らせた置き場 → 最初に作った控え。その起動では控えを消さない */
+const migratedDirs = new Map();
 
 /** 置き換えを待ってやり直す時間（ms）。同期で待つ間はほかの処理も止まるので、合計 150 ms で諦める */
 const REPLACE_DELAYS = [10, 20, 40, 80];
@@ -48,24 +49,51 @@ export function writeSchemaFile(dir, schema) {
 /**
  * 移行の前の控え backup-schema<元の番号>-<日時>/ を作る。DB 全体と data-schema.json、files（置き場からの相対パス。無いものは飛ばす）を写す。
  * texts（相対パス → 中身）は、今のファイルではなく渡された中身で残す（途中で止まった移行のやり直しで、足した行を除いた元の中身を渡す）。
+ * このプロセスですでに控えを作っていれば新しく作らず、まだ入っていない files・texts だけを足す（DB・data-schema.json・既にあるファイルは上書きしない）。
+ * ファイルの写しに失敗したらそのファイルは消す（同じプロセスでのやり直しで、途中まで写した物を完全な物と間違えない）。作る途中で失敗したら、その回に作ったフォルダーは消す。
  * この起動では控えを消さない印も付ける（pruneSchemaBackups）。db は開いている接続。返りは控えのフォルダー
  */
 export function createSchemaBackup(dir, db, { from, now, files = [], texts = {} }) {
-  migratedDirs.add(path.resolve(dir));
-  let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
-  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
-  fs.mkdirSync(backup, { recursive: true });
-  db.prepare('VACUUM INTO ?').run(dbPath(backup));
-  for (const name of ['data-schema.json', ...files]) {
-    if (!exists(path.join(dir, name))) continue;
-    fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
-    fs.copyFileSync(path.join(dir, name), path.join(backup, name));
+  const key = path.resolve(dir);
+  const first = migratedDirs.get(key);
+  let backup = first;
+  if (!backup) {
+    backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
+    for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
   }
-  for (const [name, text] of Object.entries(texts)) {
-    fs.mkdirSync(path.dirname(path.join(backup, name)), { recursive: true });
-    fs.writeFileSync(path.join(backup, name), text, 'utf8');
+  const writeOne = (target, write) => {
+    try { write(target); } catch (error) {
+      try { fs.rmSync(target, { force: true }); } catch { /* 元の失敗を返す */ }
+      throw error;
+    }
+  };
+  let created = false;
+  try {
+    if (!first) {
+      fs.mkdirSync(backup);
+      created = true;
+      db.prepare('VACUUM INTO ?').run(dbPath(backup));
+    }
+    for (const name of ['data-schema.json', ...files]) {
+      const target = path.join(backup, name);
+      if (exists(target) || !exists(path.join(dir, name))) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      writeOne(target, file => fs.copyFileSync(path.join(dir, name), file));
+    }
+    for (const [name, text] of Object.entries(texts)) {
+      const target = path.join(backup, name);
+      if (exists(target)) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      writeOne(target, file => fs.writeFileSync(file, text, 'utf8'));
+    }
+    migratedDirs.set(key, backup);
+    return backup;
+  } catch (error) {
+    if (created) {
+      try { fs.rmSync(backup, { recursive: true, force: true }); } catch { /* 元の失敗を返す */ }
+    }
+    throw error;
   }
-  return backup;
 }
 
 /**
