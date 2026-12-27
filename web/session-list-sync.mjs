@@ -55,6 +55,7 @@ export function createSessionListRefresh({
   let queued = null;
   let scheduled = null;
   let generation = 0;
+  let restGeneration = 0;   // 行以外（状態・設定・エージェント・実行中）の世代。これらも頼み直す取り直しだけが前の返事を打ち消す
   let disposed = false;
   let onNextList = null;
   let externalLoading = false;
@@ -79,9 +80,11 @@ export function createSessionListRefresh({
     const current = () => !disposed && generation === version;
     const snapshot = list.beginSnapshot();
     const context = beforeSnapshot();
+    const rest = sessionsOnly ? null : ++restGeneration;
+    const restCurrent = () => !disposed && restGeneration === rest;
     const deliver = async (read, fallback, publish) => {
       const value = await read(wait).catch(() => fallback);
-      if (current()) await publish(value, current);
+      if (restCurrent()) await publish(value, restCurrent);
     };
     const rows = listSessions(current).catch(error => {
       // 切替で無効化した一覧は旧接続の終了で取り消される。現接続の取得失敗は呼び出し元へ返す。
@@ -105,7 +108,7 @@ export function createSessionListRefresh({
       hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
       deliver(actions.loadRunning, null, async value => {
         await listed;
-        if (current() && value) publishRunning(value);
+        if (restCurrent() && value) publishRunning(value);
       }),
     ];
     const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed });
@@ -167,6 +170,7 @@ export function createSessionListRefresh({
     reconnected: () => list.reconnected?.(),
     invalidate() {
       generation++;
+      restGeneration++;
       active = null;
       queued = null;
       list.reset();
