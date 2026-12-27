@@ -433,6 +433,7 @@ export function createDelegateCards(dependencies) {
           button.setAttribute('aria-expanded', 'false');
           if (result?.task) {
             const scope = cardCtx.get(card)?.scope;
+            const index = cardIndex(card);
             for (const id of scope ? scope.sessions() : [dependencies.taskRoot]) index.add(id, [result.task]);
           }
           paintRetried(card);
