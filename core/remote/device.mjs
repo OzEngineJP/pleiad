@@ -419,10 +419,13 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
 
   /** 窓の口を開く。線は ensureLink の 1 本を借り、張り直しを待っていれば待たずにつなぐ。経路は pickHostRecord だけが決める */
   async function open(hostId, scope = null) {
+    if (!scope && !(await ensureLink(hostId))) await ensureLink(hostId, { forWindow: true });
     if (proxies.has(hostId)) {
       const proxy = await proxies.get(hostId);
       await adoptWorkspaceProxy(proxy);
       if (scope && proxy.workspaceId && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
+      adopt(proxy);
+      if (proxy.link.running) proxy.link.retryNow();
       return proxy;
     }
     const run = (async () => {
@@ -526,6 +529,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       if (s.state === 'revoked') store.updateHost(hostId, { revokedAt: new Date().toISOString() }, via).catch(() => {});
       if (s.state === 'reapprove') store.updateHost(hostId, { reapproveAt: new Date().toISOString() }, via).catch(() => {});
       if (s.diagnostic) report(agent.status, s.diagnostic);
+      else if (!['connected', 'connecting', 'stopped'].includes(s.state)) report(agent.status, `link-${s.state}`);
       if (links.get(hostId) === entry) events.emit('status', { hostId, ...s });
     });
     return entry;

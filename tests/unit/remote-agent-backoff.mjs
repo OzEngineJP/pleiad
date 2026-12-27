@@ -181,6 +181,13 @@ export default async function (t) {
     const px = await wiring.open(ownRec.hostId);
     t.ok('窓は同じ線を使い、開いている間はホストが居ない間の上限が maxMs（前の窓の線と同じ）',
       px.link === ownLink && px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    let retries = 0;
+    const retryNow = ownLink.retryNow.bind(ownLink);
+    ownLink.retryNow = (...args) => { retries += 1; return retryNow(...args); };
+    const again = await wiring.open(ownRec.hostId);
+    t.ok('開いている窓のプロキシを開き直すときは、残っている線の張り直しの待ちを打ち切る',
+      again === px && retries === 1, JSON.stringify({ same: again === px, retries }));
+    ownLink.retryNow = retryNow;
     await wiring.close(ownRec.hostId);
     t.ok('窓を閉じると、線は止めずに上限を 5 分へ戻す', ownLink.running && ownLink.backoff.offlineMaxMs === 300_000, JSON.stringify(ownLink.backoff));
     await wiring.closeAll();

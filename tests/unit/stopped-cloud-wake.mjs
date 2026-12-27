@@ -41,7 +41,8 @@ function setup({ wakes }) {
   const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
   // secrets.answerRequest は、頼みを出したホスト（イベントで覚える）にだけ送る。ほかの操作と同じ呼び方で試せるよう、頼みを 1 つ覚えさせておく
   router.recordEvent('cloudzzzzzzzzzzzzzzsuqzjlw', { type: 'permission', id: 'a1', secretRequest: { requestId: 'r1' } });
-  return { router, hosts, sent, get woke() { return woke; } };
+  const emit = state => { peer.state = state; for (const fn of [...listeners]) fn({ state }); };
+  return { router, hosts, sent, peer, emit, get woke() { return woke; } };
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
 // 同じ op を呼び分ける書く op（whenStopped の backgroundWhen が引数で見分けるもの）: 人が押す形の引数と、裏で回す形の引数
@@ -202,6 +203,26 @@ export default async function (t) {
     const error = await importing;
     t.ok('起動待ちの間に取りやめた画像の取り込みは、起きても送らない',
       error?.code === 'cancelled' && !sent.some(x => x.command === 'attachImport'), error?.code);
+    hosts.closeAll();
+  }
+
+  // ---- 起こした後、端末の線の張り直しで一度 offline に落ちても、ready まで待って届ける
+  {
+    const { router, hosts, sent, emit } = setup({ wakes: false });
+    const hostId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+    const cloud = hosts.hostConnection(hostId);
+    let woke = 0;
+    cloud.wake = async () => {
+      woke += 1;
+      emit('connecting');
+      setTimeout(() => emit('offline'), 0);
+      setTimeout(() => emit('ready'), 10);
+      return true;
+    };
+    const error = await fail(router.requestHost('sendMessage', { hostId, sessionId: 's1', text: 'hello' }));
+    t.ok('起こした後の張り直し（connecting → offline → ready）を待って、送りは 1 回届く',
+      error === null && woke === 1 && sent.filter(x => x.command === 'sendMessage').length === 1,
+      JSON.stringify({ error: error && { state: error.state, code: error.code }, woke, sent }));
     hosts.closeAll();
   }
 }
