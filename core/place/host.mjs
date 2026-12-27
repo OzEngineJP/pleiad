@@ -17,8 +17,7 @@ import { createPlusWorkspacePages, listWorkspaceTenants } from '../plus/workspac
 import { openWorkspaceStore } from '../workspace-data/index.mjs';
 import { blocksOf, createPageDocument } from '../workspace-data/document.mjs';
 import { fromBase64, WorkspaceError } from '../workspace-data-core/validation.mjs';
-import { readClosed } from './copy.mjs';
-import { PC, scopeOf, viewer } from './index.mjs';
+import { PC } from './index.mjs';
 import { createDataPlace } from './move.mjs';
 import { plusPages, storePages } from './pages.mjs';
 
@@ -252,7 +251,7 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
   }
 
   const data = createDataPlace({
-    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, usesServer, teams, hostName, onMoved, onChange, onError: failed,
+    dataDir, hostId, isThisHost, places, openStore, pagesOf, countRows, plus, usesServer, teams, hostName, onMoved, onChange, onError: failed, adopts: Boolean(personalCloud),
     server: () => (serverUrl ? { id: serverUrl, name: relayHost(serverUrl) } : null),
     noticed: uid => noticedUids.includes(uid),
     dropPages: async hold => { fs.rmSync(pagesDirOf(dataDir, hold), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); },   // wait: ほかのプログラムが読んでいる最中のファイル（Windows）
@@ -294,18 +293,6 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     await followTeams();
   }
 
-  // 人に聞かず Plus の個人の置き場へ移り、クラウドに残っている物を足す。閉じた Plus（ほかの保存先へ移した印）には足さない。
-  // 会話があるだけの PC の組は「使っている」ので、refresh は聞こうとして移らない
-  async function adoptCloud() {
-    const at = data.at;
-    if (!at?.startsWith(PC)) return;
-    const hold = `plus:${personalCloud.uid}`, place = places.placeOf(hold);
-    if (!place || await readClosed({ place, scope: scopeOf(null), viewer })) return;
-    const now = await data.status();
-    if (now.move?.status === 'running') return;
-    await data.start({ kind: 'move', from: 'current', to: 'plus' });
-  }
-
   const stops = [
     session.onChange(({ type }) => { if (['config', 'signedIn', 'signedOut', 'account'].includes(type)) void follow(); }),
     places.onChange((workspaceId, marks) => {
@@ -333,7 +320,8 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
       started = true;
       await follow();
       readyForRows = true;
-      if (personalCloud) void adoptCloud().catch(failed);
+      // クラウドに残っている物を足す。会話があるだけの組は「使っている」ので、refresh は聞こうとして移らない
+      data.adopt();
       onChange();
     },
     /** 自分のサーバーにつながった（place）・切れた（null）。target は 'server:<中継の URL>' */
