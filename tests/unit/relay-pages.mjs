@@ -1,4 +1,5 @@
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
+import { createCallPages } from '../../core/call/pages.mjs';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -127,6 +128,29 @@ export default async function (t) {
       differs < 0 ? '' : `${differs}: ${onPc.out[differs][0]}`);
     t.ok('戻した後も、添付を読めて本文を検索できる', (await alice.run('getAttachment', { id: FILE })).bytes === bytes('添付の中身')
       && (await alice.run('search', { text: '探したい' })).some(hit => hit.pageId === ROOT));
+
+    // ---- 通話の記録は、自分のサーバーの同じ口へ書く（2 台は同じ決まった id に寄る）
+    const callT = (key, params) => key === 'agent:callPages.parent' ? 'Call records'
+      : key === 'agent:callPages.channel' ? 'Channel' : `${params.channel} call ${params.date} ${params.time}`;
+    const openServerPages = () => (operation, input) => alice.run(operation, input);
+    const callPagesA = createCallPages({ file: path.join(dir, 'server-call-pages-a.json'), openPages: openServerPages, enabled: () => true, t: callT });
+    const callPagesB = createCallPages({ file: path.join(dir, 'server-call-pages-b.json'), openPages: openServerPages, enabled: () => true, t: callT });
+    const serverRoom = { kind: 'channel', channelId: 'channel-1' };
+    const serverCall = { callId: 'call-server', room: serverRoom, channelId: serverRoom.channelId, channelName: 'Channel', threadId: 'start-1', startId: 'start-1', noticeId: 'end-1',
+      startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000, workspaceId: null, keep: true };
+    const serverChunk = { hostId: 'host-1', call: serverCall, selfId: 'person-1', selfName: 'Self', offset: 0, complete: true,
+      posts: [{ id: 'row-1', at: 1_800_000_000_100, author: { kind: 'person', id: 'person-1', name: 'Self' }, text: 'Hello' }] };
+    const serverMadeA = await callPagesA.save(serverChunk);
+    const serverMadeB = await callPagesB.save(serverChunk);
+    const serverPage = await alice.run('getPage', { id: serverMadeA.pageId });
+    t.ok('通話の記録を自分のサーバーに作り、2 台目の同期は同じページに寄る',
+      serverMadeA.created === true && serverMadeB.created === false && serverMadeA.pageId === serverMadeB.pageId
+      && serverPage.blocks[0]?.attrs.origin.host === 'host-1' && serverPage.parentId !== null);
+    const beforeServerDelete = (await alice.run('listPages', { all: true, showInternal: true })).length;
+    await alice.run('deletePage', { id: serverMadeA.pageId, ifRevision: serverPage.revision });
+    const serverGone = await callPagesB.save(serverChunk);
+    t.ok('自分のサーバーのゴミ箱にある通話の記録は作り直さない',
+      serverGone.reason === 'gone' && (await alice.run('listPages', { all: true, showInternal: true })).length === beforeServerDelete - 1);
 
     // ---- PC の控えを、そのままサーバーへ取り込める（移行が使う形）
     const carried = relay.clientOf('carol');

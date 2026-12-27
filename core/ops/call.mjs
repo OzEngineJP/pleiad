@@ -72,13 +72,13 @@ const pageOps = [
       return records.setPolicy(scope.ws, args.keep, scope.me, Date.now());
     },
   }),
-  // ---- この PC の側（core/call/pages.mjs）。入った人の画面が、通話のホストから読んだ控えと投稿を、自分の PC のページへ写す
+  // ---- 入った人の個人の保存先の側（core/call/pages.mjs）。画面が通話のホストから読んだ控えと投稿を、この PC・Plus・自分のサーバーの今の保存先へ写す
   defineOp({
     whenStopped: 'wake',
     id: 'callPages.save',
     summary: 'agent:ops.callPages.save.summary',
     risk: 'write',
-    riskReason: 'The screen of a person who was in a channel call copies the call transcript it read from the call host into one page under "This PC > Call records" on this PC. It only creates or updates that page; it never deletes a page and never writes to the channel',
+    riskReason: 'The screen of a person who was in a channel call copies the call transcript it read from the call host into one page under "Call records" in their current personal page location (this PC, Pleiad Plus, or their server). It only creates or updates that page; it never deletes a page and never writes to the channel',
     input: z.object({
       hostId: z.string().min(1).max(200).nullable().optional().describe(D2('save', 'hostId')),
       offset: PageChunk.shape.offset.optional().describe(D('fields', 'offset')),
@@ -117,7 +117,7 @@ const pageOps = [
       })),
     }),
     surfaces: SURFACES,
-    // ページの無い PC（クラウド）・共有ホストのメンバーの画面には何も返さない（その人の PC のページではない）
+    // 個人の保存先の無いホスト（クラウド）・共有ホストのメンバーの画面には何も返さない（その人のページではない）
     handler: async (ctx, args) => {
       if (!ctx.callPages || (typeof ctx.actorUid === 'string' && ctx.actorUid)) return { pages: [] };
       return { pages: await ctx.callPages.info(args.callIds) };

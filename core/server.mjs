@@ -4355,10 +4355,10 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => placeHost.ope
 const ownPages = () => placeHost?.ownPages() ?? null;
 // Plus へ送る操作の入力に、この PC のノートテイカーの声の特徴の ref があれば、送る前に pin する（整理が消さない。core/voice/notes-voices.mjs）。
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
-// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
+// 終わった通話を個人のページの保存先（この PC・Plus・自分のサーバー）に残す（docs/specs/host.md）。クラウドのホストには個人の保存先が無い
 const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
-const callPages = localPages ? createCallPages({
-  file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
+const callPages = localPages && placeHost ? createCallPages({
+  file: path.join(store.dataDir, 'call-pages.json'), openPages: () => placeHost.currentPagesRun(),
   enabled: callPagesEnabled,
   t: (key, params) => agentT(currentLocale(), key, params),
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),

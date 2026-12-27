@@ -1,11 +1,12 @@
-// 終わった通話をページに残す（この PC の側）。docs/specs/host.md。
+// 終わった通話をページに残す（入った人の個人の保存先）。docs/specs/host.md。
 // 入った人の画面（web/call/pages.mjs）が、通話のホストから call.ended・call.transcript で読んだ控えと投稿を callPages.save で渡す。
-// ここはこの PC のページ（「この PC › 通話の記録」）に、1 つの通話につき 1 ページ、ノートテイカーのブロック 1 つで書き起こしを写す。
+// ここは個人のページの今の保存先（この PC・Pleiad Plus・自分のサーバー）の「通話の記録」に、1 つの通話につき 1 ページ、ノートテイカーのブロックで書き起こしを写す。
 //   - 親の「通話の記録」が無ければ作る（消されていたら作り直す）
+//   - 通話のページの id と作る要求の id は通話のホストと通話 id から決まる。2 台が同時に作っても 1 つになり、消されたページは作り直されない
 //   - 通話のページが既にあれば、行だけを投稿に合わせ直す（直した投稿は文を差し替え、消した投稿の行は外す）。要約・メモは残す
 //   - 人が消したページは作り直さない（控えに gone を付ける）。スレッドの書き起こしは残る
 //   - 組織が止めた通話（keep: false）・設定 › 通話「終わった通話をページに残す」が OFF の間は、新しく作らない
-// どの通話をどのページに写したかは call-pages.json に置く（ページの本文の形は変えない。チャンネルの名前・ホストはここから引く）。
+// どの通話をどのページに写したかは call-pages.json に控える。控えに無い通話のページは、決まった id と本文の origin で引く。
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -16,15 +17,31 @@ import { splitPost } from './record-format.mjs';
 const ref = id => id.length <= NOTETAKER_LIMITS.ref ? id : createHash('sha256').update(id).digest('hex');
 const pageKey = (hostId, callId) => JSON.stringify([hostId, callId]);
 
+/** どの PC でも同じ値になる UUID（Plus のページ id と requestId の形） */
+function stableUuid(...parts) {
+  const hex = createHash('sha256').update(JSON.stringify(['call-pages', ...parts])).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function identityOf(hostId, callId) {
+  const host = hostId ? ref(hostId) : null;
+  const call = ref(callId);
+  return { host, call, pageId: stableUuid('page', host, call), requestId: stableUuid('create-page', host, call) };
+}
+
+/** origin がこの通話のものか。host の無い前からの記録は通話 id だけで見る */
+const isOrigin = (origin, { host, call }) => origin?.kind === 'call' && origin.call === call && (!origin.host || origin.host === host);
+const isRecord = (block, identity) => block.type === 'notetaker' && isOrigin(block.attrs.origin, identity);
+
 function recordName(author, selfId, selfName) {
   return author.kind === 'person' && author.id === selfId && selfName ? selfName : author.name;
 }
 
 // 確定行は不変。再同期では未反映の末尾だけを加え、話者の編集・メモ・要約を保つ。
-function appendBlocks(store, page, attrs, { call, posts, selfId, selfName }) {
-  const blocks = page.blocks.filter(b => b.type === 'notetaker' && b.attrs.origin?.call === ref(call.callId));
+function appendEdits(page, attrs, { posts, selfId, selfName }, identity) {
+  const blocks = page.blocks.filter(b => isRecord(b, identity));
   const last = blocks.at(-1);
-  if (!last && !attrs) return false;
+  if (!last && !attrs) return [];
   const seen = new Set(blocks.flatMap(b => b.attrs.transcript?.rows.map(r => r.post) ?? []));
   const edits = [];
   let transcript = last?.attrs.transcript ?? emptyTranscript();
@@ -60,10 +77,21 @@ function appendBlocks(store, page, attrs, { call, posts, selfId, selfName }) {
     rows.push(transcript.rows[0]);
   }
   flush();
-  if (!edits.length) return false;
-  store.editBlocks({ id: page.id, ifRevision: page.revision, edits });
-  return true;
+  return edits;
 }
+
+// Plus は、重なった 2 つの書き込みが両方残る。先のブロックに全部の行があり、メモも要約も無いブロックは、重なってできた写し
+function copiedRecords(page, identity) {
+  const seen = new Set();
+  return page.blocks.filter(b => isRecord(b, identity)).flatMap((block, index) => {
+    const posts = block.attrs.transcript?.rows.map(r => r.post) ?? [];
+    const copy = index > 0 && !block.attrs.memo?.length && !block.attrs.summary && posts.every(post => seen.has(post));
+    for (const post of posts) seen.add(post);
+    return copy ? [{ type: 'delete', blockId: block.attrs.blockId }] : [];
+  });
+}
+
+const linksTo = (page, pageId) => page.blocks.filter(b => b.type === 'childPage' && b.attrs.pageId === pageId);
 
 /** 持つ控えの件数（古いものから捨てる） */
 export const PAGES_MAX = 2000;
@@ -76,6 +104,36 @@ export const titleParts = (ms) => {
 };
 
 const missing = (error) => error?.code === 'NOT_FOUND';
+const conflicted = (error) => error?.code === 'CONFLICT';
+const RETRY = 4;
+const PARENT_TRIES = 100; // wait: 消された親を順にたどる上限（作れないまま回り続けない）
+const PARENT_TITLES = new Set(['Call records', '通話の記録']); // i18n-ignore: 保存済みの親のページを見出しで引くための照合値
+
+async function getOrNull(run, id) {
+  if (!id) return null;
+  try { return await run('getPage', { id }); }
+  catch (error) { if (missing(error)) return null; throw error; }
+}
+
+/** 決まった id と requestId で作る。同じ要求が済んでいるのにページが無ければ、消されたので null */
+async function createOnce(run, input) {
+  try { await run('createPage', input); }
+  catch (error) { if (!conflicted(error)) throw error; }
+  return getOrNull(run, input.id);
+}
+
+/** 読んだ版に編集を当てる。ほかの書き込みと重なったら、読み直して組み直す */
+async function edit(run, id, build) {
+  for (let attempt = 1; ; attempt++) {
+    const page = await run('getPage', { id });
+    const edits = build(page);
+    if (!edits.length) return false;
+    try {
+      await run('editBlocks', { id, ifRevision: page.revision, edits });
+      return true;
+    } catch (error) { if (!conflicted(error) || attempt >= RETRY) throw error; }
+  }
+}
 
 /**
  * 投稿を写した書き起こし。now の行のうち、もう無い投稿の行は外し、ある投稿は足すか差し替える。
@@ -98,14 +156,15 @@ export function transcriptOf(transcript, posts, selfId, selfName = null) {
 /**
  * @param {object} d
  * @param {string} d.file  call-pages.json
- * @param {() => object} d.openLocal  この PC のページの置き場所を開く（core/workspace-data/store.mjs。使い終えたら close）
+ * @param {() => (operation: string, input: object) => any} d.openPages  個人のページの今の保存先の操作を呼ぶ口
  * @param {() => boolean|Promise<boolean>} d.enabled  設定 › 通話「終わった通話をページに残す」
  * @param {(key: string, params?: object) => string} d.t  core の訳（agent の名前空間）
  */
-export function createCallPages({ file, openLocal, enabled, t, log = () => {} }) {
+export function createCallPages({ file, openPages, enabled, t, log = () => {} }) {
   let data = null;
   let queue = Promise.resolve();
   const pending = new Map();
+  const origins = new Map(); // ページの id → 版と、本文の origin（同じ版は読み直さない）
 
   async function load() {
     if (data) return data;
@@ -132,57 +191,105 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
     return run;
   };
 
-  /** 親の「通話の記録」（この PC の一番上）。無い・消されていたら作る */
-  function ensureParent(store) {
-    if (data.parent) {
-      try { return store.getPage({ id: data.parent }); }
-      catch (error) { if (!missing(error)) throw error; }
+  const listAll = run => run('listPages', { all: true, showInternal: true });
+
+  /** 決まった id でないページ（前の版が作った・保存先を移して id が替わった）を、本文の origin で引く */
+  async function findByOrigin(run, identity) {
+    const pages = (await listAll(run)).filter(p => p.kind === 'page').sort((a, b) => a.id.localeCompare(b.id));
+    for (const { id, revision } of pages) {
+      let known = origins.get(id);
+      if (!known || known.revision !== revision) {
+        const page = await getOrNull(run, id);
+        known = { revision, list: page?.blocks.filter(b => b.type === 'notetaker').map(b => b.attrs.origin) ?? [] };
+        origins.set(id, known);
+      }
+      if (known.list.some(origin => isOrigin(origin, identity))) return getOrNull(run, id);
     }
-    const page = store.createPage({ title: t('agent:callPages.parent'), parentId: null });
-    data.parent = page.id;
-    return store.getPage({ id: page.id });
+    return null;
   }
 
-  function place(store, parent, pageId) {
-    if (parent.blocks.some((b) => b?.type === 'childPage' && b.attrs?.pageId === pageId)) return;
-    store.editBlocks({ id: parent.id, ifRevision: parent.revision, edits: [{ type: 'insert', at: 0, block: { type: 'childPage', attrs: { blockId: randomUUID(), pageId } } }] });
+  /** 親の「通話の記録」（一番上）。無い・消されていたら作る。作る id も順に決まっていて、2 台が同じものを作る */
+  async function ensureParent(run) {
+    const titled = (await listAll(run)).filter(p => (p.parentId ?? null) === null && PARENT_TITLES.has(p.title)).map(p => p.id).sort();
+    for (const id of [...titled, data.parent]) {
+      const page = await getOrNull(run, id);
+      if (page) return page;
+    }
+    for (let n = 0; n < PARENT_TRIES; n++) {
+      const page = await createOnce(run, { id: stableUuid('parent', n), parentId: null, title: t('agent:callPages.parent'),
+        requestId: stableUuid('create-parent', n) });
+      if (page) return page;
+    }
+    throw Object.assign(new Error('CONFLICT'), { code: 'CONFLICT' });
   }
 
-  function create(store, { call, selfId, selfName, posts, dm = false }) {
-    const parent = ensureParent(store);
-    const { date, time } = titleParts(call.startedAt);
-    const title = t('agent:callPages.title', { channel: call.channelName || t('agent:callPages.channel'), date, time });
-    const page = store.createPage({ title, parentId: parent.id });
-    const attrs = {
-      title,
-      startedAt: new Date(call.startedAt).toISOString(),
-      endedAt: new Date(call.endedAt).toISOString(),
-      durationMs: Math.max(0, call.endedAt - call.startedAt),
-      memo: [],
-      origin: { kind: 'call', thread: ref(call.threadId ?? call.startId), call: ref(call.callId), channel: ref(call.channelId),
-        ...(dm ? { dm: true } : {}),
-        ...(call.workspaceId ? { org: ref(call.workspaceId) } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
-    };
-    if (call.room) appendBlocks(store, store.getPage({ id: page.id }), attrs, { call, posts, selfId, selfName });
-    else {
-      attrs.transcript = transcriptOf(null, posts, selfId, selfName);
-      store.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', at: 0, block: { type: 'notetaker', attrs } }] });
-    }
-    place(store, parent, page.id);
-    return { pageId: page.id, title };
+  /** 通話のページを引くか作る。消されていたら null */
+  async function pageFor(run, identity, entry, title) {
+    const found = await getOrNull(run, entry?.pageId) ?? await getOrNull(run, identity.pageId) ?? await findByOrigin(run, identity);
+    if (found) return { page: found, created: false };
+    // 控えのある前の版のページ（id が決まっていない）が無いのは、消されたから
+    if (entry && entry.pageId !== identity.pageId) return null;
+    // 控えの無い PC は、前の版のページがゴミ箱にあることを見出しで知る。通話から決まる id（版 5）のページは別の通話なので見ない
+    if (!entry && (await run('listTrash', {})).some(item => item.title === title && item.pageId[14] !== '5')) return null;
+    const parent = await ensureParent(run);
+    data.parent = parent.id;
+    const page = await createOnce(run, { id: identity.pageId, parentId: parent.id, title, requestId: identity.requestId });
+    return page && { page, created: true };
+  }
+
+  /** ページに通話のブロックを入れる */
+  function fill(run, id, attrs, input, identity) {
+    const { call, selfId, selfName, posts } = input;
+    if (call.room) return edit(run, id, page => appendEdits(page, attrs, input, identity));
+    const transcript = transcriptOf(null, posts, selfId, selfName);
+    return edit(run, id, page => page.blocks.some(b => isRecord(b, identity)) ? []
+      : [{ type: 'insert', at: 0, block: { type: 'notetaker', attrs: { ...attrs, transcript } } }]);
   }
 
   /** ページの行を投稿に合わせ直す。変わらなければ書かない */
-  function update(store, pageId, { call, selfId, selfName, posts }) {
-    const page = store.getPage({ id: pageId });
-    if (call.room) return appendBlocks(store, page, null, { call, posts, selfId, selfName });
-    const block = page.blocks.find((b) => b?.type === 'notetaker' && b.attrs?.origin?.call === call.callId);
-    if (!block) return false;
-    const before = block.attrs.transcript ?? null;
-    const next = transcriptOf(before, posts, selfId, selfName);
-    if (JSON.stringify(next) === JSON.stringify(before)) return false;
-    store.editBlocks({ id: pageId, ifRevision: page.revision, edits: [{ type: 'attributes', blockId: block.attrs.blockId, attributes: { transcript: next } }] });
-    return true;
+  function update(run, id, input, identity) {
+    const { call, selfId, selfName, posts } = input;
+    if (call.room) return edit(run, id, page => appendEdits(page, null, input, identity));
+    return edit(run, id, page => {
+      const block = page.blocks.find(b => isRecord(b, identity));
+      if (!block) return [];
+      const before = block.attrs.transcript ?? null;
+      const next = transcriptOf(before, posts, selfId, selfName);
+      if (JSON.stringify(next) === JSON.stringify(before)) return [];
+      return [{ type: 'attributes', blockId: block.attrs.blockId, attributes: { transcript: next } }];
+    });
+  }
+
+  /** 通話をページに写す。消されていたら null */
+  async function write(run, input, identity, entry, title) {
+    const { call, dm = false } = input;
+    const target = await pageFor(run, identity, entry, title);
+    if (!target) return null;
+    const { page, created } = target;
+    // 作った直後か、作る途中で止まったページ（決まった id で、まだ何も入っていない）
+    const empty = created || (!entry && page.id === identity.pageId && !page.blocks.length);
+    let updated = false;
+    if (empty) {
+      if (page.parentId) await edit(run, page.parentId, parent => linksTo(parent, page.id).length ? []
+        : [{ type: 'insert', at: 0, block: { type: 'childPage', attrs: { blockId: randomUUID(), pageId: page.id } } }]);
+      await fill(run, page.id, {
+        title,
+        startedAt: new Date(call.startedAt).toISOString(),
+        endedAt: new Date(call.endedAt).toISOString(),
+        durationMs: Math.max(0, call.endedAt - call.startedAt),
+        memo: [],
+        origin: { kind: 'call', thread: ref(call.threadId ?? call.startId), call: identity.call, channel: ref(call.channelId),
+          ...(identity.host ? { host: identity.host } : {}), ...(dm ? { dm: true } : {}),
+          ...(call.workspaceId ? { org: ref(call.workspaceId) } : {}), ...(call.channelName ? { name: String(call.channelName).slice(0, 200) } : {}) },
+      }, input, identity);
+    } else updated = await update(run, page.id, input, identity);
+    // 2 台が同時に書いた分を寄せる。後に書いた側は、この読み直しで両方が見える
+    if (!entry && page.id === identity.pageId) {
+      await edit(run, page.id, current => copiedRecords(current, identity));
+      if (page.parentId) await edit(run, page.parentId, parent => linksTo(parent, page.id).slice(1)
+        .map(b => ({ type: 'delete', blockId: b.attrs.blockId })));
+    }
+    return { pageId: page.id, title: entry?.title ?? (page.title || title), created, updated };
   }
 
   return {
@@ -220,32 +327,20 @@ export function createCallPages({ file, openLocal, enabled, t, log = () => {} })
           return { pageId: null, nextOffset: input.posts.length };
         }
       }
-      const store = openLocal();
       try {
-        if (entry) {
-          let updated;
-          try { updated = update(store, entry.pageId, input); }
-          catch (error) {
-            if (!missing(error)) throw error;
-            entry.gone = true;
-            pending.delete(key);
-            await save();
-            return { pageId: null, reason: 'gone' };
-          }
-          pending.delete(key);
-          return { pageId: entry.pageId, title: entry.title, created: false, updated };
-        }
-        const made = create(store, input);
+        const { date, time } = titleParts(call.startedAt);
+        const title = entry?.title ?? t('agent:callPages.title', { channel: call.channelName || t('agent:callPages.channel'), date, time });
+        const written = await write(openPages(), input, identityOf(hostId, call.callId), entry, title);
         data.calls[key] = { ...(call.room ? { room: call.room, callId: call.callId, startId: call.startId } : {}),
-          pageId: made.pageId, title: made.title, hostId, channelId: call.channelId, channelName: call.channelName ?? null,
-          threadId: call.threadId, endedAt: call.endedAt };
+          pageId: written?.pageId ?? entry?.pageId ?? null, title: written?.title ?? title, hostId, channelId: call.channelId,
+          channelName: call.channelName ?? null, threadId: call.threadId, endedAt: call.endedAt, ...(written ? {} : { gone: true }) };
         await save();
         pending.delete(key);
-        return { ...made, created: true, updated: false };
+        return written ?? { pageId: null, reason: 'gone' };
       } catch (error) {
         log('call.pages_failed', { error: call.room ? error?.code ?? 'INVALID' : String(error?.message ?? error).slice(0, 120) });
         throw error;
-      } finally { store.close?.(); }
+      }
     }),
 
     /** 写した通話（画面の「開く」の行・ブロックの頭のチャンネル）。無い通話は返さない */

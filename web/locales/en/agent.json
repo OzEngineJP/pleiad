@@ -1710,7 +1710,7 @@
     },
     "callPages": {
       "save": {
-        "summary": "Copy an ended call's transcript to a page under This PC › Call records (one page per call; if it already exists, only the rows are matched to the posts). Nothing is created for calls the org stopped, or while the setting is off.",
+        "summary": "Copy an ended call's transcript to a page under Call records in the current personal page location (one page per call; if it already exists, only the rows are matched to the posts). Nothing is created for calls the org stopped, or while the setting is off.",
         "complete": "Whether this is the final part of the transcript",
         "hostId": "The call's host (where the thread opens)",
         "call": "The call record (calls[] from call.ended, plus the channel name)",
@@ -1720,7 +1720,7 @@
         "posts": "The transcript posts (posts from call.transcript)"
       },
       "info": {
-        "summary": "Return the pages on this PC that calls were copied to (page id, title, channel, thread).",
+        "summary": "Return the pages in the current personal page location that calls were copied to (page id, title, channel, thread).",
         "callIds": "The call ids"
       }
     },

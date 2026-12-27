@@ -140,23 +140,24 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     }
   }
 
-  function plusPagesOf(uid) {
+  function plusRunOf(uid) {
     let opened;
-    return plusPages(async (operation, input) => {
+    return async (operation, input) => {
       opened ??= personalTenant().then((tenantId) => {
         if (!tenantId) throw new ItemError('OFFLINE');
         return createPlusWorkspacePages({ session, dataDir, fixed: { uid, tenantId }, onWrite: (_operation, value) => pinVoices(value) });
       });
       return (await opened).run(operation, input);
-    });
+    };
   }
 
   // ── ページと件数 ─────────────────────────────────────────────────
 
-  const pcPages = hold => storePages(async (operation, input) => {
+  const pcRun = hold => async (operation, input) => {
     const store = openWorkspaceStore(pagesDirOf(dataDir, hold));
     try { return await store[operation](input); } finally { store.close(); }
-  });
+  };
+  const pcPages = hold => storePages(pcRun(hold));
 
   function pinBundle({ pages }) {
     for (const { snapshot } of pages) {
@@ -165,16 +166,22 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
     }
   }
 
-  function pagesOf(hold) {
-    if (hold.startsWith(PC)) return pcPages(hold);
-    if (hold.startsWith('plus:')) return hold === `plus:${plusUid}` ? plusPagesOf(plusUid) : null;
+  function runOf(hold) {
+    if (hold.startsWith(PC)) return pcRun(hold);
+    if (hold.startsWith('plus:')) return hold === `plus:${plusUid}` ? plusRunOf(plusUid) : null;
     if (!serverUrl || hold !== `server:${serverUrl}`) return null;
-    return storePages(async (operation, input) => {
+    return async (operation, input) => {
       const pages = serverPages();
       if (!pages) throw new ItemError('OFFLINE');
       if (operation === 'importWorkspace') pinBundle(input.bundle);
       return pages.run(operation, input);
-    });
+    };
+  }
+
+  function pagesOf(hold) {
+    const run = runOf(hold);
+    if (!run) return null;
+    return hold.startsWith('plus:') ? plusPages(run) : storePages(run);
   }
 
   async function rowsOnPlus(uid) {
@@ -319,6 +326,12 @@ export function createPlaceHost({ dataDir, hostId, isThisHost, places, openStore
       const { at } = data;
       if (!at?.startsWith(PC)) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'The personal pages are not on this PC'), { status: 503 });
       return openWorkspaceStore(pagesDirOf(dataDir, at));
+    },
+    /** 今の個人の保存先（この PC・Plus・自分のサーバー）のページの操作を呼ぶ口 */
+    currentPagesRun() {
+      const run = data.at && runOf(data.at);
+      if (!run) throw Object.assign(new WorkspaceError('UNAVAILABLE', 'The personal pages are unavailable'), { status: 503 });
+      return run;
     },
     /** 今の保存先が、つながっている自分のサーバーの時だけ、そのページ */
     ownPages: () => (serverUrl && data.at === `server:${serverUrl}` ? serverPages() : null),

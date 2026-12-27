@@ -14,8 +14,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createCallRecords } from '../../core/call/records.mjs';
-import { createCallPages } from '../../core/call/pages.mjs';
+import { createCallPages, titleParts } from '../../core/call/pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
+import { storePages } from '../../core/place/pages.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
 import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
@@ -39,6 +40,9 @@ function withStore(dir, fn) {
   const store = openWorkspaceStore(dir);
   try { return fn(store); } finally { store.close(); }
 }
+/** この PC の保存先の操作を呼ぶ口（本体の place host と同じく、呼ぶたびに開いて閉じる） */
+const localRun = dir => async (operation, input) => withStore(dir, store => store[operation](input));
+const pcOf = (dir, name, run = localRun(dir)) => createCallPages({ file: path.join(dir, name + '.json'), openPages: () => run, enabled: () => true, t: pageT });
 const blockOf = (dir, pageId) => withStore(dir, (s) => s.getPage({ id: pageId }).blocks.find((b) => b.type === 'notetaker'));
 
 /** チャンネルの投稿（ホストの形） */
@@ -148,7 +152,7 @@ async function journalTests(t, dir) {
     const list = parseCallOutput('call.ended', request, await j.ended(request, viewer));
     const call = list.calls.find(c => c.callId === 'dm');
     t.ok('前の版の DM の通話の記録も読める', call.threadId === null && notices.slice(-2).every(n => n.threadId === null));
-    const pages = createCallPages({ file: path.join(dir, 'call-pages.json'), openLocal: () => openWorkspaceStore(dir), enabled: () => true, t: pageT });
+    const pages = pcOf(dir, 'call-pages');
     const chunk = { hostId: 'host', call, selfId: RECORD_OWNER, selfName: 'Alex', offset: 0, complete: false, dm: true,
       posts: (await j.transcript(read('dm'), viewer)).posts };
     await pages.save(chunk);
@@ -192,6 +196,7 @@ async function journalTests(t, dir) {
     setOwnHostSource(() => previousOwn ?? '');
     const other = await pages.save({ ...chunk, hostId: 'other', complete: true });
     t.ok('別ホストの同じ通話IDは別ページ', other.pageId !== saved.pageId);
+    await sharedPageTests(t, dir, { ...chunk, complete: true });
     withStore(dir, store => {
       const page = store.getPage({ id: other.pageId });
       const { blockId, transcript } = page.blocks[0].attrs;
@@ -297,6 +302,86 @@ async function journalTests(t, dir) {
     await channels.close();
     db.close();
   }
+}
+
+// 保存先を同じくする 2 台（控え call-pages.json は別々）
+async function sharedPageTests(t, root, base) {
+  const dir = path.join(root, 'shared');
+  const inputOf = (callId, extra = {}) => ({ ...base, hostId: 'shared-host', call: { ...base.call, callId }, ...extra });
+  const all = () => withStore(dir, store => store.listPages({ all: true, showInternal: true }));
+  const pageOf = id => withStore(dir, store => store.getPage({ id }));
+  const remove = id => withStore(dir, store => store.deletePage({ id, ifRevision: store.getPage({ id }).revision }));
+  const purge = id => withStore(dir, store => store.purgeTrash({ deletionId: store.listTrash().find(entry => entry.pageIds.includes(id)).deletionId }));
+
+  const a = pcOf(dir, 'a');
+  const first = await a.save(inputOf('same'));
+  const second = await pcOf(dir, 'b').save(inputOf('same'));
+  t.ok('2 台が同じ通話を同期しても同じページに寄る', first.created && !second.created && first.pageId === second.pageId && all().length === 2);
+  const [left, right] = await Promise.all([pcOf(dir, 'c').save(inputOf('race')), pcOf(dir, 'd').save(inputOf('race'))]);
+  const parentId = pageOf(left.pageId).parentId;
+  t.ok('2 台が同時に作っても親もページも本文も 1 つ', left.pageId === right.pageId && all().length === 3
+    && pageOf(left.pageId).blocks.filter(b => b.type === 'notetaker').length === 1
+    && pageOf(parentId).blocks.filter(b => b.attrs.pageId === left.pageId).length === 1);
+
+  withStore(dir, store => store.updatePage({ id: first.pageId, parentId: null }));
+  await pcOf(dir, 'e').save(inputOf('same'));
+  t.ok('人が移したページは、控えの無い PC も移し直さない', pageOf(first.pageId).parentId === null);
+
+  remove(first.pageId);
+  const inTrash = await pcOf(dir, 'f').save(inputOf('same'));
+  t.ok('ゴミ箱にある記録は別の PC の同期でも作り直さない', inTrash.reason === 'gone' && all().length === 2);
+  purge(first.pageId);
+  const purged = await pcOf(dir, 'g').save(inputOf('same'));
+  t.ok('完全に消した記録も、控えの無い PC の同期で作り直さない', purged.reason === 'gone' && all().length === 2);
+
+  remove(parentId);
+  const next = await pcOf(dir, 'h').save(inputOf('after-parent'));
+  const other = await pcOf(dir, 'i').save(inputOf('after-parent-2'));
+  const newParent = pageOf(next.pageId).parentId;
+  t.ok('親の「通話の記録」を消した後は作り直し、2 台が同じ親を使う', next.created && newParent && newParent !== parentId
+    && pageOf(other.pageId).parentId === newParent && all().length === 3);
+  withStore(dir, store => store.restorePage({ deletionId: store.listTrash().find(entry => entry.pageId === parentId).deletionId }));
+  t.ok('消した親はゴミ箱から戻せる', Boolean(pageOf(parentId)));
+
+  // 前の版が作ったページ（id が通話から決まらず、origin に host が無い）
+  const legacy = (callId, id) => withStore(dir, store => {
+    const parent = store.listPages({ all: true }).find(page => page.id === newParent);
+    const page = store.createPage({ id, title: 'チャンネルの通話 ' + callId, parentId: parent.id });
+    store.editBlocks({ id, ifRevision: page.revision, edits: [{ type: 'insert', at: 0, block: { type: 'notetaker', attrs: {
+      title: page.title, startedAt: new Date(base.call.startedAt).toISOString(), endedAt: new Date(base.call.endedAt).toISOString(), durationMs: 1,
+      memo: [], origin: { kind: 'call', thread: 'th', call: callId, channel: base.call.channelId }, transcript: { v: 1, rows: [], speakers: {}, me: 'self' },
+    } } }] });
+  });
+  const restored = all().length;
+  const oldId = '11111111-1111-4111-8111-111111111111';
+  legacy('legacy', oldId);
+  const reused = await pcOf(dir, 'j').save(inputOf('legacy', { posts: [] }));
+  t.ok('控えの無い PC でも、前の版が作った記録を origin で引いて使う', reused.pageId === oldId && !reused.created && all().length === restored + 1);
+  const trashedId = '22222222-2222-4222-8222-222222222222';
+  legacy('legacy-trashed', trashedId);
+  const titled = inputOf('legacy-trashed');
+  titled.call.channelName = 'old';
+  const { date, time } = titleParts(titled.call.startedAt);
+  withStore(dir, store => store.updatePage({ id: trashedId, title: pageT('agent:callPages.title', { channel: titled.call.channelName || 'チャンネル', date, time }) }));
+  remove(trashedId);
+  const skipped = await pcOf(dir, 'k').save(titled);
+  t.ok('前の版が作ってゴミ箱にある記録も作り直さない', skipped.reason === 'gone' && all().length === restored + 1);
+
+  // 保存先を移すとページの id が替わる
+  const moved = path.join(root, 'moved');
+  const port = at => storePages(localRun(at));
+  const mine = pcOf(dir, 'mine');
+  const made = await mine.save(inputOf('moved'));
+  const ids = await port(moved).import(await port(dir).export(), '00000000-0000-4000-8000-00000000000a');
+  const count = () => withStore(moved, store => store.listPages({ all: true, showInternal: true }).length);
+  const before = count();
+  await mine.adoptPages(ids);
+  const fresh = await pcOf(dir, 'l', localRun(moved)).save(inputOf('moved'));
+  t.ok('移した先では、控えの無い PC も id の替わった記録を使う', fresh.pageId === ids[made.pageId] && !fresh.created && count() === before);
+  const owner = createCallPages({ file: path.join(dir, 'mine.json'), openPages: () => localRun(moved), enabled: () => true, t: pageT });
+  const kept = await owner.save(inputOf('moved'));
+  t.ok('控えのある PC は、移した後の id を使う', kept.pageId === ids[made.pageId] && !kept.created && count() === before
+    && (await owner.info(['moved']))[0].pageId === ids[made.pageId]);
 }
 
 export default async function (t) {
