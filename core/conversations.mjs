@@ -973,6 +973,15 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
 // 重なった読みがそれを取り込むと、捨てた発言が記録に戻る
 const rewinds = new WeakMap();
 
+/** 記録の行を画面に出す形にする（システム側の行を分けて置き換え、ツールの結果を切る）。止まっているホストの読み取りも使う。渡した行は書き換える */
+export function presentedRows(rows, { fullResults = false } = {}) {
+  const messages = classifySystemMessages(rows);
+  if (!fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
+    if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
+  }
+  return messages;
+}
+
 export function wrapBackend(native) {
   const wrapped = { ...native, capabilities: { ...native.capabilities, fork: true, forkMessage: true } };
   wrapped.listNativeSessions = async (limit) => {
@@ -1145,10 +1154,7 @@ export function wrapBackend(native) {
     }
     const copied = copyRows(shown);
     options?.timing?.('conversation.copy', performance.now() - preparing);
-    const messages = classifySystemMessages(copied);
-    if (!options?.fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
-      if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
-    }
+    const messages = presentedRows(copied, options);
     options?.timing?.('conversation.prepare', performance.now() - preparing);
     return messages;
   };

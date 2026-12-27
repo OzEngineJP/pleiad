@@ -59,7 +59,8 @@ export function sanitizePost(post) {
   if (!post || typeof post !== 'object') return post;
   const { presents } = post;
   const keys = ['id', 'channelId', 'threadId', 'author', 'text', 'mentions', 'at', 'state', 'turn', 'failure',
-    'notice', 'attachments', 'reactions', 'taint', 'routine', 'proxy', 'to', 'clientId', 'answerTo', 'editedAt', 'completedAt', 'deletedAt'];
+    'notice', 'attachments', 'reactions', 'taint', 'routine', 'proxy', 'to', 'clientId', 'answerTo', 'editedAt', 'completedAt', 'deletedAt',
+    'failedWithBody', 'callEnd', 'branchOf', 'carriedBy'];
   const out = Object.fromEntries(keys.filter(key => Object.hasOwn(post, key)).map(key => [key, post[key]]));
   if (typeof out.text === 'string') out.text = clipped(out.text, READ_TEXT);
   if (Array.isArray(presents) ? presents.length > 0 : Boolean(presents)) {
@@ -68,11 +69,24 @@ export function sanitizePost(post) {
   return out;
 }
 
+// 起きている時の行が持つ、本文とツール呼び出しのほかの欄（core/system-messages.mjs・history.mjs の prepareMessages・shell-runs.mjs・send-schedule.mjs）
+const CHAT_ROW_KEYS = Object.freeze([
+  'backend', 'kind', 'groupUuid', 'lastUuid',
+  'tag', 'innerKind', 'body', 'hidden', 'reason', 'history', 'channel', 'threadId', 'postId', 'from', 'sentAt',
+  'command', 'output', 'stdout', 'stderr', 'exitCode', 'pending', 'running', 'skip', 'kept', 'stopped', 'timedOut', 'truncated', 'runId',
+  'sentByHuman', 'sentByHandoff', 'sentByResume', 'internalTaskNotice', 'scheduledFor',
+]);
+const SENDER_KEYS = Object.freeze(['by', 'via', 'sessionId', 'title', 'backend', 'botId', 'name', 'icon']);
+
 /** チャット履歴 1 行の本文・ツール結果を切り詰める */
 export function sanitizeChatMessage(message) {
   if (!message || typeof message !== 'object') return message;
   const { role, uuid, text, at, ts, toolCalls } = message;
   const out = { role, uuid: uuid ?? null, text: text ?? '', at: at ?? ts ?? null, ts: ts ?? at ?? null };
+  for (const key of CHAT_ROW_KEYS) if (message[key] !== undefined) out[key] = clipped(message[key], READ_TEXT);
+  if (message.sentBy && typeof message.sentBy === 'object') {
+    out.sentBy = Object.fromEntries(SENDER_KEYS.filter(key => message.sentBy[key] !== undefined).map(key => [key, message.sentBy[key]]));
+  }
   if (Array.isArray(toolCalls)) out.toolCalls = toolCalls;
   if (typeof out.text === 'string') out.text = clipped(out.text, READ_TEXT);
   if (Array.isArray(out.toolCalls)) {

@@ -4,7 +4,6 @@
 import { t } from './i18n.mjs';
 import { stoppedTreatment } from './stopped-treatment.mjs';
 import { STOPPED_CLOUD_AGENTS } from './stopped-agents.generated.mjs';
-import { placeKey } from './host-ref.mjs';
 import { listedSessions, sessionRow } from './rows/session-row.mjs';
 import { storedWorkspace } from './workspace-key.mjs';
 
@@ -60,7 +59,6 @@ function pause(ms) {
  * restoring / restore_failed は loading のままに見せるため、ここで retryAfter 後に読み直す。
  */
 export function createStoppedCloudAccess({ read, wait = pause, scope = () => '', onRunning = null }) {
-  const chatTotals = new Map();   // `${hostId}\0${sessionId}` -> total（older のカーソルを窓の番号へ写す）
   const lists = new Map();        // hostId -> Map(読み方 -> 読み途中・読み済みの一覧)
   const running = new Set();      // 起きていると答えられ、つなぎ直しを頼んだホスト
 
@@ -111,28 +109,27 @@ export function createStoppedCloudAccess({ read, wait = pause, scope = () => '',
     return structuredClone(await reading);
   }
 
+  // クラウドの版が古いと、行に backend が無い。クラウドが選べるのは Pleiad エージェントだけなので、それとして名前を出す
+  const withBackend = rows => (Array.isArray(rows) ? rows : [])
+    .map(m => (m.role !== 'assistant' || m.backend ? m : { ...m, backend: STOPPED_CLOUD_AGENTS[0].id }));
+
   async function readChat(hostId, args = {}, options) {
-    const key = placeKey(hostId, args.sessionId);
     if (args.older && typeof args.older === 'object') {
       const older = args.older;
-      const totalBefore = chatTotals.get(key);
-      const cursor = Number.isInteger(totalBefore) ? Math.max(0, totalBefore - older.before) : older.before;
-      const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit: older.count ?? 50, before: cursor }, options);
-      const messages = Array.isArray(page.messages) ? page.messages : [];
-      const total = Number.isInteger(page.total) ? page.total : totalBefore ?? 0;
-      chatTotals.set(key, total);
-      const until = Math.max(0, total - cursor);
+      // stopped-read の before は、画面の番号と同じ「先頭から数えた行の番号」
+      const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit: older.count ?? 50, before: older.before }, options);
+      const messages = withBackend(page.messages);
+      const total = Number.isInteger(page.total) ? page.total : older.before;
       return {
         older: true, messages, presents: [],
-        base: Math.max(0, until - messages.length), presentBase: 0,
+        base: Math.max(0, older.before - messages.length), presentBase: 0,
         until: older.before, presentUntil: older.presentBefore ?? 0, total,
       };
     }
     const limit = Number.isInteger(args.tail) && args.tail > 0 ? args.tail : 50;
     const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit }, options);
-    const messages = Array.isArray(page.messages) ? page.messages : [];
+    const messages = withBackend(page.messages);
     const total = Number.isInteger(page.total) ? page.total : messages.length;
-    chatTotals.set(key, total);
     // 理由つきで本文が空なら、空の会話ではなく「本文を読み込めません」の案内を運ぶ（reason の無い空の messages は今までどおり空の会話）。
     // ready が空にしたもの（bodyReason）のほか、Plus が新しく返す reason（空の messages つき）も同じ案内にする
     const bodyReason = messages.length === 0
