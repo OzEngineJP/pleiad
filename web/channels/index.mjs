@@ -822,6 +822,7 @@ export function mountClientChannels(ports) {
         noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });
         queueMicrotask(() => ports.channelPresence.report());
       }
+      void Promise.resolve(ports.prepareInitialChat?.()).catch(() => {});
       if (chatsRepainted) chatsRepainted = false;   // setFace が描いた直後（同じ切り替え）は描き直さない
       else renderSessions();
     },
