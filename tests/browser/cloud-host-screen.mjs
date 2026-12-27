@@ -67,6 +67,8 @@ try {
     await page.locator('#channelsBody').getByText('Acme Cloud', { exact: true }).waitFor(WAIT);
     await sleep(SETTLE);
     assert.equal(await cloud.wakes(), 0, 'bot を作る入口を開いただけでは起こさない');
+    // Plus は一覧 1 回ごとに読み取り用のコンテナを立てる。画面を開いて入口を触る間の読みは 1 回
+    assert.equal(fixture.stoppedRead.calls.filter(call => call.kind === 'lists').length, 1, JSON.stringify(fixture.stoppedRead.calls));
 
     // チャンネルを作る入口: 名前の欄が開くだけでは起こさず、確定した 1 回で起こして作る
     await page.getByText('チャンネルを追加').click();

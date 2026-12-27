@@ -60,7 +60,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
 
   /** 止まっている間に開いた口は、ホストが戻っても自分ではつなぎ直さない。保存先がオンラインと言った時に 1 回だけ張り直す */
   const reconnect = hostId => {
-    if (readable().find(h => h.id === hostId)?.state === 'offline') connectionOf(hostId)?.retry?.();
+    if (['offline', 'cloud-stopped'].includes(readable().find(h => h.id === hostId)?.state)) connectionOf(hostId)?.retry?.();
   };
 
   const cached = () => { try { return JSON.parse(storage.getItem(STORE_KEY)); } catch { return null; } };

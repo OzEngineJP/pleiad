@@ -10517,12 +10517,13 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
         const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
         if (!tenant) throw new OpError('FAILED', t('plus.notSignedIn'));
         const query = new URLSearchParams();
-        for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
+        for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part']) {
           if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
         }
         const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
         try {
-          return await plusSession.client.request('GET', path);
+          // 読み取り用のコンテナを立てる分、既定の 10 秒では切れる。Plus 側の上限（40 秒）より長く待つ
+          return await plusSession.client.request('GET', path, { signal: AbortSignal.timeout(45_000) });
         } catch (error) {
           const body = error?.body && typeof error.body === 'object' && typeof error.body.state === 'string' ? error.body : null;
           if (body) return body;
