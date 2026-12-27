@@ -3,10 +3,10 @@
 
 /** 個人の契約の見分け。grace は読むだけの猶予中、ended は契約が終わった、active は契約中、none は契約なし */
 export function personalPlan(account) {
-  const { personalAccess: access, billing, status } = account ?? {};
+  const { personalAccess: access, plan, status } = account ?? {};
   if (access?.mode === 'read_only') return 'grace';
   if (access?.mode === 'blocked' && access.reason !== 'never_used') return 'ended';
-  return status === 'plus' && billing?.state !== 'invited' ? 'active' : 'none';
+  return status === 'plus' && plan?.id !== 'organization' ? 'active' : 'none';
 }
 
 /** 人が画面から個人の保存先へ送れない理由。チームや PC・自分のサーバーには掛けない。 */
