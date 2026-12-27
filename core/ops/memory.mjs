@@ -200,7 +200,7 @@ async function redirectPromise(ctx, who, err, { text, sources }) {
 
 export const memoryOps = [
   defineOp({
-    whenStopped: 'wake',
+    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { option: 'background' } },
     id: 'memory.list',
     summary: 'agent:ops.memory.list.summary',
     risk: 'read',

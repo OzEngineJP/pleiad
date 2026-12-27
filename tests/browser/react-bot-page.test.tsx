@@ -958,18 +958,19 @@ test.each([PRIVATE_PC, CLOUD])('bot creation shows the only organization cloud o
 });
 
 // ホストごとの動かし方（PC 2 台）。手元がメインで、Studio は「メインのホストと同じ」から始まる
-async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, mode = 'default' } = {}) {
+async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, studioMain = false, mode = 'default' } = {}) {
   const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['fake:one'] }, efforts: {} };
   const routing = (usable: boolean) => ({ settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {},
     candidates: [{ candidate: 'fake:one', backend: 'fake', model: 'one', usable, ...(usable ? {} : { reason: 'unavailable', detail: 'not_installed' }) }] });
-  const current = bot({ mode, usualHostId: OWN, onMainHost: true, ownRun: false, hosts: [{ hostId: OWN, main: true, own: false }], routing: routing(true) });
+  const mainId = studioMain ? STUDIO : OWN;
+  const current = bot({ mode, usualHostId: mainId, onMainHost: !studioMain, ownRun: false, hosts: [{ hostId: mainId, main: true, own: false }], routing: routing(true) });
   let own = studioOwn;
   const sent: Array<[string, string, Loose]> = [];
   const { host, calls } = fakeHost(current);
   host.ownHostId = () => OWN;
   host.localHost = () => ({ id: OWN, name: 'Desk' });
   host.remoteHosts = () => ({ [STUDIO]: { name: 'Studio', online: true } });
-  const onStudio = () => bot({ mode, usualHostId: OWN, onMainHost: false, ownRun: own, folders: [{ path: '/studio', access: 'ro' }] });
+  const onStudio = () => bot({ mode, usualHostId: mainId, onMainHost: studioMain, ownRun: own, folders: [{ path: '/studio', access: 'ro' }] });
   host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}) => {
     sent.push([at, op, args]);
     if (op === 'bots.routing') return routing(studioUsable);
@@ -1072,6 +1073,94 @@ test('a refused save stays next to the candidates until the host tab changes', a
     expect(run().querySelector('.bp-host-warn[role="alert"]')?.textContent).toContain('bot.saveFailed');
     fireEvent.click(tab('Desk'));
     await vi.waitFor(() => expect(run().querySelector('.bp-host-warn[role="alert"]')).toBeNull());
+  } finally { page.dispose(); }
+});
+
+// background を付けない bots.routing は、止まったクラウドを起こす（web/stopped-treatment.mjs）
+const wakingReads = (host: Loose) => vi.mocked(host.invokeOn).mock.calls
+  .filter(([at, op, , , options]: any[]) => at === STUDIO && op === 'bots.routing' && !options?.background).length;
+const routingReads = (host: Loose) => vi.mocked(host.invokeOn).mock.calls
+  .filter(([at, op]: any[]) => at === STUDIO && op === 'bots.routing').length;
+const settled = () => new Promise(resolve => setTimeout(resolve, 30));
+
+test('an unattended cloud tab sends no read that wakes the cloud; pressing the tab sends one', async () => {
+  const { page, host, tab, run } = await openedOnTwoHosts({ studioOwn: true });
+  try {
+    await vi.waitFor(() => expect(routingReads(host)).toBeGreaterThan(0));
+    await settled();
+    expect(wakingReads(host)).toBe(0);
+
+    vi.mocked(host.invokeOn).mockClear();
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(run().querySelector('.rt-tier')).not.toBeNull());
+    await settled();
+    expect(wakingReads(host)).toBe(1);
+
+    // クラウドが止まった後の自動の読み直し: 起こさず、今の中身を残し、失敗の文を出さない
+    const invokeOn = host.invokeOn;
+    host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}, extra?: Loose, options?: Loose) => {
+      if (op === 'bots.routing' && options?.background) throw Object.assign(new Error('cloud stopped'), { code: 'stopped-unavailable' });
+      return invokeOn(at, op, args, extra, options);
+    });
+    const unchanged = async () => {
+      await vi.waitFor(() => expect(routingReads(host)).toBeGreaterThan(0));
+      await settled();
+      expect(wakingReads(host)).toBe(0);
+      expect(run().querySelector('.rt-tier')).not.toBeNull();
+      expect(run().textContent).not.toContain('routing.settings.loadFailed');
+      vi.mocked(host.invokeOn).mockClear();
+    };
+    page.connChanged();
+    await unchanged();
+    page.onEvent({ type: 'botsChanged', bot: { id: 'b1' }, hostId: OWN });
+    await unchanged();
+    // 接続が切れて「接続中」になった時の一覧の知らせ。接続中の送りは、止まったと分かると起こす
+    host.hostStateOf = (id: string) => (id === STUDIO ? 'connecting' : 'ready');
+    page.hostsChanged?.();
+    await settled();
+    expect(wakingReads(host)).toBe(0);
+  } finally { page.dispose(); }
+});
+
+test('a cloud tab restored as the main host reads without waking the cloud', async () => {
+  const { page, host, tab, run } = await openedOnTwoHosts({ studioMain: true });
+  try {
+    await vi.waitFor(() => expect(run().querySelector('.rt-tier')).not.toBeNull());
+    await settled();
+    expect(tab('Studio').getAttribute('aria-selected')).toBe('true');
+    expect(wakingReads(host)).toBe(0);
+  } finally { page.dispose(); }
+});
+
+test('a failed background read does not drop the reply to the tab press still in flight', async () => {
+  const { page, host, tab, run } = await openedOnTwoHosts({ studioOwn: true });
+  try {
+    await settled();
+    const invokeOn = host.invokeOn;
+    let reply = () => {};
+    host.invokeOn = vi.fn(async (at: string, op: string, args: Loose = {}, extra?: Loose, options?: Loose) => {
+      if (at !== STUDIO || op !== 'bots.routing') return invokeOn(at, op, args, extra, options);
+      if (options?.background) throw Object.assign(new Error('cloud stopped'), { code: 'stopped-unavailable' });
+      const latest = await invokeOn(at, op, args, extra, options);
+      return new Promise(resolve => { reply = () => resolve(latest); });
+    });
+    fireEvent.click(tab('Studio'));
+    await settled();
+    page.connChanged();
+    await settled();
+    reply();
+    await vi.waitFor(() => expect(run().querySelector('.rt-tier')).not.toBeNull());
+  } finally { page.dispose(); }
+});
+
+test('the memory column is read without waking a stopped cloud', async () => {
+  const { page, host } = await opened(bot());
+  try {
+    const reads = () => vi.mocked(host.invoke).mock.calls.filter(([op]: any[]) => op === 'memory.list') as any[];
+    await vi.waitFor(() => expect(reads().length).toBeGreaterThan(0));
+    page.onEvent({ type: 'memoryChanged', layer: 'b1' });
+    await vi.waitFor(() => expect(reads().length).toBeGreaterThan(1));
+    expect(reads().every(([, , , options]) => options?.background)).toBe(true);
   } finally { page.dispose(); }
 });
 
