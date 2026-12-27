@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRelay, openRows } from '../../relay/server.mjs';
+import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { checkReading, sampleRow } from '../../relay/rows/conformance.mjs';
+import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 import { OWNER as RELAY_OWNER } from '../../relay/rows/sqlite.mjs';
 import { ROWS_PATH } from '../../relay/rows/http.mjs';
 import { createHostPlace, OWNER } from '../../core/rows/place.mjs';
@@ -364,13 +366,21 @@ async function checkCloudServer(t, dir, kind) {
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ rowsNoticeShown: [PLUS_ACCOUNT.uid] }));
   }
-  const server = await startPlusHost({ dataDir, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl }, env: {
+  const cloudEnv = {
       ...(gates ? { ...gates.env, PLEIAD_FAKE_LIST_GATE: 'rows-list' } : {}),
       PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href,
       PLEIAD_BACKENDS: 'pleiad-agent', PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: tenantId, PLEIAD_CLOUD_HOST_ID: cloudHostId,
       PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: token, PLEIAD_CLOUD_UID: PLUS_ACCOUNT.uid,
-    } });
+  };
+  const server = await startPlusHost({ dataDir, timeoutMs: 30_000, plusOptions: { relayUrl: officialUrl }, env: cloudEnv });
   plusRef = server.plus;
+  plusRef.state.cloudHosts[tenantId] = { uid: PLUS_ACCOUNT.uid, cloudHostId, generation: 1, ...(kind === 'organization' && { workspaceKind: 'org' }) };
+  // 持ち主の Plus にある個人の物。個人のクラウドはこれを開き、組織のクラウドは読まない
+  if (kind !== 'startup') await server.plusPlace.put(PLUS_ACCOUNT.uid, [
+    { kind: 'bot', id: 'b_plusbot', base: 0, data: { ...SAMPLES.bot, name: 'PlusOwl', run: { ...SAMPLES.bot.run, backend: 'pleiad-agent' }, pulse: { on: false } } },
+    { kind: 'channel', id: 'c_plusroom', base: 0, data: { ...SAMPLES.channel, name: 'Plus の部屋', members: ['b_plusbot'] } },
+    { kind: 'routine', id: 'r_otherpc0', base: 0, data: { ...SAMPLES.routine, name: 'PC の朝', prompt: 'x', botId: 'b_plusbot', channelId: 'c_plusroom', hostId: 'a'.repeat(26), trigger: { kind: 'daily', at: '07:00', weekdaysOnly: false } } },
+  ]);
   const host = await open({ port: server.port, token: server.token });
   const { store, items } = await openRows({ dataDir: path.join(dir, `cloud-${kind}-rows`) });
   const calls = [];
@@ -410,9 +420,20 @@ async function checkCloudServer(t, dir, kind) {
       await sleep(2500);
       t.ok('組織のクラウドは、案内の対象にせず、記録を書いても行を 1 件も送らない（0 件の確かめだけ）',
         calls.length === 1 && (await destinations()).length === 0 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
+      const orgBots = await host.cmd('invoke', { op: 'bots.list', args: {} });
+      const orgChannels = await host.cmd('invoke', { op: 'channels.list', args: {} });
+      t.ok('組織のクラウドは、持ち主の Plus の個人の物を読まない', !orgBots.bots.some(({ id }) => id === 'b_plusbot') && !orgChannels.channels.some(({ id }) => id === 'c_plusroom'),
+        JSON.stringify({ bots: orgBots.bots.map(({ id }) => id), channels: orgChannels.channels.map(({ id }) => id) }));
       return;
     }
     await until(async () => (await destinations()).includes(PLUS_ACCOUNT.uid), 'クラウドの案内の対象');
+    const personalBots = await until(async () => {
+      const listed = await host.cmd('invoke', { op: 'bots.list', args: {} });
+      return listed.bots.some(({ id }) => id === 'b_plusbot') ? listed : null;
+    }, '個人のクラウドで Plus の bot が読める');
+    const personalChannels = await host.cmd('invoke', { op: 'channels.list', args: {} });
+    t.ok('個人のクラウドは、持ち主の Plus の個人の置き場の bot とチャンネルを読める', personalChannels.channels.some(({ id }) => id === 'c_plusroom'),
+      JSON.stringify({ bots: personalBots.bots.map(({ id }) => id), channels: personalChannels.channels.map(({ id }) => id) }));
     t.ok('一時的な失敗の直後は再試行まで間隔を空ける', calls[1]?.at - calls[0].at >= 1500);
     t.ok('個人のクラウドは、503 の後に設定変更なしで確かめ直して案内の対象にし、案内の記録の前は 0 件の確かめだけを送る',
       calls.length >= 2 && sentRows().length === 0 && calls.every(c => c.name === 'put'), JSON.stringify(calls.map(c => [c.name, c.body.rows?.length])));
@@ -422,10 +443,45 @@ async function checkCloudServer(t, dir, kind) {
       && c.headers['x-pleiad-cloud-host'] === `${tenantId}.${cloudHostId}.1` && !c.headers['x-pleiad-host']), JSON.stringify(calls.at(-1).headers));
     await host.cmd('invoke', { op: 'sessions.setTitle', args: { sessionId, title: '止める前の題' } });
     await until(() => sentRows().some(r => r.title === '止める前の題'), '題');
+    await host.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });   // 画面の「bot を使う」と同じ
+    const root = await host.cmd('invoke', { op: 'channels.post', args: { channelId: 'c_plusroom', text: '@PlusOwl echo:クラウドで返事' } });
+    const reply = await until(async () => (await host.cmd('invoke', { op: 'channels.read', args: { channelId: 'c_plusroom', threadId: root.id } }))
+      .posts.find(p => p.turn?.botId === 'b_plusbot' && p.state === 'done'), '個人のクラウドで bot の返事', 30_000);
+    await until(() => sentRows().some(r => r.id === root.id && r.kind === 'thread' && r.channelId === 'c_plusroom' && r.replyCount > 0), 'クラウドのスレッドの行が届く');
+    t.ok('個人のクラウドで Plus のチャンネルのスレッドを始められ、Plus の bot が返事をして、行が届く', reply.text.includes('クラウドで返事'), reply.text);
+    const made = await host.cmd('invoke', { op: 'routines.create', args: { name: 'クラウドの朝', botId: 'b_plusbot', channelId: 'c_plusroom', prompt: 'x', trigger: { kind: 'daily', at: '07:00', weekdaysOnly: false } } });
+    const { hostId: cloudOwn } = await host.cmd('hostCapabilities');
+    const listed = (await host.cmd('invoke', { op: 'routines.list', args: {} })).routines;
+    const otherPc = listed.find(r => r.id === 'r_otherpc0');
+    t.ok('個人のクラウドは、ほかのホストのルーティンを動かさず、クラウドで作った物はこのホストの id になる',
+      otherPc?.runsHere === false && made.runsHere === true && made.hostId === cloudOwn, JSON.stringify({ other: otherPc?.runsHere, made: [made.runsHere, made.hostId], cloudOwn }));
     host.close();
     await server.stop();
     const kept = (await store.list({ uid: RELAY_OWNER, hostIds: [HOST] }, { cursor: null, limit: 50 })).rows;
     t.ok('クラウドを止めた後も、置き場に題と状態の行が残る', kept.some(r => r.id === sessionId && r.title === '止める前の題' && r.state === null), JSON.stringify(kept.map(r => [r.title, r.state])));
+    const reader = createStoppedReader({ dataDir, scratchDir: dir });
+    try {
+      const who = { uid: PLUS_ACCOUNT.uid, owner: true, hostOwnerUid: PLUS_ACCOUNT.uid };
+      const lists = await reader.handle({ ...who, kind: 'lists' });
+      const thread = await reader.handle({ ...who, op: 'channels.read', args: { channelId: 'c_plusroom', threadId: root.id } });
+      t.ok('正本が Plus に移ったクラウドは、止まっていても Plus の bot・チャンネル・スレッドと会話が読める',
+        lists.bots.some(b => b.id === 'b_plusbot') && lists.channels.some(c => c.id === 'c_plusroom') && lists.sessions.some(r => r.id === sessionId)
+          && JSON.stringify(thread).includes('クラウドで返事'), JSON.stringify({ lists, thread }).slice(0, 600));
+    } finally { await reader.close(); }
+    // 2 回目の起動。行の口が無く個人かを確かめられなくても、台帳の覚えで Plus の置き場を開く
+    const again = await startPlusHost({ dataDir, timeoutMs: 30_000, signedIn: false, env: cloudEnv });
+    try {
+      again.plus.state.cloudHosts[tenantId] = { uid: PLUS_ACCOUNT.uid, cloudHostId, generation: 1 };
+      const client = await open({ port: again.port, token: again.token });
+      try {
+        const listed = await until(async () => {
+          const got = await client.cmd('invoke', { op: 'bots.list', args: {} });
+          return got.bots.some(({ id }) => id === 'b_plusbot') ? got : null;
+        }, '2 回目の起動で Plus の bot が読める');
+        await client.cmd('invoke', { op: 'channels.post', args: { channelId: 'c_plusroom', threadId: root.id, text: '2 回目の書き込み' } });
+        t.ok('前の起動で移したクラウドは、個人かの確かめを待たずに Plus の置き場を開いて書ける', listed.bots.length > 0);
+      } finally { client.close(); }
+    } finally { await again.stop(); }
   } finally {
     host.close();
     await server.stop().catch(() => {});

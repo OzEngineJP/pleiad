@@ -9,7 +9,16 @@ import { openItemStore } from '../../relay/items/sqlite.mjs';
 
 const scope = Object.freeze({ workspaceId: null, ownerUid: 'owner' }), viewer = Object.freeze({ uid: 'owner' });
 
-function uidOf(req) {
+function uidOf(req, plus) {
+  const cloud = req.headers['x-pleiad-cloud-host'];
+  if (cloud !== undefined) {
+    const [tenantId, cloudHostId, generation] = String(cloud).split('.');
+    const host = plus.state.cloudHosts[tenantId];
+    // 本物は実行の資格も照合する。ここは身元と世代だけを見る
+    if (!host || host.revoked || host.cloudHostId !== cloudHostId || String(host.generation ?? 1) !== generation) throw new ItemError('UNAUTHORIZED');
+    if ((host.workspaceKind ?? 'personal') !== 'personal') throw new ItemError('FORBIDDEN');
+    return host.uid;
+  }
   const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
   try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).sub; } catch { throw new ItemError('UNAUTHORIZED'); }
 }
@@ -33,7 +42,7 @@ export function installPlusPlace(plus, dir) {
         return hooks.write ? hooks.write(items, save) : save();
       },
     },
-    whoOf: req => ({ scope: { workspaceId: null, ownerUid: uidOf(req) }, viewer }), onError: error => { throw error; },
+    whoOf: req => ({ scope: { workspaceId: null, ownerUid: uidOf(req, plus) }, viewer }), onError: error => { throw error; },
   });
   const answer = (res, body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const teams = openItemStore({ file: path.join(dir, 'plus-teams.db') }), teamScope = workspaceId => ({ workspaceId, ownerUid: 'owner' });
@@ -44,16 +53,20 @@ export function installPlusPlace(plus, dir) {
     const scopeOfTeam = teamScope(workspaceId);
     answer(res, await (req.url.endsWith('/read') ? teams.read(scopeOfTeam, viewer, parseRead(body)) : teams.write(scopeOfTeam, viewer, parseWrite(body, scopeOfTeam))));
   });
-  plus.route('POST', '/v1/rows/list', (req, res) => answer(res, { epoch: 'e', seq: 0, rows: rows[uidOf(req)] ?? [], next: null, olderThan: null, hosts: [] }));
+  plus.route('POST', '/v1/rows/list', (req, res) => answer(res, { epoch: 'e', seq: 0, rows: rows[uidOf(req, plus)] ?? [], next: null, olderThan: null, hosts: [] }));
   plus.route('GET', '/v1/rows/events', async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.flushHeaders();
-    const stop = await storeOf(uidOf(req)).watch(scope, viewer, () => res.write('data: {}\n\n'));
+    const stop = await storeOf(uidOf(req, plus)).watch(scope, viewer, () => res.write('data: {}\n\n'));
     req.once('close', stop);
   });
   return {
     put: (uid, items) => storeOf(uid).write(scope, viewer, items),
     hooks,
+    async closedRev(uid) {
+      const page = await storeOf(uid).read(scope, viewer, { kinds: ['closed'], epoch: null, since: 0, limit: 10 });
+      return page.items.at(-1).rev;
+    },
     async memories(uid) {
       const page = await storeOf(uid).read(scope, viewer, { kinds: ['memory'], epoch: null, since: 0, limit: 100 });
       return page.items.map(item => item.id);

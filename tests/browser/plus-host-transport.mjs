@@ -13,6 +13,7 @@ import { chromium } from 'playwright-core';
 import { dh, generateKeyPair, hkdfLabel, hostIdFor } from '../../core/remote/noise.mjs';
 import { createJtiStore, createTicketVerifier, TicketError } from '../../core/plus/tickets.mjs';
 import { createRelay } from '../../relay/server.mjs';
+import { SAMPLES } from '../../relay/items/conformance.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installPlusPlace } from '../lib/plus-place.mjs';
 import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
@@ -218,6 +219,20 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   const place = installPlusPlace(plus, path.join(scratch, 'plus-place'));
   stops.push(() => place.close());
   plus.state.accounts[uid] = { uid, status: 'plus', plan: { id: 'plus' }, limits: { hosts: 4, devicesPerHost: 16 }, sync: { enabled: false } };
+  // The personal cloud host opens the owner's Plus place. The row endpoints tell it that the tenant is personal.
+  const cloudHostId = randomUUID();
+  plus.state.cloudHosts[tenant.id] = { uid, cloudHostId, generation: 1 };
+  for (const name of ['check', 'put', 'remove']) {
+    plus.route('POST', `/v1/rows/${name}`, (req, res) => {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(name === 'check' ? { need: [], reads: [] } : { skipped: [] }));
+    });
+  }
+  await place.put(uid, [
+    { kind: 'bot', id: 'b_plusbot', base: 0, data: { ...SAMPLES.bot, name: 'PlusOwl', run: { ...SAMPLES.bot.run, backend: 'pleiad-agent' }, pulse: { on: false } } },
+    { kind: 'channel', id: 'c_plusroom', base: 0, data: { ...SAMPLES.channel, name: 'plus-room', members: ['b_plusbot'] } },
+  ]);
 
   const challenges = new Map();
   const hostRows = {
@@ -244,6 +259,8 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
     const host = await startServer({ dataDir: path.join(scratch, `${label}-data`), entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
       env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'en', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_REMOTE_BROWSER_ORIGIN: app, ...(kind === 'cloud' ? { PLEIAD_KIND: 'cloud',
+          PLEIAD_CLOUD_TENANT_ID: tenant.id, PLEIAD_CLOUD_HOST_ID: cloudHostId, PLEIAD_CLOUD_GENERATION: '1',
+          PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: uid,
           PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href } : {}) } });
     stops.push(() => host.stop());
     const client = await open(host);
@@ -343,6 +360,17 @@ test('the Plus browser base connects to a cloud host and opens a real PC as a pe
   const prompt = 'Message sent from the Plus browser peer connection';
   await command('sendMessage', { sessionId, messageId: randomUUID(), prompt });
   await until(async () => JSON.stringify(await pc.client.cmd('loadSession', { sessionId })).includes(prompt), 'browser message in host history');
+
+  // Start a thread on the personal cloud from the browser screen: the channel and the bot come from the owner's Plus place.
+  const base = (op, args) => page.evaluate(({ op, args }) => window.fixture.requestHost('invoke', { op, args }), { op, args });
+  await until(async () => (await base('channels.list', {})).channels.some(c => c.id === 'c_plusroom'), 'the Plus channel on the cloud host');
+  await base('settings.set', { key: 'botEnabled', value: true });
+  await base('bots.setHost', { botId: 'b_plusbot', main: true });
+  const root = await base('channels.post', { channelId: 'c_plusroom', text: '@PlusOwl echo:answered on the cloud' });
+  await until(async () => (await base('channels.read', { channelId: 'c_plusroom', threadId: root.id }))
+    .posts.some(p => p.turn?.botId === 'b_plusbot' && p.state === 'done'), 'the bot reply on the cloud host', 60000);
+  const onPc = await pc.client.cmd('invoke', { op: 'channels.list', args: {} });
+  assert.ok(onPc.channels.some(c => c.id === 'c_plusroom'), 'the PC has the same channel to merge the cloud thread into');
   assert.deepEqual(await page.evaluate(() => window.fixture.plusHost.clearHostCaches()), []);
   assert.deepEqual(errors, []);
 });
