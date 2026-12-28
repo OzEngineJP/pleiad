@@ -7,7 +7,7 @@ import { createPleiadHooks, parseConfig } from '../../core/pleiad-hooks.mjs';
 import { agyHooksFile, codexListProblem, classifyNativeRun, planHooks } from '../../core/hooks-plan.mjs';
 import { prepareHooksTurn, importCandidate, unifyPreview, claudeHookCallbacks, readAgyRuns, rotateAgyRuns, definitionDigest } from '../../core/hooks-unify.mjs';
 import { codexHooksConfig, probeHookHashes } from '../../core/backends/codex.mjs';
-import { createHooksConfig, findNodeOnPath } from '../../core/hooks-config.mjs';
+import { createHooksConfig, findNodeOnPath, HOOK_AGENTS, HOOK_VIA } from '../../core/hooks-config.mjs';
 import { runCommand } from '../../core/hook-adapter.mjs';
 import { writeAtomic } from '../../core/atomic-file.mjs';
 import { initialOverrides, sheetMatchers } from '../../web/hooks-unify-ui.mjs';
@@ -215,6 +215,13 @@ export default async function (t) {
     now += 31_000;
     await probeHookHashes(table2, cwd, { spawn, now: () => now }).catch(() => {});
     t.ok('16: 失敗は 30 秒のあいだ覚えて起こし直さず、過ぎたらもう一度試す', afterFail === 2 && spawns === 3);
+
+    // ---- 確認の画面の「どう渡すか」は、Hooks を渡せるエージェントの分だけ文言がそろっている（無いとキー名がそのまま出る）
+    for (const locale of ['ja', 'en']) {
+      const { via } = JSON.parse(await fs.readFile(new URL(`../../web/locales/${locale}/ui.json`, import.meta.url), 'utf8')).hooks.unify;
+      const missing = [...HOOK_AGENTS, ...Object.keys(HOOK_VIA)].filter(agent => !via[agent]);
+      t.ok(`渡し方の文言が、渡せるエージェントの分だけある（${locale}）`, missing.length === 0, missing.join(', '));
+    }
 
     // ---- 任意: Claude の出どころの分からないネイティブの発火を漏れと断定しない
     const record = { owner: 'ply', stopped: [{ event: 'PreToolUse', matcher: 'Bash' }] };
