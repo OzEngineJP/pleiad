@@ -325,11 +325,14 @@ function mcpCallOutput(reply, id, index) {
 
 /**
  * 前置き（pleiad_agents の説明・Pleiad の指示・注入したネイティブの指示）が付いた発言だけ末尾の段落へ切る。
- * 前置きの無い複数段落のプロンプト（候補作りなどの別経路）はそのまま
+ * 前置きの無い複数段落のプロンプト（候補作りなどの別経路）はそのまま。
+ * 会話の途中で Skills の一覧などが変わると、発言の直前に添え書き（`<pleiad-inner kind="tail">`）が改行なしで付く。
+ * 添え書きは段落を含むので、先に外してから切る（本物の agy は全部を読む。台本の判定は発言だけを見る）
  */
 function lastParagraph(wire) {
-  const hasPreamble = /Pleiad が追加した指示|Pleiad の委譲ツール|の指示（適用範囲[:：]|instructions \(|Pleiad instructions/.test(wire.slice(0, wire.lastIndexOf("\n\n")));
-  return hasPreamble && wire.includes("\n\n") ? wire.slice(wire.lastIndexOf("\n\n") + 2) : wire;
+  const spoken = wire.replace(/<pleiad-inner kind="tail"[^>]*>[\s\S]*?<\/pleiad-inner>/g, "") || wire;
+  const hasPreamble = /Pleiad が追加した指示|Pleiad の委譲ツール|の指示（適用範囲[:：]|instructions \(|Pleiad instructions/.test(spoken.slice(0, spoken.lastIndexOf("\n\n")));
+  return hasPreamble && spoken.includes("\n\n") ? spoken.slice(spoken.lastIndexOf("\n\n") + 2) : spoken;
 }
 
 // ---- 1 回呼び出し（`agy --print=`）------------------------------------------------
