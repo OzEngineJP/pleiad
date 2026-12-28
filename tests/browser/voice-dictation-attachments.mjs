@@ -1,81 +1,25 @@
 // 音声入力と添付（実ブラウザー）: 貼る・送り終わる・話す・送る。話した文は添付の行とつながらず、添付は残って送った発言に付く。
 // 止め方と貼る順の組み合わせは tests/browser/md-editor-dictation.test.mjs（jsdom）。ここは、偽のマイク・貼り付け・読み出し・IME・送信を通る場面だけ。
-// 実行: node tests/browser/voice-dictation-attachments.mjs（playwright-core は playwright-cli 同梱。PW_CORE・PW_CHROMIUM で替えられる）
-// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と OpenRouter の代役・偽の聞き取りを使う。実データと本物のマイクには触れない。
-import fs from 'node:fs';
-import os from 'node:os';
+// 実行: node tests/browser/voice-dictation-attachments.mjs
+//   サーバー・偽のマイク・偽の聞き取り・偽の OpenRouter の準備と環境変数は tests/lib/voice-browser.mjs。
+import '../lib/source-read-guard.cjs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { startServer } from '../lib/server.mjs';
-import { open as openSocket } from '../lib/ws-client.mjs';
-import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
+import { check, startVoiceBrowser, until, writeSpeechWav } from '../lib/voice-browser.mjs';
 
-const require = createRequire(import.meta.url);
-const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
-const { chromium } = require(PW);
-const results = [];
-const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, label, ms = 20000) {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) { last = await fn(); if (last) return last; await sleep(60); }
-  throw new Error(`timeout: ${label}`);
-}
-
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter((d) => d.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64/chrome-headless-shell.exe');
-}
-
-/** 声のような音（4Hz で揺れる倍音）の区間 [開始秒, 終了秒, 高さ] を並べた WAV */
-function writeSpeechWav(file, bursts, secs = 20) {
-  const rate = 16000, n = rate * secs, data = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) {
-    const t = i / rate;
-    const burst = bursts.find(([start, end]) => t >= start && t < end);
-    if (!burst) continue;
-    const phase = 2 * Math.PI * burst[2] * t;
-    const v = 0.35 * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t)) * (Math.sin(phase) + 0.5 * Math.sin(2 * phase) + 0.3 * Math.sin(3 * phase)) / 1.8;
-    data.writeInt16LE(Math.round(v * 32767), i * 2);
-  }
-  const head = Buffer.alloc(44);
-  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(data.length, 40);
-  fs.writeFileSync(file, Buffer.concat([head, data]));
-}
-
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-host-voice-att-')));
-const wav = path.join(scratch, 'speech.wav');
+const voice = await startVoiceBrowser({ chat: (body) => body.messages[1].content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)?.[1].replace(/です/g, 'です。') ?? '' });
+const { scratch, setStt, admin, launch, newPage } = voice;
 // 2 つの発言（声の高さで見分ける）。1 つ目を聞いた後に添付が届く・貼る、2 つ目で録音が続いていることを見る
 const said = [[180, '一つ目です'], [260, '二つ目です']];
-writeSpeechWav(wav, said.map(([hz], i) => [1.2 + i * 3, 2.4 + i * 3, hz]));
-const sttFile = path.join(scratch, 'stt-reply.txt');
-fs.writeFileSync(sttFile, JSON.stringify({ byFreq: said }));
-const api = await startFakeOpenRouter({ chat: (body) => body.messages[1].content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)?.[1].replace(/です/g, 'です。') ?? '' });
-const server = await startServer({
-  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_LOCALE: 'ja' },
-  dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
-});
-const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-const admin = await openSocket({ port: server.port, token: server.token });
-const browser = await chromium.launch({
-  executablePath: chromiumPath(),
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}%noloop`, '--autoplay-policy=no-user-gesture-required'],
-});
+const wavSaid = path.join(scratch, 'speech-attach.wav');
+writeSpeechWav(wavSaid, said.map(([hz], i) => [1.2 + i * 3, 2.4 + i * 3, hz]), 20);
+setStt({ byFreq: said });
+let browser;
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** 新しい会話（chat）か、チャンネルの新しいスレッド（thread）を開き、下書き「下書き。」の末尾にキャレットを置く */
 async function openField(where, channelId) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, permissions: ['microphone'] });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => { throw e; });
-  await page.goto(URL_);
-  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
-  await page.waitForFunction(() => document.getElementById('send') && document.querySelector('.vc-call'));
+  const { page, context } = await newPage({ on: browser });
   const thread = where === 'thread';
   if (thread) {
     const memo = await admin.cmd('invoke', { op: 'channels.post', args: { channelId, text: '添付と音声入力の場所' } });
@@ -141,10 +85,8 @@ const line = (name) => `\\[添付\\] [^\\n]*${name.replace('.', '\\.')}`;
 const whole = (...parts) => new RegExp(`^${parts.join('\\n+')}$`);
 const SPEECH = '一つ目です。?(?:二つ目です。?)?';
 
-try {
-  await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
-  await admin.cmd('completeSetup', { backend: 'fake' });
-  await setupCallReply(admin);
+await voice.run(async () => {
+  browser = await launch(wavSaid);
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
   const channel = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'dictation-attach', purpose: '添付と音声入力', members: [] } });
 
@@ -208,17 +150,4 @@ try {
     await d.stop();
     check(whole(SPEECH, line('head.txt')).test(await d.value()) && (await d.chips()).join() === 'ok', '添付の前で話し始めた文は、添付の前の行に入る', await d.value());
   });
-
-  console.log(`通過 ${results.length} 件`);
-  for (const r of results) console.log('  OK ', r);
-} catch (e) {
-  console.error('失敗:', e.message);
-  console.error(server.tail(40));
-  process.exitCode = 1;
-} finally {
-  await browser.close().catch(() => {});
-  admin.close();
-  await server.stop();
-  await api.close();
-  fs.rmSync(scratch, { recursive: true, force: true });
-}
+});
