@@ -5,14 +5,19 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { configureMessageRefs, getReturn, setReturn } from '../../web/message-refs.mjs';
+import { fillPost } from '../../web/channels/post.mjs';
+import { renderAssistantMarkdown } from '../../web/render.mjs';
+import { setupRefPreview } from '../../web/composer/ref-preview.mjs';
+import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { openExternalLink } from '../../web/link-open.mjs';
 import { registerMessageRefs } from '../../web/ui/history/MessageRefs';
 import { BackToChat } from '../../web/ui/workspace-pages/BackToChat';
 
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 vi.mock('../../web/i18n.mjs', async importOriginal => ({
   ...await importOriginal<Record<string, unknown>>(),
-  t: (key: string) => key,
+  t: (key: string, data?: { channel?: string }) => data?.channel ?? key,
 }));
 vi.mock('../../web/link-open.mjs', async importOriginal => ({
   ...await importOriginal<Record<string, unknown>>(),
@@ -83,6 +88,58 @@ const WITH_LINK = {
 };
 /** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
 const OWN = 'ownhostownhostownhoqgp5zic';
+const OTHER = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+const postUrl = () => location.origin + '/#pleiad/channels/channel/ch/th?msg=p';
+
+test('手元の一覧で、投稿と引用本文のリンクはそれぞれの掲載元で名前・引用・移動先を決める', async () => {
+  configure({ invokeOn: async (id: string, op: string, args: { channelId: string }) => {
+    const name = id === OWN ? '手元' : '別端末';
+    if (op === 'channels.get') return { name: name + args.channelId, kind: 'channel' };
+    if (op === 'channels.read') return { posts: [{ id: 'p', author: { kind: 'human' }, at: 1,
+      text: name + '本文 ' + location.origin + '/#pleiad/channels/channel/inner' }] };
+    return {};
+  } });
+  const menu = vi.fn();
+  onTestFinished(setupLinkMenu({ showMenu: menu, mountStatus: vi.fn(), statusLine: () => false }));
+  for (const [id, name, kind] of [[OTHER, '別端末', 'bot'], [OWN, '手元', 'human'], [OTHER, '別端末', 'human']]) {
+    const row = document.createElement('div');
+    act(() => {
+      document.body.append(row);
+      fillPost(row, { id: 'row', channelId: 'ch', author: { kind, botId: 'b' }, text: postUrl(), at: 1, mentions: [], reactions: [] }, {
+        host: { viewHostId: () => id, state: { backends: [], sessions: [] }, renderAssistantMarkdown },
+        bots: new Map([['b', { name: 'Owl' }]]), actions: { react() {}, quick() {}, openThread() {}, menu() {} },
+      });
+    });
+    show();
+    await vi.waitFor(() => expect(row.querySelector('msg-ref-card')?.textContent).toContain(name + '本文'));
+    show();
+    await vi.waitFor(() => expect(row.querySelector('msg-ref-card msg-ref-name')?.textContent).toContain(name + 'inner'));
+    const anchor = row.querySelector('a.md-link')!;
+    expect(anchor.textContent).toContain(name + 'ch');
+    fireEvent.click(anchor);
+    expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: id, postId: 'p' }));
+    fireEvent.contextMenu(anchor);
+    menu.mock.calls.at(-1)![2][0].onClick();
+    expect(openExternalLink).toHaveBeenLastCalledWith(postUrl().replace('/#', '/?host=' + id + '#'));
+  }
+});
+
+test('入力欄で手元の再検索の有無が違う札は別々に外せる', () => {
+  configure({ viewHost: () => ({ hostId: OTHER, sessionId: null }) });
+  const input = document.createElement('div');
+  const row = document.createElement('div');
+  const raw = postUrl().replace('/#', '/?host=' + OTHER + '#') + ' ' + postUrl();
+  row.textContent = raw;
+  input.append(row);
+  document.body.append(input);
+  Object.assign(input, { editor: { markdownRows: () => [{ row, raw }] } });
+  act(() => setupRefPreview(input).sync());
+  const cards = input.querySelectorAll<HTMLElement & { onRemove(): void }>('.md-ref-pv');
+  expect(cards).toHaveLength(2);
+  cards[1].onRemove();
+  expect(row.textContent).toBe(raw.replace(postUrl(), '<' + postUrl() + '>'));
+});
+
 const refuse = (code: string) => Object.assign(new Error(code), { code });
 
 let readPage: ReturnType<typeof vi.fn>;
@@ -127,6 +184,8 @@ function place(tag: 'msg-ref-card' | 'msg-ref-name', href: string) {
 }
 
 beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('IntersectionObserver', FakeObserver);
   registerMessageRefs(createRoot);
 });

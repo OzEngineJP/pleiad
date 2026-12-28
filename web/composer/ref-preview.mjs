@@ -9,7 +9,13 @@
 // ✕ はプレビューだけを外す: 貼った字を <URL> の書き方に変える（リンクの字は残り、送った後もカードにならない）。元に戻すで戻る。
 import { findUrls } from '../url-detect.mjs';
 import { MAX_CARDS, parseMessageLink } from '../message-refs.mjs';
+import { lookupKey } from '../message-link.mjs';
 import { reducedMotion } from '../motion.mjs';
+
+function previewLink(href) {
+  const ref = parseMessageLink(href);
+  return ref?.card ? { href: ref.href, key: lookupKey(ref) } : null;
+}
 
 /** 引けなかったリンク（通信の失敗）を引き直すまでの間（打つたびに引き直さない。過ぎたら打たなくても引き直す） */
 const RETRY_MS = 30_000;
@@ -105,7 +111,7 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   function rowRefs(row, raw) {
     const cached = parsed.get(row);
     if (cached && cached.raw === raw) return cached.refs;
-    const refs = rowLinks(row).filter(link => !link.nocard).map(link => parseMessageLink(link.href)).filter(ref => ref?.card);
+    const refs = rowLinks(row).filter(link => !link.nocard).map(link => previewLink(link.href)).filter(Boolean);
     parsed.set(row, { raw, refs });
     return refs;
   }
@@ -196,7 +202,7 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   function unref(key) {
     const hits = [];
     for (const { row } of rows()) {
-      for (const link of rowLinks(row)) if (!link.nocard && parseMessageLink(link.href)?.key === key) hits.push(link);
+      for (const link of rowLinks(row)) if (!link.nocard && previewLink(link.href)?.key === key) hits.push(link);
     }
     if (!hits.length) return;
     for (const hit of hits.reverse()) hit.mute();

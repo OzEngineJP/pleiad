@@ -168,6 +168,10 @@ export default async function (t) {
     }
     t.ok(`読むだけの op ${WAKING_QUERIES.length} 個: つなぎ直し中の読み直しは起こさない`, WAKING_QUERIES.length > 0 && reconnecting.length === 0, reconnecting.join(' '));
     t.ok('読むだけの op: 人が何もしていない時の読み直しは起こさない', idle.length === 0, idle.join(' '));
+    const quote = setup({ wakes: true, userActive: true });
+    const result = await fail(quote.router.requestHost('invoke', { hostId: host, op: 'sessions.messageBody', args: { ...ARGS } }));
+    t.ok('操作直後の引用の描画でもクラウドを起こさない', refused(quote, result));
+    quote.hosts.closeAll();
     const pressed = setup({ wakes: true, userActive: true });
     const opened = await call(pressed, 'todos.list');
     t.ok('読むだけの op: 人が押して読む時は 1 回起こして届け、op の名前を渡す',

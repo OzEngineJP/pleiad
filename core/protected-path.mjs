@@ -38,7 +38,7 @@ async function openedPath(handle, file) {
 }
 
 /**
- * file を開き、実体が渡さない場所でなければ { handle, real, stat } を返す（閉じるのは呼んだ側）。渡さない場所なら code が PROTECTED_PATH の誤り。
+ * file を開き、実体が渡さない場所でなければ { handle, real, stat, place } を返す（閉じるのは呼んだ側）。渡さない場所なら code が PROTECTED_PATH の誤り。
  * own: 利用者自身の設定の決まった置き場（全体の CLAUDE.md など）。その置き場がデータ置き場の中にあるホストでも読む
  */
 export async function openUnprotected(file, { dataDir = dataDirFromEnv(), own = false } = {}) {
@@ -49,7 +49,7 @@ export async function openUnprotected(file, { dataDir = dataDirFromEnv(), own = 
     if (stat.nlink === 0 && real.endsWith(DELETED)) real = real.slice(0, -DELETED.length);
     const place = protectedPlace(real, await realDataDir(dataDir));
     if (place && !(own && place === 'data')) throw refuse();
-    return { handle, real, stat };
+    return { handle, real, stat, place };
   } catch (error) { await handle.close().catch(() => {}); throw error; }
 }
 

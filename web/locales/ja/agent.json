@@ -779,7 +779,7 @@
     "silent": "本文が空の場合、`[[no-reply]]` だけの場合、または「（なし）」のような括弧だけの一言の場合は投稿されません。",
     "reaction": "`reaction=\"👍\"` の付いた包みは、from があなたの投稿（post）に付けたリアクション（本文は投稿の書き出し）。人があなたの投稿にリアクションを付けると、絵文字・投稿の中身によらずあなたが起こされる。同じ人が短い間に付け外しを重ねても 1 回にまとまる。ほかの bot・AI のリアクションは起こさず、次に起きたときにまとめて届く。",
     "changed": "`edited=\"true\"` の付いた包みは、前に届いた投稿（post）を書き手が直したもの（本文は直した後の全文、at は直した時刻）。`deleted=\"true\"` の付いた包みは、前に届いた投稿が取り下げられたこと（本文は空）。どちらもそれだけではあなたを起こさず、次に起きたときにまとめて届く。以前の本文を現在の依頼として扱うことはできません。",
-    "msgLink": "過去の投稿には `{{origin}}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>` の形式でリンクできます（id は包みの channel-id・thread・post。自分の投稿へのリンクは、ターン末尾の一覧にもあります）。",
+    "msgLink": "過去の投稿には `{{origin}}#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>` の形式でリンクできます（id は包みの channel-id・thread・post。自分の投稿へのリンクは、ターン末尾の一覧にもあります）。",
     "wake": "後で起きる必要があるとき（〜時に確かめる・〜の後でもう一度見る）は、会話の中のタイマー（Cron・sleep・ScheduleWakeup など）ではなく `brain.wakeAdd` で予約する。予約は Pleiad が持つので、あなたのターンが止まっていても時刻になればこの会話で起きる（会話の中のタイマーは、ターンが止まっている間は鳴らない）。一覧は `brain.wakeList`、取り消しは `brain.wakeCancel`。",
     "report": "この実行は人が見ていません。認証が切れた・必要なファイルが無い・道具がエラーを出さずに失敗した・権限が足りないなど、環境の問題で進めないときは、`notifications.report` で種類（auth・env・tool・permission・other）と一言を受信箱に残せます。同じ問題は 1 行にまとまります。"
     },

@@ -14,6 +14,7 @@ export const title = '発言へのリンク: 今の住所 + ?msg= で作り、�
 // 自分のホストの実 ID（手元を表す別名は持たない）
 const OWN = 'ownhostownhostownhoqgp5zic';
 const CLOUD = 'cloudzzzzzzzzzzzzzzsuqzjlw'; // 組織のクラウドのホストの実 ID（/^[a-z2-7]{26}$/）
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt'; // 別のホストの実 ID
 setOwnHostSource(() => OWN);
 
 const ORIGIN = 'http://127.0.0.1:7777';
@@ -118,6 +119,134 @@ export default async function (t) {
   } });
   const loose = await resolveMessageRef(parseMessageLink(ORIGIN.replace(':7777', ':8888') + '/#pleiad/channels/channel/ch-1/th-1?msg=x', ORIGIN)).promise;
   t.ok('番号の違うループバックで見つからないときは、別の Pleiad の札（消えたと言わない）', loose.state === 'ext', JSON.stringify(loose));
+
+  // ---- リンクのホスト解決。host があればそのホスト、無ければリンクを載せた会話・スレッドのホストから読む
+  configureMessageRefs({ local: () => true, workspace: () => null, linkHost: () => OWN, viewHost: () => null });
+  const ownHosted = messageLink({ sessionId: 'sess-own', uuid: 'u-own' }, loc());
+  t.ok('自分のホストの発言にもリンクへ host を載せる（同じ id を別のホストと取り違えない）',
+    ownHosted === `${ORIGIN}/?host=${OWN}#pleiad/chats/sess-own?msg=u-own`, ownHosted);
+
+  const remoteView = () => ({ hostId: HOST_B, sessionId: 'sess-remote' });
+  const hostCalls = [];
+  const moves = [];
+  const remoteRead = async (hostId, op, args) => {
+    hostCalls.push([hostId, op]);
+    if (op === 'sessions.get') return { title: '会話' };
+    if (op === 'sessions.messageBody') return { uuid: args.messageId, text: '本文', presents: [{ lazy: { length: 12 } }] };
+    if (op === 'channels.get') return { id: args.channelId, name: '開発', kind: 'channel' };
+    if (op === 'bots.list') return { bots: [] };
+    if (op === 'channels.read') return { posts: [{ id: 'p-remote', threadId: 'th-remote', at: 1, author: { kind: 'human' }, text: '別ホストの本文' }], nextBefore: null };
+    throw new Error(`unexpected ${op}`);
+  };
+  const configureRemote = (hostId) => configureMessageRefs({ navigate: address => moves.push(address), local: () => true, workspace: () => null, viewHost: () => ({ hostId }),
+    invoke: async () => { throw new Error('local must not be read'); }, invokeOn: remoteRead });
+  const remotePath = '#pleiad/channels/channel/c-remote/th-remote?msg=p-remote';
+  for (const [label, origin] of [
+    ['スレッドのホストの画面', 'http://127.0.0.1:56454'],
+    ['別の PC の PC 版', 'http://127.0.0.1:51111'],
+    ['ブラウザー版', 'https://app.pleiad.dev'],
+  ]) {
+    for (const hosted of [false, true]) {
+      hostCalls.length = 0;
+      const expected = origin.endsWith(':56454') ? OWN : HOST_B;
+      configureRemote(expected);
+      const href = `http://127.0.0.1:56454/${hosted ? `?host=${expected}` : ''}${remotePath}`;
+      const target = parseMessageLink(href, origin);
+      const card = await resolveMessageRef(target).promise;
+      openMessageRef(target);
+      const chatTarget = parseMessageLink(href.replace(remotePath, '#pleiad/chats/s?msg=u'), origin);
+      const quote = await resolveMessageRef(chatTarget).promise;
+      openMessageRef(chatTarget);
+      t.ok(`${label}・host ${hosted}: 会話の図と両方の移動先`, quote.state === 'ok' && quote.presents[0].mediaHost === expected
+        && moves.at(-2)?.hostId === expected && moves.at(-1)?.hostId === expected);
+      t.ok(`${label}・host ${hosted ? '有り' : '無し'}: ループバックのリンクを見ているスレッドのホストから読む`,
+        target?.here === true && target.hostId === expected && card.state === 'ok' && card.text === '別ホストの本文'
+        && hostCalls.length > 0 && hostCalls.every(([hostId]) => hostId === expected)
+        && target.key.startsWith(`${expected}|c/`) && target.place.startsWith(`${expected}|c/`),
+        JSON.stringify({ target, card, hostCalls }));
+    }
+  }
+
+  // host の無い古いリンクだけ、見ているホストに無ければ自分のホストへ 1 回だけフォールバックする
+  const fallbackCalls = [];
+  const configureFallback = () => configureMessageRefs({ local: () => true, workspace: () => null, viewHost: remoteView,
+    invoke: async () => { throw new Error('local must not be read'); },
+    invokeOn: async (hostId, op, args) => {
+      fallbackCalls.push([hostId, op]);
+      if (op === 'channels.get') return { id: args.channelId, name: hostId === OWN ? '手元' : '開発', kind: 'channel' };
+      if (op === 'bots.list') return { bots: [] };
+      if (op === 'channels.read') {
+        if (hostId === HOST_B) throw Object.assign(new Error('not found'), { code: 'POST_NOT_FOUND' });
+        return { posts: [{ id: 'p-own', threadId: 'th-own', at: 1, author: { kind: 'human' }, text: '自分のホストの本文' }], nextBefore: null };
+      }
+      if (op === 'sessions.messageBody') {
+        if (hostId === HOST_B) throw Object.assign(new Error('not found'), { code: 'MESSAGE_NOT_FOUND' });
+        return { uuid: args.messageId, role: 'assistant', at: 1, text: '自分のホストの発言', truncated: false, presents: [] };
+      }
+      if (op === 'sessions.get') return { title: '自分の会話', backend: 'claude' };
+      throw new Error(`unexpected ${op}`);
+    } });
+  configureFallback();
+  const fallbackRef = parseMessageLink(`http://127.0.0.1:56454/#pleiad/channels/channel/c-own/th-own?msg=p-own`, 'https://app.pleiad.dev');
+  const fallbackCard = await resolveMessageRef(fallbackRef).promise;
+  t.ok('host 無し: 見ているホストで POST_NOT_FOUND のときだけ自分のホストをもう一度読む',
+    fallbackCard.state === 'ok' && fallbackCard.text === '自分のホストの本文' && fallbackCard.hostId === OWN
+    && fallbackCalls.some(([hostId, op]) => hostId === HOST_B && op === 'channels.read')
+    && fallbackCalls.some(([hostId, op]) => hostId === OWN && op === 'channels.read'), JSON.stringify({ fallbackCard, fallbackCalls }));
+
+  t.ok('同じチャンネル ID で投稿だけ手元にあれば、名前も手元のもの', (await resolvePlace(fallbackRef).promise)?.includes('手元'));
+  openMessageRef(fallbackRef);
+  const explicit = parseMessageLink(fallbackRef.href.replace('/#', '/?host=' + HOST_B + '#'), ORIGIN);
+  t.ok('見つけたホストへ移り、明示された別ホストのカードには流用しない',
+    moves.at(-1)?.hostId === OWN && (await resolveMessageRef(explicit).promise).state === 'gone');
+  for (const links of [[explicit.href, fallbackRef.href], [fallbackRef.href, explicit.href]]) {
+    const mixed = renderMarkdown(links.join(' '), { refs: true });
+    t.ok('手元を再検索するリンクだけが見つかる場合は、順序を問わず両方を残す', mixed.split('<msg-ref-card').length === 3);
+  }
+  const ownLink = explicit.href.replace(HOST_B, OWN);
+  const sameHost = renderMarkdown(ownLink + ' ' + fallbackRef.href, { refs: true, refHostId: OWN });
+  t.ok('手元の投稿で同じ手元を指す host 有り・無しはカードを重ねない', sameHost.split('<msg-ref-card').length === 2);
+  for (const code of ['FORBIDDEN', 'OFFLINE', 'stopped-unavailable']) {
+    const reads = [];
+    configureMessageRefs({ invokeOn: async (hostId, op, args) => {
+      reads.push(hostId);
+      if (hostId === HOST_B) throw Object.assign(new Error(code), { code });
+      return remoteRead(hostId, op, args);
+    } });
+    const result = await resolveMessageRef(parseMessageLink(ORIGIN + '/' + remotePath, ORIGIN)).promise;
+    t.ok(code + ' のとき権限エラーだけ再検索', code === 'FORBIDDEN' ? result.hostId === OWN && result.state === 'ok'
+      : result.state === 'far' && reads.join() === HOST_B);
+  }
+  fallbackCalls.length = 0;
+  configureFallback();
+  const noFallbackRef = parseMessageLink(`http://127.0.0.1:56454/?host=${HOST_B}#pleiad/channels/channel/c-own/th-own?msg=p-own`, 'https://app.pleiad.dev');
+  const noFallbackCard = await resolveMessageRef(noFallbackRef).promise;
+  t.ok('host 有り: 書かれたホストに無ければ自分のホストへは読み直さない',
+    noFallbackCard.state === 'gone' && !fallbackCalls.some(([hostId]) => hostId === OWN), JSON.stringify({ noFallbackCard, fallbackCalls }));
+
+  fallbackCalls.length = 0;
+  configureFallback();
+  const fallbackChat = await resolveMessageRef(parseMessageLink(`http://127.0.0.1:56454/#pleiad/chats/s-own?msg=u-own`, 'https://app.pleiad.dev')).promise;
+  t.ok('会話のリンクも同じフォールバックで読む',
+    fallbackChat.state === 'ok' && fallbackChat.text === '自分のホストの発言' && fallbackChat.hostId === OWN
+    && fallbackCalls.some(([hostId, op]) => hostId === HOST_B && op === 'sessions.messageBody')
+    && fallbackCalls.some(([hostId, op]) => hostId === OWN && op === 'sessions.messageBody'), JSON.stringify({ fallbackChat, fallbackCalls }));
+
+  configureRemote(HOST_B);
+  const sameId = hostId => parseMessageLink(`${ORIGIN}/?host=${hostId}#pleiad/chats/s?msg=u`, ORIGIN);
+  const ownRef = sameId(OWN);
+  const otherRef = sameId(HOST_B);
+  const ownCard = await resolveMessageRef(ownRef).promise;
+  const otherCard = await resolveMessageRef(otherRef).promise;
+  openMessageRef(ownRef);
+  t.ok('同じ ID の会話でもリンクのホストを優先し、カードと名前を混ぜない',
+    ownCard.hostId === OWN && otherCard.hostId === HOST_B && moves.at(-1).hostId === OWN
+    && resolvePlace(ownRef) !== resolvePlace(otherRef));
+  const phone = parseMessageLink(ORIGIN + '/' + remotePath, 'https://mobile.example');
+  openMessageRef(phone);
+  t.ok('スマートフォンの別の住所からもアプリ内で開く', phone.here && moves.at(-1).hostId === HOST_B);
+  configureMessageRefs({ invokeOn: null, navigate: null, viewHost: LOCAL_VIEW });
+
   // 引くのに失敗した（通信・知らない答え）: 投げてカードを黙って消さず、開けば移れる札にする。その札は覚えずに、次に描くときに引き直す
   let failing = true;
   const steady = fake(() => ({ posts: [{ id: 'flaky', at: 1, author: { kind: 'human' }, text: '中身' }], nextBefore: null }));

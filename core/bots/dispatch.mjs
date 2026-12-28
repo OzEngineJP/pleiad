@@ -1932,7 +1932,8 @@ ${text}`;
         const page = await channels.read({ channelId, threadId: rec.threadId, limit: 100 });
         const origin = (() => { try { return host.origin?.() || null; } catch { return null; } })();
         const { text, cursor } = ownPostsContext({ posts: page.posts, isOwn: (p) => isOwnPost(p, { sessionId, botId: bot.id }), cursor: sb.ownPostsCursor ?? null,
-          channelId, threadId: rec.threadId, origin, locale: turn.agentLocale ?? locale(), wrap: (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
+          channelId, threadId: rec.threadId, origin, hostId: host.hostId?.(),
+          locale: turn.agentLocale ?? locale(), wrap: (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
         rec.ownPostsCursor = cursor;
         if (text) notes = [...notes, text];
       } catch (e) { log('could not build the own posts context:', errText(e)); }

@@ -6,6 +6,7 @@
 import { t } from './i18n.mjs';
 import { appLinkOf, openExternalLink, desktopHost } from './link-open.mjs';
 import { notify } from './file-actions.mjs';
+import { bodyLinkAddress } from './message-refs.mjs';
 
 /** 行き先の一行の字。[行き先, URL（スキームを省く）] */
 export function statusParts({ href }) {
@@ -83,7 +84,7 @@ export function setupLinkMenu({ showMenu, mountStatus, doc = document, statusLin
     // 作業のダイアログの中は本体と同じメニュー（メニューは最前面のダイアログの中に出る。web/ui/components/Menu.tsx）。
     // ほかのダイアログは、メニューが下に隠れるので標準のままにする
     if (!link || (link.closest('dialog[open]') && !link.closest('#workDialog'))) return;
-    const href = link.href;
+    const href = bodyLinkAddress(link);
     const items = linkMenuItems({ act: {
       openExternal: () => openExternalLink(href),
       copy: () => (doc.defaultView?.navigator ?? navigator).clipboard.writeText(href).then(() => notify(t('timeline.link.copied')), () => notify(t('timeline.link.copyFailed'))),

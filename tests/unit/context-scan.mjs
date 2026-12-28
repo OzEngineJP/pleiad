@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createContextSettings, DEFAULT_SCAN, KINDS, containsPath, defaultKind, pathKey } from '../../core/context-settings.mjs';
-import { scanContext, skillList } from '../../core/context-scan.mjs';
+import { MAX_FILE, scanContext, skillList } from '../../core/context-scan.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 export const name = 'context-scan';
@@ -37,6 +37,22 @@ export default async function(t) {
     await settings.set({ place: null, roots: [extra] });
     await setAll(repo, withDirectory({ excludePaths: ['shared.md'] }));
     let effective = await settings.get(child);
+    const restricted = await scanContext(effective, { home, dataDir: home, only: ['mcp'] });
+    t.ok('全体で読める設定でも作業場所で拒否した登録は渡さない',
+      restricted.entries.some(e => e.name === 'with.dot' && e.scope === 'user' && e.origins.some(o => o.source === 'claude'))
+      && !restricted.entries.some(e => e.name === 'localOnly')
+      && restricted.diagnostics.some(d => d.reason === 'protectedPath' && d.path === path.join(home, '.claude.json')));
+    const shared = path.join(tmp, 'shared');
+    const body = '---\ndescription: test\n---\n'.padEnd(MAX_FILE, 'x');
+    for (let i = 0; i < 9; i++) await write(path.join(shared, '.claude/skills', 's' + i, 'SKILL.md'), body);
+    const spec = { ...DEFAULT_SCAN, sources: ['claude'] };
+    const both = { cwd: shared, user: spec, directory: spec };
+    for (const progress of [null, () => {}]) {
+      const result = await scanContext(both, { home: shared, claudeHome: path.join(shared, '.claude'), only: ['skill'], progress });
+      t.ok('同じ9件の本文は合計に一度だけ数え、両範囲に9件ずつ残す' + (progress ? '（並列）' : ''),
+        ['user', 'directory'].every(scope => result.entries.filter(e => e.scope === scope).length === 9)
+        && !result.diagnostics.some(d => ['limitReached', 'tooLarge'].includes(d.reason)));
+    }
     t.ok('親ディレクトリから継承し相対除外を保存元基準で解決', effective.kinds.instruction.from === pathKey(repo) && effective.plan.directory.kinds.instruction.excludePaths[0] === path.join(repo, 'shared.md'));
     let scan = await scanContext(effective, { home, codexHome: path.join(home, '.codex'), claudeHome: path.join(home, '.claude') });
     t.ok('全探索元で指示・Skills・MCP を検出', ['instruction', 'skill', 'mcp'].every(k => scan.entries.some(e => e.kind === k)));

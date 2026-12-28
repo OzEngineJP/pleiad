@@ -40,6 +40,10 @@ export default async function (t) {
   const link = /- (\S+) /.exec(lines[1])?.[1];
   const ref = link && readMessageLink(link);
   t.ok('リンクは画面が読める住所（チャンネル・スレッド・投稿の id）', Boolean(ref) && ref.channelId === 'c_dev' && ref.threadId === 'p_root' && ref.postId === 'm1' && ref.origin === ORIGIN, String(link));
+  const HOST = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+  const hosted = ownPostsContext({ ...base, cursor: null, origin: ORIGIN, hostId: HOST });
+  t.ok('ホストが分かるときはリンクに host を載せる（別の PC・ブラウザーで同じ id と取り違えない）',
+    hosted.text.includes(`?host=${HOST}#pleiad/channels/channel/c_dev/p_root?msg=m1`) && readMessageLink(hosted.text.match(/https?:\/\/\S+/)?.[0])?.hostId === HOST, hosted.text);
   t.ok('書き出しは 1 行に詰めて 60 字まで', lines[1].includes('「返事待ちの件: デザインの確認をお願いします。 詳しくは下に」') && lines[2].includes(`「${'x'.repeat(59)}…」`), lines.slice(1, 3).join('\n'));
   t.ok('カーソルは最後の自分の投稿', first.cursor === 'm6', String(first.cursor));
 

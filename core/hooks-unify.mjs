@@ -276,12 +276,19 @@ export function claudeHookCallbacks(runtime, { onRun = () => {}, run = hookComma
       const pass = d.async ? undefined : signal;
       const job = (async () => {
         if (d.adapter) {
+          // 変換後の応答と終了コードはそのまま使い、起動失敗だけを実行記録に伝える。
+          let startError;
+          const runHook = async (command, options) => {
+            const result = await run(command, options);
+            startError = result.startError;
+            return result;
+          };
           const r = await adapt({ argv: [hook.agent, 'claude', d.event, String(d.innerTimeout), Buffer.from(hook.command, 'utf8').toString('base64url')],
-            stdin: JSON.stringify(input), processCwd: runtime.cwd, selfPath: ADAPTER_FILE, run, signal: pass });
+            stdin: JSON.stringify(input), processCwd: runtime.cwd, selfPath: ADAPTER_FILE, run: runHook, signal: pass });
           if (pass?.aborted) return { value: {}, outcome: 'cancelled' };
           let value = {};
           try { value = JSON.parse(r.stdout || '{}'); } catch {}
-          return { value, outcome: 'success', exitCode: r.code };
+          return startError ? { value, outcome: 'error' } : { value, outcome: 'success', exitCode: r.code };
         }
         const cwd = typeof input?.cwd === 'string' && input.cwd ? input.cwd : runtime.cwd;
         const result = await run(hook.command, { input, cwd, env: { __pleiadFrom: 'claude', CLAUDE_PROJECT_DIR: runtime.cwd }, timeoutMs: timeout * 1000, signal: pass });
