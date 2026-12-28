@@ -98,6 +98,8 @@ export function createDesktopHostConnection(hostId, {
   let terminal = false;
   // no-access になった元の理由（端末の線の revoked / reapprove / removed）。一覧が「もう一度の許可が要ります」を出し分ける
   let reason = null;
+  // 起こせなかった時に main が返した理由（クラウドの reason）。次の接続を始めるまで持つ
+  let wakeReason = null;
 
   const emit = () => { for (const listener of [...stateListeners]) listener({ state }); };
   const setState = next => {
@@ -202,6 +204,7 @@ export function createDesktopHostConnection(hostId, {
     clearTimeout(retryTimer);
     ready = null;
     reason = null;
+    wakeReason = null;
     setState('connecting');
     try {
       const opened = await bridge.open(hostId, { wake: wakeNext });
@@ -213,6 +216,7 @@ export function createDesktopHostConnection(hostId, {
           : opened?.code === 'cloud-stopped' ? 'cloud-stopped'
           : opened?.code === 'update' ? 'update-required' : 'offline';
         if (mapped === 'no-access') reason = 'removed';
+        if (wake) wakeReason = opened?.reason ?? null;
         if (mapped === 'no-access' || mapped === 'update-required' || mapped === 'cloud-stopped') terminal = true;
         setState(mapped);
         if (!terminal) scheduleRetry(mine);
@@ -288,6 +292,7 @@ export function createDesktopHostConnection(hostId, {
     get state() { return state; },
     /** state が no-access のときの元の理由（'revoked' | 'reapprove' | 'removed'）。分からなければ null */
     get reason() { return state === 'no-access' ? reason : null; },
+    get wakeReason() { return wakeReason; },
     get ready() { return ready; },
     get connected() { return ready !== null && transport.connected; },
     get generation() { return transport.generation; },

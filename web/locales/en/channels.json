@@ -328,6 +328,8 @@
       "own": "Only for this host",
       "makeMain": "Make this the main host",
       "offlineWarn": "{{name}} is offline",
+      "stopped": "{{name}} is stopped. Start it to change settings here.",
+      "start": "Start it",
       "dead": "No usable candidates. It won’t run on {{name}}.",
       "chooseOwn": "Choose for this host only",
       "choose": "Choose candidates",
