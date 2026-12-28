@@ -347,6 +347,7 @@ export function createFeed(services) {
   });
 
   function paintHead() {
+    if (root.hidden) return;   // 見出しは bot のページなどと共有する。開き直すときは show() が描く
     const ch = S.channel;
     top.classList.toggle('ch-top', Boolean(ch));
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();

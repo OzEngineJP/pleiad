@@ -40,7 +40,7 @@ export default async function (t) {
   const pc = await startServer({ dataDir: path.join(dir, 'pc'), env: { PLEIAD_BACKENDS: 'fake' } });
   const cloud = await startServer({
     dataDir: cloudDir,
-    env: { PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude' },
+    env: { PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude', PLEIAD_ROUTING_USAGE: 'off' },
     entry: path.join(ROOT, 'tests/lib/managed-host.mjs'),
     ipc: true,
     lazy: true,
@@ -103,6 +103,10 @@ export default async function (t) {
     const mixedIds = Object.values(mixedView.settings.tiers).flat();
     t.ok('クラウドで他社候補の bot を専用にすると、候補は Pleiad Agent だけになる',
       mixedIds.length > 0 && mixedIds.every(candidate => candidate.startsWith('pleiad-agent:')), mixedIds.join());
+    // クラウドのホストは使用量の見回りを止めて配る。来ない読み取りを待たせると、画面の候補の状態が読み込み中のままになる
+    t.ok('使用量を読まないホストの bot の並びは、読み込み中にせず使える候補として返す',
+      mixedView.usageRead === true && mixedView.candidates.length > 0 && mixedView.candidates.every(c => c.usable),
+      JSON.stringify({ usageRead: mixedView.usageRead, candidates: mixedView.candidates.map(c => [c.candidate, c.usable, c.reason]) }));
     const pickSettings = source => structuredClone({ levels: source.levels, tiers: source.tiers, efforts: source.efforts, ...(source.contexts ? { contexts: source.contexts } : {}) });
     const added = pickSettings(mixedView.settings);
     const level = added.levels.find(({ id }) => added.tiers[id]?.length)?.id;
