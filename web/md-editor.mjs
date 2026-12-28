@@ -24,7 +24,7 @@ import {
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
   atomKey, atomKeys, normalizeAttachmentPath, pasteText, applyTriggers, toggleMark, marksInRange, selectionMarkdown, createHistory,
   posToOffset, offsetToPos, insertPlain, docLayout, pasteRich, removeAtomsTidy, indentList, rowTree,
-  createSpeech, textMarkdown, insertAtomBeside,
+  createSpeech, textSignature, insertAtomBeside,
 } from './md-doc.mjs';
 import { lineIndent, indentCss, itemMarker, itemBullet } from './md-structure.mjs';
 
@@ -677,7 +677,7 @@ export function createMarkdownEditor(root, o) {
     paint(next.blocks);
     if (hasFocus()) { setDomSel(next.sel, next.sel.after); reveal(next.sel); } else lastSel = next.sel;
     // 録音中の添付の出し入れは、話している途中の文を入れずに記録する（元に戻すの順は、整えた文 → 元の文字 → 話す前のまま）
-    if (!preview) history.push(reason !== 'speech' && speech?.expected() === textMarkdown(next.blocks, { plain: plain() })
+    if (!preview) history.push(reason !== 'speech' && speech?.expected() === textSignature(next.blocks)
       ? settled(speech.compose(next, null)) : next, reason);
     report();
     if (!silent) fire();
@@ -1188,7 +1188,7 @@ export function createMarkdownEditor(root, o) {
       let placed = hasFocus() ? before.sel : caret(pos.b, pos.v);
       // 添付の上・添付の余白の行で話し始めた: 話す行を先に開く（録音中に貼った添付は、その後ろに入る）
       if (spoken.alone) placed = apply(spoken.compose(before, ''), 'speech', { preview: true });
-      const textNow = () => textMarkdown(readDoc(), { plain: plain() });
+      const textNow = () => textSignature(readDoc());
       let expected = textNow();
       const own = speech = { compose: spoken.compose, expected: () => expected };
       const write = (fixed, partial, done = false) => {
@@ -1202,17 +1202,17 @@ export function createMarkdownEditor(root, o) {
       };
       /** 書き込んだ文の中の位置の組 [from, to] の Range（整えて変わった字に色を付ける） */
       const ranges = (spans) => {
-        const blocks = readDoc();
+        const at = spoken.locate(readDoc(), layout());
         return spans.map(([from, to]) => {
           const range = document.createRange();
-          range.setStart(...posToDom(spoken.locate(blocks, from), false));
-          range.setEnd(...posToDom(spoken.locate(blocks, to), false));
+          range.setStart(...posToDom(at(from), false));
+          range.setEnd(...posToDom(at(to), false));
           return range;
         });
       };
       write.ranges = ranges;
-      /** 話した所の、いまの Markdown の中の位置 [from, to)。前後の字がそのままで、中に添付が無いときだけ（違えば null） */
-      write.span = () => spoken.span(readDoc());
+      /** 話した所の、いまの Markdown の中の位置 [from, to)。字が書いたままで、中に添付が無いときだけ（違えば null） */
+      write.span = () => (expected === textNow() ? spoken.span(readDoc()) : null);
       // 欄を描き直さず、戻す記録にだけ values を順に積む（変換を始めて止めたとき。描き直すと変換が切れる）
       write.remember = (values) => {
         if (expected !== textNow()) return false;

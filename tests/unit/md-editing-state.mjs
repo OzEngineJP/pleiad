@@ -3,7 +3,7 @@ import {
   applyTriggers, snapshotEditing, restoreEditing, replaceMarkdownRange, replaceKeepingPending, runsText, mergeEditingContent,
   rowTree, createHistory, posToOffset, offsetToPos, selectionMarkdown,
   deleteSelection, deleteAtEnd, pasteText, toggleMark, newAtom, insertAtom, removeAtoms, normalizeRows, indentList, renumber,
-  createSpeech, textMarkdown, insertAtomBeside,
+  createSpeech, textSignature, insertAtomBeside,
 } from '../../web/md-doc.mjs';
 import { textHash, normalizeEditingState } from '../../web/md-editing-state.mjs';
 import { parseDrafts, serializeDrafts } from '../../web/channels/ch-attach-model.mjs';
@@ -125,7 +125,7 @@ export default async function (t) {
     t.ok('仮の ID の添付の札は、書き直すたびに残る', order(after.compose(spoken, '話した続き')) === '下書き|p1|話した続き');
     const done = after.compose(resolved(spoken), '話した');
     t.ok('録音中に届いた添付は、パスの行のまま残り、文とつながらない', /^下書き\n+\[添付\] up\/a\.png\n+話した$/.test(md(done)), JSON.stringify(md(done)));
-    t.ok('字の行だけの Markdown は、添付が届いても変わらない', textMarkdown(done.blocks) === textMarkdown(spoken.blocks));
+    t.ok('字の行の控えは、添付が届いても変わらない', textSignature(done.blocks) === textSignature(spoken.blocks));
     t.ok('話す前に戻すと、届いた添付は残る', /^下書き\n+\[添付\] up\/a\.png$/.test(md(after.compose(done, null))), md(after.compose(done, null)));
     t.ok('添付が変わらなければ、話す前は録音を始めた状態そのもの', md(after.compose(spoken, null)) === md(fileLast) && order(after.compose(spoken, null)) === '下書き|p1');
     const early = select(st(''), 0, 0), first = speechOf(early), one = first.compose(early, 'あ');
@@ -141,6 +141,65 @@ export default async function (t) {
     t.ok('話した所の Markdown の範囲に、後ろの添付は入らない', JSON.stringify(first.span(whole.blocks)) === '[0,2]', JSON.stringify(first.span(whole.blocks)));
     const lines = first.compose(early, 'あ\n\nい'), mid = { blocks: lines.blocks, sel: caret(0, 1) };
     t.ok('話した所の中に添付があるときは、置き換える範囲を返さない', first.span(resolved(insertAtomBeside(mid, file('p1'))).blocks) === null);
+  }
+  // 話した文を抜けば、話す前の Markdown と行の種類に戻る（添付の上下の行は、話すことでつながって読まれない）
+  {
+    const file = '[添付] up/a.png', opts = { resolve: p => p === 'up/a.png' ? {} : null };
+    const read = text => markdownToDoc(text, opts), write = blocks => docToMarkdown(blocks, opts);
+    const rows = blocks => blocks.filter(b => !b.pad).map(b => `${b.kind}/${b.marker}/${runsText(b.runs)}`);
+    const parts = {
+      箇条書き: '- 項目', 番号: '1. 一', 引用: '> 引用', 字下げのコード: '    b',
+      囲みのコード: '```js\nx\n```', 表: '| a | b |\n|---|---|\n| 1 | 2 |', 段落: '本文',
+    };
+    // 前の行・後ろの行の組み合わせ × 添付の置き方。話し始めは、どの行の頭と末尾でも（添付の行・下書きの途中も）
+    const layouts = {
+      '添付なし': (x, y) => `${x}\n\n${y}`,
+      '添付（空行あり）': (x, y) => `${x}\n\n${file}\n\n${y}`,
+      '添付（空行なし）': (x, y) => `${x}\n${file}\n${y}`,
+      '添付と字下げの行': (x, y) => `${x}\n\n${file}\n\n    b\n\n${y}`,
+      '末尾の添付': (x, y) => `${x}\n\n${y}\n\n${file}`,
+    };
+    const failed = { rows: [], line: [], markdown: [], reread: [] };
+    let count = 0;
+    for (const [layout, draft] of Object.entries(layouts)) for (const [xn, x] of Object.entries(parts)) for (const [yn, y] of Object.entries(parts)) {
+      const blocks = read(draft(x, y)), before = write(blocks);
+      blocks.forEach((cur, b) => {
+        const text = runsText(cur.runs);
+        for (const v of new Set([0, cur.kind === 'att' ? 0 : text.length])) {
+          const at = `${layout} ${xn}→${yn} ${b}:${v}`, s = { blocks, sel: caret(b, v) };
+          const out = createSpeech(s, s.sel.s, opts).compose(s, '話した');
+          const alone = cur.kind === 'att' || Boolean(cur.pad && !text);   // 添付の行・余白の行で話すと、文は新しい行
+          const spoken = out.blocks[out.sel.s.b], after = write(out.blocks);
+          count++;
+          // 話していない行は、種類も記号も字もそのまま
+          if (rows(out.blocks.filter(r => r !== spoken)).join('\n') !== rows(blocks.filter(r => alone || r !== cur)).join('\n')) failed.rows.push(at);
+          // 話した行は、話した文を抜けば元の字（新しい行は本文の行）
+          if (runsText(spoken.runs).replace('話した', '') !== (alone ? '' : text) || (alone && (spoken.kind !== 'p' || spoken.marker))) failed.line.push(at);
+          // 字のある行の種類が変わらないなら、送る Markdown は話した文のほかに 1 字も変わらない。
+          // ほかは区切りの空行と、行の頭の字下げ・引用の記号の書き方だけが変わりうる（空の行が埋まる・行の種類が変わる・新しい行が入る）。
+          // 囲みの行（```）に話すと囲みが閉じなくなるので、比べない
+          if (!text.startsWith('```')) {
+            const same = !alone && text && spoken.kind === cur.kind && spoken.marker === cur.marker;
+            const lines = md => md.split('\n').map(l => l.replace(/^[> \t]+/, '').trim()).filter(l => l && l !== '話した').join('\n');
+            if (same ? after.replace('話した', '') !== before : lines(after.replace(alone ? '' : '話した', '')) !== lines(before)) failed.markdown.push(`${at} ${JSON.stringify(after)}`);
+          }
+          // 新しい行の文は、送った Markdown を読み直しても、前の項目・引用の続きにならない
+          if (alone && !rows(read(after)).includes('p//話した')) failed.reread.push(`${at} ${JSON.stringify(after)}`);
+        }
+      });
+    }
+    const show = list => `${list.length}: ${list.slice(0, 6).join(' | ')}`;
+    t.ok(`話していない行の種類と字は変わらない（${count} 通り）`, !failed.rows.length, show(failed.rows));
+    t.ok('話した行は、話した文を抜けば元の字になる（新しい行は本文の行）', !failed.line.length, show(failed.line));
+    t.ok('話した文を抜けば、話す前の Markdown に戻る', !failed.markdown.length, show(failed.markdown));
+    t.ok('添付の上下で話し始めた文は、前の項目・引用の続きにならない', !failed.reread.length, show(failed.reread));
+    // 添付を挟んだ行の後ろで話しても、区切りと行の種類は話す前のまま
+    for (const x of Object.values(parts)) {
+      const draft = `${x}\n\n${file}\n\n    b\n\n本文`, blocks = read(draft), last = blocks.length - 1;
+      const s = { blocks, sel: caret(last, 2) }, speech = createSpeech(s, s.sel.s, opts);
+      const first = speech.compose(s, '話'), next = speech.compose(first, '話した');
+      t.ok(`途中の文を書き直しても、ほかの行は元の字のまま: ${JSON.stringify(draft)}`, write(next.blocks) === `${draft}話した` && write(speech.compose(next, null).blocks) === draft, JSON.stringify(write(next.blocks)));
+    }
   }
   for (const [kind, marker, text] of [
     ['quote', 'secret', 'secret body'], ['h', 'body', 'body text'], ['code', 'lang', 'language'],

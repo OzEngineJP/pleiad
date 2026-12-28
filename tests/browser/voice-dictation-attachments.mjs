@@ -121,9 +121,11 @@ async function openField(where, channelId) {
     recording: async () => await rec.count() === 1,
     /** 送って、送った発言に添付の部品が出て、その名前に話した文がつながっていないのを見る */
     async send(name, label) {
+      // #chThread は入力欄も含むので、送った後に増えた発言の行だけを見る（送れずに下書きが戻っても通らないように）
+      const rows = page.locator(thread ? '#chThread .th-log .post[data-post-id]' : '#thread .m.user');
+      const sent = rows.nth(await rows.count());
       await page.locator(thread ? '#thSend' : '#send').click();
-      const sent = page.locator(thread ? '#chThread' : '#thread .m.user').filter({ hasText: '一つ目です' }).last();
-      await sent.waitFor({ timeout: 15000 });
+      await sent.filter({ hasText: '一つ目です' }).waitFor({ timeout: 15000 });
       await until(() => sent.evaluate((n, name) => [...n.querySelectorAll('.msg-att-img, .msg-att-file')].some((e) => e.outerHTML.includes(name) && !e.outerHTML.includes('目です')), name), `${label} sent attachment`);
       check(true, `${label}: 送った発言に添付が付く`);
     },

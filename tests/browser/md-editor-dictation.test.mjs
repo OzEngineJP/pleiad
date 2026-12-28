@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../lib/source-read-guard.cjs';
 // 音声入力の書き込み（web/md-editor.mjs の beginDictation）と添付。書くのは話した文だけで、添付はそのときの文書のものを残す。
 // 止め方・貼る順の組み合わせはここで見る（マイク・貼り付け・送信を通す場面は tests/browser/voice-dictation-attachments.mjs）
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -85,6 +86,16 @@ describe.each(Object.entries(endings))('止め方: %s', (name, end) => {
     expect(f.value()).toMatch(whole(esc(`下書き。${said}`), line('b')));
     expect(f.cards()).toBe(1);
   });
+});
+
+test('話していない行は、添付で区切られた後ろでも元の字のまま送る', () => {
+  const draft = '- 項目\n\n[添付] up/a.png\n\n    b\n\n本文';
+  const f = field(draft);
+  const write = f.listen();
+  write('話す', '');
+  write('話す途中', '');
+  write.end(); write('話した。', '', true);
+  expect(f.value()).toBe(`${draft}話した。`);
 });
 
 test('最初の読みより前に貼っても、添付は話した文の後ろに入る', () => {
