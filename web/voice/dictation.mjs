@@ -56,7 +56,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
     const slot = composer.voiceSlot();
     const events = new AbortController();
     const canUse = () => usable() && allowed();
-    // undoable = タッチの「元の文字に戻す」の対象 { target, value, raw, span, step, changed }
+    // undoable = タッチの「元の文字に戻す」の対象 { target, value, raw, span, step, changed, top }
     let run, note = '', previous, undoable = null;
     const hold = holdHeight(prompt, target);
     const view = mountDictation(slot, { toggle, cancel, undo, close: () => { note = ''; paint(); } }, {
@@ -89,7 +89,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       undoable = { ...undoable, value, span, changed: true };
     }
     function offer(spoken) {
-      undoable = { ...spoken, target: target(), value: prompt.value };
+      undoable = { ...spoken, target: target(), value: prompt.value, top: editor.historyTop() };
       paint();
     }
     function undo() {
@@ -98,8 +98,10 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       forget();
       clearFlash();
       if (!spoken) return;
-      // 停止で止めてから何も書いていなければ、Ctrl+Z と同じ 1 段。書き足した後は、話した所だけを元の文字にする
-      if (spoken.step && !spoken.changed) return editor.undo();
+      // 停止で止めてから何も書いていなければ、Ctrl+Z と同じ 1 段。書き足した後は、話した所だけを元の文字にする。
+      // 送っている途中の添付は字が変わらないので、戻す記録の先頭も見る（1 段戻すと、話した所でなく添付が外れる）
+      if (spoken.step && !spoken.changed && editor.historyTop() === spoken.top) return editor.undo();
+      if (!spoken.span) return;
       const [from, to] = spoken.span, at = prompt.selectionStart;
       editor.replaceRange(spoken.raw, from, to);
       const next = at >= to ? at + spoken.raw.length - (to - from) : at <= from ? at : from + spoken.raw.length;
@@ -182,6 +184,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
     function receive(msg) {
       if (!current()) return leave();
       const r = run;
+      const written = r.polished;   // 欄に書けなかった整文は残さない（止め方の記録の字数に数えない）
       switch (msg.t) {
         case 'ready':
           r.capture.start().then(() => {
@@ -216,7 +219,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
         default: return;
       }
       // 欄がほかの操作で変わっていた（貼り付けなど）ら、そこで録音を終える
-      if (!r.write(shownText(r), pendingText(r))) { reset('edit'); hold.untilFilled(); return; }
+      if (!r.write(shownText(r), pendingText(r))) { r.polished = written; reset('edit'); hold.untilFilled(); return; }
       hold.keep();
     }
     function toggle() {

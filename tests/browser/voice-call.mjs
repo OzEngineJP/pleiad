@@ -684,6 +684,40 @@ try {
       await d.context.close();
     }
 
+    // タッチ: 止めた後に足した送信中の添付は、戻すボタンを押しても残り、送り続ける（打って止めた・停止ボタン）
+    for (const how of ['type', 'stop']) {
+      const d = await openDictation({ width: 360, touch: true });
+      await d.half();
+      if (how === 'type') await d.page.keyboard.press('x');
+      else await d.stop();
+      await d.undo.waitFor({ timeout: 10000 });
+      release();
+      // ファイルの読み出しを止めて、送っている途中のままにする
+      await d.page.evaluate(() => {
+        const read = FileReader.prototype.readAsDataURL;
+        window.__reads = [];
+        FileReader.prototype.readAsDataURL = function (blob) { window.__reads.push(() => read.call(this, blob)); };
+      });
+      await d.field.evaluate((n) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(64)], 'memo.txt', { type: 'text/plain' }));
+        n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      const sending = d.field.locator('.md-att[data-state=sending]');
+      await sending.waitFor({ timeout: 5000 });
+      await d.undo.tap();
+      await d.undo.waitFor({ state: 'detached' });
+      const restored = '下書き。' + U1 + U2 + (how === 'type' ? 'x' : '');
+      await d.same(restored, `戻すボタンは話した所を元の文字にする（${how}・送信中の添付あり）`);
+      check(await sending.count() === 1, `戻すボタンを押しても送信中の添付は残る（${how}）`);
+      await d.page.waitForFunction(() => window.__reads.length, null, { timeout: 5000 });
+      await d.page.evaluate(() => { for (const go of window.__reads.splice(0)) go(); });
+      await d.field.locator('.md-att[data-state=ok]').waitFor({ timeout: 10000 });
+      const sent = await d.value();
+      check(sent.startsWith(restored) && sent.includes('memo.txt'), `添付は最後まで送られる（${how}）`, sent.slice(restored.length, restored.length + 12));
+      await d.context.close();
+    }
+
     // 日本語の変換: 整えた文が届く直前・最中・直後に変換を始めても、変換中の字が壊れず二重にならない
     {
       const d = await openDictation();

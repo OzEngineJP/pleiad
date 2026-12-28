@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createDictation } from '../../web/voice/dictation.mjs';
 import { setupSendMenu } from '../../web/send-menu.mjs';
 
-let actions, receive, entry, sent, painted, writes, remembered;
+let actions, receive, entry, sent, painted, writes, remembered, writable, top;
 vi.mock('../../web/generated/react.mjs', () => ({ mountDictation: (_, a) => {
   actions = a;
   return { paint(state) { painted = state; }, destroy() {} };
@@ -30,6 +30,8 @@ async function record({ css = {}, coarse = false, undo = () => {}, place } = {})
   sent = [];
   writes = [];
   remembered = [];
+  writable = true;
+  top = 'spoken';
   vi.stubGlobal('CSS', css);
   vi.stubGlobal('matchMedia', query => ({ matches: coarse && query === '(pointer:coarse)' }));
   vi.stubGlobal('AudioContext', class { close() {} });
@@ -40,9 +42,10 @@ async function record({ css = {}, coarse = false, undo = () => {}, place } = {})
   const submit = vi.fn(e => e.preventDefault());
   composer.addEventListener('submit', submit);
   const replaceRange = (text, from, to) => { prompt.value = prompt.value.slice(0, from) + text + prompt.value.slice(to); };
-  const editor = { whenIdle: () => false, undo, replaceRange, beginDictation: () => {
+  const editor = { whenIdle: () => false, undo, replaceRange, historyTop: () => top, beginDictation: () => {
     let spoken = 0;
     const write = (text, partial, done) => {
+      if (!writable) return false;
       prompt.value = 'Draft' + text + partial;
       spoken = text.length + partial.length;
       if (done) writes.push(prompt.value);
@@ -154,6 +157,24 @@ test('書き足した後の戻すボタンは、話した所だけを元の文�
   expect(prompt.value).toBe('Draftえー明日よろしく');
   expect(undo).not.toHaveBeenCalled();
   expect(painted.undo).toBe(false);
+});
+
+test('止めた後に送信中の添付を足したら、戻すボタンは 1 段戻さず、話した所だけを元の文字にする', async () => {
+  const undo = vi.fn();
+  const { prompt } = await record({ coarse: true, undo });
+  polishedStop();
+  top = 'attached';   // 添付は字を変えず、戻す記録にだけ 1 手増える
+  actions.undo();
+  expect(undo).not.toHaveBeenCalled();
+  expect(prompt.value).toBe('Draftえー明日');
+});
+
+test('欄に書けなかった整文は、残った字数に数えない', async () => {
+  await record();
+  halfPolished();
+  writable = false;
+  receive({ t: 'polished', text: '明日の三時。', chars: 8 });
+  expect(sent.at(-1)).toEqual({ t: 'kept', how: 'edit', chars: 8, polished: 4 });
 });
 
 test('送ると戻すボタンが消える', async () => {

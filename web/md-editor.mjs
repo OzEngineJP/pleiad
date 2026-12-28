@@ -20,7 +20,7 @@ import { findUrls } from './url-detect.mjs';
 import { parseMessageLink, knownPlace, resolvePlace, shortAddress } from './message-refs.mjs';
 import { LINK_PATH } from './icons.mjs';
 import {
-  markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
+  markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, replaceKeepingPending, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
   atomKey, atomKeys, normalizeAttachmentPath, pasteText, applyTriggers, toggleMark, marksInRange, selectionMarkdown, createHistory,
   posToOffset, offsetToPos, insertPlain, docLayout, pasteRich, removeAtomsTidy, indentList, rowTree,
@@ -1161,7 +1161,7 @@ export function createMarkdownEditor(root, o) {
   root.setSelectionRange = (a, b) => setRange(a, b);
   root.setRangeText = (text, start = offsets().start, end = offsets().end) => {
     const s = getState();
-    const next = replaceMarkdownRange(s, String(text), start, end, { resolve, plain: plain() });
+    const next = replaceKeepingPending(s, String(text), start, end, { resolve, plain: plain() });
     apply(next, 'edit', { silent: true });
   };
   root.setAttribute('placeholder', root.getAttribute('placeholder') ?? '');
@@ -1225,8 +1225,10 @@ export function createMarkdownEditor(root, o) {
     snapshotEditing() { return snapshotEditing(readDoc()); },
     /** Markdown の [start, end) を text に置き換える。戻せる 1 回の操作で、input イベントを出す */
     replaceRange(text, start, end) {
-      apply(replaceMarkdownRange(getState(), text, start, end, { resolve, plain: plain() }), 'edit');
+      apply(replaceKeepingPending(getState(), text, start, end, { resolve, plain: plain() }), 'edit');
     },
+    /** いま戻す記録の先頭にある状態。控えた値と同じなら、次の「元に戻す」はその時点の 1 手を戻す */
+    historyTop() { return history.top; },
     restoreDraft(text, editing) { setValue(text, editing); },
     /** 打ち込み中の位置が、コードブロック・インラインコードの中か（スキル候補を出さない） */
     inCode() {

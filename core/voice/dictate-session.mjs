@@ -68,6 +68,7 @@ export function createDictateSession({ send, close, hello, log = () => {}, now =
     // 設定が切・古い画面なら、支払い先も文脈も読まない
     if (msg.polish === true && ctx.settings.polishDictation !== false) {
       live = msg.live === true;
+      // 2 秒を過ぎても、聞き取りの確定を待つ間に届いた分は送る（人を余分に待たせない）
       const onPolished = (text, chars) => { if (!closed && !finished) send({ t: 'polished', text, chars }); };
       polisher = polish?.({ place: msg.place, mentions: msg.mentions, ...(live ? { onPolished } : {}) }) ?? null;
       polishing = !!polisher;

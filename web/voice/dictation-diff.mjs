@@ -5,9 +5,11 @@
  * 後ろの書き足し（範囲の終わりまで先頭が一致）か、前の書き足し（範囲の先頭から末尾が一致）を見る
  */
 export function trackSpan(before, after, [from, to]) {
-  if (after.startsWith(before.slice(0, to))) return [from, to];
   const shift = after.length - before.length;
-  return after.endsWith(before.slice(from)) ? [from + shift, to + shift] : null;
+  const head = after.startsWith(before.slice(0, to)), tail = after.endsWith(before.slice(from));
+  // 同じ文が並んで両方に当てはまると、どちらが話した所か決められない
+  if (head && tail && shift) return null;
+  return head ? [from, to] : tail ? [from + shift, to + shift] : null;
 }
 
 /**
