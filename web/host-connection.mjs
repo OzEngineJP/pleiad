@@ -388,10 +388,6 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     hostReasonIfOpen(hostId) {
       return entries.get(hostId)?.reason ?? undefined;
     },
-    /** すでに張ってある口の、クラウドを起こせなかった理由（無ければ undefined） */
-    hostWakeReasonIfOpen(hostId) {
-      return entries.get(hostId)?.wakeReason ?? undefined;
-    },
     /** すでに張ってある口の能力（未取得なら null） */
     capabilitiesOf(hostId) {
       return entries.get(hostId)?.capabilities ?? null;

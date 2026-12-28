@@ -394,8 +394,12 @@ function BotPageInner({ host, mountPoints, bind }: {
     if (rows.length < 2) { setHostInfo({}); return; }
     const entries: [string, Loose][] = await Promise.all(rows.map(async (row): Promise<[string, Loose]> => {
       const view = row.id === viewHost;
-      // まだ作っていないクラウド（cloud:）は起こせない
-      if (!view && row.state === 'cloud-stopped' && !row.id.startsWith('cloud:')) return [row.id, { state: 'off', stopped: true }];
+      // 接続を開いていないクラウドは、一覧が電源の切れた PC と同じ offline にする。まだ作っていないクラウド（cloud:）は起こせない
+      const cloud = () => host.remoteHosts?.()?.[row.id]?.cloud === true
+        || Boolean(host.plusHosts?.()?.some((h: Loose) => h.id === row.id && h.kind === 'cloud'));
+      if (!view && !row.id.startsWith('cloud:') && (row.state === 'cloud-stopped' || (row.state === 'offline' && cloud()))) {
+        return [row.id, { state: 'off', stopped: true }];
+      }
       if (!view && !row.askable) return [row.id, { state: 'off' }];
       const at = view ? null : row.id;
       try {
@@ -432,7 +436,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       await invokeAt(at, 'bots.routing', { botId: id });
     } catch {
       // 起きた後の失敗（bot が無いなど）は、読み直した中身が示す
-      if (host.hostStateOf?.(at) !== 'ready') failed = { starting: false, reason: host.hostWakeReason?.(at) ?? null };
+      if (host.hostStateOf?.(at) !== 'ready') failed = { starting: false, reason: host.hostConnections?.hostConnection(at)?.wakeReason ?? null };
     }
     if (S.waking.get(at) !== token) return;
     if (!failed) await loadHosts(S.bot);

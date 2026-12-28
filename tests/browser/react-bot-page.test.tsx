@@ -1347,7 +1347,7 @@ test('a bot opened on another host picks its memory agent from that host', async
 });
 
 // Studio が止まっているクラウドの形。裏の印の無い読み取りだけがクラウドを起こし、試験が起動の成否を決める
-async function openedWithStoppedCloud({ studioMain = false } = {}) {
+async function openedWithStoppedCloud({ studioMain = false, unopened = false } = {}) {
   const cloud = { state: 'cloud-stopped', reason: null as string | null, wakes: [] as Array<{ ready: () => void; fail: (reason: string) => void }> };
   const opened = await openedOnTwoHosts({ studioMain, setup: host => {
     const answer = host.invokeOn;
@@ -1359,8 +1359,9 @@ async function openedWithStoppedCloud({ studioMain = false } = {}) {
         ? { ...reply, hosts: [{ hostId: OWN, main: true, own: false }, { hostId: STUDIO, main: false, own: false }] } : reply;
     });
     host.remoteHosts =() => ({ [STUDIO]: { name: 'Studio', online: false, cloud: true } });
-    host.hostStateOf = (id: string) => (id === STUDIO ? cloud.state : 'ready');
-    host.hostWakeReason = () => cloud.reason;
+    // unopened: 接続をまだ開いていないクラウドは状態が無く、一覧は PC の電源が切れた時と同じ offline にする
+    host.hostStateOf = (id: string) => (id !== STUDIO ? 'ready' : unopened && cloud.state === 'cloud-stopped' ? undefined : cloud.state);
+    host.hostConnections = { hostConnection: () => ({ wakeReason: cloud.reason }) };
     host.invokeOn = vi.fn((at: string, op: string, args: Loose, extra?: unknown, options?: Loose) => {
       if (cloud.state === 'ready') return answer(at, op, args);
       if (op === 'bots.routing' && !options?.background) {
@@ -1447,6 +1448,16 @@ test('a restored cloud tab does not wake by opening; pressing it again or the st
       expect(select()).toBeNull();
     } finally { page.dispose(); body.replaceChildren(); }
   }
+});
+
+test('a stopped cloud that was never connected is not taken for an offline PC', async () => {
+  const { page, host, cloud, tab, warn } = await openedWithStoppedCloud({ studioMain: true, unopened: true });
+  try {
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(t('channels:bot.hosts.stopped', { name: 'Studio' })));
+    expect(wakingReads(host)).toBe(0);
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(cloud.wakes).toHaveLength(1));
+  } finally { page.dispose(); }
 });
 
 test('a cloud that could not start shows why and can be started again', async () => {
