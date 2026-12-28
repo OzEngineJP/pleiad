@@ -20,7 +20,7 @@ export function paintQuoteBody(node, value, media = {}) {
     paintUserBody(node, text, attachments.map(presentOf), { refs: 'names', fold: false, media });
     return;
   }
-  paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names'), media);
+  paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names', media.hostId), media);
 }
 
 /**

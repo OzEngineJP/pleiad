@@ -200,7 +200,7 @@ function PageName({ target, host }: { target: Ref; host: HTMLElement }) {
 }
 
 function RefName({ href, host }: { href: string; host: HTMLElement }) {
-  const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  const [ref] = useState(() => parseMessageLink(href, undefined, host.dataset.refHost) as Ref | null);
   if (ref?.pageId) return <PageName target={ref} host={host} />;
   return <MessageName target={ref} />;
 }
@@ -315,7 +315,7 @@ function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: ()
 }
 
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
-  const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  const [ref] = useState(() => parseMessageLink(href, undefined, host.dataset.refHost) as Ref | null);
   if (ref?.pageId) return <PageCard target={ref} host={host} href={href} />;
   return <MessageCard target={ref} href={href} host={host} />;
 }

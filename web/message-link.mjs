@@ -26,12 +26,17 @@ function messageScope(workspace, hostId) {
 }
 
 /** リンクを載せた発言のホストを補う。本文での重複判定とカードの読み取りで同じ鍵を使う。 */
-export function messageOnHost(ref, hostId) {
+export function messageOnHost(ref, hostId, own = null) {
   if (!isHostId(hostId) || ref.pageId || ref.hostId) return ref;
   const prefix = messageScope(ref.workspace, hostId);
   const scoped = key => prefix + key.slice(messageScope(ref.workspace, null).length);
-  return { ...ref, hostId, key: scoped(ref.key), place: scoped(ref.place) };
+  const target = { ...ref, hostId, key: scoped(ref.key), place: scoped(ref.place) };
+  // 別の PC の投稿に貼った、手元でコピーした古いリンクも引き続き読めるようにする。
+  return own && own !== hostId ? { ...target, fallback: messageOnHost(ref, own) } : target;
 }
+
+/** 手元も探すリンクは、最初の宛先が同じでも結果が異なる。 */
+export const lookupKey = (ref, field = 'key') => ref.fallback ? `${ref[field]}\n${ref.fallback[field]}` : ref[field];
 
 /** 自分の投稿と bot の案内にも同じ住所を使う。 */
 export function messageLinkBase(loc, workspace, hostId) {

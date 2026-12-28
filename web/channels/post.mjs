@@ -547,9 +547,11 @@ export function fillPost(root, post, ctx, keep = null) {
     if (info.kind !== 'system') body.classList.add('body');
     // 発言へのリンクは行き先の名前と引用カード（web/ui/history/MessageRefs.tsx）。添付で分かれた本文でも、数え方は投稿 1 件で 1 つ
     const refs = info.kind !== 'system' ? new Set() : false;
+    const media = postMedia(ctx);
+    const render = text => ctx.host.renderAssistantMarkdown(text, undefined, refs, media.hostId);
     setHostHtml(body, post.attachments?.length
-      ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s, undefined, refs))
-      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs), postMedia(ctx));
+      ? attachedBodyHtml(post.text ?? '', post.attachments, render)
+      : render(post.text ?? ''), media);
     const names = (post.mentions ?? []).map((m) => mentionName(ctx, m));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)), mentionPeople(ctx, post.mentions));

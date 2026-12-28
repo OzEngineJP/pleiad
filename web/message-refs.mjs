@@ -12,7 +12,7 @@
 import { t } from './i18n.mjs';
 import { isHostId, isOwnHost, noHost, ownHostIdOrNull } from './host-ref.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
-import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, messageOnHost, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, lookupKey, messageOnHost, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
 import { setRefHostSource } from './md-render.mjs';
 import { readFrameRoute } from './frame-routes.mjs';
 import { openExternalLink } from './link-open.mjs';
@@ -117,8 +117,11 @@ export async function copyMessageLink(target) {
  * 発言（か場所）へのリンクを読む。Pleiad の住所でなければ null。
  * here: 今の Pleiad（origin が同じか、どちらも同じ PC のループバック）。loose: ループバックで番号が違う（別の Pleiad かもしれない）。
  * elsewhere: Plus で、今と違うワークスペースを指している。card: 発言を指している（場所だけのリンクはカードにしない）
+ * @param {string} href
+ * @param {string} [origin]
+ * @param {string} [sourceHostId] リンクを載せた発言のホスト。省略時は今見ている会話のホスト。
  */
-export function parseMessageLink(href, origin = globalThis.location?.origin) {
+export function parseMessageLink(href, origin = globalThis.location?.origin, sourceHostId) {
   const ref = readMessageLink(href);
   if (!ref) return null;
   const how = linkOrigin(ref, origin);
@@ -135,16 +138,13 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   const here = Boolean(how || plusHere || (!ref.workspace && ref.hostId && ref.origin === new URL(PLUS_APP_URL).origin));
   const elsewhere = Boolean(here && ref.workspace && current && ref.workspace.toLowerCase() !== current.toLowerCase());
   const view = here && !elsewhere ? ports.viewHost() : null;
-  const target = messageOnHost(ref, view?.hostId);
+  const source = here && !elsewhere && isHostId(sourceHostId) && sourceHostId !== view?.hostId
+    ? { hostId: sourceHostId, sessionId: null } : view;
+  const target = messageOnHost(ref, source?.hostId, ownHostIdOrNull());
   const scope = !here ? `${ref.origin}|` : loose && !target.hostId ? `${ref.host}|` : '';
   const parsed = { ...target, key: scope + target.key, place: scope + target.place, here, loose, elsewhere, writtenHostId: ref.hostId };
-  if (ref.pageId && !ref.workspace && view?.hostId && !isOwnHost(view.hostId)) {
-    return { ...parsed, via: view, key: `${view.hostId}|${parsed.key}`, place: `${view.hostId}|${parsed.place}` };
-  }
-  // 別の PC のスレッドに貼った、手元でコピーした古いリンクも引き続き読めるようにする。
-  const own = ownHostIdOrNull();
-  if (!ref.pageId && !ref.hostId && view?.hostId && own && own !== view.hostId) {
-    return { ...parsed, fallback: messageOnHost(ref, own) };
+  if (ref.pageId && !ref.workspace && source?.hostId && !isOwnHost(source.hostId)) {
+    return { ...parsed, via: source, key: `${source.hostId}|${parsed.key}`, place: `${source.hostId}|${parsed.place}` };
   }
   return parsed;
 }
@@ -171,8 +171,7 @@ export function openMessageRef(ref, from = null) {
       return true;
     }
   }
-  const readHost = ref.card ? cache.get(lookupKey(ref, 'key'))?.value?.hostId : places.get(lookupKey(ref, 'place'))?.hostId;
-  const hostId = readHost ?? ref.hostId;
+  const hostId = resolvedHost(ref);
   const host = isHostId(hostId) ? { hostId } : {};
   if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}), ...host });
   else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}), ...host });
@@ -333,8 +332,11 @@ async function postAuthor(author, people, hostId) {
 const channelLabel = (channel) => (channel?.kind === 'dm' ? (channel?.name ?? '') : `#${channel?.name ?? ''}`);
 const postPlace = (channel, threadId) => (threadId ? t('chat.refs.thread', { channel: channelLabel(channel) }) : channelLabel(channel));
 
-// 明示したホストへの読み取りに、手元で見つかった結果が混ざらないように分ける。
-const lookupKey = (ref, field) => ref.fallback ? `${ref[field]}\n${ref.fallback[field]}` : ref[field];
+// クリックと右クリックは、手元で見つかった場合も同じ宛先を使う。
+function resolvedHost(ref) {
+  const readHost = ref.card ? cache.get(lookupKey(ref))?.value?.hostId : places.get(lookupKey(ref, 'place'))?.hostId;
+  return readHost ?? ref.hostId;
+}
 
 async function readChat(ref, hostId) {
   // 本文は字数で切らず全部（畳みは見せ方の共通の畳み）。図などの提示も同じ口で受ける（sessions.messageBody）
@@ -833,6 +835,17 @@ export { whenText } from './client-format.mjs';
 
 const plainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
+/** 右クリックで開く・コピーする住所にも、本文で見つけた宛先を残す。 */
+export function bodyLinkAddress(link) {
+  const ref = parseMessageLink(link.href, undefined, link.dataset?.refHost);
+  if (!ref?.here || ref.elsewhere || ref.pageId || ref.writtenHostId) return link.href;
+  const hostId = resolvedHost(ref);
+  if (!isHostId(hostId)) return link.href;
+  const url = new URL(link.href);
+  url.searchParams.set('host', hostId);
+  return url.href;
+}
+
 /** 本文の中のリンク（入力欄の中は除く） */
 function bodyLink(e) {
   if (!(e.target instanceof Element)) return null;
@@ -850,7 +863,7 @@ function onClick(e) {
   if (!link) return;
   const href = link.getAttribute('href');
   const abs = absoluteAppLink(href, globalThis.location) ?? href;
-  const ref = parseMessageLink(abs);
+  const ref = parseMessageLink(abs, undefined, link.dataset.refHost);
   if (ref?.pageId && ref.here) {
     e.preventDefault();
     openMessageRef(ref, link);
@@ -879,7 +892,7 @@ function onOutsideClick(e) {
   if (!abs) return;
   e.preventDefault();
   // ほかの PC の会話の中のページは見るだけ（この画面の住所で開くと、この PC の別のページになる）
-  if (parseMessageLink(abs)?.via) return;
+  if (parseMessageLink(abs, undefined, link.dataset.refHost)?.via) return;
   openExternalLink(abs);
 }
 

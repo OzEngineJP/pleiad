@@ -199,8 +199,13 @@ export default async function (t) {
   const explicit = parseMessageLink(fallbackRef.href.replace('/#', '/?host=' + HOST_B + '#'), ORIGIN);
   t.ok('見つけたホストへ移り、明示された別ホストのカードには流用しない',
     moves.at(-1)?.hostId === OWN && (await resolveMessageRef(explicit).promise).state === 'gone');
-  const mixed = renderMarkdown(fallbackRef.href + ' ' + explicit.href, { refs: true });
-  t.ok('同じ宛先の host 有り・無しはカードを重ねない', mixed.split('<msg-ref-card').length === 2);
+  for (const links of [[explicit.href, fallbackRef.href], [fallbackRef.href, explicit.href]]) {
+    const mixed = renderMarkdown(links.join(' '), { refs: true });
+    t.ok('手元を再検索するリンクだけが見つかる場合は、順序を問わず両方を残す', mixed.split('<msg-ref-card').length === 3);
+  }
+  const ownLink = explicit.href.replace(HOST_B, OWN);
+  const sameHost = renderMarkdown(ownLink + ' ' + fallbackRef.href, { refs: true, refHostId: OWN });
+  t.ok('手元の投稿で同じ手元を指す host 有り・無しはカードを重ねない', sameHost.split('<msg-ref-card').length === 2);
   for (const code of ['FORBIDDEN', 'OFFLINE', 'stopped-unavailable']) {
     const reads = [];
     configureMessageRefs({ invokeOn: async (hostId, op, args) => {
