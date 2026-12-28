@@ -92,6 +92,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     readLogTail: () => 'tail of the log',
   };
   const modules = {
+    '../core/holder/relaunch-mark.cjs': { armRelaunch: () => {}, clearRelaunch: () => false },
     './lifecycle.cjs': { claimQueuedResume: async () => null, createLifecycle: options => { calls.lifecycle = options; return calls.lifecycleState = { reconcile: async () => {} }; } },
     './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; this.enabled = false; this.state = { phase: 'idle' }; } on() {} patch(value) { Object.assign(this.state, value); } async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
     './msix.cjs': { packagedIdentity: () => false, stableLauncher: () => 'C:\\inst\\Ply.exe' },
