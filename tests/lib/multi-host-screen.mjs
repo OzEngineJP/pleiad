@@ -94,7 +94,6 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const calls = { local: [], remote: [], httpLocal: [], httpRemote: [] };
   const connections = new Map();
   const offline = new Set();
-  let lastRunning = null;
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
@@ -137,12 +136,10 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
         try {
           const frame = JSON.parse(String(data));
           if (frame.kind === 'event' && frame.event?.type === 'running') {
-            lastRunning = frame.event;
             frame.event.remoteHosts = { ...(frame.event.remoteHosts ?? {}), ...remoteHostEntries(remoteHosts) };
             data = Buffer.from(JSON.stringify(frame));
           } else if (frame.kind === 'response' && runningResponses.delete(frame.id) && frame.ok) {
             // 起動時のホスト一覧は running コマンドの返りを読む。イベントだけでなく、この返りにも同じ一覧を足す
-            lastRunning ??= { ...(frame.result ?? {}), type: 'running' };
             frame.result = { ...(frame.result ?? {}), remoteHosts: { ...(frame.result?.remoteHosts ?? {}), ...remoteHostEntries(remoteHosts) } };
             data = Buffer.from(JSON.stringify(frame));
           }
@@ -184,13 +181,6 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
     calls,
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
-    /** main が今の一覧を知らせる（手元の running の出来事） */
-    pushRemoteHosts() {
-      const event = { ...lastRunning, remoteHosts: { ...(lastRunning?.remoteHosts ?? {}), ...remoteHostEntries(remoteHosts) } };
-      for (const [socket, key] of connections) if (key === 'local') socket.send(JSON.stringify({ kind: 'event', event }));
-    },
-    /** そのホストへの画面の口を全部切る（止まったクラウド。次の open は画面の橋が断る） */
-    drop(hostId) { for (const [socket, key] of connections) if (key === hostId) socket.terminate(); },
     /** ホストを立て直した（token は同じ） */
     setPort(hostId, port) { hosts[hostId].port = port; },
     async whileDisconnected(hostId, run) {
