@@ -5,7 +5,7 @@ import { Button } from '../components/Button';
 import { Select } from '../components/Input';
 import { Tabs } from '../components/Tabs';
 
-export type BotHostTab = { id: string; name: string; main: boolean; off: boolean; dead: boolean };
+export type BotHostTab = { id: string; name: string; main: boolean; off: boolean; stopped: boolean; dead: boolean };
 
 export function BotHostTabs({ tabs, selected, panelId, pick }: { tabs: BotHostTab[]; selected: string; panelId: string; pick: (id: string) => void }) {
   const shown = useRef('');
@@ -23,7 +23,7 @@ export function BotHostTabs({ tabs, selected, panelId, pick }: { tabs: BotHostTa
         {tab.dead && <svg className="i" viewBox="0 0 24 24" role="img" aria-label={t('channels:bot.hosts.noUsable')}><path d="M12 3.5l9.5 16.5h-19z" /><path d="M12 10v4.5M12 17.2v.3" /></svg>}
         <span className="tn">{tab.name}</span>
         {tab.main && <span className="mainmark" title={t('channels:bot.hosts.main')}>{t('channels:bot.hosts.mainShort')}</span>}
-        {tab.off && <span className="visually-hidden">{t('channels:bot.hosts.offline')}</span>}
+        {tab.off && <span className="visually-hidden">{tab.stopped ? t('composer.place.status.cloudStopped') : t('channels:bot.hosts.offline')}</span>}
       </span>,
     }))} />;
 }

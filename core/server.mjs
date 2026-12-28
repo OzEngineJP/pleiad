@@ -3529,8 +3529,9 @@ async function delegationRoutingState(bot = null) {
   const prefs = await store.getPrefs();
   const conversationEfforts = Object.fromEntries(listBackends().map(b => [b.id, prefs.backends?.[b.id]?.effort ?? '']));
   // usageRead: 使用量・入れてあるか・アカウントの最初の読み取りが済んだか。済むまでは候補の「使えない」が分からない
-  // （画面は「使えない」「使える候補がありません」を出さず、場所取りの表示にする）
-  const usageRead = Object.keys(usage).length > 0;
+  // （画面は「使えない」「使える候補がありません」を出さず、場所取りの表示にする）。見回りを止めているホストの bot の並びは、
+  // 上限に当たった記録だけで外すので使用量を待たない（待たせると、来ない読み取りの場所取りが残る）
+  const usageRead = Object.keys(usage).length > 0 || Boolean(bot && !ROUTING_USAGE_AUTO);
   if (bot) {
     const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, contexts: {}, table: {} };
     // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える

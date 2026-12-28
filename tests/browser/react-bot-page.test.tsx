@@ -702,6 +702,52 @@ test('remote and local channel feeds both show the routines heading button', asy
   feed.hide();
 });
 
+// 見出しは bot のページと同じ場所。裏に回った流れへ知らせが届いても、DM の顔やルーティンを描かない
+test('a hidden DM feed does not paint its heading over the bot page', async () => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  const title = Object.assign(document.createElement('span'), { id: 'channelsPageTitle' });
+  const top = view.querySelector<HTMLElement>('.top')!;
+  top.append(title);
+  const dm = { id: 'dm', kind: 'dm', botId: 'b1', name: 'Manager', members: [] };
+  let release: (value: Loose) => void = () => {};
+  let held: Promise<Loose> | null = null;
+  const invoke = async (op: string) => {
+    if (op === 'channels.get') return held ?? dm;
+    if (op === 'bots.list') return { bots: [bot()] };
+    if (op === 'channels.read') return { posts: [], summaries: {}, threads: [], nextBefore: null };
+    if (op === 'routines.list') return { routines: [] };
+    return {};
+  };
+  const host: Loose = {
+    invoke, invokeOn: (_id: string, op: string) => invoke(op), viewHostId: () => null,
+    state: { backends: [], sessions: [] }, createThreadComposer: () => stubComposer(),
+    createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
+    navigate: vi.fn(), openRoutine: vi.fn(), showChannelMenu: vi.fn(),
+  };
+  const feed = createFeed(host);
+  const botHeading = () => [top.classList.contains('ch-top'), top.querySelectorAll('.ch-head-x').length];
+  await feed.show({ kind: 'channel', id: 'dm' });
+  await vi.waitFor(() => expect(top.querySelector('.ch-routines')).not.toBeNull());
+  feed.hide();
+  feed.onEvent({ type: 'botsChanged', bot: bot({ name: 'Renamed' }) });
+  expect(botHeading()).toEqual([false, 0]);
+  feed.onEvent({ type: 'channelsChanged', channel: { ...dm, name: 'Renamed' } });
+  expect(botHeading()).toEqual([false, 0]);
+  // 本文を読み終える前に bot のページへ移った
+  held = new Promise(resolve => { release = resolve; });
+  const loading = feed.show({ kind: 'channel', id: 'dm2' });
+  feed.hide();
+  release({ ...dm, id: 'dm2' });
+  await loading;
+  expect(botHeading()).toEqual([false, 0]);
+  held = null;
+  await feed.show({ kind: 'channel', id: 'dm2' });
+  await vi.waitFor(() => expect(top.querySelector('.ch-routines')).not.toBeNull());
+  feed.hide();
+});
+
 test('routine sheet operations for a remote routine reach that host', async () => {
   const routine = {
     id: 'r_remote', name: 'Studio daily', botId: 'b1', channelId: 'c_remote', prompt: 'summarize',
@@ -958,7 +1004,7 @@ test.each([PRIVATE_PC, CLOUD])('bot creation shows the only organization cloud o
 });
 
 // ホストごとの動かし方（PC 2 台）。手元がメインで、Studio は「メインのホストと同じ」から始まる
-async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, studioMain = false, mode = 'default' } = {}) {
+async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, studioMain = false, mode = 'default', setup = (_host: Loose) => {} } = {}) {
   const settings = { levels: [{ id: 'l1', name: 'main' }], tiers: { l1: ['fake:one'] }, efforts: {} };
   const routing = (usable: boolean) => ({ settings, defaults: { levels: [], tiers: {}, efforts: {} }, accounts: {}, endpoints: {}, conversationEfforts: {},
     candidates: [{ candidate: 'fake:one', backend: 'fake', model: 'one', usable, ...(usable ? {} : { reason: 'unavailable', detail: 'not_installed' }) }] });
@@ -979,6 +1025,7 @@ async function openedOnTwoHosts({ studioOwn = false, studioUsable = true, studio
     return onStudio();
   });
   host.forHost = () => ({ loadModes: host.loadModes, loadModels: host.loadModels, routing: host.routing, listDirs: vi.fn(async () => ({ entries: [] })) });
+  setup(host);
   const page = createBotPage(createRoot, host, { body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view });
   page.show({ kind: 'bot', id: 'b1' });
   await vi.waitFor(() => expect(body.querySelectorAll('.bp-hosts [role="tab"]')).toHaveLength(2));
@@ -1297,6 +1344,163 @@ test('a bot opened on another host picks its memory agent from that host', async
     const options = () => [...body.querySelectorAll<HTMLOptionElement>('#botLearnBackend option')].map(node => node.value);
     await vi.waitFor(() => expect(options()).toEqual(['', 'beta', 'shared']));
   } finally { h.page.dispose(); }
+});
+
+// Studio が止まっているクラウドの形。裏の印の無い読み取りだけがクラウドを起こし、試験が起動の成否を決める
+async function openedWithStoppedCloud({ studioMain = false } = {}) {
+  const cloud = { state: 'cloud-stopped', reason: null as string | null, wakes: [] as Array<{ ready: () => void; fail: (reason: string) => void }> };
+  const opened = await openedOnTwoHosts({ studioMain, setup: host => {
+    const answer = host.invokeOn;
+    // クラウドは、この bot の記録があるホスト（止まっていてもタブが出る）
+    const read = host.invoke;
+    host.invoke = vi.fn(async (op: string, args: Loose = {}) => {
+      const reply = await read(op, args);
+      return op === 'bots.get' && !studioMain
+        ? { ...reply, hosts: [{ hostId: OWN, main: true, own: false }, { hostId: STUDIO, main: false, own: false }] } : reply;
+    });
+    host.remoteHosts =() => ({ [STUDIO]: { name: 'Studio', online: false, cloud: true } });
+    host.hostStateOf = (id: string) => (id === STUDIO ? cloud.state : 'ready');
+    host.hostWakeReason = () => cloud.reason;
+    host.invokeOn = vi.fn((at: string, op: string, args: Loose, extra?: unknown, options?: Loose) => {
+      if (cloud.state === 'ready') return answer(at, op, args);
+      if (op === 'bots.routing' && !options?.background) {
+        return new Promise((resolve, reject) => cloud.wakes.push({
+          ready: () => { cloud.state = 'ready'; resolve(answer(at, op, args)); },
+          fail: reason => { cloud.reason = reason; reject(Object.assign(new Error('stopped'), { state: 'cloud-stopped' })); },
+        }));
+      }
+      return Promise.reject(Object.assign(new Error('stopped'), { code: 'stopped-unavailable' }));
+    });
+  } });
+  const warn = () => opened.run().querySelector<HTMLElement>('.bp-host-warn');
+  const select = () => opened.run().querySelector<HTMLSelectElement>('.bp-follow select')!;
+  return { ...opened, cloud, warn, select };
+}
+const starting = () => t('composer.place.startingCloud');
+
+test('pressing a stopped cloud tab wakes it once, shows that it is starting, and then lets the person change it', async () => {
+  const { page, host, cloud, sent, tab, run, warn, select, folderPaths } = await openedWithStoppedCloud();
+  try {
+    expect(wakingReads(host)).toBe(0);
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(starting()));
+    expect(warn()!.querySelector('.run')).not.toBeNull();
+    expect(run().textContent).not.toContain(t('channels:bot.hosts.offlineWarn', { name: 'Studio' }));
+    expect(select().disabled).toBe(true);
+
+    // 起動の途中で押し直しても、知らせが来ても、読み取りは足さない
+    fireEvent.click(tab('Studio'));
+    page.hostsChanged?.();
+    await settled();
+    expect(wakingReads(host)).toBe(1);
+
+    cloud.wakes[0].ready();
+    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    await vi.waitFor(() => expect(folderPaths()).toEqual(['/studio']));
+    expect(warn()).toBeNull();
+    expect(tab('Studio').getAttribute('aria-selected')).toBe('true');
+    expect(wakingReads(host)).toBe(1);
+
+    fireEvent.change(select(), { target: { value: 'own' } });
+    await vi.waitFor(() => expect(sent).toContainEqual([STUDIO, 'bots.setHost', { botId: 'b1', own: true }]));
+  } finally { page.dispose(); }
+});
+
+test('a cloud that stops again after being woken stays stopped under an open tab', async () => {
+  const { page, host, cloud, tab, warn, select } = await openedWithStoppedCloud();
+  try {
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(cloud.wakes).toHaveLength(1));
+    cloud.wakes[0].ready();
+    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    await settled();
+    vi.mocked(host.invokeOn).mockClear();
+    cloud.state = 'cloud-stopped';
+    page.hostsChanged?.();
+    page.connChanged?.();
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(t('channels:bot.hosts.stopped', { name: 'Studio' })));
+    page.hostsChanged?.();
+    page.connChanged?.();
+    await settled();
+    expect(wakingReads(host)).toBe(0);
+    expect(cloud.wakes).toHaveLength(1);
+  } finally { page.dispose(); }
+});
+
+test('a restored cloud tab does not wake by opening; pressing it again or the start button does', async () => {
+  for (const press of ['tab', 'button']) {
+    const { page, host, cloud, tab, warn, select } = await openedWithStoppedCloud({ studioMain: true });
+    try {
+      await vi.waitFor(() => expect(warn()?.textContent).toContain(t('channels:bot.hosts.stopped', { name: 'Studio' })));
+      expect(tab('Studio').getAttribute('aria-selected')).toBe('true');
+      page.hostsChanged?.();
+      page.connChanged?.();
+      await settled();
+      expect(wakingReads(host)).toBe(0);
+      const button = warn()!.querySelector('button')!;
+      expect(button.textContent).toBe(t('channels:bot.hosts.start'));
+      fireEvent.click(press === 'tab' ? tab('Studio') : button);
+      await vi.waitFor(() => expect(warn()?.textContent).toContain(starting()));
+      expect(wakingReads(host)).toBe(1);
+      cloud.wakes[0].ready();
+      await vi.waitFor(() => expect(warn()).toBeNull());
+      expect(select()).toBeNull();
+    } finally { page.dispose(); body.replaceChildren(); }
+  }
+});
+
+test('a cloud that could not start shows why and can be started again', async () => {
+  const { page, host, cloud, tab, warn, select } = await openedWithStoppedCloud();
+  try {
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(cloud.wakes).toHaveLength(1));
+    cloud.wakes[0].fail('capacity');
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(t('app.hostNotice.capacity.body')));
+    const again = warn()!.querySelector('button')!;
+    expect(again.textContent).toBe(t('app.hostNotice.capacity.action'));
+    page.hostsChanged?.();
+    await settled();
+    expect(wakingReads(host)).toBe(1);
+
+    fireEvent.click(again);
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(starting()));
+    expect(wakingReads(host)).toBe(2);
+    cloud.wakes[1].ready();
+    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    expect(warn()).toBeNull();
+  } finally { page.dispose(); }
+});
+
+test('an answer to a wake that arrives after moving to another tab or bot is not applied there', async () => {
+  const { page, host, cloud, tab, run, warn, folderPaths } = await openedWithStoppedCloud();
+  try {
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(cloud.wakes).toHaveLength(1));
+    fireEvent.click(tab('Desk'));
+    await settled();
+    expect(warn()).toBeNull();
+
+    const invoke = host.invoke;
+    host.invoke = vi.fn(async (op: string, args: Loose = {}) => {
+      const reply = await invoke(op, args);
+      return op === 'bots.get' ? { ...reply, id: args.botId } : reply;
+    });
+    page.show({ kind: 'bot', id: 'b2' });
+    await vi.waitFor(() => expect(tab('Studio')).toBeDefined());
+    fireEvent.click(tab('Studio'));
+    await vi.waitFor(() => expect(cloud.wakes).toHaveLength(2));
+
+    cloud.wakes[0].fail('capacity');
+    await settled();
+    expect(warn()?.textContent).toContain(starting());
+    expect(run().textContent).not.toContain(t('app.hostNotice.capacity.body'));
+
+    fireEvent.click(tab('Desk'));
+    cloud.wakes[1].ready();
+    await settled();
+    expect(tab('Desk').getAttribute('aria-selected')).toBe('true');
+    expect(folderPaths()).not.toContain('/studio');
+  } finally { page.dispose(); }
 });
 
 test('on opening, every candidate shows the name of its model', async () => {

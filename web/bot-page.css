@@ -94,6 +94,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bot-page .bp-tomain{font-size:var(--fs-s)}
 .bp-err.bp-host-warn{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:6px 0 4px}
 .bot-page .bp-host-warn .btn{padding-inline:0;font-size:var(--fs-s)}
+.bp-err.bp-host-starting{justify-content:flex-start;flex-wrap:nowrap;gap:8px}
 .bot-page .bp-host-skip{margin:6px 6px 0}
 .copt .bp-also{color:var(--ink-strong);font-weight:600}
 /* 見るだけ（メインのホストと同じ・止まっているホスト） */
