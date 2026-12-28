@@ -364,7 +364,8 @@ async function shortcutRepairInInstaller(t) {
   t.ok('build/installer.nsh からショートカット修復の関数を取り出せる', !!repairOne && !!repairAll);
   if (!repairOne || !repairAll) return;
 
-  const dir = tempDir();
+  // 一時フォルダーが 8.3 の短い名前（CI の RUNNER~1）で渡されても、.lnk から長い名前で返るリンク先と比べられるようにそろえる
+  const dir = fs.realpathSync.native(tempDir());
   try {
     fs.writeFileSync(path.join(dir, 'shortcut-probe.nsi'), `\ufeff${shortcutProbeNsi(`${repairOne}\n${repairAll}`)}`);
     execFileSync(makensis.path, ['-WX', '-V2', 'shortcut-probe.nsi'], { cwd: dir, env: { ...process.env, ...makensis.env }, windowsHide: true });
