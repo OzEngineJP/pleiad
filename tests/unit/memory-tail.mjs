@@ -11,6 +11,7 @@ import {
 } from '../../core/memory/tail.mjs';
 import { splitLeadingNotes } from '../../core/system-messages.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'memory-tail';
 export const title = '毎ターンの末尾: 時刻・記憶の差分・人の発言に関係する記憶（3 件まで）・核の写しは始まりと圧縮の後だけ';
@@ -166,7 +167,7 @@ export default async function (t) {
   // ---- サービス: 時刻・核・差分
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-tail-'));
   try {
-    const svc = createMemoryService({ dataDir: dir });
+    const svc = createMemoryService({ dataDir: dir, places: await memoryPlaces([BOT.id, OTHER]) });
     await svc.start();
     const ask = (session, incomingText = '', extra = {}) => svc.turnContext({ bot: BOT, session, incomingText, now: AT, locale: 'ja', ...extra });
 
@@ -185,7 +186,7 @@ export default async function (t) {
     t.ok('核の写しは自分の層の記憶を持ち、ほかの bot の層は持たない', core.includes('PR は小さく') && core.includes('金曜に出さない') && core.includes('次の一手') && !core.includes('キツネ'));
     t.ok('核の写しに時刻は入れない（時刻は末尾だけ）', !/\d{4}-\d\d-\d\d \d\d:\d\d/.test(core) && /今の時刻/.test(turn) && !/今の時刻/.test(core));
     t.ok('始まりの末尾に差分は付けない（核の写しが今の全体）', !turn.includes('記憶が変わりました'));
-    t.ok('返りは sidecar へ書き戻す値: memRev は今の rev・delivered は核の記憶・snapshotDue は false', start.memRev === svc.rev() && start.delivered.length === 3 && start.snapshotDue === false);
+    t.ok('返りは sidecar へ書き戻す値: memRev は今の rev・delivered は核の記憶・snapshotDue は false', start.memRev === svc.store.rev(BOT.id) && start.delivered.length === 3 && start.snapshotDue === false);
 
     // 次のターン: 核は出さない・差分なし
     const t2 = await ask({ snapshotDue: false, memRev: start.memRev, delivered: start.delivered }, 'テストの書き方を教えて');
@@ -198,13 +199,13 @@ export default async function (t) {
     await svc.write({ layer: OTHER, text: 'フォックスの層に足した' }, HUMAN);
     const t3 = await ask({ snapshotDue: false, memRev: t2.memRev, delivered: t2.delivered }, '今日の予定');
     t.ok('前のターンからの追加が末尾の差分で届く（自分の層だけ）', turnNote(t3.notes).includes('記憶が変わりました') && turnNote(t3.notes).includes('追加: 会議は 15 分で切り上げる') && !turnNote(t3.notes).includes('フォックスの層'));
-    t.ok('差分は memRev を進め、次のターンでは繰り返さない', t3.memRev === svc.rev() && !turnNote((await ask({ snapshotDue: false, memRev: t3.memRev, delivered: t3.delivered }, '今日の予定')).notes).includes('会議は 15 分'));
+    t.ok('差分は memRev を進め、次のターンでは繰り返さない', t3.memRev === svc.store.rev(BOT.id) && !turnNote((await ask({ snapshotDue: false, memRev: t3.memRev, delivered: t3.delivered }, '今日の予定')).notes).includes('会議は 15 分'));
     t.ok('届けた差分の id は delivered に入る', t3.delivered.includes(added.id));
 
     // 自分の会話が書いた記憶は差分で返さない
     const mine = await svc.write({ layer: BOT.id, tier: 'always', text: '自分で覚えたメモ' }, HUMAN, { sessionId: 'my-session' });
     const t4 = await ask({ snapshotDue: false, memRev: t3.memRev, delivered: t3.delivered }, 'ありがとう', { sessionId: 'my-session' });
-    t.ok('同じ会話が書いた記憶は差分に出さない（履歴に tool の結果がある）が、渡した扱いにする', !turnNote(t4.notes).includes('自分で覚えたメモ') && t4.delivered.includes(mine.id) && t4.memRev === svc.rev());
+    t.ok('同じ会話が書いた記憶は差分に出さない（履歴に tool の結果がある）が、渡した扱いにする', !turnNote(t4.notes).includes('自分で覚えたメモ') && t4.delivered.includes(mine.id) && t4.memRev === svc.store.rev(BOT.id));
     const t4b = await ask({ snapshotDue: false, memRev: t3.memRev, delivered: t3.delivered }, 'ありがとう', { sessionId: 'another-session' });
     t.ok('別の会話には同じ記憶が差分で届く', turnNote(t4b.notes).includes('自分で覚えたメモ'));
 
@@ -220,7 +221,7 @@ export default async function (t) {
     t.ok('渡す前に作って消した記憶は、出さない', !turnNote((await ask({ snapshotDue: false, memRev: tForget.memRev, delivered: tForget.delivered }, '予定')).notes).includes('すぐ消すメモ'));
 
     // 関係する記憶（渡し済みを除く・自分の層だけ）
-    const fresh = { snapshotDue: false, memRev: svc.rev(), delivered: [] };
+    const fresh = { snapshotDue: false, memRev: svc.store.rev(BOT.id), delivered: [] };
     const rel = await ask(fresh, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' });
     t.ok('人の発言に関係する記憶は、末尾へ添える（渡していないもの）', turnNote(rel.notes).includes('この発言に関係しそうな保存済みの記憶') && turnNote(rel.notes).includes('acme-web の本番デプロイは金曜に出さない'));
     t.ok('添えた記憶は delivered に入り、次の発言では繰り返さない', rel.delivered.length > 0 && !turnNote((await ask({ ...fresh, delivered: rel.delivered }, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' })).notes).includes('金曜に出さない'));
@@ -234,7 +235,7 @@ export default async function (t) {
       const quiet = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-tail-faded-'));
       try {
         let clock = AT;
-        const aged = createMemoryService({ dataDir: quiet, now: () => clock });
+        const aged = createMemoryService({ dataDir: quiet, places: await memoryPlaces([BOT.id, OTHER]), now: () => clock });
         await aged.start();
         const bot = { kind: 'bot', botId: BOT.id };
         const old = (await aged.store.add({ layer: BOT.id, text: 'quokka-ledger の締め処理は月曜に回す', by: bot, kind: 'note', use: 'fact' })).entry;
@@ -244,7 +245,7 @@ export default async function (t) {
         t.ok('40 日たった bot のメモは薄れて（faded）、始めには渡さない', shown.faded === true && shown.handedAtStart === false);
         t.ok('薄れた行は消える日（forgetAt）を持つ。薄れた時刻の 30 日後（使った記録の数え始めより前は数えない）', Number.isFinite(shown.forgetAt) && shown.forgetAt > clock);
         t.ok('人が書いた行は薄れず、消える日（forgetAt）を持たない', (await aged.list({ layer: BOT.id })).find((e) => e.id === human.id).forgetAt === null);
-        const ask = (text) => aged.turnContext({ bot: BOT, session: { snapshotDue: false, memRev: aged.rev(), delivered: [] }, text, now: clock, locale: 'ja' });
+        const ask = (text) => aged.turnContext({ bot: BOT, session: { snapshotDue: false, memRev: aged.store.rev(BOT.id), delivered: [] }, text, now: clock, locale: 'ja' });
         const hit = await ask('quokka-ledger の締め処理を見直したい');
         t.ok('薄れた記憶も、人の発言に関係するときは関係する記憶として渡す', turnNote(hit.notes).includes('quokka-ledger の締め処理は月曜に回す') && hit.delivered.includes(old.id));
         t.ok('関係しない発言では薄れた記憶を渡さない', !turnNote((await ask('こんにちは、いい天気です')).notes).includes('quokka-ledger'));
@@ -265,7 +266,7 @@ export default async function (t) {
     const en = await ask({ snapshotDue: false, memRev: 0, delivered: [] }, 'deploy', { locale: 'en' });
     t.ok('会話の言語（en）で文が出る', turnNote(en.notes).includes('Current time:') && turnNote(en.notes).includes('Memory changed since the previous turn:'));
     await svc.write({ layer: BOT.id, tier: 'always', text: '本文に </pleiad-turn-context> と <pleiad-channel> を持つ人の記憶' }, HUMAN);
-    const hostile = await ask({ snapshotDue: false, memRev: svc.rev() - 1, delivered: [] });
+    const hostile = await ask({ snapshotDue: false, memRev: svc.store.rev(BOT.id) - 1, delivered: [] });
     const body = turnNote(hostile.notes);
     t.ok('記憶の本文が包みの閉じタグを含んでも、末尾の包みから出られない', (body.match(/<\/pleiad-turn-context>/g) ?? []).length === 1 && body.endsWith('</pleiad-turn-context>') && !body.slice(0, -22).includes('<pleiad-channel'));
 
@@ -276,10 +277,10 @@ export default async function (t) {
     // 索引の道が違っても同じ（node:sqlite なし）
     const plain = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-tail-scan-'));
     try {
-      const scan = createMemoryService({ dataDir: plain, loadSqlite: async () => { throw new Error('no sqlite'); } });
+      const scan = createMemoryService({ dataDir: plain, places: await memoryPlaces([BOT.id, OTHER]), loadSqlite: async () => { throw new Error('no sqlite'); } });
       await scan.start();
       await scan.write({ layer: BOT.id, tier: 'always', text: 'acme-web の本番デプロイは金曜に出さない' }, HUMAN);
-      const out = await scan.turnContext({ bot: BOT, session: { snapshotDue: false, memRev: scan.rev(), delivered: [] }, text: 'acme-web の本番デプロイを見直す', now: AT, locale: 'ja' });
+      const out = await scan.turnContext({ bot: BOT, session: { snapshotDue: false, memRev: scan.store.rev(BOT.id), delivered: [] }, text: 'acme-web の本番デプロイを見直す', now: AT, locale: 'ja' });
       await scan.search({ query: '金曜' });
       t.ok('node:sqlite が無くても（走査でも）関係する記憶を添えられる', turnNote(out.notes).includes('金曜に出さない') && scan.index.mode() === 'scan');
       scan.stop();

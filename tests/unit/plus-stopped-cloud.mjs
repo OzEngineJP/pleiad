@@ -126,7 +126,7 @@ export default async function (t) {
       log.includes('refresh:{"sessionsOnly":true}') && Array.isArray(sessions), log.join());
     t.ok('エージェント欄の候補に Pleiad Agent が出る（止まったクラウドの仮の一覧。クラウドへは読みに行かない）',
       agents.some(a => a.id === 'pleiad-agent' && a.label === 'Pleiad Agent')
-        && requests.includes('stopped:lists:sessions') && !requests.some(p => p.startsWith('stopped:agents')),
+        && requests.filter(path => path.startsWith('stopped:lists')).length === 1 && requests.includes('stopped:lists:') && !requests.some(p => p.startsWith('stopped:agents')),
       JSON.stringify({ agents: agents.map(a => a.label), requests }));
   } finally {
     plusLink.dispose();

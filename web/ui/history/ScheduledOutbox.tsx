@@ -3,9 +3,9 @@ import { leftText, whenText } from '../../schedule-times.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 
-type Entry = { id: string; at: number; held?: unknown; args?: { prompt?: string } };
+type Entry = { hostId?: string | null; reason?: string | null; id: string; at: number; held?: unknown; args?: { prompt?: string } };
 type Action = 'now' | 'edit' | 'cancel';
-type Actions = Record<Action, (entry: Entry) => Promise<unknown>>;
+type Actions = Record<Action, (entry: Entry) => Promise<unknown>> & { sendBlocked?: boolean };
 
 const seenSchedules = new Set<string>();
 
@@ -28,7 +28,7 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
   }, [entry.id, entering]);
 
   async function run(action: Action) {
-    if (pending[action]) return;
+    if (entry.reason || pending[action]) return;
     setPending(current => ({ ...current, [action]: true }));
     try {
       await actions[action](entry);
@@ -48,11 +48,11 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
       {missed ? t('schedule.rowMissed', { when }) : when}
       {!missed && <span className="left">{`· ${leftText(entry.at, now)}`}</span>}
     </span>
-    <span className="txt" title={prompt}>{error || (missed ? `${t('schedule.rowMissedWhy')} ${prompt}` : prompt)}</span>
+    <span className="txt" title={entry.reason || prompt}>{entry.reason ? `${entry.reason} ${prompt}` : error || (missed ? `${t('schedule.rowMissedWhy')} ${prompt}` : prompt)}</span>
     <span className="acts">
-      <Button className="btn btn-blue" disabled={pending.now} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
-      {!missed && <Button className="btn" disabled={pending.edit} onClick={() => void run('edit')}>{t('schedule.rowEdit')}</Button>}
-      <Button className="btn" disabled={pending.cancel} onClick={() => void run('cancel')}>{t('schedule.rowCancel')}</Button>
+      <Button className="btn btn-blue" disabled={Boolean(entry.reason) || actions.sendBlocked || pending.now} onClick={() => void run('now')}>{t('schedule.sendNow')}</Button>
+      {!missed && <Button className="btn" disabled={Boolean(entry.reason) || pending.edit} onClick={() => void run('edit')}>{t('schedule.rowEdit')}</Button>}
+      <Button className="btn" disabled={Boolean(entry.reason) || pending.cancel} onClick={() => void run('cancel')}>{t('schedule.rowCancel')}</Button>
     </span>
     <Button className="btn more" aria-label={t('schedule.rowMore')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
@@ -64,5 +64,5 @@ function ScheduledMessage({ entry, actions, now }: { entry: Entry; actions: Acti
 
 export function ScheduledOutbox({ entries, actions, now }: { entries: Entry[]; actions: Actions | null; now: number }) {
   if (!actions) return null;
-  return entries.map(entry => <ScheduledMessage key={entry.id} entry={entry} actions={actions} now={now} />);
+  return entries.map(entry => <ScheduledMessage key={JSON.stringify([entry.hostId, entry.id])} entry={entry} actions={actions} now={now} />);
 }

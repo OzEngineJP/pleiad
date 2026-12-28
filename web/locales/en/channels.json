@@ -104,6 +104,7 @@
     "requestedByYou": "Requested by you",
     "requestedByMember": "Requested by a member",
     "routine": "Routine",
+    "carried": "Handoff",
     "branch": "Branch",
     "system": "Pleiad",
     "edited": "(edited)",
@@ -161,6 +162,12 @@
       "skipped": "Skipped",
       "missed": "Missed while Pleiad was not running"
     },
+    "skipReason": {
+      "previousRunning": "The previous run has not finished yet",
+      "botMissing": "The bot was not found",
+      "channelArchived": "The channel is archived",
+      "channelMissing": "The channel was not found"
+    },
     "loginExpired": {
       "reason": "The sign-in for {{name}} has expired",
       "stopped": "Stopped because the sign-in expired",
@@ -180,7 +187,21 @@
       "dm": "Message {{name}} · / for skills",
       "send": "Post ({{sendKeys}})",
       "sendKeys": "{{sendKeys}} to send",
-      "failed": "Couldn't post: {{error}}"
+      "failed": "Couldn't post: {{error}}",
+      "channelUnavailable": "{{host}} cannot read this channel yet. Wait a moment and try again, or choose another host.",
+      "channelUnavailableUnnamed": "The selected host cannot read this channel yet. Wait a moment and try again, or choose another host.",
+      "channelMissing": "This channel can't be found. It may have been deleted.",
+      "noSharedHost": "No hosts are shared with the team",
+      "sharePC": "Share this PC to post.",
+      "needSharedHost": "You need a host shared with the team to post.",
+      "openSharing": "Open sharing settings",
+      "noFolder": "No work folder is registered",
+      "addFolder": "Add a work folder for this team to post.",
+      "otherHost": "Choose another shared host.",
+      "chooseHost": "Choose a host",
+      "switchHost": "Choose another host to send.",
+      "reattach": "The destination changed. Remove “{{name}}” and attach it again.",
+      "noStartHost": "No hosts can start a thread here"
     },
     "attach": {
       "folder": "Folders can't be attached. Pick the files inside"
@@ -253,6 +274,7 @@
     "compactNoSession": "The selected bot has not talked in this thread yet, so there is nothing to compact",
     "noSource": "No bot conversation has received this post yet",
     "resend": { "running": "A reply in progress stops if you resend. If you branch and send, it continues in this thread.", "failed": "Could not resend: {{error}}" },
+    "carriedBy": "{{name}} carried this thread over from another host.",
     "branch": { "original": "Original", "nth": "Branch {{n}}", "from": "Branched from a post in “{{title}}”", "failed": "Could not branch: {{error}}" },
     "sourceFailed": "Could not read the original text: {{error}}",
     "heardMark": "overheard",
@@ -293,6 +315,27 @@
     },
     "run": {
       "title": "How it runs"
+    },
+    "hosts": {
+      "label": "Host",
+      "main": "Main host",
+      "mainShort": "Main",
+      "offline": "Offline",
+      "noUsable": "No usable candidates",
+      "nameJoin": ", ",
+      "follow": "How it runs on {{name}}",
+      "same": "Same as the main host",
+      "own": "Only for this host",
+      "makeMain": "Make this the main host",
+      "offlineWarn": "{{name}} is offline",
+      "stopped": "{{name}} is stopped. Start it to change settings here.",
+      "start": "Start it",
+      "dead": "No usable candidates. It won’t run on {{name}}.",
+      "chooseOwn": "Choose for this host only",
+      "choose": "Choose candidates",
+      "skip": "Unusable candidates are skipped and the next one is tried",
+      "also": "Also applies to {{names}}",
+      "followed": "{{names}} now runs the same way as {{main}}"
     },
     "modeOnly": "{{backend}} only has the approval mode “{{mode}}”",
     "folders": {
@@ -365,6 +408,8 @@
     "expiresLabel": "Due date",
     "forgetAt": "forgotten on {{date}}",
     "until": "until {{date}}",
+    "learnedOn": "Learned on {{name}}",
+    "otherHost": "an unknown host",
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",

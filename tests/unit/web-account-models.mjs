@@ -260,6 +260,23 @@ export default async function (t) {
       t.ok('読むだけの筋でない行（メインパネル）は発言者の名前を替えず、一覧も引かない',
         (mainRow.node.querySelector('.who > span:not(.row-be)')?.textContent ?? '') === '' && asked.length === 0, JSON.stringify(asked));
 
+      // 進行中のターンの名札は、次のターンの予約（composerSelection）ではなく今の会話の backend のまま
+      const liveDeps = {
+        ...deps,
+        state: { ...deps.state },
+        selectedBackend: () => 'codex',
+        aiMsg: (opts = {}) => {
+          const node = el('div', 'm ai');
+          node.dataset.backend = opts.backend ?? deps.activeBackendId();
+          node.innerHTML = '<div class="who"><span></span></div>';
+          return node;
+        },
+      };
+      const live = createMainHistory(liveDeps).mainView;
+      const liveRow = live.liveTurn.ensureTurnEl();
+      t.ok('ターンの途中で次を予約しても、返事の名札は今のエージェント', liveRow.dataset.backend === 'claude', liveRow.dataset.backend);
+      live.dispose();
+
       const child = createClientWorkDetail(deps).createModalChildView({
         childId: 'c', backend: 'claude', account: 'verified',
       }, el('div'));

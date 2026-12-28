@@ -9,7 +9,7 @@ import { mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { workspaceHosts, channelHosts, pickerHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { workspaceHosts, channelHosts, pickerHosts, threadHosts, defaultMainHost, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
@@ -118,6 +118,31 @@ export default async function (t) {
     t.ok('workspaceHostsFromPlus は mine: false だけを残す', org.hosts[0].mine === false && !('mine' in org.hosts[1]), org);
     t.ok('他人のクラウドが先頭でも、自分のクラウドを既定にする',
       defaultMainHost(pickerHosts({ local: { id: 'x' }, workspace: org }), { localId: 'x', workspace: org }) === 'own');
+  }
+  // ---- スレッドを始めるホスト
+  {
+    const row = (id, kind, shared, more = {}) => ({ id, name: id, kind, status: kind === 'cloud' ? 'ready' : 'online', workspaces: [{ tenantId: 'org-1', shared }], ...more });
+    const listed = [row('cloud-mine', 'cloud', false), row('cloud-team', 'cloud', true, { mine: false, ownerName: '田中' }), row('pc-team', 'pc', true)];
+    const at = (workspace, own = 'pc-own') => ({ workspace: () => workspace, ownHostId: () => own, localHost: () => ({ name: 'Own' }), remoteHosts: () => ({ direct: { name: 'Direct' } }) });
+    const desk = (more, hosts = listed) => at({ id: 'org-1', name: 'Acme', localShared: true, hosts, ...more });
+    const ids = r => r.hosts.map(h => h.id).join();
+    const room = { people: [{ uid: 'me' }, { uid: 'mate' }] };
+    const open = threadHosts(desk({ localAccepts: true }), room);
+    t.ok('チームのスレッドは共有ホストだけで始める。共有していない自分のクラウドと直接つないだ PC は出さない', ids(open) === 'pc-own,cloud-team,pc-team', open);
+    t.ok('残るホストの名前と持ち主が分かる', open.hosts[1].name === 'cloud-team' && open.hosts[1].ownerName === '田中', open.hosts);
+    const closed = threadHosts(desk({ localAccepts: false }), room);
+    t.ok('持ち主が同意していないこの PC では始めない', ids(closed) === 'cloud-team,pc-team', closed);
+    t.ok('最初に選ぶのは渡したホスト。始められないホストなら共有ホストから選ぶ',
+      threadHosts(desk({}), room, 'pc-team').id === 'pc-team' && threadHosts(desk({}), room, 'cloud-mine').id === 'cloud-team', threadHosts(desk({}), room, 'cloud-mine'));
+    const none = threadHosts(desk({}, [listed[0]]), room);
+    t.ok('共有ホストが無ければ何も選ばない', none.hosts.length === 0 && none.id === null, none);
+    const browser = own => threadHosts(at(workspaceHostsFromPlus({ workspaceId: 'org-1', hosts: listed, localId: own }), own), room);
+    t.ok('ブラウザー版も同じ。土台が共有していない自分のクラウドでも出さない', ids(browser('cloud-mine')) === 'cloud-team,pc-team' && ids(browser('pc-team')) === 'pc-team,cloud-team', browser('cloud-mine'));
+    const personal = threadHosts(at(null), room, 'direct');
+    t.ok('個人では今までどおり全部から選べる', ids(personal) === 'pc-own,direct' && personal.id === 'direct' && threadHosts(at(null), room).id === 'pc-own', personal);
+    const owned = (id, kind, ownerUid, ownerRole) => row(id, kind, true, { workspaces: [{ tenantId: 'org-1', shared: true, ownerUid, ownerRole }] });
+    const roles = threadHosts(desk({}, [owned('cloud-other', 'cloud', 'other', 'member'), owned('cloud-admin', 'cloud', 'other', 'owner'), owned('pc-admin', 'pc', 'other', 'admin'), owned('pc-mate', 'pc', 'mate', 'member'), owned('pc-other', 'pc', 'other', 'member')]), room);
+    t.ok('普通のメンバーの PC・クラウドは、持ち主が入っているチャンネルでだけ選べる。所有者・管理者の物はいつでも選べる', ids(roles) === 'cloud-admin,pc-admin,pc-mate', roles);
   }
   // ---- defaultMainHost
   {
@@ -285,7 +310,7 @@ export default async function (t) {
       }
       {
         // 個人では、読めない（ホスト自身の画面だけ等の恒久の断り）も正しい空の答えも、読み直さない
-        for (const [label, answer] of [['読めない', new Error('This can only be done on the host\'s own screen')], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
+        for (const [label, answer] of [['恒久の断り', Object.assign(new Error('host only'), { code: 'host_only' })], ['空の正しい答え', { workspaceId: null, hosts: [] }]]) {
           let calls = 0;
           const personal = createWorkspaceHostGate({ enabled: () => true, includePersonal: true,
             request: async () => { calls++; if (answer instanceof Error) throw answer; return answer; }, onChange: () => {}, target: null, retryMs: [1, 1, 1] });
@@ -295,7 +320,7 @@ export default async function (t) {
         }
       }
       {
-        // 起動の直後（サインイン前の空・Plus に届かない失敗）の後に Plus に届くようになったら、
+        // 起動の直後（サインイン前の空・Plus に届かない失敗）の後にログインが決まる・Plus に届くようになったら、
         // サーバーが出す workspaceHostsChanged（core/plus/reach-watch.mjs）で個人の一覧に停止中のクラウドが出る
         const stoppedCloud = { id: 'personal-cloud', name: 'Cloud', kind: 'cloud', status: 'stopped' };
         const target = new EventTarget();
@@ -312,9 +337,9 @@ export default async function (t) {
         await personal.load();
         t.ok('起動の直後（サインイン前）は個人の一覧に Plus のホストが無い', personal.personalHosts?.length === 0);
         phase = 'unreachable';
-        announce({ signedIn: true, uid: 'u1' }); // サインインしたが、まだアカウントを読めていない = 届いた印ではない
+        announce({ signedIn: true, uid: 'u1' }); // サインインしたが、まだ Plus に届かない
         await personal.settled();
-        t.ok('アカウントを読めるまでは読み直させない（Plus のホストは出ないまま）', !personal.personalHosts?.length);
+        t.ok('サインインしただけで Plus に届かないうちは、Plus のホストは出ない', !personal.personalHosts?.length);
         phase = 'reachable';
         announce({ account: { uid: 'u1', status: 'plus' } });
         await personal.settled();
@@ -336,7 +361,7 @@ export default async function (t) {
         announce({ signedIn: false, account: null, uid: null });
         announce({ signedIn: true, uid: 'u2', account: { uid: 'u2', status: 'plus' } });
         await counting.settled();
-        t.ok('サインインし直したら（別のアカウントでも）1 回だけ読み直す', calls === before + 2, String(calls - before));
+        t.ok('ログアウトと、サインインし直し（別のアカウントでも）で 1 回ずつ読み直す', calls === before + 3, String(calls - before));
       }
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });
@@ -402,6 +427,29 @@ export default async function (t) {
         target.dispatchEvent(new Event('pleiad:workspace-switched'));
         await gate.settled();
         t.ok('通知の移動先を判定する前に、新しい接続で組織の共有先を取り直す', gate.value?.localShared === true);
+      }
+      {
+        const document = Object.assign(new EventTarget(), { hidden: true });
+        let tick, delay, calls = 0, paints = 0, hosts = [];
+        const target = { document, setTimeout(fn, ms) { tick = fn; delay = ms; } };
+        const browser = createWorkspaceHostGate({
+          target, enabled: () => true, onChange() { paints++; },
+          read: () => ({ workspaceId: 'org-1', hosts }),
+          async refreshHosts() {
+            calls++;
+            hosts = [{ id: 'shared' }];
+            await browser.load(); // Plus の subscribeHosts
+          },
+        });
+        await browser.load();
+        await tick();
+        t.ok('ブラウザー版は非表示のまま 60 秒過ぎても問い合わせない', delay === 60000 && !calls);
+        document.hidden = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await browser.settled();
+        t.ok('表示に戻ると Plus の一覧を一度取り直す', calls === 1 && browser.value?.hosts[0]?.id === 'shared');
+        await tick();
+        t.ok('同じ一覧なら描き直さない', calls === 2 && paints === 2);
       }
       desktop = false;
       t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);

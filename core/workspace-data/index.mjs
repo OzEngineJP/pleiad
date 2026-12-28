@@ -1,5 +1,15 @@
-import { openWorkspaceData as openStore } from './store.mjs';
+import { openData } from '../data-schema.mjs';
+import { workspaceAttachmentsDir } from '../paths.cjs';
+import { workspaceData } from './store.mjs';
 import { workspaceTransfer } from './transfer.mjs';
+
+/** The store on this PC's database. close() gives the database back. */
+function openStore(dataDir, options) {
+  const handle = openData(dataDir);
+  try {
+    return { ...workspaceData(handle.db, { ...options, attachmentsDir: workspaceAttachmentsDir(dataDir) }), close: handle.release };
+  } catch (error) { handle.release(); throw error; }
+}
 
 export function openWorkspaceData(dataDir, options) {
   const store = openStore(dataDir, options);

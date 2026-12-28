@@ -332,5 +332,89 @@ const unblockIndex = async () => { await fs.rm(convDir, { force: true }); await 
   assert.equal((await store.get(id)).rewind, undefined);
 }
 
+// 巻き戻しと重なった読みが、捨てた発言を記録へ戻さない
+{
+  const { createConversation } = await import("../../core/conversations.mjs");
+  const start = async (native) => {
+    const backend = wrapBackend(native);
+    const id = await createConversation(native, { title: "T" });
+    for (const prompt of ["一つ目", "二つ目", "三つ目"]) await backend.runTurn({ sessionId: id, prompt, emit });
+    const users = (await backend.getMessages(id)).filter(m => m.role === "user").map(m => m.uuid);
+    return { backend, id, users };
+  };
+  const said = async (backend, id) => {
+    const shown = (await backend.getMessages(id)).filter(m => m.role === "user").map(m => m.text).join();
+    return { shown, saved: (await conversation(id)).messages.filter(m => m.role === "user").map(m => m.text).join() };
+  };
+  const only = text => ({ shown: text, saved: text });
+  /** 次の 1 回の読みを、ネイティブの行を受け取った所で止める */
+  const holdRead = (native) => {
+    const read = native.getMessages, taken = Promise.withResolvers(), go = Promise.withResolvers();
+    native.getMessages = async id => {
+      native.getMessages = read;
+      const rows = await read(id);
+      taken.resolve();
+      await go.promise;
+      return rows;
+    };
+    return { taken: taken.promise, release: go.resolve };
+  };
+
+  const overlaps = {
+    "記録を切ってから印を置くまでの間に読む": async () => {
+      const native = claudeLike();
+      const { backend, id, users } = await start(native);
+      let done = false;
+      const rewinding = backend.rewind(id, { beforeMessageId: users[1] }).finally(() => { done = true; });
+      while (!done && (await conversation(id)).messages.length > 2) await new Promise(resolve => setImmediate(resolve));
+      assert.equal((await store.get(id)).rewind, undefined, "記録は切れていて、保留の印はまだ無い");
+      const reading = backend.getMessages(id);
+      await rewinding;
+      assert.equal((await reading).length, 2);
+      return { backend, id };
+    },
+    "巻き戻しの前に読み始める": async () => {
+      const native = claudeLike();
+      const { backend, id, users } = await start(native);
+      const held = holdRead(native);
+      const reading = backend.getMessages(id);
+      await held.taken;
+      await backend.rewind(id, { beforeMessageId: users[1] });
+      held.release();
+      assert.equal((await reading).length, 2);
+      return { backend, id };
+    },
+    "前の巻き戻しの印を読んだ後に、もっと前へ巻き戻す": async () => {
+      const native = claudeLike();
+      const { backend, id, users } = await start(native);
+      await backend.rewind(id, { beforeMessageId: users[2] });
+      const held = holdRead(native);
+      const reading = backend.getMessages(id);
+      await held.taken;
+      await backend.rewind(id, { beforeMessageId: users[1] });
+      held.release();
+      assert.equal((await reading).length, 2);
+      return { backend, id };
+    },
+    ...Object.fromEntries(["revert", "fork"].map(how => [`スレッドを今すぐ切る形（${how}）の前に読み始める`, async () => {
+      const native = codexLike({ how });
+      const { backend, id, users } = await start(native);
+      const held = holdRead(native);
+      const reading = backend.getMessages(id);
+      await held.taken;
+      await backend.rewind(id, { beforeMessageId: users[1] });
+      held.release();
+      assert.equal((await reading).length, 2);
+      return { backend, id };
+    }])),
+  };
+  for (const [label, overlap] of Object.entries(overlaps)) {
+    const { backend, id } = await overlap().catch(error => { throw new Error(label, { cause: error }); });
+    assert.deepEqual(await said(backend, id), only("一つ目"), label);
+    await backend.runTurn({ sessionId: id, prompt: "やり直し", emit });
+    assert.deepEqual(await said(backend, id), only("一つ目,やり直し"), `${label}（次のターンの後）`);
+  }
+}
+
 await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
 console.log("rewind contracts passed");

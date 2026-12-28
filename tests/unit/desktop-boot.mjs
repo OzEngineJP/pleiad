@@ -59,8 +59,8 @@ class FakeLink extends EventEmitter {
   }
 }
 
-async function start({ env = {}, packaged = false, primaryInstance = true, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null, dialogResponse = null, beforeReady = null } = {}) {
-  const calls = { dialogs: [], messages: [], quits: 0, forks: 0, connects: 0, loads: [], left: null, killed: false, chosen: null, reattaches: 0, logs: [], order: [], bootSteps: [], switches: [], updates: null, restarts: 0, restarterOptions: null, crashStarts: [], relaunches: [] };
+async function start({ env = {}, packaged = false, primaryInstance = true, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null, dialogResponse = null, beforeReady = null, platform = 'linux' } = {}) {
+  const calls = { dialogs: [], messages: [], quits: 0, forks: 0, connects: 0, loads: [], left: null, killed: false, chosen: null, reattaches: 0, logs: [], order: [], bootSteps: [], switches: [], updates: null, restarts: 0, restarterOptions: null, crashStarts: [], relaunches: [], relaunchMarks: [], relaunchClears: [] };
   const link = new FakeLink(calls);
   link.connectError = connectError;
   const utility = new EventEmitter();
@@ -73,7 +73,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
   utility.kill = () => { calls.killed = true; };
   const app = new EventEmitter();
   Object.assign(app, {
-    isPackaged: packaged, exit: () => {}, quit: () => { calls.quits++; }, setName: name => { calls.appName = name; }, getName: () => calls.appName || 'agent-host', relaunch: opts => { calls.relaunches.push(opts); }, whenReady: () => Promise.resolve(),
+    setAppUserModelId: () => {}, isPackaged: packaged, exit: () => {}, quit: () => { calls.quits++; }, setName: name => { calls.appName = name; }, getName: () => calls.appName || 'agent-host', relaunch: opts => { calls.relaunches.push(opts); }, whenReady: () => Promise.resolve(),
     requestSingleInstanceLock: () => {
       calls.lockName = app.getName();
       return primaryInstance;
@@ -92,6 +92,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     }
     isDestroyed() { return false; }
     removeMenu() {}
+    setAppDetails() {}
     loadURL(url) { calls.loads.push(url); return onLoadURL ? onLoadURL(url, calls) : Promise.resolve(); }
     show() { calls.shown = (calls.shown ?? 0) + 1; }
   }
@@ -107,6 +108,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
   };
   // electron-updater の quitAndInstall: インストーラーを起こした後に before-quit-for-update を出して終わる（node_modules/electron-updater の BaseUpdater）
   const autoUpdater = new EventEmitter();
+  autoUpdater.installerPath = 'C:\\cache\\pending\\Pleiad-1.2.4-win-x64.exe';
   autoUpdater.quitAndInstall = () => { calls.order.push('quitAndInstall'); if (hangInstall) return; if (quitFails) throw new Error('installer did not start'); electron.autoUpdater.emit('before-quit-for-update'); };
   const serverBoot = {
     chooseServer: async options => { calls.chosen = options; calls.bootSteps.push('chooseServer'); return choice === 'link' ? { link, logFile: 'C:\\rt\\logs\\server.log', connect: () => link.connect() } : null; },
@@ -116,6 +118,8 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     readLogTail: () => 'tail of the log',
   };
   const modules = {
+    './identity-move.cjs': { applyWindowsIdentity: ({ app }) => ({ action: 'fresh', userData: app.getPath('userData') }) },
+    '../core/holder/relaunch-mark.cjs': { armRelaunch: mark => { calls.order.push('armRelaunch'); calls.relaunchMarks.push(mark); }, clearRelaunch: dataDir => { calls.relaunchClears.push(dataDir); return true; } },
     './lifecycle.cjs': { createLifecycle: options => { calls.lifecycle = options; return calls.lifecycleState = { reconcile: async () => {} }; } },
     './updates.cjs': { Updates: class { constructor(options) { calls.updates = options; calls.updatesInstance = this; this.enabled = false; this.state = { phase: 'idle' }; } on() {} patch(value) { Object.assign(this.state, value); } async init() {} snapshot() { return {}; } }, isStoreBuild: () => false, updaterEnabled: () => false },
     './msix.cjs': { packagedIdentity: () => false, stableLauncher: () => 'C:\\inst\\Ply.exe' },
@@ -188,7 +192,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     if (id in modules) return modules[id];
     throw new Error(`unexpected require ${id}`);
   };
-  vm.runInNewContext(source, { require, __dirname: desktop, process: { platform: 'linux', argv: [], env, resourcesPath, execPath: 'C:\\inst\\Ply.exe' },
+  vm.runInNewContext(source, { require, __dirname: desktop, process: { platform, argv: [], env, resourcesPath, execPath: 'C:\\inst\\Ply.exe' },
     console: { error: () => {}, warn: (...args) => calls.logs.push(args.join(' ')) }, setTimeout, clearTimeout, setInterval, queueMicrotask, URL });
   beforeReady?.(app);
   for (let i = 0; i < 4; i++) await tick();
@@ -693,6 +697,36 @@ export default async function (t) {
   {
     const { calls } = await start({ env: {} });
     t.ok('off: 切り替えは始めない', calls.switches.length === 0);
+  }
+  // Windows の更新の後に起動し直らないときの印（core/holder/relaunch.mjs。Issue #1469）
+  {
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true, platform: 'win32' });
+    const cleared = calls.relaunchClears.join();
+    link.exitOnShutdown = true;
+    calls.updatesInstance.state.target = '1.2.4';
+    await calls.updates.install();
+    const mark = calls.relaunchMarks[0];
+    t.ok('起こし直し: 起きた本体は前の印を消す', cleared === 'D:\\data', cleared);
+    t.ok('起こし直し: 更新の適用で閉じるときに印を置く（今の exe・適用する版・インストーラー・データ置き場）',
+      calls.order.join() === 'shutdown,quitAndInstall,armRelaunch' && mark?.exe === 'C:\\inst\\Ply.exe' && mark.version === '1.2.4' && mark.installer.endsWith('Pleiad-1.2.4-win-x64.exe') && mark.dataDir === 'D:\\data', calls.order.join());
+  }
+  {
+    const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true, quitFails: true, platform: 'win32' });
+    link.exitOnShutdown = true;
+    await calls.updates.install().catch(() => {});
+    t.ok('起こし直し: インストーラーを起こせなかったら印を置かない', calls.relaunchMarks.length === 0);
+  }
+  {
+    const off = await start({ env: {}, platform: 'win32' });
+    await off.calls.updates.install();
+    const mac = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true, platform: 'darwin' });
+    mac.link.exitOnShutdown = true;
+    await mac.calls.updates.install();
+    t.ok('起こし直し: 保持役が残らない経路（utilityProcess）と Windows 以外では印を置かない', off.calls.relaunchMarks.length === 0 && mac.calls.relaunchMarks.length === 0);
+  }
+  {
+    const second = await start({ primaryInstance: false, platform: 'win32' });
+    t.ok('起こし直し: 単一起動の鎖を取れない 2 つ目は印を消さない', second.calls.relaunchClears.length === 0);
   }
   {
     const { calls, link } = await start({ env: { PLEIAD_HANDOVER: 'on' }, packaged: true, reattach: true });

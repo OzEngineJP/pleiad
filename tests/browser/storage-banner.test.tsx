@@ -9,8 +9,8 @@ import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-cli
 import { bannerFor, readDismissed, rememberDismissed, settleDismissed, type StorageUsage } from '../../web/ui/storage/banner-model';
 import { createStorageOpener } from '../../web/ui/storage/open-storage';
 import { formatStorageSize } from '../../web/ui/storage/size';
-import { setPersonalAccess } from '../../web/plus-personal-access.mjs';
-import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../web/ui/storage/StorageBanner';
+import { personalAccess, setPersonalAccess } from '../../web/plus-personal-access.mjs';
+import { StorageBanner, StorageFullAttachment } from '../../web/ui/storage/StorageBanner';
 import { createStorageUsageStore } from '../../web/ui/storage/usage-store';
 
 // 辞書はブラウザーの組み立てが読む。ここでは、キーと渡した値が文の代わり
@@ -30,22 +30,14 @@ test('only the personal owner sees the deadline, with no export restriction duri
   const account = { personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-11' } };
   try {
     setPersonalAccess({ account, tenant });
-    const view = render(<PersonalBanner />);
-    expect(screen.getByRole('status').textContent).toContain('plusEntrance.grace|date=Jan 11');
-    expect(screen.getByRole('button', { name: 'plusEntrance.export' })).toBeTruthy();
+    expect(personalAccess()?.readOnly).toBe(true);
+    expect(personalAccess()?.download).toBe('/session/tenants/personal/workspace.zip');
+    account.personalAccess.mode = 'active';
     account.personalAccess.reason = 'payment_failed';
     setPersonalAccess({ account, tenant });
-    view.rerender(<PersonalBanner />);
-    expect(screen.getByRole('status').hasAttribute('data-hot')).toBe(true);
-    expect(screen.getByRole('button', { name: 'plusEntrance.updatePayment' })).toBeTruthy();
-    account.personalAccess.mode = 'active';
-    setPersonalAccess({ account, tenant });
-    view.rerender(<PersonalBanner />);
-    expect(screen.getByRole('status').textContent).toContain('plusEntrance.paymentWarning');
-    expect(screen.queryByRole('button', { name: 'plusEntrance.export' })).toBeNull();
+    expect(personalAccess()?.readOnly).toBe(false);
     setPersonalAccess({ account, tenant: { ...tenant, kind: 'organization', own: false } });
-    view.rerender(<PersonalBanner />);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(personalAccess()).toBeUndefined();
   } finally {
     setPersonalAccess({ account: {}, tenant });
   }

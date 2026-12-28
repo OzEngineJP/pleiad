@@ -130,6 +130,22 @@ export default async function (t) {
       conn.close();
     }
     {
+      const opens = [];
+      const conn = createDesktopHostConnection(HOST_CLOUD, {
+        bridge: { async open(id, { wake }) {
+          opens.push(wake);
+          if (wake) throw new Error('ipc failed');
+          return { ok: false, code: 'cloud-stopped' };
+        } },
+        createTransport, message: k => k, protocolVersion: 4,
+      });
+      await settle();
+      await conn.wake('notice');
+      await conn.retry();
+      t.ok('起こして開くのが例外で失敗しても、次のつなぎ直しは起こさない', opens.join() === 'false,true,false', opens.join());
+      conn.close();
+    }
+    {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
       const statusListeners = new Set();
       const httpCalls = [];
@@ -517,6 +533,9 @@ export default async function (t) {
       const settingsBefore = await router.requestHost('listSessions', {}).then(() => null, e => e);
       t.ok('hello 前（自分の ID が分からない）は、自分の一覧にある会話も宛先無しの操作も NO_HOST で失敗し、送らない',
         beforeHello?.code === NO_HOST && settingsBefore?.code === NO_HOST && calls.length === 0 && router.currentHostId === null);
+      own = 'cloud:new';
+      t.ok('クラウドを起動していないブラウザー版の仮の ID は、今のホストとして返さない（脇が鍵にすると NO_HOST で描画が落ちる）',
+        router.currentHostId === null);
       own = OWN;
       await router.requestHost('sendMessage', { sessionId: 's-own', prompt: 'y' });
       t.ok('hello の後は、自分の一覧にある会話は自分のホストの実 ID に解決して手元の口へ送る',

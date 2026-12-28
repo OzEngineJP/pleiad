@@ -123,7 +123,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
   const serial = fn => { const run = queue.catch(() => {}).then(fn); queue = run; return run; };
   const migrated = () => state.migration?.done === true;
   const eps = () => endpoints?.() ?? null;
-  const emit = async change => { try { await onChange(change); } catch (e) { log('apikeys.on_change_failed', { code: String(e?.code ?? '') }); } };
+  const emit = async change => { try { await onChange(change); } catch (e) { log('apikeys.on_change_failed', { code: String(e?.code ?? e?.name ?? '') }); } };
 
   async function load() {
     try { return clean(JSON.parse(await fs.readFile(file, 'utf8'))); }

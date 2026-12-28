@@ -418,14 +418,17 @@ export async function conversationWorkspaceAccess(workspaceId) {
   return conversationScope(await all()).access(workspaceId);
 }
 
-export function conversationScope(entries) {
+/** ownsChats(記録（無ければ null）, 会話の id): 個人の会話を、今の人に見せるか */
+export function conversationScope(entries, ownsChats) {
   const owners = indexOwners(entries);
-  const infoOf = id => {
+  const recordOf = id => {
     const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
-    return Object.hasOwn(entries, owner) ? entries[owner]?.info : null;
+    return Object.hasOwn(entries, owner) ? entries[owner] : null;
   };
+  const infoOf = id => recordOf(id)?.info;
   const workspaceOf = id => storedWorkspace(infoOf(id)?.workspaceId);
-  const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId);
+  const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId)
+    && (!ownsChats || workspaceOf(id) || ownsChats(recordOf(id), owners.get(id) ?? id));
   return { workspaceOf, access };
 }
 
@@ -454,9 +457,15 @@ export async function conversationForCreation(requestId) {
   return null;
 }
 
-export async function createConversation(backend, info) {
+let personalHold;
+export function setConversationHold(current) {
+  personalHold = current;
+}
+
+export async function createConversation(backend, info, messages = []) {
+  const hold = info?.workspaceId ? undefined : personalHold?.();
   const id = crypto.randomUUID();
-  (await all())[id] = { backend: backend.id, nativeId: null, base: 0, messages: [], segments: [], info, _dirty: true };
+  (await all())[id] = { ...(hold && { hold }), backend: backend.id, nativeId: null, base: messages.length, messages, segments: [], info, _dirty: true };
   try { await save(); } catch (e) { delete records[id]; throw e; }
   return id;
 }
@@ -960,6 +969,19 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
   };
 }
 
+// 会話の記録 -> 最後の巻き戻しの保存が終わる約束。記録を切ってから保留の印を置き終えるまでは、ネイティブの行がまだ切れて見えないので、
+// 重なった読みがそれを取り込むと、捨てた発言が記録に戻る
+const rewinds = new WeakMap();
+
+/** 記録の行を画面に出す形にする（システム側の行を分けて置き換え、ツールの結果を切る）。止まっているホストの読み取りも使う。渡した行は書き換える */
+export function presentedRows(rows, { fullResults = false, locale } = {}) {
+  const messages = classifySystemMessages(rows);
+  if (!fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
+    if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated", locale ? { lng: locale } : undefined));
+  }
+  return messages;
+}
+
 export function wrapBackend(native) {
   const wrapped = { ...native, capabilities: { ...native.capabilities, fork: true, forkMessage: true } };
   wrapped.listNativeSessions = async (limit) => {
@@ -1101,9 +1123,15 @@ export function wrapBackend(native) {
     if (!r.nativeId) options?.timing?.('read.saved', 0);
     let whole = null;   // 全体を読んだときの行（記録の近似の重複を落とす元）
     if (r.nativeId) {
-      const mark = await pendingMark(id, r.nativeId);
+      let rewound, mark, read;
       const nativeStart = performance.now();
-      const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      // 読んでいる間に巻き戻しが入ったら、読んだ行は切る前の物なので読み直す
+      do {
+        rewound = rewinds.get(r);
+        await rewound;
+        mark = await pendingMark(id, r.nativeId);
+        read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      } while (rewinds.get(r) !== rewound);
       options?.timing?.(read.from ? 'read.tail' : 'read.full', performance.now() - nativeStart);
       const recent = applyRewindMark(read.messages, mark);
       if (!read.from && recent.length) whole = recent;
@@ -1126,10 +1154,7 @@ export function wrapBackend(native) {
     }
     const copied = copyRows(shown);
     options?.timing?.('conversation.copy', performance.now() - preparing);
-    const messages = classifySystemMessages(copied);
-    if (!options?.fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
-      if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
-    }
+    const messages = presentedRows(copied, options);
     options?.timing?.('conversation.prepare', performance.now() - preparing);
     return messages;
   };
@@ -1319,7 +1344,7 @@ export function wrapBackend(native) {
           })) };
         }
       }
-      await save({ [child]: { backend: native.id, nativeId: forkIds?.nativeId ?? null, base: forkIds ? 0 : messages.length,
+      await save({ [child]: { ...(r?.hold && { hold: r.hold }), backend: native.id, nativeId: forkIds?.nativeId ?? null, base: forkIds ? 0 : messages.length,
         messages: structuredClone(messages), presents: structuredClone(presents),
         segments: forkIds ? [{ backend: native.id, nativeId: forkIds.nativeId }] : [], ...(forkIds ? { forkIds } : {}), info,
         ...(r?.contextStart ? { contextStart: Math.min(classifySystemMessages(r.messages.slice(0, r.contextStart)).length, messages.length), contextSince: r.contextSince } : {}), _dirty: true } });
@@ -1413,6 +1438,8 @@ export function wrapBackend(native) {
     }
     // ネイティブ（Codex）はもう切れている。記録は切った形をメモリに持ち、保存に失敗しても次の保存が直す（_dirty）
     const snapshot = existing && mode === "resume" ? structuredClone({ messages: existing.messages, presents: existing.presents, nativeId: existing.nativeId, base: existing.base, segments: existing.segments }) : null;
+    const settled = Promise.withResolvers();
+    if (existing) rewinds.set(existing, settled.promise);
     try {
       if (existing) {
         existing.messages = existing.messages.slice(0, existing.messages.findIndex(m => m.uuid === beforeMessageId));
@@ -1442,7 +1469,7 @@ export function wrapBackend(native) {
         await save().catch(() => {});
       }
       throw error;
-    }
+    } finally { settled.resolve(); }
     return { mode, renumbered, removed };
   };
 

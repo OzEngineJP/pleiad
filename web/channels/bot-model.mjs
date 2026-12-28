@@ -6,6 +6,32 @@ import { ownHostIdOrNull } from '../host-ref.mjs';
  *  Codex の「全部自動」(full) は sandbox が作業場所に書き込みを限るので、限れる扱いのまま（実際の動きと表示を合わせる。計画 §7.2-2） */
 export const foldersUnlimited = (mode) => mode?.scope === 'full';
 
+/**
+ * bot のページのホストのタブ（メインのホストが先頭）。空なら、ホストの欄を出さない（PC 1 台だけ・ほかのホストにこの bot が無い）。
+ * rows はホストの一覧（channelHosts）、info は各ホストに聞いた答え { [hostId]: { state: 'ok' | 'off' | 'absent' } }。
+ * 止まっているホストは、この bot がほかのホストにもあると分かる時だけ出す。
+ */
+export function botHostTabs({ rows, viewHost, bot, info }) {
+  if (!bot?.usualHostId || bot.plain) return [];
+  const shared = Object.entries(info).some(([id, x]) => id !== viewHost && x.state === 'ok')
+    || (bot.hosts ?? []).some((h) => h.hostId !== viewHost && rows.some((r) => r.id === h.hostId));
+  const tabs = rows.filter((r) => r.id === viewHost || info[r.id]?.state === 'ok' || (shared && info[r.id]?.state === 'off'));
+  // 見ているホストがメインでなければ、1 つでも出す（「このホスト専用」を選べないと、ここでは何も変えられない）
+  if (tabs.length < 2 && bot.onMainHost !== false) return [];
+  return [...tabs].sort((a, b) => Number(b.id === bot.usualHostId) - Number(a.id === bot.usualHostId));
+}
+
+/** エージェントやアカウントが無くて、そのホストでは試せない候補か（使用量の上限や、接続の一時的な失敗は含めない） */
+const missing = (c) => Boolean(c && !c.usable && (c.reason === 'login_expired' || (c.reason === 'unavailable' && !['check_failed', 'key_unreadable'].includes(c.detail))));
+
+/** 候補の並び（bots.routing の答え）の使える度合い。some … 飛ばす候補がある、none … 使える候補が 1 つも無い */
+export function candidateUsability(data) {
+  if (!data || data.usageRead === false) return { some: false, none: false };
+  const ids = [...new Set(Object.values(data.settings?.tiers ?? {}).flat())];
+  const bad = ids.filter((id) => missing(data.candidates?.find((c) => c.candidate === id)));
+  return { some: bad.length > 0, none: ids.length > 0 && bad.length === ids.length };
+}
+
 /** 承認モードが 1 つしか選べないバックエンドか（今の Antigravity は 5 つ持つので該当しない）。その 1 つの id を返す。複数あれば null */
 export function onlyMode(modes) {
   const ids = Object.keys(modes ?? {});

@@ -82,7 +82,12 @@ for (const [id, option, args] of [
 }
 for (const [file, entry] of [...Object.entries(weights), ...Object.entries(pr)]) {
   const seconds = entry?.seconds ?? entry;
-  if (!entries.has(file) || !(Number.isFinite(seconds) && seconds > 0)) errors.push('ファイル名か秒数が不正 ' + file);
+  // run-browser は suite 指定なら tests/run.mjs 経由で tests/unit の試験を実行する。
+  const unit = entry?.suite && file === entry.suite + '.mjs' && fs.existsSync('tests/unit/' + file);
+  if (unit && read('tests/unit/' + file).includes('process.env.B1_BROWSER_TEST') && entry.env?.B1_BROWSER_TEST !== '1') {
+    errors.push('ブラウザー試験を有効にする B1_BROWSER_TEST=1 がありません ' + file);
+  }
+  if ((!entries.has(file) && !unit) || !(Number.isFinite(seconds) && seconds > 0)) errors.push('ファイル名か秒数が不正 ' + file);
   if (testYmlFiles.has(file)) errors.push('test.yml 内で重複 ' + file);
   testYmlFiles.add(file);
   registered.add(file);

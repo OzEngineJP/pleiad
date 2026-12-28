@@ -24,6 +24,7 @@ import { createFakeGates } from '../lib/fake-gate.mjs';
 import { installFakeClaude } from '../lib/fake-claude.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const require = createRequire(import.meta.url);
 const { createServerLink, readLinkInfo } = require('../../desktop/server-link.cjs');
@@ -84,7 +85,7 @@ export default async function (t) {
   let a = null, b = null, ca = null, cb = null, m1 = null, m2 = null, holderPid = null;
   try {
     const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
 
     // 1. 切り替え: 実行場所の置き場が無い（開発・テストのサーバー）・off の明示・確かめた下限より古い版・major が違う版は保持役に載せない
@@ -435,7 +436,7 @@ ${b.tail(40)}`);
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
     }
     await cleanupTestHolder(dataDir, root);
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

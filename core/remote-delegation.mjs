@@ -158,6 +158,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const open = new Map();         // `${hostId}:${relayId}` → { cardId, hostId, relayId, taskId, receipt }
   const byCard = new Map();       // cardId → 同じ項目
   const orphans = new Map();      // taskId → { event, at }。adopt より先に届いた便り（res と task の順が入れ替わったとき）
+  const unplaced = new Map();     // `${hostId}:${relayId}` → { hostId, relay }。adopt より先に届いた中継（子が始まってすぐ聞くとき）
   const syncing = new Set();      // hostId。同期の最中の二重実行を避ける
   const offlineAt = new Map();    // hostId → 線が使えなくなった時刻。画面の「オフライン · HH:MM までの分」（経過の読み出しが最後に届いた分の目安）
   const seenOffline = new Map();  // hostId → Pleiad が初めてオフラインと知った時刻（起動した時にはもう落ちていたホストの、不通の通知の起点）
@@ -323,6 +324,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   };
 
   function updateRelay(hostId, relayId, chromeWait) {
+    const held = unplaced.get(`${hostId}:${relayId}`);
+    if (held?.relay.chromeWait && chromeWait) held.relay = { ...held.relay, chromeWait };
     const entry = open.get(`${hostId}:${relayId}`);
     const next = entry?.chromeWait && cleanChromeWait(chromeWait);
     if (next) cards?.update?.(entry.cardId, { chromeWait: next });
@@ -334,8 +337,10 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     // つなぎ直しで送り直された中継は、開いたままのカードの中身だけ最新に替える（カードも通知も増やさない）
     if (open.has(key)) return updateRelay(hostId, relay.id, relay.chromeWait);
     const row = tasks()?.get(relay.taskId);
+    // 行がまだ無いだけなら取っておく。捨てると、つなぎ直すまで誰も答えられない
+    if (!row) { unplaced.set(key, { hostId, relay }); if (unplaced.size > 50) unplaced.delete(unplaced.keys().next().value); return; }
     // 自分が任せたタスク（この会話の写し）の承認だけを出す。知らないタスクの承認は出さない
-    if (!row?.host || row.host.hostId !== hostId || row.parentSessionId !== relay.requesterSessionId) return;
+    if (!row.host || row.host.hostId !== hostId || row.parentSessionId !== relay.requesterSessionId) return;
     // もう止めた・終わったタスク（止める予定を含む）の承認は出さない。つなぎ直しで送り直されても、止めたものを動かし直す入口にしない
     if (FINAL.has(row.status) || row.cancelPending) return;
     const host = hostById(hostId);
@@ -356,6 +361,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   }
 
   function closeRelay(hostId, relayId, resolution) {
+    unplaced.delete(`${hostId}:${relayId}`);
     const entry = open.get(`${hostId}:${relayId}`);
     if (!entry) return;
     open.delete(`${hostId}:${relayId}`);
@@ -370,7 +376,12 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   function reconcile(hostId, relays) {
     const live = new Set((relays ?? []).map(r => r.id));
     for (const entry of [...open.values()]) if (entry.hostId === hostId && !live.has(entry.relayId)) closeRelay(hostId, entry.relayId, { by: null, allow: null });
+    dropUnplaced(hostId, live);
     for (const r of relays ?? []) openRelay(hostId, r);
+  }
+
+  function dropUnplaced(hostId, live = new Set()) {
+    for (const [key, held] of unplaced) if (held.hostId === hostId && !live.has(held.relay.id)) unplaced.delete(key);
   }
 
   function onEvent(hostId, ev) {
@@ -421,6 +432,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       await tasks().mirror(r.taskId, { status: 'failed', hostWaiting: false, hostLost: true, error });
     }
     for (const entry of [...open.values()]) if (entry.hostId === hostId) closeRelay(hostId, entry.relayId, { by: null, allow: null });
+    dropUnplaced(hostId);
   }
   async function suspendTelemetry(hostId) {
     for (const r of tasks()?.rowsWhere(x => x.host?.hostId === hostId && ACTIVE.has(x.status) && x.hostTelemetry) ?? [])
@@ -546,6 +558,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       bridge.onReady((hostId, status) => { reconnected(hostId); return catchUp(hostId, status).catch(e => log(`remote delegation: ${e?.message ?? e}`)); }),
       // 一覧が変わった。ホストを消したら、そのホストの動いていた写しは追えない（理由つきで終わらせる）
       bridge.onHosts(list => {
+        // 中継の承認が一覧より先に届くと、カードはホストを知らないまま（オフラインの印で）開く。一覧が届いたら印を合わせる
+        for (const h of list) cards?.online(h.hostId, usable(h));
         const gone = new Set();
         for (const r of tasks()?.rowsWhere(x => x.host && !FINAL.has(x.status)) ?? []) {
           const h = list.find(x => x.hostId === r.host.hostId);
@@ -598,6 +612,11 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const orphan = orphans.get(ev.taskId);
     orphans.delete(ev.taskId);
     if (orphan && (orphan.event.updatedAt ?? 0) >= (ev.updatedAt ?? 0)) await onTask(host.hostId, orphan.event);
+    for (const held of [...unplaced.values()]) {
+      if (held.relay.taskId !== ev.taskId) continue;
+      unplaced.delete(`${held.hostId}:${held.relay.id}`);
+      openRelay(held.hostId, held.relay);
+    }
     changed();
     return present(tasks().get(ev.taskId) ?? row, host.name);
   }

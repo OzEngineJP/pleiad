@@ -1,3 +1,4 @@
+import { browserPerson } from './person-storage.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
@@ -125,6 +126,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       }
       const requested = query.get('workspace') ?? query.get('tenant');
       const uid = account.uid ?? account.accountId ?? '';
+      const screenOwner = browserPerson(uid, workspaceStorage, PLUS_WORKSPACE_KEY);
       let savedWorkspace = null;
       try {
         const raw = JSON.parse(workspaceStorage()?.getItem(PLUS_WORKSPACE_KEY) ?? 'null');
@@ -140,9 +142,21 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       if (uid && tenant?.id) {
         try { workspaceStorage()?.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid, tenantId: tenant.id })); } catch {}
       }
-      return { manifest, account, tenant };
+      return { manifest, account, tenant, screenOwner };
     })().catch(error => { session = undefined; throw error; });
     return session;
+  }
+
+  // 契約の再開から戻った時は、接続が参照する同じセッションを更新する。
+  async function refreshPersonalAccess() {
+    const { account, tenant } = await loadSession({ quiet: true });
+    if (!tenant?.own || account.personalAccess?.mode !== 'read_only') return false;
+    const next = await request('/session', { quiet: true });
+    const uid = account.uid ?? account.accountId;
+    if (!uid || (next.uid ?? next.accountId) !== uid || !next.tenants?.some(item => item.id === tenant.id && item.own)
+      || !next.csrf || next.appApi?.browser !== 1 || (next.personalAccess && next.personalAccess.mode !== 'active')) return false;
+    Object.assign(account, next, { personalAccess: next.personalAccess });
+    return true;
   }
 
   function loadScope() {
@@ -185,7 +199,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     admit();
   }
 
-  return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
+  return { loadSession, refreshPersonalAccess, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
 }
 
 /**

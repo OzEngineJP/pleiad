@@ -9,6 +9,7 @@ import { holderLink } from '../../core/holder/link.mjs';
 import { BOOT_ENV_NAMES, takeBootEnv } from '../../core/boot-env.mjs';
 import { holderFilePath } from '../../core/holder/protocol.mjs';
 import { fakeChild, collect, waitFor, sleep, isAlive, tempDir, removeDir } from '../lib/holder-harness.mjs';
+import { ownAlive, ownPid, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'holder-process';
 export const title = '保持役の本物のプロセス: 起こした側が終わっても残る・秘密のファイルとログ・同時に起こしても 1 つ・shutdown で子ごと終わる・idle で終わる・後に残らない';
@@ -28,7 +29,7 @@ export default async function (t) {
     // 起こす側（サーバー役の身代わり）が終わった後も、保持役が残る
     const launched = spawnSync(process.execPath, [LAUNCHER, dataDir, root], { encoding: 'utf8', timeout: 30000, windowsHide: true });
     const info = JSON.parse(launched.stdout.trim().split('\n').at(-1));
-    pids.add(info.pid);
+    pids.add(ownPid(info.pid));
     t.ok('起こす: 起こした側が終わっても保持役が生きている（detached・stdio なし）。起こしたのは別のプロセス', launched.status === 0 && info.started === true && info.pid !== process.pid && isAlive(info.pid));
 
     const file = holderFilePath(root, dataDir);
@@ -49,7 +50,7 @@ export default async function (t) {
     again.client.write('p1', '{"hello":"holder"}\n');
     await waitFor(() => events.lines('p1').some(l => l.echo === '{"hello":"holder"}'), 10000, 'echo from the real holder');
     childPid = events.lines('p1')[0].pid;
-    pids.add(childPid);
+    pids.add(ownPid(childPid));
     t.ok('本物の保持役が子を起こし、書いたものが返る（子の pid は保持役とも試験とも別）', childPid !== info.pid && childPid !== process.pid && isAlive(childPid));
 
     again.client.close();
@@ -77,7 +78,7 @@ export default async function (t) {
       ensureHolder({ dataDir, root, appVersion: 'x', mode: 'detached' }),
       ensureHolder({ dataDir, root, appVersion: 'y', mode: 'detached' }),
     ]);
-    pids.add(x.pid); pids.add(y.pid);
+    pids.add(ownPid(x.pid)); pids.add(ownPid(y.pid));
     t.ok('同時に起こしても、2 つの親が同じ保持役につながる（2 つ目に起こされた方は何も書かずに終わる）', x.pid === y.pid && x.client.welcome.pid === y.client.welcome.pid && isAlive(x.pid));
     // 負けた方が「既に居る」と書いて終わるまで待つ（遅れて起きた方は、先の保持役が shutdown した後だと、新しい保持役として立ってしまう）
     await waitFor(() => { const text = fs.readFileSync(log, 'utf8'); return (text.match(/listening \(generation/g) ?? []).length === 2 && text.includes('a holder is already running'); }, 8000, 'second listening and the loser exit').catch(() => {});
@@ -94,7 +95,7 @@ export default async function (t) {
 
     // idle: 子が無く親も居なければ、idleMs の後に終わる
     const idle = await ensureHolder({ dataDir, root, appVersion: 'idle', mode: 'detached', idleMs: 800 });
-    pids.add(idle.pid);
+    pids.add(ownPid(idle.pid));
     idle.client.close();
     t.ok('idle: 子が無く親が居なければ終わる（秘密のファイルも消える）', await gone(idle.pid, 'idle exit') && !fs.existsSync(file));
 
@@ -105,7 +106,7 @@ export default async function (t) {
       process.env.PLEIAD_HOLDER_BOOT_IDLE_MS = '800';
       takeBootEnv(process.env);
       linked = await holderLink({ dataDir: path.join(dir, 'link-idle-data'), root, mode: 'detached' });
-      pids.add(linked.pid);
+      pids.add(ownPid(linked.pid));
       linked.close();
       t.ok('holderLink: boot env の idle 上書きを渡し、親も子も無ければ保持役がその時間で終わる', await gone(linked.pid, 'holderLink idle exit'));
     } finally {
@@ -115,10 +116,10 @@ export default async function (t) {
     }
   } finally {
     // 起こしたものが残っていれば止める（保持役が落ちれば子も止まる）。試験の後に残さない
-    for (const pid of pids) if (isAlive(pid)) { try { process.kill(pid); } catch { /* 既に終わっている */ } }
+    for (const pid of pids) stopOwn(pid);
     await sleep(300);
-    for (const pid of pids) if (isAlive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わっている */ } }
+    for (const pid of pids) stopOwn(pid, 'SIGKILL');
     removeDir(dir);
   }
-  t.ok('後片付け: 試験が起こした保持役と子が残っていない', [...pids].every(pid => !isAlive(pid)));
+  t.ok('後片付け: 試験が起こした保持役と子が残っていない', ![...pids].some(ownAlive));
 }

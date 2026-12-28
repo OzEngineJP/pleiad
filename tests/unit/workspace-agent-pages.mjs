@@ -109,7 +109,7 @@ async function agentTests(t, root) {
     status: async () => ({ signedIn: false }),
     client: { async request() { throw new PlusError({ status: 401, code: 'unauthenticated' }); } },
   };
-  const workspace = createWorkspaceOperations({ session, workspaceOf: async () => 'personal', local: () => openWorkspaceStore(dir),
+  const workspace = createWorkspaceOperations({ session, placeStatus: () => ({ current: { kind: 'this-pc' } }), workspaceOf: async () => 'personal', local: () => openWorkspaceStore(dir),
     fileAccess: () => ({ dataDir }) });
   const deps = { workspace, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }) };
   const actor = { by: 'agent', via: 'mcp', sessionId: 'own' };

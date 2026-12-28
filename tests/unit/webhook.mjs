@@ -36,7 +36,7 @@ export default async function (t) {
     const runner = createRunner({
       channels: { get: async () => { if (++arrivals === 2) unblock(); await barrier; return { id: 'c_test' }; }, post: async (p) => { const row = { ...p, id: `p_${posts.length}` }; posts.push(row); return row; }, threads: { update: async () => {} } },
       bots: { get: async () => ({ id: 'b_test' }), createSession: async () => ({ sessionId: 's_test' }) },
-      dispatch: { wake: async () => {} }, host: { store: { get: async () => ({ bot: {} }), setSessionData: async () => {} } },
+      dispatch: { wake: async () => {} }, host: { modeSource: async () => null, store: { get: async () => ({ bot: {} }), setSessionData: async () => {} } },
       record: async () => {}, clock: { now: Date.now, setTimer: () => 1, clearTimer: () => {} },
     });
     const definition = { id: 'r_test', name: 'run', prompt: 'instruction', botId: 'b_test', channelId: 'c_test' };

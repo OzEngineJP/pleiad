@@ -23,6 +23,7 @@ export const DEFAULTS = Object.freeze({
   sttModel: STT_DEFAULT,
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
+  polishDictation: true,                                // 音声入力の文字を整える（core/voice/dictate-polish.mjs。通話の返事のキーを選んでいる人だけ動く）
 });
 
 /** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md） */
@@ -81,8 +82,9 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
   }
-  if (Object.hasOwn(src, 'callPages') && src.callPages !== undefined) {
-    if (typeof src.callPages === 'boolean') out.callPages = src.callPages; else bad('callPages', 'format');
+  for (const key of ['callPages', 'polishDictation']) {
+    if (!Object.hasOwn(src, key) || src[key] === undefined) continue;
+    if (typeof src[key] === 'boolean') out[key] = src[key]; else bad(key, 'format');
   }
   return out;
 }

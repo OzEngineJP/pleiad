@@ -40,6 +40,14 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
   }
   return {
     clear() { resets.clear(); unavailable.clear(); },
+    /**
+     * 画面で call:reply のキーを選んでいるときだけ route する（音声入力の整え）。管理下のクラウドが割り当て無しで
+     * Plus へ送る経路は使わない（設定のスイッチは keys.uses['call:reply'] が無いと切で押せない）。
+     */
+    async chosenRoute(billing) {
+      if (!(await apiKeys.usesState())['call:reply']) return { fallback: { reason: 'key', resetAt: null } };
+      return this.route(billing);
+    },
     settings(workspaceId, info) {
       const key = storedWorkspace(workspaceId);
       return limit(key, info) ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined);
@@ -73,6 +81,18 @@ export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch })
   const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
   const response = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 60_000, signal);
   return deltas(response.body);
+}
+
+// 音声入力の文字を整える呼び出し（core/voice/dictate-polish.mjs）。経路とモデルは通話の返事と同じで、
+// 停止した後の 2 秒に間に合わせるため、速い提供元を指す（'fireworks' だけだと遅い枠に流れるので入れない）。まとめて受け取る。
+const POLISH_ORDER = ['fireworks/ultrafast', 'baseten/fast'];
+export async function polishReply({ endpoint, messages, maxTokens, signal, fetchImpl = fetch }) {
+  const body = { ...CALL_REPLY, provider: { ...CALL_REPLY.provider, order: POLISH_ORDER }, temperature: 0, max_tokens: maxTokens, messages };
+  const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
+  // Plus は呼んだ側が先に切ると見積もり額で精算する。Plus の打ち切り（10 秒）より長くして、相手の返事を待つ
+  const data = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 15_000, signal);
+  const choice = data?.choices?.[0];
+  return { text: typeof choice?.message?.content === 'string' ? choice.message.content : '', finish: choice?.finish_reason ?? null };
 }
 
 async function* deltas(body) {

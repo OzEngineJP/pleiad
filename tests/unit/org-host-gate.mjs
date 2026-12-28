@@ -3,16 +3,23 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createRelay } from '../../relay/server.mjs';
+import { connectDevice, pairDevice } from '../lib/remote-device.mjs';
+import { startFakePlus } from '../lib/fake-plus.mjs';
 import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { seedChannels } from '../lib/places.mjs';
 import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 
 export const name = 'org-host-gate';
 export const title = '組織の会話の関所: 新しく確かめた共有先は Plus を待たず、古ければ読み直し、読めなければ断る。中継越しの端末の新しい会話は選んでいる所に作る';
 
-const TEAM = 'tenant-a';
+const TEAM = randomUUID();
 const FRESH_MS = 1500;   // 共有先の見直しの間隔（PLEIAD_SHARED_RECHECK_MS）。これより新しい確かめは使い回す
 const ROUND_TRIP_MS = 400;   // Plus との往復を装う遅れ
 const ENV = { PLEIAD_BACKENDS: 'fake', PLEIAD_BIND: '127.0.0.1', PLEIAD_SHARED_RECHECK_MS: String(FRESH_MS) };
@@ -100,6 +107,119 @@ async function sendGate(t) {
   }
 }
 
+async function pairedTarget(t, client, dir) {
+  const enrollSecret = randomBytes(32).toString('base64url');
+  const relay = createRelay({ enrollSecret, logger: () => {} });
+  let device;
+  try {
+    const { port } = await relay.listen(0, '127.0.0.1');
+    await client.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${port}`, enrollSecret, enabled: true });
+    await client.cmd('sharedHostPolicySet', { tenantId: TEAM, folders: [dir], secrets: [] });
+    const { payload } = await client.cmd('remotePairingStart'), from = client.mark();
+    const pairing = pairDevice({ payload, platform: 'android' });
+    const { request } = await client.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from });
+    await client.cmd('remotePairingApprove', { id: request.id });
+    device = await connectDevice(await pairing.result);
+    const socket = await device.ws('/ws');
+    async function command(command) {
+      const id = randomUUID();
+      await socket.send(JSON.stringify({ kind: 'command', command, id, args: {} }));
+      for (;;) {
+        const reply = JSON.parse(await socket.next());
+        if (reply.id === id) return reply;
+      }
+    }
+    const { result, code } = await command('workspaceHosts');
+    t.ok('ペアリング端末のチーム投稿先は接続中の PC だけ', result?.workspaceId === TEAM &&
+      result.localShared && result.localAccepts && !result.localNeedsFolder && result.hosts.length === 0, code);
+    t.ok('ペアリング端末に共有設定の変更を許さない', (await command('sharedHostPolicySet')).code === 'host_only');
+  } finally {
+    device?.close();
+    await relay.close();
+  }
+}
+
+// チームのチャンネルのスレッドは、共有していて持ち主が同意したホストでだけ始める
+async function threadGate(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-thread-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  await fs.writeFile(path.join(dir, 'plus-workspace.json'),
+    JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
+  const team = 'c_000000000aaaaaa';
+  await seedChannels(dir, [{ id: team, kind: 'channel', name: 'team', workspaceId: TEAM,
+    people: [{ uid: PLUS_ACCOUNT.uid, addedBy: null, addedAt: Date.now() }], createdAt: Date.now() }]);
+  const server = await startPlusHost({ env: ENV, dataDir: dir, plusOptions: { tenants: [{ id: TEAM, kind: 'organization', name: 'team', role: 'member', own: false }] } });
+  const client = await open({ port: server.port, token: server.token });
+  try {
+    const invoke = (op, args) => client.cmd('invoke', { op, args }).then(result => ({ result }), e => ({ code: e.code ?? e.message, text: e.message }));
+    const post = (channelId, args = {}) => invoke('channels.post', { channelId, text: 'hello', ...args });
+    const consent = value => client.cmd('sharedHostPolicySet', { consent: value });
+    const refused = r => r.code === 'HOST_NOT_IN_WORKSPACE';
+    const share = async list => { (await ownHostOf(server)).workspaces = list; await sleep(FRESH_MS + 100); };
+    await consent(true);
+    const says = async key => (await Promise.all(['ja', 'en'].map(async lang => JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/server.json`, import.meta.url), 'utf8')).remote[key])));
+    await share([]);
+    t.ok('チームに共有していないホストでは、チームのスレッドを始めない', refused(await post(team)));
+    await consent(false);
+    const unshared = await post(team);
+    t.ok('共有も同意も無ければ、共有していないことを先に知らせる', refused(unshared) && (await says('workspaceHostRequired')).includes(unshared.text), JSON.stringify(unshared));
+    await share([{ tenantId: TEAM, kind: 'organization', shared: true }]);
+    const closed = await post(team);
+    t.ok('共有していても、持ち主が同意していなければ始めず、設定 › 共有 で許せることを知らせる', refused(closed) && (await says('hostConsentRequired')).includes(closed.text), JSON.stringify(closed));
+    await consent(true);
+    server.plus.route('GET', `/v1/tenants/${TEAM}/directory`, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: PLUS_ACCOUNT.uid, role: 'member' }] }));
+    });
+    const root = await post(team);
+    await pairedTarget(t, client, dir);
+    t.ok('共有していて同意もあれば、普通のメンバーの PC でも、持ち主の入っているチャンネルで始められる', Boolean(root.result?.id), JSON.stringify(root));
+    await consent(false);
+    const reply = await post(team, { threadId: root.result?.id });
+    t.ok('始めた後のスレッドへの返信は断らない', reply.result?.threadId === root.result?.id, JSON.stringify(reply));
+    const branch = await invoke('channels.branchThread', { channelId: team, threadId: root.result?.id, atPostId: root.result?.id });
+    t.ok('分岐も新しいスレッドなので始めない', refused(branch), JSON.stringify(branch));
+    const { result } = await invoke('channels.read', { channelId: team });
+    t.ok('断った時は何も書かない', result?.posts?.length === 1 && result.posts[0].id === root.result?.id, JSON.stringify(result?.posts?.map(p => p.id)));
+    const reads = server.plus.state.calls.filter(({ path: at }) => at.startsWith('/v1/tenants?')).length;
+    t.ok('組織の一覧は、ログインや共有が変わった時だけ読む', reads > 0 && reads < 15, String(reads));
+  } finally {
+    client.close();
+    await server.stop();
+  }
+}
+
+// 組織のクラウドも、持ち主の役割で決める（人のサインインは無いので、持ち主は起動の時に渡され、役割はホストの資格で読む）。
+// メンバーの画面から、持ち主との DM と、持ち主の入っていない DM で始めてみた結果を返す
+async function cloudThreadGate(t, role) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-cloud-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const [mine, others] = ['c_000000000aaaaaa', 'c_000000000bbbbbb'];
+  const direct = (id, uids) => ({ id, kind: 'direct', name: '', workspaceId: TEAM, people: uids.map(uid => ({ uid, addedBy: null, addedAt: Date.now() })), createdAt: Date.now() });
+  await seedChannels(dir, [direct(mine, ['cloud-owner', 'user-x']), direct(others, ['user-x', 'user-y'])]);
+  const plus = await startFakePlus();
+  plus.route('POST', '/v1/cloud-runtime/directory', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: 'cloud-owner', role }] }));
+  });
+  const handle = path.join(dir, 'browser-handle');
+  const server = await startServer({ dataDir: dir, entry: fileURLToPath(new URL('../lib/cloud-browser-server.mjs', import.meta.url)), env: { ...ENV,
+    TEST_BROWSER_HANDLE: handle, TEST_BROWSER_SCOPE: JSON.stringify({ uid: 'user-x', owner: false, workspaceRole: 'member', cloudShared: true }),
+    PLEIAD_PLUS_API: plus.url, PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: TEAM,
+    PLEIAD_CLOUD_HOST_ID: 'cloud-a', PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: 'cloud-owner' } });
+  const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
+  try {
+    const post = channelId => client.cmd('invoke', { op: 'channels.post', args: { channelId, text: 'hello' } }).then(r => (r?.id ? 'started' : r), e => e.code ?? e.message);
+    t.ok('共有ホストを利用する別のメンバーにはホスト一覧を返さない',
+      await client.cmd('workspaceHosts').then(() => false, () => true));
+    return [await post(mine), await post(others)];
+  } finally {
+    client.close();
+    await server.stop();
+    await plus.close();
+  }
+}
+
 // 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
 async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
@@ -127,8 +247,27 @@ async function remoteNewSession(t) {
   }
 }
 
+// 個人のワークスペースが Plus の一覧に無い人（契約の無い人・読むだけの期間の人）。画面は失敗の答えを「返事がない」と知らせる
+async function noPersonalHosts(t) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-none-'));
+  const server = await startPlusHost({ env: ENV, dataDir, plusOptions: { tenants: [{ id: TEAM, kind: 'organization', name: 'team', role: 'member', own: false }] } });
+  const client = await open({ port: server.port, token: server.token });
+  try {
+    const hosts = await client.cmd('workspaceHosts').catch(e => e.message);
+    t.ok('個人のワークスペースが無い人には、失敗ではなく空のホスト一覧を返す', hosts?.workspaceId === null && hosts.hosts.length === 0, JSON.stringify(hosts));
+  } finally {
+    client.close();
+    await server.stop();
+  }
+}
+
 export default async function (t) {
   ledgerRules(t);
   await sendGate(t);
+  await threadGate(t);
+  await noPersonalHosts(t);
+  const [member, admin] = [await cloudThreadGate(t, 'member'), await cloudThreadGate(t, 'admin')];
+  t.ok('普通のメンバーのクラウドでは、持ち主の入っている所だけで始められる', member.join() === 'started,HOST_NOT_IN_WORKSPACE', JSON.stringify(member));
+  t.ok('管理者のクラウドでは、持ち主の入っていない所でも始められる', admin.join() === 'started,started', JSON.stringify(admin));
   await remoteNewSession(t);
 }

@@ -615,13 +615,13 @@ const server = http.createServer(async (req, res) => {
 
 const port = Number(process.argv[process.argv.indexOf('--port') + 1] ?? 0) || 0;
 // 起こされた印（試験が「一覧を作るだけでは起こさない」を確かめる）
-if (process.env.FAKE_OPENCODE_STARTED_FILE) { try { (await import('node:fs')).appendFileSync(process.env.FAKE_OPENCODE_STARTED_FILE, `${process.pid}
+if (process.env.FAKE_OPENCODE_STARTED_FILE) { try { (await import('node:fs')).appendFileSync(process.env.FAKE_OPENCODE_STARTED_FILE, `${process.pid} ${Date.now()}
 `); } catch {} }
 // 起こされたときの設定（Pleiad 担当のコンテキストの専用のサーバーの確かめ。試験が FAKE_OPENCODE_LAUNCH_FILE を付けたときだけ）
 if (process.env.FAKE_OPENCODE_LAUNCH_FILE) {
   const flags = Object.fromEntries(['OPENCODE_DISABLE_PROJECT_CONFIG', 'OPENCODE_DISABLE_CLAUDE_CODE_PROMPT', 'OPENCODE_DISABLE_EXTERNAL_SKILLS', 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS', 'PLEIAD_OPENCODE_INSTRUCTION_OWNER']
     .filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
-  (await import('node:fs')).appendFileSync(process.env.FAKE_OPENCODE_LAUNCH_FILE, `${JSON.stringify({ pid: process.pid, flags, xdg: process.env.XDG_CONFIG_HOME ?? null, config: CONFIG, disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null })}
+  (await import('node:fs')).appendFileSync(process.env.FAKE_OPENCODE_LAUNCH_FILE, `${JSON.stringify({ pid: process.pid, at: Date.now(), flags, xdg: process.env.XDG_CONFIG_HOME ?? null, config: CONFIG, disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null })}
 `);
 }
 server.listen(port, '127.0.0.1', () => {

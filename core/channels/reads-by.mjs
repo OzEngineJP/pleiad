@@ -1,6 +1,5 @@
 // 人ごとの既読（ホストのオーナー以外の人。第 2 段 A3）。保存は SQLite の後から足す表 channel_reads_by・channel_thread_reads_by（core/db.mjs の personReadTable）。
-// オーナーの既読は今までどおり channels/index.json の reads と channel_threads.read_at（store.mjs・threads.mjs）で、ここには書かない。
-// 前の版は表を知らないので触らない（index.json を書き直しても、ここの既読は消えない）。
+// オーナーの既読は今までどおり channels/host.json の reads と channel_threads.read_at（store.mjs・threads.mjs）で、ここには書かない。
 //
 //   createPersonReads({ dataDir }) →
 //     channelRead(uid, channelId): { readAt, mentionAt } | null

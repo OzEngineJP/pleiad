@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { ownAlive, ownPid, stopOwn } from "../lib/own-process.mjs";
 import { ensureHolder, connectHolder } from "../../core/holder/client.mjs";
 import { killTree, listProcesses } from "../../core/process-tree.mjs";
 
@@ -34,11 +35,11 @@ export default async function (t) {
   const fake = path.join(ROOT, "tests", "lib", "fake-agy.mjs");
   const leftovers = new Set();
   const outside = spawn(COMMAND, { shell: true, stdio: "ignore", windowsHide: true });
-  leftovers.add(outside.pid);
+  leftovers.add(ownPid(outside.pid));
   let holderPid = null, server = null, c = null;
   try {
     const found = await ensureHolder({ dataDir, root, mode: "detached", idleMs: 20_000, timeoutMs: 20_000 });
-    holderPid = found.pid;
+    holderPid = ownPid(found.pid);
     found.client.close();
     // 既定が先から分かっている状態を作る一覧の写し。無いと、ターンのあいだに一覧が届いて渡すモデルが変わり、会話を --conversation で起こし直して揺れる
     const modelsDir = path.join(dataDir, "antigravity");
@@ -76,7 +77,7 @@ export default async function (t) {
     // 偽の agy は ACTIVE を出してからシェルを起こし、その pid を書く（並べて流すと 0.4 秒の裏へ回る判定より遅れる）
     await until(async () => Number(await fs.readFile(commandPidFile, "utf8").catch(() => "0")) > 0, 10_000);
     const shell = Number(await fs.readFile(commandPidFile, "utf8").catch(() => "0")) || null;
-    if (shell) leftovers.add(shell);
+    if (shell) leftovers.add(ownPid(shell));
 
     const stopped = await c.cmd("stopBackground", { sessionId, taskId: shown.tasks[0].id }).then((r) => r, (e) => ({ error: e.message }));
     t.ok("保持役に載せた agy でも止める口が成功を返す", stopped?.stopped === true, JSON.stringify(stopped));
@@ -91,9 +92,9 @@ export default async function (t) {
       const probe = await connectHolder({ dataDir, root }).catch(() => null);
       probe?.shutdown();
       probe?.close();
-      if (!await until(() => !alive(holderPid))) { try { process.kill(holderPid); } catch { /* 既に終わっている */ } }
+      if (!await until(() => !alive(holderPid))) stopOwn(holderPid);
     }
-    for (const pid of leftovers) if (safeToKill(pid) && alive(pid)) await killTree(pid).catch(() => {});
+    for (const pid of leftovers) if (safeToKill(pid) && ownAlive(pid)) await killTree(pid).catch(() => {});
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
 }

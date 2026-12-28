@@ -1,5 +1,6 @@
 // 画面が使う一覧の行の読み元（web/rows/sources.mjs・web/rows/client.mjs・desktop/row-stores.cjs。アプリの殻の橋は形をまねる）。
 // 保存先の読み元は、SQLite の置き場を持つ本物の中継に HTTP で話して、置き場と同じ共通の試験（checkReading）に通す。LLM は使わない。
+import { shellBridge, withoutNewerSignals } from '../lib/mobile-stores.mjs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -169,46 +170,6 @@ async function checkStores(t, dir) {
   }
 }
 
-/**
- * アプリの殻の橋（mobile/ の RowsBridge）の代わり。資格はここだけが持ち、画面には鍵・状態・本文・知らせだけが返る。
- * @param {(path: string, init: object) => Promise<Response>} send
- */
-function shellBridge(send) {
-  const passed = [], lines = [];
-  return {
-    passed, lines,
-    rows: {
-      stores: async () => [{ key: 'k', plus: true }],
-      post: async (key, route, body) => {
-        const response = await send(route, { method: 'POST', body }).catch(() => null);
-        const reply = response ? { status: response.status, body: await response.text() } : { status: 0, body: '' };
-        passed.push(reply);
-        return reply;
-      },
-      events: (key, route, onEvent) => {
-        const stop = new AbortController(), line = { closed: false, say: null };
-        let done = false;
-        line.say = message => { if (!done && !stop.signal.aborted) { passed.push(message); onEvent(message); } };
-        lines.push(line);
-        void (async () => {
-          try {
-            const response = await send(route, { method: 'GET', signal: stop.signal });
-            line.say({ event: 'open', status: response.status });
-            let rest = '';
-            for await (const chunk of response.ok ? response.body : []) {
-              const events = (rest + Buffer.from(chunk).toString()).split('\n\n');
-              rest = events.pop();
-              for (const event of events) line.say({ event: event.startsWith('data:') ? 'data' : 'alive' });
-            }
-            line.say({ event: 'end' });
-          } catch { line.say({ event: 'error' }); }
-        })();
-        return { close: () => { done = true; line.closed = true; stop.abort(); } };
-      },
-    },
-  };
-}
-
 async function checkMobile(t, dir) {
   const { relay, port } = await openRelay(path.join(dir, 'mobile'));
   let stop;
@@ -217,7 +178,9 @@ async function checkMobile(t, dir) {
     const bridge = shellBridge((route, init) => fetch(`http://127.0.0.1:${port}${route}`, { ...init,
       headers: { authorization: `Bearer ${a.token}`, 'x-pleiad-host': a.hostId, 'x-pleiad-device': a.deviceId } }));
     const [reader] = await storedRows({ mobile: bridge });
-    t.ok('アプリの保存先も、Plus かどうかを読み元に付ける', reader.plus === true);
+    const mobile = { rows: { ...bridge.rows, stores: async () => [{ key: 'p', via: 'plus' }, { key: 'o', via: 'own' }] } };
+    const [plus, own] = await storedRows({ mobile });
+    t.ok('アプリの一覧でも Plus と自分の中継を区別する', plus.plus && !own.plus);
     const put = id => fetch(`http://127.0.0.1:${port}/v1/rows/put`, { method: 'POST', body: JSON.stringify({ rows: [sampleRow(id)] }), headers: { authorization: `Bearer ${SECRET}`, 'x-pleiad-host': hostA } });
     await put('first');
     const list = await reader.list({ limit: 40 });
@@ -248,18 +211,6 @@ async function checkMobile(t, dir) {
   } finally {
     stop?.();
     await relay.close();
-  }
-}
-
-/** アプリの下限（iOS 16・Android 13 の初めの WebView）に無い関数を消した環境で fn を走らせる */
-async function withoutNewerSignals(fn) {
-  const kept = Object.getOwnPropertyDescriptors(AbortSignal);
-  delete AbortSignal.any;
-  delete AbortSignal.timeout;
-  try {
-    await fn();
-  } finally {
-    Object.defineProperties(AbortSignal, { any: kept.any, timeout: kept.timeout });
   }
 }
 

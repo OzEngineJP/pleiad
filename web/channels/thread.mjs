@@ -1,3 +1,4 @@
+import { carryItems } from './carry.mjs';
 // スレッド（W3）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
@@ -19,6 +20,7 @@ import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
+import { channelSchedules, hostBlocked, unshared } from './start-host.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
@@ -99,11 +101,13 @@ export function createThread(host) {
   // 入力欄に最後に渡した「手元 1 台だけか」の判定（true/false/null。undefined はまだ画面へ渡していない）。
   // running の知らせでは、この判定が変わったときだけ入力欄を描き直す
   let paintedSingleLocal;
+  let paintedHeld = null;
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
   const tools = createToolSource({ loadToolSession: host.loadToolSession });
-  const places = createWorkPlaces({ host, onReady: () => composer?.refresh() });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
+  // bot が実際に動く場所（会話の行が手元に無いときの返信先の作業場所。core の pickCwd と同じ判定）。ホームは、このスレッドが動くホストの物
+  const places = createWorkPlaces({ host, onReady: () => composer?.refresh(), home: () => host.homeDirOf?.(S.hostId) ?? '' });
 
   // ---------------------------------------------------------------- DOM
   const root = el('section', 'ch-thread');
@@ -116,6 +120,8 @@ export function createThread(host) {
   const older = el('div', 'ch-older', t('channels:feed.older'));
   older.hidden = true;
   // 投稿の列は Chats と同じ列の入れ物（.col-lane。style.css の「列」）で真ん中に置く（可視化の［広げる］の基準もこの箱）
+  const originLine = (text) => el('p', 'th-branch-from', text);
+  const carried = originLine('');
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
@@ -161,6 +167,12 @@ export function createThread(host) {
       },
     },
     placeState: () => placeState(),
+    blocked: () => hostBlocked(host, S.hostId),
+    // 本文を読んだ後に止まったときは、理由を返信欄の上に出す（読めなかったときは本文に出ているので、重ねない）
+    hostNotice: () => {
+      const why = S.ready ? hostBlocked(host, S.hostId) : null;
+      return why ? { title: why } : undefined;
+    },
     // 入力欄の上の「あなた待ち」の、この入力欄の場所（サーバーの待ちの place.id と同じ形）
     waitPlace: () => (S.channelId && S.threadId ? `c/${S.channelId}/${S.threadId}` : null),
     bucket: () => S.channelId,
@@ -192,7 +204,7 @@ export function createThread(host) {
     session: () => receiverSession(),
     sessionOf: (bot) => sessionOf(bot),
     skills: threadSkills,
-    schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
+    schedules: () => channelSchedules(host, S.channelId, S.threadId),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
     // 編集して再送信・再送信と、その場で直す「編集」（tail.save。was は下書きから戻すときの保存した形か、今の見立て）が同じ帯を使う
@@ -236,7 +248,7 @@ export function createThread(host) {
       unlimitedFolders: places.isUnlimited(bot),
       place: {
         hosts,
-        mainHostId: localId,
+        mainHostId: hosts[0]?.id ?? localId,
         localHostId: localId,
         singleLocal,
         childHostIds: child.childHostIds,
@@ -248,17 +260,30 @@ export function createThread(host) {
     };
   }
 
-  const placeHosts = () => channelHosts(host, 'place');
+  /** 入力欄のホストの一覧。このスレッドが動くホスト（メイン）を先頭にする。個人の一覧は手元が先頭なので並べ直す */
+  function placeHosts() {
+    const rows = channelHosts(host, 'place');
+    const main = S.hostId;
+    return main ? [...rows].sort((a, b) => Number(b.id === main) - Number(a.id === main)) : rows;
+  }
+  /** ホストが止まった・戻った: 送れるかを描き直す */
+  function paintHeld() {
+    const held = hostBlocked(host, S.hostId);
+    if (held === paintedHeld) return;
+    paintedHeld = held;
+    composer.refresh();
+  }
 
-  /** スレッドの入力欄のメインのホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
+  /** この画面のホストと、「手元の PC 1 台だけか」の判定（true/false/null） */
   function placeHostJudgement(hosts) {
-    const localId = hosts[0]?.id ?? ownHostIdOrNull();
+    const ownHostId = host.ownHostId?.() ?? ownHostIdOrNull() ?? '';
+    const localId = ownHostId || (hosts[0]?.id ?? null);
     return {
       localId,
       singleLocal: singleLocalHost({
         local: { id: localId, cloud: Boolean(host.plusHost) },
         remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(), workspace: host.workspace?.() ?? null,
-        ownHostId: host.ownHostId?.() ?? ownHostIdOrNull() ?? '',
+        ownHostId,
       }),
     };
   }
@@ -532,7 +557,8 @@ export function createThread(host) {
       const id = S.threadId;
       const row = { threadId: id, statusId: S.thread?.statusId ?? '', title: threadTitle(), cwd: S.thread?.initialCwd ?? null, sessions: S.thread?.sessions ?? {} };
       if (row.statusId && row.statusId !== ARCHIVE_STATUS && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
-      const { head: top, tail } = threadMenuItems({ t, row, statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
+      const { head: top, tail } = threadMenuItems({ t, row, carry: carryItems(host, { ...row, hostId: S.hostId }, S.channel),
+        statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
         act: threadActs(paneWrites, id, { notify, botName: (botId) => S.bots.get(botId)?.name ?? botId }) });
       items.push({ sep: true }, ...top, { sep: true }, ...tail);
     }
@@ -840,7 +866,8 @@ export function createThread(host) {
     const sessionId = S.thread?.sessions?.[bot.id] ?? null;
     const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) : null;
     if (!row?.cwd) places.warm([bot]);
-    return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '' };
+    // 行が無い会話（ほかのホストの会話はこの画面の一覧に無い）の cwd は推した値。表示には使うが、`!` の実行には渡さない（guessed）
+    return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '', guessed: !row?.cwd };
   }
 
   /** そのスレッドの bot の会話（右パネルの作業場所の基準・git・ブラウザー）。最後に動いた bot の会話 */
@@ -921,7 +948,7 @@ export function createThread(host) {
     // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
     const current = S.ready && S.threadId ? S.threadId : null;
     if (head.store.getState().current !== current) head.store.setState({ current });
-    setEntry('header', { id: S.threadId, title: threadTitle() });
+    setEntry('header', { id: S.threadId, title: threadTitle(), locked: false });
     paintSession();
     syncTodo();
   }
@@ -1132,7 +1159,7 @@ export function createThread(host) {
   const describeSystem = (p) => {
     const call = describeCall(calls, host.viewHostId?.(), p, ctx);
     if (call) return call;
-    if (p.author?.kind !== 'system') return undefined;
+    if (p.author?.kind !== 'system' || p.notice?.kind === 'noCandidate') return undefined;
     const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
     if (p.notice?.kind === 'initialCwd') return { ...row, trace: true, time: whenText(p.at) };
     // 通話の終わり: 自分の PC に写したページがあれば、その下に「開く」の行（自分の画面だけ。web/call/pages.mjs）
@@ -1198,6 +1225,13 @@ export function createThread(host) {
 
   function paintAll() {
     const first = S.posts[0];
+    const uid = first?.carriedBy;
+    if (uid) {
+      const self = getSelfPerson();
+      const name = S.personOf?.(uid)?.name || (uid === self.uid && self.name) || t('channels:feed.unknownPerson');
+      carried.textContent = t('channels:thread.carriedBy', { name });
+      if (!carried.parentNode) rootSlot.before(carried);
+    } else carried.remove();
     firstPost.show({ posts: first ? [first] : [] });
     paintReplies();
     older.hidden = !S.nextBefore;
@@ -1226,6 +1260,7 @@ export function createThread(host) {
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
     syncShellRows();
+    carried.remove();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
@@ -1255,6 +1290,8 @@ export function createThread(host) {
     S.queue = [];
     firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
+      const removed = unshared(host, S.hostId);
+      if (removed) throw new Error(removed);
       const [page, channel] = await Promise.all([
         host.invoke('channels.read', { channelId, threadId, around, limit: pageSize(log, true, Boolean(around)) }),
         host.invoke('channels.get', { channelId }).catch(() => null),
@@ -1314,7 +1351,14 @@ export function createThread(host) {
       probe.cancel();
       if (seq !== S.seq) return;
       retryLoad = () => load(around);
-      firstPost.show({ error: { message: host.offlineText?.(err) ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
+      // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
+      const unavailable = unshared(host, S.hostId) ?? host.offlineText?.(err);
+      const row = unavailable ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
+      if (row) {
+        head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
+        composer.setPlaceholder(t('channels:thread.composer.placeholder'));
+      }
+      firstPost.show({ error: { message: unavailable ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: retryLoad } });
     }
   }
@@ -1752,7 +1796,8 @@ export function createThread(host) {
     }
     for (const n of log.querySelectorAll('.th-branch')) n.remove();
     if (rootPost.branchOf) {
-      const line = el('p', 'th-branch th-branch-from', t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      const line = originLine(t('channels:thread.branch.from', { title: summary.from?.title ?? t('channels:thread.untitled') }));
+      line.classList.add('th-branch');
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
@@ -2081,7 +2126,7 @@ export function createThread(host) {
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', hash: true });
-    head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false } }));
+    head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false, locked: false } }));
     markSelected();
     return load(postId ?? undefined);
   }
@@ -2117,9 +2162,11 @@ export function createThread(host) {
       paintSubs();
       paintStop();
       todo?.paintMark?.();
+      paintHeld();
     },
     /** ホストの一覧が確定・増減した: 手元 1 台だけかの判定が変わったときだけ、入力欄の省き方を描き直す */
     hostsChanged() {
+      if (S.threadId) paintHeld();
       if (!S.ready || !S.threadId) return;
       const { singleLocal } = placeHostJudgement(placeHosts());
       if (paintedSingleLocal === undefined) { paintedSingleLocal = singleLocal; return; }

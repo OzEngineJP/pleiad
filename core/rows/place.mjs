@@ -30,8 +30,8 @@ const same = (a, b) => Object.keys(a).every(key => (key === 'botIds' ? a.botIds.
  * @param {(title: string) => string} o.mask 秘密の値を伏せる
  * @param {(error: unknown) => void} o.onError
  */
-export function createHostPlace({ workspaceId = null, uid = null, hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
-  let epoch, current = null, rows = new Map(), log = [], seq = 0;
+export function createHostPlace({ workspaceId = null, uid = null, scope = () => null, hostId, sessions, threads, activity, readChat, readThread, mask, onError }) {
+  let epoch, previousScope, current = null, rows = new Map(), log = [], seq = 0;
   let dirty = true, dirtyChannels = null;   // dirtyChannels: 読み直すチャンネル。null は全部
   const threadsOf = new Map();
   const watchers = new Set();
@@ -68,7 +68,8 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
   }
 
   async function refresh() {
-    const channels = dirtyChannels;
+    const key = scope();
+    const channels = key === previousScope ? dirtyChannels : null;
     dirty = false;
     dirtyChannels = new Set();
     let listed, changed;
@@ -79,9 +80,11 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
       dirtyChannels = null;
       throw error;
     }
+    if (key !== scope()) return refresh();
     for (const id of channels ?? [...threadsOf.keys()]) threadsOf.delete(id);
     for (const [id, list] of changed) threadsOf.set(id, list);
-    if (hostId() !== current) {
+    if (hostId() !== current || previousScope !== key) {
+      previousScope = key;
       current = hostId();
       epoch = randomUUID();
       rows = new Map();
@@ -110,7 +113,7 @@ export function createHostPlace({ workspaceId = null, uid = null, hostId, sessio
 
   /** 変化があれば作り直してから返る。同時に頼まれても 1 本ずつ */
   function fresh() {
-    return working = working.catch(() => {}).then(() => dirty && refresh());
+    return working = working.catch(() => {}).then(() => (dirty || previousScope !== scope()) && refresh());
   }
 
   function gather() {

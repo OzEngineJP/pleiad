@@ -17,6 +17,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { readAgentTasks } from '../lib/data-store.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { uninstallRestartMode } from '../lib/restart.mjs';
+import { ownPid, stopOwn } from '../lib/own-process.mjs';
 
 const { createServerLink, readLinkInfo } = createRequire(import.meta.url)('../../desktop/server-link.cjs');
 
@@ -113,7 +114,7 @@ export default async function (t) {
     const childPids = new Set();
     try {
       const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
-      holderPid = found.pid;
+      holderPid = ownPid(found.pid);
       found.client.close();
       a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
       link = await attachMain(dataDir, a);
@@ -162,7 +163,7 @@ export default async function (t) {
         for (const child of probe?.welcome.children ?? []) if (child.pid) childPids.add(child.pid);
         probe?.shutdown();
         probe?.close();
-        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
       }
       for (const pid of childPids) await until(() => !alive(pid), 10_000, `子（${pid}）が終わる`).catch(() => {});
       await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
@@ -179,7 +180,7 @@ export default async function (t) {
     let holderPid = null, a = null, c = null, link = null;
     try {
       const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
-      holderPid = found.pid;
+      holderPid = ownPid(found.pid);
       found.client.close();
       a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
       link = await attachMain(dataDir, a);
@@ -202,7 +203,7 @@ export default async function (t) {
         const probe = await connectHolder({ dataDir, root }).catch(() => null);
         probe?.shutdown();
         probe?.close();
-        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
       }
       await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
     }
@@ -223,7 +224,7 @@ export default async function (t) {
     let holderPid = null, a = null, b = null, c = null, d = null, link = null;
     try {
       const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
-      holderPid = found.pid;
+      holderPid = ownPid(found.pid);
       found.client.close();
       a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
       link = await attachMain(dataDir, a);
@@ -278,7 +279,7 @@ export default async function (t) {
         const probe = await connectHolder({ dataDir, root }).catch(() => null);
         probe?.shutdown();
         probe?.close();
-        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { stopOwn(holderPid); });
       }
       await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
     }

@@ -89,7 +89,7 @@ export function createShellRuns({ store, emit, timeoutMs = Number(process.env.PL
     try {
       const held = holder && !run.ac.signal.aborted ? await holder.start(run, { timeoutMs }).catch(e => { console.error('shell: 保持役に載せられなかった:', e?.message ?? e); return null; }) : null;
       if (held) { started(); return driveHeld(run, held, onOutput); }
-      const result = runHost({ command: run.command, cwd: run.cwd, timeoutMs, signal: run.ac.signal, onOutput, ...(Object.keys(run.env).length ? { env: { ...process.env, ...run.env } } : {}) });
+      const result = runHost({ command: run.command, cwd: run.cwd, timeoutMs, signal: run.ac.signal, onOutput, passEnv: Object.keys(run.env ?? {}), ...(Object.keys(run.env).length ? { env: { ...process.env, ...run.env } } : {}) });
       started();
       return result;
     } finally { started(); }

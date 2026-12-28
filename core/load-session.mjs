@@ -18,6 +18,16 @@ function placeBotStartFailures(messages, failures) {
   return rows;
 }
 
+/**
+ * 履歴の行に、入力欄の `!`（走らせた分の終了コード・渡していない分・走っている分）と送信予定の時刻を足す。
+ * 止まっているホストの読み取りも使う
+ */
+export function decorateRows(sessionId, messages, sidecar, { backend, shellRuns }) {
+  const rows = [...shellRuns.placeKept(shellRuns.decorate(messages, sidecar, backend), sidecar), ...shellRuns.rows(sessionId, sidecar)];
+  // 送信予定で送った発言には、予定の時刻を付ける（画面は遅れて送ったものにだけ「9:00 の予定を 9:32 に送りました」を出す）
+  return decorateScheduled(rows, sidecar.scheduledSends);
+}
+
 // 読み始めた時点のターンを保持し、返す時点の流れの通し番号を使う。
 export async function loadSession(msg, reply, {
   ws, setWatch, browserScope, browserRemote, browserUnifyWs,
@@ -98,12 +108,9 @@ export async function loadSession(msg, reply, {
     const decorating = performance.now();
     // 読んだ履歴を渡し、Codex のように記録を自分で読めない相手の履歴をもう一度読ませない。
     if (!msg.args?.outline && !msg.args?.older) sessionSearch.refreshOpened(sessionId, data.messages);
-    // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す。
-    // 渡さなかった分は、次の人の発言の前に差す
+    // 入力欄の `!` と送信予定の印。系譜の照合（outline）には行も時刻も足さない
     data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
-      : [...shellRuns.placeKept(shellRuns.decorate(data.messages, sidecar, backend), sidecar), ...shellRuns.rows(sessionId, sidecar)];
-    // 送信予定で送った発言には、予定の時刻を付ける（画面は遅れて送ったものにだけ「9:00 の予定を 9:32 に送りました」を出す）
-    if (!msg.args?.outline) data.messages = decorateScheduled(data.messages, sidecar.scheduledSends);
+      : decorateRows(sessionId, data.messages, sidecar, { backend, shellRuns });
     timing.add('decorate', performance.now() - decorating);
     // 系譜の照合（web/branches.mjs）は uuid・役割・本文・ツール名しか見ない。
     // ツール結果や提示まで載せると、家族を開くたびに数十MBが流れて画面が止まる。

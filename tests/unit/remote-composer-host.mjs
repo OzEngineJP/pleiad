@@ -142,6 +142,26 @@ export default async function (t) {
     t.ok('つなぎ直したホストは読み直す', asked.some(a => a.command === 'backends' && a.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'));
   }
 
+  // ---- 一覧だけの読み直し（reloadList）は、ログインの状態を待たない ----
+  {
+    const host = 'hosteezzzzzzzzzzzzxxxxxxx1';
+    let fail = false, listed = 0;
+    const agents = createHostAgents({
+      request: async (command) => {
+        if (command === 'backends') { listed++; if (fail) throw new Error('offline'); return [{ id: 'codex', label: 'Codex' }]; }
+        if (command === 'prefs') return {};
+        return new Promise(() => {});   // ログインの確認が終わらない
+      },
+    });
+    await agents.reloadList(host);
+    t.ok('一覧が届いたところで戻る', agents.listOn(host)?.[0].id === 'codex');
+    await agents.reloadList('hostownzzzzzzzzzzzzl56od73');
+    t.ok('手元のホストには聞かない', listed === 1);
+    fail = true;
+    await agents.reloadList('hostfzzzzzzzzzzzzzxxxxxxx2');
+    t.ok('読めなくても戻る', listed === 2 && agents.listOn('hostfzzzzzzzzzzzzzxxxxxxx2') === null);
+  }
+
   // ---- 止まったクラウドの一覧（Pleiad エージェント 1 件）は、起きたら本物の答えに入れ替わる（30 秒の読み直し待ちを残さない）
   {
     const host = 'hostdzzzzzzzzzzzzzzxxxxxxx';
@@ -231,6 +251,11 @@ async function openRemoteRow(t) {
   t.ok('読めたら行を返し、描き直しを頼む', held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt')?.backend === 'devin' && changed.join() === 'r1');
   t.ok('予約の知らせを開いている会話の行に重ねる', held.patch('r1', { nextSettings: { backend: 'codex' } }) && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').nextSettings.backend === 'codex'
     && held.patch('other', { nextSettings: {} }) === false);
+  held.adopt({ id: 'r1', title: '実際の題', cwd: '/work/team/repo', backend: 'devin', lastModified: 1000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  held.adopt({ id: 'r1', title: '表示の題', cwd: 'repo', backend: 'codex', lastModified: 2000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt', { display: true });
+  t.ok('脇の一覧の表示用の行は題と状態だけを写し、作業場所などの実データを上書きしない',
+    held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').title === '表示の題' && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').cwd === '/work/team/repo'
+      && held.rowOf('r1', 'hostbzzzzzzzzzzzzzzq4kuqxt').backend === 'devin');
 
   // 読んでいる間に別の会話へ移ったら、前の会話の応答は使わない
   held.rowOf('r2', 'hostbzzzzzzzzzzzzzzq4kuqxt');
@@ -245,6 +270,25 @@ async function openRemoteRow(t) {
   pending.get('r1')(null);
   await settle();
   t.ok('読めない（古いホスト・会話だけの権限）ときは null のまま', held.peek('r1') === null);
+
+  // 読めていない間に届いた脇の一覧の表示行は、欠けた会話行を作らない。題は脇の行の側が持つ
+  const unreadableAsked = [];
+  const unreadable = createOpenRemoteSession({
+    request: async (command, args) => { unreadableAsked.push(args.args.sessionId); throw new Error('offline'); },
+    changed: () => {},
+  });
+  unreadable.rowOf('gone', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  const unreadableBefore = unreadableAsked.length;
+  const adoptedDisplay = unreadable.adopt({ id: 'gone', title: '表示の題', lastModified: 2000 }, 'hostbzzzzzzzzzzzzzzq4kuqxt', { display: true });
+  t.ok('読めていない会話には題だけの欠けた行を作らない', adoptedDisplay === false && unreadable.peek('gone') === null,
+    `adopted=${adoptedDisplay} peek=${JSON.stringify(unreadable.peek('gone'))}`);
+  for (let i = 0; i < 5; i++) unreadable.rowOf('gone', 'hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  t.ok('読めていない間の描き直しで問い合わせを増やさない', unreadableAsked.length === unreadableBefore, JSON.stringify(unreadableAsked));
+  unreadable.retry('hostbzzzzzzzzzzzzzzq4kuqxt');
+  await settle();
+  t.ok('つながり直したら 1 回読み直す', unreadableAsked.length === unreadableBefore + 1, JSON.stringify(unreadableAsked));
 }
 
 /**
@@ -260,6 +304,7 @@ async function openRemoteConversation(t) {
   try {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
     const { createOpenRemoteSession } = await import('../../web/open-remote-session.mjs');
+    let panel, slash, offline = false;
     const vocabReads = [], sessionReads = [], usage = [];
     const remoteRows = {
       'remote-1': { id: 'remote-1', backend: 'devin', model: 'swe-2', effort: 'high', mode: 'plan', cwd: '/home/b/repo', nextSettings: null },
@@ -279,7 +324,7 @@ async function openRemoteConversation(t) {
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
     let controls;
     const openRemote = createOpenRemoteSession({
-      request: async (command, args) => { sessionReads.push({ command, ...args }); return remoteRows[args.args.sessionId] ?? null; },
+      request: async (command, args) => { sessionReads.push({ command, ...args }); if (offline) throw new Error('offline'); return remoteRows[args.args.sessionId] ?? null; },
       changed: () => { controls.syncTopbar({ list: false }).catch(() => {}); },
     });
     const localRow = { id: 'local-1', backend: 'claude', model: 'opus-local', mode: 'default', cwd: 'C:/work', nextSettings: null };
@@ -298,7 +343,7 @@ async function openRemoteConversation(t) {
       paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {},
       selectedMode: (s, bid, modes, chosen) => chosen?.mode ?? s?.nextSettings?.mode ?? s?.mode ?? 'default',
       loadVocab: async (backend, account, cwd, hostId = '') => { vocabReads.push({ backend, cwd, hostId }); return { modes: { default: {}, plan: {} }, models: { '': {}, 'swe-2': {}, 'gpt-host': {}, 'opus-local': {} } }; },
-      chatComposer: { useControls: () => ({ paint() {} }), useSlash: () => ({}) },
+      chatComposer: { useControls: o => { panel = o; return { paint() {} }; }, useSlash: o => (slash = o) },
       conversationRequests: {}, loadAccounts: async () => [], compatEndpoints: { load: async () => [] },
       hostConnections, hostAgents, remoteHosts: [], cwdOptions: () => [], ownHostId: () => '',
       sessionHost: (id) => (id.startsWith('remote-') ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : null), openRemote,
@@ -350,6 +395,26 @@ async function openRemoteConversation(t) {
     choice = controls.composerSelection();
     t.ok('手元の会話へ戻ると、手元の行と使用量の札に戻る', choice.backend === 'claude' && !choice.hostId && usage.some(u => u.backend === 'claude' && !u.hidden));
     t.ok('開いていないほかのホストの会話は読まない', !sessionReads.some(r => r.args.sessionId === 'remote-2'));
+
+    offline = true;
+    ports.current = 'remote-2';
+    const host = ports.sessionHost(ports.current);
+    ports.otherRows = { find: (h, id) => h === host && id === 'remote-2' ? { cwd: 'other' } : null };
+    ports.repository.git = { branch: 'local' };
+    const gitDirs = [];
+    ports.refreshGit = async () => { gitDirs.push(ports.cwd); };
+    await controls.syncTopbar({ list: false });
+    await settle();
+    const view = panel.get();
+    t.ok('停止中は一覧の末尾だけを表示し、手元のブランチを残さない', view.place.defaultFolder === 'other' && !view.git);
+    t.ok('末尾・ホーム・手元の下書きを作業パスにしない', ports.cwd === '' && !slash.cwd() && !controls.vocabCwd(null), ports.cwd);
+    offline = false;
+    openRemote.retry('another-host');
+    t.ok('別のホストの復帰では読み直さない', sessionReads.length === 2);
+    openRemote.retry(host);
+    await settle();
+    t.ok('再接続で開いている会話を読み直し、実際のパスを使う', panel.get().cwd === '/home/b/other' && slash.cwd() === '/home/b/other', ports.cwd);
+    t.ok('Git の更新も会話の作業パスで行う', gitDirs.at(-1) === '/home/b/other');
   } finally {
     globalThis.document = globals.document;
     globalThis.window = globals.window;

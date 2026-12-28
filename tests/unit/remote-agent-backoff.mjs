@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { WebSocketServer } from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import { createRelay } from '../../relay/server.mjs';
 import { createRemoteHost } from '../../core/remote/connector.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
@@ -19,6 +19,8 @@ import { DeviceLink, LINK_BACKOFF } from '../../core/remote/device-link.mjs';
 import { generateKeyPair, hostIdFor, Handshake, prologueFor } from '../../core/remote/noise.mjs';
 import { Channel } from '../../core/remote/channel.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
+import { createTransport } from '../../web/transport.mjs';
+import { createDesktopHostConnection } from '../../web/desktop-host-transport.mjs';
 
 export const name = 'remote-agent-backoff';
 export const title = '共有の通信路の張り直し: ホストが不在・一時停止・Plus から外された場合の上限と既定値';
@@ -68,8 +70,11 @@ export default async function (t) {
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise(resolve => server.once('listening', resolve));
     closers.push({ close() { for (const ws of server.clients) ws.terminate(); server.close(); } });
-    let admitted = false;
+    let admitted = 0;
+    const sockets = new Set();
     server.on('connection', (ws, req) => {
+      sockets.add(ws);
+      ws.on('close', () => sockets.delete(ws));
       let transport, channel, hello;
       ws.on('message', data => {
         if (channel) return channel.receive(data);
@@ -80,20 +85,64 @@ export default async function (t) {
           transport = hs.split();
           return;
         }
-        admitted = JSON.parse(transport.decrypt(data).toString()).type === 'admit' && hello.plus.ticket === 'grant'
-          && hello.platform === 'browser' && req.headers.origin === 'https://example.test' && ws.protocol === 'pleiad-browser-v1';
+        if (JSON.parse(transport.decrypt(data).toString()).type === 'admit' && hello.plus.ticket === 'grant'
+          && hello.platform === 'browser' && req.headers.origin === 'https://example.test' && ws.protocol === 'pleiad-browser-v1') admitted += 1;
         ws.send(transport.encrypt(Buffer.from(JSON.stringify({ type: 'approved' }))));
         channel = new Channel({ role: 'host', transport, send: b => ws.send(b), hello: { hostName: 'test' } });
+        channel.on('stream', stream => { if (stream.kind === 'ws' && stream.head?.path === '/ws') void stream.accept(); });
         channel.start();
       });
     });
-    const scoped = createRemoteDevice({ dir: path.join(scratch, 'scoped'), name: 'desktop' });
+    const deviceLogs = [];
+    const scoped = createRemoteDevice({ dir: path.join(scratch, 'scoped'), name: 'desktop', log: line => deviceLogs.push(line) });
     closers.push({ close: () => scoped.closeAll() });
-    const proxy = await scoped.open(id, { tenantId: 'workspace', hostPublicKey: keys.publicKey.toString('base64url'),
+    const tickets = { available: true };
+    const scope = { tenantId: 'workspace', hostPublicKey: keys.publicKey.toString('base64url'),
       relayUrl: 'ws://127.0.0.1:' + server.address().port,
-      ticket: async () => ({ origin: 'https://example.test', relay: 'ticket', admission: 'grant' }) });
+      ticket: async () => {
+        if (!tickets.available) throw Object.assign(new Error('workspace ticket failed'), { status: 503, code: 'unavailable' });
+        return { origin: 'https://example.test', relay: 'ticket', admission: 'grant' };
+      } };
+    const proxy = await scoped.open(id, scope);
     await until(() => proxy.link.state === 'connected', 5000, 'ワークスペースの券で接続');
-    t.ok('未登録のホストにはワークスペースの券で接続し、常設の登録を増やさない', admitted && !(await scoped.store.hosts()).length);
+    t.ok('未登録のホストにはワークスペースの券で接続し、常設の登録を増やさない', admitted === 1 && !(await scoped.store.hosts()).length);
+
+    // ---- 本物の DeviceLink: ホストが 1001 で閉じ、券が 503 になって線が止まったあと、開き直しでつなぎ直す
+    tickets.available = false;
+    for (const ws of [...sockets]) ws.close(1001, 'host closed');
+    await until(() => proxy.link.state === 'paused' && !proxy.link.running, 5000, '券の 503 で線が止まる');
+    t.ok('ホストが閉じたあとの券の 503 は paused で線を止める（裏では張り直し続けない）', admitted === 1);
+    const pausedLog = deviceLogs.find(line => line.includes(`host=${id}`) && line.includes('state=paused'));
+    t.ok('ワークスペースの線が止まった理由を、秘密を出さずに記録へ残す',
+      Boolean(pausedLog?.includes('via=workspace') && pausedLog.includes('diagnostic=ticket-failed') && !pausedLog.includes('workspace ticket failed')),
+      JSON.stringify(deviceLogs));
+    tickets.available = true;
+    await scoped.open(id, scope);
+    await until(() => proxy.link.state === 'connected', 5000, '開き直しでワークスペースの線がつながる');
+    t.ok('止まったワークスペースの線は、開き直しでつなぎ直す', admitted === 2, JSON.stringify({ admitted, state: proxy.link.state, running: proxy.link.running }));
+
+    // ---- 本物の desktop-host-transport: 開き直しで線が connecting に戻れば、offline を挟まずプロキシの /ws が待つ
+    tickets.available = false;
+    for (const ws of [...sockets]) ws.close(1001, 'host closed');
+    await until(() => proxy.link.state === 'paused' && !proxy.link.running, 5000, '2 回目の券の 503 で線が止まる');
+    tickets.available = true;
+    const openedStates = [];
+    const desktopConn = createDesktopHostConnection(id, {
+      bridge: {
+        async open(hostId) {
+          const px = await scoped.open(hostId, scope);
+          openedStates.push(px.status.state);
+          return { ok: true, url: px.url, status: px.status };
+        },
+        async http() { throw new Error('unused'); },
+      },
+      createTransport, message: key => key, protocolVersion: 4, WebSocketCtor: WebSocket,
+    });
+    await sleep(250);
+    t.ok('開き直した線は connecting で返り、desktop-host-transport は offline を通らない',
+      openedStates[0] === 'connecting' && desktopConn.state === 'connecting',
+      JSON.stringify({ openedStates, state: desktopConn.state, link: proxy.link.state }));
+    desktopConn.close();
     await scoped.close(id);
     t.ok('窓を閉じるとワークスペースの接続も終える', !proxy.link.running);
 
@@ -181,6 +230,22 @@ export default async function (t) {
     const px = await wiring.open(ownRec.hostId);
     t.ok('窓は同じ線を使い、開いている間はホストが居ない間の上限が maxMs（前の窓の線と同じ）',
       px.link === ownLink && px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    let retries = 0;
+    const retryNow = ownLink.retryNow.bind(ownLink);
+    ownLink.retryNow = (...args) => { retries += 1; return retryNow(...args); };
+    const again = await wiring.open(ownRec.hostId);
+    t.ok('開いている窓のプロキシを開き直すときは、残っている線の張り直しの待ちを打ち切る',
+      again === px && retries === 1, JSON.stringify({ same: again === px, retries }));
+    closeRelay2.api.code = 4401;
+    ownLink.retryNow();
+    await until(() => ownLink.state === 'revoked' && !ownLink.running, 5000, '共有の線が取り消しで止まる');
+    const beforeStoppedOpen = retries;
+    const stopped = await wiring.open(ownRec.hostId);
+    t.ok('共有の線が止まり直した後は、開き直しで重ねて張り直さない',
+      stopped === px && retries === beforeStoppedOpen && !ownLink.running, JSON.stringify({ same: stopped === px, retries, beforeStoppedOpen, running: ownLink.running }));
+    ownLink.retryNow = retryNow;
+    closeRelay2.api.code = 4404;
+    ownLink.start();
     await wiring.close(ownRec.hostId);
     t.ok('窓を閉じると、線は止めずに上限を 5 分へ戻す', ownLink.running && ownLink.backoff.offlineMaxMs === 300_000, JSON.stringify(ownLink.backoff));
     await wiring.closeAll();

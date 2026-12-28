@@ -75,14 +75,19 @@ try {
     if (!server.signedIn) await server.signIn();
     await page.locator('#facePages').waitFor({ state: 'attached' });
   };
+  // ログインの前に作った会話があるので、ログインの後に Plus への追加を聞かれる。答えるまで保存先はこの PC で、
+  // 「あとで」と答えると Plus の個人（偽の Plus のページがある側）が開く
+  const openPlusPersonal = async page => {
+    const ask = page.getByRole('dialog', { name: 'この PC のデータを Pleiad Plus に追加しますか' });
+    await ask.getByRole('button', { name: 'あとで', exact: true }).click();
+    await ask.waitFor({ state: 'hidden' });
+  };
   const railIconAppearance = tab => tab.locator('.side-face-ico').evaluate(svg => {
     const { fill, stroke } = getComputedStyle(svg.querySelector('.sf-body'));
     const { width, height } = svg.getBoundingClientRect();
     const { backgroundColor } = getComputedStyle(svg.closest('button'));
     return { width, height, fill, stroke, backgroundColor };
   });
-
-  if (process.env.PLEIAD_TEST_FRAME_SHOTS) await captureComparisons(process.env.PLEIAD_TEST_FRAME_SHOTS);
 
   // ログインしていなくても、左の列にページが残る（この PC のページを使える）。ページを開いたままログアウトしても、そのまま開いている。
   // ページの住所で開いても会話へ戻らない。Plus のブラウザー版だけは、ログインしていなければ入口の画面なので閉じる（そちらは frame-bridge の試験）
@@ -112,6 +117,7 @@ try {
 
   await withPage(1280, {}, async page => {
     await plusKnown(page);
+    await openPlusPersonal(page);
     await page.locator('#facePages').waitFor();
     assert.equal(await page.locator('.titlebar').isVisible(), false);
     assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
@@ -357,6 +363,9 @@ try {
   } finally {
     await offline.close();
   }
+
+  // 比較用の画像は、追加の質問に答え終えた後に撮る（先に撮ると、質問の窓が写る）
+  if (process.env.PLEIAD_TEST_FRAME_SHOTS) await captureComparisons(process.env.PLEIAD_TEST_FRAME_SHOTS);
 
   async function captureComparisons(output) {
     await server.signIn();

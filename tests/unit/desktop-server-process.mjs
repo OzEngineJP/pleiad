@@ -3,6 +3,7 @@
 //   - 古いレポートを消す・読む（別の pid・古い分は読まない）・終了コードが分からないときの書き方
 //   - 本物: 小さいヒープの別プロセスを実際にメモリ不足で落とし、レポートが出る・環境変数が入っていない・1 行に理由が出る
 //     （置き場が ASCII だけ・日本語を含むの両方。Windows は breakaway の起こし方も）
+//   - 本物: 起こしたサーバーの stop() は、走っていれば止め、終わった後は pid が別のプロセスの物になっていても止めない
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -58,7 +59,26 @@ async function crash(t, label, { home, logDir, mode }) {
     && /heap \d+ MB of limit \d+ MB, rss \d+ MB \(report\.[\d.]+json\)$/.test(line) && !line.includes('\n'), line);
 }
 
+/** 起こしたサーバーの後片付け。終わった後は、その pid が生きて見えても（使い回し）止めない */
+async function stopLaunched(t, mode) {
+  const launch = script => boot.launchServer({ mode, nodeExe: process.execPath, args: ['-e', script], cwd: os.tmpdir(), env: { ...process.env } });
+  const gone = async pid => { const end = Date.now() + 30_000; while (boot.isAlive(pid) && Date.now() < end) await sleep(50); await sleep(100); return !boot.isAlive(pid); };
+  const running = await launch('setInterval(() => {}, 1000)');
+  t.ok(`後片付け（${mode}）: 走っているサーバーは止める`, running.stop() === true && await gone(running.pid));
+  const ended = await launch('0');
+  await gone(ended.pid);
+  const signals = [];
+  const original = process.kill;
+  process.kill = (pid, signal) => { signals.push([pid, signal]); return true; };   // pid は、もう別のプロセスの物
+  let stopped;
+  try { stopped = ended.stop(); } finally { process.kill = original; }
+  t.ok(`後片付け（${mode}）: 自分で終わったサーバーは、その pid が別のプロセスの物になっていても止めない`, stopped === false && !signals.length, JSON.stringify(signals));
+}
+
 export default async function (t) {
+  await stopLaunched(t, 'detached');
+  if (process.platform === 'win32') await stopLaunched(t, 'breakaway');
+
   // ---- 起動引数
   {
     const appDir = path.join('R', 'app', 'k');

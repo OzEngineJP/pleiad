@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -61,7 +62,7 @@ export default async function (t) {
     // ---- 実行
     let clock = 5000;
     const events = [];
-    const channels = createChannelService({ emit: event => events.push(event), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
+    const channels = createChannelService({ places: memoryPlaces(), emit: event => events.push(event), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
     await channels.start();
     const bound = { s_bot: { botId: 'b_owl', kind: 'thread' } };
     const modes = { s_ro: { scope: 'readonly', autonomy: 'ask' }, s_plan: { scope: 'readonly', autonomy: 'ask' } };
@@ -184,7 +185,7 @@ export default async function (t) {
     t.ok('delete: 人は bot の投稿を消せる。画面からは消えて（本文は空）、記録には本文が残る', botDeleted.ok && botDeleted.result.deleted === true
       && (await channels.getPost({ channelId: cid, postId: botDoomed.result.id })).deletedAt > 0 && (await channels.getPost({ channelId: cid, postId: botDoomed.result.id })).text === ''
       && logs.some((s) => s.includes('bot の消される返事')), JSON.stringify(botDeleted));
-    const orgChannel = await channels.create({ name: 'org-ops', workspaceId: 'ws_org' });
+    const orgChannel = await channels.create({ name: 'org-ops', workspaceId: 'ws_org' }, { kind: 'human', uid: 'u_owner' });
     const orgBotPost = await channels.post({ channelId: orgChannel.id, text: '組織の bot の投稿' }, { kind: 'bot', botId: 'b_owl' });
     const orgDenied = await run(HUMAN, 'channels.delete', { channelId: orgChannel.id, postId: orgBotPost.id });
     t.ok('delete: 組織のチャンネルでは、人も bot の投稿を消せない（NOT_YOUR_POST。投稿は残る）', !orgDenied.ok && orgDenied.code === 'NOT_YOUR_POST'
@@ -259,10 +260,10 @@ export default async function (t) {
     const activeDelete = await run(HUMAN, 'channels.deleteChannel', { channelId: gid });
     t.ok('アーカイブ前のチャンネルは削除できない', !activeDelete.ok && activeDelete.code === 'CHANNEL_DELETE_REQUIRES_ARCHIVE', activeDelete.error);
     const removed = await run(HUMAN, 'channels.deleteChannel', { channelId: cid });
-    const index = JSON.parse(await fs.readFile(path.join(tmp, 'channels', 'index.json'), 'utf8'));
+    const { reads } = JSON.parse(await fs.readFile(path.join(tmp, 'channels', 'host.json'), 'utf8'));
     const removedLog = await fs.stat(path.join(tmp, 'channels', `${cid}.jsonl`)).then(() => false, err => err.code === 'ENOENT');
     t.ok('完全な削除で定義・既読・投稿ファイル・スレッドが消え、別のチャンネルとその投稿は残る', removed.ok && removed.result.deleted
-      && !index.channels.some(row => row.id === cid) && !Object.hasOwn(index.reads, cid) && removedLog
+      && !(await channels.list()).some(row => row.id === cid) && !Object.hasOwn(reads, cid) && removedLog
       && (await channels.threads.list(cid)).length === 0
       && (await channels.read({ channelId: gid })).posts.some(row => row.id === root.result.id), JSON.stringify(removed));
     await channels.close();   // DB の接続（スレッドの状態）を離す
@@ -274,7 +275,7 @@ export default async function (t) {
       const BOTS = [{ id: 'b_owl', name: 'Owl', icon: '🦉' }, { id: 'b_fox', name: 'Fox', icon: '🦊' }, { id: 'b_lynx', name: 'Lynx', icon: '🐺' }];
       const botModes = { b_owl: 'default', b_fox: 'auto', b_lynx: 'bypass' };            // Owl は都度確認・Fox は聞かずに進む（範囲は同じで自律が上）・Lynx は全部自動
       const MODE_ENTRY = { default: { scope: 'workspace', autonomy: 'ask', label: '都度確認' }, auto: { scope: 'workspace', autonomy: 'judge', label: '自動判断' }, bypass: { scope: 'full', autonomy: 'never', label: '全部自動' }, plan: { scope: 'readonly', autonomy: 'ask', label: '計画' } };
-      const reviewChannels = createChannelService({ dir: path.join(tmp, 'review'), now: () => (tick += 10), listBots: async () => BOTS,
+      const reviewChannels = createChannelService({ places: memoryPlaces(), dir: path.join(tmp, 'review'), now: () => (tick += 10), listBots: async () => BOTS,
         hooks: { posted: async (post, channel, extra) => { posted.push({ post, channel, extra }); } } });
       await reviewChannels.start();
       const made = await reviewChannels.create({ name: 'review' }, { kind: 'human' });
@@ -638,7 +639,7 @@ export default async function (t) {
       const m4 = c.mark();
       await call('channels.markRead', { channelId: ch.id, at: 7 });
       t.ok('既読で channelRead が出る（別の端末・窓へ）', c.since(m4).some((e) => e.type === 'channelRead' && e.channelId === ch.id && e.readAt === 7));
-      t.ok('定義は <data>/channels/index.json、投稿は <id>.jsonl に追記される', JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'index.json'), 'utf8')).channels.some((x) => x.id === ch.id)
+      t.ok('既読は <data>/channels/host.json、投稿は <id>.jsonl に追記される', JSON.parse(await fs.readFile(path.join(dataDir, 'channels', 'host.json'), 'utf8')).reads[ch.id].readAt === 7
         && (await fs.readFile(path.join(dataDir, 'channels', `${ch.id}.jsonl`), 'utf8')).split('\n').filter(Boolean).length === 2);
 
       // 添付つきの投稿: 置き場に送ったファイル（device）と読んでよいホストのファイル（host）が載り、データ置き場の中・無いファイルは断る
@@ -651,7 +652,7 @@ export default async function (t) {
       t.ok('画面の投稿に添付を載せられる: 置き場のファイルは device・画像、ホストのファイルは host（パスのまま）。名前・大きさも入る', a1?.origin === 'device' && a1.kind === 'image' && a1.name === 'shot.png' && a1.size === 9
         && a2?.origin === 'host' && a2.kind === 'file' && a2.path === hostFile && a2.name === 'host-note.txt' && a2.size === 9, JSON.stringify(withFiles.attachments));
       t.ok('添付つきの投稿が channelPost で全接続へ届く（中身は載せない）', c.since(m6).some((e) => e.type === 'channelPost' && e.post.id === withFiles.id && e.post.attachments?.length === 2 && !JSON.stringify(e.post).includes('png-bytes')));
-      const secret = await call('channels.post', { channelId: ch.id, text: 'x', attachments: [{ path: path.join(dataDir, 'channels', 'index.json') }] }).then(() => null, (e) => e.message);
+      const secret = await call('channels.post', { channelId: ch.id, text: 'x', attachments: [{ path: path.join(dataDir, 'channels', 'host.json') }] }).then(() => null, (e) => e.message);
       const gone = await call('channels.post', { channelId: ch.id, text: 'x', attachments: [{ path: path.join(tmp, 'no-such-file.txt') }] }).then(() => null, (e) => e.message);
       t.ok('データ置き場の中のファイル・無いファイルは添付できない（INVALID。会話の添付と同じ読み取りの検査）', /cannot attach/.test(secret ?? '') && /cannot attach/.test(gone ?? ''), `${secret} / ${gone}`);
 

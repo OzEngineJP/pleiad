@@ -7,6 +7,7 @@ import { runHostShell } from '../../core/host-shell.mjs';
 import { run } from '../../core/process.mjs';
 import { createWinProcesses, killShellTree, msysPsFor, parseMsysPs } from '../../core/win-shell-kill.mjs';
 import { systemTool } from '../../core/win-system.mjs';
+import { ownAlive, ownPid, ownPidsIn, stopOwn } from '../lib/own-process.mjs';
 
 export const name = 'win-shell-kill';
 export const title = 'Windows のシェルの停止・時間切れ: Git Bash の切れた親子関係の先まで残さない';
@@ -15,7 +16,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const bashPath = () => [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/Git/usr/bin/bash.exe']
   .filter(Boolean).find((file) => fs.existsSync(file));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 function sleepProcesses() {
   const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
@@ -27,17 +27,13 @@ function sleepProcesses() {
 }
 
 function findSleepPids(marker) {
-  const wanted = String(marker);
+  const wanted = String(marker), before = Date.now();
   return sleepProcesses()
     .filter((row) => String(row.CommandLine ?? '').split(/\s+/).some((token) => token === wanted))
-    .map((row) => Number(row.ProcessId)).filter((pid) => Number.isInteger(pid) && pid > 0);
+    .map((row) => ownPid(Number(row.ProcessId), before));
 }
 
-function stopPids(pids) {
-  for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わっている */ } }
-}
-
-const readPids = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split(/\s+/).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0) : []);
+const stopPids = (pids) => { for (const pid of pids) stopOwn(pid, 'SIGKILL'); };
 
 async function probeShell({ command, mode, bash, cwd }) {
   const ac = new AbortController();
@@ -172,8 +168,8 @@ export default async function (t) {
       const file = pidFile(`node-${mode}`);
       const command = `true; ${shellPath(process.execPath)} ${shellPath(parentScript)} ${shellPath(file)} | cat; echo x`;
       const result = await probeShell({ command, mode, bash, cwd: dir });
-      const pids = readPids(file);
-      const left = pids.filter(alive);
+      const pids = ownPidsIn(file);
+      const left = pids.filter(ownAlive);
       stopPids(left);
       return { result, left, pids };
     };
@@ -244,15 +240,15 @@ export default async function (t) {
       await sleep(1500);
       const result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : null;
       const sleeps = findSleepPids(m);
-      const nodes = readPids(file);
-      const left = nodes.filter(alive);
+      const nodes = ownPidsIn(file);
+      const left = nodes.filter(ownAlive);
       stopPids([...sleeps, ...left]);
       t.ok(`ホストの終了後も、裏に残した sleep と node は残る（${label}）`,
         host.status === 0 && result?.exitCode === 0 && sleeps.length === 1 && nodes.length === 2 && left.length === 2,
         JSON.stringify({ status: host.status, result, sleeps, nodes, left }));
     }
   } finally {
-    for (const file of pidFiles) stopPids(readPids(file).filter(alive));
+    for (const file of pidFiles) stopPids(ownPidsIn(file));
     for (const m of markers) stopPids(findSleepPids(m));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

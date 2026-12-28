@@ -12,6 +12,8 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { connectHolder } from '../../core/holder/client.mjs';
 import { defaultHolderRoot } from '../../core/process.mjs';
 import { hash } from '../../core/context-runtime.mjs';
+import { hostShell } from '../../core/host-shell.mjs';
+import { openPlaces } from '../../core/place/index.mjs';
 import { ROOT, startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
@@ -77,8 +79,16 @@ export default async function (t) {
   const completions = installFakePlusModels(plus, { upstream: fixture.model.baseUrl + '/chat/completions',
     upstreamKey: 'fixture-key-only', runtime, desktopToken, v2: {} });
   const byok = await startFakeCompatApi({ keys: ['desktop-fixture-key'], models: [{ id: 'desktop-fixture', vision: true }] });
+  // クラウドのホストは起動役が無いとシェル・Hooks・stdio の MCP を走らせない。試験の起動役は node で、シェルの位置に置いた .mjs が引数を本物のシェルへ渡す
+  const forwardShell = path.join(scratch, 'forward-shell.mjs');
+  await fs.writeFile(forwardShell, `import { spawnSync } from 'node:child_process';
+// PATH は起動役の先の側のものを使う（サーバーの環境は渡らない）
+const env = { ...process.env, PATH: ${JSON.stringify([path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter))} };
+process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2), { stdio: 'inherit', cwd: process.env.PLEIAD_SHELL_CWD, env }).status ?? 1);
+`);
   const options = { ...serverEntry, dataDir: path.join(scratch, 'data'), env: {
     ...fixture.env, PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude',
+    PLEIAD_SHELL_LAUNCHER: process.execPath, PLEIAD_SHELL: forwardShell,
     PLEIAD_PLUS_API: plus.url, PLEIAD_AGENT_BASE_URL: 'http://127.0.0.1:1/v1',
     PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
     PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),
@@ -562,7 +572,7 @@ export default async function (t) {
 
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await fs.writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { counter: {
-      command: process.execPath, args: [path.join(ROOT, 'tests', 'lib', 'stateful-mcp.mjs')],
+      command: path.join(ROOT, 'tests', 'lib', 'stateful-mcp.mjs'),   // 起動役（node）が走らせる
     } } }));
     await client.cmd('setContextSettings', { cwd, place: cwd, kind: 'mcp',
       value: { owner: 'ply', user: none, directory: { ...none, sources: ['claude'] } } });
@@ -608,11 +618,13 @@ export default async function (t) {
     client.close();
     await server.stop();
     // 旧版の PC に残る会話と、先頭の候補が Pleiad Agent の bot。
-    const botsFile = path.join(desktopDir, 'bots.json');
-    const saved = JSON.parse(await fs.readFile(botsFile, 'utf8'));
-    const oldBot = saved.bots.find(b => b.id === bot.id);
-    oldBot.routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] } };
-    await fs.writeFile(botsFile, JSON.stringify(saved));
+    const places = await openPlaces({ dataDir: desktopDir, onError: (code) => { throw new Error(code); } });
+    await places.of(null).write((mirror) => {
+      const { data } = mirror.get('bot', bot.id);
+      const routing = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['pleiad-agent:', 'fake:'] }, efforts: {} };
+      return [mirror.change('bot', bot.id, { ...data, run: { ...data.run, routing } })];
+    });
+    await places.close();
     server = await startServer({ ...serverEntry, dataDir: desktopDir, env: { ...fixture.env, ...clockEnv, PLEIAD_BACKENDS: 'pleiad-agent,fake' } });
     client = await open(server);
     const fallbackPost = await hostOp('channels.post', { channelId: channel.id, text: '@Owl PC fallback' });

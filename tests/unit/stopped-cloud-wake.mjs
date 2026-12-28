@@ -2,11 +2,13 @@
 //   - 起こす操作（反応・bot の設定・ToDo・添付など）: 止まっていれば 1 回起こして、起きてから届ける。起きなければ届けずに cloud-stopped
 //   - 使えない操作（検索・通知の数など）: 起こさず、画面に出す文言の鍵（messageKey）つきで失敗する。黙って握りつぶさない
 //   - 読める操作: 起こさない（stopped-read）
+//   - 起こす扱いでも読むだけの操作: つなぎ直し中の読み直しと、人が何もしていない時の読み直しは起こさない（書き込み・送信は起こす）
 //   - 添付の保存・プレビュー（HTTP）: 人が押したときだけ起こす。自動の表示（画像のインライン）は起こさない
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { STOPPED_MESSAGE_KEYS, treatmentOf } from '../../web/stopped-when.mjs';
+import { WAKING_QUERIES } from '../../web/stopped-ops.generated.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'stopped-cloud-wake';
@@ -14,12 +16,12 @@ export const title = '止まったクラウドへの人の操作: 起こして�
 
 const stoppedLists = { read: async () => ({ state: 'ready', sessions: [], channels: [{ id: 'c1' }], bots: [], statuses: [] }) };
 
-/** 止まったクラウド 1 つと、それを開いたルーター。起こせるか（wakes）を選べる */
-function setup({ wakes }) {
+/** 止まったクラウド 1 つと、それを開いたルーター。起こせるか（wakes）・口の最初の状態・人が今操作したか（userActive）を選べる */
+function setup({ wakes, state = 'cloud-stopped', userActive }) {
   const sent = [];
   const listeners = new Set();
   const peer = {
-    state: 'cloud-stopped', ready: null, generation: 1,
+    state, ready: null, generation: 1,
     onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     request: async (command, args) => { sent.push({ command, args }); return { ok: true }; },
     http: async (path) => { sent.push({ http: path }); return { status: 200, headers: {}, bytes: new Uint8Array(0) }; },
@@ -33,20 +35,24 @@ function setup({ wakes }) {
   });
   const cloud = hosts.hostConnection('cloudzzzzzzzzzzzzzzsuqzjlw');
   let woke = 0;
-  cloud.wake = async () => {
+  const causes = [];
+  cloud.wake = async (cause) => {
     woke += 1;
+    causes.push(cause);
     if (wakes) { peer.state = 'ready'; for (const fn of [...listeners]) fn({ state: 'ready' }); }
     return wakes;
   };
-  const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50 });
+  const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: hosts, wakeReadyLimitMs: 50,
+    ...(userActive === undefined ? {} : { userActive: () => userActive }) });
   // secrets.answerRequest は、頼みを出したホスト（イベントで覚える）にだけ送る。ほかの操作と同じ呼び方で試せるよう、頼みを 1 つ覚えさせておく
   router.recordEvent('cloudzzzzzzzzzzzzzzsuqzjlw', { type: 'permission', id: 'a1', secretRequest: { requestId: 'r1' } });
-  return { router, hosts, sent, get woke() { return woke; } };
+  const becomes = (next) => { peer.state = next; for (const fn of [...listeners]) fn({ state: next }); };
+  return { router, hosts, sent, causes, becomes, get woke() { return woke; } };
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
 // 同じ op を呼び分ける書く op（whenStopped の backgroundWhen が引数で見分けるもの）: 人が押す形の引数と、裏で回す形の引数
-const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
-const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
+const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' } };
+const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 
@@ -140,6 +146,42 @@ export default async function (t) {
     const error = await fail(s.router.requestHost(command, { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', name: 'a.png', importId: 'i1' }));
     t.ok(`${command}: 止まったクラウドを起こして届ける`, error === null && s.woke === 1 && s.sent.some((x) => x.command === command), String(error?.code ?? error?.state));
     s.hosts.closeAll();
+  }
+
+  // ---- 起こす扱いの読むだけの op: つなぎ直し中に出たもの・人が何もしていない時のものは起こさない
+  {
+    const host = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+    const call = (s, op) => fail(s.router.requestHost('invoke', { hostId: host, op, args: { ...ARGS } }));
+    const refused = (s, error) => s.woke === 0 && s.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background';
+    const reconnecting = [];
+    const idle = [];
+    for (const op of WAKING_QUERIES) {
+      // 口が切れてつなぎ直している最中に出て、止まっていたと後で分かる（人が画面を打っていても起こさない）
+      const s = setup({ wakes: true, state: 'connecting', userActive: true });
+      const pending = call(s, op);
+      s.becomes('cloud-stopped');
+      if (!refused(s, await pending)) reconnecting.push(op);
+      s.hosts.closeAll();
+      const later = setup({ wakes: true, userActive: false });
+      if (!refused(later, await call(later, op))) idle.push(op);
+      later.hosts.closeAll();
+    }
+    t.ok(`読むだけの op ${WAKING_QUERIES.length} 個: つなぎ直し中の読み直しは起こさない`, WAKING_QUERIES.length > 0 && reconnecting.length === 0, reconnecting.join(' '));
+    t.ok('読むだけの op: 人が何もしていない時の読み直しは起こさない', idle.length === 0, idle.join(' '));
+    const pressed = setup({ wakes: true, userActive: true });
+    const opened = await call(pressed, 'todos.list');
+    t.ok('読むだけの op: 人が押して読む時は 1 回起こして届け、op の名前を渡す',
+      opened === null && pressed.woke === 1 && pressed.causes[0] === 'todos.list', pressed.causes.join());
+    pressed.hosts.closeAll();
+    // 送信と書き込みは、つなぎ直し中に出ても今までどおり起こす
+    for (const [command, args, cause] of [['invoke', { op: 'channels.post', args: { ...ARGS } }, 'channels.post'], ['sendMessage', { sessionId: 's1' }, 'sendMessage']]) {
+      const s = setup({ wakes: true, state: 'connecting', userActive: false });
+      const pending = fail(s.router.requestHost(command, { hostId: host, ...args }));
+      s.becomes('cloud-stopped');
+      const error = await pending;
+      t.ok(`${cause}: つなぎ直し中に出ても起こして届ける`, error === null && s.woke === 1 && s.causes[0] === cause, String(error?.code ?? error?.state));
+      s.hosts.closeAll();
+    }
   }
 
   // ---- 添付・ファイルの HTTP: 人が押したときだけ起こす（wake を付けたとき）。付けなければ起こさず今までどおり失敗

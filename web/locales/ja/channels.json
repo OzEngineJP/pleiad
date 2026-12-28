@@ -103,6 +103,7 @@
     "requestedByYou": "あなたの依頼",
     "requestedByMember": "メンバーの依頼",
     "routine": "ルーティン",
+    "carried": "引き継ぎ",
     "branch": "分岐",
     "system": "Pleiad",
     "edited": "（編集済み）",
@@ -159,6 +160,12 @@
       "skipped": "スキップ",
       "missed": "Pleiad が止まっていた間の分"
     },
+    "skipReason": {
+      "previousRunning": "前の実行がまだ終わっていません",
+      "botMissing": "bot が見つかりません",
+      "channelArchived": "チャンネルがアーカイブされています",
+      "channelMissing": "チャンネルが見つかりません"
+    },
     "loginExpired": {
       "reason": "{{name}} のログインが切れています",
       "stopped": "ログインが切れたため止まりました",
@@ -178,7 +185,21 @@
       "dm": "{{name}} にメッセージ · / でスキル",
       "send": "投稿（{{sendKeys}}）",
       "sendKeys": "{{sendKeys}} で送信",
-      "failed": "投稿できませんでした: {{error}}"
+      "failed": "投稿できませんでした: {{error}}",
+      "channelUnavailable": "{{host}}がこのチャンネルをまだ読み込めていません。少し待ってから送り直すか、別のホストを選んでください。",
+      "channelUnavailableUnnamed": "選んだホストがこのチャンネルをまだ読み込めていません。少し待ってから送り直すか、別のホストを選んでください。",
+      "channelMissing": "このチャンネルは見つかりません。削除された可能性があります。",
+      "noSharedHost": "チームに共有しているホストがありません",
+      "sharePC": "この PC を共有すると投稿できます",
+      "needSharedHost": "チームに共有しているホストが必要です",
+      "openSharing": "共有の設定を開く",
+      "noFolder": "作業フォルダーが登録されていません",
+      "addFolder": "このチームの作業フォルダーを登録すると投稿できます",
+      "otherHost": "別の共有ホストを選んでください",
+      "chooseHost": "ホストを選ぶ",
+      "switchHost": "別のホストを選ぶと送れます",
+      "reattach": "送り先が変わりました。「{{name}}」を外して添付し直してください。",
+      "noStartHost": "ここでスレッドを始められるホストがありません"
     },
     "attach": {
       "folder": "フォルダーは添付できません。中のファイルを選んでください"
@@ -253,6 +274,7 @@
     "place": { "saveFailed": "作業場所を保存できませんでした: {{error}}" },
     "noSource": "この投稿を受けた bot の会話はまだありません",
     "resend": { "running": "作業中の返事は、送り直すと止まります。分岐して送ると、このスレッドで続きます。", "failed": "送り直せませんでした: {{error}}" },
+    "carriedBy": "{{name}} さんが別のホストから引き継いだスレッドです",
     "branch": { "original": "オリジナル", "nth": "枝 {{n}}", "from": "分岐元: 「{{title}}」の発言から", "failed": "分岐できませんでした: {{error}}" },
     "sourceFailed": "原文を読めませんでした: {{error}}",
     "heardMark": "聞こえた投稿",
@@ -290,6 +312,27 @@
     },
     "run": {
       "title": "動かし方"
+    },
+    "hosts": {
+      "label": "ホスト",
+      "main": "メインのホスト",
+      "mainShort": "メイン",
+      "offline": "オフライン",
+      "noUsable": "使える候補がありません",
+      "nameJoin": "・",
+      "follow": "{{name}}での動かし方",
+      "same": "メインのホストと同じ",
+      "own": "このホスト専用",
+      "makeMain": "メインのホストにする",
+      "offlineWarn": "{{name}} がオフラインです",
+      "stopped": "{{name}} は停止中です。起動すると、ここで変えられます。",
+      "start": "起動する",
+      "dead": "使える候補がありません。{{name}}では動きません。",
+      "chooseOwn": "このホスト専用で選ぶ",
+      "choose": "候補を選ぶ",
+      "skip": "使えない候補は飛ばして、次を試します",
+      "also": "{{names}}にも効きます",
+      "followed": "{{names}}の動かし方も、{{main}}と同じになりました"
     },
     "modeOnly": "{{backend}} では承認モードが「{{mode}}」だけです",
     "folders": {
@@ -362,6 +405,8 @@
     "expiresLabel": "期日",
     "forgetAt": "{{date}} に消える",
     "until": "{{date}} まで",
+    "learnedOn": "{{name}} で覚えた",
+    "otherHost": "不明なホスト",
     "tier": {
       "none": "渡す場面は未定",
       "standard": "それ以外",

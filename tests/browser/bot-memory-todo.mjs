@@ -8,9 +8,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { createBotService } from '../../core/bots/service.mjs';
+import { createBotTodos } from '../../core/place/kinds/todo.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 import { openData } from '../../core/data-schema.mjs';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
+import { seedPlaces } from '../lib/test-places.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-bot-memory-todo-'));
@@ -35,14 +37,18 @@ async function until(read, label) {
 try {
   const now = Date.parse('2026-12-03T12:08:00+09:00');
   await setClock(now);
-  const bots = createBotService({ dataDir });
-  await bots.start();
-  const { id: botId } = await bots.create({ name: botName, backend: 'fake' });
-  // 会話の情報が無く、bot の一覧に保存された予約をサーバーの起動前に用意する。
-  const data = openData(dataDir);
-  try {
-    followUpTable(data.db, () => now).put('bot-wide-wake', botId, 'pending', now + 86_400_000, { note: botWakeText });
-  } finally { data.release(); }
+  const { id: botId } = await seedPlaces(dataDir, async ({ places, hostId }) => {
+    const bots = createBotService({ dataDir, places, hostId: () => hostId });
+    await bots.start();
+    const bot = await bots.create({ name: botName, backend: 'fake' });
+    // 会話の情報が無く、bot の一覧に保存された予約をサーバーの起動前に用意する。
+    const data = openData(dataDir);
+    try {
+      await followUpTable(data.db, () => now, { botTodos: createBotTodos(places, { hostId: () => hostId }) })
+        .put('bot-wide-wake', bot.id, 'pending', now + 86_400_000, { note: botWakeText });
+    } finally { data.release(); }
+    return bot;
+  });
   host = await startServer({ dataDir, env: {
     PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja',
     PLEIAD_RUNTIME_ROOT: path.join(dataDir, 'runtime'),

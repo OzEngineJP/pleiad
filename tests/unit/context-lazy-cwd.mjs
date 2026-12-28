@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startHolder, waitFor, isAlive } from '../lib/holder-harness.mjs';
 import { createContextBridge } from '../../core/context-bridge.mjs';
-import { createMcpLedger } from '../../core/mcp-ledger.mjs';
+import { createMcpToolCache } from '../../core/mcp-tool-cache.mjs';
 import { ensureDataSchema, openData } from '../../core/data-schema.mjs';
 import { hash } from '../../core/context-runtime.mjs';
 
@@ -47,8 +47,8 @@ async function withData(fn) {
     /** 起こしたプロセスが idle で全部止まるのを待つ */
     const settled = () => waitFor(async () => (await lines()).every(line => !isAlive(line.pid)), 15_000, 'idle MCP processes stopped');
     const server = async () => {
-      const ledger = createMcpLedger({ dataDir: h.dataDir });
-      const bridge = createContextBridge({ dataDir: h.dataDir, warmIdleMs: IDLE_MS, ledger });
+      const snapshots = createMcpToolCache({ dataDir: h.dataDir });
+      const bridge = createContextBridge({ dataDir: h.dataDir, warmIdleMs: IDLE_MS, snapshots });
       const host = http.createServer(bridge.handle);
       await new Promise(r => host.listen(0, '127.0.0.1', r));
       const origin = `http://127.0.0.1:${host.address().port}`;
@@ -57,7 +57,7 @@ async function withData(fn) {
         if (!open_) return;
         open_ = false;
         await bridge.dispose();
-        ledger.release();
+        snapshots.release();
         host.closeAllConnections();
         await new Promise(r => host.close(r));
       };
@@ -95,6 +95,21 @@ async function startup(c) {
 }
 
 export default async function (t) {
+  // 一覧の写しそのもの（core/mcp-tool-cache.mjs）
+  await withData(async ({ h }) => {
+    const first = createMcpToolCache({ dataDir: h.dataDir });
+    first.put('s1:aaa', 's1', { tools: [{ name: 'a' }], caps: {} });
+    first.put('s1:bbb', 's1', { tools: [], caps: { resources: {} } });
+    first.delete('s1:bbb');
+    first.release();
+    const next = createMcpToolCache({ dataDir: h.dataDir });
+    try {
+      assert.deepEqual(next.get('s1:aaa'), { tools: [{ name: 'a' }], caps: {} });
+      assert.equal(next.get('s1:bbb'), undefined);
+    } finally { next.release(); }
+    t.ok('一覧の写しは開き直しても残り、キーごとに消せる', true);
+  });
+
   // 作業フォルダーの違う 2 つの会話を交互に開く
   await withData(async ({ dir, item, server, started, settled }) => {
     const a = await dir('a'), b = await dir('b'), s = await server(), viewer = metadataServer(item);

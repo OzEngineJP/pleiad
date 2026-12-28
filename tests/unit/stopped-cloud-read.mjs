@@ -87,34 +87,95 @@ export default async function (t) {
     const list = args => access.request('h', 'channels.list', args);
     const first = await list({ limit: 2 });
     const last = await list({ limit: 2, after: first.next });
-    t.ok('旧 Plus の一括応答でも上限と続きの位置を守る', first.channels.length === 2 && first.next === 'a'
+    t.ok('一括の応答を上限と続きの位置で切る', first.channels.length === 2 && first.next === 'a'
       && last.channels.length === 1 && last.channels[0].id === 'b' && last.next === null);
     const summary = await list({ sidebar: true, summaryOnly: true });
-    t.ok('旧 Plus で脇を閉じている間は一時チャットだけ', summary.channels.length === 1 && summary.channels[0].home && summary.next === '');
-    t.ok('旧 Plus の所属判定と ID 指定は対象の行だけを見る', (await list({ channelId: 'b', summaryOnly: true })).included
+    t.ok('脇を閉じている間は一時チャットだけ', summary.channels.length === 1 && summary.channels[0].home && summary.next === '');
+    t.ok('所属判定と ID 指定は対象の行だけを見る', (await list({ channelId: 'b', summaryOnly: true })).included
       && !(await list({ channelId: 'x', summaryOnly: true })).included && (await list({ channelId: 'b' })).channels[0].id === 'b');
-    t.ok('旧 Plus で見つからない位置なら空', !(await list({ after: 'gone' })).channels.length);
+    t.ok('見つからない位置なら空', !(await list({ after: 'gone' })).channels.length);
   }
   {
     const src = scripted([({ params }) => ({ state: 'ready', sessions: [], channels: [{ id: params.offset ? 'b' : 'a' }],
       moreChannels: params.offset ? 0 : 1 })]);
     const access = createStoppedCloudAccess({ read: src.read });
     const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
-    t.ok('旧 Plus の応答の境界を越えて続きを読める', page.channels[0].id === 'b' && page.next === null);
-    t.ok('旧 Plus の後続ページも ID で開ける', (await access.request('h', 'channels.get', { channelId: 'b' })).id === 'b');
+    t.ok('一括の 200 件の境界を越えて続きを読める', page.channels[0].id === 'b' && page.next === null);
+    t.ok('後続ページも ID で開ける', (await access.request('h', 'channels.get', { channelId: 'b' })).id === 'b');
   }
   {
-    const src = scripted([
-      { state: 'ready', part: 'channels', sessions: [], channels: [{ id: 'b' }], moreChannels: 1 },
-      { state: 'ready', part: 'channelSummary', sessions: [], channels: [], included: true, moreChannels: 0 },
+    const src = scripted([({ params }) => ({ state: 'ready', sessions: [], channels: [],
+      bots: [{ id: 'b' }], moreChannels: params.part === 'bots' ? 0 : 1 })]);
+    await createStoppedCloudAccess({ read: src.read }).request('h', 'bots.list');
+    t.ok('チャンネルが一括に入りきらないときは、bot の DM を結ぶ読みを足す',
+      src.calls.map(c => c.params.part ?? '').join() === ',bots', JSON.stringify(src.calls));
+  }
+
+  // ---- 読む回数: 画面の読み手が何度・いくつ同時に読んでも、ホストの状態が変わるまで 1 回
+  {
+    const host = 'hzzzzzzzzzzzzzzzzzzzzzzzzz';
+    let scope = 'personal';
+    const src = scripted([{ state: 'ready', sessions: [{ id: 's1', backend: 'claude', title: 'chat', createdAt: 1, lastModified: 2 }],
+      moreSessions: 0, channels: [{ id: 'c1' }], moreChannels: 0, bots: [{ id: 'b1', name: 'bot' }] }]);
+    const access = createStoppedCloudAccess({ read: src.read, scope: () => scope });
+    const all = () => Promise.all([
+      access.command(host, 'listSessions', {}),
+      access.request(host, 'channels.list', { sidebar: true, summaryOnly: true }),
+      access.request(host, 'channels.list', { sidebar: true, limit: 20 }),
+      access.request(host, 'channels.get', { channelId: 'c1' }),
+      access.request(host, 'bots.list', {}),
+      access.command(host, 'invoke', { op: 'rows.list', args: {} }),
     ]);
+    const [sessions, , channels, , bots, rows] = await all();
+    t.ok('会話・チャンネル・bot・行の同時の読みは stopped/lists 1 本にまとめる',
+      sessions.length === 1 && channels.channels.length === 1 && bots.bots.length === 1 && rows.rows.length === 1 && src.calls.length === 1,
+      JSON.stringify(src.calls));
+    sessions.length = 0;
+    const again = await all();
+    t.ok('止まっている間は読み直さない（受け取った側の書き換えも残らない）', src.calls.length === 1 && again[0].length === 1, String(src.calls.length));
+    scope = 'org';
+    await all();
+    t.ok('ワークスペースが違う一覧は混ぜない', src.calls.length === 2, String(src.calls.length));
+    access.forget(host);
+    await all();
+    t.ok('ホストの状態が変わった後は読み直す', src.calls.length === 3, String(src.calls.length));
+  }
+  {
+    const states = new Set();
+    const src = scripted([{ state: 'ready', sessions: [], channels: [] }]);
     const access = createStoppedCloudAccess({ read: src.read });
-    const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
-    const { params } = src.calls[0];
-    t.ok('新 Plus は続きの 1 件を直接読む', src.calls.length === 1 && params.part === 'channels' && params.limit === 1
-      && params.after === 'a' && page.channels[0].id === 'b' && page.next === 'b');
-    const member = await access.request('h', 'channels.list', { channelId: 'b', summaryOnly: true });
-    t.ok('新 Plus は行を送らず所属だけ答える', member.included && !member.channels.length && src.calls[1].params.part === 'channelSummary');
+    const id = 'cloudzzzzzzzzzzzzzzzzzzzzz';
+    let raw = 'cloud-stopped';
+    const connections = createHostConnections({
+      local: { connected: true, request: async () => null }, stoppedRead: access, isCloudHost: () => true,
+      desktop: { create: () => ({ state: raw, onState: fn => { states.add(fn); return () => states.delete(fn); } }) },
+    });
+    const move = next => { raw = next; for (const fn of states) fn({ state: next }); };
+    const list = () => connections.hostConnection(id).command('listSessions', {});
+    await list();
+    move('cloud-stopped');
+    await list();
+    t.ok('止まったままの知らせでは読み直さない', src.calls.length === 1, String(src.calls.length));
+    move('connecting');
+    move('cloud-stopped');
+    await list();
+    await list();
+    t.ok('止まり直したら 1 回だけ読み直す', src.calls.length === 2, String(src.calls.length));
+  }
+  {
+    let state = 'running';
+    const woke = [];
+    const access = createStoppedCloudAccess({ read: async () => ({ state, sessions: [], channels: [] }), onRunning: id => woke.push(id) });
+    const list = () => access.command('h', 'listSessions', {}).catch(error => error.code);
+    t.ok('起きていると答えられたら、停止中の一覧にはしない', await list() === 'host-not-stopped');
+    await list();
+    t.ok('起きているホストは、読み続けずにつなぎ直しを 1 回だけ頼む', woke.join() === 'h', woke.join());
+    state = 'ready';
+    await list();
+    access.forget('h');
+    state = 'running';
+    await list();
+    t.ok('止まってまた起きたら、もう一度頼む', woke.join() === 'h,h', woke.join());
   }
 
   // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
@@ -152,7 +213,9 @@ export default async function (t) {
     const src = scripted([{ state: 'ready', sessions: [], channels: [], bots: [{ id: 'b' }] }, { state: 'ready', sessions: [], channels: [] }, { state: 'ready', reason: 'encrypted' }]);
     const access = createStoppedCloudAccess({ read: src.read });
     t.ok('停止中の bot を返す', (await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'bots.list')).bots[0]?.id === 'b');
+    access.forget('hzzzzzzzzzzzzzzzzzzzzzzzzz');
     t.ok('旧版の bot 未対応を区別する', await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'bots.list').catch(e => e.code) === 'bots-unavailable');
+    access.forget('hzzzzzzzzzzzzzzzzzzzzzzzzz');
     t.ok('読めない一覧は失敗', await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'channels.list').catch(e => e.code) === 'stopped-read');
   }
   {
@@ -250,7 +313,7 @@ export default async function (t) {
     const src = scripted([
       ({ params }) => (params.before === undefined
         ? { state: 'ready', messages: [{ i: 8 }, { i: 9 }], total: 10, nextBefore: 8 }
-        : { state: 'ready', messages: [{ i: 6 }, { i: 7 }], total: 10, nextBefore: 6 }),
+        : { state: 'ready', messages: [{ i: 6, role: 'assistant' }, { i: 7, role: 'user' }], total: 10, nextBefore: 6 }),
     ]);
     const access = createStoppedCloudAccess({ read: src.read });
     const first = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'loadSession', { sessionId: 's1', tail: 2 });
@@ -258,6 +321,9 @@ export default async function (t) {
     const older = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'loadSession', { sessionId: 's1', older: { before: 8, count: 2 } });
     t.ok('古い側を読む（窓の番号を写す）', older.older === true && older.messages.length === 2 && older.base === 6 && older.until === 8 && src.calls.length === 2);
     t.ok('chat 以外（lists）は読んでいない', src.calls.every((call) => call.kind === 'chat'));
+    t.ok('読み足しの before は画面の番号のまま送る', src.calls[1].params.before === 8);
+    t.ok('古い版のクラウドの行に backend が無ければ、返事は Pleiad Agent にする',
+      older.messages[0].backend === 'pleiad-agent' && !older.messages[1].backend);
   }
 
   // ---- チャンネルの履歴

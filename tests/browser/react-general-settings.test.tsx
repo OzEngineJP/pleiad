@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { VoiceSettings } from '../../web/ui/frame/settings/VoiceSettings';
-import { SyncSettings } from '../../web/ui/frame/settings/SyncSettings';
 import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { inputPrefs } from '../../web/composer/input-prefs.mjs';
@@ -156,22 +155,6 @@ test('voice settings poll the speech recognition model while it downloads and re
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(retry);
   await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel }));
-});
-
-test('settings sync lives on its own page: the switch with Plus, a note without it', () => {
-  const view = (status: unknown) => {
-    const snapshot = { status, sync: { enabled: true, busy: false } };
-    return {
-      subscribe: () => () => {},
-      refresh: async () => {},
-      getSnapshot: () => snapshot,
-    } as unknown as Parameters<typeof SyncSettings>[0]['source'];
-  };
-  const withPlus = render(<SyncSettings source={view({ account: { status: 'plus' } })} t={translate} />);
-  expect(withPlus.container.querySelector('.mp-note')).toBeNull();
-  withPlus.unmount();
-  render(<SyncSettings source={view({ account: { status: 'free' } })} t={translate} />);
-  expect(screen.getByText('設定の同期は Pleiad Plus にログインすると使えます。')).toBeDefined();
 });
 
 test('the distribution channel is a pair of buttons that sends only the channel', async () => {

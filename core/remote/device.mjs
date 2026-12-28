@@ -423,6 +423,8 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       const proxy = await proxies.get(hostId);
       await adoptWorkspaceProxy(proxy);
       if (scope && proxy.workspaceId && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
+      // ワークスペースの券の線は links に載らず、開き直しだけが止まった線を起こす。共有の線は、止まり直した終端（blocked など）をここで起こさない
+      if (proxy.workspaceId || proxy.link.running) proxy.link.retryNow();
       return proxy;
     }
     const run = (async () => {
@@ -431,7 +433,17 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
         if (hostPublicKey.length !== 32 || hostIdFor(hostPublicKey) !== hostId) throw pairError('bad-host', t('remote.pair.keyMismatch'));
         const link = new DeviceLink({ creds: { hostId, hostPublicKey, relayUrl: scope.relayUrl, workspaceTicket: scope.ticket },
           keyPair: await store.identity(), via: 'plus', shell: 'browser', name, app, log });
-        const forward = status => events.emit('status', { hostId, ...status });
+        let lastLinkReport = null;
+        const forward = status => {
+          if (!['connected', 'connecting', 'stopped'].includes(status.state)) {
+            const key = `${status.state}:${status.diagnostic ?? ''}`;
+            if (key !== lastLinkReport) {
+              lastLinkReport = key;
+              log(`remote device host=${hostId} via=workspace state=${status.state}${status.retryAt ? ` retryAt=${status.retryAt}` : ''}${status.diagnostic ? ` diagnostic=${status.diagnostic}` : ''}`);
+            }
+          }
+          events.emit('status', { hostId, ...status });
+        };
         link.on('status', forward);
         const px = new DeviceProxy({ link, log });
         px.hostId = hostId;
@@ -513,6 +525,9 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       logAgentState(`remote agent host=${HOST_ID.test(hostId) ? hostId : '[invalid]'} via=${via === 'plus' ? 'plus' : 'own'} ${key} link=${link.state}${retryAt ? ` retryAt=${retryAt}` : ''}${summary}`);
     };
     const entry = { hostId, via, link, agent, report, agentSince: new Date().toISOString(), offlineMaxMs: link.backoff.offlineMaxMs };
+    // ホストの便りと ready は、線を作ったここでつなぎ始める前に device の出来事へ移す（後から線に聞き手を付けると、先に届いた分を失う）
+    agent.on('event', event => events.emit('agent-event', { hostId, event }));
+    agent.on('ready', status => events.emit('agent-ready', { hostId, ...status }));
     agent.on('state', (st, reason) => {
       if (reason) report(st, reason);
       entry.agentSince = new Date().toISOString();
@@ -523,6 +538,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       if (s.state === 'revoked') store.updateHost(hostId, { revokedAt: new Date().toISOString() }, via).catch(() => {});
       if (s.state === 'reapprove') store.updateHost(hostId, { reapproveAt: new Date().toISOString() }, via).catch(() => {});
       if (s.diagnostic) report(agent.status, s.diagnostic);
+      else if (!['connected', 'connecting', 'stopped'].includes(s.state)) report(agent.status, `link-${s.state}`);
       if (links.get(hostId) === entry) events.emit('status', { hostId, ...s });
     });
     return entry;

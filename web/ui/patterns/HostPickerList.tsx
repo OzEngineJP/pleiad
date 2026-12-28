@@ -27,10 +27,13 @@ export type HostPickerItem = {
 };
 
 export type HostPickerListProps = {
+  /** 選ぶとすぐに会話を作るメニューでは、矢印は移動だけにする。 */
+  actionMenu?: boolean;
   hosts: readonly HostPickerItem[];
   mainHostId: string;
   childHostIds: readonly string[];
   onSelectMain?: (hostId: string) => void;
+  /** 無ければ「子にも許可」の列を出さない。 */
   onToggleChildHost?: (hostId: string, allowed: boolean) => void;
   /** 行の connect を押した。 */
   onConnect?: (hostId: string) => void;
@@ -77,6 +80,7 @@ export function HostPickerList({
   onSelectMain,
   onToggleChildHost,
   onConnect,
+  actionMenu = false,
   mainFixed = false,
   mainLocked = false,
   childDisabled = false,
@@ -131,7 +135,25 @@ export function HostPickerList({
     summaryNote ?? '',
   ].filter(Boolean);
 
+  const radios = useRef<(HTMLInputElement | null)[]>([]);
+  const enabled = () => radios.current.filter((input): input is HTMLInputElement => !!input && !input.disabled);
+  useLayoutEffect(() => {
+    if (actionMenu && isOpen) enabled()[0]?.focus();
+  }, [actionMenu, isOpen]);
+
   function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (actionMenu && target instanceof HTMLInputElement && radios.current.includes(target) && !event.nativeEvent.isComposing) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        target.click();
+      } else if (event.key.startsWith('Arrow')) {
+        event.preventDefault();
+        const options = enabled();
+        const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+        options[(options.indexOf(target) + step + options.length) % options.length]?.focus();
+      }
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -169,8 +191,8 @@ export function HostPickerList({
     <div className="host-picker-scroll">
       <div className="host-picker-grid" role="group" aria-label={t('pattern.hostPicker.groupLabel')}>
         <span className="chead">{t('pattern.hostPicker.mainHeading')}</span>
-        <span className="chead host-picker-child-cell">{t('pattern.hostPicker.childHeading')}</span>
-        {hosts.map(item => {
+        <span className="chead host-picker-child-cell">{onToggleChildHost && t('pattern.hostPicker.childHeading')}</span>
+        {hosts.map((item, index) => {
           const isMain = item.id === mainHostId;
           const permitted = item.permitted !== false;
           const available = item.available !== false;
@@ -203,7 +225,7 @@ export function HostPickerList({
             ) : (
               <label className="copt host-picker-option"
                 {...(mainDisabled && item.tip ? { 'data-tip': item.tip } : {})}>
-                <Radio name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
+                <Radio ref={input => { radios.current[index] = input; }} name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
                   aria-label={t('pattern.hostPicker.selectMainAria', { name: item.name })}
                   aria-describedby={describedBy}
                   onChange={() => {
@@ -220,6 +242,8 @@ export function HostPickerList({
                 <Button className="btn" aria-label={item.connect.aria} aria-describedby={statusId}
                   onClick={() => onConnect(item.id)}>{item.connect.label}</Button>
               </span>
+            ) : !onToggleChildHost ? (
+              <span className="host-picker-child-cell" />
             ) : (
               <Checkbox className="host-picker-child-cell"
                 checked={permitted && childSet.has(item.id)}

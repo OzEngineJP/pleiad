@@ -24,6 +24,7 @@ export default async function (t) {
         createChannelPosts: ui.createChannelPosts, createComposerNotices: ui.createComposerNotices,
         renderAssistantMarkdown: text => text, createTocRowsPresentation: ui.createTocRowsPresentation,
         createThreadComposer: ui.createThreadComposer,
+        invokeOn: (_hostId, op, args) => host.invoke(op, args),
         async invoke(op) {
           if (op === 'channels.get') return { id: 'c1', kind: 'channel', name: 'daily', members: ['owl'] };
           if (op === 'bots.list') return { bots: [{ id: 'owl', name: 'Owl', backend: 'claude' }] };
@@ -64,6 +65,7 @@ export default async function (t) {
         createChannelPosts: ui.createChannelPosts, createComposerNotices: ui.createComposerNotices,
         renderAssistantMarkdown: text => text, createTocRowsPresentation: ui.createTocRowsPresentation,
         createThreadComposer: ui.createThreadComposer,
+        invokeOn: (_hostId, op, args) => host.invoke(op, args),
         async invoke(op) {
           if (op === 'channels.get') return { id: 'c1', kind: 'channel', name: 'daily', members: ['owl'] };
           if (op === 'bots.list') return { bots: [{ id: 'owl', name: 'Owl', backend: 'claude' }] };

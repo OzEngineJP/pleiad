@@ -4,149 +4,29 @@
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
 //   Chats の会話（スレッドの通話と bot の DM での返事の再生も確認）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
 //   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・会話を移ると消える）。
-// 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
-//   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
-// 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）と読み上げの代役（tests/lib/fake-openrouter.mjs）を立て、聞き取りは
-// モデルを使わない偽の子（tests/lib/fake-stt-runner.mjs。返す字は PLEIAD_STT_REPLY_FILE のファイルで場面ごとに替える）に任せ、Chromium の
-// --use-fake-device-for-media-stream・--use-file-for-fake-audio-capture（声のような音の WAV）・--use-fake-ui-for-media-stream で動かす。実データには触れず、本物の OpenRouter へは送らない。
+//   入力欄の音声入力は tests/browser/voice-dictation.mjs。
+// 実行: node tests/browser/voice-call.mjs
+//   サーバー・偽のマイク・偽の聞き取り・偽の OpenRouter の準備と環境変数は tests/lib/voice-browser.mjs。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { startServer, ROOT } from '../lib/server.mjs';
-import { open } from '../lib/ws-client.mjs';
-import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
-import { shortcutAria, shortcutLabel } from '../../web/keyboard.mjs';
+import { ROOT } from '../lib/server.mjs';
+import { CHAT_CALL, QUESTION, REPLY, UI_JA, check, sleep, startCallFromMenu, startVoiceBrowser, until, writeSpeechWav } from '../lib/voice-browser.mjs';
 
-const require = createRequire(import.meta.url);
-const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
-const { chromium } = require(PW);
-const SHOTS = process.env.VOICE_SHOTS || '';
-const CHAT_CALL = 'body > main > header.top .vc-call';
-const UI_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/ui.json'), 'utf8'));
 const CH_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/channels.json'), 'utf8'));
-const results = [];
-const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
-const QUESTION = '署名の鍵はどこで更新するの？';
-const REPLY = '署名の鍵は、リポジトリの Secrets にある SIGNING_KEY です。新しい鍵に差し替えて、release ジョブをもう一度実行してください。\n\n```\ngh secret set SIGNING_KEY < key.pem\n```\n';
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter((d) => d.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64/chrome-headless-shell.exe');
-}
-
-/** 声のような音: 4Hz で揺れる倍音。雑音抑制に消されないよう揺らす。既定は 無音 0.3 秒 → 声 1.4 秒 → 息継ぎ 0.25 秒 → 声 1.4 秒 → 無音。bursts で声の区間（秒）を替えられる */
-function writeSpeechWav(file, bursts = [[0.3, 1.7], [1.95, 3.35]], secs = 24) {
-  const rate = 16000, n = rate * secs, data = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) {
-    const t = i / rate;
-    const burst = bursts.find(([start, end]) => t >= start && t < end);
-    let v = 0;
-    if (burst) {
-      const phase = 2 * Math.PI * (burst[2] ?? 180) * t;
-      v = 0.35 * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t)) * (Math.sin(phase) + 0.5 * Math.sin(2 * phase) + 0.3 * Math.sin(3 * phase)) / 1.8;
-    }
-    data.writeInt16LE(Math.round(v * 32767), i * 2);
-  }
-  const head = Buffer.alloc(44);
-  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(data.length, 40);
-  fs.writeFileSync(file, Buffer.concat([head, data]));
-}
-
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-host-voice-ui-')));
-const wav = path.join(scratch, 'speech.wav');
-writeSpeechWav(wav);
-// 3 つの発言（間が 2.6 秒ずつ空いて、まとめ待ちの 1.2 秒を越える。1 つずつ別の通になる）。作業中に重なる送信の確認用
-const wavThree = path.join(scratch, 'speech-three.wav');
-const threeUtterances = [[180, QUESTION], [260, 'それと lint も'], [340, 'ブランチは main から切って']];
-// 録音の開始直後に Chromium が音声処理を用意する時間を空ける。
-writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [1.6 + index * 4, 3 + index * 4, frequency]), 20);
+let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
+const voice = await startVoiceBrowser({ speechStatus: () => ttsStatus });
+const { scratch, wav, wavThree, threeUtterances, replyFile, setStt, resetTranscript, api, URL_, admin, launch, browser, shot, newPage } = voice;
 // 2 つの発話（間が 5.3 秒空く）。失敗の知らせの確認用: 1 つ目が失敗 → 2 つ目を話し始めると行が畳まれる
 const wavFar = path.join(scratch, 'speech-far.wav');
 writeSpeechWav(wavFar, [[0.3, 1.7], [7.0, 8.4]], 24);
-const replyFile = path.join(scratch, 'reply.json');
-fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
+let scenarioBrowser, browserFar;
 
-// 聞き取り: 偽の子は、読むたびにこのファイルの中身を返す（同じ発話への読み直しには全文が返る）。場面ごとに替える。
-//   中身が文字ならその文字 / { fail: true } なら読みが失敗 / { byFreq: [[Hz, 文字], ...] } なら、音の一番強い高さの文字（偽のマイクの声の高さで発話を見分ける）
-const sttFile = path.join(scratch, 'stt-reply.txt');
-const setStt = (said) => fs.writeFileSync(sttFile, typeof said === 'string' ? said : JSON.stringify(said));
-const resetTranscript = () => setStt(QUESTION);
-resetTranscript();
-let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
-const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
-const server = await startServer({
-  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
-  dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
-});
-const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-const admin = await open({ port: server.port, token: server.token });
-const launch = (file) => chromium.launch({
-  executablePath: chromiumPath(),
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${file}%noloop`, '--autoplay-policy=no-user-gesture-required'],
-});
-const browser = await launch(wav);
-let scenarioBrowser = null, browserFar = null;
-
-/** 足された語の溶け込み（180ms）が終わってから撮る */
-const settled = (page) => page.waitForFunction(() => [...document.querySelectorAll('.vc-words .lw')].every((w) => w.getAnimations().length === 0), null, { timeout: 3000 }).catch(() => {});
-const shot = async (page, name) => {
-  if (/hearing/.test(name)) await settled(page); if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `voice-call-${name}.png`) }); } };
-let lastPage = null;
 // 読み上げ中でも聞いている（話して止める。いつも入っている）ので、読み上げ中は speaking-live。この試験では speaking として扱う
 const msOf = async (page, scope) => { const v = await page.locator(`${scope} .vc-micwrap`).first().getAttribute('data-ms'); return v === 'speaking-live' ? 'speaking' : v; };
-// 700px 以下は頭の通話ボタンが隠れ、入力欄にも無い（2026-12-09）。上の ⋮ のメニューの［通話を始める］から始める（一覧に載る前の新しい会話でも ⋮ は出る）
-async function startCallFromMenu(page) {
-  await page.locator('#sessionMore').click();
-  await page.getByRole('menuitem', { name: '通話を始める' }).click();
-}
-async function until(fn, label, ms = 30000) {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) { last = await fn(); if (last) return last; await sleep(60); }
-  throw new Error(`timeout: ${label} ${JSON.stringify(last ?? null)}`);
-}
 
-async function newPage({ width = 1280, height = 820, scheme = 'light', reduced = false, on = browser, beeps = false, mobileVoice } = {}) {
-  const context = await on.newContext({ viewport: { width, height }, hasTouch: mobileVoice !== undefined, colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['microphone'] });
-  if (mobileVoice !== undefined) await context.addInitScript(voice => {
-    const remote = { hostId: 'host', hostName: 'PC', shell: 'mobile' };
-    if (voice) remote.voice = true;
-    Object.defineProperty(window, 'plyRemote', { value: Object.freeze(remote) });
-  }, mobileVoice);
-  const page = await context.newPage();
-  // 効果音の確認: 鳴らした音の高さ（効果音は OscillatorNode。周波数の列）を window.__beeps に控える
-  if (beeps) await page.addInitScript(() => {
-    const create = AudioContext.prototype.createOscillator;
-    AudioContext.prototype.createOscillator = function () {
-      const osc = create.call(this);
-      const set = osc.frequency.setValueAtTime.bind(osc.frequency);
-      osc.frequency.setValueAtTime = (value, at) => { (window.__beeps ||= []).push(value); return set(value, at); };
-      return osc;
-    };
-  });
-  lastPage = page;
-  page.on('pageerror', (e) => { throw e; });
-  if (process.env.VOICE_DEBUG_DOM) page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('console:', m.text()); });
-  await page.addInitScript(() => { try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {} });
-  await page.goto(URL_);
-  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
-  await page.waitForFunction(() => document.getElementById('send') && document.querySelector('.vc-call'));
-  return { page, context };
-}
-
-try {
-  // ---- 準備: fake のログイン・設定
-  await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
-  await admin.cmd('completeSetup', { backend: 'fake' });
-  await setupCallReply(admin);
-
+await voice.run(async () => {
   // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
   const cloudId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
   function cloudWorker(enabled, hostId) {
@@ -199,7 +79,7 @@ try {
   }
   for (const enabled of [false, true]) {
     const page = await browser.newPage({ locale: 'ja', permissions: ['microphone'] });
-    lastPage = page;
+    voice.lastPage = page;
     const release = 'a'.repeat(64);
     const startup = `/_app/releases/${release}/startup.json`;
     const team = { id: '10000000-0000-0000-0000-000000000001', kind: 'organization', name: 'Team', role: 'member' };
@@ -301,91 +181,6 @@ try {
     }, cloudId);
     check(result.blocked, '新規の送信先が PC ならクラウド通話を開始せず、設定も /voice-ws も求めない');
     check(result.hidden && result.visible, '既存の会話では PC 所属なら通話を隠し、クラウド所属なら表示する');
-    await context.close();
-  }
-
-  // ===== 音声入力 =====
-  for (const mobileVoice of [false, true]) {
-    const { page, context } = await newPage({ width: 390, mobileVoice });
-    const field = page.locator('#prompt');
-    const mic = page.locator('#composer .dic');
-    await field.blur();
-    await page.locator('#cbox[data-pill=closed]:not(.pill-moving)').waitFor({ timeout: 5000 });
-    check(!await mic.isVisible(), 'スマホの閉じた入力欄ではマイクを隠す');
-    if (mobileVoice) await shot(page, 'mobile-closed');
-    await field.tap();
-    // ソフトキーボードが出たときの表示領域を再現する。
-    await page.setViewportSize({ width: 390, height: 480 });
-    await field.fill('前後');
-    await page.locator('#cbox[data-pill=open]:not(.pill-moving)').waitFor({ timeout: 5000 });
-    await field.evaluate(n => n.setSelectionRange(1, 1));
-    if (!mobileVoice) {
-      check(await mic.count() === 0, '古いスマホアプリでは入力欄を広げてもマイクがない');
-    } else {
-      await mic.waitFor({ timeout: 5000 });
-      await shot(page, 'mobile-open');
-      await field.evaluate(n => n.addEventListener('blur', () => { n.dataset.blurred = '1'; }));
-      await mic.tap();
-      await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
-      check(await page.locator('#composer .dic-x').isVisible() && !await mic.isVisible(), '録音中はマイクが取り消しと録音の札に替わる');
-      await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
-      check(await field.evaluate(n => !n.dataset.blurred && document.activeElement === n && n.value.startsWith('前署名') && n.value.endsWith('後')), 'スマホでマイクをタップしてもフォーカスを保ち、カーソル位置に読みを挿入');
-      const recording = page.locator('#composer .dic-rec');
-      await recording.locator('.nt-tm').filter({ hasNotText: '0:00' }).waitFor({ timeout: 5000 });
-      await shot(page, 'mobile-recording');
-      await recording.tap();
-      await mic.waitFor({ timeout: 10000 });
-      check(await field.evaluate(n => n.value) === '前' + QUESTION + '後', 'スマホで停止後もカーソル位置に確定した文が残る');
-      await startCallFromMenu(page);
-      await page.locator('#composer .vc-micwrap').first().waitFor({ timeout: 10000 });
-      check(await mic.count() === 0, 'スマホの通話中は音声入力を隠す');
-    }
-    await context.close();
-  }
-
-  for (const [width, modifier] of [[1280, 'Control'], [360, 'Meta']]) {
-    const { page, context } = await newPage({ width, scheme: width === 360 ? 'dark' : 'light' });
-    const field = page.locator('#prompt');
-    const mic = page.locator('#composer .dic');
-    const capture = async name => {
-      if (!SHOTS) return;
-      fs.mkdirSync(SHOTS, { recursive: true });
-      await page.locator('#composer').screenshot({ path: path.join(SHOTS, 'dictation-' + width + '-' + name + '.png'), animations: 'disabled' });
-    };
-    await mic.waitFor({ state: 'attached', timeout: 10000 });
-    if (width === 360) {
-      await field.blur();
-      await page.locator('#cbox[data-pill=closed]:not(.pill-moving)').waitFor({ timeout: 5000 });
-      await capture('closed');
-      check(!await mic.isVisible(), '閉じた丸ではマイクを隠す');
-    }
-    await field.focus();
-    await mic.waitFor();
-    await field.fill('前後');
-    await field.evaluate(n => n.setSelectionRange(1, 1));
-    await capture('idle');
-    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
-    const keyLabel = shortcutLabel('Space', { shift: true }, mac);
-    check(await mic.getAttribute('aria-label') === UI_JA.voice.dictation.start.replace('{{key}}', keyLabel), '音声入力の名前とショートカット');
-    check(await mic.getAttribute('aria-keyshortcuts') === shortcutAria('Space', { shift: true }, mac), '音声入力の aria-keyshortcuts');
-    await page.keyboard.press(modifier + '+Shift+Space');
-    await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
-    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
-    await capture('recording');
-    check(await field.evaluate(n => n.value.startsWith('前署名') && n.value.endsWith('後')), '途中の読みはカーソルの位置');
-    await page.keyboard.press('Escape');
-    check(await field.evaluate(n => n.value === '前後'), 'Esc で元の文に戻す');
-    await mic.click();
-    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
-    if (width === 1280) {
-      await page.locator('#send').click();
-      await page.locator('#thread .m.user').filter({ hasText: QUESTION }).first().waitFor({ timeout: 10000 });
-      check(await field.evaluate(n => !n.value), '最後の読みを入れて送信');
-    } else {
-      await page.keyboard.press('Control+Shift+Space');
-      await mic.waitFor();
-      check(await field.evaluate((n, q) => n.value.includes(q), QUESTION), '停止で最後の読みを残す');
-    }
     await context.close();
   }
 
@@ -568,7 +363,6 @@ try {
     }
     await context.close();
     await scenarioBrowser.close();
-    scenarioBrowser = null;
   }
   resetTranscript();
 
@@ -602,7 +396,6 @@ try {
     check(said.filter((s) => ACK_TEXTS.includes(s)).length === 1 && said.filter((s) => s === '調べています').length === 1, '一言は 1 回、実況は無音の間隔（12 秒）のあいだに 1 回だけ', said);
     await context.close();
     await scenarioBrowser.close();
-    scenarioBrowser = null;
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
     await sleep(500);
   }
@@ -925,19 +718,4 @@ try {
     await shot(wide.page, 'chat-speaking-1280-dark');
     await wide.context.close();
   }
-  console.log(`通過 ${results.length} 件`);
-  for (const r of results) console.log('  OK ', r);
-} catch (e) {
-  console.error('失敗:', e.message);
-  if (lastPage && process.env.VOICE_DEBUG_DOM) console.error(await lastPage.evaluate(() => [...document.querySelector('#thread')?.children ?? []].map((n) => `${n.tagName}.${n.className}`).join('\n')).catch(() => ''));
-  console.error(server.tail(40));
-  process.exitCode = 1;
-} finally {
-  await browser.close().catch(() => {});
-  await scenarioBrowser?.close().catch(() => {});
-  await browserFar?.close().catch(() => {});
-  admin.close();
-  await server.stop();
-  await api.close();
-  fs.rmSync(scratch, { recursive: true, force: true });
-}
+});

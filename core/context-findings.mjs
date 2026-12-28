@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathKey } from './context-settings.mjs';
 import { MAX_FILE, MAX_TOTAL, MAX_ENTRIES } from './context-scan.mjs';
+import { ownPlace, readUnprotected } from './protected-path.mjs';
 
 /** 比べるブロックの最短（ならした後の文字数）。見出しや短い箇条（「npm test を実行する」など）は偶然そろうので比べない */
 export const DUPLICATE_MIN_CHARS = 40;
@@ -250,10 +251,10 @@ export async function contextFindings(rows, { cwd } = {}) {
     let real = row.realPath ?? null;
     if (content === null) {
       try {
-        const stat = await fs.stat(row.path);
-        if (!stat.isFile() || stat.size > MAX_FILE || bytes + stat.size > MAX_TOTAL) continue;
-        content = await fs.readFile(row.path, 'utf8');
-        real = await fs.realpath(row.path);
+        const read = await readUnprotected(row.path, { maxBytes: Math.min(MAX_FILE, MAX_TOTAL - bytes), own: ownPlace(row) });
+        if (!read) continue;
+        content = read.body.toString('utf8');
+        real = read.real;
       } catch { continue; }
     }
     bytes += Buffer.byteLength(content);

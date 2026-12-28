@@ -12,7 +12,7 @@ import { t } from '../i18n.mjs';
  * @param {Function} o.copy
  * @param {Function} o.sideNote
  */
-export function createOtherRowActions({ otherRows, side, requestHost, setThreadStatus, open, showMenu, copy, sideNote }) {
+export function createOtherRowActions({ otherRows, side, requestHost, setThreadStatus, open, showMenu, copy, carryItems = () => [], sideNote }) {
   const titleOf = s => s.title && s.title !== '(no title)' ? s.title : t('session.untitled');
 
   function setStatus({ hostId, id }, status) {
@@ -37,6 +37,7 @@ export function createOtherRowActions({ otherRows, side, requestHost, setThreadS
   function menu(s, x, y) {
     showMenu(x, y, [
       { label: t('session.menu.open'), onClick: () => open(s.id, s.hostId) },
+      ...(s.thread ? carryItems(s) : []),
       ...(s.thread || otherRows.offline(s.hostId) ? [] : [
         { label: t('session.menu.rename'), sub: () => [
           { input: { placeholder: t('session.menu.newTitle'), value: s.title === '(no title)' ? '' : s.title, onCommit: title => rename(s, title) } },
@@ -47,6 +48,7 @@ export function createOtherRowActions({ otherRows, side, requestHost, setThreadS
           { sep: true },
           { label: t('session.menu.clearStatus'), onClick: () => setStatus(s, '') },
         ] },
+        ...carryItems(s),
         ...(s.cwd ? [{ label: t('session.menu.copyCwd'), hint: s.cwd, onClick: () => copyCwd(s) }] : []),
       ]),
       { label: t('session.menu.copyId'), onClick: () => copy(s.thread?.threadId ?? s.id, t('session.menu.idCopied'), t('session.menu.idCopyFailed')) },

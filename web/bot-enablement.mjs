@@ -18,7 +18,7 @@ export async function waitForBotHost(host, at) {
   const tenant = status?.tenant?.id;
   if (gate) {
     const connection = host.hostConnections.hostConnection(at);
-    await settleForSend(connection);
+    await settleForSend(connection, { cause: 'bot-access' });
     if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
   }
   if (fresh) {
@@ -38,7 +38,7 @@ export async function requestBotAccess(host, at, anchor = undefined) {
   return at;
 }
 
-export function createBotEnablement(invoke) {
+export function createBotEnablement(invoke, { hostName = null } = {}) {
   const key = 'botEnabled';
   const read = async options => {
     try { return (await invoke('bots.enabled', {}, options)).value; }
@@ -57,6 +57,9 @@ export function createBotEnablement(invoke) {
     const enable = document.getElementById('botEnableConfirm');
     const feedback = document.getElementById('botEnableError');
     feedback.textContent = '';
+    const title = [...dialog.children].find(element => element.tagName === 'H2');
+    const host = typeof hostName === 'function' ? hostName() : hostName;
+    if (title) title.textContent = host ? t('settings.memory.enableTitleHost', { host }) : t('settings.memory.enableTitle');
     dialog.returnValue = '';
     let closing = false;   // 閉じる動きの間に、もう一方のボタンで結果を替えない
     const finish = (value) => { if (closing) return; closing = true; closeDialog(dialog, value); };
@@ -148,13 +151,13 @@ export function createBotEnablement(invoke) {
  * @param {{ ownHostId?: () => string|null|undefined, create?: typeof createBotEnablement }} [options] ownHostId: この PC のホストの id（それも手元）
  * @returns {(hostId?: string|null) => ReturnType<typeof createBotEnablement>|null}
  */
-export function createHostBotEnablements(local, invokeOn, { ownHostId = () => null, create = createBotEnablement } = {}) {
+export function createHostBotEnablements(local, invokeOn, { ownHostId = () => null, hostName = () => null, create = createBotEnablement } = {}) {
   const byHost = new Map();
   return (hostId) => {
     if (!local) return null;
     if (!hostId) throw noHost('botEnablement');
     if (hostId === ownHostId()) return local;
-    if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args)));
+    if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args), { hostName: () => hostName(hostId) }));
     return byHost.get(hostId);
   };
 }

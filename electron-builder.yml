@@ -29,6 +29,12 @@ files:
   - "!desktop/computer/mac/**"
   - core/**
   # 一覧の行の口の決まり（core/rows/ が読む。置き場の実装 sqlite.mjs は中継だけが使う）
+  - relay/items/contract.mjs
+  - relay/items/client.mjs
+  - relay/items/headings.mjs
+  - relay/items/mirror.mjs
+  - relay/items/merge.mjs
+  - relay/items/sqlite.mjs
   - relay/rows/contract.mjs
   - relay/rows/http.mjs
   # pleiad CLI（bin/pleiad.mjs）と起動口（pleiad.cmd・pleiad）。Ply の内蔵 Node で走らせる
@@ -43,6 +49,7 @@ files:
   - web/ui/side-tools/panel-host.mjs
   - web/ui/data/frame-presentation.mjs
   - web/ui/data/client-settings.mjs
+  - web/ui/data-location/status.mjs
   - web/ui/shown-state.mjs
   - web/ui/composer/waits-strip.mjs
   # core/plus/workspace-pages.mjs が直接 import する（SERVED_UI_MODULES の最後の行と同じ）

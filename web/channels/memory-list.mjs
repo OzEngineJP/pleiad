@@ -1,3 +1,4 @@
+import { channelHosts } from '../workspace-hosts.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { isComposingKey } from '../keyboard.mjs';
@@ -155,7 +156,7 @@ export function createMemoryList(host, { lookup, openSource }) {
     return box;
   }
 
-  function rowNode(entry) {
+  function rowNode(entry, showHosts) {
     const row = el('div', 'mem');
     row.dataset.id = entry.id;
     const tx = el('span', 'tx');
@@ -198,7 +199,9 @@ export function createMemoryList(host, { lookup, openSource }) {
       const folder = folderOf(entry);
       const prefix = folder === 'idle' && entry.forgetAt ? t('channels:memory.forgetAt', { date: dayMonth(entry.forgetAt) })
         : folder === 'dated' && entry.expires ? t('channels:memory.until', { date: dateMonth(entry.expires) }) : '';
-      toggle.append(el('span', 'mem-origin', [prefix, origin].filter(Boolean).join(' · ')));
+      // 別のホストで覚えた記憶にだけ、覚えたホストの名前を同じ薄い行に足す（1 台だけなら何も足さない）
+      const learned = showHosts && entry.otherHost ? t('channels:memory.learnedOn', { name: entry.otherHost.name?.trim() || t('channels:memory.otherHost') }) : '';
+      toggle.append(el('span', 'mem-origin', [prefix, learned, origin].filter(Boolean).join(' · ')));
       toggle.onclick = () => {
         detail = detail === entry.id ? null : entry.id;
         paint({ row: entry.id });
@@ -239,6 +242,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       core.replaceChildren(el('div', 'mem-empty', state.error || t('channels:memory.loading')));
       return;
     }
+    const showHosts = state.entries.some(entry => entry.otherHost) && channelHosts(host, 'create').length > 1;
     const buckets = new Map(FOLDERS.map((key) => [key, []]));
     const sorted = [...state.entries].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     let count = 0;
@@ -283,7 +287,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       };
       if (expanded) {
         const limit = limits.get(key) ?? PAGE_SIZE;
-        records.append(...entries.slice(0, limit).map((entry) => rowNode(entry)));
+        records.append(...entries.slice(0, limit).map((entry) => rowNode(entry, showHosts)));
         if (entries.length > limit) {
           const more = el('button', 'btn link mem-more', t('channels:memory.more', { n: entries.length - limit }));
           more.type = 'button';
@@ -310,11 +314,12 @@ export function createMemoryList(host, { lookup, openSource }) {
     // 続けて呼ばれたときは最後の 1 回だけを当てる。別の bot に替わっていたら捨てる
     const stale = () => S.bot?.id !== layer || S.seq !== seq;
     try {
-      const entries = await host.invoke('memory.list', { layer });
+      // memoryChanged などで画面が自分で読み直すので、止まったクラウドは起こさない
+      const entries = await host.invoke('memory.list', { layer }, undefined, { background: true });
       if (stale()) return;
       S.own = { entries: Array.isArray(entries) ? entries : [], error: '' };
     } catch (e) {
-      if (stale()) return;
+      if (stale() || e?.code === 'stopped-unavailable') return;
       S.own = { entries: S.own.entries, error: t('channels:memory.loadFailed', { error: message(e) }) };
     }
     paint();

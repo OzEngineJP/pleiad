@@ -55,7 +55,7 @@ export function wireConversation() {
   // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
   app.hostAgents = createHostAgents({
     request: (command, args) => app.requestHost(command, args),
-    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); },
+    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); app.channelsUi?.hostAgentsChanged(); },
   });
   app.state = {
     // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13）。{ sessionId, model, from, turnLive }。
@@ -132,6 +132,7 @@ export function wireConversation() {
 
   // 中断と再開・作業の状態（web/interrupt.mjs・web/work-status.mjs）。下の履歴・承認の部品が値で受けるので、その前に作る
   app.interrupt = createClientInterrupt({
+    get connStatus() { return app.connStatus; },
     get bg() { return app.bg; },
     get $() { return app.$; },
     accountLabel: app.accountLabel,
@@ -207,7 +208,11 @@ export function wireConversation() {
   ({
     provisionalByMessage: app.provisionalByMessage, mainView: app.mainView, sessionLoads: app.sessionLoads, activity: app.activity, closeTurnEl: app.closeTurnEl, clearThread: app.clearThread, historyRow: app.historyRow, paintedFloor: app.paintedFloor,
   } = createMainHistory({
-    $: app.$, activeBackendId: app.activeBackendId, get aiMsg() { return app.aiMsg; }, backgroundCounts: app.backgroundCounts, behindHere: app.behindHere,
+    $: app.$, activeBackendId: () => {
+      const id = app.sessionAccess.currentId();
+      const host = id ? app.mainHostId?.() : null;
+      return (host && id ? app.openRemote?.peek?.(id, host)?.backend : null) ?? (host ? app.hostAgents?.defaultOn?.(host) : null) ?? app.activeBackendId();
+    }, get aiMsg() { return app.aiMsg; }, backgroundCounts: app.backgroundCounts, behindHere: app.behindHere,
     get branches() { return app.branches; }, cachedVocabFor: app.cachedVocabFor, chatEdit: app.chatEdit, conversationWrites: app.conversationWrites, historyBodies: app.historyBodies,
     get historyPresent() { return app.historyPresent; }, get isBoundaryTool() { return app.isBoundaryTool; },
     isRunningHere: app.isRunningHere, get linkDelegateCard() { return app.linkDelegateCard; }, log: app.log, markFailedMessage: app.markFailedMessage,

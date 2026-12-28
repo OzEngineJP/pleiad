@@ -10,16 +10,15 @@ const tool = (n = 'echo', v = 1) => ({ name: n, description: `v${v}`, inputSchem
 const init = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
 const runtime = servers => ({ owners: { mcp: 'ply' }, policy: { cwd: process.cwd() }, prompt: '', skills: [], servers, report: { entries: servers.map(({ id }) => ({ id })) } });
 const until = async test => { for (let i = 0; i < 200; i++) { if (await test()) return; await new Promise(r => setTimeout(r, 25)); } throw new Error('fixture timeout'); };
-// 台帳のメモリ版（core/mcp-ledger.mjs の snapshots/processes と同じ形）。stdio を使わないので processes は使われない
-const memStore = () => { const m = new Map(); return { get: k => m.get(k), put: (k, id, s) => m.set(k, s), delete: k => m.delete(k), prune: () => 0, map: m }; };
+// 一覧の写しのメモリ版（core/mcp-tool-cache.mjs と同じ形）
+const memStore = () => { const m = new Map(); return { get: k => m.get(k), put: (k, id, s) => m.set(k, s), delete: k => m.delete(k), map: m }; };
 const cool = () => new Promise(r => setTimeout(r, 160)); // 温存の回収（warmIdleMs）を待つ
-const noProcs = { record: () => null, close: () => {} };
 
 export default async function (t) {
   const resources = [], ports = [];
   async function setup(reply, store) {
     const fixture = mcpHttpFixture(reply);
-    const bridge = createContextBridge({ warmIdleMs: 60, ledger: { snapshots: store, processes: noProcs } });
+    const bridge = createContextBridge({ warmIdleMs: 60, snapshots: store });
     const host = http.createServer(bridge.handle);
     resources.push(async () => { await bridge.dispose(); fixture.end(); for (const s of [host, fixture.server]) { s.closeAllConnections(); await new Promise(r => s.close(r)); } });
     await new Promise(r => fixture.server.listen(0, '127.0.0.1', r));

@@ -315,7 +315,8 @@ async function pageLinks(t) {
     if (at.attachmentId === 'html') return { mediaType: 'text/html', bytes: 'PGh0bWw+' };
     return { mediaType: 'image/png', bytes: 'iVBOR' };
   };
-  configureMessageRefs({ local: () => true, workspace: () => null, viewHost: LOCAL_VIEW, readPage, readAttachment, pagesWorkspace: async () => null });
+  const pageTarget = async workspaceId => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false });
+  configureMessageRefs({ local: () => true, workspace: () => null, viewHost: LOCAL_VIEW, readPage, readAttachment, pageTarget });
   const at = (id) => parseMessageLink(`${ORIGIN}/#pleiad/pages/${id}`, ORIGIN);
   t.ok('引く前は覚えていない（カードは画面に映るまで待つ）', cachedMessageRef(pageRef) === undefined && pageReads.length === 0);
   const card = await resolveMessageRef(pageRef).promise;
@@ -353,18 +354,18 @@ async function pageLinks(t) {
     && (await resolveMessageRef(at('pg-html')).promise).image === null);
 
   // ---- ワークスペース（デスクトップ版で、ページの画面が今開いているのと違うワークスペースのページ）
-  configureMessageRefs({ readPage, readAttachment, pagesWorkspace: async () => 'tenant-b' });
+  configureMessageRefs({ readPage, readAttachment, pageTarget: async () => ({ place: 'plus', elsewhere: true }) });
   const awayPage = await resolveMessageRef(parseMessageLink(`${ORIGIN}/?workspace=tenant-a#pleiad/pages/pg-1`, ORIGIN)).promise;
   t.ok('ページの画面のワークスペースと違えば「別のワークスペースのページ」の札（読まない）', awayPage.state === 'elsewhere' && awayPage.stay === true, JSON.stringify(awayPage));
   const before = pageReads.length;
-  configureMessageRefs({ pagesWorkspace: async () => 'TENANT-A' });
+  configureMessageRefs({ pageTarget });
   const plusCard = await resolveMessageRef(parseMessageLink(`${ORIGIN}/?workspace=tenant-a#pleiad/pages/pg-1`, ORIGIN)).promise;
   t.ok('同じワークスペースなら Plus のページとして読む', plusCard.state === 'ok' && plusCard.where === 'plus' && pageReads.length === before + 1
     && pageReads.at(-1).place === 'plus', JSON.stringify(plusCard));
 
   // ---- ほかの PC の会話の中のページのリンク（その PC から読み、見るだけ）
   const opened = [];
-  configureMessageRefs({ pagesWorkspace: async () => null, viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }),
+  configureMessageRefs({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }),
     hostName: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? '家の PC' : null), openPage: (id, block) => opened.push([id, block]) });
   const remote = parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN);
   t.ok('ほかの PC の会話の中のページのリンクは、その PC のページ（この PC の同じ id と鍵を分ける）',
@@ -397,5 +398,5 @@ async function pageLinks(t) {
   t.ok('ページの画面からほかの場所へ移ったら行き先を消す', getReturn() === null);
 
   configureMessageRefs({ readPage: null, readAttachment: null, openPage: null, navigate: null, viewHost: LOCAL_VIEW, hostName: () => null,
-    pagesWorkspace: async () => null, viewAddress: () => null });
+    pageTarget, viewAddress: () => null });
 }

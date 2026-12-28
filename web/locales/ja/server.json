@@ -119,7 +119,7 @@
     "unknownForSession": "セッション {{sessionId}} のエージェントが分からない",
     "unknownId": "知らないエージェント: {{id}}",
     "cloudOnly": "Pleiad Agent はクラウドホスト専用です。この会話を続けるには、別のエージェントを選んでください。",
-    "managedBackendDenied": "この管理下のホストで実行できるのは Pleiad Agent だけです。{{id}} を使える PC を選んでください。",
+    "managedBackendDenied": "クラウドで実行できるのは Pleiad Agent だけです。{{id}} を使える PC を選んでください。",
     "required": "エージェントの指定が要る",
     "notFound": "エージェントが見つかりません",
     "unknown": "知らないエージェント",
@@ -1006,6 +1006,7 @@
       "limitReached": "スキャン上限に達しました。探索元を絞って再実行してください",
       "tooLarge": "サイズ上限のため未読",
       "fileUnreadable": "ファイルを読み込めません",
+      "protectedPath": "実体が Pleiad のデータ置き場か /proc の中にあるため読みません",
       "dirUnreadable": "ディレクトリを読み込めません",
       "gitRootFailed": "Git ルートの確認に失敗しました",
       "circularReference": "指示ファイルの参照が循環しています",
@@ -1119,9 +1120,7 @@
       "metadataListFailed": "MCP の一覧（{{kind}}）を取得できませんでした",
       "invalidToken": "プラグインのトークンが不正です",
       "tooManyServers": "MCP は1セッション32件までです。探索対象を絞ってください",
-      "aborted": "中断しました",
-      "mcpReaped": "mcp: {{name}}（pid {{pid}}）を回収しました — 親はもういません",
-      "mcpFolded": "mcp: {{name}}（pid {{pid}}）を畳みました — 作業場所を消すため"
+      "aborted": "中断しました"
     },
     "mcp": {
       "plainValue": "{{label}} は改行を含まない 8 KiB 以内の文字列で指定してください",
@@ -1181,6 +1180,7 @@
     "relativeUnknownCwd": "作業場所が不明なため、相対パスを解決できません。絶対パスで開いてください。",
     "networkPath": "UNC パスとデバイスパスは開けません。ホストのローカルパスを指定してください。",
     "protectedData": "Pleiad のデータ置き場は開けません。添付の uploads 内だけ利用できます。",
+    "protectedSystem": "/proc の中は開けません。",
     "windowShot": "閉じた Chrome のウィンドウの画像は、その会話からだけ開けます。",
     "notFile": "ファイルまたはフォルダーを選んでください。",
     "tooLarge": "ファイルが表示上限を超えています。",
@@ -1272,6 +1272,7 @@
     "schemaTooOld": "この保存データは Pleiad {{version}} より前の版で作られたもので、この版では移行できません。Pleiad {{version}} を一度インストールして起動し、データを移行してから、この版へ更新してください。データは変更していません。",
     "migrationFailed": "保存データを新しい形式へ移行できませんでした（{{reason}}）。起動を停止しました。データ置き場と移行前の写しを保管し、原因を解消してから再起動するか、サポートへ連絡してください。",
     "migrated": "保存データを新しい形式（SQLite）へ移行しました。移行前の写しは {{backup}} にあります。",
+    "migrationLeft": "大きすぎるか形の合わない物は移さず、移行前のファイルに残しています（種類と件数: {{items}}）。",
     "settingScopesMigrated": "設定を範囲ごと（アカウント {{account}} 件・この PC {{host}} 件・フォルダー {{folders}} 件）に分けて保存しました。効いている値は変わりません。",
     "settingScopesImported": "前の版で変えた設定を、この PC の設定として取り込みました。",
     "settingScopesFailed": "設定を範囲ごとに分けて保存できませんでした。今の設定のまま起動し、次の起動でやり直します:",
@@ -1401,6 +1402,8 @@
     "hostOnly": "この操作はホストの画面でだけできます",
     "pcWorkspacesInvalid": "この PC を使うワークスペースの指定が正しくありません",
     "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。",
+    "hostConsentRequired": "この PC では、チームの新しいスレッドをまだ始められません。設定 › 共有 で「メンバーにこの PC を使ってもらう」をオンにし、使う作業フォルダーを登録すると始められます。",
+    "channelHostRequired": "このホストの持ち主がこのチャンネルに入っていないため、ここでは始められません。別のホストを選んでください。",
     "workspaceFolderNotAllowed": "この作業フォルダーは、このワークスペースで使うフォルダーに登録されていません。ホストの 設定 › 共有 で登録してください。",
     "sharedHostPolicyInvalid": "共有の設定の指定が正しくありません"
   },
@@ -1671,6 +1674,7 @@
     "unreachable": "サーバーへの接続に失敗しました",
     "unavailable": "Pleiad Plus は今は使えません",
     "notSignedIn": "ログインしていません",
+    "personalReadOnly": "契約が終了したため、送信は止まっています。",
     "signedOut": "ログインしていません"
   }
 ,

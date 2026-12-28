@@ -154,3 +154,36 @@ test('a direct row link shows its properties and its body together', async () =>
   expect(main.dataset.page).toBe('db');
   expect(await within(main).findByRole('complementary')).toBeTruthy();
 });
+
+test('a link from before a move opens as the page it is now: the address and the edits use the new id', async () => {
+  const moved = { id: 'new-id', title: '移った後', kind: 'page', parentId: null, access: 2, revision: 3, generation: 0,
+    blocks: [{ type: 'paragraph', attrs: { blockId: 'b' }, content: [{ type: 'text', text: '本文' }] }] };
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  // The host answers the old id with the page it is now (core/workspace-data/moved.mjs)
+  const request = vi.fn(async (op: string, args: { id?: string } = {}) => {
+    if (op === 'capabilities') return {};
+    if (op === 'listPages') return [moved];
+    if (op === 'listComments') return [];
+    if (op === 'getPage') return moved;
+    if (op === 'updatePage') return { ...moved, ...args };
+    throw new Error(op);
+  });
+  const addresses: [readonly string[], unknown][] = [];
+  const { Body } = createPagesArea({ client: { request } as unknown as WorkspaceClient, openPolicy() {} });
+  function Pages() {
+    const [path, setPath] = useState<readonly string[]>(['old-id', 'b']);
+    const navigate = (next: string[], target?: unknown) => { addresses.push([next, target]); setPath(next); };
+    return <main data-page={path[0]}><Body active path={path} navigate={navigate} closeList={() => {}} /></main>;
+  }
+  render(<Pages />);
+  const title = await screen.findByDisplayValue('移った後');
+  expect(screen.getByRole('main').dataset.page).toBe('new-id');
+  // The old address is replaced, not kept in the history: going back does not land on it again
+  expect(addresses).toEqual([[['new-id', 'b'], { replace: true }]]);
+  fireEvent.change(title, { target: { value: '直した題' } });
+  fireEvent.blur(title);
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('updatePage', expect.objectContaining({ id: 'new-id' }), undefined));
+  expect(request.mock.calls.filter(([op]) => op !== 'getPage').every(([, args]) => args?.id !== 'old-id')).toBe(true);
+});

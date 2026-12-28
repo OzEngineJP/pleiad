@@ -4,7 +4,7 @@ import './lib/source-read-guard.cjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDependencyOnlyChange, isShippingPath, readFragments, UNRELEASED_DIR } from '../scripts/release-notes-fragments.mjs';
+import { isDependencyOnlyChange, isShippingPath, NEW_FRAGMENT_EXAMPLE, readFragments, UNRELEASED_DIR, validateNewFragment } from '../scripts/release-notes-fragments.mjs';
 
 const [base, head = 'HEAD'] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(base ?? '') || !(head === 'HEAD' || /^[0-9a-f]{40}$/.test(head))) {
@@ -27,12 +27,20 @@ if (shipping.length && !fragmentTouched && !dependencyOnly) {
   errors.push([
     '出荷物（アプリに入るコード）を変える PR には、リリースノート断片が要る。',
     `${UNRELEASED_DIR}/<この PR だけの名前>.json を足す。`,
-    '利用者に見える変更なら { "section": "ワークスペース", "items": ["利用者向けの説明"] }（items は 1〜2 行）。',
+    `利用者に見える変更なら ${NEW_FRAGMENT_EXAMPLE}（items は 1〜2 行。section は「新機能」「改善」「不具合の修正」）。`,
     '見えない変更なら { "visible": false } だけを書く。対象: ' + shipping.slice(0, 8).map((c) => c.file).join(', ') + (shipping.length > 8 ? ' ほか' : ''),
   ].join('\n'));
 }
 const { errors: fragmentErrors } = readFragments(process.cwd());
 errors.push(...fragmentErrors);
+
+const addedErrors = [];
+for (const c of changed.filter((c) => c.status === 'A' && c.file.startsWith(`${UNRELEASED_DIR}/`) && c.file.endsWith('.json'))) {
+  const text = readAt(c.file, 'head');
+  if (text === null) addedErrors.push(`${c.file}: 足された断片を ${head} から読めない`);
+  else addedErrors.push(...validateNewFragment(c.file, text));
+}
+if (addedErrors.length) errors.push(`新しい断片は ${NEW_FRAGMENT_EXAMPLE} の形にする`, ...addedErrors);
 
 // 公開の集約は *.json だけを読む。それ以外のファイルを置いても断片にはならないので、ここで止める
 const dir = path.join(process.cwd(), ...UNRELEASED_DIR.split('/'));
@@ -41,8 +49,9 @@ if (fs.existsSync(dir)) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) errors.push(`${UNRELEASED_DIR}/${entry.name}: 断片は *.json だけにする`);
   }
 }
-if (errors.length) {
-  console.error(errors.map((e) => `- ${e}`).join('\n'));
+const uniqueErrors = [...new Set(errors)];
+if (uniqueErrors.length) {
+  console.error(uniqueErrors.map((e) => `- ${e}`).join('\n'));
   process.exit(1);
 }
 if (!shipping.length) console.log('release-notes: 出荷物の変更は無い');

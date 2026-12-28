@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { createFakeGates } from '../lib/fake-gate.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 
 export const name = 'remote-relay-notifications';
@@ -48,7 +49,8 @@ export default async function (t) {
     await within(relay.listen(relayPort, '127.0.0.1'), 5000, '中継の立て直し');
   };
 
-  const host = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
+  const gates = await createFakeGates(scratch);
+  const host = await startServer({ env: { PLEIAD_BACKENDS: 'fake', ...gates.env }, dataDir: hostDir, timeoutMs: 30_000 });
   const ch = await open({ port: host.port, token: host.token });
   const hostCmd = (command, args = {}) => within(ch.cmd(command, args), 15_000, `ホストの ${command}`);
   let term = null;
@@ -63,6 +65,15 @@ export default async function (t) {
       timeoutMs: 60_000,
     });
     ct = await open({ port: term.port, token: term.token });
+  };
+  // サーバーが閉じたと知る前は、通知がまだこの画面へ送られる
+  const disconnect = client => new Promise(resolve => { client.ws.once('close', resolve); client.close(); });
+  // 画面（WS）をつながずに読む。つなぐと、その時点で待っている承認の通知が送られる
+  const waitsWithoutScreen = async () => {
+    const { origin, cliToken } = JSON.parse(await fs.readFile(path.join(termDir, 'control.json'), 'utf8'));
+    const res = await fetch(`${origin}/api/ops/notifications.waits`, {
+      method: 'POST', headers: { authorization: `Bearer ${cliToken}`, 'content-type': 'application/json' }, body: '{}' });
+    return (await res.json()).result;
   };
   const stopTerm = async () => {
     for (const c of extraClients.splice(0)) c.close();
@@ -247,13 +258,14 @@ export default async function (t) {
       JSON.stringify({ botCleared, botThreadCleared, botRowAfter }));
 
     // ---- 4. 画面が誰も繋がっていない間に中継の承認が届き、後から画面が繋いだとき notifyWaiting で 1 回だけ通知される
-    const delayed = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'steps:' + JSON.stringify({ steps: [{ tool: 'Grep', input: {}, result: 'ok', ms: 1200 }, { ask: true, tool: 'fake_write' }] }) }));
+    const delayed = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'steps:' + JSON.stringify({ steps: [{ gate: 'late-ask' }, { ask: true, tool: 'fake_write' }] }) }));
     t.ok('準備: 遅延承認の委譲が開始できる', !delayed.isError && Boolean(delayed.json?.taskId), delayed.text);
-    // 画面を全部切断してから承認が届くのを待つ
-    for (const c of extraClients.splice(0)) c.close();
-    ct.close();
+    // 画面を全部切断してから承認を出させ、この PC に届くのを待つ
+    for (const c of extraClients.splice(0)) await disconnect(c);
+    await disconnect(ct);
     ct = null;
-    await sleep(2200);
+    await gates.open('late-ask');
+    await until(async () => (await waitsWithoutScreen())?.waiting === 1, 20_000, '切断中の承認があなた待ちに出る');
     // 画面を再接続 -> notifyWaiting で 1 回だけ permissionNotice が届く
     ct = await open({ port: term.port, token: term.token });
     const delayedCard = await until(() => ct.waitingCards.find(c => c.remote?.taskId === delayed.json.taskId), 20_000, '切断中に届いた中継カード');

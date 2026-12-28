@@ -183,7 +183,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
 
   async function check(bot, c) {
     const route = await routeFor(c);
-    if (bot.workspaceUnavailable || !await host.botEnablement.allowed()) return { reason: 'botUnavailable' };
+    if (!await host.botEnablement.allowed()) return { reason: 'botUnavailable' };
     const reason = await voice.botReason(c.channelId, c.callId);
     return { reason, route, fallback: route?.displayFallback ?? route?.fallback };
   }

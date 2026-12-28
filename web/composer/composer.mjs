@@ -22,7 +22,7 @@ import { setupRefPreview } from './ref-preview.mjs';
 /** 入力欄の中の要素の役割（id は頭 + 役割。頭が空なら役割そのもの） */
 export const COMPOSER_PARTS = ['composer', 'contextStrip', 'contextMeterWrap', 'contextMeter', 'contextMeterPop', 'meterCompact', 'meterSettings', 'usageChip',
   'contextStripStatus', 'workEntry', 'workEntryButton', 'outbox', 'nextSettings', 'nextSettingsText', 'nextSettingsBehind',
-  'nextHandoff', 'applySettings', 'cancelSettings', 'settingsError', 'skillList', 'composerNote', 'connNote', 'cbox', 'shellHead', 'prompt', 'composerBusy',
+  'nextHandoff', 'applySettings', 'cancelSettings', 'settingsError', 'skillList', 'composerNote', 'connNoteHost', 'connNote', 'cbox', 'shellHead', 'prompt', 'composerBusy',
   'composerBusyText', 'slashHint', 'draftFail', 'draftFailText', 'draftFailRetry', 'attach', 'fileIn', 'cwdChip', 'draftSaved', 'armedChip', 'armedText',
   'armedRemove', 'modelChip', 'abort', 'resume', 'resumeLabel', 'send', 'sendMore', 'resumeNote', 'armedNote', 'cwdPop',
   'modelPop', 'sendPop', 'sendVeil'];
@@ -46,8 +46,8 @@ export function buildComposer(prefix) {
   const known = new Set(COMPOSER_PARTS);
   const rename = (v) => v.split(/\s+/).map((x) => (known.has(x) ? composerId(prefix, x) : x)).join(' ');
   for (const n of [form, ...form.querySelectorAll('[id]')]) {
-    // プレビューのコメントの束は会話の入力欄だけのもの（スレッド・作業の欄には写さない）
-    if (n.id === 'commentTray') { n.remove(); continue; }
+    // コメントの束は会話専用。行の保存の案内は 1 つを移すので、どちらも複製しない。
+    if (n.id === 'commentTray' || n.id === 'rowsPrivacyHost') { n.remove(); continue; }
     if (n.id && known.has(n.id)) n.id = composerId(prefix, n.id);
   }
   for (const attr of ['aria-controls', 'aria-labelledby', 'aria-describedby', 'for']) {

@@ -38,6 +38,7 @@ export function wireHosts({ protocolVersion }) {
   app.hostActivity = createHostActivity();
   app.currentActivity = (id = app.hostRouter?.currentHostId) => activityForHost(id, app.state, app.hostActivity, ownHostId());
   app.hostActivity.subscribe((hostId, change) => {
+    if (change === 'schedules' || change === 'drop') app.channelsUi?.schedulesChanged?.();
     if (change !== 'panel') app.side?.remoteActivityChanged?.(hostId);
     if (app.channelsUi?.currentHostId?.() === hostId) app.channelsUi.workChanged();
     if (app.hostRouter?.currentHostId === hostId) {
@@ -90,7 +91,7 @@ export function wireHosts({ protocolVersion }) {
         noticeHost = hostId;
         app.connStatus?.setHostNotice({ ...notice, run: () => {
           clearNotice();
-          void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+          void app.hostConnections.hostConnection(hostId).wake('notice').catch(() => {});
         } });
       },
       bridge: desktopBridge(window).hostConnections, createTransport,
@@ -99,9 +100,11 @@ export function wireHosts({ protocolVersion }) {
   } : null;
 
   app.ownHostId = ownHostId;
-  setOwnHostSource(ownHostId);
+  setOwnHostSource(ownHostId, () => Boolean(app.plusHost?.status?.freshCloud || app.plusHost?.status?.readOnly));
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
+    scope: () => app.plusHost?.status?.tenant?.id ?? currentWorkspaceId() ?? '',
+    onRunning: hostId => { void Promise.resolve(app.hostConnections.hostConnection(hostId).retry()).catch(() => {}); },
     async read(hostId, kind, params, signal) {
       const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
@@ -159,6 +162,7 @@ export function wireHosts({ protocolVersion }) {
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          app.openRemote?.retry(hostId);
           // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
@@ -210,9 +214,10 @@ export function wireHosts({ protocolVersion }) {
       knownHosts: known,
       // 止まったクラウドも、読み取りは stopped-read で答えるので開ける（送るときに起こす）
       stateOf: id => {
-        if (id === ownHostId()) return app.transport.connected ? 'ready' : 'connecting';
         const connection = app.hostConnections.hostConnection(id);
-        return connection.canReadStopped ? 'ready' : connection.state;
+        if (connection.canReadStopped) return 'ready';
+        if (id === ownHostId()) return app.transport.connected ? 'ready' : 'connecting';
+        return connection.state;
       },
     });
   };
@@ -296,6 +301,22 @@ export function onRemoteHostMessage(hostId, m) {
       return;
     }
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
+    if (ev.type === 'title' && ev.sessionId) {
+      const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;
+      if (current && app.openRemote?.patch?.(ev.sessionId, { title: ev.title })) {
+        void app.syncTopbar?.().catch(() => {});
+        app.syncTitleOnly?.();
+      }
+    }
+    // 会話ごとの sessionsChanged は手元の一覧へ入れず、開いている会話の行だけをそのホストの実物で更新する
+    if (ev.type === 'sessionsChanged' && ev.session?.id === ev.sessionId) {
+      const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;
+      if (current && app.openRemote?.adopt?.(ev.session, hostId)) {
+        void app.syncTopbar?.().catch(() => {});
+        app.syncTitleOnly?.();
+      }
+      return;
+    }
     if (ev.type === 'running') {
       app.taskIndex.update(ev.tasks, hostId);
       app.hostActivity?.setRunning(hostId, ev);

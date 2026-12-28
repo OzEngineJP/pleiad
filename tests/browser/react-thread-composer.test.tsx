@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { t } from '../../web/i18n.mjs';
 import { botConsent } from './remote-bot-enablement';
-import { createBotEnablement } from '../../web/bot-enablement.mjs';
+import { createBotEnablement, createHostBotEnablements } from '../../web/bot-enablement.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
 import { mountCommentTray } from '../../web/ui/preview/CommentTray';
@@ -16,8 +16,9 @@ vi.mock('../../web/i18n.mjs', async importOriginal => {
   const original = await importOriginal<Record<string, unknown>>();
   const { default: i18next } = await import('i18next');
   const { default: channels } = await import('../../web/locales/ja/channels.json');
+  const { default: ui } = await import('../../web/locales/ja/ui.json');
   const translations = i18next.createInstance();
-  await translations.init({ lng: 'ja', resources: { ja: { channels } } });
+  await translations.init({ lng: 'ja', defaultNS: 'ui', resources: { ja: { channels, ui } } });
   return { ...original, t: translations.t.bind(translations) };
 });
 
@@ -33,7 +34,7 @@ beforeAll(() => {
   // jsdom には <dialog> の showModal が無い（ConfirmDialog の試験と同じ代用）
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
-    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+    HTMLDialogElement.prototype.close = function close(returnValue?: string) { this.returnValue = returnValue ?? ''; this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
   }
 });
 
@@ -351,6 +352,63 @@ test('failed bot settings lookup shows the reason and keeps the mention and mess
   expect(m.prompt.value).toBe('@Fox hello');
   expect(m.settingsError.textContent).toContain('offline');
   m.composer.destroy();
+});
+
+test('channel-not-found posting errors are written for people with the host name', async () => {
+  const raw = 'チャンネル「c_missing」が見つかりません。channels.list で探してください。';
+  const error = Object.assign(new Error(raw), { code: 'CHANNEL_NOT_FOUND' });
+  const m = mountThreadComposer({
+    onSend: async () => { throw error; },
+    hostExtra: { viewHostId: () => 'studio', hostName: (id: string) => (id === 'studio' ? 'クラウド' : id) },
+  });
+  m.prompt.value = 'hello';
+  await m.submit();
+  expect(m.settingsError.textContent).toContain('クラウドがこのチャンネルをまだ読み込めていません');
+  expect(m.settingsError.textContent).not.toContain('c_missing');
+  expect(m.settingsError.textContent).not.toContain('channels.list');
+  m.composer.destroy();
+});
+
+test('channel-not-found falls back without a host name, and says deleted on this PC', async () => {
+  const error = Object.assign(new Error('raw channels.list'), { code: 'CHANNEL_NOT_FOUND' });
+  for (const [hostExtra, expected] of [
+    [{ viewHostId: () => 'studio', hostName: () => null }, '選んだホストがこのチャンネルをまだ読み込めていません'],
+    [{ viewHostId: () => null }, 'このチャンネルは見つかりません。削除された可能性があります。'],
+  ] as const) {
+    const m = mountThreadComposer({ onSend: async () => { throw error; }, hostExtra });
+    m.prompt.value = 'hello';
+    await m.submit();
+    expect(m.settingsError.textContent).toContain(expected);
+    expect(m.settingsError.textContent).not.toContain('channels.list');
+    m.composer.destroy();
+  }
+});
+
+test('bot enable dialog names the remote host in its visible title', async () => {
+  const dialog = document.createElement('dialog'); dialog.id = 'botEnableDialog';
+  const cancel = document.createElement('button'); cancel.id = 'botEnableCancel';
+  const title = document.createElement('h2'); title.id = 'botEnableTitle';
+  const feedback = document.createElement('p'); feedback.id = 'botEnableError';
+  const enable = document.createElement('button'); enable.id = 'botEnableConfirm';
+  dialog.append(cancel, title, feedback, enable);
+  document.body.append(dialog);
+
+  const writes: boolean[] = [];
+  let cloudName: string | null = null;
+  const invoke = async (_host: string, op: string, args: Loose = {}) => {
+    if (op === 'bots.enabled') return { value: false };
+    if (op === 'settings.set') { writes.push(args.value); return { value: args.value }; }
+    throw new Error(op);
+  };
+  const enablementOn = createHostBotEnablements({ request: async () => 'on' } as any, invoke, { ownHostId: () => 'local', hostName: () => cloudName });
+  const enablement = enablementOn('cloud')!;
+  cloudName = 'クラウド';
+  const requested = enablement.request();
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  expect(title.textContent).toBe('クラウドで bot をオンにしますか？');
+  fireEvent.click(enable);
+  await expect(requested).resolves.toBe('enabled');
+  expect(writes).toEqual([true]);
 });
 
 test('posting to a remote channel enables bots only on its host', async () => {

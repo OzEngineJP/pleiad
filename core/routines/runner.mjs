@@ -55,7 +55,7 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
   const systemPost = (channelId, threadId, text, taint) => channels.post({ channelId, threadId, text, ...(taint ? { taint } : {}) }, { kind: 'system' }).catch((e) => log('could not write a system post:', errText(e)));
 
   async function modeFor(routine, bot) {
-    const modes = host.getBackend?.(bot.backend)?.modes?.() ?? {};
+    const modes = (await host.modeSource(bot.backend))?.modes() ?? {};
     return knownMode(modes, routine.mode) ?? modeOf(modes, bot.mode);
   }
 
@@ -108,13 +108,14 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
       try {
         if (!enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
         const mode = await modeFor(routine, bot);
-        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id,
+        await dispatch.wake({ botId: bot.id, channel, threadId: root.id, post: root, mode, kind: 'routine', routineId: routine.id, needsFolder: Boolean(routine.movedAt),
           onSession: async (sessionId) => {
             entry.sessionId = sessionId;
             bySession.set(sessionId, entry);
             const meta = await host.store.get(sessionId);
             if (source === 'webhook') await host.store.setSessionData(sessionId, 'bot', { ...meta.bot, taint: 'webhook' }, { durable: true });
-            if (mode && host.getBackend?.(meta.backend)?.modes?.()?.[mode] && mode !== meta.mode) await host.store.setMode(sessionId, mode);
+            // 次の候補で動く時のモードは、会話を作る時に強さを写してある（同じ名前でも強さが違う）
+            if (mode && meta.backend === bot.backend && mode !== meta.mode) await host.store.setMode(sessionId, mode);
             return enabled();
           } });
         if (!entry.ended && !enabled()) { await finish(entry, 'stopped'); return { runId, postId: root.id, state: 'stopped' }; }
@@ -131,6 +132,8 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     } catch (e) {
       if (running.get(routine.id) === entry) running.delete(routine.id);
       if (e.code === 'BOT_DISABLED') return disabled;
+      // 始まりの投稿を書けなかった（組織に共有していないホストなど）。スレッドが無いので、最後の実行に残す
+      if (!entry.postId) await record(routine.id, { at: clock.now(), runId, state: 'failed' });
       throw e;
     }
   }
@@ -229,11 +232,14 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     const bot = await bots.get({ botId: routine.botId }).catch(() => null);
     if (!bot) throw new RunnerError('BOT_NOT_FOUND', routine.botId);
     host.assertBackendAllowed?.(bot.backend);
-    const modes = host.getBackend?.(bot.backend)?.modes?.() ?? {};
-    const plan = modes.plan?.scope === 'readonly' ? 'plan' : Object.entries(modes).find(([, m]) => m?.scope === 'readonly' || m?.scope === 'none')?.[0];
-    if (!plan) throw new RunnerError('NO_READONLY_MODE', `${bot.backend} has no read-only (plan) approval mode, so a dry run cannot be made safely`);
     const channel = await channels.get({ channelId: routine.channelId }).catch(() => null);
-    const made = await bots.createSession({ botId: bot.id, channel, threadId: null, kind: 'routine', routineId: routine.id, rootText: agentT(locale(), 'routine.dryRunTitle', { name: routine.name }) });
+    const selection = await bots.routeSession({ bot, channel });
+    if (selection === null || selection?.unavailable) throw new RunnerError('NO_CANDIDATE', selection?.unavailable || agentT(locale(), 'channel.turn.noCandidate', { bot: bot.name }));
+    const backend = selection?.target?.backend ?? host.getBackend(bot.backend);
+    const modes = backend?.modes() ?? {};
+    const plan = modes.plan?.scope === 'readonly' ? 'plan' : Object.entries(modes).find(([, m]) => m?.scope === 'readonly' || m?.scope === 'none')?.[0];
+    if (!plan) throw new RunnerError('NO_READONLY_MODE', `${backend?.id ?? bot.backend} has no read-only (plan) approval mode, so a dry run cannot be made safely`);
+    const made = await bots.createSession({ botId: bot.id, channel, threadId: null, kind: 'routine', routineId: routine.id, rootText: agentT(locale(), 'routine.dryRunTitle', { name: routine.name }), selection, needsFolder: Boolean(routine.movedAt) });
     await host.store.setMode(made.sessionId, plan);
     const runId = newRunId(clock.now());
     // 本番の実行と同じ記録で承認待ちの期限を付ける（期限は本番より短い。running には入れない: 本番の実行を止めない）

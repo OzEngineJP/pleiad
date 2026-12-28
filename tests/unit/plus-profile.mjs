@@ -1,11 +1,11 @@
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
-import { DISPLAY_NAME_MAX, ProfileError, desktopProfileActions, emailLocalPart, mobileProfileActions, personName, validDisplayName } from '../../web/plus-profile.mjs';
+import { DISPLAY_NAME_MAX, ProfileError, desktopProfileActions, emailLocalPart, mobileProfileActions, personName, personalPlan, validDisplayName } from '../../web/plus-profile.mjs';
 import { workspaceList } from '../../core/plus/workspace-operations.mjs';
 import { createPlusProfile } from '../../core/plus/profile.mjs';
 import { PlusError } from '../../core/plus/client.mjs';
 
 export const name = 'plus-profile';
-export const title = '表示名: 値の検査・人に見せる名前の決まり（メールアドレスを出さない）・名前を変える口・ワークスペースの一覧・コメントの自分の作者名（決めた名前 → Plus の authorName → メールの @ より前）';
+export const title = '表示名と個人の契約: 値の検査・人に見せる名前の決まり（メールアドレスを出さない）・名前を変える口・/v1/account の形ごとの契約の見分け・ワークスペースの一覧・コメントの自分の作者名';
 
 const UID = 'account-1';
 const EMAIL = 'person@example.invalid';
@@ -35,6 +35,29 @@ const rows = [
 ];
 
 export default async function (t) {
+  // /v1/account の本物の応答の形ごとの、個人の契約の見分け。
+  // 組織の席で Plus を使えるだけの人は、個人の保存先を持たないので none。plan の無い古い応答は、組織の席が無かった時代の Plus なので active。
+  const plusPlan = { id: 'plus', name: 'Pleiad Plus' }, noContract = { state: 'none', source: null, contracts: [] };
+  const planCases = [
+    ['招待', 'active', { status: 'plus', plan: { id: 'internal', name: 'Pleiad Plus（招待）' }, billing: { state: 'invited', source: null, contracts: [] } }],
+    ['自分で買った', 'active', { status: 'plus', plan: plusPlan, billing: { state: 'active', source: 'web', contracts: [{ source: 'web', state: 'active' }] } }],
+    ['解約予定', 'active', { status: 'plus', plan: plusPlan, billing: { state: 'canceling', source: 'web', contracts: [{ source: 'web', state: 'canceling' }] } }],
+    ['支払い失敗（まだ使える）', 'active', { status: 'plus', plan: plusPlan, billing: { state: 'past_due', source: 'web', contracts: [{ source: 'web', state: 'past_due' }] }, personalAccess: { mode: 'active', reason: 'payment_failed' } }],
+    ['組織の席だけ', 'none', { status: 'plus', plan: { id: 'organization', name: 'Pleiad Plus (Team)' }, billing: noContract }],
+    ['組織の席だけで購入を確認中', 'none', { status: 'plus', plan: { id: 'organization', name: 'Pleiad Plus (Team)' }, billing: { ...noContract, state: 'pending' } }],
+    ['猶予中で組織の席がある（personalAccess は返らない）', 'none', { status: 'plus', plan: { id: 'organization', name: 'Pleiad Plus (Team)' }, billing: noContract }],
+    ['猶予中', 'grace', { status: 'free', plan: null, billing: noContract, personalAccess: { mode: 'read_only', reason: 'ended', endedAt: '2026-12-01T00:00:00.000Z', readOnlyUntil: '2026-12-31T00:00:00.000Z' } }],
+    ['支払い失敗の猶予中', 'grace', { status: 'free', plan: null, billing: noContract, personalAccess: { mode: 'read_only', reason: 'payment_failed', endedAt: '2026-12-01T00:00:00.000Z', readOnlyUntil: '2026-12-31T00:00:00.000Z' } }],
+    ['終わった', 'ended', { status: 'free', plan: null, billing: noContract, personalAccess: { mode: 'blocked', reason: 'ended' } }],
+    ['支払い失敗のまま終わった', 'ended', { status: 'free', plan: null, billing: noContract, personalAccess: { mode: 'blocked', reason: 'payment_failed' } }],
+    ['一度も使っていない', 'none', { status: 'free', plan: null, billing: noContract, personalAccess: { mode: 'blocked', reason: 'never_used' } }],
+    ['課金の無い Plus', 'active', { status: 'plus', plan: plusPlan }],
+    ['古い Plus（plan も billing も無い）', 'active', { status: 'plus' }],
+    ['無料', 'none', { status: 'free', plan: null, billing: noContract }],
+    ['停止', 'none', { status: 'disabled', plan: null, billing: noContract }],
+  ];
+  for (const [label, expected, account] of planCases) t.ok(`個人の契約: ${label}`, personalPlan(account) === expected, `${expected} ${JSON.stringify(account)}`);
+
   // 値の検査: 文字列を trim して 1〜40 文字（サロゲートペアは 1 文字）。それ以外は捨てる
   t.ok('表示名は trim して返す', validDisplayName('  花子  ') === '花子' && validDisplayName('Hanako Yamada') === 'Hanako Yamada');
   t.ok(`${DISPLAY_NAME_MAX} 文字は通り、${DISPLAY_NAME_MAX + 1} 文字は捨てる`,

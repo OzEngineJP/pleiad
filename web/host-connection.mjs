@@ -167,10 +167,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     let disposers = [];
     let kind = 'own';
     let approvalCode = null;  // PC の許可待ち（approval-waiting）の確認コード。待っていなければ null
+    let peerReason = null;    // Plus の口が最後の状態に添えた理由（クラウドを起こせなかった理由を画面が出す）
 
     const emit = () => { for (const listener of [...listeners]) listener(state); };
     const set = (next, details = {}) => {
       if (next === state && !details.force) return;
+      if (next === 'cloud-stopped') stoppedRead?.forget?.(hostId);
       state = next;
       if (next !== HOST_READY) { capabilities = null; capabilitiesPromise = null; }
       emit();
@@ -224,7 +226,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     } else if (plus) {
       kind = 'peer';
       peer = plus.openConnection(hostId, {
-        onState: ({ state: raw, code }) => {
+        onState: ({ state: raw, code, reason }) => {
+          peerReason = reason ?? null;
           protocolVersion = peer?.ready?.protocolVersion ?? protocolVersion;
           // 確認コードは approval-waiting でだけ届く（8 分類では approval-required に畳まれ、状態は変わらない）。届いたら描き直す
           const nextCode = raw === 'approval-waiting' ? code ?? '' : null;
@@ -272,6 +275,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       get approvalCode() { return state === 'approval-required' ? approvalCode : null; },
       /** state が no-access のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
       get reason() { return kind === 'desktop' && state === 'no-access' ? peer?.reason ?? null : null; },
+      /** クラウドを起こせなかった理由（Plus の reason）。分からなければ null */
+      get wakeReason() {
+        return (kind === 'peer' ? peerReason : kind === 'desktop' ? peer?.wakeReason : isBaseLink() ? plus?.status?.reason : null) ?? null;
+      },
       get protocolVersion() { return protocolVersion; },
       get ready() { return source()?.ready ?? null; },
       get generation() { return source()?.generation ?? 0; },
@@ -331,9 +338,9 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
       /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま）なら false */
-      async wake() {
+      async wake(cause) {
         if (state !== 'cloud-stopped') return undefined;
-        if (kind === 'desktop') return peer.wake?.();
+        if (kind === 'desktop') return peer.wake?.(cause);
         if (kind === 'peer') return peer.wake?.() ?? false;
         if (!isBaseLink()) return false;
         return plus.wakeCloud();

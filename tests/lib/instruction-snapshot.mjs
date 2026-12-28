@@ -168,7 +168,8 @@ export const toolTokens = (tool) => estimateTokens(tool.description) + estimateT
  * { [locale]: { agents: { [agent]: { kinds: { [kind]: parts }, tools }}, common: { [kind]: parts, computerMac }}}
  */
 export async function collect() {
-  const hadTz = Object.hasOwn(process.env, 'TZ'), prevTz = process.env.TZ;
+  const prevTz = process.env.TZ;
+  const previousZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   process.env.TZ = 'UTC';
   try {
     const ctx = await contextFor(SNAPSHOT_LOCALES);
@@ -184,7 +185,9 @@ export async function collect() {
     }
     return data;
   } finally {
-    if (hadTz) process.env.TZ = prevTz; else delete process.env.TZ;
+    // Windows の Node では TZ を消すだけだと Date と Intl が UTC のまま残る。
+    process.env.TZ = prevTz ?? previousZone;
+    if (prevTz === undefined) delete process.env.TZ;
   }
 }
 

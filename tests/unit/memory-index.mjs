@@ -5,6 +5,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createMemoryIndex, queryTerms, relatedTerms, rankSearch } from '../../core/memory/index.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
+import { createMemoryStore } from '../../core/memory/store.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
+import { memoryStore } from '../lib/places.mjs';
+import { until } from '../lib/computer-harness.mjs';
 
 export const name = 'memory-index';
 export const title = '記憶の索引: FTS5 と走査が同じ結果・node:sqlite が無くても検索できる・壊れた索引の作り直し';
@@ -134,7 +138,8 @@ export default async function (t) {
       const data = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-service-'));
       try {
         const events = [];
-        const svc = createMemoryService({ dataDir: data, emit: (e) => events.push(e), ...(loadSqlite ? { loadSqlite } : {}) });
+        const place = memoryStore();
+        const svc = createMemoryService({ dataDir: data, places: await memoryPlaces([OTHER, 'b_owl12345'], { store: place }), emit: (e) => events.push(e), ...(loadSqlite ? { loadSqlite } : {}) });
         await svc.start();
         t.ok(`${label}: 起動しただけでは索引のファイルを作らない`, await fs.access(path.join(data, 'memory', 'index.sqlite')).then(() => false, () => true));
         await svc.write({ layer: OTHER, text: 'PR は小さく、テストを先に書く' }, HUMAN);
@@ -147,10 +152,13 @@ export default async function (t) {
         t.ok(`${label}: 忘れた記憶は引けなくなる`, (await svc.search({ query: 'あいさつ' })).length === 0);
         t.ok(`${label}: 走る道が期待どおり`, loadSqlite ? svc.index.mode() === 'scan' : ['sqlite', 'scan'].includes(svc.index.mode()));
         t.ok(`${label}: 各件は 150 トークンまで`, (await svc.search({ query: 'テスト' })).every((e) => e.text.length <= 300));
-        // 人が markdown を直接直したら、次の検索で索引に入る
-        const file = path.join(data, 'memory', 'bots', `${OTHER}.md`);
-        await fs.writeFile(file, `${(await fs.readFile(file, 'utf8')).trimEnd()}\n- 手で足した記憶 WezTerm\n`);
-        t.ok(`${label}: 手書きの追加も次の検索で引け、memoryChanged が出る`, (await svc.search({ query: 'wezterm' })).length === 1 && events.some((e) => e.type === 'memoryChanged'));
+        // ほかのホストが足した記憶も、次の検索で索引に入る
+        events.length = 0;
+        const other = createMemoryStore({ dataDir: path.join(data, 'other'), places: await memoryPlaces([OTHER], { store: place }) });
+        await other.add({ layer: OTHER, text: '別のホストで足した記憶 WezTerm', by: HUMAN });
+        other.close();
+        await until(() => events.length);
+        t.ok(`${label}: ほかのホストの追加も次の検索で引け、memoryChanged が 1 回出る`, (await svc.search({ query: 'wezterm' })).length === 1 && events.map((e) => `${e.type}:${e.layer}`).join() === `memoryChanged:${OTHER}`, JSON.stringify(events));
         svc.stop();
       } finally {
         await fs.rm(data, { recursive: true, force: true });

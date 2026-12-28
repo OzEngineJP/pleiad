@@ -370,10 +370,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     } catch (error) {
       next.cancel();
       // 立ちかけたサーバーがデータ置き場を持ったままだと、前の版で起こし直せない。自分が起こしたものだけを止める
-      if (launched?.pid && alive(launched.pid)) {
-        link.leave?.('switch-failed');
-        try { process.kill(launched.pid); } catch { /* もう居ない */ }
-      }
+      if (launched?.stop()) link.leave?.('switch-failed');
       throw error;
     }
   }
@@ -401,9 +398,8 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
       log(`started the new server early (pid ${early.pid}): it waits for the data lock until the old server stops`);
     },
     async cancelPrelaunch() {
-      const pid = early?.pid;
+      early?.stop();
       early = null;
-      if (pid && alive(pid)) { try { process.kill(pid); } catch { /* もう居ない */ } }
     },
     async stopOld() {
       const pid = oldPid();

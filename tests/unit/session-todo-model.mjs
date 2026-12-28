@@ -3,7 +3,7 @@
 // 通知から項目を見せる頼みの受け渡し（web/todo-reveal.mjs）
 import assert from 'node:assert/strict';
 import {
-  afterMap, isFlowGraph, materialize, topoOrder, normalizeAfter, reaches, kindOf, leaves,
+  afterMap, isFlowGraph, materialize, topoOrder, normalizeAfter, afterWithout, reaches, kindOf, leaves,
   changesFor, layoutList, layoutFlow, flowViewport, linkParts, linkInput, pullRequestNumber,
 } from '../../web/session-todo-model.mjs';
 import { requestTodoReveal, peekTodoReveal, takeTodoReveal, onTodoReveal } from '../../web/todo-reveal.mjs';
@@ -63,6 +63,30 @@ export default async function (t) {
   assert.equal(reaches('c', 'a', deps), true);
   assert.equal(reaches('a', 'c', deps), false);
   t.ok('間を挟んだ依存をたどれる（輪になる依存を選べなくする）', true);
+
+  // 2 台が別々に足した待つ順は、輪になって残ることがある
+  const loopOf = (status, ...more) => [it('x', ['y'], status), it('y', ['x'], status), ...more];
+  const ringed = loopOf('todo', it('z'));
+  n = normalizeAfter(ringed, afterMap(ringed));
+  assert.deepEqual([n.after.get('x'), n.after.get('y')], [['y'], ['x']], '輪と単独の項目を、1 本道と見なして外さない');
+  const height0 = () => 34;
+  for (const status of ['todo', 'done']) {
+    const nine = Array.from({ length: 9 }, (_, i) => it(`n${i}`, i ? [`n${i - 1}`] : ['y'], status));
+    const three = [it('p', ['r'], status), it('q', ['p'], status), it('r', ['q'], status)];
+    for (const list of [loopOf(status), loopOf(status, ...nine), three, [...three, it('s', ['r'])]]) {
+      const d = afterMap(list), drawn = layoutFlow(list, d, 344, K, height0);
+      assert.ok(list.every(({ id }) => drawn.R.has(id)));
+      assert.ok(drawn.E.every(e => e.a !== e.b && Number.isFinite(e.inlet) && drawn.R.has(e.a) && drawn.R.has(e.b)));
+      assert.equal(Math.min(...[...drawn.R.values()].map(r => r.y)), 0);
+      assert.equal(layoutList(list, 344, height0, 2, d, { fold: true }).R.size >= list.length, true);
+    }
+  }
+  t.ok('輪があっても、全部の項目と線を配置できる（全部が完了でも終わる）', true);
+  const chain3 = [it('p'), it('q', ['p']), it('r', ['q'])];
+  assert.deepEqual([...afterWithout(chain3, afterMap(chain3), 'q')], [['p', []], ['r', ['p']]], '間の項目を消すと、前後をつなぐ');
+  const loop3 = [it('p', ['r']), it('q', ['p']), it('r', ['q'])];
+  assert.deepEqual([...afterWithout(loop3, afterMap(loop3), 'q')], [['p', ['r']], ['r', []]], '輪の項目を消したら、つなぎ直しで輪を作らない');
+  t.ok('項目を消した後のつなぎ直しは、輪を作らない', true);
 
   // 印
   assert.equal(kindOf(it('a', [], 'done'), true), 'done');

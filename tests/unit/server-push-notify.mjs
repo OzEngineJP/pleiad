@@ -276,7 +276,8 @@ async function callActions(t) {
       return true;
     },
   });
-  const channel = { id: 'ch', name: 'test', kind: 'channel', people: [{ uid: 'bob' }], workspaceId: 'w' };
+  const people = [{ uid: 'alice' }, { uid: 'bob' }];
+  const channel = { id: 'ch', name: 'test', kind: 'channel', people, workspaceId: 'w' };
   const channels = { get: async () => channel, writeCallNotice: async () => ({ id: crypto.randomUUID() }) };
   const actor = uid => ({ authenticated: true, uid, connId: uid, workspaceId: 'w', connected: () => true });
   const caller = actor('alice'), phone = actor('bob');
@@ -315,11 +316,11 @@ async function callActions(t) {
   try {
     const joined = await press('accept');
     t.ok('Android の未決の着信から参加できる', joined?.callId === callId && joined.peers[0]?.uid === caller.uid);
-    channel.people = [];
+    channel.people = people.filter(person => person.uid !== phone.uid);
     await calls.refresh();
     const snapshot = () => run(caller, 'call.snapshot', { ...ref, afterSeq: 0 });
     t.ok('所属を外すと相手の席が消える', !(await snapshot()).peers.length);
-    channel.people = [{ uid: 'bob' }];
+    channel.people = people;
     await calls.refresh();
     await invite();
     t.ok('Android の拒否で呼び出しが閉じる', (await press('decline'))?.closed && !(await run(phone, 'call.pending')).rings.length);

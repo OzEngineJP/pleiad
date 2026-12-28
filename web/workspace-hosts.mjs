@@ -109,6 +109,8 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
       permitted,
       // 選べない行には理由の吹き出しを付ける（オーナー名が副題にあっても理由が分かるように）
       ...(!available || !permitted ? { tip: reapprove ? t('composer.place.status.reapproveTip') : status } : {}),
+      // 見た目は ready と同じでも、自動の振り替え先にはしない（web/channels/start-host.mjs）
+      ...(state === 'cloud-stopped' ? { cloudStopped: true } : {}),
       ...extra,
     });
   };
@@ -200,6 +202,36 @@ export function channelHosts(host, purpose = 'directory') {
 }
 
 /**
+ * チャンネル・DM のスレッドを始めるホスト。組織では、ほかの人も開ける共有ホスト（共有したクラウドを含む）だけで、
+ * 自分だけの PC と共有していない自分のクラウドは出さない。普通のメンバーの PC・クラウドは、持ち主がこのチャンネルに入っている時だけ出す。
+ * 始めてよいかの最後の判定はホスト（core/server.mjs の requireThreadHost）。
+ * @param {object} host チャンネルの部品の host
+ * @param {{ people?: readonly { uid: string }[] }} channel 始める先のチャンネル・DM
+ * @param {string|null} [usual] 最初に選ぶホスト（bot との DM は bot のメインのホスト、人どうしの DM は前に使ったホスト）
+ * @returns {{ hosts: object[], hasShared: boolean, id: string|null }} hosts は pickerHosts の行（name・ownerName・available・tip）。id は最初に選ぶ行で、始められるホストが無ければ null
+ */
+export function threadHosts(host, channel, usual = null) {
+  const scope = workspaceScope(host.workspace?.());
+  let hasShared = false;
+  const opened = h => {
+    if ((host.hostStateOf?.(h.id) ?? h.status) === 'no-access') return false;
+    const team = h.workspaces?.find(w => w.shared === true && w.tenantId?.toLowerCase() === scope.id?.toLowerCase());
+    if (!team) return false;
+    hasShared = true;
+    return team.ownerRole !== 'member' || channel.people?.some(p => p.uid === team.ownerUid);
+  };
+  const workspace = scope && { ...scope, localShared: scope.localAccepts === true && !scope.localNeedsFolder, hosts: (scope.hosts ?? []).filter(opened) };
+  const hosts = channelHosts(Object.assign(Object.create(host), { workspace: () => workspace }), 'place');
+  const localId = host.ownHostId?.() ?? '';
+  if (workspace) return { hosts, hasShared, id: defaultMainHost(hosts, { localId, workspace, preferred: usual }) };
+  // 個人: bot のメイン（呼んでいなければ既定）を、止まっていても最初の値にする。つながっているホストへの振り替えは startHostOf がする。
+  // まだ作っていないクラウド（cloud:new）は、PC が 1 台でもあれば最初の値にしない
+  let main = hosts.find(h => h.id === usual) ?? hosts.find(h => h.id === localId);
+  if (main?.id.startsWith('cloud:')) main = hosts.find(h => !h.id.startsWith('cloud:') && !h.cloudStopped) ?? main;
+  return { hosts, hasShared, id: main?.id ?? localId };
+}
+
+/**
  * ブラウザー版の組織のホスト（Plus の /session/hosts の行から組む。デスクトップは core/server.mjs の workspaceHosts が同じ形を返す）。
  * Plus の行は既に今の組織で絞られている。workspaces の無い行は組織のものと見なさない（古い Plus 向けの分岐は持たない）
  */
@@ -216,7 +248,8 @@ export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], loc
 }
 
 /**
- * @typedef {{ name: string, localShared: boolean, pcNotAllowed?: boolean,
+ * localAccepts はデスクトップだけ: この PC を組織に共有していて、持ち主が 設定 › 共有 で同意している
+ * @typedef {{ id?: string, name: string, localShared: boolean, localAccepts?: boolean, localNeedsFolder?: boolean, pcNotAllowed?: boolean,
  *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean, ownerName?: string, mine?: boolean }[] }} WorkspaceHosts
  */
 

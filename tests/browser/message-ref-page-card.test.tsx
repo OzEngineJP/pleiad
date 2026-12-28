@@ -109,7 +109,7 @@ function configure(extra: Record<string, unknown> = {}) {
   navigate = vi.fn();
   configureMessageRefs({
     local: () => true, workspace: () => null, viewHost: () => ({ hostId: OWN, sessionId: null }), hostName: () => null,
-    readPage, readAttachment, pagesWorkspace: async () => null,
+    readPage, readAttachment, pageTarget: async (workspaceId: string | null) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
     openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
     ...extra,
   });
@@ -148,8 +148,8 @@ test('ページのカードは画面に映るまで読まず、読み込み中�
   expect(readPage).not.toHaveBeenCalled();
 
   show();
-  expect(readPage).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('設計メモ')).toBeTruthy();
+  expect(readPage).toHaveBeenCalledTimes(1);
   expect(host.querySelector('.page-ref .ref-body h1')?.textContent).toBe('目的');
   expect(host.querySelector('.page-ref .ref-body p')?.textContent).toBe('本文の一行目');
   expect(host.querySelector<HTMLImageElement>('.ref-thumb')?.src).toBe('data:image/png;base64,iVBOR');
@@ -260,7 +260,7 @@ test('消えたページ・見る権限の無いページは札にし、読め�
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   onTestFinished(() => warn.mockRestore());
   show();
-  expect(await screen.findByText('chat.refs.pageDeleted')).toBeTruthy();
+  expect(await screen.findByText('chat.refs.pageNotFound')).toBeTruthy();
   expect(await screen.findByText('chat.refs.pageNoAccess')).toBeTruthy();
   expect(gone.querySelector('.msg-ref.st.gone')).not.toBeNull();
   expect(deny.querySelector('.msg-ref.st')).not.toBeNull();
@@ -276,15 +276,28 @@ test('ほかの PC の会話の中のページは、その PC から読み、見
   expect(host.textContent).toContain('家の PC');
   show();
   await screen.findByText('設計メモ');
-  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
+  // どこに保存しているかは、その PC のホストが決める（こちらの保存先を送らない）
+  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
   const card = host.querySelector<HTMLElement>('.page-ref')!;
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
   expect(openPage).not.toHaveBeenCalled();
 });
 
+test('ワークスペースの無いリンクは、今の個人の保存先から本文と画像を読み、札にもその置き場所を出す', async () => {
+  const asked: (string | null)[] = [];
+  configure({ pageTarget: async (workspaceId: string | null) => { asked.push(workspaceId); return { place: 'server', elsewhere: false }; } });
+  const host = place('msg-ref-card', pageUrl('pg-1'));
+  show();
+  await screen.findByText('設計メモ');
+  expect(asked[0]).toBeNull();
+  expect(readPage).toHaveBeenCalledWith(expect.objectContaining({ pageId: 'pg-1', place: 'server' }));
+  expect(readAttachment).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'img-1', place: 'server' }));
+  expect(host.textContent).toContain('dataLocation.place.server');
+});
+
 test('ページの画面が別のワークスペースを開いているときは、移らずに知らせる', async () => {
-  configure({ pagesWorkspace: async () => 'tenant-b' });
+  configure({ pageTarget: async () => ({ place: 'plus', elsewhere: true }) });
   const host = place('msg-ref-card', `${location.origin}/?workspace=tenant-a#pleiad/pages/pg-1`);
   show();
   expect(await screen.findByText('chat.refs.pageElsewhere')).toBeTruthy();
@@ -292,6 +305,35 @@ test('ページの画面が別のワークスペースを開いているとき�
   fireEvent.click(host.querySelector('.msg-ref.st.go')!);
   expect(openPage).not.toHaveBeenCalled();
   expect(getReturn()).toBeNull();
+});
+
+test('チームを開いているときに個人のページを押すと、個人へ切り替えてから開く（Plus の個人のページは、札が別のワークスペースでも開く）', async () => {
+  for (const [place, elsewhere] of [['pc', false], ['plus', true]] as const) {
+    const order: string[] = [];
+    const enterPersonal = vi.fn(async () => { order.push('enter'); return true; });
+    configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place, elsewhere, personal: true }) });
+    openPage.mockImplementation(() => { order.push('open'); });
+    fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+    await vi.waitFor(() => expect(order).toEqual(['enter', 'open']));
+    expect(openPage).toHaveBeenCalledWith('pg-1', null);
+    // 戻る先は前のワークスペースの会話なので、出さない
+    expect(getReturn()).toBeNull();
+    document.body.innerHTML = '';
+  }
+});
+
+test('個人へ切り替えられなければ開かずに知らせ、チームのページは切り替えずに開く', async () => {
+  const enterPersonal = vi.fn(async () => false);
+  configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place: 'pc', elsewhere: false, personal: true }) });
+  fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+  await vi.waitFor(() => expect(enterPersonal).toHaveBeenCalled());
+  expect(openPage).not.toHaveBeenCalled();
+
+  enterPersonal.mockClear();
+  configure({ workspace: () => 'team-a', enterPersonal, pageTarget: async () => ({ place: 'plus', elsewhere: false, personal: false }) });
+  fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+  await vi.waitFor(() => expect(openPage).toHaveBeenCalledWith('pg-1', null));
+  expect(enterPersonal).not.toHaveBeenCalled();
 });
 
 /** 発言の本文にリンクを置く */

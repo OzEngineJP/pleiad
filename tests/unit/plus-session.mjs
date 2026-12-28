@@ -26,7 +26,7 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
-  return { plus, dir, secrets, clock, opened, session, events, logs };
+  return { plus, dir, config, secrets, clock, opened, session, events, logs };
 }
 
 /** 外のブラウザーの代わり: ログインのページを開き、302 の戻り先（ループバック）を叩く */
@@ -52,6 +52,20 @@ async function signedInSession(opts) {
 }
 
 export default async function (t) {
+  {
+    const { plus, session, opened } = await setup();
+    plus.route('GET', '/v1/account', (req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'account_disabled', message: 'stopped' } }));
+    });
+    await session.init();
+    plus.state.nextLogin = { uid: 'user-1' };
+    await session.login();
+    await browse(opened);
+    const status = await session.status({ refresh: true });
+    t.ok('初回のアカウント取得が停止で拒否されても停止を伝える', status.account?.status === 'disabled');
+    await plus.close();
+  }
   {
     const { plus, secrets, opened, session, events, logs } = await setup();
     const get = secrets.get, set = secrets.set;
@@ -138,6 +152,7 @@ export default async function (t) {
     const back = await browse(opened, { state: 'wrong-state' });
     await tick();
     t.ok('state が違う → failed', back.status === 400 && (await session.status()).login.phase === 'failed');
+    t.ok('state が違う失敗は、人がやめた印を付けない', !(await session.status()).login.abandoned);
     t.ok('失敗ページの文', /Couldn't sign in|ログインできませんでした/.test(back.text));
 
     plus.state.nextLogin = { error: 'access_denied' };
@@ -145,6 +160,7 @@ export default async function (t) {
     await browse(opened);
     await tick();
     t.ok('error が来る → failed', (await session.status()).login.phase === 'failed');
+    t.ok('ログインの画面で取り消した（access_denied）は、人がやめた印を付ける', (await session.status()).login.abandoned === true);
     await plus.close();
   }
   {
@@ -154,7 +170,7 @@ export default async function (t) {
     plus.state.nextLogin = { uid: 'user-1' };
     await session.login();
     await clock.advance(61);
-    t.ok('期限を過ぎる → failed', (await session.status()).login.phase === 'failed');
+    t.ok('期限を過ぎる → failed（戻って来なかったので、人がやめた印が付く）', (await session.status()).login.phase === 'failed' && (await session.status()).login.abandoned === true);
     await plus.close();
   }
 
@@ -229,13 +245,39 @@ export default async function (t) {
     await plus.close();
   }
 
+  {
+    const { plus, config, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'TOKEN_EXPIRED';
+    await session.getIdToken({ force: true }).catch(() => {});
+    const { uid } = session.owner();
+    let locked = true;
+    const again = createPlusSession({ config, secrets: { ...secrets, get: async (key) => { if (locked) throw Object.assign(new Error('locked'), { code: 'SECRET_LOCKED' }); return secrets.get(key); } }, appVersion: '0.0.0' });
+    const before = again.known();
+    await again.init();
+    const during = again.known();
+    locked = false;
+    await again.retryLocked();
+    t.ok('鍵を読めない間は、ログアウト中と区別できる。後から読めたら、期限が切れた人も分かる', !before && !during && again.known() && again.owner()?.uid === uid && again.owner().expired, JSON.stringify([before, during, again.owner()]));
+    await plus.close();
+  }
+
   // ---- 5. 更新の拒否（TOKEN_EXPIRED など）→ 保管が消えて未ログイン -----------
   {
     const { plus, secrets, session } = await signedInSession();
     plus.state.refreshError = 'TOKEN_EXPIRED';
     const err = await session.getIdToken({ force: true }).then(() => null, e => e);
     const st = await session.status();
-    t.ok('TOKEN_EXPIRED → 未ログイン', err?.code === 'unauthenticated' && st.signedIn === false && (await secrets.get('plus:session')) === undefined);
+    t.ok('TOKEN_EXPIRED → 期限切れ。誰のログインだったかは覚えている', err?.code === 'unauthenticated' && st.signedIn === false && st.error?.code === 'relogin' && (await secrets.get('plus:session')) === undefined
+      && session.owner()?.expired === true && (await secrets.get('plus:expired'))?.uid === session.owner().uid);
+    await session.logout();
+    t.ok('ログアウトすると、期限切れの人も忘れる', session.owner() === null && (await session.status()).error === null && !await secrets.get('plus:expired'));
+    await plus.close();
+  }
+  {
+    const { plus, secrets, session } = await signedInSession();
+    plus.state.refreshError = 'USER_NOT_FOUND';
+    await session.getIdToken({ force: true }).catch(() => {});
+    t.ok('もう無いアカウントは、期限切れではなくログアウトになる', session.owner() === null && (await session.status()).error === null && !await secrets.get('plus:expired'));
     await plus.close();
   }
 
@@ -278,11 +320,15 @@ export default async function (t) {
     const s2 = session.snapshot();
     t.ok('読めなかった（403 account_disabled）ときは accountReadAt が進まない', s2.account?.status === 'disabled' && s2.accountReadAt === read1,
       `${s2.account?.status} ${s2.accountReadAt}`);
-    reply = { status: 200, body: { uid: 'user-1', email: 'user@example.com', status: 'plus' } };
+    reply = { status: 200, body: { uid: 'user-1', email: 'user@example.com', status: 'plus',
+      personalAccess: { mode: 'read_only', reason: 'ended', endedAt: '2026-12-01', readOnlyUntil: '2026-12-31', unexpected: true } } };
     await clock.advance(30_000);
     await session.status({ refresh: true });
     await tick(20);
     const s3 = session.snapshot();
+    const access = s3.account?.personalAccess;
+    t.ok('個人の契約終了日と読み取り期限を画面に渡す', access?.mode === 'read_only' && access.reason === 'ended'
+      && access.endedAt === '2026-12-01' && access.readOnlyUntil === '2026-12-31' && !('unexpected' in access));
     t.ok('読み直して plus と分かると accountReadAt が進む', s3.account?.status === 'plus' && s3.accountReadAt > read1,
       `${s3.account?.status} ${s3.accountReadAt}`);
     await plus.close();

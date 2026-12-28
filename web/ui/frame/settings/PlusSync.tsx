@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { t } from '../../../i18n.mjs';
 import { megaBytes, pcName, pcNames, syncCodeText, syncStatusLine, syncTimeText } from '../../../plus-sync.mjs';
 import { Button } from '../../components/Button';
+import { RemoteSpinner } from '../../components/RemoteSpinner';
 import { Switch } from '../../components/Switch';
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 
@@ -21,13 +22,6 @@ function ApprovalLines({ wait }: { wait: Wait }) {
     </>;
   }
   return names.length ? <p className="rm-sub">{t('settings.plus.syncWaitApprovalHint', { names: pcNames(names) })}</p> : null;
-}
-
-export function RemoteSpinner() {
-  return <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true">
-    <circle className="rm-spin-track" cx="8" cy="8" r="6" />
-    <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" />
-  </svg>;
 }
 
 function syncState(view: Partial<SyncView>, now: Date) {

@@ -153,14 +153,14 @@
   function paintClouds() {
     const list = $('clouds');
     list.replaceChildren();
-    const rows = plusReady() ? cloudRows : [];
+    const rows = cloudRows;
     for (const row of rows) {
       const item = document.createElement('div');
       item.className = 'host';
       const open = document.createElement('button');
       open.type = 'button';
       open.className = 'open';
-      open.disabled = booting || cloudOpening;
+      open.disabled = !plusReady() || booting || cloudOpening;
       const name = document.createElement('span');
       name.className = 'nm';
       name.textContent = cloudName(row);
@@ -180,6 +180,10 @@
 
   async function refreshClouds() {
     const mine = ++cloudsRequest;
+    if (pstate?.error === 'relogin' && !plusReady()) {
+      paintClouds();
+      return;
+    }
     if (!Remote?.clouds || !plusReady()) {
       cloudRows = [];
       paintClouds();
@@ -486,7 +490,10 @@
       avatarSheetsClose();
       if (isShown($('plusPlan'))) show('boot');
     }
-    if (pstate?.uid !== next.uid) faceCache.clear();
+    if (pstate?.uid !== next.uid) {
+      faceCache.clear();
+      if (next.uid || next.error !== 'relogin') cloudRows = [];
+    }
     pstate = next;
     loadFace();
     refreshClouds();

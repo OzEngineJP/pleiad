@@ -4,7 +4,6 @@
 import { t } from './i18n.mjs';
 import { stoppedTreatment } from './stopped-treatment.mjs';
 import { STOPPED_CLOUD_AGENTS } from './stopped-agents.generated.mjs';
-import { placeKey } from './host-ref.mjs';
 import { listedSessions, sessionRow } from './rows/session-row.mjs';
 import { storedWorkspace } from './workspace-key.mjs';
 
@@ -22,7 +21,7 @@ function stoppedFailure(message, code = 'stopped-read') {
 export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} }) {
   const base = `/cloud-host/${encodeURIComponent(tenantId)}${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}`;
   const query = new URLSearchParams();
-  for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
+  for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part']) {
     if (params[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
   }
   const text = query.toString();
@@ -59,8 +58,9 @@ function pause(ms) {
  * stopped-read の読み手。read(hostId, kind, params) は Plus の返り値の本文を返す。
  * restoring / restore_failed は loading のままに見せるため、ここで retryAfter 後に読み直す。
  */
-export function createStoppedCloudAccess({ read, wait = pause }) {
-  const chatTotals = new Map();   // `${hostId}\0${sessionId}` -> total（older のカーソルを窓の番号へ写す）
+export function createStoppedCloudAccess({ read, wait = pause, scope = () => '', onRunning = null }) {
+  const lists = new Map();        // hostId -> Map(読み方 -> 読み途中・読み済みの一覧)
+  const running = new Set();      // 起きていると答えられ、つなぎ直しを頼んだホスト
 
   // signal: 画面がその一覧・会話を見なくなったら、読み直しをやめる（既存の呼び出しは渡さない）
   async function ready(hostId, kind, params = {}, { signal } = {}) {
@@ -68,6 +68,12 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
       signal?.throwIfAborted();
       const body = await read(hostId, kind, params, signal);
       signal?.throwIfAborted();
+      // 起きているホストは口から読む。止まった時の口のままなら、1 回だけつなぎ直させる
+      if (body?.state === 'ready') running.delete(hostId);
+      else if (body?.state === 'running' && !running.has(hostId)) {
+        running.add(hostId);
+        onRunning?.(hostId);
+      }
       // 戻せなかった（restore_failed）ものは待っても戻らない。一覧は失敗、本文は空で返す
       if (body?.state === 'restore_failed') return emptyPage(kind, 'restore_failed');
       if (body?.state === 'restoring') {
@@ -81,34 +87,49 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     }
   }
 
-  async function readLists(hostId, options, params) {
-    const lists = await ready(hostId, 'lists', { limit: 50, ...params }, options);
-    if (lists.reason || !Array.isArray(lists.channels) || !Array.isArray(lists.sessions)) throw stoppedFailure(t('app.noReply'));
-    return lists;
+  async function fetchLists(hostId, params, options) {
+    const body = await ready(hostId, 'lists', params, options);
+    if (body.reason || !Array.isArray(body.channels) || !Array.isArray(body.sessions)) throw stoppedFailure(t('app.noReply'));
+    return body;
   }
 
+  // 止まっている間は中身が変わらない。同じ一覧はホストの状態が変わるまで 1 回だけ読み、同時の読みも 1 本にする
+  async function readLists(hostId, params = {}, { signal } = {}) {
+    const wanted = { limit: 50, ...params };
+    // 中止できる読みは、ほかの読み手と分ける
+    if (signal) return fetchLists(hostId, wanted, { signal });
+    const key = JSON.stringify([scope(), wanted]);
+    let held = lists.get(hostId);
+    if (!held) lists.set(hostId, held = new Map());
+    let reading = held.get(key);
+    if (!reading) {
+      held.set(key, reading = fetchLists(hostId, wanted));
+      reading.catch(() => { if (held.get(key) === reading) held.delete(key); });
+    }
+    return structuredClone(await reading);
+  }
+
+  // クラウドの版が古いと、行に backend が無い。クラウドが選べるのは Pleiad エージェントだけなので、それとして名前を出す
+  const withBackend = rows => (Array.isArray(rows) ? rows : [])
+    .map(m => (m.role !== 'assistant' || m.backend ? m : { ...m, backend: STOPPED_CLOUD_AGENTS[0].id }));
+
   async function readChat(hostId, args = {}, options) {
-    const key = placeKey(hostId, args.sessionId);
     if (args.older && typeof args.older === 'object') {
       const older = args.older;
-      const totalBefore = chatTotals.get(key);
-      const cursor = Number.isInteger(totalBefore) ? Math.max(0, totalBefore - older.before) : older.before;
-      const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit: older.count ?? 50, before: cursor }, options);
-      const messages = Array.isArray(page.messages) ? page.messages : [];
-      const total = Number.isInteger(page.total) ? page.total : totalBefore ?? 0;
-      chatTotals.set(key, total);
-      const until = Math.max(0, total - cursor);
+      // stopped-read の before は、画面の番号と同じ「先頭から数えた行の番号」
+      const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit: older.count ?? 50, before: older.before }, options);
+      const messages = withBackend(page.messages);
+      const total = Number.isInteger(page.total) ? page.total : older.before;
       return {
         older: true, messages, presents: [],
-        base: Math.max(0, until - messages.length), presentBase: 0,
+        base: Math.max(0, older.before - messages.length), presentBase: 0,
         until: older.before, presentUntil: older.presentBefore ?? 0, total,
       };
     }
     const limit = Number.isInteger(args.tail) && args.tail > 0 ? args.tail : 50;
     const page = await ready(hostId, 'chat', { sessionId: args.sessionId, limit }, options);
-    const messages = Array.isArray(page.messages) ? page.messages : [];
+    const messages = withBackend(page.messages);
     const total = Number.isInteger(page.total) ? page.total : messages.length;
-    chatTotals.set(key, total);
     // 理由つきで本文が空なら、空の会話ではなく「本文を読み込めません」の案内を運ぶ（reason の無い空の messages は今までどおり空の会話）。
     // ready が空にしたもの（bodyReason）のほか、Plus が新しく返す reason（空の messages つき）も同じ案内にする
     const bodyReason = messages.length === 0
@@ -127,7 +148,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     if (Object.hasOwn(STOPPED_LEGACY_OPS, name)) return request(hostId, STOPPED_LEGACY_OPS[name], args, options);
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
     if (name === 'watchSession' || name === 'unwatchSession') return null;
-    if (name === 'listSessions') return (await readLists(hostId, options, { part: 'sessions' })).sessions ?? [];
+    if (name === 'listSessions') return (await readLists(hostId, {}, options)).sessions;
     if (name === 'loadSession') {
       if (args.older || !options.timeoutMs) return readChat(hostId, args, options);
       // 復元中の待ちと全通信を合わせて打ち切る。read 自体が返らない場合も画面を解放する。
@@ -157,36 +178,33 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     throw stoppedFailure(`${op} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 
-  return { command, request, read: ready };
+  return { command, request, read: ready, forget: hostId => { lists.delete(hostId); } };
 }
 
-async function channelPage({ readLists }, hostId, args, options) {
+// 一覧は会話・チャンネル・bot を 1 回で返し、チャンネルは 200 件ずつ。要る分だけ続きを読む
+async function channelPage({ readLists }, hostId, args) {
   const { channelId, after, summaryOnly } = args;
-  const part = summaryOnly ? 'channelSummary' : 'channels';
-  const limit = channelId ? 1 : args.limit ?? 100;
-  const lists = await readLists(hostId, options, { part, limit, channelId, after });
-  let { channels, moreChannels } = lists;
-  // 旧 Plus は指定を無視し、会話と一緒に最大 200 行を返す。指定した ID が次の範囲にあるときだけ続きを探す。
-  if (lists.part !== part) {
-    const id = channelId || after;
-    let offset = 0;
-    while (id && moreChannels > 0 && channels.length && !channels.some(c => c.id === id)) {
-      offset += channels.length;
-      const page = await readLists(hostId, options, { offset });
-      if (page.moreChannels >= moreChannels) break;
-      ({ channels, moreChannels } = page);
-    }
-    if (channelId) channels = channels.filter(c => c.id === channelId);
-    else if (after) {
-      const index = channels.findIndex(c => c.id === after);
-      if (index < 0) return { channels: [], next: null };
-      if (index === channels.length - 1 && moreChannels > 0) {
-        const page = await readLists(hostId, options, { offset: offset + channels.length });
-        ({ channels, moreChannels } = page);
-      } else channels = channels.slice(index + 1);
-    }
+  const limit = args.limit ?? 100;
+  let { channels, moreChannels } = await readLists(hostId);
+  const id = channelId || after;
+  let offset = 0;
+  while (id && moreChannels > 0 && channels.length && !channels.some(c => c.id === id)) {
+    offset += channels.length;
+    const page = await readLists(hostId, { offset });
+    if (page.moreChannels >= moreChannels) break;
+    ({ channels, moreChannels } = page);
   }
-  if (channelId) return summaryOnly ? { channels: [], included: lists.included ?? channels.length > 0 } : { channels };
+  if (channelId) {
+    channels = channels.filter(c => c.id === channelId);
+    return summaryOnly ? { channels: [], included: channels.length > 0 } : { channels };
+  }
+  if (after) {
+    const index = channels.findIndex(c => c.id === after);
+    if (index < 0) return { channels: [], next: null };
+    if (index === channels.length - 1 && moreChannels > 0) {
+      ({ channels, moreChannels } = await readLists(hostId, { offset: offset + channels.length }));
+    } else channels = channels.slice(index + 1);
+  }
   if (summaryOnly) return { channels: channels.filter(c => c.home), next: moreChannels || channels.some(c => !c.home) ? '' : null };
   const page = channels.slice(0, limit);
   return { channels: page, next: moreChannels || channels.length > limit ? page.at(-1)?.id ?? null : null };
@@ -195,8 +213,8 @@ async function channelPage({ readLists }, hostId, args, options) {
 // 振り分けと実行で同じ読み取り処理の表を使う。
 const stoppedOps = new Map([
   ['channels.list', channelPage],
-  ['channels.get', async (deps, hostId, args, options) => {
-    const page = await channelPage(deps, hostId, { channelId: args.channelId }, options);
+  ['channels.get', async (deps, hostId, args) => {
+    const page = await channelPage(deps, hostId, { channelId: args.channelId });
     return page.channels[0] ?? null;
   }],
   ['channels.read', async ({ ready }, hostId, args, options) => {
@@ -225,20 +243,21 @@ const stoppedOps = new Map([
       viewerUid: typeof page.viewerUid === 'string' ? page.viewerUid : null,
     };
   }],
-  ['bots.list', async ({ readLists }, hostId, args, options) => {
-    const lists = await readLists(hostId, options, { part: 'bots' });
+  ['bots.list', async ({ readLists }, hostId) => {
+    let lists = await readLists(hostId);
+    // bot の DM が、一覧の先頭 200 件のチャンネルに入っていないことがある
+    if (lists.moreChannels > 0) lists = await readLists(hostId, { part: 'bots' });
     if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
     // 停止中の名簿には DM の ID がない。同じ応答で閲覧を許された DM だけを結び付ける。
     const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
     return { bots: lists.bots.map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot) };
   }],
   // 一覧の行（core/ops/rows.mjs と同じ形）。起きたら epoch が違うので、読み直しになる
-  ['rows.list', async ({ readLists }, hostId, args, options) => ({
+  ['rows.list', async ({ readLists }, hostId) => ({
     epoch: 'stopped', seq: 0, next: null, olderThan: null, hosts: [{ hostId, online: false, seenAt: null }],
-    rows: listedSessions((await readLists(hostId, options, { part: 'sessions' })).sessions).map(s => sessionRow(s, { hostId, workspaceId: storedWorkspace(s.workspaceId) })),
+    rows: listedSessions((await readLists(hostId)).sessions).map(s => sessionRow(s, { hostId, workspaceId: storedWorkspace(s.workspaceId) })),
   })],
   ['statuses.list', () => ([])],
-  ['statuses.renames', () => ({ renames: [] })],
   // 止まっているクラウドが選べるエージェント。クラウドが選べるのは Pleiad エージェントだけ（core/backends/host-policy.mjs）なので、
   // 起きている時の agents.list と同じ形の一覧（web/stopped-agents.generated.mjs。正本は describeBackends）を返す。起こして本物の答えが取れたら置き換わる。
   // モデル・承認モード・思考の強さ（agents.models など）はホストに聞かないと分からないので、ここでは答えない

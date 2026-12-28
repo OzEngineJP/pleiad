@@ -1,3 +1,5 @@
+import { readPlaceStatus } from '../data-location/status.mjs';
+import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
 import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
@@ -10,6 +12,10 @@ import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createSharingSettings } from '../../sharing-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
+import { mountDataLocation } from '../../generated/react.mjs';
+import { personalAccess, setPersonalAccess } from '../../plus-personal-access.mjs';
+import { currentWorkspaceName, onCurrentWorkspace } from '../../current-workspace.mjs';
+import { billingContracts, managementLink, plansLink } from '../../plus-billing.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
@@ -58,7 +64,7 @@ export function createClientSettings(dependencies) {
     labelOf, plusBrowser, plusHosts, reloadBackends, openConversation
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
-    headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
+    headerUsage, usageSettings, remoteSettings, plusSettings, dataLocation, browserSettings, inputSettings,
     notifySettings, apiKeysSettings, sharingSettings,
     contextSettings;
   // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（バックエンドごとに 1 つ）
@@ -152,6 +158,7 @@ export function createClientSettings(dependencies) {
   function settingsChangeEvent(ev) {
     // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
     if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('pleiad:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
+    if (ev.type === 'placeChanged') { void dataLocation?.refresh(true); return true; }
     // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
     if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return true; }
     // エージェントの実行ファイルの選択（設定 › エージェント設定）。切り替え待ち・切り替え完了を開いているカードへ渡す
@@ -174,7 +181,7 @@ export function createClientSettings(dependencies) {
     }
     // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
     // この PC を組織へ共有した・外した（core/server.mjs の pcWorkspaces）。入力欄のホストの一覧を読み直す（web/workspace-host-gate.mjs）
-    if (ev.type === 'workspaceHostsChanged') { window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
+    if (ev.type === 'workspaceHostsChanged') { void dataLocation?.refreshPeers(); window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
     if (ev.type === 'plusStatus') {
       sessionTodo.onEvent(ev);
       plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();
@@ -267,7 +274,7 @@ export function createClientSettings(dependencies) {
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
     remoteSettings = createRemoteSettings({
-      request: requestHost, open: onboarding.open, plusHosts,
+      request: requestHost, open: onboarding.open, plusHosts, otherRows: dependencies.otherRows,
       // ワークスペースのホストは、新しい Plus は plus-workspace の hosts の節、古い Plus は plus-organization、デスクトップ版は workspace のページ
       workspaceHosts: workspaceHostsLink(frame, (page, path) => settingsConnection.openSettings(page, path)),
     });
@@ -275,6 +282,7 @@ export function createClientSettings(dependencies) {
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
+      confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size),
       refreshBilling(reconcile) {
         const command = 'plusBillingRefresh';
         const args = { reconcile };
@@ -282,7 +290,116 @@ export function createClientSettings(dependencies) {
       },
     });
     mountPlusApproval(plusSettings);
+    if (plusBrowser) {
+      dataLocation = mountDataLocation($('dataLocationHost'), {
+        sendNotice: dependencies.connStatus.setSendNotice,
+        device: 'browser', team: currentWorkspaceName, plus: plusSettings, remote: remoteSettings,
+        report: error => notify(error.message),
+        openLink(link) {
+          const access = personalAccess();
+          if (!access) return;
+          if (link === 'export') return location.assign(access.download);
+          const path = link === 'billing' || access.unpaid ? '/billing/manage' : '/billing/plans';
+          openExternalLink(new URL(path, access.accountUrl).href);
+        },
+        async openPc(hostId) {
+          await frame.navigate({ area: 'chats', path: [] });
+          await dependencies.startNew({ hostId, lazy: true, keepDrawer: true });
+        },
+      });
+    } else {
+      dataLocation = mountDataLocation($('dataLocationHost'), {
+        sendNotice: dependencies.connStatus.setSendNotice,
+        otherRows: dependencies.otherRows, invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
+        peers: {
+          list: () => requestHost('workspaceHosts', {}),
+          desktop: desktopBridge(window), here: ownHostIdOrNull,
+          connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
+        },
+        device: remoteBridge(window) ? 'phone' : 'pc', team: currentWorkspaceName,
+        hostId: () => dependencies.runtime.hostCaps?.hostId || remoteBridge(window)?.hostId,
+        hostName: () => dependencies.runtime.hostName || remoteBridge(window)?.hostName,
+        report: error => notify(error.message),
+        openLink(link) {
+          if (link === 'privacy') return openExternalLink(t('rowsPrivacy.url'));
+          const status = plusSettings.status;
+          if (link === 'billing') {
+            const due = billingContracts(status?.account?.billing).find(contract => contract.state === 'past_due');
+            const manage = due && managementLink(status, due);
+            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('plus');
+          }
+          const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
+          if (url) return plusSettings.openBilling(url);
+          if (link === 'support') return openExternalLink(t('rowsPrivacy.url') + '#:~:text=pleiad-info');
+          settingsConnection.openSettings('workspace');
+        },
+      }, $('onboardingPlace'));
+      onCurrentWorkspace(() => { void dataLocation.refreshPeers(); void dataLocation.refresh(); });
+    }
     return { remoteSettings, plusSettings };
+  }
+
+  // ブラウザーからは許可済みの本人の PC だけを読む。共有や別の人に切り替わった接続は使わない。
+  function browserLocation({ account, tenant }) {
+    const { plusHost, hostConnections } = dependencies;
+    const uid = account.uid ?? account.accountId;
+    const status = { signedIn: true, uid, account: { status: 'plus', personalAccess: tenant?.own ? account.personalAccess : undefined } };
+    dataLocation.browser(status, null, null);
+    if (!tenant?.own || !plusHost) return;
+    if (account.personalAccess?.mode === 'read_only') {
+      let checking = false;
+      async function checkRenewal() {
+        if (checking) return;
+        checking = true;
+        try {
+          if (!await plusBrowser.refreshPersonalAccess()) return;
+          window.removeEventListener('focus', checkRenewal);
+          setPersonalAccess({ account, tenant });
+          status.account.personalAccess = account.personalAccess;
+          dataLocation.browser(status, null, null);
+          await plusHost.retry();
+        } catch {
+          // オフラインなら次に戻った時に再確認する。
+        } finally { checking = false; }
+      }
+      window.addEventListener('focus', checkRenewal);
+    }
+    let detach, generation = 0;
+    function check({ hosts, accountId, tenant: active }) {
+      const ticket = ++generation;
+      detach?.();
+      detach = null;
+      dataLocation.browser(status, null, null);
+      if (!uid || uid !== accountId || active?.id !== tenant.id || account.personalAccess?.mode === 'read_only') return;
+      const pc = hosts.find(h => h.kind === 'pc' && h.mine !== false && h.approved && h.status !== 'offline'
+        && !h.workspaces?.some(w => w.shared));
+      if (!pc) return;
+      const connection = hostConnections.hostConnection(pc.id);
+      let version = 0;
+      async function read() {
+        const epoch = ++version;
+        const valid = () => ticket === generation && epoch === version;
+        if (connection.state !== 'ready') return dataLocation.browser(status, null, null);
+        try {
+          const owner = await connection.request('plus.status');
+          const place = valid() && owner.signedIn && owner.uid === uid ? await readPlaceStatus(page => connection.request('place.status', page)) : null;
+          if (valid()) dataLocation.browser(status, pc, place?.current.kind === 'this-pc' ? place : null);
+        } catch {
+          if (valid()) dataLocation.browser(status, null, null);
+        }
+      }
+      const off = connection.onState(read);
+      const events = connection.subscribe(({ event }) => {
+        if (event?.type === 'placeChanged' || event?.type === 'plusStatus') void read();
+      });
+      detach = () => { off(); events(); };
+      void read();
+    }
+    plusHost.subscribeStatus(check);
+    check(plusHost.status);
+    void plusHost.personalHosts({ account, tenant }).then(info => {
+      if (info && plusHost.status.state === 'idle') check(info);
+    }).catch(() => { /* 一覧を確認できないときは PC の案内を出さない */ });
   }
 
   function startDesktopSources() {
@@ -368,6 +485,7 @@ export function createClientSettings(dependencies) {
       input: inputSettings, notifications: notifySettings, usage: usageSettings,
       apiKeys: apiKeysSettings, context: contextSettings,
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
+      location: dataLocation?.location,
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: plusBrowser ? undefined : remoteSettings,
       sharing: plusBrowser ? undefined : sharingSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
@@ -386,7 +504,7 @@ export function createClientSettings(dependencies) {
   return {
     onboarding, openMemorySettings, loginMemory, openSettings, preferencesEvent,
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
-    startSettingsSources, startDesktopSources,
+    startSettingsSources, startDesktopSources, browserLocation,
     registerSettings
   };
 }

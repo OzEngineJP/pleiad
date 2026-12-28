@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { openWorkspaceData } from './index.mjs';
+import { ERROR_STATUS, STORE_CAPABILITIES } from './store.mjs';
 import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { PLUS_ONLY_SCREEN } from './agent.mjs';
+import { readMoved } from './moved.mjs';
 
 export const WORKSPACE_DATA_PATH = '/workspace-data';
-const MOVE_OPERATIONS = ['movePlan', 'movePages', 'moveStatus', 'moveStop', 'moveAbandon'];
 const operations = new Set([
   'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'listTrash', 'purgeTrash', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
@@ -21,10 +22,6 @@ const operations = new Set([
   'pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence',
   // データベースの変更の知らせの購読（GET の SSE。Plus の中継だけ）
   'databaseEvents',
-  // この PC と Plus の間のページの移動（moves を渡したときだけ）: 移す前の見積もり・移す・進み具合・止める・途中のものをやめる
-  ...MOVE_OPERATIONS,
-  // 新しいページを置く場所の既定（ホストが覚える。{} で読み、{ value: 'pc' | 'plus' } で決める。defaultPlace を渡したときだけ）
-  'defaultPlace',
 ]);
 function pcUserName() {
   try { return os.userInfo().username || 'PC'; } catch { return 'PC'; }
@@ -34,18 +31,14 @@ const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePre
 const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace', 'createWorkspace']);
 // 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
 const CURSOR_LIMIT = 2_048;
-const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
-  ['FORBIDDEN', 403], ['CAPACITY', 413], ['STOPPED', 409], ['MOVE_INCOMPLETE', 409], ['MOVE_ABANDONED', 409]]);
 
 /**
  * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
  * backend の誤りは WorkspaceError（status・quota を持てる）で返す。
- * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
- * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
- * moves: この PC と Plus の間の移動（core/plus/page-moves.mjs の createPageMoves）。
- * defaultPlace: 新しいページを置く場所の既定の覚え（core/plus/default-place.mjs。AI の既定と同じもの）。
+ * local は、この PC のページの店（openWorkspaceStore）を開く関数。あれば、入力の place が 'pc' の呼び出しは backend があってもそこへ回す（個人の
+ * ワークスペースのこの PC の分。サインインしていなくても使える）。今の保存先がこの PC でなければ、local が WorkspaceError で断る。place を省くと今までどおり（backend があればそこ）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves, defaultPlace }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local, ownPages, movedPageIds }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -158,33 +151,27 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       announce(cursor);
       return send(res, 200, {});
     }
-    if (operation === 'defaultPlace') {
-      if (!defaultPlace) return send(res, 404, { code: 'NOT_FOUND' });
-      if (input.value !== undefined) {
-        if (input.value !== 'pc' && input.value !== 'plus') return send(res, 400, { code: 'INVALID' });
-        defaultPlace.set(input.value);
-      }
-      return send(res, 200, { value: defaultPlace.get() ?? null });
-    }
     const { place, ...rest } = input;
-    if (place !== undefined && place !== 'pc' && place !== 'plus') return send(res, 400, { code: 'INVALID' });
+    if (place !== undefined && place !== 'pc' && place !== 'plus' && place !== 'server') return send(res, 400, { code: 'INVALID' });
     // 置き場所の口が無い所（この PC にページを置かないホスト・Plus につながらないホスト）
     if ((place === 'pc' && backend && !local) || (place === 'plus' && !backend)) return send(res, 404, { code: 'NOT_FOUND' });
     const onThisPc = !backend || place === 'pc';
+    // 移行の前の id は、個人のページだけ今の id でたどる。Plus では、今のワークスペースが個人の時だけ
+    const moved = movedPageIds && (async (id) => {
+      const ids = movedPageIds(id);
+      return ids.length && !onThisPc && place !== 'server' && !await backend.personal?.() ? [] : ids;
+    });
+    const answer = async run => send(res, 200, await readMoved(operation, rest, run, moved));
     let data;
     try {
-      if (MOVE_OPERATIONS.includes(operation)) {
-        if (!moves) return send(res, 404, { code: 'NOT_FOUND' });
-        const { pageIds, to, requestId } = rest;
-        const result = operation === 'movePlan' ? await moves.plan({ pageIds, to })
-          : operation === 'movePages' ? await moves.move({ pageIds, to, requestId })
-            : operation === 'moveStatus' ? moves.status()
-              : operation === 'moveStop' ? moves.stop({ requestId }) : await moves.abandon({ requestId });
-        return send(res, 200, result);
+      if (place === 'server') {
+        const server = ownPages?.();
+        if (!server) return send(res, 503, { code: 'UNAVAILABLE' });
+        return await answer(input => server.run(operation, input));
       }
-      if (!onThisPc) return send(res, 200, await backend.run(operation, rest));
+      if (!onThisPc) return await answer(input => backend.run(operation, input));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
-      if (operation === 'capabilities') return send(res, 200, { groupBy: true, subItems: true, viewDelete: true });
+      if (operation === 'capabilities') return send(res, 200, STORE_CAPABILITIES);
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）。
       // ただし place: 'pc' で聞かれたら、この PC のユーザー名の個人のワークスペース 1 つを答える（サインインしていない画面の左の列の名前）
       if (operation === 'workspaces') {
@@ -199,11 +186,11 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
         return send(res, 404, { code: 'NOT_FOUND' });
       }
       // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）
-      data = openWorkspaceData(dataDir, actor && { actor });
-      return send(res, 200, data[operation](rest));
+      data = place === 'pc' && local ? local() : openWorkspaceData(dataDir, actor && { actor });
+      return await answer(input => data[operation](input));
     } catch (error) {
       if (error instanceof WorkspaceError) {
-        return send(res, error.status ?? errorStatus.get(error.code) ?? 400,
+        return send(res, error.status ?? ERROR_STATUS.get(error.code) ?? 400,
           { code: error.code, message: error.message, ...(error.quota && { quota: error.quota }), ...(error.detail && { detail: error.detail }) });
       }
       log(operation + ': ' + String(error?.code ?? error?.name ?? 'error'));

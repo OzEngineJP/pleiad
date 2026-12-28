@@ -147,6 +147,23 @@ const listItem = z.object({ id: z.string(), title: z.string(), backend: z.string
 
 export const conversationOps = [
   defineOp({
+    id: 'sessions.carry', summary: 'agent:ops.sessions.carry.summary', risk: 'write', whenStopped: 'unavailable',
+    riskReason: 'The screen copies text into a new conversation in the same workspace. It neither starts a turn nor changes the original conversation.',
+    input: z.object({
+      workspaceId: z.string().nullable().describe(D('carry', 'workspaceId')),
+      requestId: z.string().uuid().describe(D('carry', 'requestId')),
+      sessionId: z.string().min(1).optional().describe(D('carry', 'sessionId')),
+      channelId: z.string().min(1).optional().describe(D('carry', 'channelId')),
+      threadId: z.string().min(1).optional().describe(D('carry', 'threadId')),
+      offset: z.number().int().nonnegative().describe(D('carry', 'offset')),
+      chunk: z.string().max(65536).optional().describe(D('carry', 'chunk')),
+      last: z.boolean().optional().describe(D('carry', 'last')),
+    }),
+    output: z.object({ sessionId: z.string().optional(), threadId: z.string().optional(), chunk: z.string().optional(), last: z.boolean().optional() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: (ctx, args) => fromHost(() => ctx.conversations.carry(ctx, args)),
+  }),
+  defineOp({
     whenStopped: 'wake',
     id: 'sessions.new',
     summary: 'agent:ops.sessions.new.summary',

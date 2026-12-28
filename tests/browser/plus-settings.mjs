@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { installPlusPlace } from '../lib/plus-place.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
@@ -19,6 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-plus-ui-'));
 const captureFile = path.join(dataDir, 'external.log');
 const plus = await startFakePlus();
+const place = installPlusPlace(plus, dataDir);
 let server, browser, failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
 
@@ -115,24 +117,46 @@ try {
   };
 
   // 「ログイン」→ 偽のログインのページ（別タブ）→ 戻って中身が出る、までを通す
-  async function signIn() {
-    await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+  async function signIn({ reopens = false, entrance = false } = {}) {
+    const from = entrance ? '.plus-entrance-panel' : '#plusPanel';
+    await page.locator(`${from} button:has-text("ログイン")`).first().click();
     const loginUrl = await nextExternal();
     const ext = await ctx.newPage();
+    const reopened = reopens && page.waitForEvent('load', { timeout: 15_000 });
     await ext.goto(loginUrl); // /login → ループバックへ 302 → セッションが completed
+    if (reopens) {
+      // 持ち主が替わるログインは窓を開き直し、会話へ戻る。開き直しを待って設定を開き直す
+      await reopened;
+      await openSettings(page);
+      await openPlus();
+    }
     await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
     await ext.close();
     // account はログインの直後に読まれる。メールが見えるまで待つ
     await page.waitForSelector('#plusPanel :text("user@example.com")', { timeout: 15_000 });
   }
-  async function signOut() {
+  async function signOut({ entrance = false } = {}) {
     await page.locator('#plusPanel button:has-text("ログアウト")').click();
-    await page.waitForSelector('#plusPanel :text("ログインしていません")');
+    if (entrance) {
+      // 保存先が Plus のログアウトは、設定の中に残らずログインの入口へ戻る（states.md「ログアウト（保存先が Plus）」）
+      await page.waitForSelector('.plus-entrance-panel :text("Pleiad Plus にログイン")');
+      await page.waitForSelector('.plus-entrance-panel button:has-text("この PC に保存して始める")');
+    } else {
+      await page.waitForSelector('#plusPanel :text("ログインしていません")');
+    }
+  }
+  /** 入口の［この PC に保存して始める］。新しい保存先で画面が開き直るので、待ってから設定の Pleiad Plus を開き直す */
+  async function startHere() {
+    const reopened = page.waitForEvent('load', { timeout: 15_000 });
+    await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
+    await reopened;
+    await openSettings(page);
+    await openPlus();
   }
   /** アカウントを差し替えて入り直す（config と account はログインのたびに読み直される） */
-  async function signInAs(account) {
+  async function signInAs(account, options) {
     plus.state.accounts['user-1'] = account;
-    await signIn();
+    await signIn(options);
   }
 
   // ---- 1. ログインしていない ----
@@ -217,9 +241,10 @@ try {
 
   // ---- 5b. 表示名: 名前を変えられる Plus なら、画像の隣に「名前を変える」。名前はメールにせず、空にすると初期値（Google のアカウント名）に戻る ----
   await openPlus();
-  await signOut();
+  await signOut({ entrance: true });
+  await startHere();
   plus.state.googleNames = { 'user-1': '山田 花子' };
-  await signInAs({ ...PLUS_ACCOUNT, displayName: '山田 花子', displayNameEditable: true, avatarVersion: null });
+  await signInAs({ ...PLUS_ACCOUNT, displayName: '山田 花子', displayNameEditable: true, avatarVersion: null }, { reopens: true });
   {
     const row = page.locator('#plusAccountRow');
     const change = row.getByRole('button', { name: '名前を変える' });
@@ -256,16 +281,29 @@ try {
 
   // ---- 6. 上限に達した ----
   await openPlus();
-  await signOut();
-  await signInAs({ ...PLUS_ACCOUNT, usage: { ...PLUS_ACCOUNT.usage, credits: 500 } });
+  await signOut({ entrance: true });
+  await signInAs({ ...PLUS_ACCOUNT, usage: { ...PLUS_ACCOUNT.usage, credits: 500 } }, { entrance: true });
   await openWorkspace();
   await page.waitForSelector('#workspacePanel :text("上限に達しました")');
   await shots(page, 'plus-limit');
   await openPlus();
 
   // ---- 7. disabled ----
-  await signOut();
-  await signInAs({ ...BASE_ACCOUNT, status: 'disabled', plan: null, limits: null, usage: null, sync: null });
+  await signOut({ entrance: true });
+  plus.state.accounts['user-1'] = { ...BASE_ACCOUNT, status: 'disabled', plan: null, limits: null, usage: null, sync: null };
+  {
+    await page.locator('.plus-entrance-panel button:has-text("ログイン")').first().click();
+    const ext = await ctx.newPage();
+    await ext.goto(await nextExternal());
+    // 保存先が Plus の停止は、入口で「停止されています」と出して開かせない（states.md「停止」）
+    await page.waitForSelector('.plus-entrance-panel :text("アカウントが停止されています")', { timeout: 15_000 });
+    await ext.close();
+    ok('disabled: 保存先が Plus なら、入口に停止と「別のアカウントでログイン」が出る',
+      await page.locator('.plus-entrance-panel button:has-text("別のアカウントでログイン")').count() === 1);
+  }
+  // ログインしたまま PC に保存して始めると、人は替わらないので開き直さず、下の設定に戻る
+  await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
+  await page.waitForSelector('.plus-entrance-panel', { state: 'detached' });
   await page.waitForSelector('#plusPanel :text("このアカウントは使えなくなっています")');
   await shots(page, 'disabled');
 
@@ -294,18 +332,20 @@ try {
     res.writeHead(failed ? 503 : 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(failed ? { error: { code: 'unavailable', message: 'unavailable' } } : plus.state.accounts['user-1']));
   });
-  await signOut();
+  await signOut({ entrance: true });
   accountMode = 'slow';
   plus.state.accounts['user-1'] = { ...PLUS_ACCOUNT, plan: { name: 'Pleiad Plus（招待）' } };
   // signIn() は account のメールが出るまで待つので、読み込み中・読めなかったときを見るためにここでは入るだけにする
   async function signInNoWait() {
-    await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+    await page.locator('.plus-entrance-panel button:has-text("ログイン")').first().click();
     const ext = await ctx.newPage();
     await ext.goto(await nextExternal());
     await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
     await ext.close();
   }
   await signInNoWait();
+  // 入口からのログインは、契約が分かるまで窓で待つ。閉じて、下の設定の読み込み中を見る
+  await page.locator('dialog.dl-login .dialog-close').click();
   await openWorkspace();
   await page.waitForSelector('#workspacePanel .rm-skel', { timeout: 3000 });
   ok('読み込み中: プランは場所取りで「無料」と出さない', !(await workspaceText(page)).includes('無料'), await workspaceText(page));
@@ -314,9 +354,11 @@ try {
   ok('招待: サーバーのプラン名をそのまま出す', (await workspaceText(page)).includes('Pleiad Plus（招待）'));
   await shots(page, 'plan-invited');
   await openPlus();
-  await signOut();
+  await signOut({ entrance: true });
   accountMode = 'fail';
   await signInNoWait();
+  // 読み取りに失敗したら、ログインを待つ窓は残らない
+  await page.waitForSelector('dialog.dl-login', { state: 'detached', timeout: 15_000 });
   await openWorkspace();
   await page.waitForSelector('#workspacePanel :text("読み込めませんでした")', { timeout: 15_000 });
   ok('読めなかった: 「読み込めませんでした」と「再試行」で、「無料」は出さない', (await workspaceText(page)).includes('再試行') && !(await workspaceText(page)).includes('無料'), await workspaceText(page));
@@ -333,8 +375,14 @@ try {
   await openPlus();
 
   // ---- 9. maintenance（ログインのたびに config を取り直すので、入り直して出す） ----
-  await signOut();
+  await signOut({ entrance: true });
   plus.state.state = 'maintenance';
+  await page.locator('.plus-entrance-panel button:has-text("ログイン")').first().click();
+  await page.waitForSelector('.plus-entrance-panel [role="alert"]:text("Pleiad Plus はメンテナンス中です")', { timeout: 15_000 });
+  ok('maintenance: 入口に理由が 1 行出て、ログインを待つ窓は残らない', await page.locator('dialog.dl-login').count() === 0);
+  await shots(page, 'maintenance-entrance');
+  // この PC に保存して始めた後は、設定の欄に同じ理由が出る
+  await startHere();
   await page.locator('#plusPanel button:has-text("ログイン")').first().click().catch(() => {});
   await reopenPlus();
   await page.waitForSelector('#plusPanel :text("Pleiad Plus はメンテナンス中です")', { timeout: 15_000 });
@@ -387,6 +435,7 @@ try {
   await browser?.close().catch(() => {});
   await server?.stop().catch(() => {});
   await plus.close().catch(() => {});
+  place.close();
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
 }
 if (failures) { console.error(`\n失敗 ${failures} 件`); process.exit(1); }

@@ -100,7 +100,9 @@ function probeRunning({ dataDir, readLink = readLinkInfo, netConnect = require('
 }
 
 /**
- * サーバーを起こす。戻り値 { pid }（detached は子の PID。起動口が成功したとき）。
+ * サーバーを起こす。戻り値 { pid, stop }（detached は子の PID。起動口が成功したとき）。
+ * stop() は、まだ走っていれば止めて true。終わった後の pid は別のプロセスの物かもしれないので、pid が生きているかでは決めない
+ * （終わりを読むまではプロセスのハンドルを持っているので、pid は使い回されない）
  *   mode 'detached'  Node の child_process（detached・stdio なし・windowsHide）
  *   mode 'breakaway' koffi の CreateProcessW + CREATE_BREAKAWAY_FROM_JOB（desktop/job.cjs）
  */
@@ -108,8 +110,7 @@ async function launchServer({ mode, nodeExe, args, cwd, env, spawnProcess = spaw
   if (env?.PLEIAD_SERVER_LOG) pruneReports(path.dirname(env.PLEIAD_SERVER_LOG));
   if (mode === 'breakaway') {
     const started = await breakaway({ exe: nodeExe, args, cwd, env, watchExit: true });
-    trackLaunch(started.pid, started.exit);
-    return { pid: started.pid };
+    return launchedServer(started.pid, started.exit);
   }
   let exit = null;
   const child = spawnProcess(nodeExe, args, { cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
@@ -117,8 +118,13 @@ async function launchServer({ mode, nodeExe, args, cwd, env, spawnProcess = spaw
   await new Promise((resolve, reject) => { child.once('error', reject); child.once('spawn', resolve); });
   child.on('error', () => {});   // 起こした後の失敗は、サーバーが居ないこと（main-link.json が現れない・PID が居ない）で分かる
   child.unref();
-  trackLaunch(child.pid, () => exit);
-  return { pid: child.pid };
+  return launchedServer(child.pid, () => exit);
+}
+
+/** exit は終了を返す関数（走っている間は null） */
+function launchedServer(pid, exit) {
+  trackLaunch(pid, exit);
+  return { pid, stop() { if (exit()) return false; try { process.kill(pid); } catch { /* もう居ない */ } return true; } };
 }
 
 /** サーバーに渡す env。ELECTRON_RUN_AS_NODE は外す（pleiad-node.exe は素の Node。残すと会話のシェルへ漏れる） */

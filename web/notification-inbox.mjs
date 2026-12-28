@@ -27,18 +27,18 @@ export function describeNotification(n, t, titleOf = () => '') {
   const title = live || n.title || '';
   const name = n.actor?.name || '';
   const open = n.kind === 'wait' && n.resolvedAt == null;
-  // 新しい PC が同期の鍵を待っている（承認は鍵を持つ PC の設定 › 設定同期で）
+  // 新しい PC が同期の鍵を待っている（承認は鍵を持つ PC の設定 › Pleiad Plus で）
   if (n.kind === 'wait' && n.ask === 'syncApproval') {
     const count = Number.isFinite(n.count) ? n.count : 1;
     const line = count === 1 && n.title ? t('inbox.line.syncApproval.named', { name: n.title }) : t('inbox.line.syncApproval.plain', { count });
     return { icon: 'wait', line, place: t('inbox.place.sync'), outcome: '', open: true };
   }
-  // ほかの PC が同期のリセットを頼んでいる（止めるのは今の鍵を持つ PC の設定 › 設定同期で）
+  // ほかの PC が同期のリセットを頼んでいる（止めるのは今の鍵を持つ PC の設定 › Pleiad Plus で）
   if (n.kind === 'wait' && n.ask === 'syncRecovery') {
     const line = n.title ? t('inbox.line.syncRecovery.named', { name: n.title }) : t('inbox.line.syncRecovery.plain');
     return { icon: 'wait', line, place: t('inbox.place.sync'), outcome: '', open: true };
   }
-  // ほかの PC が前の鍵では確かめられない新しい鍵で始め直した（受け取るかは設定 › 設定同期で選ぶ）
+  // ほかの PC が前の鍵では確かめられない新しい鍵で始め直した（受け取るかは設定 › Pleiad Plus で選ぶ）
   if (n.kind === 'wait' && n.ask === 'syncRestarted') {
     const line = n.title ? t('inbox.line.syncRestarted.named', { name: n.title }) : t('inbox.line.syncRestarted.plain');
     return { icon: 'wait', line, place: t('inbox.place.sync'), outcome: '', open: true };
@@ -97,7 +97,7 @@ export function describeNotification(n, t, titleOf = () => '') {
 }
 
 /**
- * 行を押したときに開く先。同期の通知は設定 › 設定同期の面。
+ * 行を押したときに開く先。同期の通知は設定 › Pleiad Plusの面。
  * bot の完了・失敗は、返事のあるスレッド・DM（channelId・threadId・postId）を開く。
  */
 export function notificationTarget(n) {

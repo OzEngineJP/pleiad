@@ -1,3 +1,4 @@
+import { personStorage } from './person-storage.mjs';
 // Connect the React shell to the existing drawer, view address and settings controllers.
 import { remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
@@ -263,7 +264,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
       if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
-      commit(route);
+      commit(route, { replace: replace || target?.replace === true });
       if (restorePosition) navHistory.restoreScroll(route);
       return true;
     }
@@ -365,7 +366,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (desktopHost() || remoteBridge(window)?.shell === 'desktop' || window.top !== window) openExternalLink(url);
     else location.assign(url);
   };
-  mountAppFrame(byId('appFrameMount'), store, {
+  const unmount = mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
     onExternal: openLink, navHistory,
@@ -432,7 +433,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       applyDom(button);
     }
   }).observe(outlets.body, { childList: true, subtree: true });
-  store.subscribe((next, previous) => {
+  const unsubscribe = store.subscribe((next, previous) => {
     if (next.frame.areas !== previous.frame.areas || next.frame.settings !== previous.frame.settings || next.frame.nativeLists !== previous.frame.nativeLists) {
       if (!settingsArea(frame().route.area) && !nativeArea(frame().route.area) && frame().route.area !== 'pages' &&
           !next.frame.areas.some(area => area.id === frame().route.area)) commit(selectedNative, { replace: true });
@@ -468,6 +469,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
 
   const frameApi = {
+    dispose() { unsubscribe(); unmount(); },
     settingsChanged, ownsSettingBody, noteNative, noteHostChannel, listOpen, navigate,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
@@ -591,11 +593,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const target = messageTarget(readFrameRoute(location.hash), location.hash);
       if (plusBrowser && route && !nativeArea(route.area)) enterHost?.();
       if (getNativeNavigation?.()) {
-        if (nativeAlreadyRestored && !target && (!route || nativeArea(route.area))) {
+        // 復元済みとして扱うのはチャットだけ。止まったまま読み込んだチャンネルは、まだ誰も開いていない（定義は保存先から読める）
+        if (nativeAlreadyRestored && !target && (!route || route.area === 'chats')) {
           commit(selectedNative, { replace: true });
           return;
         }
-        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(personStorage()));
         void restore(next, { replace: true }, target).catch(console.error);
         return;
       }

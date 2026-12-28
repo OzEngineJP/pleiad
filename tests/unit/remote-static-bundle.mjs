@@ -231,8 +231,12 @@ export default async function (t) {
       simulate.legacyHost = true;
       const oldHostRoot = await request(proxy.port, navigate);
       const oldHostAsset = await request(proxy.port, '/generated/client.mjs', { headers: { cookie } });
+      // 共通の束には人の印を入れず、窓ごとに配る HTML にだけ最初の持ち主の印を入れる。
+      const bundledHtml = hostBundle.files.get('/index.html').body.toString();
+      const firstOwnerHtml = bundledHtml.replace('</head>', '<meta name="pleiad-person" content=""></head>');
       t.ok('新端末と旧ホストは通常の HTML と個別 URL で開く',
-        oldHostRoot.status === 200 && oldHostRoot.body.equals(hostBundle.files.get('/index.html').body)
+        !bundledHtml.includes('name="pleiad-person"') && firstOwnerHtml !== bundledHtml
+        && oldHostRoot.status === 200 && oldHostRoot.body.equals(Buffer.from(firstOwnerHtml))
         && oldHostAsset.status === 200 && oldHostAsset.body.equals(generatedClientFile));
 
       // An already shipped device asks for the bundle and sends the stored key on its next open.

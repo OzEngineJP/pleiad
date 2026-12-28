@@ -8,6 +8,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { readSessions } from '../lib/data-store.mjs';
+import { ownAlive, ownPid, stopOwn } from '../lib/own-process.mjs';
 import { createAgentAccounts } from '../../core/agent-accounts.mjs';
 import { createSecretStore } from '../../core/secret-store.mjs';
 import { connectHolder, ensureHolder } from '../../core/holder/client.mjs';
@@ -71,7 +72,7 @@ export default async function (t) {
     const ids = [];
     try {
       const found = await ensureHolder({ dataDir, root, mode: 'detached', idleMs: 120_000 });
-      holderPid = found.pid; found.client.close();
+      holderPid = ownPid(found.pid); found.client.close();
       a = await startServer({ env, dataDir, timeoutMs: 60_000 });
       const info = await until(() => { const x = readLinkInfo(dataDir); return x?.pid === a.child.pid && x; }, 'main link');
       link = desktopLink(info);
@@ -142,7 +143,7 @@ export default async function (t) {
       await cleanup(async () => {
         const holder = await connectHolder({ dataDir, root }).catch(error => { if (error.code === 'HOLDER_NONE') return null; throw error; });
         if (holder) {
-          for (const child of holder.welcome.children ?? []) if (child.pid && child.alive) holderChildPids.add(child.pid);
+          for (const child of holder.welcome.children ?? []) if (child.pid && child.alive) holderChildPids.add(ownPid(child.pid));
           if (!holder.shutdown()) throw new Error('holder shutdown could not be sent');
           await until(() => holder.byeReason === 'closing', 'holder acknowledged shutdown');
           await until(() => { try { process.kill(holderPid, 0); return false; } catch { return true; } }, 'holder shutdown');
@@ -154,13 +155,7 @@ export default async function (t) {
             if (killed.status !== 0) throw new Error(`could not finish holder process tree ${holderPid}: ${killed.stderr || killed.error || killed.status}`);
             await until(() => holderCommandLine(holderPid) === '', 'holder process tree cleanup');
           }
-          try {
-            process.kill(holderPid, 0);
-            process.kill(holderPid, 'SIGKILL');
-            await until(() => { try { process.kill(holderPid, 0); return false; } catch { return true; } }, 'holder process tree cleanup');
-          } catch (error) {
-            if (error.code !== 'ESRCH') throw error;
-          }
+          if (stopOwn(holderPid, 'SIGKILL')) await until(() => !ownAlive(holderPid), 'holder process tree cleanup');
           holder.close();
           stopped = true;
         }
@@ -169,8 +164,8 @@ export default async function (t) {
       for (const pid of holderChildPids) await cleanup(async () => {
         try { await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, `held child ${pid} exit`); }
         catch (error) {
-          try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
-          await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, `held child ${pid} cleanup`);
+          stopOwn(pid, 'SIGKILL');
+          await until(() => !ownAlive(pid), `held child ${pid} cleanup`);
           if (!stopped) throw error;
         }
       });

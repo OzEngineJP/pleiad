@@ -14,10 +14,11 @@ const MAX_STREAMS = 256;
  * @param {import('./contract.mjs').Place} o.place
  * @param {(req: import('node:http').IncomingMessage) => any} o.scopeOf ホストの資格から Scope。合わなければ RowError を投げる（Promise でもよい）
  * @param {(req: import('node:http').IncomingMessage) => any} o.viewerOf 端末の資格から Viewer。同上
+ * @param {(req: import('node:http').IncomingMessage) => any} [o.watcherOf] events を開ける人の Viewer。省くと viewerOf
  * @param {(viewer: import('./contract.mjs').Viewer) => any} o.hostsOf その人の Host の並び
  * @param {(error: unknown) => void} o.onError 例外の文には行の中身が入りうるので、そのまま記録しない
  */
-export function createRowsHttp({ place, scopeOf, viewerOf, hostsOf, onError }) {
+export function createRowsHttp({ place, scopeOf, viewerOf, watcherOf = viewerOf, hostsOf, onError }) {
   const streams = new Set();
   const withHosts = async (viewer, reply) => ({ ...await reply, hosts: await hostsOf(viewer) });
   const post = {
@@ -42,7 +43,7 @@ export function createRowsHttp({ place, scopeOf, viewerOf, hostsOf, onError }) {
 
   async function openStream(req, res) {
     if (streams.size >= MAX_STREAMS) throw new RowError('LIMIT');
-    const viewer = await viewerOf(req);
+    const viewer = await watcherOf(req);
     const nudge = () => {
       // 前の合図がまだ出ていなければ重ねない（読まない端末に溜めない）
       if (!res.writableNeedDrain) res.write('data: {}\n\n');
@@ -87,7 +88,7 @@ export function createRowsHttp({ place, scopeOf, viewerOf, hostsOf, onError }) {
     /** 資格が変わった（端末の取り消しなど）。読める範囲が変わった events を切る */
     async recheck() {
       for (const { req, res, viewer } of [...streams]) {
-        const now = await Promise.resolve().then(() => viewerOf(req)).catch(() => null);
+        const now = await Promise.resolve().then(() => watcherOf(req)).catch(() => null);
         if (JSON.stringify(now) !== JSON.stringify(viewer)) res.destroy();
       }
     },

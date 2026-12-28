@@ -6,6 +6,7 @@
 // - 標準入力は渡さない（閉じる）。対話が要るコマンドは入力を待たずに終わるか、止めるまで止まっている
 // - 上限の時間を過ぎたら、子のプロセスごと止める
 import { run } from './process.mjs';
+import { bootEnv } from './boot-env.mjs';
 import { shellTreeKill } from './win-shell-kill.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -59,26 +60,117 @@ export function hostShell(env = process.env) {
   return { file, name: path.basename(file) };
 }
 
+/** command を走らせるシェルの起動 { file, args } */
+export function shellCommand(command, env = process.env) {
+  const { file } = hostShell(env);
+  return { file, args: argsFor(file, command) };
+}
+
+// ---- 起動役（launcher）
+//
+// クラウドのホストでは、エージェントや利用者の設定が決めるコマンド（会話のシェル・Hooks・stdio の MCP）を、制御プロセスから直に起こさず、起動役に渡す。
+// 起動役は [起動役, 実行ファイル, ...引数] で起こす。起動役の環境は、下の名前だけで全部組み立てる（制御プロセスの環境は継がせない）。
+
+/** 起動役の場所を渡す起動用の変数 */
+export const SHELL_LAUNCHER_ENV = 'PLEIAD_SHELL_LAUNCHER';
+/** 起動役へ渡す変数の名前の接頭辞。起動役が外して、コマンドの側の名前に戻す */
+export const SHELL_VAR_PREFIX = 'PLEIAD_SHELL_VAR_';
+/** コマンドの作業フォルダー。制御プロセスが入れない場所もあるので、起動役の cwd ではなく値で渡す */
+export const SHELL_CWD_ENV = 'PLEIAD_SHELL_CWD';
+/** '1' なら、起動役の標準入力をコマンドへ渡す */
+export const SHELL_STDIN_ENV = 'PLEIAD_SHELL_STDIN';
+/** '1' なら、起動役が終わり方 { code, signal, leftover? } を fd 3 へ書く */
+export const SHELL_STATUS_ENV = 'PLEIAD_SHELL_STATUS';
+const LAUNCH_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * シェル・Hooks・stdio の MCP の起こし方。判定はここだけに置く。
+ * 起動用の変数はサーバーが起動の時に process.env から外すので bootEnv で読む。保持役の包み（shell-held-child）は
+ * その値を持たないので、サーバーが決めた結果を run の行で受け取る。
+ * @returns {{ launcher: string|null, required: boolean }} required は、起動役なしでは走らせない
+ *   （クラウドのホストでは、起動役なしのコマンドは制御プロセスと同じ権限になる）
+ */
+export function shellLaunchPlan() {
+  return { launcher: bootEnv(SHELL_LAUNCHER_ENV) || null, required: bootEnv('PLEIAD_KIND') === 'cloud' };
+}
+
+const usesLauncher = launch => Boolean(launch.launcher || launch.required);
+
+/**
+ * 設定に書かれたコマンド（stdio の MCP）に継がせる環境。起動役を通すホストでは何も継がせない（コマンドの側の環境が土台になる）
+ */
+export const inheritedEnv = (env, launch = shellLaunchPlan()) => (usesLauncher(launch) ? {} : env);
+
+/**
+ * 起動役へ渡す環境。変数の値はエージェントが決められる（`secrets.setVariable`・MCP の設定）ので、元の名前では載せない。
+ * LD_PRELOAD・NODE_OPTIONS などを預けられても、接頭辞の付いた名前は起動役（制御側の権限）の実行に効かない。
+ */
+function launcherEnvironment(env) {
+  const carried = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (LAUNCH_ENV_NAME.test(name) && value != null) carried[SHELL_VAR_PREFIX + name] = String(value);
+  }
+  return carried;
+}
+
+/** 起動役を起こす場所。コマンドの作業フォルダーには、制御プロセスが入れないことがある */
+const LAUNCHER_CWD = path.resolve('/');
+
+/** コマンドを起こす包み（保持役の子）自身の作業フォルダー。起動役を通すときは、コマンドの作業フォルダーへ入らない */
+export const wrapperCwd = (cwd, launch = shellLaunchPlan()) => (usesLauncher(launch) ? LAUNCHER_CWD : cwd || undefined);
+
+/**
+ * 起動役を通して起こすときの { command, args, cwd, env }。起動役を使わないホストでは null（呼び出し側が直に起こす）。
+ * 起動役が要るのに無ければ投げる（直の起動へ落とさない）。env はコマンドへ渡す変数だけ
+ */
+export function throughLauncher({ file, args = [], cwd, env = {}, stdin = false, status = false }, launch = shellLaunchPlan()) {
+  if (!usesLauncher(launch)) return null;
+  if (!launch.launcher) throw Object.assign(new Error('the cloud shell launcher is unavailable'), { code: 'SHELL_LAUNCHER_MISSING' });
+  return { command: launch.launcher, args: [file, ...args], cwd: LAUNCHER_CWD, env: {
+    ...launcherEnvironment(env), ...(cwd ? { [SHELL_CWD_ENV]: cwd } : {}), ...(stdin ? { [SHELL_STDIN_ENV]: '1' } : {}), ...(status ? { [SHELL_STATUS_ENV]: '1' } : {}),
+  } };
+}
+
+/**
+ * 起動役を通して 1 回走らせ、終わりを待つ（run() と同じ形の結果）。input を渡すと、コマンドの標準入力へ流す。
+ * 起動役が起こせない・つながらないときも直の起動へ落とさず、その失敗・終了コードをそのまま返す
+ */
+export async function runThroughLauncher({ file, args, cwd, env, input = null }, options = {}, launch = shellLaunchPlan()) {
+  let plan;
+  try { plan = throughLauncher({ file, args, cwd, env, stdin: input !== null, status: true }, launch); }
+  catch (error) {
+    return { exitCode: null, signal: null, stdout: '', stderr: '', durationMs: 0, timedOut: false, stopped: Boolean(options.signal?.aborted), truncated: false, startError: error.message };
+  }
+  const { status, ...result } = await run(plan.command, plan.args, { ...options, input, cwd: plan.cwd, env: plan.env, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
+  let ended = null;
+  try { ended = JSON.parse(status); } catch { /* 起動役が知らせる前に終わった。起動役の終了コードを使う */ }
+  if (!ended || result.timedOut || result.stopped || result.startError) return result;
+  return { ...result, exitCode: ended.code ?? null, signal: ended.signal ?? null, ...(ended.leftover ? { leftover: true } : {}) };
+}
+
 /**
  * コマンドを 1 回走らせる。
  * @returns Promise<{ exitCode, signal, stdout, stderr, durationMs, timedOut, stopped, truncated, leftover?, startError? }>
  *   exitCode は分からなければ null（止めた・上限・起動できない）
  *   leftover は、シェルは終わったが出力のパイプを握ったプロセスが残った（裏で起こしたサーバーなど。その後の出力は読まない）
  */
-export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env }) {
+export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env, passEnv = null, launch = shellLaunchPlan() }) {
   // シェルが終わっても、出力のパイプを握った子が残って close が来ないことがある。
   //   - 止めたとき: Git Bash のループを止めると、fork の途中の子が親を失って止まったまま残る（40 回に 1 回ほど）
   //   - 自分で終わったとき: PowerShell の `Start-Process -RedirectStandardOutput` で起こしたサーバーが、シェルの出力のパイプを継いで握り続ける
   //     （シェルの子でなくなるので、上限で木ごと止めても届かない。2026-10-18）
   // どちらも、シェルが終わってから少し待って締める。自分で終わったときは終了コードを残し、パイプが残ったこと（leftover）を返す（core/process.mjs の exitCloseGraceMs）
-  const shell = hostShell(env);
-  return run(shell.file, argsFor(shell.file, command), {
-    cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+  const shell = shellCommand(command, env);
+  const options = {
+    cwd, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     timeoutMs, signal, onOutput, maxOutputChars: OUTPUT_LIMIT, killTree: true,
     // Git Bash は Windows の親子関係が切れるので、taskkill だけでは中の処理が残る
     treeKill: shellTreeKill(shell.file),
     exitCloseGraceMs: EXIT_CLOSE_GRACE_MS, killedCloseGraceMs: KILLED_CLOSE_GRACE_MS,
-  });
+  };
+  // 起動役へ渡すのは passEnv に入れた名前の変数だけ
+  if (usesLauncher(launch)) return runThroughLauncher({ ...shell, cwd, env: Object.fromEntries((passEnv ?? []).filter(name => Object.hasOwn(env, name)).map(name => [name, env[name]])) }, options, launch);
+  return run(shell.file, shell.args, { ...options, env });
 }
 
 /**

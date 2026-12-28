@@ -244,6 +244,46 @@ export default async function (t) {
     }
   }
 
+  // ---- 4b2. Plus のブラウザーで自分の止まったクラウドの会話は、土台が接続中でも stopped-read で開ける
+  {
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    try {
+      globalThis.window = {};
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      const host = { id: COLD, kind: 'cloud', status: 'stopped' };
+      let retried = 0;
+      const plus = {
+        connected: false,
+        status: { state: 'cloud-stopped', host, tenant: { id: 'tenant' }, hosts: [host] },
+        async retry() { retried++; },
+        subscribeStatus() { return () => {}; },
+        subscribeHosts() { return () => {}; },
+      };
+      Object.assign(app, { transport: plus, plusHost: plus, requestHost: async () => ({}), state: { work: { remoteHosts: {} } } });
+      wireHosts({ protocolVersion: 4 });
+      const target = app.resolveConversationTarget({ hostId: COLD, sessionId: 's-cloud' });
+      t.ok('自分の止まったクラウドの会話は、組織へ切り替えた後でも開ける', target.kind === 'open' && target.hostId === COLD, JSON.stringify(target));
+      const fetched = globalThis.fetch;
+      try {
+        globalThis.fetch = async () => ({ status: 200, json: async () => ({ state: 'running' }) });
+        await app.hostConnections.hostConnection(COLD).command('listSessions', {}).catch(() => {});
+      } finally { globalThis.fetch = fetched; }
+      t.ok('止まった口のまま「起きている」と返ったら、口をつなぎ直す', retried === 1, String(retried));
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+      setOwnHostSource(null);
+    }
+  }
+
   // ---- 4c. 止まっているクラウドの会話へのリンクは、「止まっています」も「起動する」も出さず、起こしもしない（ふつうに開く。送れば起こす）
   {
     const messages = [];

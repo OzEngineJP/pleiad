@@ -18,7 +18,7 @@ import { todoBody, todoTitle } from './todo-title.mjs';
 import { onTodoReveal, peekTodoReveal, takeTodoReveal } from './todo-reveal.mjs';
 import { agentLabel, agentShortLabel, brandedAgents } from './agent-brands.mjs';
 import {
-  isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
+  isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, afterWithout, reaches, kindOf, leaves, changesFor,
   layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
 } from './session-todo-model.mjs';
 
@@ -823,9 +823,8 @@ export function createSessionTodo(o) {
     // つなぎ直しは押した時の並びで決め、消すのと同じ 1 回の todos.remove（同じ会話・同じ版）で送る
     let items;
     if (S.hasDependencies) {
-      const d = deps(), rest = S.items.filter((x) => x.id !== it.id), next = new Map();
-      for (const x of rest) { const own = d.get(x.id) ?? []; next.set(x.id, own.includes(it.id) ? [...new Set([...own.filter((y) => y !== it.id), ...(d.get(it.id) ?? [])])] : own); }
-      const { order, after } = normalizeAfter(rest, next);
+      const rest = S.items.filter((x) => x.id !== it.id);
+      const { order, after } = normalizeAfter(rest, afterWithout(S.items, deps(), it.id));
       items = changesFor(rest, order, after);
     }
     await send('todos.remove', { ids: [it.id], ...(items?.length ? { items } : {}) });

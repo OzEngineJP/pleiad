@@ -165,6 +165,12 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
       </>}
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
       <section className="nf-section"><div className="nf-card">
+        {/* 音声入力の文字を整える（core/voice/dictate-polish.mjs）。通話の返事のキーを使うので、選んでいなければ押せない */}
+        {keys && <SettingRow className="nf-row" label={t('voice.settings.polishDictation')}
+          description={selectedKey ? t('voice.settings.polishDictationHint') : t('voice.settings.polishDictationNoKey')}>
+          <Switch aria-label={t('voice.settings.polishDictation')} checked={!!selectedKey && settings.polishDictation !== false} disabled={!selectedKey}
+            onClick={() => void save({ polishDictation: settings.polishDictation === false })} />
+        </SettingRow>}
         <SettingRow className="nf-row" label={t('voice.settings.callPages')} description={t('voice.settings.callPagesHint')}>
           <Switch aria-label={t('voice.settings.callPages')} checked={settings.callPages !== false}
             onClick={() => void save({ callPages: settings.callPages === false })} />

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces as channelPlaces } from '../lib/places.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { BotStoreError } from '../../core/bots/store.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, narrowNotifications } from '../../core/ops/workspace-scope.mjs';
@@ -20,6 +21,7 @@ import { routineWorkspaceId } from '../../core/routines/workspace.mjs';
 import { matchingRoutines } from '../../core/routines/events.mjs';
 import { createNotifications } from '../../core/notifications.mjs';
 import { createBotSessions } from '../../core/bots/sessions.mjs';
+import { memoryPlaces } from '../lib/memory-places.mjs';
 
 export const name = 'workspace-belongings';
 export const title = '持ち物の関所: 個人の AI はチームの bot のチャンネル・人格・ToDo・記憶・brain を読み書きできない（逆も）。チャンネルの所は古い版を通っても残る。作成の知らせは別の所へ行を渡さない';
@@ -51,7 +53,8 @@ export default async function (t) {
     };
     let clock = 1000;
     const channelsDir = path.join(tmp, 'channels');
-    const channels = createChannelService({ dir: channelsDir, now: () => (clock += 10), listBots: async () => bots });
+    const places = channelPlaces();
+    const channels = createChannelService({ dir: channelsDir, places, ownerUid: () => 'u_owner', now: () => (clock += 10), listBots: async () => bots });
     await channels.start();
     const dm = await channels.createDm({ bot: bots[1] });
     const meDm = await channels.createDm({ bot: bots[0] });
@@ -630,7 +633,7 @@ export default async function (t) {
     const LAYER_ME = 'b_memmine01', LAYER_TEAM = 'b_memteam01';
     const memBots = [{ id: LAYER_ME, name: 'MemMine', persona: '', createdAt: 3 }, { id: LAYER_TEAM, name: 'MemTeam', persona: '', workspaceId: TEAM, createdAt: 4 }];
     bots.push(...memBots);
-    const memSvc = createMemoryService({ dataDir: path.join(tmp, 'memory'), channels });
+    const memSvc = createMemoryService({ dataDir: path.join(tmp, 'memory'), places: await memoryPlaces([LAYER_ME, LAYER_TEAM]), channels });
     await memSvc.start();
     try {
       const realMem = { ...deps, memory: memSvc };
@@ -716,18 +719,10 @@ export default async function (t) {
       for (const b of memBots) bots.splice(bots.indexOf(b), 1);
     }
 
-    // ---- チャンネルの所は古い版の書き直しを通っても残る（保存の欄は、旧版が {...c, ...patch} で書き戻しても消えない）
-    const indexFile = path.join(channelsDir, 'index.json');
-    const indexDir = await fs.readdir(channelsDir);
-    const raw = JSON.parse(await fs.readFile(indexFile, 'utf8').catch(() => 'null') ?? 'null');
-    const stored = Array.isArray(raw) ? raw : raw?.channels;
-    t.ok('保存: チームの部屋は workspaceId を欄に持ち、個人の部屋は欄なし', Array.isArray(stored)
-      && stored.find((c) => c.id === teamRoom.result.id)?.workspaceId === TEAM && !('workspaceId' in stored.find((c) => c.id === meRoom.result.id)), indexDir.join());
-    const rewritten = stored.map((c) => ({ ...c, ...(c.id === teamRoom.result.id ? { purpose: '旧版が書き直した' } : {}) }));
-    await fs.writeFile(indexFile, JSON.stringify(Array.isArray(raw) ? rewritten : { ...raw, channels: rewritten }, null, 2));
-    const reopened = createChannelService({ dir: channelsDir, now: () => (clock += 10), listBots: async () => bots });
+    // ---- 開き直しても、チャンネルの所は残る
+    const reopened = createChannelService({ dir: channelsDir, places, ownerUid: () => 'u_owner', now: () => (clock += 10), listBots: async () => bots });
     await reopened.start();
-    t.ok('旧版が書き直した後に開き直しても、チームの部屋の所は残る（個人の部屋は個人のまま）',
+    t.ok('開き直しても、チームの部屋の所は残る（個人の部屋は個人のまま）',
       await reopened.workspaceOf(teamRoom.result.id) === TEAM && await reopened.workspaceOf(meRoom.result.id) === null);
     const stillThere = await reopened.list();
     t.ok('開き直した一覧でも、チームの部屋は所で絞れる（owned の所が付く）', stillThere.find((c) => c.id === teamRoom.result.id)?.workspaceId === TEAM
@@ -763,13 +758,6 @@ export default async function (t) {
     t.ok('チームの部屋で plain の bot を呼んだ会話は、その部屋の所（ws-team）に属する。個人の部屋・部屋の無い会話は個人（欄なし）',
       made[0].workspaceId === TEAM && !('workspaceId' in made[1]) && !('workspaceId' in made[2]), JSON.stringify(made.slice(0, 3)));
     t.ok('チームの bot の会話は bot の所・個人の bot の会話は、チームの部屋に居ても個人（bot が先）', made[3].workspaceId === TEAM && !('workspaceId' in made[4]), JSON.stringify(made.slice(3)));
-    // ---- 控え（bots.workspaces.json）が読めない bot（workspaceUnavailable）: 新しい会話を作らない。plain は部屋の持ち主を写すので今までどおり
-    const beforeRefusal = made.length;
-    const refused = await botSessions.create({ bot: { ...bots[1], backend: 'fake', workspaceUnavailable: true }, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' })
-      .then(() => null, (e) => e);
-    t.ok('控えが読めない bot はスレッドの会話を作らずに断る（個人のワークスペースに付けない）', refused?.code === 'BOT_WORKSPACE_UNAVAILABLE' && made.length === beforeRefusal, String(refused?.code ?? null));
-    await botSessions.create({ bot: { ...plain, workspaceUnavailable: true }, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' });
-    t.ok('plain の bot は印があっても、起きた部屋の所で会話を作る', made.at(-1).workspaceId === TEAM);
     inbox.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

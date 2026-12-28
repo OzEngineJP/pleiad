@@ -9,9 +9,11 @@ import { parseToml as toml } from './toml.mjs';
 import { parse as yaml } from 'yaml';
 import { KINDS, SOURCES, containsPath, globRegExp, pathKey, scanPlan } from './context-settings.mjs';
 import { t } from './i18n.mjs';
+import { dataDirFromEnv } from './paths.cjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
 import { findLegacyPleiadRefs } from './legacy-names.mjs';
 import { agentOf } from './backends/agents.mjs';
+import { isProtectedPath, openUnprotected, ownPlace, PROTECTED_PATH } from './protected-path.mjs';
 // 探索元の名前がそのエージェントのものか（id の直書きを増やさずに、記述の module で見分ける）
 const isCopilotSource = (source) => agentOf(source)?.module === './copilot.mjs';
 
@@ -153,7 +155,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   // progress: 渡すと Skills を並べて読み、順番どおりに足せた分から progress({ entries, read, total, home }) で知らせる（入力欄の「/」の候補を読めた分から出す。
   //   total は読むものの数（SKILL.md の無いフォルダーは数えない）。entries は足せた分の並び（途中の生の配列なので書き換えない）。読み終わった後の返り値は従来と同じ）
   // signal: 止められる（progress があるとき、次の SKILL.md を読む前に止まり、読み途中の 1 件も待たずに、SCAN_ABORTED で落ちる）
-  only = null, progress = null, signal = null } = {}) {
+  only = null, progress = null, signal = null,
+  // dataDir: 作業フォルダーからのリンクをたどって中身を読まない場所（既定はこのホストのデータ置き場）
+  dataDir = dataDirFromEnv() } = {}) {
   const { cwd } = settings;
   const userInstructions = userInstructionPaths({ home, claudeHome, codexHome, geminiHome });
   // 種類ごと・範囲（user = home / directory = Git ルート〜作業場所）ごとの探し方。形式 1 の { user, directory } も受け付ける
@@ -181,39 +185,45 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     return true;
   }
   // 並べて読むとき、同じファイル（.agents/skills を common と codex の両方が探す、など）を二重に読まないため、読んでいる途中のものは同じ約束を返す
+  // own: 利用者自身の設定の決まった置き場（全体の範囲。足した場所・@参照は含めない）。その置き場がデータ置き場の中にあるホストでも読む。
+  // ほかは、開いたものの実体がデータ置き場か /proc の中なら読まない（core/protected-path.mjs）。どちらで読んだかで控えも分ける
   const inflight = new Map();
-  async function read(file, soft = false) {
+  async function read(file, { soft = false, own = false } = {}) {
     if (!budget()) return null;
-    const key = pathKey(file);
+    const key = `${own ? 'own' : 'any'}\0${pathKey(file)}`;
     if (cache.has(key)) return cache.get(key);
     if (inflight.has(key)) return inflight.get(key);
-    const reading = readFile(file, soft, key);
+    const reading = readFile(file, soft, own, key);
     inflight.set(key, reading);
     try { return await reading; } finally { inflight.delete(key); }
   }
-  async function readFile(file, soft, key) {
+  async function readFile(file, soft, own, key) {
     const report = soft ? mcpIssue : issue;
     try {
-      const stat = await fs.stat(file);
-      if (!stat.isFile()) return null;
-      const claudeJson = key === claudeJsonKey;
+      if (!(await fs.stat(file)).isFile()) return null;
+      const claudeJson = pathKey(file) === claudeJsonKey;
       const max = claudeJson ? MAX_CLAUDE_JSON : MAX_FILE;
-      if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, 'tooLarge'); return null; }
+      const { handle, real, stat } = await openUnprotected(file, { dataDir, own });
       let body;
-      if (claudeJson) body = await fs.readFile(file);   // 調べた後に育っても、下の長さの確かめで止める
-      else {
-        const handle = await fs.open(file, 'r');
-        try { const b = Buffer.alloc(MAX_FILE + 1); const r = await handle.read(b, 0, b.length, 0); body = b.subarray(0, r.bytesRead); }
-        finally { await handle.close(); }
-      }
+      try {
+        if (!stat.isFile()) return null;
+        if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, 'tooLarge'); return null; }
+        if (claudeJson) body = await handle.readFile();   // 調べた後に育っても、下の長さの確かめで止める
+        else { const b = Buffer.alloc(MAX_FILE + 1); const r = await handle.read(b, 0, b.length, 0); body = b.subarray(0, r.bytesRead); }
+      } finally { await handle.close(); }
       if (body.length > max) { report(file, 'tooLarge'); return null; }
       if (!claudeJson) bytes += body.length;
-      const result = { text: body.toString('utf8').replace(/^\uFEFF/, ''), real: await fs.realpath(file), bytes: body.length };
+      const result = { text: body.toString('utf8').replace(/^\uFEFF/, ''), real, bytes: body.length };
       cache.set(key, result); return result;
-    } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, 'fileUnreadable', e.code); return null; }
+    } catch (e) {
+      if (e.code === PROTECTED_PATH) report(file, 'protectedPath');
+      else if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, 'fileUnreadable', e.code);
+      return null;
+    }
   }
-  async function list(dir) {
+  async function list(dir, ctx) {
     if (!budget()) return [];
+    if (await isProtectedPath(dir, { dataDir, own: ownPlace(ctx) })) { issue(dir, 'protectedPath'); return []; }
     try { return (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)); }
     catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) issue(dir, 'dirUnreadable', e.code); return []; }
   }
@@ -249,7 +259,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   }
   // more は行に足す項目（rules の rule / paths / pathsBase）。@参照先にも paths を引き継ぎ、同じ条件でだけ渡す
   async function instruction(file, ctx, status = 'candidate', depth = 0, stack = new Set(), more = {}) {
-    const data = await read(file);
+    const data = await read(file, { own: ownPlace(ctx) && depth === 0 });
     if (!data || !data.text.trim()) return;
     const key = pathKey(data.real);
     if (stack.has(key)) { issue(file, 'circularReference'); return; }
@@ -280,11 +290,11 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
    */
   async function rules(dir, ctx, pathsBase, depth = 0) {
     if (!depth) searched.push({ path: dir, kind: 'instruction', ...ctx });
-    for (const entry of await list(dir)) {
+    for (const entry of await list(dir, ctx)) {
       const file = path.join(dir, entry.name), md = /\.md$/i.test(entry.name);
       if (entry.isDirectory() || (entry.isSymbolicLink() && !md)) { if (depth < 10) await rules(file, ctx, pathsBase, depth + 1); continue; }
       if (!md) continue;
-      const data = await read(file);
+      const data = await read(file, { own: ownPlace(ctx) });
       if (!data) continue;
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
@@ -298,11 +308,11 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   // Copilot の path ごとの指示（.github/instructions の下の *.instructions.md・$COPILOT_HOME/instructions）。frontmatter の applyTo があれば条件付き
   async function copilotInstructions(dir, ctx, pathsBase, depth = 0) {
     if (!depth) searched.push({ path: dir, kind: 'instruction', ...ctx });
-    for (const entry of await list(dir)) {
+    for (const entry of await list(dir, ctx)) {
       const file = path.join(dir, entry.name), md = /\.instructions\.md$/i.test(entry.name);
       if (entry.isDirectory() || (entry.isSymbolicLink() && !md)) { if (depth < 10) await copilotInstructions(file, ctx, pathsBase, depth + 1); continue; }
       if (!md) continue;
-      const data = await read(file);
+      const data = await read(file, { own: ownPlace(ctx) });
       if (!data) continue;
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
@@ -328,11 +338,11 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   const skillJobs = [];
   async function skills(dir, ctx) {
     searched.push({ path: dir, kind: 'skill', ...ctx });
-    for (const entry of await list(dir)) {
+    for (const entry of await list(dir, ctx)) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const file = path.join(dir, entry.name, 'SKILL.md');
       if (progress) { skillJobs.push({ file, ctx, dirName: entry.name, done: false, data: null }); continue; }
-      const data = await read(file);
+      const data = await read(file, { own: ownPlace(ctx) });
       if (data) addSkill(data, file, ctx, entry.name);
     }
   }
@@ -350,7 +360,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       while (next < skillJobs.length) {
         if (signal?.aborted) return;
         const job = skillJobs[next++];
-        job.data = stopped ? await Promise.race([read(job.file).catch(() => null), stopped]) : await read(job.file);
+        job.data = stopped ? await Promise.race([read(job.file, { own: ownPlace(job.ctx) }).catch(() => null), stopped]) : await read(job.file, { own: ownPlace(job.ctx) });
         if (signal?.aborted) return;
         job.done = true;
         if (job.data) done++; else total--;
@@ -370,11 +380,11 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
    */
   async function otherRules(dir, ctx, depth = 0) {
     if (!depth) searched.push({ path: dir, kind: 'instruction', ...ctx });
-    for (const entry of await list(dir)) {
+    for (const entry of await list(dir, ctx)) {
       const file = path.join(dir, entry.name), md = /\.(md|mdc)$/i.test(entry.name);
       if (entry.isDirectory() || (entry.isSymbolicLink() && !md)) { if (depth < 10) await otherRules(file, ctx, depth + 1); continue; }
       if (!md) continue;
-      const data = await read(file);
+      const data = await read(file, { own: ownPlace(ctx) });
       if (!data) continue;
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
@@ -387,7 +397,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   }
   async function mcp(file, ctx, select) {
     searched.push({ path: file, kind: 'mcp', ...ctx });
-    const data = await read(file, true);
+    const data = await read(file, { soft: true, own: ownPlace(ctx) });
     if (!data) return;
     // 空のファイル（0 バイト・空白だけ）は MCP が 1 つも無いものとして扱う（壊れているのではない）
     if (!data.text.trim()) return;
@@ -440,7 +450,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const userMain = user && !custom ? userInstructions : null;
       searched.push({ path: dir, kind: 'instruction', ...ctx });
       if (source === 'codex') {
-        const override = await read(path.join(dir, 'AGENTS.override.md'));
+        const override = await read(path.join(dir, 'AGENTS.override.md'), { own: ownPlace(ctx) });
         await instruction(path.join(dir, 'AGENTS.override.md'), ctx);
         await instruction(userMain?.codex ?? path.join(dir, 'AGENTS.md'), ctx, override?.text.trim() ? 'shadowed' : 'candidate');
       } else if (source === 'claude') {

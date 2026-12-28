@@ -54,6 +54,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { generateKeyPair, dh, hkdfLabel, hostIdFor } from '../../core/remote/noise.mjs';
+import { listenLocal } from './listen-local.mjs';
 
 const PROJECT_ID = 'test-project';
 const API_KEY = 'test-api-key';
@@ -69,7 +70,7 @@ const B64U32_RX = /^[A-Za-z0-9_-]{43}$/;
 const TICKET_TYP = 'pleiad-ticket+jwt';
 const REAUTH_SECONDS = 300;
 
-export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', taskLink } = {}) {
+export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', taskLink, tenants = null } = {}) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = 'test-key-1';
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
@@ -85,6 +86,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     minClient: { desktop: '0.0.0', android: '0.0.0', ios: '0.0.0' },
     nextLogin: null,          // { uid, email } | { error: 'access_denied' }
     accounts: {},             // uid -> account の欄
+    tenants,                  // GET /v1/tenants の行（{ id, kind, name, role, own }）。null なら、その口が無い
     refreshError: null,       // 'TOKEN_EXPIRED' など
     rotateRefresh: false,     // 真なら refresh_token を替える
     passwordUsers: {},        // email -> { password, uid }。POST /v1/accounts:signInWithPassword（Firebase の signInWithPassword の代わり。審査用ホストの自動ログイン）
@@ -411,6 +413,9 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       : null;
     if (cloudTicketMatch) {
       return cloudTicketRoute(req, res, cloudTicketMatch);
+    }
+    if (url.pathname === '/v1/tenants' && req.method === 'GET' && state.tenants) {
+      return uidOf(req) ? json(res, 200, { tenants: state.tenants }) : json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
     }
     // ホストの登録（GET /v1/hosts・POST /v1/hosts/challenge・PUT/PATCH/DELETE /v1/hosts/{hostId}。Plus の利用者だけ）
     if (url.pathname === '/v1/hosts' || url.pathname.startsWith('/v1/hosts/')) {
@@ -1209,10 +1214,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     return json(res, 200, out);
   }
 
-  const origin = await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(`http://127.0.0.1:${server.address().port}`); });
-  });
+  const origin = `http://127.0.0.1:${await listenLocal(server)}`;
 
   return {
     url: origin,
@@ -1243,7 +1245,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 // Model tickets and the OpenAI-compatible stream use different credentials.
 // v2: 切り替え後の Plus のふり。`/v1/workspace-model-tickets` を足し、組織（v2.tenants）の券を出す。券は 60 秒の間なら何度でも使える
 //   （本物は券が状態を持たない）。plus.state.modelTickets を真にして PC の証明も出す。v2.issued に受けた本文を残す
-export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null }) {
+export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null, vision = false, maxBodyBytes = null }) {
   const tickets = new Map();   // ticket → { tenantId, purpose }
   const completions = [];
   // 使った人の証の確かめ（本物の Plus の requireActorProof と同じ）。通れば null、断るなら理由
@@ -1297,7 +1299,7 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
   }
   plus.route('GET', '/v1/models', (req, res) => req.headers.authorization
     ? err(res, 400, 'bad_request', 'unexpected authentication')
-    : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'] }] }));
+    : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'], ...(vision ? { vision: true } : {}) }] }));
   plus.route('GET', '/v1/tenants', (req, res) => req.headers.authorization === 'Bearer ' + desktopToken
     ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal', own: true }, ...(v2?.tenants ?? [])] })
     : err(res, 401, 'unauthenticated', 'desktop identity'));
@@ -1351,13 +1353,15 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
     const ticket = req.headers.authorization?.replace(/^Bearer /, '');
     const held = tickets.get(ticket);
     if (held?.once) tickets.delete(ticket);
-    const body = JSON.parse(await readBody(req));
+    const bodyText = await readBody(req);
+    if (maxBodyBytes !== null && Buffer.byteLength(bodyText) > maxBodyBytes) return err(res, 413, 'too_large', 'request body too large');
+    const body = JSON.parse(bodyText);
     if (!held || req.headers['x-pleiad-tenant'] !== held.tenantId ||
         req.headers['x-pleiad-model-purpose'] !== held.purpose || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
         body.model !== model || body.stream !== true || (body.tools !== undefined && !Array.isArray(body.tools))) {
       return err(res, 403, 'ticket_scope', 'model ticket scope');
     }
-    completions.push({ ticket, id: req.headers['x-request-id'], body, tenantId: held.tenantId, purpose: held.purpose });
+    completions.push({ ticket, id: req.headers['x-request-id'], body, bytes: Buffer.byteLength(bodyText), tenantId: held.tenantId, purpose: held.purpose });
     const abort = new AbortController();
     res.once('close', () => abort.abort());
     try {

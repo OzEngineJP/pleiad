@@ -431,6 +431,17 @@ scenario('Plus のホスト一覧と組織の行で所有者名の優先順・�
   assert.equal(workspace(transport.hosts).localShared, true);
 });
 
+scenario('find approved personal PCs before chat without starting the cloud', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, personal.id, pc);
+  const { transport, requests, mounts } = fixture(t, { hostMemory, hosts: [pc] });
+  const discover = () => transport.personalHosts({ account: basicAccount, tenant: personal });
+  assert.equal((await discover()).hosts[0].approved, true);
+  assert.equal(requests.length, 1);
+  assert.equal(mounts.length, 0);
+  assert.equal(transport.status.state, 'idle');
+});
+
 scenario('the base is the cloud host even when PCs are listed first or already approved', async t => {
   const hostMemory = createHostMemory({ storage: null });
   hostMemory.used(basicAccount.accountId, team.id, pc);
@@ -849,6 +860,7 @@ scenario('the host list can be read again and listened to; windows share it with
   await transport.refreshHosts();
   assert.deepEqual(seen, [[cloud.id, otherPc.id]]);
   assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id, otherPc.id]);
+  assert.deepEqual(transport.status.hosts, transport.hosts, 'the status carries the list read again, without a change of state');
   hosts = [cloud, otherPc, pc];
   const win = openPcWindow(transport, pc.id);
   await until(() => seen.at(-1)?.length === 3);

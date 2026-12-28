@@ -4,7 +4,7 @@ import { desktopBridge } from '../../shell-bridge.mjs';
 import { randomId } from '../../dom.mjs';
 import { createOpenGate } from '../../child-route.mjs';
 import { html as formatted, escText } from '../../client-format.mjs';
-import { retainPlan } from '../../history-sync.mjs';
+import { keepDepth, retainPlan } from '../../history-sync.mjs';
 import { isInterrupted, interruptReadPoint } from '../../interrupt.mjs';
 import { forkPending } from '../../branch-view.mjs';
 import { show, closeDialog } from '../../motion.mjs';
@@ -305,6 +305,7 @@ export function createMainConversationSelection(ports) {
         delete draft.creationRequest;
         onCreated?.(result.session);
         ports.noteSessionHost?.(result.sessionId, creationHost);
+        if (result.session && !isOwnHost(creationHost)) ports.openRemote?.adopt?.(result.session, creationHost);
         side.keep(status);
         // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
         if (result.session && isOwnHost(creationHost)) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
@@ -312,6 +313,8 @@ export function createMainConversationSelection(ports) {
         const targetHost = hostOrOwn(creationRequest.hostId);
         const inherited = keepsSourceSession(creationRequest.sourceSessionId, targetHost, ports);
         const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited, hostId: targetHost });
+        // 予約は送り終えたので、表示は会話の行と予約（turnSettings）を正本にする。書き込みの完了待ちの間も、送る前の下書きの選択を見せ続けない
+        draft.created = null;
         let opening;
         if (state.current === null && state.draft === draft) {
           // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
@@ -613,6 +616,11 @@ export function createMainConversationSelection(ports) {
           { window: true, bulk: true, open: true, onRequest: key => { historyRequestId = key; }, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;
+      if (quiet && keepUpTo === undefined && !latest && !jump && !empty) {
+        data = await keepDepth(data,
+          () => state.current === id && state.displayLoad === load && state.messages.length ? state.base : Infinity,
+          (older) => sessionStore.loadOlderHistory(id, older));
+      }
       if (jump?.offset != null && data.target >= 0) jump.uuid = data.messages[data.target - data.base]?.uuid;
       probe?.load(data);
     } catch (e) {
@@ -705,7 +713,8 @@ export function createMainConversationSelection(ports) {
       beforeFirstPaint: () => {
         if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (ports.openingDraft !== draftAtOpen || ports.draftRevision !== draftAtOpen.revision)) return;
         const local = ports.drafts.get(id);
-        if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
+        // 下書きの欄が無い返事（止まったクラウドの読み取り）は「下書きは空」ではない。端末の写しのまま出す
+        if (data?.draft !== undefined && !local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
           const draft = data?.draft ?? { text: "", attached: [] };
           const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
           ports.drafts.replace(id, { ...draft, attached });

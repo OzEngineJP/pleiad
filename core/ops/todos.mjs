@@ -124,7 +124,7 @@ async function write(ctx, given, mode, fn, bot) {
   const scope = await targetScope(ctx, given, bot);
   await requireScope(ctx, scope);
   const by = await byOf(ctx);
-  try { return writeResult(ctx, mode, { ...scopeOut(scope), ...fn(scope, by) }); }
+  try { return writeResult(ctx, mode, { ...scopeOut(scope), ...await fn(scope, by) }); }
   catch (e) { throw opError(ctx, e); }
 }
 /** list の絞り込み（何も渡さなければ undefined = 今までどおり全件） */

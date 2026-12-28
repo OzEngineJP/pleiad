@@ -7,14 +7,15 @@
 //                               受けたモデル・キー・問い・画像の種類と大きさを records.decisions に残す
 // 台本: transcripts は (request, index, wav) => text | { status, retryAfter } を返す関数か、順に返す文字の配列（尽きたら最後を繰り返す）。
 import http from 'node:http';
+import { listenLocal } from './listen-local.mjs';
 
 const wavInfo = (bytes) => {
   const rate = bytes.length >= 28 ? bytes.readUInt32LE(24) : 16000;
   return { bytes: bytes.length, durationMs: Math.round(((bytes.length - 44) / 2 / rate) * 1000) };
 };
 
-export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechStatus = 200, decisions = () => 0.9 } = {}) {
-  const records = { stt: [], tts: [], key: 0, decisions: [] };
+export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechStatus = 200, decisions = () => 0.9, chat = () => '' } = {}) {
+  const records = { stt: [], tts: [], key: 0, decisions: [], chat: [] };
   const script = typeof transcripts === 'function' ? transcripts : (_req, i) => transcripts[Math.min(i, transcripts.length - 1)];
   let sttCount = 0;
   const server = http.createServer((req, res) => {
@@ -25,6 +26,12 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       const auth = req.headers.authorization ?? '';
       let body = null;
       try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null; } catch { /* 空 */ }
+      if (url.pathname === '/v1/chat/completions' && !body.stream) {
+        // まとめて受け取る呼び出し（音声入力の文字を整える）。chat(body) が返す文を返し、受けた本文を records.chat に残す
+        records.chat.push({ auth, body });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ choices: [{ message: { content: await chat(body) }, finish_reason: 'stop' }] }));
+      }
       if (url.pathname === '/v1/chat/completions') {
         const content = body.messages[0].content.startsWith('Write a brief call recap') ? '通話のまとめです。' : '了解です。';
         res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -75,8 +82,7 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       res.writeHead(404).end();
     });
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
+  const port = await listenLocal(server);
   return { url: `http://127.0.0.1:${port}`, port, records, close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }) };
 }
 

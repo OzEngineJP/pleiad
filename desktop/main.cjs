@@ -352,6 +352,11 @@ async function installUpdate(action = 'install', requestId) {
       };
       const ready = () => {
         cleanup();
+        // Windows の入れ替えの後に起動し直らなかったら、残る保持役が起こし直す（core/holder/relaunch.mjs）
+        if (linkedServer && process.platform === 'win32') {
+          try { require('../core/holder/relaunch-mark.cjs').armRelaunch({ dataDir: serverBoot().resolveDataDir(), exe: process.execPath, version: updates.state.target, installer: updater.installerPath }); }
+          catch (error) { log(`relaunch mark could not be saved: ${error.message}`); }
+        }
         try { fs.writeFileSync(path.join(app.getPath('userData'), 'update-restart-notice'), requestId || '1'); } catch (error) { log(`update restart notice could not be saved: ${error.message}`); }
         quitting = true; if (!linkedServer) worker.postMessage({ type: 'shutdown' }); resolve();
       };
@@ -1154,6 +1159,11 @@ else if (isLegacySecretsMode(process.argv)) {
 }
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  // 起きたので、更新の後の起こし直しの印を消す（この後に人が終えても起こし直さない）
+  if (process.platform === 'win32') {
+    try { require('../core/holder/relaunch-mark.cjs').clearRelaunch(serverBoot().resolveDataDir()); }
+    catch (error) { desktopLog?.info(`relaunch mark could not be cleared: ${error.message}`); }
+  }
   desktopLog ??= createDesktopLog(path.join(app.getPath('userData'), 'logs', 'desktop.log'));
   crashReporting = startCrashReporting({ app, crashReporter, logger: desktopLog });
   attachChildProcessCrashLogging({ app, logger: desktopLog, startedAt: processStartedAt });

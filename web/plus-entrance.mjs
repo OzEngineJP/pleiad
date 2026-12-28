@@ -86,7 +86,8 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
   }
 
   function failure(error) {
-    if (error.status === 403 && ['not_plus', 'account_disabled'].includes(error.reason)) return screen('inviteOnly');
+    if (error.status === 403 && error.reason === 'account_disabled') return screen('stopped', { switchAccount: true });
+    if (error.status === 403 && error.reason === 'not_plus') return screen('inviteOnly');
     // URL のワークスペースがこのアカウントに無い。ログインし直しても同じなので、ログインのボタンは出さない（別のワークスペースへは勝手に移らない）
     if (error.status === 403 && error.reason === 'workspace_not_found') {
       present({ kind: 'workspaceMissing', open: openOwnWorkspace });
@@ -156,6 +157,7 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
     if (context.joinTenant && !(session.account.tenants ?? []).some(item => item.id === context.joinTenant)) {
       return screen('join', { tenantId: context.joinTenant });
     }
+    if (session.account.status === 'disabled') return screen('stopped', { switchAccount: true });
     const access = session.account.personalAccess;
     if (access?.mode === 'blocked' && !session.tenant) {
       present({

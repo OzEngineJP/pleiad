@@ -22,6 +22,8 @@ const RETRY_429_CODES = new Set(['upstream_rate_limited', null]);
 const NO_RETRY_CODES = new Set(['credit_exhausted', 'insufficient_balance', 'monthly_limit', 'rate_limited',
   'not_plus', 'account_disabled', 'forbidden', 'model_unavailable']);
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const CONTEXT_OVERFLOW = 'context_length_exceeded';
+const OVERFLOW_MESSAGE = /prompt is too long|context_length_exceeded|request_too_large|maximum context length|input is too long|input token count[^\n]{0,60}exceeds|context[ _](?:window|length|limit)[^\n]{0,60}exceed|exceed[^\n]{0,60}context[ _](?:window|length|limit)/i;
 
 /** Retry-After（秒の数か HTTP の日付）をミリ秒に。読めなければ null */
 function retryAfterMs(value) {
@@ -31,6 +33,27 @@ function retryAfterMs(value) {
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
+async function errorText(response) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let bytes = 0, done = false;
+  try {
+    while (bytes < MAX_ERROR_BODY) {
+      const next = await reader.read();
+      if (next.done) { done = true; break; }
+      const remaining = MAX_ERROR_BODY - bytes;
+      const piece = next.value?.byteLength > remaining ? next.value.subarray(0, remaining) : next.value;
+      chunks.push(piece);
+      bytes += piece?.byteLength ?? 0;
+    }
+  } finally {
+    if (!done) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.filter(Boolean).map(chunk => Buffer.from(chunk))).subarray(0, MAX_ERROR_BODY).toString('utf8');
+}
+
 /**
  * 失敗の応答から、判断と記録に使ってよい欄だけを取る（本文そのものは返さない）。
  * @returns {Promise<{ status: number, code: string|null, retryAfterMs: number|null, upstreamStatus: number|null }>}
@@ -38,13 +61,21 @@ function retryAfterMs(value) {
 export async function managedFailure(response) {
   let code = null, upstreamStatus = null;
   try {
-    const text = (await response.text()).slice(0, MAX_ERROR_BODY);
-    const body = JSON.parse(text);
+    const body = JSON.parse(await errorText(response));
     const error = body?.error && typeof body.error === 'object' ? body.error : body;
     if (typeof error?.code === 'string' && CODE.test(error.code)) code = error.code;
     if (Number.isInteger(error?.upstreamStatus)) upstreamStatus = error.upstreamStatus;
   } catch {}
+  if (response.status === 413) code = CONTEXT_OVERFLOW;
   return { status: response.status, code, retryAfterMs: retryAfterMs(response.headers.get('retry-after')), upstreamStatus };
+}
+
+export async function unmanagedOverflowFailure(response) {
+  if (![400, 413].includes(response.status)) return null;
+  let text = '';
+  try { text = await errorText(response); } catch {}
+  if (response.status !== 413 && !OVERFLOW_MESSAGE.test(text)) return null;
+  return { status: response.status, code: CONTEXT_OVERFLOW, retryAfterMs: null, upstreamStatus: null };
 }
 
 /** やり直すなら待つミリ秒、やり直さないなら null。attempt は 0 から（0 = 最初の失敗の後） */

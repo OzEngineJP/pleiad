@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { assertNotGuarded } from './test-guard.mjs';
 import { WORKSPACE_SCHEMA } from './workspace-data/schema.mjs';
+import { transaction } from './sqlite-transaction.mjs';
+export { transaction };
 
 export const DB_FILE = 'pleiad.db';
 // PRAGMA user_version。データ置き場の形式番号（data-schema.json）と同じ値
@@ -81,7 +83,8 @@ CREATE TABLE IF NOT EXISTS conversations (
 `;
 
 // 後から足した表（bot・Channels・記憶）。REQUIRED_TABLES には入れない（無くても失った記録は無い）。
-// 新しい DB は SCHEMA_SQL と一緒に作り、既にある形式 2 の DB には、使う側が最初に開くとき足す（ensureLateTables）
+// 新しい DB は SCHEMA_SQL と一緒に作り、既にある形式 2 の DB には、使う側が最初に開くとき足す（ensureLateTables）。
+// 前の版が作った DB には、使わなくなった表 mcp_processes（多くて 256 行）が残る。消すためだけの移行は作らない
 export const LATE_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS channel_threads (
   thread_key TEXT PRIMARY KEY,
@@ -153,19 +156,6 @@ CREATE TABLE IF NOT EXISTS mcp_tool_cache (
   snapshot TEXT NOT NULL,
   updated_at REAL NOT NULL
 ) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS mcp_processes (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  pid INTEGER NOT NULL,
-  parent_pid INTEGER NOT NULL,
-  parent_started REAL,
-  started_at REAL NOT NULL,
-  closed_at REAL,
-  killed_at REAL,
-  reason TEXT,
-  command TEXT,
-  cwd TEXT,
-  key TEXT
-);
 CREATE TABLE IF NOT EXISTS waiting_cards (
   id TEXT PRIMARY KEY,
   session_id TEXT,
@@ -245,14 +235,15 @@ export const REQUIRED_TABLES = ['sessions', 'session_fields', 'context_entries',
 /**
  * 開く。既にある DB を開くだけで、無ければ投げる（形式 2 の置き場で DB が消えているときに、空の DB を作って起動しない）。
  * 新しい DB を作るときだけ create: true（表と user_version を書く）。readOnly は別のプロセス（テスト・調査）から中身を読むとき。
+ * location は、パスの代わりに SQLite へ渡す file: の URI（止まったホストの読み手）
  * 書き込みの接続は WAL・synchronous=NORMAL（アプリが落ちても確定した書き込みは残り、DB は壊れない。OS ごと落ちたときだけ直前の数件が戻りうる）。
  * busy_timeout は数百 ms: データ置き場はプロセス単位で排他する（core/data-lock.mjs）ので、待つ相手は調査・テストの短い接続だけ
  */
-export function openRaw(file, { readOnly = false, create = false } = {}) {
+export function openRaw(file, { readOnly = false, create = false, location = file } = {}) {
   assertNotGuarded(path.dirname(file), 'open a database in');
   if (!readOnly && !create && !fs.existsSync(file)) throw new Error(`database file is missing: ${file}`);
   const { DatabaseSync } = loadSqlite();
-  const db = new DatabaseSync(file, readOnly ? { readOnly: true } : {});
+  const db = new DatabaseSync(location, readOnly ? { readOnly: true } : {});
   db.exec('PRAGMA busy_timeout = 300');
   if (!readOnly) {
     db.exec('PRAGMA journal_mode = WAL');
@@ -271,35 +262,24 @@ export function openRaw(file, { readOnly = false, create = false } = {}) {
 /** 新しい DB を作る（表と形式番号を書く） */
 export const createDb = file => openRaw(file, { create: true });
 
-/** DB が形式 2 として使えるか確かめる（読み取り専用）。使えれば null、だめなら理由の文字列 */
-export function checkDb(file) {
-  if (!fs.existsSync(file)) return 'missing';
-  let db;
+/** 開いた DB が形式 2 として使えるか確かめる。使えれば null、だめなら理由の文字列 */
+export function checkOpenDb(db) {
   try {
-    db = openRaw(file, { readOnly: true });
     const version = db.prepare('PRAGMA user_version').get().user_version;
     if (version !== DB_VERSION) return `user_version is ${version}, expected ${DB_VERSION}`;
     const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
     const missing = REQUIRED_TABLES.filter(name => !names.has(name));
     return missing.length ? `missing tables: ${missing.join(', ')}` : null;
   } catch (e) { return `unreadable: ${e?.message ?? e}`; }
-  finally { try { db?.close(); } catch { /* 閉じるだけ */ } }
 }
 
-/** 1 つのトランザクション。fn が投げたら戻す。外側にトランザクションがあれば、その一部として動く（移行がまとめて書くため） */
-const inTransaction = new WeakSet();
-export function transaction(db, fn) {
-  if (inTransaction.has(db)) return fn();
-  db.exec('BEGIN IMMEDIATE');
-  inTransaction.add(db);
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* 開始前の失敗 */ }
-    throw e;
-  } finally { inTransaction.delete(db); }
+/** 同じことを、ファイルを読み取り専用で開いて確かめる */
+export function checkDb(file) {
+  if (!fs.existsSync(file)) return 'missing';
+  let db;
+  try { return checkOpenDb(db = openRaw(file, { readOnly: true })); }
+  catch (e) { return `unreadable: ${e?.message ?? e}`; }
+  finally { try { db?.close(); } catch { /* 閉じるだけ */ } }
 }
 
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -974,7 +954,7 @@ export function notificationTable(db) {
   };
 }
 
-// ---- 外部 MCP のツール一覧の写し（遅延起動で広告する。core/mcp-ledger.mjs）-------------------------------
+// ---- 外部 MCP のツール一覧の写し（遅延起動で広告する。core/mcp-tool-cache.mjs）-------------------------------
 // 欠けても失った記録は無い（起きたら一覧を取り直す）ので後から足す表。件数の上限は呼び出し側（MCP_CACHE_LIMIT）
 export function mcpToolCacheTable(db, { limit = 128 } = {}) {
   ensureLateTables(db);
@@ -993,33 +973,8 @@ export function mcpToolCacheTable(db, { limit = 128 } = {}) {
   };
 }
 
-// ---- 起こした外部 MCP のプロセスの台帳（孤児の掃除。core/mcp-ledger.mjs）---------------------------------
-// 1 起動 1 行。閉じたものは closed_at、孤児として止めたものは killed_at・reason を残す。行数の上限は呼び出し側（MCP_PROCESS_LIMIT）
-export function mcpProcessTable(db, { limit = 256 } = {}) {
-  ensureLateTables(db);
-  const prune = () => prepared(db, 'DELETE FROM mcp_processes WHERE seq NOT IN (SELECT seq FROM mcp_processes ORDER BY seq DESC LIMIT ?)').run(limit);
-  const row = (r) => ({ seq: r.seq, pid: r.pid, parentPid: r.parent_pid, parentStarted: r.parent_started, startedAt: r.started_at, closedAt: r.closed_at, killedAt: r.killed_at, reason: r.reason, command: r.command, cwd: r.cwd, key: r.key });
-  return {
-    /** 起動を記録する。seq を返す */
-    add({ pid, parentPid, parentStarted = null, command = null, cwd = null, key = null, at = Date.now() }) {
-      const info = prepared(db, 'INSERT INTO mcp_processes (pid, parent_pid, parent_started, started_at, command, cwd, key) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(pid, parentPid, parentStarted, at, command, cwd, key);
-      prune();
-      return Number(info.lastInsertRowid);
-    },
-    /** 閉じたことを記録する（閉じる側は正常な終わり方。孤児の掃除から外れる） */
-    close(seq, at = Date.now()) { prepared(db, 'UPDATE mcp_processes SET closed_at = ? WHERE seq = ? AND closed_at IS NULL').run(at, seq); },
-    /** 孤児として止めたことを記録する */
-    killed(seq, reason, at = Date.now()) { prepared(db, 'UPDATE mcp_processes SET killed_at = ?, reason = ? WHERE seq = ?').run(at, reason ?? null, seq); },
-    /** 閉じた・止した記録の無い行（掃除の対象） */
-    unclosed() { return prepared(db, 'SELECT * FROM mcp_processes WHERE closed_at IS NULL AND killed_at IS NULL').all().map(row); },
-    /** 全行（作った順。テスト・調査用） */
-    rows() { return prepared(db, 'SELECT * FROM mcp_processes ORDER BY seq').all().map(row); },
-  };
-}
-
 // ---- 人ごとの既読（ホストのオーナー以外。第 2 段 A3。core/channels/reads-by.mjs）------------------
-// オーナーの既読は今までどおり channels/index.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
+// オーナーの既読は channels/host.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
 // 欠けても失った記録は無い（無ければ招かれた時から読む）ので後から足す表。形式番号は上げない。既読は進める向きにだけ動く
 export function personReadTable(db, { ensure = true } = {}) {
   if (ensure) ensureLateTables(db);

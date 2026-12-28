@@ -8,7 +8,7 @@ import { createNoticeCarry } from '../../web/rows/notice-carry.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'other-rows';
-export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・送ったことの無い PC・組織はホストから・個人のクラウドは保存先から・オフライン・控えとログアウト・題の先見せ';
+export const title = 'ほかのホストの行: 読み元は 1 台に 1 つ・個人は保存先と未送信の Plus クラウド・組織はホストから・オフライン・控えとログアウト・題の先見せ';
 
 const [OWN, A, B, C] = ['a', 'b', 'c', 'd'].map(c => c.repeat(26));
 const tick = () => wait(15);
@@ -65,7 +65,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
 function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
-    stores: async () => env.stores.map(([key, s]) => ({ key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
+    stores: async () => env.unknown ? null : env.failing ? Promise.reject(new Error('ipc')) : env.stores.map(([key, s]) => ({ key, target: key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
     workspaceId: () => env.workspace, workspaceReady: async () => {},
@@ -82,11 +82,66 @@ const sorted = titles => titles.split(',').sort().join();
 export default async function (t) {
   setOwnHostSource(() => OWN);
   {
+    // 止まっている間に開いた口は、ホストが戻っても自分ではつなぎ直さない。保存先がオンラインと言った時に張り直す
+    const store = shelf([row(A, '別1')], { [A]: false });
+    const retried = [];
+    const side = openSide({ stores: [['server:s', store]], links: { [A]: Object.assign(link([], { state: 'offline' }), { retry: () => retried.push(A) }) } });
+    await side.other.sync();
+    await tick();
+    t.ok('ホストが止まっている間は、口を張り直さない', !retried.length);
+    store.online[A] = true;
+    store.signal();
+    await tick();
+    t.ok('保存先がオンラインと言い出したら、止まっていた口を張り直す', retried.length === 1, String(retried.length));
+    store.signal();
+    await tick();
+    t.ok('オンラインのままの知らせでは繰り返さない', retried.length === 1, String(retried.length));
+    side.other.dispose();
+  }
+  {
+    const store = shelf([row(OWN, '手元'), row(A, '別1'), row(B, '別2')]);
+    let release;
+    store.gate = new Promise(resolve => { release = resolve; });
+    const side = openSide({ stores: [['server:s', store]], links: { [A]: link([]), [B]: link([]) } });
+    await side.other.sync();
+    t.ok('一覧を読み終わる前は不明', side.other.countOthers('server:s') === null);
+    release();
+    await tick();
+    t.ok('一覧にある別ホストだけを数える', side.other.countOthers('server:s') === 2 && store.lists === 1);
+    t.ok('保存先が違えば不明', side.other.countOthers('server:t') === null);
+    side.stores = [['server:t', shelf([])]];
+    await side.other.sync();
+    await tick();
+    t.ok('読み終えて空なら 0', side.other.countOthers('server:t') === 0);
+  }
+  // 自分のホストの ID が無い画面（web/host-ref.mjs の hasNoOwnHost）
+  {
+    let ownless = false, own = '';
+    setOwnHostSource(() => own, () => ownless);
+    const store = shelf([row(A, 'A1')], { [A]: true });
+    const side = openSide({ stores: [['plus', store]], links: { [A]: link([]) } });
+    await side.other.sync();
+    await tick();
+    t.ok('自分の ID がまだ分からない間は、行を読まない', store.lists === 0 && !side.titles(), side.titles());
+    ownless = true;
+    await side.other.sync();
+    await tick();
+    t.ok('自分のホストが無い画面は、ID を待たずに PC の行を出す', side.titles() === 'A1', side.titles());
+    ownless = false; own = OWN;
+    store.rows = [row(A, 'A1'), row(OWN, '起こしたホストの行')];
+    store.signal();
+    await side.other.sync();
+    await tick();
+    t.ok('後で自分のホストが決まったら、その行はここに出さず、PC の行は残る', side.titles() === 'A1', side.titles());
+    side.other.dispose();
+    setOwnHostSource(() => OWN);
+  }
+  {
     const store = shelf([row(OWN, '手元'), row(A, 'A1')], { [OWN]: true, [A]: true, [B]: true });
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '直接')]), [B]: link([row(B, 'B1')]) } });
     await side.other.sync();
     await tick();
-    t.ok('PC は保存先から読み、保存先に行の無い PC だけホストから読む。手元の行は入れない', sorted(side.titles()) === 'A1,B1' && side.links[A].lists === 0, side.titles());
+    t.ok('保存先に無い行は直接読まない。手元の行は入れない', side.titles() === 'A1' && !side.links[A].calls.length && !side.links[B].calls.length, side.titles());
     t.ok('変わらない間は同じ物を返す', side.other.view() === side.other.view());
 
     store.rows = [...store.rows, row(B, 'B1', { title: '保存先のB1' })];
@@ -115,7 +170,10 @@ export default async function (t) {
     const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, 'A1')]), [B]: link([row(B, 'B1')], { state: 'offline' }) } });
     await side.other.sync();
     await tick();
-    t.ok('保存先の無い中継では、つながっているホストから読む', side.titles() === 'A1' && side.links[B].calls.length === 0, side.titles());
+    t.ok('保存先の無い中継は、つながっていても個人の一覧に入れない', !side.titles() && !side.links[A].calls.length && !side.links[B].calls.length);
+    side.workspace = 'org';
+    await side.other.sync();
+    await tick();
     side.links[A].rows = [row(A, 'A1', { title: '変えた題', activityAt: 200 })];
     side.links[A].changed();
     await tick();
@@ -137,30 +195,55 @@ export default async function (t) {
     side.other.dispose();
   }
   {
+    const cloud = link([row(C, '直接')], { cloud: true });
+    const store = shelf([]);
+    const side = openSide({ links: { [C]: cloud, [B]: link([row(B, 'PC')]) } });
+    await side.other.sync();
+    await tick();
+    t.ok('この PC が保存先ならクラウドも別の PC も読まない', !side.titles() && !cloud.calls.length && !side.links[B].calls.length);
+    side.stores = [['plus', store]];
+    await side.other.sync();
+    await tick();
+    t.ok('Plus に未送信の起動中のクラウドだけを直接読む', side.titles() === '直接' && !side.links[B].calls.length);
+    store.rows = [row(C, '保存先')];
+    store.signal();
+    await tick();
+    t.ok('Plus に行が届いたらクラウドからの読み取りを外す', side.titles() === '保存先', side.titles());
+    side.other.dispose();
+  }
+  {
+    const cloud = link([row(C, '直接')], { cloud: true });
+    const store = shelf([...Array.from({ length: 40 }, (_, i) => row(A, String(i))), row(C, '最後')]);
+    const side = openSide({ stores: [['plus', store]], links: { [C]: cloud } });
+    await side.other.sync();
+    await tick();
+    t.ok('次のページにクラウドの行があれば直接読まない', !cloud.calls.length && side.titles() === '最後', side.titles());
+    side.other.dispose();
+  }
+  {
     const store = shelf([row(A, '個人のA')], { [A]: true, [C]: false });
     const cloud = link([row(C, 'クラウド')], { state: 'cloud-stopped', cloud: true });
     cloud.epoch = 'stopped';
     const gate = Promise.withResolvers();
     store.gate = gate.promise;
-    const relay = shelf([]);
-    const stalled = Promise.withResolvers();
-    relay.gate = stalled.promise;
-    const side = openSide({ stores: [['own', relay], ['plus', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([row(A, '組織のA')]), [C]: cloud } });
     await side.other.sync();
     await tick();
-    t.ok('クラウドも PC も、保存先の答えを待つ', side.titles() === '' && side.links[A].lists === 0 && cloud.lists === 0, side.titles());
+    t.ok('個人のクラウドも保存先を待つ', !side.titles() && !cloud.calls.length && side.other.offline(C) && side.links[A].lists === 0, side.titles());
     gate.resolve();
     await tick();
-    t.ok('保存先に行の無いクラウドは、止まったまま読む', side.other.offline(C) && cloud.lists === 1);
-    t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
-    t.ok('自分の中継が応答しない間も、Plus に行の無い旧版クラウドの題が出る', relay.lists === 1 && side.titles().includes('クラウド'), side.titles());
-    stalled.resolve();
+    t.ok('保存先の行が加わる', side.titles() === '個人のA', side.titles());
+    side.stores = [['plus', store]];
+    await side.other.sync();
     await tick();
-    t.ok('保存先の行が加わる', sorted(side.titles()) === sorted('クラウド,個人のA'), side.titles());
+    t.ok('Plus に未送信の停止中のクラウドは起こさずに読む', sorted(side.titles()) === sorted('クラウド,個人のA') &&
+      side.other.offline(C) && cloud.calls.length === 1 && cloud.calls[0][0] === 'rows.list');
+    t.ok('保存先に行の無いクラウドの既読は、保存先へ書かない', !side.other.readOffline(C, [['クラウド', 5000]]) && !store.reads.length);
     side.workspace = 'org';
     t.ok('ワークスペースを替えた瞬間から、個人の行を出さない', side.other.view().rows.length === 0);
     await side.other.sync();
     await tick();
+    t.ok('組織の一覧から個人の解除件数は分からない', side.other.countHost(A) === null);
     t.ok('組織ではどのホストからも直接、その組織の行を読む', sorted(side.titles()) === sorted('クラウド,組織のA') &&
       side.links[A].calls.every(([, workspace]) => workspace === 'org') && store.watched() === 0, side.titles());
     side.other.dispose();
@@ -231,6 +314,16 @@ export default async function (t) {
     await again.other.sync();
     t.ok('次の起動は、保存先の返事の前に控えの行を出す', again.titles().split(',').length === 2, again.titles());
     t.ok('一時チャットのスレッドだったことも控えに残る', again.other.view().rows.find(r => r.thread).home === true);
+    again.failing = true;
+    await again.other.sync();
+    t.ok('保存先を聞けなかっただけなら、出ている行も控えも残す', again.titles().split(',').length === 2 && first.disk.has('pleiad-rows'));
+    again.failing = false;
+    again.unknown = true;
+    await again.other.sync();
+    t.ok('保存先がまだ分からない間は、行を出さず、控えは残す', !again.other.view().rows.length && first.disk.has('pleiad-rows'));
+    again.unknown = false;
+    await again.other.sync();
+    t.ok('保存先が分かったら、控えの行を出す', again.titles().split(',').length === 2, again.titles());
     again.stores = [];
     await again.other.sync();
     t.ok('ログアウトなどで保存先が変わったら、行も控えも消す', !again.other.view().rows.length && !first.disk.has('pleiad-rows'));
@@ -239,6 +332,22 @@ export default async function (t) {
     storage.setItem('pleiad-rows', '{}');
     createHostMemory({ storage }).clear();
     t.ok('ブラウザー版のログアウトでも控えを消す', !first.disk.has('pleiad-rows'));
+  }
+  {
+    const store = shelf([row(A, 'A1', { title: '前' }),
+      row(A, 'post', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, title: 'ほかの人の投稿' }),
+      row(A, 'busy', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, state: 'working', title: '動作中' }),
+      row(A, 'talk', { kind: 'thread', channelId: 'ch', agent: null, folder: null, newsAt: 90, replyCount: 1, title: '返信あり' })], { [A]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
+    await side.other.sync();
+    await tick();
+    const threads = side.other.view().rows.filter(r => r.thread);
+    t.ok('ほかの人の投稿だけの行は、脇に出さない', sorted(side.titles()) === sorted('前,動作中,返信あり'), side.titles());
+    t.ok('脇の未読は、返信のあるスレッドだけに付く', threads.filter(r => r.completedAt > r.readAt).map(r => r.title).join() === '返信あり');
+    t.ok('外す件数にはチャットとスレッドを含め、投稿だけの行は除く', side.other.countHost(A) === 3);
+    side.other.forgetHost(A);
+    t.ok('外した PC の行が一覧とチャンネルから消える', !side.other.view().rows.length && !side.other.channel('ch').some(h => h.rows.length));
+    side.other.dispose();
   }
   {
     const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });
@@ -257,6 +366,40 @@ export default async function (t) {
     t.ok('行が届いたら、届いた題にする', side.titles() === '別の端末の題', side.titles());
     const error = await side.other.change(side.other.find(A, 'A1'), { title: '断られる題' }, async () => { throw new Error('no'); }).catch(e => e);
     t.ok('断られたら元の題に戻して知らせる', error.message === 'no' && side.titles() === '別の端末の題');
+    side.other.dispose();
+  }
+  {
+    // 行はホストから遅れて届く。変えた後に、変える前に出た行が来る
+    const store = shelf([row(A, 'A1', { title: '前' })], { [A]: true });
+    const side = openSide({ stores: [['s', store]], links: { [A]: link([]) } });
+    const shown = () => { const { title, status } = side.other.find(A, 'A1'); return `${title}/${status}`; };
+    const change = fields => side.other.change(side.other.find(A, 'A1'), fields, async () => {});
+    const arrive = async fields => { store.rows = [row(A, 'A1', fields)]; store.signal(); await tick(); };
+    await side.other.sync();
+    await tick();
+    await change({ title: '後' });
+    await change({ status: '1 番' });
+    t.ok('続けて別の欄を変えても、先に変えた題を残す', shown() === '後/1 番', shown());
+    await arrive({ title: '後', status: null });
+    t.ok('題だけが届いた行が来ても、変えた状態を残す', shown() === '後/1 番', shown());
+    await change({ status: '2 番' });
+    await arrive({ title: '後', status: '1 番' });
+    t.ok('1 つ前の状態の行が来ても、最後に変えた状態を残す', shown() === '後/2 番', shown());
+    await change({ status: null });
+    await arrive({ title: '後', status: '2 番' });
+    t.ok('外した状態が、古い行で戻らない', shown() === '後/null', shown());
+    const refused = await change({ status: '3 番' }).then(() => side.other.change(side.other.find(A, 'A1'), { status: '4 番' }, async () => { throw new Error('no'); })).catch(e => e);
+    t.ok('断られたら、1 つ前の変更に戻す', refused.message === 'no' && shown() === '後/3 番', shown());
+    await arrive({ title: '後', status: '別の端末の状態' });
+    t.ok('ほかの端末が変えた行は、すぐに出す', shown() === '後/別の端末の状態', shown());
+    await change({ status: '5 番' });
+    const real = Date.now;
+    Date.now = () => real() + 11_000;
+    try {
+      t.ok('新しい行が届かない間は、変えた状態を残す', shown() === '後/5 番', shown());
+      await arrive({ title: '後の後', status: '別の端末の状態' });
+      t.ok('ほかの端末が元の状態に戻した行も、しばらくすれば出す', shown() === '後の後/別の端末の状態', shown());
+    } finally { Date.now = real; }
     side.other.dispose();
   }
   setOwnHostSource(null);

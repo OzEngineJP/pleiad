@@ -180,7 +180,7 @@ export async function connectServer(item, { cwd, plyMcp, oauth, resolved, cached
 /**
  * 外部 MCP の口。stdio の MCP を保持役の子として起こし、サーバーを起こし直しても付け直す。
  */
-export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, dataDir = null, appVersion = '', log = () => {}, bodyIdleMs = BODY_IDLE_MS, directToolBudget = null } = {}) {
+export function createContextBridge({ plyMcp, oauth, warmIdleMs, snapshots = null, dataDir = null, appVersion = '', log = () => {}, bodyIdleMs = BODY_IDLE_MS, directToolBudget = null } = {}) {
   const holderDataDir = dataDir ?? dataDirFromEnv();
   const bindings = new Map();
   const opening = new Set();
@@ -188,7 +188,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
   const heldTimers = new Map();
   const connections = createContextConnections({
     connect: (item, opts) => connectServer(item, { ...opts, plyMcp, oauth, dataDir: holderDataDir, appVersion, log }),
-    idleMs: warmIdleMs, snapshots: ledger?.snapshots ?? null,
+    idleMs: warmIdleMs, snapshots,
   });
   let disposed = false;
 

@@ -37,6 +37,9 @@ class RowsTest {
         val all = stores(window(hostA, "https://relay.plus", "plus", "user-1"), "plus")
         assertEquals(listOf(false, false, true), all.map { it.plus })
         assertEquals("user-1", all.last().uid)
+        assertEquals(listOf(false, false, true), all.map { it.matches("plus:user-1") })
+        assertEquals(listOf(false, true, false), all.map { it.matches("server:wss://relay.two") })
+        assertTrue(all.none { it.matches("plus:user-2") || it.matches(null) })
         assertEquals("https://api.example/v1/rows/list", all.last().url("/v1/rows/list"))
         assertEquals(mapOf("authorization" to "Bearer id-token"), all.last().headers("id-token"))
         assertEquals("https://relay.one/v1/rows/list", all[0].url("/v1/rows/list"))
@@ -73,8 +76,11 @@ class RowsTest {
     }
 
     @Test fun onlyTheRowsPathsPass() {
-        assertTrue(listOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read").all(Rows::postPath))
-        assertTrue(listOf(null, "", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts").none(Rows::postPath))
+        assertTrue(listOf("/v1/rows/list", "/v1/rows/changes", "/v1/rows/read", "/v1/items/read", "/v1/items/write").all(Rows::postPath))
+        assertTrue(listOf(null, "", "/v1/items/put", "/v1/items/remove", "/v1/items/write?x", "/v1/items/read/../write", "/v1/rows/put", "/v1/rows/remove", "/v1/rows/events", "/v1/rows/list/../put", "/v1/hosts").none(Rows::postPath))
+        assertEquals(30_002L, Rows.timeoutMs(101))
+        assertEquals(701_089L, Rows.timeoutMs(Rows.WRITE_BYTES))
+        assertFalse(Rows.eventsPath("/v1/items/events"))
         assertTrue(Rows.eventsPath("/v1/rows/events"))
         assertFalse(Rows.eventsPath("/v1/rows/list"))
     }

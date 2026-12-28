@@ -4,8 +4,7 @@ import { useStore } from 'zustand';
 import { Button, Input } from '../components/Controls';
 import { Popover } from '../components/Popover';
 import { Icon } from './Icon';
-import { placeName } from './tree/PlaceDialogs';
-import { pageName, type Place, type SearchResult } from './model';
+import { pageName, type SearchResult } from './model';
 import type { PagesStore } from './pages-store';
 
 // 一致の前に残す文字数（それより前は「…」で省く。一致が行の右端で切れて見えなくならないように）
@@ -34,11 +33,6 @@ export function SearchPalette({ store, open, onClose, opener }: {
   const [failed, setFailed] = useState(false);
   const [index, setIndex] = useState(0);
   const pages = useStore(store, state => state.pages);
-  const states = useStore(store, state => state.placeStates);
-  const sections = Boolean(states?.pc && states.plus !== 'none');
-  const searched = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
-  const searchKey = searched.join();
-
   useEffect(() => {
     const text = query.trim();
     setFailed(false);
@@ -47,18 +41,18 @@ export function SearchPalette({ store, open, onClose, opener }: {
     const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void Promise.allSettled(searched.map(place => store.client.request<SearchResult[]>('search', { text, ...(place && { place }) },
-        { signal: controller.signal }))).then(answers => {
-        if (controller.signal.aborted) return;
-        const hits = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
-        const all = [...hits, ...localHits(text, hits)];
-        if (all.length || answers.some(answer => answer.status === 'fulfilled')) setResults(all);
-        else setFailed(true);
-        setSearching(false);
-      });
+      void store.client.request<SearchResult[]>('search', { text }, { signal: controller.signal })
+        .then(hits => {
+          if (!controller.signal.aborted) setResults([...hits, ...localHits(text, hits)]);
+        }, () => {
+          if (controller.signal.aborted) return;
+          const local = localHits(text, []);
+          setResults(local);
+          setFailed(!local.length);
+        }).finally(() => { if (!controller.signal.aborted) setSearching(false); });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, store, searchKey]);
+  }, [query, store]);
 
   /**
    * 置き場所の検索は保存した題の文字で照らし合わせるので、題が空のまま画面に既定の名前（「新規データベース」など）で出ている
@@ -70,7 +64,7 @@ export function SearchPalette({ store, open, onClose, opener }: {
     const { pages: listed, titles } = store.getState();
     const found = new Set(hits.filter(hit => hit.blockId === null && hit.source === 'title').map(hit => hit.pageId));
     return listed
-      .filter(page => !page.inline && searched.some(place => place === undefined || page.place === place))
+      .filter(page => !page.inline)
       .filter(page => !found.has(page.id))
       .map(page => ({ page, title: titles[page.id] ?? page.title }))
       .filter(({ page, title }) => pageName({ kind: page.kind, title }).toLocaleLowerCase().includes(term))
@@ -82,7 +76,6 @@ export function SearchPalette({ store, open, onClose, opener }: {
   }
 
   function pathOf(pageId: string) {
-    // 「この PC / 公開準備」: 置かれている場所（保存先が 1 つの画面では無し）と、上の親ページ
     const page = pages.find(item => item.id === pageId);
     const names: string[] = [];
     for (let at = page?.parentId; at;) {
@@ -91,7 +84,7 @@ export function SearchPalette({ store, open, onClose, opener }: {
       names.unshift(pageName(parent));
       at = parent.parentId;
     }
-    return [...(sections && page?.place ? [placeName(page.place)] : []), ...names].join(' / ');
+    return names.join(' / ');
   }
 
   function choose(result: SearchResult) {

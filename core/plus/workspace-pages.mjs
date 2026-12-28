@@ -14,14 +14,19 @@ import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { conversationWorkspaceOfTenant, createWorkspaceSelection, deletedPageLinks } from './workspace-selection.mjs';
-import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
+import { isPersonalKind, ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, isPageHasChildren, PAGE_HAS_CHILDREN, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
+/**
+ * ログインした人のワークスペース。契約が終わって読むだけの期間の個人も、読める期限（deleteAt）を付けて返すよう Plus に頼む
+ * （頼みを知らない古い Plus は、個人を返さない）。AI の利用と設定の入口（model-connection.mjs・settings-link.mjs）には出さないので、
+ * そちらは頼まない
+ */
 export async function listWorkspaceTenants(client, expectedUid) {
-  const { tenants = [] } = await client.request('GET', '/v1/tenants', { expectedUid });
+  const { tenants = [] } = await client.request('GET', '/v1/tenants?personalRead=1', { expectedUid });
   return tenants.filter(item => item?.id);
 }
 
@@ -67,8 +72,9 @@ export function relayErrorOf(error) {
  *   （古い切り替えの読み直しが後から返っても、新しい選択を古い答えで上書きしない）
  * @param {(operation: string, input: unknown) => unknown} [o.onWrite]
  *   run の操作を Plus へ送る前に呼ぶ（ホストが、入力に出てくるノートテイカーの声の特徴の ref を pin する）。投げたら送らない
+ * @param {() => void} [o.onUnreachable] run が UNAVAILABLE（届かない・5xx）で終わったときに呼ぶ
  */
-export function createPlusWorkspacePages({ session, dataDir, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite }) {
+export function createPlusWorkspacePages({ session, dataDir, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite, onUnreachable }) {
   const lastOf = tenant => {
     const id = lastConversation?.(conversationWorkspaceOfTenant(tenant));
     return id ? { lastSessionId: id } : {};
@@ -276,6 +282,8 @@ export function createPlusWorkspacePages({ session, dataDir, selection = createW
   }
 
   return {
+    /** 今のワークスペースが本人の個人か */
+    personal: async () => isPersonalKind(tenantKind((await loadWorkspace()).tenant)),
     /** 画面の POST /workspace-data/<operation> の本体。誤りは {code, status, quota} の形にして投げる */
     async run(operation, input) {
       try {
@@ -284,7 +292,11 @@ export function createPlusWorkspacePages({ session, dataDir, selection = createW
         if (onWrite) await onWrite(operation, input);
         return await operations[operation](input);
       }
-      catch (error) { throw relayErrorOf(error); }
+      catch (error) {
+        const relayed = relayErrorOf(error);
+        if (relayed.code === 'UNAVAILABLE') onUnreachable?.();
+        throw relayed;
+      }
     },
     /**
      * GET /workspace-data/pageEvents の本体: 今のワークスペースのページの、collab の知らせを聞く。止める関数を返す。

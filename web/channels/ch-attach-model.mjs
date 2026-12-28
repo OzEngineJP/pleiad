@@ -52,6 +52,7 @@ export function parseDrafts(raw) {
       text: typeof value.text === 'string' ? value.text : '',
       attached: Array.isArray(value.attached) ? value.attached.filter((a) => a && typeof a.path === 'string') : [],
       at: Number.isFinite(value.at) ? value.at : 0,
+      ...(typeof value.chosenHost === 'string' ? { chosenHost: value.chosenHost } : {}),
       ...(editing ? { editing } : {}),
       // 入力欄の「編集中」の状態（web/composer/edit-mode.mjs の snapshot。壊れていれば捨てる）
       ...(value.edit && typeof value.edit === 'object' && typeof value.edit.id === 'string' && value.edit.id ? { edit: value.edit } : {}),
@@ -75,3 +76,9 @@ export const serializeDrafts = (drafts) => JSON.stringify([...pruneDrafts(drafts
 const draftKey = (hostId, key) => hostId ? placeKey(hostId, key) : key;
 export const feedDraftKey = (channelId, hostId = null) => draftKey(hostId, `ch:${channelId}`);
 export const threadDraftKey = (channelId, threadId, hostId = null) => draftKey(hostId, `th:${channelId}:${threadId}`);
+/** 手元の下書きの key が指す場所の id（音声入力の文字を整えるときの文脈）。別のホストの key と、ほかの形は null */
+export function draftPlace(key) {
+  const match = /^(?:ch:([^:]+)|th:([^:]+):([^:]+))$/.exec(key ?? '');
+  if (!match) return null;
+  return match[1] ? { channelId: match[1] } : { channelId: match[2], threadId: match[3] };
+}

@@ -7,6 +7,7 @@ import { localDay } from '../../core/local-day.mjs';
 import { sortItemOf, sortPrompt } from '../../core/memory/sort.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
+import { memoryPlaces } from './memory-places.mjs';
 
 // 2026-12-14 16:30 UTC = 日本の 2026-12-15 01:30（0:00〜9:00 の間。UTC の日付は 1 日前になる）
 const NOW = Date.UTC(2026, 11, 14, 16, 30);
@@ -21,7 +22,7 @@ try {
   const expired = brain.loops('b1', 'expired').length;
   brain.close();
   // 期日（expires）が昨日の bot の記憶。日本の 01:30 には、期日が過ぎている（UTC の今日は 12-14 のままなので、UTC の日付だと過ぎていない）
-  const memory = createMemoryService({ dataDir: path.join(dir, 'mem'), now: () => NOW });
+  const memory = createMemoryService({ dataDir: path.join(dir, 'mem'), places: await memoryPlaces(['b_owl12345']), now: () => NOW });
   await memory.start();
   const bot = { kind: 'bot', botId: 'b_owl12345' };
   // 試験の主題は日付だけ。記憶の置き場は brain とは別のフォルダーにする（同じ dataDir の pleiad.db を二重に開かない）

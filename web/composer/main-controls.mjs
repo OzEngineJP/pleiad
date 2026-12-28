@@ -170,6 +170,7 @@ export function createMainControls(ports) {
 
   function vocabCwd(s, choice = null) {
     if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
+    if (ports.current && composerHost()) return '';
     return choice?.cwd ?? draftCwd();
   }
 
@@ -240,6 +241,9 @@ export function createMainControls(ports) {
     // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
     // s は入力欄に出す会話の行（ほかのホストの会話は、そのホストから読んだ開いている会話の行）
     const { session: s, draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel, hostId } = composerSelection();
+    // 会話を読めるまではホームや直前の会話を使わない。エージェント一覧より先に読めた場合も反映する。
+    const workingDirectory = vocabCwd(s, chosen);
+    if (id && hostId) ports.cwd = workingDirectory;
     ports.syncResume();
     ports.paintContextStrip();
     ports.syncTitleControls();
@@ -250,10 +254,8 @@ export function createMainControls(ports) {
     // 使用量の札は手元の PC の枠しか出せないので、ほかのホストでは隠す（web/header-usage.mjs の hidden）
     if (hostId && !bid) { ports.headerUsage?.show({ hidden: true }); controls?.paint(); return; }
     const prefs = prefsOfBackend(prefsOn(hostId), bid);
-    const home = hostId ? connections.hostConnection(hostId)?.ready?.homeDir ?? '' : ports.runtime.homeDir ?? '';
-    const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? home
-      : hostId ? draftCwd(hostId) : ports.draft.cwd || ports.runtime.homeDir || ports.cwd);
-    const workingDirectory = vocabCwd(s, chosen);
+    const cwd = hostId ? workingDirectory : chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? ports.runtime.homeDir ?? ''
+      : ports.draft.cwd || ports.runtime.homeDir || ports.cwd);
     const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
       chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
       s?.effort, s?.nextSettings?.effort, s?.contextLimit, chosen?.contextLimit, prefs.mode, prefs.model, capsOn(hostId, bid).accounts, capsOn(hostId, bid).compatEndpoints,
@@ -345,6 +347,7 @@ export function createMainControls(ports) {
     request: async (command, args) => ports.transport.request(command, args),
     // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
     includePersonal: !ports.plusHost,
+    refreshHosts: ports.plusHost ? () => ports.plusHost.refreshHosts() : undefined,
     onError: () => { if (!ports.plusHost) ports.notify?.(t('app.noReply')); },
     read: (workspaceId) => ports.plusHost
       ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost.hosts, localId: baseHost()?.id ?? '' })
@@ -405,6 +408,7 @@ export function createMainControls(ports) {
    * 案内を出して焦点を案内へ移し（「つなぐ」は次の Tab）、揺らして知らせる（送るボタンは押せたまま）
    */
   function placeHold() {
+    if (ports.connStatus?.sendBlocked) return true;
     const reason = place.blockReason;
     if (!reason) return false;
     attemptedFor = ports.current || null;
@@ -510,6 +514,9 @@ export function createMainControls(ports) {
           cwd: vocabCwd(choice.session, choice.draft), hostId: host });
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
         const placeView = place.place();
+        const waitingForFolder = host && ports.current && !choice.session;
+        // 一覧の cwd は末尾の名前だけ。チップの表示に限り、ファイルの探索やフォルダー選択には渡さない。
+        if (waitingForFolder) placeView.defaultFolder = ports.otherRows?.find(host, ports.current)?.cwd;
         paintedSingleLocal = placeView.singleLocal;
         // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
         // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
@@ -555,8 +562,8 @@ export function createMainControls(ports) {
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
             openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
           },
-          git: ports.repository.git,
-          worktree: ports.repository.worktree,
+          git: waitingForFolder ? null : ports.repository.git,
+          worktree: waitingForFolder ? null : ports.repository.worktree,
           worktreePending: Boolean(ports.sessions.find(s => s.id === ports.current)?.worktreePending),
           // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
           worktreeBusy: ports.worktreeBusyPlan(),
@@ -636,7 +643,7 @@ export function createMainControls(ports) {
     // カーソル位置の「/」。候補はコンテキスト画面と同じ探索結果から来る（core の slashSkills）。
     // 送信・下書きの後片付けからも触るので、入力欄と送信の配線より先に用意する
     const slashSkills = ports.chatComposer.useSlash({
-      cwd: () => ports.cwd.trim() || ports.draft.cwd || "",
+      cwd: () => ports.cwd.trim() || (ports.current && composerHost() ? "" : ports.draft.cwd || ""),
       backend: () => selectedBackend() || "",
       canCompact: () => ports.canCompactHere(),
       compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),

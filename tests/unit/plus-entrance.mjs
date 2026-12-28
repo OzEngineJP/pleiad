@@ -139,8 +139,8 @@ export default async function (t) {
   const notPlus = await kinds(403, { error: { code: 'not_plus', message: 'x' } });
   assert.equal(notPlus.kind, 'inviteOnly');
   assert.equal(notPlus.login, undefined);
-  assert.equal((await kinds(403, { error: { code: 'account_disabled' } })).kind, 'inviteOnly');
-  t.ok('403 not_plus・account_disabled は「招待制」（ログインのボタンは出さない）', true);
+  assert.equal((await kinds(403, { error: { code: 'account_disabled' } })).kind, 'stopped');
+  t.ok('403 の停止は招待制と区別する', true);
   assert.equal((await kinds(403, { error: { code: 'forbidden', message: 'seat_limit' } })).kind, 'seatLimit');
   assert.equal((await kinds(500, { error: { message: 'oops' } })).kind, 'failed');
   assert.equal((await run({ outcome: new Error('Incompatible Plus startup contract') })).last.kind, 'failed');
@@ -299,6 +299,14 @@ export default async function (t) {
   const loaded = await make().loadSession({ quiet: true });
   assert.equal(loaded.tenant.id, tenant);
   assert.equal(loaded.account.csrf, 'x');
+  const browser = make();
+  const account = { ...loaded.account, accountId: 'one', personalAccess: { mode: 'read_only' } };
+  reply = () => json(200, account);
+  const original = await browser.loadSession({ quiet: true });
+  reply = () => json(200, { ...account, accountId: 'two', personalAccess: { mode: 'active' } });
+  t.ok('別の人の契約では再開しない', !await browser.refreshPersonalAccess() && original.account.personalAccess.mode === 'read_only');
+  reply = () => json(200, { ...account, personalAccess: null });
+  t.ok('契約の再開は開き直さず接続にも反映する', await browser.refreshPersonalAccess() && !original.account.personalAccess);
   const sessionInit = sent.filter(request => request.path === '/session').at(-1).init;
   assert.equal('X-Pleiad-Personal-Access' in (sessionInit.headers ?? {}), false);
   t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えず、/session に互換の印を付けない', true);

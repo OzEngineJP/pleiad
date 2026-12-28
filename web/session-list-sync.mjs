@@ -4,6 +4,7 @@ import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
+import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
 import { createNoticeCarry } from './rows/notice-carry.mjs';
 import { storedRows } from './rows/sources.mjs';
@@ -12,7 +13,7 @@ import { currentWorkspaceId, onCurrentWorkspace, workspaceReadyWithin } from './
 import { childRoute } from './child-route.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
-import { isOtherHost, isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
+import { hasNoOwnHost, isOtherHost, isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 import { activityForHost } from './host-activity.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
@@ -54,6 +55,7 @@ export function createSessionListRefresh({
   let queued = null;
   let scheduled = null;
   let generation = 0;
+  let restGeneration = 0;   // 行以外（状態・設定・エージェント・実行中）の世代。これらも頼み直す取り直しだけが前の返事を打ち消す
   let disposed = false;
   let onNextList = null;
   let externalLoading = false;
@@ -78,9 +80,11 @@ export function createSessionListRefresh({
     const current = () => !disposed && generation === version;
     const snapshot = list.beginSnapshot();
     const context = beforeSnapshot();
+    const rest = sessionsOnly ? null : ++restGeneration;
+    const restCurrent = () => !disposed && restGeneration === rest;
     const deliver = async (read, fallback, publish) => {
       const value = await read(wait).catch(() => fallback);
-      if (current()) await publish(value, current);
+      if (restCurrent()) await publish(value, restCurrent);
     };
     const rows = listSessions(current).catch(error => {
       // 切替で無効化した一覧は旧接続の終了で取り消される。現接続の取得失敗は呼び出し元へ返す。
@@ -104,10 +108,10 @@ export function createSessionListRefresh({
       hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
       deliver(actions.loadRunning, null, async value => {
         await listed;
-        if (current() && value) publishRunning(value);
+        if (restCurrent() && value) publishRunning(value);
       }),
     ];
-    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed });
+    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed, full: !sessionsOnly });
     active = run;
     return run;
   }
@@ -115,16 +119,22 @@ export function createSessionListRefresh({
   function refresh({ sharePending = false, listedOnly = false, sessionsOnly = false } = {}) {
     if (disposed) return Promise.resolve();
     let run = active;
-    if (queued && !sharePending) run = queued;
-    else if (!run) run = startRefresh(sessionsOnly);
-    else if (!sharePending) {
+    // 走っている取り直しへの相乗りは、頼みを満たすときだけ（行だけの取り直しは全体の頼みを満たさない）
+    const share = sharePending && run && (run.full || sessionsOnly);
+    if (!share && queued) {
+      queued.full ||= !sessionsOnly;   // 待っている取り直しを全体に格上げする
+      run = queued;
+    } else if (!share && !run) run = startRefresh(sessionsOnly);
+    else if (!share) {
       const previous = generation;
       const next = run.listed.then(() => {
         if (previous !== generation) return null;
+        const { full } = queued;
         queued = null;
-        return disposed ? null : active ?? startRefresh(sessionsOnly);
+        return disposed ? null : startRefresh(!full);
       });
       run = queued = Object.assign(next.then(pass => pass), {
+        full: !sessionsOnly,
         listed: next.then(pass => pass?.listed).catch(() => {}),
       });
     }
@@ -166,6 +176,7 @@ export function createSessionListRefresh({
     reconnected: () => list.reconnected?.(),
     invalidate() {
       generation++;
+      restGeneration++;
       active = null;
       queued = null;
       list.reset();
@@ -411,7 +422,15 @@ export function mountSessionSidebar(ports) {
   const surface = () => { try { return ports.channelsUi.tab; } catch { return 'chats'; } };
   /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
   // 状態の見出しの作成・改名・アイコンを、届くほかのホストにも同じく届ける（U-4-3。ports.hostTargets は client-wire/session.mjs）
-  const sidebarActions = createSidebarActions(requestHost, ports.hostTargets);
+  // 見出しの名前・アイコンは、手元のホストに届かない時だけ保存先へ直接書く（web/items/screen.mjs）
+  const screenItems = () => ports.channelsUi?.items;
+  const sidebarActions = storedHeadingActions(createSidebarActions(requestHost), screenItems,
+    () => unreachable(() => searchHosts.hosts(), null));
+  const carryNotice = createNoticeCarry({
+    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
+    shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
+  });
+  const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
@@ -430,7 +449,7 @@ export function mountSessionSidebar(ports) {
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
-    onHostsChanged: () => { void otherRows.sync(); void carryNotice(); },
+    onHostsChanged: () => syncStores(),
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: openRow,
     onNavigate: address => ports.nativeNavigation.open(address),
@@ -476,23 +495,43 @@ export function mountSessionSidebar(ports) {
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
-    stores: () => storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) }),
-    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection,
+    stores: async () => {
+      const items = screenItems();
+      if (!items?.settled()) return null;
+      if (items.localOnly()) return [];
+      const key = items.sourceKey();
+      if (!key) return [];
+      const target = items.rowTarget();
+      const sources = await storedRows({ desktop: desktopBridge(globalThis), plusHost: ports.plusHost, mobile: remoteBridge(globalThis) });
+      return sources.filter(source => source.key === key).map(source => ({ ...source, target }));
+    },
+    hosts: () => screenItems()?.localOnly?.() ? [] : searchHosts.hosts(), connectionOf: ports.remoteConnection,
     workspaceId: currentWorkspaceId, workspaceReady: () => workspaceReadyWithin(WORKSPACE_WAIT_MS),
     isHome: (hostId, channelId) => side.isHomeChannel(hostId, channelId),
     onChange() {
       renderSessions();
-      // ほかのホストで開いている会話の見出しの題は、この行から読む
-      if (isOtherHost(ports.currentHostId?.())) ports.syncTitleOnly?.();
+      // ほかのホストで開いている会話の見出しと入力欄は、この行から読む
+      const host = ports.currentHostId?.();
+      if (isOtherHost(host)) {
+        const row = state.current ? otherRows.find(host, state.current) : null;
+        if (row && ports.openRemote?.adopt?.(row, host, { display: true })) ports.syncTopbar?.().catch(() => {});
+        ports.syncTitleOnly?.();
+      }
     },
     storage: localStorage,
   });
-  onCurrentWorkspace(() => { void otherRows.sync(); void carryNotice(); });
-  const carryNotice = createNoticeCarry({
-    hosts: () => searchHosts.hosts(), connectionOf: ports.remoteConnection, workspaceId: currentWorkspaceId,
-    shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
+  const offWorkspace = onCurrentWorkspace(syncStores);
+  // アプリではホストが全台停止中でも、ログインが変われば前の人の一覧と正本を外す。
+  const offAccount = remoteBridge(globalThis)?.account?.onState?.(syncStores);
+  // 自分のホストの有無は、ホストの一覧が届いた後の土台の状態で決まる。変わったら読み元を調べ直す
+  let ownless = hasNoOwnHost();
+  const offOwnless = ports.plusHost?.subscribeStatus?.(() => {
+    if (hasNoOwnHost() === ownless) return;
+    ownless = !ownless;
+    void otherRows.sync();
   });
   const otherRowActions = createOtherRowActions({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
     open: (id, hostId) => openRow(id, null, hostId),
     showMenu: (...args) => ports.showSidebarMenu(...args), copy: (...args) => ports.copy(...args),
@@ -514,6 +553,7 @@ export function mountSessionSidebar(ports) {
   });
   const { refresh: loadThreadIndex } = threadIndex;
   const threads = createSidebarThreads({
+    carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
     showSidebarMenu: (...args) => ports.showSidebarMenu(...args), sideNote, t,
     copy: (...args) => ports.copy(...args),
@@ -533,10 +573,11 @@ export function mountSessionSidebar(ports) {
     const first = cloud?.host?.kind === 'cloud' && ports.firstSend;
     const draft = first && !first.sessionId && !state.draft?.created && !state.current
       ? { title: (first.prompt ?? '').trim().split('\n')[0], status: state.draft?.status, cwd: state.draft?.cwd || 'workspace' } : null;
+    const statuses = ports.sidebarWrites.visibleStatuses();
     paintSidebar({
       stoppedRetry: listLoaded.stoppedRetry,
       stopped: ownHostIdOrNull() ? ports.remoteConnection?.(ownHostIdOrNull())?.canReadStopped : undefined,
-      draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
+      draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: screenItems()?.withHeadings(statuses) ?? statuses,
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? null, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
@@ -554,6 +595,14 @@ export function mountSessionSidebar(ports) {
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
     loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
+    dispose() {
+      offWorkspace();
+      offAccount?.();
+      offOwnless?.();
+      otherRows.dispose();
+      side.dispose();
+      threadIndex.dispose();
+    },
     onChannelEvent: (ev, replay, sourceHost) => forwardChannelEvent(threadIndex, ports.channelsUi, ev, replay, sourceHost),
   };
 }

@@ -475,3 +475,19 @@ export function joinOlder(prev, data, request) {
   if (request.before !== (prev.base ?? 0) || request.presentBefore !== (prev.presentBase ?? 0)) return null;
   return { messages: [...messages, ...prev.messages], presents: [...presents, ...prev.presents], base: data.base, presentBase: data.presentBase };
 }
+
+/**
+ * 静かな読み直しの応答を、画面が持っている窓より狭くしない。応答の窓は頼んだ時の画面を基に切られ、差分が合わなければ画面の高さ分になるので、
+ * そのまま描くと読み足した古い行が消える。held は今の画面の窓の最初の通し番号、loadOlder は遡りの読み込み。読めなければそのまま返す
+ */
+export async function keepDepth(data, held, loadOlder) {
+  let joined = data;
+  while (joined?.base > held() && joined.messages?.length) {
+    const request = { before: joined.base, presentBefore: joined.presentBase ?? 0 };
+    const older = await loadOlder({ ...request, count: joined.base - held(), exact: true, check: anchorSig(joined.messages[0]) }).catch(() => null);
+    const next = joinOlder(joined, older, request);
+    if (!next) break;
+    joined = { ...joined, ...next };
+  }
+  return joined;
+}

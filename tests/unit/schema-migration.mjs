@@ -5,11 +5,14 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureDataSchema, ensureDataSchemaSync, openData, DATA_SCHEMA, MIN_SUPPORTED } from '../../core/data-schema.mjs';
-import { pruneSchemaBackups } from '../../core/schema-migration.mjs';
+import { ensureDataSchema, ensureDataSchemaSync, openData, DATA_SCHEMA, FILES_SCHEMA, MIN_SUPPORTED } from '../../core/data-schema.mjs';
+import { createSchemaBackup, pruneSchemaBackups } from '../../core/schema-migration.mjs';
 import { LOCK_DB_FILE } from '../../core/data-lock.mjs';
-import { dbPath, loadSqlite } from '../../core/db.mjs';
+import { dbPath, loadSqlite, openRaw, sessionTable } from '../../core/db.mjs';
+import { firstRun } from '../../core/place/first-run.mjs';
+import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { startServer } from '../lib/server.mjs';
+import { oldHome } from '../lib/old-home.mjs';
 
 export const name = 'schema-migration';
 export const title = 'データ置き場の形式番号: 最低の対応版より前は止める（データに触れない）・最低の対応版の形式は今の形式へ上がる・新しい形式は開かない・DB が使えなければ止める・更新前の控えは最新の 1 つだけ残す';
@@ -18,6 +21,29 @@ const read = file => fs.readFile(file, 'utf8').catch(() => null);
 const schemaOf = async dir => JSON.parse(await read(path.join(dir, 'data-schema.json')))?.schema;
 const names = async dir => (await fs.readdir(dir)).filter(n => !n.startsWith('pleiad.lock')).sort().join();
 
+const DM = 'c_dmowl001';
+const BOT = 'b_owl00001';
+const ROOT_POST = 'p_000000001aaaaa';
+const post = (id, text, author) => ({ op: 'post', post: { id, channelId: DM, threadId: null, author, text, mentions: [], at: 100, reactions: {}, proxy: null } });
+const carOf = dir => {
+  const db = openRaw(dbPath(dir), { readOnly: true });
+  try { return sessionTable(db).loadAll().s_dm?.bot ?? null; } finally { db.close(); }
+};
+const writeDm = async (dir, schema) => {
+  const gathered = schema >= 10;
+  const ops = [post(ROOT_POST, '移行前の話', { kind: 'human' }), post('p_000000002aaaaa', '移行前の返事', { kind: 'bot', botId: BOT })];
+  if (gathered) ops.push({ op: 'gather', id: ROOT_POST, to: BOT });
+  await fs.writeFile(path.join(dir, 'channels', `${DM}.jsonl`), ops.map(op => `${JSON.stringify(op)}\n`).join(''));
+  await fs.writeFile(path.join(dir, 'channels', 'inbox.json'), JSON.stringify({ version: 1, items: [] }));
+  const botsFile = path.join(dir, 'bots.json');
+  const bots = JSON.parse(await fs.readFile(botsFile, 'utf8'));
+  for (const bot of bots.bots) if (bot.id === BOT) Object.assign(bot, { dmChannelId: DM, dmSessionId: 's_dm' });
+  await fs.writeFile(botsFile, JSON.stringify(bots));
+  const db = openRaw(dbPath(dir));
+  try {
+    sessionTable(db).writeAll('s_dm', { title: 's_dm', bot: { botId: BOT, kind: gathered ? 'thread' : 'dm', channelId: DM, threadId: gathered ? ROOT_POST : null, delivered: [], postCursor: null } });
+  } finally { db.close(); }
+};
 export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-schema-migration-'));
   const tmp = async label => { const dir = path.join(root, label); await fs.mkdir(dir, { recursive: true }); return dir; };
@@ -60,7 +86,7 @@ export default async function (t) {
       await ensureDataSchema(dir);
       await fs.writeFile(path.join(dir, 'data-schema.json'), `{"schema":${MIN_SUPPORTED.dataSchema}}\n`);
       const result = await ensureDataSchema(dir);
-      t.ok(`形式 ${MIN_SUPPORTED.dataSchema}（最低の対応版）は今の形式まで上がり、移行前の写しを残す`, !!result?.backup && (await schemaOf(dir)) === DATA_SCHEMA
+      t.ok(`形式 ${MIN_SUPPORTED.dataSchema}（最低の対応版）は、正本を作り変える手前まで上がり、移行前の写しを残す`, !!result?.backup && (await schemaOf(dir)) === FILES_SCHEMA
         && (await fs.readdir(dir)).some(n => n.startsWith('backup-schema6-')), JSON.stringify(result));
       t.ok('上がった後の起動は何もしない', (await ensureDataSchema(dir)) === null);
     }
@@ -72,12 +98,59 @@ export default async function (t) {
       await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":8}\n');
       await fs.mkdir(path.join(dir, 'conversations'));
       await fs.writeFile(path.join(dir, 'conversations', 'a.json'), '{"messages":[]}');
-      t.ok('形式 8 は番号だけを上げる（写しを作らない・会話のファイルに触らない）', (await ensureDataSchema(dir)) === null && (await schemaOf(dir)) === DATA_SCHEMA
+      t.ok('形式 8 は番号だけを上げる（写しを作らない・会話のファイルに触らない）', (await ensureDataSchema(dir)) === null && (await schemaOf(dir)) === FILES_SCHEMA
         && !(await names(dir)).includes('backup') && (await read(path.join(dir, 'conversations', 'a.json'))) === '{"messages":[]}', await names(dir));
       const bad = await tmp('conversation-files-bad-db');
       await fs.writeFile(path.join(bad, 'data-schema.json'), '{"schema":8}\n');
       await fs.writeFile(dbPath(bad), 'this is not a sqlite database');
       t.ok('形式 8 でも DB が使えなければ止め、番号を変えない', await ensureDataSchema(bad).then(() => false, () => true) && (await schemaOf(bad)) === 8);
+    }
+
+    // ---- 同じプロセスで続けて取る控え
+    {
+      const dir = await tmp('backup-merge');
+      await ensureDataSchema(dir);
+      await fs.writeFile(path.join(dir, 'a.txt'), '初回');
+      const schemaBefore = await read(path.join(dir, 'data-schema.json'));
+      const db = openRaw(dbPath(dir));
+      let first, second;
+      try {
+        first = createSchemaBackup(dir, db, { from: 8, now: new Date('2026-01-01T00:00:00Z'), files: ['a.txt'], texts: { 'texts/original.txt': '初回の文字' } });
+        await fs.writeFile(path.join(dir, 'a.txt'), '変えた');
+        await fs.writeFile(path.join(dir, 'b.txt'), '後の段');
+        await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":10}\n');
+        second = createSchemaBackup(dir, db, { from: 10, now: new Date('2026-01-01T00:00:01Z'), files: ['a.txt', 'b.txt'], texts: { 'texts/original.txt': '上書き', 'texts/added.txt': '足した文字' } });
+      } finally { db.close(); }
+      const backupRead = name => read(path.join(first, name));
+      t.ok('2 回目は新しい控えを作らず、最初の控えへまだ無いファイルだけ足す', first === second
+        && await backupRead('a.txt') === '初回' && await backupRead('b.txt') === '後の段'
+        && await backupRead('texts/original.txt') === '初回の文字' && await backupRead('texts/added.txt') === '足した文字'
+        && await backupRead('data-schema.json') === schemaBefore, `${first} / ${second}`);
+    }
+    {
+      const dir = await tmp('backup-failure');
+      await ensureDataSchema(dir);
+      await fs.mkdir(path.join(dir, 'bad-dir'));
+      const db = openRaw(dbPath(dir));
+      const error = (() => { try { createSchemaBackup(dir, db, { from: 8, now: new Date('2026-01-01T00:00:00Z'), files: ['bad-dir'] }); return null; } catch (e) { return e; } })();
+      db.close();
+      t.ok('最初の控えを作る途中で失敗したら、その回のフォルダーを消す', !!error && !(await fs.readdir(dir)).some(n => n.startsWith('backup-schema')), error?.message);
+    }
+    {
+      const dir = await tmp('backup-augment-failure');
+      await ensureDataSchema(dir);
+      await fs.writeFile(path.join(dir, 'a.txt'), '初回');
+      await fs.mkdir(path.join(dir, 'bad-dir'));
+      const db = openRaw(dbPath(dir));
+      let first, error;
+      try {
+        first = createSchemaBackup(dir, db, { from: 8, now: new Date('2026-01-01T00:00:00Z'), files: ['a.txt'] });
+        await fs.writeFile(path.join(dir, 'b.txt'), '足せた分');
+        error = (() => { try { createSchemaBackup(dir, db, { from: 10, now: new Date('2026-01-01T00:00:01Z'), files: ['b.txt', 'bad-dir'] }); return null; } catch (e) { return e; } })();
+      } finally { db.close(); }
+      const entries = await fs.readdir(first);
+      t.ok('最初の控えへ足す途中で失敗しても、その控えを残す（失敗したファイルは残さない）', !!error && entries.includes('pleiad.db') && entries.includes('a.txt') && entries.includes('b.txt')
+        && !entries.includes('bad-dir') && await read(path.join(first, 'a.txt')) === '初回', error?.message);
     }
 
     // ---- 新しい版の形式・壊れた形式番号
@@ -194,6 +267,44 @@ export default async function (t) {
       } finally { other.close(); }
     }
 
+    // ---- 複数段を 1 回の起動で上げたときの控え
+    {
+      const compareFiles = ['data-schema.json', 'bots.json', 'bots.workspaces.json', 'channels/index.json', 'channels/inbox.json', `channels/${DM}.jsonl`,
+        'statuses.json', 'statuses.workspaces.json', 'routines.json', 'memory/log.jsonl', 'memory/bots/b_owl00001.md'];
+      const restoreCopy = async (dir, backup, label) => {
+        const restore = await tmp(label);
+        for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+          if (entry.name.startsWith('backup-schema') || entry.name.startsWith('pleiad.lock') || entry.name.startsWith('pleiad.db') || entry.name.startsWith('place') || entry.name === 'data-place.json') continue;
+          await fs.cp(path.join(dir, entry.name), path.join(restore, entry.name), { recursive: true });
+        }
+        await fs.cp(backup, restore, { recursive: true });
+        for (const end of ['-wal', '-shm']) await fs.rm(path.join(restore, `pleiad.db${end}`), { force: true });
+        return restore;
+      };
+      for (const schema of [6, 7, 8, 9, 10]) {
+        const dir = await tmp(`upgrade-${schema}`);
+        await oldHome(dir);
+        await writeDm(dir, schema);
+        await fs.writeFile(path.join(dir, 'data-schema.json'), `{"schema":${schema}}\n`);
+        const before = Object.fromEntries(await Promise.all(compareFiles.map(async name => [name, await read(path.join(dir, name))])));
+        const beforeCar = carOf(dir);
+        await ensureDataSchema(dir);
+        const result = await firstRun({ dataDir: dir, hostId: 'h'.repeat(26), prefs: {}, ownerUid: 'a', openStore: file => openItemStore({ file }) });
+        const backups = (await fs.readdir(dir)).filter(n => n.startsWith('backup-schema'));
+        const backup = result?.backup ?? '';
+        const inBackup = name => read(path.join(backup, name));
+        t.ok(`形式 ${schema} から 1 回で上げると、控えは元の番号の 1 つで、前のファイルがそろう`, backups.length === 1 && backup.endsWith(backups[0]) && backups[0].startsWith(`backup-schema${schema}-`)
+          && (await schemaOf(backup)) === schema
+          && await inBackup('bots.json') === before['bots.json'] && await inBackup('channels/index.json') === before['channels/index.json']
+          && await inBackup('routines.json') === before['routines.json'] && await inBackup('memory/bots/b_owl00001.md') === before['memory/bots/b_owl00001.md']
+          && (schema === 10 || await inBackup(`channels/${DM}.jsonl`) === before[`channels/${DM}.jsonl`]), backups.join());
+        const restore = await restoreCopy(dir, backup, `restore-${schema}`);
+        const restored = Object.fromEntries(await Promise.all(compareFiles.map(async name => [name, await read(path.join(restore, name))])));
+        t.ok(`形式 ${schema} の控えを戻すと、元の形式番号・DB・DM の記録・前のファイルに戻る`, JSON.stringify(restored) === JSON.stringify(before)
+          && JSON.stringify(carOf(restore)) === JSON.stringify(beforeCar), JSON.stringify({ schema: await schemaOf(restore), car: carOf(restore), beforeCar }));
+      }
+    }
+
     // ---- 形を変換した起動では消さず、次の起動で消す（本物のサーバー）
     {
       const olds = ['backup-schema6-20250101-000000', 'backup-schema6-20250102-000000'];
@@ -208,10 +319,10 @@ export default async function (t) {
       // 片付けの呼び出しは、この行を出す処理より前に済んでいる
       await boot(/MCP gate opened/);
       const first = await backups();
-      t.ok('変換が走った起動では、古い控えを消さない', first.length === 3 && olds.every(n => first.includes(n)) && (await schemaOf(dir)) === DATA_SCHEMA, first.join());
+      t.ok('変換が走った起動では、古い控えを消さず、続けて走った段の控えも最初の 1 つにまとめる', first.length === 3 && olds.every(n => first.includes(n)) && (await schemaOf(dir)) === DATA_SCHEMA, first.join());
       await boot(/古い更新前の控えを消した/);
       const second = await backups();
-      t.ok('次の起動で、最新の控え（直前の変換の前の写し）だけを残して消す', second.length === 1 && second[0] === first.at(-1) && second[0].startsWith('backup-schema7-'), second.join());
+      t.ok('次の起動で、最初の段の控え（更新前の写し）だけを残して消す', second.length === 1 && first.includes(second[0]) && second[0].startsWith('backup-schema7-'), second.join());
     }
 
     // 同じプロセスで変換した置き場は、呼んでも消さない
@@ -222,7 +333,7 @@ export default async function (t) {
       await ensureDataSchema(dir);
       const result = await pruneSchemaBackups(dir);
       const backups = (await fs.readdir(dir)).filter(n => n.startsWith('backup-schema'));
-      t.ok('変換を 2 段続けて走らせたプロセスでは、前の控えも各段の控えも全部残る', result.removed.length === 0 && backups.length === 4, backups.join());
+      t.ok('変換を 2 段続けて走らせたプロセスでは、前の控えと最初の段の控えを残し、2 段目は最初の控えに足す', result.removed.length === 0 && backups.length === 3, backups.join());
     }
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});

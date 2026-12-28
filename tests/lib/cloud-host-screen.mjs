@@ -18,8 +18,9 @@ import { installFakePlusStoppedRead } from './fake-plus-stopped-read.mjs';
  * @param {boolean} [options.mine] false なら他人（組織のほかの人）が持つ共有のクラウド
  * @param {string} [options.uid] クラウドの持ち主の uid
  * @param {{ id: string, title: string, text: string }[]} [options.conversations] クラウドのホストだけにある会話
+ * @param {object} [options.remoteEnv] クラウドのホストへ足す環境変数
  */
-export async function startCloudScreenFixture({ root, state = 'stopped', mine = true, uid, orgName = 'Acme', conversations = [] } = {}) {
+export async function startCloudScreenFixture({ root, state = 'stopped', mine = true, uid, orgName = 'Acme', conversations = [], remoteEnv = {} } = {}) {
   const personalTenantId = crypto.randomUUID();
   let workspace = null;
   let org = null;
@@ -34,8 +35,10 @@ export async function startCloudScreenFixture({ root, state = 'stopped', mine = 
         return host;
       },
     },
-    remoteOptions: [{ conversations, cloud: { get tenantId() { return org.tenantId; }, startAs: state, mine, ...(uid ? { uid } : {}), plusApi: local => local.server.plus.url } }],
+    remoteOptions: [{ conversations, env: remoteEnv, cloud: { get tenantId() { return org.tenantId; }, startAs: state, mine, ...(uid ? { uid } : {}), plusApi: local => local.server.plus.url } }],
   });
+  // 手元の PC にも会話があるので、画面は Plus への移行を聞く。ここで確かめるのはクラウドの操作なので、［この PC のまま使う］を選んだ後から始める
+  await fixture.local.client.cmd('invoke', { op: 'place.decline', args: {} });
   const plus = fixture.local.server.plus;
   const stoppedRead = installFakePlusStoppedRead(plus, { cloud: () => fixture.remote.client });
   const cloud = fixture.remote;

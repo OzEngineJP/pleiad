@@ -7,6 +7,7 @@ import { hostStatusText } from '../workspace-hosts.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const stores = new WeakMap();
+const storeOwner = (host) => host.items ?? host.invokeBase ?? host;
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
 const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:00」の言い回しが日をまたいで古くならないように
 // 読めなかったときの待ち（ms）。操作が無い版・まだつながっていない間に、出来事のたびに呼び続けないため。使い切ったら最後の長さの間は出来事でも読み直さない
@@ -44,8 +45,8 @@ export function routineHostUnavailable(host, hostId) {
 
 export function getRoutineStore(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
-  let byHost = stores.get(host);
-  if (!byHost) stores.set(host, byHost = new Map());
+  let byHost = stores.get(storeOwner(host));
+  if (!byHost) stores.set(storeOwner(host), byHost = new Map());
   let store = byHost.get(at);
   if (!store) { store = createRoutineStore(host, { hostId: at }); byHost.set(at, store); }
   return store;
@@ -53,7 +54,7 @@ export function getRoutineStore(host, hostId) {
 
 // 再接続中はホスト一覧が空になりうる。購読が外れたホストの写しも切り替え前のもの。
 export async function reloadWorkspaceRoutines(host) {
-  const byHost = stores.get(host);
+  const byHost = stores.get(storeOwner(host));
   if (byHost) await Promise.all([...byHost.values()].map(store => store.reload()));
 }
 
@@ -62,7 +63,7 @@ export function routineStoreEvent(host, ev) {
   if (!ev) return;
   // 接続先がまだ分からない間は、どのホストの一覧にも反映しない。
   const at = hostOrOwnOrNull(ev.hostId);
-  if (at) stores.get(host)?.get(at)?.onEvent(ev);
+  if (at) stores.get(storeOwner(host))?.get(at)?.onEvent(ev);
 }
 
 /** @param {{ now?: () => number, backoff?: number[], hostId?: string }} [opts]  テストが時計と待ちを差し替える */

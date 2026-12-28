@@ -62,7 +62,7 @@ export default async function (t) {
   {
     // createSwitchEffects: 切り替え先の版を PLEIAD_QUEUED_RESUME_VERSION として渡し、新しいサーバーが委譲の待ち行列を復元する
     const seen = [];
-    const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: options => { seen.push(options); return { queued: options.queuedResumeVersion }; }, serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1 }),
+    const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: options => { seen.push(options); return { queued: options.queuedResumeVersion }; }, serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1, stop: () => false }),
       startAndConnect: async options => { await options.launch(); throw new Error('stop here'); } };
     const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
       runtimeLib: () => ({ stableCliEnv: () => ({}) }), queuedResumeVersion: () => '1.0.1' });
@@ -246,11 +246,11 @@ export default async function (t) {
   }
   {
     // createSwitchEffects: 先に起こしたプロセスを startNew が 1 回だけ使い、起こし直さない。前の版へ戻すときは起こし直す
-    const launches = [];
+    const launches = [], stops = [], left = [];
     const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', isAlive: () => false,
-      launchServer: async () => { const pid = 100 + launches.length; launches.push(pid); return { pid }; },
+      launchServer: async () => { const pid = 100 + launches.length; launches.push(pid); return { pid, stop: () => { stops.push(pid); return pid !== 101; } }; },   // 101 は、止める前に自分で終わっていた
       startAndConnect: async (options) => { const started = await options.launch(); throw Object.assign(new Error('stop here'), { pid: started.pid }); } };
-    const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
+    const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave: reason => left.push(reason) }, ready: { port: 1, token: 't' }, boot, alive: () => false,
       runtimeLib: () => ({ stableCliEnv: () => ({}), locate: async () => ({ root: 'r', key: 'old', appDir: 'a', nodeExe: 'n' }) }) });
     const runtime = { root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' };
     await effects.prelaunch(runtime, 'detached');
@@ -258,6 +258,11 @@ export default async function (t) {
     const second = await effects.startNew(runtime, 'detached').then(() => null, error => error);
     t.ok('先に起こしたプロセスは startNew が 1 回だけ使う（起動は 1 回）。使い終えたら次は起こし直す',
       first?.pid === 100 && second?.pid === 101 && launches.length === 2, JSON.stringify([first?.pid, second?.pid, launches]));
+    await effects.prelaunch(runtime, 'detached');
+    await effects.cancelPrelaunch();
+    await effects.cancelPrelaunch();
+    t.ok('起こしたサーバーの後片付けは、起こした口の stop() に任せる。取り消しで止めるのは 1 回だけで、自分で終わっていたサーバーのつながりは手放さない',
+      stops.join() === '100,101,102' && left.join() === 'switch-failed', JSON.stringify([stops, left]));
   }
 
   {

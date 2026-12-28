@@ -129,6 +129,7 @@ export function applyThreadPatch(current, patch, now) {
     if (patch.status !== null && !(typeof patch.status === 'string' && [...patch.status.trim()].length <= THREAD_STATUS_MAX)) throw new Error(`status must be null or a string up to ${THREAD_STATUS_MAX} characters`);
     const status = patch.status === null ? '' : patch.status.trim();
     if (status) next.status = status; else delete next.status;
+    if (status) next.statusAt = now; else delete next.statusAt;
   }
   // チャンネル（bot との DM も。一時チャット・人どうしの DM を除く）のスレッドの状態。そのチャンネルの状態の組の id（'archive' は固定のアーカイブ、無い = 状態なし）。
   // prevStatusId はアーカイブする前の状態（戻すときの行き先）、statusAt は状態を変えた時刻（ボードの並びの「最後の動き」）
@@ -179,7 +180,7 @@ export function applyThreadPatch(current, patch, now) {
   return next;
 }
 
-export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite, readOnly = false, db = null } = {}) {
+export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date.now, beforeWrite, chats, canSee, readOnly = false, db = null, idNow = (id) => id } = {}) {
   // 保存は SQLite の channel_threads（1 スレッド 1 行。core/db.mjs）。更新したスレッドの行だけを書き、DB を先に書いてからメモリへ反映する
   // （書けなければ投げて、メモリは変えない）。読みは最初の 1 回で全部をメモリへ持つ。dataDir は DB のあるデータ置き場（既定は dir の 1 つ上）
   let handle = null;
@@ -199,29 +200,37 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
     return (cache = table.loadAll());
   }
 
+  const visible = t => !canSee || canSee(t.channelId, t.threadId, t.hold);
+  const copy = ({ hold: _hold, ...thread }) => structuredClone(thread);
   return {
     load: () => serial(async () => { load(); }),
     /** 読み込み済みのスレッドの状態を同期で返す（開いているスレッドの許可範囲など）。未読み込み・不在は null */
-    peek: (channelId, threadId) => { const t = cache?.[threadKey(channelId, threadId)]; return t ? structuredClone(t) : null; },
-    get: (channelId, threadId) => serial(async () => { const t = load()[threadKey(channelId, threadId)]; return t ? structuredClone(t) : null; }),
-    list: (channelId) => serial(async () => Object.values(load()).filter((t) => !channelId || t.channelId === channelId).map((t) => structuredClone(t))),
-    update: (channelId, threadId, patch) => serial(async () => {
+    peek: (channelId, threadId) => { const t = cache?.[threadKey(idNow(channelId), threadId)]; return t && visible(t) ? copy(t) : null; },
+    originOf: (channelId, threadId) => cache?.[threadKey(idNow(channelId), threadId)]?.hold,
+    get: (channelId, threadId) => serial(async () => { const t = load()[threadKey(idNow(channelId), threadId)]; return t && visible(t) ? copy(t) : null; }),
+    list: (channelId, owns) => serial(async () => Object.values(load()).filter((t) =>
+      (!channelId || t.channelId === idNow(channelId)) && (owns ? owns(t.hold) : visible(t))).map(copy)),
+    update: (given, threadId, patch) => serial(async () => {
+      const channelId = idNow(given);
       if (readOnly) throw new Error('thread store is read-only');
       if (beforeWrite) await beforeWrite(channelId);
       const data = load();
       const key = threadKey(channelId, threadId);
       const current = data[key] ?? emptyThread(channelId, threadId, now());
+      if (!data[key] && chats) current.hold = chats.origin(channelId);
+      if (!visible(current)) throw new Error('thread not found');
       const resolved = typeof patch === 'function' ? patch(structuredClone(current)) : patch;
       const next = applyThreadPatch(current, resolved ?? {}, now());
       table.put(key, channelId, JSON.stringify(next));
       data[key] = next;
-      return structuredClone(next);
+      return copy(next);
     }),
     /** 始まらなかったスレッドの状態を消す（心拍から話しかける会話が黙って終えた） */
     remove: (channelId, threadId) => serial(async () => {
       if (readOnly) throw new Error('thread store is read-only');
       const data = load();
-      const key = threadKey(channelId, threadId);
+      const key = threadKey(idNow(channelId), threadId);
+      if (data[key] && !visible(data[key])) return;
       table.remove(key);
       delete data[key];
     }),
@@ -231,6 +240,8 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       table.removeChannel(channelId);
       for (const [key, thread] of Object.entries(data)) if (thread.channelId === channelId) delete data[key];
     }),
+    /** 表を、ほかに読み書きさせずに fn が書き換える。終わったら読み直す */
+    rewrite: (fn) => serial(async () => { try { return await fn(); } finally { cache = null; load(); } }),
     /** DB の接続を離す（データ置き場を消す前。以後に呼べば開き直す） */
     close: () => serial(async () => { handle?.release(); handle = null; table = null; cache = null; }),
   };

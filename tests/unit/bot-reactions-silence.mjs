@@ -10,6 +10,7 @@ import path from 'node:path';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { startServer } from '../lib/server.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
+import { memoryPlaces } from '../lib/places.mjs';
 import { createDispatcher, QUIET_REACTIONS, REACTION_WAKE_WINDOW_MS } from '../../core/bots/dispatch.mjs';
 import { isSilentReply, stripSilentMark, SILENT_MARK } from '../../core/bots/silence.mjs';
 import { unrepresentedActivity, vanishedTurnPost } from '../../web/channels/post.mjs';
@@ -48,6 +49,7 @@ export default async function (t) {
   const clock = { skew: 0 };   // 重ね押しの窓を超えるために、試験が進める
   let d = null;
   const channels = createChannelService({
+    places: memoryPlaces(),
     dir: path.join(tmp, 'channels'), listBots: async () => BOTS,
     hooks: {
       posted: (...a) => d.onPosted(...a), reacted: (...a) => d.onReacted(...a),

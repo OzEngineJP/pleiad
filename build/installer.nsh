@@ -547,7 +547,8 @@
 !macroend
 
 ; 完了ページは初回インストールでは既定どおり出す。更新時は飛ばして閉じ、Pleiad を起動し直す。
-; 画面ありの assisted インストーラーは --force-run でも自分では起動しないため、ここで起動する
+; 画面ありの assisted インストーラーは --force-run でも自分では起動しないため、ここで起動する。
+; 起動の依頼が失敗したら（Issue #1469）、利用者の権限のまま 1 回だけ起こし直す。結果はアプリの更新の記録に残す
 !macro customFinishPage
   !if "${APP_GUID}" != "${PLEIAD_OLD_GUID}"
     !insertmacro pleiadForwardFunctions
@@ -560,6 +561,40 @@
       StrCpy $1 ""
     ${endif}
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+    ; 下の UAC_IsAdmin が $0 を上書きするので控える。"ok"・"fallback" は依頼できた、ほか（error・timeout・not_found 等）は失敗
+    StrCpy $2 $0
+    StrCpy $3 ""
+    ${if} $2 != "ok"
+    ${andIf} $2 != "fallback"
+      ClearErrors
+      ${if} ${UAC_IsAdmin}
+        ; 昇格したまま直接起こさない。explorer.exe に渡すと利用者の普段の権限で起動する
+        Exec '"$WINDIR\explorer.exe" "$appExe"'
+      ${else}
+        Exec '"$appExe" $1'
+      ${endIf}
+      ${if} ${errors}
+        StrCpy $3 " retry=failed"
+      ${else}
+        StrCpy $3 " retry=started"
+      ${endIf}
+      ClearErrors
+    ${endIf}
+
+    ; 記録は userData の logs\updater.log（desktop/update-log.cjs と同じ形の 1 行）。フォルダーが無ければ書かない（作らない）
+    SetShellVarContext current
+    ${if} ${FileExists} "$APPDATA\${PRODUCT_NAME}\logs\*.*"
+      ${GetTime} "" "LS" $R0 $R1 $R2 $R3 $R4 $R5 $R6
+      IntFmt $R4 "%02d" $R4
+      FileOpen $R7 "$APPDATA\${PRODUCT_NAME}\logs\updater.log" a
+      FileSeek $R7 0 END
+      FileWrite $R7 "$R2-$R1-$R0T$R4:$R5:$R6.000Z info [installer] start app: result=$2$3$\n"
+      FileClose $R7
+      ClearErrors
+    ${endIf}
+    ${if} $installMode == "all"
+      SetShellVarContext all
+    ${endIf}
   FunctionEnd
 
   Function skipFinishPageIfUpdated
