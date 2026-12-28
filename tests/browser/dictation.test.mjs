@@ -55,6 +55,7 @@ async function record({ css = {}, coarse = false, undo = () => {}, place } = {})
     write.span = () => ['Draft'.length, 'Draft'.length + spoken];
     write.remember = values => { remembered.push(values); return true; };
     write.place = () => prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+    write.end = () => {};
     return write;
   } };
   entry = createDictation({ usable: () => true, calling: () => false }).mount({

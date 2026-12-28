@@ -586,6 +586,143 @@ export function replaceKeepingPending(st, value, start, end, opts = {}) {
   return { blocks, sel: caret(p.b, p.v) };
 }
 
+// ------------------------------------------------------------------ 話した文の書き込み（音声入力）
+/** 字の行（添付と、添付の前後の余白の行でない行） */
+const isTextRow = (b) => b.kind !== 'att' && !(b.pad && isEmptyBlock(b));
+/** 字の行の中身の控え。添付が出入りしても、届いても変わらない */
+export const textSignature = (blocks) => blocks.filter(isTextRow).map(rowSig).join();
+/** 送っている途中の添付の札は Markdown に出ず、前後の行がつながって読まれる。読み直すときだけ仮のパスを持たせて行にする */
+const SPEECH_ATT = 'speech-att-';
+
+/**
+ * st の pos の位置に話した文を書く。差し替えるのは話した所の行だけで、ほかの行と添付は、元のブロックのまま
+ * （添付が変わっていなければ録音を始めた文書、変わっていればいまの文書 now）。
+ * 話した所は、前後の字の行の数で見つける。添付の上・添付の余白の行で話し始めたら、文は新しい行に入る。
+ * keyOf は、届いて仮の ID がパスに替わっても同じ値を返す
+ */
+export function createSpeech(st, pos, opts = {}, keyOf = (b) => b.pid ?? b.path) {
+  const cur = st.blocks[pos.b];
+  const alone = cur.kind === 'att' || Boolean(cur.pad && isEmptyBlock(cur));
+  const own = alone ? [] : [cur];   // 話す前の、話す所の行
+  const opening = alone ? emptyBlock() : cur;   // 話し始めに開いている行
+  const column = alone ? 0 : pos.v;
+  const head = st.blocks.slice(0, pos.b).filter(isTextRow).length;
+  const tail = st.blocks.filter(isTextRow).length - head - own.length;
+  const attsOf = (blocks) => blocks.filter((b) => b.kind === 'att');
+  const front = new Set(attsOf(st.blocks.slice(0, pos.b)).map(keyOf));
+  const initial = attsOf(st.blocks).map(keyOf).join('\n');
+  // 話す行の、話した文より前と後ろの字（行の記号・強調の印を含む）
+  const line = alone ? null : docLayout(st.blocks, null, opts).lines.find((l) => l.b === pos.b);
+  const cut = line ? posToOffset(st.blocks, pos, { lines: [line], length: line.start + line.raw.length }) - line.start : 0;
+  const prefix = line?.raw.slice(0, cut) ?? '', suffix = line?.raw.slice(cut) ?? '';
+
+  /** blocks の中の話した所 [from, to)。まだ行が無ければ、話し始める前にあった添付の後ろ（余白の行があれば、その行） */
+  function region(blocks) {
+    const rows = blocks.flatMap((b, i) => (isTextRow(b) ? [i] : []));
+    if (rows.length > head + tail) return [rows[head], rows[rows.length - tail - 1] + 1];
+    const isFront = (b) => b?.kind === 'att' && front.has(keyOf(b));
+    let i = head ? rows[head - 1] + 1 : 0;
+    while (isFront(blocks[i]) || (blocks[i] && !isTextRow(blocks[i]) && isFront(blocks[i + 1]))) i++;
+    return [i, blocks[i] && blocks[i].kind !== 'att' && !isTextRow(blocks[i]) ? i + 1 : i];
+  }
+
+  /** 話した所を rows に差し替える。中に挟まった添付は後ろへ回す */
+  function put(blocks, rows) {
+    const [from, to] = region(blocks);
+    const out = [...blocks.slice(0, from), ...rows, ...attsOf(blocks.slice(from, to)), ...blocks.slice(to)];
+    for (let i = out.length - 1; i > 0; i--) if (out[i].kind === 'att' && out[i - 1].kind === 'att') out.splice(i, 0, { ...emptyBlock(), pad: true });
+    return ensureShape(out);
+  }
+
+  /**
+   * from の話す行に value を入れて読んだ、話した所の行とキャレット。行の種類（箇条書きの続きか・コードの中かなど）は、
+   * 添付の行も並んだ文書全体を読んで決める。source は、読んだ文書の Markdown に出る行の元の文字（src）
+   */
+  function read(from, value) {
+    let n = 0;
+    const base = put(from, [opening]).map((b) => (b.kind === 'att' && !b.path ? newAtom({ path: SPEECH_ATT + n++ }) : b));
+    const paths = new Set(attsOf(base).map((b) => b.path));
+    const index = base.indexOf(opening);
+    const L = docLayout(base, null, opts);
+    const { start, raw } = L.lines.find((l) => l.b === index);
+    const at = posToOffset(base, { b: index, v: column }, L);
+    const resolve = (path) => (paths.has(path) ? {} : opts.resolve?.(path) ?? null);
+    const parsed = markdownToDoc(L.text.slice(0, at) + value + L.text.slice(at), { ...opts, resolve });
+    const P = docLayout(parsed, null, opts);
+    const end = start + raw.length + value.length;
+    const rows = P.lines.filter((l) => l.start >= start && l.start <= end).map((l) => parsed[l.b]).filter(isTextRow);
+    const p = offsetToPos(parsed, at + value.length, P);
+    return { rows, row: Math.max(0, rows.indexOf(parsed[p.b])), v: p.v, source: parsed.filter((b) => !omitted(b)).map((b) => b.src) };
+  }
+
+  /** now の話した所を value にした状態。value は話した文（'' は話す行を開くだけ。null は話す前） */
+  function compose(now, value) {
+    const current = attsOf(now.blocks);
+    const unchanged = current.map(keyOf).join('\n') === initial;
+    // 添付が変わっていなければ、録音を始めた文書に書く（読み込んだままの行を持つ）。送っている途中だった添付は、今のもの（届いていればパス）
+    let k = 0;
+    const from = !unchanged ? now.blocks : st.blocks.map((b) => {
+      if (b.kind !== 'att') return b;
+      const att = current[k++];
+      return b.path ? b : { ...att };
+    });
+    if (value === null && unchanged) return { blocks: from, sel: structuredClone(st.sel) };
+    const spoken = value ? read(from, value.replace(/\r\n?/g, '\n')) : { rows: value === null ? own : [opening], row: 0, v: column };
+    const blocks = put(from, spoken.rows);
+    const i = spoken.rows.length ? blocks.indexOf(spoken.rows[spoken.row]) : Math.min(region(from)[0], blocks.length - 1);
+    // 行の元の文字は、話した文を入れて読んだ文書のもの。話していない行は、読み込んだままの文字で送れる
+    // （読み方が 1 行でも違えば、docLayout はどの行も行の文字から作り直す）
+    let s = 0;
+    return { blocks: spoken.source ? blocks.map((b) => (omitted(b) ? b : { ...b, src: spoken.source[s++] })) : blocks, sel: caret(i, spoken.v) };
+  }
+
+  /** 話した所の頭から n 字目の位置を返す関数。layout は blocks の行の位置の表（docLayout）で、1 回作って何度も引く */
+  function locate(blocks, layout = docLayout(blocks, null, opts)) {
+    const [first] = region(blocks);
+    const from = (layout.lines.find((l) => l.b >= first)?.start ?? layout.length) + prefix.length;
+    return (n) => offsetToPos(blocks, from + n, layout);
+  }
+
+  /**
+   * 話した所の、blocks の Markdown の中の位置 [from, to)。話す行の前後の字がそのままのときだけ。
+   * 違うとき・中に添付があるとき（置き換えると添付まで消える）は null
+   */
+  function span(blocks) {
+    const [first, after] = region(blocks);
+    if (blocks.slice(first, after).some((b) => b.kind === 'att' && b.path)) return null;
+    const { lines } = docLayout(blocks, null, opts);
+    const a = lines.find((l) => l.b === first), z = lines.find((l) => l.b === after - 1);
+    if (!a || !z || !a.raw.startsWith(prefix) || !z.raw.endsWith(suffix)) return null;
+    const from = a.start + prefix.length, to = z.start + z.raw.length - suffix.length;
+    return to >= from ? [from, to] : null;
+  }
+
+  return { alone, compose, locate, span };
+}
+
+/**
+ * 録音中に添付を足す。字の行は割らず、空の行も置き換えない（話した文の行を動かさない）。
+ * 行の頭なら手前へ、ほかはその行と続く添付の後ろへ。キャレットは動かさない
+ */
+export function insertAtomBeside(st, atom) {
+  const blocks = st.blocks.slice();
+  const { b, v } = st.sel.s;
+  const blk = blocks[b];
+  let at = b;
+  if (!(blk.kind !== 'att' && blk.kind !== 'code' && v === 0 && runsLength(blk.runs))) {
+    if (blk.kind === 'code') {
+      const S = rowTree(blocks), node = S.info[b]?.node;
+      at = (node?.t === 'code' ? S.idx[node.end] ?? b : b) + 1;
+    } else at = b + 1;
+    while (blocks[at] && (blocks[at].kind === 'att' || (blocks[at].pad && isEmptyBlock(blocks[at])))) at++;
+  }
+  blocks.splice(at, 0, atom);
+  if (blocks[at - 1]?.kind === 'att') blocks.splice(at, 0, { ...emptyBlock(), pad: true });
+  ensureShape(blocks);
+  const own = blocks.indexOf(blk);
+  return { blocks, sel: own >= 0 ? caret(own, v) : caret(blocks.indexOf(atom) + 1, 0) };
+}
+
 /** 編集の取り消しで、脇に取った書きかけを編集中の中身へ足す。前後の空白を除いて、段落の区切りでつなぐ */
 export function mergeEditingContent(parts) {
   return { text: parts.map((part) => String(part?.text ?? '').trim()).filter(Boolean).join('\n\n') };

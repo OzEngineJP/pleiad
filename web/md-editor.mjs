@@ -20,10 +20,11 @@ import { findUrls } from './url-detect.mjs';
 import { parseMessageLink, knownPlace, resolvePlace, shortAddress } from './message-refs.mjs';
 import { LINK_PATH } from './icons.mjs';
 import {
-  markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, replaceKeepingPending, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
+  markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceKeepingPending, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
   atomKey, atomKeys, normalizeAttachmentPath, pasteText, applyTriggers, toggleMark, marksInRange, selectionMarkdown, createHistory,
   posToOffset, offsetToPos, insertPlain, docLayout, pasteRich, removeAtomsTidy, indentList, rowTree,
+  createSpeech, textSignature, insertAtomBeside,
 } from './md-doc.mjs';
 import { lineIndent, indentCss, itemMarker, itemBullet } from './md-structure.mjs';
 
@@ -95,6 +96,7 @@ export function createMarkdownEditor(root, o) {
   const history = createHistory();
   const resolvedPids = new Map();
   let composing = false, synthetic = false, known = new Set(), lastSel = null, selAtom = null, bar = null;
+  let speech = null;   // 音声入力で話している間の書き込み先（beginDictation）
   // 強調・コード・リンクを整えた直後の位置。打つ字はその外へ入れる（ブラウザーは要素の中の末尾へ入れてしまう）
   let outside = null, zwsp = null;
 
@@ -474,7 +476,7 @@ export function createMarkdownEditor(root, o) {
     div.dataset.k = b.kind;
     if (b.marker) div.dataset.m = b.marker;
     if (b.pad) div.dataset.pad = '';
-    if (b.src) div.dataset.src = JSON.stringify(b.src);
+    setSrc(div, b);
     if (b.kind === 'att') {
       div.contentEditable = 'false';
       div.dataset.raw = b.raw ?? '';
@@ -489,12 +491,16 @@ export function createMarkdownEditor(root, o) {
     return div;
   }
 
+  // 行の描き方が同じかどうかの鍵。読み込んだままの字で送るための付属（src）は描き方に出ないので入れない（setSrc が属性だけを書き替える）
   const keyOf = (b) => {
-    const src = b.src ? `${b.src.id}:${b.src.i}` : '';
-    if (b.kind === 'att') return `att|${src}|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
+    if (b.kind === 'att') return `att|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
     const body = () => { let k = keyMemo.get(b); if (k === undefined) { k = `|${JSON.stringify(b.runs.map(r => [r.text, r.marks.map(m => [m.id, m.t, m.d, m.url])]))}`; keyMemo.set(b, k); } return k; };
-    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}|${src}${body()}`;
+    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}${body()}`;
   };
+  function setSrc(div, b) {
+    const src = b.src ? JSON.stringify(b.src) : undefined;
+    if (div.dataset.src !== src) setData(div, 'src', src);
+  }
 
   // ---- 行の飾り（字下げ・項目の記号・引用の線・コードの角）。どれも前後の行で決まる（親の項目・番号・引用の深さ）ので、
   // 行の中身とは別に、行の記号を上から読んだ入れ物（md-doc.mjs の rowTree。遅延の続きは使わない）から毎回つける。
@@ -560,6 +566,9 @@ export function createMarkdownEditor(root, o) {
     const after = tail ? old.at(-tail) : null;
     for (let i = head; i < old.length - tail; i++) old[i].remove();
     for (const d of fresh) root.insertBefore(d, after);
+    // 残した行の src は、この下の decorate が行を読むときに observer の記録から取り込まれる
+    for (let i = 0; i < head; i++) setSrc(old[i], blocks[i]);
+    for (let i = 1; i <= tail; i++) setSrc(old.at(-i), blocks.at(-i));
     decorate(blocks);
     markGalleries();
     syncEmpty();
@@ -674,7 +683,9 @@ export function createMarkdownEditor(root, o) {
     next = settled(next);
     paint(next.blocks);
     if (hasFocus()) { setDomSel(next.sel, next.sel.after); reveal(next.sel); } else lastSel = next.sel;
-    if (!preview) history.push(next, reason);
+    // 録音中の添付の出し入れは、話している途中の文を入れずに記録する（元に戻すの順は、整えた文 → 元の文字 → 話す前のまま）
+    if (!preview) history.push(reason !== 'speech' && speech?.expected() === textSignature(next.blocks)
+      ? settled(speech.compose(next, null)) : next, reason);
     report();
     if (!silent) fire();
     return next.sel;
@@ -1111,8 +1122,11 @@ export function createMarkdownEditor(root, o) {
 
   // ------------------------------------------------------------ textarea と同じ窓口
   function setValue(md, editing) {
+    speech = null;
     const blocks = restoreEditing(String(md ?? ''), editing, { resolve, plain: plain() });
-    paint(blocks);
+    // 丸ごとの入れ替えは全部描き直す。札の画像を読むホスト（mediaScope）と名前（atomInfo）は行の鍵に出ないので、
+    // 会話を切り替えても同じ行が残ると、前のホストの画像が残る
+    paint(blocks, { force: true });
     const sel = endSel(blocks);
     lastSel = sel;
     if (hasFocus()) setDomSel(sel);
@@ -1172,42 +1186,47 @@ export function createMarkdownEditor(root, o) {
     getState,
     whenIdle,
     // 途中の読みは同じ位置で差し替え、最後に一度だけ元に戻せるようにする。
+    // 書くのは話した文だけで、添付はそのときの文書のものを残す（createSpeech）。字が変わっていたら書かない（添付の出し入れでは変わらない）
     beginDictation() {
       finishComposition();
       const before = getState();
-      const base = root.value;
-      const at = hasFocus() ? offsets().start : base.length;
-      let expected = base, placed = before.sel;
-      const stateOf = (value) => value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
+      const pos = hasFocus() ? before.sel.s : endSel(before.blocks).s;
+      // 届いて仮の ID がパスに替わった添付も、同じ添付と見る
+      const keyOf = (b) => b.pid ?? [...resolvedPids].find(([, path]) => path === b.path)?.[0] ?? b.path;
+      const spoken = createSpeech(before, pos, { resolve, plain: plain() }, keyOf);
+      let placed = hasFocus() ? before.sel : caret(pos.b, pos.v);
+      // 添付の上・添付の余白の行で話し始めた: 話す行を先に開く（録音中に貼った添付は、その後ろに入る）
+      if (spoken.alone) placed = apply(spoken.compose(before, ''), 'speech', { preview: true });
+      const textNow = () => textSignature(readDoc());
+      let expected = textNow();
+      const own = speech = { compose: spoken.compose, expected: () => expected };
       const write = (fixed, partial, done = false) => {
         CSS.highlights?.delete('dictation');
-        if (composing || expected !== root.value) return false;
+        if (composing || expected !== textNow()) return false;
         const value = fixed + partial;
-        placed = apply(stateOf(value), 'edit', { preview: !done || !value });
-        expected = root.value;
+        placed = apply(spoken.compose(getState(), value || (done ? null : '')), 'speech', { preview: !done || !value });
+        expected = textNow();
         if (partial && CSS.highlights) CSS.highlights.set('dictation', new Highlight(...ranges([[fixed.length, value.length]])));
         return true;
       };
       /** 書き込んだ文の中の位置の組 [from, to] の Range（整えて変わった字に色を付ける） */
       const ranges = (spans) => {
-        const blocks = readDoc(), lay = layout();
+        const at = spoken.locate(readDoc(), layout());
         return spans.map(([from, to]) => {
           const range = document.createRange();
-          range.setStart(...posToDom(offsetToPos(blocks, at + from, lay), false));
-          range.setEnd(...posToDom(offsetToPos(blocks, at + to, lay), false));
+          range.setStart(...posToDom(at(from), false));
+          range.setEnd(...posToDom(at(to), false));
           return range;
         });
       };
       write.ranges = ranges;
-      /** 話した所の、いまの Markdown の中の位置 [from, to)。前後の下書きがそのままのときだけ（違えば null） */
-      write.span = () => {
-        const now = root.value, to = now.length - (base.length - at);
-        return to >= at && now.startsWith(base.slice(0, at)) && now.endsWith(base.slice(at)) ? [at, to] : null;
-      };
+      /** 話した所の、いまの Markdown の中の位置 [from, to)。字が書いたままで、中に添付が無いときだけ（違えば null） */
+      write.span = () => (expected === textNow() ? spoken.span(readDoc()) : null);
       // 欄を描き直さず、戻す記録にだけ values を順に積む（変換を始めて止めたとき。描き直すと変換が切れる）
       write.remember = (values) => {
-        if (expected !== root.value) return false;
-        for (const state of [before, ...values.map(stateOf)]) history.push(settled(state), 'edit');
+        if (expected !== textNow()) return false;
+        const now = getState();
+        for (const value of [null, ...values]) history.push(settled(spoken.compose(now, value)), 'edit');
         return true;
       };
       // 書いた文の直後（何も書かなければ話し始める前）にキャレットを置く。focus() は先頭に置くので、焦点を当てた後に呼ぶ
@@ -1215,6 +1234,8 @@ export function createMarkdownEditor(root, o) {
         lastSel = placed;
         if (hasFocus()) { setDomSel(placed, placed.after); reveal(placed); }
       };
+      // 録音が終わった。この後の write は、添付を普通に足す欄へ話した文を書くだけ
+      write.end = () => { if (speech === own) speech = null; };
       return write;
     },
     /** 行の要素と送信する Markdown。表示名が同じでも、リンク先やコードの印が違えば別の字になる。 */
@@ -1259,7 +1280,8 @@ export function createMarkdownEditor(root, o) {
       if (path && atomKeys(s.blocks).has(`p:${normalizeAttachmentPath(path)}`)) return 'duplicate';
       const sel = at && at.s.b < s.blocks.length ? at : (hasFocus() ? s.sel : lastSel && lastSel.s.b < s.blocks.length ? lastSel : endSel(s.blocks));
       const start = { blocks: s.blocks, sel: caret(sel.s.b, Math.min(sel.s.v, s.blocks[sel.s.b].kind === 'att' ? 0 : runsLength(s.blocks[sel.s.b].runs))) };
-      apply(insertAtom(start, newAtom({ path, pid, locale: opts.locale() })), 'attach');
+      // 録音中は、話している行を割ったり置き換えたりしない
+      apply((speech ? insertAtomBeside : insertAtom)(start, newAtom({ path, pid, locale: opts.locale() })), 'attach');
       return 'inserted';
     },
     /** 送っている途中の添付が届いた。仮の ID をパスに替える（履歴には積まない） */
@@ -1270,7 +1292,7 @@ export function createMarkdownEditor(root, o) {
       if (!blocks.some(b => b.pid === pid)) return false;
       fixPids(blocks);
       paint(blocks);
-      history.touch(getSel() ?? lastSel ?? endSel(blocks));
+      if (!speech) history.touch(getSel() ?? lastSel ?? endSel(blocks));   // 録音中の記録は話した文の無い形で、キャレットの添字が合わない
       known = atomKeys(blocks);
       fire();
       return true;
@@ -1308,7 +1330,7 @@ export function createMarkdownEditor(root, o) {
             paint(next.blocks);
             if (hasFocus()) setDomSel(next.sel); else lastSel = next.sel;
             history.rewrite((state) => removeAtomsTidy(state, pred));
-            history.touch(next.sel);
+            if (!speech) history.touch(next.sel);
             report();
             fire();
           } else history.rewrite((state) => removeAtomsTidy(state, pred));
