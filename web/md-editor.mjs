@@ -1124,7 +1124,9 @@ export function createMarkdownEditor(root, o) {
   function setValue(md, editing) {
     speech = null;
     const blocks = restoreEditing(String(md ?? ''), editing, { resolve, plain: plain() });
-    paint(blocks);
+    // 丸ごとの入れ替えは全部描き直す。札の画像を読むホスト（mediaScope）と名前（atomInfo）は行の鍵に出ないので、
+    // 会話を切り替えても同じ行が残ると、前のホストの画像が残る
+    paint(blocks, { force: true });
     const sel = endSel(blocks);
     lastSel = sel;
     if (hasFocus()) setDomSel(sel);

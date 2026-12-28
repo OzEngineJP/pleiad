@@ -11,18 +11,20 @@ vi.mock('../../web/generated/react.mjs', () => ({
 
 globalThis.CSS ??= {};
 const { createMarkdownEditor } = await import('../../web/md-editor.mjs');
+const { installHostMedia } = await import('../../web/host-media.mjs');
 
 let editor = null;
-afterEach(() => { editor?.destroy(); editor = null; document.body.replaceChildren(); });
+afterEach(() => { editor?.destroy(); editor = null; document.body.replaceChildren(); installHostMedia(null); });
 
 /** 焦点を当てた入力欄。下書きを入れ、キャレットは末尾 */
-function field(draft = '下書き。') {
+function field(draft = '下書き。', options = {}) {
   const root = document.createElement('div');
   root.tabIndex = 0;
   document.body.append(root);
   editor = createMarkdownEditor(root, {
     pending: (pid) => ({ name: String(pid), state: 'sending', percent: 0 }),
     resolve: (path) => ({ path, name: path, kind: path.endsWith('.png') ? 'image' : 'file' }),
+    ...options,
   });
   root.value = draft;
   root.focus();
@@ -116,6 +118,18 @@ test('途中の読みが届いても、話していない行と添付の画像�
   expect([...f.root.children].slice(0, -1).map((n, i) => n === others[i])).toEqual(others.map(() => true));
   expect(f.root.querySelector('.md-att img')).toBe(img);
   expect(f.value()).toBe('前の行\n\n[添付] up/a.png\n\n下の行話した文');
+});
+
+test('同じ下書きを入れ直すと、添付の画像はいまのホストから読む', () => {
+  installHostMedia({ knownHostOfSession: () => null, fetchForHost: () => new Promise(() => {}), currentHostId: null, currentSessionId: null });
+  let hostId = 'host-a';
+  const draft = '前の行\n\n[添付] C:/pictures/a.png';   // ホストから読むのは絶対パスの画像
+  const f = field(draft, { mediaScope: () => ({ hostId }) });
+  const host = () => f.root.querySelector('.md-att img').dataset.mediaHost;
+  expect(host()).toBe('host-a');
+  hostId = 'host-b';
+  f.root.value = draft;
+  expect(host()).toBe('host-b');
 });
 
 test('最初の読みより前に貼っても、添付は話した文の後ろに入る', () => {
