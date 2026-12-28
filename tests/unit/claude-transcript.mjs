@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionMessages, listSubagents } from '@anthropic-ai/claude-agent-sdk';
 import { createTranscriptReader, statTranscriptFile, feedBufferLines } from '../../core/backends/claude-transcript.mjs';
 import { parseSessionTranscript, mergeQueuedCommands, transcriptToMessages, createSubagentParser, invalidSubagentTranscript } from '../../core/backends/claude-normalize.mjs';
 import { classifySystemMessages } from '../../core/system-messages.mjs';
@@ -70,6 +70,27 @@ export default async function (t) {
     assert.equal(await backend.transcriptFileMissing(cachedId), false);
     await fs.rm(cachedFile);
     assert.equal(await backend.transcriptFileMissing(cachedId), true);
+
+    // 親の記録の場所だけを覚える。別の作業場所への移動・接続先の変更にも追従する。
+    const listId = '00000000-1111-4111-8111-000000000096';
+    const parent = path.join(project, listId + '.jsonl');
+    await fs.writeFile(parent, '{}');
+    assert.deepEqual(await backend.listSubagents(listId), []);
+    const children = path.join(project, listId, 'subagents');
+    await fs.mkdir(path.join(children, 'nested'), { recursive: true });
+    await fs.writeFile(path.join(children, 'agent-first.jsonl'), '{}');
+    await fs.writeFile(path.join(children, 'agent-first.meta.json'), '{}');
+    await fs.writeFile(path.join(children, 'nested', 'agent-second.jsonl'), '{}');
+    assert.deepEqual(await backend.listSubagents(listId), await listSubagents(listId));
+    const moved = path.join(projectsRoot, 'worktree');
+    await fs.mkdir(path.join(moved, listId, 'subagents'), { recursive: true });
+    await fs.rename(parent, path.join(moved, listId + '.jsonl'));
+    await fs.writeFile(path.join(moved, listId, 'subagents', 'agent-third.jsonl'), '{}');
+    assert.deepEqual(await backend.listSubagents(listId), ['third']);
+    process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'other');
+    assert.deepEqual(await backend.listSubagents(listId), []);
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    assert.deepEqual(await backend.listSubagents(listId), ['third']);
     const deniedStat = code => ({ ...fs, stat: async (target) => {
       if (String(target).endsWith(`${brokenId}.jsonl`)) throw Object.assign(new Error(code), { code });
       return fs.stat(target);

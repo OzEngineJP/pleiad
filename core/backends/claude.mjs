@@ -864,6 +864,40 @@ const rememberTranscriptFile = (key, file) => {
   transcriptFileCache.set(key, file);
   if (transcriptFileCache.size > 128) transcriptFileCache.delete(transcriptFileCache.keys().next().value);
 };
+
+async function locateTranscript(sessionId, onUnreadable) {
+  const root = transcriptSource.projects();
+  const key = JSON.stringify([root, sessionId]);
+  const known = transcriptFileCache.get(key);
+  if (known) {
+    try {
+      const stat = await fs.stat(known);
+      rememberTranscriptFile(key, known);
+      return { state: 'present', file: known, stat };
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        await onUnreadable?.();
+        return { state: 'unknown' };
+      }
+      transcriptFileCache.delete(key);
+    }
+  }
+  const result = await statTranscriptFile(root, sessionId, { onUnreadable }).catch(() => ({ state: 'unknown' }));
+  if (result.state === 'present') rememberTranscriptFile(key, result.file);
+  return result;
+}
+
+// SDK の listSubagents と同じく、孫も含めて毎回読み直す。子がまだいない親も多い。
+async function listAgentFiles(dir, ids) {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isDirectory()) await listAgentFiles(path.join(dir, entry.name), ids);
+    else if (entry.isFile() && entry.name.startsWith('agent-') && entry.name.endsWith('.jsonl')) {
+      ids.push(entry.name.slice(6, -6));
+    }
+  }
+}
+
 const readSessionTranscript = createTranscriptReader({
   ...transcriptSource,
   onUnreadable: reportTranscriptUnreadable,
@@ -1857,29 +1891,8 @@ export const backend = {
   },
 
   async transcriptFileMissing(sessionId) {
-    const root = transcriptSource.projects();
-    const key = JSON.stringify([root, sessionId]);
-    const known = transcriptFileCache.get(key);
-    if (known) {
-      try {
-        await fs.stat(known);
-        rememberTranscriptFile(key, known);
-        return false;
-      } catch (error) {
-        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
-          await reportTranscriptUnreadable();
-          return null;
-        }
-        transcriptFileCache.delete(key);
-      }
-    }
-    const result = await statTranscriptFile(root, sessionId, { onUnreadable: reportTranscriptUnreadable }).catch(() => ({ state: 'unknown' }));
-    if (result.state === 'missing') return true;
-    if (result.state === 'present') {
-      rememberTranscriptFile(key, result.file);
-      return false;
-    }
-    return null;
+    const { state } = await locateTranscript(sessionId, reportTranscriptUnreadable);
+    return state === 'unknown' ? null : state === 'missing';
   },
 
   searchTranscript: 'claude',
@@ -1898,7 +1911,16 @@ export const backend = {
   setTag: async (sessionId, tag) => (await loadClaudeSdk()).tagSession(sessionId, tag || null),
   fork: async (sessionId, { upToMessageId, title } = {}) => (await loadClaudeSdk()).forkSession(sessionId, { upToMessageId, title }),
 
-  listSubagents: async (sessionId) => (await loadClaudeSdk()).listSubagents(sessionId),
+  async listSubagents(sessionId) {
+    // SDK は空の親を飛ばして別のプロジェクトも探す。判別できないときも SDK に任せる。
+    if (typeof sessionId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)) return [];
+    const parent = await locateTranscript(sessionId);
+    if (parent.state === 'missing') return [];
+    if (!parent.stat?.size) return (await loadClaudeSdk()).listSubagents(sessionId);
+    const ids = [];
+    await listAgentFiles(path.join(path.dirname(parent.file), sessionId, 'subagents'), ids);
+    return ids;
+  },
 
   // どの委譲ツール（tool_use id）から生まれたか。SDK は meta.json の toolUseId を各エントリの parent_tool_use_id に載せる
   async getSubagentOrigin(sessionId, agentId) {
