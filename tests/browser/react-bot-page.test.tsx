@@ -1460,6 +1460,27 @@ test('a stopped cloud that was never connected is not taken for an offline PC', 
   } finally { page.dispose(); }
 });
 
+test('a cloud that only lost an open connection is offline, not stopped, until it says it has stopped', async () => {
+  const { page, host, cloud, tab, warn } = await openedWithStoppedCloud({ studioMain: true });
+  const change = (state: string) => { cloud.state = state; page.hostsChanged?.(); };
+  try {
+    await vi.waitFor(() => expect(warn()?.textContent).toContain(t('channels:bot.hosts.stopped', { name: 'Studio' })));
+    change('offline');
+    await vi.waitFor(() => expect(warn()?.textContent).toBe(t('channels:bot.hosts.offlineWarn', { name: 'Studio' })));
+    expect(warn()!.querySelector('button')).toBeNull();
+    fireEvent.click(tab('Studio'));
+    await settled();
+    expect(wakingReads(host)).toBe(0);
+    change('cloud-stopped');
+    await vi.waitFor(() => expect(warn()?.querySelector('button')?.textContent).toBe(t('channels:bot.hosts.start')));
+    change('offline');
+    await vi.waitFor(() => expect(warn()?.querySelector('button')).toBeNull());
+    change('ready');
+    await vi.waitFor(() => expect(warn()).toBeNull());
+    expect(wakingReads(host)).toBe(0);
+  } finally { page.dispose(); }
+});
+
 test('a cloud that could not start shows why and can be started again', async () => {
   const { page, host, cloud, tab, warn, select } = await openedWithStoppedCloud();
   try {

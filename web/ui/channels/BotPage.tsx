@@ -394,10 +394,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     if (rows.length < 2) { setHostInfo({}); return; }
     const entries: [string, Loose][] = await Promise.all(rows.map(async (row): Promise<[string, Loose]> => {
       const view = row.id === viewHost;
-      // 接続を開いていないクラウドは、一覧が電源の切れた PC と同じ offline にする。まだ作っていないクラウド（cloud:）は起こせない
-      const cloud = () => host.remoteHosts?.()?.[row.id]?.cloud === true
-        || Boolean(host.plusHosts?.()?.some((h: Loose) => h.id === row.id && h.kind === 'cloud'));
-      if (!view && !row.id.startsWith('cloud:') && (row.state === 'cloud-stopped' || (row.state === 'offline' && cloud()))) {
+      // 接続を開いていないクラウドは、一覧が電源の切れた PC と同じ offline にする（開いた口の offline はつなぎ直し中）。まだ作っていないクラウド（cloud:）は起こせない
+      const unopenedCloud = () => host.hostStateOf?.(row.id) === undefined && (host.remoteHosts?.()?.[row.id]?.cloud === true
+        || Boolean(host.plusHosts?.()?.some((h: Loose) => h.id === row.id && h.kind === 'cloud')));
+      if (!view && !row.id.startsWith('cloud:') && (row.state === 'cloud-stopped' || (row.state === 'offline' && unopenedCloud()))) {
         return [row.id, { state: 'off', stopped: true }];
       }
       if (!view && !row.askable) return [row.id, { state: 'off' }];
