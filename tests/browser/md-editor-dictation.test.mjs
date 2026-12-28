@@ -98,6 +98,14 @@ test('話していない行は、添付で区切られた後ろでも元の字�
   expect(f.value()).toBe(`${draft}話した。`);
 });
 
+test('変わった字の色付けの位置は、添付の後ろに書いた文の中を指す', () => {
+  const f = field();
+  f.paste('a'); f.arrive('a');
+  const write = f.listen();
+  write('話した文です', '');
+  expect(write.ranges([[0, 2], [3, 6]]).map(String)).toEqual(['話し', '文です']);
+});
+
 test('最初の読みより前に貼っても、添付は話した文の後ろに入る', () => {
   const f = field();
   f.paste('a'); f.arrive('a');
