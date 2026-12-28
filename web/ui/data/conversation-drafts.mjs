@@ -77,13 +77,14 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     const previous = writes.get(id);
     if (previous && (!value || previous.value === value)) return previous.promise;
     if (!value?.dirty) return Promise.resolve();
-    store();
+    const kept = store();
     lastSaved.set(id, Date.now());
     if (!id || !value.hostId) return Promise.resolve();
-    // 止まっているだけのクラウドへは送らない（起こさない・失敗にもしない）。保存前の印のまま端末に持ち、口がつながれば flush が送る
+    // 止まっているだけのクラウドへは送らない（起こさない）。保存前の印のまま端末に持ち、口がつながれば flush が送る。
+    // 端末に書けなければ文はどこにも残らないので、失敗にする
     if (hostStopped(value.hostId)) {
-      changed(id, 'held', value);
-      return Promise.resolve();
+      changed(id, kept ? 'held' : 'failed', value);
+      return kept ? Promise.resolve() : Promise.reject(Object.assign(new Error(notConnected()), { state: 'cloud-stopped' }));
     }
     const operation = saves.get(id) ?? createSaveOperation(null, (_old, patch) => patch);
     saves.set(id, operation);
@@ -102,7 +103,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       store();
       changed(id, 'saved', drafts.get(id));
     }, error => {
-      const held = error?.state === 'cloud-stopped' || hostStopped(value.hostId); // 送る間に止まった
+      const held = (error?.state === 'cloud-stopped' || hostStopped(value.hostId)) && store(); // 送る間に止まった
       if (drafts.get(id) === value) changed(id, held ? 'held' : 'failed', value, error);
       if (!held) throw error;
     }).finally(() => {

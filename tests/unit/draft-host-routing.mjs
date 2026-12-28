@@ -88,8 +88,12 @@ export default async function (t) {
     let stoppedNow = true;
     let fail = null;
     const store = new Map();
+    let full = false;
     const drafts = createConversationDrafts({
-      storage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
+      storage: {
+        getItem: key => store.get(key) ?? null,
+        setItem: (key, value) => { if (full) throw new Error('QuotaExceededError'); store.set(key, value); },
+      },
       randomId: (() => { let n = 0; return () => `h${++n}`; })(),
       changed: (id, status) => seen.push(status), generation: () => 0, notConnected: () => 'x',
       request: async args => { if (fail) throw fail(); sent.push(args.text); },
@@ -109,6 +113,20 @@ export default async function (t) {
     fail = () => { stoppedNow = true; return stopped(); };
     const during = await throws(drafts.edit('s-org', { text: '送る間に止まる', attached: [] }, { debounce: false }));
     t.ok('送る間に止まったクラウドも失敗にしない', during === null && !seen.includes('failed') && drafts.get('s-org')?.dirty === true, JSON.stringify({ during, seen }));
+
+    // 端末にも書けなければ、文はどこにも残らないので失敗を知らせる
+    full = true;
+    seen.length = 0;
+    fail = null;
+    const before = sent.length;
+    const unkept = await throws(drafts.edit('s-org', { text: '止まっていて端末にも書けない', attached: [] }, { debounce: false }));
+    t.ok('止まっていて端末に書けなければ失敗を知らせる（送らない）', unkept !== null && seen.includes('failed') && !seen.includes('held') && sent.length === before, JSON.stringify({ unkept, seen, sent }));
+    stoppedNow = false;
+    seen.length = 0;
+    fail = () => { stoppedNow = true; return stopped(); };
+    const cut = await throws(drafts.edit('s-org', { text: '送る間に止まり端末にも書けない', attached: [] }, { debounce: false }));
+    t.ok('送る間に止まって端末に書けなければ失敗を知らせる', cut !== null && seen.includes('failed') && !seen.includes('held'), JSON.stringify({ cut, seen }));
+    full = false;
 
     // 止まったクラウドでない失敗（切れた PC・断られた）は、知らせる
     stoppedNow = false;
