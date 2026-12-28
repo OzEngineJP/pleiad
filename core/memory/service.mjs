@@ -110,6 +110,20 @@ export function callMemoryQuotes(entries, channelId, posts) {
     .flatMap(e => e.sources.map(src => src.quote)).slice(-8);
 }
 
+/**
+ * その場所の bot のターンが渡しうる記憶（核の写しと関係する記憶の和）。音声入力の固有名詞を抜く材料で、entries は memory.list の行。
+ * 作業場所は turnContext と同じ（会話の作業場所が、チャンネル（無ければ bot の最初のフォルダー）のものと同じときだけ）。
+ */
+export async function memoryForTerms(entries, { sessionCwd = null, channelCwd = null, now = Date.now(), workspaceOf = canonicalWorkspace } = {}) {
+  const placeOf = async (cwd) => (cwd ? (await workspaceOf(cwd).catch(() => null)) ?? null : null);
+  const [session, channel] = await Promise.all([placeOf(sessionCwd), placeOf(channelCwd)]);
+  const here = sameWorkspace(session, channel) ? session : null;
+  const foreign = (entry) => entry.otherHost?.id ?? null;
+  const core = visibleIn(here, foreign), related = relatable(here, now, null, foreign);
+  return entries.filter((e) => !archived(e) && !pastDue(e, now) && (core(e) || related(e))
+    && !e.taint && !e.sources?.some((s) => s.taint));
+}
+
 export function createMemoryService({ dataDir, places, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace, hostId: ownHostId = () => null, hostNameOf = null } = {}) {
   const store = createMemoryStore({ dataDir, places, now, log,
     changed: (layers) => { for (const layer of layers) emit({ type: 'memoryChanged', layer, rev: store.rev(layer) }); } });

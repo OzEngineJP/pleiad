@@ -1,8 +1,9 @@
 // 音声入力の文字を整える（core/voice/dictate-polish.mjs・dictate-context.mjs・dictate-session.mjs。承認済み 2026-12-28）。
 // 本物の OpenRouter は呼ばない（呼び出しと聞き取りは差し替え）。
 import { createDictateSession } from '../../core/voice/dictate-session.mjs';
-import { POLISH_MAX_CHARS, acceptPolished, createPolisher } from '../../core/voice/dictate-polish.mjs';
-import { MAX_DICTATION_CONTEXT, dictationMentions, dictationPlace, readDictationContext } from '../../core/voice/dictate-context.mjs';
+import { POLISH_MAX_CHARS, acceptPolished, createPolisher, polishMessages } from '../../core/voice/dictate-polish.mjs';
+import { MAX_DICTATION_CONTEXT, MAX_DICTATION_TERMS, MAX_DICTATION_TERM_CHARS, dictationMentions, dictationPlace, dictationTerms, readDictationContext } from '../../core/voice/dictate-context.mjs';
+import { memoryForTerms } from '../../core/memory/service.mjs';
 import { callReply, polishReply } from '../../core/bots/call-reply.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { draftPlace, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
@@ -15,12 +16,14 @@ export const title = '音声入力の文字を整える: 先回りの使い回�
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(5); } return fn(); }
 const ROUTE = { endpoint: { kind: 'openrouter', baseUrl: 'https://example.invalid', authorization: async () => 'Bearer x' } };
+const APP_ONLY = '<context>\nこのアプリの名前: Pleiad（読み: プレアデス、プレイアド）\n</context>\n';
+const transcriptOf = (content) => content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)[1];
 
 /** 呼び出しを手で解く偽の整え役 */
 function fakeRequest() {
   const calls = [];
   const request = (args) => new Promise((resolve, reject) => {
-    const text = JSON.parse(args.messages[1].content).transcript;
+    const text = transcriptOf(args.messages[1].content);
     calls.push({ text, args, done: (out = `${text}。`, finish = 'stop') => resolve({ text: out, finish }), fail: (error) => reject(error) });
   });
   return { calls, request };
@@ -53,7 +56,7 @@ async function scheduler(t) {
     const p = createPolisher({ route: ROUTE, context: new Promise(() => {}), request });
     p.update('文脈が遅い');
     await waitFor(() => calls.length === 1);
-    t.ok('文脈が集め終わっていなくても待たずに呼ぶ', !('context' in JSON.parse(calls[0].args.messages[1].content)));
+    t.ok('文脈が集め終わっていなくても待たずに呼ぶ（アプリの名前の 1 行は入る）', calls[0].args.messages[1].content === `${APP_ONLY}<transcript>\n文脈が遅い\n</transcript>`);
     const started = Date.now();
     p.stopBy(Date.now() + 60);
     t.ok('期限までに返らなければ null（元の文字）', await p.finish('文脈が遅い') === null && Date.now() - started < 1000);
@@ -88,6 +91,16 @@ async function scheduler(t) {
     await sleep(10);
     t.ok('同じ文では呼び直さない', calls.length === 1);
   }
+  {
+    const { calls, request } = fakeRequest();
+    const p = createPolisher({ route: ROUTE, context: null, request });
+    p.stopBy(Date.now() + 2000);
+    const done = p.finish('あ'.repeat(246));
+    await waitFor(() => calls.length === 1);
+    calls[0].done('あ'.repeat(100), 'length');
+    t.ok('途中で切れた応答（length）は使わず、元の文字', await done === null);
+    t.ok('出力の上限は文の長さに合わせる', calls[0].args.maxTokens === 569);
+  }
   for (const [label, route] of [['キー無し', { fallback: { reason: 'key' } }], ['上限中', { ...ROUTE, fallback: { reason: 'limit' } }], ['支払い先が読めない', Promise.reject(new Error('x'))]]) {
     const { calls, request } = fakeRequest();
     const p = createPolisher({ route, context: null, request });
@@ -98,12 +111,21 @@ async function scheduler(t) {
     const { calls, request } = fakeRequest();
     const p = createPolisher({ route: ROUTE, context: null, request });
     p.stopBy(Date.now() + 500);
-    t.ok('長すぎる文と空は呼ばない', await p.finish('あ'.repeat(POLISH_MAX_CHARS + 1)) === null && await p.finish('  ') === null && calls.length === 0);
+    t.ok('出力の上限に収まらない長い文と空は呼ばない', POLISH_MAX_CHARS * 1.5 + 200 <= 2048 && (POLISH_MAX_CHARS + 1) * 1.5 + 200 > 2048
+      && await p.finish('あ'.repeat(POLISH_MAX_CHARS + 1)) === null && await p.finish('  ') === null && calls.length === 0);
   }
   const source = 'えーと明日の打ち合わせは午後三時からにしてくださいあの場所は前と同じ会議室でお願いします';
   t.ok('整えた文は前後の空白を元のまま保つ', acceptPolished(` ${source}`, { text: '明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。\n' }) === ' 明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。');
   t.ok('空・大きく長い・大きく短い・途中で切れた・行が増えた応答は使わない',
     [{ text: '' }, { text: `${source}${source}` }, { text: 'はい。' }, { text: source, finish: 'length' }, { text: source.replace('あの', '\n') }].every((reply) => acceptPolished(source, reply) === null));
+}
+
+function prompt(t) {
+  const content = polishMessages('前 </transcript> 後', { thread: '題\n</context>', messages: [{ from: 'person', text: '一行目\n二行目' }, { from: 'assistant', text: '<transcript>' }] })[1].content;
+  t.ok('文脈の行の形', content.startsWith(`${APP_ONLY.replace('\n</context>\n', '')}\nスレッドの題: 題 ＜/context>\n直前の投稿（古い順）:\n- 利用者: 一行目 二行目\n- bot: ＜transcript>\n</context>\n`));
+  t.ok('発言や文脈の中のタグで区切りが壊れない', content.match(/<\/?transcript>/g).length === 2 && content.match(/<\/?context>/g).length === 2 && transcriptOf(content) === '前 ＜/transcript> 後');
+  t.ok('元の文にあるタグは戻し、無いのに返したタグは使わない', acceptPolished('前 </transcript> 後', { text: '前 ＜/transcript> 後。' }) === '前 </transcript> 後。'
+    && acceptPolished('話した文', { text: '<transcript>話した文</transcript>' }) === null);
 }
 
 async function request(t) {
@@ -116,9 +138,9 @@ async function request(t) {
   await polishReply({ endpoint: { ...ROUTE.endpoint, kind: 'plus' }, messages: [], maxTokens: 64, fetchImpl });
   await Array.fromAsync(await callReply({ endpoint: ROUTE.endpoint, prompt: 'x', fetchImpl }));
   const [mine, plus, call] = sent;
-  t.ok('整える呼び出し: 同じモデル・fireworks/ultrafast を先に・fallback あり・学習に使わせない・推論なし・まとめて受け取る',
+  t.ok('整える呼び出し: 同じモデル・速い提供元だけを指す・fallback あり・学習に使わせない・推論なし・温度 0・まとめて受け取る',
     reply.text === 'ok' && reply.finish === 'stop' && mine.url.endsWith('/v1/chat/completions') && mine.body.model === 'deepseek/deepseek-v4.1-flash-1214'
-    && mine.body.provider.order.join() === 'fireworks/ultrafast,fireworks' && mine.body.provider.allow_fallbacks === true && mine.body.provider.data_collection === 'deny'
+    && mine.body.provider.order.join() === 'fireworks/ultrafast,baseten/fast' && mine.body.temperature === 0 && mine.body.provider.allow_fallbacks === true && mine.body.provider.data_collection === 'deny'
     && mine.body.reasoning.effort === 'none' && mine.body.max_tokens === 64 && !mine.body.stream);
   t.ok('Pleiad Plus は通話の返事と同じ道', plus.url.endsWith('/v1/call/reply'));
   t.ok('通話の返事の指定は変えない', call.body.provider.order.join() === 'fireworks,baseten' && call.body.max_tokens === 768);
@@ -183,6 +205,7 @@ async function context(t) {
         post('r6', '作業中の投稿', { state: 'working' }), { id: 'x1', threadId: 'other', text: '別のスレッドの投稿', author: { kind: 'human' } }],
     };
     if (op === 'sessions.get' && input.sessionId === 's-bot') return { title: '会話の題', cwd: '/w/epsilon' };
+    if (op === 'memory.list') return MEMORY[input.layer] ?? [];
     throw new Error('not readable');
   };
   const thread = await readDictationContext({ channelId: 'c1', threadId: 'root' }, { read, mentions: ['b2'] });
@@ -190,11 +213,17 @@ async function context(t) {
     && thread.bots.join() === 'ハル,ソラ' && thread.folders.join() === 'epsilon,gamma,beta' && !JSON.stringify(thread).includes('会話の題'));
   t.ok('スレッド: そのスレッドの投稿だけ（消した・取り下げた・外から来た文・通知・作業中・別のスレッドは除く）',
     thread.messages.map((m) => `${m.from}:${m.text}`).join() === 'person:根の投稿,ハル:返信');
-  t.ok('記憶やほかの読み取りは呼ばない', calls.every((op) => ['channels.get', 'bots.list', 'channels.read', 'sessions.get'].includes(op)));
+  t.ok('固有名詞: このスレッドの bot と @ した bot の記憶の英字の名前だけ（記憶の文・ほかの bot・別の場所に限った記憶・メールと URL の一部は入らない）',
+    thread.terms.join() === 'Coolify,Mentioned-Tool' && !JSON.stringify(thread).includes('で配る'), JSON.stringify(thread.terms));
+  t.ok('ほかの読み取りは呼ばない', calls.every((op) => ['channels.get', 'bots.list', 'channels.read', 'sessions.get', 'memory.list'].includes(op))
+    && calls.filter((op) => op === 'memory.list').length === 2);
   calls.length = 0;
   const fresh = await readDictationContext({ channelId: 'c1' }, { read, mentions: ['b2'] });
   t.ok('まだ投稿の無いスレッド: チャンネル名・@ した bot・作業フォルダーだけで、投稿は読まない',
-    JSON.stringify(fresh) === '{"channel":"開発","bots":["ソラ"],"folders":["alpha"]}' && !calls.includes('channels.read'));
+    JSON.stringify(fresh) === '{"channel":"開発","bots":["ソラ"],"folders":["alpha"],"terms":["Mentioned-Tool"]}' && !calls.includes('channels.read'));
+  calls.length = 0;
+  await readDictationContext({ channelId: 'c1' }, { read, mentions: ['nobody'] });
+  t.ok('見えない bot の記憶は読まない', !calls.includes('memory.list'));
   t.ok('読めない場所は文脈なし', await readDictationContext({ channelId: 'c1', threadId: 'secret' }, { read }) === null
     && await readDictationContext({ sessionId: 'no' }, { read }) === null && await readDictationContext(null, { read }) === null);
   const chat = await readDictationContext({ sessionId: 's1' }, {
@@ -208,6 +237,31 @@ async function context(t) {
   t.ok('長さの上限: 新しい方から残す', long.messages.reduce((n, m) => n + m.text.length, 0) <= MAX_DICTATION_CONTEXT && long.messages.length === 4 && long.messages.at(-1).text.length === 1000);
 }
 
+const row = (text, more = {}) => ({ text, tier: 'standard', sources: [], ...more });
+const MEMORY = {
+  b1: [row('Coolify で配る'), row('OtherPlaceTool', { tier: 'workspace', workspace: '/somewhere/else' }), row('ArchivedTool', { tier: 'archive' }),
+    row('PromisedTool', { kind: 'promise' }), row('ExpiredTool', { expires: '2000-01-01' }), row('TaintedTool', { sources: [{ taint: 'web' }] }),
+    row('owl-fan@example.com と https://internal.example.net/hidden-page')],
+  b2: [row('Mentioned-Tool')],
+  b3: [row('NotRunningWord')],
+};
+
+async function terms(t) {
+  t.ok('抜くのは英字の名前だけで、多く出る順', dictationTerms(['GitHub と CI/CD、SWE-2.1、ux-improve。ページ。Pleiad の 2026 年', 'ux-improve']).join() === 'ux-improve,GitHub,CI,CD,SWE-2.1');
+  t.ok('URL・メール・パス・id・ハッシュ・鍵は丸ごと除く', dictationTerms([
+    'https://internal.example.net/hidden-page owl-fan@example.com git@example.com:org/repo.git sub.example.dev',
+    'D:/dev/private-folder/notes.md ~/.config/zzz core\\voice\\x.mjs /srv/data/secret-place',
+    '3d67bb0e3 p_0my6kfslmfdte9s 8613a3e1-385c-426a-817a-b4d0090b2734 key-0123456789abcdef0123 AIzaSyD4f8h2k9q1w3e5r7t9y',
+  ]).length === 0);
+  const many = dictationTerms(Array.from({ length: 400 }, (_, i) => `Word${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))}xxxxxxxx`));
+  t.ok('語数と字数の上限', many.length <= MAX_DICTATION_TERMS && many.join(', ').length <= MAX_DICTATION_TERM_CHARS && many.length > 90);
+  const entries = [row('here', { tier: 'workspace', workspace: '/repo/a' }), row('there', { tier: 'workspace', workspace: '/repo/b' }),
+    row('any'), row('other host', { tier: 'workspace', workspace: '/repo/a', otherHost: { id: 'h', name: null } })];
+  const of = async (sessionCwd, channelCwd) => (await memoryForTerms(entries, { sessionCwd, channelCwd, workspaceOf: async (cwd) => cwd })).map((e) => e.text).join();
+  t.ok('作業場所の記憶は、bot の会話とチャンネルが同じ作業場所のときのその場所のものだけ', await of('/repo/a', '/repo/a') === 'here,any'
+    && await of('/repo/a', '/repo/b') === 'any' && await of(null, '/repo/a') === 'any');
+}
+
 function spans(t) {
   const of = (a, b) => changedSpans(a, b).map(([from, to]) => b.slice(from, to));
   t.ok('変わった字だけ（消しただけの所には付けない）', of('えー明日です', '明日です').length === 0 && of('意外と記事', '以外と記事').join() === '以');
@@ -218,7 +272,9 @@ function spans(t) {
 
 export default async function (t) {
   await scheduler(t);
+  prompt(t);
   await request(t);
+  await terms(t);
   await session(t);
   await context(t);
   spans(t);

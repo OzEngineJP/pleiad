@@ -76,10 +76,10 @@ export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch })
 }
 
 // 音声入力の文字を整える呼び出し（core/voice/dictate-polish.mjs）。経路とモデルは通話の返事と同じで、
-// 停止した後の 2 秒に間に合わせるため、速い提供元を先にする。まとめて受け取る。
-const POLISH_ORDER = ['fireworks/ultrafast', 'fireworks'];
+// 停止した後の 2 秒に間に合わせるため、速い提供元を指す（'fireworks' だけだと遅い枠に流れるので入れない）。まとめて受け取る。
+const POLISH_ORDER = ['fireworks/ultrafast', 'baseten/fast'];
 export async function polishReply({ endpoint, messages, maxTokens, signal, fetchImpl = fetch }) {
-  const body = { ...CALL_REPLY, provider: { ...CALL_REPLY.provider, order: POLISH_ORDER }, max_tokens: maxTokens, messages };
+  const body = { ...CALL_REPLY, provider: { ...CALL_REPLY.provider, order: POLISH_ORDER }, temperature: 0, max_tokens: maxTokens, messages };
   const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
   // Plus は呼んだ側が先に切ると見積もり額で精算する。Plus の打ち切り（10 秒）より長くして、相手の返事を待つ
   const data = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 15_000, signal);

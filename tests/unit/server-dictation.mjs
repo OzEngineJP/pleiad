@@ -13,6 +13,7 @@ export const title = '音声入力の文字を整える（サーバー越し）:
 
 const SAID = 'えーと署名の鍵はどこですか';
 const FIXED = '署名の鍵はどこですか。';
+const APP = 'このアプリの名前: Pleiad（読み: プレアデス、プレイアド）';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
 
@@ -41,10 +42,16 @@ export default async function (t) {
   const c = await open({ port: server.port, token: server.token });
   const invoke = (op, args) => c.cmd('invoke', { op, args });
   const sent = () => api.records.chat.at(-1)?.body;
-  const user = () => JSON.parse(sent().messages.at(-1).content);
+  const user = () => sent().messages.at(-1).content;
+  const context = () => user().match(/^<context>\n([\s\S]*)\n<\/context>\n/)[1].split('\n');
+  const transcript = `<transcript>\n${SAID}\n</transcript>`;
   try {
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '短く答える' });
+    const hawk = await invoke('bots.create', { name: 'Hawk', icon: '🦅', backend: 'fake', persona: '短く答える' });
+    await invoke('memory.write', { layer: owl.id, text: '配るのは Coolify を使う。連絡先は owl-fan@example.com' });
+    await invoke('memory.write', { layer: owl.id, text: 'OtherPlaceTool で確かめる', tier: 'workspace', workspace: '/somewhere/else' });
+    await invoke('memory.write', { layer: hawk.id, text: 'NotRunningWord を使う' });
     const alpha = await invoke('channels.create', { name: 'alpha-room' });
     const beta = await invoke('channels.create', { name: 'beta-room' });
     const root = await invoke('channels.post', { channelId: alpha.id, text: 'このスレッドの根の投稿' });
@@ -61,22 +68,26 @@ export default async function (t) {
     const events = await dictate(server, { polish: true, place });
     t.ok('final の後、stopped の前に整えた文', events.some((e) => e.t === 'final' && e.text === SAID)
       && events.at(-2)?.t === 'polished' && events.at(-2).text === FIXED && events.at(-1).t === 'stopped', JSON.stringify(events));
-    t.ok('同じモデル・fireworks/ultrafast を先に・学習に使わせない', sent().model === 'deepseek/deepseek-v4.1-flash-1214'
-      && sent().provider.order[0] === 'fireworks/ultrafast' && sent().provider.data_collection === 'deny' && !sent().stream);
-    const thread = JSON.stringify(user());
-    t.ok('文脈はそのスレッドの投稿とチャンネル名', user().transcript === SAID && thread.includes('このスレッドの根の投稿') && thread.includes('このスレッドの返信') && thread.includes('alpha-room'));
+    t.ok('同じモデル・速い提供元だけを指す・学習に使わせない', sent().model === 'deepseek/deepseek-v4.1-flash-1214'
+      && sent().provider.order.join() === 'fireworks/ultrafast,baseten/fast' && sent().temperature === 0 && sent().provider.data_collection === 'deny' && !sent().stream);
+    const thread = user();
+    t.ok('文脈はアプリの名前の 1 行・そのスレッドの投稿・チャンネル名', context()[0] === APP && thread.endsWith(transcript)
+      && thread.includes('- 利用者: このスレッドの根の投稿') && thread.includes('このスレッドの返信') && thread.includes('チャンネル: alpha-room'), thread);
     t.ok('別のスレッド・別のチャンネルの投稿は入らない', !thread.includes('別のスレッド') && !thread.includes('別のチャンネル') && !thread.includes('beta-room'));
 
     await dictate(server, { polish: true, place: { channelId: alpha.id }, mentions: [owl.id] });
-    t.ok('まだ投稿の無いスレッドはチャンネル名と @ した bot の名前だけ', JSON.stringify(user().context) === '{"channel":"alpha-room","bots":["Owl"]}', JSON.stringify(user().context));
+    t.ok('まだ投稿の無いスレッドはアプリの名前・@ した bot の記憶の名前・チャンネル名・bot の名前だけ',
+      context().join('|') === `${APP}|固有名詞の一覧: Coolify|チャンネル: alpha-room|このスレッドの bot: Owl`, context().join('|'));
+    t.ok('動いていない bot の記憶・別の場所に限った記憶・メールの一部・記憶の文は入らない', !/NotRunning|OtherPlace|owl-fan|example|配るのは/.test(user()));
 
     await dictate(server, { polish: true, place: { channelId: 'c_000000000nothere' } });
-    t.ok('読めない場所は文脈なしで整える', user().transcript === SAID && !('context' in user()));
+    t.ok('読めない場所はアプリの名前の 1 行だけで整える', context().join('|') === APP && user().endsWith(transcript), user());
 
     const chat = await c.runTurn({ prompt: 'チャットで先に話した内容', backend: 'fake', cwd: scratch });
     await dictate(server, { polish: true, place: { sessionId: chat.sessionId } });
-    const talk = JSON.stringify(user().context ?? {});
-    t.ok('チャットはその会話の発言と作業フォルダーの名前', talk.includes('チャットで先に話した内容') && talk.includes(path.basename(scratch)) && !talk.includes('このスレッド'), talk);
+    const talk = context().join('\n');
+    t.ok('チャットはアプリの名前・その会話の発言・作業フォルダーの名前', context()[0] === APP && talk.includes('- 利用者: チャットで先に話した内容') && talk.includes(path.basename(scratch))
+      && !talk.includes('このスレッドの') && !talk.includes('固有名詞'), talk);
 
     const before = api.records.chat.length;
     const old = await dictate(server, {});
