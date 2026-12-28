@@ -3,6 +3,7 @@ import {
   applyTriggers, snapshotEditing, restoreEditing, replaceMarkdownRange, replaceKeepingPending, runsText, mergeEditingContent,
   rowTree, createHistory, posToOffset, offsetToPos, selectionMarkdown,
   deleteSelection, deleteAtEnd, pasteText, toggleMark, newAtom, insertAtom, removeAtoms, normalizeRows, indentList, renumber,
+  createSpeech, textMarkdown, insertAtomBeside,
 } from '../../web/md-doc.mjs';
 import { textHash, normalizeEditingState } from '../../web/md-editing-state.mjs';
 import { parseDrafts, serializeDrafts } from '../../web/channels/ch-attach-model.mjs';
@@ -108,6 +109,39 @@ export default async function (t) {
   const alone = insertAtom(st(''), newAtom({ pid: 'p2' }));
   t.ok('札だけの下書きの置き換えでも残る', order(replaceKeepingPending(alone, '話した', 0, 0)).includes('p2') && md(replaceKeepingPending(alone, '話した', 0, 0)) === '話した');
   t.ok('送信中の札が無ければ、今までの置き換えと同じ', JSON.stringify(replaceKeepingPending(s, 'x', 0, 1).sel) === JSON.stringify(replaceMarkdownRange(s, 'x', 0, 1).sel) && md(replaceKeepingPending(s, 'x', 0, 1)) === md(replaceMarkdownRange(s, 'x', 0, 1)));
+  // 話した文の書き込み（音声入力）: 書くのは話した文だけで、添付はいまの文書のものを残す
+  {
+    const keyOf = b => b.pid ?? (b.path === 'up/a.png' ? 'p1' : b.path);   // p1 は届くと up/a.png になる
+    const speechOf = (s, at = s.sel.s) => createSpeech(s, at, {}, keyOf);
+    const file = pid => newAtom({ pid });
+    const resolved = s => ({ ...s, blocks: s.blocks.map(b => (b.pid === 'p1' ? newAtom({ path: 'up/a.png' }) : b)) });
+    const atEnd = s => ({ b: s.blocks.length - 1, v: 0 });
+    const plainDraft = select(st('前\n\n後ろ'), 0, 1), typed = speechOf(plainDraft).compose(plainDraft, '話');
+    const replaced = replaceMarkdownRange(plainDraft, '話', 1, 1);
+    t.ok('添付の無い下書きは、Markdown の置き換えと同じ結果', md(typed) === md(replaced) && JSON.stringify(typed.sel) === JSON.stringify(replaced.sel));
+    const fileLast = insertAtom(select(st('下書き'), 0, 3), file('p1'));
+    const after = speechOf(fileLast, atEnd(fileLast)), opened = after.compose(fileLast, ''), spoken = after.compose(opened, '話した');
+    t.ok('末尾の添付の後ろで話すと、次の行に入る', order(spoken) === '下書き|p1|話した' && md(spoken) === '下書き\n話した', order(spoken));
+    t.ok('仮の ID の添付の札は、書き直すたびに残る', order(after.compose(spoken, '話した続き')) === '下書き|p1|話した続き');
+    const done = after.compose(resolved(spoken), '話した');
+    t.ok('録音中に届いた添付は、パスの行のまま残り、文とつながらない', /^下書き\n+\[添付\] up\/a\.png\n+話した$/.test(md(done)), JSON.stringify(md(done)));
+    t.ok('字の行だけの Markdown は、添付が届いても変わらない', textMarkdown(done.blocks) === textMarkdown(spoken.blocks));
+    t.ok('話す前に戻すと、届いた添付は残る', /^下書き\n+\[添付\] up\/a\.png$/.test(md(after.compose(done, null))), md(after.compose(done, null)));
+    t.ok('添付が変わらなければ、話す前は録音を始めた状態そのもの', md(after.compose(spoken, null)) === md(fileLast) && order(after.compose(spoken, null)) === '下書き|p1');
+    const early = select(st(''), 0, 0), first = speechOf(early), one = first.compose(early, 'あ');
+    const pasted = insertAtomBeside(one, file('p2'));
+    t.ok('録音中に貼った添付は、話した文の次に入る', order(first.compose(pasted, 'あい')) === 'あい|p2', order(first.compose(pasted, 'あい')));
+    t.ok('続けて貼った添付は、貼った順に並ぶ', order(first.compose(insertAtomBeside(pasted, file('p3')), 'あ')) === 'あ|p2|p3');
+    t.ok('話す前に戻しても、録音中に貼った添付は残る', order(first.compose(pasted, null)) === 'p2' && md(first.compose(pasted, null)) === '');
+    const head = insertAtom(st(''), file('p4')), lead = speechOf(head, { b: 0, v: 0 });
+    t.ok('添付の前で話すと、前の行に入る', order(lead.compose(lead.compose(head, ''), '先')) === '先|p4');
+    const blank = insertAtomBeside(select(st(''), 0, 0), file('p5'));
+    t.ok('空の行を添付で置き換えない（話す行が残る）', blank.blocks.filter(b => b.kind !== 'att' && !b.pad).length === 1);
+    const whole = first.compose(resolved(insertAtomBeside(one, file('p1'))), 'あい');
+    t.ok('話した所の Markdown の範囲に、後ろの添付は入らない', JSON.stringify(first.span(whole.blocks)) === '[0,2]', JSON.stringify(first.span(whole.blocks)));
+    const lines = first.compose(early, 'あ\n\nい'), mid = { blocks: lines.blocks, sel: caret(0, 1) };
+    t.ok('話した所の中に添付があるときは、置き換える範囲を返さない', first.span(resolved(insertAtomBeside(mid, file('p1'))).blocks) === null);
+  }
   for (const [kind, marker, text] of [
     ['quote', 'secret', 'secret body'], ['h', 'body', 'body text'], ['code', 'lang', 'language'],
     ['cont', 'body', 'body'], ['ul', '> ', '> quote'], ['ol', '- ', '- item'],

@@ -123,6 +123,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
     /** 録音を片付ける。欄の高さをどうするかは呼び出し側が決める */
     function reset(how = 'leave') {
       if (run) {
+        run.write.end();
         report(run, how);
         release(run);
         clearTimeout(run.deadline);
@@ -235,6 +236,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       hold.keep();
       note = '';
       prompt.focus({ preventScroll: true });
+      r.write.place();   // focus() は先頭に置く。録音中に貼る添付が、話す位置に合うようにする
       paint();
       const fail = () => { if (run === r) finish(t('voice.note.sttUnavailable')); };
       r.link = createLink({ token, mode: 'dictate', openChatVoiceSocket, onAudio() {}, onClose: fail,

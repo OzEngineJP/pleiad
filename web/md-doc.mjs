@@ -586,6 +586,125 @@ export function replaceKeepingPending(st, value, start, end, opts = {}) {
   return { blocks, sel: caret(p.b, p.v) };
 }
 
+// ------------------------------------------------------------------ 話した文の書き込み（音声入力）
+/** 字の行（添付と、添付の前後の余白の行を除く） */
+const textRows = (blocks) => blocks.filter((b) => b.kind !== 'att' && !(b.pad && isEmptyBlock(b)));
+/** 字の行だけの Markdown。添付が出入りしても、届いても変わらない */
+export const textMarkdown = (blocks, opts = {}) => docToMarkdown(textRows(blocks), opts);
+
+/**
+ * st の pos の位置に話した文を書く。文は字の行だけの Markdown の 1 か所に入れ、添付はいまの文書（now）のものを、
+ * 話し始めた位置の前か後ろかを保って置き直す（録音を始めた後に貼った・届いた・外した添付のまま）。
+ * 添付の上・添付の余白の行で話し始めたら、文は新しい行に入る。keyOf は、届いて仮の ID がパスに替わっても同じ値を返す
+ */
+export function createSpeech(st, pos, opts = {}, keyOf = (b) => b.pid ?? b.path) {
+  const cur = st.blocks[pos.b];
+  const alone = cur.kind === 'att' || Boolean(cur.pad && isEmptyBlock(cur));
+  const head = textRows(st.blocks.slice(0, pos.b)).length;
+  const original = textRows(st.blocks);
+  const open = original.slice();
+  if (alone) open.splice(head, 0, emptyBlock());
+  const layout = docLayout(open, null, opts);
+  const at = posToOffset(open, { b: head, v: alone ? 0 : pos.v }, layout);
+  const tail = open.length - head - 1;   // 話す行より後ろの行の数
+  const sides = new Map(st.blocks.flatMap((b, i) => (b.kind === 'att' ? [[keyOf(b), i < pos.b]] : [])));
+  const initial = [...sides.keys()].join('\n');
+
+  /** now の添付を置き直した状態。value は話した文（'' は話す行だけを開く。null は話す前） */
+  function compose(now, value) {
+    const current = now.blocks.filter((b) => b.kind === 'att');
+    // 添付が変わっていなければ、話す前は録音を始めた状態そのもの（選んだ範囲も）。添付の中身は今のもの（届いていればパス）
+    if (value === null && current.map(keyOf).join('\n') === initial) {
+      let k = 0;
+      return { blocks: st.blocks.map((b) => (b.kind === 'att' ? { ...current[k++] } : b)), sel: structuredClone(st.sel) };
+    }
+    const rows = value === null ? original : value === '' ? open
+      : markdownToDoc(layout.text.slice(0, at) + value + layout.text.slice(at), opts).filter((b) => !(b.pad && isEmptyBlock(b)));
+    const count = textRows(now.blocks).length;
+    const places = [];
+    let j = 0;   // now で、その添付より前にある字の行の数
+    for (const b of now.blocks) {
+      if (b.kind !== 'att') { if (!(b.pad && isEmptyBlock(b))) j++; continue; }
+      const front = sides.get(keyOf(b)) ?? j <= head;
+      const to = front ? Math.min(j, head) : Math.max(rows.length - tail, j + rows.length - count);
+      places.push({ att: b, front, to: Math.max(places.at(-1)?.to ?? 0, Math.min(to, rows.length)) });
+    }
+    const blocks = [];
+    for (let i = 0, next = 0; i <= rows.length; i++) {
+      for (; next < places.length && places[next].to === i; next++) {
+        if (blocks.at(-1)?.kind === 'att') blocks.push({ ...emptyBlock(), pad: true });
+        blocks.push({ ...places[next].att });
+      }
+      if (i < rows.length) blocks.push(rows[i]);
+    }
+    ensureShape(blocks);
+    let sel;
+    if (value) {
+      const p = offsetToPos(rows, at + value.length, docLayout(rows, null, opts));
+      sel = caret(Math.max(0, blocks.indexOf(rows[p.b])), p.v);
+    } else {
+      const own = blocks.indexOf(value === '' ? open[head] : cur);
+      const after = places.find((p) => !p.front);
+      // 添付の上・余白の行で話し始めて、その行が無いとき: 後ろの添付の手前
+      const fallback = after ? blocks.findIndex((b) => b.kind === 'att' && keyOf(b) === keyOf(after.att)) - 1 : blocks.length - 1;
+      sel = own >= 0 ? caret(own, alone ? 0 : pos.v) : caret(Math.max(0, fallback), 0);
+    }
+    return { blocks, sel };
+  }
+
+  /** 字の行だけの Markdown の位置 → blocks の中の位置 */
+  function locate(blocks, offset) {
+    const rows = textRows(blocks), p = offsetToPos(rows, offset, docLayout(rows, null, opts));
+    return { b: Math.max(0, blocks.indexOf(rows[p.b])), v: p.v };
+  }
+
+  /**
+   * 話した所の、blocks の Markdown の中の位置 [from, to)。話した所の前後の字がそのままのときだけ。
+   * 違うとき・中に添付があるとき（置き換えると添付まで消える）は null
+   */
+  function span(blocks) {
+    const rows = textRows(blocks), L = docLayout(rows, null, opts);
+    const to = L.length - (layout.length - at);
+    if (to < at || !L.text.startsWith(layout.text.slice(0, at)) || !L.text.endsWith(layout.text.slice(at))) return null;
+    if (!blocks.some((b) => b.kind === 'att' && b.path)) return [at, to];
+    const full = docLayout(blocks, null, opts);
+    const map = (offset) => {
+      const line = L.lines.findLast((l) => l.start <= offset);
+      const same = line && full.lines.find((l) => blocks[l.b] === rows[line.b]);
+      return same ? { b: same.b, offset: same.start + Math.min(offset - line.start, same.raw.length) } : null;
+    };
+    const from = map(at), end = map(to);
+    if (!from || !end || blocks.slice(from.b + 1, end.b).some((b) => b.kind === 'att' && b.path)) return null;
+    return [from.offset, end.offset];
+  }
+
+  /** 話し始めた位置から n 字目が、blocks のどこか */
+  return { alone, compose, locate: (blocks, n) => locate(blocks, at + n), span };
+}
+
+/**
+ * 録音中に添付を足す。字の行は割らず、空の行も置き換えない（話した文の行を動かさない）。
+ * 行の頭なら手前へ、ほかはその行と続く添付の後ろへ。キャレットは動かさない
+ */
+export function insertAtomBeside(st, atom) {
+  const blocks = st.blocks.slice();
+  const { b, v } = st.sel.s;
+  const blk = blocks[b];
+  let at = b;
+  if (!(blk.kind !== 'att' && blk.kind !== 'code' && v === 0 && runsLength(blk.runs))) {
+    if (blk.kind === 'code') {
+      const S = rowTree(blocks), node = S.info[b]?.node;
+      at = (node?.t === 'code' ? S.idx[node.end] ?? b : b) + 1;
+    } else at = b + 1;
+    while (blocks[at] && (blocks[at].kind === 'att' || (blocks[at].pad && isEmptyBlock(blocks[at])))) at++;
+  }
+  blocks.splice(at, 0, atom);
+  if (blocks[at - 1]?.kind === 'att') blocks.splice(at, 0, { ...emptyBlock(), pad: true });
+  ensureShape(blocks);
+  const own = blocks.indexOf(blk);
+  return { blocks, sel: own >= 0 ? caret(own, v) : caret(blocks.indexOf(atom) + 1, 0) };
+}
+
 /** 編集の取り消しで、脇に取った書きかけを編集中の中身へ足す。前後の空白を除いて、段落の区切りでつなぐ */
 export function mergeEditingContent(parts) {
   return { text: parts.map((part) => String(part?.text ?? '').trim()).filter(Boolean).join('\n\n') };
