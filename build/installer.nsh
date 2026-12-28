@@ -160,6 +160,9 @@
           ${if} $5 == "rewrite"
             System::Call '$1->20(w "$appExe") i .r0'
             ${if} $0 == 0
+              System::Call '$1->9(w "$INSTDIR") i .r0' ; IShellLinkW::SetWorkingDirectory
+            ${endIf}
+            ${if} $0 == 0
               System::Call '$2->6(w "$R6", i 1) i .r0'
               ${if} $0 == 0
                 StrCpy $R5 "repaired"

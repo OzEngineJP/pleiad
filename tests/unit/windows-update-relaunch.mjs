@@ -320,6 +320,7 @@ Var newDesktopLink
 ${repairFunctions}
 Section
   ReadEnvStr $appExe PROBE_APP
+  ReadEnvStr $INSTDIR PROBE_INSTDIR
   ReadEnvStr $newStartMenuLink PROBE_MENU
   ReadEnvStr $newDesktopLink PROBE_DESKTOP
   Call pleiadRepairShortcuts
@@ -332,14 +333,14 @@ function psRun(script) {
   return execFileSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${script}`], { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim().replace(/^\ufeff/, '');
 }
 
-function makeLink(lnk, target, { hotkey, description }) {
+function makeLink(lnk, target, { hotkey, description, workingDirectory = path.dirname(target) }) {
   fs.mkdirSync(path.dirname(lnk), { recursive: true });
-  psRun(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(lnk)}); $s.TargetPath = ${psQuote(target)}; $s.WorkingDirectory = ${psQuote(path.dirname(target))}; $s.Hotkey = ${psQuote(hotkey)}; $s.Description = ${psQuote(description)}; $s.Save()`);
+  psRun(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(lnk)}); $s.TargetPath = ${psQuote(target)}; $s.WorkingDirectory = ${psQuote(workingDirectory)}; $s.Hotkey = ${psQuote(hotkey)}; $s.Description = ${psQuote(description)}; $s.Save()`);
   if (!fs.existsSync(lnk)) throw new Error(`could not create the test shortcut: ${lnk}`);
 }
 
 function linkInfo(lnk) {
-  const out = psRun(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(lnk)}); [ordered]@{ target = $s.TargetPath; hotkey = $s.Hotkey; description = $s.Description } | ConvertTo-Json -Compress`);
+  const out = psRun(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(lnk)}); [ordered]@{ target = $s.TargetPath; workingDirectory = $s.WorkingDirectory; hotkey = $s.Hotkey; description = $s.Description } | ConvertTo-Json -Compress`);
   return JSON.parse(out);
 }
 
@@ -373,21 +374,21 @@ async function shortcutRepairInInstaller(t) {
     const app = path.join(caseDir, 'app.exe');
     fs.writeFileSync(app, '');
     const probe = path.join(dir, 'shortcut-probe.exe');
-    const runProbe = ({ probeApp = app, ...env }) => execFileSync(probe, [], { env: { ...process.env, PROBE_APP: probeApp, ...env }, windowsHide: true, timeout: 20_000 });
+    const runProbe = ({ probeApp = app, ...env }) => execFileSync(probe, [], { env: { ...process.env, PROBE_APP: probeApp, PROBE_INSTDIR: path.dirname(probeApp), ...env }, windowsHide: true, timeout: 20_000 });
 
     // スタートメニュー側は消えた写しを指し、デスクトップ側は正しい exe を指す
     const wrongTarget = path.join(caseDir, 'removed copy', 'Pleiad.exe');
     const menu = path.join(caseDir, 'start menu', 'Pleiad.lnk');
     const desktop = path.join(caseDir, 'desktop', 'Pleiad.lnk');
-    makeLink(menu, wrongTarget, { hotkey: 'CTRL+ALT+P', description: 'broken copy' });
+    makeLink(menu, wrongTarget, { hotkey: 'CTRL+ALT+P', description: 'broken copy', workingDirectory: path.join(caseDir, 'removed work') });
     makeLink(desktop, app, { hotkey: 'CTRL+ALT+Q', description: 'keep me' });
     const desktopBefore = { bytes: fs.readFileSync(desktop), mtimeNs: fs.statSync(desktop, { bigint: true }).mtimeNs, info: linkInfo(desktop) };
 
     runProbe({ PROBE_MENU: menu, PROBE_DESKTOP: desktop });
     const menuInfo = linkInfo(menu);
     const desktopInfo = linkInfo(desktop);
-    t.ok('リンク先が違うショートカットは今の exe を指すよう直り、ショートカット キーと説明を残す',
-      samePath(menuInfo.target, app) && sameHotkey(menuInfo.hotkey, 'CTRL+ALT+P') && menuInfo.description === 'broken copy', JSON.stringify(menuInfo));
+    t.ok('リンク先が違うショートカットは今の exe とそのフォルダーを指すよう直り、ショートカット キーと説明を残す',
+      samePath(menuInfo.target, app) && samePath(menuInfo.workingDirectory, path.dirname(app)) && sameHotkey(menuInfo.hotkey, 'CTRL+ALT+P') && menuInfo.description === 'broken copy', JSON.stringify(menuInfo));
     t.ok('リンク先が合っているショートカットは書き直さない（内容・更新時刻・ショートカット キー・説明が同じ）',
       fs.readFileSync(desktop).equals(desktopBefore.bytes) && fs.statSync(desktop, { bigint: true }).mtimeNs === desktopBefore.mtimeNs
       && sameHotkey(desktopInfo.hotkey, desktopBefore.info.hotkey) && desktopInfo.description === desktopBefore.info.description,
@@ -402,7 +403,7 @@ async function shortcutRepairInInstaller(t) {
     let corruptInfo = null;
     let corruptError = '';
     try { corruptInfo = linkInfo(corrupt); } catch (error) { corruptError = error.message; }
-    t.ok('リンク先を読めないショートカットは起動できる側（今の exe）に直す', !!corruptInfo && samePath(corruptInfo.target, app), corruptError || JSON.stringify(corruptInfo));
+    t.ok('リンク先を読めないショートカットは起動できる側（今の exe とそのフォルダー）に直す', !!corruptInfo && samePath(corruptInfo.target, app) && samePath(corruptInfo.workingDirectory, caseDir), corruptError || JSON.stringify(corruptInfo));
     t.ok('ショートカットが無い場所には作らない', !fs.existsSync(absent));
 
     // 全員用の入れ先では、32 ビットのインストーラーが読む "Program Files (x86)" の綴りも同じリンク先として扱う（対象の exe は作らず、文字列の差だけを見る）
