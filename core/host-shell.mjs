@@ -6,6 +6,7 @@
 // - 標準入力は渡さない（閉じる）。対話が要るコマンドは入力を待たずに終わるか、止めるまで止まっている
 // - 上限の時間を過ぎたら、子のプロセスごと止める
 import { run } from './process.mjs';
+import { bootEnv } from './boot-env.mjs';
 import { shellTreeKill } from './win-shell-kill.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -59,26 +60,53 @@ export function hostShell(env = process.env) {
   return { file, name: path.basename(file) };
 }
 
+/** シェルを起こす起動役（launcher）の設定と、起動役へ渡す許可名の一覧の環境変数 */
+export const SHELL_LAUNCHER_ENV = 'PLEIAD_SHELL_LAUNCHER';
+export const SHELL_LAUNCHER_ENV_NAMES = 'PLEIAD_SHELL_ENV_NAMES';
+const LAUNCH_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** 設定された起動役。サーバーの起動用の変数は process.env から外れているので bootEnv も見る */
+export function shellLauncher(env = process.env) {
+  return env[SHELL_LAUNCHER_ENV] ?? bootEnv(SHELL_LAUNCHER_ENV) ?? null;
+}
+
+/**
+ * 起動役へ渡す環境。値を 1001 側へ渡してよい名前（passEnv）だけを載せ、起動役はこの一覧以外を渡さない。
+ * 制御プロセスの env をここで絞るので、一覧が無ければ起動役にも何も渡さない（起動役自身の一覧の名前だけ）。
+ */
+function launcherEnvironment(env, passEnv) {
+  const names = [...new Set((Array.isArray(passEnv) ? passEnv : []).filter(name => LAUNCH_ENV_NAME.test(name) && name !== SHELL_LAUNCHER_ENV_NAMES))];
+  const out = { [SHELL_LAUNCHER_ENV_NAMES]: names.join(',') };
+  for (const name of names) if (Object.hasOwn(env, name)) out[name] = env[name];
+  return out;
+}
+
 /**
  * コマンドを 1 回走らせる。
  * @returns Promise<{ exitCode, signal, stdout, stderr, durationMs, timedOut, stopped, truncated, leftover?, startError? }>
  *   exitCode は分からなければ null（止めた・上限・起動できない）
  *   leftover は、シェルは終わったが出力のパイプを握ったプロセスが残った（裏で起こしたサーバーなど。その後の出力は読まない）
  */
-export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env }) {
+export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env, passEnv = null, launcher }) {
   // シェルが終わっても、出力のパイプを握った子が残って close が来ないことがある。
   //   - 止めたとき: Git Bash のループを止めると、fork の途中の子が親を失って止まったまま残る（40 回に 1 回ほど）
   //   - 自分で終わったとき: PowerShell の `Start-Process -RedirectStandardOutput` で起こしたサーバーが、シェルの出力のパイプを継いで握り続ける
   //     （シェルの子でなくなるので、上限で木ごと止めても届かない。2026-10-18）
   // どちらも、シェルが終わってから少し待って締める。自分で終わったときは終了コードを残し、パイプが残ったこと（leftover）を返す（core/process.mjs の exitCloseGraceMs）
   const shell = hostShell(env);
-  return run(shell.file, argsFor(shell.file, command), {
-    cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+  const args = argsFor(shell.file, command);
+  const launch = launcher === undefined ? shellLauncher(env) : launcher;
+  const options = {
+    cwd, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     timeoutMs, signal, onOutput, maxOutputChars: OUTPUT_LIMIT, killTree: true,
     // Git Bash は Windows の親子関係が切れるので、taskkill だけでは中の処理が残る
     treeKill: shellTreeKill(shell.file),
     exitCloseGraceMs: EXIT_CLOSE_GRACE_MS, killedCloseGraceMs: KILLED_CLOSE_GRACE_MS,
-  });
+  };
+  // 起動役があるときは [起動役, シェルの実行ファイル, ...引数] を起こす。起動役が無い・つながらないときも 1000 側へ落とさず、
+  // この起動の失敗・終了コードをそのまま返す。passEnv に入れた名前だけが起動役の環境に載る。
+  if (launch) return run(launch, [shell.file, ...args], { ...options, env: launcherEnvironment(env, passEnv) });
+  return run(shell.file, args, { ...options, env });
 }
 
 /**

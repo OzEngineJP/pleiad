@@ -50,7 +50,7 @@ const bootValues = (scratch) => ({
   PLEIAD_SYSTEM_LOCALE: 'en', PLEIAD_SERVER_LOG: path.join(scratch, 'server.log'),
   PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), PLEIAD_RUNTIME_KEY: 'test-key',
   PLEIAD_RUNTIME_RESOURCES: path.join(scratch, 'resources'), AGENT_HOST_RUNTIME_DIR: path.join(scratch, 'runtime-dir'),
-  PLEIAD_LINE_SHELL_HOLDER: 'on',
+  PLEIAD_LINE_SHELL_HOLDER: 'on', PLEIAD_SHELL_LAUNCHER: '/boot/shell-launcher',
   PLEIAD_TOOL_SHELL_HOLDER: 'on', PLEIAD_HOLDER_BOOT_IDLE_MS: '5000',
 });
 
@@ -92,7 +92,9 @@ export default async function (t) {
   const saved = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, process.env[k]]));
   t.ok('試験内のホストと startServer の停止確認は起動元にかかわらず手元に向く',
     process.env.PLEIAD_BROWSER_HALT_URL === 'http://127.0.0.1:1/' && PLEIAD_BROWSER_HALT_URL === 'http://127.0.0.1:1/');
-  Object.assign(process.env, bootValues(scratch), { PLEIAD_BROWSER_HALT_URL });
+  const processBootValues = bootValues(scratch);
+  delete processBootValues.PLEIAD_SHELL_LAUNCHER;   // 起動役そのものの検査は host-shell-launcher。ここでは従来どおりのシェルへ入らないことを見る
+  Object.assign(process.env, processBootValues, { PLEIAD_BROWSER_HALT_URL });
   try {
     takeBootEnv(process.env);
     let destination;
@@ -133,6 +135,7 @@ export default async function (t) {
   delete values.PLEIAD_SERVER_LOG;
   delete values.PLEIAD_PORT;   // startServer が 0 を渡す
   delete values.PLEIAD_TOKEN;
+  delete values.PLEIAD_SHELL_LAUNCHER;   // ここでは従来どおりのシェルへ起動用の変数が届かないことを見る
   await fs.mkdir(values.PLEIAD_RUNTIME_ROOT, { recursive: true });
   // 実行場所の置き場があるので `!` の行は保持役の子に載る（無停止の更新 段階 3）。保持役はテストが先に起こし（detached）、終わりに止める
   // （サーバーが起こした保持役は、止めるまで実行場所のファイルを持ち、一時ディレクトリを消せない）

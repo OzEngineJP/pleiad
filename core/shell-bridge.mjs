@@ -156,7 +156,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     const env = { ...process.env, ...(owner.env ?? {}) };
     const file = resolveShell(choice, env);
     if (!file) throw new Error(agentT(lng, 'shell.shellMissing', { shell: choice }));
-    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file, AGENT_HOST_SHELL: file } }; // legacy-name-ok
+    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file, AGENT_HOST_SHELL: file }, passEnv: Object.keys(owner.env ?? {}) }; // legacy-name-ok
   }
 
   /** ジョブを始める。終わったら onJobEnd。job.done は結果の Promise。
@@ -164,7 +164,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   function launch(sessionId, plan, { timeoutMs, kind }) {
     const map = jobsOf(sessionId);
     const job = { id: `sh-${crypto.randomUUID().slice(0, 8)}`, kind, stoppedBy: null, sessionId, command: plan.command, cwd: plan.cwd, shell: plan.shell, startedAt: now(),
-      endedAt: null, exitCode: null, stopped: false, timedOut: false, leftover: false, endReceived: false, out: outputBuffer(), ac: new AbortController(), env: plan.env, held: null };
+      endedAt: null, exitCode: null, stopped: false, timedOut: false, leftover: false, endReceived: false, out: outputBuffer(), ac: new AbortController(), env: plan.env, envNames: plan.passEnv, held: null };
     map.set(job.id, job);
     onJobStart(sessionId, viewOf(job));
     job.done = (async () => {
@@ -178,7 +178,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
         return driveHeld(job, held);
       }
       onJobPlacement(sessionId, viewOf(job), false);
-      return runHostShell({ command: plan.command, cwd: plan.cwd, timeoutMs, signal: job.ac.signal, env: plan.env,
+      return runHostShell({ command: plan.command, cwd: plan.cwd, timeoutMs, signal: job.ac.signal, env: plan.env, passEnv: plan.passEnv,
         onOutput: (_stream, piece) => job.out.push(piece) });
     })().then((r) => {
       Object.assign(job, { endedAt: Number.isFinite(r?.endedAt) ? r.endedAt : now(), exitCode: Number.isInteger(r?.exitCode) ? r.exitCode : null,

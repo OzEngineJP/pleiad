@@ -16,6 +16,7 @@ import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
+import { shellLauncher } from './host-shell.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
 export const SHELL_MARK = 'shell';
@@ -138,7 +139,7 @@ export function createShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT
         return null;
       }
       if (!started) return null;
-      started.source.write(lineOf({ t: 'run', command: run.command, cwd: run.cwd, timeoutMs }));
+      started.source.write(lineOf({ t: 'run', command: run.command, cwd: run.cwd, timeoutMs, envNames: Object.keys(run.env ?? {}), ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
       return heldShell(started.source);
     },
     async adoptable() {

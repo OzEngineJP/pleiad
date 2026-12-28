@@ -13,6 +13,7 @@ import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
+import { shellLauncher } from './host-shell.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
 export const PLEIAD_SHELL_MARK = 'pleiad_shell';
@@ -142,7 +143,7 @@ export function createPleiadShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIM
         return null;
       }
       if (!started) return null;
-      started.source.write(lineOf({ t: 'run', command: job.command, cwd: job.cwd, timeoutMs }));
+      started.source.write(lineOf({ t: 'run', command: job.command, cwd: job.cwd, timeoutMs, envNames: Array.isArray(job.envNames) ? job.envNames : [], ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
       return heldJob(started.source);
     },
     async adoptable() {

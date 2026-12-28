@@ -19,6 +19,7 @@
  * - PLEIAD_AGY_HOLDER: agy を保持役に載せるか（段階 3。core/backends/antigravity.mjs・acp-held.mjs）。同上
  * - PLEIAD_LINE_SHELL_HOLDER: `!` の行を保持役に載せるか（無停止の更新 段階 3。core/shell-held.mjs）。同じく継がせない
  * - PLEIAD_TOOL_SHELL_HOLDER: pleiad_shell のジョブを保持役に載せるか（core/pleiad-shell-held.mjs）。同じく継がせない
+ * - PLEIAD_SHELL_LAUNCHER: シェルを実際に起こす起動役（core/host-shell.mjs）。クラウドのホストだけが使い、子のシェルへは継がせない
  * - PLEIAD_MCP_HOLDER: 外部の stdio MCP を保持役に載せるか（core/context-mcp-held.mjs）。同じく継がせない
  * - PLEIAD_HOLDER_BOOT_IDLE_MS: 保持役が、子も親も居ないまま終わるまでの ms（テストが短くする。core/process.mjs の start）
  * - PLEIAD_CHROME_LINK: Chrome への接続を接続の子（保持役の子）に持たせるか（core/chrome/link.mjs）。`off` でサーバーの中の ws。同じく継がせない
@@ -38,6 +39,7 @@ export const BOOT_ENV_NAMES = Object.freeze([
   'PLEIAD_RUNTIME_RESOURCES', 'AGENT_HOST_RUNTIME_DIR', 'PLEIAD_RUNTIME_DIR',
   'PLEIAD_CLAUDE_HOLDER', 'PLEIAD_CODEX_HOLDER', 'PLEIAD_OPENCODE_HOLDER', 'PLEIAD_AGY_HOLDER', 'PLEIAD_LINE_SHELL_HOLDER',
   'PLEIAD_TOOL_SHELL_HOLDER', 'PLEIAD_HOLDER_BOOT_IDLE_MS', 'PLEIAD_MCP_HOLDER',
+  'PLEIAD_SHELL_LAUNCHER',
   'PLEIAD_CHROME_LINK',
   'PLEIAD_WAITING_TRACE',
   'PLEIAD_REMOTE_BROWSER_ORIGIN', 'PLEIAD_BROWSER_HALT_URL',

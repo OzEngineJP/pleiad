@@ -22,6 +22,7 @@ function onLine(line) {
   const { command, cwd, timeoutMs } = message;
   runHostShell({
     command: String(command ?? ''), cwd: cwd || undefined, timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : 10 * 60 * 1000, signal: ac.signal,
+    passEnv: Array.isArray(message.envNames) ? message.envNames : [], ...(typeof message.launcher === 'string' && message.launcher ? { launcher: message.launcher } : {}),
     onOutput: (stream, text) => write({ t: stream === 'stderr' ? 'e' : 'o', x: text }),
   }).then(({ stdout: _o, stderr: _e, ...result }) => {
     // 出力は o・e で流し終えている。最後の行を書き切ってから終わる（stdin は保持役が開けたままなので、自分で終わる）
