@@ -12,6 +12,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { connectHolder } from '../../core/holder/client.mjs';
 import { defaultHolderRoot } from '../../core/process.mjs';
 import { hash } from '../../core/context-runtime.mjs';
+import { hostShell } from '../../core/host-shell.mjs';
 import { openPlaces } from '../../core/place/index.mjs';
 import { ROOT, startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
@@ -78,8 +79,14 @@ export default async function (t) {
   const completions = installFakePlusModels(plus, { upstream: fixture.model.baseUrl + '/chat/completions',
     upstreamKey: 'fixture-key-only', runtime, desktopToken, v2: {} });
   const byok = await startFakeCompatApi({ keys: ['desktop-fixture-key'], models: [{ id: 'desktop-fixture', vision: true }] });
+  // クラウドのホストは起動役が無いとシェルを走らせない。試験の起動役は node で、シェルの位置に置いた .mjs が引数を本物のシェルへ渡す
+  const forwardShell = path.join(scratch, 'forward-shell.mjs');
+  await fs.writeFile(forwardShell, `import { spawnSync } from 'node:child_process';
+process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2), { stdio: 'inherit' }).status ?? 1);
+`);
   const options = { ...serverEntry, dataDir: path.join(scratch, 'data'), env: {
     ...fixture.env, PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude',
+    PLEIAD_SHELL_LAUNCHER: process.execPath, PLEIAD_SHELL: forwardShell,
     PLEIAD_PLUS_API: plus.url, PLEIAD_AGENT_BASE_URL: 'http://127.0.0.1:1/v1',
     PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
     PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),

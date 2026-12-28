@@ -2,9 +2,11 @@
 // サーバーの core/shell-held.mjs・core/pleiad-shell-held.mjs が保持役に起こさせる。シェルは core/host-shell.mjs の runHostShell でこのプロセスの子として走らせ
 // （今の流れと同じシェル・引数・上限の時間・出力の上限・木ごとの停止）、stdout と stderr を 1 行 1 JSON の記録にして出す。保持役の記録は行ごとで
 // stderr を持たないので、両方をここで行にする。
-//   サーバー -> stdin   { t: 'run', command, cwd, timeoutMs }（最初の 1 行）・{ t: 'stop' }（止める）
+//   サーバー -> stdin   { t: 'run', command, cwd, timeoutMs, env, launch }（最初の 1 行）・{ t: 'stop' }（止める）
 //   stdout -> 記録     { t: 'o', x }（stdout のかたまり）・{ t: 'e', x }（stderr のかたまり）・{ t: 'done', exitCode, signal, durationMs, endedAt, timedOut, stopped, truncated, leftover?, startError? }（最後に 1 回）
 // 上限の時間はこのプロセスが数える（サーバーが入れ替わっても続く）。シェルの標準入力は今の流れと同じく渡さない（閉じる）。
+// env（秘密情報と変数）は、このプロセスを起こす環境変数ではなく stdin のデータで受け取る。NODE_OPTIONS などが入っていても、この包み（制御側の Node）の起動には効かない。
+// stdin の行は保持役の記録・札・ログに残らない（policy は 'none'。core/holder/holder.mjs の forwardWrite）。
 // サーバーが居ない間も保持役が stdout を読むので、出力は止まらない。
 import { runHostShell } from './host-shell.mjs';
 
@@ -12,7 +14,6 @@ const write = value => process.stdout.write(`${JSON.stringify(value)}\n`);
 const ac = new AbortController();
 let started = false;
 let buffer = '';
-
 function onLine(line) {
   let message;
   try { message = JSON.parse(line); } catch { return; }
@@ -20,8 +21,11 @@ function onLine(line) {
   if (message?.t !== 'run' || started) return;
   started = true;
   const { command, cwd, timeoutMs } = message;
+  const extra = message.env ?? {};
   runHostShell({
     command: String(command ?? ''), cwd: cwd || undefined, timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : 10 * 60 * 1000, signal: ac.signal,
+    // 起こし方はサーバーが決めて渡す（この包みは起動用の変数を持たない）
+    env: { ...process.env, ...extra }, passEnv: Object.keys(extra), launch: message.launch,
     onOutput: (stream, text) => write({ t: stream === 'stderr' ? 'e' : 'o', x: text }),
   }).then(({ stdout: _o, stderr: _e, ...result }) => {
     // 出力は o・e で流し終えている。最後の行を書き切ってから終わる（stdin は保持役が開けたままなので、自分で終わる）
