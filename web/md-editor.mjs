@@ -668,7 +668,7 @@ export function createMarkdownEditor(root, o) {
     root.classList.remove('md-atom-sel');
   }
 
-  /** 文書を反映する。reason は履歴の分け方（'type' 以外はまとめない）。native: false なら input イベントを自分で出す */
+  /** 文書を反映して、置いた選択位置を返す。reason は履歴の分け方（'type' 以外はまとめない）。native: false なら input イベントを自分で出す */
   function apply(next, reason = 'edit', { silent = false, preview = false } = {}) {
     clearAtomSel();
     // 操作の結果を構造に合わせて読み直す（親の項目を消した子・字下げを変えた行の種類）。キャレットも同じ字の上に置き直す
@@ -680,6 +680,7 @@ export function createMarkdownEditor(root, o) {
     if (!preview) history.push(next, reason);
     report();
     if (!silent) fire();
+    return next.sel;
   }
 
   /** 欄の中でキャレットの行が見えるところまでスクロールする（プログラムから動かしたキャレットはブラウザーが追わない） */
@@ -1170,13 +1171,13 @@ export function createMarkdownEditor(root, o) {
       finishComposition();
       const before = getState();
       const at = hasFocus() ? offsets().start : root.value.length;
-      let expected = root.value;
+      let expected = root.value, placed = before.sel;
       const write = (fixed, partial, done = false) => {
         CSS.highlights?.delete('dictation');
         if (composing || expected !== root.value) return false;
         const value = fixed + partial;
         const next = value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
-        apply(next, 'edit', { preview: !done || !value });
+        placed = apply(next, 'edit', { preview: !done || !value });
         expected = root.value;
         if (partial && CSS.highlights) CSS.highlights.set('dictation', new Highlight(...ranges([[fixed.length, value.length]])));
         return true;
@@ -1192,6 +1193,11 @@ export function createMarkdownEditor(root, o) {
         });
       };
       write.ranges = ranges;
+      // 書いた文の直後（何も書かなければ話し始める前）にキャレットを置く。focus() は先頭に置くので、焦点を当てた後に呼ぶ
+      write.place = () => {
+        lastSel = placed;
+        if (hasFocus()) { setDomSel(placed, placed.after); reveal(placed); }
+      };
       return write;
     },
     /** 行の要素と送信する Markdown。表示名が同じでも、リンク先やコードの印が違えば別の字になる。 */

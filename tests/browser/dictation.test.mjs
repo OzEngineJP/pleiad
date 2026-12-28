@@ -45,11 +45,19 @@ async function record({ css = {}, coarse = false, undo = () => {}, place } = {})
       return true;
     };
     write.ranges = spans => spans;
+    write.place = () => prompt.setSelectionRange(prompt.value.length, prompt.value.length);
     return write;
   } };
   entry = createDictation({ usable: () => true, calling: () => false }).mount({
     editor, els: { composer, prompt, send }, voiceSlot: () => ({ refit() {} }),
   }, () => 'chat', undefined, place);
+  // 入力欄（contenteditable）は、焦点が無い所へ focus() するとキャレットを先頭に置く
+  const focus = prompt.focus.bind(prompt);
+  prompt.focus = options => {
+    if (document.activeElement === prompt) return;
+    focus(options);
+    prompt.setSelectionRange(0, 0);
+  };
   actions.toggle();
   receive({ t: 'ready' });
   await Promise.resolve();
@@ -143,6 +151,48 @@ test('変わった字を 1.2 秒だけ色で見せて戻す', async () => {
   vi.advanceTimersByTime(300);
   expect(highlights.has('dictation-fix')).toBe(false);
   expect(prompt.className).toBe('');
+});
+
+const caret = prompt => [prompt.selectionStart, prompt.selectionEnd];
+
+test('停止ボタンに焦点が移っていても、カーソルは書いた文の直後', async () => {
+  const { prompt, send } = await record();
+  send.focus(); // 停止ボタンの代わり（入力欄の中のボタン）
+  polishedStop();
+  expect(document.activeElement).toBe(prompt);
+  expect(caret(prompt)).toEqual([prompt.value.length, prompt.value.length]);
+});
+
+test('取り消しボタンでも、カーソルは先頭に飛ばない', async () => {
+  const { prompt, send } = await record();
+  receive({ t: 'final', utt: 1, text: 'えー明日' });
+  send.focus();
+  actions.cancel();
+  expect(caret(prompt)).toEqual(['Draft'.length, 'Draft'.length]);
+});
+
+test('無音で自動で止まったときも、カーソルは書いた文の直後', async () => {
+  vi.useFakeTimers();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const { prompt, send } = await record();
+  receive({ t: 'final', utt: 1, text: '明日' });
+  send.focus();
+  now.mockReturnValue(60_000);
+  vi.advanceTimersByTime(100);
+  expect(sent.at(-1)).toEqual({ t: 'stop' });
+  receive({ t: 'stopped' });
+  expect(caret(prompt)).toEqual([prompt.value.length, prompt.value.length]);
+  now.mockRestore();
+});
+
+test('ほかの欄に居るときは焦点を奪わない', async () => {
+  await record();
+  const other = document.body.appendChild(document.createElement('input'));
+  receive({ t: 'final', utt: 1, text: '明日' });
+  actions.toggle();
+  other.focus();
+  receive({ t: 'stopped' });
+  expect(document.activeElement).toBe(other);
 });
 
 test('聞き取りが空のとき既存の下書きだけを送らない', async () => {
