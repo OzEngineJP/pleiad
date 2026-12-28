@@ -115,9 +115,9 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       paint();
       if (!ok) return;
       if (!inCall() && (form.contains(document.activeElement) || !document.activeElement?.matches(':focus'))) {
+        // 停止ボタンに焦点が移っていた間の書き込みはキャレットを置けず、focus() は先頭に置く
         prompt.focus({ preventScroll: true });
-        const pos = prompt.selectionStart;
-        prompt.setSelectionRange(pos, pos);
+        r.write.place();
       }
       if (!discard && !error && r.fixed.trim() && !r.pending.size && !send.disabled && r.submit) return r.submit();
       if (!polished) return;

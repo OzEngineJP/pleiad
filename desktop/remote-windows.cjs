@@ -164,7 +164,7 @@ function createRemoteWindows(deps) {
   async function createHostWindow(hostId, sessionId = null, { cloud = false } = {}) {
     const d = await hosts.device();
     // クラウドと分かるときだけ起こす。自前の中継や Plus の PC では Plus のクラウド状態を尋ねず、失敗や遅さで窓開きを邪魔しない
-    const scope = (cloud || hosts.isCloudHost(hostId)) && await hosts.ensureCloudHost(hostId, { wake: true });
+    const scope = (cloud || hosts.isCloudHost(hostId)) && await hosts.ensureCloudHost(hostId, { wake: true, cause: 'window' });
     const proxy = await d.open(hostId, scope?.tenantId ? scope : null);
     const via = proxy.link.via ?? 'own';
     const closeProxy = () => (hosts.hasEmbeddedOwner(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));

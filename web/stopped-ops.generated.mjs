@@ -342,3 +342,22 @@ export const STOPPED_OPS = {
   'worktrees.restore': 'wake',
   'worktrees.split': 'wake',
 };
+// 起こす扱いのうち、読むだけの op（画面の読み直しでも呼ばれる）
+export const WAKING_QUERIES = [
+  'call.ended',
+  'call.pagesPolicy',
+  'call.transcript',
+  'callPages.info',
+  'channels.deliveries',
+  'memory.coreFit',
+  'memory.lastChanges',
+  'memory.learnStatus',
+  'memory.list',
+  'sessions.messageBody',
+  'todoBoards.catalog',
+  'todoBoards.read',
+  'todoBoards.targets',
+  'todoLists.catalog',
+  'todoLists.list',
+  'todos.list',
+];

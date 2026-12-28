@@ -440,11 +440,77 @@ try {
       await undo.tap();
       await undo.waitFor({ state: 'detached' });
       check(await value() === '下書き。' + QUESTION, '戻すボタンで元の文字に戻り、ボタンは消える', await value());
+      const after = await field.evaluate(n => document.activeElement === n && [n.selectionStart, n.selectionEnd]);
+      check(after && after.every(pos => pos === ('下書き。' + QUESTION).length), '戻すボタンの後のカーソルは元の文字の直後', after);
       await dictate();
       await undo.waitFor();
       await field.press('a');
       await undo.waitFor({ state: 'detached' });
       check(true, '次に打つと戻すボタンは消える');
+    }
+    await context.close();
+  }
+  // 止めた・取り消した・戻した後のカーソル（下書きの途中で話し始める。停止ボタンに焦点が移っても先頭に飛ばない）
+  for (const touch of [false, true]) {
+    const { page, context } = await newPage(touch ? { width: 390, mobileVoice: true } : {});
+    const field = page.locator('#prompt');
+    const mic = page.locator('#composer .dic');
+    const rec = page.locator('#composer .dic-rec');
+    const cross = page.locator('#composer .dic-x');
+    const state = () => field.evaluate(n => ({ value: n.value, caret: document.activeElement === n ? [n.selectionStart, n.selectionEnd] : null }));
+    const at = (value, pos) => ({ value, caret: [pos, pos] });
+    const same = async (expected, label) => {
+      const now = await state();
+      check(JSON.stringify(now) === JSON.stringify(expected), label, { now, expected });
+    };
+    const start = async () => {
+      await field.fill('前後');
+      await field.evaluate(n => n.setSelectionRange(1, 1));
+      await (touch ? mic.tap() : mic.click());
+      await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+    };
+    const done = async () => { await mic.waitFor({ timeout: 10000 }); };
+    await (touch ? field.tap() : field.focus());
+    await mic.waitFor({ timeout: 10000 });
+    const whole = '前' + polished + '後', end = 1 + polished.length;
+    const stops = touch ? [['停止ボタンをタップ', () => rec.tap()]] : [
+      ['停止ボタンをマウスで押す', () => rec.click()],
+      ['停止ボタンに移って Enter', async () => { await rec.focus(); await page.keyboard.press('Enter'); }],
+      ['ショートカットで止める', () => page.keyboard.press('Control+Shift+Space')],
+    ];
+    for (const [label, stop] of stops) {
+      await start();
+      await stop();
+      await done();
+      await same(at(whole, end), `${label}: カーソルは入った文の直後`);
+      await page.keyboard.type('X');
+      await same(at('前' + polished + 'X後', end + 1), `${label}: 続けて打った字は入った文の直後`);
+    }
+    for (const [label, cancel] of [['取り消しボタン', () => (touch ? cross.tap() : cross.click())], ...touch ? [] : [['Esc', () => page.keyboard.press('Escape')]]]) {
+      await start();
+      await cancel();
+      await done();
+      await same(at('前後', 1), `${label}: 取り消した後のカーソルは話し始める前の位置`);
+    }
+    if (!touch) {
+      await start();
+      await rec.click();
+      await done();
+      await page.keyboard.press('Control+z');
+      await same(at('前' + QUESTION + '後', 1 + QUESTION.length), 'Ctrl+Z の 1 回目の後のカーソルは元の文字の直後');
+      await page.keyboard.press('Control+z');
+      const back = await state();
+      check(back.value === '前後' && back.caret?.[0] > 0, 'Ctrl+Z の 2 回目の後もカーソルは先頭に飛ばない', back);
+      // 整えが使えず元の文字になるときも、下書きが空でも同じ
+      const answer = polished;
+      polished = '';
+      await field.fill('');
+      await mic.click();
+      await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+      await rec.click();
+      await done();
+      await same(at(QUESTION, QUESTION.length), '空の下書き・元の文字のままでも、停止ボタンの後のカーソルは文の直後');
+      polished = answer;
     }
     await context.close();
   }

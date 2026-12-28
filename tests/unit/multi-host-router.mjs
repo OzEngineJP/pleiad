@@ -130,6 +130,22 @@ export default async function (t) {
       conn.close();
     }
     {
+      const opens = [];
+      const conn = createDesktopHostConnection(HOST_CLOUD, {
+        bridge: { async open(id, { wake }) {
+          opens.push(wake);
+          if (wake) throw new Error('ipc failed');
+          return { ok: false, code: 'cloud-stopped' };
+        } },
+        createTransport, message: k => k, protocolVersion: 4,
+      });
+      await settle();
+      await conn.wake('notice');
+      await conn.retry();
+      t.ok('起こして開くのが例外で失敗しても、次のつなぎ直しは起こさない', opens.join() === 'false,true,false', opens.join());
+      conn.close();
+    }
+    {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
       const statusListeners = new Set();
       const httpCalls = [];

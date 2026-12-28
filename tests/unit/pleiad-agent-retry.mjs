@@ -2,13 +2,15 @@
 // Plus 自身の断り（credit_exhausted など）と、ストリームを受け始めた後の失敗はやり直さない。
 // Pleiad Agent の実体（固定のモデル）を使い、Plus の口への fetch だけ差し替える
 import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { ADOPT_TURN_MARK } from '../../core/adopt.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
-import { managedFailure, managedFailureBody, managedRetryWait } from '../../core/backends/pleiad-agent-retry.mjs';
+import { managedFailure, managedFailureBody, managedRetryWait, unmanagedOverflowFailure } from '../../core/backends/pleiad-agent-retry.mjs';
 
 export const name = 'pleiad-agent-retry';
 export const title = 'Plus のモデルの口の一時的な失敗をやり直す（429→200・502×3・credit_exhausted・ストリームの途中）';
@@ -31,6 +33,56 @@ export default async function (t) {
   const sent = managedFailureBody(parsed);
   t.ok('Agent へ渡す本文は status・code・upstreamStatus・Retry-After だけ（本文の message は渡さない）',
     !sent.includes('secret') && JSON.parse(sent).error.code === 'upstream_error' && JSON.parse(sent).error.retryAfterSeconds === 2, sent);
+
+  const overflow = await managedFailure(json(400, { error: { code: 'context_length_exceeded', message: 'secret-in-managed-body', upstreamStatus: 400 } }));
+  const overflowSent = managedFailureBody(overflow);
+  t.ok('Plus が返す context_length_exceeded は code を通し、やり直しの対象にしない',
+    overflow.code === 'context_length_exceeded' && managedRetryWait(overflow, 0) === null &&
+    JSON.parse(overflowSent).error.code === 'context_length_exceeded' && !overflowSent.includes('secret'), overflowSent);
+  const tooLarge = await managedFailure(json(413, { error: { code: 'too_large', message: 'secret-in-plus-body' } }));
+  const tooLargeSent = managedFailureBody(tooLarge);
+  t.ok('Plus 自身の 413 too_large は context_length_exceeded として Agent へ渡し、やり直しの対象にしない',
+    tooLarge.code === 'context_length_exceeded' && managedRetryWait(tooLarge, 0) === null &&
+    JSON.parse(tooLargeSent).error.code === 'context_length_exceeded' && !tooLargeSent.includes('secret') && !tooLargeSent.includes('too_large'), tooLargeSent);
+
+  const direct = await unmanagedOverflowFailure(json(400, { error: { message: 'maximum context length is 4 tokens; direct-secret-never-send' } }));
+  const directSent = direct ? managedFailureBody(direct) : '';
+  t.ok('自分の接続先の 400 は長すぎる語があるとき status と context_length_exceeded だけを Agent へ渡す',
+    Boolean(direct) && assert.deepEqual(JSON.parse(directSent), { error: { status: 400, code: 'context_length_exceeded' } }) === undefined &&
+    !directSent.includes('secret') && !directSent.includes('maximum context length'), directSent);
+  t.ok('自分の接続先の 400 で長すぎる語が無ければ今までどおり本文を作らない',
+    await unmanagedOverflowFailure(json(400, { error: { message: 'invalid request; direct-secret-never-send' } })) === null);
+  t.ok('429 は長すぎる語があっても対象外',
+    await unmanagedOverflowFailure(json(429, { error: { message: 'maximum context length is 4 tokens' } })) === null);
+  const plain413 = await unmanagedOverflowFailure(json(413, { error: { message: 'request entity too large' } }));
+  t.ok('自分の接続先の 413 は語が無くても context_length_exceeded として渡す',
+    plain413?.code === 'context_length_exceeded' && JSON.parse(managedFailureBody(plain413)).error.code === 'context_length_exceeded');
+  t.ok('自分の接続先の本文は決めた先頭だけを読む',
+    await unmanagedOverflowFailure(new Response('x'.repeat(20 * 1024) + ' maximum context length', { status: 400 })) === null);
+
+  const require = createRequire(import.meta.url);
+  const agentOverflow = await import(pathToFileURL(path.join(path.dirname(require.resolve('pleiad-agent/cli')), 'providers/context-overflow.mjs')).href);
+  const phrases = [
+    ['prompt is too long: 200 tokens > 100 maximum', true],
+    ['context_length_exceeded', true],
+    ['request_too_large', true],
+    ['maximum context length is 100 tokens', true],
+    ['input is too long', true],
+    ['input token count 12000 exceeds the limit', true],
+    ['context window exceeded', true],
+    ['exceeds the context length', true],
+    ['invalid api key', false],
+    ['rate limit reached', false],
+    ['maximum completion length is 100 tokens', false],
+  ];
+  const mismatches = [];
+  for (const [phrase, expected] of phrases) {
+    const text = JSON.stringify({ error: { message: phrase } });
+    const directCase = await unmanagedOverflowFailure(new Response(text, { status: 400 }));
+    const agentError = Object.assign(new Error(`Provider request failed: 400 Bad Request\n${text}`), { status: 400 });
+    if (Boolean(directCase) !== agentOverflow.isContextOverflowError(agentError) || Boolean(directCase) !== expected) mismatches.push(phrase);
+  }
+  t.ok('自分の接続先の 400 の語の判定は Pleiad Agent と食い違わない', mismatches.length === 0, mismatches.join(', '));
 
   // ---- 中継（本物の Pleiad Agent と固定のモデル。Plus の口への fetch を差し替える）
   // 強制終了タイマーの試験では、モデルの応答を試験が開けるまで待たせる（[slow-completion] を含むお題だけ）
