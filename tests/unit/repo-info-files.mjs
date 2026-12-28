@@ -76,6 +76,14 @@ export default async function (t) {
     }
     t.ok('readRepoInfo は git を起こさない', git.gitSpawnCount() === spawned, `spawned=${git.gitSpawnCount() - spawned}`);
     const found = Object.fromEntries(results.map((r) => [r.label, r.read?.main ?? null]));
+    const child = await mkdir('repo', 'invalid-head');
+    await fs.writeFile(path.join(child, 'HEAD'), 'invalid');
+    const io = { ...fs, async readFile(file, encoding) {
+      if (file === path.join(child, 'commondir')) throw Object.assign(new Error(), { code: 'EIO' });
+      return fs.readFile(file, encoding);
+    } };
+    t.ok('HEAD が不正なら commondir の読み取りに失敗しても親を探す',
+      view(await readRepoInfo(child, { io }))?.main === found['普通のリポジトリ']);
     t.ok('突き合わせが空振りしていない（worktree は元のリポジトリ・git 管理外と bare は null）',
       found['worktree'] === found['普通のリポジトリ'] && Boolean(found['普通のリポジトリ']) && found['git 管理外'] === null && found['bare'] === null);
   } finally {
