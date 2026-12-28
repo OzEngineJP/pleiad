@@ -186,14 +186,19 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   }
   // 並べて読むとき、同じファイル（.agents/skills を common と codex の両方が探す、など）を二重に読まないため、読んでいる途中のものは同じ約束を返す
   // own: 利用者自身の設定の決まった置き場（全体の範囲。足した場所・@参照は含めない）。その置き場がデータ置き場の中にあるホストでも読む。
-  // ほかは、開いたものの実体がデータ置き場か /proc の中なら読まない（core/protected-path.mjs）。どちらで読んだかで控えも分ける
+  // ほかは、開いたものの実体がデータ置き場か /proc の中なら読まない（core/protected-path.mjs）。
   const inflight = new Map();
   async function read(file, { soft = false, own = false } = {}) {
     if (!budget()) return null;
-    const key = `${own ? 'own' : 'any'}\0${pathKey(file)}`;
+    const pathId = pathKey(file);
+    const key = own ? 'own\0' + pathId : pathId;
     if (cache.has(key)) return cache.get(key);
     if (inflight.has(key)) return inflight.get(key);
-    const reading = readFile(file, soft, own, key);
+    // 別の範囲の読み込みは完了だけ待つ。共有できると確認して控えた本文だけを使う。
+    const other = inflight.get(own ? pathId : 'own\0' + pathId);
+    const reading = other
+      ? other.then(() => cache.get(key) ?? readFile(file, soft, own, pathId))
+      : readFile(file, soft, own, pathId);
     inflight.set(key, reading);
     try { return await reading; } finally { inflight.delete(key); }
   }
@@ -203,7 +208,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       if (!(await fs.stat(file)).isFile()) return null;
       const claudeJson = pathKey(file) === claudeJsonKey;
       const max = claudeJson ? MAX_CLAUDE_JSON : MAX_FILE;
-      const { handle, real, stat } = await openUnprotected(file, { dataDir, own });
+      const { handle, real, stat, place } = await openUnprotected(file, { dataDir, own });
       let body;
       try {
         if (!stat.isFile()) return null;
@@ -214,7 +219,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       if (body.length > max) { report(file, 'tooLarge'); return null; }
       if (!claudeJson) bytes += body.length;
       const result = { text: body.toString('utf8').replace(/^\uFEFF/, ''), real, bytes: body.length };
-      cache.set(key, result); return result;
+      cache.set('own\0' + key, result);
+      if (place === null) cache.set(key, result);
+      return result;
     } catch (e) {
       if (e.code === PROTECTED_PATH) report(file, 'protectedPath');
       else if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, 'fileUnreadable', e.code);
