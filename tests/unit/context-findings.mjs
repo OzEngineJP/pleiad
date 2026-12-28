@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { markdownBlocks, similarity, findDuplicates, pathCandidate, pathMentions, findMissingPaths, contextFindings,
   DUPLICATE_THRESHOLD, DUPLICATE_MIN_CHARS } from '../../core/context-findings.mjs';
+import { MAX_FILE, MAX_TOTAL } from '../../core/context-scan.mjs';
 import { createContextSession } from '../../core/context-session.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -105,6 +106,18 @@ export default async function (t) {
     ], { cwd: sub });
     t.ok('ファイルを読み、同じ実体は 1 つにし、読めないものは飛ばす', all.duplicates.length === 1 && all.missing.map(m => m.target).join() === 'docs/gone.md'
       && all.duplicates[0].sides.every(s => Array.isArray(s.segments)), JSON.stringify({ d: all.duplicates.length, m: all.missing }));
+
+    // 合計の上限（探索と同じ）: 残りに収まるものは読み、収まらないものは飛ばして、その後の小さいものは読む
+    const big = path.join(tmp, 'big'), fence = size => `\`\`\`\n${'x'.repeat(size - 4)}`;
+    const rows = [];
+    const add = async (name, text) => { await write(path.join(big, name), text); rows.push({ path: path.join(big, name), scope: 'directory' }); };
+    for (let i = 0; i < MAX_TOTAL / MAX_FILE - 1; i++) await add(`${i}.md`, fence(MAX_FILE));
+    await add('over-file.md', '`docs/over-file.md`\n' + 'x'.repeat(MAX_FILE));
+    await add('fits.md', '`docs/fits.md`\n' + fence(MAX_FILE - 100));
+    await add('over-total.md', '`docs/over-total.md`\n' + 'x'.repeat(200));
+    await add('small.md', '`docs/small.md`');
+    const capped = await contextFindings(rows, { cwd: big });
+    t.ok('ファイル単体と合計の上限を超えるものは飛ばし、残りに収まるものは読む', capped.missing.map(m => m.target).join() === 'docs/fits.md,docs/small.md', JSON.stringify(capped.missing));
 
     // ---- エージェント任せ: nativeInstructions と同じ探索が対象
     const scanOptions = { home, claudeHome: path.join(home, '.claude'), codexHome: path.join(home, '.codex') };

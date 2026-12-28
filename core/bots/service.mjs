@@ -47,7 +47,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { inspectFile } from '../file-preview.mjs';
+import { inspectFile, readBounded } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { candidateId, parseCandidate } from '../delegation-routing.mjs';
@@ -135,8 +135,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
   async function makeIcon(source, botId) {
     const { file, stat } = await inspectFile(source, { dataDir, uploadDir: path.join(dataDir, 'uploads') }).catch(() => { throw invalid('iconImage: file cannot be read'); });
     if (!stat.isFile() || !stat.size || stat.size > ICON_INPUT_MAX) throw invalid(`iconImage: image must be at most ${ICON_INPUT_MAX} bytes`);
-    const buffer = await fs.readFile(file).catch(() => { throw invalid('iconImage: file cannot be read'); });
-    if (!buffer.length || buffer.length > ICON_INPUT_MAX) throw invalid(`iconImage: image must be at most ${ICON_INPUT_MAX} bytes`);
+    const buffer = await readBounded(file, ICON_INPUT_MAX).catch(() => { throw invalid('iconImage: file cannot be read'); });
     const format = iconFormat(buffer);
     if (!format) throw invalid('iconImage: PNG, JPEG or WebP image required');
     await fs.mkdir(iconDir, { recursive: true });

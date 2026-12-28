@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { inheritedEnv } from './host-shell.mjs';
+import { ownPlace, readUnprotected } from './protected-path.mjs';
 import { instructionBody, scanContext } from './context-scan.mjs';
 import { DEFAULT_OWNERS, KINDS, SOURCES, containsPath, legacyPlan, matchesGlobs, normalizePlan, pathKey } from './context-settings.mjs';
 import { t, agentT, agentLocaleOf, FALLBACK } from './i18n.mjs';
@@ -213,14 +215,15 @@ export const contextPin = entries => hash(pinnable(entries).map(i => i.kind === 
 
 /**
  * 固定した指示・Skills の行を id で突き合わせ、変わったものを返す（消えたものは after が null）。
- * before / after はどちらも探索結果か記録の行。pin が動いた理由を名指しするのに使う
+ * before / after はどちらも探索結果か記録の行。pin が動いた理由を名指しするのに使う。
+ * own: 利用者自身の設定の決まった置き場のもの（core/protected-path.mjs の ownPlace）。今の本文を読む側（core/context-session.mjs の diff）が使う
  */
 export function pinnedChanges(before, after) {
   const was = new Map(pinnable(before ?? []).map(e => [e.id, e]));
   const changed = [];
   for (const item of pinnable(after ?? [])) {
     const prev = was.get(item.id);
-    if (!prev || prev.hash !== item.hash) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: prev?.hash ?? null, after: item.hash });
+    if (!prev || prev.hash !== item.hash) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: prev?.hash ?? null, after: item.hash, ...(ownPlace(item) ? { own: true } : {}) });
     was.delete(item.id);
   }
   for (const item of was.values()) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: item.hash ?? null, after: null });
@@ -480,7 +483,9 @@ export async function pinChanges(record, options = {}) {
   if (contextPin(scan.entries) === record.pin) return { differs: false, paths: [], files: [] };
   // files は画面の「差分を見る」用: 開始時のハッシュ（before）と今のハッシュ（after）、今の更新時刻
   const files = pinnedChanges(record.report?.entries ?? [], scan.entries);
-  await Promise.all(files.map(async f => { f.modifiedAt = f.after ? (await fs.stat(f.path).catch(() => null))?.mtime?.toISOString() ?? null : null; }));
+  await Promise.all(files.map(async f => {
+    f.modifiedAt = f.after ? (await fs.stat(f.path).catch(() => null))?.mtime?.toISOString() ?? null : null;
+  }));
   return { differs: true, paths: files.map(f => f.path).slice(0, 20), files: files.slice(0, 20) };
 }
 
@@ -529,8 +534,9 @@ export function contextTools(runtime, userPrompt = '') {
     if (name === 'load_skill') {
       const item = active.find(s => s.id === args?.id);
       if (!item) throw new Error(agentT(locale, 'context.errors.skillUnavailable'));
-      if ((await fs.stat(item.realPath)).size > 256 * 1024) throw new Error(agentT(locale, 'context.errors.skillTooLarge'));
-      const body = await fs.readFile(item.realPath, 'utf8');
+      const read = await readUnprotected(item.realPath, { maxBytes: 256 * 1024, own: ownPlace(item), dataDir: runtime.scanOptions?.dataDir });
+      if (!read) throw new Error(agentT(locale, 'context.errors.skillTooLarge'));
+      const body = read.body.toString('utf8');
       // 開始時と本文が違っても止めない。今の本文を渡し、記録のハッシュを渡した内容へ直す（固定しているのは名前と説明だけ）
       const digest = hash(body.replace(/^﻿/, ''));
       const row = mark(item.id);
@@ -590,7 +596,7 @@ export function contextTools(runtime, userPrompt = '') {
 // Convert existing client configuration into transport parameters in memory.
 // 設定の誤りは code: 'MCP_CONFIG' で投げる（context-bridge が文言ではなく code で見分けて、理由として画面に出す）
 const configError = (message, more = {}) => Object.assign(new Error(message), { code: 'MCP_CONFIG', ...more });
-export function mcpTransportConfig(item, cwd, env = process.env) {
+export function mcpTransportConfig(item, cwd, env = inheritedEnv(process.env)) {
   const v = item.definition, source = item.origins[0].source;
   const allowed = ['command','args','env','cwd','url','baseUrl','type','transport','headers','http_headers','env_http_headers','bearer_token_env_var','env_vars','enabled','disabled','startup_timeout_sec','tool_timeout_sec','timeoutMs','enabled_tools','disabled_tools','required','startup_timeout_ms'];
   const unknown = Object.keys(v).filter(k => !allowed.includes(k));
@@ -604,7 +610,7 @@ export function mcpTransportConfig(item, cwd, env = process.env) {
   const command = expand(v.command), url = expand(v.url ?? v.baseUrl);
   const timeout = v.timeoutMs ?? v.startup_timeout_ms ?? (v.startup_timeout_sec ?? MCP_STARTUP_TIMEOUT_SEC) * 1000;
   if (!Number.isFinite(timeout) || timeout <= 0) throw configError(t('context.runtime.mcpTimeoutInvalid', { name: item.name }));
-  const inherited = source === 'codex' ? { ...getDefaultEnvironment(), ...Object.fromEntries((v.env_vars ?? []).filter(k => env[k] !== undefined).map(k => [k, env[k]])) } : env;
+  const inherited = source === 'codex' ? { ...inheritedEnv(getDefaultEnvironment()), ...Object.fromEntries((v.env_vars ?? []).filter(k => env[k] !== undefined).map(k => [k, env[k]])) } : env;
   if (command) return { type: 'stdio', command, args: (v.args ?? []).map(expand), cwd: v.cwd ? path.resolve(cwd, expand(v.cwd)) : cwd,
     env: { ...inherited, ...Object.fromEntries(Object.entries(v.env ?? {}).map(([k,s]) => [k,expand(s)])) }, timeout: Math.min(MCP_STARTUP_TIMEOUT_SEC * 1000, timeout) };
   if (!url || !/^https?:\/\//.test(url)) throw configError(t('context.runtime.mcpUrlInvalid', { name: item.name }));

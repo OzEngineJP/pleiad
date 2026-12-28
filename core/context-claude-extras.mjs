@@ -2,13 +2,14 @@
 // どちらも Claude の設定ファイル（.claude.json など）には出ず、ここで読まないと一覧に出せない。
 //   プラグイン: ~/.claude/plugins/installed_plugins.json と各プラグインの .mcp.json（ディスクだけで読める）
 //   コネクター: Claude を起動しないと分からない。画面を開いたときに裏で 1 回だけ起こして読み、直近の一覧を覚えておく
-import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { writeAtomic } from './atomic-file.mjs';
 import { containsPath } from './context-settings.mjs';
+import { readUnprotected } from './protected-path.mjs';
 
-const readJson = async file => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } };
+/** own: false は作業場所のファイル（データ置き場・/proc の中を指すなら読まない） */
+const readJson = async (file, { own = true } = {}) => { try { return JSON.parse((await readUnprotected(file, { own })).body.toString('utf8')); } catch { return null; } };
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -20,8 +21,9 @@ export async function readClaudePlugins({ claudeHome = process.env.CLAUDE_CONFIG
   const installed = await readJson(path.join(claudeHome, 'plugins', 'installed_plugins.json'));
   if (!isObj(installed?.plugins)) return [];
   const enabled = {};
-  const layers = [path.join(claudeHome, 'settings.json'), ...(cwd ? [path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json')] : [])];
-  for (const file of layers) { const e = (await readJson(file))?.enabledPlugins; if (isObj(e)) Object.assign(enabled, e); }
+  const user = path.join(claudeHome, 'settings.json');
+  const layers = [user, ...(cwd ? [path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json')] : [])];
+  for (const file of layers) { const e = (await readJson(file, { own: file === user }))?.enabledPlugins; if (isObj(e)) Object.assign(enabled, e); }
   const here = install => {
     const scope = install?.scope ?? 'user';
     if (scope === 'user') return true;

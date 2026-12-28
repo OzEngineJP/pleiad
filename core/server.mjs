@@ -6800,7 +6800,10 @@ async function presentAttachments(sessionId, attachments, emit) {
     const name = path.basename(file).replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z_/, "");
     try {
       if (!isImage) buf = await readHead(file, PRESENT_TEXT_CHARS * 4);
-      if (stat.size <= PRESENT_MAX_BYTES) original = await describeFile(file, stat, { store: 'upload', stored: await hashFile(file), name });
+      if (stat.size <= PRESENT_MAX_BYTES) {
+        const real = await fs.realpath(file);   // 読む口は実体のパスを受ける（core/present-file.mjs）
+        original = await describeFile(real, stat, { store: 'upload', stored: await hashFile(real), name });
+      }
     } catch { continue; }
     emit({
       type: "present",

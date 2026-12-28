@@ -19,6 +19,7 @@ import { parseToml as tomlParse } from './toml.mjs';
 import { parse as yaml } from 'yaml';
 import { pathKey, scanDirectory, containsPath } from './context-settings.mjs';
 import { FRONTMATTER } from './context-scan.mjs';
+import { openUnprotected, readUnprotected } from './protected-path.mjs';
 import { redactSecrets } from './redact.mjs';
 import { renameRetry } from './atomic-file.mjs';
 import { t } from './i18n.mjs';
@@ -341,10 +342,11 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
     let text = '', real = file.path, mode = 0o600, exists = false;
     if (base && !await insideBase(file.path, base)) return { ...file, real, exists: true, error: t('hooks.file.outside') };
     try {
-      real = await fs.realpath(file.path);
-      const handle = await fs.open(real, 'r');
+      // base（作業場所）の設定は、確かめた後に差し替わっても、データ置き場・/proc の中を読まない。直に開いたものの実体を使う
+      const opened = await openUnprotected(file.path, { own: !base });
+      const { handle, stat } = opened;
+      real = opened.real;
       try {
-        const stat = await handle.stat();
         if (!stat.isFile() || stat.size > LIMIT) return { ...file, real, exists: true, error: t('hooks.file.unreadable') };
         const buffer = Buffer.alloc(LIMIT + 1);
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
@@ -414,7 +416,8 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
           if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
           const file = path.join(dir, entry.name, 'SKILL.md');
           let text;
-          try { const stat = await fs.stat(file); if (!stat.isFile() || stat.size > 256 * 1024) continue; text = await fs.readFile(file, 'utf8'); } catch { continue; }
+          try { text = (await readUnprotected(file, { maxBytes: 256 * 1024, own: scope === 'user' }))?.body.toString('utf8'); } catch { continue; }
+          if (text === undefined) continue;
           const match = FRONTMATTER.exec(text.replace(/^﻿/, ''));
           let meta;
           try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; } catch { meta = null; }
@@ -479,12 +482,10 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
     return { files, entries, diagnostics };
   }
 
-  /** JSON のファイルを読む（無い・壊れている・大きすぎるなら null） */
-  async function readJson(file) {
+  /** JSON のファイルを読む（無い・壊れている・大きすぎるなら null）。own: false は作業場所のファイル（データ置き場・/proc の中を指すなら読まない） */
+  async function readJson(file, { own = true } = {}) {
     try {
-      const stat = await fs.stat(file);
-      if (!stat.isFile() || stat.size > LIMIT) return null;
-      return JSON.parse((await fs.readFile(file, 'utf8')).replace(/^﻿/, ''));
+      return JSON.parse((await readUnprotected(file, { maxBytes: LIMIT, own })).body.toString('utf8').replace(/^﻿/, ''));
     } catch { return null; }
   }
   /**
@@ -495,8 +496,9 @@ export function createHooksConfig({ home = os.homedir(), codexHome = process.env
     const installed = await readJson(path.join(claudeHome, 'plugins', 'installed_plugins.json'));
     if (!record(installed?.plugins)) return [];
     const enabled = {};
-    const settingsFiles = [path.join(claudeHome, 'settings.json'), ...ancestors.flatMap(b => [path.join(b, '.claude', 'settings.json'), path.join(b, '.claude', 'settings.local.json')])];
-    for (const f of settingsFiles) { const v = await readJson(f); if (record(v?.enabledPlugins)) Object.assign(enabled, v.enabledPlugins); }
+    const userSettings = path.join(claudeHome, 'settings.json');
+    const settingsFiles = [userSettings, ...ancestors.flatMap(b => [path.join(b, '.claude', 'settings.json'), path.join(b, '.claude', 'settings.local.json')])];
+    for (const f of settingsFiles) { const v = await readJson(f, { own: f === userSettings }); if (record(v?.enabledPlugins)) Object.assign(enabled, v.enabledPlugins); }
     const keys = new Set(ancestors.map(pathKey));
     const out = [];
     for (const [id, installs] of Object.entries(installed.plugins)) {

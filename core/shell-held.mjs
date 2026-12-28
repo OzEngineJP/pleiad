@@ -16,7 +16,7 @@ import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
-import { shellLaunchPlan } from './host-shell.mjs';
+import { shellLaunchPlan, wrapperCwd } from './host-shell.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
 export const SHELL_MARK = 'shell';
@@ -129,7 +129,7 @@ export function createShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT
       try {
         started = await startProcess({
           dataDir, root, key, appVersion,
-          id, command: process.execPath, args: [CHILD], cwd: run.cwd || undefined,
+          id, command: process.execPath, args: [CHILD], cwd: wrapperCwd(run.cwd),
           // run.env は秘密情報と変数（shell-runs の envFor）。この包みを起こす環境変数には載せず、stdin の run 行で運ぶ。札（label）にも載せない
           policy: 'none', label: card, marks: { [SHELL_MARK]: 1 }, log,
         });

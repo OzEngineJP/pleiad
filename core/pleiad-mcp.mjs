@@ -11,6 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { withFileLock } from './secret-store.mjs';
+import { inheritedEnv } from './host-shell.mjs';
 import { t } from './i18n.mjs';
 import { RESERVED_MCP_NAMES } from './legacy-names.mjs';
 
@@ -337,7 +338,7 @@ export function createPleiadMcp({ dataDir, secrets }) {
       const timeout = Math.min(MCP_STARTUP_TIMEOUT_SEC * 1000, (definition.startup_timeout_sec ?? MCP_STARTUP_TIMEOUT_SEC) * 1000);
       if (definition.transport === 'stdio') {
         return { type: 'stdio', command: definition.command, args: definition.args ?? [], cwd: definition.cwd ? path.resolve(cwd, definition.cwd) : cwd,
-          env: { ...getDefaultEnvironment(), ...(stored.env ?? {}) }, timeout, definition };
+          env: { ...inheritedEnv(getDefaultEnvironment()), ...(stored.env ?? {}) }, timeout, definition };
       }
       const headers = { ...(definition.auth === 'headers' ? stored.headers ?? {} : {}) };
       if (definition.auth === 'bearer') {

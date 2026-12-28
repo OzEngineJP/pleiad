@@ -15,6 +15,7 @@ import { start, holderRootFor } from './process.mjs';
 import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
+import { throughLauncher } from './host-shell.mjs';
 
 /** 札の種類（core/adopt.mjs の registerChildExpander とは別。MCP の子はターンを運ばない） */
 export const MCP_LABEL_KIND = 'mcp';
@@ -36,13 +37,15 @@ const labelOf = ({ key, serverId, name, cwd }) => ({ k: MCP_LABEL_KIND, v: 1, ke
 
 /**
  * 保持役に MCP の子を起こす。戻り値 { id, client, source, label }。保持役を使えない・起こせないときは失敗させる。
+ * 起動役を通すホスト（core/host-shell.mjs の shellLaunchPlan）では、保持役の子は起動役になる。子を止めると、起動役の先のプロセスも止まる
  */
 export async function startHeldMcp({ command, args = [], cwd, env, key, serverId, name, dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   if (!dataDir || !command || !heldMcpPlan({ root })) return null;
   const label = labelOf({ key, serverId, name, cwd });
   const id = `mcp-${String(key ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 8)}-${crypto.randomBytes(5).toString('hex')}`;
   try {
-    const started = await start({ id, command, args, cwd, env, policy: 'jsonrpc', label, keepMs: MCP_KEEP_MS, dataDir, root, appVersion, log });
+    const child = throughLauncher({ file: command, args, cwd, env, stdin: true }) ?? { command, args, cwd, env };
+    const started = await start({ id, ...child, policy: 'jsonrpc', label, keepMs: MCP_KEEP_MS, dataDir, root, appVersion, log });
     return started ? { ...started, label } : null;
   } catch (error) { throw Object.assign(error, { code: error?.code ?? 'MCP_HOLDER_START_FAILED' }); }
 }
@@ -54,7 +57,7 @@ export async function startHeldMcp({ command, args = [], cwd, env, key, serverId
 export async function readHeldMcpChildren({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), appVersion = '', log = () => {} } = {}) {
   if (!dataDir || !heldMcpPlan({ root })) return { client: null, children: [] };
   let client;
-  try { client = await holderLink({ dataDir, root, appVersion, launch: false, log }); }
+  try { client = await holderLink({ dataDir, root: holderRootFor({ dataDir, root }), appVersion, launch: false, log }); }
   catch (error) { if (error?.code === 'HOLDER_NONE') return { client: null, children: [] }; throw error; }
   const children = (client.welcome?.children ?? []).filter(child => child?.label?.k === MCP_LABEL_KIND && typeof child.label.key === 'string' && child.label.key);
   return { client, children };

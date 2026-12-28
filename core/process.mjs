@@ -90,6 +90,9 @@ export function pidIsGone(pid) {
   try { return procStatIsDead(readFileSync(`/proc/${pid}/stat`, 'latin1')); } catch { return false; }
 }
 
+/** run() が fd 3 から受け取る知らせの上限（文字数） */
+const STATUS_LIMIT = 4096;
+
 /**
  * 完了を待つ子を 1 回走らせる。プロセスのハンドルは返さない。
  * @returns Promise<{ exitCode, signal, stdout, stderr, durationMs, timedOut, stopped, truncated, leftover?, stuck?, startError? }>
@@ -101,6 +104,7 @@ export function pidIsGone(pid) {
  *   treeKill は、Windows の木ごとの停止を taskkill の代わりに行う口（core/win-shell-kill.mjs の shellTreeKill）。子が起きた時点で now() を取り、
  *     止めるときに kill(pid, その時刻) を呼ぶ。'unavailable' なら taskkill に戻す。'gone'（子はもう居ない）では何もしない。終わるまで結果を返さない
  *   onOutput(stream, piece) は、上限（maxOutputChars。文字数。runHostShell の OUTPUT_LIMIT と同じ数え方）に収まった分だけ呼ぶ
+ *   stdio の 4 つ目を 'pipe' にすると、子が fd 3 へ書いたもの（先頭の STATUS_LIMIT 字）を status で返す（出力と混ぜずに受け取る知らせ。core/host-shell.mjs の起動役）
  */
 export function run(command, args = [], {
   cwd, env, input = null, timeoutMs = 0, signal = null, onOutput = null,
@@ -111,7 +115,7 @@ export function run(command, args = [], {
 } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
-    const out = { stdout: '', stderr: '' };
+    const out = { stdout: '', stderr: '', ...(stdio[3] === 'pipe' ? { status: '' } : {}) };
     let truncated = false, timedOut = false, stopped = false, done = false;
     // 子が終わっているのに知らせが届いていないせいで、時間切れを見送った（下の startTimer）
     let timeoutSkipped = false;
@@ -243,6 +247,7 @@ export function run(command, args = [], {
         onOutput?.(stream, piece);
       });
     }
+    child.stdio?.[3]?.setEncoding('utf8').on('error', () => {}).on('data', text => { out.status = (out.status + text).slice(0, STATUS_LIMIT); });
     // 起動専用プロセスで spawn が同期に投げた失敗（error.syncThrow）は、今までメインスレッドで投げられた時と同じく startCode を付けない
     child.on('error', error => finish(error?.syncThrow
       ? { startError: String(error?.message ?? error) }
@@ -262,6 +267,7 @@ export function run(command, args = [], {
       closeTimer = setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
+        child.stdio?.[3]?.destroy();
         if (lateTimeout) timedOut = true;
         finish(stopped || timedOut ? {} : { ...exited, leftover: true });
       }, grace);

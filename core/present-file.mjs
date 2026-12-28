@@ -9,6 +9,9 @@
 //          upload: 添付置き場の原本（写さない。size と mtimeMs が記録と合うときだけ配る）
 //          path:   ホストのファイルのパス（今のファイル。/local-file で読む）
 //   tooLarge 500,000,000 バイトを超えた（保存しない。画面は［保存］だけ）
+//
+// ここの読む口（imagePixels・hashFile・storeOriginal）には、検査（core/file-preview.mjs の inspectFile）を通した実体のパスを渡す。
+// 検査の後に差し替わっていれば読まない（core/protected-path.mjs の openVerified）
 import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +19,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { imageSize, sniffImage } from './image-import.mjs';
 import { blobDir, isHash } from './viz-bundle.mjs';
+import { openVerified, verifiedFs } from './protected-path.mjs';
 
 /** 原本 1 件の上限（等号を含む）。500 MiB ではなく 500 MB */
 export const PRESENT_MAX_BYTES = 500_000_000;
@@ -64,7 +68,7 @@ export class PresentFileError extends Error {
 
 /** 先頭の 256 KiB から画像の画素数を読む。画像でない・読めなければ null（SVG は持たない） */
 export async function imagePixels(file) {
-  const handle = await fs.open(file, 'r').catch(() => null);
+  const handle = await openVerified(file).catch(() => null);
   if (!handle) return null;
   try {
     const head = Buffer.alloc(256 * 1024);
@@ -80,7 +84,7 @@ export async function imagePixels(file) {
 export async function hashFile(file, { maxBytes = PRESENT_MAX_BYTES } = {}) {
   const hash = crypto.createHash('sha256');
   let size = 0;
-  for await (const chunk of createReadStream(file)) {
+  for await (const chunk of createReadStream(file, { fs: verifiedFs })) {
     size += chunk.length;
     if (size > maxBytes) throw new PresentFileError('too-large');
     hash.update(chunk);
@@ -110,7 +114,7 @@ export async function storeOriginal(dataDir, file, { utf8 = false, maxBytes = PR
     }
   };
   try {
-    await pipeline(createReadStream(file), async function* (source) {
+    await pipeline(createReadStream(file, { fs: verifiedFs }), async function* (source) {
       for await (const chunk of source) { check(chunk); yield chunk; }
       if (decoder) {
         try { decoder.decode(); } catch { throw new PresentFileError('not-utf8'); }
