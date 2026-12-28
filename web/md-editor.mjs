@@ -476,7 +476,7 @@ export function createMarkdownEditor(root, o) {
     div.dataset.k = b.kind;
     if (b.marker) div.dataset.m = b.marker;
     if (b.pad) div.dataset.pad = '';
-    if (b.src) div.dataset.src = JSON.stringify(b.src);
+    setSrc(div, b);
     if (b.kind === 'att') {
       div.contentEditable = 'false';
       div.dataset.raw = b.raw ?? '';
@@ -491,12 +491,16 @@ export function createMarkdownEditor(root, o) {
     return div;
   }
 
+  // 行の描き方が同じかどうかの鍵。読み込んだままの字で送るための付属（src）は描き方に出ないので入れない（setSrc が属性だけを書き替える）
   const keyOf = (b) => {
-    const src = b.src ? `${b.src.id}:${b.src.i}` : '';
-    if (b.kind === 'att') return `att|${src}|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
+    if (b.kind === 'att') return `att|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
     const body = () => { let k = keyMemo.get(b); if (k === undefined) { k = `|${JSON.stringify(b.runs.map(r => [r.text, r.marks.map(m => [m.id, m.t, m.d, m.url])]))}`; keyMemo.set(b, k); } return k; };
-    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}|${src}${body()}`;
+    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}${body()}`;
   };
+  function setSrc(div, b) {
+    const src = b.src ? JSON.stringify(b.src) : undefined;
+    if (div.dataset.src !== src) setData(div, 'src', src);
+  }
 
   // ---- 行の飾り（字下げ・項目の記号・引用の線・コードの角）。どれも前後の行で決まる（親の項目・番号・引用の深さ）ので、
   // 行の中身とは別に、行の記号を上から読んだ入れ物（md-doc.mjs の rowTree。遅延の続きは使わない）から毎回つける。
@@ -562,6 +566,9 @@ export function createMarkdownEditor(root, o) {
     const after = tail ? old.at(-tail) : null;
     for (let i = head; i < old.length - tail; i++) old[i].remove();
     for (const d of fresh) root.insertBefore(d, after);
+    // 残した行の src は、この下の decorate が行を読むときに observer の記録から取り込まれる
+    for (let i = 0; i < head; i++) setSrc(old[i], blocks[i]);
+    for (let i = 1; i <= tail; i++) setSrc(old.at(-i), blocks.at(-i));
     decorate(blocks);
     markGalleries();
     syncEmpty();

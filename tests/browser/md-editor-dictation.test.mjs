@@ -22,7 +22,7 @@ function field(draft = '下書き。') {
   document.body.append(root);
   editor = createMarkdownEditor(root, {
     pending: (pid) => ({ name: String(pid), state: 'sending', percent: 0 }),
-    resolve: (path) => ({ path, name: path, kind: 'file' }),
+    resolve: (path) => ({ path, name: path, kind: path.endsWith('.png') ? 'image' : 'file' }),
   });
   root.value = draft;
   root.focus();
@@ -104,6 +104,18 @@ test('変わった字の色付けの位置は、添付の後ろに書いた文�
   const write = f.listen();
   write('話した文です', '');
   expect(write.ranges([[0, 2], [3, 6]]).map(String)).toEqual(['話し', '文です']);
+});
+
+test('途中の読みが届いても、話していない行と添付の画像の要素は作り直さない', () => {
+  const f = field('前の行\n\n[添付] up/a.png\n\n下の行');
+  const write = f.listen();
+  const att = f.root.querySelector('.md-att'), img = att.querySelector('img');
+  const others = [...f.root.children].slice(0, -1);   // 末尾の行に話す
+  expect(img).not.toBeNull();
+  for (const text of ['話', '話した', '話した文']) expect(write(text, '')).toBe(true);
+  expect([...f.root.children].slice(0, -1).map((n, i) => n === others[i])).toEqual(others.map(() => true));
+  expect(f.root.querySelector('.md-att img')).toBe(img);
+  expect(f.value()).toBe('前の行\n\n[添付] up/a.png\n\n下の行話した文');
 });
 
 test('最初の読みより前に貼っても、添付は話した文の後ろに入る', () => {
