@@ -847,8 +847,7 @@ async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
 
 // パスは cwd から組み立てず projects の下で探す。SDK の選別は sessionStore に解析済みの行を渡す。
 const transcriptSource = {
-  // SDK と CLI は設定の置き場を NFC に揃えてから使う。同じ所を探す
-  projects: () => path.join((process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')).normalize('NFC'), 'projects'),
+  projects: () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'),
   // 圧縮の区切りをまたいで親をつなぎ直してから選ばせる（圧縮の前の返答も返す。stitchCompactions）
   selectMessages: async (sessionId, entries) => {
     const stitched = stitchCompactions(entries);
@@ -1913,8 +1912,10 @@ export const backend = {
   fork: async (sessionId, { upToMessageId, title } = {}) => (await loadClaudeSdk()).forkSession(sessionId, { upToMessageId, title }),
 
   async listSubagents(sessionId) {
-    // SDK は空の親を飛ばして別のプロジェクトも探す。判別できないときも SDK に任せる。
+    // SDK は空の親を飛ばして別のプロジェクトも探し、置き場の名前を NFC に揃える。空・判別できない・名前の形が違うときは SDK に任せる。
     if (typeof sessionId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)) return [];
+    const root = transcriptSource.projects();
+    if (root !== root.normalize('NFC')) return (await loadClaudeSdk()).listSubagents(sessionId);
     const parent = await locateTranscript(sessionId);
     if (parent.state === 'missing') return [];
     if (!parent.stat?.size) return (await loadClaudeSdk()).listSubagents(sessionId);
