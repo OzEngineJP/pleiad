@@ -5,10 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  betaVersion, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
+  betaNotes, betaVersion, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
 } from '../../scripts/release-version.mjs';
 import { betaBaseAfterStable, betaBaseText, readBetaBase } from '../../scripts/release-files.mjs';
-import { aggregateNotes, isDependencyOnlyChange, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
+import { aggregateNotes, isDependencyOnlyChange, isShippingPath, validateFragment, validateNewFragment } from '../../scripts/release-notes-fragments.mjs';
 
 export const name = 'release-version';
 export const title = '先行版: 版は起点からの commit 数で決まり、ビルドの作業ツリーだけに印を付け（commit しない）、新しい版が出ていれば公開しない';
@@ -17,6 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI = path.join(ROOT, 'scripts', 'release-version.mjs');
 const throws = (fn) => { try { fn(); return null; } catch (e) { return e; } };
 const visible = (extra = {}) => JSON.stringify({ section: '通話とチャット', items: ['通話を始められます。'], ...extra });
+const titled = (extra = {}) => JSON.stringify({ title: '音声入力を止めた後のカーソル位置を修正', section: '不具合の修正', items: ['カーソル位置を直しました。'], ...extra });
 const internal = () => JSON.stringify({ visible: false });
 
 const lockText = (v) => `{\n  "name": "pleiad",\n  "version": "${v}",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "pleiad",\n      "version": "${v}"\n    }\n  }\n}\n`;
@@ -158,8 +159,9 @@ export default async function (t) {
     const before = git(dir, 'status', '--porcelain', '--untracked-files=all');
     const stamped = stampBeta({ root: dir, tag: plan.tag, sha: ship, since: plan.since });
     t.ok('stamp: 前の版より後に足した断片だけで原稿を作る（前の版に入っていた断片は入れない・見えない断片は出さない）',
-      stamped.notes.title === '通話とチャットを変えた' && stamped.notes.date === '2026-12-15' && stamped.notes.version === '0.49.1-beta.50'
+      stamped.notes.title === '通話とチャット' && stamped.notes.date === '2026-12-15' && stamped.notes.version === '0.49.1-beta.50'
       && JSON.stringify(stamped.notes.sections) === JSON.stringify([{ title: '通話とチャット', items: ['通話を始められます。'] }]), JSON.stringify(stamped.notes));
+    t.ok('betaNotes: title の無い断片と古い section 名でも公開を止めない', betaNotes({ root: dir, version: '0.49.1-beta.50', since: plan.since, sha: ship }).title === '通話とチャット');
     t.ok('stamp: ローカルのタグを sha に作る', git(dir, 'rev-parse', `refs/tags/${plan.tag}^{commit}`) === ship);
     const readJson = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
     t.ok('stamp: package.json・package-lock.json（2 か所）・release-info*.json の版がタグの版になる',
@@ -226,8 +228,8 @@ export default async function (t) {
       const versions = full.releases.map((r) => r.version).join();
       t.ok('履歴: 更新履歴は今回の版を先頭に、途中の先行版も新しい順に並ぶ（今までと同じ形・順）', versions === '0.49.1-beta.52,0.49.1-beta.51,0.49.1-beta.50,0.49.1-beta.49,0.49.1-beta.48' && startup.releases.map((r) => r.version).join() === versions && full.version === '0.49.1-beta.52', versions);
       const byVersion = (v) => full.releases.find((r) => r.version === v);
-      t.ok('履歴: 今回の版の原稿は前のタグ（beta.51）より後の断片だけ', stamped.notes.title === '節Cを変えた' && JSON.stringify(byVersion('0.49.1-beta.52').sections) === JSON.stringify([{ title: '節C', items: ['Cです。'] }]));
-      t.ok('履歴: 途中の版の原稿は、前のタグからそのタグまでに足された断片で作り、日付はそのタグの commit 日（JST）', JSON.stringify(byVersion('0.49.1-beta.49')) === JSON.stringify({ version: '0.49.1-beta.49', date: '2026-12-14', title: '節Aを変えた', sections: [{ title: '節A', items: ['Aです。'] }] }), JSON.stringify(byVersion('0.49.1-beta.49')));
+      t.ok('履歴: 今回の版の原稿は前のタグ（beta.51）より後の断片だけ', stamped.notes.title === '節C' && JSON.stringify(byVersion('0.49.1-beta.52').sections) === JSON.stringify([{ title: '節C', items: ['Cです。'] }]));
+      t.ok('履歴: 途中の版の原稿は、前のタグからそのタグまでに足された断片で作り、日付はそのタグの commit 日（JST）', JSON.stringify(byVersion('0.49.1-beta.49')) === JSON.stringify({ version: '0.49.1-beta.49', date: '2026-12-14', title: '節A', sections: [{ title: '節A', items: ['Aです。'] }] }), JSON.stringify(byVersion('0.49.1-beta.49')));
       t.ok('履歴: 見える断片が無い途中の版は「内部の改善」。壊れた断片は読み飛ばして止まらない', byVersion('0.49.1-beta.50').title === '内部の改善' && byVersion('0.49.1-beta.50').date === '2026-12-15');
       t.ok('履歴: commit に原稿がある版（手で打った旧形式）は、その原稿のまま上書きしない', byVersion('0.49.1-beta.51').title === '手で書いた見出し' && git(hdir, 'status', '--porcelain', '--untracked-files=no') === '');
       const untracked = git(hdir, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => !l.startsWith('?? temporary/')).sort();
@@ -284,7 +286,7 @@ export default async function (t) {
   t.ok('latestPublishedVersion: draft を除いて最新を選ぶ', latestPublishedVersion([rel('v0.49.1-beta.9'), rel('v0.49.1-beta.10'), rel('v0.49.1-beta.11', true)]) === '0.49.1-beta.10' && latestPublishedVersion([]) === null);
 
   // ---- 断片の形 ----
-  t.ok('断片: 見える変更は section と 1〜2 行の items で通る', validateFragment('a-pr.json', visible()).length === 0 && validateFragment('a-pr.json', visible({ items: ['1 行目', '2 行目'] })).length === 0);
+  t.ok('断片: 見える変更は section と 1〜2 行の items で通る。title は公開側では任意', validateFragment('a-pr.json', visible()).length === 0 && validateFragment('a-pr.json', visible({ items: ['1 行目', '2 行目'] })).length === 0 && validateFragment('a-pr.json', titled()).length === 0);
   t.ok('断片: 見えない変更は visible:false だけで通る', validateFragment('a-pr.json', internal()).length === 0);
   const bad = [
     ['visible false に余計な項目', JSON.stringify({ visible: false, section: 'x' })],
@@ -293,11 +295,62 @@ export default async function (t) {
     ['items が空', visible({ items: [] })],
     ['items に改行', visible({ items: ['a\nb'] })],
     ['section に改行', visible({ section: 'a\nb' })],
-    ['余計な項目', visible({ title: 'x' })],
+    ['余計な項目', JSON.stringify({ ...JSON.parse(visible()), extra: 'x' })],
     ['JSON でない', '{'],
   ];
   t.ok('断片: 不正な形は全部止める', bad.every(([, text]) => validateFragment('a-pr.json', text).length > 0));
   t.ok('断片: ファイル名は小写字母・数字・ハイフンの .json', validateFragment('A_PR.json', visible()).length > 0 && validateFragment('ok-name-123.json', visible()).length === 0);
+  const badTitles = [
+    ['空', visible({ title: ' ' })],
+    ['改行', visible({ title: 'a\nb' })],
+    ['41 字', visible({ title: 'あ'.repeat(41) })],
+    ['末尾が句点', visible({ title: '直しました。' })],
+    ['section の名前', visible({ title: '修正' })],
+  ];
+  t.ok('断片: title の形は PR で足した断片で確かめる（公開側は既存の断片を止めない）', badTitles.every(([, text]) => validateFragment('a-pr.json', text).length === 0 && validateNewFragment('a-pr.json', text).length > 0));
+  {
+    const missingTitle = validateNewFragment('added.json', visible({ section: '改善' }));
+    const wrongSection = validateNewFragment('added.json', titled({ section: '修正' }));
+    t.ok('断片: PR で足した断片は title と 3 分類を強制する（visible:false は今のまま）',
+      validateNewFragment('added.json', titled()).length === 0 && validateNewFragment('added.json', internal()).length === 0
+      && missingTitle.some((e) => e.includes('title を付ける')) && wrongSection.some((e) => e.includes('section は')), JSON.stringify({ missingTitle, wrongSection }));
+  }
+
+  // ---- PR の lint ----
+  {
+    const lintScript = path.join(ROOT, 'tests', 'lint-release-notes.mjs');
+    const dirs = [];
+    const makeLintRepo = () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-lint-'));
+      git(dir, 'init', '-q', '-b', 'main');
+      git(dir, 'config', 'user.email', 'a@example.com');
+      git(dir, 'config', 'user.name', 'a');
+      git(dir, 'config', 'core.autocrlf', 'false');
+      put(dir, 'core/a.mjs', 'export const a = 1;\n');
+      put(dir, 'releases/unreleased/existing-old.json', visible({ section: '古い節', items: ['前からある変更です。'] }));
+      const base = commit(dir, 'base');
+      return { dir, base };
+    };
+    const runCase = (fragments) => {
+      const { dir, base } = makeLintRepo();
+      dirs.push(dir);
+      put(dir, 'core/a.mjs', 'export const a = 2;\n');
+      for (const [name, text] of Object.entries(fragments)) put(dir, `releases/unreleased/${name}`, text);
+      const head = commit(dir, 'head');
+      return spawnSync(process.execPath, [lintScript, base, head], { cwd: dir, encoding: 'utf8' });
+    };
+    try {
+      const okLint = runCase({ 'new-fix.json': titled(), 'new-hidden.json': internal() });
+      t.ok('lint: 追加した断片が新しい形なら通り、既存の title 無し・古い section は通す', okLint.status === 0, `${okLint.stdout}${okLint.stderr}`);
+      const badLint = runCase({ 'bad-missing.json': visible({ section: '改善' }), 'bad-section.json': titled({ section: '修正' }) });
+      const badOut = `${badLint.stdout}${badLint.stderr}`;
+      t.ok('lint: 足された断片の title 無しと section 違いを断り、既存の断片は断らない。失敗には新しい形の例を出す',
+        badLint.status === 1 && badOut.includes('bad-missing.json') && badOut.includes('title を付ける') && badOut.includes('bad-section.json') && badOut.includes('section は')
+        && badOut.includes('"title": "音声入力を止めた後のカーソル位置を修正"') && !badOut.includes('existing-old.json'), badOut);
+    } finally {
+      for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 
   // ---- 集約 ----
   const fragments = [
@@ -308,11 +361,49 @@ export default async function (t) {
   ];
   const two = aggregateNotes({ version: '1.0.1-beta.1', date: '2026-12-13', fragments });
   t.ok('集約: section ごとにまとめ、同じ項目は重複させない・visible:false は出さない', two.sections.length === 2 && two.sections[0].items.join() === '通話を始められます。,チャットに残ります。,着信を直しました。' && two.sections[1].items.join() === '表を直しました。', JSON.stringify(two.sections));
-  t.ok('見出し: 1 つの節なら「<節>を変えた」、2 つなら「<節>と<節>を変えた」', aggregateNotes({ version: 'v', date: 'd', fragments: fragments.slice(0, 1) }).title === '通話とチャットを変えた' && two.title === '通話とチャットとワークスペースを変えた', two.title);
+  t.ok('見出し: title の無い断片だけなら section 名をつなぐ（「を変えた」は付けない）', aggregateNotes({ version: 'v', date: 'd', fragments: fragments.slice(0, 1) }).title === '通話とチャット' && two.title === '通話とチャットとワークスペース', two.title);
   const many = aggregateNotes({ version: 'v', date: 'd', fragments: [
     { section: 'A', items: ['a'] }, { section: 'B', items: ['b'] }, { section: 'C', items: ['c'] },
   ] });
-  t.ok('見出し: 3 つ以上なら最初の 2 つに「など」を付ける', many.title === 'AとBなどを変えた', many.title);
+  t.ok('見出し: 3 つ以上なら最初の 2 つに「など」を付ける', many.title === 'AとBなど', many.title);
+
+  const titledFix = { file: 't1.json', title: 'カーソル位置を修正', section: '不具合の修正', items: ['カーソル位置を直しました。'] };
+  const oneTitle = aggregateNotes({ version: 'v', date: 'd', fragments: [titledFix] });
+  t.ok('見出し: title のある断片が 1 件なら、その title を使う', oneTitle.title === 'カーソル位置を修正', oneTitle.title);
+  const mixed = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    titledFix,
+    { file: 't2.json', section: '改善', items: ['動作を速くしました。'] },
+    { file: 't3.json', section: '不具合の修正', items: ['音が出ないのを直しました。'] },
+  ] });
+  t.ok('見出し: title 有りと無しが混ざるときは title を選び、ほかの見える断片の件数を付ける', mixed.title === 'カーソル位置を修正 ほか 2 件', mixed.title);
+  const ranked = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    { file: 'z-bug.json', title: '不具合を直した', section: '不具合の修正', items: ['不具合を直しました。'] },
+    { file: 'y-feature.json', title: '新しいことができる', section: '新機能', items: ['新しいことができます。'] },
+    { file: 'x-improve.json', title: '動作を速くした', section: '改善', items: ['動作を速くしました。'] },
+  ] });
+  const rankedWithoutFeature = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    { file: 'z-bug.json', title: '不具合を直した', section: '不具合の修正', items: ['別の不具合を直しました。'] },
+    { file: 'x-improve.json', title: '動作を速くした', section: '改善', items: ['別の所を速くしました。'] },
+  ] });
+  t.ok('見出し: 分類は新機能・改善・不具合の修正の順に選ぶ', ranked.title === '新しいことができる ほか 2 件' && rankedWithoutFeature.title === '動作を速くした ほか 1 件', `${ranked.title} / ${rankedWithoutFeature.title}`);
+  const sameRank = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    { file: 'z-first.json', title: '先に書いた新機能', section: '新機能', items: ['先の新機能です。'] },
+    { file: 'a-second.json', title: '後に書いた新機能', section: '新機能', items: ['後の新機能です。'] },
+  ] });
+  t.ok('見出し: 同じ分類では断片の並びどおりに選ぶ', sameRank.title === '先に書いた新機能 ほか 1 件', sameRank.title);
+  const duplicateCount = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    titledFix,
+    { file: 'count-1.json', section: '改善', items: ['速くしました。'] },
+    { file: 'count-2.json', section: '改善', items: ['カーソル位置を直しました。'] },
+  ] });
+  t.ok('見出し: items が全部重複で載らない断片は「ほか N 件」に数えない', duplicateCount.title === 'カーソル位置を修正 ほか 1 件', duplicateCount.title);
+  const fixed = aggregateNotes({ version: 'v', date: 'd', fragments: [
+    { file: 'r1.json', section: '修正', items: ['止まるのを直しました。'] },
+    { file: 'r2.json', section: '不具合の修正', items: ['音が出ないのを直しました。'] },
+    { file: 'r3.json', section: '変更', items: ['名前を変えました。'] },
+  ] });
+  t.ok('集約: section「修正」は「不具合の修正」にまとめ、「変更」は残す',
+    fixed.sections.length === 2 && fixed.sections[0].title === '不具合の修正' && fixed.sections[0].items.join() === '止まるのを直しました。,音が出ないのを直しました。' && fixed.sections[1].title === '変更' && fixed.title === '不具合の修正と変更', JSON.stringify(fixed));
   const duplicate = aggregateNotes({ version: 'v', date: 'd', fragments: [fragments[0], { ...fragments[0], section: '別の節' }] });
   t.ok('重複を除いた後に空の節を残さない', duplicate.sections.length === 1);
   const none = aggregateNotes({ version: 'v', date: 'd', fragments: [{ visible: false }] });
