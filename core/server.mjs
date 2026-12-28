@@ -4862,7 +4862,7 @@ watchWsBacklog(wss);
 // 画面の操作と同じ判定で確かめる（読めなければ文脈なし）。払い先は通話の返事のキー。ワークスペースは、ブラウザーの接続は札の所、
 // 持ち主の画面は話している場所の所（無ければ画面の所）。キーを選んでいなければ、管理下のクラウドでも送らない
 function dictationPolish({ scope, local = false, screen = null }) {
-  return ({ place: rawPlace, mentions }) => {
+  return ({ place: rawPlace, mentions, onPolished }) => {
     const place = dictationPlace(rawPlace);
     const who = actorOf(scope) ?? (screen ? { actorUid: scope.uid } : null);
     const workspace = dictationWorkspace(scope, place);
@@ -4878,6 +4878,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
       return result.result;
     };
     return createPolisher({
+      onResult: onPolished,
       log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
       route: workspace.then(workspaceId => callRoutes.chosenRoute(turnBilling({ workspaceId, actorUid: who?.actorUid, actorProofRef: who?.actorProofRef, purpose: 'call' }))),
       context: workspace.then(workspaceId => readDictationContext(place, { read: read(workspaceId), mentions: dictationMentions(mentions) })),

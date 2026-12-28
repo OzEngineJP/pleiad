@@ -1473,7 +1473,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* 字の欄（web/md-editor.mjs）。Markdown をその場で整える編集欄。1 行から始め、中身に合わせて伸ばす。上限はマウス 10 行・タッチ 6 行で、
    その先は中でスクロール（client.mjs の fitPrompt が max-height を決める）。1 行 = 1 ブロック（.md-b）。記号は見せず、種類は見た目で表す */
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;
-  overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:calc(1.6em + 12px);
+  overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:max(calc(1.6em + 12px),var(--dic-hold,0px));   /* --dic-hold: 音声入力の間に欄を縮めない（web/voice/dictation-hold.mjs） */
   scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:var(--text-cursor,text)}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt):focus{outline:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[aria-disabled=true]{cursor:not-allowed}

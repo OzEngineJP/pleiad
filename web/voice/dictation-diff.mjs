@@ -1,4 +1,14 @@
-// 音声入力の整えた文で、変わった字の範囲（色を付ける所。承認済み 2026-12-28）。画面の部品に依らない計算だけを置く。
+// 音声入力の整えた文で、変わった字の範囲（色を付ける所）と、書き続けた後の「話した所」の位置（承認済み 2026-12-28）。画面の部品に依らない計算だけを置く。
+
+/**
+ * before の中の範囲 [from, to) が、after へ変わった後もそのまま残る位置。範囲の中が直されていたら null。
+ * 後ろの書き足し（範囲の終わりまで先頭が一致）か、前の書き足し（範囲の先頭から末尾が一致）を見る
+ */
+export function trackSpan(before, after, [from, to]) {
+  if (after.startsWith(before.slice(0, to))) return [from, to];
+  const shift = after.length - before.length;
+  return after.endsWith(before.slice(from)) ? [from + shift, to + shift] : null;
+}
 
 /**
  * after の中の、before から増えた（置き換わった）字の範囲 [from, to)（UTF-16 の位置）。消しただけの所には付けない。

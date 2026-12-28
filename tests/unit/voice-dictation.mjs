@@ -7,7 +7,7 @@ import { memoryForTerms } from '../../core/memory/service.mjs';
 import { callReply, createCallRoutes, polishReply } from '../../core/bots/call-reply.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { draftPlace, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
-import { changedSpans } from '../../web/voice/dictation-diff.mjs';
+import { changedSpans, trackSpan } from '../../web/voice/dictation-diff.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
 
 export const name = 'voice-dictation';
@@ -231,6 +231,107 @@ async function session(t) {
     && (() => { try { normalizeVoiceSettings({ polishDictation: 'x' }, { strict: true }); return false; } catch { return true; } })());
 }
 
+/** 録音中の置き換え（live の画面）。整え役は本物で、呼び出しだけ手で解く */
+async function live(t) {
+  const open = async ({ hello = { polish: true, live: true }, waitMs } = {}) => {
+    const events = [], logs = [], { calls, request } = fakeRequest();
+    let said = 0;
+    const s = createDictateSession({
+      hello: async () => ({ settings: normalizeVoiceSettings({}), uiLang: 'ja' }),
+      clients: { stt: { transcribe: async () => ({ text: said === 1 ? '一つ目' : '二つ目' }) } },
+      send: (msg) => events.push(msg), close() {}, log: (line, fields) => logs.push([line, fields]),
+      polish: ({ onPolished }) => {
+        const real = createPolisher({ route: ROUTE, context: null, request, onResult: onPolished });
+        // 2 秒の上限はそのままで、試験では短くする
+        return waitMs ? { ...real, finish: (text) => real.finish(text), stopBy: () => real.stopBy(Date.now() + waitMs) } : real;
+      },
+    });
+    const finals = () => events.filter((e) => e.t === 'final').length;
+    const send = (msg) => s.onMessage(JSON.stringify(msg));
+    /** 1 区切り話して、間を空ける（確定する） */
+    const speak = async () => {
+      const before = finals();
+      said++;
+      for (let i = 0; i < 10; i++) await s.onMessage(toneFrame(true), true);
+      for (let i = 0; i < 9; i++) await s.onMessage(toneFrame(false), true);
+      await waitFor(() => finals() > before);
+    };
+    await send({ t: 'hello', ...hello });
+    const polished = () => events.filter((e) => e.t === 'polished').map(({ text, chars }) => ({ text, ...(chars === undefined ? {} : { chars }) }));
+    return { s, events, logs, calls, send, speak, polished };
+  };
+
+  {
+    const o = await open();
+    await o.speak();
+    await waitFor(() => o.calls.length === 1);
+    await o.speak();
+    o.calls[0].done();
+    await waitFor(() => o.polished().length === 1);
+    t.ok('録音中: 整え終わるたびに、どこまでの元の文字かを付けて送る', JSON.stringify(o.polished()) === '[{"text":"一つ目。","chars":3}]' && o.events.at(-1).t === 'polished');
+    await waitFor(() => o.calls.length === 2);
+    o.calls[1].done();
+    await waitFor(() => o.polished().length === 2);
+    t.ok('次の区切りは全文を整えて送る（呼ぶ回数は変えない）', JSON.stringify(o.polished()[1]) === '{"text":"一つ目二つ目。","chars":6}' && o.calls.length === 2);
+    await o.send({ t: 'stop' });
+    t.ok('停止のときは同じ文を送り直さず、呼び直さない', o.polished().length === 2 && o.calls.length === 2 && o.events.at(-1).t === 'stopped');
+    await o.send({ t: 'kept', how: 'stop', chars: 6, polished: 6 });
+    await o.send({ t: 'kept', how: 'compose', chars: 6, polished: 3 });
+    await o.send({ t: 'kept', how: 'type', chars: 6, polished: 0 });
+    for (const bad of [{ how: 'x', chars: 6, polished: 0 }, { how: 'stop', chars: 6, polished: 7 }, { how: 'stop', chars: '6', polished: 1 }, { how: 'stop', chars: 0, polished: 0 }]) await o.send({ t: 'kept', ...bad });
+    const kept = o.logs.filter(([line]) => line === 'dictate.kept').map(([, fields]) => `${fields.how}:${fields.chars}:${fields.polished}:${fields.reason}`);
+    t.ok('止め方ごとに整えた文が残ったかを字数と理由で記録し、形の違う知らせは捨てる', kept.join() === 'stop:6:6:all,compose:6:3:part,type:6:0:none', kept.join());
+    t.ok('記録に話した文字と整えた文が出ない', !/一つ目|二つ目/.test(JSON.stringify(o.logs)));
+    o.s.close();
+  }
+  {
+    const o = await open({ waitMs: 80 });
+    await o.speak();
+    await waitFor(() => o.calls.length === 1);
+    o.calls[0].done();
+    await o.speak();
+    await waitFor(() => o.calls.length === 2);
+    await o.send({ t: 'stop' });
+    o.calls[1].done();
+    await sleep(20);
+    t.ok('2 秒で間に合わなければ、途中まで整えた文が画面に残る（stopped の後は送らない）', JSON.stringify(o.polished()) === '[{"text":"一つ目。","chars":3}]' && o.events.at(-1).t === 'stopped');
+    o.s.close();
+  }
+  {
+    const o = await open();
+    await o.speak();
+    await waitFor(() => o.calls.length === 1);
+    o.calls[0].done();
+    await o.speak();
+    await waitFor(() => o.calls.length === 2);
+    o.calls[1].done('二つ目', 'length');
+    await o.send({ t: 'stop' });
+    t.ok('使えない結果は送らず、前の整えた文を保つ', JSON.stringify(o.polished()) === '[{"text":"一つ目。","chars":3}]');
+    o.s.close();
+  }
+  for (const end of ['cancel', 'raw']) {
+    const o = await open();
+    await o.speak();
+    await waitFor(() => o.calls.length === 1);
+    await o.send(end === 'raw' ? { t: 'stop', raw: true } : { t: 'cancel' });
+    o.calls[0].done();
+    await sleep(20);
+    t.ok(`${end === 'raw' ? '打って止めた' : '取り消した'}後に返った結果は送らない`, !o.polished().length);
+    o.s.close();
+  }
+  {
+    const o = await open({ hello: { polish: true } });
+    await o.speak();
+    await waitFor(() => o.calls.length === 1);
+    o.calls[0].done();
+    await sleep(20);
+    t.ok('古い画面（live を名乗らない）へは録音中に送らない', !o.polished().length);
+    await o.send({ t: 'stop' });
+    t.ok('古い画面へは停止の後に 1 回だけ、前と同じ形で送る', JSON.stringify(o.polished()) === '[{"text":"一つ目。"}]' && o.events.at(-2).t === 'polished');
+    o.s.close();
+  }
+}
+
 async function context(t) {
   t.ok('場所は id だけを受ける', JSON.stringify(dictationPlace({ channelId: 'c1', threadId: 'p1', text: '混ぜ物' })) === '{"channelId":"c1","threadId":"p1"}'
     && JSON.stringify(dictationPlace({ sessionId: 's1' })) === '{"sessionId":"s1"}' && JSON.stringify(dictationPlace({ channelId: 'c1' })) === '{"channelId":"c1"}'
@@ -320,6 +421,9 @@ function spans(t) {
   t.ok('足した読点・句点に付き、読点はまたがない', of('明日は休みですよろしく', '明日は休みです。よろしく').join() === '。' && of('あい', '亜、伊').join() === '亜、伊');
   t.ok('変わらない 1 字を挟んだ範囲はつなぐ', of('きかいのかくにん', '機械の確認').join() === '機械の確認');
   t.ok('絵文字を途中で切らない', of('😀です', '😁です').join() === '😁');
+  const at = (a, b, span) => JSON.stringify(trackSpan(a, b, span));
+  t.ok('話した所の後ろに書き足しても位置は同じ、前に書けばずれ、話した所を直せば無し',
+    at('前明日', '前明日です', [1, 3]) === '[1,3]' && at('明日後', 'では明日後', [0, 2]) === '[2,4]' && at('前明日', '前明後日', [1, 3]) === 'null');
 }
 
 export default async function (t) {
@@ -330,6 +434,7 @@ export default async function (t) {
   await unused(t);
   await terms(t);
   await session(t);
+  await live(t);
   await context(t);
   spans(t);
 }

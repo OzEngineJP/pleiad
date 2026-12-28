@@ -82,7 +82,7 @@ resetTranscript();
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
 // 音声入力の文字を整える呼び出しの返り。空は使わない応答なので元の文字のまま（整える場面だけ替える）
 let polished = '';
-const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150, chat: () => polished });
+const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150, chat: (body) => (typeof polished === 'function' ? polished(body) : polished) });
 const server = await startServer({
   env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
@@ -445,8 +445,12 @@ try {
       await dictate();
       await undo.waitFor();
       await field.press('a');
+      await sleep(100);
+      check(await undo.isVisible(), '話した所の外に書き足しても戻すボタンは残る');
+      await field.press('Backspace');
+      await field.press('Backspace');
       await undo.waitFor({ state: 'detached' });
-      check(true, '次に打つと戻すボタンは消える');
+      check(true, '話した所を直すと戻すボタンは消える');
     }
     await context.close();
   }
@@ -528,6 +532,220 @@ try {
     await row.click();
     await until(async () => await row.getAttribute('aria-checked') === 'true', 'polish on');
     await context.close();
+  }
+  // ===== 録音中も区切りごとに整えた文へ置き換える（承認済み 2026-12-28） =====
+  {
+    // 3 回に分けて話す（偽のマイクの声の高さで見分ける）。1 つ目は言いよどみが多く、整えると行が減る
+    const said = ['えー'.repeat(20) + '一つ目の打ち合わせの時間を確認したいです', 'えー二つ目の件もお願いします', 'えー三つ目もあります'];
+    const polish = (text) => text.replace(/えー/g, '').replace(/たいです/g, 'たいです。').replace(/お願いします/g, 'お願いします。');
+    const [U1, U2] = said, [P1, P2] = said.map(polish);
+    setStt({ byFreq: said.map((text, i) => [threeUtterances[i][0], text]) });
+    // 2 つ目を含む整えの返事は、試験が release するまで返さない
+    let holding = true, held = [];
+    const release = () => { for (const go of held.splice(0)) go(); };
+    polished = (body) => {
+      const text = body.messages[1].content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)[1];
+      if (holding && text.includes(U2)) return new Promise((resolve) => held.push(() => resolve(polish(text))));
+      return new Promise((resolve) => setTimeout(() => resolve(polish(text)), 400));   // 元の文字が先に出るのを見られるようにする
+    };
+    scenarioBrowser = await launch(wavThree);
+    const openDictation = async ({ width = 1280, touch = false, scheme = 'light' } = {}) => {
+      const { page, context } = await newPage({ on: scenarioBrowser, width, scheme, ...(touch ? { mobileVoice: true } : {}) });
+      await page.evaluate(() => document.getElementById('newSession').click());
+      const field = page.locator('#prompt');
+      const mic = page.locator('#composer .dic');
+      const rec = page.locator('#composer .dic-rec');
+      const undo = page.locator('#composer .dic-undo');
+      const value = () => field.evaluate((n) => n.value);
+      const height = () => field.evaluate((n) => Math.round(n.getBoundingClientRect().height));
+      const becomes = (expected, label) => until(async () => (await value()) === expected, label, 20000)
+        .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify({ now: await value(), expected })}`); });
+      const same = async (expected, label) => { const now = await value(); check(now === expected, label, { now, expected }); };
+      await (touch ? field.tap() : field.focus());
+      await mic.waitFor({ timeout: 10000 });
+      const start = async (draft = '下書き。') => {
+        holding = true;
+        await field.fill(draft);
+        await field.evaluate((n) => n.setSelectionRange(n.value.length, n.value.length));
+        await (touch ? mic.tap() : mic.click());
+        await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
+      };
+      /** 1 つ目は整い、2 つ目は確定したがまだ整っていない状態まで話す */
+      const half = async (draft = '下書き。') => {
+        await start(draft);
+        await becomes(draft + P1, 'first utterance polished');
+        await becomes(draft + P1 + U2, 'second utterance raw');
+        await until(() => held.length, 'second polish held', 10000);
+      };
+      const shoot = async (name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `dictation-live-${name}.png`) }); } };
+      return { page, context, field, mic, rec, undo, value, height, becomes, same, start, half, shoot, stop: () => (touch ? rec.tap() : rec.click()) };
+    };
+
+    // 停止ボタン（1280）: 録音中の置き換えと並び・2 秒で間に合わないときの残り方・色・Ctrl+Z と Ctrl+Y
+    {
+      const d = await openDictation();
+      await d.start();
+      await d.becomes('下書き。' + U1, 'raw first');
+      await d.shoot('1280-raw');
+      await d.becomes('下書き。' + P1, '録音中に整えた文へ置き換わる');
+      check(await d.page.evaluate(() => !CSS.highlights.has('dictation-fix')), '録音中の置き換えには色を付けない');
+      await until(async () => (await d.value()).startsWith('下書き。' + P1 + 'えー') && await d.page.evaluate(() => CSS.highlights.has('dictation')), 'partial after polished', 20000);
+      check(true, '整えた文の後ろに、途中の読みが弱い字で続く');
+      await d.shoot('1280-partial');
+      await d.becomes('下書き。' + P1 + U2, 'second raw');
+      await d.stop();
+      await d.mic.waitFor({ timeout: 10000 });
+      await d.same('下書き。' + P1 + U2, '停止で間に合わなければ、整え終わった所を残し、残りだけ元の文字');
+      check(await d.page.evaluate(() => CSS.highlights.has('dictation-fix')), '停止で止めたときは、元の文字と違う字に色が付く');
+      await d.shoot('1280-stopped');
+      release();
+      await sleep(300);
+      await d.same('下書き。' + P1 + U2, '停止の後に返った結果は書かない');
+      await d.page.keyboard.press('Control+z');
+      await d.same('下書き。' + U1 + U2, 'Ctrl+Z の 1 回目は元の文字の全文');
+      await d.page.keyboard.press('Control+z');
+      await d.same('下書き。', 'Ctrl+Z の 2 回目は話す前（録音中の置き換えは積まない）');
+      await d.page.keyboard.press('Control+y');
+      await d.same('下書き。' + U1 + U2, 'Ctrl+Y の 1 回目は元の文字');
+      await d.page.keyboard.press('Control+y');
+      await d.same('下書き。' + P1 + U2, 'Ctrl+Y の 2 回目は整えた文');
+      await d.context.close();
+    }
+
+    // ショートカット・送信・Esc
+    {
+      const d = await openDictation();
+      await d.half();
+      await d.page.keyboard.press('Control+Shift+Space');
+      await d.mic.waitFor({ timeout: 10000 });
+      await d.same('下書き。' + P1 + U2, 'ショートカットで止めても同じ残り方');
+      release();
+      await d.half();
+      await d.page.keyboard.press('Escape');
+      await d.mic.waitFor({ timeout: 10000 });
+      await d.same('下書き。', 'Esc は整えた文も捨てて話す前に戻す');
+      release();
+      await sleep(300);
+      await d.same('下書き。', '取り消した後に返った結果は書かない');
+      await d.half();
+      await d.page.locator('#send').click();
+      await d.page.locator('#thread .m.user').filter({ hasText: P1 + U2 }).first().waitFor({ timeout: 10000 });
+      check(await d.field.evaluate((n) => !n.value), '送信で止めたときも、整え終わった所 + 残りの元の文字を送る');
+      release();
+      await d.context.close();
+    }
+
+    // 打って止める（マウス）: 待たない・後から入れ替わらない・Ctrl+Z は 打った字 → 元の文字 → 話す前
+    {
+      const d = await openDictation();
+      await d.half();
+      const before = Date.now();
+      await d.page.keyboard.press('x');
+      await d.mic.waitFor({ timeout: 10000 });
+      check(Date.now() - before < 1500, '打って止めたときは整えを待たない', Date.now() - before);
+      await d.same('下書き。' + P1 + U2 + 'x', '打って止めたときは、画面の整えた文を残して打った字が続く');
+      release();
+      await sleep(300);
+      await d.same('下書き。' + P1 + U2 + 'x', '書き始めた後に文が入れ替わらない');
+      check(await d.page.evaluate(() => !CSS.highlights.has('dictation-fix')), '打って止めたときは色を付けない');
+      await d.page.keyboard.press('Control+z');
+      await d.same('下書き。' + P1 + U2, 'Ctrl+Z の 1 回目は打った字');
+      await d.page.keyboard.press('Control+z');
+      await d.same('下書き。' + U1 + U2, 'Ctrl+Z の 2 回目は元の文字');
+      await d.page.keyboard.press('Control+z');
+      await d.same('下書き。', 'Ctrl+Z の 3 回目は話す前');
+      await d.context.close();
+    }
+
+    // タッチ: 打って止めた後も戻すボタンを出し、話した所だけを戻して、続けて書いた字は残す
+    {
+      const d = await openDictation({ width: 360, touch: true });
+      await d.half();
+      await d.page.keyboard.press('x');
+      await d.mic.waitFor({ timeout: 10000 });
+      await d.undo.waitFor({ timeout: 5000 });
+      await d.page.keyboard.type('yz');
+      check(await d.undo.isVisible(), '続けて書いても戻すボタンは残る');
+      await d.undo.evaluate((n) => Promise.all(n.getAnimations().map((animation) => animation.finished)));
+      await d.shoot('touch-typed');
+      await d.undo.tap();
+      await d.undo.waitFor({ state: 'detached' });
+      await d.same('下書き。' + U1 + U2 + 'xyz', '戻すボタンは話した所だけを元の文字にして、書いた字を残す');
+      const caret = await d.field.evaluate((n) => [n.selectionStart, n.value.length]);
+      check(caret[0] === caret[1], '戻した後のカーソルは書いた字の後ろのまま', caret);
+      release();
+      await d.half();
+      await d.page.keyboard.press('x');
+      await d.undo.waitFor({ timeout: 5000 });
+      await d.page.locator('#send').tap();
+      await d.undo.waitFor({ state: 'detached' });
+      check(true, '送ると戻すボタンは消える');
+      release();
+      await d.context.close();
+    }
+
+    // 日本語の変換: 整えた文が届く直前・最中・直後に変換を始めても、変換中の字が壊れず二重にならない
+    {
+      const d = await openDictation();
+      const cdp = await d.context.newCDPSession(d.page);
+      const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      const commit = (text) => cdp.send('Input.insertText', { text });
+      for (const when of ['直前', '最中', '直後']) {
+        await d.half();
+        let shown = '下書き。' + P1 + U2;
+        if (when === '直前') { release(); shown = '下書き。' + P1 + P2; await d.becomes(shown, 'second polished before composing'); }
+        await compose('に');
+        if (when === '最中') { release(); await sleep(400); }
+        await d.same(shown + 'に', `${when}: 変換を始めると画面の文はそのまま残り、変換中の字が後ろに 1 回だけ入る`);
+        await compose('にほん');
+        await d.same(shown + 'にほん', `${when}: 変換中の字が伸びる`);
+        await commit('日本');
+        if (when === '直後') { release(); await sleep(400); }
+        await d.mic.waitFor({ timeout: 10000 });
+        await d.same(shown + '日本', `${when}: 確定した字は 1 回だけで、後から届いた整えは書かない`);
+        await d.page.keyboard.press('Control+z');
+        await d.same(shown, `${when}: Ctrl+Z の 1 回目は変換した字`);
+        await d.page.keyboard.press('Control+z');
+        await d.same('下書き。' + U1 + U2, `${when}: Ctrl+Z の 2 回目は元の文字`);
+        await d.page.keyboard.press('Control+z');
+        await d.same('下書き。', `${when}: Ctrl+Z の 3 回目は話す前`);
+        release();
+      }
+      await d.context.close();
+    }
+
+    // 欄の高さ（360・ダーク）: 録音中は縮めず、停止で 1 回詰める。打って止めたら、書いた文が埋めるまで縮めない
+    {
+      const d = await openDictation({ width: 360, scheme: 'dark' });
+      await d.start('');
+      await d.becomes(U1, 'raw first (360)');
+      const tall = await d.height();
+      await d.shoot('360-raw');
+      await d.becomes(P1, 'polished (360)');
+      check(await d.height() === tall, '録音中に文が縮んでも、欄の高さは縮めない', { tall, now: await d.height() });
+      await d.shoot('360-polished');
+      await d.stop();
+      await d.mic.waitFor({ timeout: 10000 });
+      await sleep(400);
+      const fitted = await d.height();
+      check(fitted < tall, '停止で止めたときに詰める', { tall, fitted });
+      await d.start('');
+      await d.becomes(P1, 'polished again (360)');
+      await d.page.keyboard.press('x');
+      await d.mic.waitFor({ timeout: 10000 });
+      await sleep(400);
+      check(await d.height() === tall, '打って止めたときは、書いている最中に行が動かない', { tall, now: await d.height() });
+      await d.page.keyboard.type('あ'.repeat(60));
+      await until(async () => (await d.field.evaluate((n) => n.style.getPropertyValue('--dic-hold'))) === '', 'hold released by typing', 5000);
+      check(true, '書いた文が余白を埋めたら、高さの押さえを外す');
+      release();
+      await d.context.close();
+    }
+    release();
+    held = [];
+    await scenarioBrowser.close();
+    scenarioBrowser = null;
+    resetTranscript();
   }
   polished = '';
 

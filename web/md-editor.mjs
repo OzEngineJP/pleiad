@@ -671,16 +671,21 @@ export function createMarkdownEditor(root, o) {
   /** 文書を反映して、置いた選択位置を返す。reason は履歴の分け方（'type' 以外はまとめない）。native: false なら input イベントを自分で出す */
   function apply(next, reason = 'edit', { silent = false, preview = false } = {}) {
     clearAtomSel();
-    // 操作の結果を構造に合わせて読み直す（親の項目を消した子・字下げを変えた行の種類）。キャレットも同じ字の上に置き直す
-    next = { ...next, blocks: next.blocks.slice(), sel: { ...next.sel, s: { ...next.sel.s }, e: { ...next.sel.e } } };
-    normalizeRows(next.blocks, { resolve, plain: plain(), sel: next.sel });
-    fixPids(next.blocks);
+    next = settled(next);
     paint(next.blocks);
     if (hasFocus()) { setDomSel(next.sel, next.sel.after); reveal(next.sel); } else lastSel = next.sel;
     if (!preview) history.push(next, reason);
     report();
     if (!silent) fire();
     return next.sel;
+  }
+
+  /** 操作の結果を構造に合わせて読み直した写し（親の項目を消した子・字下げを変えた行の種類）。キャレットも同じ字の上に置き直す */
+  function settled(state) {
+    const next = { ...state, blocks: state.blocks.slice(), sel: { ...state.sel, s: { ...state.sel.s }, e: { ...state.sel.e } } };
+    normalizeRows(next.blocks, { resolve, plain: plain(), sel: next.sel });
+    fixPids(next.blocks);
+    return next;
   }
 
   /** 欄の中でキャレットの行が見えるところまでスクロールする（プログラムから動かしたキャレットはブラウザーが追わない） */
@@ -1170,14 +1175,15 @@ export function createMarkdownEditor(root, o) {
     beginDictation() {
       finishComposition();
       const before = getState();
-      const at = hasFocus() ? offsets().start : root.value.length;
-      let expected = root.value, placed = before.sel;
+      const base = root.value;
+      const at = hasFocus() ? offsets().start : base.length;
+      let expected = base, placed = before.sel;
+      const stateOf = (value) => value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
       const write = (fixed, partial, done = false) => {
         CSS.highlights?.delete('dictation');
         if (composing || expected !== root.value) return false;
         const value = fixed + partial;
-        const next = value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
-        placed = apply(next, 'edit', { preview: !done || !value });
+        placed = apply(stateOf(value), 'edit', { preview: !done || !value });
         expected = root.value;
         if (partial && CSS.highlights) CSS.highlights.set('dictation', new Highlight(...ranges([[fixed.length, value.length]])));
         return true;
@@ -1193,6 +1199,17 @@ export function createMarkdownEditor(root, o) {
         });
       };
       write.ranges = ranges;
+      /** 話した所の、いまの Markdown の中の位置 [from, to)。前後の下書きがそのままのときだけ（違えば null） */
+      write.span = () => {
+        const now = root.value, to = now.length - (base.length - at);
+        return to >= at && now.startsWith(base.slice(0, at)) && now.endsWith(base.slice(at)) ? [at, to] : null;
+      };
+      // 欄を描き直さず、戻す記録にだけ values を順に積む（変換を始めて止めたとき。描き直すと変換が切れる）
+      write.remember = (values) => {
+        if (expected !== root.value) return false;
+        for (const state of [before, ...values.map(stateOf)]) history.push(settled(state), 'edit');
+        return true;
+      };
       // 書いた文の直後（何も書かなければ話し始める前）にキャレットを置く。focus() は先頭に置くので、焦点を当てた後に呼ぶ
       write.place = () => {
         lastSel = placed;
@@ -1206,6 +1223,10 @@ export function createMarkdownEditor(root, o) {
       for (const { b, raw } of layout().lines) yield { row: divs[b], raw };
     },
     snapshotEditing() { return snapshotEditing(readDoc()); },
+    /** Markdown の [start, end) を text に置き換える。戻せる 1 回の操作で、input イベントを出す */
+    replaceRange(text, start, end) {
+      apply(replaceMarkdownRange(getState(), text, start, end, { resolve, plain: plain() }), 'edit');
+    },
     restoreDraft(text, editing) { setValue(text, editing); },
     /** 打ち込み中の位置が、コードブロック・インラインコードの中か（スキル候補を出さない） */
     inCode() {

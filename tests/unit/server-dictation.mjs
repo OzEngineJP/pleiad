@@ -89,6 +89,25 @@ export default async function (t) {
     t.ok('チャットはアプリの名前・その会話の発言・作業フォルダーの名前', context()[0] === APP && talk.includes('- 利用者: チャットで先に話した内容') && talk.includes(path.basename(scratch))
       && !talk.includes('このスレッドの') && !talk.includes('固有名詞'), talk);
 
+    // 録音中の置き換え（live の画面）: 区切りが確定して整え終わるたびに、止める前から届く
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/voice-ws?token=${server.token}&mode=dictate`);
+    const live = [];
+    ws.on('message', (data) => live.push(JSON.parse(data.toString())));
+    await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+    ws.send(JSON.stringify({ t: 'hello', polish: true, live: true, place }));
+    await waitFor(() => live.some((e) => e.t === 'ready'));
+    for (let i = 0; i < 8; i++) ws.send(toneFrame(true));
+    for (let i = 0; i < 9; i++) ws.send(toneFrame(false));
+    await waitFor(() => live.some((e) => e.t === 'polished'));
+    const mid = live.find((e) => e.t === 'polished');
+    t.ok('録音中に、どこまでの元の文字かを付けた整えた文が届く', mid?.text === FIXED && mid.chars === SAID.length && !live.some((e) => e.t === 'stopped'), JSON.stringify(live));
+    ws.send(JSON.stringify({ t: 'stop' }));
+    await waitFor(() => live.some((e) => e.t === 'stopped'));
+    ws.send(JSON.stringify({ t: 'kept', how: 'stop', chars: SAID.length, polished: SAID.length }));
+    await waitFor(() => server.tail(2000).includes('dictate.kept'));
+    t.ok('停止の後に同じ文を送り直さず、整えた文が残ったかを字数で記録する', live.filter((e) => e.t === 'polished').length === 1 && server.tail(2000).includes('dictate.kept'));
+    ws.close();
+
     const before = api.records.chat.length;
     const old = await dictate(server, {});
     t.ok('古い画面（polish を名乗らない）は呼ばない', !old.some((e) => e.t === 'polished') && old.at(-1).t === 'stopped' && api.records.chat.length === before);
