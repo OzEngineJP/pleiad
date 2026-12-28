@@ -60,9 +60,9 @@ export function hostShell(env = process.env) {
   return { file, name: path.basename(file) };
 }
 
-/** シェルを起こす起動役（launcher）の設定と、起動役へ渡す許可名の一覧の環境変数 */
+/** シェルを起こす起動役（launcher）の設定と、起動役へ渡す環境変数の値を入れる入れ物 */
 export const SHELL_LAUNCHER_ENV = 'PLEIAD_SHELL_LAUNCHER';
-export const SHELL_LAUNCHER_ENV_NAMES = 'PLEIAD_SHELL_ENV_NAMES';
+export const SHELL_LAUNCHER_ENV_JSON = 'PLEIAD_SHELL_ENV_JSON';
 const LAUNCH_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** 設定された起動役。サーバーの起動用の変数は process.env から外れているので bootEnv も見る */
@@ -71,14 +71,29 @@ export function shellLauncher(env = process.env) {
 }
 
 /**
- * 起動役へ渡す環境。値を 1001 側へ渡してよい名前（passEnv）だけを載せ、起動役はこの一覧以外を渡さない。
- * 制御プロセスの env をここで絞るので、一覧が無ければ起動役にも何も渡さない（起動役自身の一覧の名前だけ）。
+ * 起動役へ渡す環境。預かった変数は実際の環境変数としては載せず、1 つの JSON に入れる。
+ * 起動役はこれをデータとして読んで 1001 側へ運ぶ。LD_PRELOAD・NODE_OPTIONS などを預けられても、起動役（1000）の実行には効かない。
  */
 function launcherEnvironment(env, passEnv) {
-  const names = [...new Set((Array.isArray(passEnv) ? passEnv : []).filter(name => LAUNCH_ENV_NAME.test(name) && name !== SHELL_LAUNCHER_ENV_NAMES))];
-  const out = { [SHELL_LAUNCHER_ENV_NAMES]: names.join(',') };
-  for (const name of names) if (Object.hasOwn(env, name)) out[name] = env[name];
-  return out;
+  const values = {};
+  for (const name of new Set(Array.isArray(passEnv) ? passEnv : [])) {
+    if (!LAUNCH_ENV_NAME.test(name) || name === SHELL_LAUNCHER_ENV_JSON || !Object.hasOwn(env, name) || typeof env[name] !== 'string') continue;
+    values[name] = env[name];
+  }
+  return { [SHELL_LAUNCHER_ENV_JSON]: JSON.stringify(values) };
+}
+
+/** クラウドのホストでは、起動役なしのシェルは制御プロセスと同じ権限になるので走らせない */
+export function cloudShellNeedsLauncher(env = process.env) {
+  return String(env?.PLEIAD_KIND ?? '').trim().toLowerCase() === 'cloud';
+}
+
+function launcherMissingResult(signal) {
+  return Promise.resolve({
+    exitCode: null, signal: null, stdout: '', stderr: '', durationMs: 0,
+    timedOut: false, stopped: Boolean(signal?.aborted), truncated: false,
+    startError: 'the cloud shell launcher is unavailable',
+  });
 }
 
 /**
@@ -104,8 +119,9 @@ export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () =>
     exitCloseGraceMs: EXIT_CLOSE_GRACE_MS, killedCloseGraceMs: KILLED_CLOSE_GRACE_MS,
   };
   // 起動役があるときは [起動役, シェルの実行ファイル, ...引数] を起こす。起動役が無い・つながらないときも 1000 側へ落とさず、
-  // この起動の失敗・終了コードをそのまま返す。passEnv に入れた名前だけが起動役の環境に載る。
+  // この起動の失敗・終了コードをそのまま返す。passEnv に入れた名前の値は、起動役の環境変数ではなく JSON のデータとして運ぶ。
   if (launch) return run(launch, [shell.file, ...args], { ...options, env: launcherEnvironment(env, passEnv) });
+  if (cloudShellNeedsLauncher(env)) return launcherMissingResult(signal);
   return run(shell.file, args, { ...options, env });
 }
 

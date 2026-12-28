@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runHostShell, SHELL_LAUNCHER_ENV_NAMES } from '../../core/host-shell.mjs';
+import { runHostShell, SHELL_LAUNCHER_ENV_JSON } from '../../core/host-shell.mjs';
 
 export const name = 'host-shell-launcher';
 export const title = 'runHostShell の起動役: 引数・許可した環境変数だけ・起動できないときは直接実行へ落ちない・保持役の包み';
@@ -20,9 +20,10 @@ async function fixture() {
   const shell = path.join(dir, 'probe-shell.mjs');
   await fs.writeFile(shell, `const payload = {
   argv: process.argv.slice(2),
-  names: process.env.PLEIAD_SHELL_ENV_NAMES ?? null,
+  transport: JSON.parse(process.env.PLEIAD_SHELL_ENV_JSON || '{}'),
   allowed: process.env.LAUNCH_FORWARD ?? null,
   control: process.env.CONTROL_ONLY ?? null,
+  nodeOptions: process.env.NODE_OPTIONS ?? null,
 };
 console.log(JSON.stringify(payload));
 console.error('probe-error');
@@ -45,17 +46,17 @@ export default async function (t) {
     assert.equal(result.stderr.trim(), 'probe-error');
     const payload = readPayload(result);
     assert.deepEqual(payload.argv, ['-c', command]);
-    assert.equal(payload.names, 'LAUNCH_FORWARD');
-    assert.equal(payload.allowed, 'forwarded-value');
+    assert.equal(payload.transport.LAUNCH_FORWARD, 'forwarded-value');
+    assert.equal(payload.allowed, null);
     assert.equal(payload.control, null);
-    t.ok('起動役あり: [launcher, shell, ...args] で起き、stdout・stderr・終了コードを保ち、許可した環境変数だけが起動役に届く', true);
+    t.ok('起動役あり: [launcher, shell, ...args] で起き、stdout・stderr・終了コードを保ち、預けた変数は実 env ではなく JSON で届く', true);
 
     const unlisted = await runHostShell({ command, cwd: dir, timeoutMs: 20_000, env, passEnv: [], launcher: process.execPath });
     const empty = readPayload(unlisted);
-    assert.equal(empty.names, '');
+    assert.deepEqual(empty.transport, {});
     assert.equal(empty.allowed, null);
     assert.equal(empty.control, null);
-    t.ok('許可名の一覧が空なら、制御プロセスの変数も預けた変数も起動役へ渡さない', true);
+    t.ok('渡す変数が無ければ、制御プロセスの変数も預けた変数も起動役へ渡さない', true);
 
     const missing = await runHostShell({ command: 'echo never', cwd: dir, timeoutMs: 20_000, env, passEnv: ['LAUNCH_FORWARD'], launcher: path.join(dir, 'missing-launcher') });
     assert.equal(missing.exitCode, null);
@@ -63,16 +64,16 @@ export default async function (t) {
     assert.equal(missing.stdout, '');
     t.ok('起動役を起こせないときは直接のシェルへ落ちず、起動の失敗を返す', true);
 
-    // 保持役の包み: run 行の envNames と launcher を runHostShell へ渡す。制御側だけの変数は起動役へ届かない。
+    // 保持役の包み: run 行の env をデータとして runHostShell へ渡す。包みの実 env に無い値だけが届き、制御側だけの変数は届かない。
     const child = spawn(process.execPath, [CHILD], {
-      cwd: dir, env: { PLEIAD_SHELL: shell, CONTROL_ONLY: 'control-secret', LAUNCH_FORWARD: 'forwarded-value' }, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: dir, env: { PLEIAD_SHELL: shell, CONTROL_ONLY: 'control-secret' }, stdio: ['pipe', 'pipe', 'pipe'],
     });
     let record = '', errors = '';
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', text => { record += text; });
     child.stderr.on('data', text => { errors += text; });
-    child.stdin.end(JSON.stringify({ t: 'run', command, cwd: dir, timeoutMs: 20_000, envNames: ['LAUNCH_FORWARD'], launcher: process.execPath }) + '\n');
+    child.stdin.end(JSON.stringify({ t: 'run', command, cwd: dir, timeoutMs: 20_000, env: { LAUNCH_FORWARD: 'forwarded-value', NODE_OPTIONS: '--import=/definitely/not-found.mjs' }, launcher: process.execPath }) + '\n');
     const [code] = await once(child, 'close');
     assert.equal(code, 0, errors);
     assert.equal(errors, '');
@@ -82,13 +83,21 @@ export default async function (t) {
     const output = rows.filter(row => row.t === 'o').map(row => row.x).join('');
     const heldPayload = JSON.parse(output.trim());
     assert.deepEqual(heldPayload.argv, ['-c', command]);
-    assert.equal(heldPayload.names, 'LAUNCH_FORWARD');
-    assert.equal(heldPayload.allowed, 'forwarded-value');
+    assert.equal(heldPayload.transport.LAUNCH_FORWARD, 'forwarded-value');
+    assert.equal(heldPayload.transport.NODE_OPTIONS, '--import=/definitely/not-found.mjs');
+    assert.equal(heldPayload.allowed, null);
     assert.equal(heldPayload.control, null);
+    assert.equal(heldPayload.nodeOptions, null);
     assert.ok(rows.some(row => row.t === 'e' && row.x.includes('probe-error')));
-    t.ok('保持役の包みも、run 行に載せた起動役と許可名で runHostShell を通す', true);
+    t.ok('保持役の包みも、run 行に載せた起動役と env のデータで runHostShell を通す（NODE_OPTIONS は包みに効かない）', true);
 
-    assert.equal(SHELL_LAUNCHER_ENV_NAMES, 'PLEIAD_SHELL_ENV_NAMES');
+    const cloudMissing = await runHostShell({ command: 'echo never', cwd: dir, timeoutMs: 20_000, env: { PLEIAD_SHELL: shell, PLEIAD_KIND: 'cloud' }, launcher: null });
+    assert.equal(cloudMissing.exitCode, null);
+    assert.match(cloudMissing.startError ?? '', /launcher is unavailable/);
+    assert.equal(cloudMissing.stdout, '');
+    t.ok('クラウドで起動役が無ければ、1000 側へ落とさず起動の失敗を返す', true);
+
+    assert.equal(SHELL_LAUNCHER_ENV_JSON, 'PLEIAD_SHELL_ENV_JSON');
   } finally {
     // 終わったはずの包みが残っていても掃除の妨げにしない
     await sleep(10);

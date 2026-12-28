@@ -153,10 +153,11 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     const cwd = path.resolve(base, typeof args.cwd === 'string' && args.cwd ? args.cwd : '.');
     if (!fs.existsSync(cwd)) throw new Error(agentT(lng, 'shell.cwdMissing', { cwd }));
     const choice = SHELLS.includes(args.shell) ? args.shell : 'default';
-    const env = { ...process.env, ...(owner.env ?? {}) };
-    const file = resolveShell(choice, env);
+    const file = resolveShell(choice, { ...process.env, ...(owner.env ?? {}) });
     if (!file) throw new Error(agentT(lng, 'shell.shellMissing', { shell: choice }));
-    return { command, cwd, shell: choice, env: { ...env, PLEIAD_SHELL: file, AGENT_HOST_SHELL: file }, passEnv: Object.keys(owner.env ?? {}) }; // legacy-name-ok
+    // 会話に束縛された接続・ブラウザー・秘密情報と、選んだシェルの印。起動役・保持役の子にはデータとして運ぶ
+    const envForShell = { ...(owner.env ?? {}), PLEIAD_SHELL: file, AGENT_HOST_SHELL: file }; // legacy-name-ok
+    return { command, cwd, shell: choice, env: { ...process.env, ...envForShell }, envForShell, passEnv: Object.keys(envForShell) };
   }
 
   /** ジョブを始める。終わったら onJobEnd。job.done は結果の Promise。
@@ -164,7 +165,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
   function launch(sessionId, plan, { timeoutMs, kind }) {
     const map = jobsOf(sessionId);
     const job = { id: `sh-${crypto.randomUUID().slice(0, 8)}`, kind, stoppedBy: null, sessionId, command: plan.command, cwd: plan.cwd, shell: plan.shell, startedAt: now(),
-      endedAt: null, exitCode: null, stopped: false, timedOut: false, leftover: false, endReceived: false, out: outputBuffer(), ac: new AbortController(), env: plan.env, envNames: plan.passEnv, held: null };
+      endedAt: null, exitCode: null, stopped: false, timedOut: false, leftover: false, endReceived: false, out: outputBuffer(), ac: new AbortController(), env: plan.env, envForShell: plan.envForShell, held: null };
     map.set(job.id, job);
     onJobStart(sessionId, viewOf(job));
     job.done = (async () => {

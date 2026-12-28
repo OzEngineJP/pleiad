@@ -130,8 +130,8 @@ export function createShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT
         started = await startProcess({
           dataDir, root, key, appVersion,
           id, command: process.execPath, args: [CHILD], cwd: run.cwd || undefined,
-          // run.env は秘密情報と変数（shell-runs の envFor）。札（label）には載せない
-          env: { ...process.env, ...(run.env ?? {}) }, policy: 'none', label: card, marks: { [SHELL_MARK]: 1 }, log,
+          // run.env は秘密情報と変数（shell-runs の envFor）。この包みを起こす環境変数には載せず、stdin の run 行で運ぶ。札（label）にも載せない
+          policy: 'none', label: card, marks: { [SHELL_MARK]: 1 }, log,
         });
       } catch (error) {
         // i18n-ignore: サーバーのログ（log は console.error）
@@ -139,7 +139,7 @@ export function createShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT
         return null;
       }
       if (!started) return null;
-      started.source.write(lineOf({ t: 'run', command: run.command, cwd: run.cwd, timeoutMs, envNames: Object.keys(run.env ?? {}), ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
+      started.source.write(lineOf({ t: 'run', command: run.command, cwd: run.cwd, timeoutMs, env: run.env ?? {}, ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
       return heldShell(started.source);
     },
     async adoptable() {

@@ -134,8 +134,8 @@ export function createPleiadShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIM
         started = await startProcess({
           dataDir, root, key, appVersion,
           id, command: process.execPath, args: [CHILD], cwd: job.cwd || undefined,
-          // job.env は秘密情報と変数（shell-bridge の prepare）。札（label）には載せない
-          env: { ...process.env, ...(job.env ?? {}) }, policy: 'none', label: card, marks: { [PLEIAD_SHELL_MARK]: 1 }, log,
+          // job.envForShell は秘密情報と変数（shell-bridge の prepare）。この包みを起こす環境変数には載せず、stdin の run 行で運ぶ。札（label）にも載せない
+          policy: 'none', label: card, marks: { [PLEIAD_SHELL_MARK]: 1 }, log,
         });
       } catch (error) {
         // i18n-ignore: サーバーのログ（log は console.error）
@@ -143,7 +143,7 @@ export function createPleiadShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIM
         return null;
       }
       if (!started) return null;
-      started.source.write(lineOf({ t: 'run', command: job.command, cwd: job.cwd, timeoutMs, envNames: Array.isArray(job.envNames) ? job.envNames : [], ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
+      started.source.write(lineOf({ t: 'run', command: job.command, cwd: job.cwd, timeoutMs, env: job.envForShell ?? {}, ...(shellLauncher() ? { launcher: shellLauncher() } : {}) }));
       return heldJob(started.source);
     },
     async adoptable() {
