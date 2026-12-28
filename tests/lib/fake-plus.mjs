@@ -1245,7 +1245,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 // Model tickets and the OpenAI-compatible stream use different credentials.
 // v2: 切り替え後の Plus のふり。`/v1/workspace-model-tickets` を足し、組織（v2.tenants）の券を出す。券は 60 秒の間なら何度でも使える
 //   （本物は券が状態を持たない）。plus.state.modelTickets を真にして PC の証明も出す。v2.issued に受けた本文を残す
-export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null }) {
+export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null, vision = false, maxBodyBytes = null }) {
   const tickets = new Map();   // ticket → { tenantId, purpose }
   const completions = [];
   // 使った人の証の確かめ（本物の Plus の requireActorProof と同じ）。通れば null、断るなら理由
@@ -1299,7 +1299,7 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
   }
   plus.route('GET', '/v1/models', (req, res) => req.headers.authorization
     ? err(res, 400, 'bad_request', 'unexpected authentication')
-    : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'] }] }));
+    : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'], ...(vision ? { vision: true } : {}) }] }));
   plus.route('GET', '/v1/tenants', (req, res) => req.headers.authorization === 'Bearer ' + desktopToken
     ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal', own: true }, ...(v2?.tenants ?? [])] })
     : err(res, 401, 'unauthenticated', 'desktop identity'));
@@ -1353,13 +1353,15 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
     const ticket = req.headers.authorization?.replace(/^Bearer /, '');
     const held = tickets.get(ticket);
     if (held?.once) tickets.delete(ticket);
-    const body = JSON.parse(await readBody(req));
+    const bodyText = await readBody(req);
+    if (maxBodyBytes !== null && Buffer.byteLength(bodyText) > maxBodyBytes) return err(res, 413, 'too_large', 'request body too large');
+    const body = JSON.parse(bodyText);
     if (!held || req.headers['x-pleiad-tenant'] !== held.tenantId ||
         req.headers['x-pleiad-model-purpose'] !== held.purpose || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
         body.model !== model || body.stream !== true || (body.tools !== undefined && !Array.isArray(body.tools))) {
       return err(res, 403, 'ticket_scope', 'model ticket scope');
     }
-    completions.push({ ticket, id: req.headers['x-request-id'], body, tenantId: held.tenantId, purpose: held.purpose });
+    completions.push({ ticket, id: req.headers['x-request-id'], body, bytes: Buffer.byteLength(bodyText), tenantId: held.tenantId, purpose: held.purpose });
     const abort = new AbortController();
     res.once('close', () => abort.abort());
     try {

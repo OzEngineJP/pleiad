@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -139,7 +139,59 @@ async function runDirectScenario(t) {
   }
 }
 
+async function runManagedImageScenario(t) {
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-overflow-images-'));
+  const token = 'overflow-image-key';
+  const pngHead = Buffer.from('89504e470d0a1a0a0000000d4948445200000500000002d00802000000', 'hex');
+  const writeImage = async (name, kb) => fs.writeFile(path.join(scratch, name), Buffer.concat([pngHead, randomBytes(kb * 1024)]));
+  for (let index = 0; index < 3; index++) await writeImage(`large${index}.png`, 3500);
+  for (let index = 0; index < 9; index++) await writeImage(`small${index}.png`, 300);
+  const seen = { large: 0, small: 0 };
+  const fixture = await startPleiadAgentFixture({ token, reply: body => {
+    const last = body.messages.at(-1);
+    const text = typeof last?.content === 'string' ? last.content : JSON.stringify(last?.content);
+    if (last?.role === 'user' && text.includes('[large-images]')) seen.large = 0;
+    if ((text.includes('[large-images]') || seen.large > 0) && seen.large < 3) {
+      return { tool: { name: 'view_image', args: { path: `large${seen.large++}.png` } } };
+    }
+    if (last?.role === 'user' && text.includes('[small-images]')) seen.small = 0;
+    if ((text.includes('[small-images]') || seen.small > 0) && seen.small < 9) {
+      return { tool: { name: 'view_image', args: { path: `small${seen.small++}.png` } } };
+    }
+    return 'ok';
+  } });
+  const limit = 8 * 1024 * 1024;
+  const cloud = await cloudModel(fixture.model.baseUrl, token, { vision: true, maxBodyBytes: limit });
+  let server, client;
+  try {
+    server = await startServer({ dataDir: path.join(scratch, 'data'), env: {
+      ...fixture.env,
+      ...cloud.env,
+      PLEIAD_AGENT_BASE_URL: 'http://127.0.0.1:1/v1',
+    } });
+    client = await open(server);
+    const { sessionId } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd: scratch });
+    await client.cmd('setTurnSettings', { sessionId, model: 'fixture' });
+    const large = await client.runTurn({ sessionId, prompt: '[large-images]' }, { ms: 60_000 });
+    const small = await client.runTurn({ sessionId, prompt: '[small-images]' }, { ms: 60_000 });
+    const follow = await client.runTurn({ sessionId, prompt: '続けて' }, { ms: 30_000 });
+    const outcomes = { large: large.outcome, small: small.outcome, follow: follow.outcome };
+    const maxBytes = Math.max(...cloud.completions.map(call => call.bytes));
+    const imageCalls = fixture.model.calls.filter(call => JSON.stringify(call.messages).includes('data:image/png;base64,'));
+    t.ok('8 MiB の Plus では大きい画像・9 枚の画像・続きのターンが成功する',
+      outcomes.large === 'ok' && outcomes.small === 'ok' && outcomes.follow === 'ok' && imageCalls.length > 0 && maxBytes <= limit,
+      JSON.stringify({ outcomes, maxBytes, requests: cloud.completions.map(call => call.bytes), imageCalls: imageCalls.length }));
+  } finally {
+    client?.close();
+    await server?.stop();
+    await cloud.close();
+    await fixture.close();
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
+}
+
 export default async function (t) {
   await runManagedScenario(t);
   await runDirectScenario(t);
+  await runManagedImageScenario(t);
 }
