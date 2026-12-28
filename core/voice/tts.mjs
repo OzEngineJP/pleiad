@@ -99,7 +99,9 @@ export function createTtsClient({ config, model = DEFAULTS.ttsModel, voice = DEF
     sampleRate,
     async warmup() {
       const qwen = selected && config?.qwen;
-      if (qwen && qwen.status().phase !== 'failed') wake(qwen);
+      const state = qwen && qwen.status();
+      // GPU を確かめられなかっただけの失敗は、次の通話で起こし直す（ほかの失敗は設定の再試行まで待つ）
+      if (qwen && (state.phase !== 'failed' || state.reason === 'probe')) wake(qwen);
       try {
         await config?.generate?.prepare?.(onStatus);
       } catch {

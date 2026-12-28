@@ -16,11 +16,18 @@ export function childOptions() {
 
 export async function enumerate(executable, runProbe = run) {
   // run の timeoutMs は起動後から数える。Windows の起動待ちも期限に含める。
-  const { stdout, exitCode, truncated } = await runProbe(executable, ['devices', '--json'], {
+  const { stdout, exitCode, truncated, stopped, startError } = await runProbe(executable, ['devices', '--json'], {
     ...childOptions(), signal: AbortSignal.timeout(PROBE_MS), maxOutputChars: 1024 * 1024, detached: false,
   });
-  if (exitCode !== 0 || truncated) throw Object.assign(new Error('speech: probe'), { code: 'probe' });
-  return JSON.parse(stdout).devices;
+  // why は記録で見分けるための内訳（時間切れ・起こせない・終了コード・読めない出力）
+  const failed = why => Object.assign(new Error('speech: probe'), { code: 'probe', why, exitCode });
+  if (stopped) throw failed('timeout');
+  if (startError) throw failed('spawn');
+  if (exitCode !== 0) throw failed('exit');
+  let devices;
+  try { if (!truncated) devices = JSON.parse(stdout).devices; } catch { /* 下で output にする */ }
+  if (!Array.isArray(devices)) throw failed('output');
+  return devices;
 }
 
 export async function detect(executable, platform, arch, devices) {
@@ -42,18 +49,27 @@ export async function detect(executable, platform, arch, devices) {
 /**
  * GPU の確認を 1 つにまとめる（同時に頼まれても 1 回・結果は覚える）。
  * 読み上げと聞き取りで同じものを渡せば、デバイス一覧の取得は重ならない。
+ * 確かめられなかった回（reason: 'probe'）は結果として覚えない。次に頼まれたら確かめ直す（起動中の重い時に 1 回失敗しても固まらない）。
  */
-export function createGpuProbe({ executable, platform = process.platform, arch = process.arch, runProbe = run, devices = exe => enumerate(exe, runProbe) }) {
+export function createGpuProbe({ executable, platform = process.platform, arch = process.arch, runProbe = run, devices = exe => enumerate(exe, runProbe), log = () => {} }) {
   let value, probing;
+  async function listed(exe) {
+    const started = Date.now();
+    try { return await devices(exe); }
+    catch (error) {
+      log('voice.gpu.probe_failed', { cause: error.why ?? 'error', exitCode: error.exitCode ?? null, ms: Date.now() - started });
+      throw error;
+    }
+  }
   return {
     get value() { return value; },
     get pending() { return probing; },
     probe({ refresh = false } = {}) {
       if (probing) return probing;
       if (value && !refresh) return Promise.resolve(value);
-      probing = detect(executable, platform, arch, devices).then(found => {
+      probing = detect(executable, platform, arch, listed).then(found => {
         probing = null;
-        value = found;
+        if (found.reason !== 'probe') value = found;
         return found;
       });
       return probing;

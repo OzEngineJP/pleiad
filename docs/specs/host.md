@@ -214,7 +214,7 @@ AI が会話から覚えた記憶と bot が書いた記憶には、覚えたホ
 
 接続ごとに会話を識別し、聞き取りと読み上げを独立に管理する。通話の停止と相手の切り替えを伝える。
 
-- PC の聞き取りは Cohere Transcribe 2 Nano の int4（`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。対応 GPU のある PC では Cohere Transcribe 2.0（2B、speech.cpp の worker。`core/voice/stt-speech.mjs`・`core/voice/stt-router.mjs`）を既定で使い、設定で標準（Nano）を選べる。対応 GPU の無い PC は標準（Nano）で聞く。2B の準備中・失敗時は Nano で続ける。参加時に Supertonic 3 を準備し、失敗しても通話を続ける。端末で録音・再生し、無音の区切りと合成順を保つ。
+- PC の聞き取りは Cohere Transcribe 2 Nano の int4（`core/voice/stt-local.mjs`・`core/voice/stt-worker.mjs`）。対応 GPU のある PC では Cohere Transcribe 2.0（2B、speech.cpp の worker。`core/voice/stt-speech.mjs`・`core/voice/stt-router.mjs`）を既定で使い、設定で標準（Nano）を選べる。対応 GPU の無い PC は標準（Nano）で聞く。2B の準備中・失敗時は Nano で続ける。GPU の確認（読み上げの Qwen3-TTS と共有。`core/voice/speech-gpu.mjs`）は、結果が分かったときだけ覚える。確かめられなかった（時間切れ・起こせない・終了コード・読めない出力。内訳はサーバーの記録に残す）ときは、次の録音・通話の始まりで確かめ直す。参加時に Supertonic 3 を準備し、失敗しても通話を続ける。端末で録音・再生し、無音の区切りと合成順を保つ。
 
 ### 聞き取り（PC の中）
 

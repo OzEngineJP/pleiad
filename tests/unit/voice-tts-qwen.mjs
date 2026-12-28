@@ -261,6 +261,21 @@ export default async function (t) {
       await released;
       t.ok('設定保存で代読から準備し、状態の取得では再試行せず、選択解除で終了する', children.at(-1).exitCode === 0);
     } finally { await host.close(); }
+    let asked = 0;
+    const flaky = create({ devices: async () => {
+      if (!asked++) throw Object.assign(new Error('probe'), { code: 'probe' });
+      return [{ ...gpu, name: 'Vulkan1', memory_free: 2 }];
+    } });
+    const nextCall = createTtsClient({ model: LOCAL_QWEN, config: { qwen: flaky, generate: { prepare: async () => {} } } });
+    try {
+      await assert.rejects(flaky.warmup(), { code: 'probe' });
+      assert.deepEqual([flaky.status().phase, flaky.status().gpu], ['failed', undefined]);
+      const began = nextCall.warmup();
+      const woke = flaky.status().preparing;
+      await began;
+      await flaky.warmup();
+      t.ok('GPU を確かめられずに失敗した読み上げは、次の通話の始まりで起こし直す', woke && flaky.status().phase === 'ready');
+    } finally { await flaky.stop(); }
     mode = 'ignore-eof';
     const stubborn = create({ exitMs: 50 });
     try { await stubborn.warmup(); }
