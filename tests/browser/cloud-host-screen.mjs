@@ -1,4 +1,4 @@
-// 組織のクラウドのホストの形（止まっている → 起きている途中 → つながった）を実際の画面で通す、軽い 3 場面（PR の CI で流す）。
+// 組織のクラウドのホストの形（止まっている → 起きている途中 → つながった）を実際の画面で通す、軽い 4 場面（PR の CI で流す）。
 // 土台は tests/lib/cloud-host-screen.mjs（PC 版の画面 1 つ・手元のサーバー・本番と同じ構成のクラウドのホスト）。
 // 画面を開き直すたびにクラウドは止まった状態から始まる。止まっている間の読み取りは偽の Plus の stopped-read がクラウドのホストの今のデータから答え、
 // 起こす・起きたは画面の橋（cloudControl）で動かす。残りの場面（別ホストの bot の返事・人の @・ルーティンの時刻・ブラウザー版）は cloud-host-screen-flows.mjs（main に入った後の CI）。
@@ -7,6 +7,7 @@
 //   - 止まったクラウドに、チャンネルと bot を作る（#1070）: 入口を開くだけでは起こさず、名前を決めて確定したときに 1 回だけ起こして作る
 //   - チャンネルの設定と @ の候補（#1072）: 止まっていても @ に bot が出る。設定は起こして開き、起きたらメンバーが出る
 //   - 下書き → 開き直し → 送る（#1073）: 開き直しても下書きは捨てず、クラウドの会話へ送る（手元へは何も届かない）
+//   - 止まっている間の下書き: 保存の失敗を出さず起こさない。端末に残し、起きたら保存する。送った後は戻らない
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -15,6 +16,7 @@ import { startCloudScreenFixture, cloudControl, chooseOrganization } from '../li
 const WAIT = { timeout: 20_000 }; // wait: 3 台分の起動と、起こして起きるまでをまたぐ上限
 const SETTLE = 1_000; // wait: 「起こさない」ことの確認は、画面が動き終える短い間だけ待ってから数える
 const CHAT = 'cloud-only-chat';
+const OTHER = 'cloud-other-chat';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(read, label) {
   const end = Date.now() + WAIT.timeout;
@@ -26,7 +28,10 @@ async function until(read, label) {
   throw new Error(`timeout: ${label}`);
 }
 
-const fixture = await startCloudScreenFixture({ conversations: [{ id: CHAT, title: 'Cloud only chat', text: 'CLOUD ONLY HISTORY' }] });
+const fixture = await startCloudScreenFixture({ conversations: [
+  { id: CHAT, title: 'Cloud only chat', text: 'CLOUD ONLY HISTORY' },
+  { id: OTHER, title: 'Cloud other chat', text: 'OTHER CLOUD HISTORY' },
+] });
 let browser;
 try {
   const invoke = (op, args) => fixture.cloud.client.cmd('invoke', { op, args });
@@ -151,6 +156,86 @@ try {
       .filter(call => !['plusCloudStoppedRead', 'agentTasks'].includes(call.command));
     assert.deepEqual(touched, [], '送る・下書きの保存・会話があるかの確かめは手元へ届かない');
     results.push('PASS  下書き → 開き直し → 送る（#1073）');
+  }
+
+  // ---------------------------------------------------------------- 止まっている間の下書き
+  {
+    const rowOf = id => page.locator(`[data-remote-session="${id}"][data-host="${fixture.cloud.hostId}"]`);
+    const show = async (id) => {
+      await rowOf(id).click();
+      await page.locator('#thread').getByText(id === CHAT ? 'CLOUD ONLY HISTORY' : 'OTHER CLOUD HISTORY').first().waitFor(WAIT);
+    };
+    // 開き直す（クラウドは止まった状態から）。保存の失敗の知らせは一瞬でも出たら数える
+    const reopen = async () => {
+      await open('#faceChats');
+      await rowOf(CHAT).waitFor(WAIT);
+      await show(CHAT);
+      await page.evaluate(() => {
+        const note = document.getElementById('draftSaved');
+        window.__draftFailures = 0;
+        new MutationObserver(() => { if (note.dataset.state === 'failed') window.__draftFailures++; })
+          .observe(note, { attributes: true });
+      });
+    };
+    const composer = async () => (await page.locator('#prompt').innerText()).trim();
+    const composerIs = (text, label) => until(async () => (await composer()) === text, label);
+    const cloudChat = id => fixture.cloud.client.cmd('loadSession', { sessionId: id });
+    const cloudDraft = async id => (await cloudChat(id)).draft?.text ?? '';
+    const quiet = async (label) => {
+      await sleep(SETTLE);
+      assert.equal(await page.evaluate(() => window.__draftFailures), 0, `${label}: 保存の失敗を出さない`);
+      assert.equal(await cloud.wakes(), 0, `${label}: 起こさない`);
+    };
+    const wakeBySending = async (id, text) => {
+      await show(id);
+      await page.locator('#prompt').fill(text);
+      await page.locator('#send').click();
+      await until(async () => (await cloud.wakes()) === 1, `wake once on send: ${text}`);
+      await cloud.ready();
+      await until(async () => JSON.stringify((await cloudChat(id)).messages).includes(text), `message reached: ${text}`);
+    };
+
+    await reopen();
+    await page.locator('#prompt').fill('held draft');
+    await quiet('止まっているクラウドに書く');
+    await show(OTHER);
+    await show(CHAT);
+    await composerIs('held draft', 'kept after switching conversations');
+    await quiet('別の会話へ移って戻る');
+    await reopen();
+    await composerIs('held draft', 'kept after reopening the app');
+    await quiet('開き直す');
+    await wakeBySending(OTHER, 'wake for held draft');
+    await until(async () => (await cloudDraft(CHAT)) === 'held draft', 'held draft saved after the cloud woke');
+
+    // クラウドに保存済みの下書きは、止まっている間に開き直しても消えない。書き直した新しい方が、起きた後も残る
+    await reopen();
+    await composerIs('held draft', 'saved draft still shown while stopped');
+    await quiet('保存済みの下書きを開く');
+    assert.equal(await composer(), 'held draft', '止まったクラウドの読み取りは、手元の下書きを空にしない');
+    await page.locator('#prompt').fill('newer draft');
+    await quiet('保存済みの下書きを書き直す');
+    await wakeBySending(OTHER, 'wake for newer draft');
+    await until(async () => (await cloudDraft(CHAT)) === 'newer draft', 'newer draft saved after the cloud woke');
+    // 偽の橋では起きた直後の一覧が空のままなので、「戻る」で読み直させてから開き直す
+    await page.evaluate(() => history.back());
+    await show(CHAT);
+    await composerIs('newer draft', 'newer draft is not replaced by the older one');
+
+    // 送った後に下書きが戻らない
+    await reopen();
+    await composerIs('newer draft', 'draft shown before sending');
+    await wakeBySending(CHAT, 'newer draft');
+    await composerIs('', 'composer cleared after sending');
+    await until(async () => (await cloudDraft(CHAT)) === '', 'sent draft cleared on the cloud');
+    await reopen();
+    await sleep(SETTLE);
+    assert.equal(await composer(), '', '送った下書きは開き直しても戻らない');
+    await show(OTHER);
+    await show(CHAT);
+    await sleep(SETTLE);
+    assert.equal(await composer(), '', '送った下書きは会話を移って戻っても戻らない');
+    results.push('PASS  止まっている間の下書き（失敗を出さない・起こさない・起きたら保存・送った後は戻らない）');
   }
 
   assert.deepEqual(pageErrors, []);

@@ -11,6 +11,7 @@ import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
 import { channelHosts } from '../../workspace-hosts.mjs';
+import { noticeOf } from '../../plus-host-link.mjs';
 import { requestBotAccess } from '../../bot-enablement.mjs';
 import { currentWorkspaceId } from '../../current-workspace.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
@@ -46,6 +47,7 @@ const DEFAULT_TAG = () => t('chat.model.default');
 const REFETCH_MS = 200;
 
 // i18n-dynamic: channels:bot.color.
+// i18n-dynamic: app.hostNotice.
 const COLOR_KEYS = ['blue', 'orange', 'green', 'pink', 'purple', 'yellow', 'teal', 'red'].map(k => `channels:bot.color.${k}`);
 const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
 
@@ -162,6 +164,8 @@ function BotPageInner({ host, mountPoints, bind }: {
   // ホストごとの動かし方。hostInfo はホストごとの答え（M.botHostTabs の info に bot と routing を足した物）、tabHost は人が選んだタブ
   const [hostInfo, setHostInfo] = useState<Record<string, Loose>>({});
   const [tabHost, setTabHost] = useState<string | null>(null);
+  // 止まったクラウドを人が起こしている間と、起こせなかった後
+  const [wakes, setWakes] = useState<Record<string, { starting: boolean; reason?: string | null }>>({});
   const [runVocab, setRunVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
 
   const rootRef = useRef<HTMLElement>(null);
@@ -187,6 +191,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     draft: null as BotDraft | null,
     gone: false,
     bots: new Map<string, Loose>(),
+    /** 起こしている途中のホスト。値は、その起こし方の返事を今の画面に当ててよいかの目印 */
+    waking: new Map<string, object>(),
     channels: new Map<string, Loose>() as Pick<Map<string, Loose>, "get">,
     vocabCache: new Map<string, { modes: Loose; models: Loose; efforts: Map<string, Loose> }>(),
     connAsked: new Set<string>(),
@@ -386,20 +392,62 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.hostSignature = signature;
     const serial = ++S.hostSerial;
     if (rows.length < 2) { setHostInfo({}); return; }
-    const entries = await Promise.all(rows.map(async row => {
+    const entries: [string, Loose][] = await Promise.all(rows.map(async (row): Promise<[string, Loose]> => {
       const view = row.id === viewHost;
-      if (!view && (!row.askable || row.state === 'cloud-stopped')) return [row.id, { state: 'off' }];
+      // 接続を開いていないクラウドは、一覧が電源の切れた PC と同じ offline にする（開いた口の offline はつなぎ直し中）。まだ作っていないクラウド（cloud:）は起こせない
+      const unopenedCloud = () => host.hostStateOf?.(row.id) === undefined && (host.remoteHosts?.()?.[row.id]?.cloud === true
+        || Boolean(host.plusHosts?.()?.some((h: Loose) => h.id === row.id && h.kind === 'cloud')));
+      if (!view && !row.id.startsWith('cloud:') && (row.state === 'cloud-stopped' || (row.state === 'offline' && unopenedCloud()))) {
+        return [row.id, { state: 'off', stopped: true }];
+      }
+      if (!view && !row.askable) return [row.id, { state: 'off' }];
       const at = view ? null : row.id;
       try {
         const answered = view ? null : await invokeAt(at, 'bots.get', { botId: id });
         const routing = await Promise.resolve(invokeAt(at, 'bots.routing', { botId: id }, { background: true })).catch(() => null);
         return [row.id, { state: 'ok', bot: answered, routing }];
       } catch (e) {
-        return [row.id, { state: (e as Loose)?.code === 'BOT_NOT_FOUND' ? 'absent' : 'off' }];
+        const code = (e as Loose)?.code;
+        return [row.id, { state: code === 'BOT_NOT_FOUND' ? 'absent' : 'off', stopped: code === 'stopped-unavailable' }];
       }
     }));
-    if (serial === S.hostSerial && id === S.id) setHostInfo(Object.fromEntries(entries));
+    if (serial !== S.hostSerial || id !== S.id) return;
+    const info: Record<string, Loose> = Object.fromEntries(entries);
+    setHostInfo(info);
+    // ほかの操作で起きたホストには、前の失敗を残さない
+    setWakes(cur => Object.fromEntries(Object.entries(cur).filter(([at, wake]) => wake.starting || info[at]?.state !== 'ok')));
   }, [host, invokeAt]);
+
+  const resetWakes = useCallback(() => {
+    stateRef.current.waking.clear();
+    setWakes({});
+  }, []);
+
+  /** 止まったクラウドを、人の操作で起こす。裏の印を付けない読み取り 1 回が、起こして起動の終わりまで待つ */
+  const wakeHost = useCallback(async (at: string) => {
+    const S = stateRef.current;
+    const id = S.id;
+    if (!id || S.waking.has(at)) return;
+    const token = {};
+    S.waking.set(at, token);
+    setWakes(cur => ({ ...cur, [at]: { starting: true } }));
+    let failed: { starting: boolean; reason: string | null } | null = null;
+    try {
+      await invokeAt(at, 'bots.routing', { botId: id });
+    } catch {
+      // 起きた後の失敗（bot が無いなど）は、読み直した中身が示す
+      if (host.hostStateOf?.(at) !== 'ready') failed = { starting: false, reason: host.hostConnections?.hostConnection(at)?.wakeReason ?? null };
+    }
+    if (S.waking.get(at) !== token) return;
+    if (!failed) await loadHosts(S.bot);
+    if (S.waking.get(at) !== token) return;
+    S.waking.delete(at);
+    setWakes(cur => {
+      const next = { ...cur };
+      if (failed) next[at] = failed; else delete next[at];
+      return next;
+    });
+  }, [host, invokeAt, loadHosts]);
 
   const applyBot = useCallback((next: Loose) => {
     const S = stateRef.current;
@@ -569,7 +617,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     setRoutingData(null);
     setRoutingStatus('');
     setRoutingError('');
-    if (S.id !== id) { setPaused(null); S.activitySeq++; }
+    if (S.id !== id) { setPaused(null); S.activitySeq++; resetWakes(); }
     S.id = id;
     S.gone = false;
     S.seq += 1;
@@ -651,7 +699,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
     void loadBots();
     void loadChannels();
-  }, [closePanels, host, loadActivity, loadBots, loadChannels, loadHosts, loadVocab, refreshRouting]);
+  }, [closePanels, host, loadActivity, loadBots, loadChannels, loadHosts, loadVocab, refreshRouting, resetWakes]);
 
   const refetchSoon = useCallback(() => {
     const S = stateRef.current;
@@ -695,6 +743,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.runOff = false;
     S.memory?.setBot(null);
     flushSync(() => {
+      resetWakes();
       setVisible(false);
       setBotId(null);
       setRoutingData(null);
@@ -703,7 +752,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       setDraft(null);
       setPaused(null);
     });
-  }, [closePanels]);
+  }, [closePanels, resetWakes]);
 
   useEffect(() => {
     bind({
@@ -843,6 +892,9 @@ function BotPageInner({ host, mountPoints, bind }: {
     : viewHost;
   const runHost = each && runId !== viewHost ? runId : null;
   const off = Boolean(runHost && hostInfo[runHost]?.state !== 'ok');
+  const stopped = off && Boolean(hostInfo[runId]?.stopped);
+  const wake = off ? wakes[runId] : undefined;
+  const wakeFailure = wake && !wake.starting ? noticeOf({ state: 'cloud-unavailable', reason: wake.reason } as Parameters<typeof noticeOf>[0]) : null;
   const runBot: Loose | null = runHost ? hostInfo[runHost]?.bot ?? null : bot;
   const nameOf = (id: string) => { const row = tabs.find(r => r.id === id); return row ? createHostLabel(row) : ''; };
   const onOwnRun = (id: string) => {
@@ -862,7 +914,8 @@ function BotPageInner({ host, mountPoints, bind }: {
   const hostTabs = tabs.map(row => {
     const tabOff = row.id !== viewHost && hostInfo[row.id]?.state !== 'ok';
     const data = row.id === runId ? routingData : hostInfo[row.id]?.routing;
-    return { id: row.id, name: createHostLabel(row), main: row.id === mainId, off: tabOff, dead: !tabOff && M.candidateUsability(data).none };
+    return { id: row.id, name: createHostLabel(row), main: row.id === mainId, off: tabOff, stopped: tabOff && Boolean(hostInfo[row.id]?.stopped),
+      dead: !tabOff && M.candidateUsability(data).none };
   });
   const followers = tabs.filter(row => row.id !== mainId && !onOwnRun(row.id));
   const joinNames = (rows: { id: string }[]) => rows.map(row => nameOf(row.id)).join(t('channels:bot.hosts.nameJoin'));
@@ -1222,10 +1275,29 @@ function BotPageInner({ host, mountPoints, bind }: {
 
           <div id="botRun" className={read ? 'bp-blk bp-read' : 'bp-blk'}>
             <h4 ref={runHeadRef} tabIndex={-1}>{t('channels:bot.run.title')}</h4>
-            {each && <BotHostTabs tabs={hostTabs} selected={runId} panelId="botRun" pick={id => { closePanels(); stateRef.current.picked = id !== runId; setTabHost(id); }} />}
+            {each && <BotHostTabs tabs={hostTabs} selected={runId} panelId="botRun" pick={id => {
+              closePanels();
+              stateRef.current.picked = id !== runId;
+              setTabHost(id);
+              // 選んであるタブをもう一度押した時も起こす
+              if (id !== viewHost && hostInfo[id]?.stopped) void wakeHost(id);
+            }} />}
             {each && !isMain && <BotHostFollow name={nameOf(runId)} own={ownRun} disabled={off}
               change={own => { void setHostRun({ own }); }} makeMain={() => { void makeMain(); }} />}
-            {off && <p className="bp-err bp-host-warn" role="status">{t('channels:bot.hosts.offlineWarn', { name: nameOf(runId) })}</p>}
+            {off && !wake && <p className="bp-err bp-host-warn" role="status">
+              {stopped ? <>
+                <span>{t('channels:bot.hosts.stopped', { name: nameOf(runId) })}</span>
+                <Button type="button" className="btn link" onClick={() => { void wakeHost(runId); }}>{t('channels:bot.hosts.start')}</Button>
+              </> : t('channels:bot.hosts.offlineWarn', { name: nameOf(runId) })}
+            </p>}
+            {wake?.starting && <p className="bp-err bp-host-warn bp-host-starting" role="status">
+              <RunningMark />
+              <span>{t('composer.place.startingCloud')}</span>
+            </p>}
+            {wakeFailure && <p className="bp-err bp-host-warn" role="status">
+              <span>{t(`app.hostNotice.${wakeFailure.id}.body`)}</span>
+              <Button type="button" className="btn link" onClick={() => { void wakeHost(runId); }}>{t(`app.hostNotice.${wakeFailure.id}.action`)}</Button>
+            </p>}
             {usability.none && <p className="bp-err bp-host-warn" role="status">
               <span>{t('channels:bot.hosts.dead', { name: nameOf(runId) })}</span>
               <Button type="button" className="btn link" onClick={() => {

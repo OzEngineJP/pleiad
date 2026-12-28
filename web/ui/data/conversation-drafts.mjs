@@ -43,9 +43,10 @@ function withoutStaleHost(draft) {
  * Owns both the local recovery copy and the ordered writes for each conversation.
  *
  * 下書きは、その会話のホスト（hostId）を持つ。保存も「会話があるか」の確かめも、そのホストへ送る（router の明示の宛先）。
- * hostOf(id) は画面がいま知っている会話のホスト（知らなければ null）。hostReady(hostId) はそのホストの口が今使えるか
+ * hostOf(id) は画面がいま知っている会話のホスト（知らなければ null）。hostReady(hostId) はそのホストの口が今使えるか。
+ * hostStopped(hostId) はそのホストが止まっているだけのクラウドか（起き上がる途中も含む）
  */
-export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected, sessionExists, hostOf = () => null, hostReady = () => true }) {
+export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected, sessionExists, hostOf = () => null, hostReady = () => true, hostStopped = () => false }) {
   const drafts = new Map();
   try {
     for (const [id, draft] of JSON.parse(storage?.getItem(storageKey) ?? '[]')) drafts.set(id, withoutStaleHost(draft));
@@ -76,9 +77,15 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     const previous = writes.get(id);
     if (previous && (!value || previous.value === value)) return previous.promise;
     if (!value?.dirty) return Promise.resolve();
-    store();
+    const kept = store();
     lastSaved.set(id, Date.now());
     if (!id || !value.hostId) return Promise.resolve();
+    // 止まっているだけのクラウドへは送らない（起こさない）。保存前の印のまま端末に持ち、口がつながれば flush が送る。
+    // 端末に書けなければ文はどこにも残らないので、失敗にする
+    if (hostStopped(value.hostId)) {
+      changed(id, kept ? 'held' : 'failed', value);
+      return kept ? Promise.resolve() : Promise.reject(Object.assign(new Error(notConnected()), { state: 'cloud-stopped' }));
+    }
     const operation = saves.get(id) ?? createSaveOperation(null, (_old, patch) => patch);
     saves.set(id, operation);
     operation.settle(value.revision);
@@ -96,8 +103,9 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       store();
       changed(id, 'saved', drafts.get(id));
     }, error => {
-      if (drafts.get(id) === value) changed(id, 'failed', value, error);
-      throw error;
+      const held = (error?.state === 'cloud-stopped' || hostStopped(value.hostId)) && kept; // 送る間に止まった
+      if (drafts.get(id) === value) changed(id, held ? 'held' : 'failed', value, error);
+      if (!held) throw error;
     }).finally(() => {
       if (writes.get(id) === write) writes.delete(id);
       if (!operation.store.getState().operations.length && saves.get(id) === operation) saves.delete(id);
@@ -249,6 +257,7 @@ export function mountMainConversationDrafts(ports) {
     sessionExists: createDraftSessionExists((op, args, hostId) => transport.request('invoke', { op, args, ...(hostId ? { hostId } : {}) })),
     hostOf: id => ports.hostOfSession?.(id) ?? null,
     hostReady: hostId => ports.hostReady?.(hostId) ?? true,
+    hostStopped: hostId => ports.hostStopped?.(hostId) ?? false,
     changed(id, status, draft) {
       if (status === 'saved') {
         const session = state.sessions.find(session => session.id === id);
@@ -341,7 +350,7 @@ export function mountMainConversationDrafts(ports) {
   if (currentWorkspaceReady()) claimBlankDraft(currentWorkspaceId());
   onCurrentWorkspace(workspaceId => { if (currentWorkspaceReady()) claimBlankDraft(workspaceId); });
   /**
-   * 下書きの保存の状態。state は saving | saved | failed | restored。保存できている間は何も出さず、失敗だけを
+   * 下書きの保存の状態。state は saving | held | saved | failed | restored。保存できている間は何も出さず、失敗だけを
    * 行の空き（「保存できませんでした … · 再試行」）に出す。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
    * （行の隙間では文が途中で切れるため。style.css）
    */
