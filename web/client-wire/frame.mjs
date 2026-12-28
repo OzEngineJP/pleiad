@@ -105,6 +105,7 @@ export function wireFrame() {
     workspace: () => plusWorkspace ?? currentWorkspaceId(),
     linkHost,
     invoke: (op, args) => app.conversationSupport.invoke(op, args),
+    invokeOn: (hostId, op, args) => app.conversationSupport.invoke(op, args, undefined, hostId),
     navigate: (address) => app.nativeNavigation?.open(address),
     local: (target) => isOwnHost((target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull()),
     sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
@@ -127,7 +128,7 @@ export function wireFrame() {
     viewAddress: ({ uuid, postId }) => {
       const view = app.nativeAddress;
       const hostId = viewHostId();
-      const host = hostId && !isOwnHost(hostId) ? { hostId } : {};
+      const host = hostId ? { hostId } : {};
       if (app.uiStore?.getState().frame.route.area !== 'channels') {
         const sessionId = view?.sessionId ?? app.hostRouter?.currentSessionId ?? null;
         return sessionId ? { sessionId, ...(uuid ? { uuid } : {}), ...host } : null;

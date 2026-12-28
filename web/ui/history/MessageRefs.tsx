@@ -35,6 +35,8 @@ export type RefValue = {
   /** none: カードを出さない（読めない場所のページ・読むのに失敗したページ） */
   state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far' | 'none';
   name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; host?: string;
+  /** 実際に読んだホスト（画像・添付を同じホストから読む） */
+  hostId?: string;
   /** 自分の発言・あなたの投稿（添付をその位置に置く描き方） */
   human?: boolean;
   attachments?: Loose[];
@@ -198,7 +200,7 @@ function PageName({ target, host }: { target: Ref; host: HTMLElement }) {
 }
 
 function RefName({ href, host }: { href: string; host: HTMLElement }) {
-  const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  const [ref] = useState(() => parseMessageLink(href, undefined, host.dataset.refHost) as Ref | null);
   if (ref?.pageId) return <PageName target={ref} host={host} />;
   return <MessageName target={ref} />;
 }
@@ -303,7 +305,7 @@ function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: ()
   const body = useRef<HTMLDivElement>(null);
   // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）。画像は引用元の会話のホストから読む（web/host-media.mjs）
   useLayoutEffect(() => {
-    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
+    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null, hostId: value.hostId ?? null });
   }, [value, sessionId]);
   const presents = value.presents ?? [];
   return <RefFold foldKey={foldKey}>
@@ -313,7 +315,7 @@ function QuoteText({ value, foldKey, sessionId }: { value: RefValue; foldKey: ()
 }
 
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
-  const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  const [ref] = useState(() => parseMessageLink(href, undefined, host.dataset.refHost) as Ref | null);
   if (ref?.pageId) return <PageCard target={ref} host={host} href={href} />;
   return <MessageCard target={ref} href={href} host={host} />;
 }
@@ -554,7 +556,7 @@ export function RefAvatar({ value }: { value: RefValue }) { return <Avatar value
 export function RefFullText({ value, sessionId }: { value: RefValue; sessionId?: string }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null });
+    if (body.current) paintQuoteBody(body.current, value, { sessionId: sessionId ?? null, hostId: value.hostId ?? null });
   }, [value, sessionId]);
   const presents = value.presents ?? [];
   return <>

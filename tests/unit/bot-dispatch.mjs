@@ -3347,12 +3347,14 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
     const g2 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[1] ?? null; }, { label: 'G 2 回目' });
     const notes2 = JSON.parse(g2.text);
-    // 自分がこのスレッドに書いた投稿のリンク（core/bots/own-posts.mjs）。前のターンまでの自分の返事の id を、住所 + ?msg= で渡す
+    // 自分がこのスレッドに書いた投稿のリンク（core/bots/own-posts.mjs）。前のターンまでの自分の返事の id を、このホストの id の付いた住所 + ?msg= で渡す
+    const { hostId } = await c.cmd('hostCapabilities');
     const ownOf = (notes) => notes.find((n) => n.startsWith('<pleiad-inner kind="tail"') && n.includes('あなたがこのスレッドに書いた投稿')) ?? '';
     const msgIds = (note) => [...note.matchAll(/\?msg=([^\s&]+)/g)].map((m) => m[1]);
     t.ok('2 回目は核の写しもほかのスレッドの一覧も繰り返さず、末尾（時刻）と、前のターンの自分の投稿のリンクだけ。キャッシュの並び（人格・核・履歴・末尾）を壊さない',
       notes2.length === 2 && notes2[0].startsWith('<pleiad-turn-context>') && !notes2[0].includes('PR は小さく')
-      && JSON.stringify(msgIds(ownOf(notes2))) === JSON.stringify([g1.id]) && ownOf(notes2).includes(`/#pleiad/channels/channel/${dev.id}/${rootG.id}?msg=${g1.id}`), g2.text);
+      && JSON.stringify(msgIds(ownOf(notes2))) === JSON.stringify([g1.id]) && Boolean(hostId)
+      && ownOf(notes2).includes(`/?host=${hostId}#pleiad/channels/channel/${dev.id}/${rootG.id}?msg=${g1.id}`), g2.text);
     await settled(rootG);
     await call('memory.write', { layer: lynx.id, text: '金曜に本番へ出さない', tier: 'always', sources: [] });
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });

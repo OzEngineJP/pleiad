@@ -2,7 +2,8 @@
 import { fileReference, looksLikePath, findWindowsPaths, baseName, dirName, WINDOWS_PATH_SOURCE } from './file-reference.mjs';
 import { URL_SOURCE, bareUrl, wholeUrl } from './url-detect.mjs';
 import { fileIcon, linkIcon, moreIcon } from './icons.mjs';
-import { MAX_REF_CARDS, absoluteAppLink, readMessageLink } from './message-link.mjs';
+import { MAX_REF_CARDS, absoluteAppLink, lookupKey, messageOnHost, readMessageLink } from './message-link.mjs';
+import { ownHostIdOrNull } from './host-ref.mjs';
 import { parseStructure, codeRoles, listClass, markerExtra, lineIndent, nestDepth } from './md-structure.mjs';
 import { highlightMentions, paintChecklist } from './md-decorations.mjs';
 const keyLabel = (key) => key;
@@ -359,10 +360,13 @@ const REF_MARK = /<!--msgref:(\d+)-->/g;
  * refs の設定を、1 回の描画で使う入れ物にする。seen（Set）を渡すと、区切って描く複数の区間で数を通しで数える。
  * 'names' は行き先の名前だけ（カードの置き場は作らない。引用カードの本文の中で、さらにカードを入れ子にしないため）
  */
-function refsState(refs) {
+function refsState(refs, hostId) {
   if (!refs) return null;
-  return { list: [], seen: refs instanceof Set ? refs : new Set(), cards: refs !== 'names' };
+  return { list: [], seen: refs instanceof Set ? refs : new Set(), cards: refs !== 'names', hostId };
 }
+
+let refHost = () => null;
+export function setRefHostSource(source) { refHost = source; }
 
 /** 発言・ページへのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言・ページへのリンクでなければ null */
 function refAnchor(u, inner, options, nocard = false, tt = "") {
@@ -370,20 +374,23 @@ function refAnchor(u, inner, options, nocard = false, tt = "") {
   if (!refs) return null;
   // AI が書くページのリンクは今の Pleiad の中の相対の住所（#pleiad/pages/…）。今の住所で読む（リンクの href はそのまま）
   const abs = /^https?:/i.test(u) ? u : absoluteAppLink(u, globalThis.location);
-  const ref = abs && readMessageLink(abs);
+  const link = abs && readMessageLink(abs);
+  const ref = link && messageOnHost(link, refs.hostId ?? refHost(), ownHostIdOrNull());
   if (!ref || (abs !== u && !ref.pageId)) return null;
+  const source = refs.hostId ? ` data-ref-host="${esc(refs.hostId)}"` : "";
+  const key = lookupKey(ref);
   let mark = "";
-  if (refs.cards && !nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
-    refs.seen.add(ref.key);
-    mark = `<!--msgref:${refs.list.push(abs) - 1}-->`;
+  if (refs.cards && !nocard && ref.card && !refs.seen.has(key) && refs.seen.size < MAX_REF_CARDS) {
+    refs.seen.add(key);
+    mark = `<!--msgref:${refs.list.push({ href: abs, source }) - 1}-->`;
   }
-  const label = inner ?? `<msg-ref-name data-href="${esc(abs)}">${ref.pageId ? fileIcon : linkIcon}<span class="msg-link-name ld" aria-hidden="true"></span></msg-ref-name>`;
-  return `<a class="md-link${inner === null ? " msg-link" : ""}" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"` +
+  const label = inner ?? `<msg-ref-name data-href="${esc(abs)}"${source}>${ref.pageId ? fileIcon : linkIcon}<span class="msg-link-name ld" aria-hidden="true"></span></msg-ref-name>`;
+  return `<a class="md-link${inner === null ? " msg-link" : ""}" href="${esc(u)}"${source} target="_blank" rel="noopener noreferrer nofollow"` +
     `${inner === null ? "" : tt}${nocard ? " data-nocard" : ""}>${label}</a>${mark}`;
 }
 
 const refBox = (hrefs, tag, br = false) =>
-  `<${tag} class="msg-refs"${br ? " data-br" : ""}>${hrefs.map((h) => `<msg-ref-card data-href="${esc(h)}"></msg-ref-card>`).join("")}</${tag}>`;
+  `<${tag} class="msg-refs"${br ? " data-br" : ""}>${hrefs.map(({ href, source }) => `<msg-ref-card data-href="${esc(href)}"${source}></msg-ref-card>`).join("")}</${tag}>`;
 
 const takeRefs = (html, options, hrefs) => html.replace(REF_MARK, (_, n) => { hrefs.push(options.refs.list[Number(n)]); return ""; });
 
@@ -534,14 +541,14 @@ function structureOf(src) {
  * @param {{t?: (key: string, values?: Record<string, unknown>) => string, document?: Document,
  *   mentionNames?: string[], mentionBots?: {id?: string, name?: string, color?: number}[], checklist?: boolean,
  *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean, deferImages?: boolean,
- *   refs?: boolean | 'names' | Set<string>}} options refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ）。
+ *   refHostId?: string | null, refs?: boolean | 'names' | Set<string>}} options refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ）。
  *   Set を渡すと、区切って描く複数の区間でカードの数を通しで数える。'names' は名前だけでカードを作らない（引用カードの本文）
  * @returns {string} エスケープ済みの HTML。メンションとチェックリストは渡された Document の未接続の要素で描く。
  */
-export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false, refs = false } = {}) {
+export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false, refs = false, refHostId } = {}) {
   const st = structureOf(src);
   if (!st) return "";
-  const options = { t, fileHref, mermaid, deferImages, refs: refsState(refs) };
+  const options = { t, fileHref, mermaid, deferImages, refs: refsState(refs, refHostId) };
   const html = st.root.children.map(node => topHtml(node, options)).join("");
   if (!document || (!mentionNames.length && !checklist)) return html;
   const template = document.createElement('template');
@@ -555,10 +562,10 @@ export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [],
  * renderMarkdown と同じ描画を、一番外のブロックごとに分けて返す（自分の発言。段落の境目で畳むため。リストは途中で切らない）。
  * @returns {{html: string, lines: number}[]} lines は見た目の行数の見積もり（blockLines）
  */
-export function renderMarkdownBlocks(src, { t = keyLabel, refs = false } = {}) {
+export function renderMarkdownBlocks(src, { t = keyLabel, refs = false, refHostId } = {}) {
   const st = structureOf(src);
   if (!st) return [];
-  const options = { t, mermaid: true, refs: refsState(refs) };
+  const options = { t, mermaid: true, refs: refsState(refs, refHostId) };
   return st.root.children.map(node => ({ html: topHtml(node, options), lines: blockLines(node, st.src, st.lines) }));
 }
 

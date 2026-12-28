@@ -21,7 +21,7 @@ import { setHostHtml } from './md-decorations.mjs';
 
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
 /** refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ。web/md-render.mjs） */
-export const renderMarkdownBlocks = (source, refs = false) => markdown.renderMarkdownBlocks(source, { t, refs });
+export const renderMarkdownBlocks = (source, refs = false, refHostId) => markdown.renderMarkdownBlocks(source, { t, refs, refHostId });
 export const codeBlock = markdown.codeBlock;
 export const renderMarkdownStreamBlocks = (source, cache, final) => markdown.renderMarkdownStreamBlocks(source, { t, cache, final });
 export const whereHtml = (path) => markdown.whereHtml(path, t);
@@ -31,8 +31,8 @@ export const presentImg = (url) => markdown.presentImg(url, globalThis.location?
  * 会話の可視化の参照は別のカードで描く。本文はページと同じ Markdown の描画を使う。
  * refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ。検索の結果などには渡さない）
  */
-export function renderAssistantMarkdown(src, savedReferences, refs = false) {
-  return markdown.renderMarkdown(withoutVisualizeReferences(src, savedReferences), { t, refs });
+export function renderAssistantMarkdown(src, savedReferences, refs = false, refHostId) {
+  return markdown.renderMarkdown(withoutVisualizeReferences(src, savedReferences), { t, refs, refHostId });
 }
 
 /** 流れている返事のブロックごとの HTML（web/stream-paint.mjs が差分で描く）。結果を連ねると renderAssistantMarkdown と同じ */

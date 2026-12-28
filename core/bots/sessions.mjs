@@ -28,6 +28,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { messageLinkBase } from '../../web/message-link.mjs';
 import { agentT } from '../i18n.mjs';
 import { modePosition, scopeRank, cautiousMode, defaultMode, modeFor } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
@@ -51,7 +52,7 @@ import { botOwnedWorkspaceId } from '../routines/workspace.mjs';
  * origin … 今のサーバーの住所（http://127.0.0.1:7420 など）。投稿へのリンクの案内に埋める。無ければ（取れないとき）その 1 行ごと出さない。
  *   同じサーバー（住所）の間は毎ターン同じバイト列のまま。住所が変わる（再起動でポートが替わる）ときだけ変わる
  */
-export function botInstructions(bot, locale, { session, origin = null } = {}) {
+export function botInstructions(bot, locale, { session, origin = null, hostId = null } = {}) {
   const persona = bot?.plain ? '' : String(bot?.persona ?? '').replace(/\r\n/g, '\n').trim();
   return [
     // 組み込みの bot（bot なし）は名前・人格を持たない。チャンネルのスレッドで人と直接話すエージェントとして書く
@@ -68,7 +69,7 @@ export function botInstructions(bot, locale, { session, origin = null } = {}) {
     // 前に届いた投稿を直した・消したことは edited / deleted の包みで、次に届けるときにまとめて伝える（それだけでは起こさない）
     agentT(locale, 'guide.bot.changed'),
     // 前の投稿を人に見てほしいときのリンク。住所（origin）は Pleiad が今のサーバーのもので埋める（AI に推測させない）。取れないとき・投稿の無い会話（心拍・学習など）では出さない
-    origin && !(session != null && !isChannelThreadConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin }) : null,
+    origin && !(session != null && !isChannelThreadConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin: messageLinkBase({ origin, pathname: '/' }, null, hostId) }) : null,
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain || (session != null && !isChannelThreadConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),
     // 人が見ていない実行（ルーティン）だけ、環境の問題の報告の手段（notifications.report）を 1 行で伝える。会話の種類ごとに決まるので毎ターン同じバイト列
@@ -291,11 +292,11 @@ export async function botTurnSetup({ host, bots, turn }) {
   // 今のサーバーの住所（host.origin。server.mjs の localOrigin）。取れなければ null（リンクの案内を出さない）
   const origin = (() => { try { return host.origin?.() || null; } catch { return null; } })();
   // 組み込みの bot（bot なし）: 人格を入れず、投稿の決まりだけ。作業場所は会話の cwd 1 つ（フォルダーを持たない）
-  if (bot.plain) return { botInstructions: botInstructions(bot, locale, { origin }), folders: null };
+  if (bot.plain) return { botInstructions: botInstructions(bot, locale, { origin, hostId: host.hostId?.() }), folders: null };
   const folders = folderPlan(bot, modeEntry, turn.info?.cwd ?? meta.cwd ?? null);
   if (isChannelThreadConversation(meta.bot) && folders.readOnlyRoots.length) {
     const realRoots = await Promise.all(folders.readOnlyRoots.map(realDirectory));
     folders.readOnlyRoots = [...new Set([...folders.readOnlyRoots, ...realRoots.filter(Boolean)])];
   }
-  return { botInstructions: botInstructions(bot, locale, { session: meta.bot, origin }), folders };
+  return { botInstructions: botInstructions(bot, locale, { session: meta.bot, origin, hostId: host.hostId?.() }), folders };
 }

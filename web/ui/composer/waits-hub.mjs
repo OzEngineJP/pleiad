@@ -6,7 +6,7 @@
 // 入力欄（会話・bot の DM・チャンネルのスレッド・チャンネルの投稿）は registerWaitsHost で自分の場所を名乗る。
 // 部品（web/ui/composer/WaitsBar.tsx・入力欄の札 web/ui/history/MessageRefs.tsx）は subscribeWaits / waitsSnapshot で読む。
 import { messageLink, parseMessageLink } from '../../message-refs.mjs';
-import { isOwnHost, ownHostId, ownHostIdOrNull } from '../../host-ref.mjs';
+import { ownHostId, ownHostIdOrNull } from '../../host-ref.mjs';
 import { todoBody } from '../../todo-title.mjs';
 
 /** 移った先の入力欄が名乗り出るのを待つコマ数（画面の切り替えは数コマで終わる。それより長ければ入れずにあきらめる） */
@@ -180,7 +180,7 @@ function placeCaretEnd(input) {
 function askedTargetOf(row) {
   const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
   const hostId = row.hostId ?? ports.hostId?.() ?? null;
-  return target && hostId && !isOwnHost(hostId) ? { ...target, hostId } : target;
+  return target && hostId ? { ...target, hostId } : target;
 }
 
 /** 行を読んだホストを行き先に添える（手元の行は添えない） */
