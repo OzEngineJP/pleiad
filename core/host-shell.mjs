@@ -60,32 +60,33 @@ export function hostShell(env = process.env) {
   return { file, name: path.basename(file) };
 }
 
-/** シェルを起こす起動役（launcher）の設定と、起動役へ渡す環境変数の値を入れる入れ物 */
+/** シェルを起こす起動役（launcher）の場所を渡す起動用の変数 */
 export const SHELL_LAUNCHER_ENV = 'PLEIAD_SHELL_LAUNCHER';
-export const SHELL_LAUNCHER_ENV_JSON = 'PLEIAD_SHELL_ENV_JSON';
+/** 起動役へ渡す変数の名前の接頭辞。起動役が外して、シェルの側の名前に戻す */
+export const SHELL_VAR_PREFIX = 'PLEIAD_SHELL_VAR_';
 const LAUNCH_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** 設定された起動役。サーバーの起動用の変数は process.env から外れているので bootEnv も見る */
-export function shellLauncher(env = process.env) {
-  return env[SHELL_LAUNCHER_ENV] ?? bootEnv(SHELL_LAUNCHER_ENV) ?? null;
+/**
+ * シェルの起こし方。判定はここだけに置く。
+ * 起動用の変数はサーバーが起動の時に process.env から外すので bootEnv で読む。保持役の包み（shell-held-child）は
+ * その値を持たないので、サーバーが決めた結果を run の行で受け取る。
+ * @returns {{ launcher: string|null, required: boolean }} required は、起動役なしでは走らせない
+ *   （クラウドのホストでは、起動役なしのシェルは制御プロセスと同じ権限になる）
+ */
+export function shellLaunchPlan() {
+  return { launcher: bootEnv(SHELL_LAUNCHER_ENV) || null, required: bootEnv('PLEIAD_KIND') === 'cloud' };
 }
 
 /**
- * 起動役へ渡す環境。預かった変数は実際の環境変数としては載せず、1 つの JSON に入れる。
- * 起動役はこれをデータとして読んで 1001 側へ運ぶ。LD_PRELOAD・NODE_OPTIONS などを預けられても、起動役（1000）の実行には効かない。
+ * 起動役へ渡す環境。預かった変数の値はエージェントが決められる（`secrets.setVariable`）ので、元の名前では載せない。
+ * LD_PRELOAD・NODE_OPTIONS などを預けられても、接頭辞の付いた名前は起動役（制御側の権限）の実行に効かない。
  */
 function launcherEnvironment(env, passEnv) {
-  const values = {};
-  for (const name of new Set(Array.isArray(passEnv) ? passEnv : [])) {
-    if (!LAUNCH_ENV_NAME.test(name) || name === SHELL_LAUNCHER_ENV_JSON || !Object.hasOwn(env, name) || typeof env[name] !== 'string') continue;
-    values[name] = env[name];
+  const carried = {};
+  for (const name of passEnv ?? []) {
+    if (LAUNCH_ENV_NAME.test(name) && Object.hasOwn(env, name) && typeof env[name] === 'string') carried[SHELL_VAR_PREFIX + name] = env[name];
   }
-  return { [SHELL_LAUNCHER_ENV_JSON]: JSON.stringify(values) };
-}
-
-/** クラウドのホストでは、起動役なしのシェルは制御プロセスと同じ権限になるので走らせない */
-export function cloudShellNeedsLauncher(env = process.env) {
-  return String(env?.PLEIAD_KIND ?? '').trim().toLowerCase() === 'cloud';
+  return carried;
 }
 
 function launcherMissingResult(signal) {
@@ -102,7 +103,7 @@ function launcherMissingResult(signal) {
  *   exitCode は分からなければ null（止めた・上限・起動できない）
  *   leftover は、シェルは終わったが出力のパイプを握ったプロセスが残った（裏で起こしたサーバーなど。その後の出力は読まない）
  */
-export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env, passEnv = null, launcher }) {
+export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () => {}, env = process.env, passEnv = null, launch = shellLaunchPlan() }) {
   // シェルが終わっても、出力のパイプを握った子が残って close が来ないことがある。
   //   - 止めたとき: Git Bash のループを止めると、fork の途中の子が親を失って止まったまま残る（40 回に 1 回ほど）
   //   - 自分で終わったとき: PowerShell の `Start-Process -RedirectStandardOutput` で起こしたサーバーが、シェルの出力のパイプを継いで握り続ける
@@ -110,7 +111,6 @@ export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () =>
   // どちらも、シェルが終わってから少し待って締める。自分で終わったときは終了コードを残し、パイプが残ったこと（leftover）を返す（core/process.mjs の exitCloseGraceMs）
   const shell = hostShell(env);
   const args = argsFor(shell.file, command);
-  const launch = launcher === undefined ? shellLauncher(env) : launcher;
   const options = {
     cwd, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     timeoutMs, signal, onOutput, maxOutputChars: OUTPUT_LIMIT, killTree: true,
@@ -118,10 +118,10 @@ export function runHostShell({ command, cwd, timeoutMs, signal, onOutput = () =>
     treeKill: shellTreeKill(shell.file),
     exitCloseGraceMs: EXIT_CLOSE_GRACE_MS, killedCloseGraceMs: KILLED_CLOSE_GRACE_MS,
   };
-  // 起動役があるときは [起動役, シェルの実行ファイル, ...引数] を起こす。起動役が無い・つながらないときも 1000 側へ落とさず、
-  // この起動の失敗・終了コードをそのまま返す。passEnv に入れた名前の値は、起動役の環境変数ではなく JSON のデータとして運ぶ。
-  if (launch) return run(launch, [shell.file, ...args], { ...options, env: launcherEnvironment(env, passEnv) });
-  if (cloudShellNeedsLauncher(env)) return launcherMissingResult(signal);
+  // 起動役があるときは [起動役, シェルの実行ファイル, ...引数] を起こす。起動役が起こせない・つながらないときも直接の起動へ落とさず、
+  // その失敗・終了コードをそのまま返す。渡すのは passEnv に入れた名前の変数だけ。
+  if (launch.launcher) return run(launch.launcher, [shell.file, ...args], { ...options, env: launcherEnvironment(env, passEnv) });
+  if (launch.required) return launcherMissingResult(signal);
   return run(shell.file, args, { ...options, env });
 }
 
