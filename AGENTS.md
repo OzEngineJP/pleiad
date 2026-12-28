@@ -42,7 +42,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - 画面の配色は `packages/design-tokens/tokens.css` と `tests/lint-design.mjs`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
 - サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
 - データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`）。
-- アプリに入るコードを変えるときは、利用者に見える変更かを判断し、プルリクエストごとに `releases/unreleased/` にリリースノートを1件置く。
+- アプリに入るコードを変えるときは、利用者に見える変更かを判断し、プルリクエストごとに `releases/unreleased/` にリリースノートを1件置く（見える変更は `title` を付け、`section` は「新機能」「改善」「不具合の修正」）。
 
 ## リポジトリに残すもの
 
