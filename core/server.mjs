@@ -711,6 +711,7 @@ const contextBases = createContextBases({ file: path.join(store.dataDir, 'contex
 await contextBases.load();
 
 import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
+import { ensurePublishedCliVersion, readPublishedCliVersion } from './cli-published-versions.mjs';
 import { createClaudeLogin } from './claude-login.mjs';
 import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
@@ -5951,7 +5952,7 @@ function prefsSaved(prefs, { quiet = false } = {}) {
 const cliSelections = new Map();
 function cliSelectionState(backendId) {
   let state = cliSelections.get(backendId);
-  if (!state) { state = { pending: null, switching: null, retryTimer: null }; cliSelections.set(backendId, state); }
+  if (!state) { state = { pending: null, switching: null, retryTimer: null, publishedJob: null }; cliSelections.set(backendId, state); }
   return state;
 }
 
@@ -5985,7 +5986,15 @@ async function cliSelectionStatus(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) return null;
   const state = cliSelectionState(backend.id);
-  const info = await backend.cliSelection.inspect({ log: () => {} });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
+  const publishedVersion = readPublishedCliVersion(backend.id);
+  const publishedJob = ensurePublishedCliVersion(backend.id);
+  if (publishedJob && state.publishedJob !== publishedJob) {
+    state.publishedJob = publishedJob;
+    publishedJob.then(({ version }) => {
+      if (version !== publishedVersion) void emitCliStatus(backend.id);
+    }).catch(() => {}).finally(() => { if (state.publishedJob === publishedJob) state.publishedJob = null; });
+  }
+  const info = await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
   const running = runningCliConversations(backend.id).length;
   return fillCliExecutableState(backend, info, {
     mode: info.mode,
