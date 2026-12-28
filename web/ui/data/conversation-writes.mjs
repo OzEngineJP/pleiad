@@ -713,7 +713,8 @@ export function createMainConversationSelection(ports) {
       beforeFirstPaint: () => {
         if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (ports.openingDraft !== draftAtOpen || ports.draftRevision !== draftAtOpen.revision)) return;
         const local = ports.drafts.get(id);
-        if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
+        // 下書きの欄が無い返事（止まったクラウドの読み取り）は「下書きは空」ではない。端末の写しのまま出す
+        if (data?.draft !== undefined && !local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
           const draft = data?.draft ?? { text: "", attached: [] };
           const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
           ports.drafts.replace(id, { ...draft, attached });

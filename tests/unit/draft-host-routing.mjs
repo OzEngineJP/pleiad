@@ -2,6 +2,7 @@
 //   - 保存も「会話があるか」の確かめも、下書きのホストへ送る（画面を開き直して会話のホストをルーターが忘れても、手元へ送らない）
 //   - 捨てるのは、そのホスト自身が「会話が無い」と答えたときだけ（本当に消した会話）
 //   - ホストの口が使えない（止まったクラウド・切れている）ときは、起こさず・待たず・捨てず、更新は止めない
+//   - 止まっているだけのクラウドへは送らず、保存の失敗にもしない（切れている PC などの失敗はそのまま知らせる）
 //   - ホストを持たない下書き（前の版が残したもの）は、どこへも送らず、捨てない。その会話を開いて書けば、ホストを持つ
 //   - 手元のホストだけを使う人の動きは変えない（手元の会話は手元へ送り、手元が「無い」と答えれば捨てる）
 import { createHostRouter } from '../../web/host-router.mjs';
@@ -79,6 +80,44 @@ export default async function (t) {
     t.ok('開き直した後の保存も、下書きのホストへ送る（手元へ送らない）', log.org.length === 1 && log.org[0].args.sessionId === 's-org' && log.local.length === 0, JSON.stringify(log));
     t.ok('ホストへ送る宛先の印は、ホストへは渡さない', !('hostId' in log.org[0].args));
     t.ok('保存できた下書きは、保存済みになる', second.drafts.get('s-org')?.dirty === false && second.drafts.get('s-org')?.hostId === HOST_ORG);
+  }
+
+  // ---- 止まっているだけのクラウドへは送らない。失敗にせず端末に持ち、起きたら最新の分だけを送る
+  {
+    const sent = [], seen = [];
+    let stoppedNow = true;
+    let fail = null;
+    const store = new Map();
+    const drafts = createConversationDrafts({
+      storage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
+      randomId: (() => { let n = 0; return () => `h${++n}`; })(),
+      changed: (id, status) => seen.push(status), generation: () => 0, notConnected: () => 'x',
+      request: async args => { if (fail) throw fail(); sent.push(args.text); },
+      hostOf: () => HOST_ORG, hostReady: () => !stoppedNow, hostStopped: () => stoppedNow,
+    });
+    const first = await throws(drafts.edit('s-org', { text: '古い書きかけ', attached: [] }, { debounce: false }));
+    await drafts.edit('s-org', { text: '新しい書きかけ', attached: [] }, { debounce: false });
+    t.ok('止まっているクラウドへは送らない', sent.length === 0, JSON.stringify(sent));
+    t.ok('止まっているクラウドへの保存は失敗にしない', first === null && !seen.includes('failed') && seen.includes('held'), JSON.stringify({ first, seen }));
+    t.ok('端末には保存前の印つきで残る', drafts.get('s-org')?.dirty === true && JSON.parse(store.get('pleiad-drafts-v1'))[0][1].text === '新しい書きかけ');
+    stoppedNow = false;
+    await drafts.flush();
+    t.ok('起きたら最新の分だけを送る', sent.join() === '新しい書きかけ' && drafts.get('s-org')?.dirty === false, JSON.stringify(sent));
+
+    // 送る間に止まった
+    seen.length = 0;
+    fail = () => { stoppedNow = true; return stopped(); };
+    const during = await throws(drafts.edit('s-org', { text: '送る間に止まる', attached: [] }, { debounce: false }));
+    t.ok('送る間に止まったクラウドも失敗にしない', during === null && !seen.includes('failed') && drafts.get('s-org')?.dirty === true, JSON.stringify({ during, seen }));
+
+    // 止まったクラウドでない失敗（切れた PC・断られた）は、知らせる
+    stoppedNow = false;
+    for (const [what, error] of [['切れた PC', Object.assign(new Error('offline'), { state: 'offline' })], ['断られた', new Error('disk')]]) {
+      seen.length = 0;
+      fail = () => error;
+      const failed = await throws(drafts.edit('s-org', { text: what, attached: [] }, { debounce: false }));
+      t.ok(`${what}ときの保存の失敗は知らせる`, failed !== null && seen.includes('failed'), JSON.stringify({ failed, seen }));
+    }
   }
 
   // ---- ホストの口が使えないときは、起こさず・待たず・捨てず、更新は止めない

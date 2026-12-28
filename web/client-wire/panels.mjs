@@ -47,6 +47,12 @@ export function wirePanels() {
       const id = hostOrOwn(hostId);
       return isOwnHost(id) || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
     },
+    hostStopped: hostId => {
+      const id = hostOrOwn(hostId);
+      if (!isOwnHost(id) && !app.hostConnections.openHosts().includes(id)) return false;
+      const connection = app.hostConnections.hostConnection(id);
+      return connection.state === 'cloud-stopped' || (connection.state === 'connecting' && connection.cloud);
+    },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
     get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
     get renderAttached() { return app.renderAttached; }, get attachMenu() { return app.attachMenu; },
