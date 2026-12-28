@@ -1,6 +1,6 @@
 import {
   markdownToDoc, docToMarkdown, caret, enter, backspaceAtStart, insertText, insertPlain,
-  applyTriggers, snapshotEditing, restoreEditing, replaceMarkdownRange, mergeEditingContent,
+  applyTriggers, snapshotEditing, restoreEditing, replaceMarkdownRange, replaceKeepingPending, runsText, mergeEditingContent,
   rowTree, createHistory, posToOffset, offsetToPos, selectionMarkdown,
   deleteSelection, deleteAtEnd, pasteText, toggleMark, newAtom, insertAtom, removeAtoms, normalizeRows, indentList, renumber,
 } from '../../web/md-doc.mjs';
@@ -98,6 +98,16 @@ export default async function (t) {
     exact &&= md(next) === raw.slice(0, a) + value + raw.slice(b);
   }
   t.ok('原文offsetの全範囲置換は指定した文字列と厳密に一致する', exact);
+  // 送っている途中の添付は Markdown に出ないので、置き換えで読み直しても札を残す
+  const order = s => s.blocks.map(b => b.pid ?? runsText(b.runs)).filter(Boolean).join('|');
+  const sending = insertAtom(select(st('前\n\n後ろ'), 0, 1), newAtom({ pid: 'p1' }));
+  const keep = (value, a, b) => replaceKeepingPending(sending, value, a, b);
+  t.ok('置き換えた範囲の後ろの送信中の札は、ずれた位置に残る', order(keep('話した', 0, 1)) === '話した|p1|後ろ' && md(keep('話した', 0, 1)) === '話した\n\n後ろ');
+  t.ok('置き換えた範囲の前の送信中の札は、そのまま残る', order(keep('話', 3, 5)) === '前|p1|話');
+  t.ok('置き換えた範囲の中の送信中の札は、置き換えた文の後ろに残る', order(keep('全部', 0, 5)) === '全部|p1');
+  const alone = insertAtom(st(''), newAtom({ pid: 'p2' }));
+  t.ok('札だけの下書きの置き換えでも残る', order(replaceKeepingPending(alone, '話した', 0, 0)).includes('p2') && md(replaceKeepingPending(alone, '話した', 0, 0)) === '話した');
+  t.ok('送信中の札が無ければ、今までの置き換えと同じ', JSON.stringify(replaceKeepingPending(s, 'x', 0, 1).sel) === JSON.stringify(replaceMarkdownRange(s, 'x', 0, 1).sel) && md(replaceKeepingPending(s, 'x', 0, 1)) === md(replaceMarkdownRange(s, 'x', 0, 1)));
   for (const [kind, marker, text] of [
     ['quote', 'secret', 'secret body'], ['h', 'body', 'body text'], ['code', 'lang', 'language'],
     ['cont', 'body', 'body'], ['ul', '> ', '> quote'], ['ol', '- ', '- item'],

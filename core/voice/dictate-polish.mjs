@@ -84,8 +84,9 @@ export function acceptPolished(source, { text, finish }) {
  * @param {object} o
  * @param {Promise<object|null>} o.route    支払い先（createCallRoutes の route の結果）
  * @param {Promise<object|null>} o.context  文脈。集め終わっていなければ付けずに呼ぶ（待たない）
+ * @param {(text: string, chars: number) => void} [o.onResult]  整え終わるたび。chars = 元の文字のどこまで（先頭からの字数）を整えたか
  */
-export function createPolisher({ route, context, request = polishReply, now = Date.now, log = () => {} }) {
+export function createPolisher({ route, context, request = polishReply, now = Date.now, log = () => {}, onResult = () => {} }) {
   let gathered = null, running = null, last = null, latest = '', deadline = Infinity, closed = false;
   Promise.resolve(context).then((value) => { gathered = value; }, () => {});
   const ready = Promise.resolve(route).then((r) => (r?.endpoint && !r.fallback ? r : null), () => null);
@@ -123,6 +124,8 @@ export function createPolisher({ route, context, request = polishReply, now = Da
     run.done = ask(text).catch(() => null).then((result) => {
       last = { text, result };
       running = null;
+      // 使えない結果（null）は渡さない。受け取った側は前の整えた文を保つ
+      if (!closed && result !== null) onResult(result, text.length);
       // 走っている間に文が伸びていたら、最新の全文でもう 1 回
       if (!closed && latest !== text) maybeStart(latest);
     });

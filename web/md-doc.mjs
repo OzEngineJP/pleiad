@@ -562,6 +562,30 @@ export function replaceMarkdownRange(st, value, start, end, opts = {}) {
   return { blocks, sel: caret(p.b, p.v) };
 }
 
+/**
+ * replaceMarkdownRange と同じ置き換えで、送っている途中の添付の札を残す。札は Markdown に出ないので、読み直すと消えてしまう
+ * （消えると、添付を外したことになって送るのをやめる）。置き換えた範囲の前の札は同じ位置、後ろの札はずらした位置、中の札は置き換えた文の後ろ
+ */
+export function replaceKeepingPending(st, value, start, end, opts = {}) {
+  const next = replaceMarkdownRange(st, value, start, end, opts);
+  if (!st.blocks.some(isPending)) return next;
+  const old = docLayout(st.blocks, null, opts);
+  start = Math.max(0, Math.min(old.length, Math.trunc(start) || 0));
+  end = Math.max(start, Math.min(old.length, Math.trunc(end) || 0));
+  const length = String(value).replace(/\r\n?/g, '\n').length;
+  const { blocks } = next;
+  st.blocks.forEach((b, i) => {
+    if (!isPending(b)) return;
+    const at = old.lines.find((l) => l.b > i)?.start ?? old.length;
+    const to = at <= start ? at : at >= end ? at + length - (end - start) : start + length;
+    const line = docLayout(blocks, null, opts).lines.find((l) => l.start >= to);
+    blocks.splice(line ? line.b : blocks.length, 0, { ...b });
+  });
+  ensureShape(blocks);
+  const p = offsetToPos(blocks, start + length, docLayout(blocks, null, opts));
+  return { blocks, sel: caret(p.b, p.v) };
+}
+
 /** 編集の取り消しで、脇に取った書きかけを編集中の中身へ足す。前後の空白を除いて、段落の区切りでつなぐ */
 export function mergeEditingContent(parts) {
   return { text: parts.map((part) => String(part?.text ?? '').trim()).filter(Boolean).join('\n\n') };
@@ -1532,5 +1556,6 @@ export function createHistory({ limit = 200, gap = 1000, now = () => Date.now() 
     get canUndo() { return at > 0; },
     get canRedo() { return at < stack.length - 1; },
     get size() { return stack.length; },
+    get top() { return stack[at]?.state ?? null; },
   };
 }
