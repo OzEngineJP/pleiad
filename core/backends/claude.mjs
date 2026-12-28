@@ -847,7 +847,8 @@ async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
 
 // パスは cwd から組み立てず projects の下で探す。SDK の選別は sessionStore に解析済みの行を渡す。
 const transcriptSource = {
-  projects: () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'),
+  // SDK と CLI は設定の置き場を NFC に揃えてから使う。同じ所を探す
+  projects: () => path.join((process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')).normalize('NFC'), 'projects'),
   // 圧縮の区切りをまたいで親をつなぎ直してから選ばせる（圧縮の前の返答も返す。stitchCompactions）
   selectMessages: async (sessionId, entries) => {
     const stitched = stitchCompactions(entries);

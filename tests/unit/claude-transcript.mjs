@@ -89,6 +89,14 @@ export default async function (t) {
     assert.deepEqual(await backend.listSubagents(listId), ['third']);
     process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'other');
     assert.deepEqual(await backend.listSubagents(listId), []);
+    // 設定の置き場が分解形の文字でも、SDK と同じ合成形のフォルダーを見る
+    const composed = path.join(dir, 'Caf\u00e9', 'projects', 'work');
+    await fs.mkdir(path.join(composed, listId, 'subagents'), { recursive: true });
+    await fs.writeFile(path.join(composed, listId + '.jsonl'), '{}');
+    await fs.writeFile(path.join(composed, listId, 'subagents', 'agent-fourth.jsonl'), '{}');
+    process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'Cafe\u0301');
+    assert.deepEqual(await listSubagents(listId), ['fourth']);
+    assert.deepEqual(await backend.listSubagents(listId), ['fourth']);
     process.env.CLAUDE_CONFIG_DIR = dir;
     assert.deepEqual(await backend.listSubagents(listId), ['third']);
     const deniedStat = code => ({ ...fs, stat: async (target) => {
