@@ -161,8 +161,16 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
     begin({ language, onStatus } = {}) {
       failure = null; failedAt = 0;
       if (closed || !language) return;
-      // 前の録音が始めた取り込みの列に並ぶ前に知らせる。完了・失敗は列の中で届く。
-      if (downloading) onStatus?.(downloading);
+      // 取り込みに途中から加わる録音は、先に並んだ推論を待たず、同じ準備の完了・失敗を受け取る。
+      const unavailable = (error) => {
+        if (!closed && error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
+      };
+      if (downloading) {
+        const pending = preparing;
+        onStatus?.(downloading);
+        pending.then(() => { if (!closed) onStatus?.({ status: 'ready' }); }, unavailable);
+        return;
+      }
       const lang = language === 'auto' ? 'ja' : language;
       const warmed = tail.then(async () => {
         if (closed) return;
@@ -171,7 +179,7 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
           else await prepare(lang, onStatus);
           idle();   // 話さないまま終わる通話でも、子とモデルは使わなくなって一定時間で放す
         } catch (error) {
-          if (error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
+          unavailable(error);
         }
       });
       tail = warmed.catch(() => {});

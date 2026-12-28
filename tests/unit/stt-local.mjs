@@ -198,6 +198,16 @@ export default async function (t) {
           t.ok('始まりで用意: 取り込みを知らせたあと、open が終わった時点で ready を知らせる（読みの成功を待たない）', got.filter((s) => s.status === 'ready').length === 1 && got.every((s) => s.status === 'downloading' || s.status === 'ready'));
         } finally { await warm.close(); }
 
+        const shared = createLocalStt({ dir: path.join(root, 'shared'), model: { id: 'shared', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content).impl });
+        try {
+          const order = [];
+          shared.begin({ language: 'ja', onStatus: (s) => {
+            if (s.status === 'downloading' && !order.length) shared.begin({ language: 'ja', onStatus: (event) => order.push(event.status) });
+          } });
+          await shared.transcribe(pcm, 'final').then(() => order.push('final'));
+          t.ok('取り込み中の次の録音に、先に並んだ推論の終了を待たず ready が届く', order[0] === 'downloading' && order[1] === 'ready' && order[2] === 'final', JSON.stringify(order));
+        } finally { await shared.close(); }
+
         fs.rmSync(callLog, { force: true });
         process.env.PLEIAD_STT_OPEN_DELAY_MS = '150';
         const race = createLocalStt({ dir: path.join(root, 'race'), model: { id: 'fake7', dirName: 'fake7', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content).impl });

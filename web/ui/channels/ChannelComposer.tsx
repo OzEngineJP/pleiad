@@ -405,16 +405,22 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (text && !sticky) noteTimer = setTimeout(() => { els.settingsError.textContent = ''; }, NOTE_CLEAR_MS);
   };
 
+  // 許可・添付転送を待つ間、欄には次の文だけを出す。遅延保存や画面を閉じるときの保存には送る分も含める。
+  let awaitingPost: ReturnType<typeof takeSent> | null = null;
   function saveDraft() {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = null;
     if (!draftKey) return;
     const snap = edit.snapshot() ?? pendingEdit;
     const chosenHost = placeHandlers?.chosenHost?.();
-    const d = { ...(chosenHost ? { chosenHost } : {}), text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
+    const rest = input.value ?? '';
+    const text = awaitingPost ? [awaitingPost.text, rest].filter(Boolean).join('\n\n') : rest;
+    const attached = awaitingPost ? [...awaitingPost.attached, ...c.attach.items] : c.attach.items;
+    const editing = awaitingPost ? (rest ? null : awaitingPost.editing) : input.editor.snapshotEditing();
+    const d = { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
     if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
-    saveServerDraft();
+    saveServerDraft(d);
   }
   // サーバーの写しは、スレッド（key）ごとに「まだ書いていない最新の分」を 1 つ持つ。入力が止まって SERVER_DRAFT_WAIT_MS で書くが、
   // 空にしたとき・スレッドを離れるとき・閉じるときは待たずに書く（待つ間に開き直すと、サーバーの古い写しが戻るため）。
@@ -438,24 +444,24 @@ export function createThreadComposer(createRoot: MountRoot, {
     void write.finally(() => { if (serverWrites.get(key) === write) serverWrites.delete(key); });
   };
   const flushServerDrafts = () => { for (const key of [...serverPending.keys()]) writeServerDraft(key); };
-  const saveServerDraft = () => {
+  const saveServerDraft = ({ text, editing, at }: { text: string; editing: Loose | null; at: number }) => {
     const key = draftKey;
     if (!key) return;
     const before = serverPending.get(key);
     if (before?.timer) clearTimeout(before.timer);
     serverPending.delete(key);
     if (edit.active || pendingEdit) return;
-    const text = input.value;
-    const next = { text, editing: input.editor.snapshotEditing(), at: Date.now(), timer: null as ReturnType<typeof setTimeout> | null };
+    const next = { text, editing, at, timer: null as ReturnType<typeof setTimeout> | null };
     serverPending.set(key, next);
     if (text.trim()) next.timer = setTimeout(() => writeServerDraft(key), SERVER_DRAFT_WAIT_MS); else writeServerDraft(key);
   };
   async function loadServerDraft(key: string) {
     if (!key || input.value.trim()) return;
     await serverWrites.get(key);
-    if (draftKey !== key || input.value.trim()) return;
+    // 送る分を預かって空になった欄へ、開いたときに頼んだ読み込みが同じ文を戻さないようにする。
+    if (draftKey !== key || busy() || input.value.trim()) return;
     const got = await serverDraft(key, 'drafts.load').catch(() => null);
-    if (draftKey !== key || input.value.trim() || !got?.text) return;
+    if (draftKey !== key || busy() || input.value.trim() || !got?.text) return;
     input.editor.restoreDraft(got.text, got.editing);
     blocks.decorate();
     c.fit();
@@ -628,12 +634,13 @@ export function createThreadComposer(createRoot: MountRoot, {
    * 押した後に打った字・貼った物は空の欄に入り、次の下書きになる。送れなかった・途中でやめたときは putBack で戻す
    */
   function takeSent() {
+    saveDraft();
+    if (draftKey) writeServerDraft(draftKey);
     const taken = {
       text: input.value as string, attached: c.attach.items as Loose[], editing: input.editor.snapshotEditing(),
       held: input.editor.holdDraft(), undoItems: att.clear(),
     };
     dismissWake();
-    saveDraft();
     paintHint();
     c.fit();
     return taken;
@@ -684,8 +691,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncSend();
     wakeButton.disabled = true;
     say('');
-    // 送れるまで持っておき、途中で抜けたら（許可の取りやめ・会話やホストの切り替え・添付を渡せない・投稿の失敗）finally で戻す
-    let taken: ReturnType<typeof takeSent> | null = takeSent();
+    // 投稿前に取りやめたら finally で戻す。スレッドを離れた場合は保存済みの下書きに任せる。
+    const taken = takeSent();
+    awaitingPost = taken;
     try {
       if (target !== postHost()) { dismissWake(); return; }
       if (host.botEnablementOn || host.botEnablement) {
@@ -694,13 +702,14 @@ export function createThreadComposer(createRoot: MountRoot, {
         if (!allowed) return;
         target = allowed;
       }
-      if ((draftKey ?? '') !== owner) return;
-      if (target !== postHost()) { dismissWake(); return; }
-      const cancelled = () => (draftKey ?? '') !== owner || target !== postHost();
+      const cancelled = () => awaitingPost !== taken || (draftKey ?? '') !== owner || target !== postHost();
+      if (cancelled()) return;
       const ready = post.attachments.length ? await att.forHost(post, target, cancelled, taken.attached) : post;
       if (!ready || cancelled()) return;
-      await onSend({ ...ready, target, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
-      taken = null;
+      awaitingPost = null;
+      saveDraft();
+      try { await onSend({ ...ready, target, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) }); }
+      catch (err) { putBack(owner, taken); throw err; }
       attempts.delete(owner);
       if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
@@ -709,7 +718,10 @@ export function createThreadComposer(createRoot: MountRoot, {
       if ((draftKey ?? '') === owner) { dismissWake(); say(msg, true); } else failures.set(owner, msg);
     } finally {
       sending.delete(owner);
-      if (taken) putBack(owner, taken);
+      if (awaitingPost === taken) {
+        awaitingPost = null;
+        putBack(owner, taken);
+      }
       syncSend();
       wakeButton.disabled = false;
     }
@@ -971,6 +983,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       dismissWake();
       recall?.release();   // 呼び出した文を下書きとして残さない
       leave();
+      awaitingPost = null;   // 送る分も保存済み。元のスレッドに戻っても二重に足さない
       edit.reset();
       pendingEdit = null;
       dictation?.reset();
@@ -1010,6 +1023,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
+      awaitingPost = null;
       unwatchComments?.();
       unsubscribe?.();
       connectionRoot?.unmount();

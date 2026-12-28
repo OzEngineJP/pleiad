@@ -166,6 +166,7 @@ function mountThreadComposer(overrides: Loose = {}) {
 
   return {
     composer,
+    drafts,
     host,
     form,
     prompt,
@@ -326,6 +327,42 @@ test('posting wakes the channel cloud and waits for its connection before readin
   await m.submit();
   expect(events).toEqual(['wake', 'studio/bots.enabled/ready', 'post']);
   expect(m.prompt.value).toBe('');
+  m.composer.destroy();
+});
+
+test.each([true, false])('許可待ちの再読み込みでも端末とホストに下書きが残る（許可 %s）', async allowed => {
+  const server = fakeDraftServer();
+  const m = mountThreadComposer({ invoke: server.invoke });
+  const key = 'th:c1:p1';
+  m.composer.setDraftKey(key);
+  const file = { path: 'note.txt' };
+  const att = m.composer.attach;
+  att.items = [file];
+  att.clear = () => { att.items = []; };
+  att.restore = (items: Loose[]) => { att.items = items; };
+  const text = '送る文\n[添付] note.txt';
+  m.prompt.value = text;
+  let release!: (ok: boolean) => void;
+  Object.assign(m.host, { viewHostId: () => 'studio', botEnablementOn: () => ({
+    request: () => new Promise<boolean>(resolve => { release = resolve; }),
+  }) });
+  const pending = m.submit();
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(m.prompt.value).toBe('');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)).toMatchObject({ text, attached: [file] });
+  expect(server.store.get(key)).toBe(text);
+  m.prompt.value = '続き';
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)?.text).toBe(text + '\n\n続き');
+  expect(server.store.get(key)).toBe(text + '\n\n続き');
+  m.prompt.value = '';
+  release(allowed);
+  await pending;
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)?.text).toBe(allowed ? undefined : text);
+  expect(m.drafts.get(key)?.attached).toEqual(allowed ? undefined : [file]);
+  expect(server.store.get(key)).toBe(allowed ? undefined : text);
   m.composer.destroy();
 });
 
