@@ -312,7 +312,7 @@ function createRemoteHosts(deps) {
   const CLOUD_OPEN_LIMIT_MS = 180_000;
 
   /** クラウドのホストを、人が開こうとしたときだけ起こして許可を済ませる。inspect だけでは起こさない */
-  async function prepareCloudHost(hostId, { row, wake = false, deadline } = {}) {
+  async function prepareCloudHost(hostId, { row, wake = false, cause, deadline } = {}) {
     const settings = readRemoteSettings(remoteDir);
     const scope = { tenantId: row?.tenantId, uid: row?.uid, sharedHost: row?.mine === false ? hostId : null };
     let wakes = 0;
@@ -367,6 +367,8 @@ function createRemoteHosts(deps) {
       }
       if (wake && !retryPending && (action.action === 'wake' || (wakes === 0 && cloud.state === 'stopped' && scope.tenantId))) {
         wakes += 1;
+        // どの呼び出しが起こしたかの手がかり。画面が渡した op の名前だけを残す（中身・題・id は書かない）
+        desktopLog?.info(`cloud wake: ${/^[A-Za-z][A-Za-z.-]{0,63}$/.test(cause ?? '') ? cause : 'unknown'}`);
         cloud = await inspectCloud({ ...scope, fresh: true, wake: true }, deadline);
         continue;
       }
@@ -406,16 +408,16 @@ function createRemoteHosts(deps) {
   const wakeFlights = new Map();
 
   /** この hostId がクラウドのホストなら、必要な起こす・許可を済ませてから true。違えば false */
-  function ensureCloudHost(hostId, { wake = false } = {}) {
+  function ensureCloudHost(hostId, { wake = false, cause } = {}) {
     if (!wake) return ensureCloudHostOnce(hostId, { wake });
     const running = wakeFlights.get(hostId);
     if (running) return running;
-    const flight = ensureCloudHostOnce(hostId, { wake }).finally(() => { if (wakeFlights.get(hostId) === flight) wakeFlights.delete(hostId); });
+    const flight = ensureCloudHostOnce(hostId, { wake, cause }).finally(() => { if (wakeFlights.get(hostId) === flight) wakeFlights.delete(hostId); });
     wakeFlights.set(hostId, flight);
     return flight;
   }
 
-  async function ensureCloudHostOnce(hostId, { wake = false } = {}) {
+  async function ensureCloudHostOnce(hostId, { wake = false, cause } = {}) {
     // 期限は開き始めに 1 度だけ決める。名簿を読む時間も、起こす・待つ時間も、この中に数える
     const deadline = now() + CLOUD_OPEN_LIMIT_MS;
     let catalog;
@@ -424,7 +426,7 @@ function createRemoteHosts(deps) {
     }
     const row = catalog?.hosts?.find(h => h.hostId === hostId);
     rememberCloudHostId(catalog?.hosts);
-    if (row?.kind === 'cloud') return (await prepareCloudHost(hostId, { row, wake, deadline })) ?? true;
+    if (row?.kind === 'cloud') return (await prepareCloudHost(hostId, { row, wake, cause, deadline })) ?? true;
     if (catalog?.tenantId) {
       if (isCloudHost(hostId)) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
       if (row?.publicKey && catalog.relayUrl && !(await (await device()).store.hosts()).some(h => h.hostId === hostId)) {
@@ -434,12 +436,12 @@ function createRemoteHosts(deps) {
     }
     if (knownClouds.get(hostId)?.tenantId) throw Object.assign(new Error('workspace unavailable'), { code: 'cloud-unavailable' });
     if (isCloudHost(hostId)) {
-      await prepareCloudHost(hostId, { wake, deadline });
+      await prepareCloudHost(hostId, { wake, cause, deadline });
       return true;
     }
     const cloud = await inspectCloud({ fresh: false }, deadline);
     if (cloud?.visible && cloud.state === 'running' && cloud.relayHostId === hostId) {
-      await prepareCloudHost(hostId, { wake, deadline });
+      await prepareCloudHost(hostId, { wake, cause, deadline });
       return true;
     }
     return false;
@@ -604,7 +606,7 @@ function createRemoteHosts(deps) {
       trust.check(event, ['local']);
       try {
         if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
-        const scope = await ensureCloudHost(hostId, { wake: opts?.wake === true });
+        const scope = await ensureCloudHost(hostId, { wake: opts?.wake === true, cause: opts?.cause });
         const px = await (await device()).open(hostId, scope?.tenantId ? scope : null);
         if (!trackEmbeddedOwner(hostId, event.sender)) {
           await closeIfUnheld(hostId);

@@ -332,9 +332,9 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
       /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま）なら false */
-      async wake() {
+      async wake(cause) {
         if (state !== 'cloud-stopped') return undefined;
-        if (kind === 'desktop') return peer.wake?.();
+        if (kind === 'desktop') return peer.wake?.(cause);
         if (kind === 'peer') return peer.wake?.() ?? false;
         if (!isBaseLink()) return false;
         return plus.wakeCloud();
