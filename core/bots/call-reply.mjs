@@ -75,6 +75,18 @@ export async function callReply({ endpoint, prompt, signal, fetchImpl = fetch })
   return deltas(response.body);
 }
 
+// 音声入力の文字を整える呼び出し（core/voice/dictate-polish.mjs）。経路とモデルは通話の返事と同じで、
+// 停止した後の 2 秒に間に合わせるため、速い提供元を先にする。まとめて受け取る。
+const POLISH_ORDER = ['fireworks/ultrafast', 'fireworks'];
+export async function polishReply({ endpoint, messages, maxTokens, signal, fetchImpl = fetch }) {
+  const body = { ...CALL_REPLY, provider: { ...CALL_REPLY.provider, order: POLISH_ORDER }, max_tokens: maxTokens, messages };
+  const path = endpoint.kind === 'plus' ? PLUS_CALL_PATH : '/v1/chat/completions';
+  // Plus は呼んだ側が先に切ると見積もり額で精算する。Plus の打ち切り（10 秒）より長くして、相手の返事を待つ
+  const data = await postOpenRouter(endpoint, endpoint.baseUrl + path, body, fetchImpl, 15_000, signal);
+  const choice = data?.choices?.[0];
+  return { text: typeof choice?.message?.content === 'string' ? choice.message.content : '', finish: choice?.finish_reason ?? null };
+}
+
 async function* deltas(body) {
   let buffer = '', prefix = '', started = false;
   for await (const chunk of body.pipeThrough(new TextDecoderStream())) {

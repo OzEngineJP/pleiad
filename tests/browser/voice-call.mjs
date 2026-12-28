@@ -80,7 +80,9 @@ const setStt = (said) => fs.writeFileSync(sttFile, typeof said === 'string' ? sa
 const resetTranscript = () => setStt(QUESTION);
 resetTranscript();
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
-const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
+// 音声入力の文字を整える呼び出しの返り。空は使わない応答なので元の文字のまま（整える場面だけ替える）
+let polished = '';
+const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150, chat: () => polished });
 const server = await startServer({
   env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
@@ -105,6 +107,16 @@ const msOf = async (page, scope) => { const v = await page.locator(`${scope} .vc
 async function startCallFromMenu(page) {
   await page.locator('#sessionMore').click();
   await page.getByRole('menuitem', { name: '通話を始める' }).click();
+}
+/** 設定 › 一般 › 通話を開く */
+async function openVoiceSettings(page) {
+  await page.locator('#settings').click();
+  await page.locator('#settingsView').waitFor({ state: 'visible' });
+  const tab = page.locator('#settingsNav [aria-controls="voicePanel"]');
+  const category = tab.locator('xpath=ancestor::div[contains(@class,"settings-category")]').locator('button.settings-category-button').first();
+  if (await category.count() && await category.getAttribute('aria-expanded') === 'false') await category.click();
+  await tab.click();
+  await page.locator('#voicePanel').waitFor({ state: 'visible' });
 }
 async function until(fn, label, ms = 30000) {
   const end = Date.now() + ms;
@@ -388,6 +400,70 @@ try {
     }
     await context.close();
   }
+
+  // ===== 音声入力の文字を整える（承認済み 2026-12-28） =====
+  polished = QUESTION.replace('どこで', 'どこから');
+  for (const touch of [false, true]) {
+    const { page, context } = await newPage(touch ? { width: 390, mobileVoice: true } : {});
+    const field = page.locator('#prompt');
+    const mic = page.locator('#composer .dic');
+    const undo = page.locator('#composer .dic-undo');
+    const value = () => field.evaluate(n => n.value);
+    const dictate = async () => {
+      await (touch ? mic.tap() : mic.click());
+      await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+      const rec = page.locator('#composer .dic-rec');
+      await (touch ? rec.tap() : rec.click());
+      await page.waitForFunction(() => CSS.highlights.has('dictation-fix'), null, { timeout: 10000 });
+    };
+    await (touch ? field.tap() : field.focus());
+    await mic.waitFor({ timeout: 10000 });
+    await field.fill('下書き。');
+    await field.evaluate(n => n.setSelectionRange(n.value.length, n.value.length));
+    await dictate();
+    check(await value() === '下書き。' + polished, '停止すると整えた文に一度で入れ替わり、変わった字に色が付く', await value());
+    if (!touch) {
+      check(await undo.count() === 0, 'マウスの画面には戻すボタンを出さない');
+      await shot(page, 'dictation-polished-1280');
+      await page.waitForFunction(() => !CSS.highlights.has('dictation-fix'), null, { timeout: 5000 });
+      await page.keyboard.press('Control+z');
+      check(await value() === '下書き。' + QUESTION, 'Ctrl+Z の 1 回目は元の文字', await value());
+      await page.keyboard.press('Control+z');
+      check(await value() === '下書き。', 'Ctrl+Z の 2 回目は話す前の下書き', await value());
+    } else {
+      await undo.waitFor();
+      check(await undo.getAttribute('aria-label') === UI_JA.voice.dictation.undo, 'タッチの戻すボタンの名前は「元の文字に戻す」');
+      await undo.evaluate(n => Promise.all(n.getAnimations().map(animation => animation.finished)));
+      const [left, right] = await Promise.all([undo.boundingBox(), mic.boundingBox()]);
+      check(left.x + left.width <= right.x + 1 && left.width >= 40, '戻すボタンはマイクの左で、指で押せる大きさ', { left, right });
+      await shot(page, 'dictation-polished-touch');
+      await undo.tap();
+      await undo.waitFor({ state: 'detached' });
+      check(await value() === '下書き。' + QUESTION, '戻すボタンで元の文字に戻り、ボタンは消える', await value());
+      await dictate();
+      await undo.waitFor();
+      await field.press('a');
+      await undo.waitFor({ state: 'detached' });
+      check(true, '次に打つと戻すボタンは消える');
+    }
+    await context.close();
+  }
+  // 設定 › 通話の行（通話の返事のキーの下）
+  {
+    const { page, context } = await newPage();
+    await openVoiceSettings(page);
+    const row = page.getByRole('switch', { name: UI_JA.voice.settings.polishDictation });
+    await row.waitFor({ timeout: 8000 });
+    check(await row.isEnabled() && await row.getAttribute('aria-checked') === 'true', '設定 › 通話: 音声入力の文字を整える（既定はオン）');
+    await shot(page, 'settings-polish-1280');
+    await row.click();
+    await until(async () => await row.getAttribute('aria-checked') === 'false', 'polish off');
+    check(api.records.chat.length > 0, '整える呼び出しは偽の OpenRouter へ');
+    await row.click();
+    await until(async () => await row.getAttribute('aria-checked') === 'true', 'polish on');
+    await context.close();
+  }
+  polished = '';
 
   // ===== Chats の会話 =====
   {

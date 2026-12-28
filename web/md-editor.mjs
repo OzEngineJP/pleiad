@@ -1171,22 +1171,28 @@ export function createMarkdownEditor(root, o) {
       const before = getState();
       const at = hasFocus() ? offsets().start : root.value.length;
       let expected = root.value;
-      return (fixed, partial, done = false) => {
+      const write = (fixed, partial, done = false) => {
         CSS.highlights?.delete('dictation');
         if (composing || expected !== root.value) return false;
         const value = fixed + partial;
         const next = value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
         apply(next, 'edit', { preview: !done || !value });
         expected = root.value;
-        if (partial && CSS.highlights) {
-          const blocks = readDoc(), lay = layout();
-          const range = document.createRange();
-          range.setStart(...posToDom(offsetToPos(blocks, at + fixed.length, lay), false));
-          range.setEnd(...posToDom(offsetToPos(blocks, at + value.length, lay), false));
-          CSS.highlights.set('dictation', new Highlight(range));
-        }
+        if (partial && CSS.highlights) CSS.highlights.set('dictation', new Highlight(...ranges([[fixed.length, value.length]])));
         return true;
       };
+      /** 書き込んだ文の中の位置の組 [from, to] の Range（整えて変わった字に色を付ける） */
+      const ranges = (spans) => {
+        const blocks = readDoc(), lay = layout();
+        return spans.map(([from, to]) => {
+          const range = document.createRange();
+          range.setStart(...posToDom(offsetToPos(blocks, at + from, lay), false));
+          range.setEnd(...posToDom(offsetToPos(blocks, at + to, lay), false));
+          return range;
+        });
+      };
+      write.ranges = ranges;
+      return write;
     },
     /** 行の要素と送信する Markdown。表示名が同じでも、リンク先やコードの印が違えば別の字になる。 */
     *markdownRows() {

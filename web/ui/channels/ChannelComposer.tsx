@@ -16,7 +16,8 @@ import { getSelfPerson, personSrc } from '../parts/PersonFace';
 import { mountWaitsBar } from '../composer/WaitsBar';
 import { waitsInStrip } from '../composer/waits-strip.mjs';
 import { placesChanged } from '../composer/waits-hub.mjs';
-import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
+import { findMentionBlocks, setupMentionBlocks } from '../../channels/mention-blocks.mjs';
+import { draftPlace } from '../../channels/ch-attach-model.mjs';
 import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
 import { createNextActions } from './NextActions';
 import { compactCommand, firstMentioned, parsePlan, scanSkills } from '../../channels/feed-skills.mjs';
@@ -479,7 +480,10 @@ export function createThreadComposer(createRoot: MountRoot, {
     onSubmit: () => submit(),
     onSchedule: () => c.sendMenu?.open(),
   });
-  const dictation = host.voice?.dictation?.mount(c, () => draftKey);
+  const dictation = host.voice?.dictation?.mount(c, () => draftKey, undefined, () => ({
+    place: draftPlace(draftKey),
+    mentions: findMentionBlocks(input.value ?? '', blockBots() as never).flatMap((hit: Loose) => (hit.bot ? [hit.bot.id] : [])),
+  }));
   const att = c.attach;
   const mention = attachMention({ input, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
   // 人の塊の顔: 自分（「あなた」）は今の自分の名前の 1 字と画像、ほかの人は名簿の画像の版があるときだけ画像（無ければ名前の 1 字）

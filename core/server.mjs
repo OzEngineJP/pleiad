@@ -152,7 +152,7 @@ import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
 import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
-import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
+import { conversationBilling, requesterTurnBilling, turnBilling } from './plus/turn-billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -198,6 +198,8 @@ import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { summaryModels } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
+import { createPolisher } from './voice/dictate-polish.mjs';
+import { dictationMentions, dictationPlace, readDictationContext } from './voice/dictate-context.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { cloudChatAllowed, voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createCallRoutes } from './bots/call-reply.mjs';
@@ -4855,6 +4857,45 @@ handleRequest = async (req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 watchWsBacklog(wss);
 
+// 音声入力の文字を整える（core/voice/dictate-polish.mjs）。場所は画面が id だけで名指し、読めるかと文脈は、この接続の人の
+// 画面の操作と同じ判定で確かめる（読めなければ文脈なし）。払い先は通話の返事のキー。ワークスペースは、ブラウザーの接続は札の所、
+// 持ち主の画面は話している場所の所（無ければ画面の所）
+function dictationPolish({ scope, local = false, screen = null }) {
+  return ({ place: rawPlace, mentions }) => {
+    const place = dictationPlace(rawPlace);
+    const who = actorOf(scope) ?? (screen ? { actorUid: scope.uid } : null);
+    const workspace = dictationWorkspace(scope, place);
+    const channels = () => botHost?.opsDeps().channels;
+    const readable = async (sessionId) => (scope
+      ? await browserCanUseSession(scope, sessionId) && await browserChatVisible(scope, await store.get(sessionId), channels(), hostOwnerUid())
+      : canSeeSession(sessionId));
+    const read = (workspaceId) => async (opId, input) => {
+      if (input.sessionId && !await readable(input.sessionId)) throw new Error('not readable');
+      const result = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, opId, input,
+        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }));
+      if (!result.ok) throw new Error(result.code ?? 'failed');
+      return result.result;
+    };
+    return createPolisher({
+      log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
+      route: workspace.then(workspaceId => callRoutes.route(turnBilling({ workspaceId, actorUid: who?.actorUid, actorProofRef: who?.actorProofRef, purpose: 'call' }))),
+      context: workspace.then(workspaceId => readDictationContext(place, { read: read(workspaceId), mentions: dictationMentions(mentions) })),
+    });
+  };
+}
+
+async function dictationWorkspace(scope, place) {
+  if (scope) return browserWorkspaceKey(scope);
+  if (place?.sessionId) {
+    const row = await conversationWorkspaceLookup(place.sessionId).catch(() => null);
+    if (row?.found) return row.workspaceId;
+  } else if (place) {
+    const owner = await botHost?.opsDeps().channels.workspaceOf(place.channelId).catch(() => undefined);
+    if (owner !== undefined) return owner;
+  }
+  return desktopWorkspaceId();
+}
+
 /** 通話を受ける接続か（判定は core/voice/access.mjs）。browserScope はブラウザーの接続の札（無ければ undefined） */
 const voiceAllowed = ({ local, via, browserScope }) => voiceAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined });
 
@@ -4879,7 +4920,7 @@ server.on("upgrade", (req, socket, head) => {
     const cloudChat = (!modes.length || dictate) && sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization');
     const screen = cloudChat ? voiceScreens.get(browserScope) : null;
     if (screen?.live() && cloudVoiceAvailable(browserScope)) {
-      if (dictate) return voiceHost.upgrade(req, socket, head, { dictate, screen });
+      if (dictate) return voiceHost.upgrade(req, socket, head, { dictate, screen, polish: dictationPolish({ scope: browserScope, screen }) });
       return voiceHost.upgrade(req, socket, head, {
         screen, check: id => checkVoiceChat(browserScope, id),
         actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
@@ -4909,7 +4950,7 @@ server.on("upgrade", (req, socket, head) => {
     }
     // 音声入力（?mode=dictate。core/voice/dictate-session.mjs）。声は入力欄へ入れるだけ。通話と同じ許可（voiceAllowed）
     if (url.searchParams.get("mode") === "dictate") {
-      return voiceHost.upgrade(req, socket, head, { dictate: true });
+      return voiceHost.upgrade(req, socket, head, { dictate: true, polish: dictationPolish({ scope: browserScope, local }) });
     }
     // チャンネルの通話の声（?mode=call。core/voice/call-voice.mjs）。話した人の身分で書き起こしをスレッドへ書く
     // （画面の操作と同じ人: メンバーは札の actorUid、オーナーはホストのオーナー。部屋の席の uid と比べる）

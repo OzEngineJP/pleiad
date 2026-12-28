@@ -58,7 +58,7 @@
 .dic{position:relative}
 .dic .vc-rs{opacity:1;animation:vc-spin var(--dur-spin) linear infinite}
 .btn.dic-rec{height:30px;padding:0 10px 0 4px;gap:6px;flex:none}
-.dic-rec,.dic-x,.dic,.dic-note>.vc-notew.on{animation:dic-in var(--dur) var(--ease-out)}
+.dic-rec,.dic-x,.dic,.dic-undo,.dic-note>.vc-notew.on{animation:dic-in var(--dur) var(--ease-out)}
 @keyframes dic-in{from{opacity:0;transform:scale(.85)}}
 .dic-rec .nt-dot{background:var(--surface-paper)}
 .dic-rec .nt-dot svg.i{position:relative;width:12px;height:12px}
@@ -66,17 +66,22 @@
 .dic-arc{width:14px;height:14px;margin:4px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;border-radius:50%;animation:vc-spin var(--dur-spin) linear infinite}
 .btn.dic-rec[aria-disabled=true]{cursor:default;color:var(--ink-weak)}
 ::highlight(dictation){color:var(--ink-weak)}
-.cbox[data-pill=closed] .dic{display:none}
+/* 整えて変わった字（承認済み 2026-12-28）。--ink-blue で見せてから本文の色へ戻す */
+@property --dic-fix{syntax:'<color>';inherits:true;initial-value:transparent}
+.dic-fix{--dic-fix:var(--ink-blue)}
+.dic-settle{--dic-fix:var(--ink);transition:--dic-fix var(--dur) var(--ease-out)}
+::highlight(dictation-fix){color:var(--dic-fix)}
+.cbox[data-pill=closed] :is(.dic,.dic-undo){display:none}
 @media(max-width:700px){
   /* 丸を押して広がる途中も、中断・再開は送信の隣から動かさない。 */
   .crow:has(> .crow-slot > .dic) > :is(.abort,.resume,.send,.send-more){order:1}
   .dictating .crow>:is(.chip,.draft-saved,.send-more,.recall-open){display:none}
   .dictating .crow>.crow-slot .dic-x{margin-left:auto}
-  .crow .crow-slot :is(.dic,.dic-x){width:var(--hit);height:var(--hit);flex:none}
+  .crow .crow-slot :is(.dic,.dic-x,.dic-undo){width:var(--hit);height:var(--hit);flex:none}
   .btn.dic-rec{height:var(--hit)}
 }
 @media(prefers-reduced-motion:reduce){
-  .dic,.dic-x,.dic-rec,.dic-arc,.dic .vc-rs,.dic-note>.vc-notew.on{animation:none}
+  .dic,.dic-x,.dic-undo,.dic-rec,.dic-arc,.dic .vc-rs,.dic-note>.vc-notew.on{animation:none}
 }
 /* スピーカーのボタン: 音波はボタンの中。読み上げ中は地が付く */
 .vc-spk{background:transparent}

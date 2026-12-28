@@ -282,7 +282,8 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
 
   // ---- 音声入力（ディクテーション）の接続（core/voice/dictate-session.mjs）。通話の許可（voiceAllowed）を通った接続。
   // 声は入力欄へ入れるためだけに使い、音は残さない。払い先は通話と同じ規則（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）
-  function connectDictate(ws, screen) {
+  // 確定した文字は、支払い先があれば LLM で整えて返す（polish。core/voice/dictate-polish.mjs）。場所と払い先は接続の人の権限で server が作る
+  function connectDictate(ws, screen, polish) {
     const disconnect = () => ws.close();
     if (screen && !screen.live()) return disconnect();
     screen?.signal.addEventListener('abort', disconnect, { once: true });
@@ -293,6 +294,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
       log,
       now,
       clients: voiceClients,
+      polish,
       hello: async () => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
         return { settings, uiLang: uiLang() };
@@ -347,7 +349,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
     upgrade(req, socket, head, connection) {
       if (connection?.notes) notesWss.handleUpgrade(req, socket, head, (ws) => connectNotes(ws));
-      else if (connection?.dictate) wss.handleUpgrade(req, socket, head, (ws) => connectDictate(ws, connection.screen));
+      else if (connection?.dictate) wss.handleUpgrade(req, socket, head, (ws) => connectDictate(ws, connection.screen, connection.polish));
       else if (connection?.call) wss.handleUpgrade(req, socket, head, (ws) => callVoice.connect(ws, connection));
       else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
