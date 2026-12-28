@@ -40,10 +40,27 @@ const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing 
 // pleiad_delegate の引数の定義。意味は引数ごとの description（辞書の bridge.params）に置く（ツールの説明の本文には書かない）
 const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, deadline: { type: 'integer', minimum: 1 }, pace: { type: 'string', enum: ['fast', 'free'] }, contextLimit: { type: 'integer', minimum: CONTEXT_LIMIT_MIN }, account: str, endpoint: str,
   ...(withHost ? { host: str } : {}) });
+const hostTarget = (hosts, managed) => hosts.length > 0 || managed;
+const paramVars = (locale, withHost) => ({
+  hostCwd: withHost ? agentT(locale, 'bridge.hostText.cwd') : '',
+  hostDeadline: withHost ? agentT(locale, 'bridge.hostText.deadline') : '',
+  hostContextLimit: withHost ? agentT(locale, 'bridge.hostText.contextLimit') : '',
+  hostPace: withHost ? agentT(locale, 'bridge.hostText.pace') : '',
+  hostAccount: withHost ? agentT(locale, 'bridge.hostText.account') : '',
+  endpointAccount: withHost ? agentT(locale, 'bridge.hostText.endpointAccount') : agentT(locale, 'bridge.localText.endpointAccount'),
+});
 // i18n-dynamic: agent:bridge.params.
-const withParamDoc = (locale, props) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`) }]));
+const withParamDoc = (locale, props, withHost) => {
+  const vars = paramVars(locale, withHost);
+  return Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`, vars) }]));
+};
 // 説明を短くした口（brief）では引数の description を付けない（短い説明と引数の定義で 1,200 バイトに収める）。意味は delegateGuide に載せる
-const delegateParamGuide = (locale, props) => Object.keys(props).map(k => `- ${k}: ${agentT(locale, `bridge.params.${k}`)}`).join('\n');
+const delegateParamGuide = (locale, props, withHost) => {
+  const vars = paramVars(locale, withHost);
+  return Object.keys(props).map(k => `- ${k}: ${agentT(locale, `bridge.params.${k}`, vars)}`).join('\n');
+};
+const usageDescription = (locale, routing, withHost) => `${routing ? agentT(locale, 'bridge.tools.pleiad_usage') : agentT(locale, 'bridge.routingOff.pleiad_usage')}${withHost ? agentT(locale, 'bridge.hostText.usage') : ''}`;
+const briefDescription = (locale, withHost) => agentT(locale, 'bridge.briefDelegate', { hostArguments: withHost ? agentT(locale, 'bridge.hostText.briefArguments') : '' });
 /** 今の委譲先（ホストのオンライン・オフラインと kind の一覧）の文。ツールの定義は会話のあいだ固定なので、変わったことはこの文の差で知らせる（core/prompt-freeze.mjs の watch） */
 const targetsText = (locale, hosts, kinds) => [
   ...(hosts.length ? [agentT(locale, 'bridge.targets.hosts', { hosts: hostList(locale, hosts, true) })] : []),
@@ -62,24 +79,28 @@ export const briefUrl = url => `${url}${url.includes('?') ? '&' : '?'}brief=1`;
  * routing は委譲先の自動選択が有効か。無効なら pleiad_delegate・pleiad_usage の説明を、backend を省く使い方を言わない文にする（agentInstructions と同じ）
  * brief は pleiad_delegate の説明を短い文にする（briefUrl の口。詳しい使い方は delegateGuide で別に渡す）
  */
-export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kinds = DEFAULT_KINDS, routing = true, managed = false, brief = false) => [
-  // backend を省けば Pleiad が委譲先を選ぶ（core/delegation-routing.mjs）。自動選択が無効なら backend が無いとエラー（説明もそう書く）。
-  // backend は無効のときも required にしない（省いたら、設定が無効だと言うエラーで導く。ホストへ任せるときはホストの設定で決まる）。
-  // kind はどちらでも必須（振り分けの記録にも残す）
-  // host はリモートのホストへ任せる（端末側・ホスト側の両方がオンのホストがあるときだけ出す。docs/specs/host.md）
-  // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
-  // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
-  // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
-  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing),
-    brief ? delegateProps(backends, kinds, managed, hosts.length || managed) : withParamDoc(locale, delegateProps(backends, kinds, managed, hosts.length || managed)), ['kind', 'task']),
-  tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
-  tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
-  // backend・model・effort・account は子の設定を替える（次のターンから）。contextLimit は子の自動圧縮の線（走っているターンは止めて同じ会話で続ける）。設定だけなら message を省ける
-  tool('pleiad_task_send', agentT(locale, 'bridge.tools.pleiad_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str, contextLimit: { type: 'integer', minimum: CONTEXT_LIMIT_MIN } }, ['taskId']),
-  tool('pleiad_task_cancel', agentT(locale, 'bridge.tools.pleiad_task_cancel'), { taskId: str }, ['taskId']),
-  tool('pleiad_task_list', agentT(locale, 'bridge.tools.pleiad_task_list'), {}),
-  tool('pleiad_usage', routing ? agentT(locale, 'bridge.tools.pleiad_usage') : agentT(locale, 'bridge.routingOff.pleiad_usage'), { backend: str, ...(hosts.length || managed ? { host: str } : {}) }),
-];
+export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kinds = DEFAULT_KINDS, routing = true, managed = false, brief = false) => {
+  const withHost = hostTarget(hosts, managed);
+  const delegateArguments = delegateProps(backends, kinds, managed, withHost);
+  return [
+    // backend を省けば Pleiad が委譲先を選ぶ（core/delegation-routing.mjs）。自動選択が無効なら backend が無いとエラー（説明もそう書く）。
+    // backend は無効のときも required にしない（省いたら、設定が無効だと言うエラーで導く。ホストへ任せるときはホストの設定で決まる）。
+    // kind はどちらでも必須（振り分けの記録にも残す）
+    // host はリモートのホストへ任せる（使えるホストがある、または管理下の構成でだけ出す。docs/specs/host.md）
+    // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
+    // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
+    // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
+    tool('pleiad_delegate', brief ? briefDescription(locale, withHost) : delegateDescription(locale, hosts, kinds, routing),
+      brief ? delegateArguments : withParamDoc(locale, delegateArguments, withHost), ['kind', 'task']),
+    tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
+    tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
+    // backend・model・effort・account は子の設定を替える（次のターンから）。contextLimit は子の自動圧縮の線（走っているターンは止めて同じ会話で続ける）。設定だけなら message を省ける
+    tool('pleiad_task_send', agentT(locale, 'bridge.tools.pleiad_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str, contextLimit: { type: 'integer', minimum: CONTEXT_LIMIT_MIN } }, ['taskId']),
+    tool('pleiad_task_cancel', agentT(locale, 'bridge.tools.pleiad_task_cancel'), { taskId: str }, ['taskId']),
+    tool('pleiad_task_list', agentT(locale, 'bridge.tools.pleiad_task_list'), {}),
+    tool('pleiad_usage', usageDescription(locale, routing, withHost), { backend: str, ...(withHost ? { host: str } : {}) }),
+  ];
+};
 // 子タスクを始める・動かすツール。読み取り・計画モードの会話からは呼ばせない（core/server.mjs）。
 // pleiad_usage や pleiad_task_status などの読むだけのツールは含めない
 export const DELEGATING_TOOLS = ['pleiad_delegate', 'pleiad_task_send'];
@@ -101,7 +122,10 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
         // instructions は今の設定の文。会話の間の固定は server が文の単位で行う（変わったときだけ知らせる）
         get instructions() { return agentInstructions(locale, frozen.backends, routing()); },
         // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）。ツールの説明と同じく固定
-        get delegateGuide() { return `${delegateDescription(locale, frozen.hosts, frozen.kinds, frozen.routing)}\n${delegateParamGuide(locale, delegateProps(frozen.backends, frozen.kinds, managed, frozen.hosts.length || managed))}`; },
+        get delegateGuide() {
+          const withHost = hostTarget(frozen.hosts, managed);
+          return `${delegateDescription(locale, frozen.hosts, frozen.kinds, frozen.routing)}\n${delegateParamGuide(locale, delegateProps(frozen.backends, frozen.kinds, managed, withHost), withHost)}`;
+        },
         // 今のホスト（オンライン・オフライン）と kind の文。渡す文ではなく、変わったかを見るための値
         get liveTargets() { return targetsText(locale, hosts(), kinds()); },
         close: () => bindings.delete(token) };

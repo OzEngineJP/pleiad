@@ -82,7 +82,7 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 ### pleiad_agents / pleiad_delegate
 
 ```text
-Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow "How to use pleiad_delegate" added before the message.
+Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, and so on), follow "How to use pleiad_delegate" added before the message.
 ```
 
 入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","copilot","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`
