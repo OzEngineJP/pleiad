@@ -8,6 +8,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 
 先行版（β）は、merge queue の全統合試験が緑になって main に入った版で、前の β から出荷物に変更があれば自動で出る（緑の版だけ。最短 30 分おき。止めるのは変数 `PLEIAD_AUTO_BETA=off`）。手で出すときは `PLEIAD_RELEASE_ACTORS` に登録した担当者が `Evaluation release` を `main` で `tag` を空にして実行する（`gh workflow run evaluation-release.yml --ref main`。`sha` を空にすると main の最新の緑の版を使う）。
 変更ごとに `releases/unreleased/` に原稿の断片を置く。依存の欄だけの変更（`package.json` の `dependencies` などと `package-lock.json`）では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
+見える変更の断片には利用者向けの短い `title` を付け、`section` は「新機能」「改善」「不具合の修正」から選ぶ。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 

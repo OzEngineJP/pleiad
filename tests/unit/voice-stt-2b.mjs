@@ -5,10 +5,12 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
 import { createVoiceHost } from '../../core/voice/host.mjs';
 import { DEFAULTS, LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { createGpuProbe } from '../../core/voice/speech-gpu.mjs';
@@ -180,6 +182,29 @@ export default async function (t) {
       await shared.probe();
       await shared.probe({ refresh: true });
       t.ok('GPU の確認は同時の呼び出しをまとめ、結果を覚え、refresh のときだけ取り直す', count === 2 && shared.value.supported);
+    }
+
+    // ---- 確かめられなかった回は覚えない。内訳を記録に残し、次の確認で取り直す
+    {
+      const answers = [
+        { stopped: true, exitCode: null }, { startError: new Error('spawn'), exitCode: null }, { exitCode: 3 },
+        { exitCode: 0, stdout: 'not json' }, { exitCode: 0, stdout: JSON.stringify({ devices: [device] }) }, { exitCode: 3 },
+      ];
+      let asked = 0;
+      const causes = [];
+      const flaky = createGpuProbe({ executable: process.execPath, platform: 'win32', arch: 'x64',
+        runProbe: async () => answers[asked++], log: (event, data) => causes.push([event, data.cause, data.exitCode]) });
+      for (let i = 0; i < 4; i++) {
+        assert.deepEqual(await flaky.probe(), { supported: false, reason: 'probe' });
+        assert.equal(flaky.value, undefined);
+      }
+      assert.equal((await flaky.probe()).supported, true);
+      await flaky.probe();
+      assert.equal(asked, 5);
+      assert.deepEqual(causes, [['timeout', null], ['spawn', null], ['exit', 3], ['output', 0]].map(c => ['voice.gpu.probe_failed', ...c]));
+      assert.equal((await flaky.probe({ refresh: true })).reason, 'probe');
+      t.ok('確かめられなかった回は覚えずに取り直し（時間切れ・起こせない・終了コード・読めない出力を記録）、前に分かった結果は消さない',
+        flaky.value.supported === true);
     }
 
     // ---- 振り分け
@@ -358,6 +383,43 @@ export default async function (t) {
         assert.equal(status.stt.activeModel, DEFAULTS.sttModel);
         t.ok('host（GPU 無し）: 既定は 2B を始めず標準で聞く・2B を明示したときだけ選択を残す・activeModel は標準', true);
       } finally { await gpuLessHost.close(); }
+    }
+
+    // ---- 起動時の GPU の確認が 1 回失敗しても、次の録音で確かめ直して 2B になる
+    {
+      let asked = 0;
+      const hostLogs = [];
+      const speech = create({ gpu: createGpuProbe({ executable: process.execPath, platform: 'win32', arch: 'x64',
+        devices: async () => { if (!asked++) throw Object.assign(new Error('probe'), { code: 'probe' }); return [device]; } }) });
+      const nano = { model: 'nano', state: 'ready', failure: null, begin() {}, transcribe: async () => ({ text: '' }), close: async () => {} };
+      const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off', PLEIAD_TTS_RUNNER: path.join(dataDir, 'none.mjs') },
+        getPrefs: async () => ({ voice: {} }), uiLang: () => 'ja', log: (event, data) => hostLogs.push([event, data]), clients: { stt: nano, speechStt: speech } });
+      const server = http.createServer();
+      server.on('upgrade', (req, socket, head) => host.upgrade(req, socket, head, { dictate: true }));
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      // 録音の始まり（hello → ready）。そのとき使う聞き取りの名前を返す
+      const record = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/`);
+        const messages = [];
+        ws.on('message', data => messages.push(JSON.parse(data.toString())));
+        await once(ws, 'open');
+        ws.send(JSON.stringify({ t: 'hello' }));
+        assert.ok(await until(() => messages.some(m => m.t === 'ready')), '録音が始まらない');
+        ws.close();
+        await once(ws, 'close');
+        return hostLogs.filter(([event]) => event === 'dictate.start').at(-1)[1].sttModel;
+      };
+      const until = async fn => { for (let i = 0; i < 300 && !fn(); i++) await delay(10); return fn(); };
+      try {
+        assert.ok(await until(() => asked === 1));
+        await delay(20);
+        assert.equal(await record(), 'nano');   // 録音の始まりは確認を待たない
+        assert.ok(await until(() => speech.ready), '次の録音の始まりで確かめ直していない');
+        t.ok('起動時の GPU の確認が失敗しても、次の録音の始まりで確かめ直し、その次から 2B で聞く', await record() === STT_2B_MODEL.id && asked === 2);
+      } finally {
+        await host.close();
+        server.close();
+      }
     }
   } finally {
     for (const child of children) child.kill('SIGKILL');

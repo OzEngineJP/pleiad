@@ -1,10 +1,14 @@
 // PR ごとのリリースノート断片（releases/unreleased/*.json）の検査と集約。
-// 断片は、利用者に見える変更なら { section, items }（items は 1〜2 行）、見えない変更なら { visible: false } だけ。
+// 断片は、利用者に見える変更なら { title, section, items }（items は 1〜2 行）、見えない変更なら { visible: false } だけ。
+// 公開の集約では、title の無い昔の断片と昔の section 名も読む。新しい断片の title と 3 つの分類は tests/lint-release-notes.mjs が確かめる。
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const UNRELEASED_DIR = 'releases/unreleased';
 export const FRAGMENT_NAME_RE = /^[a-z0-9][a-z0-9-]*\.json$/;
+export const RELEASE_SECTIONS = ['新機能', '改善', '不具合の修正'];
+export const NEW_FRAGMENT_EXAMPLE = '{ "title": "音声入力を止めた後のカーソル位置を修正", "section": "不具合の修正", "items": ["利用者向けの説明"] }';
+const SECTION_TITLE_NAMES = new Set([...RELEASE_SECTIONS, '修正', '変更']);
 
 const SHIPPING_ROOTS = [
   'core/', 'web/', 'desktop/', 'mobile/', 'relay/', 'bin/', 'packages/', 'skills/', 'build/', 'assets/',
@@ -72,13 +76,33 @@ export function validateFragment(file, text) {
     if (keys.length !== 1) errors.push(`${file}: visible:false の断片は visible だけにする（利用者向けの文は書かない）`);
     return errors;
   }
-  if (keys.some((k) => !['section', 'items'].includes(k)) || keys.length !== 2) errors.push(`${file}: section と items の 2 つだけにする（見えない変更なら { "visible": false }）`);
+  if (keys.some((k) => !['title', 'section', 'items'].includes(k)) || !['section', 'items'].every((k) => k in data)) errors.push(`${file}: section と items を持ち、項目は title・section・items だけにする（見えない変更なら { "visible": false }）`);
+  if ('title' in data && typeof data.title !== 'string') errors.push(`${file}: title は文字列にする`);
   if (typeof data.section !== 'string' || !data.section.trim() || /[\r\n]/.test(data.section)) errors.push(`${file}: section は 1 行の見出しにする`);
   else if ([...data.section].length > 40) errors.push(`${file}: section は 40 字以内にする`);
   if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 2) errors.push(`${file}: items は 1〜2 行にする`);
   else for (const [i, item] of data.items.entries()) {
     if (typeof item !== 'string' || !item.trim() || /[\r\n]/.test(item)) errors.push(`${file}: items[${i}] は空でない 1 行にする`);
   }
+  return errors;
+}
+
+/** PR で足された断片の検査。title の必須化と 3 分類は、昔の断片を読む公開側ではなくここで行う */
+export function validateNewFragment(file, text) {
+  const errors = validateFragment(file, text);
+  let data;
+  try { data = JSON.parse(text); } catch { return errors; }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.visible === false) return errors;
+  if (!('title' in data)) errors.push(`${file}: title を付ける`);
+  else if (typeof data.title === 'string') {
+    if (!data.title.trim() || /[\r\n]/.test(data.title)) errors.push(`${file}: title は空でない 1 行にする`);
+    else {
+      if ([...data.title].length > 40) errors.push(`${file}: title は 40 字以内にする`);
+      if (data.title.endsWith('。')) errors.push(`${file}: title の末尾に「。」を付けない`);
+      if (SECTION_TITLE_NAMES.has(data.title)) errors.push(`${file}: title は section の名前そのものにしない`);
+    }
+  }
+  if (!RELEASE_SECTIONS.includes(data.section)) errors.push(`${file}: section は「新機能」「改善」「不具合の修正」のどれかにする`);
   return errors;
 }
 
@@ -105,24 +129,37 @@ export function readFragments(root) {
   return { fragments, errors };
 }
 
+const SECTION_RANK = new Map(RELEASE_SECTIONS.map((name, i) => [name, i]));
+const canonicalSection = (name) => (name === '修正' ? '不具合の修正' : name);
+
 /** 断片から releases/<version>.json の形を組み立てる。見える断片が無ければ「見える変更なし」の 1 行にする */
 export function aggregateNotes({ version, date, fragments }) {
   const sections = [];
   const byTitle = new Map();
   const seenItems = new Set();
+  const included = [];
   for (const f of fragments ?? []) {
     if (f.visible === false) continue;
     if (f.items.every(item => seenItems.has(item))) continue;
-    let section = byTitle.get(f.section);
+    included.push(f);
+    const name = canonicalSection(f.section);
+    let section = byTitle.get(name);
     if (!section) {
-      section = { title: f.section, items: [] };
-      byTitle.set(f.section, section);
+      section = { title: name, items: [] };
+      byTitle.set(name, section);
       sections.push(section);
     }
     for (const item of f.items) if (!seenItems.has(item)) { seenItems.add(item); section.items.push(item); }
   }
   if (!sections.length) return { version, date, title: '内部の改善', sections: [{ title: '内部の改善', items: ['この版に利用者に見える変更はありません。'] }] };
+  const titled = included.filter((f) => typeof f.title === 'string' && f.title.trim());
+  if (titled.length) {
+    const rank = (f) => SECTION_RANK.get(canonicalSection(f.section)) ?? RELEASE_SECTIONS.length;
+    const chosen = [...titled].sort((a, b) => rank(a) - rank(b))[0];
+    const others = included.length - 1;
+    return { version, date, title: chosen.title + (others ? ` ほか ${others} 件` : ''), sections };
+  }
   const names = sections.map((s) => s.title);
-  const subject = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]}と${names[1]}` : `${names[0]}と${names[1]}など`;
-  return { version, date, title: `${subject}を変えた`, sections };
+  const title = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]}と${names[1]}` : `${names[0]}と${names[1]}など`;
+  return { version, date, title, sections };
 }
