@@ -234,7 +234,11 @@ async function startAppInInstaller(t) {
   try {
     makensis = await resolveMakensis();
     plugins = await builder('./out/toolsets/windows.js').getNsisPluginsPath();
-  } catch (error) { return skip(`makensis が無い（${error.message}）`); }
+  } catch (error) {
+    // CI でここまで来るのは道具を用意した実行だけ。用意に失敗したら、1 件も動かさずに合格にせず落とす
+    if (process.env.CI) return t.ok('StartApp を動かす道具（makensis とプラグイン）を用意できる', false, error.message);
+    return skip(`makensis が無い（${error.message}）`);
+  }
 
   const startApp = /^[ \t]*Function StartApp$[\s\S]*?^[ \t]*FunctionEnd$/m.exec(read('build/installer.nsh'))?.[0];
   t.ok('build/installer.nsh から StartApp を取り出せる', !!startApp);
@@ -266,12 +270,12 @@ async function startAppInInstaller(t) {
       const logFile = path.join(appData, product, 'logs', 'updater.log');
       const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
       fs.rmSync(logFile, { force: true });
+      if (c.needsShell && shellWindow === '0') { skip(`デスクトップのシェルが無い実行なので「${c.label}」は見ない`); continue; }
       // 起動は非同期。期待の回数まで待ってから、余分に起きないことを少し見る
       const launched = () => { try { return fs.readFileSync(path.join(caseDir, 'launched.txt'), 'utf8').split('\r\n').filter(Boolean); } catch { return []; } };
       await waitFor(() => launched().length >= c.launched.length, 15_000, 'fake app launch').catch(() => {});
       await sleep(2000);
 
-      if (c.needsShell && shellWindow === '0') { skip(`デスクトップのシェルが無い実行なので「${c.label}」は見ない`); continue; }
       const line = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z info \[installer\] start app: result=(.*)\n$/.exec(log);
       t.ok(`StartApp: ${c.label}`, launched().join('|') === c.launched.join('|') && c.result.test(line?.[1] ?? ''), JSON.stringify({ launched: launched(), log }));
       if (c.mode === 'all') t.ok('StartApp: 全員用の入れ先では、呼んだ後の $APPDATA が全員用の場所に戻る', after.toLowerCase() === process.env.ProgramData?.toLowerCase(), after);
