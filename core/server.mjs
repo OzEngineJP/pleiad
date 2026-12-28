@@ -56,6 +56,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
+import { latestRun } from './latest-run.mjs';
 import { UPDATE_BLOCKER_REASONS, waitingCardKind, assertWaitingCardKind, waitBlocksUpdate, waitCountsAsWork, waitAttachesToTurn } from './update-blockers.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { pruneSchemaBackups } from './schema-migration.mjs';
@@ -11079,22 +11080,28 @@ function withWorktreeLive(rows) {
 
 /**
  * 実行中の状況を配る。増減が見えないと「動いているのか分からない」に戻る。
- * 集めるのは非同期（サブエージェントの一覧を読む）なので、続けて呼ぶと古い方が後から届きうる。
- * phase と background は同じ瞬間に続けて変わるので、最後に始めた 1 回だけを配る。
+ * 集めるのは非同期（サブエージェントの一覧を読む）なので、重ねずに 1 回ずつ集め、最後の 1 回だけを配る（latest-run.mjs）。
  * 4 秒ごとの定期便（poll）は、前に配ったものと中身が同じなら送らない（中継の細い帯域を埋めない）
  */
-let runningSeq = 0, runningSent = '';
-async function broadcastRunning({ poll = false } = {}) {
+let runningSent = '';
+/** 返ってこない集計を待つ上限。エージェントへの問い合わせには時間の上限が無いものがある */
+const RUNNING_STALE_MS = 60_000;
+const sendRunning = latestRun({
+  staleMs: RUNNING_STALE_MS,
+  collect: () => runningWork().catch(() => null),
+  deliver: (work, { poll }) => {
+    if (!work) return;
+    const body = JSON.stringify(work);
+    if (poll && body === runningSent) return;
+    runningSent = body;
+    rowsWork = runningProjection(work);
+    touchRows();
+    emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
+  },
+});
+async function broadcastRunning(options) {
   syncWaitingBlocking();
-  const seq = ++runningSeq;
-  const work = await runningWork().catch(() => null);
-  if (!work || seq !== runningSeq) return;
-  const body = JSON.stringify(work);
-  if (poll && body === runningSent) return;
-  runningSent = body;
-  rowsWork = runningProjection(work);
-  touchRows();
-  emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
+  await sendRunning(options);
 }
 
 /**
