@@ -105,6 +105,58 @@ export default async function (t) {
       && !/backend を省|Omit backend|自動の選択|automatic selection/.test(tiersOff) && (lng === "en" ? tiersOff.includes("candidates") : tiersOff.includes("候補")), tiersOff);
   }
 
+  // ---- host の入力欄と説明の出し分け（#1636）。入力の定義に無い host を説明しない
+  const HOST_MENTION = /\bhosts?\b|ホスト|別の\s*PC|another PC/i;
+  const toolText = tool => [tool.description, ...Object.values(tool.inputSchema.properties).map(p => p.description ?? "")].join("\n");
+  for (const lng of ["ja", "en"]) {
+    for (const routing of [true, false]) {
+      for (const brief of [false, true]) {
+        const tools = agentTools(lng, [], ["fake", "codex"], undefined, routing, false, brief);
+        const delegate = tools.find(x => x.name === "pleiad_delegate"), usage = tools.find(x => x.name === "pleiad_usage");
+        const text = `${toolText(delegate)}\n${toolText(usage)}`;
+        t.ok(`${lng}: routing ${routing}・brief ${brief} で host が無ければ、入力欄と説明のどこにも host が無い`,
+          !Object.hasOwn(delegate.inputSchema.properties, "host") && !Object.hasOwn(usage.inputSchema.properties, "host") && !HOST_MENTION.test(text),
+          text.match(HOST_MENTION)?.[0] ?? (Object.hasOwn(delegate.inputSchema.properties, "host") || Object.hasOwn(usage.inputSchema.properties, "host") ? "host schema" : ""));
+      }
+      const noHostBridge = createAgentBridge({ call: async () => ({}), hosts: () => [], backends: () => ["fake", "codex"], routing: () => routing });
+      const noHost = noHostBridge.open({ origin: "http://localhost", owner: () => "owner", locale: lng });
+      t.ok(`${lng}: routing ${routing} で host が無ければ delegateGuide にも host が無い`, !HOST_MENTION.test(noHost.delegateGuide), noHost.delegateGuide.match(HOST_MENTION)?.[0]);
+      noHost.close();
+
+      const hosted = agentTools(lng, [{ name: "studio", online: true }], ["fake", "codex"], undefined, routing);
+      const delegate = hosted.find(x => x.name === "pleiad_delegate"), usage = hosted.find(x => x.name === "pleiad_usage");
+      const params = delegate.inputSchema.properties;
+      t.ok(`${lng}: routing ${routing} で host があれば、入力欄と今までの host の説明がそろう`,
+        Object.hasOwn(params, "host") && Object.hasOwn(usage.inputSchema.properties, "host")
+        && params.cwd.description.endsWith(agentT(lng, "bridge.hostText.cwd"))
+        && params.deadline.description.endsWith(agentT(lng, "bridge.hostText.deadline"))
+        && params.contextLimit.description.endsWith(agentT(lng, "bridge.hostText.contextLimit"))
+        && params.pace.description.endsWith(agentT(lng, "bridge.hostText.pace"))
+        && params.account.description.includes(agentT(lng, "bridge.hostText.account"))
+        && params.endpoint.description.includes(agentT(lng, "bridge.hostText.endpointAccount"))
+        && usage.description.endsWith(agentT(lng, "bridge.hostText.usage")),
+        [params.cwd.description, params.deadline.description, params.contextLimit.description, params.pace.description, params.account.description, params.endpoint.description, usage.description].join(" / "));
+      const briefed = agentTools(lng, [{ name: "studio", online: true }], ["fake", "codex"], undefined, routing, false, true).find(x => x.name === "pleiad_delegate");
+      t.ok(`${lng}: routing ${routing} で host があれば、短い説明にも host の例が残る`,
+        Object.hasOwn(briefed.inputSchema.properties, "host") && briefed.description.includes(agentT(lng, "bridge.hostText.briefArguments")), briefed.description);
+
+      const managed = agentTools(lng, [], ["fake", "codex"], undefined, routing, true);
+      const managedDelegate = managed.find(x => x.name === "pleiad_delegate"), managedUsage = managed.find(x => x.name === "pleiad_usage");
+      t.ok(`${lng}: routing ${routing} で managed ならホストの一覧が無くても、host の入力欄と説明がそろう`,
+        Object.hasOwn(managedDelegate.inputSchema.properties, "host") && Object.hasOwn(managedUsage.inputSchema.properties, "host")
+        && managedDelegate.inputSchema.properties.cwd.description.endsWith(agentT(lng, "bridge.hostText.cwd"))
+        && managedUsage.description.endsWith(agentT(lng, "bridge.hostText.usage")), managedDelegate.inputSchema.properties.cwd.description);
+
+      const hostBridge = createAgentBridge({ call: async () => ({}), hosts: () => [{ name: "studio", online: true }], backends: () => ["fake", "codex"], routing: () => routing });
+      const withHost = hostBridge.open({ origin: "http://localhost", owner: () => "owner", locale: lng });
+      t.ok(`${lng}: routing ${routing} で host があれば delegateGuide にも今までの host の説明が出る`,
+        withHost.delegateGuide.includes(`- cwd: `) && withHost.delegateGuide.includes(agentT(lng, "bridge.hostText.cwd"))
+        && withHost.delegateGuide.includes(agentT(lng, "bridge.hostText.account")) && withHost.delegateGuide.includes(agentT(lng, "bridge.hostText.endpointAccount")),
+        withHost.delegateGuide.slice(0, 200));
+      withHost.close();
+    }
+  }
+
   // 橋は会話ごとに開く。接続した会話の言語で instructions・一覧・エラーを返す
   const bridge = createAgentBridge({ call: async (_owner, _name, _args, { locale } = {}) => { throw new Error(agentT(locale, "delegation.notRunning")); } });
   const server = http.createServer(bridge.handle);
@@ -167,7 +219,7 @@ export default async function (t) {
       const full = await list(c), brief = await list({ ...c, url: briefUrl(c.url) });
       const delegate = tools => tools.find(x => x.name === "pleiad_delegate");
       const plain = schema => JSON.parse(JSON.stringify(schema, (k, v) => (k === "description" && typeof v === "string" ? undefined : v)));
-      t.ok(`${lng}: 短い口の pleiad_delegate は短い説明で、引数は説明を除いて同じ、ほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
+      t.ok(`${lng}: 短い口の pleiad_delegate は短い説明で、引数は説明を除いて同じ、ほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate", { hostArguments: "" })
         && JSON.stringify(brief.map(x => [x.name, plain(x.inputSchema)])) === JSON.stringify(full.map(x => [x.name, plain(x.inputSchema)]))
         && Object.values(delegate(brief).inputSchema.properties).every(p => p.description === undefined)
         && JSON.stringify(brief.filter(x => x.name !== "pleiad_delegate")) === JSON.stringify(full.filter(x => x.name !== "pleiad_delegate")), delegate(brief).description.slice(0, 80));
