@@ -6,7 +6,13 @@ import '../lib/source-read-guard.cjs';
 import path from 'node:path';
 import { check, startVoiceBrowser, until, writeSpeechWav } from '../lib/voice-browser.mjs';
 
-const voice = await startVoiceBrowser({ chat: (body) => body.messages[1].content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)?.[1].replace(/です/g, 'です。') ?? '' });
+// 整えの返事を遅らせる時間。停止の後の待ちの間の操作を見る場面だけ 0 でなくする
+let polishDelay = 0;
+const voice = await startVoiceBrowser({ chat: async (body) => {
+  const text = body.messages[1].content.match(/<transcript>\n([\s\S]*)\n<\/transcript>$/)?.[1].replace(/です/g, 'です。') ?? '';
+  if (polishDelay) await new Promise((r) => setTimeout(r, polishDelay));
+  return text;
+} });
 const { scratch, setStt, admin, launch, newPage } = voice;
 // 2 つの発言（声の高さで見分ける）。1 つ目を聞いた後に添付が届く・貼る、2 つ目で録音が続いていることを見る
 const said = [[180, '一つ目です'], [260, '二つ目です']];
@@ -51,12 +57,16 @@ async function openField(where, channelId) {
     page, context, field, value, chips,
     hold: (on) => page.evaluate((h) => { window.__hold = h; }, on),
     release: () => page.evaluate(() => { window.__hold = false; for (const go of window.__reads.splice(0)) go(); }),
-    paste: (name) => field.evaluate((n, [name, png]) => {
+    /** focused は、本物の貼り付けと同じく焦点のある要素へ届ける */
+    paste: (name, focused = false) => field.evaluate((n, [name, png, focused]) => {
       const image = name.endsWith('.png');
       const data = new DataTransfer();
       data.items.add(new File([image ? Uint8Array.from(atob(png), (c) => c.charCodeAt(0)) : new Uint8Array(64)], name, { type: image ? 'image/png' : 'text/plain' }));
-      n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    }, [name, PNG]),
+      (focused ? document.activeElement : n).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [name, PNG, focused]),
+    /** 停止ボタンをマウスで押すだけ（整うのを待たない） */
+    pressStop: () => rec.click(),
+    wait,
     arrived: (label) => wait(async () => (await chips()).join() === 'ok', label),
     heard: (text, label) => wait(async () => (await value()).includes(text), label),
     async start() { await mic.click(); await rec.waitFor({ timeout: 10000 }); },
@@ -120,11 +130,14 @@ await voice.run(async () => {
     await d.heard('一つ目です', 'first heard');
     await d.paste('photo.png');
     await d.arrived('upload done while recording');
+    // ここから聞き取りを遅くする: 2 つ目を話している途中で打ち始め、確定の読みを待つ間に打ち続ける
+    setStt({ byFreq: said, delayMs: 500 });
     await d.heard('二つ目です', 'keeps recording after paste');
     check(await d.recording(), '録音中に貼って送り終えても録音は切れない');
-    await d.page.keyboard.press('x');
+    await d.page.keyboard.type('abcdefgh', { delay: 60 });
     await d.stopped();
-    check(whole(`下書き。${SPEECH}x`, line('photo.png')).test(await d.value()), '打って止めても、録音中に貼った画像は話した文の後ろに残る', await d.value());
+    setStt({ byFreq: said });
+    check(whole(`下書き。${SPEECH}abcdefgh`, line('photo.png')).test(await d.value()), '速く打って止めても字は全部入り、録音中に貼った画像は話した文の後ろに残る', await d.value());
     await d.send('photo.png', 'チャット・話してから貼る');
   });
 
@@ -147,7 +160,14 @@ await voice.run(async () => {
     await d.page.keyboard.press('Control+Home');
     await d.start();
     await d.heard('一つ目です', 'first heard');
-    await d.stop();
-    check(whole(SPEECH, line('head.txt')).test(await d.value()) && (await d.chips()).join() === 'ok', '添付の前で話し始めた文は、添付の前の行に入る', await d.value());
+    // 停止ボタンをマウスで押して、整う前に貼る
+    polishDelay = 800;
+    await d.pressStop();
+    check(await d.field.evaluate((n) => document.activeElement === n), '停止ボタンを押すと、整う前でも焦点は欄に戻る');
+    await d.paste('after.png', true);
+    await d.stopped();
+    polishDelay = 0;
+    await d.wait(async () => (await d.chips()).join() === 'ok,ok', 'pasted after stop');
+    check(whole(SPEECH, line('head.txt'), line('after.png')).test(await d.value()), '添付の前で話した文は添付の前の行に入り、停止の直後に貼った画像は続く添付の後ろに入る（録音中と同じ）', await d.value());
   });
 });

@@ -97,7 +97,7 @@ export function createFeed(services) {
   /** 書いている文で最初に呼んでいる bot。DM はその bot */
   function calledBot() {
     if (S.channel?.kind === 'dm') return S.bots.get(S.channel.botId) ?? null;
-    const text = composer.input.value;
+    const text = composer.draftText;
     return mentionableBots().map((bot) => ({ bot, at: text.indexOf(`@${bot.name}`) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.bot ?? null;
   }
   function start() {
@@ -166,6 +166,7 @@ export function createFeed(services) {
     wakePreview: (text) => startAt.invoke('channels.wakePreview', { channelId: S.id, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
+    onPutBack: paintDraft,
     // 流れへの投稿の予定（threadId が null の行。channels.schedulePost）。入力欄の上の「送信予定」に並ぶ
     schedules: () => channelSchedules(host, S.id),
     // ↑ で呼び出す、自分が流れに送った投稿（新しい順）
@@ -663,9 +664,11 @@ export function createFeed(services) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id;
     const startId = target ? (isOtherHost(target) ? target : null) : startTarget(start(), S.hostId);
+    paintStart();
     const send = (op, args) => (startId === S.hostId ? host.invoke(op, args) : host.invokeOn(startId, op, args));
     // 日時を指定した投稿は予定として置く（時刻が来たら人の投稿として流れに載る。channels.schedulePost の threadId 無し）
     if (at) {
+      if (compose) paintBoard();
       await send('channels.schedulePost', { channelId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
       return;
     }
@@ -1151,7 +1154,7 @@ export function createFeed(services) {
   // 入力欄はいつもの部品（下書き・@・/・添付・送り方はそのまま）。行き先の列・節の先頭に置き場を開き、送るとその状態のスレッドになる。
   // 閉じても（× ・Esc）下書きは残る。別の ＋ を押すと、書きかけのまま行き先だけ移る
   const firstLineOf = (text) => String(text ?? '').split('\n').map((s) => s.trim()).find(Boolean) ?? '';
-  const firstLine = () => firstLineOf(composer.input.value);
+  const firstLine = () => firstLineOf(composer.draftText);
   const destOf = (id) => (id ? statusSet().find((s) => s.id === id) ?? null : null);
   /** 入力欄をボードの下（開いている間だけ見える）か、投稿の列の下へ置く */
   function placeComposer() {
@@ -1214,7 +1217,11 @@ export function createFeed(services) {
     e.preventDefault();
     closeCompose();
   });
-  // 書くたびに置き場の 1 行目を描き直す
+  // 送れずに戻したときは入力イベントが出ないので、送信先と置き場も戻す。
+  function paintDraft() {
+    paintStart();
+    if (compose) paintBoard();
+  }
   composer.el.addEventListener('input', () => { if (compose) paintBoard(); });
   /** 送った: 置き場はカードになる（行が届くまで回る印）。入力欄は空で開いたままにするが、空の置き場は出さない */
   function sentFromBoard(key, title) {
