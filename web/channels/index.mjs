@@ -142,7 +142,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const held = host.items?.list('channel')?.find(c => c.id === channel.id && unreachable(hostRows, at));
     if (held) return defaultOpenChannelSettings({ host, channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
-    const waking = connection ? settleForSend(connection) : null;
+    const waking = connection ? settleForSend(connection, { cause: 'channel-settings' }) : null;
     const botsOf = () => host.invokeOn(at, 'bots.list', {});
     if (waking) {
       const pending = Promise.resolve(waking).then(async () => {

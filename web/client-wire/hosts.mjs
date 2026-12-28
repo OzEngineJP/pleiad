@@ -91,7 +91,7 @@ export function wireHosts({ protocolVersion }) {
         noticeHost = hostId;
         app.connStatus?.setHostNotice({ ...notice, run: () => {
           clearNotice();
-          void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+          void app.hostConnections.hostConnection(hostId).wake('notice').catch(() => {});
         } });
       },
       bridge: desktopBridge(window).hostConnections, createTransport,

@@ -192,14 +192,15 @@ export function createDesktopHostConnection(hostId, {
   }) ?? null;
 
   let wakeNext = false;
+  let wakeCause = null;
 
-  async function start({ reset = false, wake = false } = {}) {
+  async function start({ reset = false, wake = false, cause } = {}) {
     if (closed) return;
     if (reset) {
       terminal = false;
       retryAttempt = 0;
     }
-    if (wake) wakeNext = true;
+    if (wake) { wakeNext = true; wakeCause = cause ?? null; }
     const mine = ++run;
     clearTimeout(retryTimer);
     ready = null;
@@ -207,7 +208,7 @@ export function createDesktopHostConnection(hostId, {
     wakeReason = null;
     setState('connecting');
     try {
-      const opened = await bridge.open(hostId, { wake: wakeNext });
+      const opened = await bridge.open(hostId, { wake: wakeNext, ...(wakeNext && wakeCause ? { cause: wakeCause } : {}) });
       wakeNext = false;
       if (closed || mine !== run) return;
       if (!opened?.ok || !opened.url) {
@@ -246,6 +247,8 @@ export function createDesktopHostConnection(hostId, {
         },
       });
     } catch {
+      // 起こす指定を残すと、次の自動のつなぎ直しが起こす側に回る
+      wakeNext = false;
       if (!closed && mine === run) {
         setState('offline');
         scheduleRetry(mine);
@@ -277,7 +280,7 @@ export function createDesktopHostConnection(hostId, {
       return directHttpUrl(endpoint, path);
     },
     retry: () => start({ reset: true }),
-    wake: () => start({ reset: true, wake: true }),
+    wake: cause => start({ reset: true, wake: true, cause }),
     close() {
       if (closed) return;
       closed = true;

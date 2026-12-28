@@ -342,7 +342,7 @@ export function createChatDelivery(ports) {
     const resolveSession = async () => {
       // 初回は起動すると初めて実 ID が届く。仮の宛先で会話や再送用の要求を作らない。
       if (fresh && creationHost) {
-        await settleForSend(creationHost);
+        await settleForSend(creationHost, { cause: 'first-send' });
         if (creationHost.state !== 'ready') throw failureOf(creationHost.hostId, creationHost.state);
         const current = ports.plusHost.status;
         if (current.tenant?.id !== status.tenant?.id || current.accountId !== status.accountId ||

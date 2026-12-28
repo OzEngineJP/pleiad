@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { treatmentsIn } from '../web/stopped-when.mjs';
 
 const targets = {
   ops: new URL('../web/stopped-ops.generated.mjs', import.meta.url),
@@ -28,7 +29,9 @@ async function uiOps() {
 /** 生成する中身（試験からも使う） */
 export async function stoppedOpsSource() {
   const lines = (await uiOps()).map((op) => `  '${op.id}': ${JSON.stringify(op.whenStopped).replace(/"/g, "'").replace(/'(\w+)':/g, '$1:')},`);
-  return `${banner}export const STOPPED_OPS = {\n${lines.join('\n')}\n};\n`;
+  const queries = (await uiOps()).filter((op) => op.risk === 'read' && !op.riskOf && treatmentsIn(op.whenStopped).includes('wake'));
+  return `${banner}export const STOPPED_OPS = {\n${lines.join('\n')}\n};\n`
+    + `// 起こす扱いのうち、読むだけの op（画面の読み直しでも呼ばれる）\nexport const WAKING_QUERIES = [\n${queries.map((op) => `  '${op.id}',\n`).join('')}];\n`;
 }
 
 /** クラウドのホストの agents.list と同じ一覧を作る。PLEIAD_KIND は読み込み時に 1 度だけ読まれるので、別のプロセスで作る */

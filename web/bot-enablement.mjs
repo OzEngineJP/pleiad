@@ -18,7 +18,7 @@ export async function waitForBotHost(host, at) {
   const tenant = status?.tenant?.id;
   if (gate) {
     const connection = host.hostConnections.hostConnection(at);
-    await settleForSend(connection);
+    await settleForSend(connection, { cause: 'bot-access' });
     if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
   }
   if (fresh) {
