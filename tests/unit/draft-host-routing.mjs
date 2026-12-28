@@ -88,11 +88,11 @@ export default async function (t) {
     let stoppedNow = true;
     let fail = null;
     const store = new Map();
-    let full = false;
+    let full = false, writes = 0;
     const drafts = createConversationDrafts({
       storage: {
         getItem: key => store.get(key) ?? null,
-        setItem: (key, value) => { if (full) throw new Error('QuotaExceededError'); store.set(key, value); },
+        setItem: (key, value) => { writes++; if (full) throw new Error('QuotaExceededError'); store.set(key, value); },
       },
       randomId: (() => { let n = 0; return () => `h${++n}`; })(),
       changed: (id, status) => seen.push(status), generation: () => 0, notConnected: () => 'x',
@@ -110,9 +110,11 @@ export default async function (t) {
 
     // 送る間に止まった
     seen.length = 0;
-    fail = () => { stoppedNow = true; return stopped(); };
+    let atSend = 0;
+    fail = () => { stoppedNow = true; atSend = writes; return stopped(); };
     const during = await throws(drafts.edit('s-org', { text: '送る間に止まる', attached: [] }, { debounce: false }));
     t.ok('送る間に止まったクラウドも失敗にしない', during === null && !seen.includes('failed') && drafts.get('s-org')?.dirty === true, JSON.stringify({ during, seen }));
+    t.ok('送る間に止まったときは端末を書き直さない（別のタブの分を消さない）', atSend > 0 && writes === atSend, JSON.stringify({ atSend, writes }));
 
     // 端末にも書けなければ、文はどこにも残らないので失敗を知らせる
     full = true;

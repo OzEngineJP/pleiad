@@ -103,7 +103,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       store();
       changed(id, 'saved', drafts.get(id));
     }, error => {
-      const held = (error?.state === 'cloud-stopped' || hostStopped(value.hostId)) && store(); // 送る間に止まった
+      const held = (error?.state === 'cloud-stopped' || hostStopped(value.hostId)) && kept; // 送る間に止まった
       if (drafts.get(id) === value) changed(id, held ? 'held' : 'failed', value, error);
       if (!held) throw error;
     }).finally(() => {
