@@ -1,10 +1,13 @@
 // Windows の更新の入れ替えの後、Pleiad が起動し直らないときのやり直し（Issue #1469）。
-// インストーラーの中（build/installer.nsh の StartApp）は静的に確かめ、外（保持役の core/holder/relaunch.mjs）は実際に動かす。
+// インストーラーの中（build/installer.nsh の StartApp）は試験用の exe に取り込んで動かし、外（保持役の core/holder/relaunch.mjs）も実際に動かす。
 // 起こすのは全部の条件が揃ったときだけで、1 回だけ。プロセスの一覧・サーバーの応答・起動は身代わりを渡す（本物の Pleiad には触れない）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { armRelaunch, clearRelaunch, checkRelaunch, relaunchPending, relaunchMarkPath, watchRelaunch, RELAUNCH_DELAY_MS, RELAUNCH_EXPIRE_MS } from '../../core/holder/relaunch.mjs';
+import { resolveMakensis } from '../../scripts/verify-nsis-extraction.mjs';
 import { startHolder, tempDir, removeDir, sleep, waitFor } from '../lib/holder-harness.mjs';
 
 export const name = 'windows-update-relaunch';
@@ -151,18 +154,130 @@ export default async function (t) {
     } finally { await h.stop(); }
   }
 
-  // ---- インストーラーの中の起動（静的。実際の NSIS の動きは試験用の組み立てが要るので、ここでは書き方を固定する）
-  {
-    const nsh = read('build/installer.nsh');
-    const start = (nsh.split('Function StartApp\n')[1]?.split('FunctionEnd')[0] ?? '').replace(/^\s*;.*$/gm, '');
-    const call = start.indexOf('${StdUtils.ExecShellAsUser} $0');
-    const save = start.indexOf('StrCpy $2 $0');
-    const admin = start.indexOf('${UAC_IsAdmin}');
-    t.ok('起動の結果を、$0 を上書きする UAC の確かめより前に控える', call >= 0 && save > call && admin > save);
-    t.ok('失敗（ok・fallback 以外）のときだけやり直す', /\$\{if\} \$2 != "ok"\s*\$\{andIf\} \$2 != "fallback"/.test(start));
-    t.ok('やり直しは利用者の権限のまま: 昇格していれば explorer.exe に渡し、していなければ直接起こす', /\$\{if\} \$\{UAC_IsAdmin\}\s*Exec '"\$WINDIR\\explorer\.exe" "\$appExe"'\s*\$\{else\}\s*Exec '"\$appExe" \$1'/.test(start));
-    t.ok('やり直しは 1 回だけ（繰り返しもインストーラーの再実行も無い）', (start.match(/^\s*Exec(Wait|Shell)?\s/gm) ?? []).length === 2 && !/\$\{do\}|\$\{while\}|Goto|\$EXEPATH/.test(start) && (start.match(/ExecShellAsUser/g) ?? []).length === 1);
-    t.ok('結果を、アプリの更新の記録（userData の logs\\updater.log）に 1 行残す', start.includes('SetShellVarContext current') && start.includes('$APPDATA\\${PRODUCT_NAME}\\logs\\updater.log') && /FileWrite \$\w+ ".*start app: result=\$2/.test(start));
-    t.ok('入れ先が全員用のときは、後で全員用の場所に戻す', /\$installMode == "all"\s*SetShellVarContext all/.test(start));
+  await startAppInInstaller(t);
+}
+
+// ---- インストーラーの中の起動: build/installer.nsh の StartApp をそのまま取り込んだ試験用の exe を組んで走らせる。
+// 起こすのは身代わりの exe、記録の置き場は身代わりの製品名の %APPDATA%（本物の Pleiad には触れない）
+
+/** 身代わりのアプリ: 起こされるたびに、隣の launched.txt へ引数を 1 行足す */
+const FAKE_APP_NSI = `Unicode true
+!include FileFunc.nsh
+Name app
+OutFile "app.exe"
+SilentInstall silent
+RequestExecutionLevel user
+Section
+  \${GetParameters} $0
+  FileOpen $1 "$EXEDIR\\launched.txt" a
+  FileSeek $1 0 END
+  FileWrite $1 "launched [$0]$\\r$\\n"
+  FileClose $1
+SectionEnd
+`;
+
+/** StartApp を呼ぶだけの exe。昇格の有無（UAC_IsAdmin）だけは身代わりで、本物と同じく $0 を上書きする */
+const probeNsi = ({ product, startApp, include, plugins }) => `Unicode true
+!addplugindir /x86-unicode "${path.join(plugins, 'x86-unicode')}"
+!addincludedir "${include}"
+!include LogicLib.nsh
+!include FileFunc.nsh
+!include StdUtils.nsh
+!define PRODUCT_NAME "${product}"
+!define isUpdated "1 == 1"
+!define UAC_IsAdmin '"" ProbeIsAdmin ""'
+!macro _ProbeIsAdmin _a _b _t _f
+  StrCpy $0 "clobbered"
+  !insertmacro _== \${ELEVATED} 1 \`\${_t}\` \`\${_f}\`
+!macroend
+Name probe
+OutFile "probe-\${ELEVATED}.exe"
+SilentInstall silent
+RequestExecutionLevel user
+Var appExe
+Var launchLink
+Var installMode
+${startApp}
+Section
+  ReadEnvStr $appExe PROBE_APP
+  ReadEnvStr $launchLink PROBE_LINK
+  ReadEnvStr $installMode PROBE_MODE
+  CreateDirectory "$APPDATA\\\${PRODUCT_NAME}\\logs"
+  \${if} $installMode == "all"
+    SetShellVarContext all
+  \${endIf}
+  Call StartApp
+  ; 呼んだ後の $APPDATA（全員用に戻ったか）・利用者の $APPDATA・デスクトップのシェルの有無
+  StrCpy $1 $APPDATA
+  SetShellVarContext current
+  System::Call 'user32::GetShellWindow()p.r2'
+  FileOpen $0 "$EXEDIR\\after.txt" w
+  FileWriteUTF16LE /BOM $0 "$1$\\n$APPDATA$\\n$2"
+  FileClose $0
+SectionEnd
+`;
+
+const START_APP_CASES = [
+  { label: '最初の依頼が成功すれば 1 回だけ起動し、記録に retry が無い', link: 'app', launched: ['launched [--updated]'], result: /^(ok|fallback)$/, needsShell: true },
+  { label: '最初の依頼が失敗したら 1 回だけ起動し直し、記録に retry=started', launched: ['launched [--updated]'], result: /^(error|timeout|not_found|einval|unsupported) retry=started$/ },
+  { label: '本体の exe も無ければ起動せず、記録に retry=failed（全員用の入れ先でも記録は利用者の場所）', app: false, mode: 'all', launched: [], result: /^(error|timeout|not_found|einval|unsupported) retry=failed$/ },
+  { label: '昇格していれば explorer.exe に渡して 1 回起動する（直接は起こさないので引数が付かない）', elevated: true, launched: ['launched []'], result: /^(error|timeout|not_found|einval|unsupported) retry=started$/, needsShell: true },
+];
+
+async function startAppInInstaller(t) {
+  const skip = why => t.skip(`installer.nsh の StartApp を動かす確かめ: ${why}`);
+  if (process.platform !== 'win32') return skip('Windows でだけ');
+  // CI では makensis を用意した実行（test.yml の windows-installers）だけで走らせ、ほかの組は取得しに行かない
+  if (process.env.CI && !process.env.ELECTRON_BUILDER_NSIS_DIR) return skip('makensis を用意していない実行');
+  const builder = createRequire(createRequire(import.meta.url).resolve('app-builder-lib/package.json'));
+  let makensis, plugins;
+  try {
+    makensis = await resolveMakensis();
+    plugins = await builder('./out/toolsets/windows.js').getNsisPluginsPath();
+  } catch (error) { return skip(`makensis が無い（${error.message}）`); }
+
+  const startApp = /^[ \t]*Function StartApp$[\s\S]*?^[ \t]*FunctionEnd$/m.exec(read('build/installer.nsh'))?.[0];
+  t.ok('build/installer.nsh から StartApp を取り出せる', !!startApp);
+  if (!startApp) return;
+
+  const dir = tempDir();
+  const product = `pleiad-startapp-test-${path.basename(dir).slice(-6)}`;
+  let appData;
+  try {
+    const compile = (file, source, ...args) => {
+      fs.writeFileSync(path.join(dir, file), `\ufeff${source}`);
+      execFileSync(makensis.path, ['-WX', '-V2', ...args, file], { cwd: dir, env: { ...process.env, ...makensis.env }, windowsHide: true });
+    };
+    compile('app.nsi', FAKE_APP_NSI);
+    const source = probeNsi({ product, startApp, include: path.join(path.dirname(builder.resolve('./package.json')), 'templates', 'nsis', 'include'), plugins });
+    for (const elevated of [0, 1]) compile('probe.nsi', source, `-DELEVATED=${elevated}`);
+
+    for (const [index, c] of START_APP_CASES.entries()) {
+      const caseDir = path.join(dir, `case ${index}`); // 空白を含むパスでも起こせること
+      fs.mkdirSync(caseDir);
+      const app = path.join(caseDir, 'app.exe');
+      if (c.app !== false) fs.copyFileSync(path.join(dir, 'app.exe'), app);
+      const probe = path.join(caseDir, 'probe.exe');
+      fs.copyFileSync(path.join(dir, `probe-${c.elevated ? 1 : 0}.exe`), probe);
+      execFileSync(probe, [], { env: { ...process.env, PROBE_APP: app, PROBE_LINK: c.link === 'app' ? app : path.join(caseDir, 'missing.lnk'), PROBE_MODE: c.mode ?? 'current' }, windowsHide: true, timeout: 60_000 });
+
+      const [after, user, shellWindow] = fs.readFileSync(path.join(caseDir, 'after.txt'), 'utf16le').replace(/^\ufeff/, '').split('\n');
+      appData = user;
+      const logFile = path.join(appData, product, 'logs', 'updater.log');
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+      fs.rmSync(logFile, { force: true });
+      // 起動は非同期。期待の回数まで待ってから、余分に起きないことを少し見る
+      const launched = () => { try { return fs.readFileSync(path.join(caseDir, 'launched.txt'), 'utf8').split('\r\n').filter(Boolean); } catch { return []; } };
+      await waitFor(() => launched().length >= c.launched.length, 15_000, 'fake app launch').catch(() => {});
+      await sleep(2000);
+
+      if (c.needsShell && shellWindow === '0') { skip(`デスクトップのシェルが無い実行なので「${c.label}」は見ない`); continue; }
+      const line = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z info \[installer\] start app: result=(.*)\n$/.exec(log);
+      t.ok(`StartApp: ${c.label}`, launched().join('|') === c.launched.join('|') && c.result.test(line?.[1] ?? ''), JSON.stringify({ launched: launched(), log }));
+      if (c.mode === 'all') t.ok('StartApp: 全員用の入れ先では、呼んだ後の $APPDATA が全員用の場所に戻る', after.toLowerCase() === process.env.ProgramData?.toLowerCase(), after);
+    }
+  } finally {
+    if (appData) fs.rmSync(path.join(appData, product), { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }

@@ -123,7 +123,7 @@ export async function resolveInstaller7z({ env = process.env, candidates = WINDO
   throw new Error('7z.exe is required to read NSIS installers (7za.exe cannot read the NSIS format). Install 7-Zip or set PLEIAD_7Z_PATH.');
 }
 
-async function resolveMakensis() {
+export async function resolveMakensis() {
   const dirs = [];
   if (process.env.ELECTRON_BUILDER_NSIS_DIR) dirs.push(process.env.ELECTRON_BUILDER_NSIS_DIR);
   try {
