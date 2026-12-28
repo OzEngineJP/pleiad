@@ -68,12 +68,12 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   // 2B を使うと決まっていて読めるときだけ 2B、それ以外（標準を選んだ・取得中・失敗・GPU 無し）は標準の Nano で読む（stt-router.mjs）。
   // クラウドの通話・試験の差し替えは Nano だけ。
   const speechExecutable = path.resolve(import.meta.dirname, process.platform === 'darwin' ? '../../../../Helpers/speech' : '../../bin/speech.exe');
-  const gpuProbe = cloud ? null : createGpuProbe({ executable: speechExecutable });
+  const gpuProbe = cloud ? null : createGpuProbe({ executable: speechExecutable, log });
   const nanoStt = clients.stt ?? createLocalStt({ dir: cloud ? CLOUD_MODEL_DIR : path.join(dataDir, 'voice-models'), download: !cloud, fetch: fetchImpl, log, now,
     ...(!cloud && env.PLEIAD_STT_RUNNER ? { runner: env.PLEIAD_STT_RUNNER, model: { ...STT_MODEL, files: [] } } : {}) });
   const speech = clients.speechStt ?? (cloud || clients.stt || env.PLEIAD_STT_RUNNER ? null
     : createSpeechStt({ dataDir: path.resolve(dataDir), executable: speechExecutable, gpu: gpuProbe, fetch: fetchImpl, log }));
-  let sttSupported = null;   // GPU を確かめた結果（対応する GPU があるか。未確認は null）
+  let sttSupported = null;   // GPU を確かめた結果（対応する GPU があるか。未確認と、確かめられなかった回は null のまま）
   // 既定（おまかせ）は対応する GPU が無いと分かっていなければ 2B を使う。標準を選び切ったら使わない。2B を選んだら GPU が無くても選択は残す
   const stt2BSelected = () => settings.sttModel === LOCAL_STT_2B
     || (settings.sttModel !== LOCAL_STT_NANO && sttSupported !== false);
@@ -131,7 +131,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
   async function probeStt(refresh = false) {
     if (!speech) return undefined;
     const found = await speech.probe({ refresh });
-    if (found) sttSupported = !!found.supported;
+    if (found && found.reason !== 'probe') sttSupported = !!found.supported;
     return found;
   }
   function syncStt(startup) {
