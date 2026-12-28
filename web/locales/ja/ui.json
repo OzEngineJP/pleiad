@@ -5760,7 +5760,7 @@
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "polishDictation": "音声入力の文字を整える",
-      "polishDictationHint": "話し終わったときに、聞き違い・つなぎ言葉・言い直しを直します。話した文字と、その会話の最近のやり取りを OpenRouter に送ります。",
+      "polishDictationHint": "話し終わったときに、聞き違い・つなぎ言葉・言い直しを直します。話した文字と、その会話の最近のやり取り、bot が覚えている名前を OpenRouter に送ります。",
       "polishDictationNoKey": "キーを選ぶと使えます。",
       "callPages": "終わった通話をページに残す",
       "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",

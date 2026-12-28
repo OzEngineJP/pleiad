@@ -4859,7 +4859,7 @@ watchWsBacklog(wss);
 
 // 音声入力の文字を整える（core/voice/dictate-polish.mjs）。場所は画面が id だけで名指し、読めるかと文脈は、この接続の人の
 // 画面の操作と同じ判定で確かめる（読めなければ文脈なし）。払い先は通話の返事のキー。ワークスペースは、ブラウザーの接続は札の所、
-// 持ち主の画面は話している場所の所（無ければ画面の所）
+// 持ち主の画面は話している場所の所（無ければ画面の所）。キーを選んでいなければ、管理下のクラウドでも送らない
 function dictationPolish({ scope, local = false, screen = null }) {
   return ({ place: rawPlace, mentions }) => {
     const place = dictationPlace(rawPlace);
@@ -4878,7 +4878,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
     };
     return createPolisher({
       log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
-      route: workspace.then(workspaceId => callRoutes.route(turnBilling({ workspaceId, actorUid: who?.actorUid, actorProofRef: who?.actorProofRef, purpose: 'call' }))),
+      route: workspace.then(workspaceId => callRoutes.chosenRoute(turnBilling({ workspaceId, actorUid: who?.actorUid, actorProofRef: who?.actorProofRef, purpose: 'call' }))),
       context: workspace.then(workspaceId => readDictationContext(place, { read: read(workspaceId), mentions: dictationMentions(mentions) })),
     });
   };

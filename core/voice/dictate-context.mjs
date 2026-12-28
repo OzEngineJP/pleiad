@@ -61,22 +61,44 @@ const SKIP_RUN = /@|\\|^(?:[~./]|[a-z]:)|\/.*\/|\/.*\.|\..*\/|(?:[a-z0-9-]+\.)+(
 const opaque = (word) => word.length > 32 || /^(?:b|p|c|th|todo)_[0-9a-z]+$/i.test(word) || word.split(/[._+-]/).some((s) =>
   s.length >= 20 || (/\d/.test(s) && ((s.length >= 8 && /[a-z]/i.test(s)) || (s.length >= 7 && /^[0-9a-f]+$/i.test(s)))));
 
+const WORD = /[a-z0-9]+(?:[._+'’-][a-z0-9]+)*/gi;
+const LOWER = /^[a-z'’]+$/;
+/** 本文の先頭か、. ! ? : や改行の後か（箇条書き・引用・括弧の記号は飛ばす） */
+function startsSentence(text, index) {
+  let i = index - 1;
+  for (; i >= 0 && /[\s\-*•>#"'`([{_]/.test(text[i]); i--) if (text[i] === '\n') return true;
+  return i < 0 || /[.!?:。！？：]/.test(text[i]);
+}
+/**
+ * 英語の文の一部か（記憶の文が語に分かれて送られないように。辞書は持たない）。小文字だけの語は、空白だけを挟んだ隣に
+ * 英字の語があれば文の語。文の始まりの先頭だけ大文字の語は、小文字の語が空白で続けば文の語。
+ */
+function inSentence(text, words, i) {
+  const [word] = words[i], { index } = words[i];
+  const joined = (a, b) => Boolean(a && b) && /^\s+$/.test(text.slice(a.index + a[0].length, b.index));
+  const prev = words[i - 1], next = words[i + 1];
+  const nextJoined = joined(words[i], next) && /[a-z]/i.test(next[0]);
+  if (LOWER.test(word)) return nextJoined || (joined(prev, words[i]) && /[a-z]/i.test(prev[0]));
+  return /^[A-Z][a-z'’]+$/.test(word) && nextJoined && LOWER.test(next[0]) && startsSentence(text, index);
+}
+
 /** 記憶の文から英字の名前だけを抜き、多くの記憶に出る順に返す。texts は記憶 1 件ずつの本文 */
 export function dictationTerms(texts) {
   const found = new Map();
   for (const text of texts) {
     const seen = new Set();
-    for (const [run] of String(text).replace(URLS, ' ').matchAll(/[!-~]+/g)) {
-      const bare = run.replace(/^[([{<"'`*]+|[)\]}>"'`*.,;:!?]+$/g, '');
-      if (SKIP_RUN.test(bare)) continue;
-      for (const [word] of bare.matchAll(/[a-z0-9]+(?:[._+-][a-z0-9]+)*/gi)) {
-        const key = word.toLowerCase();
-        if (seen.has(key) || key === 'pleiad' || (word.match(/[a-z]/gi)?.length ?? 0) < 2 || opaque(word)) continue;
-        seen.add(key);
-        const row = found.get(key) ?? { word, count: 0 };
-        row.count++;
-        found.set(key, row);
-      }
+    // 除いた並びは語でも空白でもない字に置き換える（前後の語を隣どうしにしない）
+    const clean = String(text).replace(URLS, '、').replace(/[!-~]+/g, (run) =>
+      (SKIP_RUN.test(run.replace(/^[([{<"'`*]+|[)\]}>"'`*.,;:!?]+$/g, '')) ? '、' : run));
+    const words = [...clean.matchAll(WORD)];
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i][0].replace(/['’]s$/i, '');
+      const key = word.toLowerCase();
+      if (seen.has(key) || key === 'pleiad' || (word.match(/[a-z]/gi)?.length ?? 0) < 2 || opaque(word) || inSentence(clean, words, i)) continue;
+      seen.add(key);
+      const row = found.get(key) ?? { word, count: 0 };
+      row.count++;
+      found.set(key, row);
     }
   }
   const terms = [];

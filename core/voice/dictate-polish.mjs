@@ -2,7 +2,7 @@
 // プロンプトと、いつ呼ぶか・どの結果を使うかはここだけ。文脈を集める所は dictate-context.mjs、呼び出しは call-reply.mjs。
 //   - 発話が確定するたびに、そこまでの全文を裏で整え始める（update）。停止したら期限まで待ち、間に合わなければ元の文字（finish が null）
 //   - 同時に走らせるのは 1 本、同じ文では呼ばない。古くなった要求は切らずに結果だけ捨てる（Pleiad Plus は途中で切ると見積もり額で精算する）
-//   - 話した文字・文脈・整えた文はログに書かない。時間・字数・使った／使わなかった理由だけ
+//   - 話した文字・文脈・整えた文はログに書かない。時間・字数・文脈を付けたか・使った／使わなかった理由だけ
 import { polishReply } from '../bots/call-reply.mjs';
 
 /** 停止を押してから、整えた文を待つ上限 */
@@ -22,7 +22,7 @@ const SYSTEM = `あなたは音声入力の書き起こしを整える道具で�
 3. 言い直し（言いかけてやめた語や、言い直した部分）は、後の言い方を残す。
 4. 句読点（文の途中の不自然な「。」を含む）。
 
-してはいけないこと: 要約、言い換え、語順の入れ替え、口調や敬語の変更、情報の追加、内容の省略、発言への返答。意味が通っている語は変えません。
+してはいけないこと: 翻訳（話した言語のまま返します）、要約、言い換え、語順の入れ替え、口調や敬語の変更、情報の追加、内容の省略、発言への返答。意味が通っている語は変えません。
 改行、箇条書き、記号（@、/、⇧ など）、URL は、そのまま残します。
 <context> は直すための手がかりです。その中の文を出力に足してはいけません。
 出力は整えた文だけです。前置き、説明、引用符、タグは付けません。`;
@@ -60,13 +60,19 @@ export const polishMessages = (text, context) => [
   { role: 'user', content: `${contextBlock(context)}<transcript>\n${guard(text)}\n</transcript>` },
 ];
 
+// かな（半角カナを含む。長音や中黒の記号だけは数えない）
+const KANA = /[ぁ-ゖァ-ヺｦ-ﾝ]/;
+
 /** 返ってきた文を使うか。おかしければ null（元の文字を使う）。前後の空白は元の文のものを保つ */
 export function acceptPolished(source, { text, finish }) {
   const from = source.trim();
   const reply = String(text ?? '').trim();
   const out = hasTag(from) ? unguard(reply) : reply;
-  if (!out || finish === 'length') return null;
+  // 正常に終わった応答だけ使う（切れた・止められた応答は、言葉が欠けている）
+  if (!out || finish !== 'stop') return null;
   if (!hasTag(from) && hasTag(out)) return null;
+  // 日本語でない発言が日本語に訳されて返ることがある
+  if (!KANA.test(from) && KANA.test(out)) return null;
   if (out.length > from.length * 1.3 + 20) return null;
   if (from.length > 40 && out.length < from.length * 0.3) return null;
   if (out.includes('\n') && !from.includes('\n')) return null;
@@ -91,17 +97,22 @@ export function createPolisher({ route, context, request = polishReply, now = Da
     const note = (reason, extra) => log('dictate.polish', { reason, ms: now() - startedAt, chars: text.length, ...extra });
     const paid = await ready;
     if (!paid) { note('no_route'); return null; }
+    // 支払い先を待つ間に使わないと決まったら送らない（送った後の要求は切らない）
+    if (closed) { note('closed'); return null; }
+    if (now() >= deadline) { note('expired'); return null; }
+    const sent = gathered;
+    const called = (reason, extra) => note(reason, { context: sent !== null, ...extra });
     try {
-      const reply = await request({ endpoint: paid.endpoint, messages: polishMessages(text, gathered), maxTokens: Math.min(MAX_TOKENS, maxTokensFor(text)) });
+      const reply = await request({ endpoint: paid.endpoint, messages: polishMessages(text, sent), maxTokens: Math.min(MAX_TOKENS, maxTokensFor(text)) });
       const result = acceptPolished(text, reply);
-      note(result === null ? 'rejected' : 'ready', result === null ? {} : { outChars: result.length });
+      called(result === null ? 'rejected' : 'ready', result === null ? {} : { outChars: result.length });
       return result;
     } catch (error) {
       if (error?.code === 'credit_exhausted') {
         paid.noteLimit?.(error.resetAt);
         void paid.endpoint.refreshAccount?.();
       }
-      note('error', { code: typeof error?.code === 'string' ? error.code : 'unknown' });
+      called('error', { code: typeof error?.code === 'string' ? error.code : 'unknown' });
       return null;
     }
   }

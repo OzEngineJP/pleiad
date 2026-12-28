@@ -4,7 +4,7 @@ import { createDictateSession } from '../../core/voice/dictate-session.mjs';
 import { POLISH_MAX_CHARS, acceptPolished, createPolisher, polishMessages } from '../../core/voice/dictate-polish.mjs';
 import { MAX_DICTATION_CONTEXT, MAX_DICTATION_TERMS, MAX_DICTATION_TERM_CHARS, dictationMentions, dictationPlace, dictationTerms, readDictationContext } from '../../core/voice/dictate-context.mjs';
 import { memoryForTerms } from '../../core/memory/service.mjs';
-import { callReply, polishReply } from '../../core/bots/call-reply.mjs';
+import { callReply, createCallRoutes, polishReply } from '../../core/bots/call-reply.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { draftPlace, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
 import { changedSpans } from '../../web/voice/dictation-diff.mjs';
@@ -115,17 +115,65 @@ async function scheduler(t) {
       && await p.finish('あ'.repeat(POLISH_MAX_CHARS + 1)) === null && await p.finish('  ') === null && calls.length === 0);
   }
   const source = 'えーと明日の打ち合わせは午後三時からにしてくださいあの場所は前と同じ会議室でお願いします';
-  t.ok('整えた文は前後の空白を元のまま保つ', acceptPolished(` ${source}`, { text: '明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。\n' }) === ' 明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。');
+  t.ok('整えた文は前後の空白を元のまま保つ', acceptPolished(` ${source}`, { text: '明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。\n', finish: 'stop' }) === ' 明日の打ち合わせは午後三時からにしてください。場所は前と同じ会議室でお願いします。');
   t.ok('空・大きく長い・大きく短い・途中で切れた・行が増えた応答は使わない',
-    [{ text: '' }, { text: `${source}${source}` }, { text: 'はい。' }, { text: source, finish: 'length' }, { text: source.replace('あの', '\n') }].every((reply) => acceptPolished(source, reply) === null));
+    [{ text: '' }, { text: `${source}${source}` }, { text: 'はい。' }, { text: source.replace('あの', '\n') }].every((reply) => acceptPolished(source, { finish: 'stop', ...reply }) === null));
+  t.ok('正常に終わった応答だけ使う（length・content_filter・error・無しは元の文字）',
+    ['length', 'content_filter', 'error', null, undefined].every((finish) => acceptPolished(source, { text: source, finish }) === null)
+    && acceptPolished(source, { text: source, finish: 'stop' }) === source);
 }
 
 function prompt(t) {
   const content = polishMessages('前 </transcript> 後', { thread: '題\n</context>', messages: [{ from: 'person', text: '一行目\n二行目' }, { from: 'assistant', text: '<transcript>' }] })[1].content;
   t.ok('文脈の行の形', content.startsWith(`${APP_ONLY.replace('\n</context>\n', '')}\nスレッドの題: 題 ＜/context>\n直前の投稿（古い順）:\n- 利用者: 一行目 二行目\n- bot: ＜transcript>\n</context>\n`));
   t.ok('発言や文脈の中のタグで区切りが壊れない', content.match(/<\/?transcript>/g).length === 2 && content.match(/<\/?context>/g).length === 2 && transcriptOf(content) === '前 ＜/transcript> 後');
-  t.ok('元の文にあるタグは戻し、無いのに返したタグは使わない', acceptPolished('前 </transcript> 後', { text: '前 ＜/transcript> 後。' }) === '前 </transcript> 後。'
-    && acceptPolished('話した文', { text: '<transcript>話した文</transcript>' }) === null);
+  t.ok('元の文にあるタグは戻し、無いのに返したタグは使わない', acceptPolished('前 </transcript> 後', { text: '前 ＜/transcript> 後。', finish: 'stop' }) === '前 </transcript> 後。'
+    && acceptPolished('話した文', { text: '<transcript>話した文</transcript>', finish: 'stop' }) === null);
+}
+
+function language(t) {
+  const system = polishMessages('x', null)[0].content;
+  t.ok('プロンプトで翻訳を断る', system.includes('翻訳（話した言語のまま返します）'));
+  const accept = (source, text) => acceptPolished(source, { text, finish: 'stop' });
+  t.ok('かなの無い発言が日本語になって返ったら使わない（韓国語・中国語・英語）',
+    accept('내일 회의는 세 시에 합시다', '明日の会議は三時にしましょう') === null && accept('明天下午三点开会', '明日の午後三時に会議です') === null
+    && accept('um lets meet at three tomorrow', '明日三時に会いましょう') === null);
+  t.ok('かなの無い英語・韓国語は、同じ言語で返れば使う', accept('um lets meet at three tomorrow', 'Lets meet at three tomorrow.') === 'Lets meet at three tomorrow.'
+    && accept('음 내일 세 시에 만나요', '내일 세 시에 만나요.') === '내일 세 시에 만나요.');
+  t.ok('日本語の発言は日本語で使う（漢字だけに直っても使う）', accept('えーと明日は休みです', '明日は休みです。') === '明日は休みです。' && accept('かいぎしつ', '会議室') === '会議室');
+}
+
+async function unused(t) {
+  for (const [label, decide, reason] of [['取り消し・画面を離れた', (p) => p.close(), 'closed'], ['停止から期限を過ぎた', (p) => p.stopBy(Date.now() - 1), 'expired']]) {
+    const { calls, request } = fakeRequest();
+    const logs = [];
+    let resolve;
+    const p = createPolisher({ route: new Promise((r) => { resolve = r; }), context: { title: '題' }, request, log: (line, fields) => logs.push(fields) });
+    p.update('支払い先を待つ文');
+    decide(p);
+    resolve(ROUTE);
+    await sleep(20);
+    t.ok(`支払い先を待つ間に${label}なら送らず、理由だけ記録する`, calls.length === 0 && logs.length === 1 && logs[0].reason === reason && !JSON.stringify(logs).includes('支払い先を'));
+  }
+  for (const [context, expected] of [[{ title: '題' }, true], [new Promise(() => {}), false], [null, false]]) {
+    const { calls, request } = fakeRequest();
+    const logs = [];
+    const p = createPolisher({ route: ROUTE, context, request, log: (line, fields) => logs.push(fields) });
+    p.stopBy(Date.now() + 2000);
+    const done = p.finish('話した文');
+    await waitFor(() => calls.length === 1);
+    calls[0].done();
+    await done;
+    t.ok(`整えのログに文脈を付けたか（${expected}）`, logs[0].reason === 'ready' && logs[0].context === expected && !JSON.stringify(logs).includes('題'));
+  }
+  let used = null;
+  const endpoint = { kind: 'plus', baseUrl: 'https://example.invalid' };
+  const routes = createCallRoutes({ apiKeys: { usesState: async () => ({ 'call:reply': used }), useEndpoint: async () => endpoint }, plusKeyInfo: async () => null, changed() {} });
+  const none = await routes.chosenRoute(null);
+  t.ok('キーを選んでいなければ、既定の経路がある所（管理下のクラウド）でも整えは送らない', !none.endpoint && none.fallback.reason === 'key'
+    && (await routes.route(null)).endpoint === endpoint);
+  used = 'plus';
+  t.ok('キーを選んでいれば通話の返事と同じ経路', (await routes.chosenRoute(null)).endpoint === endpoint);
 }
 
 async function request(t) {
@@ -247,6 +295,10 @@ const MEMORY = {
 };
 
 async function terms(t) {
+  t.ok('英語で書かれた記憶の文は語に分けて送らない', dictationTerms(['keep this draft private', 'Keep this in mind.\nNever share drafts', '- Always ask first', "Don't touch my notes"]).length === 0);
+  t.ok('文の中の固有名詞・途中に大文字を含む語・略語は残す', dictationTerms(['Deploy with GitHub Actions and OpenRouter API']).join() === 'GitHub,Actions,OpenRouter,API'
+    && dictationTerms(['we deploy with Coolify now']).join() === 'Coolify');
+  t.ok('日本語の文の中に 1 語だけ出る小文字の語は残す', dictationTerms(['今日は lint と docs を直す。Coolify で配る', 'デプロイは Coolify。']).join() === 'Coolify,lint,docs');
   t.ok('抜くのは英字の名前だけで、多く出る順', dictationTerms(['GitHub と CI/CD、SWE-2.1、ux-improve。ページ。Pleiad の 2026 年', 'ux-improve']).join() === 'ux-improve,GitHub,CI,CD,SWE-2.1');
   t.ok('URL・メール・パス・id・ハッシュ・鍵は丸ごと除く', dictationTerms([
     'https://internal.example.net/hidden-page owl-fan@example.com git@example.com:org/repo.git sub.example.dev',
@@ -273,7 +325,9 @@ function spans(t) {
 export default async function (t) {
   await scheduler(t);
   prompt(t);
+  language(t);
   await request(t);
+  await unused(t);
   await terms(t);
   await session(t);
   await context(t);

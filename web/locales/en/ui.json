@@ -5887,7 +5887,7 @@
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "polishDictation": "Clean up dictated text",
-      "polishDictationHint": "When you stop speaking, fixes mishearings, filler words and self-corrections. Your dictated text and recent messages in that conversation are sent to OpenRouter.",
+      "polishDictationHint": "When you stop speaking, fixes mishearings, filler words and self-corrections. Your dictated text, recent messages in that conversation and names your bots remember are sent to OpenRouter.",
       "polishDictationNoKey": "Choose a key to use this.",
       "callPages": "Keep ended calls as pages",
       "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",

@@ -40,6 +40,14 @@ export function createCallRoutes({ apiKeys, plusKeyInfo, changed }) {
   }
   return {
     clear() { resets.clear(); unavailable.clear(); },
+    /**
+     * 画面で call:reply のキーを選んでいるときだけ route する（音声入力の整え）。管理下のクラウドが割り当て無しで
+     * Plus へ送る経路は使わない（設定のスイッチは keys.uses['call:reply'] が無いと切で押せない）。
+     */
+    async chosenRoute(billing) {
+      if (!(await apiKeys.usesState())['call:reply']) return { fallback: { reason: 'key', resetAt: null } };
+      return this.route(billing);
+    },
     settings(workspaceId, info) {
       const key = storedWorkspace(workspaceId);
       return limit(key, info) ?? (unavailable.has(key) ? { reason: 'key', resetAt: null } : undefined);
