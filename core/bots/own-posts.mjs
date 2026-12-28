@@ -37,17 +37,18 @@ const shown = (p) => !p.deletedAt && !p.withdrawnAt && p.state !== 'working' && 
  * @param {string} a.channelId
  * @param {string | null} a.threadId
  * @param {string | null} [a.origin] 今のサーバーの住所。無ければリンクの代わりに id を書く（住所を推測しない）
+ * @param {string | null} [a.hostId] このホストの実 ID。リンクに載せ、別の PC・ブラウザーで同じ id と取り違えないようにする
  * @param {string} a.locale
  * @param {(body: string) => string} [a.wrap]
  */
-export function ownPostsContext({ posts, isOwn, cursor, channelId, threadId, origin, locale, wrap = (s) => s }) {
+export function ownPostsContext({ posts, isOwn, cursor, channelId, threadId, origin, hostId = null, locale, wrap = (s) => s }) {
   const own = (posts ?? []).filter((p) => isOwn(p) && shown(p));
   const at = cursor ? own.findIndex((p) => p.id === cursor) : -1;
   const fresh = (at >= 0 ? own.slice(at + 1) : own.slice(-OWN_POSTS_SNAPSHOT)).slice(-OWN_POSTS_MAX);
   const next = own.at(-1)?.id ?? null;
   if (!fresh.length) return { text: null, cursor: at >= 0 ? cursor : next };
   const lines = fresh.map((p) => {
-    const link = origin ? buildMessageLink({ channelId, threadId, postId: p.id }, { origin, pathname: '/' }) : null;
+    const link = origin ? buildMessageLink({ channelId, threadId, postId: p.id }, { origin, pathname: '/' }, null, { hostId }) : null;
     const where = link ?? `channel-id=${channelId}${threadId ? ` thread=${threadId}` : ''} post=${p.id}`;
     return agentT(locale, 'channel.ownPosts.line', { where, head: clip(p.text, HEAD_CHARS) });
   });

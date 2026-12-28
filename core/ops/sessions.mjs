@@ -379,7 +379,7 @@ export const sessionOps = [
 
   // 画面の引用カード専用。発言 1 件の全文と、その発言に付いた提示（visualize・画像・HTML）を返す。bot・CLI には出さない（本文は sessions.read）
   defineOp({
-    whenStopped: 'wake',
+    whenStopped: 'background',
     paging: { fixed: 'One message and its embedded attachments' },
     id: 'sessions.messageBody',
     summary: 'agent:ops.sessions.messageBody.summary',

@@ -10,9 +10,10 @@
 //   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
 //   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
 import { t } from './i18n.mjs';
-import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
+import { isHostId, isOwnHost, noHost, ownHostIdOrNull } from './host-ref.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
-import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, messageOnHost, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
+import { setRefHostSource } from './md-render.mjs';
 import { readFrameRoute } from './frame-routes.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { codeFenceMask } from './render.mjs';
@@ -52,9 +53,10 @@ const PEEK_BOXES = new Set(['listItem', 'blockquote', 'pageToggle', 'pageCallout
 
 const ports = {
   /** @type {null | ((op: string, args?: object) => Promise<any>)} */ invoke: null,
+  /** @type {null | ((hostId: string, op: string, args?: object) => Promise<any>)} ホストを指定して読む口 */ invokeOn: null,
   /** @type {null | ((address: object) => void)} */ navigate: null,
   /** @type {(target: object) => boolean} 発言が手元の Pleiad のものか */ local: () => true,
-  /** @type {(target: object) => string | null} リンクに載せるホストの実 ID（組織のリンク） */ linkHost: () => null,
+  /** @type {(target: object) => string | null} リンクに載せるホストの実 ID */ linkHost: () => null,
   /** @type {(sessionId: string) => string | null} */ sessionTitle: () => null,
   /** @type {(backend: string) => string | null} */ agentName: () => null,
   /** @type {() => string | null} ログインしている Plus の uid（チャンネルの人を読まないときの「あなた」。web/channels/post.mjs の getSelfPerson().uid と同じ） */
@@ -80,25 +82,25 @@ const ports = {
 /** 画面の口をつなぐ（web/client-wire/frame.mjs） */
 export function configureMessageRefs(next) {
   Object.assign(ports, next);
+  setRefHostSource(() => ports.viewHost()?.hostId);
   cache.clear();
   places.clear();
   pageImages.clear();
-  bots = null;
+  botDirectories = new Map();
 }
 
 // ---------------------------------------------------------------- リンク
 
 /**
- * 発言へのリンク。手元の Pleiad でなければ null（ほかの PC の会話・Plus の中継の先）。hostId を持つ先は、そのホストを示すリンクを作る。
+ * 発言へのリンク。ホストが分かれば自分のホストも載せる。
  * @param {{ sessionId: string, uuid?: string|null, hostId?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null, hostId?: string|null }} target
  */
 export function messageLink(target, loc = globalThis.location) {
   const workspace = ports.workspace();
   if (!loc) return null;
-  // ホストが分かる先（target.hostId）は、そのホストを示すリンクを作る。組織は持ち主のホストを口（linkHost）から取る
-  const addressed = typeof target?.hostId === 'string' && Boolean(target.hostId);
-  const hostId = addressed ? target.hostId : workspace ? ports.linkHost(target) : null;
-  if (workspace ? !hostId : (!addressed && !ports.local(target))) return null;
+  // ホストが分かる先は、そのホストを示すリンクを作る。自分のホストも載せる（同じ id を別のホストと取り違えない）
+  const hostId = isHostId(target?.hostId) ? target.hostId : ports.linkHost(target);
+  if (!isHostId(hostId) && (workspace || !ports.local(target))) return null;
   return buildMessageLink(target, loc, workspace, { hostId });
 }
 
@@ -129,19 +131,20 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   const plusHere = !how && ref.hostname === new URL(PLUS_APP_URL).hostname && ref.workspace && current
     && ref.workspace.toLowerCase() === current.toLowerCase();
   if (plusHere) ref.origin = origin;
-  const here = Boolean(how || plusHere);
+
+  const here = Boolean(how || plusHere || (!ref.workspace && ref.hostId && ref.origin === new URL(PLUS_APP_URL).origin));
   const elsewhere = Boolean(here && ref.workspace && current && ref.workspace.toLowerCase() !== current.toLowerCase());
-  // 別の Pleiad・番号の違うループバックは、同じ id でも手元の発言と取り違えないよう、鍵に住所を足す
-  const scope = !how ? `${ref.origin}|` : loose ? `${ref.host}|` : '';
-  const parsed = { ...ref, key: scope + ref.key, place: scope + ref.place, here, loose, elsewhere };
-  // ほかの PC の会話・チャンネルの中の「この PC のページ」（ワークスペースの無いページのリンク）は、その PC のページ。
-  // その PC から読み（via）、同じ id のこの PC のページと取り違えないよう、鍵にホストを足す
-  if (parsed.pageId && parsed.here && !parsed.workspace) {
-    const view = ports.viewHost();
-    if (view?.hostId && !isOwnHost(view.hostId)) {
-      return { ...parsed, via: { hostId: view.hostId, sessionId: view.sessionId ?? null },
-        key: `${view.hostId}|${parsed.key}`, place: `${view.hostId}|${parsed.place}` };
-    }
+  const view = here && !elsewhere ? ports.viewHost() : null;
+  const target = messageOnHost(ref, view?.hostId);
+  const scope = !here ? `${ref.origin}|` : loose && !target.hostId ? `${ref.host}|` : '';
+  const parsed = { ...target, key: scope + target.key, place: scope + target.place, here, loose, elsewhere, writtenHostId: ref.hostId };
+  if (ref.pageId && !ref.workspace && view?.hostId && !isOwnHost(view.hostId)) {
+    return { ...parsed, via: view, key: `${view.hostId}|${parsed.key}`, place: `${view.hostId}|${parsed.place}` };
+  }
+  // 別の PC のスレッドに貼った、手元でコピーした古いリンクも引き続き読めるようにする。
+  const own = ownHostIdOrNull();
+  if (!ref.pageId && !ref.hostId && view?.hostId && own && own !== view.hostId) {
+    return { ...parsed, fallback: messageOnHost(ref, own) };
   }
   return parsed;
 }
@@ -160,7 +163,17 @@ export function openMessageRef(ref, from = null) {
     return true;
   }
   if (!ports.navigate) return false;
-  const host = ref.hostId ? { hostId: ref.hostId } : {};
+  // カードを読んでいる途中に押しても、読み終えて見つけたホストへ移る。
+  if (ref.fallback) {
+    const entry = ref.card ? cache.get(lookupKey(ref, 'key')) : places.get(lookupKey(ref, 'place'));
+    if (entry?.promise && entry.value === undefined) {
+      void entry.promise.then(() => openMessageRef(ref), () => openMessageRef({ ...ref, fallback: null }));
+      return true;
+    }
+  }
+  const readHost = ref.card ? cache.get(lookupKey(ref, 'key'))?.value?.hostId : places.get(lookupKey(ref, 'place'))?.hostId;
+  const hostId = readHost ?? ref.hostId;
+  const host = isHostId(hostId) ? { hostId } : {};
   if (ref.sessionId) ports.navigate({ sessionId: ref.sessionId, ...(ref.uuid ? { uuid: ref.uuid } : {}), ...host });
   else ports.navigate({ channelId: ref.channelId, ...(ref.threadId ? { threadId: ref.threadId } : {}), ...(ref.postId ? { postId: ref.postId } : {}), ...host });
   return true;
@@ -243,16 +256,26 @@ export function backToChat() {
 const cache = new Map();
 /** @type {Map<string, { at: number, value?: string | null, promise: Promise<string | null> }>} */
 const pageImages = new Map();
-/** @type {Map<string, { at: number, value?: string, promise: Promise<string> }>} */
+/** @type {Map<string, { at: number, value?: string, hostId?: string, promise: Promise<string> }>} */
 const places = new Map();
-/** @type {Promise<Map<string, object>> | null} */
-let bots = null;
+/** @type {Map<string, Promise<Map<string, object>>>} ホストごとの bot の名簿 */
+let botDirectories = new Map();
 
 const errorCode = (error) => error?.code ?? error?.error?.code ?? null;
 
-function botDirectory() {
-  bots ??= ports.invoke('bots.list', {}).then((got) => new Map((got?.bots ?? []).map((b) => [b.id, b])), () => new Map());
-  return bots;
+/** ホストを指定して読む。自分のホスト（またはホストが分からない旧い口）は今までどおり invoke。ほかのホストへ invokeOn が無ければ読まない */
+function invokeHost(hostId, op, args) {
+  if (isHostId(hostId) && ports.invokeOn) return ports.invokeOn(hostId, op, args);
+  if (isHostId(hostId) && !isOwnHost(hostId)) return Promise.reject(noHost(`message ref: ${op}`));
+  return ports.invoke(op, args);
+}
+
+function botDirectory(hostId) {
+  const key = isHostId(hostId) ? hostId : '';
+  if (!botDirectories.has(key)) {
+    botDirectories.set(key, invokeHost(hostId, 'bots.list', {}).then((got) => new Map((got?.bots ?? []).map((b) => [b.id, b])), () => new Map()));
+  }
+  return botDirectories.get(key);
 }
 
 /** 本文の `[添付] パス` の行（コードの中を除く）を、描き方の部品（web/user-message.mjs）が読む添付の形にする。本文はそのまま使う（行の位置に置く） */
@@ -270,7 +293,10 @@ function attachmentsOf(text) {
 }
 
 /** 提示（図・画像など）に、本文・原本を取りに行く会話の id を足す（/present-body から取る。web/present-lazy.mjs） */
-const withSession = withPresentSession;
+function withSession(p, sessionId, hostId) {
+  const event = withPresentSession(p, sessionId);
+  return hostId ? { ...event, mediaHost: hostId } : event;
+}
 
 /** 本文の中の可視化の参照の行のうち、保存された図に結び付いたもの（字で出さず、図を描く） */
 const referencesOf = (presents) => presents.map((p) => p?.reference).filter((r) => typeof r === 'string');
@@ -281,7 +307,7 @@ const initial = (name) => [...String(name ?? '').trim()][0] ?? '?';
  * 投稿の書き手の名前と頭の字（web/channels/post.mjs の authorInfo と同じ言い方。読み込みの輪を作らないよう、ここに持つ）。
  * 人は authorInfo と同じ決め方（channel-people.mjs の whoIs）: uid の無い投稿はホストのオーナー、「あなた」は画面の人だけ。名前は名簿の表示名
  */
-function postAuthor(author, directory, people) {
+async function postAuthor(author, people, hostId) {
   switch (author?.kind) {
     case 'human': {
       const { uid, you } = whoIs(author.uid, viewSides(people, ports.selfUid()));
@@ -289,12 +315,14 @@ function postAuthor(author, directory, people) {
       return { name, avatar: initial(name) };
     }
     case 'bot': {
-      const bot = directory.get(author.botId);
+      const bot = (await botDirectory(hostId)).get(author.botId);
       const name = bot?.name ?? t('channels:feed.unknownBot');
       return { name, avatar: initial(name), bot: { color: bot?.color ?? null } };
     }
     case 'agent': {
-      const title = ports.sessionTitle(author.sessionId);
+      const title = hostId && !isOwnHost(hostId)
+        ? (await invokeHost(hostId, 'sessions.get', { sessionId: author.sessionId }).catch(() => null))?.title
+        : ports.sessionTitle(author.sessionId);
       return { name: title ? t('chat.message.sentByConversation', { title }) : t('chat.message.sentByAnother'), avatar: '◇' };
     }
     case 'routine': return { name: t('channels:feed.routine'), avatar: '⏱' };
@@ -305,44 +333,48 @@ function postAuthor(author, directory, people) {
 const channelLabel = (channel) => (channel?.kind === 'dm' ? (channel?.name ?? '') : `#${channel?.name ?? ''}`);
 const postPlace = (channel, threadId) => (threadId ? t('chat.refs.thread', { channel: channelLabel(channel) }) : channelLabel(channel));
 
-async function readChat(ref) {
+// 明示したホストへの読み取りに、手元で見つかった結果が混ざらないように分ける。
+const lookupKey = (ref, field) => ref.fallback ? `${ref[field]}\n${ref.fallback[field]}` : ref[field];
+
+async function readChat(ref, hostId) {
   // 本文は字数で切らず全部（畳みは見せ方の共通の畳み）。図などの提示も同じ口で受ける（sessions.messageBody）
   const [message, row] = await Promise.all([
-    ports.invoke('sessions.messageBody', { sessionId: ref.sessionId, messageId: ref.uuid }),
-    ports.invoke('sessions.get', { sessionId: ref.sessionId }).catch(() => null),
+    invokeHost(hostId, 'sessions.messageBody', { sessionId: ref.sessionId, messageId: ref.uuid }),
+    invokeHost(hostId, 'sessions.get', { sessionId: ref.sessionId }).catch(() => null),
   ]);
   if (!message?.uuid) return { state: 'gone' };
   const user = message.role === 'user';
   const name = user ? t('chat.refs.you') : (ports.agentName(row?.backend) || row?.backend || initial(row?.title));
-  const presents = (message.presents ?? []).map((p) => withSession(p, ref.sessionId));
+  const presents = (message.presents ?? []).map((p) => withSession(p, ref.sessionId, hostId));
   const text = String(message.text ?? '');
+  const own = !isHostId(hostId) || isOwnHost(hostId);
   return {
     state: 'ok', name, avatar: initial(name), at: message.at, chat: true, human: user,
-    place: row?.title || ports.sessionTitle(ref.sessionId) || '',
+    place: row?.title || (own ? ports.sessionTitle(ref.sessionId) : null) || '',
     text: message.truncated ? `${text}…` : text,
     attachments: user ? attachmentsOf(text) : [], presents, references: referencesOf(presents),
   };
 }
 
 /** 元の投稿は最初のページの頭に来る。返信は ID を指定して直接読む。 */
-async function findPost(channelId, threadId, postId) {
-  const got = await ports.invoke('channels.read', { channelId, threadId, limit: 1, ...(postId !== threadId && { around: postId }) });
+async function findPost(hostId, channelId, threadId, postId) {
+  const got = await invokeHost(hostId, 'channels.read', { channelId, threadId, limit: 1, ...(postId !== threadId && { around: postId }) });
   return got?.posts?.find(p => p.id === postId) ?? null;
 }
 
-async function readPost(ref) {
-  const channel = await ports.invoke('channels.get', { channelId: ref.channelId });
+async function readPost(ref, hostId) {
+  const channel = await invokeHost(hostId, 'channels.get', { channelId: ref.channelId });
   const postId = ref.postId ?? ref.threadId;
   const threadId = ref.threadId ?? ref.postId;
-  const [post, directory] = await Promise.all([findPost(ref.channelId, threadId, postId), botDirectory()]);
+  const post = await findPost(hostId, ref.channelId, threadId, postId);
   // 見つからなくても消えたとは限らないので、開けば移れる札にする
   if (!post) return { state: 'far', place: postPlace(channel, ref.threadId && ref.postId && ref.postId !== ref.threadId ? ref.threadId : null) };
   if (post.deletedAt) return { state: 'gone' };
-  const presents = (post.presents ?? []).map((p) => withSession(p, post.turn?.sessionId));
-  // 人の投稿だけ、チャンネルの人（オーナー・画面の人・名簿の名前）を読む。人を読まないチャンネル・読めないときは PEOPLE_OFF（今の読み方）
-  const people = post.author?.kind === 'human' ? await loadChannelPeople({ invoke: ports.invoke }, channel) : PEOPLE_OFF;
+  const presents = (post.presents ?? []).map((p) => withSession(p, post.turn?.sessionId, hostId));
+  // 人の投稿だけ、チャンネルの人（オーナー・画面の人・名簿の名前）を同じホストから読む。人を読まないチャンネル・読めないときは PEOPLE_OFF（今の読み方）
+  const people = post.author?.kind === 'human' ? await loadChannelPeople({ invoke: (op, args) => invokeHost(hostId, op, args) }, channel) : PEOPLE_OFF;
   return {
-    state: 'ok', ...postAuthor(post.author, directory, people), at: post.at, chat: false, human: post.author?.kind === 'human',
+    state: 'ok', ...await postAuthor(post.author, people, hostId), at: post.at, chat: false, human: post.author?.kind === 'human',
     place: postPlace(channel, post.threadId),
     text: String(post.text ?? ''), attachments: post.attachments ?? [], presents, references: referencesOf(presents),
   };
@@ -677,10 +709,10 @@ export function resolvePageImage(ref, attachmentId) {
   return remember(pageImages, `${ref.key}\nimage\n${attachmentId}`, () => pageReadTarget(ref).then((at) => readThumb(at, attachmentId), () => null));
 }
 
-/** 見つからない・見られないの答えを札にする。番号の違うループバックは別の Pleiad かもしれないので、消えたとは言わない */
+/** 見つからない・見られないの答えを札にする。host の無い番号の違うループバックは別の Pleiad かもしれないので、消えたとは言わない */
 function failedState(ref, error) {
   const code = errorCode(error);
-  if (ref.loose && (GONE.has(code) || DENY.has(code))) return { state: 'ext', host: ref.host };
+  if (ref.loose && !ref.writtenHostId && (GONE.has(code) || DENY.has(code))) return { state: 'ext', host: ref.host, missing: true };
   if (DENY.has(code)) return { state: 'deny' };
   if (GONE.has(code)) return { state: 'gone' };
   return null;
@@ -690,10 +722,11 @@ async function readRef(ref) {
   if (ref.pageId) return readPageRef(ref);
   if (!ref.here) return { state: 'ext', host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', host: ref.host };
-  if (!ports.invoke) throw new Error('message refs are not configured');
+  if (!ports.invoke && !ports.invokeOn) throw new Error('message refs are not configured');
   try {
-    const value = ref.sessionId ? await readChat(ref) : await readPost(ref);
-    return ref.loose && value.state === 'gone' ? { state: 'ext', host: ref.host } : value;
+    const value = await (ref.sessionId ? readChat(ref, ref.hostId) : readPost(ref, ref.hostId));
+    if (value.state === 'gone') return failedState(ref, { code: 'NOT_FOUND' });
+    return { ...value, hostId: ref.hostId };
   } catch (error) {
     const state = failedState(ref, error);
     if (state) return state;
@@ -719,12 +752,17 @@ function remember(map, key, read) {
  * value.state: ok・gone（消えた）・deny（見られない）・ext（別の Pleiad）・elsewhere（違うワークスペース）・far（古くて引けない・引くのに失敗した。開けば移れる）
  */
 export function resolveMessageRef(ref) {
-  return remember(cache, ref.key, () => readRef(ref));
+  return remember(cache, lookupKey(ref, 'key'), async () => {
+    const first = await readRef(ref);
+    if (!ref.fallback || !(first.missing || first.state === 'gone' || first.state === 'deny')) return first;
+    const local = await resolveMessageRef({ ...ref.fallback, here: true }).promise;
+    return local.state === 'ok' || local.retry ? local : first;
+  });
 }
 
 /** 引いて覚えている中身（まだ引いていない・引いている途中・古いときは undefined）。覚えているカードは、画面に映るのを待たずに出す */
 export function cachedMessageRef(ref) {
-  const hit = ref ? cache.get(ref.key) : null;
+  const hit = ref ? cache.get(lookupKey(ref, 'key')) : null;
   return hit?.value !== undefined && Date.now() - hit.at < CACHE_MS ? hit.value : undefined;
 }
 
@@ -736,18 +774,28 @@ async function readPlace(ref) {
     if (value?.retry) throw new Error('the linked page could not be read');
     return value?.state === 'ok' ? value.name : null;
   }
-  if (!ports.invoke) return null;
+  if (!ports.invoke && !ports.invokeOn) return null;
   try {
-    if (ref.sessionId) {
-      const known = ports.sessionTitle(ref.sessionId);
-      if (known) return known;
-      const row = await ports.invoke('sessions.get', { sessionId: ref.sessionId });
-      return row?.title || null;
-    }
-    const channel = await ports.invoke('channels.get', { channelId: ref.channelId });
-    return channel?.name ? postPlace(channel, ref.threadId) : null;
+    const readAt = async (hostId) => {
+      if (ref.sessionId) {
+        const own = !isHostId(hostId) || isOwnHost(hostId);
+        const known = own ? ports.sessionTitle(ref.sessionId) : null;
+        if (known) return known;
+        const row = await invokeHost(hostId, 'sessions.get', { sessionId: ref.sessionId });
+        return row?.title || null;
+      }
+      const channel = await invokeHost(hostId, 'channels.get', { channelId: ref.channelId });
+      return channel?.name ? postPlace(channel, ref.threadId) : null;
+    };
+    return await readAt(ref.hostId);
   } catch (error) {
-    if (failedState(ref, error)) return null;
+    if (failedState(ref, error)) {
+      if (!ref.fallback) return null;
+      const name = await resolvePlace({ ...ref.fallback, here: true }).promise;
+      const hit = places.get(lookupKey(ref, 'place'));
+      if (name && hit) hit.hostId = ref.fallback.hostId;
+      return name;
+    }
     throw error;
   }
 }
@@ -759,14 +807,23 @@ export function knownPlace(ref) {
     const value = cache.get(ref.key)?.value;
     return value?.state === 'ok' ? value.name : null;
   }
-  const hit = places.get(ref.place);
-  if (hit?.value) return hit.value;
-  return ref.sessionId ? ports.sessionTitle(ref.sessionId) : null;
+  const card = cachedMessageRef(ref);
+  if (card?.state === 'ok' && card.place) return card.place;
+  const hit = places.get(lookupKey(ref, 'place'));
+  if (hit?.value && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const own = !isHostId(ref.hostId) || isOwnHost(ref.hostId);
+  return ref.sessionId && own ? ports.sessionTitle(ref.sessionId) : null;
 }
 
 /** 本文のリンクに出す行き先の名前（会話の題・「#名前」・「#名前 のスレッド」）。引けなければ null（短い住所を出す） */
 export function resolvePlace(ref) {
-  return remember(places, ref.place, () => readPlace(ref));
+  // 同じ場所でも投稿が一方のホストにしかないことがある。見つけた発言と同じ場所の名前を出す。
+  if (ref.fallback && ref.card) {
+    const entry = resolveMessageRef(ref);
+    const name = value => value?.place || null;
+    return { value: entry.value === undefined ? undefined : name(entry.value), promise: entry.promise.then(name) };
+  }
+  return remember(places, lookupKey(ref, 'place'), () => readPlace(ref));
 }
 
 // ---------------------------------------------------------------- 描く部品が使うもの

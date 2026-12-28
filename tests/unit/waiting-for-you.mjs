@@ -13,7 +13,7 @@ import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
 import { textWaitSessions } from '../../web/work-status.mjs';
 import { configureMessageRefs, messageLink, parseMessageLink } from '../../web/message-refs.mjs';
 import {
-  configureWaitsHub, waitsSnapshot, subscribeWaits, placesChanged, registerWaitsHost, waitsAt, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
+  configureWaitsHub, waitsSnapshot, subscribeWaits, placesChanged, registerWaitsHost, registerRefPreview, waitsAt, plainKey, askedTarget, placeTarget, linkKeysIn, textWaitOfKey,
   answer, answerTodo, quickReply, dismiss, openDetail, closeDetail, openRefDetail,
 } from '../../web/ui/composer/waits-hub.mjs';
 import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
@@ -116,6 +116,12 @@ export default async function (t) {
     await sources.humanSaid({ place: 's/third', text: `これについて ${link}。`, answeredIn: 's/third/m-9' });
     t.ok('質問した発言のリンクを含む発言を送ると、ほかの場所からでも回答済み', inbox.settled([textB.id])[0]?.wait.outcome === 'answered'
       && inbox.settled([textB.id])[0].wait.answeredIn === 's/third/m-9');
+    await sources.todoWaits([w('todo_a', 'chat', { waitingAt: 2 }), w('todo_host', 'other')]);
+    const textHost = rowOf((r) => r.wait.source.todo?.id === 'todo_host');
+    const hostedLink = `${ORIGIN}/?host=${HOST_B}#pleiad/chats/other?msg=u-other`;
+    await sources.humanSaid({ place: 's/third', text: `host 付きでも ${hostedLink}`, answeredIn: 's/third/m-10' });
+    t.ok('host 付きのリンクでも同じ発言とみなして回答済み', inbox.settled([textHost.id])[0]?.wait.outcome === 'answered'
+      && inbox.settled([textHost.id])[0].wait.answeredIn === 's/third/m-10');
 
     // 「答えずに外す」: 文字の質問だけ
     const textA = rowOf((r) => r.wait.source.todo?.id === 'todo_a');
@@ -243,7 +249,7 @@ export default async function (t) {
 
   // ---- 画面: 操作の口（waits-hub）
   globalThis.location ??= /** @type {any} */ ({ origin: ORIGIN, pathname: '/', search: '', hash: '' });
-  configureMessageRefs({ local: () => true, workspace: () => null });
+  configureMessageRefs({ local: () => true, workspace: () => null, linkHost: () => OWN });
   t.ok('plainKey: ワークスペースの頭を外す', plainKey('w1|s/chat/u-1') === 's/chat/u-1' && plainKey('c/a/b/c') === 'c/a/b/c');
   t.ok('askedTarget / placeTarget: 鍵から開く先', JSON.stringify(askedTarget('s/chat/u-1')) === JSON.stringify({ sessionId: 'chat', uuid: 'u-1' })
     && JSON.stringify(askedTarget('c/c1/t1/p1')) === JSON.stringify({ channelId: 'c1', threadId: 't1', postId: 'p1' })
@@ -306,6 +312,24 @@ export default async function (t) {
   const offRemote = registerWaitsHost(/** @type {any} */ (remote));
   t.ok('リモートの入力欄でも「回答する」は質問した発言のリンクを入れる（ホスト付き）', (await answer('nr')) === true
     && remote.input.value.includes(`host=${HOST_B}`) && parseMessageLink(remote.input.value.trim())?.hostId === HOST_B, remote.input.value);
+  const keyRow = row('n1');
+  const hostless = `${ORIGIN}/#pleiad/chats/chat?msg=u-1`;
+  const hosted = `${ORIGIN}/?host=${HOST_B}#pleiad/chats/chat?msg=u-1`;
+  t.ok('host 有り・無しのリンクを同じ発言の鍵として比べる（待ちの詳細・二重入力の判定）',
+    linkKeysIn(hostless).has(plainKey(keyRow.wait.askedIn)) && linkKeysIn(hosted).has(plainKey(keyRow.wait.askedIn))
+    && textWaitOfKey([keyRow], parseMessageLink(hosted)?.key)?.id === 'n1'
+    && textWaitOfKey([keyRow], parseMessageLink(hostless)?.key)?.id === 'n1',
+    JSON.stringify([keyRow.wait.askedIn, parseMessageLink(hosted)?.key, parseMessageLink(hostless)?.key]));
+  for (const href of [hostless, hosted]) {
+    remote.input.value = href;
+    let flashed = false;
+    const face = { classList: { remove() {}, add(name) { flashed = name === 'flash'; } } };
+    remote.form.contains = el => el === face;
+    const unregister = registerRefPreview(face, href);
+    await answer('nr');
+    t.ok('すでに入った質問のリンクは重ねず札を光らせる', flashed && remote.input.value === href, href);
+    unregister();
+  }
   offRemote();
   configureWaitsHub({ hostId: () => OWN });
   configureMessageRefs({ local: () => true, workspace: () => null });

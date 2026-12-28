@@ -153,6 +153,9 @@ export default async function (t) {
   // ---- 前の投稿へのリンクの案内: {{origin}} は Pleiad が今のサーバーの住所で埋める（AI に推測させない）。取れないときは 1 行ごと出さない
   const ORIGIN = 'http://127.0.0.1:56454';
   const link = `${ORIGIN}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>`;
+  const hostId = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+  ok('投稿リンクの案内にもホストを入れる', ['ja', 'en'].every(locale =>
+    botInstructions(owl, locale, { origin: ORIGIN, hostId }).includes(`${ORIGIN}/?host=${hostId}#pleiad/channels/`)));
   const jaLink = botInstructions(owl, 'ja', { origin: ORIGIN }), enLink = botInstructions(owl, 'en', { origin: ORIGIN });
   const jaLine = `過去の投稿には \`${link}\` の形式でリンクできます（id は包みの channel-id・thread・post。自分の投稿へのリンクは、ターン末尾の一覧にもあります）。`;
   const enLine = `An earlier post can be linked in the form \`${link}\` (take the ids from the wrapper's channel-id, thread and post; links to your own posts are also in the list at the end of the turn).`;

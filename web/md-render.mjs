@@ -2,7 +2,7 @@
 import { fileReference, looksLikePath, findWindowsPaths, baseName, dirName, WINDOWS_PATH_SOURCE } from './file-reference.mjs';
 import { URL_SOURCE, bareUrl, wholeUrl } from './url-detect.mjs';
 import { fileIcon, linkIcon, moreIcon } from './icons.mjs';
-import { MAX_REF_CARDS, absoluteAppLink, readMessageLink } from './message-link.mjs';
+import { MAX_REF_CARDS, absoluteAppLink, messageOnHost, readMessageLink } from './message-link.mjs';
 import { parseStructure, codeRoles, listClass, markerExtra, lineIndent, nestDepth } from './md-structure.mjs';
 import { highlightMentions, paintChecklist } from './md-decorations.mjs';
 const keyLabel = (key) => key;
@@ -364,13 +364,17 @@ function refsState(refs) {
   return { list: [], seen: refs instanceof Set ? refs : new Set(), cards: refs !== 'names' };
 }
 
+let refHost = () => null;
+export function setRefHostSource(source) { refHost = source; }
+
 /** 発言・ページへのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言・ページへのリンクでなければ null */
 function refAnchor(u, inner, options, nocard = false, tt = "") {
   const refs = options.refs;
   if (!refs) return null;
   // AI が書くページのリンクは今の Pleiad の中の相対の住所（#pleiad/pages/…）。今の住所で読む（リンクの href はそのまま）
   const abs = /^https?:/i.test(u) ? u : absoluteAppLink(u, globalThis.location);
-  const ref = abs && readMessageLink(abs);
+  const link = abs && readMessageLink(abs);
+  const ref = link && messageOnHost(link, refHost());
   if (!ref || (abs !== u && !ref.pageId)) return null;
   let mark = "";
   if (refs.cards && !nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
