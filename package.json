@@ -54,7 +54,7 @@
     "i18next": "26.5.2",
     "koffi": "3.3.3",
     "pdfjs-dist": "6.5.438",
-    "pleiad-agent": "github:OzEngineJP/pleiad-agent#e1ef027856bcc16000767a6c112a1ee93853c14c",
+    "pleiad-agent": "github:OzEngineJP/pleiad-agent#27ff8fc563d5acca13c538c2bb47249e50e49c13",
     "sherpa-onnx-node": "2.0.4",
     "smol-toml": "1.9.1",
     "ws": "^8.23.1",

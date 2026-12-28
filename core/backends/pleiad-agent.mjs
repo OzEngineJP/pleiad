@@ -16,7 +16,7 @@ import { computerResult, computerToolInput, isComputerTool, mcpText } from './co
 import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { ACTOR_PROOF_STOP_CODES as ACTOR_PROOF_STOPS } from '../plus/actor-proofs.mjs';
-import { managedFailure, managedFailureBody, managedRetryWait, waitForRetry } from './pleiad-agent-retry.mjs';
+import { managedFailure, managedFailureBody, managedRetryWait, unmanagedOverflowFailure, waitForRetry } from './pleiad-agent-retry.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
 import { CHILD_PREFIX, HOLDER_ENV, heldChunks, historyLines } from './pleiad-agent-held.mjs';
 
@@ -230,6 +230,7 @@ async function relayModel(frame, config, getKey, write, signal, onManagedError) 
     if (wait == null) break;
     await waitForRetry(wait, signal);
   }
+  if (!config.managed && !response.ok && !signal.aborted) failure = await unmanagedOverflowFailure(response);
   // Plus 中継の課金・権限の断り（402/403/429）は状態と code だけを持ち帰る。上流の混雑（upstream_rate_limited）は Plus の断りではない
   if (failure && !signal.aborted && [402, 403, 429].includes(failure.status) && failure.code !== 'upstream_rate_limited') {
     onManagedError?.({ status: failure.status, ...(failure.code ? { code: failure.code } : {}) });
