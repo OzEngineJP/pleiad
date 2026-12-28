@@ -110,11 +110,99 @@
   FunctionEnd
 !macroend
 
+; --- 壊れたショートカットが残る更新（Issue #1469）: 既存のリンク先が今の exe と違うときだけ直す ---
+; Electron は Windows の通知の準備で、スタートメニューの Programs\<製品名>.lnk を自分の場所に書き換える。
+; 製品名が同じ写しを動かして消すと、更新で残すショートカットが無い exe を指したままになる。StartApp はこのショートカットを開くので、
+; 起動より前の customInstall で直す。合っているものは書き直さない（利用者のショートカット キーなどを残す）。無いものは作らない。
+!macro pleiadShortcutRepairFunctions
+  Function pleiadRepairOneShortcut
+    ; 入力: $R6 = ショートカットのパス。直したときだけ $R5 に "repaired" を入れる
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    Push $5
+    Push $6
+    StrCpy $R5 ""
+    ${if} ${FileExists} "$R6"
+      System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r0'
+      ${if} $0 == 0
+        System::Call '$1->0(g "{0000010b-0000-0000-C000-000000000046}", *p .r2) i .r0'
+        ${if} $0 == 0
+          ; 32 ビットのインストーラーの IShellLink::GetPath は、リンク先の "C:\Program Files\..." を
+          ; "C:\Program Files (x86)\..." の綴りで返すことがある（pleiadRepinOne と同じ）。全員用の入れ先は両方の綴りと比べる
+          StrCpy $4 ""
+          StrLen $5 "$PROGRAMFILES64"
+          StrCpy $6 $appExe $5
+          ${if} $6 == $PROGRAMFILES64
+            StrCpy $6 $appExe "" $5
+            StrCpy $4 "$PROGRAMFILES32$6"
+          ${endIf}
+
+          ; 読めない・リンク先が空・違うときは直す。読めないときに残すと StartApp が開けず、更新の後に戻らないため、起動できる側に倒す
+          StrCpy $5 "rewrite"
+          System::Call '$2->5(w "$R6", i 0) i .r0'
+          ${if} $0 == 0
+            StrCpy $3 ""
+            System::Call '$1->3(w .r3, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r0'
+            ${if} $0 == 0
+              ${if} $3 == $appExe
+                StrCpy $5 ""
+              ${endIf}
+              ${if} $4 != ""
+                ${if} $3 == $4
+                  StrCpy $5 ""
+                ${endIf}
+              ${endIf}
+            ${endIf}
+          ${endIf}
+          ${if} $5 == "rewrite"
+            System::Call '$1->20(w "$appExe") i .r0'
+            ${if} $0 == 0
+              System::Call '$2->6(w "$R6", i 1) i .r0'
+              ${if} $0 == 0
+                StrCpy $R5 "repaired"
+                DetailPrint "Re-pointed the shortcut to the installed application: $R6"
+              ${else}
+                DetailPrint "Could not save the repaired shortcut: $R6"
+              ${endIf}
+            ${else}
+              DetailPrint "Could not re-point the shortcut: $R6"
+            ${endIf}
+          ${endIf}
+          System::Call '$2->2()'
+        ${endIf}
+        System::Call '$1->2()'
+      ${endIf}
+    ${endIf}
+    Pop $6
+    Pop $5
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  Function pleiadRepairShortcuts
+    Push $R5
+    Push $R6
+    StrCpy $R6 "$newStartMenuLink"
+    Call pleiadRepairOneShortcut
+    StrCpy $R6 "$newDesktopLink"
+    Call pleiadRepairOneShortcut
+    Pop $R6
+    Pop $R5
+  FunctionEnd
+!macroend
+
 ; customHeader は installer.nsi で appExe の変数ができた後・install Section の前に展開される。
 ; BUILD_UNINSTALLER 側には入れない（appExe が無く、確認も install Section でだけ要る）。
 !macro customHeader
   !ifndef BUILD_UNINSTALLER
     !insertmacro pleiadInstallerVerificationFunctions
+    !insertmacro pleiadShortcutRepairFunctions
   !endif
 !macroend
 
@@ -492,6 +580,10 @@
 ; 更新時は既存のショートカットを残し（KeepShortcuts=true）、AUMID を付け直さない。
 ; AUMID の無いショートカットはタスクバーと通知で Pleiad として解決されないため、毎回付け直す
 !macro customInstall
+  ; 更新で残ったショートカットのリンク先を直してから AUMID を付け直す（COM の保存でプロパティが落ちても、最後は今までどおり AUMID が付く）
+  ${if} ${isUpdated}
+    Call pleiadRepairShortcuts
+  ${endIf}
   ${if} ${FileExists} "$newStartMenuLink"
     WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
   ${endIf}
