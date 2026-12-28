@@ -48,6 +48,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   let nextFinal = 1, unfinished = 0;
   const running = new Set();      // drain が待つ読み
   const controllers = new Map();  // utt -> AbortController
+  let draining = null;
 
   function updateSpeaking() {
     const on = !!utt && utt.voicedMs >= MIN_VOICED_MS && utt.id > discardedUpTo;
@@ -65,6 +66,11 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     if (key === statusShown) return;
     statusShown = key;
     emit({ type: 'status', ...status });
+  }
+  function resolveDrainIfIdle() {
+    if (!draining || (!closed && (running.size || unfinished))) return;
+    draining.resolve();
+    draining = null;
   }
   // 新しい通話・録音の始まり。前に使えなかった理由で、ここから先の読みを止めない。モデルの用意も、最初の読みを待たずに裏で始める
   client.begin?.({ language, onStatus: (status) => { if (!closed) reportStatus(status); } });
@@ -133,6 +139,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       return null;
     } finally {
       running.delete(promise);
+      resolveDrainIfIdle();
     }
   }
 
@@ -235,6 +242,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       nextFinal++;
     }
     updateBusy();
+    resolveDrainIfIdle();
   }
 
   function armStall() {
@@ -292,8 +300,14 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       nextFinal = Math.max(nextFinal, nextId + 1);
       updateSpeaking();
       updateBusy();
+      resolveDrainIfIdle();
     },
-    async drain() { while (running.size || unfinished) await Promise.race([Promise.allSettled([...running]), new Promise(resolve => setTimeout(resolve, 20))]); },   // wait: 確定の出来事が無いので、読みと確定が片付くまで短く見る（終了処理と試験だけが呼ぶ）
+    // 読みと確定が両方片付くか、接続が閉じたときに、待っている全員を起こす。
+    drain() {
+      if (closed || (!running.size && !unfinished)) return Promise.resolve();
+      draining ??= Promise.withResolvers();
+      return draining.promise;
+    },
     close() {
       closed = true;
       clearTimeout(stallTimer);
@@ -301,8 +315,11 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       utt = null;
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
+      finals.clear();
+      unfinished = 0;
       updateSpeaking();
       updateBusy();
+      resolveDrainIfIdle();
     },
   };
 }

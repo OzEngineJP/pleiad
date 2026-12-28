@@ -3,9 +3,11 @@ import { browserAccess, browserChatVisible, browserCommandTarget, forwardBrowser
 import { cloudChatAllowed, notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { CLOUD_MODELS, CLOUD_VOICE_MARKER, CLOUD_VOICE_VERSION, cloudVoiceReady } from '../../core/voice/cloud-models.mjs';
 import { ensureModelFiles } from '../../core/voice/model-download.mjs';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createEvenChunker, createLeadingSilenceTrimmer, durationMsOfS16, rmsOfS16, wavFromS16 } from '../../core/voice/pcm.mjs';
 import { CALL_CUT, createTranscriber, meaningful } from '../../core/voice/stt.mjs';
 import { DEFAULTS, languageOf, normalizeVoiceSettings, VoiceSettingsError } from '../../core/voice/settings.mjs';
@@ -206,6 +208,70 @@ export default async function (t) {
       timed.close();
     }
     stt.close();
+
+    // drain を別プロセスで確かめる。直前の版では close の後に drain がイベントループを塞ぎ、
+    // 親の試験まで固まるので、時間切れと小さいヒープを付けた子プロセスで落とす。
+    {
+      const worker = fileURLToPath(new URL('../lib/stt-drain-close-worker.mjs', import.meta.url));
+      for (const [mode, label] of [
+        ['core', '確定待ちに閉じても読みが中断され、drain と別のタイマーが進む'],
+        ['dictate', '音声入力の停止中に切断しても送信せず、別のタイマーが進む'],
+        ['notes', 'ノートテイカーの停止中に切断しても送信や使用量の追加をしない'],
+      ]) {
+        const failure = await new Promise((resolve) => {
+          execFile(process.execPath, ['--max-old-space-size=256', worker, mode], { timeout: 5000, windowsHide: true },
+            (error, _stdout, stderr) => resolve(error ? (stderr || error.message).slice(-1200) : null));
+        });
+        t.ok(label, failure === null, failure);
+      }
+    }
+
+    // discard・確定の失敗・閉じない普通の停止でも drain が終わる
+    {
+      const events = [];
+      let release = null;
+      const pending = createTranscriber({
+        client: { transcribe: (_pcm, _kind, { signal }) => new Promise((resolve, reject) => {
+          release = () => (signal.aborted ? reject(Object.assign(new Error('aborted'), { name: 'AbortError' })) : resolve({ text: '捨てる文', tookMs: 1 }));
+        }) },
+        emit: (e) => events.push(e), cut: { stepMs: 20 },
+      });
+      feed(pending, true, 8);
+      t.ok('drain: discard の前に読みが始まる', await waitFor(() => Boolean(release)));
+      pending.finish();
+      const draining = pending.drain();
+      pending.discard();
+      release?.();
+      await draining;
+      t.ok('drain: discard の後、中断された読みが終われば drain も終わる', !events.some((e) => e.type === 'final'));
+      pending.close();
+    }
+    {
+      const events = [];
+      const failing = createTranscriber({
+        client: { async transcribe(_pcm, kind) {
+          if (kind === 'final') throw Object.assign(new Error('読めない'), { code: 'infer' });
+          return { text: '', tookMs: 1 };
+        } },
+        emit: (e) => events.push(e), cut: { stepMs: 100_000 },
+      });
+      feed(failing, true, 8);
+      failing.finish();
+      await failing.drain();
+      t.ok('drain: 確定の読みが失敗しても error で閉じ、drain が終わる', events.some((e) => e.type === 'error' && e.utt === 1));
+      failing.close();
+
+      const normalEvents = [];
+      const normal = createTranscriber({
+        client: { async transcribe() { return { text: '普通の確定', tookMs: 1 }; } },
+        emit: (e) => normalEvents.push(e), cut: { stepMs: 100_000 },
+      });
+      feed(normal, true, 8);
+      normal.finish();
+      await normal.drain();
+      t.ok('drain: 閉じない普通の停止では確定の後に終わる', normalEvents.some((e) => e.type === 'final' && e.text === '普通の確定'));
+      normal.close();
+    }
 
     const dropped = [];
     const quiet = createTranscriber({ client, emit: (e) => dropped.push(e), cut: { endSilenceMs: 600, stepMs: 20 } });
