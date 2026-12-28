@@ -39,6 +39,7 @@ try {
     WebSocket.prototype.send = function (payload) {
       try {
         const message = JSON.parse(payload);
+        if (window.__holdAccess && message.args?.op === 'bots.enabled') window.__accessId = message.id;
         if (message?.command === 'invoke' && message.args?.op === 'channels.post') {
           (window.__posts ??= []).push(message.args.args);
           if (window.__holdPost) window.__postIds.add(message.id);
@@ -52,6 +53,11 @@ try {
         super.onmessage = fn && ((event) => {
           try {
             const message = JSON.parse(event.data);
+            if (message.kind === 'response' && window.__holdAccess && message.id === window.__accessId) {
+              window.__holdAccess = false;
+              window.__releaseAccess = () => fn(event);
+              return;
+            }
             if (message.kind === 'response' && window.__postIds.has(message.id)) {
               window.__postIds.delete(message.id);
               window.__heldPosts.push(() => fn(event));
@@ -233,8 +239,25 @@ try {
   await group(review.id).locator('.bd-sec-body').waitFor();
   await openSlot(review.id);
   assert.ok(await group(review.id).locator('.bd-draft .bd-card.ghost.row').count(), '縦の一覧の置き場は行の形');
+  await page.evaluate(() => { window.__holdAccess = true; });
   await page.keyboard.press('Control+Enter');
-  await page.waitForFunction(() => document.getElementById('chFeedPrompt')?.value === '');
+  await page.waitForFunction(() => !!window.__releaseAccess);
+  assert.equal(await value(), '');
+  const title = () => slot(review.id).evaluateAll((nodes) => nodes.map((n) => n.querySelector('.bd-t')?.textContent));
+  // 空の欄で置き場を確実に描き直す（通信による再描画の時機に頼らない）。
+  await prompt.dispatchEvent('input');
+  assert.deepEqual(await title(), ['しかけの下書き'], '許可待ちでも送る文を残す');
+  await type('次の下書き');
+  assert.equal(await value(), '次の下書き');
+  assert.deepEqual(await title(), ['しかけの下書き'], '次の文を打っても投稿を始めるまでは送る文を残す');
+  await page.evaluate(() => window.__releaseAccess());
+  await page.waitForFunction(() => window.__posts.at(-1).text === 'しかけの下書き');
+  assert.deepEqual(await title(), ['次の下書き'], '投稿を始めたら次の文に替わる');
+  await page.locator('#chFeedSend:enabled').waitFor();
+  await prompt.focus();
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => window.__posts.at(-1).text === '次の下書き');
+  assert.equal(await value(), '');
   assert.equal(await slot(review.id).count(), 0, '縦の一覧でも送信直後の空の置き場は出さない');
   assert.equal(await group(review.id).locator('.bd-card.ghost').count(), 0, '縦の一覧でも送信直後に空のカードを出さない');
   {

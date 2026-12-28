@@ -167,6 +167,7 @@ export type ThreadComposerOptions = {
   wakePreview?: (text: string) => Promise<{ required: boolean; botIds: string[] }>;
   replyTo?: () => string | null;
   onSend: (post: Loose) => Promise<void>;
+  onPutBack?: () => void;
   receiver?: () => Loose | null;
   session?: () => { sessionId: string | null; cwd: string; backend?: string; guessed?: boolean } | null;
   sessionOf?: ((bot: Loose) => { sessionId: string | null; cwd: string; backend?: string } | null) | null;
@@ -219,7 +220,7 @@ export type ThreadComposerOptions = {
 
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], blockPeople = () => [], suggest = () => null, backendLabel, wakePreview,
-  replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
+  replyTo = () => null, onSend, onPutBack, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
   connection, prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope, blocked = () => null, hostNotice, openSharing,
@@ -640,6 +641,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       text: input.value as string, attached: c.attach.items as Loose[], editing: input.editor.snapshotEditing(),
       held: input.editor.holdDraft(), undoItems: att.clear(),
     };
+    awaitingPost = taken;
     dismissWake();
     paintHint();
     c.fit();
@@ -656,6 +658,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       c.fit();
       paintHint();
       saveDraft();
+      onPutBack?.();
       return;
     }
     const d = draftStore().get(owner);
@@ -693,7 +696,6 @@ export function createThreadComposer(createRoot: MountRoot, {
     say('');
     // 投稿前に取りやめたら finally で戻す。スレッドを離れた場合は保存済みの下書きに任せる。
     const taken = takeSent();
-    awaitingPost = taken;
     try {
       if (target !== postHost()) { dismissWake(); return; }
       if (host.botEnablementOn || host.botEnablement) {
@@ -947,6 +949,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncPlace,
     syncStripVisible,
     hasContext: () => contextShown,
+    // 許可・添付転送を待つ間も、ボードの置き場と送信先は送る文で決める。
+    get draftText() { return awaitingPost?.text ?? input.value; },
     input,
     editor: c.editor,
     attach: att,
