@@ -197,6 +197,8 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   async function attachFiles(files, { at = takeAt() } = {}) {
     // 書けない待ち（会話を開いている・送信を予約した）の間に積むと、開いた会話の下書きで消されるか予約した送信に紛れる
     if (!accepts()) return;
+    // 音声入力の送信待ちなら、ここで先に送る（この添付は次の下書きへ）
+    editor.userEdit?.('attach');
     const queue = [];
     for (const file of files) {
       if (file.size > ATTACH_MAX_BYTES) { say(t('chat.attach.tooLarge', { name: file.name, limit: `${ATTACH_MAX_BYTES / 1e6} MB` })); continue; }
@@ -204,11 +206,16 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       uploads.set(u.id, u);
       u.placed = editor.insertAttachment({ pid: u.id }, { at }) === 'inserted';
       at = null;
+      // 札を置けない欄（! の形など）に送ると、見えない添付が下書きに残って次の発言に付く。送らずに知らせる
+      if (!u.placed) { uploads.delete(u.id); sayNoPlace(file.name); continue; }
       queue.push(u);
     }
     render();
     for (const u of queue) await runUpload(u);
   }
+
+  /** 札を置けない欄に渡そうとした添付の知らせ（実体も持たない） */
+  const sayNoPlace = (name) => say(t('chat.attach.failed', { name, error: t('chat.attach.noPlace') }));
 
   /** 1 件を送る（最初と「再試行」）。仮の札を、届いたパスを持つ札に替える */
   async function runUpload(u) {
@@ -294,20 +301,26 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
    */
   function attachHost(files, { at = takeAt() } = {}) {
     if (input?.disabled || !accepts()) return false;
-    let added = 0, already = 0;
+    editor.userEdit?.('attach');
+    let added = 0, already = 0, refused = 0;
     for (const file of files) {
       if (!file?.path) continue;
       const existing = byPath(file.path);
       // 同じパスは札を増やさず、画面下の短い知らせで伝える。文中に置いていない添付（文末に付く）は、ここで位置に置く
       if (existing && editor.hasAttachment(attachedKey(file.path))) { already++; continue; }
       if (!existing) attached().push({ path: file.path, name: file.name, kind: 'file', mime: file.mime ?? '', from: 'host', ...(Number.isFinite(file.size) ? { size: file.size } : {}) });
-      editor.insertAttachment({ path: file.path }, { at });
+      if (editor.insertAttachment({ path: file.path }, { at }) === 'unavailable') {
+        if (!existing) attached().pop();
+        refused++;
+        sayNoPlace(file.name);
+        continue;
+      }
       at = null;
       added++;
     }
     if (added) { render(); onChange(); }
     if (already && !added) notify(t('chat.attach.already'));
-    return true;
+    return added > 0 || !refused;
   }
 
   // ---------------------------------------------------------------- ドロップ・貼り付け・選択

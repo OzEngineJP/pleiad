@@ -622,25 +622,49 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (attempts.get(owner)?.key !== key) attempts.set(owner, { key, id: `${PREFIX}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` });
     return attempts.get(owner)!.id;
   };
-  const versionOf = (text: string, items: Loose[]) => JSON.stringify([text ?? '', items ?? []]);
+  /** 押した時点の欄の中身（送る分） */
+  const pressedNow = () => ({ text: input.value, attached: c.attach.items, editing: input.editor.snapshotEditing() });
   /**
    * 送る分を欄から取る（押した瞬間に空にする。チャットの入力欄と同じ）。channels.post の応答は bot を起こし終えてから返り、
    * 遠隔の窓では往復も足されるので、応答を待って消すと、スレッドに載った後も送った字が欄に残る。
-   * 取った分は送れなかったときに putBack で戻す。押した後に書き換えていたら（version が違う）取らない
+   * 取った分は送れなかったときに putBack で戻す。押してから取るまで（bot の設定の読み取りなど）に足した字と添付は、
+   * 次の下書きとして欄に残す（音声入力の送信待ちは、打った字がこの間に入る）
    */
-  function takeSent(version: string) {
-    if (versionOf(input.value, c.attach.items) !== version) return null;
-    const taken = { text: input.value, attached: c.attach.items, editing: input.editor.snapshotEditing() };
-    input.value = '';
-    att.clear();
-    dismissWake();
-    saveDraft();
-    paintHint();
-    c.fit();
+  function takeSent(owner: string, pressed: ReturnType<typeof pressedNow>) {
+    const taken = { ...pressed, cleared: false, returned: false };
+    const clear = () => {
+      if (taken.returned || (draftKey ?? '') !== owner) return;
+      taken.cleared = true;
+      const now: string = input.value, sent: string = taken.text;
+      const added = c.attach.items.filter((a: Loose) => !taken.attached.some((s: Loose) => s.path === a.path));
+      if (now === sent && !added.length && !att.here?.().length) {
+        input.value = '';
+        att.clear();
+      } else {
+        // 前後の共通する所（送った分）を消し、間に差し込まれた字と札を残す。後ろから消すと、前の位置はずれない。
+        // カーソルは書き足した字の中の同じ位置へ戻す（詰めると先頭へ飛び、続きの字が前に入る）
+        const caret: number | null = document.activeElement === input ? input.selectionStart : null;
+        let head = 0, tail = 0;
+        while (head < sent.length && now[head] === sent[head]) head++;
+        while (tail < Math.min(sent.length, now.length) - head && now[now.length - 1 - tail] === sent[sent.length - 1 - tail]) tail++;
+        input.setRangeText('', now.length - tail, now.length);
+        input.setRangeText('', 0, head);
+        att.restore(added);
+        if (caret !== null) { const at = Math.max(0, Math.min(caret - head, input.value.length)); input.setSelectionRange(at, at); }
+      }
+      dismissWake();
+      saveDraft();
+      paintHint();
+      c.fit();
+    };
+    // 日本語の変換中に欄を描き直すと、変換中の字が二重になる。確定してから詰める
+    if (!input.editor.whenIdle(clear)) clear();
     return taken;
   }
   /** 送れなかった分を持ち主の下書きへ戻す。取った後に書き足していたら、戻す分を先頭に置き、書き足した分は後ろに残す */
   function putBack(owner: string, taken: Loose) {
+    taken.returned = true;
+    if (!taken.cleared) return;   // 変換の確定を待っていて、欄はまだ詰めていない（送る分も欄に残っている）
     const join = (rest: string) => (rest.trim() ? `${taken.text}\n\n${rest}` : taken.text);
     if ((draftKey ?? '') === owner) {
       const rest = input.value, restAttached = c.attach.items;
@@ -669,7 +693,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const postHost = (): string | null => host.viewHostId?.() ?? ownHostIdOrNull();
   async function sendBody(body: Loose, target: string | null, confirmedWake?: string[] | null, at: number | null = null) {
     const owner = draftKey ?? '';
-    const version = versionOf(input.value, c.attach.items);
+    const pressed = pressedNow();
     // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
@@ -699,7 +723,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       const cancelled = () => (draftKey ?? '') !== owner || target !== postHost();
       const ready = post.attachments.length ? await att.forHost(post, target, cancelled) : post;
       if (!ready || cancelled()) return;
-      taken = takeSent(version);
+      taken = takeSent(owner, pressed);
       await onSend({ ...ready, target, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
       if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);

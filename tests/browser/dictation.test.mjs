@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createDictation } from '../../web/voice/dictation.mjs';
 import { setupSendMenu } from '../../web/send-menu.mjs';
 
-let actions, receive, entry, sent, painted, writes, remembered, writable, top;
+let actions, receive, entry, sent, painted, writes, remembered, writable, top, userEdit;
 vi.mock('../../web/generated/react.mjs', () => ({ mountDictation: (_, a) => {
   actions = a;
   return { paint(state) { painted = state; }, destroy() {} };
@@ -42,7 +42,8 @@ async function record({ css = {}, coarse = false, undo = () => {}, place } = {})
   const submit = vi.fn(e => e.preventDefault());
   composer.addEventListener('submit', submit);
   const replaceRange = (text, from, to) => { prompt.value = prompt.value.slice(0, from) + text + prompt.value.slice(to); };
-  const editor = { whenIdle: () => false, undo, replaceRange, historyTop: () => top, beginDictation: () => {
+  const editor = { whenIdle: () => false, undo, replaceRange, historyTop: () => top, beginDictation: (onEdit) => {
+    userEdit = onEdit;
     let spoken = 0;
     const write = (text, partial, done) => {
       if (!writable) return false;
@@ -107,16 +108,18 @@ test('polished が無ければ（古いホスト・間に合わない）元の�
   expect(writes).toEqual(['Draftえー明日']);
 });
 
-test('打って止めたときは raw を伝え、届いても整えた文を使わない', async () => {
+test('編集すると待たずに確定し、後から届く整えた文は使わない', async () => {
   const { prompt } = await record();
   receive({ t: 'final', utt: 1, text: 'えー明日' });
-  prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
-  expect(sent.at(-1)).toEqual({ t: 'stop', raw: true });
+  actions.toggle();
+  expect(userEdit('add')).toBe(true);
+  expect(sent.at(-1)).toEqual({ t: 'kept', how: 'type', chars: 4, polished: 0 });
+  expect(painted.phase).toBe('idle');
   receive({ t: 'polished', text: '明日。' });
   receive({ t: 'stopped' });
-  // Ctrl+Z は 打った字 → 元の文字 → 話す前
-  expect(writes).toEqual(['Draftえー明日', 'Draftえー明日x']);
-  expect(sent.at(-1)).toEqual({ t: 'kept', how: 'type', chars: 4, polished: 0 });
+  expect(remembered).toEqual([['えー明日', 'えー明日']]);
+  expect(prompt.value).toBe('Draftえー明日');
+  expect(writes).toEqual([]);
 });
 
 test('録音中の送信は整えてから送る', async () => {
@@ -226,16 +229,17 @@ test('停止で間に合わなければ、整え終わった所を残し、残�
   expect(sent.at(-1)).toEqual({ t: 'kept', how: 'stop', chars: 8, polished: 4 });
 });
 
-test('打って止めたときは、画面の整えた文を残して打った字を足し、色は付けない。戻すボタンは書いた字を残す', async () => {
+test('打って止めたときは、画面の整えた文を残し、色は付けない。戻すボタンは書いた字を残す', async () => {
   const highlights = new Map();
   vi.stubGlobal('Highlight', class { constructor(...ranges) { this.ranges = ranges; } });
   const { prompt } = await record({ css: { highlights }, coarse: true });
   halfPolished();
-  prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+  userEdit('add');
+  type(prompt, prompt.value + 'x');
   receive({ t: 'polished', text: '明日の三時。', chars: 8 });
-  expect(prompt.value).toBe('Draft明日。えー三時');
   receive({ t: 'stopped' });
-  expect(writes).toEqual(['Draftえー明日えー三時', 'Draft明日。えー三時', 'Draft明日。えー三時x']);
+  expect(prompt.value).toBe('Draft明日。えー三時x');
+  expect(remembered).toEqual([['えー明日えー三時', '明日。えー三時']]);
   expect(highlights.has('dictation-fix')).toBe(false);
   expect(sent.at(-1)).toEqual({ t: 'kept', how: 'type', chars: 8, polished: 4 });
   actions.undo();
@@ -246,7 +250,7 @@ test('変換を始めて止めたときは欄に触らず、元の文字 → 出
   const { prompt } = await record({ coarse: true });
   halfPolished();
   receive({ t: 'partial', utt: 3, text: 'で' });
-  prompt.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  userEdit('compose');
   expect(prompt.value).toBe('Draft明日。えー三時で');
   expect(remembered).toEqual([['えー明日えー三時で', '明日。えー三時で']]);
   expect(sent.at(-1)).toEqual({ t: 'kept', how: 'compose', chars: 8, polished: 4 });

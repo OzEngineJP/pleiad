@@ -68,7 +68,10 @@ function mountThreadComposer(overrides: Loose = {}) {
   const form = document.createElement('form');
   const cbox = document.createElement('div');
   const prompt = document.createElement('textarea') as HTMLTextAreaElement & Loose;
-  prompt.editor = { snapshotEditing: () => null, restoreDraft: (text: string) => { prompt.value = text; } };
+  // whenIdle: 日本語の変換中は描き直しを後回しにする（compose.pending に積む）
+  const compose: { active: boolean; pending: (() => void)[] } = { active: false, pending: [] };
+  prompt.editor = { snapshotEditing: () => null, restoreDraft: (text: string) => { prompt.value = text; },
+    whenIdle: (fn: () => void) => { if (compose.active) compose.pending.push(fn); return compose.active; } };
   const settingsError = document.createElement('span');
   const send = document.createElement('button');
   const attach = document.createElement('button');
@@ -159,6 +162,7 @@ function mountThreadComposer(overrides: Loose = {}) {
   });
 
   return {
+    compose,
     composer,
     host,
     form,
@@ -251,6 +255,57 @@ test('@Bot /compact compacts the mentioned bot session, keeps non-bot/extra text
   expect(compactCalls).toHaveLength(3);
   expect(m.sentPosts.map((p) => p.text)).toEqual(['@Unknown /compact', '@Fox /compact extra']);
 
+  m.composer.destroy();
+});
+
+test('送信を押してから欄を取るまで（bot の設定の読み取り中）に書き足した字は、次の下書きに残る', async () => {
+  let release: (() => void) | null = null;
+  const m = mountThreadComposer();
+  Object.assign(m.host, { viewHostId: () => 'studio',
+    botEnablementOn: () => createBotEnablement(() => new Promise((resolve) => { release = () => resolve({ value: true }); })) });
+  const send = async (after: string) => {
+    release = null;
+    m.prompt.value = '@Fox 送る文';
+    const pending = m.submit();
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    m.prompt.value = after;
+    release!();
+    await pending;
+    return m.prompt.value;
+  };
+
+  expect(await send('@Fox 送る文abc')).toBe('abc');
+  expect(await send('@Fox abc送る文')).toBe('abc');   // 途中に差し込んだ
+  expect(await send('@Fox 送る')).toBe('');           // 消しただけなら、残りは送った文
+  expect(m.sentPosts.map((p) => p.text)).toEqual(['@Fox 送る文', '@Fox 送る文', '@Fox 送る文']);
+
+  // カーソルは書き足した字の中の同じ所（先頭へ飛ぶと、続けて打つ字が前に入る）
+  m.prompt.focus();
+  release = null;
+  m.prompt.value = '@Fox 送る文';
+  const typing = m.submit();
+  await vi.waitFor(() => expect(release).not.toBeNull());
+  m.prompt.value = '@Fox 送る文a';
+  m.prompt.setSelectionRange(m.prompt.value.length, m.prompt.value.length);
+  release!();
+  await typing;
+  expect([m.prompt.value, m.prompt.selectionStart]).toEqual(['a', 1]);
+
+  // 日本語の変換中は欄を描き直さず、確定してから送った分を消す
+  release = null;
+  m.prompt.value = '@Fox 送る文';
+  const composing = m.submit();
+  await vi.waitFor(() => expect(release).not.toBeNull());
+  m.compose.active = true;
+  m.prompt.value = '@Fox 送る文に';
+  release!();
+  await composing;
+  expect(m.prompt.value).toBe('@Fox 送る文に');
+  m.compose.active = false;
+  m.prompt.value = '@Fox 送る文日本';
+  for (const run of m.compose.pending.splice(0)) run();
+  expect(m.prompt.value).toBe('日本');
+  expect(m.sentPosts).toHaveLength(5);
   m.composer.destroy();
 });
 

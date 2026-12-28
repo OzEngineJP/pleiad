@@ -3070,7 +3070,8 @@
       "cancel": "Cancel",
       "largeImage": "Attached {{name}} ({{size}}). Agents read images from the path. Some agents can't read images over 5 MB as images; if that happens, shrink the image and attach it again.",
       "deviceFolder": "this device",
-      "already": "This file is already attached"
+      "already": "This file is already attached",
+      "noPlace": "attachments aren't available while you type a command (!)"
     },
     "fork": {
       "noId": "The new branch's id wasn't returned",

@@ -773,7 +773,15 @@ export function createMarkdownEditor(root, o) {
     for (const fn of later) fn();
   }
 
+  /**
+   * 利用者の編集の直前に、録音中の音声入力へ伝える（そこで待ちを打ち切る。web/voice/dictation.mjs）。
+   * kind は 'add'（打つ・改行・貼る・落とす）| 'change'（消す・戻す・書式）| 'compose'（変換の開始）| 'attach'（添付を足す）。
+   * false なら、その操作は捨てる（送った直後の欄には、消す・戻すを効かせない）
+   */
+  const userEdit = (kind) => speech?.edit?.(kind) !== false;
+
   root.addEventListener('compositionstart', () => {
+    userEdit('compose');   // 欄は描き直さないので、変換はそのまま続く
     // 続けて次の変換が始まった（単語ごとに変換を作るキーボード）: 前の後始末は、この変換が終わってからまとめて
     if (endTimer !== null) { clearTimeout(endTimer); endTimer = null; dropZwsp(); }
     // 整えた直後の位置で変換を始めるときは、要素の外に立たせるために、見えない字（変換の後で取り除く）を置いて始める
@@ -846,6 +854,8 @@ export function createMarkdownEditor(root, o) {
     if (root.getAttribute('contenteditable') !== 'true') return;
     // 変換が終わった直後（まだ読み直していない）に来た操作は、読み直してから
     if (endTimer !== null && !/Composition/.test(type)) finishComposition();
+    // 送る・欄を空にするのは、下で欄を読む前に済む
+    if (!type.startsWith('format') && !userEdit(/^(delete|history)/.test(type) ? 'change' : 'add')) { e.preventDefault(); return; }
     const st = () => getState();
     const done = (next, reason) => { e.preventDefault(); apply(next, reason); };
     if (type === 'insertParagraph' || type === 'insertLineBreak') return done(enter(st(), { plain: plain(), soft: type === 'insertLineBreak' }), 'enter');
@@ -924,14 +934,15 @@ export function createMarkdownEditor(root, o) {
     if (composing || e.isComposing || e.keyCode === 229) return;
     if (endTimer !== null) finishComposition();
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+    if (mod && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); if (userEdit('change')) (e.shiftKey ? redo : undo)(); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); if (userEdit('change')) redo(); return; }
     if (mod || e.altKey) return;
     if (selAtom !== null) { atomKeydown(e); return; }
     if (e.key === 'Backspace' || e.key === 'Delete') {
       const hit = refChipAtCaret(e.key === 'Backspace' ? -1 : 1);
       if (hit) {
         e.preventDefault();
+        if (!userEdit('change')) return;
         const cur = getState();
         apply(deleteSelection({ blocks: cur.blocks, sel: hit.range }), 'delete');
       }
@@ -940,7 +951,7 @@ export function createMarkdownEditor(root, o) {
     // 箇条書き・番号の行の Tab / Shift+Tab は字下げ。字下げできない場所では止めず、フォーカスは今までどおり動く
     if (e.key === 'Tab') {
       const next = plain() ? null : indentList(getState(), e.shiftKey ? -1 : 1);
-      if (next) { e.preventDefault(); apply(next, 'indent'); }
+      if (next) { e.preventDefault(); if (userEdit('change')) apply(next, 'indent'); }
       return;
     }
     // 添付のすぐ隣で矢印を押したら、添付を選ぶ（文字は入れられないので、先に外す・間に行を足す）
@@ -983,9 +994,11 @@ export function createMarkdownEditor(root, o) {
     const divs = blockDivs();
     const key = atomKey(s.blocks[i]);
     const caretAt = (b, v) => { clearAtomSel(); setDomSel(caret(b, v)); };
-    if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); apply(removeAtoms({ ...s, sel: caret(i, 0) }, (b) => atomKey(b) === key), 'delete'); return; }
+    if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); if (userEdit('change')) apply(removeAtoms({ ...s, sel: caret(i, 0) }, (b) => atomKey(b) === key), 'delete'); return; }
     if (e.key === 'Enter') {
       e.preventDefault();
+      userEdit('add');
+      if (selAtom === null) return;   // 送って欄が空になった
       const next = { blocks: s.blocks.slice(), sel: caret(i + 1, 0) };
       next.blocks.splice(i + 1, 0, emptyBlock());
       apply(next, 'enter');
@@ -1007,6 +1020,8 @@ export function createMarkdownEditor(root, o) {
     if (e.key === 'Tab' || e.key.length !== 1) { clearAtomSel(); return; }
     // 文字を打った: 添付の次に行を足して入れる
     e.preventDefault();
+    userEdit('add');
+    if (selAtom === null) { apply(insertText(getState(), e.key), 'type'); return; }   // 送って欄が空になった
     const next = { blocks: s.blocks.slice(), sel: caret(i + 1, 0) };
     next.blocks.splice(i + 1, 0, emptyBlock());
     apply(insertText(next, e.key), 'type');
@@ -1040,7 +1055,7 @@ export function createMarkdownEditor(root, o) {
     if (isCollapsed(s.sel)) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', selectionMarkdown(s));
-    apply(deleteSelection(s), 'delete');
+    if (userEdit('change')) apply(deleteSelection(s), 'delete');
   });
   root.addEventListener('paste', (e) => {
     // ファイル（画像）は client.mjs の paste が添付にする
@@ -1048,8 +1063,9 @@ export function createMarkdownEditor(root, o) {
     // 構造のある HTML は書式・画像ごと入れる（pasteRichFrom）。そうでなければ字にして入れる（HTML だけのクリップボードも）。
     // どちらも HTML そのものは入れない（外の画像を読みに行かせない）
     e.preventDefault();
-    if (pasteRichFrom(e.clipboardData)) return;
     const text = clipboardText(e.clipboardData);
+    if (text || e.clipboardData?.getData('text/html')) userEdit('add');
+    if (pasteRichFrom(e.clipboardData)) return;
     if (!text) return;
     if (endTimer !== null) finishComposition();
     apply(pasteText(getState(), text, { plain: plain(), resolve }), 'paste');
@@ -1090,7 +1106,7 @@ export function createMarkdownEditor(root, o) {
       .map(([type, text, cls]) => ({ type, text, className: `md-bar-btn md-bar-${cls}`, label: t(`chat.composerFormat.${type}`) }));
     bar = createMarkdownToolbar(root.parentElement ?? root.ownerDocument.body, {
       label: t('chat.composerFormat.label'), actions,
-      applyMark: type => type === 'link' ? askLink() : apply(toggleMark(getState(), type), 'format'),
+      applyMark: type => userEdit('change') && (type === 'link' ? askLink() : apply(toggleMark(getState(), type), 'format')),
     });
     return bar;
   }
@@ -1187,7 +1203,9 @@ export function createMarkdownEditor(root, o) {
     whenIdle,
     // 途中の読みは同じ位置で差し替え、最後に一度だけ元に戻せるようにする。
     // 書くのは話した文だけで、添付はそのときの文書のものを残す（createSpeech）。字が変わっていたら書かない（添付の出し入れでは変わらない）
-    beginDictation() {
+    userEdit,
+    /** onEdit(kind) は、利用者の編集の直前に呼ぶ（userEdit） */
+    beginDictation(onEdit) {
       finishComposition();
       const before = getState();
       const pos = hasFocus() ? before.sel.s : endSel(before.blocks).s;
@@ -1199,7 +1217,7 @@ export function createMarkdownEditor(root, o) {
       if (spoken.alone) placed = apply(spoken.compose(before, ''), 'speech', { preview: true });
       const textNow = () => textSignature(readDoc());
       let expected = textNow();
-      const own = speech = { compose: spoken.compose, expected: () => expected };
+      const own = speech = { compose: spoken.compose, expected: () => expected, edit: onEdit };
       const write = (fixed, partial, done = false) => {
         CSS.highlights?.delete('dictation');
         if (composing || expected !== textNow()) return false;
