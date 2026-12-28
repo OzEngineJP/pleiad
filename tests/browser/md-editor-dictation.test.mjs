@@ -40,6 +40,23 @@ function field(draft = '下書き。', options = {}) {
   };
 }
 
+test.each(['paste', 'beforeinput'])('HTML の画像だけは添付、字もあれば入力として伝える（%s）', (type) => {
+  const f = field('', { importImages: () => ['im'] });
+  const edit = vi.fn();
+  editor.beginDictation(edit).place();
+  const paste = (html) => {
+    const data = { getData: (mime) => mime === 'text/html' ? html : '' };
+    f.root.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+      clipboardData: data, dataTransfer: data, inputType: 'insertFromPaste',
+    }));
+  };
+  const image = '<img src="https://example.org/image.png">';
+  paste(image);
+  expect(f.sending()).toEqual(['im']);
+  paste(image + '<p>本文</p>');
+  expect(edit.mock.calls).toEqual([['attach'], ['add']]);
+});
+
 /** 画面（web/voice/dictation.mjs）の止め方ごとの書き方 */
 const endings = {
   停止: (write) => { write.end(); write('元の文字', '', true); write('整えた文。', '', true); return '整えた文。'; },

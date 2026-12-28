@@ -94,6 +94,26 @@ try {
   await page.locator('#thPrompt').waitFor();
   await sendWhileHeld({ input: '#thPrompt', list: '#chThread', threadId: root.id, text: 'スレッドへ送る' });
 
+  // bot の許可を取りやめると、添付を含む下書きと編集の記録が戻る
+  await invoke('settings.set', { key: 'botEnabled', value: false });
+  await type('#thPrompt', '許可を取りやめる');
+  await page.setInputFiles('#thComposer input[type=file]', { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
+  await page.locator('#thPrompt .md-att:not([data-pid])').waitFor({ timeout: 8000 });
+  const draft = await value('#thPrompt');
+  await page.locator('#thPrompt').focus();
+  await page.keyboard.press('Control+Enter');
+  await page.locator('#botEnableCancel').waitFor({ timeout: 8000 });
+  assert.equal(await value('#thPrompt'), '');
+  await page.locator('#botEnableCancel').click();
+  await waitUntil(async () => await value('#thPrompt') === draft, 'restore cancelled draft', 5000);
+  assert.equal(await page.locator('#thPrompt .md-att').count(), 1);
+  await page.locator('#thPrompt').focus();
+  await page.keyboard.press('Control+z');
+  assert.equal(await value('#thPrompt'), '許可を取りやめる');
+  await page.keyboard.press('Control+z');
+  assert.equal(await value('#thPrompt'), '');
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+
   // 送れなかった: 字は欄へ戻り、理由が出る
   await page.evaluate(() => { window.__failPost = true; });
   await type('#thPrompt', '戻ってくる字');

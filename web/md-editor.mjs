@@ -93,7 +93,7 @@ export function createMarkdownEditor(root, o) {
   const mediaScope = () => opts.mediaScope() ?? {};
   const resolve = (path) => opts.resolve(path);
   const plain = () => Boolean(opts.isPlain());
-  const history = createHistory();
+  let history = createHistory();
   const resolvedPids = new Map();
   let composing = false, synthetic = false, known = new Set(), lastSel = null, selAtom = null, bar = null;
   let speech = null;   // 音声入力で話している間の書き込み先（beginDictation）
@@ -825,9 +825,12 @@ export function createMarkdownEditor(root, o) {
     const rich = richFromClipboard(dt);
     if (!rich) return false;
     if (endTimer !== null) finishComposition();
-    const s = getState();
-    if (s.blocks[s.sel.s.b]?.kind === 'code' || editor.inCode()) return false;
+    const before = getState();
+    if (before.blocks[before.sel.s.b]?.kind === 'code' || editor.inCode()) return false;
     const images = rich.lines.filter(l => l.image).map(l => l.image);
+    // 送信待ちならここで欄が空になる。貼り付け位置はその後で読む。
+    userEdit(images.length && !rich.lines.some(l => l.md?.trim()) ? 'attach' : 'add');
+    const s = getState();
     const pids = images.length ? opts.importImages(images) : [];
     let k = 0;
     const parts = [];
@@ -854,6 +857,7 @@ export function createMarkdownEditor(root, o) {
     if (root.getAttribute('contenteditable') !== 'true') return;
     // 変換が終わった直後（まだ読み直していない）に来た操作は、読み直してから
     if (endTimer !== null && !/Composition/.test(type)) finishComposition();
+    if (type === 'insertFromPaste' && e.data == null && pasteRichFrom(e.dataTransfer)) { e.preventDefault(); return; }
     // 送る・欄を空にするのは、下で欄を読む前に済む
     if (!type.startsWith('format') && !userEdit(/^(delete|history)/.test(type) ? 'change' : 'add')) { e.preventDefault(); return; }
     const st = () => getState();
@@ -865,7 +869,6 @@ export function createMarkdownEditor(root, o) {
     // 貼り付け（クリップボードの中身は paste が字にして入れる。ここに来るのは paste で止めなかった経路）。HTML はそのまま入れない
     if (type === 'insertFromPaste' || type === 'insertFromPasteAsQuotation' || (type === 'insertReplacementText' && e.dataTransfer)) {
       e.preventDefault();
-      if (type === 'insertFromPaste' && e.data == null && pasteRichFrom(e.dataTransfer)) return;
       const text = e.data ?? clipboardText(e.dataTransfer);
       if (!text) return;
       const s0 = st();
@@ -1063,10 +1066,10 @@ export function createMarkdownEditor(root, o) {
     // 構造のある HTML は書式・画像ごと入れる（pasteRichFrom）。そうでなければ字にして入れる（HTML だけのクリップボードも）。
     // どちらも HTML そのものは入れない（外の画像を読みに行かせない）
     e.preventDefault();
-    const text = clipboardText(e.clipboardData);
-    if (text || e.clipboardData?.getData('text/html')) userEdit('add');
     if (pasteRichFrom(e.clipboardData)) return;
+    const text = clipboardText(e.clipboardData);
     if (!text) return;
+    userEdit('add');
     if (endTimer !== null) finishComposition();
     apply(pasteText(getState(), text, { plain: plain(), resolve }), 'paste');
   });
@@ -1269,6 +1272,35 @@ export function createMarkdownEditor(root, o) {
     /** いま戻す記録の先頭にある状態。控えた値と同じなら、次の「元に戻す」はその時点の 1 手を戻す */
     historyTop() { return history.top; },
     restoreDraft(text, editing) { setValue(text, editing); },
+    /**
+     * 中身を預かって欄を空にする（送る分を欄から取る）。restore() は、空のままなら文書・キャレット・戻す記録を預かる前のとおりに戻す。
+     * 打ち足し・貼り足しがあれば、預かった分を 1 行空けて先頭に足す（元に戻すの 1 手で預かった分だけになり、その先は預かる前の記録）。
+     * 添付の実体は呼ぶ側が先に戻す
+     */
+    holdDraft() {
+      finishComposition();
+      const held = getState(), steps = history;
+      const filled = (blocks) => atomKeys(blocks).size > 0 || markdownNow() !== '';
+      const some = filled(held.blocks);
+      history = createHistory();
+      setValue('');
+      const restore = () => {
+        if (!some || whenIdle(restore)) return;   // 変換中に描き直すと、変換中の字が二重になる
+        const now = getState(), added = filled(now.blocks);
+        history = steps;
+        if (!added) {
+          paint(held.blocks, { force: true });
+          lastSel = held.sel;
+          if (hasFocus()) setDomSel(held.sel);
+          known = atomKeys(held.blocks);
+          syncEmpty();
+          return;
+        }
+        const down = (p) => ({ ...p, b: p.b + held.blocks.length + 1 });
+        apply({ blocks: [...held.blocks, emptyBlock(), ...now.blocks], sel: { ...now.sel, s: down(now.sel.s), e: down(now.sel.e) } }, 'edit', { silent: true });
+      };
+      return { restore };
+    },
     /** 打ち込み中の位置が、コードブロック・インラインコードの中か（スキル候補を出さない） */
     inCode() {
       const sel = getSel();

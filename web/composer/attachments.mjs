@@ -63,7 +63,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   let own = [];
   const items = store ?? { get: () => own, set: (v) => { own = v; } };
   const uploads = new Map();
-  const removed = new Map();   // 元に戻すで札が戻ったとき、添付の実体も戻す
+  let removed = new Map();   // 元に戻すで札が戻ったとき、添付の実体も戻す
   let editor = null, input = null, hintSig = '', memo = null;
   const bucketOf = (u) => (bucket ? u.bucket : u.owner);
   // 置き場の分け先が無い（新しい会話の下書き）ときは、会話を作るホストへ置く（会話はそのホストで作られ、添付をそこから読む）。
@@ -383,12 +383,12 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       const rank = (a) => { const i = order.indexOf(attachedKey(a.path)); return i < 0 ? order.length : i; };
       return attached().map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map((x) => x.a);
     },
-    /** 送るもの（本文と、channels.post の attachments） */
-    async forHost(body, target, cancelled) {
+    /** 送るもの（本文と、channels.post の attachments）。from は添付の実体の並び（送る分を欄から取った後は、取った並び） */
+    async forHost(body, target, cancelled, from = attached()) {
       const paths = new Map();
       const attachments = [];
       for (const a of body.attachments) {
-        const item = byPath(a.path);
+        const item = from.find((x) => attachedKey(x.path) === attachedKey(a.path));
         if (!item?.uploadHost || item.uploadHost === target) { attachments.push(a); continue; }
         const file = item[deviceFile];
         if (!file) throw new Error(t('channels:feed.composer.reattach', { name: a.name }));
@@ -419,14 +419,14 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       if (tail.length) editor.placeAtEnd(tail);
     },
     /** 下書きの添付の実体を置く。字の欄の値を入れる前に呼ぶ（本文の印は、ここにあるものだけが札になる） */
-    restore(list_) {
+    restore(list_, undoItems) {
       items.set(Array.isArray(list_) ? list_.filter((a) => a && typeof a.path === 'string').map((a) => ({ ...a })) : []);
-      this.dropFailed();
-      removed.clear();
+      if (undoItems) removed = undoItems;
+      else { this.dropFailed(); removed.clear(); }
       render();
     },
     /** 送った・書き直す前: 添付の実体を空にする（送っている途中のものは持ち主の下書きの分として残る） */
-    clear() { items.set([]); removed.clear(); render(); },
+    clear() { const undoItems = removed; items.set([]); removed = new Map(); render(); return undoItems; },
     get hasContent() { return attached().length > 0 || mine().length > 0; },
   };
 }

@@ -187,8 +187,13 @@ export default async function (t) {
         const got = [];
         const warm = createLocalStt({ dir: path.join(root, 'warm'), model: { id: 'fake6', dirName: 'fake6', files: [entry(content)] }, runner: RUNNER, fetch: fakeFetch(content, { pieces: 4 }).impl });
         try {
-          warm.begin({ language: 'ja', onStatus: (s) => got.push(s) });
-          const ready = await waitUntil(() => got.at(-1)?.status === 'ready');
+          const next = [];
+          warm.begin({ language: 'ja', onStatus: (s) => {
+            got.push(s);
+            if (got.length === 1) warm.begin({ language: 'ja', onStatus: (event) => next.push(event) });
+          } });
+          const ready = await waitUntil(() => next.at(-1)?.status === 'ready');
+          t.ok('取り込み中の次の録音にも進み具合がすぐ届き、用意が済むと ready が届く', next[0]?.status === 'downloading' && next[0].percent === got[0].percent && ready);
           t.ok('始まりで用意: begin だけで取り込みから open まで進み、読みは 1 回も頼まない', ready && got[0]?.status === 'downloading' && countOf('open') === 1 && countOf('transcribe') === 0 && warm.state === 'ready', JSON.stringify(got));
           t.ok('始まりで用意: 取り込みを知らせたあと、open が終わった時点で ready を知らせる（読みの成功を待たない）', got.filter((s) => s.status === 'ready').length === 1 && got.every((s) => s.status === 'downloading' || s.status === 'ready'));
         } finally { await warm.close(); }
