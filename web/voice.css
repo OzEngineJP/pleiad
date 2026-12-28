@@ -67,10 +67,10 @@
 .btn.dic-rec[aria-disabled=true]{cursor:default;color:var(--ink-weak)}
 ::highlight(dictation){color:var(--ink-weak)}
 /* 整えて変わった字（承認済み 2026-12-28）。--ink-blue で見せてから本文の色へ戻す */
-@property --dic-fix{syntax:'<color>';inherits:true;initial-value:transparent}
-.dic-fix{--dic-fix:var(--ink-blue)}
-.dic-settle{--dic-fix:var(--ink);transition:--dic-fix var(--dur) var(--ease-out)}
-::highlight(dictation-fix){color:var(--dic-fix)}
+@property --ink-dictation{syntax:'<color>';inherits:true;initial-value:transparent}
+.dic-fix{--ink-dictation:var(--ink-blue)}
+.dic-settle{--ink-dictation:var(--ink);transition:--ink-dictation var(--dur) var(--ease-out)}
+::highlight(dictation-fix){color:var(--ink-dictation)}
 .cbox[data-pill=closed] :is(.dic,.dic-undo){display:none}
 @media(max-width:700px){
   /* 丸を押して広がる途中も、中断・再開は送信の隣から動かさない。 */
