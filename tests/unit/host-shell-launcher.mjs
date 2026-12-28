@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inheritedEnv, runHostShell, runThroughLauncher, SHELL_VAR_PREFIX, throughLauncher, wrapperCwd } from '../../core/host-shell.mjs';
-import { hookCommandRunner } from '../../core/hooks-unify.mjs';
+import { claudeHookCallbacks, hookCommandRunner } from '../../core/hooks-unify.mjs';
 import { runCommand } from '../../core/hook-adapter.mjs';
 import { mcpTransportConfig } from '../../core/context-runtime.mjs';
 
@@ -111,6 +111,18 @@ async function hooks(t, dir) {
   const missing = await hookCommandRunner({ launcher: null, required: true })('echo never', { input: {}, cwd: dir, timeoutMs: 5000 });
   assert.match(missing.startError ?? '', /launcher is unavailable/, JSON.stringify(missing));
   assert.equal(missing.stdout, '');
+  for (const event of ['PostToolUse', 'PreToolUse']) {
+    const runs = [];
+    const callbacks = claudeHookCallbacks({ cwd: dir, supplied: [{
+      hook: { id: 'test', name: 'test', agent: 'antigravity', command: 'echo never' },
+      d: { event, adapter: true, innerTimeout: 5, timeout: 10 },
+    }] }, { run: hookCommandRunner({ launcher: null, required: true }), onRun: r => runs.push(r) });
+    const value = await callbacks[event][0].hooks[0]({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'echo hi' } });
+    if (event === 'PreToolUse') assert.equal(value.hookSpecificOutput?.permissionDecision, 'deny');
+    else assert.deepEqual(value, {});
+    assert.equal(runs[1].outcome, 'error');
+    assert.ok(!('exitCode' in runs[1]));
+  }
   t.ok('Hooks: 起動役を使わないホストは今までの起こし方のまま。クラウドで起動役が無ければ走らせない', true);
   if (process.platform === 'win32') return;   // 起動役の先は /bin/sh（クラウドのホストは Linux）
 
