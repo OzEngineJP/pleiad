@@ -4,6 +4,8 @@ import path from 'node:path';
 import { inspectCliSelection } from '../../core/cli-installation.mjs';
 import {
   CLI_PUBLISHED_CACHE_FILE,
+  CLI_PUBLISHED_REGISTRY_ENV,
+  PUBLISHED_CLI_FAILURE_REFRESH_MS,
   PUBLISHED_CLI_REFRESH_MS,
   ensurePublishedCliVersion,
   fetchPublishedCliVersion,
@@ -106,6 +108,15 @@ export default async function (t) {
       requested?.url === 'https://registry.example/-/package/@anthropic-ai/claude-code/dist-tags' && requested?.options?.userAgent === null,
       JSON.stringify(requested));
 
+    for (const key of [CLI_PUBLISHED_REGISTRY_ENV, 'PLEIAD_CLAUDE_SDK_REGISTRY']) {
+      requested = null;
+      await fetchPublishedCliVersion('@anthropic-ai/claude-code', {
+        env: { [key]: 'https://registry.example' },
+        download: async (url) => { requested = url; return Buffer.from('{"stable":"2.1.352"}'); },
+      });
+      t.ok(`取得先: ${key} で差し替えられる`, requested === 'https://registry.example/-/package/@anthropic-ai/claude-code/dist-tags', String(requested));
+    }
+
     let clock = 1_000_000;
     const cacheDir = path.join(root, 'published-cache');
     let claudeDownloads = 0;
@@ -123,6 +134,25 @@ export default async function (t) {
       readPublishedCliVersion('claude', { env, cacheDir }) === '2.1.352' && readPublishedCliVersion('codex', { env, cacheDir }) === '0.200.0',
       JSON.stringify({ claude: readPublishedCliVersion('claude', { env, cacheDir }), codex: readPublishedCliVersion('codex', { env, cacheDir }) }));
 
+    const restartDir = path.join(root, 'published-cache-restart');
+    fs.mkdirSync(restartDir, { recursive: true });
+    fs.copyFileSync(path.join(cacheDir, CLI_PUBLISHED_CACHE_FILE), path.join(restartDir, CLI_PUBLISHED_CACHE_FILE));
+    t.ok('覚える: ファイルの写しだけでも両方の版を読める（再起動をまたぐ）',
+      readPublishedCliVersion('claude', { env, cacheDir: restartDir }) === '2.1.352' && readPublishedCliVersion('codex', { env, cacheDir: restartDir }) === '0.200.0',
+      JSON.stringify({ claude: readPublishedCliVersion('claude', { env, cacheDir: restartDir }), codex: readPublishedCliVersion('codex', { env, cacheDir: restartDir }) }));
+
+    const blockedDir = path.join(root, 'published-cache-blocked');
+    fs.writeFileSync(blockedDir, 'not a directory');
+    let blockedDownloads = 0;
+    const blockedDownload = async () => { blockedDownloads++; return Buffer.from(JSON.stringify({ stable: '2.1.352' })); };
+    const blocked = await ensurePublishedCliVersion('claude', { env, cacheDir: blockedDir, download: blockedDownload, now: () => clock });
+    t.ok('書けない: 取得した版はメモリーから読める',
+      blocked?.version === '2.1.352' && readPublishedCliVersion('claude', { env, cacheDir: blockedDir }) === '2.1.352',
+      JSON.stringify({ blocked, read: readPublishedCliVersion('claude', { env, cacheDir: blockedDir }) }));
+    t.ok('書けない: 続けて呼んでもダウンロードは 1 回だけ',
+      ensurePublishedCliVersion('claude', { env, cacheDir: blockedDir, download: blockedDownload, now: () => clock }) === null && blockedDownloads === 1,
+      String(blockedDownloads));
+
     const failDir = path.join(root, 'published-failure');
     let failures = 0;
     const failingDownload = async () => { failures++; throw new Error('offline'); };
@@ -130,10 +160,27 @@ export default async function (t) {
     t.ok('取得失敗: 例外を出さず、公開中の版なし（今までどおり）',
       failed?.fetched === false && readPublishedCliVersion('claude', { env, cacheDir: failDir }) === null,
       JSON.stringify({ failed, read: readPublishedCliVersion('claude', { env, cacheDir: failDir }) }));
-    t.ok('取得失敗: 1 日の間は繰り返さない', ensurePublishedCliVersion('claude', { env, cacheDir: failDir, download: failingDownload, now: () => clock }) === null && failures === 1, String(failures));
-    clock += PUBLISHED_CLI_REFRESH_MS;
+    t.ok('取得失敗: 1 時間の間は繰り返さない', ensurePublishedCliVersion('claude', { env, cacheDir: failDir, download: failingDownload, now: () => clock }) === null && failures === 1, String(failures));
+    clock += PUBLISHED_CLI_FAILURE_REFRESH_MS - 1;
+    t.ok('取得失敗: 1 時間の前にはもう一度試さない', ensurePublishedCliVersion('claude', { env, cacheDir: failDir, download: failingDownload, now: () => clock }) === null && failures === 1, String(failures));
+    clock += 1;
     await ensurePublishedCliVersion('claude', { env, cacheDir: failDir, download: failingDownload, now: () => clock });
-    t.ok('取得失敗: 1 日後にはもう一度試す', failures === 2, String(failures));
+    t.ok('取得失敗: 1 時間後にはもう一度試す', failures === 2, String(failures));
+
+    const preserveDir = path.join(root, 'published-preserve');
+    let preserveClock = clock;
+    let preserveFails = false;
+    const preserveDownload = async () => {
+      if (preserveFails) throw new Error('offline');
+      return Buffer.from(JSON.stringify({ stable: '2.1.352' }));
+    };
+    await ensurePublishedCliVersion('claude', { env, cacheDir: preserveDir, download: preserveDownload, now: () => preserveClock });
+    preserveClock += PUBLISHED_CLI_REFRESH_MS;
+    preserveFails = true;
+    const preserved = await ensurePublishedCliVersion('claude', { env, cacheDir: preserveDir, download: preserveDownload, now: () => preserveClock });
+    t.ok('取得失敗: 前に取れた版は残す',
+      preserved?.fetched === false && preserved?.version === '2.1.352' && readPublishedCliVersion('claude', { env, cacheDir: preserveDir }) === '2.1.352',
+      JSON.stringify({ preserved, read: readPublishedCliVersion('claude', { env, cacheDir: preserveDir }) }));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

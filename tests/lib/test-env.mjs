@@ -35,6 +35,7 @@ export const scrubbedEnv = scrubInheritedEnv(process.env);
 process.env.PLEIAD_BROWSER_HALT_URL = TEST_BROWSER_HALT_URL;
 // 毎ターンの先頭に足す「実行の予算」の行（core/execution-budget.mjs）を、予算を確かめる試験以外では足さない（送った本文・履歴の並びを確かめる試験が、予算の行に関係なく読めるように）
 process.env.PLEIAD_TEST_NO_BUDGET_NOTE = '1';
+process.env.PLEIAD_CLI_PUBLISHED_REGISTRY = 'http://127.0.0.1:9/';
 
 const guarded = new Set(String(process.env.PLEIAD_TEST_GUARD_HOME ?? '').split(path.delimiter).map(s => s.trim()).filter(Boolean));
 for (const dir of defaultDataDirs()) guarded.add(dir);
