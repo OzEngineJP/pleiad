@@ -4733,7 +4733,7 @@
   },
   "apiKeys": {
     "call": {
-      "title": "Key for call replies",
+      "title": "Key for call replies and dictation",
       "note": "Bot instructions, recent thread or channel posts, and the call transcript go to OpenRouter, via Pleiad Plus if selected.",
       "missing": "No key is available for bot replies in calls.",
       "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
@@ -5789,7 +5789,8 @@
     "dictation": {
       "start": "Dictate ({{key}})",
       "finishing": "Transcribing…",
-      "inCall": "Dictation is unavailable during a call."
+      "inCall": "Dictation is unavailable during a call.",
+      "undo": "Restore original text"
     },
     "call": {
       "start": "Start a call",
@@ -5885,6 +5886,9 @@
       "appUpdate": "This phone's Pleiad app is an older version that can't make calls. Update Pleiad to the latest version from the store to start calls from this phone (nothing needs to change on the PC).",
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
+      "polishDictation": "Clean up dictated text",
+      "polishDictationHint": "When you stop speaking, fixes mishearings, filler words and self-corrections. Your dictated text, recent messages in that conversation and names your bots remember are sent to OpenRouter.",
+      "polishDictationNoKey": "Choose a key to use this.",
       "callPages": "Keep ended calls as pages",
       "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
       "models": {

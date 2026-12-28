@@ -84,23 +84,28 @@ function voiceSlot(owner: Element) {
   return element;
 }
 
-type DictationState = { phase: string; note: string; time: string; level: number };
-type DictationLabels = Record<'start' | 'stop' | 'cancel' | 'close' | 'finishing', string>;
+type DictationState = { phase: string; note: string; time: string; level: number; undo?: boolean };
+type DictationLabels = Record<'start' | 'stop' | 'cancel' | 'close' | 'finishing' | 'undo', string>;
 
-export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], actions: Record<'toggle' | 'cancel' | 'close', () => void>, labels: DictationLabels) {
+export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], actions: Record<'toggle' | 'cancel' | 'close' | 'undo', () => void>, labels: DictationLabels) {
   const note = voiceSlot(slot.below);
   note.classList.add('dic-note');
   slot.below.after(note);
   const cross = <Icon><path d="M6 6l12 12M18 6L6 18" /></Icon>;
   return {
-    paint({ phase, note: text, time, level }: DictationState) {
+    paint({ phase, note: text, time, level, undo }: DictationState) {
       const finishing = phase === 'finishing';
       flushSync(() => root.render(<>
         {createPortal(phase === 'hidden' ? null : phase === 'idle' || phase === 'starting'
-          ? <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-keyshortcuts={shortcutAria('Space', { shift: true })} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
+          ? <>
+            {undo ? <Button className="btn btn-icon dic-undo" aria-label={labels.undo} title={labels.undo} onMouseDown={e => e.preventDefault()} onClick={actions.undo}>
+              <Icon><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></Icon>
+            </Button> : null}
+            <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-keyshortcuts={shortcutAria('Space', { shift: true })} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
               <Microphone muted={false} />
               {phase === 'starting' && <svg className="vc-mring" viewBox="0 0 32 32" aria-hidden="true"><circle className="vc-rs" cx="16" cy="16" r="14" /></svg>}
             </Button>
+          </>
           : <>
             <Button className="btn btn-icon dic-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>{cross}</Button>
             <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} aria-busy={finishing} title={finishing ? undefined : labels.stop} aria-label={finishing ? labels.finishing : labels.stop} onClick={actions.toggle}>

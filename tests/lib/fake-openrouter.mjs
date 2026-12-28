@@ -14,8 +14,8 @@ const wavInfo = (bytes) => {
   return { bytes: bytes.length, durationMs: Math.round(((bytes.length - 44) / 2 / rate) * 1000) };
 };
 
-export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechStatus = 200, decisions = () => 0.9 } = {}) {
-  const records = { stt: [], tts: [], key: 0, decisions: [] };
+export async function startFakeOpenRouter({ transcripts = ['こんにちは'], sttDelay = null, ttsMsPerChar = 90, ttsFirstByteDelayMs = 0, keyStatus = 200, speechStatus = 200, decisions = () => 0.9, chat = () => '' } = {}) {
+  const records = { stt: [], tts: [], key: 0, decisions: [], chat: [] };
   const script = typeof transcripts === 'function' ? transcripts : (_req, i) => transcripts[Math.min(i, transcripts.length - 1)];
   let sttCount = 0;
   const server = http.createServer((req, res) => {
@@ -26,6 +26,12 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       const auth = req.headers.authorization ?? '';
       let body = null;
       try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null; } catch { /* 空 */ }
+      if (url.pathname === '/v1/chat/completions' && !body.stream) {
+        // まとめて受け取る呼び出し（音声入力の文字を整える）。chat(body) が返す文を返し、受けた本文を records.chat に残す
+        records.chat.push({ auth, body });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ choices: [{ message: { content: await chat(body) }, finish_reason: 'stop' }] }));
+      }
       if (url.pathname === '/v1/chat/completions') {
         const content = body.messages[0].content.startsWith('Write a brief call recap') ? '通話のまとめです。' : '了解です。';
         res.writeHead(200, { 'content-type': 'text/event-stream' });
