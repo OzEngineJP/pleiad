@@ -1,4 +1,5 @@
 // ターンと pleiad_shell のコマンドが、会話のシェルへ渡す秘密情報と変数を読む口。読み切れないときの扱いをここにまとめる。
+//   - 同じ条件の読みは共有し、前回分がそろっていれば裏で更新して待たずに返す
 //   - 時間切れ・失敗のときは、前に読めた値を使う。使うのは、設定の世代（generation）・cwd・only の中身が同じものだけ
 //     （取り消した・変えた・絞り込みで外れた値は使い続けない）
 //   - 一部の名前だけ読めない・決められないとき（envFor の errored・unplaced）は、同じ条件の前の値でその名前を埋める
@@ -55,6 +56,7 @@ export async function readIfChanged(turn, generation, load) {
  */
 export function createSecretsReader({ secrets, generation, waitMs, log = () => {} }) {
   const cache = new Map();   // [cwd, only] -> { gen, vars, entries, unreadable, missed }
+  const inflight = new Map();   // [cwd, only] -> { gen, promise }
   let sequence = 0;   // 完了順が逆でも、同じキーの新しい成功を古い読みで上書きしない
   let logins = null;
   const current = (key) => {
@@ -73,6 +75,15 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
     }
     return result;
   }
+  function share(key, gen, load) {
+    const running = inflight.get(key);
+    if (running?.gen === gen) return running.promise;
+    const promise = Promise.resolve().then(load);
+    inflight.set(key, { gen, promise });
+    const done = () => { if (inflight.get(key)?.promise === promise) inflight.delete(key); };
+    promise.then(done, done);
+    return promise;
+  }
 
   /**
    * cwd の会話に渡すもの。{ vars, entries, unreadable（値なし・復号不可）, transient（一時的な失敗）,
@@ -80,19 +91,29 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
    */
   async function read(cwd, { only = null, withLogins = false } = {}) {
     const gen = generation(), order = ++sequence;
+    if (only) only = new Set(only);
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: coded('SECRETS_TIMEOUT') }), waitMs); });
     const within = (promise) => Promise.race([promise.then(value => ({ value }), error => ({ error })), late]);
     try {
-      const env = Promise.resolve().then(() => secrets.envFor(cwd, { only })).then(fresh => remember(key, gen, order, fresh));
+      const cached = current(key);
+      const complete = cached?.missed.size === 0;
+      const env = share(key, gen, async () => {
+        // 前回分を返す呼び出しではファイル操作の開始も次の周に回す。
+        if (complete) await new Promise(resolve => setImmediate(resolve));
+        if (generation() !== gen) throw coded('SECRETS_CHANGED');
+        return remember(key, gen, order, await secrets.envFor(cwd, { only }));
+      });
       // ログイン情報の一覧は別に読む（こちらの失敗で環境変数を落とさない）
-      const list = withLogins ? Promise.resolve().then(() => secrets.agentList({ only })).then(({ items }) => {
+      const list = withLogins ? share('logins:' + key, gen, async () => {
+        const { items } = await secrets.agentList({ only, loginsOnly: true });
         const found = items.filter(i => i.kind === 'login');
         if (gen === generation() && order > (logins?.order ?? 0)) logins = { key, gen, order, items: found };
         return found;
       }) : null;
-      const [got, listed] = await Promise.all([within(env), list ? within(list) : { value: [] }]);
+      const envNow = complete ? Promise.resolve({ value: cached, cached: true }) : within(env);
+      const [got, listed] = await Promise.all([envNow, list ? within(list) : { value: [] }]);
       if (gen !== generation()) {
         log('NOT_PASSED SECRETS_CHANGED');
         return { vars: {}, entries: [], unreadable: [], transient: [], failed: 'SECRETS_CHANGED', logins: [] };
@@ -110,7 +131,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
         }
         log('REUSED ' + reason);
       }
-      if (!('error' in got) && result.reused) log(`REUSED ${result.reused}`);
+      if (!('error' in got) && !got.cached && result.reused) log(`REUSED ${result.reused}`);
       if (result.unreadable.length) log(`NOT_PASSED ${result.unreadable.map(name => name + '(' + (result.missed.get(name) ?? 'value') + ')').join(', ')}`);
       return { vars: result.vars, entries: result.entries, unreadable: result.unreadable.filter(name => !result.missed.has(name)),
         transient: [...result.missed.keys()], failed: null, listFailed, logins: shownLogins };
