@@ -546,6 +546,9 @@ jobs:
       # NSIS の道具は、リリースと同じ固定したチェックサムの取得（GitHub の 504 に強い）で用意する
       - name: Prepare verified installer tools
         run: node scripts/prepare-electron.mjs --release
+      # 更新の後に起動し直す段（build/installer.nsh の StartApp）を試験用の exe に取り込んで動かす。CI では makensis があるこの実行だけで走る
+      - name: Installer restart step (StartApp)
+        run: node tests/run.mjs windows-update-relaunch
       - name: Revert cleanup (new GUID installed, then older installer)
         run: node scripts/zero-downtime/revert/run.mjs --work temporary/revert
       - name: Upload revert results

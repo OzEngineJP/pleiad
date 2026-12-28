@@ -69,6 +69,7 @@ function probe(pipe) {
  * @param range      話せる規約の版 [min, max]（max が世代）
  * @param spoolDir   記録を逃がすフォルダー（protocol.mjs の holderSpoolDir。null ならメモリだけで、記録の上限は maxRecordBytes。listen が済んだら前の残りを消す）
  * @param onIdle     子が 1 つも生きておらず親が idleMs つながっていないとき
+ * @param keepAlive  true の間は、idle でも終わらない（更新の後の起こし直しを見張っている間。relaunch.mjs）
  * @param onShutdown 親が shutdown を送ってきたとき（子を止めて終わるのは呼び出し側。close() を呼ぶ）
  * @returns { listen, close, dispose, snapshot, pipe, secret, info }
  */
@@ -76,7 +77,7 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
   maxLineBytes = DEFAULT_MAX_LINE_BYTES, maxFrameBytes = DEFAULT_MAX_FRAME_BYTES, maxRecordBytes = DEFAULT_MAX_RECORD_BYTES,
   spoolDir = null, maxSpoolBytes = DEFAULT_MAX_SPOOL_BYTES, spoolSegmentBytes = DEFAULT_SPOOL_SEGMENT_BYTES,
   highWaterBytes = DEFAULT_HIGH_WATER_BYTES, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, idleMs = DEFAULT_IDLE_MS, exitGraceMs = 2000,
-  platform = process.platform, spawnChildImpl = spawnChild, onIdle = () => {}, onShutdown = () => {}, log = () => {} } = {}) {
+  platform = process.platform, spawnChildImpl = spawnChild, onIdle = () => {}, keepAlive = () => false, onShutdown = () => {}, log = () => {} } = {}) {
   const generation = range[1];
   const children = new Map();   // id -> 子の状態
   const conns = new Set();      // 握手の前も含む全部の接続
@@ -431,7 +432,10 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     clearTimeout(idleTimer);
     idleTimer = null;
     if (!server || !(idleMs > 0) || current || [...children.values()].some(c => !c.exit)) return;
-    idleTimer = setTimeout(() => { log('idle: no running child and no parent'); onIdle(); }, idleMs);
+    idleTimer = setTimeout(() => {
+      if (keepAlive()) return checkIdle();
+      log('idle: no running child and no parent'); onIdle();
+    }, idleMs);
     idleTimer.unref?.();
   }
 

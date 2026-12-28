@@ -2,12 +2,14 @@
 // 環境変数（core/holder/protocol.mjs の ENV）: PLEIAD_HOLDER_DATA（データ置き場。パイプの名前のキー）・PLEIAD_HOLDER_ROOT（版ごとの実行場所の置き場。
 // 秘密のファイル run\holder-….json・記録を逃がすフォルダー run\holder-….spool\ と logs\holder.log の置き場）・PLEIAD_HOLDER_KEY（実行場所の版の名前。あれば使用中の印を付ける）・PLEIAD_HOLDER_APP_VERSION・PLEIAD_HOLDER_IDLE_MS。
 // stdio は無いので、標準出力・標準エラー・捕まらなかった例外は logs\holder.log へ書く（core/server-log.mjs。1 MB で .old へ回す）。**子の env・秘密はログに書かない**。
+// Windows では、更新の後に本体が起動し直らないときの起こし直しも見張る（relaunch.mjs）。
 // 同じデータ置き場の保持役が既に居れば（パイプを作れない）、何も書かずに終わる。子が 1 つも生きておらず親が 10 分つながっていなければ終わる。
 import path from 'node:path';
 import { redirectOutput } from '../server-log.mjs';
 import { markRuntimeInUse } from '../runtime-use.mjs';
 import { createHolder } from './holder.mjs';
 import { ENV, DEFAULT_IDLE_MS, holderPipeName, holderFilePath, holderSpoolDir } from './protocol.mjs';
+import { relaunchPending, watchRelaunch } from './relaunch.mjs';
 import { adoptLegacyEnv } from '../legacy-names.mjs';
 
 adoptLegacyEnv(process.env);
@@ -34,6 +36,7 @@ const holder = createHolder({
   spoolDir: holderSpoolDir(root, dataDir),
   idleMs: idleMs > 0 ? idleMs : DEFAULT_IDLE_MS,
   onIdle: () => stop('idle'),
+  keepAlive: () => process.platform === 'win32' && relaunchPending(dataDir),
   onShutdown: () => stop('shutdown'),
 });
 
@@ -56,3 +59,5 @@ try {
   releaseUse?.();
   process.exit(error.code === 'HOLDER_RUNNING' ? 0 : 1);
 }
+// 待ち受けられた（このデータ置き場の保持役は自分だけ）ので、見張る
+if (process.platform === 'win32') watchRelaunch({ dataDir, log });
