@@ -89,11 +89,11 @@ export async function openVerified(real) {
   } catch (error) { await handle.close().catch(() => {}); throw error; }
 }
 
-/** createReadStream の fs に渡すと、openVerified と同じ確かめをしてから流す */
+/** createReadStream の fs に渡すと、openVerified と同じ開き方と確かめをしてから流す */
 export const verifiedFs = {
   read, close,
   open(real, flags, mode, done) {
-    open(real, flags, mode, (error, fd) => {
+    open(real, READ, mode, (error, fd) => {
       if (error || process.platform !== 'linux') return done(error, fd);
       readlink(`/proc/self/fd/${fd}`, (failure, opened) => {
         if (!failure && sameOpened(opened, real)) done(null, fd);

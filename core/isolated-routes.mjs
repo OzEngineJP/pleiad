@@ -11,6 +11,7 @@ import path from 'node:path';
 import { sendStatus } from './page-listener.mjs';
 import { inspectFile, readBounded, TEXT_LIMIT, FILE_LIMIT } from './file-preview.mjs';
 import { serveRanged } from './ranged-file.mjs';
+import { openVerified, verifiedFs } from './protected-path.mjs';
 import { PRESENT_MAX_BYTES } from './present-file.mjs';
 import { t } from './i18n.mjs';
 import { blobPath, readManifest, sweepVizBlobs, isHash, SWEEP_INTERVAL_MS } from './viz-bundle.mjs';
@@ -59,9 +60,9 @@ function htmlCharset(body) {
   return charsetInHead(body);
 }
 
-/** 大きい HTML の先頭だけを読む。読めなければ null */
-async function readHead(file, size) {
-  const handle = await fs.open(file, 'r').catch(() => null);
+/** 大きい HTML の先頭だけを読む。読めなければ null。verified は core/ranged-file.mjs の pipeFile と同じ */
+async function readHead(file, size, { verified = false } = {}) {
+  const handle = await (verified ? openVerified(file) : fs.open(file, 'r')).catch(() => null);
   if (!handle) return null;
   const head = Buffer.alloc(Math.min(4096, size));
   try {
@@ -92,13 +93,13 @@ function headSplit(head, preview = false) {
   return { before: Buffer.concat([head.subarray(0, at), Buffer.from(bridges, 'utf8')]), from: at };
 }
 
-/** 文字の前半（before）・ファイルの from から後ろ・後半（after）の順に流す。大きい入口の HTML を全体を読まずに返す */
-function streamBetween(req, res, { file, size, from = 0, before, after, headers }) {
+/** 文字の前半（before）・ファイルの from から後ろ・後半（after）の順に流す。大きい入口の HTML を全体を読まずに返す。verified は readHead と同じ */
+function streamBetween(req, res, { file, size, from = 0, before, after, headers, verified = false }) {
   res.writeHead(200, { ...headers, 'content-length': before.length + (size - from) + after.length });
   if (req.method === 'HEAD') return res.end();
   res.write(before);
   if (from >= size) return res.end(after);
-  const stream = createReadStream(file, { start: from, end: size - 1 });
+  const stream = createReadStream(file, { start: from, end: size - 1, ...(verified ? { fs: verifiedFs } : {}) });
   stream.on('error', () => res.destroy());
   res.on('close', () => stream.destroy());
   stream.on('end', () => res.end(after));
@@ -258,11 +259,11 @@ export function createIsolatedRoutes(deps = {}) {
         // 原文は全文を返すと画面へ大きい文字列を載せるので、既存の案内だけを返す。表示は原本を流す
         if (url.searchParams.get('view') === 'source')
           return send(req, res, { headers: { ...security, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(t('filePreview.tooLarge'), 'utf8') });
-        const head = await readHead(checked.file, checked.stat.size);
+        const head = await readHead(checked.file, checked.stat.size, { verified: true });
         if (!head) return sendStatus(req, res, 404, 'not found');
         const split = frame ? headSplit(head, preview) : { before: Buffer.alloc(0), from: 0 };
         const charset = charsetInHead(head) ?? 'utf-8';
-        return streamBetween(req, res, { file: checked.file, size: checked.stat.size, ...split, after: Buffer.alloc(0),
+        return streamBetween(req, res, { file: checked.file, size: checked.stat.size, verified: true, ...split, after: Buffer.alloc(0),
           headers: { ...security, 'content-type': `text/html; charset=${charset}`, 'cache-control': 'no-store' } });
       }
       const charset = htmlCharset(raw);

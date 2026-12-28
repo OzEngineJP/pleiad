@@ -215,14 +215,15 @@ export const contextPin = entries => hash(pinnable(entries).map(i => i.kind === 
 
 /**
  * 固定した指示・Skills の行を id で突き合わせ、変わったものを返す（消えたものは after が null）。
- * before / after はどちらも探索結果か記録の行。pin が動いた理由を名指しするのに使う
+ * before / after はどちらも探索結果か記録の行。pin が動いた理由を名指しするのに使う。
+ * own: 利用者自身の設定の決まった置き場のもの（core/protected-path.mjs の ownPlace）。今の本文を読む側（core/context-session.mjs の diff）が使う
  */
 export function pinnedChanges(before, after) {
   const was = new Map(pinnable(before ?? []).map(e => [e.id, e]));
   const changed = [];
   for (const item of pinnable(after ?? [])) {
     const prev = was.get(item.id);
-    if (!prev || prev.hash !== item.hash) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: prev?.hash ?? null, after: item.hash });
+    if (!prev || prev.hash !== item.hash) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: prev?.hash ?? null, after: item.hash, ...(ownPlace(item) ? { own: true } : {}) });
     was.delete(item.id);
   }
   for (const item of was.values()) changed.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, before: item.hash ?? null, after: null });
@@ -484,7 +485,6 @@ export async function pinChanges(record, options = {}) {
   const files = pinnedChanges(record.report?.entries ?? [], scan.entries);
   await Promise.all(files.map(async f => {
     f.modifiedAt = f.after ? (await fs.stat(f.path).catch(() => null))?.mtime?.toISOString() ?? null : null;
-    if (f.after && ownPlace(scan.entries.find(e => e.id === f.id) ?? {})) f.own = true;   // 今の本文を読む側（core/context-session.mjs の diff）が使う
   }));
   return { differs: true, paths: files.map(f => f.path).slice(0, 20), files: files.slice(0, 20) };
 }

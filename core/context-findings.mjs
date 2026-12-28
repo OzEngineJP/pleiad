@@ -251,8 +251,8 @@ export async function contextFindings(rows, { cwd } = {}) {
     let real = row.realPath ?? null;
     if (content === null) {
       try {
-        const read = await readUnprotected(row.path, { maxBytes: MAX_FILE, own: ownPlace(row) });
-        if (!read || bytes + read.body.length > MAX_TOTAL) continue;
+        const read = await readUnprotected(row.path, { maxBytes: Math.min(MAX_FILE, MAX_TOTAL - bytes), own: ownPlace(row) });
+        if (!read) continue;
         content = read.body.toString('utf8');
         real = read.real;
       } catch { continue; }

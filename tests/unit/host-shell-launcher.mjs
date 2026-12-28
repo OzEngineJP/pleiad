@@ -92,6 +92,19 @@ process.exitCode = 9;
   t.ok('起動役を使わないホストでは直に起こし、環境も今までどおり継ぐ', true);
 }
 
+/** 試験の起動役（Linux・mac）: 接頭辞を外した変数だけで、渡された作業フォルダーへ移ってコマンドを起こす。Windows は .mjs を実行ファイルとして起こせない */
+async function movingLauncher(dir) {
+  const launcher = path.join(dir, 'launcher.mjs');
+  await fs.writeFile(launcher, `#!${process.execPath}
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('${SHELL_VAR_PREFIX}')).map(([name, value]) => [name.slice(${SHELL_VAR_PREFIX.length}), value]));
+const child = spawn(process.argv[2], process.argv.slice(3), { cwd: process.env.PLEIAD_SHELL_CWD, env: { PATH: '/usr/bin:/bin', ...env }, stdio: [process.env.PLEIAD_SHELL_STDIN ? 'inherit' : 'ignore', 'inherit', 'inherit'] });
+child.on('exit', (code, signal) => { try { fs.writeSync(3, JSON.stringify({ code, signal })); } catch {} process.exit(code ?? 1); });
+`, { mode: 0o755 });
+  return launcher;
+}
+
 /** Hooks のコマンド */
 async function hooks(t, dir) {
   assert.equal(hookCommandRunner(DIRECT), runCommand);
@@ -101,15 +114,7 @@ async function hooks(t, dir) {
   t.ok('Hooks: 起動役を使わないホストは今までの起こし方のまま。クラウドで起動役が無ければ走らせない', true);
   if (process.platform === 'win32') return;   // 起動役の先は /bin/sh（クラウドのホストは Linux）
 
-  // 試験の起動役: 接頭辞を外した変数だけで、渡された作業フォルダーでコマンドを起こす
-  const launcher = path.join(dir, 'launcher.mjs');
-  await fs.writeFile(launcher, `#!${process.execPath}
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('${SHELL_VAR_PREFIX}')).map(([name, value]) => [name.slice(${SHELL_VAR_PREFIX.length}), value]));
-const child = spawn(process.argv[2], process.argv.slice(3), { cwd: process.env.PLEIAD_SHELL_CWD, env: { PATH: '/usr/bin:/bin', ...env }, stdio: [process.env.PLEIAD_SHELL_STDIN ? 'inherit' : 'ignore', 'inherit', 'inherit'] });
-child.on('exit', (code, signal) => { fs.writeSync(3, JSON.stringify({ code, signal })); process.exit(code ?? 1); });
-`, { mode: 0o755 });
+  const launcher = await movingLauncher(dir);
   const run = hookCommandRunner({ launcher, required: true });
   const options = { input: { tool_name: '日本語' }, cwd: dir, env: { __pleiadFrom: 'claude', CLAUDE_PROJECT_DIR: '/project' }, timeoutMs: 20_000 };
   process.env.CONTROL_ONLY = 'control-secret';
@@ -146,10 +151,20 @@ async function mcp(t, dir, inherited) {
   }
   t.ok('MCP: 起動役を通すホストでは、設定に書かれた変数だけを渡す（PC は今までどおり継ぐ）', true);
 
-  // 本物の保持役で、サーバーと同じ順（起動用の変数を外してから）に起こす。試験の起動役は node で、コマンドの位置に置いた .mjs が走る
-  const server = path.join(dir, 'mcp-server.mjs');
-  await fs.writeFile(server, `const lines = (await import('node:readline')).createInterface({ input: process.stdin });
-const seen = { carried: Object.keys(process.env).filter(name => name.startsWith('${SHELL_VAR_PREFIX}')), control: process.env.CONTROL_ONLY ?? null, cwd: process.cwd(), target: process.env.PLEIAD_SHELL_CWD, stdin: process.env.PLEIAD_SHELL_STDIN, args: process.argv.slice(2), pid: process.pid };
+  // 本物の保持役で、サーバーと同じ順（起動用の変数を外してから）に起こす。Linux・mac は作業フォルダーへ移る起動役を通す。
+  // Windows の起動役は node で、コマンドの位置に置いた .mjs がそのまま走る（作業フォルダーは値で届くだけ）
+  const moving = process.platform !== 'win32';
+  const server = path.join(dir, 'mcp-server.mjs'), work = path.join(dir, 'mcp-work');
+  const launcher = moving ? await movingLauncher(dir) : process.execPath;
+  const command = JSON.stringify(moving ? [process.execPath, server, 'a b'] : [server, 'a b']);
+  await fs.mkdir(work);
+  await fs.writeFile(path.join(work, 'relative.txt'), 'from the working folder');
+  await fs.writeFile(server, `import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const lines = createInterface({ input: process.stdin });
+let relative = null;
+try { relative = readFileSync('relative.txt', 'utf8'); } catch {}
+const seen = { relative, own: process.env.OWN ?? null, carried: Object.keys(process.env).filter(name => name.startsWith('${SHELL_VAR_PREFIX}')), control: process.env.CONTROL_ONLY ?? null, cwd: process.cwd(), target: process.env.PLEIAD_SHELL_CWD ?? null, stdin: process.env.PLEIAD_SHELL_STDIN ?? null, args: process.argv.slice(2), pid: process.pid };
 for await (const line of lines) {
   const message = JSON.parse(line);
   const result = message.method === 'initialize' ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '1.0.0' } }
@@ -168,10 +183,10 @@ import { connectHolder } from ${JSON.stringify(core('holder/client.mjs'))};
 import { holderRootFor } from ${JSON.stringify(core('process.mjs'))};
 takeBootEnv();
 setInterval(() => {}, 1000);   // 保持役の口は event loop を引き止めない
-const [mode, dir, server, pid] = process.argv.slice(2), dataDir = dir + '/mcp-data', root = holderRootFor({ dataDir });
+const [mode, dir, cwd, run, pid] = process.argv.slice(2), [command, ...args] = JSON.parse(run), dataDir = dir + '/mcp-data', root = holderRootFor({ dataDir });
 const alive = () => { try { process.kill(Number(pid), 0); return true; } catch { return false; } };
 const connect = held => connectServer({ id: 'probe', name: 'probe', origins: [{ source: 'claude' }], definition: {} }, { dataDir, held, resolved: { tracker: {},
-  config: { type: 'stdio', command: server, args: ['a b'], cwd: dir, env: { OWN: 'own' }, timeout: 20000 } } });
+  config: { type: 'stdio', command, args, cwd, env: { OWN: 'own' }, timeout: 20000 } } });
 if (mode === 'connect') {
   const link = await connect(null);
   console.log(JSON.stringify(link.status === 'connected' ? { status: link.status, seen: JSON.parse(link.tools[0].description) } : { status: link.status, code: link.error?.code ?? null }));
@@ -190,13 +205,16 @@ if (mode === 'connect') {
 process.exit(0);
 `);
   await fs.mkdir(path.join(dir, 'mcp-data'), { recursive: true });
-  const boot = (extra, ...args) => runNode(script, { args: args.length ? args : ['connect', dir, server], cwd: dir, env: { ...inherited, ...pick('TEMP', 'TMP', 'TMPDIR', 'USERNAME', 'USER', 'PATH'), PLEIAD_KIND: 'cloud', CONTROL_ONLY: 'control-secret', ...extra } });
-  const connected = (await boot({ PLEIAD_SHELL_LAUNCHER: process.execPath })).rows.at(-1);
+  const boot = (extra, ...args) => runNode(script, { args: [args[0] ?? 'connect', dir, work, command, ...args.slice(1)], cwd: dir, env: { ...inherited, ...pick('TEMP', 'TMP', 'TMPDIR', 'USERNAME', 'USER', 'PATH'), PLEIAD_KIND: 'cloud', CONTROL_ONLY: 'control-secret', ...extra } });
+  const connected = (await boot({ PLEIAD_SHELL_LAUNCHER: launcher })).rows.at(-1);
   assert.equal(connected.status, 'connected', JSON.stringify(connected));
-  assert.deepEqual({ ...connected.seen, pid: 0 }, { carried: [`${SHELL_VAR_PREFIX}OWN`], control: null, cwd: path.parse(dir).root, target: dir, stdin: '1', args: ['a b'], pid: 0 });
-  const adopted = (await boot({ PLEIAD_SHELL_LAUNCHER: process.execPath }, 'adopt', dir, server, String(connected.seen.pid))).rows.at(-1);
+  assert.deepEqual({ ...connected.seen, pid: 0 }, { control: null, args: ['a b'], pid: 0,
+    ...(moving ? { relative: 'from the working folder', own: 'own', carried: [], cwd: await fs.realpath(work), target: null, stdin: null }
+      : { relative: null, own: null, carried: [`${SHELL_VAR_PREFIX}OWN`], cwd: path.parse(dir).root, target: work, stdin: '1' }) });
+  const adopted = (await boot({ PLEIAD_SHELL_LAUNCHER: launcher }, 'adopt', String(connected.seen.pid))).rows.at(-1);
   assert.deepEqual(adopted, { status: 'connected', kept: true, same: true, gone: true });
   t.ok('MCP: 保持役の子として起動役を通り、設定の変数だけが届き、つながる。起こした側が終わっても残り、次のプロセスが付け直せて、閉じるとプロセスが残らない', true);
+  if (moving) t.ok('MCP: 設定の作業フォルダーで動き、相対パスのファイルを読める', true);
   const none = (await boot({})).rows.at(-1);
   assert.deepEqual(none, { status: 'failed', code: 'SHELL_LAUNCHER_MISSING' });
   t.ok('MCP: クラウドで起動役が無ければ走らせず、接続の失敗を返す', true);
