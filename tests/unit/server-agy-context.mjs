@@ -163,6 +163,17 @@ export default async function (t) {
       taskIds.length === 2 && taskIds.every(id => JSON.stringify(history.messages).includes(id))
       && parent.events.some(e => e.type === 'tool.start' && e.name === 'invoke_subagent' && e.input.Role === 'explorer'));
 
+    // 2 件の完了通知は、この会話のターンとして後から届く。届き終えてそのターンが終わるまで待ってから次へ進む
+    // （待たないと、この後の手順の本文に通知の返事が混ざる・runTurn が切り替え中で断られる・起こし直しをまたいで重なる）
+    let unsent = taskIds, busy = true;
+    for (let i = 0; i < 600 && (unsent.length || busy); i++) {
+      if (i) await new Promise(r => setTimeout(r, 50));
+      const rows = await client.cmd('agentTasks', { sessionId });
+      unsent = taskIds.filter(id => rows.find(row => row.taskId === id)?.notification !== 'sent');
+      busy = (await client.cmd('running')).turns.some(turn => turn.sessionId === sessionId);
+    }
+    t.ok('委譲の完了通知が 2 件とも届き終えて、会話が空いている', !unsent.length && !busy, JSON.stringify({ unsent, busy }));
+
     // ---- 指示がエージェント任せの会話: カスタムエージェントが読めない AGENTS.md・GEMINI.md を Pleiad が発言の前に足す（issue #107）
     // 探索は scan-home（PLEIAD_SCAN_HOME。利用者の home ではない）と作業場所。`@import` の行は agy 側で解決されないため生のまま渡す
     const scanHome = path.join(dataDir, 'scan-home');
@@ -189,6 +200,10 @@ export default async function (t) {
     const natFail = await client.runTurn({ prompt: 'fail-inject', sessionId: nat.sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 }).catch(() => null);
     const natRecAfterFail = await client.cmd('sessionContext', { sessionId: nat.sessionId });
     t.ok('注入の後に失敗したターンでも記録に残る', Boolean(natRecAfterFail?.nativeInjected?.entries?.length), JSON.stringify(natRecAfterFail?.nativeInjected).slice(0, 200));
+
+    // 起こし直す前に Skills の一覧を変える: 起こし直した後の最初の発言の前に、Pleiad の添え書きが必ず付く。
+    // 以前は、完了通知のターンが先に添え書きを受け取ったかどうかで、付いたり付かなかったりしていた
+    await write(path.join(cwd, '.claude', 'skills', 'late', 'SKILL.md'), '---\nname: late\ndescription: Added before the restart\n---\n\nLATE-SKILL-BODY\n');
 
     // ---- 前の起動が残した置き場は、次の起動で消す（強制終了では agy の終了を待てないため）
     client.close(); client = null;
