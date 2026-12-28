@@ -79,10 +79,12 @@ export default async function (t) {
   const completions = installFakePlusModels(plus, { upstream: fixture.model.baseUrl + '/chat/completions',
     upstreamKey: 'fixture-key-only', runtime, desktopToken, v2: {} });
   const byok = await startFakeCompatApi({ keys: ['desktop-fixture-key'], models: [{ id: 'desktop-fixture', vision: true }] });
-  // クラウドのホストは起動役が無いとシェルを走らせない。試験の起動役は node で、シェルの位置に置いた .mjs が引数を本物のシェルへ渡す
+  // クラウドのホストは起動役が無いとシェル・Hooks・stdio の MCP を走らせない。試験の起動役は node で、シェルの位置に置いた .mjs が引数を本物のシェルへ渡す
   const forwardShell = path.join(scratch, 'forward-shell.mjs');
   await fs.writeFile(forwardShell, `import { spawnSync } from 'node:child_process';
-process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2), { stdio: 'inherit' }).status ?? 1);
+// PATH は起動役の先の側のものを使う（サーバーの環境は渡らない）
+const env = { ...process.env, PATH: ${JSON.stringify([path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter))} };
+process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2), { stdio: 'inherit', cwd: process.env.PLEIAD_SHELL_CWD, env }).status ?? 1);
 `);
   const options = { ...serverEntry, dataDir: path.join(scratch, 'data'), env: {
     ...fixture.env, PLEIAD_KIND: 'cloud', PLEIAD_BACKENDS: 'fake,claude',
@@ -570,7 +572,7 @@ process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2
 
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await fs.writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { counter: {
-      command: process.execPath, args: [path.join(ROOT, 'tests', 'lib', 'stateful-mcp.mjs')],
+      command: path.join(ROOT, 'tests', 'lib', 'stateful-mcp.mjs'),   // 起動役（node）が走らせる
     } } }));
     await client.cmd('setContextSettings', { cwd, place: cwd, kind: 'mcp',
       value: { owner: 'ply', user: none, directory: { ...none, sources: ['claude'] } } });

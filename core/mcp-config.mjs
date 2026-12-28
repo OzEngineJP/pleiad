@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { stringify } from 'smol-toml';
 import { parseToml as parse } from './toml.mjs';
 import { scanDirectory } from './context-settings.mjs';
+import { openUnprotected } from './protected-path.mjs';
 import { t } from './i18n.mjs';
 import { RESERVED_MCP_NAMES } from './legacy-names.mjs';
 
@@ -89,10 +90,10 @@ export function createMcpConfig({ home = os.homedir(), codexHome = process.env.C
     const info = await target(args);
     let text = '', real = info.path, mode = 0o600, exists = false;
     try {
-      real = await fs.realpath(info.path);
-      const handle = await fs.open(real, 'r');
+      const opened = await openUnprotected(info.path, { own: info.scope === 'user' });
+      const { handle, stat } = opened;
+      real = opened.real;
       try {
-        const stat = await handle.stat();
         if (!stat.isFile() || stat.size > LIMIT) throw new Error();
         const buffer = Buffer.alloc(LIMIT + 1);
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);

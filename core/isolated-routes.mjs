@@ -280,7 +280,7 @@ export function createIsolatedRoutes(deps = {}) {
       return send(req, res, { headers: { ...security, 'content-type': charset ? `text/html; charset=${charset}` : 'text/html', 'cache-control': 'no-store' },
         body });
     }
-    return serveRanged(req, res, { file: checked.file, size: checked.stat.size,
+    return serveRanged(req, res, { file: checked.file, size: checked.stat.size, verified: true,
       headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, 'cache-control': 'no-store' } });
   }
 

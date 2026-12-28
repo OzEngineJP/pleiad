@@ -13,6 +13,7 @@ import { maskText, HOOK_EMULATED, HOOK_VIA, UNIFY_TARGETS } from './hooks-config
 import { parseToml } from './toml.mjs';
 import { t } from './i18n.mjs';
 import { adapt, runCommand } from './hook-adapter.mjs';
+import { runThroughLauncher, shellCommand, shellLaunchPlan } from './host-shell.mjs';
 import { CLAUDE_CALLBACK_UNSUPPORTED, planHooks, deliverable, codexHooksTable, agyHooksFile, grokHooksFile, suppliedSummary, unsupportedSummary, claudeIdentityOutput, nativeFate, HOOK_AGENTS } from './hooks-plan.mjs';
 import { safeAdapterPath } from './hooks-copy.mjs';
 
@@ -230,13 +231,39 @@ export async function prepareHooksTurn({ agent, cwd, ctx }) {
   return { record, runtime: { agent, cwd, supplied, file, adapter, names, shape: digest(JSON.stringify(file)).slice(0, 16), record } };
 }
 
+/** コマンドの出力の上限（core/hook-adapter.mjs の runCommand と同じ 1 MiB） */
+const HOOK_OUTPUT_LIMIT = 1024 * 1024;
+
+/**
+ * 登録したコマンドの走らせ方。起動役を通すホストでは会話のシェルと同じ起動役へ渡し、ほかは runCommand でこのプロセスから起こす。結果の形はどちらも runCommand と同じ
+ */
+export function hookCommandRunner(launch = shellLaunchPlan()) {
+  if (!launch.launcher && !launch.required) return runCommand;
+  return async (command, { input, cwd, env, timeoutMs, signal }) => {
+    if (signal?.aborted) return { aborted: true };
+    const { __pleiadFrom: _, ...given } = env ?? {};
+    const tooMuch = new AbortController();
+    let size = 0;
+    const result = await runThroughLauncher({ ...shellCommand(command), cwd, env: given, input: JSON.stringify(input) }, {
+      timeoutMs, signal: signal ? AbortSignal.any([signal, tooMuch.signal]) : tooMuch.signal, killTree: true, maxOutputChars: HOOK_OUTPUT_LIMIT + 1,
+      onOutput: (_stream, piece) => { size += Buffer.byteLength(piece); if (size > HOOK_OUTPUT_LIMIT) tooMuch.abort(); },
+    }, launch);
+    const { stdout, stderr } = result;
+    if (signal?.aborted) return { aborted: true, stdout, stderr };
+    if (tooMuch.signal.aborted) return { overflow: true, stdout, stderr };
+    if (result.timedOut) return { timedOut: true, stdout, stderr };
+    if (result.startError) return { startError: result.startError, stdout, stderr };
+    return { code: result.exitCode ?? 1, stdout, stderr, overflow: false };
+  };
+}
+
 /**
  * Claude Code の query() の hooks（コールバック）。同じ形のコマンドは子プロセスで動かしてコマンドの hook の約束どおりに答え、
  * 別のエージェントの形のコマンドは第 2 段のアダプターの処理（adapt）を同じプロセスで通す（コマンドは子プロセス）。
  * onRun は発火の記録（{ phase, hookId, name, event, outcome?, exitCode?, pleiad: true, id }）。コールバックは Pleiad の中で走るので、自分で記録する。
  * SDK の signal（会話の中断）は子プロセスへ伝え、中断済みなら起動しない（記録は cancelled で閉じる）。async の登録は答えを待たず、中断では止めない
  */
-export function claudeHookCallbacks(runtime, { onRun = () => {}, run = runCommand } = {}) {
+export function claudeHookCallbacks(runtime, { onRun = () => {}, run = hookCommandRunner() } = {}) {
   const out = {};
   for (const { hook, d } of runtime?.supplied ?? []) {
     const timeout = d.adapter ? d.timeout : (hook.timeout ?? 600);

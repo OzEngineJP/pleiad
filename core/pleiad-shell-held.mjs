@@ -13,7 +13,7 @@ import { bootEnv } from './boot-env.mjs';
 import { holderLink } from './holder/link.mjs';
 import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
-import { shellLaunchPlan } from './host-shell.mjs';
+import { shellLaunchPlan, wrapperCwd } from './host-shell.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
 export const PLEIAD_SHELL_MARK = 'pleiad_shell';
@@ -133,7 +133,7 @@ export function createPleiadShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIM
       try {
         started = await startProcess({
           dataDir, root, key, appVersion,
-          id, command: process.execPath, args: [CHILD], cwd: job.cwd || undefined,
+          id, command: process.execPath, args: [CHILD], cwd: wrapperCwd(job.cwd),
           // job.envForShell は秘密情報と変数（shell-bridge の prepare）。この包みを起こす環境変数には載せず、stdin の run 行で運ぶ。札（label）にも載せない
           policy: 'none', label: card, marks: { [PLEIAD_SHELL_MARK]: 1 }, log,
         });

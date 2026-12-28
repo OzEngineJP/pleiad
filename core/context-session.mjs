@@ -7,11 +7,11 @@
 // - agentMcp: エージェント任せの MCP。各エージェントの設定に登録されているもの（読むだけ。接続はしない）
 // - nativeInstructions: エージェント任せの指示。そのエージェントが読む規則で探し、量を見積もる（読むだけ）
 // - findings: 指示の量の面の「気になる所」（重複・無いパス。core/context-findings.mjs。読むだけ）
-import fs from 'node:fs/promises';
 import { scanContext, mcpImportFile } from './context-scan.mjs';
 import { KINDS, pathKey } from './context-settings.mjs';
 import { pinChanges, readSnapshot, resolveRuntime } from './context-runtime.mjs';
 import { contextFindings } from './context-findings.mjs';
+import { readUnprotected } from './protected-path.mjs';
 import { t } from './i18n.mjs';
 import { AGENTS, agentOf } from './backends/agents.mjs';
 
@@ -99,8 +99,8 @@ export function createContextSession({ store, snapshots, plyServers = async () =
       const before = f.before ? await readSnapshot(snapshots, f.before) : null;
       let after = null;
       if (f.after) {
-        const stat = await fs.stat(f.path).catch(() => null);
-        after = stat && stat.size <= MAX_TEXT ? (await fs.readFile(f.path, 'utf8').catch(() => null))?.replace(/^﻿/, '') ?? null : null;
+        const read = await readUnprotected(f.path, { maxBytes: MAX_TEXT, own: f.own === true, dataDir: scanOptions.dataDir }).catch(() => null);
+        after = read ? read.body.toString('utf8').replace(/^﻿/, '') : null;
       }
       return { path: f.path, name: f.name, kind: f.kind, modifiedAt: f.modifiedAt ?? null, before, after, beforeMissing: Boolean(f.before) && before === null, removed: !f.after };
     }));

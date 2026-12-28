@@ -52,7 +52,7 @@ export async function serveLocalFile(req, res, requested, access, { download = f
   const { file, stat } = await inspectFile(requested, access);
   if (!stat.isFile()) throw new Error("unsupported file");
   serveRanged(req, res, {
-    file, size: stat.size,
+    file, size: stat.size, verified: true,
     validator: `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`,
     headers: { ...localHeaders(file, download), "cache-control": "private, no-cache" },
   });

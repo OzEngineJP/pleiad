@@ -4,6 +4,7 @@ import { relocatedPath } from './paths.cjs';
 import { fileReference } from '../web/file-reference.mjs';
 import { t } from './i18n.mjs';
 import { PRESENT_MAX_BYTES, imagePixels } from './present-file.mjs';
+import { containsPath, openVerified, protectedPlace } from './protected-path.mjs';
 
 export const TEXT_LIMIT = 8 * 1024 * 1024;
 export const FILE_LIMIT = 32 * 1024 * 1024;
@@ -40,12 +41,6 @@ function rejectNetworkPath(file) {
   if (typeof file === 'string' && /^[\\/]{2}/.test(file)) throw new PreviewError('network-path', t('filePreview.networkPath'));
 }
 
-function containsPath(root, file) {
-  if (process.platform === 'win32') { root = root.toLowerCase(); file = file.toLowerCase(); }
-  const rel = path.relative(root, file);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
-
 /**
  * guard は、データ置き場の中の読んでよい場所（uploads）のうち、持ち主の会話にだけ見せるもの（閉じた Chrome の窓の静止画。core/chrome/window-shots.mjs）を断る。
  * ownFile は、データ置き場の直下で例外として読んでよい 1 ファイルの名前（開いている会話自身の引き継ぎの写し。core/server.mjs の /file-preview だけが渡す）
@@ -64,10 +59,12 @@ export async function inspectFile(requested, { dataDir, uploadDir, guard = null,
   rejectNetworkPath(dataDir);
   const protectedDir = await fs.realpath(dataDir);
   rejectNetworkPath(protectedDir);
+  const place = protectedPlace(file, protectedDir);
+  if (place === 'proc') throw new PreviewError('protected-data', t('filePreview.protectedSystem'));
   if (confine) {
     // 審査モード: 作業フォルダーの中だけ。データ置き場の保護はこの外側でかかる（作業フォルダーは置き場の中にある）
     if (!containsPath(await fs.realpath(confine), file)) throw new PreviewError('protected-data', t('filePreview.protectedData'));
-  } else if (containsPath(protectedDir, file) && !(ownFile && file === path.join(protectedDir, ownFile))) {
+  } else if (place === 'data' && !(ownFile && file === path.join(protectedDir, ownFile))) {
     rejectNetworkPath(uploadDir);
     const uploads = uploadDir ? await fs.realpath(uploadDir).catch(error => {
       if (error.code === 'ENOENT') return null;
@@ -84,8 +81,9 @@ export async function inspectFile(requested, { dataDir, uploadDir, guard = null,
   return { file, stat };
 }
 
+/** inspectFile を通した file（実体のパス）を読む。検査の後に差し替わっていれば断る */
 export async function readBounded(file, maxBytes) {
-  const handle = await fs.open(file, 'r');
+  const handle = await openVerified(file);
   try {
     const chunks = []; let total = 0;
     while (total <= maxBytes) {
@@ -112,7 +110,7 @@ async function readRange(handle, start, length) {
 
 // 先頭の末端で途切れた文字は stream で保留する。末尾は直前の改行を判定するため 1 バイト余分に読む。
 async function readPartialText(file, size, tail) {
-  const handle = await fs.open(file, 'r');
+  const handle = await openVerified(file);
   try {
     if (!tail) return { body:await readRange(handle, 0, PARTIAL_TEXT_LIMIT) };
     const length = PARTIAL_TEXT_LIMIT + 1;
