@@ -617,6 +617,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:chat.sys.pcReconnecting": {
+      "kind": "state",
+      "reason": "PC 間の接続を張り直している状態。相手が停止したと誤って伝えないよう、切断直後と原因が分からない間に表示する"
+    },
     "ui:chromeControl.banner": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

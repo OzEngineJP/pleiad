@@ -2,6 +2,7 @@
 // main（desktop/remote-windows.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
 // HTTP は GET/HEAD を端末内プロキシから直接の stream で読み、それ以外は main の橋（hostConnections.http）で取る。
 
+import { DISCONNECT_DELAY_MS } from './connection-status.mjs';
 import { createLink as createVoiceLink } from './voice/link.mjs';
 import { isHostMediaUrl } from './host-media.mjs';
 
@@ -60,11 +61,12 @@ function proxyVoiceUrl(pageUrl, mode) {
 }
 
 /** 端末の線（device.mjs / device-link.mjs）の状態を 8 分類（と ready / connecting）へ寄せる */
-function mapDeviceState(raw) {
+function mapDeviceState(raw, cloud = false) {
+  if (!cloud && (raw === 'blocked' || raw === 'limit')) return 'offline';
   if (!raw) return null;
   if (raw === 'revoked' || raw === 'reapprove' || raw === 'removed') return 'no-access';
   if (raw === 'update') return 'update-required';
-  if (raw === 'paused' || raw === 'offline') return 'offline';
+  if (raw === 'paused' || raw === 'offline' || raw === 'host-offline') return 'offline';
   if (raw === 'connecting' || raw === 'reconnecting') return 'connecting';
   return null;
 }
@@ -84,7 +86,7 @@ function mapDeviceState(raw) {
  */
 export function createDesktopHostConnection(hostId, {
   bridge, createTransport, message, onWakeFailure, canSend = () => true, protocolVersion,
-  WebSocketCtor = globalThis.WebSocket,
+  WebSocketCtor = globalThis.WebSocket, events = globalThis.window, isCloud = () => false,
 }) {
   const stateListeners = new Set();
   let state = 'connecting';
@@ -103,11 +105,40 @@ export function createDesktopHostConnection(hostId, {
   let wakeReason = null;
 
   const emit = () => { for (const listener of [...stateListeners]) listener({ state }); };
-  const setState = next => {
-    if (closed || state === next) return;
+  let disconnectTimer = null;
+  let deviceReason = null;
+  let offlineReason = null;
+  const setState = (next, detail = null) => {
+    if (closed || (state === next && offlineReason === detail)) return;
+    if (next !== 'offline') {
+      clearTimeout(disconnectTimer);
+      disconnectTimer = null;
+      deviceReason = null;
+    }
+    offlineReason = detail;
     state = next;
     emit();
   };
+
+  // /ws と端末の通知はどちらも先に届き得る。再試行のたびに猶予を延ばさない。
+  function disconnected(raw) {
+    if (terminal || closed) return;
+    if (isCloud()) return setState('offline');
+    if (raw) deviceReason = raw;
+    // アカウントで止まった時は一時的な切断の猶予を待たず、後から来る /ws の close でも案内を残す。
+    if (deviceReason === 'blocked' || deviceReason === 'limit') {
+      clearTimeout(disconnectTimer);
+      disconnectTimer = null;
+      return setState('offline', deviceReason);
+    }
+    if (state !== 'offline') {
+      disconnectTimer = setTimeout(() => {
+        disconnectTimer = null;
+        setState('offline', deviceReason ?? 'unknown');
+      }, DISCONNECT_DELAY_MS);
+    }
+    setState('offline', disconnectTimer ? 'reconnecting' : deviceReason ?? 'unknown');
+  }
 
   function scheduleRetry(mine) {
     if (closed || terminal || mine !== run) return;
@@ -172,13 +203,24 @@ export function createDesktopHostConnection(hostId, {
     setState('ready');
   });
 
+  // start は open より先にタイマーを外す。自分の open から届く connected は再入させない。
+  function resume() {
+    if (retryTimer && !closed && !terminal && !isCloud()) void start();
+  }
+  const unsubscribeResume = bridge.onResume?.(resume);
+  events?.addEventListener?.('online', resume);
   const unsubscribeStatus = bridge.onStatus?.(payload => {
     if (closed || payload?.hostId !== hostId) return;
     if (payload?.status?.migrated === true && terminal && reason === 'reapprove') {
       void start({ reset: true });
       return;
     }
-    const mapped = mapDeviceState(payload?.status?.state);
+    if (payload.status?.state === 'connected') {
+      deviceReason = null;
+      return resume();
+    }
+    if (isCloud() && payload.status?.state === 'host-offline') return;
+    const mapped = mapDeviceState(payload?.status?.state, isCloud());
     if (!mapped) return;
     if (mapped === 'no-access' || mapped === 'update-required') {
       reason = mapped === 'no-access' ? payload.status.state : null;
@@ -187,8 +229,13 @@ export function createDesktopHostConnection(hostId, {
       ready = null;
       setState(mapped);
       transport.close();
-    } else if (mapped === 'offline' && !ready && !terminal) {
-      setState('offline');
+    } else if (mapped === 'offline' && !terminal) {
+      if (ready && !isCloud()) {
+        ready = null;
+        transport.retire();
+        scheduleRetry(run);
+      }
+      if (!ready) disconnected(payload.status.state);
     }
   }) ?? null;
 
@@ -204,14 +251,15 @@ export function createDesktopHostConnection(hostId, {
     if (wake) { wakeNext = true; wakeCause = cause ?? null; }
     const mine = ++run;
     clearTimeout(retryTimer);
+    retryTimer = null;
     ready = null;
     reason = null;
     wakeReason = null;
-    setState('connecting');
+    if (!offlineReason) setState('connecting');
     try {
       const opened = await bridge.open(hostId, { wake: wakeNext, ...(wakeNext && wakeCause ? { cause: wakeCause } : {}) });
       wakeNext = false;
-      if (closed || mine !== run) return;
+      if (closed || terminal || mine !== run) return;
       if (!opened?.ok || !opened.url) {
         const mapped = opened?.reason ? 'cloud-stopped'
           : opened?.code === 'unknown-host' ? 'no-access'
@@ -220,18 +268,20 @@ export function createDesktopHostConnection(hostId, {
         if (mapped === 'no-access') reason = 'removed';
         if (wake) wakeReason = opened?.reason ?? null;
         if (mapped === 'no-access' || mapped === 'update-required' || mapped === 'cloud-stopped') terminal = true;
-        setState(mapped);
+        if (mapped === 'offline') disconnected();
+        else setState(mapped);
         if (!terminal) scheduleRetry(mine);
         if (wake && opened?.reason) onWakeFailure?.(opened.reason);
         return false;
       }
-      const initial = mapDeviceState(opened.status?.state);
+      const initial = mapDeviceState(opened.status?.state, isCloud());
       if (initial === 'no-access' || initial === 'update-required') {
         reason = initial === 'no-access' ? opened.status.state : null;
         terminal = true;
         setState(initial);
         return;
       }
+      if (initial === 'offline' && !isCloud()) disconnected(opened.status.state);
       socket?.close?.();
       proxyUrl = opened.url;
       endpoint = directEndpoint(opened.url);
@@ -239,10 +289,10 @@ export function createDesktopHostConnection(hostId, {
       transport.attach(socket, {
         open() {},
         close() {
-          ready = null;
           if (closed || mine !== run) return;
+          ready = null;
           if (!terminal) {
-            setState('offline');
+            disconnected();
             scheduleRetry(mine);
           }
         },
@@ -251,7 +301,7 @@ export function createDesktopHostConnection(hostId, {
       // 起こす指定を残すと、次の自動のつなぎ直しが起こす側に回る
       wakeNext = false;
       if (!closed && mine === run) {
-        setState('offline');
+        disconnected();
         scheduleRetry(mine);
       }
     }
@@ -295,6 +345,9 @@ export function createDesktopHostConnection(hostId, {
       if (closed) return;
       closed = true;
       clearTimeout(retryTimer);
+      clearTimeout(disconnectTimer);
+      events?.removeEventListener?.('online', resume);
+      unsubscribeResume?.();
       unsubscribeStatus?.();
       run += 1;
       ready = null;
@@ -303,8 +356,8 @@ export function createDesktopHostConnection(hostId, {
     },
     onState(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     get state() { return state; },
-    /** state が no-access のときの元の理由（'revoked' | 'reapprove' | 'removed'）。分からなければ null */
-    get reason() { return state === 'no-access' ? reason : null; },
+    /** no-access の元の理由、または offline の表示に使う理由。 */
+    get reason() { return state === 'no-access' ? reason : offlineReason; },
     get wakeReason() { return wakeReason; },
     get ready() { return ready; },
     get connected() { return ready !== null && transport.connected; },

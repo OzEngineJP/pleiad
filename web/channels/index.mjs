@@ -1,7 +1,7 @@
 import { carryItems } from './carry.mjs';
 import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { hostUnreadable, storedOperation, storedRead, unreachable } from '../items/screen.mjs';
-import { channelHosts, creationGate } from '../workspace-hosts.mjs';
+import { channelHosts, creationGate, hostStatusText } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
@@ -518,6 +518,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       retryOnReady = null;
       if (button && tabs.tab === 'channels') void checkAccess(button);
     },
+    hostOffline(hostId) {
+      if (hostId === viewHostId) each('hostOffline');
+    },
     /** ほかのホストがつながった: 止まっていて読めなかった面を読み直す */
     hostReady(hostId) {
       if (hostId === viewHostId) each('hostReady');
@@ -755,7 +758,12 @@ export function mountClientChannels(ports) {
     workspace, workspaceHostsSettled, defaultHost: () => defaultHost ? defaultHost() : ownHostIdOrNull(), blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     readOffline: (hostId, reads) => ports.readOffline?.(hostId, reads) ?? false, otherRows: () => ports.otherRows?.(),
     /** 止まっているほかのホストの中身を読めなかった時の文。ほかの失敗なら null */
-    offlineText: (error) => error?.state === 'offline' && isOtherHost(error.hostId) ? t('ui:chat.sys.hostOffline', { host: side.hostName(error.hostId) }) : null,
+    offlineText(error) {
+      if (!error?.hostId || !isOtherHost(error.hostId)) return null;
+      const reason = hostConnections?.offlineReasonOf?.(error.hostId);
+      if (error.state !== 'offline' && !(error.state === 'connecting' && reason)) return null;
+      return hostStatusText('offline', { host: side.hostName(error.hostId), reason });
+    },
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // 終わった通話のページ（web/call/pages.mjs）。「開く」の行がこの PC のページを開く。Plus のブラウザーでは写さない
     openPage: (pageId) => ports.openPage?.(pageId), plusBrowser: () => Boolean(ports.plusBrowser),
@@ -802,7 +810,8 @@ export function mountClientChannels(ports) {
     memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),
     memoryOpsFor: (hostId) => {
       if (!hostMemoryOps.has(hostId)) hostMemoryOps.set(hostId,
-        createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement));
+        createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement,
+          () => hostConnections.hostReasonIfOpen?.(hostId)));
       return hostMemoryOps.get(hostId);
     },
     scheduleEnvironment: (hostZone = runtime.hostTimeZone, hostId = null) => channelActions.scheduleEnvironment(hostZone, hostId),

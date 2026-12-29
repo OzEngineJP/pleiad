@@ -550,11 +550,13 @@ try {
   await desktop.stop();
   await away.reload();
   await awayRow('remote-kept').click(WAIT);
-  await inLog('remote-1 がオフラインです');
+  await inLog('この PC の接続が切れています。つなぎ直しています');
+  await place(awayId, 'remote-1 · つなぎ直しています');
+  assert.match(await awayRow(awayId).locator('.row-place').getAttribute('title'), /この PC の接続が切れています。つなぎ直しています/);
   await awayThread.click(WAIT);
   const inThread = text => away.locator('#chThread').getByText(text, { exact: true }).first().waitFor(WAIT);
-  await inThread('remote-1 がオフラインです');
-  results.push('PASS 中継が止まっていても、端末の控えから行が出る。スレッドを開いても、オフラインと出る');
+  await inThread('この PC の接続が切れています。つなぎ直しています');
+  results.push('PASS 中継が止まっていても、端末の控えから行が出る。スレッドでもこの PC の接続切れと出る');
 
   await desktop.start();
   await fixture.remote.restart();

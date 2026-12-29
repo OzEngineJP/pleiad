@@ -23,8 +23,19 @@ const STATUS_KEY = Object.freeze({
 /** メインに選べない状態（選ぶと送れない・開けない）。承認待ちと停止中は、人が選んだときに始める（一覧では選べる） */
 const NOT_MAINABLE = new Set(['offline', 'no-access', 'update-required', 'error', 'sign-in-required']);
 
-/** 状態 → 行の下の一言 */
-export function hostStatusText(state, { local = false, noTransport = false } = {}) {
+/** 状態 → 行の下の一言
+ * @param {string} state
+ * @param {{ local?: boolean, noTransport?: boolean, reason?: string, host?: string, compact?: boolean }} [options]
+ */
+export function hostStatusText(state, { local = false, noTransport = false, reason, host, compact = false } = {}) {
+  if (state === 'offline') {
+    if (reason === 'blocked') return t('app.remoteStop.blocked.title');
+    if (reason === 'limit') return t('app.remoteStop.limit.title');
+    if (reason === 'offline') return compact ? t('chat.sys.pcReconnecting') : t('chat.sys.pcDisconnected');
+    if (reason === 'paused') return t('app.remotePaused');
+    if (reason === 'reconnecting' || reason === 'unknown') return t('chat.sys.pcReconnecting');
+    if (host && (reason === 'host-offline' || !reason)) return t('chat.sys.hostOffline', { host });
+  }
   if (noTransport) return t('composer.place.status.noTransport');
   if (local && (state === 'ready' || state === 'connecting')) return t('composer.place.status.local');
   return t(STATUS_KEY[state] ?? STATUS_KEY.error);
@@ -95,11 +106,12 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     const noTransport = !canOpen(id);
     // 止まっているクラウドには印を付けない（送るときに起こすので、ほかのホストと同じ形に見せる）
     const shownState = state === 'cloud-stopped' ? 'ready' : state;
-    const reapprove = state === 'no-access' && reasonOf(id) === 'reapprove';
+    const reason = reasonOf(id);
+    const reapprove = state === 'no-access' && reason === 'reapprove';
     const available = !noTransport && !NOT_MAINABLE.has(state);
     const permitted = state !== 'no-access';
     const status = reapprove ? t('settings.remote.hosts.reapprove')
-      : hostStatusText(shownState, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' });
+      : hostStatusText(shownState, { reason, host: reason === 'host-offline' ? name : null, noTransport: noTransport && state !== 'no-access' && state !== 'offline' });
     items.push({
       id, name: name || id,
       status,
@@ -188,6 +200,7 @@ export function channelHosts(host, purpose = 'directory') {
     workspace,
     local: { ...local, id: ownHostId, state: host.hostStateOf?.(ownHostId) ?? 'ready' },
     remoteHosts: host.remoteHosts?.(), plusHosts: host.plusHosts?.(),
+    reasonOf: id => host.hostConnections?.hostReasonIfOpen?.(id),
     stateOf: purpose === 'place' ? undefined : id => host.hostStateOf?.(id),
   }, purpose);
   if (purpose === 'create') {

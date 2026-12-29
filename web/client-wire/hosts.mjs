@@ -103,6 +103,7 @@ export function wireHosts({ protocolVersion }) {
           void app.hostConnections.hostConnection(hostId).wake('notice').catch(() => {});
         } });
       },
+      isCloud: () => isCloudHost(hostId),
       bridge: desktopBridge(window).hostConnections, createTransport,
       message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
     }),
@@ -203,6 +204,10 @@ export function wireHosts({ protocolVersion }) {
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
         }
+        if (state === 'offline' && connection.reason) {
+          app.channelsUi?.hostOffline?.(hostId);
+          app.side?.remoteActivityChanged?.(hostId, { statusChanged: true });
+        }
         prevState = state;
         app.controls?.paint?.();
       });
@@ -221,7 +226,6 @@ export function wireHosts({ protocolVersion }) {
     localRequestHost: app.localRequestHost,
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
-    statusMessage: state => hostStatusText(state),
   });
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
