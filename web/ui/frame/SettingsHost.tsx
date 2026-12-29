@@ -72,7 +72,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   const rows = (hosts?.list() ?? []).map(row => ({ ...row, cloud: !!row.cloud, permitted: true, available: true, tip: undefined,
     status: [row.ownerName, row.cloud && row.state === 'connecting' ? t('sessionContext.mcp.starting') : row.status,
       row.state === 'offline' && row.last ? t('settingsHost.last', { date: date(row.last) }) : '',
-      counts[row.id] ? t('settingsHost.saving', { n: counts[row.id] }) : ''].filter(Boolean).join(' · '),
+      counts[row.id] ? t('settingsHost.count', { n: counts[row.id], saving: t('chat.secretRequest.saving').replace(/…$/, '') }) : ''].filter(Boolean).join(' · '),
     ownerName: undefined }));
   const found = rows.find(row => row.id === selected);
   const row: Row = found ?? { id: selected ?? '', name: t('settingsHost.missing'), status: '' };
@@ -129,7 +129,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     const values = { name: rows.find(r => r.id === other)?.name ?? t('settingsHost.missing'), n };
     return <div key={other} className="settings-host-state" role="status">
       {!jobs.some(job => job.error) && <RemoteSpinner />}
-      {jobs.some(job => job.error) ? t('settingsHost.saveFailed', values) : t('settingsHost.count', { name: values.name, message: t('settingsHost.saving', { n }) })}
+      {jobs.some(job => job.error) ? t('settingsHost.saveFailed', values) : t('settingsHost.saving', values)}
       <Button className="btn" onClick={() => select(other, [destination])}>{t('settingsHost.view')}</Button>
     </div>;
   });
