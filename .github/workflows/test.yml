@@ -154,10 +154,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux は各版で2組を同時実行。Windows は3台で各4並列。
+        # Linux は Node.js 24 の2台で各2組を同時実行（全体で4組）。Windows は3台で各4並列。
         include:
-          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 1 }
-          - { os: ubuntu-latest, node: "24", shard: 1, shards: 1 }
+          - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
+          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2 }
           - { os: windows-latest, node: "22.16", shard: 1, shards: 3 }
           - { os: windows-latest, node: "22.16", shard: 2, shards: 3 }
           - { os: windows-latest, node: "22.16", shard: 3, shards: 3 }
@@ -196,14 +196,14 @@ jobs:
         run: node scripts/release-ui-smoke.mjs --source
       - if: runner.os == 'Windows'
         run: node tests/run.mjs --jobs 4 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
-      # Node.js 24 の後半だけ日本時間にして、UTC と日本時間のずれも検出する。
+      # Linux の Node.js 24 の 4 組のうち偶数の 2 組だけ日本時間にして、UTC と日本時間のずれも検出する。
       - if: runner.os == 'Linux'
         shell: bash
         run: |
           source tests/ci-parallel.sh
           run_shard() {
-            if [[ '${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo; fi
-            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" ${{ matrix.node == '22.16' && '--covered-by ui' || '' }} --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
+            if (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo; fi
+            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
           }
           parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2
       # suite ごとの時間・判定数・skip の記録（tests/run.mjs --timings）だけを残す。ログや環境変数・トークンは上げない。
@@ -213,14 +213,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
-          path: |
-            temporary/test-timings.json
-            temporary/test-timings-1.json
-            temporary/test-timings-2.json
+          path: temporary/test-timings*.json
           if-no-files-found: warn
           retention-days: 30
 
-  # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
+  # PR の速い検査。PR では 1/6 shard 1 本に絞る。
   # 全試験は配布時、マージ待ち（merge_group）、統合ブランチ・αタグの push と手動検査で実行する。
   test-pr:
     needs: decision-ledger
@@ -253,7 +250,7 @@ jobs:
       # --also lint: リポジトリのコードを静的に検べる lint（tests/lint-*.mjs・scripts/lint-*.mjs を selftest つきで import する suite。基準つきのラチェットを含む）も、同じく必ず足す。
       # 静的な検査が shard の外にあると、違反が main に入ってから先行版の全体試験で初めて落ちた
       # （#1287 が scripts/harness-audit.mjs にエージェントの id を直書きし、agents-lint が落ちた）
-      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
+      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の Linux の test も 4 組のうち 2 組は同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main,snapshot,lint --timings temporary/test-timings.json --covered-by pr
         env:
           TZ: Asia/Tokyo
