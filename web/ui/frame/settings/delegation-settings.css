@@ -57,7 +57,7 @@
 .rt-ask .acts{display:flex;gap:4px;margin-left:auto}
 
 /* ---- 作業の種類 ---- */
-.rt-kinds-area{margin-top:18px}
+.rt-kinds-area{margin-top:18px;container-type:inline-size}
 .rt-kinds{width:100%;border-collapse:collapse}
 .rt-kinds :is(th,td){padding:4px 0;border:0;background:transparent;text-align:start}
 .rt-kinds thead th{font-size:var(--fs-s);font-weight:500;color:var(--ink-weak)}
@@ -82,6 +82,13 @@
 .rt-kind-ask .q{flex:1 1 200px;min-width:0;margin:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 .rt-kind-ask .acts{display:flex;gap:4px;margin-left:auto}
 .rt-kind-add{margin:4px 0 0 -12px;color:var(--ink-blue)}
+/* 表の置かれた所が狭いときは、レベルの列を番号だけにする（窓が広くても左の列があると狭くなるので、窓の幅では決めない）。
+   480px = レベルの列 360px + 名前の矢印と余白 20px + 一番長い既定の名前（3D の行を除く。指で押すときの字の大きさで約 94px）と少しの余り */
+@container (max-width:480px){
+  .rt-kinds tr>:is(th,td):not(:first-child){width:62px;padding-left:4px}
+  .rt-cell-name{display:none}
+  .rt-cell-no{display:inline}
+}
 
 /* ---- 詳細 ---- */
 .rt-number{display:inline-flex;align-items:center;gap:6px;color:var(--ink-weak)}
@@ -105,9 +112,6 @@
   .rt-pill{max-width:calc(100% - 72px);min-height:40px;margin-right:auto;font-size:var(--fs-target)}
   .rt-flat .rt-relogin{min-height:32px}
   .rt-stack .rt-add,.rt-kind-add{min-height:40px}
-  .rt-kinds tr>:is(th,td):not(:first-child){width:62px;padding-left:4px}
-  .rt-cell-name{display:none}
-  .rt-cell-no{display:inline}
   .rt-kind{min-height:40px;font-size:var(--fs-target)}
   .rt-number input{min-height:40px}
 }
