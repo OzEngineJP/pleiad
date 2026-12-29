@@ -24,6 +24,10 @@ export function createInputSettings(connection, initial) {
     receiveBackends(backends) { store.setState({ backends }); },
     /** @param {'composer.historyRecall' | 'composer.suggestions'} key @param {boolean} value */
     async change(key, value) {
+      if (connection.stopped?.waiting()) {
+        await connection.operations.setPreference(key, value).then(receivePrefs, () => {});
+        return;
+      }
       if (store.getState().saving) return;
       const at = version;
       store.setState({ saving: true, error: '' });
@@ -65,6 +69,10 @@ export function createNotificationSettings(connection, onPc = () => {}) {
     }
   }
   async function change(request) {
+    if (connection.stopped?.waiting()) {
+      await request().then(receive, () => {});
+      return;
+    }
     if (store.getState().saving || !store.getState().status) return;
     store.setState({ saving: true, error: '' });
     try { await load(request); }

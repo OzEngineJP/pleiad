@@ -16,7 +16,8 @@ import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-setti
 import { signOutPlus } from './plus-account.mjs';
 import { avatarVersionOf, browserAvatarActions } from './plus-avatar.mjs';
 import { validDisplayName } from './plus-profile.mjs';
-import { settingsPages } from './frame-settings.mjs';
+import { settingsGroups, settingsPages } from './frame-settings.mjs';
+import { pageShown, subscribeSettingContext } from './setting-shows.mjs';
 import { createFirstScreen } from './plus-first-screen.mjs';
 import { createFrameNavHistory } from './frame-nav-history.mjs';
 
@@ -79,6 +80,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     return (entries.find(entry => plusEntryCategory(entry) === 'account') ?? entries[0])?.id;
   };
   const visibleSettings = id => {
+    if (!pageShown(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
@@ -87,6 +89,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     // ブラウザー版の Plus・ワークスペースのページは、ログインしていれば出す（旧画面の plusTab は使わない）
     if (plusBrowser && (id === 'plus' || id === 'workspace')) return frame().plus.connected;
     return row ? !byId(row[1]).hidden : Boolean(entry);
+  };
+
+  // 画面とホストの種類で出さないページ（web/setting-shows.mjs）を開こうとしたら、同じ分類の先頭か一般の先頭へ移る
+  const nearbyPage = id => {
+    const group = settingsGroups.find(([, , rows]) => rows.some(([key]) => key === id));
+    return [...(group?.[2] ?? []), ...settingsGroups[0][2]].map(([key]) => key).find(key => key !== id && visibleSettings(key));
   };
 
   // 戻る・進む・履歴の記録。‹ › と履歴の一覧は画面枠（mountAppFrame）が React で描く。読み位置の動く部分は scrollers が渡す
@@ -188,9 +196,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     }
   }
 
-  function showSettings(route) {
+  function showSettings(route, { replace = false } = {}) {
     const settings = getSettings();
     const id = route.path[0] ?? 'setup';
+    if (!pageShown(id)) {
+      const next = nearbyPage(id);
+      // 住所（#）にも移り先を書く。URL から開き直す間は今の履歴を置き換える（戻ると出ないページへ行って移り直すのを避ける）
+      return next ? showSettings({ area: 'settings', path: [next] }, { replace: replace || restoring }) : false;
+    }
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
     // 起動の URL から設定へ直接入ったとき、「会話に戻る」の行き先は、設定の前の既定の画面（最初に開くはずだったもの）のまま
@@ -208,7 +221,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     }
     if (narrow.matches) setSidebar(false);
     else if (!listOpen()) setSidebar(true);
-    commit({ ...route, path: [id, ...route.path.slice(1)] }, { captureLeaving: false });
+    commit({ ...route, path: [id, ...route.path.slice(1)] }, { replace, captureLeaving: false });
     return true;
   }
 
@@ -442,6 +455,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
           !next.frame.areas.some(area => area.id === frame().route.area)) commit(selectedNative, { replace: true });
       else paintOutlets();
     }
+  });
+  // ホストの種類は、つないだ後に分かる。開いているページが出ないホストになったら、近いページへ移る
+  subscribeSettingContext(() => {
+    const route = frame().route;
+    if (settingsArea(route.area) && route.path[0] && !pageShown(route.path[0])) showSettings(route, { replace: true });
   });
   window.addEventListener('popstate', () => {
     if (!started) return;

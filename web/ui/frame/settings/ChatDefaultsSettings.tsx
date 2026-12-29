@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Button } from '../../components/Button';
 import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
 
@@ -39,7 +40,14 @@ function Chevron() {
  */
 export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource; t: Translate }) {
   const scope = useSettingScope();
-  const [rows, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const [saved, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const rows = { ...saved };
+  const changes = useSettingChanges();
+  for (const job of changes.jobs) {
+    if (scope && scope.scope !== 'workspace' && job.row && job.value !== undefined) {
+      rows[job.row as Key] = { value: job.value, source: scope.scope };
+    }
+  }
   const [vocab, setVocab] = useState<Vocab>({});
   const [efforts, setEfforts] = useState<Record<string, { label?: string }>>({});
   const [revision, setRevision] = useState(0);
@@ -63,21 +71,21 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
       if (alive) setRows(Object.fromEntries(list.filter(([, read]) => read)));
     });
     return () => { alive = false; };
-  }, [scope, folderMissing, revision]);
+  }, [scope, folderMissing, revision, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setVocab({}); return; }
     let alive = true;
     source.loadVocab(agentId).then(next => { if (alive) setVocab(next ?? {}); }, () => { if (alive) setVocab({}); });
     return () => { alive = false; };
-  }, [source, agentId]);
+  }, [source, agentId, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setEfforts({}); return; }
     let alive = true;
     source.loadEfforts({ backend: agentId, model: modelId }).then(next => { if (alive) setEfforts(next ?? {}); }, () => { if (alive) setEfforts({}); });
     return () => { alive = false; };
-  }, [source, agentId, modelId]);
+  }, [source, agentId, modelId, changes.revision]);
 
   if (!scope) return null;
   if (folderMissing) return <p className="mp-note chat-defaults-note">{t('settings.chatDefaults.pickFolder')}</p>;
@@ -97,6 +105,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(String((failure as Error)?.message ?? failure));
     }
   }
@@ -121,29 +130,29 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
 
   return <div className="chat-defaults" data-scope={scope.scope}>
     <h4 className="chat-defaults-sub">{t('settings.chatDefaults.agentAndModel')}</h4>
-    <SettingRow label={t('settings.chatDefaults.agent')} source={sourceOf('backend')} reset={resetOf('backend')}>
+    <SettingRow item="backend" label={t('settings.chatDefaults.agent')} source={sourceOf('backend')} reset={resetOf('backend')}>
       {picker(t('settings.chatDefaults.agent'), agentLabel, () => agents.map(agent => ({
         label: agent.label, checked: agent.id === agentId, onClick: () => void write('backend', agent.id),
       })))}
     </SettingRow>
-    <SettingRow label={t('settings.chatDefaults.connection')} source={sourceOf('account')} reset={resetOf('account', agentId)}>
+    <SettingRow item="account" label={t('settings.chatDefaults.connection')} source={sourceOf('account')} reset={resetOf('account', agentId)}>
       <Button className="chat-defaults-pick" onClick={() => agentId && source.openConns(agentId)}>
         <span className="chat-defaults-value">{text(rows.account?.value) || t('settings.chatDefaults.connectionDefault')}</span><Chevron />
       </Button>
     </SettingRow>
-    <SettingRow label={t('settings.chatDefaults.model')} source={sourceOf('model')} reset={resetOf('model', agentId)}>
+    <SettingRow item="model" label={t('settings.chatDefaults.model')} source={sourceOf('model')} reset={resetOf('model', agentId)}>
       {picker(t('settings.chatDefaults.model'), itemLabel(vocab.models, modelId), () =>
         Object.entries(vocab.models ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.models, id), hint: id === '' ? item.resolvesTo : undefined,
           checked: id === modelId, onClick: () => void write('model', id, agentId),
         })))}
     </SettingRow>
-    {effortIds.length > 1 && <SettingRow label={t('settings.chatDefaults.effort')} source={sourceOf('effort')} reset={resetOf('effort', agentId)}>
+    {effortIds.length > 1 && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} source={sourceOf('effort')} reset={resetOf('effort', agentId)}>
       {picker(t('settings.chatDefaults.effort'), itemLabel(efforts, effort), () => effortIds.map(id => ({
         label: itemLabel(efforts, id), checked: id === effort, onClick: () => void write('effort', id, agentId),
       })))}
     </SettingRow>}
-    <SettingRow label={t('settings.chatDefaults.mode')} source={sourceOf('mode')} reset={resetOf('mode', agentId)}>
+    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} source={sourceOf('mode')} reset={resetOf('mode', agentId)}>
       {picker(t('settings.chatDefaults.mode'), itemLabel(vocab.modes, text(rows.mode?.value)), () =>
         Object.entries(vocab.modes ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.modes, id), hint: item.note, checked: id === text(rows.mode?.value),

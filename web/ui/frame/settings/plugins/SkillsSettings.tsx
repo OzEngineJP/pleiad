@@ -1,3 +1,4 @@
+import { useSettingChanges } from '../../../patterns/SettingSave';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
@@ -42,6 +43,7 @@ function PleiadSkills({ source, place, run }: {
   source: PluginsSource; place: ReturnType<typeof usePluginPlace>;
   run: (action: () => Promise<string | void>) => Promise<boolean>;
 }) {
+  const { stopped } = useSettingChanges();
   const layer: Layer = place.scope === 'account' ? 'account' : 'host';
   const enabled = !place.noFolder && !place.isFolder;
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -116,13 +118,15 @@ function PleiadSkills({ source, place, run }: {
     if (!description) return t('settings.plugins.skillForm.descriptionRequired');
     if (!body) return t('settings.plugins.skillForm.bodyRequired');
     try {
+      const queued = stopped && !value.existing;
+      if (queued) setDraft(null);
       await invoke(source, 'context.savePleiadSkill', {
         name, description, body,
         scope: value.existing ?? layer,
         // 新規のときだけ入にする。編集では on を送らず、今の入り切りを保つ
         ...(value.existing ? {} : { on: true }),
       });
-      setDraft(null);
+      if (!queued) setDraft(null);
       await reload();
       return null;
     } catch (e) { return (e as Error).message; }
@@ -166,7 +170,7 @@ function PleiadSkills({ source, place, run }: {
             </span>
             {reset && <SettingResetButton reset={reset} />}
             {shadowed ? <span className="cx-sw0" aria-hidden="true" />
-              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />}
+              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} saveKey={skill.name} onToggle={() => toggle(skill)} />}
           </div>
           {open && <div className="cx-peek">
             <div className="fm facts">

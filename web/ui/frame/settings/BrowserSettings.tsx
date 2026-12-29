@@ -1,3 +1,5 @@
+import { applySettingLocally, resetSettingLocally } from '../../data/browser-settings.mjs';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -311,7 +313,13 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
 export function BrowserSettings({ available, source, computer, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
-  const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { prefs: saved, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { jobs } = useSettingChanges();
+  let prefs = saved;
+  for (const job of jobs) {
+    if (!job.row || job.error) continue;
+    prefs = job.value === undefined ? resetSettingLocally(prefs, job.row) : applySettingLocally(prefs, job.row, job.value);
+  }
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [chrome, setChrome] = useState<ChromeState | null>(null);
   const [blocked, setBlocked] = useState(blockedPreviewOrigins);
@@ -328,11 +336,11 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
 
   const save = (key: string, value: unknown, keepError = false) => {
     if (!keepError) setError('');
-    return source.setSetting(key, value).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.setSetting(key, value).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
   const reset = (key: string) => {
     setError('');
-    return source.resetSetting(key).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.resetSetting(key).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
   const saveSites = (next: Site[]) => void save('browserSites', next);
   // 切り替えた行は、一覧の元の位置のまま。新しいサイトだけ末尾に足す
@@ -417,7 +425,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
 
   return <>
     <div className="oa-rows">
-      <SettingRow label={t('settings.browser.access')}
+      <SettingRow item="browserAccess" label={t('settings.browser.access')}
         source={hostSource(accessCustom, t)}
         reset={accessCustom ? { onReset: () => void reset('browserAccess'), targetValue: t('settings.accessLevel.always') } : undefined}>
         <AccessSelect id="oaBrowserAccess" label={t('settings.browser.access')} value={access} t={t}
@@ -450,7 +458,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       {showProfiles && <div ref={profilesRef} tabIndex={-1}>
         <ChromeProfiles prefs={prefs} profiles={profiles} save={save} reset={reset} t={t} />
       </div>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.idleClose.label')}
+      {access !== 'off' && <SettingRow item="chromeIdleCloseMinutes" label={t('settings.browser.agentBrowser.idleClose.label')}
         description={t('settings.browser.agentBrowser.idleClose.note')}
         source={hostSource(idleCustom, t)}
         reset={idleCustom ? { onReset: () => void reset('chromeIdleCloseMinutes'), targetValue: idleCloseLabel(DEFAULT_IDLE_MINUTES, t) } : undefined}>
@@ -459,7 +467,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
           {idleCloseOptions(idleMinutes).map(minutes => <option key={minutes} value={minutes}>{idleCloseLabel(minutes, t)}</option>)}
         </Select>
       </SettingRow>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowReuse.label')}
+      {access !== 'off' && <SettingRow item="chromeWindowReuse" label={t('settings.browser.agentBrowser.windowReuse.label')}
         description={t('settings.browser.agentBrowser.windowReuse.note')}
         source={hostSource(reuseCustom, t)}
         reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t(WINDOW_REUSE_LABEL[DEFAULT_WINDOW_REUSE]) } : undefined}>
@@ -468,7 +476,7 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
           {WINDOW_REUSE.map(value => <option key={value} value={value}>{t(WINDOW_REUSE_LABEL[value])}</option>)}
         </Select>
       </SettingRow>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowBackground.label')}
+      {access !== 'off' && <SettingRow item="chromeWindowBackground" label={t('settings.browser.agentBrowser.windowBackground.label')}
         description={t('settings.browser.agentBrowser.windowBackground.note')}
         source={hostSource(backgroundCustom, t)}
         reset={backgroundCustom ? { onReset: () => void reset('chromeWindowBackground') } : undefined}

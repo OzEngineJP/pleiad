@@ -25,9 +25,9 @@ export function InputSettings({ source, t }: { source: ReturnType<typeof createI
   return <>
     <section className="nf-section"><div className="nf-card">
       {rows.filter(([name]) => name !== 'suggestions' || suggestible.length || stopped).map(([name, key, label]) =>
-        <SettingRow key={key} className="nf-row" label={t(`${label}.title`)}
+        <SettingRow item={name === 'suggestions' ? 'composer.suggestions' : 'composer.historyRecall'} key={key} className="nf-row" label={t(`${label}.title`)}
           description={name === 'suggestions' ? suggestionsDescription : t(`${label}.description`)}
-          toggle={{ checked: values[name], disabled: saving, onChange: () => { void source.change(key, !values[name]); } }} />)}
+          toggle={{ checked: values[name], disabled: saving, onChange: next => { void source.change(key, next); } }} />)}
     </div></section>
     <p className="mp-state" role="status">{error && t('settings.input.saveFailed', { error })}</p>
   </>;

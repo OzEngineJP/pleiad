@@ -3,6 +3,7 @@ import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Input, Select, Textarea } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
+import { useShows } from '../../patterns/useShows';
 import { parseDotenv, looksSecret, reservedName } from '../../../dotenv.mjs';
 import type { Translate } from '../types';
 import {
@@ -88,6 +89,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
   onDelete?: () => void;
   onClose: () => void;
 }) {
+  const shows = useShows();
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState(initialError ?? '');
   const [busy, setBusy] = useState(false);
@@ -174,7 +176,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
         value={login ? draft.password : draft.value}
         onChange={event => patch(login ? { password: event.currentTarget.value } : { value: event.currentTarget.value })} />
     </Field>
-    {login && <label className="secrets-check">
+    {login && shows('secrets.autofill') && <label className="secrets-check">
       <Checkbox checked={draft.sitesOn} onChange={event => patch({ sitesOn: event.currentTarget.checked })} />
       <span>{t('secrets.uses.sitesOn')}<small>{sitesOf({ ...draft, sitesOn: true }).join(', ') || t('secrets.uses.sitesEmpty')}</small></span>
     </label>}

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { agentT, i18n, agentLocaleOf, FALLBACK } from '../i18n.mjs';
 import { RISKS, decide, maxRisk } from './policy.mjs';
 import { treatmentsIn, whenStoppedProblem } from '../../web/stopped-when.mjs';
+import { validShows } from '../../web/shows-rule.mjs';
 
 const ID_RX = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){1,2}$/;
 const KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
@@ -107,6 +108,8 @@ export function defineOp(def) {
  *   範囲（docs/specs/host.md）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
  *     reset: false   settings.reset で範囲の層から外すのを断る（書く順や、モジュールが持つ状態を崩す設定）
  *     perBackend     読む値が既定のエージェントの行（backends[backend]）にある設定。出どころもその行で見る
+ *   shows（必須）: 画面に出すのはどの画面（desktop・browser）とどのホスト（pc・cloud）か。書き方は web/shows-rule.mjs、
+ *     判定は web/setting-shows.mjs の shows()。web/ は写し（node scripts/generate-setting-shows.mjs）を読む。一覧・取得の答えには出さない
  */
 export function defineSetting(def) {
   const key = def?.key;
@@ -116,6 +119,7 @@ export function defineSetting(def) {
   if (typeof def.schema?.parse !== 'function') fail(key, 'schema must be a zod schema');
   if (!('default' in def)) fail(key, 'default is required');
   if (typeof def.read !== 'function') fail(key, 'read is required');
+  if (!validShows(def.shows)) fail(key, 'shows is required: { screens: [desktop | browser], hosts: [pc | cloud] } (web/shows-rule.mjs)');
   if (def.write !== undefined && typeof def.write !== 'function') fail(key, 'write must be a function (ctx, arg, { before, backend }) => void');
   if (def.normalize !== undefined && typeof def.normalize !== 'function') fail(key, 'normalize must be a function (ctx, input, { before, backend }) => { after, arg? }');
   if (def.writeSchema !== undefined && typeof def.writeSchema?.parse !== 'function') fail(key, 'writeSchema must be a zod schema');

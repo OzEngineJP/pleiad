@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { scopedReset } from '../../../patterns/SettingRow';
+import { useShows } from '../../../patterns/useShows';
 // i18n-dynamic: hooks.matrix.runAria
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
@@ -130,6 +131,7 @@ const ownRowName = (row: HookRow) => row.name || row.command || row.event || row
 
 /** Hooks。Pleiad に登録した Hook と、エージェント自身の設定にある Hook を、エージェントごとに実行するかどうかを決める */
 export function HooksSettings({ source }: { source: PluginsSource }) {
+  const shows = useShows();
   const place = usePluginPlace();
   const status = useStatus();
   useBrands(source);
@@ -281,7 +283,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
       if (v.state === 'na' || v.state === 'hide' || !v.cell) return <AgentChip key={a} agent={a} cell={null} name={name} />;
       const locked = v.state === 'lockon' || v.state === 'lockoff';
       return <AgentChip key={a} agent={a} name={name} ariaLabelKey="hooks.matrix.runAria" cell={v.cell}
-        onToggle={locked ? undefined : () => toggleCell(row, a)} />;
+        saveKey={row.key} onToggle={locked ? undefined : () => toggleCell(row, a)} />;
     });
     return <div key={row.key}>
       <div className={`cx-row ag${row.on ? '' : ' off'}`} data-key={row.key}>
@@ -304,7 +306,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
           fixed={Boolean(row.rowFixed) && !row.rowChangeableOn} fixedReason={lockedReasons(row)}
           disabledReason={row.switchable ? null
             : (hookTip(row.switchLock ?? {}) ?? t('context.lockReason.own', { agent: agentName(row.switchLock?.agent ?? row.agent ?? '') }))}
-          onToggle={() => toggleRow(row)} />
+          saveKey={row.key} onToggle={() => toggleRow(row)} />
         <AgentStrip name={name} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
       </div>
       {ask?.key === row.key && askBox(find(row.key) ?? row, ask)}
@@ -334,7 +336,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('hooks.add')}
       </Button>}
     </div>
-    <AgentOwn count={ownRows.length} autoOpen={ownChanged} note={t('settings.plugins.agentOwn.noteHooks')}>
+    {shows('hooks.agentOwn') && <AgentOwn count={ownRows.length} autoOpen={ownChanged} note={t('settings.plugins.agentOwn.noteHooks')}>
       {fileNotes()}
       <div className="cx-list" role="group" aria-label={t('hooks.matrix.userAria')}>
         {ownRows.map(row => renderRow(row, true))}
@@ -343,7 +345,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('hooks.scope.addUser')}
         </Button>}
       </div>
-    </AgentOwn>
+    </AgentOwn>}
     {status.node}
   </div>;
 }

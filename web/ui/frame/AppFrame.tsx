@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { SettingSection } from '../patterns/SettingSave';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
@@ -10,6 +11,7 @@ import { PlusBrowserPage, PlusPageContext, PlusWorkspacePage } from './settings/
 import { SettingsSectionJumpContext } from './PlusSettingsEntry';
 import { ScopedSection, ScopeRun, useScopeFolders, useScopePages } from './settings-scope';
 import { categoryOf, hasContract, registeredCategory, rowHidden, settingsNavPath } from './settings-categories';
+import { useShows } from '../patterns/useShows';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { personName } from '../../plus-profile.mjs';
 import { Button } from '../components/Button';
@@ -202,6 +204,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   const lockedUntil = useRef(0);
   // Plus の設定の契約（web/plus-settings-contract.mjs）の項目があるときは、その項目が左の列に並ぶので、Pleiad Plus の入口のページは出さない
   const contract = hasContract(settings);
+  const shows = useShows();
   const closeList = () => { if (narrow) onListChange(false); };
   function bodyOf(entryId: string, path: readonly string[]) {
     const entry = settings.find(setting => setting.id === entryId);
@@ -218,7 +221,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   }
   // 固定の行（web/frame-settings.mjs）の項目は、同じ分類の項目を上から順に重ねて 1 枚のページにする。登録された項目はその項目だけ
   const category = settingsGroups.find(([, , rows]) => rows.some(([rowId]) => rowId === active));
-  const sections = (category?.[2] ?? []).filter(([rowId]) => rowId === active || !rowHidden(rowId, settings, plus))
+  const sections = (category?.[2] ?? []).filter(([rowId]) => shows(`page.${rowId}`) && (rowId === active || !rowHidden(rowId, settings, plus)))
     .map(([rowId, , panel, key]) => {
       const entry = settings.find(setting => setting.id === rowId);
       return { id: rowId, panel, label: entry?.label ?? t(key), scopes: entry?.scopes, bandActions: entry?.bandActions,
@@ -344,9 +347,9 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
                 pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
                   ? ({ scope }) => <h3 className="settings-heading">{t(`settings.scopeTitle.${scope}`, { name: t(category[1]) })}</h3> : undefined}
                 title={heading(false)} icon={icon} heading={heading(true)}>
-                {section.body}
+                <SettingSection connection={scopeSource?.stopped} id={section.id}>{section.body}</SettingSection>
               </ScopedSection>
-              : <>{heading(true)}{section.body}</>}
+              : <>{heading(true)}<SettingSection connection={scopeSource?.stopped} id={section.id}>{section.body}</SettingSection></>}
           </section>;
         });
         // 同じ範囲の項目が続く間は 1 つの連なり。帯は連なりの上端に貼りつく

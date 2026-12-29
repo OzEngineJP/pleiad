@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../components/Button';
 import type { Translate } from '../types';
 import { AgentConnections, type AgentConnectionsSource } from './AgentConnections';
@@ -10,6 +10,12 @@ export interface SetupSettingsOptions {
   recheck: () => Promise<unknown>;
   /** シェルの実行方法（この PC の設定）。無ければその欄を出さない */
   shell?: ShellToolSource;
+}
+
+/** 使用量。エージェントの一覧は後から届くので、接続先の変わり目で読み直す。使用量を出さない画面では見張らない */
+function Usage({ connections, usage, t }: { connections: AgentConnectionsSource; usage: UsageSettingsOptions; t: Translate }) {
+  const backends = useSyncExternalStore(connections.subscribe, () => usage.backends);
+  return <UsageSettings {...usage} backends={backends} t={t} />;
 }
 
 export function SetupSettings({ options, usage, agent, toUpdate, t }: {
@@ -55,6 +61,7 @@ export function SetupSettings({ options, usage, agent, toUpdate, t }: {
     try {
       await options.recheck();
     } catch (cause) {
+      if ((cause as { settingFailed?: boolean }).settingFailed) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       checking.current = false;
@@ -71,7 +78,7 @@ export function SetupSettings({ options, usage, agent, toUpdate, t }: {
       </Button>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
-    {usage && <div id="agentUsage" ref={usageRef}><UsageSettings {...usage} t={t} /></div>}
+    {usage && <div id="agentUsage" ref={usageRef}><Usage connections={options.connections} usage={usage} t={t} /></div>}
     {options.shell && <ShellToolSettings source={options.shell} t={t} />}
   </div>;
 }

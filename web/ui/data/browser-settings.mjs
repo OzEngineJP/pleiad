@@ -13,7 +13,7 @@ function writePref(prefs, key, value) {
   else prefs[key] = value;
 }
 
-function applySettingLocally(prefs, key, value) {
+export function applySettingLocally(prefs, key, value) {
   const next = { ...prefs };
   if (key === 'browserAccess') for (const [pref, val] of browserAccessWrites(value)) writePref(next, pref, val);
   else if (key === 'browserSites') {
@@ -23,7 +23,7 @@ function applySettingLocally(prefs, key, value) {
   return next;
 }
 
-function resetSettingLocally(prefs, key) {
+export function resetSettingLocally(prefs, key) {
   const next = { ...prefs };
   const keys = key === 'browserAccess' ? ACCESS_PREF_KEYS
     : key === 'browserSites' ? SITE_PREF_KEYS

@@ -6,6 +6,8 @@ import { Button } from '../../components/Button';
 import { Radio } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useShows } from '../../patterns/useShows';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import type { createSettingsConnection } from '../../data/settings-connection.mjs';
 import type { createSecretStorageWatch } from '../../data/secret-storage-watch.mjs';
 import { providerName } from '../../../api-keys-model.mjs';
@@ -71,11 +73,13 @@ function causeLines(cause: string | undefined, t: Translate): [string, string | 
 const errorText = (e: unknown) => (e as Error)?.message ?? String(e);
 
 export function SecretsSettings({ options, t }: { options: SecretsSettingsOptions; t: Translate }) {
+  const shows = useShows();
   const band = useSettingScope();
   const layer: Layer = layerOf(band?.scope ?? 'host');
   const { request, subscribe, openEndpoints, openPage, recentFolders, chooseFolder } = options;
   const watch = options.storage ?? noStorage;
   const storage = useSyncExternalStore(watch.subscribe, watch.getSnapshot);
+  const { revision, stopped } = useSettingChanges();
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -126,7 +130,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       if (alive.current && (event?.type === 'apiKeysChanged' || event?.type === 'secretsChanged')) void load();
     });
     return () => { off(); };
-  }, [load, subscribe]);
+  }, [load, subscribe, revision]);
 
   const keyOf = (id: string) => data?.keys.find(key => key.id === id);
   const providerLabel = (provider?: string) => providerName(provider) || provider || t('apiKeys.unnamed');
@@ -187,7 +191,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const fresh = await load();
     const info = fresh?.keys.find(key => key.id === id);
     const name = info?.label || providerLabel(draft.provider);
-    close();
+    if (row || !stopped) close();
     if (row) {
       if (value) await runChecks(id, t('apiKeys.replace.done', { name }), fresh);
       else setMessage(t('secrets.edit.saved', { name }));
@@ -215,12 +219,13 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       await invoke('secrets.save', args);
       await load();
     }
-    close();
+    if (row || !stopped) close();
     setMessage(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
   }
 
   /** アカウントからこの PC へ移すときは、ほかの PC から消えることを確かめてから送り直す */
   async function submitItem(draft: Draft, row: Row | undefined) {
+    if (!row && stopped) close();
     try { await saveItem(draft, row); }
     catch (e) {
       if ((e as { code?: string })?.code === 'LEAVES_ACCOUNT' && row) { setDialog({ type: 'leave', row, draft }); return; }
@@ -363,7 +368,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const editable = !dim && !(row.layer === 'account' && layer === 'host');
     const release = state === 'own' && row.layer === 'host' && row.overrides?.length
       ? rows.find(other => other.id === row.overrides![0]) : undefined;
-    return <SettingRow key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
+    return <SettingRow item="secrets.list" key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
       description={<>{subLine(item)}{row.kind === 'apiKey' && usesList(row)}</>}
       inherited={dim} locked={!editable}
       reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account') } : undefined}>
@@ -403,7 +408,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     {storage?.encrypted === false && <div className="secrets-storage" role="status">
       <p className="secrets-storage-head">{`⚠ ${t('secrets.unencrypted.heading')}`}</p>
       <p>{why}</p>
-      {fix && <p>{fix}</p>}
+      {fix && (storage.cause !== 'noElectron' || shows('secrets.desktopEncryption')) && <p>{fix}</p>}
     </div>}
     <div className="secrets-toolbar">
       <p className="secrets-lead">{t('secrets.lead')}</p>

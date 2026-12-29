@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { Button } from '../../components/Button';
 import { Shown } from '../../components/Shown';
 import { Input, Radio } from '../../components/Input';
@@ -148,6 +149,7 @@ function ExternalIcon() {
 function AgentRow({ backend, st, near, hasConns, open, source, t }: {
   backend: Backend; st: Auth; near: Step; hasConns: boolean; open: boolean; source: AgentConnectionsSource; t: Translate;
 }) {
+  const { stopped } = useSettingChanges();
   const kit = source.agentRows;
   const agent = source.rowAgent(backend);
   const remote = source.isRemote();
@@ -172,7 +174,8 @@ function AgentRow({ backend, st, near, hasConns, open, source, t }: {
     <div className="ar2-m ar2-h">
       <span className="arow-n">{agent.label}</span>
       <span className="arow-s">
-        {counts
+        {stopped && (st.checkFailed || st.error || body === 'unconfirmed')
+          ? <State>{t('stopped.background')}</State> : counts
           ? <span className={counts.fix ? 'st fail' : 'st'}>{counts.fix ? t('conn.needFix', { n: counts.fix }) : t('conn.count', { n: counts.n })}</span>
           : <BodyState body={body} remote={remote} t={t} />}
       </span>
@@ -487,6 +490,7 @@ function statusText(st: Auth, t: Translate) {
 export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
   source: AgentConnectionsSource; agent?: string; toUpdate?: boolean; live: (text: string) => void; t: Translate;
 }) {
+  const { stopped, refresh } = useSettingChanges();
   const sec = useRef<HTMLDivElement>(null);
   const keep = useRef<{ sel: string; agent: string } | null>(null);
   const spoken = useRef(new Map<string, string>());
@@ -525,11 +529,11 @@ export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
     // 状態が変わったカードだけ読み上げる（初めて描くときは読まない）
     for (const c of cards) {
       const failed = !c.st.pending && state.authNote.get(c.b.id);
-      const said = [statusText(c.st, t), failed].filter(Boolean).join(' ');
+      const said = stopped ? t('stopped.background') : [statusText(c.st, t), failed].filter(Boolean).join(' ');
       if (spoken.current.has(c.b.id) && spoken.current.get(c.b.id) !== said) live(`${c.b.label}: ${said}`);
       spoken.current.set(c.b.id, said);
     }
-  }, [version, source, t]);
+  }, [version, source, t, stopped]);
 
   // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く（版の更新へ来たときは行へ寄せるだけ）
   useLayoutEffect(() => {
@@ -565,7 +569,10 @@ export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
           {hasConns && <Shown className="agent-conn" shown={open}>
             <ConnectionPanels b={b} st={st} accounts={accounts} endpoints={endpoints} source={source} t={t} />
           </Shown>}
-          {failed && <div className="auth-note">{failed}</div>}
+          {stopped && st.lastReadAt && <small className="agent-meta">{t('stopped.lastRead', { time: new Date(st.lastReadAt).toLocaleString() })}</small>}
+          {stopped && !st.lastReadAt && (failed || st.error || st.checkFailed || st.unconfirmed || !state.auth.has(b.id)) &&
+            <Button className="btn" onClick={() => void refresh?.().catch(() => {})}>{t('stopped.fetch')}</Button>}
+          {!stopped && failed && <div className="auth-note">{failed}</div>}
           {outFailed && <div className="auth-note" role="alert">{outFailed}</div>}
           {url && <div className="auth-links"><AuthLinkContents value={url} className="btn" /></div>}
           {pending && <LoginBox backend={b} pending={pending} submitCode={source.submitCode} t={t} />}
