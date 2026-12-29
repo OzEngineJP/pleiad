@@ -31,12 +31,17 @@ const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
  * @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
  */
 export function hostMediaTarget(url, scope = {}) {
-  if (!router || !isHostMediaUrl(url)) return null;
-  let host = scope?.hostId || null;
-  if (!host) {
-    const sessionId = scope?.sessionId || queryOf(url).get('sessionId');
-    host = sessionId ? router.knownHostOfSession(sessionId) : null;
-  }
+  if (!isHostMediaUrl(url)) return null;
+  return hostOfMedia({ hostId: scope?.hostId, sessionId: scope?.sessionId || queryOf(url).get('sessionId') });
+}
+
+/**
+ * 描く物の持ち主のホスト（手元は null）。URL を持たない物（可視化の束。web/visualize-frame.mjs）も、画像・本文と同じ決め方にする
+ * @param {{ hostId?: string|null, sessionId?: string|null }} scope
+ */
+export function hostOfMedia({ hostId, sessionId }) {
+  if (!router) return null;
+  let host = hostId || (sessionId ? router.knownHostOfSession(sessionId) : null);
   host ??= router.currentHostId;
   return host && !isOwnHost(host) ? host : null;
 }

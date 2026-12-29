@@ -27,6 +27,28 @@ const BRIDGE = `(() => {
   };
 })();`;
 
+/**
+ * ホストが行を送るのは、個人のデータの保存先がこの中継になってから。そのホストに会話があると移すかを聞かれるので、
+ * 人と同じく移すと答える（中身が無ければ聞かれずに決まる）
+ */
+export async function keepOnRelay(client) {
+  const invoke = (op, args = {}) => client.cmd('invoke', { op, args });
+  async function until(done) {
+    for (const end = Date.now() + 20_000; ; await new Promise(resolve => setTimeout(resolve, 100))) {
+      const status = await invoke('place.status');
+      if (done(status)) return status;
+      if (Date.now() > end) throw new Error(`the host did not keep its data on the relay: ${JSON.stringify(status)}`);
+    }
+  }
+  const onRelay = status => Boolean(status.serverId) && status.current.id === status.serverId;
+  const asked = await until(status => onRelay(status) || status.ask === 'server');
+  const kind = asked.left.some(data => data.kind === 'server') ? 'add' : 'move';   // 画面と同じく、行き先にもうデータがあれば追加
+  if (onRelay(asked)) return;
+  await invoke('place.start', { kind, from: 'current', to: 'server' });
+  await until(status => onRelay(status) && status.move?.status === 'done');
+  await invoke('place.closeMove');   // 結果の窓は画面を塞ぐ
+}
+
 /** @param {string} dir 中継の保存先と、端末の資格の置き場 */
 export async function startDesktopHosts(dir) {
   const enrollSecret = crypto.randomBytes(32).toString('base64url');
@@ -52,28 +74,6 @@ export async function startDesktopHosts(dir) {
   async function connect(client) {
     await client.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${port}`, enrollSecret, enabled: true });
     await client.waitFor(event => event.type === 'remoteStatus' && event.status.connection.state === 'connected', { from: 0, ms: 20_000 });
-  }
-
-  /**
-   * ホストが行を送るのは、個人のデータの保存先がこの中継になってから。そのホストに会話があると移すかを聞かれるので、
-   * 人と同じく移すと答える（中身が無ければ聞かれずに決まる）
-   */
-  async function keepOnRelay(client) {
-    const invoke = (op, args = {}) => client.cmd('invoke', { op, args });
-    async function until(done) {
-      for (const end = Date.now() + 20_000; ; await new Promise(resolve => setTimeout(resolve, 100))) {
-        const status = await invoke('place.status');
-        if (done(status)) return status;
-        if (Date.now() > end) throw new Error(`the host did not keep its data on the relay: ${JSON.stringify(status)}`);
-      }
-    }
-    const onRelay = status => Boolean(status.serverId) && status.current.id === status.serverId;
-    const asked = await until(status => onRelay(status) || status.ask === 'server');
-    const kind = asked.left.some(data => data.kind === 'server') ? 'add' : 'move';   // 画面と同じく、行き先にもうデータがあれば追加
-    if (onRelay(asked)) return;
-    await invoke('place.start', { kind, from: 'current', to: 'server' });
-    await until(status => onRelay(status) && status.move?.status === 'done');
-    await invoke('place.closeMove');   // 結果の窓は画面を塞ぐ
   }
 
   return {

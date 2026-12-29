@@ -13,7 +13,7 @@ import { VisualizationFrame } from './VisualizationFrame';
 /** 会話の中の画像以外のもの（本文のコードの塊・Mermaid・提示の文書・HTML・可視化）。モーダルのプレビューが同じ道具で開く */
 export type ChatItem =
   | { kind: 'md' | 'code' | 'mermaid' | 'html'; text: string }
-  | { kind: 'visual'; content: string | (() => Promise<string>); bundle?: { hash?: string; entry?: string } | null };
+  | { kind: 'visual'; content: string | (() => Promise<string>); bundle?: { hash?: string; entry?: string } | null; hostId?: string | null };
 
 export type ImageLightboxProps = {
   src?: string;
@@ -55,7 +55,7 @@ function ChatVisual({ item, title, onReady }: { item: Extract<ChatItem, { kind: 
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => { onReady(); }, [onReady]);
   useHtmlPaper(frame, item);
-  return <VisualizationFrame frameRef={frame} content={item.content} bundle={item.bundle} title={title} preview fill />;
+  return <VisualizationFrame frameRef={frame} content={item.content} bundle={item.bundle} hostId={item.hostId} title={title} preview fill />;
 }
 
 const KINDS = { md: 'md', code: 'code', mermaid: 'mermaid', html: 'html', visual: 'html' } as const;

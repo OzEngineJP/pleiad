@@ -106,6 +106,30 @@ function remoteTab(raw, ctx) {
 }
 
 /**
+ * 主の画面から窓へ入れる、別ホストのページ（通さないものは null）。検査は remoteTab と同じで、行き先（ctx）は main が接続の記録から用意したもの
+ * （desktop/host-pages.cjs）。画面が渡すファイルのページは、行き先を含まないパス（/_pleiad/s/<会話>/<ページ>?…）だけ。
+ * 画面の言う会話とページの会話が違うもの・ファイルのページでないものは断る。隔離のページ（HTML・可視化）は URL のまま
+ * @param {any} raw
+ * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string } | null | undefined} ctx
+ */
+function hostTab(raw, ctx) {
+  if (!ctx || raw?.hostId !== ctx.hostId || (raw.kind != null && raw.kind !== 'frame') || typeof raw.url !== 'string') return null;
+  const page = raw.url.startsWith('/_pleiad/s/');
+  const tab = remoteTab(page ? { ...raw, url: ctx.origin + raw.url } : raw, ctx);
+  if (!tab) return null;
+  if (page ? !tab.sessionId || tab.sessionId !== raw.sessionId : new URL(tab.url).origin === ctx.origin) return null;
+  return { ...tab, hostPage: true };
+}
+
+/** ファイルのページ（/_pleiad/s/<会話>/file?path=…）のパス。ほかのページは null */
+function filePathOf(url) {
+  try {
+    const u = new URL(url);
+    return pageSessionOf(url) && u.pathname.endsWith('/file') ? u.searchParams.get('path') || null : null;
+  } catch { return null; }
+}
+
+/**
  * 窓の view（つなぎ先のファイルのページ）からの頼み。ページの bridge（web/pages/bridge.mjs の pleiadPage）が送る JSON の文字。
  * 会話はページの今の URL（main が見る送り元のフレーム）から取り、右パネルと同じ pageRequestOf で検査する。
  * file-menu の点は、窓の中の view の位置（pane）を足して窓の座標へ直す
@@ -239,5 +263,5 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
   windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
-  chromeRequest, chromeMessage, remoteTab, pageSessionOf, viewPageRequest, viewResult,
+  chromeRequest, chromeMessage, remoteTab, hostTab, filePathOf, pageSessionOf, viewPageRequest, viewResult,
 };

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { createPageRequestHandler } from '../../web/ui/data/side-tools.mjs';
+import { pageCapsForHost } from '../../web/ui/side-tools/panel-host.mjs';
+import { pageWindowAllowed } from '../../web/page-frame.mjs';
+import { configureHostIsolatedOrigins, configureIsolatedOrigin, isolatedVisualizationUrl } from '../../web/visualize-frame.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'panel-windows';
 export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
@@ -306,5 +311,70 @@ export default async function(t) {
       if (win === undefined) delete globalThis.window;
       else globalThis.window = win;
     }
+  }
+
+  // ---- 別ホストの会話のページ ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const H = 'h'.repeat(26), OWN = 'o'.repeat(26), origin = 'http://127.0.0.1:7499';
+    const hostOf = id => (id === 'far' ? H : null);
+    const tab = (url, sessionId) => ({ local: true, url, title: 'A', sessionId });
+    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/far/file?path=a.md#L2`, 'far'), label, { hostOf, origin }),
+      { url: '/_pleiad/s/far/file?path=a.md#L2', title: 'A', sessionId: 'far', hostId: H }, '行き先は言わず、パスとホストだけを渡す');
+    assert.equal(windowTab(tab('http://vabc.localhost:41501/viz/x/i.html', 'far'), label, { hostOf, origin }).url, 'http://vabc.localhost:41501/viz/x/i.html');
+    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/near/file?path=a.md`, 'near'), label, { hostOf, origin }),
+      { url: `${origin}/_pleiad/s/near/file?path=a.md`, title: 'A', sessionId: 'near' }, '手元の会話は今までの形のまま');
+    t.ok('別ホストの会話のページは、ホストとパスだけを窓へ渡す', true);
+
+    let listener = null;
+    const declared = [];
+    const bridge = { sessions: async () => ['near', { hostId: H, sessionId: 'far' }, { hostId: 'bad', sessionId: 'x' }], onSessions: fn => { listener = fn; return () => {}; } };
+    const watch = createWindowSessionWatch({ bridge, declare: async (ids, hostId) => { declared.push([hostId, ids]); } });
+    await tick();
+    assert.deepEqual(declared.splice(0), [[null, ['near']], [H, ['far']]], '会話はそのホストの口へ宣言する（形の違うホストは捨てる）');
+    watch.reconnected(H);
+    await tick();
+    assert.deepEqual(declared.splice(0), [[H, ['far']]], 'つなぎ直したホストにだけ送り直す');
+    listener([]);
+    assert.deepEqual(declared.splice(0), [[null, []], [H, []]], '窓のタブが無くなったら、どちらも外す');
+    watch.dispose();
+    t.ok('窓のタブの会話を、ホストごとにそのホストの口へ宣言する', true);
+
+    const seen = [];
+    const page = createWindowPage({ pageRequest: async (request, scope) => { seen.push(scope); return 'ok'; } });
+    await page({ kind: 'request', tabId: 't1', sessionId: 'far', hostId: H, request: { type: 'use-text', text: 'x', sessionId: 'far', requestId: 'r' } }, 'w1', () => {});
+    assert.equal(seen[0].hostId, H, '頼みを処理する所まで、ページのホストを渡す');
+    const asked = [];
+    const handle = createPageRequestHandler({
+      operations: { files: {} }, currentSession: () => 'far', knownSession: () => true, hostOfSession: id => (id === 'far' || id === 'far2' ? H : OWN),
+      useText: text => asked.push(['text', text]), worktrees: { ask: row => { asked.push(['ask', row.mergeSessionId]); return true; }, unask: ask => { asked.push(['unask', ask.sessionId]); return true; } },
+    });
+    assert.equal(await handle({ type: 'use-text', text: 'x' }, { sessionId: 'far', hostId: H }), true);
+    await assert.rejects(handle({ type: 'use-text', text: 'x' }, { sessionId: 'near', hostId: H }), /unavailable/, '別ホストのページは、手元の会話を名乗れない');
+    await assert.rejects(handle({ type: 'worktree', action: 'ask', row: { mergeSessionId: 'near' } }, { sessionId: 'far', hostId: H }), /unavailable/, '手元の会話へ頼みを送らせない');
+    await assert.rejects(handle({ type: 'worktree', action: 'unask', ask: { sessionId: 'near', messageId: 'm' } }, { sessionId: 'far', hostId: H }), /unavailable/);
+    assert.equal(await handle({ type: 'worktree', action: 'ask', row: { mergeSessionId: 'far2' } }, { sessionId: 'far', hostId: H }), true);
+    assert.deepEqual(asked, [['text', 'x'], ['ask', 'far2']]);
+    t.ok('別ホストのページの頼みは、そのホストの会話にだけ効く', true);
+
+    setOwnHostSource(() => OWN);
+    try {
+      const caps = { pages: 7499, isolated: 7520 };
+      assert.equal(pageCapsForHost(caps, OWN), caps);
+      const far = pageCapsForHost(caps, H);
+      assert.equal(far.pages, false, '右パネルには埋め込めない');
+      assert.equal(pageWindowAllowed(far), true, '窓では開ける');
+      assert.equal(pageWindowAllowed(caps), true);
+      assert.equal(pageWindowAllowed(pageCapsForHost({ isolated: 1 }, H)), false, 'ページの口を持たない古いホストでは開かない');
+      assert.equal(pageWindowAllowed(null), false);
+      t.ok('「右パネルに埋め込める」と「窓で開ける」を分ける', true);
+
+      const bundle = { hash: 'a'.repeat(64), entry: 'index.html' };
+      configureIsolatedOrigin({ port: 7520 });
+      configureHostIsolatedOrigins(id => (id === H ? { port: 41501 } : null));
+      const portOf = hostId => { const url = isolatedVisualizationUrl(bundle, { hostId }); return url && new URL(url).port; };
+      assert.deepEqual([portOf(null), portOf(OWN), portOf(H), portOf('z'.repeat(26))], ['7520', '7520', '41501', null], '束は記録の持ち主のホストのポートから読む');
+      t.ok('可視化の束を、記録の持ち主のホストから読む', true);
+    } finally { setOwnHostSource(null); configureIsolatedOrigin(null); configureHostIsolatedOrigins(null); }
   }
 }

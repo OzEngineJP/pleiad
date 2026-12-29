@@ -62,7 +62,12 @@ export function wireHosts({ protocolVersion }) {
   app.localRequestHost = app.requestHost;
   // PC 版のプレビューの窓のタブの会話も、手元の口が見ている会話に数えてもらう（サーバーの windows の枠。窓の頼みは手元の口から届く）
   const windowWatch = createWindowSessionWatch({ bridge: desktopBridge(window)?.previewWindows,
-    declare: sessionIds => app.transport.request('watchSession', { slot: 'windows', sessionIds }) });
+    // 別ホストのページのタブの会話は、そのホストの口へ（手元の口に宣言しない。開いていない口を、宣言のためには開かない）
+    declare: (sessionIds, hostId) => {
+      if (!hostId) return app.transport.request('watchSession', { slot: 'windows', sessionIds });
+      if (!app.hostConnections?.openHosts?.().includes(hostId)) throw noHost('window sessions');
+      return app.hostConnections.hostConnection(hostId).request('watchSession', { slot: 'windows', sessionIds });
+    } });
   // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く。
   // ワークスペースの切り替えでつなぎ直したときも届く（入口の復帰は右パネルのつなぎ直しを飛ばすので、枠の宣言はここで毎回する）
   app.transport.subscribe?.(frame => {
@@ -167,6 +172,7 @@ export function wireHosts({ protocolVersion }) {
           void app.openWaits?.reconnected();
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
+          windowWatch.reconnected(hostId);
           // 止まっている間に開いて中身を読めなかった会話・スレッドを読み直す
           if (app.hostRouter?.currentHostId === hostId && app.composerWait?.mode === 'failed') void app.select(app.state.current, { retry: true });
           app.channelsUi?.hostReady(hostId);

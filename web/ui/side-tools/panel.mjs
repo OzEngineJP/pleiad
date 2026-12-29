@@ -1,6 +1,6 @@
 import { t } from '../../i18n.mjs';
 import { bindGitPanelShortcut, focusWorkPanelOpener, setupFilePreview } from '../../file-preview.mjs';
-import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
+import { configureHostIsolatedOrigins, configureIsolatedOrigin } from '../../visualize-frame.mjs';
 import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
@@ -8,7 +8,7 @@ import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
-import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
+import { hostOfSessionOrNull, pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { isOtherHost, ownHostIdOrNull, parsePlaceKey } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
@@ -23,7 +23,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
-  onBrowserDestination = () => {}, commentScopes = null,
+  onBrowserDestination = () => {}, commentScopes = null, capabilitiesForHost = () => null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -65,14 +65,17 @@ export function mountConversationSideTools({
     while (panelMemory.size > PANEL_MEMORY_SESSIONS) panelMemory.delete(panelMemory.keys().next().value);
   };
   const createTreeViews = () => createFileTreePresentation(createRoot);
+  // OS の操作（エクスプローラーで表示・既定のアプリで開く）は、その会話のホストの PC の画面だけ。ほかのホストは断るので項目を出さない
+  const osActionsFor = id => osActions?.() === true && !isOtherHost(hostOfSessionOrNull(hostOfSession, id));
   const previewOptions = {
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
-    canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
+    canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions: osActionsFor, fetchForSession,
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
     createFileTreePresentation: createTreeViews,
     mountPreviewState: (element, props) => mountFilePreviewState(createRoot, element, props),
     mountVisualization: (element, props) => mountVisualizationFrame(createRoot, element, props),
-    canMountChild: () => Boolean(child && browserCapsFor(child.sessionId)?.pages),
+    // 作業のダイアログの右の欄は、埋め込めないホストの子でも使う（窓で開く・簡易表示。ダイアログは閉じない）
+    canMountChild: () => Boolean(child && getCapabilities(child.sessionId)?.browserUnify),
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
     onPanelState: rememberPanelState,
@@ -89,7 +92,7 @@ export function mountConversationSideTools({
   });
   const dispatchPageRequest = createPageRequestHandler({
     operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
-    knownSession, useFile, useText, jump, worktrees: worktreeActions,
+    knownSession, hostOfSession, useFile, useText, jump, worktrees: worktreeActions,
     fileMenu: preview.menu, openVisualization, mermaid: renderMermaidSource,
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
@@ -150,6 +153,10 @@ export function mountConversationSideTools({
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
+        // 窓へ渡すタブに付けるホスト（自分のホストの会話は null）と、窓から戻った別ホストのファイルの出し方（右パネルの簡易表示）
+        otherHostOf: id => { const host = hostOfSessionOrNull(hostOfSession, id); return isOtherHost(host) ? host : null; },
+        receiveHostFile,
+        ownIsolatedPort: () => ownCapabilities()?.browserUnify?.isolated ?? null,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === visibleSession() || id === child?.sessionId,
         createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
@@ -218,11 +225,20 @@ export function mountConversationSideTools({
         caps: browserCapsFor, connected: () => connected && !signal.aborted,
         tabs: unify.tabsOf, openTab: openPage, openWindow: openPageWindow,
         focusTab: (tab, id) => { mountFor(id); return unify.focusTab(tab, id); },
-        flashTab: unify.flashTab, markViz: unify.markViz,
+        flashTab: unify.flashTab, markViz: unify.markViz, mountPane: mountFor,
       });
       return browser;
     }).catch(error => { browserLoad = null; throw error; });
     return browserLoad;
+  }
+
+  /** 窓の「右パネルに入れる」で戻ってきた別ホストのファイル。今の会話なら簡易表示で開き、ほかの会話なら、その会話へ戻ったときに出す */
+  function receiveHostFile({ path, sessionId: id, hostId }) {
+    if (signal.aborted || !id || hostOfSessionOrNull(hostOfSession, id) !== hostId) return;
+    const ref = { path, line: null };
+    if (!active(id)) { rememberPanelState({ kind: 'file', ref, sessionId: id }); return; }
+    mountFor(id);
+    void preview.open(ref, null, { panel: true, sessionId: id });
   }
 
   async function openPage(input) {
@@ -306,6 +322,16 @@ export function mountConversationSideTools({
     else if (event.kind === 'screencast' && event.source === 'chrome') { if (!browser.unify.chromeRelay?.onMessage(event)) browser.chrome.onMessage(event); }
     else browser.unify.onEvent(event);
   }
+
+  /** 自分のホストの宣言。今の会話がほかのホストのものでも、手元の記録・窓の枠には手元の隔離の origin を使う */
+  function ownCapabilities() {
+    return isOtherHost(hostOfSessionOrNull(hostOfSession, currentSession())) ? capabilitiesForHost(ownHostIdOrNull()) : getCapabilities(currentSession());
+  }
+  function isolatedOriginOf(caps, hostId = null) {
+    return caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+      ? { port: caps.browserUnify.isolated, mintOnce: origins => operations.visualizationToken(origins, hostId) } : null;
+  }
+  configureHostIsolatedOrigins(hostId => isolatedOriginOf(capabilitiesForHost(hostId), hostId));
 
   const childTabs = new Map();
   function onEvent(event) {
@@ -499,8 +525,7 @@ export function mountConversationSideTools({
     layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
       const caps = getCapabilities(currentSession());
-      configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
-        ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
+      configureIsolatedOrigin(isolatedOriginOf(ownCapabilities()));
       browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),

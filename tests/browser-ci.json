@@ -69,6 +69,7 @@
   "history-heights.cjs": {"seconds": 9, "seed": "tests/browser/history-heights-seed.mjs"},
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
   "host-parity-notice.mjs": 20,
+  "host-parity-window.mjs": 25,
   "host-task-offline.mjs": 14,
   "html-paper.mjs": 13,
   "interrupt-line.mjs": {"seconds": 3, "agentBrowser": true},

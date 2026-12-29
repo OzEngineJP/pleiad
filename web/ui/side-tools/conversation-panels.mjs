@@ -15,7 +15,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent, visiblePanelSession } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
-import { hostOrOwnOrNull, isOwnHost, matchesPanelHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostOrOwnOrNull, isOtherHost, isOwnHost, matchesPanelHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
 
 export function createConversationPanels(dependencies) {
@@ -48,6 +48,7 @@ export function createConversationPanels(dependencies) {
     if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.currentHostId();
     return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
   };
+  const capabilitiesForHost = host => hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
@@ -66,10 +67,9 @@ export function createConversationPanels(dependencies) {
     jump: jumpToConversation, showMenu, notify,
     hostOfSession,
     getCapabilities: id => {
-      const hostId = hostOfSession(id);
-      const host = hostOrOwnOrNull(hostId);
-      return hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
+      return capabilitiesForHost(hostOrOwnOrNull(hostOfSession(id)));
     },
+    capabilitiesForHost,
     fetchForSession: dependencies.fetchForSession,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
     onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
@@ -204,7 +204,7 @@ export function createConversationPanels(dependencies) {
    * ホバーの 💬 などが 'pleiad-chat-preview' で頼む（web/ui/history/PresentCard.tsx・CodeCopy.tsx・MermaidDiagram.tsx）。
    * what は image・code・mermaid・doc・html・visual（web/chat-ref.mjs）、tool は開いたときに選ぶ道具（コメントの入口は 'comment'）
    */
-  function openChatItem({ what, text = '', content, bundle, caption, tool, image }, origin) {
+  function openChatItem({ what, text = '', content, bundle, hostId, caption, tool, image }, origin) {
     if (what === 'image') {
       // 提示のカードの 💬 は画像の参照を載せる。画像そのものから頼まれたときは origin が画像
       const img = image ?? (origin?.tagName === 'IMG' ? origin : null);
@@ -213,7 +213,7 @@ export function createConversationPanels(dependencies) {
     }
     const host = chatHost(origin);
     const { ref, id } = chatRefOf(origin, what);
-    const item = what === 'visual' ? { kind: 'visual', content, bundle }
+    const item = what === 'visual' ? { kind: 'visual', content, bundle, hostId }
       : { kind: { doc: 'md', code: 'code', mermaid: 'mermaid', html: 'html' }[what], text };
     showImageLightbox({
       caption, origin, scope: host.commentScope ?? '', comments: host.comments, id, chatRef: ref, item, initialTool: tool,
@@ -241,13 +241,15 @@ export function createConversationPanels(dependencies) {
       if (/^(?:blob:|data:image\/)/.test(shown)) return shown;
       return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
     };
+    // OS の操作は、画像のホストの PC の画面だけ（ほかのホストの会話では断られる）
+    const osActions = path && runtime.osActions === true && !isOtherHost(media.hostId ?? hostOfSession(sessionId));
     const show = shown => showImageLightbox({
       src: shown, caption, path, origin, scope: previewScope ?? "", comments, download: downloadOf(shown),
       id: pathless?.id, chatRef: pathless?.ref, initialTool: tool,
       openPreview: () => panels.openFile({ path, line: null }, origin, { panel: true }),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
-      reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
-      openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
+      reveal: osActions ? () => filePreview.reveal(target) : undefined,
+      openDefault: osActions ? () => filePreview.openDefault(target) : undefined,
     });
     const present = () => {
       if (!hostMediaTarget(source, media)) return show(src);
