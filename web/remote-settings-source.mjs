@@ -28,7 +28,7 @@ function createStore(initial) {
 
 /**
  * @typedef {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], open?: (page: string) => void,
- *   selected?: boolean, onSelfRemoved?: () => void,
+ *   selected?: boolean, onSelfRemoved?: () => void, revoked?: () => boolean,
  *   otherRows?: () => ReturnType<typeof import('./rows/other-rows.mjs').createOtherRows>,
  *   workspaceHosts?: ReturnType<typeof import('./plus-settings-contract.mjs').workspaceHostsLink> }} RemoteSettingsOptions
  */
@@ -288,7 +288,13 @@ export function createRemoteSettings(options) {
     revoke(id) {
       const self = id === selfDeviceId;
       return run(async () => {
-        const status = await operations.revokeDevice(id);
+        let status;
+        try { status = await operations.revokeDevice(id); }
+        catch (error) {
+          // 自分を外すと返事より先に revoked が届き、要求中の通信も閉じる。
+          if (self && options.revoked?.()) return;
+          throw error;
+        }
         if (self) options.onSelfRemoved?.();
         takeStatus(status);
       });

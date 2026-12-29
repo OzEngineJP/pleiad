@@ -53,7 +53,7 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-scope-bar .scope-header-bar-folder .scope-btn{max-width:220px}
 .settings-scope-bar .scope-btn .nm{flex:0 1 auto;min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis}
 .settings-page-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);min-width:0;margin-inline-start:auto}
-.scoped > .settings-page-actions{margin-inline-start:0}
+.settings-host + .settings-page-actions,.scoped > .settings-page-actions{margin-inline-start:0}
 .settings-page-actions:empty,.settings-page-lead:empty{display:none}
 .settings-tabs.shared-tablist{flex-wrap:nowrap;gap:var(--sp-1);margin:10px calc(-1 * var(--sp-1)) 0;padding:2px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
 .settings-tabs::-webkit-scrollbar{display:none}

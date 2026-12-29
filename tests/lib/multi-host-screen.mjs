@@ -177,6 +177,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
                 const call = { command: frame.command, args: frame.args };
                 (key === 'local' ? calls.local : calls.remote).push(call);
                 const result = answer?.(key, call);
+                if (result === 'drop-reply') return;
                 if (result !== undefined) {
                   browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: true, result }));
                   return;

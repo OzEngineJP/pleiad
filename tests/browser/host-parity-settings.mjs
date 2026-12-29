@@ -59,6 +59,7 @@ try {
     if (command === 'remoteStatus' || command === 'remoteRevoke') {
       if (command === 'remoteRevoke') {
         removed.push({ id, device: args.id });
+        if (args.id === 'self') return 'drop-reply';
         devices = devices.filter(d => d.id !== args.id);
       }
       return { enabled: true, selfDeviceId: 'self', devices, revoked: [] };
@@ -89,6 +90,10 @@ try {
     }));
     await page.addInitScript(multiHostInitScript(fixture) + `
       const bridge = window.plyDesktop.hostConnections;
+      const onStatus = bridge.onStatus;
+      const watchers = new Set();
+      bridge.onStatus = f => { watchers.add(f); const off = onStatus(f); return () => { watchers.delete(f); off(); }; };
+      window.revoke = hostId => watchers.forEach(f => f({ hostId, status: { state: 'revoked' } }));
       const openHost = bridge.open;
       window.opens = 0;
       bridge.open = (id, options) => (++window.opens, sessionStorage.testState && id === ${JSON.stringify(remote.hostId)}
@@ -223,13 +228,21 @@ try {
         if (exercise) {
           await access.selectOption('always');
           await page.getByText('会社の PC の操作の権限を広げますか？').waitFor();
-          await page.keyboard.press('Escape');
+          const old = await access.elementHandle();
+          await go('access/browser');
+          await button.filter({ hasText: 'この PC' }).waitFor();
+          assert.ok(!await old.evaluate(el => el.isConnected));
+          assert.equal(await page.getByText(/操作の権限を広げますか/).count(), 0);
+          assert.equal(await access.inputValue(), 'ask');
         }
       }
       await go('connections/agents', host);
       await lane.locator('#authSec').waitFor();
       if (host) {
         await lane.getByText('インストールは、会社の PC の前で行います').first().waitFor();
+        const left = await button.boundingBox();
+        const right = await lane.locator('#refreshAgents').boundingBox();
+        assert.ok(right.x - left.x - left.width < 25);
         await shot('05-接続先');
         await lane.locator('#authSec .connect').first().click();
         await lane.getByText('開発用', { exact: true }).first().waitFor();
@@ -306,6 +319,8 @@ try {
     await detach('この PC');
     const opens = await page.evaluate(() => window.opens);
     await confirm.locator('.btn-primary').click();
+    await until(() => removed.at(-1)?.device === 'self', 'revoke sent');
+    await page.evaluate(id => window.revoke(id), remote.hostId);
     await lane.getByText(/取り消されました/).waitFor();
     assert.deepEqual(removed.at(-1), { id: remote.hostId, device: 'self' });
     await go('chat', remote);

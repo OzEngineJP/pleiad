@@ -58,6 +58,17 @@ export default async function (t) {
   await confirm();
   t.ok('取り消しを確かめた後に表示先を替えても元のホストから外す', sent.at(-1) === b);
   deviceSource.dispose();
+  for (const revoked of [false, true]) {
+    const source = createRemoteSettings({ selected: true, revoked: () => revoked, request: async command => {
+      if (command === 'remoteStatus') return { selfDeviceId: 'self' };
+      throw new Error('offline');
+    } });
+    await source.refresh();
+    await source.revoke('self');
+    t.ok('返事より先に切断されたとき revoked だけを成功とする ' + revoked,
+      source.getSnapshot().message === (revoked ? '' : 'offline') && !source.getSnapshot().busy);
+    source.dispose();
+  }
   connection.dispose();
   t.ok('購読を残さない', !hosts[a].size());
 

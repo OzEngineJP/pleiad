@@ -4,6 +4,19 @@ import { connectionRequests, CLAUDE_ACCOUNTS_KEY, composerAccount } from '../../
 import { createSettingsOperations } from '../../settings-operations.mjs';
 import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
+// シェルは接続先と保存の節を共有するので、待ちの行名で戻り先を区別する。
+const sections = [
+  ['chat', '', 'chatDefaults'], ['chat', '', 'autoCompaction'],
+  ['access', 'shell', 'setup', 'shellTool.'], ['access', '', 'browser'], ['connections', '', 'setup'],
+];
+export function saveSection(page, tab = '') {
+  return sections.find(([id, name]) => id === page && (!name || tab === name))?.[2] ?? page;
+}
+export function savePath(section, row = '') {
+  const match = sections.find(([, , id, prefix]) => id === section && (!prefix || row.startsWith(prefix)));
+  return match ? match.slice(0, 2).filter(Boolean) : [section];
+}
+
 // ここにないページ・アカウントの範囲は、選択を覚えていても画面の既定の接続を使う。
 const pages = new Map([
   ['connections', 'heading'], ['access', 'heading'], ['remote', 'heading'],
@@ -33,14 +46,14 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
   // ページの寿命で読み手だけを外す。保存とその再試行は接続の寿命。
   async function open(target, page) {
     const { hostId, pending: stopped } = target;
-    const section = { chat: 'chatDefaults', access: 'browser', connections: 'setup' }[page] ?? page;
+    const section = saveSection(page);
     const request = stopped.forSection(section);
     const transport = { request, subscribe: target.subscribe };
     const subscribe = listener => target.subscribe(frame => { if (frame.kind === 'event') listener(frame.event); });
     const scope = { hostName: list().find(row => row.id === hostId)?.name, stopped, subscribe, invoke: target.invoke };
     const bound = { ...scope, operations: createSettingsOperations(request), openSettings: connection.openSettings };
     if (page === 'remote') {
-      const remote = createRemoteSettings({ request, selected: true, onSelfRemoved: target.removed });
+      const remote = createRemoteSettings({ request, selected: true, onSelfRemoved: target.removed, revoked: () => target.revoked });
       const off = subscribe(remote.event);
       return { scope, remote, dispose() { off(); remote.dispose(); } };
     }
@@ -61,7 +74,7 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
       const device = createDeviceSettings({ transport, connection: bound, initialPrefs: prefs });
       device.receiveCapabilities(caps);
       const source = createBrowserSettings(transport, { prefs, chromeCapability: caps?.chromeBrowser ?? null, hostPlatform: caps?.platform, chromeWaiting: [] });
-      const shell = { agents: () => backends, subscribe, invoke: (op, args) => stopped.forSection('setup')('invoke', { op, args, hostId }) };
+      const shell = { agents: () => backends, subscribe, invoke: (op, args) => stopped.forSection(saveSection(page, 'shell'))('invoke', { op, args, hostId }) };
       return { scope, device, browser: { source, available: target.kind === 'pc' }, setup: { shell },
         dispose() { source.dispose(); device.dispose(); } };
     }

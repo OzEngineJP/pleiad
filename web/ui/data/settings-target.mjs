@@ -59,6 +59,7 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
     const target = {
       hostId: targetHostId,
       capabilities: () => connection.readCapabilities?.(),
+      get revoked() { return connection.reason === 'revoked'; },
       removed: () => connection.removed?.(),
       retry: () => connection.retry?.(),
       wake: () => connection.wake?.('settings'),

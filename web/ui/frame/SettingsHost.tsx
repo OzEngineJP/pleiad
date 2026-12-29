@@ -1,7 +1,7 @@
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
-import { settingsDestination } from '../data/settings-hosts.mjs';
+import { settingsDestination, saveSection, savePath } from '../data/settings-hosts.mjs';
 import { RemoteSpinner } from '../components/RemoteSpinner';
 import { Button } from '../components/Button';
 import { Popover, type OverlayAnchor } from '../components/Popover';
@@ -22,7 +22,7 @@ export interface SettingsHosts {
   open(target: Target, page: string): Promise<Sources>;
   target(id: string): Target;
   subscribe(listener: () => void): () => void;
-  jobs(id: string): { section: string; error?: string }[];
+  jobs(id: string): { section: string; row?: string; error?: string }[];
   counts(): { byHost: Record<string, number> };
 }
 
@@ -107,7 +107,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   const denied = !!target && state === 'no-access' || state === 'approval-required';
   const stopped = state === 'cloud-stopped';
   const snapshot = target?.pending.getSnapshot();
-  const at = snapshot?.reads.get(page === 'chat' ? 'chatDefaults' : page)?.at;
+  const at = snapshot?.reads.get(saveSection(page, tab))?.at;
   const status = remote && (blocked || frozen || stopped) && <div className="settings-host-state" role="status">
     {frozen ? t('browser.video.stale') : state === 'connecting' || (ready && !current?.failed && blocked) ? t('chat.attach.host.loading')
       : denied ? <>{t('settingsHost.denied', { name })}{target && <Button className="btn" onClick={() => {
@@ -126,16 +126,16 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     if (other === id) return null;
     const jobs = hosts.jobs(other);
     const section = jobs[0]?.section;
-    const destination = ({ chatDefaults: 'chat', autoCompaction: 'chat', setup: 'connections', browser: 'access' } as Record<string, string>)[section] ?? section;
+    const destination = savePath(section, jobs[0]?.row);
     const values = { name: rows.find(r => r.id === other)?.name ?? t('settingsHost.missing'), n };
     return <div key={other} className="settings-host-state" role="status">
       {!jobs.some(job => job.error) && <RemoteSpinner />}
       {jobs.some(job => job.error) ? t('settingsHost.saveFailed', values) : t('settingsHost.saving', values)}
-      <Button className="btn" onClick={() => select(other, [destination])}>{t('settingsHost.view')}</Button>
+      <Button className="btn" onClick={() => select(other, destination)}>{t('settingsHost.view')}</Button>
     </div>;
   });
   const sources = remote ? current?.sources : undefined;
-  return { name, position, button, pending, status, blocked, frozen, sources, remote, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
+  return { id, name, position, button, pending, status, blocked, frozen, sources, remote, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
 }
 
 /** 権限を広げる操作は、確認を出した時点の宛先と変更を一緒に保持する。 */

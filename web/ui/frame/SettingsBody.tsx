@@ -102,7 +102,7 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
     navigate: next => onNavigate({ area: 'settings', path: [...page.id.split('/'), ...next] }),
   };
   function content() {
-    if (entry?.loadBody) return <LazySettingBody key={page!.stacked ? page!.entryId : page!.id} load={entry.loadBody} section={details} translate={t} />;
+    if (entry?.loadBody) return <LazySettingBody key={JSON.stringify([page!.stacked ? page!.entryId : page!.id, mixed ? undefined : host.id])} load={entry.loadBody} section={details} translate={t} />;
     if (entry?.Body) return <entry.Body {...details} />;
     // ブラウザー版で Plus の契約が無いとき（古い Plus・読めなかったとき）は、枠が組み立てるページ
     if (page!.id === 'profile') return <PlusBrowserPage t={t} />;

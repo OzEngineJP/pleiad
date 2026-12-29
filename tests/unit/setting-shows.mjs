@@ -7,7 +7,7 @@ import { settingsPages } from '../../web/frame-settings.mjs';
 import { defineSetting } from '../../core/ops/registry.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { HOST_ONLY_COMMANDS } from '../../core/ops/policy.mjs';
-import { settingsDestination } from '../../web/ui/data/settings-hosts.mjs';
+import { settingsDestination, saveSection, savePath } from '../../web/ui/data/settings-hosts.mjs';
 import { frameHash, readFrameRoute } from '../../web/frame-routes.mjs';
 import { nearbyOnly, hostKindOf, ITEM_SHOWS, shows } from '../../web/setting-shows.mjs';
 
@@ -36,6 +36,11 @@ export default async function (t) {
   }
   for (const item of ['agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']) {
     t.ok(item + ' はその PC でだけ操作できる', shows(item, pc) && !shows(item, { ...pc, remote: true }));
+  }
+  for (const [page, tab, section, row] of [['access', 'shell', 'setup', 'shellTool.fake'],
+    ['access', '', 'browser'], ['connections', '', 'setup'], ['chat', '', 'chatDefaults']]) {
+    t.ok(page + tab + ' の写しと待ちの戻り先', saveSection(page, tab) === section &&
+      savePath(section, row).join('/') === [page, tab].filter(Boolean).join('/'));
   }
   const hash = frameHash({ area: 'settings', path: ['chat'], hostId });
   t.ok('設定の住所のホストと古い住所', hash === '#pleiad/settings/host/' + hostId + '/chat' &&
