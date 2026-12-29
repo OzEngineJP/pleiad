@@ -784,26 +784,24 @@ test('a kind row picks a level per difficulty, edits its name and description, a
 test('a tab shows only its own body under the shared switch, and a warning moves to the tab that fixes it', async () => {
   const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: null } });
   const { DelegationSettings } = await import('../../web/ui/frame/settings/DelegationSettings');
-  const openPage = vi.fn();
+  const openTab = vi.fn();
   const source = {
     operations: createDelegationPageOperations({ request: server.request, subscribe: () => () => {} }),
     labelOf: (id: string) => id, modelName: (_backend: string, model: string) => model, modelsOf: async () => ({}), agents: () => ['claude', 'codex'],
-    openPage, showMenu: vi.fn(() => () => {}), openConns: vi.fn(), openAccount: vi.fn(), recheckEndpoint: vi.fn(), loadEfforts: async () => ({}),
+    openPage: vi.fn(), showMenu: vi.fn(() => () => {}), openConns: vi.fn(), openAccount: vi.fn(), recheckEndpoint: vi.fn(), loadEfforts: async () => ({}),
     workingDirectory: () => 'D:/workspace', notify: vi.fn(),
   } as any;
-  const page = (tab: 'candidates' | 'kinds' | 'detail') => <DelegationSettings source={source} t={t} tab={tab} tabs={<nav aria-label="tabs" />} />;
+  const page = (tab: 'candidates' | 'kinds' | 'detail') => <DelegationSettings source={source} t={t} tab={tab} openTab={openTab} />;
   const view = render(page('candidates'));
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(document.querySelector('.rt-candidates')).not.toBeNull();
   expect(document.querySelector('.rt-kinds')).toBeNull();
   expect(judgeButton()).toBeNull();
-  // 並びは、スイッチ → 警告 → タブの列 → 本文
+  // 警告は本文より前に出る
   const warning = screen.getByText('routing.settings.effective.noKey');
-  const nav = screen.getByRole('navigation', { name: 'tabs' });
-  expect(warning.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(nav.compareDocumentPosition(document.querySelector('.rt-candidates')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(warning.compareDocumentPosition(document.querySelector('.rt-candidates')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'apiKeys.delegation.selectKey' }));
-  expect(openPage).toHaveBeenCalledWith('delegation/detail');
+  expect(openTab).toHaveBeenCalledWith('detail');
   view.rerender(page('detail'));
   expect(document.querySelector('.rt-candidates')).toBeNull();
   await waitFor(() => expect(keyChoice()!.getAttribute('aria-expanded')).toBe('true'));

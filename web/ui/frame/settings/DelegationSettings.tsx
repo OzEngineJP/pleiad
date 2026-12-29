@@ -40,7 +40,7 @@ export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' |
 }
 
 /** 委譲のページのタブ */
-export type DelegationTab = 'candidates' | 'kinds' | 'detail';
+type DelegationTab = 'candidates' | 'kinds' | 'detail';
 
 const difficulties = ['low', 'mid', 'high'];
 const restoreFieldFocus = keepFocus as (root: HTMLElement, field?: string) => () => void;
@@ -261,10 +261,10 @@ ${one.account ?? ''}`, [one.backend, one.account ?? '']])).values()]);
 
 /**
  * 設定 › 委譲。上の「委譲先を自動で選ぶ」と警告は、3 つのタブ（候補・作業の種類・詳細）で共有する。
- * tab … 開いているタブの本文だけを出す。省くと 3 つを続けて出す。tabs … 上の部分と本文の間に置くタブの列
+ * tab … 開いているタブの本文だけを出す。省くと 3 つを続けて出す。openTab … 警告から、直す場所のあるタブを開く
  */
-export function DelegationSettings({ source, t, tab, tabs }: {
-  source: DelegationSettingsSource; t: Translate; tab?: DelegationTab; tabs?: ReactNode;
+export function DelegationSettings({ source, t, tab, openTab }: {
+  source: DelegationSettingsSource; t: Translate; tab?: string; openTab?: (tab: string) => void;
 }) {
   const { operations } = source;
   const settingScope = useSettingScope();
@@ -324,7 +324,7 @@ export function DelegationSettings({ source, t, tab, tabs }: {
   const settings = data?.settings;
   /** 警告から、直す場所（使う AI の選択・候補の一覧）へ移る。別のタブにあれば、先にそのタブを開く */
   const reveal = (where: DelegationTab) => {
-    if (tab && tab !== where) { revealAfterMove.current = where; source.openPage(`delegation/${where}`); return; }
+    if (tab && tab !== where) { revealAfterMove.current = where; openTab?.(where); return; }
     revealAfterMove.current = null;
     if (where === 'detail') {
       const select = keySelectControl.current;
@@ -335,7 +335,7 @@ export function DelegationSettings({ source, t, tab, tabs }: {
       candidatesArea.current?.focus({ preventScroll: true });
     }
   };
-  useEffect(() => { if (tab && revealAfterMove.current === tab) reveal(tab); }, [tab]);
+  useEffect(() => { if (tab && revealAfterMove.current === tab) reveal(revealAfterMove.current); }, [tab]);
   const scope = settingScope?.scope ?? 'host';
   const folderScope = scope === 'folder';
   const hostScope = scope === 'host';
@@ -401,7 +401,7 @@ export function DelegationSettings({ source, t, tab, tabs }: {
     ? scopedReset({ changed: hostScope && settings[key] !== data.defaults[key], scope, scopes, name, targetValue, onReset: () => save({ [key]: null }) })
     : undefined;
   const show = (name: DelegationTab) => !tab || tab === name;
-  if (folderMissing) return <div ref={root}>{tabs}<p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
+  if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} className="rt-page" aria-busy={!settings && !error}>
     <SettingRow item="delegationRouting" label={t('routing.settings.enable')} help={t('routing.settings.enableHelp')} reset={enableReset}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
@@ -414,7 +414,6 @@ export function DelegationSettings({ source, t, tab, tabs }: {
       {lacksCandidates && <p><span>{t('routing.settings.effective.noCandidates')}</span>
         <Button className="btn" onClick={() => reveal('candidates')}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
     </div>}
-    {tabs}
     {settings && <>
       {show('candidates') && <div className="rt-candidates" ref={candidatesArea} tabIndex={-1} data-setting-label={t('routing.settings.levelsTitle')}>
         <div className="rt-usage-at">{usageUnread
