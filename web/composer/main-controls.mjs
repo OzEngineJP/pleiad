@@ -454,6 +454,7 @@ export function createMainControls(ports) {
     return true;
   }
 
+  const startingClouds = new Set();
   /** 最後に描いたメインのホスト（手元は ''。place の repaint が選び直しを見分ける） */
   let paintedHost = '';
   /** 入力欄に最後に渡した「手元 1 台だけか」の判定（true/false/null） */
@@ -547,14 +548,22 @@ export function createMainControls(ports) {
         // 一覧の cwd は末尾の名前だけ。チップの表示に限り、ファイルの探索やフォルダー選択には渡さない。
         if (waitingForFolder) placeView.defaultFolder = ports.otherRows?.find(host, ports.current)?.cwd;
         paintedSingleLocal = placeView.singleLocal;
-        // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
-        // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
         const hostConn = host ? connections.hostConnection(host) : null;
-        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
+        const cloudStopped = hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
-          ...(cloudStopped ? { cloudStopped: true, async startCloud() {
-            if (place.mainHostId !== host || hostConn.state !== 'cloud-stopped') return;
-            if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
+          // 写しにモデルがあれば普段の欄を使う。未取得・空のときだけ停止中の案内に切り替える。
+          ...(cloudStopped && (!modelsReady || !Object.keys(ports.models).length) ? { cloudStopped: true } : {}),
+          // 起動中も接続の状態が cloud-stopped のままのことがある。
+          ...(cloudStopped && !startingClouds.has(host) ? { async startCloud() {
+            if (place.mainHostId !== host || hostConn.state !== 'cloud-stopped' || startingClouds.has(host)) return;
+            startingClouds.add(host);
+            try {
+              controls.paint();
+              if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
+            } finally {
+              startingClouds.delete(host);
+              controls.paint();
+            }
           } } : {}),
           cwd: ports.cwd, recent: recentOn(placeView.mainHostId),
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
