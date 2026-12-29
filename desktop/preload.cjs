@@ -115,6 +115,7 @@ const desktopBridge = {
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:host-connection-open', hostId, opts),
     close: hostId => ipcRenderer.invoke('pleiad:host-connection-close', hostId),
     http: (hostId, request) => ipcRenderer.invoke('pleiad:host-connection-http', hostId, request),
+    pageTicket: hostId => ipcRenderer.invoke('pleiad:host-page-ticket', hostId),
     onStatus: listener => {
       const handler = (_event, payload) => listener(payload);
       ipcRenderer.on('pleiad:host-connection-status', handler);

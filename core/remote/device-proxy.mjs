@@ -7,6 +7,7 @@
 //     以後の css / js / 画像は Cookie で通る。/ws は ?token= だけ（web/client.mjs が付ける）
 //   - Host が 127.0.0.1:<p> でなければ 403（DNS rebinding 対策）。トークンが無い・違えば 401
 //   - HTTP は GET・HEAD と、同じ origin のページ API への JSON POST。WebSocket は /ws だけ
+//   - 主の窓の右パネルに埋め込むページは、2 つ目の待ち受けの h<印>.localhost で、別の資格で配る（host-pages.mjs）
 // トークンは起動ごとの乱数。ホストへは送らない（?token= と Cookie はプロキシで落とす。ホストの UI トークンは接続口が付ける）。
 //
 // 背圧（§4.3）: ホスト → 窓は res.write() が true を返すか drain で release()、WebSocket は bufferedAmount が 64 KiB を
@@ -24,6 +25,7 @@ import { isIsolatedPagePath, isJsonContentType, isWorkspaceDataPath, pageRespons
 import { fetchSiteOk } from '../page-auth.mjs';
 import { VOICE_PATH } from '../voice/path.mjs';
 import { isolatedHostOk } from '../isolated-origins.mjs';
+import { HostPageGate, isHostPageName } from './host-pages.mjs';
 import { t, currentLocale } from '../i18n.mjs';
 
 export const PROXY_COOKIE = 'pleiad_remote_token';
@@ -98,6 +100,8 @@ export class DeviceProxy extends EventEmitter {
     this.port = 0;
     this.isolatedPort = 0;
     this.isolatedServers = [];
+    /** 主の窓に埋め込むページの口（openPages が作るまで null） */
+    this.pages = null;
     this.token = crypto.randomBytes(32).toString('base64url');
     this.requestWaitMs = requestWaitMs;
     this.log = log;
@@ -116,6 +120,14 @@ export class DeviceProxy extends EventEmitter {
   get pagePorts() { return { main: this.port, pages: this.port, isolated: this.isolatedPort }; }
   /** 窓が開く URL（トークン付き。記録やログに出さない）。 */
   get url() { return `http://127.0.0.1:${this.port}/?token=${this.token}`; }
+
+  /** 主の窓（parentOrigin）の枠に、このホストのページを出せるようにする。隔離の待ち受けが無ければ null */
+  openPages(parentOrigin) {
+    if (!this.isolatedPort || !this.hostId || this.closed) return null;
+    this.pages ??= new HostPageGate({ hostId: this.hostId, port: this.isolatedPort });
+    this.pages.allowParent(parentOrigin);
+    return this.pages;
+  }
 
   /** 使う線を差し替える（経路や資格が変わって device.mjs が線を張り替えたとき）。 */
   useLink(link) {
@@ -217,18 +229,22 @@ export class DeviceProxy extends EventEmitter {
   async #onRequest(req, res, isolated = false) {
     this.sockets.add(req.socket);
     req.socket.once('close', () => this.sockets.delete(req.socket));
-    if (isolated ? !isolatedHostOk(req.headers.host, this.isolatedPort) : !this.#hostOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('forbidden'); }
+    // h<印>.localhost はページの名前。自分のホストの名前だけに答え、ほかのホストの名前は隔離のページとしても通さない
+    const embedded = isolated && isHostPageName(req.headers.host);
+    if (embedded) isolated = false;
+    if (embedded ? req.headers.host !== this.pages?.host : isolated ? !isolatedHostOk(req.headers.host, this.isolatedPort) : !this.#hostOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('forbidden'); }
     const url = this.#parse(req);
     if (!url) { res.writeHead(400); return res.end(); }
+    if (embedded && await this.pages.handle(req, res, url.pathname)) return;
     if (isolated && !isIsolatedPagePath(req.url)) { res.writeHead(403); return res.end(); }
     const limit = pageResponseLimit(url.pathname, isolated);
     // ファイルのページの入口: ホストの入口（core/page-auth.mjs）と同じく、出どころが同じ origin かアドレスバーのときだけ通す
     if (limit && !isolated && !fetchSiteOk(req.headers['sec-fetch-site'])) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('forbidden'); }
     const method = req.method.toUpperCase();
-    const workspacePost = method === 'POST' && !isolated && isWorkspaceDataPath(url.pathname);
+    const workspacePost = method === 'POST' && !isolated && !embedded && isWorkspaceDataPath(url.pathname);
     const viaQuery = url.searchParams.get('token');
-    const queryOk = !workspacePost && !isolated && !limit && tokenEq(viaQuery, this.token);
-    if (!isolated && !queryOk && !tokenEq(tokenFromCookie(req.headers.cookie), this.token)) {
+    const queryOk = !workspacePost && !isolated && !embedded && !limit && tokenEq(viaQuery, this.token);
+    if (!isolated && !embedded && !queryOk && !tokenEq(tokenFromCookie(req.headers.cookie), this.token)) {
       res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end(t('remote.device.tokenRequired'));
     }
@@ -293,8 +309,9 @@ export class DeviceProxy extends EventEmitter {
         (out['content-encoding'] && out['content-encoding'] !== 'identity'))) return tooLarge();
       if (queryOk) out['set-cookie'] = `${PROXY_COOKIE}=${encodeURIComponent(this.token)}; HttpOnly; SameSite=Strict; Path=/`;
       if (cors) Object.assign(out, cors);
+      if (embedded) this.pages.limitHeaders(out);
       const status = Number.isInteger(head?.status) && head.status >= 100 && head.status <= 599 ? head.status : 502;
-      try { res.writeHead(status, out); } catch { res.writeHead(status, { ...(queryOk ? { 'set-cookie': out['set-cookie'] } : {}), ...(cors ?? {}) }); }
+      try { res.writeHead(status, out); } catch { res.writeHead(status, { ...(queryOk ? { 'set-cookie': out['set-cookie'] } : {}), ...(cors ?? {}), ...(embedded ? this.pages.limitHeaders({}) : {}) }); }
     });
     // 書き込みが詰まった分の窓（release）は drain で返す。ただし end() の後は drain が来ないので、
     // 詰まったまま END が届いたり窓が閉じたりしたときは finish・close で返す（返さないとチャネルの窓が尽きる）。

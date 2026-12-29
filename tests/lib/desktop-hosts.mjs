@@ -22,6 +22,7 @@ const BRIDGE = `(() => {
   window.plyDesktop = {
     platform: 'win32',
     hostConnections: { open: invoke('pleiad:host-connection-open'), close: invoke('pleiad:host-connection-close'), http: invoke('pleiad:host-connection-http'),
+      pageTicket: invoke('pleiad:host-page-ticket'),
       onStatus: on('pleiad:host-connection-status') },
     rowStores: { list: invoke('pleiad:row-stores'), call: invoke('pleiad:row-store-call'), watch: invoke('pleiad:row-store-watch'), onChange: on('pleiad:row-store-changed') },
   };
@@ -98,7 +99,7 @@ export async function startDesktopHosts(dir) {
     stored: async hostId => (await rows.store.list({ uid: OWNER, hostIds: [hostId] }, { cursor: null, limit: 1000 })).rows,
     /** 開く前の画面に、デスクトップの橋を付ける */
     async attach(page) {
-      const sender = Object.assign(new EventEmitter(), { isDestroyed: () => page.isClosed(),
+      const sender = Object.assign(new EventEmitter(), { isDestroyed: () => page.isClosed(), getURL: () => page.url(),
         send: (channel, ...args) => { page.evaluate(([name, values]) => window.__ipcEmit?.(name, values), [channel, args]).catch(() => {}); } });
       windows.add(sender);
       page.on('close', () => { windows.delete(sender); sender.emit('destroyed'); });
