@@ -34,9 +34,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/integ/') || startsWith(github.ref, 'refs/heads/release/'))) }}
 
 env:
-  # コードの取得はふつう 30 秒以内。まれに通信が止まったまま job の制限時間を使い切るので、60 秒ほとんど進まなければ切り、actions/checkout に取り直させる
-  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
-  GIT_HTTP_LOW_SPEED_TIME: '60'
   # 手動実行・新規ブランチ・タグでは直前の版と比べる。
   # PR はマージ結果の第 1 親と比べる。イベントの base.sha は取り込み先が進む前の値を指すことがある。
   PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^1' }}
@@ -53,7 +50,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_sha }}
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - name: Check the pinned release commit
         if: inputs.source_sha
@@ -66,6 +63,30 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      # PR は仮マージの親だけでは分岐点も途中の変更も読めない。両端から取り、片側だけに
+      # 属する履歴に浅い境界が残るときは、その 2 つの履歴を最後まで取る。
+      - name: Fetch the comparison history
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
+          TIP: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        shell: bash
+        run: |
+          if [[ -z "$BASE" ]]; then
+            # 範囲指定のない決定台帳の検査は origin/main との分岐点から公開ページを比べる。
+            git fetch --no-tags --depth=50 origin +refs/heads/main:refs/remotes/origin/main "$TIP"
+            BASE=$(git rev-parse origin/main)
+          else
+            if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+              BASE=$(git rev-parse HEAD^1)
+            fi
+            git fetch --no-tags --depth=50 origin "$BASE" "$TIP"
+          fi
+          # 浅い境界は親のない commit に見える。共通祖先より前で切れている分は比較に影響しない。
+          roots=$(git rev-list --max-parents=0 "$BASE...$TIP")
+          if [[ -n "$roots" && $(git rev-parse --is-shallow-repository) == true ]]; then
+            git fetch --no-tags --unshallow origin "$BASE" "$TIP"
+          fi
+          git merge-base "$BASE" "$TIP"
       - name: Reject a stale merge queue head
         if: github.event_name == 'merge_group'
         env:
@@ -147,12 +168,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_sha }}
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # agents-lint と react-ui-lint は比較元のファイルをまとめて読む。
+      - &lint-base
+        name: Ensure the lint base is available
+        shell: bash
+        run: |
+          base=$PLEIAD_TEST_UI_LINT_BASE
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          git rev-parse --verify "$base^{commit}"
       - run: npm ci
       - run: npm run build:web
       # 本物の Electron を起こす検査は Windows の 1 本目の shard だけで回す（npm test の suite は Electron の実体を使わない）
@@ -290,7 +321,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_sha }}
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -298,6 +329,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/install-chromium
+      - *lint-base
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ env.PLEIAD_TEST_UI_LINT_BASE }}
@@ -343,7 +375,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          reference=6a840fad1
+          reference=6a840fad11d26b79703ed7d2e2de4b717edb7f68
           # 成功した定期実行を新しい順に探し、最新の試行に性能ジョブの成功がある版を選ぶ。
           runs=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs" \
             -f event=schedule -f status=success -f branch="$DEFAULT_BRANCH" -F per_page=100 \
@@ -376,7 +408,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -384,6 +416,10 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/install-chromium
+      - name: Fetch UI performance commits
+        env:
+          PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
+        run: git fetch --no-tags --depth=1 origin 6a840fad11d26b79703ed7d2e2de4b717edb7f68 "$PERF_REFERENCE"
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
@@ -404,15 +440,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      # 直前版を git で照らすので、履歴ごと取る
+      # 直前版の commit を git で照らす。履歴ではなくその commit だけを取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.16.0'
           cache: npm
+      - name: Fetch the UI performance reference
+        env:
+          PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
+        run: git fetch --no-tags --depth=1 --filter=blob:none origin "$PERF_REFERENCE"
       - name: Collect the shard measurements
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
