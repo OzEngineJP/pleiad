@@ -15,7 +15,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent, visiblePanelSession } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostOrOwnOrNull, isOwnHost, matchesPanelHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
 
 export function createConversationPanels(dependencies) {
@@ -418,11 +418,13 @@ export function createConversationPanels(dependencies) {
     return routeBrowserEvent(ev, event => panels.onEvent(event));
   }
 
-  function worktreeEvent(ev) {
+  function worktreeEvent(ev, sourceHost) {
     // worktree が増えた・消えた。開いている右パネルの「残っている worktree」を取り直す
     // 委譲の子の worktree が片付くと、カードの「未取り込み」の印が変わる（worktree.live）
     if (ev.type === 'worktreesChanged') {
-      panels.gitChanged();
+      if (matchesPanelHost(sourceHost, hostOfSession())) panels.gitChanged();
+      // 一覧・委譲カードのキャッシュは手元のもの。ほかのホストの合図では触らない。
+      if (sourceHost && !isOwnHost(sourceHost)) return true;
       sessionStore.invalidateWorktrees();
       sessionStore.invalidateTaskTrees();
       refreshWorktree().catch(() => {});

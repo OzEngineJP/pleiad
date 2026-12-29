@@ -11010,11 +11010,11 @@ function notifyNewWaiting(id) {
  * silent: 再起動で作り直した中継など、既に通知済みの承認は通知・受信箱の追加を重ねない。
  * deferNotice: 会話の題を非同期で読んでから PC 通知を送る（同期の open のため）
  */
-function announcePermissionOpened({ id, payload, askedAt, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
+function announcePermissionOpened({ id, payload, askedAt, relayId = payload.remote?.relayId, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
   botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId, askedAt, detached: Boolean(detached) }, 'open', { silent });
   if (silent) return;
   // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
-  if (payload.sessionId) void inboxSources.permissionOpened({ id, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
+  if (payload.sessionId) void inboxSources.permissionOpened({ id, relayId, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
   // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
   // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
   if (payload.sessionId) {
@@ -11643,7 +11643,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         },
       });
     }
-    announcePermissionOpened({ id: cards[0].id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
+    announcePermissionOpened({ id: cards[0].id, relayId: remoteRelay?.id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     if (!runtime.sockets.size && graceExpired()) return giveUp();
     permissionsChanged();

@@ -822,7 +822,8 @@ export function mountClientChannels(ports) {
     },
     noteChats: ({ quiet }) => {
       if (!quiet) {
-        noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });
+        const hostId = ports.conversationHostId?.();
+        noteNativeAddress(state.current ? { sessionId: state.current, ...(isOtherHost(hostId) ? { hostId } : {}) } : { channelId: 'home' });
         queueMicrotask(() => ports.channelPresence.report());
       }
       void Promise.resolve(ports.prepareInitialChat?.()).catch(() => {});

@@ -48,6 +48,7 @@ const item = z.object({
   login: z.object({ backend: z.string(), account: z.string(), name: z.string(), stopped: z.number().optional(), switchedTo: z.string().optional(), reloggedIn: z.boolean().optional(), at: z.number().optional() }).optional(),
   // あなた待ちの行だけ（core/notifications.mjs の waitInfo）。入力欄の上の一覧・脇の ◆・通知の画面の「あなた待ち」が同じ元から作る
   wait: z.object({
+    sharedId: z.string().optional(),
     ask: z.enum(['approval', 'form', 'text']),
     place: z.object({ kind: z.enum(['chat', 'dm', 'thread', 'channel', 'settings']), id: z.string() }),
     askedIn: z.string().optional(),
@@ -57,7 +58,18 @@ const item = z.object({
     answeredIn: z.string().optional(),
   }).optional(),
 });
-const counts = { unread: z.number().int(), waiting: z.number().int() };
+const counts = {
+  unread: z.number().int(), waiting: z.number().int(),
+  shared: z.array(z.object({ id: z.string(), sharedId: z.string(), unread: z.boolean() })).optional(),
+};
+
+// 一覧を閉じている間や検索中も、同じ待ちを一度だけ数える。呼び出した人に見える待ちに限る。
+async function withSharedWaits(inbox, result) {
+  if (!result.waiting || !inbox.waits) return result;
+  const shared = (await inbox.waits()).items.filter(row => row.wait?.sharedId)
+    .map(row => ({ id: row.id, sharedId: row.wait.sharedId, unread: row.unread }));
+  return shared.length ? { ...result, shared } : result;
+}
 
 export const notificationOps = [
   defineOp({
@@ -74,7 +86,7 @@ export const notificationOps = [
     }),
     output: z.object({ items: z.array(item), hasMore: z.boolean(), ...counts }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'list'] } },
-    handler: async (ctx, args) => { await reconciled(ctx); return inboxOf(ctx).list(args); },
+    handler: async (ctx, args) => { await reconciled(ctx); const inbox = inboxOf(ctx); return withSharedWaits(inbox, await inbox.list(args)); },
   }),
 
   defineOp({
@@ -85,7 +97,7 @@ export const notificationOps = [
     input: z.object({}),
     output: z.object(counts),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'count'] } },
-    handler: async (ctx) => { await reconciled(ctx); return inboxOf(ctx).counts(); },
+    handler: async (ctx) => { await reconciled(ctx); const inbox = inboxOf(ctx); return withSharedWaits(inbox, await inbox.counts()); },
   }),
 
   // 決着していないあなた待ちの全部（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。

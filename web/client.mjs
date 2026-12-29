@@ -106,7 +106,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   // 別の窓・別の端末（この窓も含む）で完了を確認した。一覧の青い丸だけが変わる
   if (app.displayed.onEvent(ev)) return;
   if (app.clientSettings.accountSettingsEvent(ev)) return;
-  if (app.conversationPanels.worktreeEvent(ev)) return;
+  if (app.conversationPanels.worktreeEvent(ev, sourceHost)) return;
   if (app.clientSettings.usageEvent(ev)) return;
   if (app.cards.receiveTaskSettings(ev)) return;
   if (app.receiveHistoryLineage(ev, replay)) return;
