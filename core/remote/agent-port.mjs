@@ -22,8 +22,9 @@ const idOk = v => typeof v === 'string' && v.length >= 1 && v.length <= 64 && !/
  * @param deps.wakes(device, requester, args)  send が、終わっているタスクを起こし直す（動いている数を増やす）か。起こすなら 1 枠の予約が要る
  * @param deps.tasksFor(deviceId, ids)  sync の答え。ids のタスクの今の公開の形（task の便りの形）の配列
  * @param deps.audit(entry)             記録（by・via・deviceId・種類）。失敗しても口は止めない
+ * @param deps.mask(json)               送る便り（JSON にした文字列）の伏せ字。端末へ出る便りはすべてここを通る。承認の中継の照合・実行に使う中身は変えない
  */
-export function createAgentPort({ allowed = () => false, hostName = () => '', invoke, view = null, activeTasks = () => 0, wakes = () => false, tasksFor = () => [], audit = () => {}, log = () => {}, limits = {}, now = Date.now } = {}) {
+export function createAgentPort({ allowed = () => false, hostName = () => '', invoke, view = null, activeTasks = () => 0, wakes = () => false, tasksFor = () => [], audit = () => {}, log = () => {}, mask = body => body, limits = {}, now = Date.now } = {}) {
   const lim = { ...AGENT_LIMITS, ...limits };
   const conns = new Map();         // deviceId → Set<conn>
   const relays = new Map();        // relayId → { id, deviceId, taskId, requesterSessionId, receipt, payload, answer, answered }
@@ -37,7 +38,7 @@ export function createAgentPort({ allowed = () => false, hostName = () => '', in
 
   function sendTo(conn, msg) {
     if (conn.stream.destroyed || conn.stream.localDone) return false;
-    const body = JSON.stringify(msg);
+    const body = mask(JSON.stringify(msg));
     if (Buffer.byteLength(body) > lim.messageBytes) return false;
     conn.stream.send(body).catch(() => {});
     return true;

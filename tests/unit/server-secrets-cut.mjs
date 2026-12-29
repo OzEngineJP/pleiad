@@ -3,7 +3,10 @@
 //   - ツールの結果（開き直した履歴と、走っている会話を開いた時の畳んだ発言）
 //   - 大きいツールの入力の頭出し（lazyInput）
 //   - スレッドの要約に出す最後の返事の 1 行
-//   - Devin の ACP の値を貯める上限・投稿の引用と通知に出す書き出し（サーバーと同じ伏せる口を渡して、直に見る）
+//   - 会話の検索の抜粋・送信済みのメッセージ・会話の頭（検索の写しは別のスレッドで切る）
+//   - Devin の ACP の値を貯める上限・投稿の引用と通知の書き出し・会話や任せた作業の題・検索の写しに持つツールの入力・ほかへ見せる要約
+//     （サーバーと同じ伏せる口を渡して、直に見る）
+// ほかの PC へ送る口は tests/unit/remote-agent.mjs。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +19,11 @@ import { createDevinMapper, MAX_DEVIN_TOOL_CHARS } from '../../core/backends/dev
 import { createSecretMasker } from '../../core/secret-mask.mjs';
 import { setBeforeCut } from '../../web/before-cut.mjs';
 import { firstLineExcerpt, replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
+import { promptTitle } from '../../core/prompt-title.mjs';
+import { taskTitle } from '../../core/task-title.mjs';
+import { toolInputText } from '../../core/session-search.mjs';
+import { redactForPeer } from '../../core/redact.mjs';
+import { ROOT_TEXT_MAX, SENT_TEXT_MAX } from '../../core/ops/sessions.mjs';
 
 export const name = 'server-secrets-cut';
 export const title = '秘密の値が切れ目にまたがっても、前半を画面へ出さない（ツール結果・入力の頭・スレッドの要約）';
@@ -47,6 +55,12 @@ function directCuts(t) {
     const post = { text: straddle(72, 'e') };
     const excerpts = masker.json(JSON.stringify([replyExcerpt(post), firstLineExcerpt(post)]));
     t.ok('引用と通知の書き出しの切れ目に値の前半が無い', excerpts.includes('***') && !excerpts.includes(HEAD), excerpts);
+    for (const [label, cut] of [
+      ['会話の題', promptTitle(straddle(80, 't'))],
+      ['任せた作業の題', taskTitle(null, straddle(40, 'k'))],
+      ['検索の写しに持つツールの入力', toolInputText([{ input: { command: straddle(400, 'i') } }])],
+      ['ほかへ見せる要約', redactForPeer(straddle(100, 'p'), 100)],
+    ]) t.ok(`${label}の切れ目に値の前半が無い`, Boolean(cut) && !masker.json(cut).includes(HEAD), cut);
   } finally { setBeforeCut(null); }
 }
 
@@ -94,6 +108,31 @@ export default async function (t) {
     const read = await invoke('channels.read', { channelId: channel.id });
     const last = read.summaries?.[root.id]?.last;
     t.ok('スレッドの要約の最後の返事に値の前半が無い', Boolean(last?.text) && !last.text.includes(HEAD), JSON.stringify(last));
+
+    const say = async text => {
+      const { sessionId: id } = await c.cmd('newSession', { backend: 'fake', cwd: scratch });
+      await c.runTurn({ sessionId: id, prompt: `echo:${text}` });
+      return id;
+    };
+    // 抜粋は一致の手前から 140 字。返答の 130 字目から値を始める
+    const found = await say(`zzneedle ${'n'.repeat(121)}${TOKEN}`);
+    const long = await say(straddle(SENT_TEXT_MAX - 'echo:'.length, 's'));
+    const headed = await say(straddle(ROOT_TEXT_MAX - 'echo:'.length, 'h'));
+    const until = async (run, ready) => {
+      for (const end = Date.now() + 15_000; ; await new Promise(r => setTimeout(r, 100))) {
+        const value = await run();
+        if (ready(value) || Date.now() > end) return value;
+      }
+    };
+    const hits = await until(() => invoke('sessions.search', { query: 'zzneedle' }), v => v.sessions.some(s => s.sessionId === found && s.hits.length));
+    const excerpts = JSON.stringify(hits.sessions);
+    t.ok('会話の検索の抜粋の切れ目に値の前半が無い', excerpts.includes('zzneedle') && !excerpts.includes(HEAD), show(hits.sessions));
+    const sent = await until(() => invoke('sessions.sentMessages', { limit: 20 }), v => v.items.some(i => i.sessionId === long));
+    const sentText = sent.items.find(i => i.sessionId === long)?.text ?? '';
+    t.ok('送信済みのメッセージの切れ目に値の前半が無い', sentText.length > 0 && !sentText.includes(HEAD), show(sentText) || JSON.stringify(sent.items.map(i => [i.sessionId === long, i.text.length])));
+    const roots = await until(() => invoke('sessions.roots', {}), v => v.roots.some(r => r.sessionId === headed && r.first));
+    const first = roots.roots.find(r => r.sessionId === headed)?.first?.text ?? '';
+    t.ok('会話の頭の切れ目に値の前半が無い', first.length > 0 && !first.includes(HEAD), show(first) || `len=${first.length}`);
   } finally {
     c.close();
     await server.stop();

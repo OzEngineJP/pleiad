@@ -62,6 +62,8 @@ export function createSecretMasker() {
       encoded = [...new Set(list.flatMap(v => [jsonForm(v), v]))].sort((a, b) => b.length - a.length);
     },
     get size() { return plain.length; },
+    /** 伏せる値の一覧（別のスレッドに同じ伏せ方をさせるときに渡す。差し替えるたびに別の配列になる） */
+    get values() { return plain; },
     /** text の末尾が、どれかの値の書き出し（値そのものより短い）になっている長さ。無ければ 0（流れの続きで値が完成するかもしれない分） */
     partial(text) {
       let keep = 0;
@@ -86,15 +88,15 @@ export function createSecretMasker() {
       for (const v of encoded) if (out.includes(v)) out = out.split(v).join(SECRET_MASK);
       return out;
     },
-    /** 値（オブジェクト・配列・文字列）を深くたどって伏せる。変わらなければ同じものを返す */
+    /** 値（オブジェクト・配列・文字列）を深くたどって、JSON にして送る時と同じ伏せ方をする（鍵の名前も）。変わらなければ同じものを返す */
     deep(value) {
       if (!plain.length) return value;
-      if (typeof value === 'string') return this.text(value);
+      if (typeof value === 'string') return this.json(value);
       if (Array.isArray(value)) { let changed = false; const out = value.map(v => { const m = this.deep(v); if (m !== v) changed = true; return m; }); return changed ? out : value; }
       if (value && typeof value === 'object') {
-        let changed = false; const out = {};
-        for (const [k, v] of Object.entries(value)) { const m = this.deep(v); if (m !== v) changed = true; out[k] = m; }
-        return changed ? out : value;
+        let changed = false;
+        const out = Object.entries(value).map(([k, v]) => { const key = this.json(k), m = this.deep(v); if (key !== k || m !== v) changed = true; return [key, m]; });
+        return changed ? Object.fromEntries(out) : value;
       }
       return value;
     },
