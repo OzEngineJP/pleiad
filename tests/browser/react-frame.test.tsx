@@ -5,6 +5,7 @@ import { AppFrame, type AppFrameProps, type FrameOutlets, type FrameSectionProps
 import { createInputSettings, createNotificationSettings } from '../../web/ui/data/desktop-settings.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
 import { createSecretStorageWatch } from '../../web/ui/data/secret-storage-watch.mjs';
+import { watchSettingTabs } from '../../web/ui/frame/desktopSettings';
 import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
 import { createDeviceSettings } from '../../web/ui/data/device-settings.mjs';
 import { configurePreviewConfirmation, confirmedPreview, receivePreviewViolation, releaseConfirmedPreview } from '../../web/preview-confirm.mjs';
@@ -310,6 +311,16 @@ test.each([
   if (!fix) expect(status.querySelectorAll('p')).toHaveLength(2);
   const nav = screen.getByRole('button', { name: 'settings.nav.secretsUnencrypted' });
   expect(nav.textContent).toContain('⚠');
+});
+
+test('the frame is told to redraw when the storage state arrives after the settings page opened', async () => {
+  const request = vi.fn(async () => ({ keys: [], storage: { encrypted: false, backend: 'plain', cause: 'noKeyring' } }));
+  const storage = createSecretStorageWatch({ request, subscribe: () => () => {} });
+  const changed = vi.fn();
+  const stop = watchSettingTabs({ apiKeys: { request, subscribe: () => () => {}, storage } }, changed);
+  expect(changed).not.toHaveBeenCalled();
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  stop();
 });
 
 test('the storage watch reads again when the host connects after the first try failed', async () => {
