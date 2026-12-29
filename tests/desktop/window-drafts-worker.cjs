@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 const { app, BrowserWindow, WebContentsView, session, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
