@@ -51,12 +51,12 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
   /**
    * @param {() => ({ place: object|null, mentions?: string[] })} [context]  録音を始めたときの場所の id（ホストが整えるときの文脈を読む）
    */
-  function mount(composer, target, allowed = () => true, context = () => ({})) {
+  function mount(composer, target, allowed = () => true, context = () => ({}), voice) {
     if (!shellPassesVoice()) return;
     const { editor, els: { composer: form, prompt, send } } = composer;
     const slot = composer.voiceSlot();
     const events = new AbortController();
-    const canUse = () => usable() && allowed();
+    const canUse = () => usable(voice) && allowed();
     // undoable = タッチの「元の文字に戻す」の対象 { target, value, raw, span, step, changed, top }
     let run, note = '', previous, undoable = null;
     const hold = holdHeight(prompt, target);
@@ -276,6 +276,8 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       if (active || prompt.disabled || prompt.readOnly || editor.whenIdle(toggle)) return;
       clearFlash();
       const at = context();
+      const source = voice?.();
+      if (voice && !source) return;
       const r = { target: target(), fixed: '', pending: new Map(), phase: 'starting' };
       r.write = editor.beginDictation(kind => edit(r, kind));
       active = run = r;
@@ -286,7 +288,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
       r.write.place();   // focus() は先頭に置く。録音中に貼る添付が、話す位置に合うようにする
       paint();
       const fail = () => { if (run === r) finish(t('voice.note.sttUnavailable')); };
-      r.link = createLink({ token, mode: 'dictate', openChatVoiceSocket, onAudio() {}, onClose: fail,
+      r.link = createLink({ token, mode: 'dictate', openChatVoiceSocket: voice ? source.openChatVoiceSocket : openChatVoiceSocket, onAudio() {}, onClose: fail,
         onJson: msg => hear(r, msg) });
       try {
         r.context = new AudioContext();

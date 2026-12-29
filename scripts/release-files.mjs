@@ -54,11 +54,11 @@ export function readBetaBase(root) {
 
 export const betaBaseText = ({ base, anchor, number }) => JSON.stringify({ base, anchor, number }, null, 2) + '\n';
 
-/** 正式版 X.Y.Z を出すときの、次の先行版の起点。X.Y.(Z+1)-beta.1 から始まる */
-export function betaBaseAfterStable(stableVersion) {
+/** 正式版 X.Y.Z を出すときの、次の先行版の起点。main の祖先である起点を保ち、切り出し時と同じ計算にする */
+export function betaBaseAfterStable(stableVersion, { anchor, number }) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(stableVersion);
   if (!m) throw new Error(`正式版の形が違う: ${stableVersion}`);
-  return { base: `${m[1]}.${m[2]}.${Number(m[3]) + 1}`, anchor: `v${stableVersion}`, number: 0 };
+  return { base: `${m[1]}.${m[2]}.${Number(m[3]) + 1}`, anchor, number };
 }
 
 function isReleaseOnlyPath(file) {

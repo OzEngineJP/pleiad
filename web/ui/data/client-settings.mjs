@@ -1,4 +1,6 @@
 import { readPlaceStatus } from '../data-location/status.mjs';
+import { noticeOf } from '../../plus-host-link.mjs';
+import { settleForSend } from '../../host-router.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
 import { remoteHostDisplay } from '../../remote-shell.mjs';
@@ -105,9 +107,11 @@ export function createClientSettings(dependencies) {
       event(ev) {
         if (!ev.status) return;
         // 使う実行ファイルが入れ替わった。選べるモデルは版で変わるので、覚えた一覧を捨てて引き直す
+        const finished = status?.update?.state === 'running' && ev.status.update?.state !== 'running';
         const replaced = status && exes(status) !== exes(ev.status);
         status = ev.status; error = ''; tell();
         if (replaced) forgetVocab(backendId);
+        if (finished) void refreshAuth({ backend: backendId, probe: true });
       },
     };
     cliSelectionSources.set(backendId, source);
@@ -146,10 +150,10 @@ export function createClientSettings(dependencies) {
     // 読み直しが 1 巡した回数の印（見た目には使わない。実画面の試験が、始まっていた確かめの終わりを待つ）
     check: () => refreshAuth({ unsettled: true }).finally(() => { const d = document.documentElement.dataset; d.agentRechecks = String((Number(d.agentRechecks) || 0) + 1); }),
   });
-  // 設定 › bot（web/memory-settings.mjs。毎晩の整理の入切・時刻・引き継ぎと、状態・明示操作・bot ごとの記憶への入口。［ログイン］はエージェント設定へ移す）
+  // bot の入切（設定 › 一般。web/ui/frame/settings/MemorySettings.tsx）
 
   function openMemorySettings() {
-    return settingsConnection.openSettings('memory');
+    return settingsConnection.openSettings('general');
   }
 
   // bot のページの記憶の整理の［ログイン］（元の MemorySettings と同じ動き: ログインを始め、設定の案内を開く）。
@@ -157,7 +161,7 @@ export function createClientSettings(dependencies) {
   function loginMemory(backend) {
     if (!backend) return;
     authLogin(backend);
-    onboarding.open('setup');
+    onboarding.open('connections/agents');
   }
 
   // 狭い画面の引き出しから開いたなら閉じておく。
@@ -223,8 +227,8 @@ export function createClientSettings(dependencies) {
     refreshRowsNotice();
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
-    // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
-    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
+    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、データの保存先のページを開いているときだけ）
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('data') }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
       paintSideFoot();
     });
@@ -232,16 +236,38 @@ export function createClientSettings(dependencies) {
   }
 
   function startSettings() {
-    settingsTransport = { request: requestHost, subscribe: transport.subscribe };
     settingsConnection = createSettingsConnection({
-      transport: settingsTransport, accounts: sessionStore.connections, navigate: frame.navigate,
+      cloud: plusBrowser ? {
+        current: () => {
+          const id = ownHostIdOrNull();
+          if (!id || dependencies.plusHost?.status?.readOnly) return null;
+          const host = dependencies.hostConnections.hostConnection(id);
+          return host.cloud ? host : null;
+        },
+        reason: host => {
+          const notice = noticeOf({ state: 'cloud-unavailable', reason: host.wakeReason });
+          // i18n-dynamic: app.hostNotice.
+          return notice ? t(`app.hostNotice.${notice.id}.title`) : t('app.hostNotice.capacity.title');
+        },
+        settle: host => settleForSend(host, { cause: 'settings' }),
+        subscribe: listener => dependencies.plusHost?.subscribeStatus(listener),
+      } : null,
+      transport: { request: requestHost, subscribe: transport.subscribe }, accounts: sessionStore.connections, navigate: frame.navigate,
     });
+    settingsTransport = { request: settingsConnection.requestFor('voice'), subscribe: transport.subscribe };
+    // bot の電源も、止まっているクラウドでは保存値を読み、ほかの行と同じ待ちで保存する
+    const { stopped } = settingsConnection;
+    const power = (op, args) => settingsConnection.requestFor('general')('invoke', { op, args: { key: 'botEnabled', ...args } }).then(result => result.value);
+    const botPower = stopped && botEnablement ? {
+      read: () => stopped.getSnapshot().stopped ? power('settings.get') : botEnablement.read(),
+      write: value => power('settings.set', { value }),
+    } : botEnablement;
     deviceSettings = createDeviceSettings({
       transport: settingsTransport, connection: settingsConnection,
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
       loginItem: !remoteBridge(window) ? desktopBridge(window)?.loginItem : undefined,
       platform: desktopBridge(window)?.platform,
-      botEnablement,
+      botEnablement: botPower,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = { power: deviceSettings.general };
@@ -250,7 +276,7 @@ export function createClientSettings(dependencies) {
       releaseInfoUrl: new URL(releaseInfoPath, import.meta.url), fullReleaseInfoUrl: new URL(fullReleaseInfoPath, import.meta.url),
       open: () => {
         if ($('onboardingDialog').open) $('onboardingDialog').close();
-        onboarding.open('updates');
+        onboarding.open('about');
       },
       lock: onboarding.lock,
       hasUpdate(available) {
@@ -281,6 +307,7 @@ export function createClientSettings(dependencies) {
   function startSettingsSources() {
     usageSettings = {
       source: usageSource,
+      savedUsage: backend => settingsConnection.requestFor('')('providerUsage', { backend }),
       get backends() { return state.backends; },
       endpoints: async agent => (await compatEndpoints.load(true)).filter(e => e.agent === agent),
       onUsageLogin: usageLogin,
@@ -341,7 +368,7 @@ export function createClientSettings(dependencies) {
           if (link === 'billing') {
             const due = billingContracts(status?.account?.billing).find(contract => contract.state === 'past_due');
             const manage = due && managementLink(status, due);
-            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('plus');
+            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('profile');
           }
           const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
           if (url) return plusSettings.openBilling(url);
@@ -420,13 +447,19 @@ export function createClientSettings(dependencies) {
   function startDesktopSources() {
     // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
     // 設定 › 通知。この PC の設定とスマホの一覧（スマホの種類・ロック画面の会話名はスマホのアプリで変える）
-    browserSettings = createBrowserSettings(settingsTransport, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
+    browserSettings = createBrowserSettings({ ...settingsTransport, request: settingsConnection.requestFor('browser') }, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
     inputSettings = createInputSettings(settingsConnection, { prefs: state.prefs, backends: state.backends });
     notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
-    // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
-    apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
-      storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
-      openEndpoints: openAgentConns, openPage: (name) => settingsConnection.openSettings(name),
+    // 設定 › 秘密情報と変数。使っている所のリンクは、接続先は設定 › 接続先のそのエージェント、ほかはそのページ・タブへ
+    apiKeysSettings = { request: settingsConnection.requestFor('apiKeys'), subscribe: settingsConnection.subscribe,
+      storage: createSecretStorageWatch({ request: requestHost, subscribe: listener => {
+        // 止まっているクラウドは ready を流さない。止まっていると分かったところで、起こさずに読む
+        const { stopped } = settingsConnection;
+        const off = stopped?.subscribe(() => { if (stopped.getSnapshot().stopped) listener({ kind: 'ready' }); });
+        const detach = transport.subscribe(listener);
+        return () => { off?.(); detach(); };
+      } }),
+      openEndpoints: openAgentConns, openPage: (path) => settingsConnection.openSettings(path),
       recentFolders: () => cwdOptions().map((o) => o.value),
       // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）
       chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {
@@ -434,11 +467,11 @@ export function createClientSettings(dependencies) {
         const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
-    // 設定 › ホストと端末 › 共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は API キーの画面と同じ
+    // 設定 › リモート接続 › 組織と共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は秘密情報と変数の画面と同じ
     sharingSettings = createSharingSettings({ request: requestHost,
       recentFolders: apiKeysSettings.recentFolders, chooseFolder: apiKeysSettings.chooseFolder });
     contextSettings = {
-      request: requestHost, subscribe: settingsConnection.subscribe,
+      request: settingsConnection.requestFor('instructions'), requestFor: settingsConnection.requestFor, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
       // コネクターのアカウントの「ログイン」「ログインし直す」: Claude のアカウントの面を、そのアカウントの行から開く
       openAccount: (opts) => claudeAccounts.open(opts),
@@ -449,11 +482,11 @@ export function createClientSettings(dependencies) {
 
   function registerSettings() {
     const delegationSettings = {
-      operations: createDelegationPageOperations(settingsTransport),
+      operations: createDelegationPageOperations({ ...settingsTransport, request: settingsConnection.requestFor('delegation') }),
       ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
       modelsOf: createRoutingModelsOf({ backends: () => state.backends.map((b) => b.id), cwd: () => state.cwd || '', loadVocab, refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
-      openPage: name => settingsConnection.openSettings(name),
+      openPage: path => settingsConnection.openSettings(path),
       workingDirectory: () => state.cwd || '',
       // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス
       openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
@@ -470,8 +503,12 @@ export function createClientSettings(dependencies) {
       openConns: openAgentConns,
     };
     const setupSettings = {
-      recheck: () => refreshAuth({ probe: true }),
-      shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
+      recheck: async () => {
+        await settingsConnection.stopped?.refresh('setup');
+        return refreshAuth({ probe: true });
+      },
+      shell: { agents: () => state.backends, subscribe: settingsConnection.subscribe,
+        invoke: (op, args) => settingsConnection.requestFor('setup')('invoke', { op, args }) },
       connections: {
         read: () => state,
         subscribe(listener) {
@@ -479,7 +516,10 @@ export function createClientSettings(dependencies) {
           return () => authListeners.delete(listener);
         },
         agentRows, rowAgent, isRemote: () => Boolean(remoteBridge(window)),
-        checkAuthNow, submitCode: submitAuthCode, focusTargets,
+        checkAuthNow: backend => {
+          if (!settingsConnection.stopped?.waiting()) return checkAuthNow(backend);
+          void settingsConnection.stopped.refresh('setup').then(() => checkAuthNow(backend), () => {});
+        }, submitCode: submitAuthCode, focusTargets,
         // 接続先の一覧の状態と操作（web/ui/data/connections/connection-controller.mjs）と、管理の面の store
         conn: agentConnections, stores: { claudeAccounts, agentAccounts, compatEndpoints },
         cliSelection: (id) => cliSelectionSettings(id),
@@ -490,8 +530,26 @@ export function createClientSettings(dependencies) {
     const chatDefaults = {
       agents: () => state.backends.filter((b) => b.id !== 'fake').map((b) => ({ id: b.id, label: b.label })),
       loadVocab: (id) => loadVocab(id, '', state.cwd || ''),
-      loadEfforts: ({ backend, model }) => requestHost('efforts', { backend, account: '', model, cwd: state.cwd || undefined }),
-      showMenu, subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+      loadEfforts: ({ backend, model }) => settingsConnection.requestFor('chatDefaults')('efforts', { backend, account: '', model, cwd: state.cwd || undefined }),
+      subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+      // 接続先の候補は入力欄の選択と同じ一覧。この PC の既定は、接続先の［既定にする］と同じ口で読み書きする
+      connections: {
+        load: (id) => dependencies.connChoices.load(id),
+        choices(id, account) {
+          const { accounts, endpointView } = dependencies.connChoices;
+          const [cli, ...endpoints] = endpointView(id, '')?.options ?? [];
+          const [, ...registered] = accounts(id, account) ?? [];
+          return [
+            { kind: 'cli', id: '', label: cli?.label ?? state.backends.find((b) => b.id === id)?.defaultConnectionLabel ?? t('conn.cliLogin'), note: state.auth.get(id)?.account || undefined },
+            ...registered.map((row) => ({ kind: 'account', id: row.value, label: row.label, note: row.gone ? row.hint : row.warn ? t('settings.agents.loggedOut') : undefined })),
+            ...endpoints.map((row) => ({ kind: 'endpoint', id: row.value, label: row.label, note: row.sub })),
+          ];
+        },
+        defaultOf: (id) => agentConnections.connDefaultOf(id),
+        // 停止中のクラウドでは、ほかの行と同じ待ち（チャットのページの口）で保存する
+        setDefault: (id, target) => agentConnections.setConnDefault(id, target, (agent, to) =>
+          settingsConnection.requestFor('chatDefaults')('compatEndpointDefault', { agent, ...to })),
+      },
     };
     registerDesktopSettings({
       chatDefaults,
@@ -506,7 +564,7 @@ export function createClientSettings(dependencies) {
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {
-        invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
+        stopped: settingsConnection.stopped, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
         // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
         chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {
           const picked = await desktopBridge(window).chooseFolder().catch(() => null);

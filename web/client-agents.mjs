@@ -15,7 +15,9 @@ import { applyToolHints, applySubagentTools } from './render.mjs';
  *   sessionStore: ReturnType<typeof import('./session-store.mjs').createSessionStore> }} options
  */
 export function createClientAgents({ sessions, currentId, getDefaultBackend, fetchBackends, beforeBrands,
-  onBackends, getComposerBackend, syncTopbar, sessionStore }) {
+  onBackends, getComposerBackend, syncTopbar, sessionStore,
+  currentRow = () => null,
+  remoteHost = () => '', remoteDefaultBackend = () => null }) {
   let backends = [];
   const brandListeners = new Set();
   const { vocab: vocabRequests, efforts: effortsLoader } = sessionStore;
@@ -29,15 +31,17 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   function retiredHere() {
     const notice = personalNotice();
     if (notice) return notice;
-    const session = sessions().find((x) => x.id === currentId());
+    const session = currentRow();
     if (session?.deletedBot) return t('deletedBotReadOnly');
     if (session?.viewOnly) return t('session.origin.viewOnly', { agent: labelOf(session.backend) });
     return session?.retired ?? null;
   }
 
   function activeBackendId() {
-    const s = sessions().find((x) => x.id === currentId());
-    return s?.backend ?? getDefaultBackend() ?? null;
+    const s = currentRow();
+    const host = remoteHost();
+    // ほかのホストの会話は、行がまだ読めていなくても手元の既定を先に使わず、そのホストの既定を使う
+    return s?.backend ?? (host ? remoteDefaultBackend(host) : null) ?? getDefaultBackend() ?? null;
   }
 
   function capsOf(id) {
@@ -134,10 +138,10 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     }
   }
 
-  /** 最近使った作業ディレクトリ。いつ使ったかを添える */
-  function cwdOptions() {
+  /** 最近の作業場所（いつ使ったかを添える）。rows は、ほかのホストに作る・書くときのそのホストの会話の行（別の PC のパスを混ぜない） */
+  function cwdOptions(rows = sessions()) {
     const seen = new Map();
-    for (const s of sessions()) {
+    for (const s of rows) {
       if (!s.place) continue;
       if (!seen.has(s.place) || (s.lastModified ?? 0) > seen.get(s.place)) seen.set(s.place, s.lastModified ?? 0);
     }

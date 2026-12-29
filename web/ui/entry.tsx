@@ -28,7 +28,7 @@ import { commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
 import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
-import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelPosts as mountPosts, LoadError } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
@@ -70,7 +70,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
-import { registerMessageRefs } from './history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -132,7 +132,7 @@ import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
-import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
+import { desktopSettingsEntries, watchSettingTabs, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
 import { createCheckingHost, mountPlusEntrance as mountEntrance, PlusEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
@@ -257,6 +257,12 @@ export { createOpenWaits } from './data/open-waits.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
 
 export type MountRoot = typeof createRoot;
+export function loadErrorRow(props: Parameters<typeof LoadError>[0]) {
+  const host = contentsHost();
+  flushSync(() => createRoot(host).render(<LoadError {...props} />));
+  return host;
+}
+
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const showSendingRow = mountSendingRow.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
@@ -786,7 +792,7 @@ export const mountMermaid = mountDetached(presentMermaid);
 // A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
 export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
-export const installMessageRefs = () => registerMessageRefs(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot, mountDetached(presentPagePreview));
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));
@@ -933,12 +939,12 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     ...(plus.source.avatar && { avatar: plus.source.avatar }),
   } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  // 共有の項目は、読んだ中身（PC か、組織のクラウドか）で出す・出さないが決まる。中身が変わったら左の列を描き直す
-  const stopSharing = store && sources.sharing?.subscribe(() =>
+  // 読んだ中身で出す・出さないが決まるタブがある。変わったら左の列とタブを描き直す
+  const stopTabs = store && watchSettingTabs(sources, () =>
     store.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } })));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => {
-    if (stopSharing) stopSharing();
+    if (stopTabs) stopTabs();
     store?.setState(({ frame }) => ({
       frame: {
         ...frame,
@@ -958,7 +964,7 @@ function plusEntrance(store: Store) {
   return {
     billing: () => {
       const sections = frame().plusSections;
-      if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
+      if (sections) void sections('payment', 'personal').catch(() => openExternalLink(sectionUrls.billing));
       else openExternalLink(sectionUrls.billing);
     },
   };

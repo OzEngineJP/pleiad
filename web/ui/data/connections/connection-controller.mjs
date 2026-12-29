@@ -30,13 +30,15 @@ export function createConnectionController({
    * ［既定にする］。互換の接続先は既定の接続先を書く。アカウント・CLI のログイン（''）は既定のアカウントを書き、既定の接続先を公式に戻す
    * （サーバーの compatEndpointDefault が 1 回で両方を書く）
    */
-  async function setConnDefault(bid, target) {
+  /** save は送る口。停止中のクラウドで保存できなかったとき（settingFailed）は、その口の行が理由を出すので、ここでは知らせずに投げ直す */
+  async function setConnDefault(bid, target, save = settingsOperations.defaultEndpoint) {
     const { compatEndpoints } = readPanels();
     // 失敗は設定の「いまのエラー行」へ。設定が開いていなければ（行が画面に無ければ）通知で出す
     const errorLine = setupErrorLine?.();
     if (errorLine) errorLine.textContent = '';
-    try { await settingsOperations.defaultEndpoint(bid, target); }
+    try { await save(bid, target); }
     catch (error) {
+      if (error.settingFailed && save !== settingsOperations.defaultEndpoint) throw error;
       const text = t('conn.defaultFailed', { error: error.message });
       if (errorLine?.isConnected) errorLine.textContent = text;
       else notify(text);

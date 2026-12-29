@@ -61,21 +61,31 @@ function mount(source: AgentConnectionsSource, props: { agent?: string; toUpdate
 }
 
 const row = (id: string) => document.querySelector(`#authSec .agent-card[data-agent="${id}"]`) as HTMLElement;
+/** 行の下の段（状態・版・知らせ） */
+const line = (card: HTMLElement) => card.querySelector('.agent-row-line')?.textContent;
 
-test('a signed-in agent without a connection list offers sign-out and a status check, and shows where its CLI is', () => {
-  const { source } = fakeConnections([{ id: 'opencode', label: 'OpenCode' }],
+test('a signed-in agent without a connection list offers sign-out and a status check, and opens to show where its CLI is', () => {
+  const { source, conn, notify } = fakeConnections([{ id: 'opencode', label: 'OpenCode' }],
     { opencode: { installed: true, supported: true, loggedIn: true, account: 'me@example.test', cliPath: '/bin/opencode', cliVersion: '1.2' } });
   mount(source);
   const card = row('opencode');
   expect(within(card).getByText('settings.agents.stateOn')).toBeTruthy();
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.signOut' }));
   expect(source.conn.askLogout).toHaveBeenCalledWith(expect.objectContaining({ id: 'opencode' }));
-  fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.checkStatus' }));
+  fireEvent.click(within(card).getByRole('button', { name: /settings\.agents\.recheckOf/ }));
   expect(source.checkAuthNow).toHaveBeenCalledOnce();
-  const meta = card.querySelector('.agent-meta')!;
-  expect(meta.querySelector('.acct')?.textContent).toBe('me@example.test');
-  expect(meta.querySelector('.path')?.getAttribute('title')).toContain('settings.agents.cliVersion');
-  expect(card.querySelector('.agent-conn')).toBeNull();
+  expect(line(card)).toBe('settings.agents.stateOn · me@example.test · 1.2');
+  const body = card.querySelector('.agent-conn') as HTMLElement;
+  expect(body.hidden).toBe(true);
+  fireEvent.click(within(card).getByRole('button', { name: /cliSelection\.aria/ }));
+  expect(conn.toggleAgentConn).toHaveBeenCalledWith(expect.objectContaining({ id: 'opencode' }));
+  conn.openAgent = 'opencode';
+  act(() => notify());
+  expect(body.hidden).toBe(false);
+  expect(body.querySelector('.conn-panel')).toBeNull();
+  const path = body.querySelector('.agent-path')!;
+  expect(path.textContent).toBe('/bin/opencode');
+  expect(path.getAttribute('title')).toContain('settings.agents.cliVersion');
 });
 
 test('a logged-out agent shows the sign-in step through the shared row state and starts the login', () => {
@@ -103,7 +113,7 @@ test('an agent with connection lists shows a count, a status check and a toggle;
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(toggle);
   expect(source.conn.toggleAgentConn).toHaveBeenCalledWith(expect.objectContaining({ id: 'claude' }));
-  fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.checkStatus' }));
+  fireEvent.click(within(card).getByRole('button', { name: /settings\.agents\.recheckOf/ }));
   expect(source.checkAuthNow).toHaveBeenCalledOnce();
 });
 
@@ -131,7 +141,9 @@ test('a counted row says how many connections need attention', () => {
     { antigravity: { installed: true, supported: true, loggedIn: true } },
     { conn: { connCounts: vi.fn(() => ({ n: 1, fix: 1 })) } });
   mount(source);
-  expect(row('antigravity').querySelector('.arow-s .st.fail')?.textContent).toBe('conn.needFix {"n":1}');
+  const state = row('antigravity').querySelector('.agent-row-line.agent-strong')!;
+  expect(state.textContent).toBe('conn.needFix {"n":1}');
+  expect(state.querySelector('.setting-warn-mark')).toBeTruthy();
 });
 
 test('a login in progress shows the cancel step, the login links and a code box that only submits real input', async () => {
@@ -140,10 +152,13 @@ test('a login in progress shows the cancel step, the login links and a code box 
   state.authUrl.set('claude', { url: 'https://login.example.test/start', message: 'Paste the code' });
   mount(source);
   const card = row('claude');
-  expect(within(card).getByText('settings.agents.loginPending')).toBeTruthy();
+  expect(line(card)).toBe('conn.pending');
   fireEvent.click(within(card).getByRole('button', { name: /settings\.agents\.cancelLogin/ }));
   expect(actions.cancel).toHaveBeenCalledOnce();
-  expect(card.querySelector('.auth-links a')?.getAttribute('href')).toBe('https://login.example.test/start');
+  expect(card.querySelector('.agent-row-actions a[data-act="open-login"]')?.getAttribute('href')).toBe('https://login.example.test/start');
+  // 開く入口は行の右だけ。リンクのコピーは行の下
+  expect(card.querySelector('.auth-links a')).toBeNull();
+  expect(card.querySelector('.auth-links button')).toBeTruthy();
   // URL のときは案内の文を出さず、入口のボタンだけにする
   expect(card.querySelector('.auth-url')).toBeNull();
   const input = within(card).getByPlaceholderText('settings.agents.pasteCode') as HTMLInputElement;
@@ -178,7 +193,7 @@ test('the SDK row follows its own steps: fetch with the terms line, progress, fa
     { claude: { installed: true, supported: true, loggedIn: true, sdk: {} } });
   mount(source);
   const card = row('claude');
-  expect(within(card).getByText('settings.agents.row.sdkNone')).toBeTruthy();
+  expect(card.querySelector('[data-note="sdk"] small')?.textContent).toBe('settings.agents.row.sdkNone · settings.agents.claudeSdk.terms');
   expect(card.querySelector('a.lnk.q')?.getAttribute('href')).toBe('https://example.test/terms');
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.claudeSdk.fetch' }));
   expect(actions.sdk).toHaveBeenCalledOnce();
@@ -187,17 +202,17 @@ test('the SDK row follows its own steps: fetch with the terms line, progress, fa
   act(() => notify());
   const bar = card.querySelector('[role="progressbar"]')!;
   expect(bar.getAttribute('aria-valuenow')).toBe('50');
-  expect(card.querySelector('.run')).not.toBeNull();
+  expect(card.querySelector('[data-note="sdk"]')?.textContent).toContain('settings.agents.claudeSdk.fetching');
   expect(card.querySelector('a.lnk.q')).toBeNull();
 
   state.auth.set('claude', { installed: true, supported: true, loggedIn: true, sdk: { error: { detail: 'offline' } } });
   act(() => notify());
-  expect(card.querySelector('.ar2-sub .st.fail')?.textContent).toBe(`⚠ ${appT('settings.agents.claudeSdk.failedWith', { error: 'offline' })}`);
+  expect(card.querySelector('[data-note="sdk"] .agent-strong')?.textContent).toBe(appT('settings.agents.claudeSdk.failedWith', { error: 'offline' }));
   expect(within(card).getByRole('button', { name: 'settings.agents.claudeSdk.retry' })).toBeTruthy();
 
   state.auth.set('claude', { installed: true, supported: true, loggedIn: true, sdk: { ready: true } });
   act(() => notify());
-  expect(card.querySelector('.ar2-sub')).toBeNull();
+  expect(card.querySelector('[data-note="sdk"]')).toBeNull();
 });
 
 test('a missing agent offers install; once opened it waits and offers to copy the command', async () => {
@@ -207,11 +222,12 @@ test('a missing agent offers install; once opened it waits and offers to copy th
     { opencode: { installed: false, supported: true, installCommand: 'npm i -g opencode' } });
   mount(source);
   const card = row('opencode');
-  expect(within(card).getByText('settings.agents.notInstalled')).toBeTruthy();
+  expect(line(card)).toBe('settings.agents.row.missing');
   expect(actions.login).not.toHaveBeenCalled();
   state.auth.get('opencode')!.installUrl = '';
   act(() => { source.agentRows.on.install({ id: 'opencode' } as never); });
-  expect(card.querySelector('.ar2-cmd code')?.textContent).toBe('npm i -g opencode');
+  expect(line(card)).toBe('settings.agents.row.waitingInstall');
+  expect(card.querySelector('.agent-command code')?.textContent).toBe('npm i -g opencode');
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.copyCommand' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith('npm i -g opencode'));
   await waitFor(() => expect(within(card).getByRole('button', { name: 'settings.agents.commandCopied' })).toBeTruthy());
@@ -275,7 +291,7 @@ test('with no agents the list is hidden, and the recheck button is still there',
   expect(screen.getByRole('button', { name: 'settings.agents.recheck' })).toBeTruthy();
 });
 
-test('Claude and Codex share the executable picker, with one common namespace and per-agent radio names', () => {
+test('Claude and Codex share the executable picker with one common namespace, and each picks only its own', async () => {
   const status = (path: string, envName: string) => ({
     mode: 'auto', selected: null, envCommand: null, envName, missingSelected: false, unreadableSelected: false, newerVersion: null,
     automatic: { path, version: '2.1.328' }, effective: { path, version: '2.1.328' },
@@ -306,19 +322,21 @@ test('Claude and Codex share the executable picker, with one common namespace an
     source: { cliSelection: (id: string) => id === 'claude' ? claudeCli.source : id === 'codex' ? codexCli.source : undefined },
   });
   mount(source);
-  const claudeCard = row('claude');
-  const codexCard = row('codex');
-  expect(claudeCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toContain('cliSelection.aria');
-  expect(claudeCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toContain('Claude');
-  expect(codexCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toContain('cliSelection.aria');
-  expect(codexCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toContain('Codex');
-  expect(claudeCard.querySelector('input[type="radio"]')?.getAttribute('name')).toBe('cli-pick-claude');
-  expect(codexCard.querySelector('input[type="radio"]')?.getAttribute('name')).toBe('cli-pick-codex');
-  const radios = claudeCard.querySelectorAll('input[type="radio"]');
-  fireEvent.click(radios[2]);
+  expect(picker('codex').getAttribute('aria-label')).toContain('"agent":"Codex"');
+  const items = openPicker('claude');
+  expect(picker('claude').getAttribute('aria-label')).toContain('"agent":"Claude"');
+  expect(items.map(item => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+  await act(async () => { fireEvent.click(items[2]); });
   expect(claudeCli.select).toHaveBeenCalledWith('/bin/claude.2');
   expect(codexCli.select).not.toHaveBeenCalled();
 });
+
+/** 実行ファイルの選択と、開いた候補（自動・見つけたもの） */
+const picker = (id: string) => row(id).querySelector('.agent-exe .ak-selbtn') as HTMLButtonElement;
+function openPicker(id: string) {
+  fireEvent.click(picker(id));
+  return screen.getAllByRole('menuitemradio');
+}
 
 function outdatedClaude(update: Record<string, unknown> | null, more: Record<string, unknown> = {}, cli: Record<string, unknown> = {}) {
   const path = '/bin/claude';
@@ -334,14 +352,41 @@ function outdatedClaude(update: Record<string, unknown> | null, more: Record<str
     { claude: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
   return { ...fake, view };
 }
+test('an updated custom executable supplies both versions even when the running process has no version', async () => {
+  const path = '/custom/codex';
+  const effective = { path, version: '0.177.3' };
+  const view = {
+    status: { mode: 'custom', selected: path, effective, candidates: [], selectable: true },
+    refresh: vi.fn(), probe: vi.fn(async () => effective), select: vi.fn(),
+  };
+  const { source, notify } = fakeConnections([{ id: 'codex', label: 'Codex', capabilities: { cliSelection: true } }],
+    { codex: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
+  mount(source);
+  const card = row('codex');
+  const versions = () => [card.querySelector('[data-part="version"]')?.textContent, card.querySelector('.agent-exe-path small')?.textContent];
+  openPicker('codex');
+  fireEvent.click(screen.getByRole('menuitem', { name: /^cliSelection\.custom / }));
+  // 選んであるパスを打ち直しても、確かめ直さずサーバーの状態を出す
+  const input = within(card).getByLabelText(/^cliSelection\.pathAria/);
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.change(input, { target: { value: path } });
+  expect(versions()).toEqual(['0.177.3', '0.177.3']);
+  await new Promise(resolve => setTimeout(resolve, 700));   // パスの入力が止まってから確かめる長さ（600 ミリ秒）より長く
+  view.status = { ...view.status, effective: { path, version: '0.180.0' }, runningExecutable: { path } } as any;
+  act(notify);
+  expect(versions()).toEqual(['0.180.0', '0.180.0']);
+  expect(view.probe).not.toHaveBeenCalled();
+  expect(view.select).not.toHaveBeenCalled();
+});
+
 const updateButton = () => row('claude').querySelector('[data-act="update"]') as HTMLButtonElement | null;
 
-test('an outdated CLI can be updated from the version line; arriving from the model list focuses the button without opening the connections', () => {
+test('an outdated CLI can be updated from the closed row; arriving from the model list focuses the button without opening the connections', () => {
   const { source, view, conn } = outdatedClaude({ state: 'ready', command: null });
   mount(source, { agent: 'claude', toUpdate: true });
   expect(document.activeElement).toBe(updateButton());
   expect(conn.revealAgentConns).not.toHaveBeenCalled();
-  expect(row('claude').querySelector('.ar2-cmd')).toBeNull();
+  expect(row('claude').querySelector('.agent-command')).toBeNull();
   fireEvent.click(updateButton()!);
   expect(view.update).toHaveBeenCalledWith();
 });
@@ -350,16 +395,16 @@ test('while updating, the line shows the running mark instead of the button and 
   const { source, view, notify } = outdatedClaude({ state: 'running', command: null });
   mount(source);
   const card = row('claude');
-  expect(card.querySelector('.agent-meta [role="status"]')?.textContent).toBe('cliSelection.updating {"agent":"Claude","env":"PLEIAD_CLAUDE_BIN"}');
-  expect(card.querySelector('.agent-meta .run')).toBeTruthy();
+  expect(card.querySelector('.agent-row-line [role="status"]')?.textContent).toBe('cliSelection.updating {"agent":"Claude","env":"PLEIAD_CLAUDE_BIN"}');
+  expect(card.querySelector('.agent-row-line .run')).toBeTruthy();
   expect(card.textContent).not.toContain('cliSelection.newer');
   expect(updateButton()).toBeNull();
-  expect((card.querySelector('.bin-more') as HTMLButtonElement).disabled).toBe(false);
+  expect(picker('claude').disabled).toBe(false);
   view.status = { ...view.status, newerVersion: null, update: null, effective: { path: '/bin/claude', version: '2.1.358' } } as any;
   act(notify);
-  expect(card.querySelector('.ver')?.textContent).toBe('2.1.358');
-  expect(card.querySelector('.agent-meta.flash')).toBeTruthy();
-  expect(card.querySelector('.agent-meta .hint')).toBeNull();
+  expect(card.querySelector('[data-part="version"]')?.textContent).toBe('2.1.358');
+  expect(card.querySelector('.agent-row-line.flash')).toBeTruthy();
+  expect(card.querySelector('.agent-row-line [role="status"]')).toBeNull();
 });
 
 test('a failed update keeps the button and offers a command to copy; the reason is only permission or not', async () => {
@@ -376,7 +421,7 @@ test('a failed update keeps the button and offers a command to copy; the reason 
   view.status = { ...view.status, update: { state: 'denied', command: null } } as any;
   act(notify);
   expect(within(card).getByRole('alert').textContent).toContain('cliSelection.updateDenied');
-  expect(card.querySelector('.ar2-cmd')).toBeNull();
+  expect(card.querySelector('.agent-command')).toBeNull();
 });
 
 test('an installation Pleiad cannot update shows only the command, and one without a known way shows neither', () => {
@@ -384,22 +429,45 @@ test('an installation Pleiad cannot update shows only the command, and one witho
   mount(source);
   const card = row('claude');
   expect(updateButton()).toBeNull();
-  expect(card.querySelector('.ar2-cmd code')?.textContent).toBe('brew upgrade claude-code');
+  expect(card.querySelector('.agent-command code')?.textContent).toBe('brew upgrade claude-code');
   expect(within(card).queryByRole('alert')).toBeNull();
   view.status = { ...view.status, update: null } as any;
   act(notify);
-  expect(card.querySelector('.ar2-cmd')).toBeNull();
+  expect(card.querySelector('.agent-command')).toBeNull();
   expect(card.textContent).toContain('cliSelection.newer');
 });
 
 test('the version line names the PC only when the screen looks at another PC', () => {
   const near = outdatedClaude({ state: 'ready', command: null });
   mount(near.source);
-  expect(row('claude').querySelector('.bin-host')).toBeNull();
+  expect(row('claude').querySelector('[data-part="host"]')).toBeNull();
   cleanup();
   const far = outdatedClaude({ state: 'ready', command: null }, {}, { hostName: 'Study PC' });
   mount(far.source);
-  expect(row('claude').querySelector('.bin-host')?.textContent).toBe('Study PC');
+  expect(row('claude').querySelector('[data-part="host"]')?.textContent).toBe('Study PC');
+});
+
+test('when the chosen executable is gone, the row still says what runs instead, where, and how the connections are', () => {
+  const automatic = { path: '/bin/claude', version: '2.1.123' };
+  const { source } = outdatedClaude(null, { mode: 'auto', selected: '/opt/gone/claude', missingSelected: true, newerVersion: null, automatic, effective: automatic },
+    { hostName: 'Study PC' });
+  mount(source);
+  const part = (name: string) => row('claude').querySelector(`[data-part="${name}"]`)?.textContent;
+  expect(part('missing')).toContain('cliSelection.missingRow');
+  expect(part('state')).toBeTruthy();
+  expect(part('host')).toBe('Study PC');
+  expect(part('version')).toBe('2.1.123');
+  const paths = [...row('claude').querySelectorAll('.agent-exe .agent-path')].map(node => node.textContent);
+  expect(paths).toEqual(['/opt/gone/claude', '/bin/claude']);
+  // 候補には、今使っているものの印と、自動が指す場所が付く
+  const items = openPicker('claude');
+  expect(items[0].textContent).toContain('/bin/claude');
+  expect(items[1].textContent).toContain('cliSelection.inUse');
+  cleanup();
+  // 代わりに動くものも無ければ、見つからないことだけを出す
+  mount(outdatedClaude(null, { selected: '/opt/gone/claude', missingSelected: true, newerVersion: null, automatic: null, effective: null, candidates: [] }).source);
+  expect(line(row('claude'))).toContain('cliSelection.missingRow');
+  expect(part('state') ?? part('version')).toBeUndefined();
 });
 
 test('after an in-place update that waits for running conversations, the new version is shown as waiting, not in use', () => {
@@ -409,8 +477,8 @@ test('after an in-place update that waits for running conversations, the new ver
     runningExecutable: { path, version: '2.1.123' }, runningConversations: 1, pending: { path: null, automatic: true },
   });
   mount(source);
-  fireEvent.click(row('claude').querySelector('.bin-more')!);
-  const candidate = row('claude').querySelector(`input[value="${path}"]`)!.closest('label')!;
-  expect(candidate.textContent).toContain('cliSelection.pendingBadge');
-  expect(candidate.textContent).not.toContain('cliSelection.inUse');
+  // 今動いているのは古い版。新しい版は、閉じたままの行の知らせにも、候補にも「待っている」と出る
+  expect(row('claude').querySelector('[data-part="version"]')?.textContent).toBe('2.1.123');
+  expect(row('claude').querySelector('[data-note="pending"]')?.textContent).toContain('2.1.358');
+  expect(openPicker('claude')[1].textContent).toContain('cliSelection.pendingBadge');
 });

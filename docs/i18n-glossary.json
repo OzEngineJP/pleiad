@@ -25,7 +25,7 @@
   {"ja": "既定のブラウザー", "en": "default browser", "check": true},
   {"ja": "引き継ぐ", "en": "Take over", "context": "AI が操作している Chrome のタブの映像を、人の操作にするボタン"},
   {"ja": "許可したサイト", "en": "Allowed sites"},
-  {"ja": "止めた出どころ", "en": "Blocked origins"},
+  {"ja": "止めたサイト", "en": "Blocked sites"},
   {"ja": "一度だけ", "en": "Just once"},
   {"ja": "このサイトは常に", "en": "Always for this site"},
   {"ja": "断る", "en": "Deny"},
@@ -125,7 +125,7 @@
   {"ja": "以前のバージョン", "en": "Earlier versions", "context": "今回の更新より前の版の節"},
   {"ja": "ほか N バージョンを表示", "en": "Show N more versions"},
   {"ja": "さらに表示", "en": "Show more"},
-  {"ja": "現在のバージョン", "en": "Current version", "context": "一覧の行で、日付のあとに出す印"},
+  {"ja": "今の版", "en": "Current version", "context": "一覧の行で、日付のあとに出す印"},
   {"ja": "ファイルプレビュー", "en": "file preview", "check": true},
   {"ja": "たった今", "en": "just now"},
   {"ja": "会話用のトークン", "en": "conversation token", "check": true},
@@ -296,7 +296,7 @@
   {"ja": "つなぎ方", "en": "connection", "context": "端末やホストがどの道でつながるか。「method」「route」は使わない"},
   {"ja": "オフライン", "en": "Offline", "context": "許可しているのに今つながっていない"},
   {"ja": "窓", "en": "window", "context": "OS のウィンドウ"},
-  {"ja": "常駐", "en": "keep running (in the tray)", "context": "窓を閉じても動かし続ける。設定 › 全般"},
+  {"ja": "常駐", "en": "keep running (in the tray)", "context": "窓を閉じても動かし続ける。設定 › 一般"},
   {"ja": "フォルダーを送る", "en": "Send a folder", "check": true},
   {"ja": "作業フォルダー", "en": "working directory"},
   {"ja": "種類", "en": "kind", "context": "委譲の仕事の種類 kind"},
@@ -375,5 +375,5 @@
   {"ja": "関数", "en": "Function", "context": "データベースの数式"},
   {"ja": "引数", "en": "Argument", "context": "データベースの数式で関数に渡す値"},
   {"ja": "通話の記録", "en": "Call records", "context": "この PC のページ。終わったチャンネルの通話を写したページの親", "check": true},
-  {"ja": "終わった通話をページに残す", "en": "Keep ended calls as pages", "context": "設定 › 通話", "check": true}
+  {"ja": "終わった通話をページに残す", "en": "Keep ended calls as pages", "context": "設定 › 音声", "check": true}
 ]

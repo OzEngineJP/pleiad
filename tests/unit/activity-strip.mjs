@@ -6,6 +6,7 @@ import { conversationView } from '../lib/conversation-page.mjs';
 import { el } from '../../web/dom.mjs';
 import { createContextStrip } from '../../web/context-strip.mjs';
 import { t as translate } from '../../web/i18n.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'activity-strip';
 export const title = '稼働表示は筋の末尾の節（弧・衛星）。入力欄の上の帯は作業とメーターだけで出し入れする';
@@ -29,7 +30,7 @@ export default withReactHistory(async function(t) {
 
 function checkStrip(t, state, strip, usageChip, workEntry) {
   let narrow = true, live = 0, running = true, behind = null;
-  const stripApi = createContextStrip({ state, isNarrow: () => narrow });
+  const stripApi = createContextStrip({ state, isNarrow: () => narrow, currentRow: testRows(state).current });
   const { syncStripVisible } = stripApi;
   const paintContextStrip = () => stripApi.paintContextStrip(false);
   const { view, thread } = conversationView('main', {

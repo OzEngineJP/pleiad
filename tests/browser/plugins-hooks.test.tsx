@@ -109,6 +109,22 @@ test('確認が要るチップ・行は、確かめるまで書かず、× で�
   await waitFor(() => expect(calls('setHookRow')).toHaveLength(1));
 });
 
+test('列が 1 つの表（クラウドの Pleiad Agent）: マスとスイッチが食い違う行だけ、狭い画面でもマスを出す', async () => {
+  band.current = HOST;
+  const cells = (state: 'on' | 'off') => ({ claude: tog('on'), codex: tog('off'), 'pleiad-agent': tog(state) });
+  const { source, calls } = makeSource({
+    hooksMatrix: () => gridOf([plyRow('elsewhere', { rowMixed: true, cells: cells('off') }), plyRow('here', { cells: cells('on') })], { agents: ['pleiad-agent'] }),
+    plyHooks: () => ({ hooks: [] }), scanHooks: () => scanOf(), setHookAgent: () => ({}),
+  });
+  const { container } = render(<HooksSettings source={source} />);
+  await waitFor(() => expect(container.querySelector('[data-key="here"]')).not.toBeNull());
+  expect(container.querySelector('[data-key="here"] .cx-ags.one.solo')).not.toBeNull();
+  expect(container.querySelector('[data-key="elsewhere"] .cx-ags.one:not(.solo)')).not.toBeNull();
+  fireEvent.click(container.querySelector('[data-key="elsewhere"] [data-agent="pleiad-agent"]') as HTMLElement);
+  await waitFor(() => expect(calls('setHookAgent')).toHaveLength(1));
+  expect(calls('setHookAgent')[0]).toMatchObject({ key: 'elsewhere', agent: 'pleiad-agent', on: true });
+});
+
 test('保存に失敗したら理由を出す', async () => {
   band.current = HOST;
   const { source } = makeSource({
@@ -179,7 +195,7 @@ test('grid.unreadable でも直すを出す（行は出さない）', async () =
   expect(container.querySelector('.cx-row')).toBeNull();
 });
 
-test('採り入れ前・外れた登録・読めなかったファイル・全部オフを一覧の上に出す', async () => {
+test('外れた登録・読めなかったファイル・全部オフを一覧の上に出す', async () => {
   band.current = HOST;
   const { source } = makeSource({
     hooksMatrix: () => gridOf([ownRow('a')], { adopted: false, orphans: [{}, {}] }), plyHooks: () => ({ hooks: [] }),
@@ -193,8 +209,8 @@ test('採り入れ前・外れた登録・読めなかったファイル・全�
     }),
   });
   const { container } = await open(source, 'a');
-  expect(container.querySelector('.hk-adopt')?.textContent).toContain('hooks.matrix.adopted');
   const notes = Array.from(container.querySelectorAll('.cx-note')).map(n => n.textContent ?? '');
+  expect(notes.some(n => n.includes('hooks.matrix.adopted'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.matrix.orphans'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.error') && n.includes('bad json') && n.includes('~/.claude/settings.json'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.partial'))).toBe(true);

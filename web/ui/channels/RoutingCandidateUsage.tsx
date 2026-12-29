@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
+import { WarnMark } from '../patterns/WarnMark';
 
 export type RoutingUsageAction = {
   label: string;
@@ -16,6 +17,10 @@ export type RoutingUsageLine = {
   check?: RoutingUsageAction;
   /** まだ読んでいない（起動の直後）。文字の代わりに場所取りの骨組みを出し、text は読み上げの名前にだけ使う */
   pending?: boolean;
+  /** まだ読んでいない間も出す置き場所（アカウント・接続先） */
+  lead?: string;
+  /** 使う前に知っておくこと（モデルが一覧に無い）。強い字で行の終わりに出す */
+  warn?: string;
   /** 使えない候補。薄い字に印の絵を添え、理由（text）はホバーと読み上げで伝える */
   off?: boolean;
 };
@@ -40,11 +45,11 @@ function OffMark() {
 }
 
 export function RoutingCandidateUsageLines({ lines, separator }: { lines: RoutingUsageLine[]; separator: string }) {
-  return <>{lines.map(({ text, strong, login, check, pending, off }, index) => pending
-    ? <small className="rt-pending" key={index}><span className="rm-skel" role="img" aria-label={text} /></small>
+  return <>{lines.map(({ text, strong, login, check, pending, off, lead, warn }, index) => pending
+    ? <small className="rt-pending" key={index}>{lead && <>{lead}{separator}</>}<span className="rm-skel" role="img" aria-label={text} /></small>
     : <small className={[strong && 'rt-strong', off && 'rt-off'].filter(Boolean).join(' ') || undefined}
       title={off ? text : undefined} key={index}>
-      {off && <OffMark />}{text}{login && <>{separator}<RoutingAction action={login} /></>}
+      {off && <OffMark />}{text}{warn && <>{separator}<b className="rt-strong"><WarnMark />{warn}</b></>}{login && <>{separator}<RoutingAction action={login} /></>}
       {check && <>{separator}<RoutingAction action={check} recheck /></>}
     </small>,
   )}</>;

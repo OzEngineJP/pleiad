@@ -49,6 +49,17 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
     try { storage.set({ cacheKey, parts }); } catch { /* 容量不足でも一覧を使える */ }
   }
 
+  function flush() {
+    if (!saving) return;
+    clearTimeout(saving);
+    save();
+  }
+
+  function onVisibility() {
+    // スマホでは裏に回ったまま pagehide が来ずに終了することがある。
+    if (document.visibilityState === 'hidden') flush();
+  }
+
   function notify() {
     if (!notification) return;
     clearTimeout(notification);
@@ -239,6 +250,10 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
   } catch { /* 保存できない端末 */ }
   setSources(sources);
   cache = undefined;
+  if (storage && cacheKey) {
+    globalThis.window?.addEventListener?.('pagehide', flush);
+    globalThis.document?.addEventListener?.('visibilitychange', onVisibility);
+  }
 
   return {
     snapshot,
@@ -250,7 +265,7 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
         for (const [key, row] of s.reads) if (row.hostId === hostId) s.reads.delete(key);
       }
       changed();
-      if (saving) { clearTimeout(saving); save(); }
+      flush();
     },
     read(reads) {
       for (const r of reads) {
@@ -265,8 +280,9 @@ export function createRowList({ sources, owner, onChange, storage, cacheKey }) {
       for (const s of active.values()) if (s.reads.size) run(s);
     },
     stop() {
-      clearTimeout(saving);
-      if (saving) save();
+      globalThis.window?.removeEventListener?.('pagehide', flush);
+      globalThis.document?.removeEventListener?.('visibilitychange', onVisibility);
+      flush();
       stopped = true;
       clearTimeout(notification);
       for (const s of active.values()) detach(s);

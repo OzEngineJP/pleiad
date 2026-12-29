@@ -141,6 +141,16 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     /** そのホストの prefs（モデル・モードの既定を引く）。読めていなければ {} */
     prefsOn: (hostId) => { const host = remoteOf(hostId); return (host && ensure(host)?.prefs) || {}; },
     capsOn: (hostId, id) => listOn(hostId)?.find(b => b.id === id)?.capabilities ?? {},
+    /** そのホストの設定が変わった知らせを、読んである設定に重ねる（手元の設定には混ぜない）。読んでいる途中なら読み直させる */
+    receivePrefs(hostId, patch) {
+      const host = remoteOf(hostId);
+      if (!host) return;
+      if (loads.has(host)) { epochs.set(host, (epochs.get(host) ?? 0) + 1); return; }
+      const entry = entries.get(host);
+      if (!entry) return;
+      entry.prefs = { ...entry.prefs, ...patch };
+      onChange(host);
+    },
     authOn: (hostId, id) => { const host = remoteOf(hostId); return host ? entries.get(host)?.auth.get(id) : undefined; },
     /** そのホストの CLI の状態を裏で読む（モデルの面を開いたとき）。読めなければ前の値のまま（命令を知らない古い Pleiad のホストでは、ずっと無い） */
     readCli(hostId, id) {

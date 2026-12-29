@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFileSync } from '../schema-migration.mjs';
 import { recordWorkspace, storedWorkspace, tenantWorkspace } from '../../web/workspace-key.mjs';
 
 const KINDS = new Set(['personal', 'organization']);
@@ -40,10 +41,10 @@ function writeJson(file, value) {
   try {
     if (!value) { fs.rmSync(file, { force: true }); return; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(value) + '\n', 'utf8');
-    fs.renameSync(tmp, file);
-  } catch { /* 保管できなくても、この起動の間は覚えている */ }
+    replaceFileSync(file, JSON.stringify(value) + '\n');
+  } catch (error) {
+    console.warn(`workspace: cannot update ${path.basename(file)} (${error.code ?? error.name})`);
+  }
 }
 
 /**

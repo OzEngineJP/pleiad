@@ -1,8 +1,9 @@
 // 設定 › リモート › ほかの PC へ（docs/specs/remote-relay.md）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
 //
 // - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
-//   - Plus の行を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
+//   - Plus の「開く」を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
 //     確認コードを出して相手の PC の画面の承認を待つ（QR のときと同じ待ちの画面。やめるで中断）
+//   - まだ許可されていない PC の行を押すと詳しい画面（主のボタンは「許可を依頼」）。行の右の「許可を依頼」からは 1 回で始まる
 //   - 取り消された PC の行を押すと詳しい画面（「もう一度許可を依頼する」・削除）。許可は相手の PC の画面の確認で、ここでは省かない
 //   - 自分の中継の行を押すと詳しい画面（つなぎ方・中継サーバー・最後の接続・開く・名前を変える・削除）
 // - ＋ の流れ（PC を追加）: アプリを入れる › つなぎ方（Plus / 自分の中継）› つなぐ（待つ/コード貼り付け）› 完了
@@ -28,7 +29,7 @@ export function hostLine(host, { plusState = null } = {}) {
   const isPlus = host?.via === 'plus';
   let sub = '';
   if (revoked) {
-    sub = t('settings.remote.hosts.revoked');
+    sub = isPlus ? t('settings.remote.hosts.revokedPlus') : t('settings.remote.hosts.revoked');
   } else if (isPlus) {
     if (state === 'reapprove') {
       sub = t('settings.remote.hosts.reapprove');
@@ -166,17 +167,44 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   }
 
   // ---- 描く
-  function withRemoval(row, host, name) {
-    if (!onForget || host.cloud || !['offline', 'host-offline', 'closed', 'stopped', 'unpaired'].includes(host.state)) return row;
+  function openButton(host, key, style) {
+    const opening = busy.has(host.hostId);
+    const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via, cloud: host.cloud === true }), style);
+    open.dataset.fk = key;
+    open.disabled = opening;
+    return open;
+  }
+
+  function hostRow(host) {
+    const line = hostLine(host, { plusState: plus.state });
+    const key = `host-${host.hostId}`;
+    const row = listRow({
+      icon: deviceIcon(host), name: line.name, key, detail: true, off: line.revoked,
+      sub: line.sub || (line.needsApproval ? t('settings.remote.hosts.unpaired')
+        : host.state === 'connected' ? t('settings.remote.relays.online') : ''),
+      onclick: () => openDetail(host.hostId),
+    });
+    const box = el('div', 'hs-host');
+    box.append(row);
+    if (line.needsApproval) {
+      const ask = button(t('settings.remote.hosts.ask'), () => startPlusPair(host), 'btn btn-quiet');
+      ask.dataset.fk = `ask-${host.hostId}`;
+      box.append(ask);
+    } else if (line.canOpen) box.append(openButton(host, `open-${host.hostId}`, 'btn btn-quiet'));
+    const remove = removalButton(host, line.name);
+    if (remove) box.append(remove);
+    return host.via === 'plus' && pcWorkspaces ? pcWorkspaces.row(box, host.hostId, line.name) : box;
+  }
+
+  function removalButton(host, name) {
+    if (!onForget || host.cloud || !['offline', 'host-offline', 'closed', 'stopped', 'unpaired'].includes(host.state)) return null;
     const via = host.via ?? 'own';
     const uid = via === 'plus' ? plus.uid : undefined;
     if (via === 'plus' ? !uid || !plus.hosts.some(h => h.hostId === host.hostId && h.online === false)
-      : !['offline', 'host-offline'].includes(host.state)) return row;
-    const box = el('div', 'hs-other-ws-head');
+      : !['offline', 'host-offline'].includes(host.state)) return null;
     const remove = button(t('settings.remote.relays.detach'), () => onForget({ hostId: host.hostId, name, via, uid }));
     remove.setAttribute('aria-label', t('settings.remote.hosts.detachTitle', { host: name }));
-    box.append(row, remove);
-    return box;
+    return remove;
   }
 
   function build() {
@@ -189,6 +217,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   function list() {
     const out = [];
     if (loadError) out.push(errorLine(loadError));
+    if (message) out.push(errorLine(message));
 
     // ---- まとまり 1: Pleiad Plus（この面はデスクトップのローカルの窓だけ。リモートの窓・モバイルの殻には出ない）
     if (plus.needsUpdate) {
@@ -253,20 +282,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
           if (plusHosts.length === 0 && !plus.error) {
             plusSec.append(el('p', 'rm-weak', t('settings.remote.groups.plusEmpty')));
           } else {
-            for (const h of plusHosts) {
-              const line = hostLine(h, { plusState: plus.state });
-              const row = listRow({
-                icon: deviceIcon(h),
-                name: line.name,
-                sub: line.sub,
-                key: `host-${h.hostId}`,
-                onclick: () => {
-                  if (line.needsApproval) startPlusPair(h);
-                  else openDetail(h.hostId);
-                },
-              });
-              plusSec.append(withRemoval(pcWorkspaces?.row(row, h.hostId, line.name) ?? row, h, line.name));
-            }
+            for (const h of plusHosts) plusSec.append(hostRow(h));
           }
         }
         out.push(plusSec);
@@ -278,16 +294,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     if (ownHosts.length) {
       const ownSec = el('section', 'rm-group');
       ownSec.append(groupHead(t('settings.remote.groups.own')));
-      for (const h of ownHosts) {
-        const line = hostLine(h);
-        ownSec.append(withRemoval(listRow({
-          icon: deviceIcon(h),
-          name: line.name,
-          sub: line.sub,
-          key: `host-${h.hostId}`,
-          onclick: () => openDetail(h.hostId),
-        }), h, line.name));
-      }
+      for (const h of ownHosts) ownSec.append(hostRow(h));
       out.push(ownSec);
     }
     return out;
@@ -312,7 +319,9 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       [t('settings.remote.detail.lastSeen'), host.lastConnectedAt ? fmt.relative(host.lastConnectedAt) : t('settings.remote.detail.never')],
     ]));
     const plusRevoked = line.revoked && host.via === 'plus';
-    if (line.revoked) out.push(el('p', 'rm-weak', plusRevoked ? t('settings.remote.hosts.revokedPlusHint') : t('settings.remote.hosts.revokedHint')));
+    const hint = line.needsApproval ? line.sub || t('settings.remote.hosts.unpaired')
+      : plusRevoked ? t('settings.remote.hosts.revokedPlusHint') : line.revoked ? t('settings.remote.hosts.revokedHint') : '';
+    if (hint) out.push(el('p', 'rm-weak', hint));
     else {
       const text = agentLine(host);
       if (text) { const note = el('p', 'rm-weak rm-agent', text); note.setAttribute('role', 'status'); out.push(note); }
@@ -321,12 +330,12 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     else if (removing) out.push(removeLine(host, line.name));
     else {
       const acts = el('div', 'rm-acts');
-      if (line.canOpen) {
-        const opening = busy.has(host.hostId);
-        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via, cloud: host.cloud === true }), 'btn btn-primary');
-        open.dataset.fk = 'open';
-        open.disabled = opening;
-        acts.append(open);
+      if (line.needsApproval) {
+        const ask = button(t('settings.remote.hosts.ask'), () => startPlusPair(host), 'btn btn-primary');
+        ask.dataset.fk = 'ask';
+        acts.append(ask);
+      } else if (line.canOpen) {
+        acts.append(openButton(host, 'open', 'btn btn-primary'));
       } else if (plusRevoked) {
         const ask = button(t('settings.remote.hosts.requestApproval'), () => startPlusPair(host), 'btn btn-primary');
         ask.dataset.fk = 'requestApproval';
@@ -336,7 +345,8 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       rename.dataset.fk = 'rename';
       const remove = button(t('settings.remote.hosts.remove'), () => { removing = true; message = ''; onChange(); }, 'btn btn-quiet');
       remove.dataset.fk = 'remove';
-      acts.append(rename, remove);
+      // まだ許可されていない PC は、この PC に記録が無い（名前の変更も削除も効かない）
+      if (host.state !== 'unpaired' || host.cloud === true) acts.append(rename, remove);
       out.push(acts);
     }
     if (message) out.push(errorLine(message));

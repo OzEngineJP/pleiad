@@ -87,10 +87,23 @@ export function createResumeController({ resume, holdMs = 15_000 }) {
 
 const RESUME_STRIP_KEY = 'pleiad-update-interrupts-dismissed';
 
-export function createResumeStrip({ resume, sessions, startedAt, applying, storage, present }) {
+/**
+ * 「更新で中断した会話が N 件あります」の帯。sessions・startedAt は手元の一覧と起動時刻。others はつながっているほかのホストの
+ * { hostId, sessions, startedAt }（web/rows/other-rows.mjs の hostRows）。更新で起動し直したかはホストごとに違うので、そのホストの起動時刻で数える
+ */
+export function createResumeStrip({ resume, sessions, startedAt, others = () => [], applying, storage, present }) {
   let busy = false, error = '', disposed = false, dismissed = 0;
   try { dismissed = Number(storage.getItem(RESUME_STRIP_KEY)) || 0; } catch { /* Storage can be unavailable in embedded browsers. */ }
-  const summary = cutoff => updateInterrupted(sessions(), cutoff, { startedAt: startedAt() ?? 0 });
+  const groups = () => [{ hostId: '', sessions: sessions(), startedAt: startedAt() ?? 0 }, ...others()];
+  const summary = cutoff => {
+    const each = groups().map(group => updateInterrupted(group.sessions, cutoff, { startedAt: group.startedAt ?? 0 }));
+    return { ids: [...new Set(each.flatMap(one => one.ids))], maxAt: Math.max(0, ...each.map(one => one.maxAt)), show: each.some(one => one.show) };
+  };
+  const rowsById = () => {
+    const found = new Map();
+    for (const group of groups()) for (const row of group.sessions) if (!found.has(row.id)) found.set(row.id, { row, hostId: group.hostId });
+    return found;
+  };
   function sync() {
     if (disposed) return;
     const { ids, show } = summary(dismissed);
@@ -99,6 +112,8 @@ export function createResumeStrip({ resume, sessions, startedAt, applying, stora
   }
   return {
     sync,
+    /** 帯が再開する会話のホスト。手元の会話・知らない会話は undefined（ルーターが決める） */
+    hostOf: id => rowsById().get(id)?.hostId || undefined,
     async startAll() {
       if (busy || disposed) return;
       busy = true;
@@ -106,7 +121,7 @@ export function createResumeStrip({ resume, sessions, startedAt, applying, stora
       sync();
       try {
         const failed = await resume.startAll(summary(0).ids, id => {
-          const session = sessions().find(item => item.id === id);
+          const session = rowsById().get(id)?.row;
           return !disposed && !session?.deletedBot && isInterrupted(session) && !resume.pending(id);
         });
         if (failed.length) error = t('interrupt.resumeAllFailed', { count: failed.length, error: failed[0].message });
@@ -230,7 +245,7 @@ export function versionReload(served, ready, done = null) {
 }
 
 export function createClientInterrupt(dependencies) {
-  const currentSession = () => dependencies.state.sessions.find(s => s.id === dependencies.state.current) ?? null;
+  const currentSession = () => dependencies.conversationRows.current();
 
   let resume;
 
@@ -360,7 +375,7 @@ export function createClientInterrupt(dependencies) {
   function syncWorkResume() {
     if (!dependencies.workComposer) return;
     const id = dependencies.workComposer.childId;
-    const s = id ? dependencies.state.sessions.find(x => x.id === id) : null;
+    const s = id ? dependencies.conversationRows.find(id, dependencies.bg?.scope?.hostId) : null;
     const interrupted = Boolean(s) && isInterrupted(s) && !s.deletedBot && !s.retired;
     if (!interrupted) { dependencies.workComposer.setResume({}); return; }
     const running = (dependencies.currentActivity?.(dependencies.bg?.scope?.hostId) ?? dependencies.state).runningIds.has(id) || dependencies.submittingMessages.has(id);
@@ -371,7 +386,7 @@ export function createClientInterrupt(dependencies) {
   }
 
   function bindResume() {
-    resume = createResumeController({ resume: sessionId => dependencies.conversationSupport.resume(sessionId) });
+    resume = createResumeController({ resume: sessionId => dependencies.conversationSupport.resume(sessionId, resumeHost(sessionId)) });
     resumeSettled = resume.settle;
     resume.subscribe(() => syncResume());
     dependencies.$('resume').onclick = () => {
@@ -385,11 +400,19 @@ export function createClientInterrupt(dependencies) {
 
   let resumeStrip;
 
+  /** 再開を送るホスト。子の会話のモーダルはそのホスト、帯の会話は行を持つホスト。開いている会話はルーターが決める */
+  function resumeHost(sessionId) {
+    if (sessionId === dependencies.state.current) return undefined;
+    if (dependencies.workComposer?.childId === sessionId && dependencies.bg?.scope?.hostId) return dependencies.bg.scope.hostId;
+    return resumeStrip?.hostOf(sessionId);
+  }
+
   const syncResumeStrip = () => resumeStrip.sync();
 
   function mountResume() {
     resumeStrip = createResumeStrip({
       resume, sessions: () => dependencies.state.sessions, startedAt: () => dependencies.runtime.serverStartedAt ?? 0,
+      others: () => dependencies.hostRows?.loaded() ?? [],
       applying: () => dependencies.updatesUi?.applying, storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
       present: resumeStrip => dependencies.uiStore.setState({ resumeStrip }),
     });

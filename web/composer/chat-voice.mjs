@@ -19,15 +19,20 @@ export function createChatVoice(ports) {
     return { voiceDelivery };
   }
 
-  // The workspace picker and router use the real host id for the base host.
-  const chatSignal = () => ports.plusHost?.chatVoiceSignal;
+  // 会話のホストが許した声だけを使う。チャンネルの通話やスレッドの音声入力とは別に判定する。
+  function voice() {
+    const hostId = ports.mainHostId?.();
+    if (!hostId) return null;
+    if (isOwnHost(hostId)) return ports.runtime.voice
+      ? { hostId, openChatVoiceSocket: ports.openChatVoiceSocket, signal: ports.plusHost?.chatVoiceSignal } : null;
+    const connection = ports.hostConnections.hostConnection(hostId);
+    const openChatVoiceSocket = connection.openChatVoiceSocket;
+    return openChatVoiceSocket ? { hostId, openChatVoiceSocket, signal: connection.chatVoiceSignal } : null;
+  }
+  const chatSignal = () => voice()?.signal;
   function sameHost(id) {
-    if (!ports.plusHost) return true;
-    const here = host => isOwnHost(host) || (host && host === ports.plusHost.status.host?.id);
-    if (!ports.runtime.voice || !here(ports.mainHostId?.())) return false;
-    if (!id) return true;
-    const owner = ports.sessionHost(id);
-    return owner == null ? id === ports.freshSessionId : here(owner);
+    const hostId = ports.mainHostId?.();
+    return !!hostId && (!id || id === ports.freshSessionId || ports.sessionHost(id) === hostId);
   }
 
   function initVoice() {
@@ -42,15 +47,23 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    voiceUi.dictation.mount(ports.chatComposer, () => ports.current, () => sameHost(ports.current) && !ports.retiredHere(),
-      () => ({ place: ports.current ? { sessionId: ports.current } : null }));
+    // 作成先の PC で会話を開くまでは下書きを使い、開いた後も同じ下書きを使う。
+    const dictationTarget = () => {
+      const { current, draft } = ports;
+      const hostId = ports.mainHostId();
+      if (!current || (current === draft?.sessionId && hostId === draft.creationHost)) return draft;
+      return JSON.stringify([hostId, current]);
+    };
+    voiceUi.dictation.mount(ports.chatComposer, dictationTarget, () => sameHost(ports.current) && !ports.retiredHere(),
+      () => ({ place: ports.current ? { sessionId: ports.current } : null }), voice);
     chatCall = voiceUi.mount({
       id: 'chat',
+      voice,
       canStart: () => !ports.retiredHere() && sameHost(ports.current),
       botCall() {
         const id = ports.current;
         if (!id) return null;
-        const session = ports.sessions.find(s => s.id === id);
+        const session = ports.conversationRows.find(id);
         return ports.channelsUi?.botCall(ports.hostOfSession(id), session?.bot);
       },
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
@@ -65,8 +78,8 @@ export function createChatVoice(ports) {
       },
       target: () => ({ kind: 'chat', sessionId: ports.current && ports.current !== ports.freshSessionId ? ports.current : null }),
       // 送り先は発言を確定した時の会話（target）。新しい会話の欄（sessionId: null）なら、そのとき会話を作る
-      send: (text, target) => submitVoiceText(text, target ? { sessionId: target.sessionId ?? null, fresh: !target.sessionId } : null),
-      sendTo: (target, text) => submitVoiceText(text, { sessionId: target.sessionId ?? null }),
+      send: (text, target, from) => submitVoiceText(text, { sessionId: target.sessionId, fresh: !target.sessionId && ports.mainHostId() === from.hostId, from }),
+      sendTo: (target, text, from) => submitVoiceText(text, { sessionId: target.sessionId, from }),
       follow: () => { const log = ports.$('log'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight; },
     });
   }
@@ -77,10 +90,11 @@ export function createChatVoice(ports) {
      * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
      */
     submitVoiceText = createChatVoiceSender({
-      canSend: sameHost, signal: chatSignal,
+      canSend: (id, to) => !!to.from?.hostId && ports.sessionHost(id) === to.from.hostId,
+      signal: to => to.from?.signal,
       operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
       currentId: () => ports.current,
-      isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,
+      isDeletedBot: id => ports.conversationRows.find(id)?.deletedBot,
       ensureSession: async () => {
         const id = ports.current ?? await (ports.creatingSession ?? ports.startNew());
         return ports.current === id ? id : null;

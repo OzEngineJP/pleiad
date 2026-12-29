@@ -32,9 +32,14 @@ export const judgeText = judge => known('routing.judge', judge);
 export const signalText = signal => known('routing.signal', signal);
 // i18n-dynamic: routing.unavailable.
 /** 飛ばした理由。「使えない」は中身（detail: disabled・not_installed・no_token）が分かれば添える */
-export const skipText = (reason, detail) => (reason === 'unavailable' && detail && t(`routing.unavailable.${detail}`) !== `routing.unavailable.${detail}`
-  ? t('routing.skipWithDetail', { reason: known('routing.skip', reason), detail: t(`routing.unavailable.${detail}`) })
+export const skipText = (reason, detail) => (reason === 'unavailable' && unavailableText(detail)
+  ? t('routing.skipWithDetail', { reason: known('routing.skip', reason), detail: unavailableText(detail) })
   : known('routing.skip', reason));
+/** 使えない理由の中身だけ（「認証情報なし」。知らない理由は空） */
+export function unavailableText(detail) {
+  const key = `routing.unavailable.${detail}`;
+  return detail && t(key) !== key ? t(key) : '';
+}
 /** モデルを使えなかった理由（no_key・http_503 …） */
 export function fallbackText(code) {
   const http = /^http_(\d+)$/.exec(String(code ?? ''));

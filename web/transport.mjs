@@ -147,15 +147,33 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return session;
   }
 
+  /** GET /session をもう一度読む。別の人・違う契約の答えと、今のワークスペースが無い答えは null */
+  async function rereadSession({ account, tenant }) {
+    const next = await request('/session', { quiet: true });
+    const uid = account.uid ?? account.accountId;
+    const current = next.tenants?.find(item => item.id === tenant.id);
+    if (!uid || (next.uid ?? next.accountId) !== uid || !current || !next.csrf || next.appApi?.browser !== 1) return null;
+    return { next, current };
+  }
+
   // 契約の再開から戻った時は、接続が参照する同じセッションを更新する。
   async function refreshPersonalAccess() {
     const { account, tenant } = await loadSession({ quiet: true });
     if (!tenant?.own || account.personalAccess?.mode !== 'read_only') return false;
-    const next = await request('/session', { quiet: true });
-    const uid = account.uid ?? account.accountId;
-    if (!uid || (next.uid ?? next.accountId) !== uid || !next.tenants?.some(item => item.id === tenant.id && item.own)
-      || !next.csrf || next.appApi?.browser !== 1 || (next.personalAccess && next.personalAccess.mode !== 'active')) return false;
-    Object.assign(account, next, { personalAccess: next.personalAccess });
+    const answer = await rereadSession({ account, tenant });
+    if (!answer?.current.own || (answer.next.personalAccess && answer.next.personalAccess.mode !== 'active')) return false;
+    Object.assign(account, answer.next, { personalAccess: answer.next.personalAccess });
+    return true;
+  }
+
+  // 設定でワークスペースの名前・削除予定を変えた、組織をつくったあとに、覚えているワークスペースの一覧だけを新しくする。
+  // 接続などが参照している今のワークスペースは、同じ物のまま中身を替える（deleteAt は、予定が無いとき答えに入らない）
+  async function refreshTenants() {
+    const { account, tenant } = await loadSession({ quiet: true });
+    const answer = tenant && await rereadSession({ account, tenant });
+    if (!answer) return false;
+    Object.assign(tenant, { deleteAt: undefined }, answer.current);
+    account.tenants = answer.next.tenants.map(item => item.id === tenant.id ? tenant : item);
     return true;
   }
 
@@ -199,7 +217,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     admit();
   }
 
-  return { loadSession, refreshPersonalAccess, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
+  return { loadSession, refreshPersonalAccess, refreshTenants, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
 }
 
 /**

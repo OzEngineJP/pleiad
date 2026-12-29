@@ -370,7 +370,7 @@ export function mountSidebarWrites(ports) {
     return id;
   };
   const cancelPaint = (id) => { microPaints.delete(id); };
-  const sidebarWrites = createSidebarWrites({
+  const writesPorts = {
     enqueuePaint, cancelPaint,
     actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
     patch: ports.applySessionListDelta, publishStatuses: statuses => { state.statuses = statuses; },
@@ -387,10 +387,11 @@ export function mountSidebarWrites(ports) {
     bounce(ids) {
       for (const id of ids) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
     },
-  });
+  };
+  const sidebarWrites = createSidebarWrites(writesPorts);
   const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, schedulePaint: scheduleSessionPaint,
     setGrouped, joinGroup, moveGroup } = sidebarWrites;
-  const menus = createSidebarMenus({
+  const menuPorts = {
     carryItems: ports.carryItems,
     side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
     currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
@@ -398,7 +399,8 @@ export function mountSidebarWrites(ports) {
     patch: ports.applySessionListDelta, paintSidebar: renderSessions, refresh: () => ports.refresh(), showMenu, sideNote, t,
     openConversation: ports.openConversation, commitTitle: ports.commitTitle, capsOf, labelOf, forkTail: ports.forkTail, showRowCompactionError, selectedMode: ports.selectedMode, endpointOf,
     loadVocab, effortsLoader, rowConnItems: ports.rowConnItems, openChangeLog, formatDate: fmt.dateTime,
-  });
+  };
+  const menus = createSidebarMenus(menuPorts);
   const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
 
   return {
@@ -406,5 +408,10 @@ export function mountSidebarWrites(ports) {
     scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
     showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
     newGroupItem,
+    /** 同じ部品を、読み書きの先を替えてもう 1 組作る（ほかのホストの会話の行。web/rows/host-sidebar.mjs） */
+    mountFor(overrides) {
+      const writes = createSidebarWrites({ ...writesPorts, ...overrides });
+      return { writes, menus: createSidebarMenus({ ...menuPorts, ...overrides, writes, sidebarActions: overrides.actions }) };
+    },
   };
 }

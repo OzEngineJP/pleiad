@@ -7,8 +7,9 @@
  * connect は呼ぶたびに引く（閉じた口は作り直される）。口の状態が変わったときも読み直す。
  * @param {() => ReturnType<ReturnType<typeof import('../../host-connection.mjs').createHostConnections>['hostConnection']>} connect
  * @param {typeof import('../../bot-enablement.mjs').createBotEnablement} createEnablement
+ * @param {() => string | undefined} [hostReason]
  */
-export function createHostMemoryPageOperations(connect, createEnablement) {
+export function createHostMemoryPageOperations(connect, createEnablement, hostReason) {
   const transport = {
     request: (command, args) => command === 'invoke' ? connect().request(args.op, args.args) : connect().command(command, args),
     subscribe: (listener) => connect().subscribe(listener),
@@ -17,6 +18,7 @@ export function createHostMemoryPageOperations(connect, createEnablement) {
   return {
     ...operations,
     hostState: () => connect().state,
+    hostReason,
     subscribe(refresh) {
       const offFrames = operations.subscribe(refresh);
       const offState = connect().onState(() => refresh());

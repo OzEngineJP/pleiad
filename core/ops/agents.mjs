@@ -34,7 +34,7 @@ export const agentOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'agents.models',
     summary: 'agent:ops.agents.models.summary',
     risk: 'read',
@@ -55,7 +55,7 @@ export const agentOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Available permission modes for a backend' },
     id: 'agents.modes',
     summary: 'agent:ops.agents.modes.summary',
@@ -72,7 +72,7 @@ export const agentOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Supported effort levels for a model' },
     id: 'agents.efforts',
     summary: 'agent:ops.agents.efforts.summary',
@@ -92,7 +92,7 @@ export const agentOps = [
 
   // ログインしているかだけ。メールアドレス・トークン・資格情報は返さない（ログイン・ログアウトは画面だけ）
   defineOp({
-    whenStopped: 'background',
+    whenStopped: 'read',
     id: 'agents.authStatus',
     summary: 'agent:ops.agents.authStatus.summary',
     risk: 'read',

@@ -5,6 +5,7 @@ import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { visualizationDocument } from './visualize-document.mjs';
 import { confirmedPreview, currentPreviewPolicy } from './preview-confirm.mjs';
+import { isOtherHost } from './host-ref.mjs';
 import { browserEmbedded, unavailablePreview } from './remote/browser-view.mjs';
 export { VISUALIZE_CSP, visualizationDocument } from './visualize-document.mjs';
 
@@ -51,10 +52,17 @@ let isolated = null;
 export function configureIsolatedOrigin(options) {
   isolated = Number.isInteger(options?.port) && options.port > 0 && options.port <= 65535 ? { port: options.port, mintOnce: options.mintOnce ?? null } : null;
 }
+// ほかのホストの記録の隔離の origin。ポートも「一度だけ読み込む」の印も、記録の持ち主のホストのもの（web/ui/side-tools/panel.mjs が接続の宣言から引く）
+/** @type {(hostId: string) => { port: number, mintOnce?: (origins: string[]) => Promise<string|null> } | null} */
+let isolatedOfHost = () => null;
+/** @param {((hostId: string) => any) | null} resolve */
+export function configureHostIsolatedOrigins(resolve) { isolatedOfHost = typeof resolve === 'function' ? resolve : () => null; }
+/** 記録の持ち主のホストの隔離の origin。印の無い記録は自分のホストのもの */
+const isolatedFor = hostId => (isOtherHost(hostId) ? isolatedOfHost(/** @type {string} */ (hostId)) : isolated);
 let visualizationTabs = null;
 export function configureVisualizationTabs(options) { visualizationTabs = options; }
-/** OS の操作（外で開く）を出してよいか（サーバーのある PC の画面か。判定はホスト側） */
-export const visualizationOsAllowed = () => visualizationTabs?.osActions?.() === true;
+/** その会話の可視化で OS の操作（外で開く）を出してよいか（会話のホストの PC の画面か。判定はホスト側） */
+export const visualizationOsAllowed = (sessionId = null) => visualizationTabs?.osActions?.(sessionId) === true;
 /** Returns false only when the no-Chrome layout must handle the expansion. */
 export function openVisualizationTab(bundle, element, title = '', path = '') {
   const tabs = visualizationTabs;
@@ -90,9 +98,11 @@ export const visualizationHost = hash => `v${String(hash ?? '').toLowerCase().sl
  * 束の URL（隔離の origin の /viz/<束のハッシュ>/<入口>）。隔離の origin が無い・束の形が違うときは null。
  * embed: conversation（会話の枠）| panel（右の欄）| tab（別のタブ。高さの知らせ・橋を入れない）| preview（共通のプレビューの紙。高さとホイールの橋）
  * PC は束の印の <印>.localhost、リモート画面は端末の隔離リスナーが受ける localhost を使う。
+ * hostId: 記録の持ち主のホスト（無ければ自分のホスト）
  * title: 別のタブの題（タブの列とアドレスバーはページの <title> を読む。可視化の中身はふつう <title> を持たない）
  */
-export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', once = null, host = null, title = '' } = {}) {
+export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', once = null, host = null, title = '', hostId = /** @type {string | null | undefined} */ (null) } = {}) {
+  const isolated = isolatedFor(hostId);
   if (!isolated || !BUNDLE_HASH.test(bundle?.hash ?? '') || typeof bundle.entry !== 'string' || !bundle.entry) return null;
   if (!['conversation', 'panel', 'tab', 'preview'].includes(embed) || bundle.entry.split('/').some(part => !part || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) return null;
   const entry = bundle.entry.split('/').map(encodeURIComponent).join('/');
@@ -110,14 +120,14 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
  * @param {HTMLIFrameElement} frame
  * @param {string | (() => Promise<string>)} content
  * preview: 共通のプレビューの紙（高さを上限なしで知らせ、ホイールを親へ渡す。web/ui/preview/html-paper.ts）
- * @param {{conversation?: boolean, preview?: boolean, bundle?: {hash?: string, entry?: string} | null}} [options]
+ * @param {{conversation?: boolean, preview?: boolean, bundle?: {hash?: string, entry?: string} | null, hostId?: string | null}} [options]
  */
 export function loadVisualizationFrame(frame, content, options = {}) {
-  const { conversation = false, preview = false, bundle = null } = options;
+  const { conversation = false, preview = false, bundle = null, hostId = null } = options;
   isolateFrame(frame);
   const doc = (body, policy) => visualizationDocument(body, { theme: document.documentElement?.dataset?.theme, policy, conversation: conversation && !preview, preview });
   const srcdoc = typeof content === 'function' ? async policy => doc(await content(), policy) : policy => doc(content, policy);
-  if (!isolatedVisualizationUrl(bundle)) {
+  if (!isolatedVisualizationUrl(bundle, { hostId })) {
     confirmedPreview(frame, srcdoc);
     return;
   }
@@ -126,10 +136,10 @@ export function loadVisualizationFrame(frame, content, options = {}) {
   confirmedPreview(frame, async (policy, once) => {
     const theme = document.documentElement?.dataset?.theme;
     const embed = preview ? 'preview' : conversation ? 'conversation' : 'panel';
-    if (!once.length) return { src: isolatedVisualizationUrl(bundle, { embed, theme }) };
+    if (!once.length) return { src: isolatedVisualizationUrl(bundle, { embed, theme, hostId }) };
     // 「一度だけ読み込む」はサーバーに印を作らせて URL に載せる。作れなければ、会話の中身を srcdoc で描く（束の中の他のファイルは読めない）
-    const token = await Promise.resolve(isolated?.mintOnce?.(once)).catch(() => null);
-    const src = typeof token === 'string' && token ? isolatedVisualizationUrl(bundle, { embed, theme, once: token }) : null;
+    const token = await Promise.resolve(isolatedFor(hostId)?.mintOnce?.(once)).catch(() => null);
+    const src = typeof token === 'string' && token ? isolatedVisualizationUrl(bundle, { embed, theme, once: token, hostId }) : null;
     return src ? { src } : srcdoc(policy);
   });
 }

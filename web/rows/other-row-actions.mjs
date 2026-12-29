@@ -35,7 +35,7 @@ export function createOtherRowActions({ otherRows, side, requestHost, setThreadS
     .then(row => copy(row.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')), () => sideNote(t('session.menu.cwdCopyFailed')));
 
   function menu(s, x, y) {
-    showMenu(x, y, [
+    return showMenu(x, y, [
       { label: t('session.menu.open'), onClick: () => open(s.id, s.hostId) },
       ...(s.thread ? carryItems(s) : []),
       ...(s.thread || otherRows.offline(s.hostId) ? [] : [

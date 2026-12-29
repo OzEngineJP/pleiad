@@ -199,7 +199,7 @@ export async function connectRegisteredMcp(ctx, name) {
 
 export const contextOps = [
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One effective configuration and its source locations' },
     id: 'context.settings', summary: 'agent:ops.context.settings.summary', risk: 'read',
     input: z.object({ cwd: z.string().max(4096).optional().describe(A('cwd')) }),
@@ -209,7 +209,7 @@ export const contextOps = [
     handler: async (ctx, { cwd }) => run(ctx, async () => ctx.context.view((await cwdFor(ctx, cwd)) ?? null)),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One effective server configuration matrix' },
     id: 'context.mcpMatrix', summary: 'agent:ops.context.mcpMatrix.summary', risk: 'read',
     input: z.object({
@@ -348,7 +348,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'context.docMatrix', summary: 'agent:ops.context.docMatrix.summary', risk: 'read',
     input: z.object({
       kind: z.enum(['instruction', 'skill']).describe(D('docMatrix', 'kind')),
@@ -446,7 +446,7 @@ export const contextOps = [
     handler: (ctx, { kind, keys, place }) => run(ctx, () => ctx.context.revertDocRows({ kind, keys, place }, ctx.actor)),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Supported configuration scopes' },
     id: 'context.scopes', summary: 'agent:ops.context.scopes.summary', risk: 'read',
     input: z.object({}),
@@ -487,7 +487,7 @@ export const contextOps = [
     handler: (ctx) => run(ctx, () => ctx.context.repairDocAgents(ctx.actor)),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'context.plyInstructions', summary: 'agent:ops.context.plyInstructions.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ items: z.array(loose) }).passthrough(),
@@ -531,7 +531,7 @@ export const contextOps = [
     },
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'context.pleiadSkills', summary: 'agent:ops.context.pleiadSkills.summary', risk: 'read',
     input: z.object({ name: skillName.optional(), maxChars }),
     output: z.object({}).passthrough(),

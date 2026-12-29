@@ -10,7 +10,7 @@
  */
 export function readRemoteStop({ invokeOn, hostId, channelId, threadId, timeoutMs }) {
   let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });   // wait: 読めない・遅いホストを待ち続けない（過ぎたら呼び手が印なしで止める）
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });   // wait: 読めない・遅いホストを待ち続けない（過ぎたら呼び手は止めずに、もう一度押すように出す）
   const read = (async () => {
     const page = await invokeOn(hostId, 'channels.read', { channelId, threadId, limit: 1 });
     const fresh = (page?.threads ?? []).find((th) => th.threadId === threadId);

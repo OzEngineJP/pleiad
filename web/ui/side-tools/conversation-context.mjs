@@ -4,13 +4,13 @@ import { html } from '../../client-format.mjs';
 export function createConversationCompaction(dependencies) {
   const {
     state, capsOf, selectedBackend, retiredHere, paintMoreEntry, historyActions, select,
-    sys
+    sys, currentRow
   } = dependencies;
 
   function canCompactHere() { return Boolean(state.current && capsOf(selectedBackend()).compact && !retiredHere()); }
   const { closeMeterPop, paintContextStrip, syncStripVisible, phoneView, bindContextMenu } = createContextStrip({
     state, isNarrow: () => dependencies.narrowView.matches, canCompactHere, requestCompaction,
-    cancelScheduledCompaction, openAutoCompactionSettings, paintMoreEntry,
+    cancelScheduledCompaction, openAutoCompactionSettings, paintMoreEntry, currentRow,
   });
   function cancelScheduledCompaction() { closeMeterPop(); historyActions.cancelCompaction(state.current).catch(showCompactionError); }
   function showCompactionError(error) { state.compactionPhase = { phase: 'failed', reason: String(error?.message ?? error) }; paintContextStrip(); }
@@ -33,7 +33,7 @@ export function createConversationCompaction(dependencies) {
     historyActions.compact(state.current).catch(showCompactionError);
   }
 
-  function openAutoCompactionSettings() { closeMeterPop(); dependencies.onboarding.open('autoCompaction'); }
+  function openAutoCompactionSettings() { closeMeterPop(); dependencies.onboarding.open('chat'); }
 
   function bindCompactionMenu() {
     bindContextMenu();

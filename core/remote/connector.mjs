@@ -243,6 +243,7 @@ export function createRemoteHost({
     phase: 'disabled', error: null, since: Date.now(), retryAt: null,
     generation: 0, control: null, controlOpenedAt: 0, attempt: 0, inFlight: null,
     retryTimer: null, pingTimer: null, dataConns: new Set(),
+    ticketFailure: null,   // 最後にログへ書いた、券が取れない理由
   });
   const links = { own: makeLink('own', ownProvider), plus: makeLink('plus', null) };
   const eachLink = fn => { fn(links.own); fn(links.plus); };
@@ -345,6 +346,15 @@ export function createRemoteHost({
     placeInviteTicket(link);
   }
 
+  /** 券（接続のヘッダー）が取れなかった理由を 1 行残す。同じ理由が続く間は増やさない。本文は記録しない */
+  function logTicketFailure(link, e) {
+    const code = typeof e?.code === 'string' && /^[\w.-]{1,40}$/.test(e.code) ? e.code : '-';
+    const reason = `status=${Number.isInteger(e?.status) ? e.status : '-'} code=${code}`;
+    if (link.ticketFailure === reason) return;
+    link.ticketFailure = reason;
+    log(`remote host: ticket failed ${reason}`);
+  }
+
   async function connect(link) {
     const gen = link.generation;
     link.inFlight = gen;
@@ -355,6 +365,7 @@ export function createRemoteHost({
     let headers;
     try { headers = await link.provider.headers(); }
     catch (e) {
+      if (gen === link.generation) logTicketFailure(link, e);
       // 張り直しても直らない誤り（plus の券で台帳に無い・更新が要る）は error で止まる
       if (e?.linkError) { if (gen === link.generation) { settle(); setLinkPhase(link, 'error', e.linkError); } return; }
       // 一時的な失敗（plus のトークンの取り直しが届かない・Plus が止まっているなど）で止まらないよう張り直す
@@ -362,6 +373,7 @@ export function createRemoteHost({
       return;
     }
     if (gen !== link.generation) return;
+    link.ticketFailure = null;
     setLinkPhase(link, link.attempt ? 'retrying' : 'connecting', link.error);
     let ws;
     try {
@@ -446,6 +458,7 @@ export function createRemoteHost({
     link.retryTimer = null;
     link.retryAt = null;
     link.attempt = 0;
+    link.ticketFailure = null;
     if (link.control) { closeWs(link.control, 1000); link.control = null; }
     for (const set of channels.values()) for (const { ch, link: l } of set) if (l === link) ch.goaway('shutdown', 'remote stopped');
     for (const ws of link.dataConns) closeWs(ws, HOST_CLOSE.SHUTDOWN);

@@ -42,9 +42,9 @@ async function runTest(page, { isDirect = false } = {}) {
   }));
   console.log('Page Diagnostics:', diag);
 
-  // 初回案内ダイアログがあれば確実に閉じてから、設定 › ホストと端末の「ほかの PC へ」の区画を開く
+  // 初回案内ダイアログがあれば確実に閉じてから、設定 › リモート接続 › ほかの PC を開く
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => { location.hash = '#pleiad/settings/remote'; });
+  await page.evaluate(() => { location.hash = '#pleiad/settings/remote/hosts'; });
   await page.waitForSelector('#hs-other-pcs', { state: 'attached', timeout: 10_000 });
   await page.locator('#hs-other-pcs').scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
@@ -283,9 +283,9 @@ async function runTest(page, { isDirect = false } = {}) {
   await waitingText.waitFor({ state: 'visible', timeout: 5_000 });
   check(await waitingText.isVisible(), 'ウィザード Step 3: 相手の PC を待っています が表示される');
 
-  // 案内文の検証: 「ほかの PC からの操作を許可する」が含まれること
+  // 案内文の検証: 設定画面にあるスイッチの名前「接続を許可」が含まれること
   const guideText = page.locator('dialog#remoteAddHost .rm-lead');
-  check((await guideText.textContent()).includes('この PC への接続を許可'), 'ウィザード Step 3: スイッチ名を含む案内文が表示される');
+  check((await guideText.textContent()).trim() === '相手の PC で Pleiad Plus にログインし、「接続を許可」をオンにします', 'ウィザード Step 3: スイッチ名を含む案内文が表示される');
 
   // 「次へ」ボタンが disabled であること
   check(await nextBtn.isDisabled(), 'ウィザード Step 3: 検出前は次へボタンが無効');

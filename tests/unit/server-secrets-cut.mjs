@@ -108,7 +108,11 @@ export default async function (t) {
       result?.truncated === true && result.text.includes('***') && !result.text.includes(HEAD), show(result));
     const write = calls.find(call => call.name === 'Write');
     t.ok('大きいツール入力の頭出しに値の前半が無い', Boolean(write?.lazyInput) && !write.input.content.includes(HEAD), show(write?.input));
-    t.ok('入力の全文を取る口の署名は、伏せる前の入力のまま（行を開ける）', write?.lazyInput?.sig === inputSig(steps[1].input), JSON.stringify(write?.lazyInput));
+    const shown = JSON.stringify(steps[1].input).replace(TOKEN, '***');
+    t.ok('入力の署名と長さは伏せた後のもの', write?.lazyInput?.sig === inputSig(JSON.parse(shown)) && write.lazyInput.size === shown.length);
+    const query = new URLSearchParams({ sessionId, id: write.id, sig: write.lazyInput.sig, token: server.token });
+    const input = await fetch(`http://127.0.0.1:${server.port}/tool-input?${query}`);
+    t.ok('伏せた後の署名で入力の全文を開ける', input.ok && await input.text() === shown);
 
     await invoke('settings.set', { key: 'botEnabled', value: true });
     const channel = await invoke('channels.create', { name: 'cut' });

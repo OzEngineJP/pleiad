@@ -20,6 +20,7 @@ import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
+import { failedLoad } from './retry-load.mjs';
 import { channelSchedules, hostBlocked, unshared } from './start-host.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
@@ -59,7 +60,7 @@ import { createLoginExpired } from './login-expired.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
 import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
-import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
+import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts, viewRows } from './agent-run.mjs';
 import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
 import { startHistoryOpen } from '../history-open.mjs';
@@ -422,6 +423,12 @@ export function createThread(host) {
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   const deck = createDeck({ view, body, feed: feedRoot, thread: root, top, resizeLabel: () => t('channels:thread.width'), subscribe: onLanguageChange });
+  // 一覧に戻るときは見出しを再利用する。ページ自体を破棄するときだけ購読を外す。
+  addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    deck.dispose();
+    head.unmount();
+  });
   const calls = host.conversationCalls;
   const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
   calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });
@@ -526,7 +533,7 @@ export function createThread(host) {
     // ほかのホストの面は手元の一覧に行が無いので、このスレッドの bot の会話（スレッドの記録）で見る
     isHere: (sessionId) => {
       if (host.viewHostId?.()) return Object.values(S.thread?.sessions ?? {}).includes(sessionId);
-      const bot = host.state?.sessions?.find((s) => s.id === sessionId)?.bot;
+      const bot = viewRows(host).find((s) => s.id === sessionId)?.bot;
       return Boolean(bot && bot.channelId === S.channelId && (bot.threadId ?? null) === (S.threadId ?? null));
     },
   });
@@ -671,7 +678,7 @@ export function createThread(host) {
     threadOf: () => null,
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
     sessionTitle: (id) => {
-      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      const title = viewRows(host).find((s) => s.id === id)?.title ?? null;
       if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready) paintAll(); });
       return title;
     },
@@ -762,7 +769,7 @@ export function createThread(host) {
    */
   function runOf(bot) {
     const sessionId = bot ? S.thread?.sessions?.[bot.id] : null;
-    const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) ?? null : null;
+    const row = sessionId ? viewRows(host).find((x) => x.id === sessionId) ?? null : null;
     return liveRun({ bot, row, posts: S.posts });
   }
   // 実際に動いているエージェントのモデルの一覧が届いたら、札・使用量・返答の頭を描き直す
@@ -798,7 +805,7 @@ export function createThread(host) {
     const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
     if (!target) { setContextNow(null); return; }
     void host.ensureListRows?.([target.sessionId]);   // 行が届くと sessionsRefreshed がここを呼び直す
-    const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
+    const context = contextStore.read(target.sessionId, viewRows(host));
     setContextNow({ target, context });
   }
   /** 使用量の面（ContextUsage）へ渡す形。Chats と同じ組み立て（conversationMenuItems の「コンテキスト」の項目と面）。出す値が無ければ null */
@@ -806,11 +813,13 @@ export function createThread(host) {
     const context = contextNow?.context;
     if (!context || !(context.usage || context.compactionAt)) return null;
     const sessionId = contextNow.target.sessionId;
-    const row = host.state?.sessions?.find((s) => s.id === sessionId);
+    const row = viewRows(host).find((s) => s.id === sessionId);
     const backendId = row?.backend || contextNow.target.bot?.backend || '';
-    const backend = host.state?.backends?.find((b) => b.id === backendId);
+    // ほかのホストの面は、エージェントと自動圧縮の設定もそのホストのもの（手元の設定を混ぜない）
+    const at = host.viewHostId?.();
+    const backend = (at ? host.hostAgents?.listOn(at) : host.state?.backends)?.find((b) => b.id === backendId);
     return contextInfoOf({
-      usage: context.usage, auto: host.state?.prefs?.autoCompaction, backend,
+      usage: context.usage, auto: (at ? host.hostAgents?.prefsOn(at) : host.state?.prefs)?.autoCompaction, backend,
       session: { autoCompactionOff: row?.autoCompactionOff, contextLimit: context.limit, bot: context.bot },
       compact: Boolean(backend?.capabilities?.compact), agent: backend?.label ?? backendId,
       scheduled: context.compactionAt ? compactTime(context.compactionAt) : null,
@@ -857,16 +866,16 @@ export function createThread(host) {
   /** このスレッドでその bot が持つ会話の作業場所（会話があり cwd が決まっているときだけ。無ければ null で feed-skills 側の places.ensure / of に任せる） */
   function threadPlaceOf(bot) {
     const sessionId = bot ? S.thread?.sessions?.[bot.id] ?? null : null;
-    const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) : null;
+    const row = sessionId ? viewRows(host).find((x) => x.id === sessionId) : null;
     return row?.cwd ? { cwd: row.cwd, backend: row.backend || bot.backend || '' } : null;
   }
   /** 本文で @ した bot にも同じ形で引く（会話がまだ無い bot は、作業場所を receiver と同じ判定で推す。流れの欄と同じ考え方） */
   function sessionOf(bot) {
     if (!bot) return null;
     const sessionId = S.thread?.sessions?.[bot.id] ?? null;
-    const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) : null;
+    const row = sessionId ? viewRows(host).find((x) => x.id === sessionId) : null;
     if (!row?.cwd) places.warm([bot]);
-    // 行が無い会話（ほかのホストの会話はこの画面の一覧に無い）の cwd は推した値。表示には使うが、`!` の実行には渡さない（guessed）
+    // 行が無い会話（まだ読めていない）の cwd は推した値。表示には使うが、`!` の実行には渡さない（guessed）
     return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '', guessed: !row?.cwd };
   }
 
@@ -877,6 +886,15 @@ export function createThread(host) {
     return Object.values(S.thread?.sessions ?? {}).at(-1) ?? null;
   }
   const sessionIds = () => new Set([...Object.values(S.thread?.sessions ?? {}), ...S.posts.map((p) => p.turn?.sessionId).filter(Boolean)]);
+  // 右パネルのファイルは会話の持ち主のホストから読む。知らせがまだ届いていない会話も、スレッドを読んだホストで覚える
+  function noteSessions() {
+    const at = hostOrOwnOrNull(S.hostId);
+    if (at) for (const sessionId of sessionIds()) host.noteSessionHost?.(sessionId, at);
+  }
+  // 返信欄が替わった・使えなくなった: 右パネルの「会話で使う」の出し入れを合わせる（閉じる途中で呼ぶので、後で知らせる）
+  const announceInput = () => queueMicrotask(() => {
+    if (typeof CustomEvent === 'function') globalThis.document?.dispatchEvent?.(new CustomEvent('pleiad-thread-input'));
+  });
 
   // ---------------------------------------------------------------- サブエージェント（bot が委譲した子）
   /** この会話を持つ bot（スレッドの bot の会話 → bot。一覧は bot ごとに分ける） */
@@ -984,12 +1002,12 @@ export function createThread(host) {
   function paintStop() {
     composer.setStop({ show: isWorking() || stopBusy, disabled: stopBusy });
   }
-  /** ほかのホストの今の状態を読む待ちの上限（ms）。過ぎたら読めなかった扱いにして、印なしで止める（今までの動き） */
+  /** ほかのホストの今の状態を読む待ちの上限（ms）。過ぎたら読めなかった扱いにして、止めずにもう一度押すように出す */
   const STOP_READ_MS = 3000;
   /**
    * 確かめを開いた時に、ほかのホストのスレッドの今の状態（走っている応答の印・派生のスレッドの索引）をそのホストから読み直す。
    * ほかのホストのスレッドは知らせが画面に届かず、開いたときの印のまま古くなる（古い印を付けて止めると、サーバーは「応答が替わった」と見て何も止めない）。
-   * 手元のスレッドは知らせで常に新しいので読み直さない（null）。読めなければ reject（呼び手は印なしで今の応答を止める）。
+   * 手元のスレッドは知らせで常に新しいので読み直さない（null）。読めなければ reject（呼び手は止めずに、もう一度押すように出す）。
    * 更新するのは印（liveSince）だけ。状態（working）まで入れ替えると、確かめを開いている間に ■ が消えて確かめが黙って閉じる
    */
   function readStopMark() {
@@ -1072,7 +1090,7 @@ export function createThread(host) {
             continue;
           }
           const backend = S.bots.get(p.turn?.botId)?.backend ?? null;
-          const built = toolNodes(item.calls, { running: running && item === lastCalls,
+          const built = toolNodes(item.calls, { hostId: hostOrOwnOrNull(host.viewHostId?.()), running: running && item === lastCalls,
             projectTool: host.projectTool,
             subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
             // hostId: 見ているチャンネルのホスト（カードのやり直しをそのホストへ送る。web/history/delegate-cards.mjs）
@@ -1141,7 +1159,7 @@ export function createThread(host) {
     else if (p.presents?.length) {
       const box = el('div', 'post-presents');
       for (const ev of p.presents) {
-        try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId)); } catch { /* 描けない提示は飛ばす */ }
+        try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId, hostOrOwnOrNull(host.viewHostId?.()))); } catch { /* 描けない提示は飛ばす */ }
       }
       if (box.childElementCount) { box.dataset.presentsKey = presentsKey(p); bodyEl.after(box); below = box; }
     }
@@ -1319,6 +1337,7 @@ export function createThread(host) {
       S.derived = page.derived ?? [];
       S.branches = page.branches ?? null;
       for (const q of Object.values(page.quotes ?? {})) S.quotes.set(q.id, q);
+      noteSessions();
       S.ready = true;
       void composer.nextActions.load();
       windows = turnWindows(S.posts);
@@ -1340,6 +1359,7 @@ export function createThread(host) {
       probe.shown();
       for (const sid of new Set([...windows.values()].map((w) => w.sessionId))) tools.refresh(sid, { force: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
+      announceInput();
       composer.refresh();
       composer.syncEdit();
       markSelected();
@@ -1350,16 +1370,16 @@ export function createThread(host) {
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
-      retryLoad = () => load(around);
       // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
-      const unavailable = unshared(host, S.hostId) ?? host.offlineText?.(err);
-      const row = unavailable ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
+      const unavailable = () => unshared(host, S.hostId) ?? host.offlineText?.(err);
+      const row = unavailable() ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
       if (row) {
         head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
         composer.setPlaceholder(t('channels:thread.composer.placeholder'));
       }
-      firstPost.show({ error: { message: unavailable ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: retryLoad } });
+      retryLoad = failedLoad({ host, state: S, error: err, pane: firstPost, read: () => load(around),
+        loading: { loading: t('channels:thread.loading'), loadingKind: 'thread' },
+        message: () => unavailable() ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }) });
     }
   }
 
@@ -2031,11 +2051,13 @@ export function createThread(host) {
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
       const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
+      noteSessions();
       // 選びが変わったら取り直す。会話が新しくなった（スレッドの sessions が動いた）ときは、まだ読んでいない会話だけ読む（描画の中では取らない）
       ensureChildHosts(receiverSession()?.sessionId, { force: placeChanged });
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
+      announceInput();
       if (retitled) paintHead();
       paintStop();
       paintPlaceholder();
@@ -2047,10 +2069,10 @@ export function createThread(host) {
     // 会話の行（エージェント・モデル・次のターンの予約・文脈の使用量）が動いた: 札・使用量・文脈メーターを読み直す。行の更新はこの後なので 1 拍置く
     sessionsChanged: () => queueMicrotask(() => { if (S.ready && S.threadId) { syncUsage(); syncContext(); } }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
-    contextWindow: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
-    compaction: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
-    compactionSchedule: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
-    contextRebuild: (ev) => { if (contextStore.onEvent(ev, host.state?.sessions ?? []) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    contextWindow: (ev) => { if (contextStore.onEvent(ev, viewRows(host)) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    compaction: (ev) => { if (contextStore.onEvent(ev, viewRows(host)) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    compactionSchedule: (ev) => { if (contextStore.onEvent(ev, viewRows(host)) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
+    contextRebuild: (ev) => { if (contextStore.onEvent(ev, viewRows(host)) && S.ready && S.threadId && sessionIds().has(ev.sessionId)) syncContext(); },
     todosChanged: (ev) => todo?.onEvent(ev),
     brainChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
@@ -2061,7 +2083,7 @@ export function createThread(host) {
       // 人が足された・外れた: 名前と @ の候補を読み直す
       if (ev.channel?.kind === 'direct') return;
       if (ev.channel?.id === S.channelId && S.ready && peopleKey(ev.channel) !== peopleKey(S.channel)) void loadPeople(ev.channel);
-      if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); }
+      if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); announceInput(); }
     },
     botsChanged(ev) {
       if (ev.removed) S.bots.delete(ev.removed);
@@ -2123,6 +2145,7 @@ export function createThread(host) {
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
     composer.setDraftKey(threadDraftKey(channelId, threadId, hostId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
+    announceInput();
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', hash: true });
@@ -2138,6 +2161,7 @@ export function createThread(host) {
     if (!S.threadId) return;
     clearSendingRows();
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
+    announceInput();
     toc.close();
     todo?.load(null);
     S.seq++;
@@ -2198,8 +2222,10 @@ export function createThread(host) {
       void composer.nextActions.load();
     },
     hide() { usage?.show({}); usageRunShown = false; setContextNow(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
+    /** ほかのホストの会話の行が読めた: 札と文脈の目盛りを描き直す */
+    sessionRowsLoaded() { if (S.ready && S.threadId) { syncUsage(); syncContext(); } },
     sessionsRefreshed() {
-      contextStore.onSessionsRefreshed(host.state?.sessions ?? []);
+      contextStore.onSessionsRefreshed(viewRows(host));
       if (S.ready && S.threadId) { syncUsage(); syncContext(); }
     },
     onEvent(ev, replay = false) {
@@ -2211,7 +2237,8 @@ export function createThread(host) {
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
     connChanged() { void loginExpired.connChanged(S.posts); },
-    hostReady() { retryLoad?.(); },
+    hostOffline() { retryLoad?.paint(); if (S.threadId) paintHeld(); },
+    hostReady() { retryLoad?.ready(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() {
       // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す
@@ -2223,8 +2250,19 @@ export function createThread(host) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined, commentScope: commentScope() };
     },
+    // 右パネルのファイルを返信欄へ。開いているのが、そのファイルを開いたスレッドのときだけ返す（ページのタブはコメントの束を持たないので会話で見る）
+    inputFor(origin) {
+      if (!S.threadId || composer.input?.disabled) return null;
+      const mine = origin?.commentScope ? origin.commentScope === commentScope() : sessionIds().has(origin?.sessionId);
+      if (!mine) return null;
+      return (files) => {
+        const added = composer.attach.attachHost(files);
+        if (added) composer.focus();
+        return added;
+      };
+    },
     panelSession: () => activeSession(),
-    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); announceInput(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };

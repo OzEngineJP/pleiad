@@ -43,6 +43,13 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('pleiad:preview-page-request', handler);
     },
     pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
+    // 窓で開いた別ホストのページと、この画面のコメント類の写し合い（web/host-page-frame.mjs）
+    onHostChannel: listener => {
+      const handler = (_event, message) => listener(message);
+      ipcRenderer.on('pleiad:preview-host-channel', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-host-channel', handler);
+    },
+    hostChannel: message => ipcRenderer.send('pleiad:preview-host-channel', message),
     // AI のブラウザーのタブ（窓の kind: 'chrome'）の中継。窓 → main → ここ（頼み）、ここ → main → 窓（映像・状態・返事）
     onChromeRequest: listener => {
       const handler = (_event, message) => listener(message);
@@ -52,6 +59,7 @@ const desktopBridge = {
     chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
     chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
     chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
+    // 手元の会話番号、または主の画面から開いた別ホストの { hostId, sessionId }。
     chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
     // 窓のタブの会話の一覧（サーバーの windows の枠へ宣言する。web/panel-windows.mjs の createWindowSessionWatch）
     sessions: () => ipcRenderer.invoke('pleiad:preview-sessions'),
@@ -112,9 +120,15 @@ const desktopBridge = {
   },
   // 1 つの画面からホストごとの口へつなぐ（U-1-0）。URL とトークンはこの信頼済みの窓にだけ返る。HTTP はオリジンが違うので main 経由で取る
   hostConnections: {
+    onResume(listener) {
+      const handler = () => listener();
+      ipcRenderer.on('pleiad:host-connection-resume', handler);
+      return () => ipcRenderer.removeListener('pleiad:host-connection-resume', handler);
+    },
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:host-connection-open', hostId, opts),
     close: hostId => ipcRenderer.invoke('pleiad:host-connection-close', hostId),
     http: (hostId, request) => ipcRenderer.invoke('pleiad:host-connection-http', hostId, request),
+    pageTicket: hostId => ipcRenderer.invoke('pleiad:host-page-ticket', hostId),
     onStatus: listener => {
       const handler = (_event, payload) => listener(payload);
       ipcRenderer.on('pleiad:host-connection-status', handler);

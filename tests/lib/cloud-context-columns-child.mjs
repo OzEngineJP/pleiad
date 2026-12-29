@@ -1,6 +1,7 @@
 // PLEIAD_KIND=cloud の子プロセスで読む。host-policy は読み込み時に環境を見るため、親とは別プロセスにする。
 import { DOC_AGENT_IDS, isEntryNativeTo } from '../../core/backends/context-capabilities.mjs';
 import { evaluateDocCells, toggleDocAgentRule } from '../../core/context-agents.mjs';
+import { buildDocMatrix } from '../../core/context-doc-matrix.mjs';
 import { buildMcpMatrix, planMcpRowPress } from '../../core/context-mcp-matrix.mjs';
 import { toggleMcpAgent } from '../../core/context-settings.mjs';
 import { agentMcpRules } from '../../core/context-runtime.mjs';
@@ -18,6 +19,9 @@ check('host から渡すクラウドの Pleiad Agent は CLAUDE.md を自分で�
 const docRule = toggleDocAgentRule('instruction', claudeFile, { off: [], spread: [] }, 'pleiad-agent', true);
 const docCell = evaluateDocCells('instruction', claudeFile, docRule)['pleiad-agent'];
 check('指示ファイルを Pleiad Agent で入れると spread のオンになる', docRule.spread?.join() === 'pleiad-agent' && docCell?.on === true && docCell.mode === 'spread', { docRule, docCell });
+const docs = buildDocMatrix({ kind: 'instruction', legacyConfig: {}, docAgentsConfig: null });
+check('指示・Skills の表は、列に無い読み込み元のエージェントの名前も渡す', docs.agents.join() === 'pleiad-agent'
+  && docs.labels['pleiad-agent'] === 'Pleiad Agent' && Boolean(docs.labels.claude) && Boolean(docs.labels.codex), docs.labels);
 
 const matrix = buildMcpMatrix({
   kind: { owner: 'native' },

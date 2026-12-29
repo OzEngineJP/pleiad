@@ -6,8 +6,8 @@ import { personStorage } from './person-storage.mjs';
 //   会話（一時チャットのスレッド）は channelId 'home' と sessionId。発言へ送るなら uuid。
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
-import { isHostId, isOtherHost } from './host-ref.mjs';
-import { nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { isHostId, isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
+import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
 export const VIEW_KEY = 'pleiad-view';
@@ -35,7 +35,7 @@ export function channelNoticeAddress(id) {
  */
 export function toAddress(input) {
   const base = addressOf(input);
-  // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。URL の経路には載せない（読み直しには保存値を使う）
+  // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。会話とチャンネルは履歴にも残す
   // HostId の形でない印（前の版が手元の印として保存した 'local' など）は「印なし」＝今のホストの意味に落とす
   return base && isHostId(input?.hostId) ? { ...base, hostId: input.hostId } : base;
 }
@@ -63,7 +63,7 @@ export function toShowDetail(a) {
   if (a.routineId) return { kind: 'routine', id: a.routineId };
   if (isSession(a) || !a.channelId) return null;
   if (a.channelId === HOME) return { kind: 'channel', id: HOME };
-  return { kind: 'channel', id: a.channelId, ...(a.threadId ? { threadId: a.threadId } : {}), ...(a.postId ? { postId: a.postId } : {}) };
+  return { kind: 'channel', id: a.channelId, ...(isOtherHost(a.hostId) ? { hostId: a.hostId } : {}), ...(a.threadId ? { threadId: a.threadId } : {}), ...(a.postId ? { postId: a.postId } : {}) };
 }
 
 /** 残す形（着いた後に送る先 uuid・postId は残さない: 再読み込みで同じ発言へ送り直さない） */
@@ -131,11 +131,10 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       if (disposed) return;
       const address = toAddress(input);
       if (!address) return;
-      // ほかのホストの場所は URL の経路に載せない（読み直しには保存値を使う）。URL を通さず、ホストを添えて直接開く
+      // ほかのホストへは先に直接開き、表示できた場所を noteNativeAddress で記録する
       if (isOtherHost(address.hostId)) {
         const opened = openHostView?.(address);
         if (opened !== undefined) return opened;
-        // ほかのホストの会話も URL を通さない（URL の経路はホストを持たず、手元の同じ id の会話を開いてしまう）
         if (address.sessionId && openHostSession) return openHostSession(address);
       }
       const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
@@ -144,7 +143,9 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
     },
     async applyRoute(route, { anchor, uuid, postId, tabButton, hostId } = {}) {
       if (disposed || (route.area !== 'chats' && route.area !== 'channels')) return false;
-      const address = toAddress(nativeViewForRoute(route));
+      const raw = nativeViewForRoute(route);
+      if (raw?.hostId && !isHostId(raw.hostId)) return false;
+      const address = toAddress(raw);
       if (route.path.length && !address) return false;
       const attempt = ++revision;
       const current = () => attempt === revision && !disposed;
@@ -178,27 +179,37 @@ export function createClientNativeRoutes(ports) {
       return str(q.get('workspace') ?? q.get('tenant'))?.toLowerCase() ?? null;
     } catch { return null; }
   };
-  const explicitHostId = (() => {
-    try {
-      const q = new URLSearchParams(location.search ?? '');
-      const id = str(q.get('host') ?? q.get('hostId'));
-      return isHostId(id) ? id : null;
-    } catch { return null; }
-  })();
   const explicitFrameRoute = readFrameRoute(location.hash);
   const initialWorkspaceId = workspaceIdOf();
   const initialStorage = getStorage();
   const savedView = !explicitFrameRoute && !location.hash && initialStorage ? readAddress(initialStorage, { workspaceId: initialWorkspaceId }) : null;
-  const initialNativeRoute = explicitFrameRoute ?? (location.hash || !initialStorage ? null : readLegacyFrameRoute(initialStorage, { workspaceId: initialWorkspaceId }));
+  let initialNativeRoute = explicitFrameRoute ?? (location.hash || !initialStorage ? null : readLegacyFrameRoute(initialStorage, { workspaceId: initialWorkspaceId }));
   const routeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
+  // 枠も起動時にハッシュを読む。リンクのホストをその住所に移し、次の移動には持ち越さない。
+  const query = new URLSearchParams(location.search);
+  const linked = query.get('host') ?? query.get('hostId');
+  // ?open= は古い会話リンクの入口（mobile-notify.mjs）がホストと一緒に取り出す。
+  const hostId = !query.has('open') && isHostId(linked) ? linked : null;
+  const fallback = hostId ?? savedView?.hostId;
   const initialNativeAddress = routeAddress
-    ? { ...routeAddress, ...((!routeAddress.hostId && (explicitHostId || savedView?.hostId)) ? { hostId: explicitHostId || savedView.hostId } : {}) }
-    : (savedView?.hostId && savedView?.sessionId ? savedView : null);
+    ? (!routeAddress.hostId && fallback ? { ...routeAddress, hostId: fallback } : routeAddress)
+    : (savedView?.hostId && savedView.sessionId ? savedView : null);
+  if (hostId && (routeAddress?.sessionId || routeAddress?.channelId)) {
+    initialNativeRoute = routeForNativeView(initialNativeAddress, initialNativeRoute.area);
+    const url = new URL(location.href);
+    url.searchParams.delete('host');
+    url.searchParams.delete('hostId');
+    url.hash = frameHash(initialNativeRoute) + (url.hash.match(/\?.*$/)?.[0] ?? '');
+    history.replaceState(history.state, '', url);
+  }
 
   function reloadView() {
     const address = ports.nativeAddress;
-    const area = readFrameRoute(location.hash)?.area;
-    // 他のホストの会話では URL に前の場所が残る。読み直す直前にだけ外し、保存した会話から開く。
+    const route = readFrameRoute(location.hash);
+    const area = route?.area;
+    // 表示の確定前など、URL が前の会話のままなら保存した会話から開く。
+    const shown = route && nativeViewForRoute(route);
+    if (shown?.sessionId === address?.sessionId && shown?.hostId === address?.hostId) return location.reload();
     if (state.current && address?.sessionId === state.current && isOtherHost(address.hostId) && (!location.hash || area === 'chats' || area === 'channels')) {
       const storage = getStorage();
       const options = { workspaceId: workspaceIdOf() };
@@ -227,12 +238,10 @@ export function createClientNativeRoutes(ports) {
         } catch { /* 保存できなくても画面は動く */ }
       }
     }
-    // ほかのホストの画面は URL・戻るの履歴・lastChannelAddress に載せない（再読み込みや戻るでこの PC の別 id を開かない。U-4-3 修正 3）
-    if (!remote) {
-      const channel = toShowDetail(address);
-      if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
-      frame.noteNative(address);
-    } else if (!address.sessionId) frame.noteHostChannel();
+    const channel = toShowDetail(address);
+    // bot とルーティンの保存形式にはホストがないため、ほかのホストのものは最後のチャンネルにしない。
+    if (channel && !(remote && (address.botId || address.routineId)) && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
+    frame.noteNative(address);
     const visibleSession = address?.sessionId
       ?? (address?.channelId && address.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
       ?? null;
@@ -256,8 +265,9 @@ export function createClientNativeRoutes(ports) {
     navigate: frame.navigate,
     setTab: (tab, options) => ports.channelsUi.setTab(tab, options),
     openSession: async ({ sessionId, uuid, hostId, anchor }) => {
-      await ports.openFromSearch(sessionId, anchor ?? (uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null), hostId ?? null);
-      return state.current ? { sessionId: state.current, ...(hostId ? { hostId } : {}) } : false;
+      // ホストのない経路は手元。直前に同じ番号を別のホストで開いていても、その宛先を引き継がない。
+      const opened = await ports.openFromSearch(sessionId, anchor ?? (uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null), hostId ?? ownHostIdOrNull());
+      return opened !== false && state.current ? { sessionId: state.current, ...(hostId ? { hostId } : {}) } : false;
     },
     openChannels: (detail, postId) => ports.channelsUi.show(detail, postId),
     // ほかのホストのチャンネル・bot・ルーティン（U-4-3）。そのホストの口へ開く（web/channels/index.mjs の viewHostId）

@@ -692,7 +692,10 @@ async function boot() {
       worker.postMessage({ type: message.type, id: message.id, ...reply });
     });
   });
-  powerMonitor.on('resume', () => worker?.postMessage({ type: 'wake' }));
+  powerMonitor.on('resume', () => {
+    worker?.postMessage({ type: 'wake' });
+    remoteWindows?.resume();
+  });
   powerMonitor.on('shutdown', () => { exitInProgress = true; });
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
   // MCP の OAuth の同意画面も、サーバー（utilityProcess）はブラウザを開けないので頼まれて開く
@@ -808,7 +811,8 @@ async function boot() {
   const callShare = createCallShare({ ipcMain, desktopCapturer });
   remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
-    desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
+    desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune,
+    pageTabs: { shows: hostId => previewWindows?.showsHost(hostId) ?? false, drop: hostId => previewWindows?.dropHost(hostId) } });
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
@@ -819,7 +823,9 @@ async function boot() {
     remoteOrigin: hostId => remoteWindows.windows.get(hostId)?.origin ?? null, partitionFor: remotePartitionFor,
     // つなぎ先の画面から開くタブの行き先（その窓の登録の値）。窓そのものと、そのホストの隔離のポート（DeviceProxy の isolatedPort）
     remoteWindow: hostId => remoteWindows.windows.get(hostId)?.win ?? null,
-    remoteIsolatedPort: hostId => remoteWindows.windows.get(hostId)?.proxy?.isolatedPort ?? null });
+    remoteIsolatedPort: hostId => remoteWindows.windows.get(hostId)?.proxy?.isolatedPort ?? null,
+    // 主の画面から開く、別ホストのページの行き先（リモートの窓が無くても、主の画面の接続の記録から決める。desktop/host-pages.cjs）
+    hostPages: { ...remoteWindows.pages, release: remoteWindows.releasePages } });
   previewWindows.attach();
   window.once('closed', () => previewWindows?.closeAll());
   window.webContents.once('did-finish-load', () => previewWindows?.start());

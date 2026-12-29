@@ -88,7 +88,7 @@ const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0,
 const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
 const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy', 'reply', 'excerpt',
   ...MISSED_KEYS,
-  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId', 'login'];
+  'askedIn', 'answeredIn', 'placeKind', 'relayId', 'problem', 'routineId', 'runId', 'login'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
 /** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
@@ -111,6 +111,8 @@ function waitInfo(r) {
   const key = String(r.dedupeKey ?? '');
   const source = d.todo ? { todo: { scope: d.todoScope ?? null, id: d.todo } } : { card: key.startsWith('wait:') ? key.slice('wait:'.length) : key };
   return {
+    // 依頼元と委譲先の承認、複数の PC に届く同期の知らせ。中継番号や同期の版をそのまま照合用に渡さない。
+    ...(d.relayId || d.settings === 'sync' ? { sharedId: crypto.createHash('sha256').update(d.relayId || key).digest('hex') } : {}),
     ask, place, ...(d.askedIn ? { askedIn: d.askedIn } : {}), source,
     ...(r.resolvedAt != null ? { resolvedAt: r.resolvedAt } : {}),
     ...(d.outcome && WAIT_OUTCOMES[d.outcome] ? { outcome: WAIT_OUTCOMES[d.outcome] } : {}),

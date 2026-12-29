@@ -29,20 +29,6 @@ export function splitChipLabel(label) {
 }
 
 /**
- * 添付の札に出どころ（⇄ ホスト / この端末）を付けるか。付けないなら null（ホストの画面。＋のメニューはどの接続でも開く）。
- * folder は「フォルダーを送る…」を出すか。
- *   - リモートの窓（plyRemote。デスクトップ版・モバイル版の殻）: 選ばせる。「フォルダーを送る…」はデスクトップ版だけ
- *   - それ以外（ブラウザー）: サーバーが「この接続はホストの画面からではない」（hostCapabilities の osActions === false）
- *     と答えたときだけ選ばせる。まだ答えが無い（undefined）・ホストの画面（true）なら選ばせない
- * @returns {null | { folder: boolean }}
- */
-export function attachSources({ remote, osActions } = {}) {
-  if (remote && typeof remote === 'object' && typeof remote.hostId === 'string' && remote.hostId) return { folder: remote.shell !== 'mobile' };
-  if (osActions === false) return { folder: false };
-  return null;
-}
-
-/**
  * パスを場所のパンくずに分ける。区切りごとに押せるよう、先頭からそこまでのパスを添える。
  *   Windows: D:\dev\pleiad → [{ name: 'D:', path: 'D:\' }, { name: 'dev', path: 'D:\dev' }, { name: 'pleiad', path: 'D:\dev\pleiad' }]
  *   POSIX:   /home/me → [{ name: '/', path: '/' }, { name: 'home', path: '/home' }, { name: 'me', path: '/home/me' }]

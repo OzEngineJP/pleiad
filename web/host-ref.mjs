@@ -136,6 +136,15 @@ export function hostOrOwnOrNull(hostId) {
   return isHostId(hostId) ? hostId : ownHostIdOrNull();
 }
 
+/** 作業ツリー・共有 ToDo の変更は、同じホストの欄だけに反映する。印のない手元の出来事は自分の ID で比べる。
+ * @param {unknown} sourceHost
+ * @param {unknown} panelHost
+ */
+export function matchesPanelHost(sourceHost, panelHost) {
+  const source = sourceHost ?? ownHostIdOrNull();
+  return isHostId(source) && source === (panelHost ?? ownHostIdOrNull());
+}
+
 /**
  * その ID が自分のホストか（自分の ID がまだ分からなければ偽）
  * @param {unknown} hostId

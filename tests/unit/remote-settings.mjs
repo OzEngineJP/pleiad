@@ -84,7 +84,7 @@ export default async function (t) {
   t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら開けない',
     hostLine({ hostId: 'h1', name: 'desk', state: 'offline' }).sub === 'オフライン' && hostLine({ hostId: 'h1', name: 'desk', state: 'host-offline' }).sub === 'オフライン'
     && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === '' && hostLine({ hostId: 'h1', name: 'desk', state: 'closed' }).canOpen
-    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
+    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました。使うには、その PC で追加し直します')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
     && hostLine({ hostId: 'h1' }).name === 'h1');
   t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」で開けない',
     (h => !h.canOpen && h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
@@ -121,12 +121,12 @@ export default async function (t) {
   }
 
   // ---- 取り消された Pleiad Plus の PC（web/remote-hosts.mjs）: 行を押すと詳しい画面へ。「もう一度許可を依頼する」を押したときだけ
-  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行・つながる行の押し方は変えない
+  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行も同じで、行の右の「許可を依頼」からは 1 回で頼める
   {
     const savedWindow = globalThis.window, savedBody = document.body, savedCreate = document.createElement;
     const calls = [];
     const mk = (hostId, state) => ({ hostId, name: `desk-${hostId}`, via: 'plus', state, pairedAt: '2026-01-01T00:00:00.000Z', relay: 'relay.example.com' });
-    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), mk('h-connected', 'closed')];
+    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), { ...mk('h-unpaired', 'unpaired'), pairedAt: null }, mk('h-connected', 'closed')];
     const plusState = { status: 'plus', use: true, available: true, state: 'on', hosts: all };
     globalThis.window = { plyDesktop: { hosts: {
       onChange: () => {}, onCode: () => {},
@@ -150,8 +150,8 @@ export default async function (t) {
       await panel.refresh();
       const row = id => find(panel.build(), n => n?.dataset?.fk === `host-${id}`);
       const revoked = hostLine(all[0]);
-      t.ok('取り消された Plus の行: 「取り消されました」・開けない・行の押しで承認を頼まない',
-        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました');
+      t.ok('取り消された Plus の行: もう一度の依頼が要ること・開けない・行の押しで承認を頼まない',
+        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました。使うには、もう一度許可を依頼します');
       row('h-revoked').onclick();
       await settle();
       t.ok('取り消された Plus の行を押すと詳しい画面が出る（開く・承認は呼ばれない）',
@@ -163,9 +163,40 @@ export default async function (t) {
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
+      const at = fk => find(panel.build(), n => n?.dataset?.fk === fk);
       row('h-reapprove').onclick();
       await settle();
-      t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      t.ok('もう一度の許可が要る Plus の行を押すと詳しい画面が出て、主のボタンは「許可を依頼」（開く・承認は呼ばれない）',
+        calls.length === 0 && Boolean(at('ask')) && Boolean(at('rename')) && !at('open'), calls.join(','));
+      at('ask').onclick();
+      await settle();
+      t.ok('詳しい画面の「許可を依頼」は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      at('back')?.onclick();
+      await settle();
+      calls.length = 0;
+      row('h-unpaired').onclick();
+      await settle();
+      t.ok('まだ許可されていない Plus の行も詳しい画面が出る。この PC に記録が無いので、名前の変更は出さない',
+        calls.length === 0 && Boolean(at('ask')) && !at('rename') && !at('open'), calls.join(','));
+      at('back').onclick();
+      await settle();
+      for (const id of ['h-reapprove', 'h-unpaired']) {
+        calls.length = 0;
+        at(`ask-${id}`).onclick();
+        await settle();
+        t.ok(`一覧の「許可を依頼」からは 1 回で頼める（${id}）`, calls.join(',') === `admit:${id}`, calls.join(','));
+        at('back')?.onclick();
+        await settle();
+      }
+      calls.length = 0;
+      const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
+      t.ok('一覧から開けるのは許可済みの PC だけ', Boolean(direct)
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-revoked')
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-reapprove')
+        && Boolean(find(panel.build(), n => n?.dataset?.fk === 'ask-h-reapprove')));
+      direct.onclick();
+      await settle();
+      t.ok('一覧の「開く」からも同じ PC を開く', calls.join(',') === 'open:h-connected', calls.join(','));
       calls.length = 0;
       row('h-connected').onclick();
       await settle();
@@ -424,15 +455,21 @@ export default async function (t) {
   const pcClient = await open({ port: pcServer.port, token: pcServer.token });
   try {
     await pcClient.cmd('plusLogin');
-    for (let i = 0; i < 40; i++) {
-      const url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
-      if (url) { await fetch(url).catch(() => {}); break; }
+    // 試験用のログインが終わってから要求を数える。未ログインでは設定画面が取得を省く。
+    const deadline = Date.now() + 20_000;
+    let url, status;
+    while (!url && Date.now() < deadline) {
+      url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
+      if (!url) await sleep(50);
+    }
+    if (!url) throw new Error('Plus のログイン用 URL が届かなかった');
+    await fetch(url);
+    while (Date.now() < deadline) {
+      status = await pcClient.cmd('plusStatus');
+      if (status.signedIn && (status.uid || status.account?.email)) break;
       await sleep(50);
     }
-    for (let i = 0; i < 40; i++) {
-      if ((await pcClient.cmd('plusStatus')).signedIn) break;
-      await sleep(50);
-    }
+    if (!status?.signedIn || !(status.uid || status.account?.email)) throw new Error('Plus のログインが完了しなかった');
     const router = createHostRouter({
       localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       localRequestHost: (command, args) => pcClient.cmd(command, args),
@@ -444,7 +481,7 @@ export default async function (t) {
       },
     });
     const settings = createRemoteSettings({ request: router.requestHost });
-    settings.event({ type: 'plusStatus', status: await pcClient.cmd('plusStatus') });
+    settings.event({ type: 'plusStatus', status });
     await settings.loadPcWorkspaces(pcHostId);
     await settings.setPcWorkspace(pcHostId, teamId, true);
     const snap = settings.getSnapshot().pcWorkspaces[pcHostId];

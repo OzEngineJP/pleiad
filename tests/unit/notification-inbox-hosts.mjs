@@ -14,6 +14,29 @@ const DOWN = 'clouddownzzzzzzzzzzzzzzzzz';
 const settle =(ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default async function (t) {
+  const sharedStore = createUiStore();
+  const makePage = id => ({
+    items: [{ id, at: 10, seq: 1, kind: 'wait', unread: true, wait: { sharedId: 'same' } }],
+    shared: [{ id, sharedId: 'same', unread: true }], unread: 1, waiting: 1, hasMore: false,
+  });
+  const marked = [];
+  const copies = createNotificationInbox({ store: sharedStore, hosts: () => [ORG], openTarget() {},
+    invoke: async (op, args) => {
+      if (op === 'notifications.markRead') return marked.push(args.ids[0]);
+      const page = makePage('a');
+      page.items[0].unread = page.shared[0].unread = false;
+      page.unread = 0;
+      return page;
+    }, invokeOn: async (_, op, args) => op === 'notifications.markRead' ? marked.push(args.ids[0]) : makePage('b') });
+  await copies.reconnected();
+  t.ok('同じ承認はベルに一件', sharedStore.getState().notificationInbox.waiting === 1);
+  copies.setActive(true);
+  await settle();
+  const merged = sharedStore.getState().notificationInbox;
+  t.ok('同じ承認は一覧も未読も一件', merged.items.length === 1 && merged.unread === 1);
+  copies.markOne(merged.items[0].id);
+  t.ok('一方が未読ならまとめた行から両方を既読にする', merged.items[0].unread && marked.join() === 'a,b');
+  copies.dispose();
   // ---- 受信箱
   const own = [{ id: 'own2', seq: 2, at: 20, kind: 'done', unread: true, target: { sessionId: 's-own' } }, { id: 'own1', seq: 1, at: 10, kind: 'done', unread: false, target: { sessionId: 's-old' } }];
   const org = [{ id: 'org9', seq: 9, at: 30, kind: 'mention', unread: true, target: { channelId: 'c-org', threadId: 't1', postId: 'p1' } }, { id: 'org8', seq: 8, at: 15, kind: 'wait', ask: 'approval', unread: true, target: { sessionId: 's-org' } }];

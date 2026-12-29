@@ -209,7 +209,7 @@ export function mountMainSessionSettings(ports) {
     composerWait.hold(`✕ ${reason}`, actions);
   }
   function paintSettingsNotice() {
-    const s = state.sessions.find(s => s.id === state.current);
+    const s = ports.conversationRows.current();
     const next = s?.nextSettings;
     const pendingWorktree = Boolean(s?.unsent && s.worktreePending);
     // main が返答を終えて裏だけを待っている間（ターンの phase が waiting）は、送信が予約より先に今のターンへ届く（途中送信）。
@@ -263,7 +263,9 @@ export function mountMainSessionSettings(ports) {
       const fallback = state.models[""]?.resolvesTo || state.models[""]?.resolvedLabel ? t("chat.model.defaultResolved", { model: resolvedModel(state.models, "").label }) : t("chat.model.default");
       const nextEndpoint = next.endpoint ?? (next.backend !== s.backend ? "" : s.compatEndpoint ?? "");
       // 互換の接続先のモデルは表示名（web/compat-models.mjs。札を置けないので 1M は（1M））
-      const epMain = nextEndpoint ? ports.compatEndpoints.get(nextEndpoint)?.roles?.main : "";
+      const host = ports.conversationRows.hostOf?.(s.id);
+      const choices = host ? ports.hostAccounts?.of(host) : ports;
+      const epMain = nextEndpoint ? choices?.compatEndpoints.get(nextEndpoint)?.roles?.main : "";
       const epFallback = nextEndpoint ? t("chat.model.defaultResolved", { model: epMain ? compatModelText(epMain) : t("chat.next.endpointMain") }) : fallback;
       const switching = next.backend !== s.backend;
       if (switching) item("backend", labelOf(next.backend));
@@ -274,7 +276,8 @@ export function mountMainSessionSettings(ports) {
       // 接続先は 1 項目（互換ならその名前、公式ならアカウントの名前。'' は CLI のログイン）
       const connChanged = next.endpoint !== undefined && next.endpoint !== (s.compatEndpoint ?? "")
         || !nextEndpoint && next.account !== undefined && next.account !== (s.claudeAccount ?? "");
-      if (connChanged) item("endpoint", nextEndpoint ? ports.endpointLabel(nextEndpoint) : ports.accountLabel(next.account ?? s.claudeAccount ?? "", next.backend));
+      if (connChanged && choices && (!host || (nextEndpoint ? choices.hasEndpoints() : choices.hasAccounts(next.backend))))
+        item("endpoint", nextEndpoint ? choices.endpointLabel(nextEndpoint) : choices.accountLabel(next.account ?? s.claudeAccount ?? "", next.backend));
       if (!items.length) {
         showNote($("nextSettings"), false);
         showNote($("applySettings"), false);
@@ -354,7 +357,7 @@ export function mountMainSessionSettings(ports) {
     }
   };
   $("cancelSettings").onclick = () => {
-    const s = state.sessions.find(s => s.id === state.current);
+    const s = ports.conversationRows.current();
     if (s?.unsent && s.worktreePending) {
       s.worktreePending = false;
       reserveSettings({ worktreePending: false });

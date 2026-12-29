@@ -1,5 +1,5 @@
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from './react-views.mjs';
 import { flushSync } from 'react-dom';
 import { createUsageSource } from '../../web/usage-source.mjs';
 import { t } from '../../web/i18n.mjs';
@@ -28,6 +28,6 @@ export async function withUsageSettings({ backend, label, cmd, source = createUs
     root.unmount();
     source.dispose();
     await tick();
-    env.restore();
+    await env.restore();
   }
 }

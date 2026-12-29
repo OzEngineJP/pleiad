@@ -1,7 +1,8 @@
-// 設定 › エージェントの「接続先」の一覧の面（灰色の面 1 枚: CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］）。
+// 設定 › 接続先 › エージェントの、開いた中の接続先の一覧（CLI のログイン → 登録したアカウント → 互換の接続先 →［接続先を追加］）。
 // 状態と操作は web/ui/data/connections/ の controller と 3 つの store が持ち、ここは描くだけ。
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../components/Button';
+import { Glyph } from '../components/Glyph';
 import { AuthLinkContents } from '../components/AuthLinkContents';
 import { ConnCard, ConnConfirm } from './ConnCard';
 import { ClaudeAccountsPanel } from './ClaudeAccountsPanel';
@@ -36,7 +37,7 @@ function LogoutGuide({ b, t }: { b: Backend; t: Translate }) {
   </div>;
 }
 
-/** CLI のログインの接続先のカード（一覧の先頭。［ログインする］［既定にする］［ログアウト］。ログイン中のメールは状態の行） */
+/** CLI のログインの接続先の行（一覧の先頭。［ログイン］［既定にする］［ログアウト］。ログイン中のメールは状態の行） */
 function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: ConnectionPanelsSource; t: Translate }) {
   const c = source.conn;
   const remote = source.isRemote();
@@ -44,7 +45,7 @@ function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: Conn
   if (b.defaultConnectionLabel) {
     const signedIn = b.managedConnection || source.plusSignedIn();
     return <ConnCard name={b.defaultConnectionLabel} isDefault={isDef} data={{ conn: 'cli' }}
-      status={signedIn ? t('conn.official') : t('conn.signedOut')} warn={!signedIn}
+      status={signedIn ? t('conn.signedIn') : t('conn.signedOut')} warn={!signedIn && isDef}
       actions={[
         !signedIn && !remote && { label: t('conn.login'), act: 'login', quiet: true, onClick: source.openPlusPage },
         !isDef && { label: t('conn.makeDefault'), act: 'default', onClick: () => c.setConnDefault(b.id, { endpoint: '' }) },
@@ -53,11 +54,12 @@ function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: Conn
   const status = !st.supported ? (st.error ? t('settings.agents.statusError', { error: st.error }) : t('settings.agents.loginUnsupported'))
     : st.pending ? t('conn.pending')
     : st.expired ? t('conn.expired')
-    : st.loggedIn ? (st.account ? t('conn.officialAs', { email: st.account }) : t('conn.signedIn'))
+    : st.loggedIn ? st.account || t('conn.signedIn')
     : st.checkFailed ? t('settings.agents.checkFailed')
     : st.unconfirmed ? t('settings.agents.unconfirmed')
     : remote ? `${t('conn.signedOut')} · ${t('remote.loginOnHostShort')}` : t('conn.signedOut');
-  const warn = Boolean(st.supported && !st.pending && !st.unconfirmed && (!st.loggedIn || st.expired));
+  // 直しが要ると数えるのと同じ条件（connection-controller の connCounts）。既定でないログインの切れは、使っていないので強くしない
+  const warn = Boolean(isDef && st.supported && !st.pending && !st.unconfirmed && (!st.loggedIn || st.expired));
   // ログインを待っている間の［やめる］は頭の行（初回の案内の行と同じ部品）が持つ
   const canLogin = !remote && st.supported && !st.pending && (!st.loggedIn || st.expired);
   // ログイン済みで外せる場面。Pleiad から外せるエージェント（能力の印 logout）は［ログアウト］、外せないもの（OpenCode・Antigravity）は押しても失敗するので
@@ -95,14 +97,16 @@ function KindGroup({ label, children }: { label: string; children: ReactNode }) 
   </>;
 }
 
-/** 一覧の下の［＋ 接続先を追加］と、押した後の「接続先の種類」（公式 1 つ・互換のプリセット）。追加の欄が開いている間は出さない */
+const PLUS = '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>';
+
+/** 一覧の下の［接続先を追加］と、押した後の「接続先の種類」（公式 1 つ・互換のプリセット）。追加の欄が開いている間は出さない */
 function ConnAddArea({ b, source, t }: { b: Backend; source: ConnectionPanelsSource; t: Translate }) {
   const c = source.conn;
   const kind = b.capabilities?.accounts, compat = Boolean(b.capabilities?.compatEndpoints);
   if (c.adding(b)) return <div className="conn-add" hidden />;
   if (c.addOpen !== b.id) {
     return <div className="conn-add">
-      <Button className="btn mp-link" data-add={b.id} onClick={event => { event.stopPropagation(); c.openAddKinds(b); }}>{t('conn.add')}</Button>
+      <Button className="btn mp-link" data-add={b.id} onClick={event => { event.stopPropagation(); c.openAddKinds(b); }}><Glyph markup={PLUS} />{t('conn.add')}</Button>
     </div>;
   }
   const defaultKind = KIND[b.id];
@@ -134,7 +138,7 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
   // 環境変数の API キーは、どの接続先を選んでもそちらが使われる（事故になるので、そのときだけ 1 行）
   const envKey = kind === 'token' && claudeAccounts.envApiKey();
   return <div className="mp-panel conn-panel">
-    {envKey && <p className="mp-note mp-warn conn-env">{t('conn.envKey')}</p>}
+    {envKey && <p className="mp-warn conn-env">{t('conn.envKey')}</p>}
     <CliLoginCard b={b} st={st} source={source} t={t} />
     {accounts && <section className="conn-sec" data-sec="accounts">
       <div className="conn-slot">

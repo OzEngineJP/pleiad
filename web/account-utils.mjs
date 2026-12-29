@@ -29,6 +29,16 @@ export function createAccountRequestCache({ read, cache = new Map(), accept = ()
   };
 }
 
+/** 設定と会話で共有する 1 ホスト分の登録。一覧を読めない口では命令を送らない。 */
+export function connectionRequests(request, restricted, getHostId) {
+  return {
+    claude: createAccountRequestCache({ read: () => restricted() ? {} : request('claudeAccounts', { hostId: getHostId() }) }),
+    accounts: createAccountRequestCache({ read: async backend => restricted() ? []
+      : (await request('invoke', { op: 'accounts.list', args: { backend }, hostId: getHostId() })).accounts ?? [] }),
+    endpoints: createAccountRequestCache({ read: () => restricted() ? {} : request('compatEndpoints', { hostId: getHostId() }) }),
+  };
+}
+
 export function composerAccount({ backend, session = null, draft = null, prefs = {}, kind, homeBot = null }) {
   if (homeBot || !kind) return '';
   if (draft?.account !== undefined) return draft.account;

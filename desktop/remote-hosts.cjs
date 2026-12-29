@@ -184,13 +184,16 @@ function createRemoteHosts(deps) {
     return devicePromise;
   }
 
+  // main の時間切れ（workerRequest の reject）は code を持たない。worker が混んでいて返事が届かなかったことをログで見分ける
+  const requestTicket = extra => workerRequest('plus-ticket', extra).catch(e => { throw Object.assign(e, { code: 'worker-timeout' }); });
+
   let ticketsPromise = null;
   function plusTickets() {
     ticketsPromise ??= (async () => {
       const { createTicketIssuer } = await import(pathToFileURL(path.join(__dirname, '..', 'core', 'plus', 'tickets.mjs')).href);
       let admission = null;
       const request = async (method, p, body) => {
-        const r = await workerRequest('plus-ticket', { path: p, body });
+        const r = await requestTicket({ path: p, body });
         admission = r?.admission ?? null;
         if (!r?.ok) throw Object.assign(new Error(r?.error || 'ticket failed'), { status: r?.status ?? null, code: r?.code ?? null });
         return r.body;
@@ -397,7 +400,7 @@ function createRemoteHosts(deps) {
     return { tenantId, name, relayUrl, hostPublicKey, async ticket(keyPair) {
       const { issueTicket } = await import('../core/plus/tickets.mjs');
       return issueTicket({ purpose: 'device', keyPair, hostId, request: async (_method, path, body) => {
-        const res = await workerRequest('plus-ticket', { path, body, tenantId, hostId, uid });
+        const res = await requestTicket({ path, body, tenantId, hostId, uid });
         if (!res?.ok) throw Object.assign(new Error('workspace ticket failed'), { status: res?.status, code: res?.code });
         return res.body;
       } });
@@ -614,6 +617,16 @@ function createRemoteHosts(deps) {
         }
         return { ok: true, hostId, url: px.url, token: px.token, status: publicStatus(px.status, connectedAt.get(hostId) ?? null) };
       } catch (e) { return connectionFail(e); }
+    });
+    // 主の窓の右パネルに出す、このホストのページの行き先と、1 回きりの券（core/remote/host-pages.mjs）。
+    // 主の窓が口を開いているホストだけ。枠に入れてよい親は、頼んだ窓が今出している origin から main が決める
+    ipcMain.handle('pleiad:host-page-ticket', async (event, hostId) => {
+      trust.check(event, ['local']);
+      if (!HOST_ID.test(String(hostId)) || !embeddedSenders.get(event.sender)?.hosts.has(hostId)) return null;
+      const proxy = await (await device()).proxy(hostId);
+      if (proxy?.status?.state !== 'connected') return null;
+      const pages = proxy.openPages(new URL(event.sender.getURL()).origin);
+      return pages && { origin: pages.origin, ticket: pages.issue() };
     });
     ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
       trust.check(event, ['local']);

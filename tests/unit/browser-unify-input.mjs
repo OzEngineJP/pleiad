@@ -44,6 +44,10 @@ export default async function (t) {
     t.ok('スマホが見るだけでもページの大きさを変えない', sizeCalls().length === 0, JSON.stringify(sizeCalls()));
     await cmd(phone, { type: 'text', text: '日本語' }, 'T');
     t.ok('スマホで操作してもページの大きさを変えない（実ページをそのまま操作する）', holder.holder('s', 'T').by === 'device' && sizeCalls().length === 0, JSON.stringify(sizeCalls()));
+    await hub.unwatch(phone, 's');
+    await hub.watch(phone, 's', { device: 'phone', width: 360, height: 640, scale: 2 });
+    t.ok('PC が見続けたまま端末が復帰しても、次の画像を待たずに引き継いだまま操作できる',
+      holder.holder('s', 'T').by === 'device' && (await cmd(phone, { type: 'tap', x: 11, y: 12 }, 'T')).ok);
     const typingMark = calls.length;
     await hub.watch(phone, 's', { device: 'phone', width: 360, height: 300, scale: 2 });
     await hub.watch(phone, 's', { device: 'phone', width: 360, height: 640, scale: 2 });

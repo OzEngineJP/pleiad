@@ -5,13 +5,13 @@ import { mountContextMeterMenu, mountContextStripMeter, mountContextStripStatus 
 import { t, lang } from './i18n.mjs';
 import { meterLine } from './context-limit.mjs';
 import { waitsInStrip } from './ui/composer/waits-strip.mjs';
+import { compactNumber } from './usage.mjs';
 
-/** 12345 → 12k、1000000 → 1M、1500000 → 1.5M */
-export const compactNumber = value => (value >= 1e6 ? `${Math.round(value / 1e5) / 10}M` : `${Math.round(value / 1000)}k`);
+export { compactNumber };
 export const compactTime = at => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
 export function createContextStrip({ state, isNarrow, canCompactHere, requestCompaction,
-  cancelScheduledCompaction, openAutoCompactionSettings, paintMoreEntry }) {
+  cancelScheduledCompaction, openAutoCompactionSettings, paintMoreEntry, currentRow }) {
   const $ = id => document.getElementById(id);
   // 薄れている間は hidden がまだ false。開いているかは aria-expanded で持つ
   const meterOpen = () => $('contextMeter').getAttribute('aria-expanded') === 'true';
@@ -93,7 +93,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
     $('contextStrip').dataset.phase = phase ?? '';
     const time = state.compactionAt ? compactTime(state.compactionAt) : '';
     // 分母は自動圧縮の線（会話・bot ごとに選べる）。モデルの長さではない
-    const row = state.sessions?.find(s => s.id === state.current);
+    const row = currentRow();
     const line = usage ? meterLine({ limit: row?.contextLimit, windowTokens: usage.windowTokens, bot: Boolean(row?.bot) }) : null;
     const amounts = usage && line ? { rate: Math.round(100 * usage.usedTokens / line), used: compactNumber(usage.usedTokens), window: compactNumber(line) } : null;
     // メーター: 文脈の使用量が分かるとき。狭い画面は予約だけでも出す（キャンセルの入口になる）。圧縮中・失敗は別の形に替わる

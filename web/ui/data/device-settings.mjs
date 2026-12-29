@@ -92,7 +92,7 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
   const keys = {
     listKeys: () => apiKeyList(request),
     loginPlus: connection.operations.plusLogin,
-    openKeys: () => connection.openSettings('apiKeys'),
+    openKeys: () => connection.openSettings('secrets'),
     /** @param {'computer:decider'|'call:reply'} use @param {string|null} id */
     choose: (use, id) => request('setApiKeyUse', { use, id }),
     /** @param {'computer:decider'|'call:reply'} use @param {string} key */

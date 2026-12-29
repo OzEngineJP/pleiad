@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { useHostMediaSrc, type MediaScope } from '../history/useHostMedia';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 
-type Capture = { url: string; width: number; height: number; title: string; app?: string };
+type Capture = MediaScope & { url: string; width: number; height: number; title: string; app?: string };
 
 export function ComputerCaptureDialog({ captures, initialIndex, opener, close }: {
   captures: Capture[];
@@ -45,6 +46,7 @@ export function ComputerCaptureDialog({ captures, initialIndex, opener, close }:
 
 function CaptureImage({ capture }: { capture: Capture }) {
   const [failed, setFailed] = useState(false);
-  return failed ? <div className="tc-shot-gone">{t('timeline.computer.shot.gone')}</div>
-    : <img src={capture.url} alt={capture.title} onError={() => setFailed(true)} />;
+  const media = useHostMediaSrc(capture.url, capture);
+  return failed || media.failed ? <div className="tc-shot-gone">{t('timeline.computer.shot.gone')}</div>
+    : <img src={media.src} alt={capture.title} onError={() => setFailed(true)} />;
 }

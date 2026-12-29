@@ -78,9 +78,9 @@ export const ALPHA_PROTECTION = [
  * refs.tag・refs.branch（refs/… の完全な名前）を渡すと、これから使うタグ・統合ブランチそのものも守られていることを確かめる
  * （GitHub の * は / をまたがないので、integ/a/b のような名前は integ/* の ruleset に当たらない）
  */
-export function protectionErrors(rulesets, refs = {}) {
+export function protectionErrors(rulesets, refs = {}, requirements = ALPHA_PROTECTION) {
   const errors = [];
-  for (const need of ALPHA_PROTECTION) {
+  for (const need of requirements) {
     const have = new Set();
     const samples = refs[need.target] ? [...need.samples, refs[need.target]] : need.samples;
     for (const rs of rulesets) {
@@ -92,7 +92,7 @@ export function protectionErrors(rulesets, refs = {}) {
       for (const rule of rs.rules ?? []) have.add(rule?.type);
     }
     const missing = need.rules.filter((r) => !have.has(r));
-    if (missing.length) errors.push(`GitHub の守りが無い: ${need.what}（${need.pattern}${refs[need.target] ? `・${refs[need.target]}` : ''}）の ${missing.join('・')}。有効な ruleset（${need.target}）で守ってから α を出す`);
+    if (missing.length) errors.push(`GitHub の守りが無い: ${need.what}（${need.pattern}${refs[need.target] ? `・${refs[need.target]}` : ''}）の ${missing.join('・')}。有効な ruleset（${need.target}）で守ってから出す`);
   }
   return errors;
 }

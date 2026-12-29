@@ -15,6 +15,15 @@ type SystemPart = string | { logo?: string; value: string };
 // saved: 通話の終わりの行の下の「開く」の行（自分の PC に写したページ。web/call/pages.mjs）
 type SavedPage = { title: string; where: string; openLabel: string; open: () => void };
 type SystemPost = { call?: HistoryLine; text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean; saved?: SavedPage };
+type LoadErrorProps = { message?: string; retryLabel: string; retry: () => void; className?: string };
+
+export function LoadError({ message, retryLabel, retry, className = 'ch-failed' }: LoadErrorProps) {
+  return <div className={className}>
+    {message && <p>{message}</p>}
+    <Button className="btn" onClick={retry}>{retryLabel}</Button>
+  </div>;
+}
+
 type Rows<P extends Post> = {
   posts?: P[];
   older?: string;
@@ -22,7 +31,7 @@ type Rows<P extends Post> = {
   dayLabel?: (at: number) => string;
   loading?: string;
   loadingKind?: 'thread';
-  error?: { message: string; retryLabel: string; retry: () => void };
+  error?: LoadErrorProps;
   activity?: (node: HTMLDivElement) => void;
 };
 
@@ -133,9 +142,7 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
       }
       flushSync(() => root.render(<>
         {loading && <DelayedWait label={loading}>{loadingKind === 'thread' ? <ThreadWait /> : <p className="ch-loading">{loading}</p>}</DelayedWait>}
-        {error && <div className="ch-failed"><p>{error.message}</p>
-          <Button className="btn" onClick={error.retry}>{error.retryLabel}</Button>
-        </div>}
+        {error && <LoadError {...error} />}
         {older && <div className="ch-older">{older}</div>}
         {rows}
         {empty && <p className="ch-empty-feed">{empty}</p>}

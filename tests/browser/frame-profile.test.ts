@@ -160,10 +160,9 @@ test('profileChanged drops an invalid name and does nothing while signed out', (
   expect('displayName' in plus()).toBe(false);
 });
 
-test('viewing another host does not alter the URL hash, browser history, or back navigation', async () => {
+test('back and forward keep remote channels scoped to their host and skip remote bots and routines', async () => {
   const hostId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
-  const pushSpy = vi.spyOn(history, 'pushState');
-  const replaceSpy = vi.spyOn(history, 'replaceState');
+  document.getElementById('sideFace')!.dataset.on = 'channels';
   const applied: Array<{ area: string; path: string[] }> = [];
   const store = createUiStore();
   const frame = setupFrame(store, {
@@ -179,21 +178,32 @@ test('viewing another host does not alter the URL hash, browser history, or back
     }),
     plusBrowser: null,
   } as never);
-  await frame.navigate({ area: 'channels', path: ['channel', 'c_local'] });
-  const hashBefore = location.hash;
-  const pushCount = pushSpy.mock.calls.length;
-  const replaceCount = replaceSpy.mock.calls.length;
+  const local = { area: 'channels', path: ['channel', 'c_local'] };
+  const remote = { area: 'channels', path: ['host', hostId, 'channel', 'c_remote'] };
+  await frame.navigate(local);
+  frame.start();
+  expect(location.hash).toBe('#pleiad/channels/channel/c_local');
 
   frame.noteNative({ channelId: 'c_remote', hostId } as never);
-  expect(location.hash).toBe(hashBefore);
-  expect(pushSpy.mock.calls.length).toBe(pushCount);
-  expect(replaceSpy.mock.calls.length).toBe(replaceCount);
-  expect(store.getState().frame.route).toEqual({ area: 'channels', path: ['channel', 'c_local'] });
+  const remoteHash = `#pleiad/channels/host/${hostId}/channel/c_remote`;
+  expect(location.hash).toBe(remoteHash);
+  expect(store.getState().frame.route).toEqual(remote);
+  const length = history.length;
+  for (const view of [{ botId: 'b_remote' }, { routineId: 'r_remote' }]) {
+    frame.noteNative({ ...view, hostId } as never);
+    expect(location.hash).toBe(remoteHash);
+    expect(history.length).toBe(length);
+    expect(store.getState().frame.route).toEqual(remote);
+  }
 
-  // 戻る（popstate）でも、ほかのホストの id（c_remote）をこの PC で開かない
-  window.dispatchEvent(new PopStateEvent('popstate'));
-  await vi.waitFor(() => expect(applied.filter(r => r.path.includes('c_local')).length).toBeGreaterThanOrEqual(2));
-  expect(applied.some(r => r.path.includes('c_remote'))).toBe(false);
+  const beforeBack = applied.length;
+  expect(frame.goBack()).toBe(true);
+  await vi.waitFor(() => expect(applied.slice(beforeBack)).toEqual([local]));
+  expect(location.hash).toBe('#pleiad/channels/channel/c_local');
+  expect(frame.goForward()).toBe(true);
+  await vi.waitFor(() => expect(applied.slice(beforeBack)).toEqual([local, remote]));
+  expect(applied.filter(route => route.path.includes('c_remote'))).toEqual([remote]);
+  expect(location.hash).toBe(remoteHash);
 });
 
 test('the profile image version rides on the frame state: absent for an older Plus, null for no image, a number once set', () => {

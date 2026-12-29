@@ -1,6 +1,6 @@
 // Live completions only: replayed history must never produce desktop alerts.
 import { desktopBridge } from './shell-bridge.mjs';
-import { isOtherHost } from './host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
@@ -198,9 +198,11 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
     const hostId = target.hostId ?? options.hostId;
     if (!target.channelId && target.sessionId) target = channelNoticeAddress(target.sessionId) ?? target;
     if (hostId && !target.hostId && !target.settings) target = { ...target, hostId };
-    if (!target.settings && !target.channelId && target.sessionId && !isOtherHost(target.hostId)) {
-      const place = resolveSession(target.sessionId);
-      const asking = !place && !listed ? ensureSession(target.sessionId) : null;
+    if (!target.settings && !target.channelId && target.sessionId) {
+      // ほかのホストの会話も、そのホストの行で bot のスレッドかを見る（hostId を添える）
+      const at = isOtherHost(target.hostId) ? target.hostId : null;
+      const place = resolveSession(target.sessionId, at);
+      const asking = !place && !listed ? ensureSession(target.sessionId, at) : null;
       if (asking) return Promise.resolve(asking).then(() => open(value, { ...options, listed: true }));
       if (place?.channelId) target = { ...target, ...place };
       else if (place?.bot) {
@@ -209,6 +211,12 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       }
     }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
+    // ほかのホストの設定を指す行（端末の承認待ち・接続先のログイン切れなど）。この窓からそのホストの設定は開けないので、
+    // この PC の同じ名前の面へ倒さず、開けなかったと知らせる
+    if (target.settings && isOtherHost(hostId)) {
+      openFailed();
+      return Promise.resolve(false);
+    }
     const key = JSON.stringify([target.hostId ?? null, target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
     const visit = { key, promise: null };
@@ -355,20 +363,22 @@ export function mountNotificationNavigation(ports) {
     openSessionMessage: target => nativeNavigation.open(target),
     openChannel: target => nativeNavigation.open(target),
     closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
-    resolveSession: id => {
-      const bot = ports.state.sessions.find(session => session.id === id)?.bot;
+    resolveSession: (id, hostId) => {
+      const bot = ports.conversationRows.find(id, hostId ?? '')?.bot;
       if (!bot) return null;
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },
-    ensureSession: id => !ports.ensureListRows || ports.state.sessions.some(session => session.id === id) ? null : ports.ensureListRows([id]),
+    ensureSession: (id, hostId) => {
+      if (ports.conversationRows.find(id, hostId ?? '')) return null;
+      if (hostId) return ports.hostRows?.ensure(hostId, [id]) ?? null;
+      return ports.ensureListRows?.([id]) ?? null;
+    },
     openFailed: () => notify(t('notify.openFailed')),
-    // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
-    // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）
+    // 通知元でチャンネルの持ち主を確かめる。照会できないときは従来どおり開き、書き込みの可否は送信先が判定する。
     enterWorkspaceOf: async target => {
-      if (isOtherHost(target.hostId)) return true;
       let channel;
       try {
-        channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });
+        channel = await ports.requestHost('invoke', { hostId: target.hostId ?? ownHostIdOrNull() ?? undefined, op: 'channels.get', args: { channelId: target.channelId } });
       } catch { return true; }
       if (!channel || channel.home) return true;
       return enterWorkspace(storedWorkspace(channel.workspaceId));
@@ -376,10 +386,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › Pleiad Plusの面を開く（前の版が残した 'plus' の行も同じ面へ）
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › データの保存先を開く（前の版が残した 'plus' の行も同じページへ）
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('plus', []);
+      void ports.settingsConnection.openSettings('data');
       return;
     }
     // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く
@@ -388,7 +398,7 @@ export function mountNotificationNavigation(ports) {
       ports.openConnection?.(backend, rest.join(':'));
       return;
     }
-    // 端末の承認待ちは 設定 › リモート
+    // 端末の承認待ち（'remote'）は 設定 › リモート接続、整理が止まった知らせ（'memory'）は 設定 › 一般
     ports.onboarding.open(page);
   }
   // 会話の「未確認」から操作の権限を開く（ToolLog.tsx）

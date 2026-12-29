@@ -10,6 +10,18 @@ export default async function (t) {
   const rows = ['c', 'b', 'a'].map(id => ({ id, lastModified: 5 }));
   rows.push({ id: 'd', lastModified: 1, completedAt: 3 });
   rows.push({ id: 'child', delegation: { parentSessionId: 'd' } });
+  const withBot = [{ id: 'bot', bot: {}, lastModified: 10 }, ...rows];
+  const firstPage = sidebarPage(withBot, { size: 1, listed: true, keep: ['d'] });
+  t.ok('一覧の上限とは別に開いた家族を含め、bot の行も残す',
+    firstPage.rows.map(row => row.id).sort().join() === 'bot,child,d' && firstPage.loaded === 1);
+  const secondPage = sidebarPage(withBot, { size: 1, listed: true, cursor: firstPage.next });
+  t.ok('続きでは未選択の委譲の子を含めない', secondPage.rows.map(row => row.id).sort().join() === 'a,bot');
+  const stopped = (id, reason, extra = {}) => ({ id, lastModified: 0, interrupted: { reason, at: 1 }, ...extra });
+  const old = [...rows, stopped('updated', 'update'), stopped('stopped', 'user'), stopped('kid', 'update', { delegation: { parentSessionId: 'd' } })];
+  const banded = sidebarPage(old, { size: 1, listed: true, recentOnly: true });
+  t.ok('ほかのホストの一覧は、更新で中断した会話をページの外でも返す（帯が数える。委譲の子とほかの中断は足さない）',
+    banded.rows.map(row => row.id).sort().join() === 'a,updated' && banded.loaded === 1, banded.rows.map(row => row.id).join());
+  t.ok('手元の一覧（listed なし）の返事は変えない', sidebarPage(old, { size: 1, recentOnly: true }).rows.map(row => row.id).join() === 'a');
   const closed = createSessionListSync({ window: { active: () => true, pageSize: () => 5, keep: () => [] } });
   const args = closed.args();
   const recent = sidebarPage([{ id: 'draft', unsent: true, lastModified: 9 },
