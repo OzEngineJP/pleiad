@@ -125,7 +125,7 @@
   {"ja": "以前のバージョン", "en": "Earlier versions", "context": "今回の更新より前の版の節"},
   {"ja": "ほか N バージョンを表示", "en": "Show N more versions"},
   {"ja": "さらに表示", "en": "Show more"},
-  {"ja": "現在のバージョン", "en": "Current version", "context": "一覧の行で、日付のあとに出す印"},
+  {"ja": "今の版", "en": "Current version", "context": "一覧の行で、日付のあとに出す印"},
   {"ja": "ファイルプレビュー", "en": "file preview", "check": true},
   {"ja": "たった今", "en": "just now"},
   {"ja": "会話用のトークン", "en": "conversation token", "check": true},

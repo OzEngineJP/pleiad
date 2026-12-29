@@ -4136,6 +4136,7 @@
       "installing": "更新を適用する準備をしています…",
       "saving": "会話と下書きを保存しています…",
       "downloading": "ダウンロード中…",
+      "downloadingTarget": "{{target}} をダウンロード中",
       "downloadingPercent": "ダウンロード中 · {{percent}}%"
     },
     "hint": {

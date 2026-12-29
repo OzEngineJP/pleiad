@@ -107,7 +107,7 @@ function NoteGroup({ group, current, retained, headingRef, reduceMotion }: {
         key={`${release.version}:${index}`} release={release} current={current} opened={retained.opened}
         fresh={animated.has(index)} focus={index === firstNew} />)}
     </div>
-    {count < releases.length && <Button className="btn btn-quiet rn-more" onClick={showMore}>
+    {count < releases.length && <Button className="btn rn-more" onClick={showMore}>
       {group.past ? t('updates.notes.more') : t('updates.notes.showMore', { count: releases.length - count })}
     </Button>}
   </div>;

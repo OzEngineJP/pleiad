@@ -78,10 +78,11 @@ export default async function (t) {
     const notes = createReleaseNotes(root, { reduceMotion: () => false });
     notes.update({ info, state: { version: '1.2.0' } });
     t.ok('Plain list renders every bundled row', heads(root).length === 3 && groupHeads(root).length === 0);
-    t.ok('The current version row carries the date and the "現在のバージョン" mark', metas(root)[0].endsWith(' · 現在のバージョン') && metas(root)[0].startsWith('1.2.0 · ') && metas(root)[1] === '1.1.0 · 2026/11/01');
-    t.ok('Rows start closed with aria-expanded=false and an empty body', heads(root).every(h => h.getAttribute('aria-expanded') === 'false') && all(root, n => n.matches('.rn-content')).length === 0);
+    t.ok('The current version row carries the date and the "今の版" mark', metas(root)[0].endsWith(' · 今の版') && metas(root)[0].startsWith('1.2.0 · ') && metas(root)[1] === '1.1.0 · 2026/11/01');
+    t.ok('The newest row starts open and the others start closed with an empty body', heads(root).map(h => h.getAttribute('aria-expanded')).join() === 'true,false,false'
+      && all(root, n => n.matches('.rn-content')).length === 1 && rows(root)[0].querySelector('.rn-content'));
     click(heads(root)[1]);
-    t.ok('Clicking a row opens it and fills the body lazily', heads(root)[1].getAttribute('aria-expanded') === 'true' && rows(root)[1].classList.contains('open') && all(root, n => n.matches('.rn-content')).length === 1);
+    t.ok('Clicking a row opens it and fills the body lazily', heads(root)[1].getAttribute('aria-expanded') === 'true' && rows(root)[1].classList.contains('open') && all(root, n => n.matches('.rn-content')).length === 2);
     click(heads(root)[1]);
     t.ok('Clicking again closes it', heads(root)[1].getAttribute('aria-expanded') === 'false' && !rows(root)[1].classList.contains('open'));
 

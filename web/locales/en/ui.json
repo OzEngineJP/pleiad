@@ -4234,6 +4234,7 @@
       "installing": "Preparing to apply the update…",
       "saving": "Saving conversations and drafts…",
       "downloading": "Downloading…",
+      "downloadingTarget": "Downloading {{target}}",
       "downloadingPercent": "Downloading · {{percent}}%"
     },
     "hint": {

@@ -69,9 +69,11 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   else if (state.store) { status = t('updates.store.status'); note = t('updates.store.hint'); }
   else if (applying) { status = stage; note = t('updates.hint.applying'); }
   else if (confirming) { status = t('settings.updates.confirmTitle'); strong = true; note = t('settings.updates.confirmBody'); }
-  else if (downloading) status = [state.target, stage].filter(Boolean).join(' · ');
+  else if (downloading) status = state.target ? t('updates.stage.downloadingTarget', { target: state.target }) + (progress === null ? '…' : ` · ${progress}%`) : stage;
   else if (error) {
-    status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install';
+    status = error; strong = alert = true; refused = Boolean(failure) && failedAction === 'install';
+    // 確かめられなかったときは、前に確かめた時刻を同じ行に続ける。更新を断られたときの時刻は、断りの文とは別のことなので補足の行に置く
+    if (refused) note = lastChecked; else showLast = Boolean(lastChecked);
     // 更新の確認などが失敗していても、サーバーの切り替えの待ち（理由・会話・「今すぐ切り替える」）は消さずに、補足の行へ出し続ける
     if (pending) { switchShown = true; note = [pending.status, pending.note].filter(Boolean).join(' '); }
   }
@@ -119,7 +121,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   return <>
     <SettingSection>
       <div className="t-head"><div className="t-id">
-        <p className="t-ver">Pleiad {state?.version || info?.version || ''}</p>
+        <p className="t-ver setting-row-label">Pleiad {state?.version || info?.version || ''}</p>
         <p className={strong ? 't-status strong' : 't-status'} ref={statusLine} role={alert ? 'alert' : 'status'} aria-live={alert ? 'assertive' : 'polite'}>
           <span>{status}</span><span className="t-last" ref={lastLine}>{showLast ? lastChecked : ''}</span>
         </p>
@@ -148,7 +150,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
       {blockers.length > 0 && <div className="t-blockers" id="updateBlockers">
         <p className="t-blockers-label" id="updateBlockersLabel">{t('settings.updates.blockers')}</p>
         <ul aria-labelledby="updateBlockersLabel">{blockers.map(blocker => <li key={blocker.sessionId}>
-          <Button className="t-blocker" data-session={blocker.sessionId} title={blocker.title || undefined}
+          <Button className="t-blocker setting-row-label" data-session={blocker.sessionId} title={blocker.title || undefined}
             onClick={() => source.openConversation(blocker.sessionId)}>{blocker.title || t('settings.updates.blockerUntitled')}</Button>
         </li>)}</ul>
       </div>}
@@ -167,8 +169,8 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
       <UpdateHistory source={source} info={info} state={state} notesRequest={notesRequest} />
     </SettingSection>
     <SettingSection className="t-docs">
-      <a className="md-link" href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer">{t('settings.updates.docs')}<ExternalMark /></a>
-      <a className="md-link" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer">{t('settings.updates.license')}<ExternalMark /></a>
+      <a href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer"><span className="setting-row-label">{t('settings.updates.docs')}</span><ExternalMark /></a>
+      <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer"><span className="setting-row-label">{t('settings.updates.license')}</span><ExternalMark /></a>
     </SettingSection>
     {askAlpha && <ConfirmDialog id="alphaConfirm" className="t-alpha-dialog" title={t('settings.updates.alphaConfirm.title')}
       message={t('settings.updates.alphaConfirm.unstable')} confirmLabel={t('settings.updates.alphaConfirm.accept')} confirmDisabled={working}
