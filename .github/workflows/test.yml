@@ -4,7 +4,7 @@ name: test
 
 on:
   push:
-    branches: ['integ/*']
+    branches: ['integ/*', 'release/*']
     tags: ['alpha-v[0-9]*']
   pull_request:
   merge_group:
@@ -26,12 +26,12 @@ on:
 permissions:
   contents: read
 
-# PR・統合ブランチ（integ/*）への push は、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# PR・統合ブランチ（integ/*）・正式版ブランチ（release/*）への push は、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
 # merge queue の仮ブランチは組み直しで名前が変わるのでここでは一致せず、消えた仮ブランチの古い test run は merge-queue-cleanup.yml が止める。
 # 配布ごとに実行を分け、同じコミットの別の配布を取り消さない。
 concurrency:
-  group: test-${{ github.event_name }}-${{ (inputs.source_sha && github.run_id) || github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
+  group: test-${{ github.event_name }}-${{ (inputs.source_sha && github.run_id) || github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/integ/') || startsWith(github.ref, 'refs/heads/release/')))) && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/integ/') || startsWith(github.ref, 'refs/heads/release/'))) }}
 
 # 手動実行・新規ブランチ・タグでは直前の版と比べる。
 env:

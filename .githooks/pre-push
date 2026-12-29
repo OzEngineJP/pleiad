@@ -6,24 +6,20 @@
 input=$(cat) || exit 1
 
 # main への直接の push は merge queue を飛ばし、取り込み前の全試験を飛ばしてしまう。
-# release-bump.mjs が自分で動かす git にだけ付ける PLEIAD_MAIN_UPDATE=1 のときだけ通す（版の commit とタグの atomic push）。
 # ほかのブランチ・タグ・integ/* はここでは止めない。
-if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
-  blocked=$(printf '%s\n' "$input" | while read -r local_ref local_sha remote_ref remote_sha; do
-    [ "$remote_ref" = "refs/heads/main" ] && echo yes
-  done)
-  if [ -n "$blocked" ]; then
-    {
-      echo "main への直接の push を断りました。main への push では全試験が走りません。merge queue で取り込み前に全試験を通してください。"
-      echo "代わりに作業ブランチを push して PR を出し、速い検査が通ったら merge queue に入れてください。"
-      echo "  git push origin <branch>"
-      echo "  gh pr create"
-      echo "  gh pr merge <番号> --auto"
-      echo "  node scripts/pr-wait.mjs <番号> --retry-invalid   (merge queue の結果を待つ)"
-      echo "版上げだけは release-bump.mjs が PLEIAD_MAIN_UPDATE=1 を付けて送ります。手で迂回するためにこの環境変数を付けないでください。"
-    } >&2
-    exit 1
-  fi
+blocked=$(printf '%s\n' "$input" | while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] && echo yes
+done)
+if [ -n "$blocked" ]; then
+  {
+    echo "main への直接の push を断りました。main への push では全試験が走りません。merge queue で取り込み前に全試験を通してください。"
+    echo "代わりに作業ブランチを push して PR を出し、速い検査が通ったら merge queue に入れてください。"
+    echo "  git push origin <branch>"
+    echo "  gh pr create"
+    echo "  gh pr merge <番号> --auto"
+    echo "  node scripts/pr-wait.mjs <番号> --retry-invalid   (merge queue の結果を待つ)"
+  } >&2
+  exit 1
 fi
 
 [ -n "$PLEIAD_GLOBAL_PRE_PUSH" ] && exit 0
