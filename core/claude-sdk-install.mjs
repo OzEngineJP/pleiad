@@ -136,7 +136,7 @@ export function classifyNetworkError(err, env = process.env) {
  * tarball を受け取る（メモリに。上限 maxBytes）。onProgress({ received, total }) は受け取るたびに呼ぶ（total は content-length。無ければ null）。
  * signal で止められる。リダイレクトは https のまま MAX_REDIRECTS 回まで
  */
-export function downloadTarball(raw, { onProgress = () => {}, signal = null, env = process.env, maxBytes = MAX_TARBALL, idleTimeoutMs = IDLE_TIMEOUT_MS } = {}) {
+export function downloadTarball(raw, { onProgress = () => {}, signal = null, env = process.env, maxBytes = MAX_TARBALL, idleTimeoutMs = IDLE_TIMEOUT_MS, userAgent = 'Pleiad (claude-agent-sdk fetch)', accept = 'application/octet-stream', resource = 'the tarball' } = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (err, value) => { if (settled) return; settled = true; signal?.removeEventListener?.('abort', onAbort); err ? reject(err) : resolve(value); };
@@ -148,7 +148,9 @@ export function downloadTarball(raw, { onProgress = () => {}, signal = null, env
       const url = allowedUrl(current);
       if (!url) return done(fail('http', `refused URL: ${String(current).slice(0, 200)}`));
       const lib = url.protocol === 'http:' ? http : https;
-      req = lib.get(url, { agent: agentFor(url, env), headers: { 'user-agent': 'Pleiad (claude-agent-sdk fetch)', accept: 'application/octet-stream' } }, (res) => {
+      const headers = { accept };
+      if (userAgent) headers['user-agent'] = userAgent;
+      req = lib.get(url, { agent: agentFor(url, env), headers }, (res) => {
         const status = res.statusCode ?? 0;
         if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
           res.resume();
@@ -159,13 +161,13 @@ export function downloadTarball(raw, { onProgress = () => {}, signal = null, env
         if (status !== 200) { res.resume(); return done(fail('http', `HTTP ${status}`)); }
         const length = Number(res.headers['content-length']);
         const total = Number.isFinite(length) && length > 0 ? length : null;
-        if (total && total > maxBytes) { res.resume(); return done(fail('http', `the tarball is too large (${total} bytes)`)); }
+        if (total && total > maxBytes) { res.resume(); return done(fail('http', `${resource} is too large (${total} bytes)`)); }
         const chunks = [];
         let received = 0;
         onProgress({ received, total });
         res.on('data', (chunk) => {
           received += chunk.length;
-          if (received > maxBytes) { req.destroy(); return done(fail('http', `the tarball is too large (over ${maxBytes} bytes)`)); }
+          if (received > maxBytes) { req.destroy(); return done(fail('http', `${resource} is too large (over ${maxBytes} bytes)`)); }
           chunks.push(chunk);
           onProgress({ received, total });
         });
