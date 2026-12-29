@@ -789,10 +789,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   const onHidden = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHidden);
   const onPageHide = (event: PageTransitionEvent) => {
-    if (event.persisted) leave();
-    else view.destroy();
+    leave();
+    // ページの破棄が確定したときだけ、許可待ちの投稿と購読を手放す。
+    if (event.persisted === false) dispose();
   };
-  addEventListener('pagehide', onPageHide);
+  // 先に登録された wireHosts の接続終了よりも前に下書きを送る。
+  addEventListener('pagehide', onPageHide, true);
   els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
@@ -939,7 +941,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     })
     : null;
 
-  const view = {
+  return {
     dismissWake,
     showReplyTarget: notices.showReplyTarget,
     hasOpenSuggestions: () => !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
@@ -1031,29 +1033,32 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
-      awaitingPost = null;
-      unwatchComments?.();
-      unsubscribe?.();
-      connectionRoot?.unmount();
-      commentTray?.destroy?.();
-      dictation?.destroy();
-      abortConfirm.dispose();
-      waitsBar?.destroy();
-      placePanel?.hide(false);
-      placePopView?.dispose();
-      placeChipRoot?.unmount();
-      meterRoot?.unmount();
-      statusRoot?.unmount();
-      mentionRoot.unmount();
-      mentionWrap.remove();
-      nextActions?.destroy();
-      stripWatch?.disconnect();
-      stripPhone.removeEventListener('change', onStripPhoneChange);
-      document.removeEventListener('visibilitychange', onHidden);
-      removeEventListener('pagehide', onPageHide);
-      notices.destroy();
-      c.destroy();
+      dispose();
     },
   };
-  return view;
+
+  function dispose() {
+    awaitingPost = null;
+    unwatchComments?.();
+    unsubscribe?.();
+    connectionRoot?.unmount();
+    commentTray?.destroy?.();
+    dictation?.destroy();
+    abortConfirm.dispose();
+    waitsBar?.destroy();
+    placePanel?.hide(false);
+    placePopView?.dispose();
+    placeChipRoot?.unmount();
+    meterRoot?.unmount();
+    statusRoot?.unmount();
+    mentionRoot.unmount();
+    mentionWrap.remove();
+    nextActions?.destroy();
+    stripWatch?.disconnect();
+    stripPhone.removeEventListener('change', onStripPhoneChange);
+    document.removeEventListener('visibilitychange', onHidden);
+    removeEventListener('pagehide', onPageHide, true);
+    notices.destroy();
+    c.destroy();
+  }
 }
