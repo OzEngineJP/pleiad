@@ -399,6 +399,7 @@
       "hostUnknown": "The host \"{{host}}\" is not one this PC is connected to. Available hosts: {{hosts}}",
       "hostAmbiguous": "More than one host matches \"{{host}}\". Rename one or give the host's ID.",
       "hostNotAllowed": "The host \"{{host}}\" is not accepting requests from this device's AI (if the host's Pleiad is out of date, it works once the user updates it).",
+      "tasksLimit": "This PC has reached the limit of {{max}} active tasks on host \"{{host}}\", including tasks from other conversations and their descendants. No new task was created. Wait for a task to finish before trying again.",
       "childHostNotAllowed": "The host \"{{host}}\" is not in this conversation's \"also allowed for children\" hosts. It cannot be delegated to until the user allows that host in the conversation settings.",
       "childHostNotAllowedHere": "This PC is not in the requesting conversation's \"also allowed for children\" hosts, so it does not accept this request.",
       "hostUpdateRequired": "Pleiad on the host \"{{host}}\" is out of date and cannot check this conversation's \"also allowed for children\" limit, so the task was not delegated. It works once the user updates Pleiad on that host.",
