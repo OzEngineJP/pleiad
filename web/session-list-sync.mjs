@@ -215,8 +215,8 @@ export const EXTERNAL_PAGE = 20;
 export const LIST_WINDOW = 30;
 
 // 脇の一覧とチャンネル設定の「最近」で同じ先頭ページを読む。
-export function sessionPageSize() {
-  return Math.max(1, Math.ceil((document.getElementById('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2);
+export function sessionPageSize($) {
+  return Math.max(1, Math.ceil(($('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2);
 }
 
 /**
@@ -437,7 +437,7 @@ export function mountSessionSidebar(ports) {
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost, {
-    pageSize: sessionPageSize,
+    pageSize: ports.listWindow?.pageSize,
     zoneFor: (id, localZone) => isOtherHost(id)
       ? ports.hostConnections.hostConnection(id).ready?.hostTimeZone ?? null : localZone,
   });
