@@ -136,25 +136,52 @@ export function draftCell(client: DatabaseClient | undefined, row: ViewRow, patc
   keep.draft({ kind: 'row', id: row.id, field, requestId: crypto.randomUUID(), ifVersion: row.version, patch, original: originalValues(row, patch) });
 }
 
-export async function recoverRow(client: DatabaseClient, draft: RowDraft, retry = false) {
-  const { id, patch, original } = draft;
+// A board move can change two columns at once. getRow returns even empty cells,
+// so a missing key means that column is gone.
+function selectColumns(patch: RowPatch, keys: string[], includeTitle: boolean): RowPatch {
+  return {
+    ...(includeTitle && patch.title !== undefined && { title: patch.title }),
+    ...(keys.length && { cells: Object.fromEntries(keys.map(key => [key, patch.cells?.[key] ?? null])) }),
+  };
+}
+
+export async function recoverRow(client: DatabaseClient, draft: RowDraft, retry = false, rejected?: number): Promise<void> {
+  const { id } = draft;
   const keep = client.pageHost?.keep;
   const current = await client.request('getRow', { id, includeValues: true }) as ViewRow;
   if (!keep?.restored.includes(draft)) return;
+  const keys = Object.keys(draft.patch.cells ?? {});
+  const present = keys.filter(key => Object.hasOwn(current.values, key));
+  const missing = keys.filter(key => !Object.hasOwn(current.values, key));
+  const fields = present.length + Number(draft.patch.title !== undefined);
+  if (!fields || (rejected !== undefined && fields >= rejected)) return;
+  const patch = selectColumns(draft.patch, present, true);
+  const original = selectColumns(draft.original, present, true);
   if (!matches(current, patch)) {
     if (!retry && current.version !== draft.ifVersion && !matches(current, original)) {
       throw Object.assign(new Error('Row changed'), { code: 'CONFLICT' });
     }
-    if (draft.ifVersion !== current.version) {
-      // A changed version is a different request. Persist its identity before sending it.
+    if (draft.ifVersion !== current.version || missing.length) {
+      // Never reuse a receipt for a different request or alter the absent cells' original values.
       draft.ifVersion = current.version;
-      draft.original = originalValues(current, patch);
+      const before = originalValues(current, patch);
+      draft.original = { ...draft.original, ...before, cells: { ...draft.original.cells, ...before.cells } };
       draft.requestId = crypto.randomUUID();
       keep.draft(draft);
     }
-    await client.request('updateRow', { id, ifVersion: current.version, ...patch, requestId: draft.requestId });
+    try {
+      await client.request('updateRow', { id, ifVersion: current.version, ...patch, requestId: draft.requestId });
+    } catch (error) {
+      // A column can disappear after getRow. Only retry if the set of columns shrank.
+      if ((error as { code?: string })?.code !== 'INVALID' || fields < 2) throw error;
+      return recoverRow(client, draft, false, fields);
+    }
   }
-  keep.finish(draft);
+  if (!missing.length) keep.finish(draft);
+  else if (keep.restored.includes(draft)) {
+    keep.draft({ ...draft, patch: selectColumns(draft.patch, missing, false),
+      original: selectColumns(draft.original, missing, false), requestId: crypto.randomUUID() });
+  }
 }
 
 export async function writeDatabase<T>(client: DatabaseClient, operation: string, input: Record<string, unknown>,

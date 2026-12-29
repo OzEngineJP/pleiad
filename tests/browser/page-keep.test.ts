@@ -205,6 +205,44 @@ test.each(['retry', 'replace'])('a conflicting cell releases subsequent row body
     cells: { c: action === 'retry' ? 'after' : 'replacement' } });
 });
 
+test('a deleted column keeps its draft without blocking a surviving cell or the body of the same row', async () => {
+  const { keep, row, start, request, writes, saveFailed } = recovery();
+  // A board move can change both the group and the lane in a single row update.
+  keep.draft({ kind: 'row', id: row.id, field: 'move', requestId: 'both', ifVersion: row.version,
+    original: { cells: { removed: 'old', c: 'before' } }, patch: { cells: { removed: 'waiting', c: 'new' } } });
+  row.version++;
+  // A second column disappears between getRow and updateRow.
+  keep.draft({ kind: 'row', id: row.id, field: 'race', requestId: 'race', ifVersion: row.version,
+    original: { cells: { race: null } }, patch: { cells: { race: 'later' } } });
+  const send = request.getMockImplementation()!;
+  request.mockImplementation(async (op, input) => {
+    if (op === 'getRow') return { ...row, values: { ...row.values, race: { value: null } } };
+    if (op === 'updateRow' && Object.keys(input.cells as object).some(key => key !== 'c')) {
+      throw Object.assign(new Error('Unknown property'), { code: 'INVALID' });
+    }
+    return send(op, input);
+  });
+  const store = start();
+  await store.openPage(row.id);
+  void store.writeText(row.id, { ...segment, blockId: 'other' }, 'body edit');
+  await vi.waitFor(() => expect(store.getState().pending[row.id]).toBe(0));
+  expect(writes.map(write => write.op)).toEqual(['updateRow', 'editBlocks']);
+  expect(writes[0].input.cells).toEqual({ c: 'new' });
+  expect(keep.restored).toHaveLength(2);
+  expect(keep.restored).toContainEqual(expect.objectContaining({ patch: { cells: { removed: 'waiting' } } }));
+  expect(store.getState().errors[row.id]).toBeUndefined();
+  expect(saveFailed).not.toHaveBeenCalled();
+
+  // Once both columns are back, only the pending cells should be sent.
+  request.mockImplementation(async (op, input) => op === 'getRow'
+    ? { ...row, values: { removed: { value: 'old' }, race: { value: null }, c: { value: 'someone else' } } }
+    : send(op, input));
+  start();
+  await vi.waitFor(() => expect(keep.restored).toEqual([]));
+  expect(writes.slice(2).map(write => write.input.cells)).toEqual(expect.arrayContaining([{ removed: 'waiting' }, { race: 'later' }]));
+  expect(writes).toHaveLength(4);
+});
+
 test('retyping a title supersedes its paused recovery without writing the old title', async () => {
   const { keep, page, start, writes } = recovery();
   page.title = 'another';

@@ -946,8 +946,9 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       try {
         await attempt(conflict);
       } catch (error) {
-        // Deleted pages stay on disk for the next startup, without blocking this page's queue.
-        if (codeOf(error) === 'NOT_FOUND' || !keep.restored.includes(draft)) return;
+        // A deleted page or a rejected value can become valid again. Retain it for the
+        // next startup without blocking other edits or notifying on every launch.
+        if (['NOT_FOUND', 'INVALID'].includes(codeOf(error)) || !keep.restored.includes(draft)) return;
         conflict = codeOf(error) === 'CONFLICT';
         throw error;
       }
