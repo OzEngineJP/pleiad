@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patterns/ScopeHeaderBar';
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
@@ -25,6 +25,8 @@ export interface SettingScopeValue {
   get: (key: string) => Promise<any>;
   set: (key: string, value: unknown, options?: WriteOptions) => Promise<any>;
   reset: (key: string, options?: WriteOptions) => Promise<any>;
+  /** 範囲を切り替える（継いだ行の「アカウントで編集」） */
+  choose?: (scope: SettingScope) => void;
 }
 
 const ScopeContext = createContext<SettingScopeValue | null>(null);
@@ -95,6 +97,9 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
   const [own, setOwn] = useState<ScopeChoice>({});
   const chosen = choice ?? own;
   const choose = (next: ScopeChoice) => { if (onChoose) onChoose(next); else setOwn(prev => ({ ...prev, ...next })); };
+  // 本文に渡す口は、範囲が替わるまで同じものを保つ（描くたびに替えると、本文が読み直し続ける）
+  const latest = useRef(choose);
+  latest.current = choose;
   const group = scopes.join(',');
   const scope = scopeOfPage(scopes, chosen);
   const folder = scope === 'folder' ? (folders.folders.find(item => item.id === chosen.folderId) ?? folders.folders[0])?.path : undefined;
@@ -107,6 +112,7 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
       get: key => invoke('settings.get', { key }),
       set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
       reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
+      choose: next => latest.current({ scope: next }),
     };
   }, [scope, folder, source, group]);
   const addFolder = (path: string) => { folders.add(path); choose({ folderId: path }); };

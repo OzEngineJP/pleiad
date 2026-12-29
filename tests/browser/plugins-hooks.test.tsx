@@ -179,7 +179,7 @@ test('grid.unreadable でも直すを出す（行は出さない）', async () =
   expect(container.querySelector('.cx-row')).toBeNull();
 });
 
-test('採り入れ前・外れた登録・読めなかったファイル・全部オフを一覧の上に出す', async () => {
+test('外れた登録・読めなかったファイル・全部オフを一覧の上に出す', async () => {
   band.current = HOST;
   const { source } = makeSource({
     hooksMatrix: () => gridOf([ownRow('a')], { adopted: false, orphans: [{}, {}] }), plyHooks: () => ({ hooks: [] }),
@@ -193,8 +193,8 @@ test('採り入れ前・外れた登録・読めなかったファイル・全�
     }),
   });
   const { container } = await open(source, 'a');
-  expect(container.querySelector('.hk-adopt')?.textContent).toContain('hooks.matrix.adopted');
   const notes = Array.from(container.querySelectorAll('.cx-note')).map(n => n.textContent ?? '');
+  expect(notes.some(n => n.includes('hooks.matrix.adopted'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.matrix.orphans'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.error') && n.includes('bad json') && n.includes('~/.claude/settings.json'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.partial'))).toBe(true);

@@ -134,7 +134,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     </>;
   }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
   if (context) page('plugins', async () => {
-    const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli, LoginSetting }, { PluginsPlace }] = await Promise.all([
+    const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli }, { PluginsPlace }] = await Promise.all([
       import('./settings/plugins/InstructionsSettings'), import('./settings/plugins/SkillsSettings'), import('./settings/plugins/McpSettings'),
       import('./settings/plugins/HooksSettings'), import('./settings/plugins/ServicesSettings'), import('./settings/plugins/PlaceStatus'),
     ]);
@@ -142,7 +142,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       <PluginsPlace source={context} />
       {tab === 'instructions' && <InstructionsSettings source={context} />}
       {tab === 'skills' && <SkillsSettings source={context} />}
-      {tab === 'mcp' && <><McpSettings source={context} /><LoginSetting source={context} /></>}
+      {tab === 'mcp' && <McpSettings source={context} />}
       {tab === 'hooks' && <HooksSettings source={context} />}
       {tab === 'outside' && <ExternalCli source={context} />}
     </>;
@@ -179,9 +179,10 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   return entries;
 }
 
-/** 読んだ中身で出す・出さないが決まるタブが変わったら知らせる（つないだ状態・エージェントの一覧・同意）。戻り値で止める */
+/** 読んだ中身で決まる、出すタブ（つないだ状態・エージェントの一覧・同意）と左の列の ⚠（秘密情報の保存の状態）が変わったら知らせる。戻り値で止める */
 export function watchSettingTabs(sources: DesktopSettingsSources, changed: () => void) {
-  const now = () => [shareable(sources), reachesOthers(sources), shellChoices(sources), Boolean(sources.sharing?.visible())].join();
+  const now = () => [shareable(sources), reachesOthers(sources), shellChoices(sources), Boolean(sources.sharing?.visible()),
+    sources.apiKeys?.storage?.getSnapshot()?.encrypted].join();
   let last = now();
   const check = () => {
     const next = now();
@@ -190,6 +191,6 @@ export function watchSettingTabs(sources: DesktopSettingsSources, changed: () =>
     changed();
   };
   const stops = [sources.sharing?.subscribe(check), sources.remote?.subscribe(check), sources.remote?.workspaceHosts?.subscribe(check),
-    sources.setup?.connections.subscribe(check)];
+    sources.setup?.connections.subscribe(check), sources.apiKeys?.storage?.subscribe(check)];
   return () => { for (const stop of stops) stop?.(); };
 }

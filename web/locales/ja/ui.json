@@ -220,7 +220,7 @@
       "noFolder": "設定するフォルダーがありません",
       "fromHost": "この PC の設定",
       "pcWide": "この PC 全体の設定です。フォルダーごとには変えられません",
-      "mcpPcWide": "追加・編集・削除はこの PC の設定で行います。ここでは、このフォルダーで使うかどうかを選べます",
+      "mcpPcWide": "追加・編集・削除は「この PC」でします",
       "mcpEmpty": "登録した外部 MCP はありません",
       "skillsEmpty": "渡している Skill はありません",
       "docsTitle": "ファイルの指示",
@@ -229,12 +229,11 @@
       "moveUpShort": "上へ",
       "moveDownShort": "下へ",
       "close": "閉じる",
-            "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
+            "accountReach": "ほかの PC のエージェントにも届きます",
       "hostOnlyFold": "この PC だけの指示（{{n}}）",
       "moveToAccount": "アカウントに移す",
       "moveToAccountAria": "{{name}} をアカウントに移す",
       "moveToHostAria": "{{name}} をこの PC だけにする",
-      "accountUnsupported": "外部 MCP と Hooks は、この PC とフォルダーで設定します",
       "hostOverrideOn": "この PC では入にしています",
       "hostOverrideOff": "この PC では切にしています",
       "skillShadowed": "この PC の同名の Skill が優先されています",
@@ -267,18 +266,40 @@
       },
       "agentOwn": {
         "title": "エージェント自身の設定（{{n}}）",
-        "noteMcp": "各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるものです。ここで変えた入り切りは Pleiad の設定に残ります。",
-        "noteHooks": "各エージェントの設定ファイルにある Hook です。ここで変えた入り切りは Pleiad の設定に残ります。"
+        "noteMcp": "各エージェントの設定ファイル・プラグイン・claude.ai のコネクターにあるものです",
+        "noteHooks": "各エージェントの設定ファイルにある Hook です"
       },
       "placeStatus": "{{name}} の設定の状態",
       "pinned": {
         "title": "読み込んでいる設定ファイル",
-        "notice": "これまでと同じに動くよう、エージェントの設定ファイルからの読み込みを設定に書き残しました。ここで外せます。",
-        "note": "指示・Skills・外部 MCP を、次のエージェントの設定ファイルからも読んでいます。外すと、その分は渡さなくなります。",
-        "reads": "{{n}} 種類を読む",
+        "note": "エージェントの設定ファイルからも読んでいます。外すと、その分は渡さなくなります。",
         "remove": "外す",
         "removeAria": "{{name}} の設定ファイルの読み込みを外す",
         "removed": "{{name}} の読み込みを外しました"
+      },
+      "mcpTitle": "Pleiad に登録",
+      "hooksTitle": "Pleiad に登録",
+      "skillFilesTitle": "エージェントの設定ファイルから",
+      "tokens": "{{n}} トークン",
+      "accountUnsupportedMcp": "外部 MCP は、この PC とフォルダーで設定します",
+      "accountUnsupportedHooks": "Hooks は、この PC とフォルダーで設定します",
+      "help": {
+        "instructions": "上から順に渡します。右のアイコンは渡すエージェントで、押すと切り替わります。",
+        "files": "右のアイコンは使うエージェントで、押すと切り替わります。鍵の付いたものは、エージェントが自分で読むため止められません。",
+        "skills": "すべてのエージェントに渡します。",
+        "mcp": "右のアイコンは、使うエージェントです。押すと切り替わります。",
+        "hooks": "右のアイコンは実行するエージェントで、押すと切り替わります。空いている所は、そのエージェントでは実行できません。"
+      },
+      "kind": {
+        "instruction": "指示",
+        "skill": "Skills",
+        "mcp": "外部 MCP",
+        "join": "・"
+      },
+      "outside": {
+        "json": "MCP の設定",
+        "claude": "claude mcp add のコマンド",
+        "copy": "コピー"
       }
     },
     "workspace": {
@@ -492,8 +513,7 @@
       },
       "releaseNotes": "リリースノート",
       "docs": "使い方の文書",
-      "mcpTitle": "外の AI から Pleiad を使う",
-      "mcpMigration": "以前に登録した設定は、ここからコピーした新しい設定に置き換えてください。古い設定はインストール先の実行ファイルを使うため、更新を妨げることがあります。",
+      "mcpMigration": "前に登録した設定は、ここでコピーした設定に置き換えてください。古い設定は、更新の妨げになることがあります",
       "copyMcpJson": "MCP の設定をコピー",
       "copyMcpClaude": "claude mcp add をコピー",
       "copied": "コピーしました",
@@ -1888,8 +1908,8 @@
       "removed": "{{name}} の設定を消しました",
       "confirmBody": "{{name}} で{{what}}を消します。",
       "confirmJoin": "と、",
-      "revertAll": "{{from}}に戻す…",
-      "removeAll": "設定を消す…",
+      "revertAll": "{{from}}に戻す",
+      "removeAll": "設定を消す",
       "confirmRevert": "戻す",
       "confirmRemove": "消す",
       "confirmChanged_other": "変えた {{count}} 件",
@@ -1922,7 +1942,6 @@
       "ariaState": "{{name}}（{{state}}）"
     },
     "matrix": {
-      "tokensTotal": "約 {{n}} トークン",
       "agentsAria": "{{name}} を使うエージェント",
       "agentAria": "{{agent}} で {{name}} を使う",
       "askAria": "{{name}} を {{to}} にも渡す確認",
@@ -1949,8 +1968,6 @@
     "repairedDocAgents": "直しました。壊れたファイルは {{file}} として残しています",
     "ply": {
       "title": "Pleiad の指示",
-      "scope": "すべての場所に共通 · {{tokens}} トークン",
-      "scopePlain": "すべての場所に共通",
       "unavailable": "Pleiad の指示を読めませんでした",
       "add": "指示を追加",
       "heavy": "毎ターン入るので、長いとそのぶん使用量が増えます",
@@ -1997,14 +2014,14 @@
     "accounts": {
       "status": {
         "nologin": "未ログイン · 接続先で「ログインする」が必要です",
-        "off": "オフ · claude.ai のログイン済み",
+        "off": "オフ",
         "stopped": "オン · 止めています · {{why}}",
         "unusable": "使用不可 · {{why}}",
-        "readFailed": "オン · コネクターの一覧を読めませんでした",
-        "reading": "オン · コネクターを読み込み中…",
-        "none": "オン · claude.ai にコネクターがありません",
-        "on": "オン · {{n}} 件利用可能",
-        "onAuth": "オン · {{n}} 件利用可能 · {{auth}} 件要認可",
+        "readFailed": "コネクターの一覧を読めませんでした",
+        "reading": "コネクターを読み込み中…",
+        "none": "claude.ai にコネクターがありません",
+        "on": "{{n}} 件利用可能",
+        "onAuth": "{{n}} 件利用可能 · {{auth}} 件は認可が必要",
         "login": "claude.ai のログインを読めません",
         "version": "未確認の Claude Code の版",
         "platform": "この OS ではまだ使えません",
@@ -2087,7 +2104,7 @@
     },
     "choice": {
       "aria": "{{name}} の定義を選ぶ",
-      "lead": "どちらの定義を使いますか（選ばなければ先に見つかった方）"
+      "lead": "同じ名前が {{n}} つあります。使う方"
     },
     "fact": {
       "transport": "つなぎ方",
@@ -2122,8 +2139,8 @@
     },
     "advanced": {
       "summary": "ログインの詳細設定",
-      "desc": "クライアント ID メタデータ文書の URL（任意）。公開した文書の https の URL を入れると、対応するサービスではアプリ登録の代わりに使います。空のままで構いません。",
-      "aria": "クライアント ID メタデータ文書の URL"
+      "desc": "対応するサービスで、アプリの登録の代わりに使います。空のままで構いません。",
+      "aria": "クライアント ID の文書の URL"
     },
     "sheet": {
       "editTitle": "{{name}} を編集",
@@ -4484,16 +4501,15 @@
     "dropFailed": "フォルダーを読めませんでした（{{error}}）"
   },
   "secrets": {
-    "lead": "登録しただけでは、どこにも渡しません。使い道を選んだときから使われます。",
-    "empty": "秘密情報はまだありません",
+    "empty": "まだありません",
     "broken": "秘密情報と変数の台帳（secrets.json）を読めません。ファイルを直すか退避してください。",
     "unencrypted": {
-      "heading": "秘密情報を暗号化せずに保存しています",
-      "noKeyring": "OS の鍵束が見つからないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "noElectron": "Pleiad デスクトップで動いていないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "unavailable": "OS の鍵の保管庫を使えないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "fixKeyring": "GNOME Keyring か KWallet を入れて Pleiad を開き直すと、保存済みのものも暗号化します。",
-      "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します。"
+      "heading": "暗号化せずに保存しています。",
+      "noKeyring": "OS の鍵束が見つからないため、本人だけが読めるファイルに置いています。",
+      "noElectron": "Pleiad デスクトップで動いていないため、本人だけが読めるファイルに置いています。",
+      "unavailable": "OS の鍵の保管庫を使えないため、本人だけが読めるファイルに置いています。",
+      "fixKeyring": "GNOME Keyring か KWallet を入れて Pleiad を開き直すと、保存済みのものも暗号化します",
+      "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します"
     },
     "scope": {
       "none": "渡さない",
@@ -4505,8 +4521,8 @@
     },
     "uses": {
       "scope": "渡す場所",
-      "lastUse": "最後の入力",
-      "lastUseAt": "{{when}} · {{site}}",
+      "lastUse": "最後に使ったのは {{when}}",
+      "lastUseAt": "最後に使ったのは {{when}}（{{site}}）",
       "sitesOn": "サイトで自動入力に使う",
       "sitesEmpty": "サイトを入れてください",
       "scopeHint": "名前を入れた項目だけ、環境変数として渡します。"
@@ -4519,21 +4535,25 @@
       "value": "値を入れてください"
     },
     "row": {
-      "scope": "渡す場所: {{scope}}",
-      "inherited": "アカウントから継承",
       "overridden": "この PC で上書きされています",
       "overrides": "この PC で上書き",
       "overridesValue": "この PC で上書き（アカウント: {{value}}）",
       "envName": "環境変数: {{name}}",
       "label": "表示名: {{name}}",
-      "noEnv": "渡さない"
+      "noEnv": "渡さない",
+      "secret": "秘密",
+      "usedBy": "使っている所",
+      "unchecked": "未確認",
+      "checked": "確認済み（{{when}}）",
+      "rejected": "キーが使えません（{{when}} に確認）",
+      "unreachable": "確かめに行けませんでした（{{when}}）"
     },
     "valueHidden": "値は表示しません",
     "layer": {
       "label": "保存先",
       "account": "アカウント",
       "host": "この PC",
-      "apiKeyHostOnly": "API キーはこの PC にだけ保存します。アカウントには置けません。"
+      "apiKeyHostOnly": "API キーは「この PC」にだけ保存します"
     },
     "release": {
       "title": "上書きをやめる",
@@ -4574,7 +4594,9 @@
       "title": "秘密情報と変数を追加",
       "kind": "種類",
       "submit": "追加",
-      "done": "{{name}} を追加しました。"
+      "done": "{{name}} を追加しました。",
+      "apiKeyAria": "API キーを追加",
+      "loginAria": "サイトのログインを追加"
     },
     "fields": {
       "label": "表示名",
@@ -4607,15 +4629,16 @@
       "sitesEffect": "AI が入力できなくなります"
     },
     "card": {
-      "username": "ユーザー名 {{name}}",
       "byAi": "AI が登録"
     },
     "actions": {
       "edit": "編集",
-      "editAria": "編集 · {{name}}"
+      "editAria": "編集 · {{name}}",
+      "editInAccount": "アカウントで編集",
+      "editInAccountAria": "アカウントで編集 · {{name}}"
     },
     "import": {
-      "open": "取り込む",
+      "open": ".env を取り込む",
       "title": ".env を取り込む",
       "text": "内容",
       "preview": "取り込む内容",
@@ -4633,6 +4656,13 @@
       "overwrite": "登録済みの名前を上書きする",
       "layer": "保存先: {{layer}}",
       "done": "取り込みました（新規 {{created}} · 上書き {{updated}} · 取り込まない {{skipped}}）。"
+    },
+    "sections": {
+      "values": "秘密情報と変数",
+      "valuesHelp": "登録しただけでは、どこにも渡しません。渡す場所を選んだものだけを渡します。",
+      "apiKeys": "API キー",
+      "logins": "サイトのログイン",
+      "loginsHelp": "エージェントは入力欄に入れるだけで、値は読めません。"
     }
   },
   "apiKeys": {
@@ -4718,7 +4748,7 @@
       "failed": "{{name}} のキーを確かめました。確認に失敗しました。"
     },
     "uses": {
-      "none": "どこにも使われていません",
+      "none": "使っている所はありません",
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
       "judge": "委譲先の自動選択",
@@ -4751,8 +4781,7 @@
       "keyFailed": "確認に失敗: キーが受け付けられませんでした",
       "error": "確認に失敗: {{error}}",
       "openEndpoint": "接続先を開く",
-      "openSettings": "設定を開く",
-      "close": "閉じる"
+      "openSettings": "設定を開く"
     },
     "delete": {
       "withUses": "{{name}} のキーを削除しますか。次の所が使えなくなります。",
@@ -4762,10 +4791,10 @@
       "doneWithUses": "{{name}} のキーを削除しました。使っていた所（{{uses}}）は、キーを選び直してください。"
     },
     "guide": {
-      "title": "{{name}} のキーが {{count}} つあります",
+      "title": "{{name}} のキーが {{count}} つあります。1 つにまとめますか",
       "body": "移行のとき、値の違う {{name}} のキーが見つかりました。まとめると、差し替えや削除が 1 回で済みます。",
-      "merge": "まとめる…",
-      "keep": "このままにする",
+      "merge": "まとめる",
+      "keep": "そのまま残す",
       "kept": "このままにしました。この案内はもう出しません。",
       "pick": "残すキー",
       "usedBy": "使っている所: {{uses}}",
@@ -5367,7 +5396,7 @@
       "plugin": "プラグイン",
       "managed": "管理者",
       "compat": "互換の読み込み元",
-      "addUser": "ユーザースコープに追加"
+      "addUser": "エージェントの設定に追加"
     },
     "state": {
       "claude": "登録あり · 個別停止なし",
