@@ -116,6 +116,7 @@ export function wireComposer() {
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; },
     get draftView() { return app.draftView; },
     get drafts() { return app.drafts; },
+    selectBlankHost: hostId => app.mainConversationDrafts?.selectBlankHost(hostId),
     get dropBlankDraft() { return app.dropBlankDraft; },
     get dropSuggestion() { return app.dropSuggestion; },
     get editBranch() { return app.editBranch; },

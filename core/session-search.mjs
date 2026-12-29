@@ -9,6 +9,7 @@
 // 照合: 空白区切りは AND（語ごとに題・状態・場所・どの発言に当たってもよい）。"…" で囲んだ語は畳まずそのまま、
 // ほかは NFKC と小文字に畳んだ部分一致。場所は作業ディレクトリのフォルダー名だけに当てる。
 import { beforeCut } from '../web/before-cut.mjs';
+import { createSecretMasker } from './secret-mask.mjs';
 import { isInternalConversationMeta } from './channels/types.mjs';
 import { openSearchIndex, termQuery, exactInIndex } from './session-search-index.mjs';
 import { inWorkspace } from '../web/workspace-key.mjs';
@@ -306,11 +307,11 @@ export function matchSession(meta, msgs, terms, opts) {
   return { titleTerms: bits(titleMask), allInOne: allInOne || (terms.length > 0 && titleMask === all), hitCount, matched, top };
 }
 
-/** 抜粋に選んだ発言を SearchResult の hit の形にする */
-function buildHit({ msg, tool }, terms) {
+/** 抜粋に選んだ発言を SearchResult の hit の形にする。masker を渡すと、その値だけを伏せる（省くと送る口の全部の値） */
+function buildHit({ msg, tool }, terms, masker = null) {
   const raw = tool ? msg.tool : msg.text;
   // 抜粋は切る前に秘密の値を伏せる（切れ目にまたがる値の前半を残さない）
-  const original = beforeCut(raw);
+  const original = masker ? masker.json(raw) : beforeCut(raw);
   const folded = original !== raw ? fold(original) : tool ? msg.toolFolded : msg.folded;
   const { excerpt, ranges } = makeExcerpt(original, findRanges(original, folded, terms));
   return { uuid: msg.uuid, index: msg.index, role: tool ? "tool" : msg.role, at: msg.at ?? "", excerpt, ranges };
@@ -605,9 +606,11 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   }
 
   // workspaceId を渡すと、そのワークスペースの会話（一覧の行の workspaceId。個人は null）だけを探す（省けば全部）
-  async function search(input, { workspaceId } = {}) {
+  async function search(input, { workspaceId, maskValues } = {}) {
     const q = normalizeInput(input);
     const f = q.filters;
+    const hitMasker = Array.isArray(maskValues) ? createSecretMasker() : null;
+    hitMasker?.set(maskValues);
     // 最初の 1 回は start の一覧をそのまま使う（二重に読まない）
     const first = !starting;
     await start();
@@ -682,7 +685,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
           score,
           matched: m.matched,
           hitCount: m.hitCount,
-          hits: withText(row, m.top).map((h) => buildHit(h, q.terms)),
+          hits: withText(row, m.top).map((h) => buildHit(h, q.terms, hitMasker)),
         };
       }),
     };

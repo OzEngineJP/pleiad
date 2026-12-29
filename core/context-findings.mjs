@@ -23,7 +23,7 @@ export const MAX_FINDINGS = 20;
 /** 比べるブロックの上限と、存在を確かめるパスの上限（パネルを開くたびに走るので重くしない） */
 const MAX_BLOCKS = 5000, MAX_PATH_CHECKS = 500;
 /** 引用として返す字数の上限 */
-const MAX_QUOTE = 600;
+export const MAX_QUOTE = 600;
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const ITEM = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+/;

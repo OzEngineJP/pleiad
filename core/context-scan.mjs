@@ -651,7 +651,8 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
 }
 
 /** 入力欄「/」の候補。コンテキスト画面と同じ探索結果から作る */
-export function skillList(report) {
+export function skillList(report, masker) {
+  const description = text => (masker ? masker.json(text) : text).replace(/\s+/g, ' ').trim().slice(0, 120);
   const label = (entry) => {
     if (entry.scope === 'user' || entry.origins?.some(o => o.scope === 'user')) return t('context.scan.fromUser');
     if (entry.appliesTo) return t('context.scan.fromProject');
@@ -669,8 +670,7 @@ export function skillList(report) {
     if (byName.has(e.name)) continue;
     byName.set(e.name, {
       name: e.name,
-      description: e.description ?? String(e.content ?? '').replace(/^---[\s\S]*?---\r?\n?/, '')
-        .replace(/\s+/g, ' ').trim().slice(0, 120),
+      description: e.description ?? description(String(e.content ?? '').replace(/^---[\s\S]*?---\r?\n?/, '')),
       hint: [
         typeof e?.metadata?.['argument-hint'] === 'string' && e.metadata['argument-hint'] ? e.metadata['argument-hint'] : '',
         Array.isArray(e?.extensions?.arguments) && e.extensions.arguments.some(a => !a?.optional)

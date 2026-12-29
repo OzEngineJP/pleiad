@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { clip, decodeCursor, encodeCursor, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, maskExcerpt, decodeCursor, encodeCursor, pageOf, PAGE_MAX } from './host.mjs';
 import { maskTree, run } from './redact.mjs';
 
 const D = (id, key) => `agent:ops.git.${id}.${key}`;
@@ -96,8 +96,8 @@ export const gitOps = [
       if (!args.path) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'path: required' }));
       const got = (await ctx.git.diff({ ...args, ...where(ctx, args) }))?.diff;
       if (!got) return { diff: null };
-      const patch = patchText(got.hunks);
-      return maskTree({ diff: { range: got.range, path: got.path, binary: got.binary === true, patch: clip(patch, maxChars), truncated: got.truncated === true || patch.length > maxChars } });
+      const patch = clipText(ctx, patchText(got.hunks), maxChars);
+      return maskTree({ diff: { range: got.range, path: got.path, binary: got.binary === true, patch: patch.text, truncated: got.truncated === true || patch.truncated } });
     }),
   }),
   defineOp({
@@ -130,7 +130,8 @@ export const gitOps = [
       const got = (await ctx.git.commit({ ...args, ...where(ctx, args) }))?.commit;
       if (!got) return { commit: null };
       const page = pageOf(ctx, got.files ?? [], { limit, cursor });
-      return maskTree({ commit: { ...got, files: page.items, next: page.next } });
+      const body = maskExcerpt(ctx, got.body, got.bodyTruncated);
+      return maskTree({ commit: { ...got, body, files: page.items, next: page.next } });
     }),
   }),
   defineOp({

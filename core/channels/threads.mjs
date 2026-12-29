@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { openData } from '../data-schema.mjs';
 import { threadTable } from '../db.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 import { promptTitle } from '../prompt-title.mjs';
 import { stripLeadingMentions } from './mentions.mjs';
 import { THREAD_STATES, isAuthor } from './types.mjs';
@@ -22,7 +23,7 @@ export const THREAD_TITLE_MAX = 120;
 export function threadTitle(text, { bots = [], attachments = [] } = {}) {
   const title = promptTitle(stripLeadingMentions(text, bots), { limit: THREAD_TITLE_MAX });
   // i18n-ignore: 言語を持たない索引の既定の題
-  return title || [...(attachments[0]?.name ?? '')].slice(0, THREAD_TITLE_MAX).join('') || '新しいスレッド';
+  return title || [...beforeCut(attachments[0]?.name ?? '')].slice(0, THREAD_TITLE_MAX).join('') || '新しいスレッド';
 }
 
 /**

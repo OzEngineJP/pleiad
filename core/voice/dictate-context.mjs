@@ -161,12 +161,12 @@ async function channelContext({ channelId, threadId }, { read, mentions }) {
 
 async function chatContext({ sessionId }, { read }) {
   const session = await read('sessions.get', { sessionId });
-  // 伏せ字のために先まで読み、最新の発言を含む最大 13 件 × 3,000 字を合計上限の 40,000 字に収める。
-  const page = await read('sessions.read', { sessionId, before: MESSAGES, after: 0, maxChars: 3000 }).catch(() => null);
+  // sessions.read が全文を伏せてから発言ごとの上限で切る。
+  const page = await read('sessions.read', { sessionId, before: MESSAGES, after: 0, maxChars: EACH }).catch(() => null);
   const messages = (page?.messages ?? [])
     .map((m) => ({
       from: m.role === 'user' ? 'person' : 'assistant',
-      text: stripInjectedContext(stripMetaLeadingNotes(beforeCut(m.text).slice(0, EACH))).trim(),
+      text: stripInjectedContext(stripMetaLeadingNotes(m.text)).trim(),
     }))
     // Pleiad が添えた知らせ（<…> で始まる行）は発言ではない
     .filter((m) => m.text && !m.text.startsWith('<'));
