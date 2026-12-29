@@ -7,6 +7,7 @@
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
+import { notify } from '../file-actions.mjs';
 import { HOST_READY, hostAccessLost } from '../host-connection.mjs';
 import { replyIcon, gearIcon, trashIcon } from '../icons.mjs';
 import { personFace } from '../generated/react.mjs';
@@ -567,8 +568,12 @@ export function createSidebar(host, getTabs) {
   useRoutineStores();
   function paintRoutines() {
     if (!rt.sec) return;
-    const all = sortForSide([...routineStores].flatMap(([hostId, { store }]) =>
-      store.list().map(r => ({ ...r, hostId }))));
+    // 組織でも画面の写しは 1 つ。ホストが答えたらそちらに戻す。
+    const stores = [...routineStores.values()].map(({ store }) => store);
+    const live = stores.filter(store => store.loaded && !store.fromPlace);
+    const sources = live.length ? live : stores.filter(store => store.fromPlace).slice(0, 1);
+    const all = sortForSide(sources.flatMap(store =>
+      store.list().map(r => ({ ...r, hostId: store.hostId }))));
     const target = routineTarget();
     const open = S.routinesOpen;
     const unavailableReason = target ? routineHostUnavailable(host, target) : t('channels:side.loading');
@@ -633,7 +638,21 @@ export function createSidebar(host, getTabs) {
       row.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!unavailable) routineMenu(r, e.clientX, e.clientY); });
       return row;
     });
-    if (!nodes.length) nodes.push(el('div', 'empty cs-empty', [...routineStores.values()].every(({ store }) => store.loaded) ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
+    if (!nodes.length) {
+      if (stores.some(store => store.failed) && !sources.length) {
+        const empty = el('div', 'empty cs-empty cs-rt-error');
+        const retry = el('button', 'btn cs-rt-retry', t('channels:feed.retry'));
+        retry.type = 'button';
+        retry.addEventListener('click', (e) => {
+          e.stopPropagation();
+          for (const store of stores) if (store.failed) void store.refresh();
+        });
+        empty.append(el('span', 'cs-rt-error-text', t('ui:settings.plus.loadFailed')), retry);
+        nodes.push(empty);
+      } else {
+        nodes.push(el('div', 'empty cs-empty', sources.length ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
+      }
+    }
     const addRow = sideAddRow('routine', t('channels:side.addRoutine'), newRoutine);
     if (unavailable) {
       addRow.classList.add('is-disabled');
@@ -651,7 +670,8 @@ export function createSidebar(host, getTabs) {
       { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id, ...detail }) },
       { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId, ...detail }) },
       { label: r.paused ? t('channels:routines.state.resume') : t('channels:routines.state.pause'),
-        onClick: () => invokeAt(routineHostId, r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
+        onClick: () => invokeAt(routineHostId, r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res }))
+          .catch(error => notify(t('channels:routines.saveFailed', { error: error.message }))) },
     ], r.name);
   }
 

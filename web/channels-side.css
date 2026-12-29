@@ -275,6 +275,9 @@
 .cs-rt-marks{flex:none;display:inline-flex;align-items:center;gap:6px}
 .cs-rt-marks:empty{display:none}
 .cs-rt-fails{font-size:var(--side-detail);font-weight:400;color:var(--ink-weak);white-space:nowrap}
+.cs-rt-error{display:flex;align-items:center;gap:6px}
+.cs-rt-error-text{flex:1;min-width:0}
+.cs-rt-retry{flex:none;padding:2px 8px;font-size:var(--fs-xs)}
 .cs-row:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
 /* チャンネルを作る（＋ で出るその場の名前の欄） */
