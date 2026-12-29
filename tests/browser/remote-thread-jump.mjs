@@ -47,7 +47,8 @@ try {
       const connect = bridge.open;
       const wait = new Promise(resolve => { window.connectPeer = resolve; });
       bridge.open = async (...args) => {
-        if (mode === 'offline') return { ok: false, code: 'offline' };
+        // PC 版の橋は、相手が止まっていても口を返し、止まっていることは status で伝える
+        if (mode === 'offline') return { ok: true, hostId: args[0], url: 'http://127.0.0.1:1/?token=offline', status: { state: 'host-offline' } };
         if (mode === 'late') { window.connectingPeer = true; await wait; }
         return connect(...args);
       };
