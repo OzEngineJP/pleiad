@@ -37,7 +37,7 @@ export function cliUpdateHelp(id, reason, plan) {
   return reason === 'denied' ? installCommandOf(id) : plan?.command ?? null;
 }
 
-/** 更新の子に渡す環境変数。更新先や動きを変えるもの（記述の dropEnv で始まる名前）を外す */
+/** 更新の子に渡す環境変数。エージェントの会話の中から起こされたときに残る印（記述の dropEnv で始まる名前）を外す */
 export function cliUpdateEnv(id, env = process.env) {
   const drop = AGENTS[id]?.cli?.update?.dropEnv ?? [];
   return Object.fromEntries(Object.entries(env).filter(([key]) => !drop.some((prefix) => key.toUpperCase().startsWith(prefix))));

@@ -44,8 +44,8 @@ export default async function (t) {
     t.ok('成功: 版が上がり、新しい版の知らせが消える', done.ok === true && ok.inspect().effective.version === NEW && ok.inspect().newerVersion === null, JSON.stringify(done));
     t.ok('走らせるのは今使っている実行ファイルに update を付けたものだけ', updateRuns(ok.bin).length === 1 && JSON.stringify(run.args) === '["update"]', JSON.stringify(run.args));
     t.ok('作業場所はホーム', fs.realpathSync(run.cwd) === fs.realpathSync(ok.home), run.cwd);
-    t.ok('CLAUDE で始まる環境変数を渡さない。更新を止める DISABLE_UPDATES と、ほかの環境変数は残す',
-      !run.env.some((key) => key.toUpperCase().startsWith('CLAUDE')) && run.env.includes('DISABLE_UPDATES') && run.env.some((key) => key.toUpperCase() === 'PATH'));
+    t.ok('会話の中で動いている印は渡さない。設定の置き場 CLAUDE_CONFIG_DIR・更新を止める DISABLE_UPDATES と、ほかの環境変数は残す',
+      !run.env.some((key) => /^(?:CLAUDECODE|CLAUDE_CODE_)/i.test(key)) && run.env.includes('CLAUDE_CONFIG_DIR') && run.env.includes('DISABLE_UPDATES') && run.env.some((key) => key.toUpperCase() === 'PATH'));
 
     const same = place('same');
     const unchanged = await updateCli('claude', { inspect: same.inspect, env: same.env, home: same.home });
@@ -76,7 +76,7 @@ export default async function (t) {
     eq('デスクトップアプリに同梱の Codex は、更新もコマンドも出さない', manual('codex', '/x/OpenAI/Codex/bin/1/codex', { source: 'codex-app' }), null);
     t.ok('更新の仕方の記述が無いエージェント・見つからない実行ファイル: 何も出さない', plan('opencode', '/usr/local/bin/opencode') === null && cliUpdatePlan('claude', { path: '/x', missing: true }) === null && cliUpdatePlan('claude', null) === null);
     eq('失敗の案内: それ以外は同じ更新のコマンド、権限は公式の入れ直し', [cliUpdateHelp('claude', 'failed', plan('claude', '/x')), cliUpdateHelp('claude', 'denied', plan('claude', '/x'))], ['claude update', installCommandOf('claude')]);
-    eq('Codex: CODEX_ で始まる環境変数を渡さない', cliUpdateEnv('codex', { CODEX_HOME: 'x', codex_managed_by_npm: '1', PATH: 'p', CLAUDE_CONFIG_DIR: 'y' }), { PATH: 'p', CLAUDE_CONFIG_DIR: 'y' });
+    eq('Codex: 入れ方の印は渡さず、置き場と入れる場所を決めるものは渡す', cliUpdateEnv('codex', { CODEX_HOME: 'x', CODEX_INSTALL_DIR: 'y', codex_managed_by_npm: '1', CODEX_MANAGED_BY_BUN: '1', PATH: 'p' }), { CODEX_HOME: 'x', CODEX_INSTALL_DIR: 'y', PATH: 'p' });
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

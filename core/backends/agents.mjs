@@ -19,7 +19,8 @@ import path from 'node:path';
  *             candidateDirs は PATH のほかに候補として探す置き場（{ source, dir } の一覧）、excludeCandidate は候補から外すパスの判定、
  *             fallback は読める候補が無いときの候補の並べ方（'find-executable' は findExecutable と同じ順、'first-candidate' は記述の候補を先）。
  *             update は Pleiad からの更新の仕方（設定の版の行の［更新］。core/cli-update.mjs）。args は今使っている実行ファイルに付ける引数、
- *             dropEnv は更新の子に渡さない環境変数の名前の頭（更新先や動きを変えるもの）、manual は Pleiad から更新できない入れ方なら
+ *             dropEnv は更新の子に渡さない環境変数の名前の頭（エージェントの会話の中から起こされた Pleiad に残る印。設定の置き場や
+ *             入れる場所を決めるものは、外すと別の場所を更新するので渡す）、manual は Pleiad から更新できない入れ方なら
  *             { command }（人が打つ公式のコマンド。確かめていなければ null）を、更新できるなら null を返す関数。書かなければ［更新］を出さない。
  *             null は CLI を使わない（fake）
  * idleCompaction  会話を離れた後の自動の圧縮の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
@@ -59,7 +60,7 @@ const CODEX_INSTALL_COMMAND = (platform) => platform === 'win32' ? null : 'curl 
 //   Homebrew・WinGet・apt・dnf・apk の入れ方は更新せず、それぞれの道具のコマンドで上げる。
 const CLAUDE_UPDATE = {
   args: ['update'],
-  dropEnv: ['CLAUDE'],
+  dropEnv: ['CLAUDECODE', 'CLAUDE_CODE_'],
   manual: ({ file, platform, exists }) => {
     const cask = /\/Caskroom\/(claude-code(?:@latest)?)\//.exec(file)?.[1];
     if (cask) return { command: `brew upgrade ${cask}` };
@@ -76,7 +77,8 @@ const CLAUDE_UPDATE = {
 //   見分けて更新する。デスクトップアプリに同梱のものは、アプリの更新で上がる
 const CODEX_UPDATE = {
   args: ['update'],
-  dropEnv: ['CODEX_'],
+  // CODEX_HOME は渡す。codex update は、実行ファイルがその下にあるかで standalone の入れ方を見分ける（codex-rs/install-context/src/lib.rs）
+  dropEnv: ['CODEX_MANAGED_BY_'],
   manual: ({ source }) => source === 'codex-app' ? { command: null } : null,
 };
 // Copilot CLI: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
