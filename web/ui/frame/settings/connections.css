@@ -366,6 +366,11 @@
   font-size: inherit;
 }
 
+/* 絵の端を、行の右端の「›」に揃える */
+.usage-refresh > .btn-icon {
+  margin-right: -7px;
+}
+
 .usage-refresh .i {
   width: 16px;
   height: 16px;
@@ -434,6 +439,11 @@
 .usage-say > .btn {
   flex: none;
   text-decoration: none;
+}
+
+/* 文字だけのボタンは、文字の端を右端に揃える */
+.usage-say > .btn:not(.btn-quiet, .btn-primary) {
+  margin-right: -12px;
 }
 
 .usage-say > .btn .i {
@@ -538,7 +548,7 @@
 }
 
 /* 全部のエージェントを確かめ直すボタンと、その失敗 */
-#refreshAgents {
+#agentControls > #refreshAgents {
   display: flex;
   width: fit-content;
   margin: 14px 0 0 auto;
@@ -564,6 +574,8 @@
 
   .agent-row-actions .btn,
   .agent-note .btn,
+  .agent-command > .btn,
+  .agent-notes .auth-links > .btn,
   .agent-conn .btn:not(.btn-icon),
   .usage-local .seg > * {
     min-height: 40px;
