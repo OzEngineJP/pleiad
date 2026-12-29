@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { t, agentT } from './i18n.mjs';
 import { observeCommand, pauseCommands, commandElapsed, commandView, isWaitingCommand, commandKey, outputMoving, OUTPUT_MOVING_MS } from './task-commands.mjs';
 import { taskTitle } from './task-title.mjs';
-import { beforeCut } from '../web/before-cut.mjs';
+import { beforeCut, beforeCutGeneration } from '../web/before-cut.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
@@ -540,6 +540,17 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     }
     return out;
   };
+  // 一覧や続きの読み出しでは、本文と伏せる設定が同じ間は伏せた全文を使い回す。
+  const maskedResults = new WeakMap();
+  const maskedResult = (row, result) => {
+    if (!result) return '';
+    const generation = beforeCutGeneration();
+    const cached = maskedResults.get(row);
+    if (cached?.result === result && cached.generation === generation) return cached.text;
+    const text = beforeCut(result);
+    maskedResults.set(row, { result, generation, text });
+    return text;
+  };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
     const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
@@ -550,8 +561,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 再試行の待ち。依頼元が待つか、止めて別の委譲先に任せ直すかを決める材料
     const rt = retryOf(r);
     const iso = v => Number.isFinite(v) ? new Date(v).toISOString() : null;
-    // 長い結果はページに分けて返すので、分ける前に秘密の値を伏せる（境目にまたがる値を残さない）
-    const whole = result.length > 16000 ? beforeCut(result) : result;
+    const whole = maskedResult(r, result);
     // 圧縮の回数・最後の時刻・圧縮にかかった時間の合計（秒）。1 度も圧縮していなければ載せない
     return { ...rest, ...(compactStats?.count > 0 ? { compactions: { count: compactStats.count, lastAt: iso(compactStats.lastAt), totalSeconds: Math.round(compactStats.totalMs / 1000) } } : {}),
       activeCommands: (activeCommands ?? []).map(c => commandView(c, now())),
