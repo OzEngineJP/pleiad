@@ -495,6 +495,7 @@ export function createMainControls(ports) {
     onDraftMainChange: (hostId, path) => {
       // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
       if (!ports.plusHost) {
+        ports.selectBlankHost?.(hostId);
         ports.draft.cwdHost = hostId;
         ports.draft.cwd = path;
         ports.draft.changes = [];

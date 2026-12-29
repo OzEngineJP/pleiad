@@ -24,7 +24,7 @@ import { readChannelView, writeChannelView, layoutOf, nextFold } from './channel
 import { colsLayoutIcon, rowsLayoutIcon } from '../icons.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { watchComposerOverlay } from '../composer/overlay.mjs';
-import { draftStore, persistDrafts } from './ch-drafts.mjs';
+import { draftStore, feedInputKey, persistDrafts, watchDrafts } from './ch-drafts.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { feedDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
@@ -143,13 +143,32 @@ export function createFeed(services) {
   // 流れの違い: 会話を持たないので `!` と /compact は無い。予約送信（▾）と ↑ の呼び出しはスレッドと同じに使える
   const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host: startAt,
-    place: { chosenHost: () => chosenHost, onHost: (hostId) => { chosenHost = hostId; composer.saveDraft(); composer.refresh(); } },
+    place: {
+      chosenHost: () => chosenHost,
+      onHost(hostId) {
+        composer.saveDraft();
+        composer.setDraftKey(feedInputKey(S.id, S.hostId, hostId));
+        chosenHost = hostId;
+        composer.saveDraft();
+        composer.refresh();
+      },
+    },
     placeState: () => startPlace(),
     blocked: () => start()?.blocked ?? null,
     hostNotice: () => start()?.notice,
     openSharing: () => host.openSharing?.(),
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
-    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
+    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts,
+      watchDrafts: listener => watchDrafts({
+        occupied: listener.occupied,
+        restore(key, draft) {
+          if (S.id && !S.hostId && chosenHost && key === feedDraftKey(S.id, chosenHost)) {
+            composer.saveDraft();
+            composer.setDraftKey(feedInputKey(S.id, null, chosenHost));
+          } else listener.restore(key, draft);
+        },
+      }),
+    },
     prefix: 'chFeed',
     shell: false,
     // i18n-dynamic: channels:feed.composer.label
@@ -1701,7 +1720,7 @@ export function createFeed(services) {
       S.viewThread = view.threadId ?? null;
       if (!S.viewThread) calls?.placeStrip(top);
       viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
-      const key = feedDraftKey(view.id, S.hostId);
+      const key = feedInputKey(view.id, S.hostId, same ? chosenHost : null);
       composer.setDraftKey(key);   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;

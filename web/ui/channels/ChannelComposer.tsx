@@ -47,6 +47,7 @@ export type ThreadComposerKit = {
   createComposer: (options: Loose) => Loose;
   draftStore: () => Map<string, Loose>;
   persistDrafts: () => void;
+  watchDrafts?: (listener: { occupied(key: string): Loose | null; restore(key: string, draft: Loose): void }) => () => void;
 };
 const panel = panelRaw as unknown as (chip: HTMLElement, pop: HTMLElement, options: Loose) => Loose;
 
@@ -410,18 +411,21 @@ export function createThreadComposer(createRoot: MountRoot, {
 
   // 許可・添付転送を待つ間、欄には次の文だけを出す。遅延保存や画面を閉じるときの保存には送る分も含める。
   let awaitingPost: ReturnType<typeof takeSent> | null = null;
-  function saveDraft() {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = null;
-    if (!draftKey) return;
+  function snapshotDraft() {
     const snap = edit.snapshot() ?? pendingEdit;
     const chosenHost = placeHandlers?.chosenHost?.();
     const rest = input.value ?? '';
     const text = awaitingPost ? [awaitingPost.text, rest].filter(Boolean).join('\n\n') : rest;
     const attached = awaitingPost ? [...awaitingPost.attached, ...c.attach.items] : c.attach.items;
     const editing = awaitingPost ? (rest ? null : awaitingPost.editing) : input.editor.snapshotEditing();
-    const d = { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
-    if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
+    return { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
+  }
+  function saveDraft() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!draftKey) return;
+    const d = snapshotDraft();
+    if (!d.text.trim() && !d.attached.length && !d.edit) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
     saveServerDraft(d);
   }
@@ -464,7 +468,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     // 送る分を預かって空になった欄へ、開いたときに頼んだ読み込みが同じ文を戻さないようにする。
     if (draftKey !== key || busy() || input.value.trim()) return;
     const got = await serverDraft(key, 'drafts.load').catch(() => null);
-    if (draftKey !== key || busy() || input.value.trim() || !got?.text) return;
+    if (draftKey !== key || busy() || input.value.trim() || draftStore().has(key) || !got?.text) return;
     input.editor.restoreDraft(got.text, got.editing);
     blocks.decorate();
     c.fit();
@@ -943,6 +947,25 @@ export function createThreadComposer(createRoot: MountRoot, {
     })
     : null;
 
+  function restoreDraft(d?: Loose | null) {
+    att.restore(d?.attached);
+    input.editor.restoreDraft(d?.text ?? '', d?.editing);
+    att.placeTail();
+    blocks.decorate();
+    if (d?.edit) pendingEdit = d.edit;
+  }
+  const unwatchDrafts = kit.watchDrafts?.({
+    occupied: key => key === draftKey && (busy() || input.value || c.attach.items.length || edit.active || pendingEdit || awaitingPost) ? snapshotDraft() : null,
+    restore(key, draft) {
+      if (key !== draftKey) return;
+      restoreDraft(draft);
+      if (pendingEdit && editHost.target?.(pendingEdit.id, pendingEdit)) syncEdit();
+      syncSend();
+      paintHint();
+      c.fit();
+    },
+  });
+
   return {
     dismissWake,
     showReplyTarget: notices.showReplyTarget,
@@ -1001,11 +1024,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       dictation?.reset();
       draftKey = key;
       const d = key ? draftStore().get(key) : null;
-      att.restore(d?.attached);
-      input.editor.restoreDraft(d?.text ?? '', d?.editing);
-      att.placeTail();
-      blocks.decorate();
-      if (d?.edit) pendingEdit = d.edit;
+      restoreDraft(d);
       if (!d && key) void loadServerDraft(key);
       say(failures.get(key ?? '') ?? '', true);
       failures.delete(key ?? '');
@@ -1018,19 +1037,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
     saveDraft,
     edit,
-    syncEdit() {
-      if (edit.sending) return;
-      if (pendingEdit) {
-        const saved = pendingEdit;
-        pendingEdit = null;
-        // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
-        edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
-        return;
-      }
-      if (!edit.active) return;
-      const found = editHost.target?.(edit.id, edit.tail);
-      if (!found) edit.targetLost(); else edit.setTail(found.tail);
-    },
+    syncEdit,
     bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),
     voiceSlot: () => c.voiceSlot(),
     destroy() {
@@ -1039,7 +1046,22 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
   };
 
+  function syncEdit() {
+    if (edit.sending) return;
+    if (pendingEdit) {
+      const saved = pendingEdit;
+      pendingEdit = null;
+      // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
+      edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
+      return;
+    }
+    if (!edit.active) return;
+    const found = editHost.target?.(edit.id, edit.tail);
+    if (!found) edit.targetLost(); else edit.setTail(found.tail);
+  }
+
   function dispose() {
+    unwatchDrafts?.();
     awaitingPost = null;
     unwatchComments?.();
     unsubscribe?.();

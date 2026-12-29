@@ -10,6 +10,7 @@ const { watchWindowFront } = require('./window-front.cjs');
 const { originOf } = require('./window-trust.cjs');
 const { attachWindowHealth, createLoopPrompter } = require('./renderer-recovery.cjs');
 const { createHostPages } = require('./host-pages.cjs');
+const { attachWindowDrafts } = require('./window-drafts.cjs');
 const { createRemoteHosts, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow, isLoopbackHost } = require('./remote-hosts.cjs');
 
 const TITLE_BAR_HEIGHT = 40;
@@ -265,6 +266,7 @@ function createRemoteWindows(deps) {
     // U-5-1 でホストごとの窓の入口を撤去した。以前の版が残したジャンプリストは一度空にする
     if (platform === 'win32') { try { deps.app?.setUserTasks?.([]); } catch {} }
     hosts.attach({ isWindowOpen: hostId => windows.has(hostId) });
+    attachWindowDrafts(deps, hosts, partitionFor, id => windows.has(id) || opening.has(id));
 
     ipcMain.on('pleiad:remote-title-bar', (event, colors) => {
       const entry = trust.find(event, ['remote']);
