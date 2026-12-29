@@ -32,7 +32,7 @@ export default async function (t) {
   sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', 'first');
 
   const dataDir = `${scratch}/data`;
-  const boot = () => startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0' }, dataDir, timeoutMs: 30_000 });
+  const boot = () => startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_LOG: '1', PLEIAD_WORKTREE_GRACE_MS: '0' }, dataDir, timeoutMs: 30_000 });
   let server = await boot();
   let c = await open({ port: server.port, token: server.token });
   const branches = () => sh(repo, 'branch', '--list', 'pleiad/*').split('\n').map((s) => s.replace(/^[*+ ]+/, '')).filter(Boolean);
@@ -80,8 +80,10 @@ export default async function (t) {
     await c.cmd('setTurnSettings', { sessionId: seed.sessionId, cwd: split.cwd });
     const reserved = await c.cmd('worktreeCheck', { sessionId: seed.sessionId, cwd: split.cwd, backend: 'fake', mode: 'default' });
     t.ok('予約した worktree は、チェックで current になる（元の場所・ブランチ付き）', reserved.current?.id === wt.id && reserved.current.origin === repo && reserved.canSplit === false && reserved.conflicts.length === 0, JSON.stringify(reserved));
+    // 取り消しの応答後も片付けは続く。対象のブランチの処理まで終わってから両方を確かめる。
+    const beforeCancel = server.mark();
     await c.cmd('setTurnSettings', { sessionId: seed.sessionId, cancel: true });
-    for (let i = 0; i < 80 && (await exists(wt.path) || branches().includes(wt.branch)); i++) await sleep(100);
+    await server.waitLine(new RegExp(`worktree removed ${wt.id}\\b`), { from: beforeCancel });
     t.ok('予約を取り消すと、使っていない worktree は片付く（フォルダー・ブランチ）', !(await exists(wt.path)) && !branches().includes(wt.branch));
 
     const split2 = (await c.cmd('worktreeSplit', { sessionId: seed.sessionId, cwd: repo })).worktree;
