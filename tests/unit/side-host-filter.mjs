@@ -8,6 +8,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createScreenItems } from '../../web/ui/data/screen-items.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
 import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/channel-settings-model.mjs';
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
@@ -930,6 +931,42 @@ export default async function (t) {
     local.dispose();
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
+      // ホストがなく、保存先を初めて読む組織。書き込みがまだないときは写しも有効にならない。
+      for (const fail of [false, true]) {
+        const first = Promise.withResolvers();
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        let reads = 0, failure;
+        const place = { watch: () => () => {}, read: () => ++reads === 1 ? first.promise : {
+          ...page, seq: 1, items: [{ kind: 'routine', id: 'r_saved', rev: 1, data: { name: 'Saved', hostId: STUDIO, paused: true } }],
+        } };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        const sidebar = createChannelsSidebar({ ...sidebarHost, items, remoteHosts: () => ({}),
+          workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: [], localId: OWN }),
+        }, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
+        try {
+          sidebar.openRoutines();
+          await new Promise(resolve => setImmediate(resolve));
+          const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
+          t.ok('ホストがなくても保存先の応答を待つ間は読み込み中', Boolean(shown('loading')) && !failure);
+          if (fail) first.reject(new Error('offline'));
+          else first.resolve(page);
+          await new Promise(resolve => setImmediate(resolve));
+          if (!fail) {
+            t.ok('ホストがなくても初回の読み込みが終わると 0 件に切り替わる', Boolean(shown('routinesEmpty')) && !shown('loading'));
+          } else {
+            t.ok('ホストがなくても保存先の失敗と再試行を表示する', failure?.message === translate('ui:settings.plus.loadFailed')
+              && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && !shown('loading'));
+            failure?.retry();
+            await new Promise(resolve => setImmediate(resolve));
+            const row = find(secRt, n => n.dataset?.id === 'r_saved');
+            t.ok('再試行で保存先を読み直し、ホストがない行は操作できない', reads === 2 && row?.getAttribute('aria-disabled') === 'true');
+          }
+        } finally {
+          sidebar.dispose();
+          items.close();
+        }
+      }
       for (const own of [PRIVATE, CLOUD]) {
         const ownName = own === CLOUD ? 'cloud' : 'private';
         for (const shared of [false, true]) {
