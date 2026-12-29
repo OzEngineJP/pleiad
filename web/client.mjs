@@ -85,7 +85,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type === 'todosChanged') app.openWaits?.onTodoChanged(ev, sourceHost);
   if (handleOtherHostSessionEvent(ev, sourceHost)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
-  if (app.conversationPanels.browserEvent(ev)) return;
+  if (app.conversationPanels.browserEvent(ev, sourceHost)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
   if (app.notificationEvents.inboxChanged(ev, replay)) return;
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
@@ -279,7 +279,7 @@ function onHostMessage(m) {
       return onEvent(savedEvent(m.event), false, own);
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
-    if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m) : undefined;
+    if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m, app.ownHostId?.()) : undefined;
 
     if (m.kind === "error") app.sys(`error: ${escText(m.error)}`);
 }

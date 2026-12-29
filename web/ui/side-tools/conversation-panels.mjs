@@ -39,7 +39,9 @@ export function createConversationPanels(dependencies) {
     mode: (id) => state.modes[id]?.label ?? id,
     logo: (id) => backendLogo(id, ''),
   });
-  let modalEntry = null, browserEntry = null, chromeLink = null;
+  let modalEntry = null, browserEntry = null;
+  const chromeLinks = new Map();
+  const disconnected = new Set();
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
@@ -57,6 +59,12 @@ export function createConversationPanels(dependencies) {
     return files => { if (!attachHostFiles(files)) return false; $('prompt').focus(); return true; };
   };
   const capabilitiesForHost = host => hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
+  const chromeAvailable = id => {
+    const host = hostOfSession(id);
+    return Boolean(host && !disconnected.has(host) && capabilitiesForHost(host)?.chromeWindow);
+  };
+  const hasBrowser = id => chromeAvailable(id) && (chromeLinks.get(hostOfSession(id)) === 'connected' || chromeWindows.has(id) || handoffWaiting(id));
+  const away = id => isOtherHost(hostOfSession(id)) || Boolean(remoteBridge(window));
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
@@ -112,8 +120,8 @@ export function createConversationPanels(dependencies) {
     browserOptions: {
       banner: $('chromeBanner'),
       chrome: {
-        canOperateHere: id => Boolean(remoteBridge(window)) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
-        menuItems: id => remoteBridge(window) && panelControl(id).state !== 'paused'
+        canOperateHere: id => away(id) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
+        menuItems: id => away(id) && panelControl(id).state !== 'paused'
           ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(reportPanelError) }] : [],
         openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); },
       },
@@ -418,7 +426,7 @@ export function createConversationPanels(dependencies) {
       call,
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
-      browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
+      browser: browserEntry?.available() && { label: hasBrowser(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
       // 使用量は手元の PC のもの。ほかのホストの会話では帯の札と同じく出さない（web/header-usage.mjs の hidden）
       usage: !dependencies.headerUsage.hidden?.() && { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
       compact: Boolean(s) && { label: t('compaction.short'), disabled: !supported,
@@ -430,8 +438,8 @@ export function createConversationPanels(dependencies) {
     showMenu(r.right, r.bottom + 4, items, phone && s ? dependencies.menuTitle?.() ?? null : null, { alignRight: true });
   }
 
-  function browserEvent(ev) {
-    return routeBrowserEvent(ev, event => panels.onEvent(event));
+  function browserEvent(ev, hostId) {
+    return routeBrowserEvent(ev, event => panels.onEvent(event, hostId));
   }
 
   function worktreeEvent(ev, sourceHost) {
@@ -450,9 +458,19 @@ export function createConversationPanels(dependencies) {
     return false;
   }
 
+  function browserHostChanged(hostId, status, offline = false) {
+    if (status) chromeLinks.set(hostId, status);
+    else chromeLinks.delete(hostId);
+    if (offline) {
+      disconnected.add(hostId);
+      panels.browserDisconnected(hostId);
+    } else disconnected.delete(hostId);
+    paintBrowserEntries();
+  }
+
   function chromeConnectionEvent(ev) {
     // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
-    if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; return true; }
+    if (ev.type === 'chromeBrowser') { browserHostChanged(ownHostIdOrNull(), ev.state); return true; }
     return false;
   }
 
@@ -490,11 +508,11 @@ export function createConversationPanels(dependencies) {
     browserEntry = setupBrowserEntry({ button: $('browserEntry'),
       present: patch => updateHeaderEntry('browser', patch),
       mountHandoff: mountPanelHandoff,
-      chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
+      chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => !hasBrowser(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
       getChromeState: id => panelControl(id).state,
       humanHeld: id => panels.browserStatus(id).hasHumanTab,
       waiting: handoffWaiting, announce,
-      chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+      chromeAvailable,
       // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
       mobile: () => phoneEntryView.matches,
       tabs: panels.tabsOf,
@@ -514,11 +532,11 @@ export function createConversationPanels(dependencies) {
       const button = $('workBrowserEntry');
       const entry = setupBrowserEntry({ button, present: mountBrowserEntry(button), bindClick: true,
         mountHandoff: mountPanelHandoff,
-        chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
+        chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => !hasBrowser(modalPaneTarget()), getSessionId: modalPaneTarget,
         getChromeState: id => panelControl(id).state,
         humanHeld: id => panels.browserStatus(id).hasHumanTab,
         waiting: handoffWaiting,
-        chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+        chromeAvailable,
         mobile: () => phoneEntryView.matches,
         tabs: panels.tabsOf,
         openEntry: () => modalRightPane.open(),
@@ -536,7 +554,7 @@ export function createConversationPanels(dependencies) {
         const id = modalPaneTarget(); if (!id) return;
         const r = workMore.getBoundingClientRect();
         showMenu(r.right, r.bottom + 4, [{
-          label: chromeLink === 'connected' || chromeWindows.has(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
+          label: hasBrowser(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
           onClick: () => entry.toggle(workMore) }], null, { alignRight: true });
       };
       const watch = new MutationObserver(() => {
@@ -615,8 +633,7 @@ export function createConversationPanels(dependencies) {
       panels.refreshBrowserProfile();
       if (c?.browserUnify) updatePanelEnvironment(document.documentElement.dataset.theme ?? 'auto');
       if (c?.browserUnify && runtime.osActions) sideTools.browser.status().then(status => {
-        chromeLink = status?.state ?? null;
-        paintBrowserEntries();
+        browserHostChanged(ownHostIdOrNull(), status?.state);
       }, () => {});
     }).catch(() => {});
   }
@@ -633,7 +650,7 @@ export function createConversationPanels(dependencies) {
     closeModalPane, modalPaneTarget, openLightbox, paintHeaderEntries, paintMoreEntry,
     refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName,
     openConversationMenu, browserEntry: { toggle: anchor => browserEntry.toggle(anchor),
-    paint: () => browserEntry?.paint() }, browserEvent, worktreeEvent, chromeConnectionEvent,
+    paint: () => browserEntry?.paint() }, browserEvent, browserHostChanged, worktreeEvent, chromeConnectionEvent,
     contextEvent, bindBrowserEntries, bindImageLightbox, bindConversationContext, reconnectPanels,
     bindBrowserToggle
   };

@@ -44,6 +44,10 @@ export function wireWork() {
   app.chromeWindowRows = [];
   app.conversationBrowserWindows = createConversationBrowserWindows({
     state: app.state, runtime: app.runtime,
+    waitingCards: id => {
+      const host = app.hostRouter?.knownHostOfSession(id);
+      return host ? app.approvals.cardsOf(host).values() : [];
+    },
     visibleSession: () => visiblePanelSession(app.state, app.channelsUi),
     get chromeWindowRows() { return app.chromeWindowRows; }, set chromeWindowRows(value) { app.chromeWindowRows = value; },
     get panels() { return app.panels; }, $: app.$,

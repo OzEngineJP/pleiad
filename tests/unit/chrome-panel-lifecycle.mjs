@@ -9,18 +9,23 @@ export const title = '右パネル「Chrome の窓」の見始め: 窓がまだ�
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function rig() {
+  let root;
   const commands = [];
   const windows = createWindowTable();
   let panelOpen = false;
-  const preview = { openPanel: () => { panelOpen = true; }, panelOpen: () => panelOpen, close: () => { panelOpen = false; } };
+  const preview = { openPanel: options => { root = options.body; panelOpen = true; }, panelOpen: () => panelOpen, close: () => { panelOpen = false; } };
   const panel = setupChromePanel({ mountSurface: mountChromeSurfaceFixture, operations: createSideToolOperations({ request: async (name, args) => { commands.push([name, args]); return name === 'browserScreencast' ? { state: { suspended: false } } : {}; } }).browser,
-    preview, session: () => 'conv', windows });
+    hostOfSession: id => id === 'far' ? 'B' : 'A', preview, session: () => 'conv', windows });
   // 右パネルにはいつもタブ列とアドレスバーがある（web/browser-unify.mjs）ので、窓が無くても開ける
   const header = new N('div'), slot = new N('div');
   panel.mountBrowserChrome(header, slot);
   const starts = () => commands.filter(([name]) => name === 'browserScreencast').length;
-  const frame = seq => panel.onMessage({ source: 'chrome', sessionId: 'conv', type: 'frame', seq, data: 'AAAA', metadata: { deviceWidth: 390, deviceHeight: 700 } });
-  return { panel, windows, commands, starts, frame };
+  const frame = seq => {
+    const img = root.querySelector('.cp-frame');
+    Object.defineProperty(img, 'src', { configurable: true, set(value) { this.setAttribute('src', value); } });
+    panel.onMessage({ source: 'chrome', sessionId: 'conv', type: 'frame', seq, data: 'AAAA', metadata: { deviceWidth: 390, deviceHeight: 700 } });
+  };
+  return { ghost: () => root.querySelector('.cp-ghost').getAttribute('src'), panel, windows, commands, starts, frame };
 }
 
 export default async function (t) {
@@ -30,6 +35,16 @@ export default async function (t) {
   N.prototype.toggleAttribute = function (name, on) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name); };
   globalThis.window = { innerHeight: 800, devicePixelRatio: 1 };
   try {
+    for (const target of ['child', 'far']) {
+      const r = rig();
+      r.windows.apply({ sessionId: 'conv', windows: 1 });
+      r.panel.open();
+      await flush();
+      r.frame(1);
+      r.panel.open(null, { target });
+      t.ok('前の画像を重ねるのは同じホストの子だけ ' + target, Boolean(r.ghost()) === (target === 'child'));
+      r.panel.close();
+    }
     // 窓がまだ無い会話で開く → 窓ができたら見始める
     {
       const r = rig();
