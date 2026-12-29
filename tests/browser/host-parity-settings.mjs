@@ -183,7 +183,14 @@ try {
       if (host) await shot('03-一般');
       if (exercise) {
         await change(side, 'botEnabled', () => bot.click());
-        if (host) await change('local', 'setPref', () => toggle('↑ キーで前のメッセージを出す').click());
+        if (host) {
+          const input = toggle('↑ キーで前のメッセージを出す');
+          await change('local', 'setPref', () => input.click());
+          const original = await input.elementHandle();
+          await pick(local);
+          await button.filter({ hasText: 'この PC' }).waitFor();
+          assert.ok(await original.evaluate(node => node.isConnected));
+        }
       }
       await go('notify', host);
       const phone = lane.locator('[data-setting-label="iPhone 17"] [role=switch]');

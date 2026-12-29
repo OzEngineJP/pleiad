@@ -51,7 +51,12 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
   const host = useSettingsHost(page ? scopeSource?.hosts : undefined, page?.id ?? '', place?.tab, scopes && scopeOfPage(scopes, choice), hostId, onNavigate,
     () => choose({ scope: 'host' }));
   const source = host.remote ? host.sources?.scope : scopeSource;
-  const folders = useScopeFolders(scopes?.includes('folder') ? source : undefined);
+  const folders = useScopeFolders(scopes?.includes('folder') && (choice.scope !== 'account' || !hostId || hostId === host.id) ? source : undefined, hostId);
+  const [owner, setOwner] = useState(hostId);
+  if (owner !== hostId) {
+    setOwner(hostId);
+    setChoice({});
+  }
   const mixed = host.position === 'section';
   // 右の欄などから「フォルダーの範囲で」開かれたとき（道筋の残りが ['folder', 符号化したパス]）、範囲をそのフォルダーに合わせる（開かれるたびに 1 度）
   const asked = place?.rest[0] === 'folder' ? place.rest[1] : undefined;
@@ -62,7 +67,7 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
     try { path = decodeURIComponent(asked); } catch { /* 符号化されていない文字列はそのまま */ }
     addFolder(path);
     setChoice({ scope: 'folder', folderId: path });
-  }, [asked, page?.id, addFolder]);
+  }, [asked, page?.id, addFolder, hostId]);
 
   // 別のページ・タブへ移ったら、本文は先頭から。古い Plus の節は同じ本文の中なので、節へ送るのに任せる
   const view = page && (page.stacked ? page.entryId : `${page.id}/${place?.tab ?? ''}`);
@@ -135,7 +140,7 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
       <SettingsPageSlotsContext.Provider value={slots}>
         <div className="settings-lane" ref={lane}>
           {scopes
-            ? <ScopedSection scopes={scopes} source={source} hostButton={host.button} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
+            ? <ScopedSection key={host.id} scopes={scopes} source={source} hostButton={host.button} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
             : <>{head()}{main}</>}
         </div>
       </SettingsPageSlotsContext.Provider>

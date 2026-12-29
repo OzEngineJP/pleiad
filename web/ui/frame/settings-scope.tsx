@@ -48,9 +48,15 @@ const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).po
  * 帯のフォルダーの一覧。フォルダーの層に値があるフォルダー（変更の数つき）と、最近の会話の場所を合わせる。
  * 「別のフォルダーを選ぶ…」で足したフォルダーは、最初に値を変えたときに保存される（それまではこの画面の中だけ）
  */
-export function useScopeFolders(source?: SettingsScopeSource) {
+export function useScopeFolders(source?: SettingsScopeSource, hostId?: string) {
   const [saved, setSaved] = useState<Record<string, number>>({});
   const [added, setAdded] = useState<readonly string[]>([]);
+  const [owner, setOwner] = useState(hostId);
+  if (owner !== hostId) {
+    setOwner(hostId);
+    setSaved({});
+    setAdded([]);
+  }
   useEffect(() => {
     if (!source) return;
     let alive = true;
