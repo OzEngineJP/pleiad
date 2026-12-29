@@ -7,7 +7,7 @@ import { personStorage } from './person-storage.mjs';
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
 import { isHostId, isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
-import { nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
 export const VIEW_KEY = 'pleiad-view';
@@ -179,22 +179,29 @@ export function createClientNativeRoutes(ports) {
       return str(q.get('workspace') ?? q.get('tenant'))?.toLowerCase() ?? null;
     } catch { return null; }
   };
-  const explicitHostId = (() => {
-    try {
-      const q = new URLSearchParams(location.search ?? '');
-      const id = str(q.get('host') ?? q.get('hostId'));
-      return isHostId(id) ? id : null;
-    } catch { return null; }
-  })();
   const explicitFrameRoute = readFrameRoute(location.hash);
   const initialWorkspaceId = workspaceIdOf();
   const initialStorage = getStorage();
   const savedView = !explicitFrameRoute && !location.hash && initialStorage ? readAddress(initialStorage, { workspaceId: initialWorkspaceId }) : null;
-  const initialNativeRoute = explicitFrameRoute ?? (location.hash || !initialStorage ? null : readLegacyFrameRoute(initialStorage, { workspaceId: initialWorkspaceId }));
+  let initialNativeRoute = explicitFrameRoute ?? (location.hash || !initialStorage ? null : readLegacyFrameRoute(initialStorage, { workspaceId: initialWorkspaceId }));
   const routeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
+  // 枠も起動時にハッシュを読む。リンクのホストをその住所に移し、次の移動には持ち越さない。
+  const query = new URLSearchParams(location.search);
+  const linked = query.get('host') ?? query.get('hostId');
+  // ?open= は古い会話リンクの入口（mobile-notify.mjs）がホストと一緒に取り出す。
+  const hostId = !query.has('open') && isHostId(linked) ? linked : null;
+  const fallback = hostId ?? savedView?.hostId;
   const initialNativeAddress = routeAddress
-    ? { ...routeAddress, ...((!routeAddress.hostId && (explicitHostId || savedView?.hostId)) ? { hostId: explicitHostId || savedView.hostId } : {}) }
-    : (savedView?.hostId && savedView?.sessionId ? savedView : null);
+    ? (!routeAddress.hostId && fallback ? { ...routeAddress, hostId: fallback } : routeAddress)
+    : (savedView?.hostId && savedView.sessionId ? savedView : null);
+  if (hostId && (routeAddress?.sessionId || routeAddress?.channelId)) {
+    initialNativeRoute = routeForNativeView(initialNativeAddress, initialNativeRoute.area);
+    const url = new URL(location.href);
+    url.searchParams.delete('host');
+    url.searchParams.delete('hostId');
+    url.hash = frameHash(initialNativeRoute) + (url.hash.match(/\?.*$/)?.[0] ?? '');
+    history.replaceState(history.state, '', url);
+  }
 
   function reloadView() {
     const address = ports.nativeAddress;

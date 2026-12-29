@@ -1023,6 +1023,7 @@ export default async function (t) {
     const PC = 'pcbzzzzzzzzzzzzzzzzq4kuqxt';
     setOwnHostSource(() => '', () => true);
     let pcState = 'offline';
+    const other = 'hostbzzzzzzzzzzzzzzq4kuqxt';
     const asked = [];
     const faces = document.createElement('div');
     faces.id = 'sideFace';
@@ -1045,10 +1046,10 @@ export default async function (t) {
     const channels = setupChannels({
       ...ui, items, invoke: (op, args) => invokeOn(null, op, args), invokeOn,
       botEnablement: { check: async () => 'enabled', request: async () => 'enabled' },
-      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'offline' }],
-      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'cloud-stopped'),
+      plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'offline' }, { id: other, kind: 'pc', status: 'offline' }],
+      ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'offline'),
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
-      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      navigate() {}, openSession() {}, side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
       loadModes: async () => ({}), loadSkills: async () => [], renderAssistantMarkdown: text => text,
     }, { legacyEvents: false });
     const settle = async () => { await new Promise(resolve => setTimeout(resolve, 400)); };
@@ -1064,6 +1065,16 @@ export default async function (t) {
       channels.hostReady(PC);
       await settle();
       t.ok('PC が戻ったら、開いたままの流れをその PC から読み直す', feed.textContent.includes('from the PC'), feed.textContent.slice(0, 200));
+      await channels.show({ kind: 'channel', id: 'first', hostId: other });
+      channels.hostReady(PC);
+      await settle();
+      t.ok('ほかの PC がつながっても指定した PC のまま保存先の定義を表示する',
+        channels.currentHostId() === other && feed.textContent.includes('first') && !feed.textContent.includes('from the PC'));
+      asked.length = 0;
+      await channels.show({ kind: 'channel', id: 'first', hostId: other, threadId: 'p2' });
+      await settle();
+      t.ok('指定した PC が止まっている間は、ほかの PC から流れもスレッドも読まない',
+        !asked.includes('channels.read@' + PC) && asked.includes('channels.read@' + other), JSON.stringify(asked));
     } finally { channels.dispose(); setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73'); }
   });
 
