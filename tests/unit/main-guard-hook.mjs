@@ -123,11 +123,9 @@ export default async function (t) {
       t.ok('タグを作るのは通る', tag.code === 0, tag.out);
       const blockedPush = sh(['push', 'origin', 'HEAD:main'], wt, { PLEIAD_MAIN_UPDATE: '0' });
       t.ok('worktree のブランチから origin の main への直接 push は断る（origin/main は動かない）', blockedPush.code !== 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === base, blockedPush.out);
-      t.ok('pre-push の断る文は、PR を出して merge queue に入れる手順と、版上げだけの例外を説明する', blockedPush.out.includes('main への直接の push を断りました') && blockedPush.out.includes('PR') && blockedPush.out.includes('merge queue') && blockedPush.out.includes('git push origin <branch>') && blockedPush.out.includes('release-bump.mjs') && blockedPush.out.includes('PLEIAD_MAIN_UPDATE=1'), blockedPush.out);
+      t.ok('pre-push の断る文は、PR を出して merge queue に入れる手順を説明する', blockedPush.out.includes('main への直接の push を断りました') && blockedPush.out.includes('PR') && blockedPush.out.includes('merge queue') && blockedPush.out.includes('git push origin <branch>'), blockedPush.out);
       const push = sh(['push', 'origin', 'HEAD:main'], wt, { PLEIAD_MAIN_UPDATE: '1' });
-      t.ok('PLEIAD_MAIN_UPDATE=1 を付けた release-bump 相当の push は通る（origin/main の追跡が進む）', push.code === 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === head(wt), push.out);
-      const pull = sh(['pull', '--ff-only', '-q'], work);
-      t.ok('そのあとの main の pull --ff-only は通り、main が origin/main に追いつく', pull.code === 0 && head(work) === head(wt), pull.out);
+      t.ok('以前の版上げ用の環境変数でも main へ直接送れない', push.code !== 0 && git(work, 'rev-parse', 'refs/remotes/origin/main') === base, push.out);
       const topicPush = sh(['push', 'origin', 'feature'], wt);
       t.ok('main 以外のブランチの push は pre-push が止めない', topicPush.code === 0, topicPush.out);
       sh(['worktree', 'remove', '--force', wt], work);
