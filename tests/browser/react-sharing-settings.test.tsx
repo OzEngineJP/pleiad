@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
+import { HostView } from '../../web/ui/frame/SettingsHost';
 import { settingsPageList } from '../../web/settings-pages.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { createSharingSettings } from '../../web/sharing-settings-source.mjs';
@@ -77,6 +78,18 @@ test('consent is sent only after confirming the dialog, and turning it off sends
   fireEvent.click(toggle);
   await waitFor(() => expect(request).toHaveBeenCalledWith('sharedHostPolicySet', { consent: false }));
   expect(document.querySelector('dialog.confirm-dialog')).toBeNull();
+});
+
+test('with another PC selected there is no consent switch, and the consent of this PC stays unchanged', async () => {
+  const { request } = host({});
+  const source = createSharingSettings({ request });
+  await source.refresh();
+  const Body = await remoteEntry(source).loadBody!();
+  render(<HostView.Provider value={{ away: true, name: 'PC-B' }}><Body {...section} /></HostView.Provider>);
+  expect(screen.queryByRole('switch')).toBeNull();
+  expect(screen.getByText('settingsHost.sharing:PC-B')).toBeTruthy();
+  expect(request.mock.calls.some(([command]) => command === 'sharedHostPolicySet')).toBe(false);
+  expect(source.getSnapshot().view.consented).toBe(false);
 });
 
 test('each workspace registers its own folders and secrets (turning a secret on adds only its id to that workspace)', async () => {

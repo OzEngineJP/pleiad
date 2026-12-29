@@ -216,10 +216,15 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   }
   if (remote) page('remote', async () => {
     const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
-    return ({ tab, path }) => <>
-      <RemoteSettings source={useHostView().sources?.remote ?? remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
-      {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
-    </>;
+    return ({ tab, path }) => {
+      const host = useHostView();
+      // 組織と共有の宛先は手元の PC だけ。別の PC を選んでいるときは、操作を出さない
+      if (tab === 'share' && host.away) return <p className="setting-note">{t('settingsHost.sharing', { name: host.name ?? '' })}</p>;
+      return <>
+        <RemoteSettings source={host.sources?.remote ?? remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
+        {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
+      </>;
+    };
   }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });
   if (location) page('data', async () => {
     const [{ DataLocationSettings }, { PlusDataSync }] = await Promise.all([import('../data-location/DataLocationSettings'), import('./settings/PlusSettings')]);
