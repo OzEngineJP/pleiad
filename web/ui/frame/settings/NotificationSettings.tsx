@@ -1,5 +1,6 @@
 import { SettingSection } from '../../patterns/SettingSection';
 import { Button } from '../../components/Button';
+import { PlusIcon } from '../icons';
 import { PlusPageContext } from './plus-page';
 import { useContext, useEffect, useSyncExternalStore } from 'react';
 import { lastSentText, phoneState } from '../../../notify-settings.mjs';
@@ -18,8 +19,8 @@ export function NotificationSettings({ source, t }: {
   const pc = status?.pc;
   const devices = status?.devices ?? [];
   const page = useContext(PlusPageContext);
-  const add = shows('notify.addPhone') && page && <Button className="btn" onClick={() => page.openSettings('remote')}>
-    <span aria-hidden="true">＋</span>{t('settings.notify.phone.add')}
+  const add = shows('notify.addPhone') && page && <Button className="btn nf-add" onClick={() => page.openSettings('remote')}>
+    <PlusIcon />{t('settings.notify.phone.add')}
   </Button>;
   function toggle(key: 'done' | 'reply' | 'failed', label: string) {
     return { name: t('settings.notify.pc.switch', { label }), checked: pc?.[key] !== false, disabled: saving || !pc,
@@ -32,7 +33,7 @@ export function NotificationSettings({ source, t }: {
       <SettingRow item="notify.events" label={t('settings.notify.pc.failed')} toggle={toggle('failed', t('settings.notify.pc.failed'))} />
     </SettingSection>
     {(devices.length > 0 || shows('notify.addPhone')) && <SettingSection item="notify.phones" title={t('settings.notify.phone.title')} actions={add}>
-      {devices.length > 0 && status?.relayConnected === false && <p className="mp-note" role="alert">{t('settings.notify.phone.noRelay')}</p>}
+      {devices.length > 0 && status?.relayConnected === false && <p className="setting-error" role="alert">{t('settings.notify.phone.noRelay')}</p>}
       {devices.length ? devices.map(device => {
         const state = phoneState(device);
         const name = device.name || t('settings.remote.devices.unnamed');
@@ -40,8 +41,8 @@ export function NotificationSettings({ source, t }: {
         return <SettingRow item="notify.phones" unlisted key={device.id} label={name} description={description}
           toggle={{ name: t('settings.notify.phone.switch', { name }), checked: state.on, disabled: saving || !state.switchable,
             onChange: () => void source.changeDevice(device.id, state.on) }} />;
-      }) : status && <p className="mp-note">{t('settings.notify.phone.empty')}</p>}
+      }) : status && <p className="setting-note">{t('settings.notify.phone.empty')}</p>}
     </SettingSection>}
-    {error && <p className="mp-state" role="alert">{error}</p>}
+    {error && <p className="setting-error" role="alert">{error}</p>}
   </>;
 }

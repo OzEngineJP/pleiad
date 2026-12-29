@@ -249,6 +249,10 @@
   .setting-section > .setting-error {
     font-size: var(--fs-meta);
   }
+
+  .setting-section-actions > .btn:not(.btn-icon) {
+    min-height: 40px;
+  }
 }
 
 /* 節の中の設定の保存に失敗したときの一行 */

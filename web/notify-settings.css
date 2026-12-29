@@ -1,3 +1,6 @@
+/* 設定 › 通知。スマホを追加（見出しの右端） */
+.nf-add.btn { color:var(--ink-blue); } /* allow-blue: 追加の操作 */
+
 /* 設定 › 表示と受け取る版。狭い画面での均等割りは SettingRow に任せる */
 .appearance-settings .seg button { white-space:nowrap; min-width:max-content; }
 @media (min-width: 701px) {
