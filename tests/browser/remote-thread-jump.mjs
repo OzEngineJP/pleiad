@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -63,7 +64,7 @@ try {
       await shot(name);
     }
     for (const [name, thread, source, selector] of [
-      ['card', root, same, '.msg-ref'], ['link', root, same, 'a.msg-link'], ['named', other, named, 'a'],
+      ['link', root, same, 'a.msg-link'], ['named', other, named, 'a'],
     ]) {
       await feed.click();
       await page.locator('#chFeed [data-post-id="' + thread.id + '"] .thread-summary').click();
@@ -71,16 +72,6 @@ try {
       await from.locator('.msg-ref').filter({ hasText: '移動先の古い返信' }).waitFor();
       const mark = fixture.proxy.mark();
       assert.equal(await message(target.id).count(), 0);
-      if (name === 'card') {
-        const prevented = await from.locator(selector).evaluate(card => {
-          const selection = document.getSelection();
-          selection.selectAllChildren(card);
-          const accepted = card.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-          selection.removeAllRanges();
-          return !accepted;
-        });
-        assert.equal(prevented, false, '文字選択中のクリックは移動に使わない');
-      }
       await from.locator(selector).first().click();
       await check(name, message(target.id).and(page.locator('.flash')), mark, root.id, target.id);
     }

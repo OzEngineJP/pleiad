@@ -860,16 +860,7 @@ function bodyLink(e) {
 function onClick(e) {
   if (e.defaultPrevented || !plainClick(e)) return;
   const link = bodyLink(e);
-  if (!link) {
-    // スレッドの投稿引用だけはカードからも開く。文字の選択と、引用内の操作を優先する。
-    if (!(e.target instanceof Element)) return;
-    const card = e.target.closest('#chThread .th-log msg-ref-card > .msg-ref:not(.st, .ld, .page-ref)')?.parentElement;
-    if (!card || document.getSelection()?.isCollapsed === false) return;
-    if (e.target.closest('a, button, input, summary, [role="button"], img, video, audio, [contenteditable="true"]')) return;
-    const target = parseMessageLink(card.dataset.href, undefined, card.dataset.refHost);
-    if (target?.channelId && target.postId && openMessageRef(target, card)) e.preventDefault();
-    return;
-  }
+  if (!link) return;
   const href = link.getAttribute('href');
   const abs = absoluteAppLink(href, globalThis.location) ?? href;
   const ref = parseMessageLink(abs, undefined, link.dataset.refHost);
