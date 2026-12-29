@@ -255,7 +255,7 @@ export const AGENTS = {
   'pleiad-agent': {
     module: './pleiad-agent.mjs',
     bundledPackage: 'pleiad-agent',
-    shortLabel: null,
+    shortLabel: 'Pleiad Agent',
     // Pleiad のロゴ（web/brand/pleiad-icon.svg の #mark）。色は文書の --ink・--ink-blue・--fill-primary なので、ダークでも沈まない
     brand: { logo: 'pleiad-icon.svg', mark: true },
     cli: null,
