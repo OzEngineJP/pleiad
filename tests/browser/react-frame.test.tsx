@@ -453,9 +453,15 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   await open('#workspacePanel', /settings\.plus\.organizationBilling/);
   expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization', 'ws-o');
   await open('#workspacePanel', /^app\.frame\.organization/);
-  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o');
+  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o', undefined);
+  // 各グループの「Pleiad Plus で管理」は、組織の設定のその節を名指しで開く（管理は、監査ログとシングルサインオンがある共有ポリシーの節）
+  for (const [group, tab] of [['Members', 'members'], ['Hosts', 'hosts'], ['Policy', 'policy'], ['Admin', 'policy']]) {
+    plusSections.mockClear();
+    await open('#plusWorkspace' + group, 'settings.workspace.openInPlus');
+    expect(plusSections.mock.calls).toEqual([['organization', 'organization', 'ws-o', tab]]);
+  }
 
-  // 個人のワークスペース: メンバー・管理を隠し、使用量とストレージは残る
+  // 個人のワークスペース: メンバー・共有ポリシー・管理（組織の設定へ移る行だけのもの）を隠し、使用量とストレージは残る
   update({
     route: { area: 'settings', path: ['workspace'] },
     plus: { ...signedIn, settings: { organizationName: '', personalBilling: true, organizationBilling: false, storageEnabled: true } },
@@ -465,7 +471,7 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   // 個人のワークスペースでは、まとまりの見出しは「個人」
   expect(workspaceHeading()).toBe('settings.remote.workspaces.personal');
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
-    .toEqual(['overview', 'hosts', 'policy', 'usage', 'storage']);
+    .toEqual(['overview', 'hosts', 'usage', 'storage']);
   expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
   expect(wsPage.querySelector('#plusWorkspaceAdmin')).toBeNull();
   await open('#workspacePanel', 'app.frame.consumption');
@@ -1049,6 +1055,46 @@ test('a Plus contract that stacks its sections lists them as rows and scrolls in
   expect(scrolled).toEqual(['usage', 'usage']);
   fireEvent.click(within(menu).getByRole('button', { name: 'Profile' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account', 'profile'] });
+});
+
+test('a stacked Plus body keeps the opened section in place while its contents arrive, until the person touches the screen', async () => {
+  const grown = new Set<() => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly changed: () => void) {}
+    observe(node: Element) { if (node.classList.contains('plus-settings-entry')) grown.add(this.changed); }
+    disconnect() { grown.delete(this.changed); }
+  });
+  const grow = () => { for (const changed of [...grown]) changed(); };
+  const scrolled: string[] = [];
+  const contract: PlusSettingsContract = {
+    entries: [{ id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'Workspace', sections: ['overview', 'members', 'usage'].map(id => ({ id, label: id })) }],
+    mount: (_id, root) => {
+      for (const id of ['overview', 'members', 'usage']) {
+        const section = root.appendChild(document.createElement('section'));
+        section.dataset.section = id;
+        section.scrollIntoView = () => { scrolled.push(id); };
+      }
+    },
+  };
+  const settings = plusSettingsEntries(contract, { session: {}, theme: () => 'light', close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn() }, key => key);
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'members'] }, settings, plus: signedIn });
+  await waitFor(() => expect(props.outlets.settingsBody.querySelector('[data-section="members"]')).not.toBeNull());
+  // 最初に送るのは Plus の本文。中身が届いて伸びた分だけ、枠が送り直す
+  expect(scrolled).toEqual([]);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 人が触ったら、もう動かさない
+  fireEvent.wheel(props.outlets.settingsBody);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 別の節を選んだら、その節へ送り、また伸びた分を直す。前の節へは戻らない
+  update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
+  // 先頭の節を開いたときと、離れた後は何もしない
+  update({ route: { area: 'settings', path: ['general'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
 });
 
 test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {

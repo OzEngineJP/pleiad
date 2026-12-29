@@ -230,18 +230,21 @@ export function currentSectionPath(path, entry) {
  *   分類で並べる Plus（plus-workspace）: 請求 → plus-workspace/usage / ストレージ → plus-workspace/storage / 組織 → plus-workspace/overview
  *   1 節 = 1 ページの Plus（layout: 2）: 請求 → plus-workspace/billing/usage / 支払い → …/pay / ストレージ → …/storage / 組織 → plus-workspace/overview
  * 支払い（payment）は、分かれていない Plus では請求と同じ所を開く。
+ * 組織で節（tab）を名指しされたら、plus-workspace のその節を開く。無い・開けない節なら、名指しが無いときと同じ所。
  * ストレージの項目は、今開いているワークスペース（個人・組織。項目の tenantId）のもの。ここでは種類を問わず、登録されていれば開く。
  * @param {readonly (string | { id: string, layout?: number, sections?: ReadonlyArray<{ id: string, tabs?: ReadonlyArray<{ id: string }> }> })[]} entries 契約の項目またはその ID
  * @param {'organization' | 'billing' | 'payment' | 'storage'} section
  * @param {'personal' | 'organization'} [kind]
+ * @param {string | null} [tab] 組織の設定で開く節
  */
-export function plusSectionEntryId(entries, section, kind) {
+export function plusSectionEntryId(entries, section, kind, tab) {
   const money = section === 'billing' || section === 'payment';
   const known = isPersonalKind(kind) || kind === 'organization';
   const workspace = findEntry(entries, 'plus-workspace');
   if (workspace) {
     if (money && !known) return null;
     const sections = sectionsOf(workspace);
+    if (section === 'organization' && tab && sections?.some(item => item.id === tab)) return 'plus-workspace/' + tab;
     if (sections && /** @type {{ layout?: number }} */ (workspace).layout === SETTINGS_LAYOUT) {
       const page = sections.find(item => item.id === (section === 'organization' ? 'overview' : 'billing'));
       if (!page) return null;
@@ -297,6 +300,7 @@ export function workspaceHostsLink(frame, openSettings) {
  * 起動の URL が /settings/organization・/settings/billing・/settings/storage（?tenant=<id>&return=…&theme=…）のとき、枠の中で開く契約の項目の ID
  * （節・タブを / でつなぐ）と、開いたあとに置き換える URL（/ とそのときの hash）。該当しなければ null（URL もそのまま）。
  * /settings/billing に tab=pay が付いていれば（Stripe から戻る URL など）、支払いのタブを開く。
+ * /settings/organization に tab=<節> が付いていれば（デスクトップ版の「Pleiad Plus で管理」など）、その節を開く。
  * 請求は、tenant の種類（個人・組織）で項目が分かれる。tenant が分からなければ見つけられないので null。
  * ストレージは plus-storage または plus-workspace のストレージが登録されていれば開く（組織と同じく tenant の種類は問わない）。
  * /settings/account は plus-account、/settings/operator/<節> は operator-<節>（アカウントの設定・運営者の画面。account.pleiad.dev/account・/admin の
@@ -322,6 +326,6 @@ export function startupSettingsEntry(entries, location, tenants) {
   const tenant = requested ? tenants.find(item => typeof item?.id === 'string' && item.id.toLowerCase() === requested) : undefined;
   const kind = tenant ? tenantKind(tenant) : undefined;
   const wanted = section === 'billing' && query.get('tab') === 'pay' ? 'payment' : section;
-  const id = plusSectionEntryId(entries, /** @type {'organization' | 'billing' | 'payment' | 'storage'} */ (wanted), kind);
+  const id = plusSectionEntryId(entries, /** @type {'organization' | 'billing' | 'payment' | 'storage'} */ (wanted), kind, query.get('tab'));
   return id ? { id, replace: '/' + (location.hash ?? '') } : null;
 }

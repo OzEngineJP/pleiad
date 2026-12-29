@@ -23,6 +23,20 @@ function findSection(node: ParentNode | null | undefined, section: string): HTML
 }
 
 /**
+ * 節を並べる本文（古い Plus）の節へ送る。各節の中身は開いたあとに届いて伸び、送った節が画面の外へずれるので、人が触るまでは伸びるたびに送り直す。
+ * 戻り値で止める。
+ */
+function keepSection(root: HTMLElement, section: string, behavior: ScrollBehavior) {
+  const send = () => findSection(root, section)?.scrollIntoView?.({ block: 'start', behavior });
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(send) : null;
+  const touched = new AbortController();
+  const stop = () => { observer?.disconnect(); touched.abort(); };
+  for (const type of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(type, stop, { capture: true, passive: true, signal: touched.signal });
+  observer?.observe(root);
+  return { send, stop };
+}
+
+/**
  * Plus の設定の契約（web/plus-settings-contract.mjs）が返した項目。名前と並びは Plus が決め、本文は Plus のモジュール（mount）が描く。
  * 運営者の画面の中身は、この公開のリポジトリには無い（ここは受け取って枠に出すだけ）。
  */
@@ -92,6 +106,7 @@ function PlusSettingsEntryBody({ contract, handlers, id, tenantId, section, firs
   initialSection.current = section;
   const mounted = useRef(false);
   const scrolled = useRef<{ section?: string; jump?: number }>({});
+  const kept = useRef<ReturnType<typeof keepSection>>(undefined);
   const jump = useContext(SettingsSectionJumpContext);
   const [failed, setFailed] = useState(false);
   useEffect(() => { ensureLockTips(); }, []);   // Plus の本文の「？」（data-tip）も、Pleiad の吹き出しで出す
@@ -139,23 +154,27 @@ function PlusSettingsEntryBody({ contract, handlers, id, tenantId, section, firs
     }
     return () => {
       controller.abort();
+      kept.current?.stop();
       try { dispose?.(); } catch (error) { console.error(error); }
     };
   }, [contract, handlers, id, tenantId, paged, pageSection, pageTab]);
   useEffect(() => {
     if (paged) return;
-    // 初回は mount に渡した ctx.section に任せる。同じ項目の中で別の節を選んだ・押し直したときだけ、作り直さず節へ送る
+    // 初回に送るのは mount に渡した ctx.section に任せ、中身が届いてずれた分だけを直す。同じ項目の中で別の節を選んだ・押し直したときは、作り直さず節へ送る
     if (!mounted.current) {
       mounted.current = true;
       scrolled.current = { section: section ?? firstSection, jump: jump?.n };
+      if (section && section !== firstSection && root.current) kept.current = keepSection(root.current, section, 'auto');
       return;
     }
     const jumped = Boolean(jump && jump.n !== scrolled.current.jump && jump.id.split('/')[0] === id);
     const target = jumped ? (jump!.id.split('/')[1] ?? firstSection) : (section ?? firstSection);
     if (!jumped && target === scrolled.current.section) return;
     scrolled.current = { section: target, jump: jump?.n };
+    kept.current?.stop();
     if (!target || !root.current) return;
-    findSection(root.current, target)?.scrollIntoView?.({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    kept.current = keepSection(root.current, target, reducedMotion() ? 'auto' : 'smooth');
+    kept.current.send();
   }, [id, section, firstSection, jump, paged]);
   return <>
     {action && <SettingsPageActions>

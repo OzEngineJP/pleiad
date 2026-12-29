@@ -10,7 +10,7 @@ import { NameControl } from '../NameControl';
 import { personName, validDisplayName } from '../../../plus-profile.mjs';
 import { FoldMark, SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
-import type { AvatarActions, FrameState, ProfileActions, Translate } from '../types';
+import type { AvatarActions, FrameState, OrganizationTab, ProfileActions, Translate } from '../types';
 import { isPersonalKind } from '../../../workspace-key.mjs';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
@@ -113,8 +113,9 @@ export function PlusRemoteLink({ t }: { t: Translate }) {
 export type WorkspaceGroupId = 'overview' | 'members' | 'hosts' | 'policy' | 'usage' | 'storage' | 'admin';
 
 /**
- * 開いているワークスペースで出すグループを決める（Plus バンドルの workspaceSections と同じ規則）。
- * 個人のワークスペースではメンバー・管理を隠す。ゲストは基本情報だけ。
+ * 開いているワークスペースで出すグループを決める（Plus バンドルの workspaceSections と同じ規則。共有ポリシーだけ違う）。
+ * 個人のワークスペースではメンバー・管理を隠す。共有ポリシーも、ここでは Plus の組織の設定へ移る行しか持たず、個人では開けないので隠す。
+ * ゲストは基本情報だけ。
  */
 export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: FrameState['plus']) {
   const kind: 'personal' | 'organization' = workspace?.kind ?? (plus.settings?.organizationName ? 'organization' : 'personal');
@@ -125,7 +126,7 @@ export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: F
   const groups: WorkspaceGroupId[] = ['overview'];
   if (!personal && manages) groups.push('members');
   if (!guest) groups.push('hosts');
-  if (manages) groups.push('policy');
+  if (!personal && manages) groups.push('policy');
   if (manages) groups.push('usage');
   if (!guest && plusSectionVisible('storage', plus)) groups.push('storage');
   if (!personal && manages) groups.push('admin');
@@ -134,7 +135,7 @@ export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: F
 
 /**
  * ワークスペースの設定ページ（契約が無いときの固定ページ。デスクトップ版とブラウザー版のフォールバックで共有）。
- * 個人のワークスペースではメンバー・管理を隠し、使用量とストレージをワークスペース側に置く。
+ * 個人のワークスペースではメンバー・共有ポリシー・管理を隠し、使用量とストレージをワークスペース側に置く。
  */
 export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   t: Translate; usageLead?: ReactNode; showRemoteLink?: boolean;
@@ -149,8 +150,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
   const tenantId = workspace?.id;
   const workspaceName = workspace?.name || (personal ? personName({ displayName: plus.displayName, email: plus.email }) : plus.settings?.organizationName) || '';
-  const openOrg = () => plusSections
-    ? plusSections('organization', 'organization', tenantId)
+  const openOrg = (tab?: OrganizationTab) => plusSections
+    ? plusSections('organization', 'organization', tenantId, tab)
     : onExternal(sectionUrls.organization);
 
   const billingEntry: Entry | null = personal
@@ -170,12 +171,12 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       <div className="rm-gh">{t('settings.workspace.overview')}</div>
       {workspaceName && <dl className="rm-kv"><dt>{t('settings.workspace.name')}</dt><dd>{workspaceName}</dd></dl>}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
-        id: 'organization', label: t('app.frame.organization'), sub: workspaceName || undefined, open: openOrg,
+        id: 'organization', label: t('app.frame.organization'), sub: workspaceName || undefined, open: () => openOrg(),
       }} t={t} />}
     </section>}
     {groups.includes('members') && <section className="rm-group" id="plusWorkspaceMembers" data-workspace-group="members">
       <div className="rm-gh">{t('settings.workspace.members')}</div>
-      <EntryRow entry={{ id: 'members', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+      <EntryRow entry={{ id: 'members', label: t('settings.workspace.openInPlus'), open: () => openOrg('members') }} t={t} />
     </section>}
     {groups.includes('hosts') && <section className="rm-group" id="plusWorkspaceHosts" data-workspace-group="hosts">
       <div className="rm-gh">{t('settings.workspace.hosts')}</div>
@@ -185,7 +186,7 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       )}
       {showRemoteLink && <PlusRemoteLink t={t} />}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
-        id: 'hosts', label: t('settings.workspace.openInPlus'), open: openOrg,
+        id: 'hosts', label: t('settings.workspace.openInPlus'), open: () => openOrg('hosts'),
       }} t={t} />}
       {addOpen && typeof mobilePair === 'function' && <Dialog className="confirm-dialog" label={t('settings.workspace.addHost')} labelledBy={addTitleId}
         onClose={() => setAddOpen(false)}>
@@ -202,10 +203,7 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     </section>}
     {groups.includes('policy') && <section className="rm-group" id="plusWorkspacePolicy" data-workspace-group="policy">
       <div className="rm-gh">{t('settings.workspace.policy')}</div>
-      <EntryRow entry={{
-        id: 'policy', label: t('settings.workspace.openInPlus'),
-        open: openOrg,
-      }} t={t} />
+      <EntryRow entry={{ id: 'policy', label: t('settings.workspace.openInPlus'), open: () => openOrg('policy') }} t={t} />
     </section>}
     {groups.includes('usage') && (personalUsage || billingEntry) && <section className="rm-group" id="plusWorkspaceUsage" data-workspace-group="usage">
       <div className="rm-gh">{t('settings.workspace.usage')}</div>
@@ -221,7 +219,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     </section>}
     {groups.includes('admin') && <section className="rm-group" id="plusWorkspaceAdmin" data-workspace-group="admin">
       <div className="rm-gh">{t('settings.workspace.admin')}</div>
-      <EntryRow entry={{ id: 'admin', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+      {/* 監査ログとシングルサインオンがある節。書き出しと削除は先頭の節にあり、上の「組織」の行で開く */}
+      <EntryRow entry={{ id: 'admin', label: t('settings.workspace.openInPlus'), open: () => openOrg('policy') }} t={t} />
     </section>}
   </>;
 }

@@ -41,6 +41,8 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-top > .back-chat{margin-inline-start:auto}
 .settings-top-workspace{color:var(--ink-weak);font-size:var(--fs-s);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .settings-lane{min-width:0;padding-inline:max(var(--sp-2),calc((100% - var(--col)) / 2)) max(22px,calc((100% - var(--col)) / 2))}
+/* 節や欄へ送ったとき、上に残る見出し（1 行のとき 44px）の下に隠れないようにする */
+.settings-content{scroll-padding-top:52px}
 .settings-page-head{position:sticky;top:0;z-index:6;padding:2px 0 var(--sp-2);background:var(--surface-paper)}
 .settings-page-title{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2) var(--sp-3);min-height:34px}
 .settings-content h3.settings-heading{min-width:0;margin:0;color:var(--ink-strong);font-size:var(--fs-xl);font-weight:600;line-height:1.4;overflow-wrap:anywhere}
