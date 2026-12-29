@@ -181,7 +181,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
         try {
           if (visible()) prepare?.(id);
           const args = entry.list.args();
-          const reply = await connection.command('listSessions', { ...args, listed: true, workspaceId: at.workspace }, { bulk: true });
+          const reply = await connection.command('listSessions', { ...args, window: args.window, listed: true, workspaceId: at.workspace }, { bulk: true });
           if (!active()) return;
           const rows = entry.list.apply(reply, args);
           entry.failed = false;
