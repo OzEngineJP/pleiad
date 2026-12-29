@@ -2,6 +2,7 @@
 // 特定の値を伏せる redactSecret（compat-endpoints.mjs）とは別で、値を知らなくても形で伏せる汎用のもの。
 // 伏せ漏れはありうる（形を知らない秘密は残る）。だから長さも切り、渡すのは要約に留める。
 // 使う所: Codex の実行前の拒否を依頼元へ返すとき（core/server.mjs の execute、docs/specs/host.md）。
+import { beforeCut } from '../web/before-cut.mjs';
 const MASK = '***';
 
 // URL（scheme://…）。userinfo とクエリの値を伏せる
@@ -84,5 +85,5 @@ export function redactCommandLine(text, max = 300) {
 export function redactForPeer(text, max = 300) {
   const out = redactSecrets(text);
   if (out === null) return null;
-  return out.length > max ? `${out.slice(0, max)}…` : out;
+  return out.length > max ? `${beforeCut(out).slice(0, max)}…` : out;
 }

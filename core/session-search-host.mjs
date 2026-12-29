@@ -17,9 +17,10 @@ const OPEN_DELAY_MS = 2000;
 const OPEN_GAP_MS = 60_000;
 
 // workspaceOf(id) … 会話のワークスペース（個人は null）。一覧の行に載せ、search(input, { workspaceId }) がそのワークスペースの会話だけを探す
+// maskValues() … 伏せる秘密の値。抜粋を切るのは別のスレッドなので、値が差し替わるたびに渡す
 export function createHostSessionSearch({
   file = ':memory:', listSessions, resolveBackend, onError = () => {}, workspaceOf = () => null, canSee = () => true,
-  responseMs = 1500, createWorker = options => new Worker(new URL('./session-search-worker.mjs', import.meta.url), options),
+  maskValues = () => undefined, responseMs = 1500, createWorker = options => new Worker(new URL('./session-search-worker.mjs', import.meta.url), options),
   openDelayMs = OPEN_DELAY_MS, openGapMs = OPEN_GAP_MS, now = Date.now,
 }) {
   let active = null;
@@ -73,6 +74,8 @@ export function createHostSessionSearch({
 
   function rpc(state, method, args = [], timeout = 0, fallback) {
     const id = ++sequence;
+    const secrets = maskValues();
+    if (secrets !== state.secrets) state.worker.postMessage({ method: 'secrets', args: [state.secrets = secrets] });
     return new Promise((resolve, reject) => {
       const timer = timeout && setTimeout(() => {
         state.pending.delete(id);

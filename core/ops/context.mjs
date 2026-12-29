@@ -23,6 +23,7 @@ import { agentT, t } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { diffRows } from './settings.mjs';
 import { agentShortName } from '../backends/agents.mjs';
+import { managedBackendIds } from '../backends/host-policy.mjs';
 import { mcpAgentsFromLegacy, toggleMcpAgent } from '../context-settings.mjs';
 import { buildMcpMatrix, mcpLegacyInfo, planMcpRowPress } from '../context-mcp-matrix.mjs';
 import { byAgent, cwdFor, maskTree, run, sessionFor } from './redact.mjs';
@@ -127,9 +128,13 @@ async function matrixInput(ctx, { cwd, place, refresh = false, wait = false }) {
   const servers = list.servers ?? [];
   // 読み取りの起動で、利用者の stdio の MCP が動かないように、claude.ai 以外の既知の名前（Pleiad の登録すべて・Claude の設定の MCP）を止める
   const deny = [...servers.map((s) => s.name), ...(known.agents?.claude ?? []).map((s) => s.name)];
-  const claude = Object.hasOwn(known.agents ?? {}, 'claude'); // backend-allow: コネクターの読み取りは Claude 固有
-  const extras = await ctx.context.claudeExtras({ refresh, deny, wait: wait && claude, cwd: dir });
+  // クラウドのホストは列を Pleiad Agent だけにする（ほかのエージェントの設定の定義は、行の出どころとして出す）。Claude は選べないので、
+  // プラグインの MCP と claude.ai のコネクターは読まない
+  const columns = managedBackendIds;
+  const claude = !columns && Object.hasOwn(known.agents ?? {}, 'claude'); // backend-allow: コネクターの読み取りは Claude 固有
+  const extras = columns ? { plugins: [], connectors: [] } : await ctx.context.claudeExtras({ refresh, deny, wait: wait && claude, cwd: dir });
   const input = {
+    columns,
     kind: level.kinds.mcp.value,
     registered: servers.map((s) => ({ name: s.name, transport: s.transport ?? null })),
     native: known.agents ?? {}, plugins: extras.plugins,
@@ -506,7 +511,7 @@ export const contextOps = [
       const before = await ctx.context.plyInstructionItems(action.scope);
       let after = null;
       try { after = await ctx.context.previewPlyInstructions(action); } catch { after = null; }
-      const pick = (list) => (list ? Object.fromEntries(list.map((i) => [i.id, { on: i.on !== false, ...(i.name ? { name: i.name } : {}), ...(i.body ? { body: i.body } : {}), ...(i.target ? { target: i.target } : {}), ...(i.agents ? { agents: i.agents } : {}), ...(i.places !== undefined ? { places: i.places } : {}) }])) : null);
+      const pick = (list) => (list ? Object.fromEntries(list.map((i) => [i.id, { on: i.on !== false, ...(i.name ? { name: i.name } : {}), ...(i.body ? { body: i.body } : {}), ...(i.target ? { target: i.target } : {}), ...(i.agents ? { agents: i.agents } : {}), ...(i.pleiadAgent !== undefined ? { pleiadAgent: i.pleiadAgent } : {}), ...(i.places !== undefined ? { places: i.places } : {}) }])) : null);
       return { key: null, before, rows: diffRows('plyInstructions', pick(before), pick(after)), note: withAccountNote(t('opsApproval.plyInstructions'), action.scope), loosens: true };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-instructions'] } },

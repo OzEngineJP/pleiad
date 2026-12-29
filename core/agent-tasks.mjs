@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { t, agentT } from './i18n.mjs';
 import { observeCommand, pauseCommands, commandElapsed, commandView, isWaitingCommand, commandKey, outputMoving, OUTPUT_MOVING_MS } from './task-commands.mjs';
 import { taskTitle } from './task-title.mjs';
+import { beforeCut } from '../web/before-cut.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
@@ -549,14 +550,16 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 再試行の待ち。依頼元が待つか、止めて別の委譲先に任せ直すかを決める材料
     const rt = retryOf(r);
     const iso = v => Number.isFinite(v) ? new Date(v).toISOString() : null;
+    // 長い結果はページに分けて返すので、分ける前に秘密の値を伏せる（境目にまたがる値を残さない）
+    const whole = result.length > 16000 ? beforeCut(result) : result;
     // 圧縮の回数・最後の時刻・圧縮にかかった時間の合計（秒）。1 度も圧縮していなければ載せない
     return { ...rest, ...(compactStats?.count > 0 ? { compactions: { count: compactStats.count, lastAt: iso(compactStats.lastAt), totalSeconds: Math.round(compactStats.totalMs / 1000) } } : {}),
       activeCommands: (activeCommands ?? []).map(c => commandView(c, now())),
       ...(rt ? { retryWaiting: { attempt: rt.attempt ?? null, nextAt: iso(rt.next), reason: rt.reason ?? null, message: rt.message ?? '', limit: Boolean(rt.limit) } } : {}),
       ...(bg ? { backgroundWaiting: { minutes: Math.max(0, Math.floor((now() - bg.since) / 60000)), tasks: bg.tasks } } : {}), silenceMinutes: r.status === 'running' && !bg && !waitingOf(r) && !lockWaitingOf(r) && r.lastActivityAt != null
       ? Math.max(0, Math.floor((now() - r.lastActivityAt) / 60000)) : null,
-      rejections, pendingMessages: r.host ? (r.hostPendingMessages ?? 0) : instructions.filter(x => x.state === 'queued').length, result: result.slice(offset, offset + 16000), resultOffset: offset,
-      resultLength: result.length, nextOffset: offset + 16000 < result.length ? offset + 16000 : null };
+      rejections, pendingMessages: r.host ? (r.hostPendingMessages ?? 0) : instructions.filter(x => x.state === 'queued').length, result: whole.slice(offset, offset + 16000), resultOffset: offset,
+      resultLength: whole.length, nextOffset: offset + 16000 < whole.length ? offset + 16000 : null };
   };
   // 依頼元のエージェントへ返す形。人間の承認待ちは「いま待っているか」から導く見せかけの状態で、
   // 保存する status（queued / running …）は変えない。ACTIVE の集合と再起動時の interrupted の扱いを壊さないため
@@ -1415,7 +1418,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // 走っている間の最終活動。これが変わると running の配信が抑止を破り、開いているバックグラウンドの詳細が読み直される
         // （ネイティブのサブエージェントの行が発言数・時刻を載せているのと同じ役目。2026-10-24）
         lastActivityAt: r.lastActivityAt ?? null,
-        notification: r.notification, error: r.error ? String(r.error).slice(0, 500) : null,
+        notification: r.notification, error: r.error ? beforeCut(String(r.error)).slice(0, 500) : null,
         pendingMessages: r.host ? (r.hostPendingMessages ?? 0) : (r.instructions ?? []).filter(x => x.state === 'queued').length, instructionRevision: r.instructionRevision ?? 0,
         worktree: r.worktree ?? null, retryOf: r.routing?.retry?.of ?? null,
         ...(r.host ? { host: r.host, remoteSessionId: r.remoteSessionId ?? null, hostWaiting: waitingOf(r) } : {}),

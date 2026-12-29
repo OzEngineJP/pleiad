@@ -1071,7 +1071,7 @@ export default async function (t) {
   await withPage(async () => {
     const { createUiStore } = await import('../../web/generated/store.mjs');
     const { setupFrame } = await import('../../web/frame-bridge.mjs');
-    location.hash = '#pleiad/channels/channel/c_first';
+    history.replaceState(null, '', '#pleiad/channels/channel/c_first');
     const applied = [];
     const frame = setupFrame(createUiStore(), {
       getSettings: () => ({ isOpen: () => false, close() {} }),

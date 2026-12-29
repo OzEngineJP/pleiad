@@ -8,6 +8,7 @@
 //
 // 照合: 空白区切りは AND（語ごとに題・状態・場所・どの発言に当たってもよい）。"…" で囲んだ語は畳まずそのまま、
 // ほかは NFKC と小文字に畳んだ部分一致。場所は作業ディレクトリのフォルダー名だけに当てる。
+import { beforeCut } from '../web/before-cut.mjs';
 import { isInternalConversationMeta } from './channels/types.mjs';
 import { openSearchIndex, termQuery, exactInIndex } from './session-search-index.mjs';
 import { inWorkspace } from '../web/workspace-key.mjs';
@@ -209,7 +210,7 @@ export function toolInputText(toolCalls) {
     for (const key of TOOL_INPUT_KEYS) {
       const v = input[key];
       const s = typeof v === "string" ? v : Array.isArray(v) && v.every((x) => typeof x === "string") ? v.join(" ") : "";
-      if (s) parts.push(s.length > TOOL_INPUT_CHARS ? s.slice(0, TOOL_INPUT_CHARS) : s);
+      if (s) parts.push(s.length > TOOL_INPUT_CHARS ? beforeCut(s).slice(0, TOOL_INPUT_CHARS) : s);
     }
   }
   return parts.join("\n");
@@ -307,8 +308,10 @@ export function matchSession(meta, msgs, terms, opts) {
 
 /** 抜粋に選んだ発言を SearchResult の hit の形にする */
 function buildHit({ msg, tool }, terms) {
-  const original = tool ? msg.tool : msg.text;
-  const folded = tool ? msg.toolFolded : msg.folded;
+  const raw = tool ? msg.tool : msg.text;
+  // 抜粋は切る前に秘密の値を伏せる（切れ目にまたがる値の前半を残さない）
+  const original = beforeCut(raw);
+  const folded = original !== raw ? fold(original) : tool ? msg.toolFolded : msg.folded;
   const { excerpt, ranges } = makeExcerpt(original, findRanges(original, folded, terms));
   return { uuid: msg.uuid, index: msg.index, role: tool ? "tool" : msg.role, at: msg.at ?? "", excerpt, ranges };
 }
@@ -740,7 +743,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     }
     const page = unique.slice(offset, offset + limit);
     return {
-      items: page.map((row) => ({ sessionId: row.conv, title: titles.get(row.conv) ?? '', uuid: row.uuid, at: row.at ?? null, text: row.text.length > textMax ? row.text.slice(0, textMax) : row.text })),
+      items: page.map((row) => ({ sessionId: row.conv, title: titles.get(row.conv) ?? '', uuid: row.uuid, at: row.at ?? null, text: row.text.length > textMax ? beforeCut(row.text).slice(0, textMax) : row.text })),
       nextOffset: unique.length > offset + limit ? offset + limit : null,
     };
   }
