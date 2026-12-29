@@ -575,6 +575,7 @@ function buildToolCall(name, input, opts) {
 
   const card = el("div", "tc");
   card.projectTool = projection;
+  if (isComputerTool(raw)) card.mediaScope = { hostId: o.hostId, sessionId: o.sessionId };
   card.dataset.tool = raw; // dataset は属性値。中身は解釈されない
   if (o.id != null) card.dataset.id = String(o.id);
   if (o.compact) card.classList.add("tc-compact");
@@ -853,7 +854,7 @@ function decorateComputerRow(node, info, result, deferred) {
       return updated;
     });
   const shot = info.state === "stopped" ? null : shotsOf(result)[0];
-  const preview = shot && { ...shot,
+  const preview = shot && { ...shot, ...node.mediaScope,
     title: node.toolSubject ?? "", app: info.app ?? "",
   };
   if (info.actions.length && !node.toolBodyPending) {

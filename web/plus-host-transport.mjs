@@ -455,6 +455,10 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
 
   function openChatVoiceSocket(mode) {
     const signal = mode === 'call' ? callVoiceSignal() : chatVoiceSignal();
+    return openVoiceStream(active, signal, mode);
+  }
+
+  function openVoiceStream(connection, signal, mode) {
     if (!signal || signal.aborted) throw new Error('Cloud chat voice unavailable');
     const socket = {
       readyState: WebSocket.CONNECTING,
@@ -471,7 +475,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       socket.onclose?.({ code });
     }
     const fail = () => finish(1006);
-    const stream = openStream(active.bus, 'ws', { path: mode === 'call' || mode === 'dictate' ? `/voice-ws?mode=${mode}` : '/voice-ws' }, ({ type, data }) => {
+    const stream = openStream(connection.bus, 'ws', { path: mode === 'call' || mode === 'dictate' ? `/voice-ws?mode=${mode}` : '/voice-ws' }, ({ type, data }) => {
       if (socket.readyState === WebSocket.CLOSED) return;
       if (type === 'open') {
         clearTimeout(deadline);
@@ -727,6 +731,13 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return { ...peer, request: link.transport.request, subscribe: link.transport.subscribe,
       http: (path, options) => readHttp(link.connection?.bus, path, { ...options, signal: options?.signal ?? link.connection?.socket?.signal }),
       get ready() { return link.ready; }, get generation() { return link.transport.generation; },
+      get chatVoiceSignal() {
+        return link.ready?.voice === 1 || link.ready?.cloudChatVoice === 1 ? link.connection?.socket?.signal : null;
+      },
+      get openChatVoiceSocket() {
+        const connection = link.connection, signal = this.chatVoiceSignal;
+        return signal && !signal.aborted ? mode => openVoiceStream(connection, signal, mode) : undefined;
+      },
       get connected() { return link.ready !== null; } };
   }
 

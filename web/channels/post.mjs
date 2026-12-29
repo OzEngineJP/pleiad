@@ -19,7 +19,7 @@ import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
-import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes } from './agent-run.mjs';
+import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes, viewRows } from './agent-run.mjs';
 import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
@@ -437,7 +437,7 @@ function lastReply(last, ctx) {
 
 /** bot の返事を書いた先（実際に動いたエージェント・モデル）。その返答の記録 → 会話の行 → bot の定義 */
 function botPostRun(post, ctx) {
-  const row = post.turn?.sessionId ? ctx.host.state?.sessions?.find((s) => s.id === post.turn.sessionId) ?? null : null;
+  const row = post.turn?.sessionId ? viewRows(ctx.host).find((s) => s.id === post.turn.sessionId) ?? null : null;
   return postRun(post, { row, bot: ctx.bots.get(post.author?.botId) });
 }
 

@@ -628,9 +628,14 @@ scenario('a PC connection has its own ready, command, bulk and HTTP channel, sep
   await assert.rejects(peer.request('listSessions'), { commandRejected: true }, 'commands wait for the PC to be ready');
 
   const socket = await open(mounts[1]);
-  socket.frame(hostReady);
+  const pcReady = { ...hostReady, voice: 1 };
+  socket.frame(pcReady);
   await until(() => peer.connected);
-  assert.deepEqual(peer.ready, hostReady);
+  assert.deepEqual(peer.ready, pcReady);
+  const stream = mounts[1].stream();
+  const dictate = peer.openChatVoiceSocket('dictate');
+  assert.deepEqual((await stream).head, { path: '/voice-ws?mode=dictate' });
+  dictate.close();
   assert.equal(states.at(-1), 'ready');
   assert.equal(transport.connected, true, 'the base is untouched');
   assert.equal(transport.status.state, 'ready');

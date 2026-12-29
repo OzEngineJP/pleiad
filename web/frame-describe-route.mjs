@@ -24,7 +24,7 @@ export function createDescribeRoute({ app, t, settingsPages, screen }) {
     if (route.area === 'chats') {
       // 名前は脇の会話の一覧と同じ（題の無い会話・bot の会話の扱いも脇のもの）
       const id = route.path.at(-1);
-      const session = id ? app.state?.sessions?.find((row) => row.id === id) : null;
+      const session = id ? app.conversationRows?.find(id) : null;
       return { kind: 'chat', title: session ? app.side?.sessionName?.(session) : undefined };
     }
     if (route.area === 'channels') {

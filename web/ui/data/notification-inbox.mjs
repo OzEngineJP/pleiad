@@ -24,8 +24,12 @@ const item = z.object({
     backend: z.string(), account: z.optional(z.string()), name: z.optional(z.string()), stopped: z.optional(z.number()),
     switchedTo: z.optional(z.string()), reloggedIn: z.optional(z.boolean()), at: z.optional(z.number()),
   })),
+  wait: z.optional(z.object({ sharedId: z.optional(z.string()) })),
 });
-const counts = z.object({ unread: z.number(), waiting: z.number() });
+const counts = z.object({
+  unread: z.number(), waiting: z.number(),
+  shared: z.optional(z.array(z.object({ id: z.string(), sharedId: z.string(), unread: z.boolean() }))),
+});
 const page = z.extend(counts, { items: z.array(item), hasMore: z.boolean() });
 const filter = z.enum(['all', 'wait', 'mention', 'done']);
 /** @typedef {z.infer<typeof item>} InboxItem */
@@ -43,6 +47,26 @@ const SEARCH_DELAY_MS = 250;
 const RELOAD_DELAY_MS = 120;
 
 const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+
+/** 同じ待ちは先の行（手元を先に読む）にまとめる。題や会話番号の一致では判断しない。
+ * @template {{ unread?: boolean, wait?: { sharedId?: string } }} Row
+ * @param {Row[]} rows
+ */
+export function mergeTwins(rows) {
+  const seen = new Map();
+  const merged = [];
+  for (const row of rows) {
+    const key = row.wait?.sharedId;
+    const index = key && seen.get(key);
+    if (index === undefined || !key) {
+      if (key) seen.set(key, merged.length);
+      merged.push(row);
+    } else if (row.unread && !merged[index].unread) {
+      merged[index] = { ...merged[index], unread: true };
+    }
+  }
+  return merged;
+}
 
 /** 検索語を空白で分けた各語（全部を含む行だけ残す）。空白だけなら空 */
 export function searchTerms(query) {
@@ -63,8 +87,9 @@ export function railMark({ unread = 0, waiting = 0 } = {}) {
  *   openTarget: (target: any, notice?: InboxItem, options?: { keepDrawer?: boolean }) => unknown, narrow?: () => boolean,
  *   invokeOn?: (hostId: string, op: string, args: object) => Promise<unknown>, hosts?: () => string[]}} options
  *
- * hosts / invokeOn: 手元（invoke）のほかに、今つながっているクラウドのホスト（組織の共有ホストなど）の通知も読む。
- * 行には読んだホストの id（hostId。手元の行は付けない）を付け、既読・行き先はそのホストへ向ける。件数は全部のホストの合計
+ * hosts / invokeOn: 手元（invoke）のほかに、今つながっているホスト（ほかの PC・クラウド）の通知も読む。
+ * 行には読んだホストの id（hostId。手元の行は付けない）を付け、既読・行き先はそのホストへ向ける。件数は全部のホストの合計。
+ * 2 つのホストに載った同じ知らせは 1 行にする（mergeTwins）
  */
 export function createNotificationInbox({ store, invoke, openTarget, narrow = () => false, invokeOn = null, hosts = () => [] }) {
   const read = () => store.getState().notificationInbox;
@@ -78,6 +103,29 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
   const hostOf = row => row.hostId ?? null;
   // ホストごとの「まだ先がある」。手元だけのときは hasMore と同じ
   let moreBy = new Map();
+  // 同じ待ちを既読にするときは、各ホストにあるその行の番号で送る。
+  const copies = new Map();
+  function totals(results) {
+    copies.clear();
+    let unread = sum(results, 'unread'), waiting = sum(results, 'waiting');
+    for (const result of results) {
+      for (const row of result.shared ?? []) {
+        const group = copies.get(row.sharedId) ?? [];
+        if (group.length) {
+          waiting--;
+          if (row.unread && group.some(other => other.unread)) unread--;
+        }
+        group.push({ ...row, hostId: result.hostId });
+        copies.set(row.sharedId, group);
+      }
+    }
+    return { unread, waiting };
+  }
+  // ホストごとに読んだ一番古い seq。まとめて外した行（mergeTwins）があっても、続きの読み出しが同じ所で止まらないように覚える
+  let oldestBy = new Map();
+  const noteOldest = results => {
+    for (const r of results) for (const row of r.items) oldestBy.set(r.hostId, Math.min(oldestBy.get(r.hostId) ?? Infinity, row.seq));
+  };
   const byNewest = (a, b) => (b.at - a.at) || (b.seq - a.seq);
   const merge = rows => (sources().length > 1 ? [...rows].sort(byNewest) : rows);
   /** @param {Partial<InboxState>} patch */
@@ -104,7 +152,7 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
   function keepSticky(fresh) {
     if (!read().unreadOnly || !sticky.size) return fresh;
     const known = new Set(fresh.map(row => row.id));
-    const kept = read().items.filter(row => sticky.has(row.id) && !known.has(row.id)).map(row => ({ ...row, unread: false }));
+    const kept = read().items.filter(row => sources().includes(hostOf(row)) && sticky.has(row.id) && !known.has(row.id)).map(row => ({ ...row, unread: false }));
     return kept.length ? [...fresh, ...kept].sort(sources().length > 1 ? byNewest : (a, b) => b.seq - a.seq) : fresh;
   }
   /** 全部のホストの一覧の 1 ページ目を読む。読めたホストだけ使い、1 つも読めなければ投げる */
@@ -126,10 +174,12 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     try {
       const results = await readPages(() => ({}));
       if (generation !== request || !read().active) return;
-      const items = merge(results.flatMap(r => tagged(r.hostId, r.items)));
+      const items = merge(mergeTwins(results.flatMap(r => tagged(r.hostId, r.items))));
+      oldestBy = new Map();
+      noteOldest(results);
       moreBy = new Map(results.map(r => [r.hostId, r.hasMore]));
       const hasMore = results.some(r => r.hasMore);
-      const nextCounts = { unread: sum(results, 'unread'), waiting: sum(results, 'waiting') };
+      const nextCounts = totals(results);
       update({ items: keepSticky(items), hasMore, loaded: true, loading: false, failed: false, ...(revision === countRevision ? nextCounts : {}) });
     } catch {
       // 読めなかったときは、前の一覧を残す。まだ何も読めていなければ失敗を出す（つなぎ直しで読み直す）
@@ -139,7 +189,7 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
   async function loadMore() {
     const state = read();
     // ホストごとに、そのホストの行のうち一番古い seq の手前から読む（seq はホストごとの番号）
-    const cursor = hostId => state.items.filter(row => hostOf(row) === hostId).reduce((min, row) => Math.min(min, row.seq), Infinity);
+    const cursor = hostId => state.items.filter(row => hostOf(row) === hostId).reduce((min, row) => Math.min(min, row.seq), oldestBy.get(hostId) ?? Infinity);
     const wanted = sources().filter(hostId => (sources().length > 1 ? moreBy.get(hostId) : state.hasMore) && Number.isFinite(cursor(hostId)));
     if (!wanted.length || !state.active || !state.hasMore || pageRequest || listRequest) return;
     const generation = ++request;
@@ -152,10 +202,11 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
       if (pageRequest !== generation || !read().active) return;
       if (!results.length) return;
       for (const r of results) moreBy.set(r.hostId, r.hasMore);
+      noteOldest(results);
       const known = new Set(read().items.map(row => row.id));
       const added = results.flatMap(r => tagged(r.hostId, r.items)).filter(row => !known.has(row.id));
       const hasMore = [...moreBy.values()].some(Boolean) || results.length < wanted.length;
-      update({ items: merge([...read().items, ...added]), hasMore, loadingMore: false });
+      update({ items: merge(mergeTwins([...read().items, ...added])), hasMore, loadingMore: false });
     } catch { /* 今ある分を残し、末尾がまた見えたときにもう一度読む */ }
     finally { if (pageRequest === generation) { pageRequest = 0; update({ loadingMore: false }); } }
   }
@@ -170,10 +221,10 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     if (read().active) return load({ quiet: true });
     const revision = ++countRevision;
     try {
-      const settled = await Promise.allSettled(sources().map(hostId => Promise.resolve(call(hostId, 'notifications.count', {})).then(raw => counts.parse(raw))));
+      const settled = await Promise.allSettled(sources().map(hostId => Promise.resolve(call(hostId, 'notifications.count', {})).then(raw => ({ hostId, ...counts.parse(raw) }))));
       const ok = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
       if (!ok.length) throw settled[0].reason;
-      if (revision === countRevision) update({ unread: sum(ok, 'unread'), waiting: sum(ok, 'waiting') });
+      if (revision === countRevision) update(totals(ok));
     } catch { /* The next reconnect refreshes counts. */ }
   }
   /** @param {string} id */
@@ -185,7 +236,9 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
     countRevision++;
     if (unreadOnly) sticky.add(id);
     update({ unread: Math.max(0, unread - 1), items: items.map(candidate => candidate.id === id ? { ...candidate, unread: false } : candidate) });
-    void Promise.resolve(call(hostOf(row), 'notifications.markRead', { ids: [id] })).catch(reconnected).finally(() => marking.delete(id));
+    const targets = copies.get(row.wait?.sharedId) ?? [{ hostId: hostOf(row), id }];
+    void Promise.all(targets.filter(target => sources().includes(target.hostId)).map(target =>
+      call(target.hostId, 'notifications.markRead', { ids: [target.id] }))).catch(reconnected).finally(() => marking.delete(id));
   }
   return {
     /** 一覧の画面が出ている間だけ読む。出ていない間は件数（左の印）だけ追う */

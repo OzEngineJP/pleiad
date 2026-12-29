@@ -124,6 +124,18 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- チャンネルの操作（H1〜H19）: 見ている面のホストへ
   {
+    const rows = [{ id: SAME, cwd: '/project' }];
+    const actions = createChannelActions(async (command, args) => {
+      t.ok('「最近」は相手の一覧の先頭ページだけを頼む',
+        command === 'listSessions' && args.hostId === OTHER && args.delta && args.paged
+        && args.window === 16 && !('since' in args), JSON.stringify(args));
+      return { full: true, rows };
+    }, { pageSize: () => 16 }).forHost(OTHER);
+    t.ok('「最近」は一覧の返事から行を取り出す', await actions.listSessions() === rows);
+    const legacy = createChannelActions(async () => rows, { pageSize: () => 16 }).forHost(OTHER);
+    t.ok('範囲の引数を無視する古いホストの配列もそのまま読める', await legacy.listSessions() === rows);
+  }
+  {
     const { router, own, other } = twoHosts();
     router.setCurrent(OTHER, null);
     const onOther = createChannelActions(router.requestHost, { hostId: OTHER });

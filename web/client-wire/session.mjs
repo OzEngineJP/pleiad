@@ -1,3 +1,4 @@
+import { createHostAccounts } from '../host-accounts.mjs';
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { remoteBridge } from '../shell-bridge.mjs';
@@ -82,6 +83,8 @@ export function wireSession() {
 
   app.noAgent = null;
   app.agentAuthentication = createAgentAuthentication({
+    get conversationRows() { return app.conversationRows; },
+    requestHost: (command, args) => app.requestHost(command, args),
     currentActivity: id => app.currentActivity(id),
     openSettings: app.openSettings,
     get claudeAccounts() { return app.claudeAccounts; }, forgetVocab: app.forgetVocab,
@@ -108,6 +111,8 @@ export function wireSession() {
   // 人間が入力する箇所は同時に候補も出す。
 
   app.mainSessionSettings = mountMainSessionSettings({
+    get hostAccounts() { return app.hostAccounts; },
+    get conversationRows() { return app.conversationRows; },
     currentActivity: id => app.currentActivity(id),
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
@@ -154,6 +159,12 @@ export function wireSession() {
   // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
   // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
   app.usageSource = app.sessionStore.usage;
+  app.hostAccounts = createHostAccounts({
+    local: { ...app.connectionChoices, compatEndpoints: app.compatEndpoints, usageSource: app.usageSource, connections: app.sessionStore.connections },
+    hostConnections: app.hostConnections, agents: () => app.hostAgents,
+    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); },
+    repaint: () => { if (app.controls?.panels.model.open) app.controls.paint(); },
+  });
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
     openSettings: () => { void app.settingsConnection.openSettings('connections', ['usage']); },
@@ -197,6 +208,12 @@ export function wireSession() {
   };
 
   app.sessionSidebar = mountSessionSidebar({
+    $: app.$,
+    get hostAccounts() { return app.hostAccounts; },
+    mountHostSidebar: overrides => app.mountHostSidebar(overrides),
+    get hostAgents() { return app.hostAgents; }, get openRemote() { return app.openRemote; },
+    get loadVocab() { return app.loadVocab; }, get effortsLoader() { return app.effortsLoader; },
+    get labelOf() { return app.labelOf; }, get syncTopbar() { return app.syncTopbar; },
     requestHost: app.requestHost, uiStore: app.uiStore, state: app.state, sideNote: app.sideNote, frame: app.frame,
     readCompletions: app.readCompletions, backendLabels: app.backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
@@ -238,6 +255,8 @@ export function wireSession() {
   });
   app.listVisible = app.sessionSidebar.listVisible;
   app.otherRows = app.sessionSidebar.otherRows;
+  app.hostRows = app.otherRows.hostRows;
+  app.hostRows.subscribe(hostId => app.hostRowsChanged?.(hostId));
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 
@@ -262,6 +281,7 @@ export function wireSession() {
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
     get openRemote() { return app.openRemote; },
+    get conversationRows() { return app.conversationRows; }, get hostRows() { return app.hostRows; },
     hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),

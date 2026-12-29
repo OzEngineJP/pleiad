@@ -2787,8 +2787,9 @@ function remoteTaskEvent(row) {
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
     ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
-  // ページに分けて送る長い結果は、分ける前に伏せる（続きの位置も伏せた後の字数で数える。agent-tasks の view と同じ）
-  const result = String(row.result ?? ''), shown = result.length > RESULT_PAGE ? beforeCut(result) : result;
+  // view の先頭ページは伏せた全文の字数を持つ。完了通知の全文も同じ基準で数える。
+  const result = String(row.result ?? '');
+  const shown = beforeCut(result);
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
@@ -10789,11 +10790,11 @@ function notifyNewWaiting(id) {
  * silent: 再起動で作り直した中継など、既に通知済みの承認は通知・受信箱の追加を重ねない。
  * deferNotice: 会話の題を非同期で読んでから PC 通知を送る（同期の open のため）
  */
-function announcePermissionOpened({ id, payload, askedAt, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
+function announcePermissionOpened({ id, payload, askedAt, relayId = payload.remote?.relayId, detached = false, via = null, recipientUid = null, silent = false, deferNotice = false }) {
   botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId, askedAt, detached: Boolean(detached) }, 'open', { silent });
   if (silent) return;
   // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
-  if (payload.sessionId) void inboxSources.permissionOpened({ id, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
+  if (payload.sessionId) void inboxSources.permissionOpened({ id, relayId, sessionId: payload.sessionId, kind: payload.kind, via, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid });
   // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
   // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
   if (payload.sessionId) {
@@ -11422,7 +11423,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
         },
       });
     }
-    announcePermissionOpened({ id: cards[0].id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
+    announcePermissionOpened({ id: cards[0].id, relayId: remoteRelay?.id, payload, askedAt: restoredCards.get(cards[0].id)?.askedAt, detached, via: ancestors[0] ?? null, recipientUid: requesterUid });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     if (!runtime.sockets.size && graceExpired()) return giveUp();
     permissionsChanged();
@@ -16292,7 +16293,7 @@ wss.on("connection", (ws, req) => {
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
-                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true });
+                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true, listed: listed === true });
                 const shownRows = page.rows.map(sessionListPresentation);
                 const data = listDeltas.reply(ws, shownRows, { since });
                 return { ...data, next: page.next, loaded: page.loaded, unread: page.unread };

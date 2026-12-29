@@ -21,7 +21,7 @@ import { panel, renderMode, isDanger } from '../composer-controls.mjs';
 import { onlyMode } from './bot-model.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { sideChannels } from './side-model.mjs';
-import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
+import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHookUrl, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
 import { isOwnHost } from '../host-ref.mjs';
@@ -402,7 +402,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
       trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
       t, update: updateTrigger, choose: chooseTrigger,
       webhook: savedHook ? {
-        url: remoteInfo(remoteBridge(window)) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
+        url: routineHookUrl(current.hostId || hostId, savedHook, host.plusBrowser?.() || remoteInfo(remoteBridge(window)) ? null : location.origin),
         rotate: rotateWebhookSecret, reportError: error => showFail(message(error)),
       } : null,
     });

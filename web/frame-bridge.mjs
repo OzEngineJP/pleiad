@@ -337,8 +337,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function noteNative(address) {
-    // ほかのホストの画面は URL・履歴に載せない（U-4-3 修正 3）
-    if (isOtherHost(address?.hostId)) return;
+    // bot・ルーティンの経路にはホストの欄がないため、手元の同じ番号を履歴に残さない。
+    if (isOtherHost(address?.hostId) && (address.botId || address.routineId)) {
+      if (frame().route.area === 'chats') noteNative(null);
+      return;
+    }
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     const host = frame().route.area;
@@ -353,9 +356,6 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       commit(selectedNative, { replace: !nativeReady });
     }
   }
-
-  /** ほかのホストのスレッドやチャンネルを開いた。チャットの面からなら、面が替わった事だけを載せる（載せないと、チャットへ戻るボタンが効かない） */
-  function noteHostChannel() { if (frame().route.area === 'chats') noteNative(null); }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
   // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）

@@ -87,11 +87,9 @@ export default async function (t) {
     const frameNoted = [];
     const frameNavigated = [];
     const shownChannels = [];
-    let hostChannels = 0;
     const ports = {
       frame: {
         noteNative: (a) => frameNoted.push(a),
-        noteHostChannel: () => { hostChannels++; },
         navigate: (r, d) => frameNavigated.push({ r, d }),
       },
       state: { current: null },
@@ -113,13 +111,14 @@ export default async function (t) {
     t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
       ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
     routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: STUDIO });
-    t.ok('ほかのホストのチャンネルを開くと、面が替わった事だけを枠に伝える', hostChannels === 1);
-    t.ok('ほかのホストを開いても frame.navigate・frame.noteNative を呼ばず、lastChannelAddress も変えない',
-      shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === STUDIO
-      && frameNavigated.length === 0 && frameNoted.length === 1
-      && ports.lastChannelAddress?.id === 'c_local',
-      j({ shownChannels, frameNavigated, frameNoted, lastChannelAddress: ports.lastChannelAddress }));
-    // ほかのホストの会話（bot のページの記憶・通知の発言）。URL の経路はホストを持たないので、脇の一覧のほかのホストの行と同じ口（openFromSearch）へホストを添えて開く
+    t.ok('別ホストも枠と最後のチャンネルにホストを残す',
+      frameNoted.at(-1).hostId === STUDIO && ports.lastChannelAddress.hostId === STUDIO);
+    await routes.nativeNavigation.applyRoute({ area: 'channels', path: ['host', STUDIO, 'channel', 'c_remote', 'thread'] });
+    t.ok('履歴からもそのホストのスレッドを開く', shownChannels.at(-1).hostId === STUDIO && shownChannels.at(-1).threadId === 'thread');
+    const rejected = await routes.nativeNavigation.applyRoute({ area: 'channels', path: ['host', 'bad', 'channel', 'c_wrong'] });
+    t.ok('履歴のホストが壊れていても手元で開かない', rejected === false && shownChannels.at(-1).hostId === STUDIO);
+    routes.noteNativeAddress({ sessionId: 's_remote', hostId: STUDIO });
+    t.ok('会話の履歴にもホストを残す', frameNoted.at(-1).sessionId === 's_remote' && frameNoted.at(-1).hostId === STUDIO);
     const searched = [];
     const tabs = [];
     ports.openFromSearch = (id, jump, hostId) => { searched.push({ id, jump, hostId }); };

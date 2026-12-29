@@ -24,7 +24,7 @@ export function createMessageEditing(ports) {
       // 印（[添付] / [Attachment]）は本文の位置のまま入力欄へ戻す。文中の位置を保つ（編集で印を消した添付は送らない。resendPayload）
       const content = { text: data.messages[index].text ?? '', attached };
       // 委譲された作業の会話は同じ会話では送り直せない（サーバーも断る）。分岐して送るだけにする
-      const forkOnly = Boolean(ports.sessions.find(x => x.id === source)?.delegation);
+      const forkOnly = Boolean(ports.conversationRows.find(source)?.delegation);
       const tail = tailInfo(data.messages, index, { running: ports.isRunningHere(), forkOnly });
       // 何も消えない再送信は、確かめずにすぐ送り直す
       if (!edit && !tail.any && !forkOnly) { void rewindSend({ m, source, tail, text: content.text, attached }); return; }
@@ -112,7 +112,7 @@ export function createMessageEditing(ports) {
 
   /** 送り直す本文と添付（入力欄の送信と同じ決め方: 文中に印の無い添付だけ末尾に印を足す） */
   function resendPayload(text, attached, sessionId) {
-    const agentLang = ports.sessions.find(s => s.id === sessionId)?.agentLocale ?? uiLang;
+    const agentLang = ports.conversationRows.find(sessionId)?.agentLocale ?? uiLang;
     const marked = new Set(String(text).split(/\r?\n/).map(line => ATTACHMENT_LINE.exec(line.trim())?.[1]).filter(Boolean).map(normalizeAttachmentPath));
     const unmarked = attached.filter(a => !marked.has(normalizeAttachmentPath(a.path)));
     return {
@@ -198,7 +198,7 @@ export function createMessageEditing(ports) {
     if (!ports.current) return null;
     const local = ports.messages.findIndex(x => x.uuid === id);
     if (local < 0) return null;
-    const forkOnly = Boolean(ports.sessions.find(x => x.id === ports.current)?.delegation);
+    const forkOnly = Boolean(ports.conversationRows.current()?.delegation);
     return { index: ports.base + local, tail: tailInfo(ports.messages, local, { running: ports.isRunningHere(), forkOnly }) };
   }
 

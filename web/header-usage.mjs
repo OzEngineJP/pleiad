@@ -239,8 +239,10 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   const mediaChanged = () => { close(); onVisibility(); };
   mobile.addEventListener('change', mediaChanged);
   // エージェントごとの最後の値。{ label, quota, failed }。failed は直前の取得に失敗した（quota はその前の値）
-  const data = new Map();
-  const refreshedAt = new Map();
+  const local = { usageSource: source, getBackends, accountName };
+  const localData = new Map(), localRefresh = new Map();
+  let data = localData, refreshedAt = localRefresh, scope = local;
+  let detach = () => {};
   let credit = {}, creditRequest = null;
   let disposed = false;
   let shown = { backend: null, account: '', endpoint: '', model: '' };
@@ -248,16 +250,44 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
 
   // 枠・認可のどちらかを持つ結果だけを値として覚える。持たない（取得の失敗・未対応）ときは前の値を残す
   const usable = quota => Boolean(quota?.windows?.length || quota?.accounts?.length || Array.isArray(quota?.connections) || needsAuth(quota));
-  function take(backend, result) {
-    const prev = data.get(backend);
+  function take(backend, result, target = data) {
+    const prev = target.get(backend);
     // 止まっている枠（held）は使用率の取得とは別にサーバーが持つので、届いた値をそのまま使う
     const held = Array.isArray(result?.held) ? result.held : prev?.held ?? [];
     const newGeneration = result?.quota?.generation != null && prev?.quota?.generation != null && result.quota.generation !== prev.quota.generation;
-    if (newGeneration || usable(result?.quota) || !prev || !usable(prev.quota)) data.set(backend, { label: result?.label, quota: result?.quota ?? null, failed: false, held });
-    else data.set(backend, { ...prev, failed: true, held });
+    if (newGeneration || usable(result?.quota) || !prev || !usable(prev.quota)) target.set(backend, { label: result?.label, quota: result?.quota ?? null, failed: false, held });
+    else target.set(backend, { ...prev, failed: true, held });
   }
-  const unsubscribeResult = source.onResult((backend, result) => { take(backend, result); paint(); });
-  const unsubscribeState = source.onState?.(() => paint());
+  const unsubscribeResult = source.onResult((backend, result) => {
+    take(backend, result, localData);
+    if (scope === local) paint();
+  });
+  const unsubscribeState = source.onState?.(() => { if (scope === local) paint(); });
+
+  function selectScope(next = local) {
+    if (scope === next) return;
+    close();
+    detach();
+    shown = { hidden: true };
+    scope = next;
+    ({ usageSource: source, getBackends, accountName } = scope);
+    data = localData;
+    refreshedAt = localRefresh;
+    detach = () => {};
+    if (scope === local) return;
+    data = new Map();
+    refreshedAt = new Map();
+    for (const id of ids()) {
+      const saved = source.get(id);
+      if (saved) take(id, saved);
+    }
+    const result = source.onResult((id, value) => { take(id, value); paint(); });
+    const state = source.onState(() => paint());
+    next.activate(true);
+    detach = () => { result(); state(); next.activate(false); };
+  }
+
+  const unavailable = () => Boolean(shown.hidden || (scope !== local && !data.get(shown.backend)?.label && !data.get(shown.backend)?.quota));
 
   const labelOf = id => data.get(id)?.label ?? getBackends().find(b => b.id === id)?.label ?? id;
   const ids = () => getBackends().map(b => b.id);
@@ -279,9 +309,10 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     paint();
     const at = Date.now();
     for (const id of list) refreshedAt.set(id, at);
+    const target = data;
     await Promise.all(list.map(id => (reuse ? source.ensure(id) : source.load(id, { force })).catch(() => {
-      const prev = data.get(id);
-      data.set(id, { ...prev, failed: true });
+      const prev = target.get(id);
+      target.set(id, { ...prev, failed: true });
       paint();
     })));
     paint();
@@ -411,7 +442,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     if (needsAuth(row)) {
       section.message = row.message || t('usage.header.unauthorized');
       // 登録したアカウントの使用量は、アカウントごとに「使用量の表示を認可」が済んでから読める（web/usage.mjs と同じ口）
-      if (row.accountId && onUsageLogin && (row.needsUsageLogin || row.reauth)) {
+      if (scope === local && row.accountId && onUsageLogin && (row.needsUsageLogin || row.reauth)) {
         section.loginLabel = row.needsUsageLogin ? t('accounts.authorizeUsage') : t('accounts.redoUsage');
         section.login = () => { close(); onUsageLogin(row.accountId); };
       }
@@ -462,7 +493,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         meters: rows(summaryWindows, row, source.state?.(shown.backend)),
         message: summaryWindows.length ? '' : row.message || t('usage.header.unavailable') });
     }
-    view.body({ current, accounts, agents, openSettings: () => { close(); openSettings(); } });
+    view.body({ current, accounts, agents, openSettings: scope !== local ? undefined : () => { close(); openSettings(); } });
     for (const section of body.querySelectorAll('[data-usage-agent]')) {
       const id = section.dataset.usageAgent;
       for (const node of section.querySelectorAll(focusable)) {
@@ -477,8 +508,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   }
   function paint() {
     if (disposed) return;
-    // hidden: 手元の使用量では答えられない会話（ほかのホスト）。札も明細も出さない
-    if (!shown.backend && (hideWithoutBackend || shown.hidden)) {
+    if ((!shown.backend && hideWithoutBackend) || unavailable()) {
       close();
       // 外の面（文脈の帯）が chip.hidden を読むので、隠し終わってからも知らせる
       if (!chipHideAsked && !chip.hidden) {
@@ -555,7 +585,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     if (popOpen && !sheet) followFrame = window.requestAnimationFrame?.(follow) ?? 0;
   }
   function open(opener = chip) {
-    if (popOpen || shown.hidden) return;
+    if (popOpen || unavailable()) return;
     anchor = opener;
     popOpen = true;
     show(pop, { kind: 'fast' });
@@ -595,6 +625,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   function dispose() {
     if (disposed) return;
     disposed = true;
+    detach();
     close();
     stopFollowing();
     clearInterval(timer);
@@ -618,14 +649,15 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
 
   return {
     open, foreground, dispose,
-    currentPercent: () => shown.credits ? credit.percent ?? null : (shown.hidden ? null : usedOf(topWindow(currentRow()?.windows))),
+    currentPercent: () => shown.credits ? credit.percent ?? null : (unavailable() ? null : usedOf(topWindow(currentRow()?.windows))),
     /** 札を隠しているか（ほかのホストの会話）。会話のメニューの「使用量」も出さない */
-    hidden: () => Boolean(shown.hidden),
+    hidden: unavailable,
     /**
      * 今の会話のエージェント・アカウント・互換の接続先・モデル。client.mjs の syncTopbar が呼ぶ。
-     * { hidden: true } は札を隠す（使用量は手元の PC のものだけを読むので、ほかのホストの会話には出さない）
+     * { hidden: true } は札を隠す。scope はほかのホストの登録と使用量。
      */
     show(next) {
+      selectScope(next.scope);
       const changed = shown.credits?.key !== next.credits?.key;
       if (changed) {
         credit = {};
@@ -640,13 +672,14 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
       }
       if (next.hidden) { shown = { backend: null, account: '', endpoint: '', model: '', hidden: true }; paint(); return; }
       shown = { backend: next.backend ?? null, account: next.account ?? '', endpoint: next.endpoint ?? '', model: next.model || next.models?.['']?.resolvesTo || '' };
-      if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: true });
+      if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: scope === local });
       else paint();
     },
     turnEnded(backend) {
       if (shown.credits && shown.backend === backend) return refresh();
+      const target = data;
       source.refreshKnown(backend).catch(() => {
-        data.set(backend, { ...data.get(backend), failed: true });
+        target.set(backend, { ...target.get(backend), failed: true });
         paint();
       });
     },

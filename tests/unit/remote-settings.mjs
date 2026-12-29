@@ -455,15 +455,21 @@ export default async function (t) {
   const pcClient = await open({ port: pcServer.port, token: pcServer.token });
   try {
     await pcClient.cmd('plusLogin');
-    for (let i = 0; i < 40; i++) {
-      const url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
-      if (url) { await fetch(url).catch(() => {}); break; }
+    // 試験用のログインが終わってから要求を数える。未ログインでは設定画面が取得を省く。
+    const deadline = Date.now() + 20_000;
+    let url, status;
+    while (!url && Date.now() < deadline) {
+      url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
+      if (!url) await sleep(50);
+    }
+    if (!url) throw new Error('Plus のログイン用 URL が届かなかった');
+    await fetch(url);
+    while (Date.now() < deadline) {
+      status = await pcClient.cmd('plusStatus');
+      if (status.signedIn && (status.uid || status.account?.email)) break;
       await sleep(50);
     }
-    for (let i = 0; i < 40; i++) {
-      if ((await pcClient.cmd('plusStatus')).signedIn) break;
-      await sleep(50);
-    }
+    if (!status?.signedIn || !(status.uid || status.account?.email)) throw new Error('Plus のログインが完了しなかった');
     const router = createHostRouter({
       localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       localRequestHost: (command, args) => pcClient.cmd(command, args),
@@ -475,7 +481,7 @@ export default async function (t) {
       },
     });
     const settings = createRemoteSettings({ request: router.requestHost });
-    settings.event({ type: 'plusStatus', status: await pcClient.cmd('plusStatus') });
+    settings.event({ type: 'plusStatus', status });
     await settings.loadPcWorkspaces(pcHostId);
     await settings.setPcWorkspace(pcHostId, teamId, true);
     const snap = settings.getSnapshot().pcWorkspaces[pcHostId];

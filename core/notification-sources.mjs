@@ -9,7 +9,7 @@
 //     channels・bots: それぞれを返す関数（() => { get({ channelId }), getPost({ channelId, postId }) } | null・() => { get({ botId }) } | null。作る前に出来ていない物を、使うときに引く）
 //   Sources:
 //     completion({ sessionId, outcome, completedAt, uuid? })   … ターンの完了・失敗（completionKind の規則で、載せないものは載せない）
-//     permissionOpened({ id, sessionId, kind, via?, chrome?, recipientUid? }) … あなた待ちの成立。via は承認のカードが出ている会話（委譲の子の承認は依頼元）。chrome は Chrome の操作待ち。
+//     permissionOpened({ id, relayId?, sessionId, kind, via?, chrome?, recipientUid? }) … あなた待ちの成立。via は承認のカードが出ている会話（委譲の子の承認は依頼元）。chrome は Chrome の操作待ち。
 //                                                                recipientUid は承認を呼んだ人（メンバー。無ければオーナー）
 //     permissionSettled({ id, answer, kind, answeredBy? })     … 決着。answeredBy は答えた人の uid
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
@@ -326,7 +326,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     }),
 
     // recipientUid: 承認を呼んだ人（メンバーが始めたターン）。無ければホストのオーナー宛て。answeredBy: 答えた人の uid（第 2 段 A3）
-    permissionOpened: guard('permission opened', async ({ id, sessionId, kind = 'tool', via = null, chrome = false, recipientUid = null }) => {
+    permissionOpened: guard('permission opened', async ({ id, relayId, sessionId, kind = 'tool', via = null, chrome = false, recipientUid = null }) => {
       const target = via || sessionId;
       if (!target || !id) return null;
       const pending = { settled: null };
@@ -336,7 +336,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
         const row = inbox.add({
           kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
-          data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
+          data: { relayId, ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
             ...(recipientUid ? { recipientUid } : {}) },
         });
         if (pending.settled) {

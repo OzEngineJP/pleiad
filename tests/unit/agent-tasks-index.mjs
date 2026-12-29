@@ -28,7 +28,7 @@ async function fixture({ done = 0, hot = [], auditEvery, resumeQueued = false } 
     ...(auditEvery ? { indexAuditEvery: auditEvery } : {}),
     canStart: () => { f.starts++; return true; },   // kick が入口の判定（閉じている・保存の最中）を通ったときだけ呼ばれる
     waiting: sessionId => { f.visited.add(sessionId); return false; },
-    prepare: async (_owner, _args, taskId) => ({ sessionId: `child-${taskId}`, backend: 'fake', cwd: 'D:/work' }),
+    prepare: async (_owner, _args, taskId) => ({ sessionId: `child-${taskId}`, backend: 'fake', mode: 'yolo', cwd: 'D:/work' }),
     execute: async (task, _prepared, signal) => new Promise(resolve => {
       f.executed.push(task.taskId); f.finishers.set(task.taskId, resolve);
       signal.addEventListener('abort', () => resolve({ outcome: 'aborted' }), { once: true });
@@ -132,6 +132,7 @@ export default async function(t) {
     // 新しい委譲: 数千件の記録の末尾に入っても走り、終われば通知されて落ち着く
     const created = await big.manager.call('parent-3', 'pleiad_delegate', { backend: 'fake', task: 'work', title: 'New' });
     await big.pump(() => big.executed.includes(created.taskId), '新しい委譲が走らない');
+    t.ok('実行中の配信に子の承認モードが載る', big.manager.running().find(r => r.taskId === created.taskId)?.mode === 'yolo');
     t.ok('新しい委譲は running() に載り、親の会話で引ける', big.manager.running().some(r => r.taskId === created.taskId)
       && big.manager.list('parent-3').at(-1).taskId === created.taskId);
     big.finishers.get(created.taskId)({ outcome: 'ok', text: 'new' });

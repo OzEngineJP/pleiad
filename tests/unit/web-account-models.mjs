@@ -236,6 +236,7 @@ export default async function (t) {
         plain: { models: { sonnet: { label: 'Sonnet 5.5' } } },
       };
       const deps = {
+        bg: { scope: null },
         state: { current: 'target', stopping: new Set() }, thread: document.querySelector('main'), log: document.body,
         $: () => document.body, sessionStore: {}, historyBodies: historyBodies(), mountHistoryView,
         systemHistoryNode: () => undefined, subagentToolsOf: () => new Set(), activeBackendId: () => 'claude',

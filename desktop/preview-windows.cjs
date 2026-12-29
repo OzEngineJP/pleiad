@@ -26,6 +26,7 @@ function createPreviewWindows(deps) {
   const { BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session, getMain, origin, external, icon,
     platform = process.platform, log = () => {}, remoteOrigin = () => null, partitionFor = () => null,
     remoteIsolatedPort = () => null, remoteWindow = () => null,
+    hostPages = { prepare: async () => null, context: () => null, release: () => {} },
     setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout,
     setInterval: every = setInterval, clearInterval: stopEvery = clearInterval, now = Date.now } = deps;
   const entries = new Map();   // id -> entry
@@ -78,8 +79,24 @@ function createPreviewWindows(deps) {
     const o = hostId ? originOf(remoteOrigin(hostId) ?? '') : null;
     return o ? { hostId, origin: o, isolatedPort: remoteIsolatedPort(hostId), partition: partitionFor(hostId) } : null;
   }
-  /** 持ち主の画面から来たタブを検査して整える。主の画面は今までの決まり、つなぎ先は remoteTab（持ち主の印を main が付ける） */
-  function tabFrom(raw, key) {
+  /** 主の画面が開く、別ホストのページのタブか（画面が付けるホストの印。AI のブラウザーのタブは映像なので含めない） */
+  const isHostPage = raw => Boolean(raw && typeof raw === 'object' && raw.hostId != null && raw.kind !== 'view' && raw.kind !== 'chrome');
+  /** 主の画面が開くタブのホストの行き先を用意する（hostId -> 行き先。つながっていないホストは入らない） */
+  async function hostContexts(tabs) {
+    const contexts = new Map();
+    for (const raw of (Array.isArray(tabs) ? tabs : []).slice(0, MAX_TABS)) {
+      if (!isHostPage(raw) || typeof raw.hostId !== 'string' || contexts.has(raw.hostId)) continue;
+      const ctx = await hostPages.prepare(raw.hostId).catch(error => { log('preview host: ' + (error?.code ?? error?.name)); return null; });
+      if (ctx) contexts.set(raw.hostId, ctx);
+    }
+    return contexts;
+  }
+  /**
+   * 持ち主の画面から来たタブを検査して整える。主の画面は今までの決まり、つなぎ先は remoteTab（持ち主の印を main が付ける）。
+   * 主の画面が開く別ホストのページは、main が用意した行き先（contexts）に合うものだけ
+   */
+  function tabFrom(raw, key, contexts = null) {
+    if (key === MAIN && isHostPage(raw)) return L.hostTab(raw, contexts?.get(raw.hostId));
     if (key === MAIN) return L.sanitizeTab(raw, { origin: originOf(origin()), ports: framePorts });
     const ctx = remoteContext(key);
     const tab = ctx && L.remoteTab(raw, ctx);
@@ -291,10 +308,10 @@ function createPreviewWindows(deps) {
 
   // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像はタブを開いた画面が中継する（右パネルとの行き来は移動。同じ画面の同じ会話の映像は 1 か所だけ） ----
   // 会話の印は画面ごとのもの（つなぎ先のホストの会話と手元の会話は別）なので、いつも持ち主と組で探す
-  const isChromeOf = (t, owner, sessionId) => t.kind === 'chrome' && ownerOfTab(t) === owner && t.sessionId === sessionId;
-  function chromeTabOf(owner, sessionId) {
+  const isChromeOf = (t, owner, { sessionId, hostId }) => t.kind === 'chrome' && (t.hostId ?? null) === (hostId ?? null) && ownerOfTab(t) === owner && t.sessionId === sessionId;
+  function chromeTabOf(owner, ref) {
     for (const entry of entries.values()) {
-      const tab = alive(entry) ? entry.tabs.find(t => isChromeOf(t, owner, sessionId)) : null;
+      const tab = alive(entry) ? entry.tabs.find(t => isChromeOf(t, owner, ref)) : null;
       if (tab) return { entry, tab };
     }
     return null;
@@ -303,11 +320,11 @@ function createPreviewWindows(deps) {
   function returnChrome(tab) {
     sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', chromeReceive(tab));
   }
-  const chromeReceive = tab => ({ url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome' });
+  const chromeReceive = tab => ({ url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome', ...(tab.hostId ? { hostId: tab.hostId } : {}) });
   /** 同じ画面の同じ会話の AI のブラウザーのタブが別の窓にもうあれば、それを前に出す（2 つ目は作らない）。出したら true */
   function showExistingChrome(tab) {
     if (tab.kind !== 'chrome') return false;
-    const found = chromeTabOf(ownerOfTab(tab), tab.sessionId);
+    const found = chromeTabOf(ownerOfTab(tab), tab);
     if (!found) return false;
     found.entry.active = found.tab.id;
     send(found.entry, 'pleiad:preview-activate', found.tab.id);
@@ -360,13 +377,31 @@ function createPreviewWindows(deps) {
   const sessionsSent = new Map();   // 持ち主 -> 最後に知らせた一覧の JSON
   let sessionsQueued = false;
   function tabSessions(owner = MAIN) {
-    const ids = new Set();
+    const ids = new Set(), hostRows = new Map();
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;
-      for (const tab of entry.tabs) if (ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
+      for (const tab of entry.tabs) {
+        if (ownerOfTab(tab) !== owner || typeof tab.sessionId !== 'string' || !tab.sessionId) continue;
+        // 主の画面が開いた別ホストのページ: 会話の印だけでは手元の会話と見分けられないので、ホストを付けて知らせる
+        if (tab.hostPage || (tab.kind === 'chrome' && tab.hostId)) hostRows.set(tab.hostId + ' ' + tab.sessionId, { hostId: tab.hostId, sessionId: tab.sessionId });
+        else ids.add(tab.sessionId);
+      }
     }
-    return [...ids].sort();
+    return [...[...ids].sort(), ...[...hostRows.keys()].sort().map(key => hostRows.get(key))];
   }
+  /** 主の画面から開いた、別ホストのページのタブ */
+  const isHostTab = (tab, hostId) => tab.hostPage === true && tab.hostId === hostId;
+  const showsHost = hostId => [...entries.values()].some(entry => alive(entry) && entry.tabs.some(tab => isHostTab(tab, hostId)));
+  /** そのホストの行き先が使えなくなった（登録解除・取り消しなど）。主の画面から開いたタブを閉じる */
+  function dropHost(hostId) {
+    for (const entry of [...entries.values()]) {
+      if (!alive(entry)) continue;
+      const gone = entry.tabs.filter(tab => isHostTab(tab, hostId));
+      for (const tab of gone) removeTab(entry, tab.id);
+      if (gone.length && !entry.tabs.length && !entry.spare) entry.win.close();
+    }
+  }
+  const hostsShown = new Set();   // 主の画面から開いたタブが出ているホスト
   /** タブの出し入れ・窓を閉じた後に、一覧が変わっていれば持ち主の画面へ知らせる。窓から窓へ移す途中の出し入れは 1 回にまとめる */
   function sessionsChanged() {
     if (sessionsQueued) return;
@@ -385,6 +420,8 @@ function createPreviewWindows(deps) {
         sessionsSent.set(owner, key);
         sendOwner(owner, 'pleiad:preview-sessions', list);
       }
+      for (const entry of entries.values()) if (alive(entry)) for (const tab of entry.tabs) if (tab.hostPage) hostsShown.add(tab.hostId);
+      for (const hostId of [...hostsShown]) if (!showsHost(hostId)) { hostsShown.delete(hostId); hostPages.release(hostId); }
     });
   }
   /** 画面（iframe）から、読み直しても戻したい状態を取る。応えなければ空 */
@@ -420,13 +457,14 @@ function createPreviewWindows(deps) {
    */
   function receiveOf(entry, tab) {
     if (tab.kind === 'chrome') return chromeReceive(tab);
-    if (ownerOfTab(tab) === MAIN) return { url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null, kind: tab.kind };
+    if (ownerOfTab(tab) === MAIN && !tab.hostPage) return { url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null, kind: tab.kind };
     let url = tab.url;
     try {
       const now = entry.views.get(tab.id)?.webContents.getURL?.();
       if (typeof now === 'string' && now && originOf(now) === originOf(tab.url)) url = now;
     } catch { /* 閉じた view */ }
-    return { url, title: tab.title, sessionId: L.pageSessionOf(url) ?? tab.panelSession ?? null, kind: null };
+    return { url, title: tab.title, sessionId: L.pageSessionOf(url) ?? tab.panelSession ?? null, kind: null,
+      ...(tab.hostPage ? { hostId: tab.hostId } : {}) };
   }
   /** 窓の ⋮「右パネルに入れる」: タブを開いた画面（主の画面か、つなぎ先の画面）の右パネルへ戻し、その窓を前に出す */
   async function toPanel(src, id) {
@@ -501,7 +539,7 @@ function createPreviewWindows(deps) {
       const owner = d.owner ?? MAIN;
       if (hit?.kind === 'panel') { if (hit.owner !== owner) notice(owner, 'foreign'); return { accepted: false }; }
       const tab = tabFrom(d.tab, owner);
-      if (!tab) return { accepted: false };
+      if (!tab || !viewOk(tab, owner)) return { accepted: false };
       if (showExistingChrome(tab)) return { accepted: true };
       if (hit?.kind === 'window') { addTab(hit.entry, tab, { index: hit.index }); reveal(hit.entry); return { accepted: true }; }
       const area = screen.getDisplayNearestPoint(point).workArea;
@@ -569,14 +607,22 @@ function createPreviewWindows(deps) {
    * 主の画面・つなぎ先の画面（owner）から。ピン無しは 1 枚だけ（時系列のサムネイルから開く窓）。窓で開く・タブを落として作る窓はピン付き。
    * つなぎ先の画面のタブは 1 つでも通らなければ全部断る（remoteTab）
    */
-  function open({ tabs, pinned = false, bounds = null }, owner = MAIN) {
+  /**
+   * 主の画面が組んだリモートの画面（view）は、その接続の窓が開いていて、行き先がそのリレーの origin のときだけ（権限の断りはその窓の接続が入れてある。
+   * remote-windows.cjs）。主の画面が開く別ホストのページ（L.hostTab）は、行き先を main が決めたのでここでは見ない
+   */
+  function viewOk(t, owner) {
+    if (owner !== MAIN || t.kind !== 'view' || t.hostPage) return true;
+    return Boolean(t.hostId) && t.partition === partitionFor(t.hostId) && Boolean(remoteOrigin(t.hostId)) && originOf(t.url) === remoteOrigin(t.hostId);
+  }
+  function open({ tabs, pinned = false, bounds = null }, owner = MAIN, contexts = null) {
     const raw = (Array.isArray(tabs) ? tabs : []).slice(0, MAX_TABS);
     let all;
     if (owner === MAIN) {
-      all = raw.map(t => tabFrom(t, MAIN)).filter(Boolean);
-      // リモートの画面（view）は、その接続の窓が開いていて、行き先がそのリレーの origin のときだけ。権限の断りはその窓の接続が入れてある（remote-windows.cjs）
-      const viewOk = t => Boolean(t.hostId) && t.partition === partitionFor(t.hostId) && Boolean(remoteOrigin(t.hostId)) && originOf(t.url) === remoteOrigin(t.hostId);
-      if (all.some(t => t.kind === 'view' && !viewOk(t))) return null;
+      all = raw.map(t => tabFrom(t, MAIN, contexts));
+      if (raw.some((t, i) => isHostPage(t) && !all[i])) return null;
+      all = all.filter(Boolean);
+      if (all.some(t => !viewOk(t, MAIN))) return null;
     } else {
       all = raw.map(t => tabFrom(t, owner));
       if (all.some(t => !t)) return null;
@@ -585,7 +631,7 @@ function createPreviewWindows(deps) {
     // 別の窓にもうある AI のブラウザーのタブ（同じ画面の同じ会話）は、そちらを前に出す（同じ会話の映像は 1 か所だけ）
     const list = [];
     for (const tab of all) if (!showExistingChrome(tab)) list.push(tab);
-    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => all.some(a => a.kind === 'chrome' && isChromeOf(t, ownerOfTab(a), a.sessionId))))?.id ?? null;
+    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => all.some(a => a.kind === 'chrome' && isChromeOf(t, ownerOfTab(a), a))))?.id ?? null;
     let entry = !pinned ? [...entries.values()].find(e => !e.pinned && e.shown && alive(e)) : null;
     if (!entry) entry = claim({ bounds, pinned, owner });
     for (const tab of list) {
@@ -606,7 +652,9 @@ function createPreviewWindows(deps) {
       const owner = ownerOf(event);
       if (!owner) throw new Error('Invalid sender');
       if (owner === MAIN) notePorts(request?.ports);
-      return open({ tabs: request?.tabs, pinned: request?.pinned === true }, owner);
+      const input = { tabs: request?.tabs, pinned: request?.pinned === true };
+      if (owner !== MAIN || !Array.isArray(input.tabs) || !input.tabs.some(isHostPage)) return open(input, owner);
+      return hostContexts(input.tabs).then(contexts => (closing ? null : open(input, MAIN, contexts)));
     });
     ipcMain.on('pleiad:preview-panel-strip', (event, rect) => {
       const owner = ownerOf(event);
@@ -734,7 +782,7 @@ function createPreviewWindows(deps) {
       send(entry, 'pleiad:preview-page-reply', { ...message, menuId });
     });
     // 窓の view（つなぎ先のファイルのページ）の頼み。送り元はその窓の view の本体フレームで、今のページがそのホストのプロキシの origin のときだけ。
-    // そのタブを開いたつなぎ先の画面へ渡す（手元の主の画面へは渡さない）。会話はページの URL から main が取る
+    // そのタブを開いた画面へ渡す（ほかの画面へは渡さない）。会話はページの URL から main が取る
     const viewCounts = new WeakMap();
     const viewOf = contents => {
       for (const entry of entries.values()) {
@@ -751,14 +799,44 @@ function createPreviewWindows(deps) {
     ipcMain.on('pleiad:preview-view-page', (event, raw) => {
       const found = event?.sender ? viewOf(event.sender) : null;
       const tab = found?.tab, owner = ownerOfTab(tab);
-      if (!tab || tab.kind !== 'view' || owner === MAIN || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
-      const ctx = remoteContext(owner), url = event.senderFrame.url;
+      if (!tab || tab.kind !== 'view' || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+      // 主の画面が開いたタブは、そのホストの接続の記録と合うときだけ。どのホストの頼みかを main が付け、主の画面がそのホストの会話として扱う
+      const ctx = owner === MAIN ? (tab.hostPage ? hostPages.context(tab.hostId) : null) : remoteContext(owner), url = event.senderFrame.url;
       if (!ctx || originOf(url) !== ctx.origin || !viewRateOk(event.sender)) return;
       const relayed = L.viewPageRequest(raw, { tabId: tab.id, url, pane: found.entry.pane });
       const target = relayed && ownerWindow(owner);
       if (!target) return;
       if (relayed.request.type === 'file-menu') found.entry.menuAsks.set(owner, Math.min(MENUS_MAX, (found.entry.menuAsks.get(owner) ?? 0) + 1));
-      sendOwner(owner, 'pleiad:preview-page-request', { windowId: found.entry.id, ...relayed });
+      sendOwner(owner, 'pleiad:preview-page-request', { windowId: found.entry.id, ...relayed, ...(owner === MAIN ? { hostId: tab.hostId } : {}) });
+    });
+    // 主の画面から開いた別ホストのページと、主の画面の間のコメント類の写し合い（desktop/preview-view-preload.cjs・web/host-page-frame.mjs）。
+    // 同じホストの view どうしは自分たちの BroadcastChannel で届くので、ホストごとに 1 つの view だけを通す（2 つ通すと知らせが回り続ける）
+    const carriers = new Map();   // hostId -> 通している view の webContents
+    const carries = (contents, hostId) => {
+      const tab = contents && !contents.isDestroyed?.() ? viewOf(contents)?.tab : null, ctx = tab?.hostPage && tab.hostId === hostId ? hostPages.context(hostId) : null;
+      return Boolean(ctx) && originOf(contents.getURL()) === ctx.origin;
+    };
+    const carrierOf = hostId => {
+      const now = carriers.get(hostId);
+      if (carries(now, hostId)) return now;
+      for (const entry of entries.values()) if (alive(entry)) for (const view of entry.views.values()) if (carries(view.webContents, hostId)) { carriers.set(hostId, view.webContents); return view.webContents; }
+      carriers.delete(hostId);
+      return null;
+    };
+    ipcMain.on('pleiad:preview-view-channel', (event, message) => {
+      const tab = event?.sender ? viewOf(event.sender)?.tab : null;
+      if (!tab?.hostPage || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || carrierOf(tab.hostId) !== event.sender) return;
+      if (typeof message?.channel === 'string') sendOwner(MAIN, 'pleiad:preview-host-channel', { hostId: tab.hostId, channel: message.channel, data: message.data });
+    });
+    ipcMain.on('pleiad:preview-host-channel', (event, message) => {
+      if (ownerOf(event) !== MAIN) return;
+      if (message?.hostId === undefined) {   // 主の画面が読み込まれた。開いたままの窓があるホストを知らせる
+        for (const hostId of new Set([...entries.values()].flatMap(entry => entry.tabs.filter(tab => tab.hostPage).map(tab => tab.hostId)))) {
+          if (carrierOf(hostId)) sendOwner(MAIN, 'pleiad:preview-host-channel', { hostId, channel: 'pleiad.preview', data: { type: 'session-wanted' } });
+        }
+        return;
+      }
+      carrierOf(message.hostId)?.send('pleiad:preview-view-channel', { channel: message.channel, data: message.data });
     });
     // 窓の画面がメニューを出した・閉じた（view を隠す・戻す）
     ipcMain.on('pleiad:preview-overlay', (event, on) => {
@@ -779,14 +857,14 @@ function createPreviewWindows(deps) {
     // 画面 → 窓（映像の 1 枚・状態・札・返事）。その画面のその会話のタブを持つ窓へだけ
     ipcMain.on('pleiad:preview-chrome-send', (event, request) => {
       const owner = ownerOf(event);
-      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request) : null;
       const message = found && L.chromeMessage(request.message);
       if (message) send(found.entry, 'pleiad:preview-chrome', { tabId: found.tab.id, message });
     });
     // 右パネルがその会話の映像を開き直した: 窓のタブを外す（移動なので、右パネルへの知らせは送らない）
     ipcMain.on('pleiad:preview-chrome-drop', (event, request) => {
       const owner = ownerOf(event);
-      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request) : null;
       if (!found) return;
       removeTab(found.entry, found.tab.id);
       if (!found.entry.tabs.length) found.entry.win.close();
@@ -804,7 +882,9 @@ function createPreviewWindows(deps) {
       const ids = [];
       for (const entry of entries.values()) {
         if (!alive(entry)) continue;
-        for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId && !ids.includes(tab.sessionId)) ids.push(tab.sessionId);
+        for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId) {
+          ids.push(tab.hostId ? { hostId: tab.hostId, sessionId: tab.sessionId } : tab.sessionId);
+        }
       }
       return ids;
     });
@@ -902,7 +982,7 @@ function createPreviewWindows(deps) {
     for (const entry of [...entries.values()]) { if (alive(entry)) entry.win.destroy(); }
   }
 
-  return { attach, start, mainFocused, mainHidden, mainShown, reconnect, closeAll, open, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
+  return { attach, start, mainFocused, mainHidden, mainShown, reconnect, closeAll, open, showsHost, dropHost, entries, _internals: { targets, finishDrag, moveTabs, setPinned, claim, removeTab, addTab, reveal, create } };
 }
 
 module.exports = { createPreviewWindows, PAGE };

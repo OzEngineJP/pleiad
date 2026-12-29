@@ -7,7 +7,7 @@ function blank() {
   return {
     work: null, runningIds: new Set(), bgWaiting: new Map(), stopping: new Set(),
     waitingCards: new Map(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(),
-    todoWaits: [], openWaits: [], schedules: new Map(), reads: new Map(),
+    todoWaits: [], openWaits: [], schedules: new Map(), sendEntries: [], reads: new Map(),
   };
 }
 
@@ -97,7 +97,11 @@ export function createHostActivity() {
       if (posts.length) postSchedules.set(hostId, { posts, offline: false });
       else postSchedules.delete(hostId);
       const next = sidebarSchedules(entries ?? []);
-      if (!postsChanged && next.size === host.schedules.size && [...next].every(([id, v]) => {
+      // 次の時刻が同じでも、本文や 2 件目以降が変わる。
+      const sends = (entries ?? []).filter(entry => entry.kind === 'send');
+      const sendsChanged = sends.length || host.sendEntries.length;
+      host.sendEntries = sends;
+      if (!sendsChanged && !postsChanged && next.size === host.schedules.size && [...next].every(([id, v]) => {
         const old = host.schedules.get(id);
         return old?.next === v.next && old?.missed === v.missed;
       })) return false;

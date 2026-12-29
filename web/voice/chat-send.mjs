@@ -39,9 +39,9 @@ export function createChatVoiceSender({
    * 省くと、いま開いている会話。送った後、その会話をまだ開いていれば会話の行に置く（移っていれば行・入力欄には触れない）
    */
   return async function send(text, to = null) {
-    const connection = signal();
     const current = currentId();
     to ??= { sessionId: current && current !== freshId() ? current : null, fresh: true };
+    const connection = signal(to);
     let sessionId = to.sessionId;
     if (!sessionId) {
       // 新しい会話の欄で話した。まだその欄を開いているときだけ会話を作る（ほかの会話へ移っていたら、そこへは送らない）
@@ -57,7 +57,7 @@ export function createChatVoiceSender({
       await settingsSettled(sessionId).catch(() => {});
       writable(sessionId);
     }
-    if (connection?.aborted || !canSend(sessionId)) throw notSent();
+    if (connection?.aborted || !canSend(sessionId, to)) throw notSent();
     const messageId = randomId();
     const shown = currentId() === sessionId;
     if (shown) delivery.claim(messageId);

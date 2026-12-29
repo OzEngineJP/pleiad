@@ -129,7 +129,7 @@ test('all five approval modes offered by the backend can be chosen', () => {
 
 test('a stopped cloud shows how to start it instead of the loading marks, and the normal rows return once it is ready', () => {
   const stopped = { backend: '', backends: [], models: {}, efforts: {}, modes: {}, backendSwitchable: false,
-    destination: { backendLabel: (id: string) => id }, cloudStopped: true };
+    destination: { backendLabel: (id: string) => id }, cloudStopped: true, startCloud: vi.fn() };
   const { chip, pop, card } = mount(stopped, {});
   expect(chip.textContent).toContain('クラウド停止');
   expect(chip.textContent).not.toContain('◇');
@@ -139,6 +139,9 @@ test('a stopped cloud shows how to start it instead of the loading marks, and th
   expect(pop.textContent).not.toContain('読み込んでいます');
   expect(pop.querySelector('.rm-skel')).toBeNull();
   expect(pop.querySelector('[data-key="nav:model"]')).toBeNull();
+  expect(stopped.startCloud).not.toHaveBeenCalled();
+  fireEvent.click(pop.querySelector('[data-key="start-cloud"]')!);
+  expect(stopped.startCloud).toHaveBeenCalledTimes(1);
 
   card.paint(target());
   expect(chip.textContent).toContain('Sonnet 5');

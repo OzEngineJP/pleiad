@@ -23,6 +23,7 @@ import { createCompletionNotifications, createNotificationEvents } from '../../w
 import { createHistoryEvents } from '../../web/conversation-view.mjs';
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = "session-stream";
 export const title = "途中で開いたセッションを履歴と受信イベントから欠落なく復元する";
@@ -45,6 +46,7 @@ async function selectionTest(t) {
   const loads = mainView.loads;
   Object.defineProperty(state, 'displayLoad', { get: () => mainView.displayLoad, set: value => { mainView.displayLoad = value; } });
   const context = {
+    conversationRows: testRows(state),
     channelsUi: { tab: 'chats', onEvent: noop }, clearThread: mainView.historyPane.clearThread, mainView, thread, log, closedQuestions: createClosedQuestions({}), completionNotifications,
     mobileNotify: { completed: noop },
     // ヘッダーの使用量のチップ（web/header-usage.mjs）。ターンの終わりで取り直す。このテストの対象外
@@ -136,7 +138,7 @@ async function selectionTest(t) {
   Object.assign(context, createHistoryEvents({
     state, paintContextStrip: noop, settleSettingCards: noop, sessionStore: { invalidateLineage: noop, invalidateLineageHistory: noop },
     onComputerState: noop, acceptCompaction: noop, acceptRebuild: noop, closedQuestions: context.closedQuestions,
-    trackSwitch: noop, mainView: context.mainView, onChatGptError: noop,
+    trackSwitch: noop, mainView: context.mainView, onChatGptError: noop, conversationRows: context.conversationRows,
   }));
   const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
   const deliver = await clientEvents({ state, sessionLoads: loads, sessionRouting: context.sessionRouting,

@@ -50,7 +50,7 @@ export function createHistoryBoundaries(dependencies) {
       append: dependencies.append, compactionBoundary, rebuildBoundary, handoffBoundary,
     });
     // 外で作った会話の頭（今の会話の一覧の行から。一覧に無い会話では出さない）
-    const row = state.sessions?.find(item => item.id === state.current);
+    const row = dependencies.conversationRows.current();
     if (row && dependencies.agentLogo) {
       paintOriginHead({
         thread, floor: paintedFloor(), row, label: dependencies.labelOf?.(row.backend) ?? row.backend, logo: dependencies.agentLogo,

@@ -130,6 +130,37 @@ function mountFilter(seen) {
 export default async function (t) {
   setOwnHostSource(() => OWN);
   t.after?.(() => setOwnHostSource(null));
+  const parity = installDom({ collapsed: ['news'] });
+  try {
+    const seen = {};
+    let results = [];
+    const side = createSide({ mountSidebarFilter: mountFilter(seen), setSearchResults: rows => { results = rows; } });
+    const hosts = [OWN, STUDIO];
+    side.setDirectory({ hosts: HOSTS, channels: hosts.map(hostId => ({ hostId, id: 'dm', kind: 'dm', name: 'dm' })),
+      bots: hosts.map((hostId, i) => ({ hostId, id: 'bot', name: BOTS[i].name, dmChannelId: 'dm' })),
+      attention: [{ hostId: STUDIO, homeUnread: [['news', 1]] }] });
+    const sessions = hosts.flatMap(hostId => [
+      { hostId, id: 'parent', title: 'parent', cwd: '/one/demo' },
+      { hostId, id: 'child', title: 'child', cwd: '/two/demo', parent: { sessionId: 'parent' } },
+      { hostId, id: 'news', title: 'news', status: 'news' },
+    ]);
+    const threads = hosts.map(hostId => ({ id: 'thread:dm:root', hostId, title: 'needle', thread: { channelId: 'dm', threadId: 'root' } }));
+    const paint = () => side.render(sessions, { statuses: [{ status: 'news' }], threads });
+    paint();
+    const root = parity.els.get('groups');
+    const families = [];
+    walk(root, n => { if (n.classList.contains('fam-root')) families.push(n); });
+    t.ok('両ホストの同じ ID の親子は別の組にする', families.length === 2);
+    const dirs = seen.value.kinds.find(k => k.id === 'folder').options;
+    t.ok('同名の場所でもホストとパスで分ける', dirs.length === 4 && dirs.every(o => o.hint === '1'));
+    t.ok('ほかのホストだけのホーム未読も畳んだ見出しに出す', !!find(root, n => n.classList.contains('unread-mark')));
+    side.connectChannels({ matchNames: () => [] });
+    parity.els.get('resSort').querySelector = () => new N('span');
+    parity.els.get('q').value = 'needle';
+    paint();
+    t.ok('両ホストの同じ ID の直接の会話をそれぞれの bot 名で探せる',
+      BOTS.every(b => results.some(r => r.label.includes('needle') && r.label.includes(b.name))));
+  } finally { parity.restore(); }
   const pending = installDom();
   try {
     const side = createSide({});
@@ -421,10 +452,10 @@ export default async function (t) {
       && localItems.length === 2);
     const settingsLabel = translate('channels:side.channelSettings');
     const openLabel = translate('channels:routines.openChannel');
-    t.ok('ほかのホストのチャンネルの見出しメニューは「チャンネルの設定」と「開く」だけ（通常・アーカイブとも。アーカイブ・削除は出さない）',
-      remoteItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`
-      && remoteArchivedItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`,
-      JSON.stringify([remoteItems, remoteArchivedItems].map((l) => l.map((x) => x.label))));
+    t.ok('接続中は同じ管理操作を出す。削除はアーカイブ後のみ',
+      remoteItems.some(x => x.label === settingsLabel) && remoteItems.some(x => x.label === translate('channels:side.archiveChannel'))
+      && !remoteItems.some(x => x.danger) && remoteArchivedItems.some(x => x.danger)
+      && remoteArchivedItems.some(x => x.label === translate('channels:side.unarchiveChannel')));
     remoteItems.find((x) => x.label === openLabel).onClick();
     remoteArchivedItems.find((x) => x.label === openLabel).onClick();
     t.ok('ほかのホストのチャンネルの「開く」は、そのホストで開く',
@@ -483,7 +514,7 @@ export default async function (t) {
     await Promise.all([rStore.refresh(), remoteStore.refresh()]);
     const listCalls = sent.filter((s) => s.op === 'routines.list');
     t.ok('ルーティンの一覧読み込みは手元とほかのホストで分かれ、混ざらない',
-      listCalls.some((s) => !('hostId' in s) && !('hostId' in s.args))
+      listCalls.some((s) => s.hostId === OWN && !('hostId' in s.args))
       && listCalls.some((s) => s.hostId === STUDIO && !('hostId' in s.args))
       && rStore.list()[0]?.id === 'r_local' && remoteStore.list()[0]?.id === 'r_remote', JSON.stringify(listCalls));
 
@@ -552,7 +583,7 @@ export default async function (t) {
     const searchCall = sent.find((s) => s.op === 'channels.search');
     const pauseCalls = sent.filter((s) => s.op === 'routines.pause');
     t.ok('投稿検索は手元のまま、ルーティンの一時停止は行のホストへ送る',
-      Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
+      searchCall?.hostId === OWN && !('hostId' in searchCall.args)
       && pauseCalls.some((s) => s.hostId === STUDIO && s.args.routineId === 'r_remote')
       && pauseCalls.some((s) => s.hostId === OWN && !('hostId' in s.args) && s.args.routineId === 'r_local'),
       JSON.stringify({ searchCall, pauseCalls }));

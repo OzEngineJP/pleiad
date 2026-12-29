@@ -217,9 +217,10 @@ try {
     await quiet('保存済みの下書きを書き直す');
     await wakeBySending(OTHER, 'wake for newer draft');
     await until(async () => (await cloudDraft(CHAT)) === 'newer draft', 'newer draft saved after the cloud woke');
-    // 偽の橋では起きた直後の一覧が空のままなので、「戻る」で読み直させてから開き直す
+    // ほかのホストの会話も履歴に残るので、「戻る」で下書きのある会話が直接開く。
     await page.evaluate(() => history.back());
-    await show(CHAT);
+    await page.waitForURL(url => url.hash === `#pleiad/chats/${fixture.cloud.hostId}/${CHAT}`, WAIT);
+    await page.locator('#thread').getByText('CLOUD ONLY HISTORY').first().waitFor(WAIT);
     await composerIs('newer draft', 'newer draft is not replaced by the older one');
 
     // 送った後に下書きが戻らない

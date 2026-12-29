@@ -5,7 +5,7 @@ import { t as translate } from '../../web/i18n.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { paintSidebar } from '../../web/sidebar-rows.mjs';
-import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { placeKey, setOwnHostSource } from '../../web/host-ref.mjs';
 import { hostStatusText } from '../../web/workspace-hosts.mjs';
 
 export const name = 'side-remote-rows';
@@ -327,14 +327,16 @@ export default async function (t) {
     t.ok('この PC を選ぶとほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
     t.ok('この PC に絞ると、フォルダー名だけにする', hostNames(root).length === 0
       && findAll(root, (n) => n.classList.contains('row-cwd')).every((n) => n.textContent === 'local-app' && n.attrs.title === 'D:/dev/local-app'));
-    seen.value.onChange([{ kind: 'folder', values: ['app'] }]);
+    seen.value.onChange([{ kind: 'folder', values: [placeKey(STUDIO, 'app')] }]);
     t.ok('ほかのホストの行は、フォルダーの名前で絞れる', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.host === STUDIO));
     const own = [{ id: 'l3', title: '同じ名前のフォルダー', lastModified: 50, cwd: 'D:/dev/app' }];
     side.render([...own, ...STUDIO_ROWS.map((row) => ({ ...row, hostId: STUDIO }))], { statuses: [], threads: [] });
     const folders = seen.value.kinds.find((k) => k.id === 'folder').options;
-    t.ok('同じ名前のフォルダーは 1 つの候補にまとめて数える', folders.length === 1 && folders[0].value === 'D:/dev/app' && folders[0].hint === '3', JSON.stringify(folders));
+    t.ok('同じ名前のフォルダーもホスト別に数える', folders.length === 2
+      && folders.some(f => f.value === 'D:/dev/app' && f.hint === '1')
+      && folders.some(f => f.value === placeKey(STUDIO, 'app') && f.hint === '2'), JSON.stringify(folders));
     seen.value.onChange([{ kind: 'folder', values: ['D:/dev/app'] }]);
-    t.ok('この PC のフォルダーで絞ると、同じ名前のフォルダーのほかのホストの行も出す', chatRows(root).length === 3);
+    t.ok('この PC のフォルダーで絞ると、同じ名前のほかのホストの行は出さない', chatRows(root).length === 1 && chatRows(root)[0].dataset.remoteSession === undefined);
   } finally {
     desktop.restore();
   }

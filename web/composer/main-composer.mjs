@@ -41,7 +41,7 @@ export function createMainComposer(ports) {
     const local = offset === 0 ? recentSent.filter(r => r.shell === shell && r.sessionId === ports.current) : [];
     const seen = new Set();
     const merged = [...local, ...items].filter(r => { const key = r.text.trim(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
-      .map(r => (r.title || r.sessionId !== ports.current ? r : { ...r, title: ports.sessions.find(s => s.id === r.sessionId)?.title ?? '' }));
+      .map(r => (r.title || r.sessionId !== ports.current ? r : { ...r, title: ports.conversationRows.find(r.sessionId)?.title ?? '' }));
     return { items: merged, nextOffset };
   }
 
@@ -80,14 +80,14 @@ export function createMainComposer(ports) {
   }
 
   function receiveWorktreePending(ev) {
-    const row = ports.sessions.find(s => s.id === ev.sessionId);
+    const row = ports.conversationRows.find(ev.sessionId);
     if (row) row.worktreePending = ev.worktreePending;
   }
 
   /** 実行状態から見た目を合わせる。走っている本数ではなく「この画面が走っているか」で決める。 */
   function syncRunState() {
     const here = ports.isRunningHere();
-    const row = ports.sessions.find(x => x.id === ports.current);
+    const row = ports.conversationRows.current();
     const deletedBot = row?.deletedBot;
     // Pleiad の外で作った Antigravity の会話は閲覧用。理由を入力欄の上に出し、入力欄は消さずに薄くして送れなくする
     const readOnly = personalNotice();
