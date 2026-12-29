@@ -41,7 +41,8 @@ const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-it
 const { removeLegacyUpdaterCache } = require('./legacy-cleanup.cjs');
 // 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
-const { createRemoteWindows, partitionFor: remotePartitionFor } = require('./remote-windows.cjs');
+const { createRemoteHosts, partitionFor: remotePartitionFor } = require('./remote-hosts.cjs');
+const { createRemoteWindows } = require('./remote-windows.cjs');
 const { createPreviewWindows } = require('./preview-windows.cjs');
 // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
@@ -68,7 +69,7 @@ let computerService;
 const { attachComputerOverlay } = require('./computer-overlay.cjs');
 let computerOverlay;
 const trust = createWindowTrust();
-let remoteWindows;
+let remoteHosts;
 // messages はサーバーの message を 1 つの listener で受けて橋へ配る（desktop/worker-messages.cjs）。橋は worker でなくこれに付ける
 let worker, messages, linked = null, window, origin, updates, quitting = false, closing = false, exitInProgress = false;
 let serverRestarter = null, serverExitHandler = null, activePortFile = null, updateInProgress = false, utilityRestarting = false;
@@ -694,7 +695,7 @@ async function boot() {
   });
   powerMonitor.on('resume', () => {
     worker?.postMessage({ type: 'wake' });
-    remoteWindows?.resume();
+    remoteHosts?.resume();
   });
   powerMonitor.on('shutdown', () => { exitInProgress = true; });
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
@@ -809,12 +810,14 @@ async function boot() {
   require('./call-window.cjs').attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust,
     file: path.join(app.getPath('userData'), 'call-window.json') });
   const callShare = createCallShare({ ipcMain, desktopCapturer });
-  remoteWindows = createRemoteWindows({ app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
-    icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
-    desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune,
-    pageTabs: { shows: hostId => previewWindows?.showsHost(hostId) ?? false, drop: hostId => previewWindows?.dropHost(hostId) } });
-  remoteWindows.attach();
-  remoteWindows.attachWorker(messages);
+  const pageTabs = { shows: hostId => previewWindows?.showsHost(hostId) ?? false, drop: hostId => previewWindows?.dropHost(hostId) };
+  const remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, trust, pageTabs,
+    icon: path.join(__dirname, 'icon.png'), external, foreground: foregroundWindow,
+    desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
+  remoteHosts = createRemoteHosts({ app, WebContentsView, session, ipcMain, safeStorage: secretStorage, trust, workerRequest, desktopLog, pageTabs, remoteWindows });
+  remoteHosts.attach();
+  remoteWindows.attach(remoteHosts);
+  remoteHosts.attachWorker(messages);
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
   // プレビューの OS の窓（desktop/preview-windows.cjs）。window.open は親を止めるので使わず、主の窓からの window.open は外のブラウザーへ
   window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });
@@ -825,7 +828,7 @@ async function boot() {
     remoteWindow: hostId => remoteWindows.windows.get(hostId)?.win ?? null,
     remoteIsolatedPort: hostId => remoteWindows.windows.get(hostId)?.proxy?.isolatedPort ?? null,
     // 主の画面から開く、別ホストのページの行き先（リモートの窓が無くても、主の画面の接続の記録から決める。desktop/host-pages.cjs）
-    hostPages: { ...remoteWindows.pages, release: remoteWindows.releasePages } });
+    hostPages: { ...remoteHosts.pages, release: remoteHosts.releasePages } });
   previewWindows.attach();
   window.once('closed', () => previewWindows?.closeAll());
   window.webContents.once('did-finish-load', () => previewWindows?.start());

@@ -20,6 +20,7 @@ const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const mainSource = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
 const { createDesktopLog, redactUrlTokens, redactLogText } = require('../../desktop/desktop-log.cjs');
 const recovery = require('../../desktop/renderer-recovery.cjs');
+const { createRemoteHosts } = require('../../desktop/remote-hosts.cjs');
 const { createRemoteWindows } = require('../../desktop/remote-windows.cjs');
 const { createWindowTrust } = require('../../desktop/window-trust.cjs');
 const devIdentity = require('../../desktop/dev-identity.cjs');
@@ -235,7 +236,8 @@ function runMainForRecovery({
     './call-window.cjs': { attachCallWindows() {} },
     './call-toast.cjs': createRequire(import.meta.url)('../../desktop/call-toast.cjs'),
     './preview-windows.cjs': { createPreviewWindows: () => ({ attach() {}, start() {}, mainFocused() {}, mainHidden() {}, mainShown() {}, reconnect() {}, closeAll() {} }) },
-    './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
+    './remote-windows.cjs': { createRemoteWindows: () => ({ attach() {} }) },
+    './remote-hosts.cjs': { createRemoteHosts: () => ({ attach: () => {}, attachWorker: () => {} }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => null },
     './shell-env.cjs': { applyLoginShellEnv: async () => false },
@@ -976,7 +978,7 @@ export default async function (t) {
         async proxy(id) { return id === hostId || id === hostId2 ? { url: proxyUrl() } : null; },
         async close() {},
       };
-      const rw = createRemoteWindows({
+      const deps = {
         app: { getPath: () => path.join(dir, 'userData'), isPackaged: false, getVersion: () => '1.2.3' },
         BrowserWindow: FakeRemoteBrowserWindow,
         session: { fromPartition: () => ses },
@@ -995,7 +997,9 @@ export default async function (t) {
         onRestart: async () => { restarts++; },
         isQuitting: () => false,
         startedAt: Date.now() - 1000,
-      });
+      };
+      const rw = createRemoteWindows(deps);
+      rw.attach(createRemoteHosts({ ...deps, remoteWindows: rw }));
       await rw.openHost(hostId, { sessionId: 'sess-init' });
       const rwin = remoteWinHolder[0];
       t.ok('リモートの窓を開くときは proxy.url + &open で開く', loads[0] === 'http://127.0.0.1:51001/?token=remote-tok-1&open=sess-init');

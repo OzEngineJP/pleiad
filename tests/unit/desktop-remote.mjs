@@ -2,7 +2,7 @@ import { JSDOM } from 'jsdom';
 import { bootDesktop } from '../lib/desktop-boot.mjs';
 // デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）の、Electron を起こさずに確かめられる部分。
 //   - 窓ごとのオリジンの表（desktop/window-trust.cjs）: 送り元の窓・本体フレーム・オリジン・窓の種類
-//   - リモートの窓の部品（desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
+//   - 接続とリモートの窓の部品（desktop/remote-hosts.cjs・desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
 //   - preload の出し分け: リモートの窓に同じ PC のブリッジ（chooseFolder・update・openRemoteHosts・hosts）を出さない
 //   - 画面のバッジ（web/remote-badge.mjs）: plyRemote の有無・状態の添え書き・再試行・この窓を閉じる
 //   - 本体の文言（desktop/i18n.cjs）: desktop の辞書を言語ごとに引く
@@ -22,6 +22,7 @@ import { hostLine } from '../../web/remote-hosts.mjs';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { createWindowTrust, originOf } = require('../../desktop/window-trust.cjs');
+const rh = require('../../desktop/remote-hosts.cjs');
 const rw = require('../../desktop/remote-windows.cjs');
 const desktopI18n = require('../../desktop/i18n.cjs');
 
@@ -89,13 +90,13 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- リモートの窓の部品
   {
-    t.ok('partition はホストごと（persist:remote-<hostId>）', rw.partitionFor(HOST_ID) === `persist:remote-${HOST_ID}`);
-    let threw = false; try { rw.partitionFor('../x'); } catch { threw = true; }
+    t.ok('partition はホストごと（persist:remote-<hostId>）', rh.partitionFor(HOST_ID) === `persist:remote-${HOST_ID}`);
+    let threw = false; try { rh.partitionFor('../x'); } catch { threw = true; }
     t.ok('hostId の形でなければ partition を作らない', threw);
     t.ok('名前は 付けた名前 → ホストの名乗り → hostId の頭',
-      rw.displayName({ label: 'home', hostName: 'desk' }) === 'home' && rw.displayName({ hostName: 'desk' }) === 'desk' && rw.displayName({ hostId: HOST_ID }) === HOST_ID.slice(0, 8));
-    t.ok('中継はホスト名だけを出す', rw.relayLabel('https://relay.example.net/path?x') === 'relay.example.net' && rw.relayLabel('nope') === '');
-    t.ok('確認コードは 3 桁ずつ', rw.formatCode('482193') === '482 193' && rw.formatCode(12) === '12');
+      rh.displayName({ label: 'home', hostName: 'desk' }) === 'home' && rh.displayName({ hostName: 'desk' }) === 'desk' && rh.displayName({ hostId: HOST_ID }) === HOST_ID.slice(0, 8));
+    t.ok('中継はホスト名だけを出す', rh.relayLabel('https://relay.example.net/path?x') === 'relay.example.net' && rh.relayLabel('nope') === '');
+    t.ok('確認コードは 3 桁ずつ', rh.formatCode('482193') === '482 193' && rh.formatCode(12) === '12');
     {
       // 帯は塗らない（2026-09-23）。画面が色を送るまでの一瞬も、ローカルの窓と同じ脇の面（tokens.css の --surface-0 / --ink）
       const { window } = new JSDOM('<style></style>');
@@ -114,10 +115,10 @@ export default async function (t) {
     const back = rw.decodeRemoteArg(['electron', arg]);
     t.ok('引数は往復する（ホスト名の日本語も）', back?.hostId === HOST_ID && back.hostName === 'desk — ホーム' && back.shell === 'desktop');
     t.ok('hostId の形でない引数は捨てる', rw.decodeRemoteArg([rw.encodeRemoteArg({ hostId: 'X' })]) === null && rw.decodeRemoteArg(['--pleiad-remote=%E0']) === null);
-    const st = rw.publicStatus({ state: 'offline', since: 1, retryAt: 2, closeCode: 1006, port: 5, hostName: 'desk', url: 'x' }, 9);
+    const st = rh.publicStatus({ state: 'offline', since: 1, retryAt: 2, closeCode: 1006, port: 5, hostName: 'desk', url: 'x' }, 9);
     t.ok('画面へ渡す状態に内部のもの（port・URL）を入れない', st.state === 'offline' && st.connectedAt === 9 && !('port' in st) && !('url' in st));
-    t.ok('状態が無ければ接続中', rw.publicStatus(null).state === 'connecting');
-    const row = rw.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'revoked', deviceId: 'd1', port: 3 });
+    t.ok('状態が無ければ接続中', rh.publicStatus(null).state === 'connecting');
+    const row = rh.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'revoked', deviceId: 'd1', port: 3 });
     t.ok('一覧の行: 取り消し済みは revoked、deviceId・port は出さない', row.state === 'revoked' && !('deviceId' in row) && !('port' in row) && row.relay === 'r.example');
     t.ok('--remote-hosts 引数・wantsHostsWindow は廃止済み', !('HOSTS_ARG' in rw) && !('wantsHostsWindow' in rw));
     const bmp = rw.drawOverlayBitmap(32);
@@ -182,7 +183,7 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- ほかの PC へ の一覧の行
   {
-    const arow = rw.hostRow({ hostId: HOST_ID, hostName: 'desk', relayUrl: 'https://r.example/', state: 'connected', deviceId: 'd1', agentUse: true, agent: { allowed: true, state: 'ready' } });
+    const arow = rh.hostRow({ hostId: HOST_ID, hostName: 'desk', relayUrl: 'https://r.example/', state: 'connected', deviceId: 'd1', agentUse: true, agent: { allowed: true, state: 'ready' } });
     t.ok('一覧の行に、ホストの許可と線の状態が載る（前の版の agentUse・秘密は載らない）', arow.agentAllowed === true && arow.agentState === 'ready' && !('agentUse' in arow) && !('token' in arow));
   }
 
@@ -390,7 +391,7 @@ export default async function (t) {
         },
         async proxy(id) {
           const port = customPort?.(id) ?? portOf(id);
-          return { port, token: `tok-${id}`, url: `http://127.0.0.1:${port}/?token=tok-${id}` };
+          return { port, token: `tok-${id}`, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' } };
         },
         retry(id) { retries.push({ line: 'link', id }); },
         async close(id) { closedHosts.push(id); },
@@ -399,12 +400,12 @@ export default async function (t) {
         async closeAll() {},
       };
 
-      const rwInstance = rw.createRemoteWindows({
+      const deps = {
         app: { getPath: () => dir, getAppPath: () => dir, isPackaged: false, getVersion: () => '1.2.3', on() {}, setUserTasks() {} },
         dir: remoteDir,
         platform,
         BrowserWindow: FakeWindow,
-        session: { fromPartition: () => ({ setPermissionRequestHandler: () => {} }) },
+        session: { fromPartition: () => ({ setPermissionRequestHandler() {}, cookies: { async set() {} } }) },
         ipcMain: {
           handle: (ch, fn) => ipcHandles.set(ch, fn),
           on: (ch, fn) => ipcListeners.set(ch, fn),
@@ -423,15 +424,18 @@ export default async function (t) {
         onRestart: async () => {},
         isQuitting: () => false,
         ...extraDeps,
-      });
-      rwInstance.attach();
+      };
+      const rwInstance = rw.createRemoteWindows(deps);
+      const hosts = rh.createRemoteHosts({ ...deps, remoteWindows: rwInstance });
+      hosts.attach();
+      rwInstance.attach(hosts);
 
       const senderOf = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
       const invokeIpc = (ch, win, ...args) => ipcHandles.get(ch)(senderOf(win), ...args);
       const sendIpc = (ch, win, ...args) => ipcListeners.get(ch)(senderOf(win), ...args);
 
       return {
-        dir, localWin, createdWindows, timeline, rwInstance, invokeIpc, sendIpc, retries,
+        dir, localWin, createdWindows, timeline, hosts, rwInstance, invokeIpc, sendIpc, retries,
         ipcHandles, trust, closedHosts, deviceEmitter, admitted,
         deferLoads: () => { loadQueue = []; return () => { const q = loadQueue; loadQueue = null; q.forEach(fn => fn()); }; },
         cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
@@ -1133,6 +1137,59 @@ export default async function (t) {
         await new Promise(resolve => proxyStub.close(resolve));
         h.cleanup();
       }
+    }
+
+    // 主の画面が接続を手放した後も、別窓とページは同じ口を最後まで使える。
+    for (const windowFirst of [true, false]) {
+      const tabs = new Set();
+      const h = setupHarness({ extraDeps: { pageTabs: { shows: id => tabs.has(id), drop: id => tabs.delete(id) } } });
+      try {
+        await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+        const page = await h.hosts.pages.prepare(hostId1);
+        tabs.add(hostId1);
+        await h.rwInstance.openHost(hostId1);
+        const win = h.createdWindows[0];
+        t.ok('窓とページの配信元が同じ', page && page.origin === new URL(win.webContents.mainFrame.url).origin);
+        await h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
+        const closePage = () => { tabs.delete(hostId1); h.hosts.releasePages(hostId1); };
+        if (windowFirst) {
+          win.close();
+          t.ok('窓を先に閉じてもページが残る', !h.closedHosts.length && h.hosts.pages.context(hostId1)?.origin === page.origin);
+          closePage();
+        } else {
+          closePage();
+          t.ok('ページを先に閉じても窓から状態を読める', (await h.invokeIpc('pleiad:remote-status', win)).state === 'connected' && !h.closedHosts.length);
+          win.close();
+        }
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('最後の持ち主が閉じたときに一度だけ解放', h.closedHosts.length === 1 && h.closedHosts[0] === hostId1);
+      } finally { h.cleanup(); }
+    }
+
+    {
+      const dropped = [];
+      const h = setupHarness({ extraDeps: { pageTabs: { shows: () => true, drop: id => dropped.push(id) } } });
+      try {
+        for (const id of [hostId1, hostId2]) {
+          await h.invokeIpc('pleiad:host-connection-open', h.localWin, id);
+          await h.hosts.pages.prepare(id);
+          await h.rwInstance.openHost(id);
+        }
+        const resumed = [];
+        for (const win of [h.localWin, ...h.createdWindows]) {
+          win.webContents.send = channel => { if (channel === 'pleiad:host-connection-resume') resumed.push(win); };
+        }
+        h.hosts.resume();
+        t.ok('復帰を主の画面だけに知らせる', resumed.length === 1 && resumed[0] === h.localWin);
+        let reloads = 0;
+        h.createdWindows[0].webContents.reload = () => reloads++;
+        h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked' });
+        t.ok('取り消されたホストだけページを閉じて窓を読み直す', reloads === 1 && dropped.length === 1 && dropped[0] === hostId1
+          && !h.hosts.pages.context(hostId1) && h.hosts.pages.context(hostId2));
+        const removed = await h.invokeIpc('pleiad:hosts-remove', h.localWin, hostId2, 'own');
+        t.ok('登録を外したホストだけページと窓を閉じる', removed.ok && dropped.length === 2 && dropped[1] === hostId2
+          && !h.hosts.pages.context(hostId2) && h.createdWindows[1].isDestroyed() && !h.createdWindows[0].isDestroyed());
+      } finally { h.cleanup(); }
     }
 
     // 7. HTTP の橋: content-length の無い大きな応答は読みながら数えて切り、終わらない応答は時間で切る

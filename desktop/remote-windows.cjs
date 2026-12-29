@@ -9,18 +9,11 @@ const { createDesktopNotifications } = require('./notifications.cjs');
 const { watchWindowFront } = require('./window-front.cjs');
 const { originOf } = require('./window-trust.cjs');
 const { attachWindowHealth, createLoopPrompter } = require('./renderer-recovery.cjs');
-const { createHostPages } = require('./host-pages.cjs');
-const { attachWindowDrafts } = require('./window-drafts.cjs');
-const { createRemoteHosts, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow, isLoopbackHost } = require('./remote-hosts.cjs');
+const { HOST_ID, partitionFor, displayName, relayLabel, publicStatus, isLoopbackHost } = require('./remote-hosts.cjs');
 
 const TITLE_BAR_HEIGHT = 40;
 const REMOTE_BAR = { light: { color: '#eceef4', symbolColor: '#1c2247' }, dark: { color: '#121318', symbolColor: '#dfe3f2' } };
 const REMOTE_ARG = '--pleiad-remote=';
-
-function partitionFor(hostId) {
-  if (!HOST_ID.test(String(hostId))) throw new Error('invalid hostId');
-  return `persist:remote-${hostId}`;
-}
 
 function validTitleBarColors(colors) {
   const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -78,50 +71,13 @@ function drawOverlayBitmap(size = 32) {
 function createRemoteWindows(deps) {
   const { BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, trust, icon, external,
     desktopLog = null, onLoopPrompt = null, onRestart = null, isQuitting = () => false, startedAt = Date.now(), onCrashDumped = null,
-    foreground = null,
-    // 主の画面から開いた、別ホストのページのタブ（desktop/preview-windows.cjs）。出ている間は接続を保つ
-    pageTabs = { shows: () => false, drop: () => {} } } = deps;
+    foreground = null, pageTabs = { shows: () => false } } = deps;
   const loopPrompt = onLoopPrompt || (deps.dialog ? createLoopPrompter({ dialog: deps.dialog, t }) : null);
   const platform = deps.platform ?? process.platform;
   const windows = new Map(); // hostId -> { win, name, origin, notify, state, via }
   const opening = new Map(); // hostId -> Promise
 
-  const hosts = createRemoteHosts({
-    ...deps,
-    hasHostHold: hostId => windows.has(hostId) || opening.has(hostId) || pageTabs.shows(hostId),
-    onStatusChange: (s, pub) => {
-      if (s.state === 'revoked' || s.state === 'removed') pages.drop(s.hostId);
-      const entry = windows.get(s.hostId);
-      if (entry && !entry.win.isDestroyed()) {
-        const before = entry.state;
-        entry.state = s.state;
-        entry.win.webContents.send('pleiad:remote-status-changed', pub);
-        if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
-      }
-    },
-    onRenameHost: (hostId, name) => {
-      const w = windows.get(hostId);
-      if (w && !w.win.isDestroyed()) {
-        w.name = name;
-        w.win.setTitle(t('remote.windowTitle', { host: name }));
-      }
-    },
-    onBeforeRemoveHost: hostId => {
-      pages.drop(hostId);
-      windows.get(hostId)?.win.close();
-    },
-    onDisablePlus: () => {
-      pages.dropVia('plus');
-      for (const entry of windows.values()) {
-        if (entry.via === 'plus') entry.win.close();
-      }
-    },
-  });
-
-  const pages = createHostPages({ session, partitionFor, device: hosts.device, opened: hosts.hasEmbeddedOwner, onStale: pageTabs.drop,
-    windowOf: hostId => { const entry = windows.get(hostId); return entry ? { origin: entry.origin, contents: entry.win.webContents } : null; } });
-  /** 主の画面から開いた、そのホストのページのタブが無くなった。ほかに使うものが無ければ接続も閉じる */
-  function releasePages(hostId) { void hosts.closeIfUnheld(hostId); }
+  let hosts;
 
   function remoteBar() {
     if (platform === 'darwin') return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } };
@@ -188,7 +144,7 @@ function createRemoteWindows(deps) {
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
-    pages.limitPermissions(ses, hostId);
+    hosts.pages.limitPermissions(ses, hostId);
     const win = new BrowserWindow({
       width: 1200, height: 850, minWidth: 640, minHeight: 480, title: t('remote.windowTitle', { host: name }), icon, show: false,
       backgroundColor: REMOTE_BAR[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'].color,
@@ -249,7 +205,7 @@ function createRemoteWindows(deps) {
       const wasClosing = entry.closing;
       windows.delete(hostId);
       if (!wasClosing) syncTaskbarOverlay();
-      if (!hosts.hasEmbeddedOwner(hostId) && !pageTabs.shows(hostId)) d.close(hostId).catch(() => {});
+      void closeProxy();
       hosts.pushHosts();
     });
     hosts.pushHosts();
@@ -262,11 +218,10 @@ function createRemoteWindows(deps) {
     try { void external(url); } catch {}
   }
 
-  function attach() {
+  function attach(remoteHosts) {
+    hosts = remoteHosts;
     // U-5-1 でホストごとの窓の入口を撤去した。以前の版が残したジャンプリストは一度空にする
     if (platform === 'win32') { try { deps.app?.setUserTasks?.([]); } catch {} }
-    hosts.attach({ isWindowOpen: hostId => windows.has(hostId) });
-    attachWindowDrafts(deps, hosts, partitionFor, id => windows.has(id) || opening.has(id));
 
     ipcMain.on('pleiad:remote-title-bar', (event, colors) => {
       const entry = trust.find(event, ['remote']);
@@ -304,18 +259,37 @@ function createRemoteWindows(deps) {
   }
 
   return {
-    attach,
-    resume() {
-      for (const win of hosts.localWindows()) win.webContents.send('pleiad:host-connection-resume');
+    attach, openHost, windows,
+    isWindowOpen: hostId => windows.has(hostId),
+    hasHostHold: hostId => windows.has(hostId) || opening.has(hostId),
+    windowOf: hostId => { const entry = windows.get(hostId); return entry ? { origin: entry.origin, contents: entry.win.webContents } : null; },
+    onStatusChange: (s, pub) => {
+      const entry = windows.get(s.hostId);
+      if (entry && !entry.win.isDestroyed()) {
+        const before = entry.state;
+        entry.state = s.state;
+        entry.win.webContents.send('pleiad:remote-status-changed', pub);
+        if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
+      }
     },
-    attachWorker: worker => hosts.attachWorker(worker),
-    openHost,
-    listHosts: opts => hosts.listHosts({ ...opts, isWindowOpen: hostId => windows.has(hostId) }),
-    windows, pages, releasePages,
+    onRenameHost: (hostId, name) => {
+      const w = windows.get(hostId);
+      if (w && !w.win.isDestroyed()) {
+        w.name = name;
+        w.win.setTitle(t('remote.windowTitle', { host: name }));
+      }
+    },
+    onBeforeRemoveHost: hostId => {
+      windows.get(hostId)?.win.close();
+    },
+    onDisablePlus: () => {
+      for (const entry of windows.values()) {
+        if (entry.via === 'plus') entry.win.close();
+      }
+    },
   };
 }
 
 module.exports = {
-  createRemoteWindows, createRemoteHosts, partitionFor, displayName, relayLabel, formatCode, validTitleBarColors,
-  encodeRemoteArg, decodeRemoteArg, publicStatus, hostRow, drawOverlayBitmap, linkTarget, isLoopbackHost, REMOTE_BAR,
+  createRemoteWindows, validTitleBarColors, encodeRemoteArg, decodeRemoteArg, drawOverlayBitmap, linkTarget, REMOTE_BAR,
 };

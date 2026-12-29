@@ -15,7 +15,8 @@ export const title = 'リモートのリンク: localhost は知らせるだけ�
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const { linkTarget, isLoopbackHost } = require('../../desktop/remote-windows.cjs');
+const { isLoopbackHost } = require('../../desktop/remote-hosts.cjs');
+const { linkTarget } = require('../../desktop/remote-windows.cjs');
 
 const LOOPBACK = ['http://localhost:3000/', 'http://LOCALHOST/', 'http://app.localhost:5173/', 'http://127.0.0.1:5173/', 'http://127.1.2.3/',
   'http://0.0.0.0:8080/', 'http://[::1]:3000/', 'https://localhost./', 'http://2130706433/', 'http://[::ffff:127.0.0.1]/'];

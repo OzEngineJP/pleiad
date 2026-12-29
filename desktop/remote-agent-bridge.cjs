@@ -9,7 +9,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 /**
- * getDevice: () => Promise<createRemoteDevice の戻り値>（desktop/remote-windows.cjs の device()）
+ * getDevice: () => Promise<createRemoteDevice の戻り値>（desktop/remote-hosts.cjs の device()）
  * 戻り値の refresh() は、ホストが増減したときに呼ぶ（線を張り直してサーバーへ一覧を送る）
  */
 function attachRemoteAgentBridge(worker, { getDevice, log = () => {}, logDeliveryFailure = () => {}, hostExtras = null } = {}) {
