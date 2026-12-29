@@ -105,6 +105,8 @@ export function wireHosts({ protocolVersion }) {
   const stoppedRead = createStoppedCloudAccess({
     scope: () => app.plusHost?.status?.tenant?.id ?? currentWorkspaceId() ?? '',
     onRunning: hostId => { void Promise.resolve(app.hostConnections.hostConnection(hostId).retry()).catch(() => {}); },
+    // 設定の保存値を読むのはブラウザー版だけ。PC 版の設定の画面は手元の設定を出す
+    savedSettings: () => Boolean(app.plusHost),
     async read(hostId, kind, params, signal) {
       const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];

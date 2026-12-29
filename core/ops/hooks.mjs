@@ -82,7 +82,7 @@ const WRITE_PREVIEW = 'A dry run (dryRun: true) writes nothing and only returns 
 const defs = [
   // ---- 各エージェントの設定ファイル
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One configuration scan with file diagnostics' },
     id: 'hooks.scan', summary: 'agent:ops.hooks.scan.summary', risk: 'read',
     input: z.object({
@@ -192,7 +192,7 @@ const defs = [
 
   // ---- Pleiad の登録と担当
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'hooks.list', summary: 'agent:ops.hooks.list.summary', risk: 'read',
     input: z.object({ cwd }),
     output: z.object({ hooks: z.array(loose) }).passthrough(),
@@ -201,7 +201,7 @@ const defs = [
     handler: async (ctx, { cwd: dir }) => run(ctx, async () => shown(ctx, await ctx.hooks.view((await cwdFor(ctx, dir)) ?? null))),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One hook and its targets' },
     id: 'hooks.readPly',
     summary: 'agent:ops.hooks.readPly.summary',
@@ -317,7 +317,7 @@ const defs = [
   // ---- Hook × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。外部 MCP の一覧（context.mcpMatrix・setMcpAgent）と同じ形
   // 移行していなければ、今の担当の動きを写した形を返す（押した時点で写して保存する）。押せないセル（mode が toggle でない）は断る
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One configuration matrix across supported agents' },
     id: 'hooks.matrix', summary: 'agent:ops.hooks.matrix.summary', risk: 'read',
     input: z.object({ cwd, trust: z.boolean().optional().describe(D('scan', 'trust')) }),
