@@ -364,7 +364,7 @@ export function mountNotificationNavigation(ports) {
     },
     ensureSession: (id, hostId) => {
       if (ports.conversationRows.find(id, hostId ?? '')) return null;
-      if (hostId) return ports.hostRows?.ensure(hostId) ?? null;
+      if (hostId) return ports.hostRows?.ensure(hostId, [id]) ?? null;
       return ports.ensureListRows?.([id]) ?? null;
     },
     openFailed: () => notify(t('notify.openFailed')),

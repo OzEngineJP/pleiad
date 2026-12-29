@@ -291,6 +291,25 @@ try {
     }
   });
 
+  await scenario('33 子の会話の欄の最近の作業場所は、その子のホストの場所', async () => {
+    for (const at of [A, B]) {
+      await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);
+      await page.evaluate(([id, hostId]) => window.__notify(id, hostId ?? undefined), [at.child, at === A ? null : at.host.hostId]);
+      await page.locator('#workDialog[open]').waitFor(WAIT);
+      await page.locator('#workDialog').getByText(`parity child ${at.side}`).first().waitFor(WAIT);
+      await page.locator('#wkCwdChip').click();
+      const recent = page.locator('.clistbox [role=option]:visible');
+      await recent.first().waitFor(WAIT);
+      const listed = (await recent.allInnerTexts()).join(' | ').split(path.win32.sep).join('/');
+      assert.ok(listed.includes(`/${at === B ? B.host.name : 'local'}/work`) && !listed.includes(`/${at === B ? 'local' : B.host.name}/work`),
+        `${at.side}: 最近の場所はそのホストのもの（${listed}）`);
+      await shot(`33-${at.side}`);
+      await page.locator('#wkCwdChip').click();
+      await page.keyboard.press('Escape');
+      await page.locator('#workDialog[open]').waitFor({ state: 'detached', ...WAIT }).catch(() => {});
+    }
+  });
+
   await scenario('32 子の会話の通知は、B でも親の会話の上に重ねて開く', async () => {
     for (const at of [A, B]) {
       await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);

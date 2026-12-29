@@ -560,7 +560,7 @@ export function mountSessionSidebar(ports) {
     // 読み込み中も操作できる項目はすぐ出し、開いているメニューだけを差し替える。
     const update = otherRowActions.menu(s, x, y);
     void Promise.all([
-      otherRows.detail(hostId, id) ? null : otherRows.retry(hostId, id),
+      otherRows.detail(hostId, id) ? null : otherRows.hostRows.ensure(hostId, [id]),
       ports.hostAgents.listOn(hostId) ? null : ports.hostAgents.reloadList(hostId),
     ]).then(() => { if (update && ready()) full(update); });
   }

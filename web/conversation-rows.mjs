@@ -9,7 +9,7 @@
  * @param {(hostId: string) => boolean} o.isOwnHost
  * @param {(sessionId: string) => string | null | undefined} [o.knownHost] 開いていない会話のホスト（ルーターが知っていれば）
  * @param {(sessionId: string, hostId: string) => any} [o.held] ほかのホストで開いている会話の行（web/open-remote-session.mjs）
- * @param {(hostId: string, sessionId: string) => any} [o.hostRow] ほかのホストの行の控え（web/host-rows.mjs）
+ * @param {(hostId: string, sessionId: string) => any} [o.hostRow] ほかのホストの行（web/rows/other-rows.mjs の hostRows）
  */
 export function createConversationRows({ list, currentId, currentHost, isOwnHost, knownHost, held, hostRow }) {
   /** 会話のホスト。手元なら '' */

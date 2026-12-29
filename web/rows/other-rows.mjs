@@ -5,10 +5,14 @@
 //   組織   そのホスト（hostRows）。止まっているクラウドは、起こさずに読めた分
 //
 // 1 台のホストの行は、1 つの読み元からだけ出す。自分のホスト（この画面を配ったホスト）の行はここに入れない（web/session-list-sync.mjs）。
+// つながっているホストの会話の一覧（listSessions。全部の欄）を読むのもここだけで、脇の行の補いと、行を引く口（hostRows）が同じ物を使う。
 import { createRowList } from '../row-list.mjs';
 import { hostAccessLost } from '../host-connection.mjs';
 import { hasNoOwnHost, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 import { hostRows, ROWS_CACHE_KEY as STORE_KEY } from './sources.mjs';
+
+/** 1 回の頼みに添える keep の上限（サーバーの sidebarPage・windowRows が受ける件数） */
+const KEEP_MAX = 20;
 
 /** 変更が済んだ後、変える前の値の行が届いても、先に見せた値を残す長さ。過ぎたら届いた行に合わせる（ほかの端末が元の値に戻した時のため） */
 const BEHIND_MS = 10_000;
@@ -47,6 +51,18 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     for (const listener of listeners) listener();
   }
   const nothing = { rows: [], offline: new Set(), outdated: new Set() };
+  // ホストごとの、行を頼まれた会話（新しい順。検索・通知・子の会話から開く）。つなぎ直して読み直す時も keep に入れる
+  const wanted = new Map();
+  const keepOf = hostId => [...new Set([...keep(hostId), ...wanted.get(hostId) ?? []])].slice(0, KEEP_MAX);
+  const detailListeners = new Set();
+  const detailChanged = hostId => { for (const listener of detailListeners) listener(hostId); };
+  /** 行を読み直した・直した後の描き直し */
+  function detailed(hostId) {
+    shapes = new WeakMap();
+    seen = {};
+    changed();
+    detailChanged(hostId);
+  }
   // 行 → { 欄 → { value, old, base, until } }: 先に見せている変更。base は済んだ時の行（送っている間は null）、old はそれまでの値。
   // 行はホストから少し遅れて届くので、済んだ後にも old の行が来る。それは変更より前の行なので、外さずに待つ
   const edits = new Map();
@@ -114,10 +130,37 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     at.extra.delete(id);
     shapes = new WeakMap();
     seen = {};
+    if (entry?.loaded) detailChanged(id);
+  }
+
+  /** そのホストの知らせ。読み直しを待たずに、読んでいる行へ反映する */
+  function receive(hostId, entry, ev, schedule) {
+    const patch = (sessionId, fields) => {
+      const row = entry.rows.get(sessionId);
+      if (!row || Object.entries(fields).every(([name, value]) => row[name] === value)) return false;
+      entry.rows.set(sessionId, { ...row, ...fields });
+      return true;
+    };
+    let dirty = false;
+    if (ev.type === 'turnEnd' && ev.sessionId && 'interrupted' in ev) {
+      dirty = patch(ev.sessionId, { interrupted: ev.interrupted ?? null });
+      // 帯が数える更新の中断は、読んだ範囲の外の会話なら読み直して受け取る
+      if (ev.interrupted?.reason === 'update' && !entry.rows.has(ev.sessionId)) schedule();
+    } else if (ev.type === 'running') {
+      // ターンが始まった会話は中断ではなくなる（web/work-status.mjs の手元の扱いと同じ）
+      for (const turn of ev.turns ?? []) if (entry.rows.get(turn.sessionId)?.interrupted) dirty = patch(turn.sessionId, { interrupted: null }) || dirty;
+    } else if (ev.type === 'title' && ev.sessionId) dirty = patch(ev.sessionId, { title: ev.title });
+    else if (ev.type === 'sessionsChanged') {
+      if (ev.session?.id && ev.session.id === ev.sessionId) {
+        entry.rows.set(ev.session.id, { ...entry.rows.get(ev.session.id), ...ev.session });
+        dirty = true;
+      }
+      schedule();
+    }
+    if (dirty) detailed(hostId);
   }
 
   function details(at) {
-    if (!at.workspace && !at.stored.length) return;
     const ready = new Set(readable().filter(h => h.state === 'ready').map(h => h.id));
     for (const id of at.details.keys()) {
       if (!ready.has(id) || at.details.get(id).connection !== connectionOf(id)) forget(at, id);
@@ -126,11 +169,9 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       if (at.details.has(id) || at.removed.has(id)) continue;
       const connection = connectionOf(id);
       if (!connection) continue;
-      const entry = { connection, rows: new Map(), bots: [] };
-      entry.list = createList?.({ window: {
-        active: () => false, pageSize: () => 500,
-        keep: () => entry.target ? [...keep(id), entry.target] : keep(id),
-      } });
+      const entry = { connection, rows: new Map(), bots: [], asked: new Set(), loaded: false, startedAt: 0 };
+      // 読む量は手元の一覧と同じ決まり。一覧が見えていない間は小さい一覧（recentOnly）、見えたら 1 ページ 500 件
+      entry.list = createList?.({ window: { active: () => !visible(), pageSize: () => 500, keep: () => keepOf(id) } });
       at.details.set(id, entry);
       if (!entry.list) continue;
       const active = () => at === now && at.details.get(id) === entry && connection.state === 'ready';
@@ -138,19 +179,17 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
         entry.dirty = false;
         entry.kept = keep(id)[0];
         try {
-          prepare?.(id);
+          if (visible()) prepare?.(id);
           const args = entry.list.args();
-          const reply = await connection.command('listSessions', {
-            ...args, window: args.window, listed: true, workspaceId: at.workspace,
-          }, { bulk: true });
+          const reply = await connection.command('listSessions', { ...args, listed: true, workspaceId: at.workspace }, { bulk: true });
           if (!active()) return;
           const rows = entry.list.apply(reply, args);
           entry.failed = false;
+          entry.loaded = true;
+          entry.startedAt = Number(connection.ready?.startedAt) || 0;
           entry.rows = new Map(rows.map(row => [row.id, row]));
           entry.bots = rows.filter(row => row.bot);
-          shapes = new WeakMap();
-          seen = {};
-          changed();
+          detailed(id);
         } catch { entry.failed = true; entry.list.holdExternal(); }
       };
       const schedule = () => {
@@ -161,11 +200,10 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
         }, 200);
       };
       entry.off = connection.subscribe(frame => {
-        if (frame.kind === 'event' && frame.event?.type === 'sessionsChanged') schedule();
+        if (frame.kind === 'event' && frame.event) receive(id, entry, frame.event, schedule);
       });
       entry.dirty = true;
       entry.load = () => {
-        if (!visible()) { entry.dirty = true; return; }
         if (entry.pending || !active()) return entry.pending;
         clearTimeout(entry.timer);
         entry.pending = refresh().finally(() => {
@@ -177,6 +215,34 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       };
       entry.load();
     }
+  }
+
+  const entryOf = hostId => now?.workspace === workspaceId() ? now?.details.get(hostId) : undefined;
+
+  /**
+   * そのホストの、この会話たちの行を読む。行がもうあれば読まない。無い会話は keep に足して 1 回だけ読み直す
+   * （消えた会話で読み直しを繰り返さない。前の読みに失敗していた時は、もう一度読む）。ids を省くと、最初の読みを待つ。
+   * つながっていないホストには聞かない（開くだけでは起こさない）
+   */
+  async function ensure(hostId, ids = []) {
+    const asked = [...new Set(ids)].filter(id => typeof id === 'string' && id);
+    if (asked.length) wanted.set(hostId, [...new Set([...asked, ...wanted.get(hostId) ?? []])].slice(0, KEEP_MAX));
+    let entry = entryOf(hostId);
+    if (!entry) {
+      if (connectionOf(hostId)?.state !== 'ready') return;
+      await sync();
+      entry = entryOf(hostId);
+    }
+    if (!entry?.load) return;
+    const missing = () => asked.filter(id => !entry.rows.has(id) && !entry.asked.has(id));
+    const enough = () => entry.loaded && !entry.failed && !missing().length;
+    if (enough()) return;
+    // 走っている読みは、今足した会話を含まないことがある。終わってから確かめる
+    if (entry.pending) await entry.pending;
+    if (enough()) return;
+    const reading = missing();
+    await entry.load();
+    if (!entry.failed) for (const id of reading) if (!entry.rows.has(id)) entry.asked.add(id);
   }
 
   function stop() {
@@ -341,26 +407,39 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
 
   const rowOf = ({ hostId, id }) => now?.list.snapshot().rows.find(row => row.hostId === hostId && shapes.get(row)?.id === id);
 
+  // ほかのホストの会話の行を引く口（中断の帯・作業場所の候補・子の会話・bot のスレッドの判定）。読むのは上のホストごとの一覧だけ
+  const rowsPort = {
+    ensure,
+    find: (hostId, id) => entryOf(hostId)?.rows.get(id) ?? null,
+    rows: hostId => [...entryOf(hostId)?.rows.values() ?? []],
+    /** 読めているホストと、その行・起動時刻 */
+    loaded: () => now?.workspace !== workspaceId() ? [] : [...now?.details ?? []].filter(([, entry]) => entry.loaded)
+      .map(([hostId, entry]) => ({ hostId, sessions: [...entry.rows.values()], startedAt: entry.startedAt })),
+    /** ホストの口が使えるようになった */
+    connected: () => void sync(),
+    /** ホストの口が切れた。行を捨て、つなぎ直したら小さい一覧から読み直す */
+    disconnected(hostId) {
+      if (!now?.details.has(hostId)) return;
+      forget(now, hostId);
+      changed();
+    },
+    subscribe(listener) { detailListeners.add(listener); return () => detailListeners.delete(listener); },
+  };
+
   return {
-    sync, more,
+    sync, more, hostRows: rowsPort,
     hasOlder: () => Boolean(now && now.workspace === workspaceId() &&
       (remaining(now).length || [...now.details.values()].some(e => e.list?.moreRows()))),
     loadingOlder: () => Boolean(now?.loading),
     botSessions: hostId => now?.workspace === workspaceId() ? now?.details.get(hostId)?.bots ?? [] : [],
     show() {
-      if (!now || !visible() || now.workspace !== workspaceId()) return;
+      if (!now || now.workspace !== workspaceId()) return;
       for (const [id, entry] of now.details) {
-        if (entry.dirty || entry.kept !== keep(id)[0]) entry.load?.();
+        const current = keep(id)[0];
+        if (visible()) {
+          if (entry.dirty || entry.kept !== current || entry.list?.partial()) entry.load?.();
+        } else if (current && entry.loaded && !entry.rows.has(current)) void ensure(id, [current]);
       }
-    },
-    async retry(hostId, id) {
-      const entry = now?.details.get(hostId);
-      if (!entry?.load) return;
-      if (entry.pending) await entry.pending;
-      if (!entry.failed && entry.rows.has(id)) return;
-      // 検索などでまだ読んでいないページの行を押したときは、その会話も指定する。
-      entry.target = id;
-      try { await entry.load(); } finally { entry.target = null; }
     },
     detail: (hostId, id) => now?.workspace === workspaceId() && !now?.details.get(hostId)?.failed ? now?.details.get(hostId)?.rows.get(id) : null,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
@@ -379,6 +458,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     forgetHost(hostId) {
       if (!now || now.workspace) return;
       forget(now, hostId);
+      wanted.delete(hostId);
       now.removed.add(hostId);
       now.list.forgetHost(hostId);
     },

@@ -245,6 +245,8 @@ export function wireSession() {
   });
   app.listVisible = app.sessionSidebar.listVisible;
   app.otherRows = app.sessionSidebar.otherRows;
+  app.hostRows = app.otherRows.hostRows;
+  app.hostRows.subscribe(hostId => app.hostRowsChanged?.(hostId));
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 

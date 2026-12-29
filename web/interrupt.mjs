@@ -89,7 +89,7 @@ const RESUME_STRIP_KEY = 'pleiad-update-interrupts-dismissed';
 
 /**
  * 「更新で中断した会話が N 件あります」の帯。sessions・startedAt は手元の一覧と起動時刻。others はつながっているほかのホストの
- * { hostId, sessions, startedAt }（web/host-rows.mjs）。更新で起動し直したかはホストごとに違うので、そのホストの起動時刻で数える
+ * { hostId, sessions, startedAt }（web/rows/other-rows.mjs の hostRows）。更新で起動し直したかはホストごとに違うので、そのホストの起動時刻で数える
  */
 export function createResumeStrip({ resume, sessions, startedAt, others = () => [], applying, storage, present }) {
   let busy = false, error = '', disposed = false, dismissed = 0;

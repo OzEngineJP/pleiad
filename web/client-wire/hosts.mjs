@@ -18,7 +18,6 @@ import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-rea
 import { currentWorkspaceId } from '../current-workspace.mjs';
 import { createWindowSessionWatch } from '../panel-windows.mjs';
 import { createHostActivity, activityForHost } from '../host-activity.mjs';
-import { createHostRows } from '../host-rows.mjs';
 
 // 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
 const RUNNING_REREAD_TIMEOUT_MS = 10_000;
@@ -164,8 +163,8 @@ export function wireHosts({ protocolVersion }) {
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
           app.openRemote?.retry(hostId);
-          // そのホストの行の全部の欄（中断した会話の帯・作業場所の候補・子の会話の開き方が使う）
-          void app.hostRows.load(hostId, { startedAt: connection.ready?.startedAt });
+          // そのホストの会話の行（中断した会話の帯・作業場所の候補・子の会話の開き方が使う）を読み始める
+          app.hostRows?.connected(hostId);
           // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
@@ -179,7 +178,7 @@ export function wireHosts({ protocolVersion }) {
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
-          app.hostRows.drop(hostId);
+          app.hostRows?.disconnected(hostId);
         }
         prevState = state;
         app.controls?.paint?.();
@@ -254,18 +253,15 @@ export function wireHosts({ protocolVersion }) {
     });
   };
   app.requestHost = app.hostRouter.requestHost;
-  app.hostRows = createHostRows({
-    request: (command, args) => app.requestHost(command, args),
-    isReady: (hostId) => app.hostConnections.hostConnection(hostId).state === 'ready',
-    changed: (hostId) => {
-      app.syncResumeStrip?.();
-      if (app.hostRouter.currentHostId === hostId) {
-        app.syncResume?.();
-        app.syncTopbar?.().catch(() => {});
-        app.syncRunState?.();
-      }
-    },
-  });
+  // ほかのホストの会話の行が変わった（web/rows/other-rows.mjs の hostRows。web/client-wire/session.mjs が配線する）
+  app.hostRowsChanged = (hostId) => {
+    app.syncResumeStrip?.();
+    if (app.hostRouter.currentHostId === hostId) {
+      app.syncResume?.();
+      app.syncTopbar?.().catch(() => {});
+      app.syncRunState?.();
+    }
+  };
   // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
   // ほかのホストは手元の稼働一覧を上書きせず、対象の会話の実行中・中断中とターンの印だけを直す
   app.readRunning = async (sessionId) => {
@@ -306,7 +302,6 @@ export function onRemoteHostMessage(hostId, m) {
     const ev = m.event;
     if (!ev) return;
     app.hostRouter.recordEvent(hostId, ev);
-    app.hostRows?.receive(hostId, ev);
     // 帯・入力欄から再開した会話は、ターンが始まったら押せない状態を解く（手元は web/work-status.mjs の applyRunning）
     if (ev.type === 'running') for (const turn of ev.turns ?? []) app.resumeSettled?.(turn.sessionId);
     if (ev.type === 'waitingCards') {
