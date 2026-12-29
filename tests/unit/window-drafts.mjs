@@ -85,13 +85,85 @@ export default async function (t) {
   app.host = A;
   t.ok('先の PC に戻っても元の会話', app.chats.get('s')?.text === 'x');
 
+  // 窓で書く → 主の画面で同じ内容を読む → 主の画面で送る → つなぎ直す。
+  for (const dirty of [false, true]) {
+    const same = rig();
+    const hostCopy = { ...draft(), dirty };
+    same.source.set(A, [json([['s', hostCopy]]), null, null]);
+    same.chats.replace('s', { ...hostCopy, dirty: false, revision: 'other' });
+    await same.collect();
+    t.ok('同じ会話を主の画面で読んだら元を片付ける dirty=' + dirty, !same.source.get(A)[0] && same.chats.get('s').revision === 'other');
+    await same.chats.write('s', draft(''));
+    await same.collect();
+    t.ok('送った会話は再接続で戻らない dirty=' + dirty, !same.chats.get('s')?.text);
+  }
+  const clean = rig();
+  clean.source.set(A, [json([['s', { ...draft(), dirty: false }], ['u', { ...draft(), dirty: undefined }],
+    ['', { ...draft(), dirty: false }]]), null, null]);
+  await clean.collect();
+  clean.chats.selectBlank(A, '');
+  t.ok('ホストに保存済みの会話だけは窓から消して主の欄に足さない', !clean.chats.get('s') && !clean.source.get(A)[0]);
+  t.ok('保存状態の無い会話と新しいチャットは引き継ぐ', Boolean(clean.chats.get('u') && clean.chats.get('')));
+
+  const duplicates = rig();
+  function incomingCopies() {
+    return [json([['s', { ...draft(), edit }], ['', draft()]]), json({ owner: '', parked: { w: draft() } }),
+      json([['ch:c', { ...draft(), at: 1 }], ['th:c:t', { ...draft(), at: 2 }]])];
+  }
+  duplicates.source.set(A, incomingCopies());
+  await duplicates.collect();
+  duplicates.source.set(A, incomingCopies());
+  duplicates.chats.replace('s', { ...draft(), edit, revision: 'next' });
+  duplicates.chats.replace('', { ...draft(), revision: 'next' });
+  duplicates.channels.get(feed).at++;
+  duplicates.channels.get(thread).at++;
+  await duplicates.collect();
+  t.ok('ホスト付きの会話・新しいチャット・流れ・スレッドは版や時刻が違っても片付ける',
+    !duplicates.source.get(A)[0] && !duplicates.source.get(A)[2] && !JSON.parse(duplicates.source.get(A)[1]).parked.w);
+  const blanks = rig();
+  blanks.data.set('pleiad-blank-drafts-v1', json({ owner: '', parked: { w: { ...draft(), dirty: false } } }));
+  blanks.chats.replace('', { ...draft(), revision: 'local' });
+  blanks.source.set(A, [json([['', draft()]]), json({ owner: '', parked: { w: draft() } }), null]);
+  await blanks.collect();
+  t.ok('新しいチャットの手元の欄と退避中の欄も内容で照合する', !blanks.source.get(A)[0]
+    && !JSON.parse(blanks.source.get(A)[1]).parked.w && blanks.chats.get('').revision === 'local');
+
+  const different = rig();
+  different.source.set(A, incomingCopies());
+  different.chats.replace('s', draft());
+  different.chats.replace('', { ...draft(), attached: [file] });
+  different.channels.set(thread, { ...draft(), edit, at: 1 });
+  await different.collect();
+  t.ok('本文だけ同じでも添付・編集が違う分は残す', JSON.parse(different.source.get(A)[0]).length === 2 && JSON.parse(different.source.get(A)[2]).length === 1);
+
+  // サーバーから読み込んだだけのスレッド。端末の入れ物はまだ空。
+  const visible = rig();
+  const raw = json([['th:c:t', { ...draft(), at: 1 }]]);
+  visible.source.set(A, [null, null, raw]);
+  let restored = false;
+  const unwatch = watchDrafts({ occupied: key => key === thread && { ...draft(), at: 3 }, restore() { restored = true; } });
+  try {
+    const write = visible.storage.setItem;
+    visible.storage.setItem = () => {};
+    await visible.collect();
+    t.ok('開いた欄と同じでも読み戻せるまで窓に残す', visible.source.get(A)[2] === raw && !visible.channels.size);
+    visible.storage.setItem = write;
+    await visible.collect();
+    t.ok('開いた欄と同じ分を端末に保存し、欄は描き直さない', !visible.source.get(A)[2] && !restored
+      && parseDrafts(visible.data.get(DRAFT_STORE)).has(thread));
+  } finally { unwatch(); }
+  visible.channels.delete(thread);
+  visible.data.delete(DRAFT_STORE);
+  await visible.collect();
+  t.ok('送ったスレッドは再接続で戻らない', !visible.channels.has(thread));
+
   const local = rig();
   const incoming = () => [json([['s', draft()], ['', draft()]]), null, channelRows];
   local.source.set(A, incoming());
   local.chats.replace('s', draft('l'));
   local.chats.replace('', draft('l'));
   local.channels.set(feed, { ...draft('l'), at: 3 });
-  const stop = watchDrafts({ occupied: key => key === thread, restore() {} });
+  const stop = watchDrafts({ occupied: key => key === thread ? draft('l') : null, restore() {} });
   try { await local.collect(); } finally { stop(); }
   t.ok('手元と打鍵中の欄を優先し、元を消さない', local.chats.get('s').text === 'l' && local.channels.size === 1 && json(local.source.get(A)) === json(incoming()));
   local.chats.discard('s');

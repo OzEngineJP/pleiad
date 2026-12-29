@@ -327,7 +327,7 @@ export function mountMainConversationDrafts(ports) {
     const creationRequest = !id ? state.draft.creationRequest ?? old?.creationRequest : null;
     const value = { text, attached, editing: ports.shellComposer.active ? undefined : ports.composerEditor.snapshotEditing(), version: 2, revision: ports.draftRevision, dirty: true, ...(creationRequest ? { creationRequest } : {}) };
     // 「編集中」も下書きと一緒に残す（会話を切り替えても、読み込み直しても続く。web/composer/edit-mode.mjs の snapshot）
-    const edit = chatEdit.snapshot();
+    const edit = chatEdit.snapshot() ?? (ports.openingDraft?.id === id ? ports.openingDraft.pendingEdit : null);
     if (edit) value.edit = edit;
     return persistDraft(id, value);
   }
@@ -404,8 +404,12 @@ export function mountMainConversationDrafts(ports) {
     void setShownOnChange(b, failed, { kind: "fast" }).then(settle);
     void setShownOnChange(fail, failed, { kind: "fast" });
   }
-  function loadDraft({ waitForHistory = false } = {}) {
+  function restoreEdit(edit) {
+    if (edit && state.current) chatEdit.restore(edit, id => { const f = editTarget(id); return f ? { tail: f.tail } : null; });
+  }
+  function loadDraft({ waitForHistory = false, editOnly = false } = {}) {
     const d = drafts.get(draftKey());
+    if (editOnly) return restoreEdit(d?.edit);
     chatEdit.reset();
     ports.shellComposer.reset();
     // 添付の実体を先に置く（本文の印は、ここにあるものだけが札になる。無い印・古い下書きの添付は「文末に付く」）
@@ -419,7 +423,7 @@ export function mountMainConversationDrafts(ports) {
     ports.attachMenu?.reset();
     setDraftNote("restored");
     // 編集中だった会話は、元の発言がまだあれば「編集中」に戻す（無ければ脇の書きかけを足して編集をやめる）
-    if (!waitForHistory && d?.edit && state.current) chatEdit.restore(d.edit, id => { const f = editTarget(id); return f ? { tail: f.tail } : null; });
+    if (!waitForHistory) restoreEdit(d?.edit);
   }
   // 既に開いている欄には、保存待ちの打鍵・添付・編集が無いときだけ反映する。
   function selectBlankHost(hostId) {

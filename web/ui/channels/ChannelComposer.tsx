@@ -47,7 +47,7 @@ export type ThreadComposerKit = {
   createComposer: (options: Loose) => Loose;
   draftStore: () => Map<string, Loose>;
   persistDrafts: () => void;
-  watchDrafts?: (listener: { occupied(key: string): boolean; restore(key: string, draft: Loose): void }) => () => void;
+  watchDrafts?: (listener: { occupied(key: string): Loose | null; restore(key: string, draft: Loose): void }) => () => void;
 };
 const panel = panelRaw as unknown as (chip: HTMLElement, pop: HTMLElement, options: Loose) => Loose;
 
@@ -411,18 +411,21 @@ export function createThreadComposer(createRoot: MountRoot, {
 
   // 許可・添付転送を待つ間、欄には次の文だけを出す。遅延保存や画面を閉じるときの保存には送る分も含める。
   let awaitingPost: ReturnType<typeof takeSent> | null = null;
-  function saveDraft() {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = null;
-    if (!draftKey) return;
+  function snapshotDraft() {
     const snap = edit.snapshot() ?? pendingEdit;
     const chosenHost = placeHandlers?.chosenHost?.();
     const rest = input.value ?? '';
     const text = awaitingPost ? [awaitingPost.text, rest].filter(Boolean).join('\n\n') : rest;
     const attached = awaitingPost ? [...awaitingPost.attached, ...c.attach.items] : c.attach.items;
     const editing = awaitingPost ? (rest ? null : awaitingPost.editing) : input.editor.snapshotEditing();
-    const d = { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
-    if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
+    return { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
+  }
+  function saveDraft() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!draftKey) return;
+    const d = snapshotDraft();
+    if (!d.text.trim() && !d.attached.length && !d.edit) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
     saveServerDraft(d);
   }
@@ -952,7 +955,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (d?.edit) pendingEdit = d.edit;
   }
   const unwatchDrafts = kit.watchDrafts?.({
-    occupied: key => key === draftKey && Boolean(busy() || input.value || c.attach.items.length || edit.active || pendingEdit || awaitingPost),
+    occupied: key => key === draftKey && (busy() || input.value || c.attach.items.length || edit.active || pendingEdit || awaitingPost) ? snapshotDraft() : null,
     restore(key, draft) {
       if (key !== draftKey) return;
       restoreDraft(draft);

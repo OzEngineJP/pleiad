@@ -3,7 +3,7 @@ import { personStorage } from '../person-storage.mjs';
 // 入力欄そのものは web/ui/channels/ChannelComposer.tsx（流れもスレッドも同じ部品）。ここは入れ物の読み書きと、チャンネルを消したときの後始末だけ。
 import { DRAFT_LIMIT, DRAFT_STORE, draftPlace, feedDraftKey, threadDraftKey, parseDrafts, serializeDrafts } from './ch-attach-model.mjs';
 import { placeKey } from '../host-ref.mjs';
-import { takeRows } from '../window-drafts.mjs';
+import { sameInput, takeRows } from '../window-drafts.mjs';
 
 let drafts = null;
 export const draftStore = () => (drafts ??= parseDrafts((() => { try { return personStorage().getItem(DRAFT_STORE); } catch { return null; } })()));
@@ -42,21 +42,26 @@ export function watchDrafts(composer) {
 export function takeChannelDrafts(hostId, raw, stored = draftStore()) {
   if (!raw) return null;
   const next = new Map(stored);
+  const visible = new Set();
   const change = takeRows(raw, hostId, (id, value) => {
     if (!draftPlace(id) || !Number.isFinite(value.at) || !value.text.trim() && !value.attached.length && !value.edit) return false;
     const key = placeKey(hostId, id);
     const draft = parseDrafts(JSON.stringify([[key, value]])).get(key);
-    if (stored.has(key)) return JSON.stringify(stored.get(key)) === JSON.stringify(draft);
+    // サーバーから欄に戻しただけの分も、同じ内容なら端末に書いてから元を片付ける。
+    const open = [...composers].map(c => c.occupied(key)).find(Boolean);
+    if (open && !sameInput(open, draft)) return false;
+    if (next.has(key)) return sameInput(next.get(key), draft);
     // 手元を追い出さない。件数に空きができてから次の接続で拾う。
-    if (next.size >= DRAFT_LIMIT || next.has(key) || [...composers].some(c => c.occupied(key))) return false;
-    next.set(key, draft);
+    if (next.size >= DRAFT_LIMIT) return false;
+    if (open) visible.add(key);
+    next.set(key, open || draft);
     return true;
   });
   if (!change || !persistDrafts(next)) return null;
   for (const [key, draft] of next) {
     if (stored.has(key)) continue;
     stored.set(key, draft);
-    for (const composer of composers) composer.restore(key, draft);
+    if (!visible.has(key)) for (const composer of composers) composer.restore(key, draft);
   }
   return change;
 }

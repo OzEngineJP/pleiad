@@ -470,6 +470,7 @@ export function createMainConversationSelection(ports) {
       const localDraft = ports.drafts.get(id);
       const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
       ports.openingDraft = { id, editable, restoreAccess, revision: ports.draftRevision, localDraft, transferDraft,
+        pendingEdit: fresh ? null : localDraft?.edit,
         dirty: editedBeforeRetry || localDraft?.dirty || transferDraft };
       if (editable) {
         $("prompt").disabled = false;
@@ -756,7 +757,14 @@ export function createMainConversationSelection(ports) {
     const res = await mainView.paint(data, {
       id, load, keepUpTo, transition, quiet, plan,
       beforeFirstPaint: () => {
-        if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (ports.openingDraft !== draftAtOpen || ports.draftRevision !== draftAtOpen.revision)) return;
+        if (quiet || draftAtOpen && ports.openingDraft !== draftAtOpen) return;
+        // 履歴待ちの打鍵は読み直さず、元の発言に対する編集だけを再開する。
+        const pendingEdit = draftAtOpen?.pendingEdit;
+        if (pendingEdit) draftAtOpen.pendingEdit = null;
+        if (empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && ports.draftRevision !== draftAtOpen.revision) {
+          if (pendingEdit) ports.loadDraft({ editOnly: true });
+          return;
+        }
         const local = ports.drafts.get(id);
         // 下書きの欄が無い返事（止まったクラウドの読み取り）は「下書きは空」ではない。端末の写しのまま出す
         if (data?.draft !== undefined && !local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
