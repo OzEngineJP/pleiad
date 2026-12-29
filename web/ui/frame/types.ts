@@ -103,8 +103,8 @@ export interface SettingsEntry {
   layout?: 2;
   /** Plus の本文の欄の名前（検索に載せる） */
   fields?: readonly SettingsField[];
-  /** タブを出すか（中身が無いときに消すもの）。画面とホストの種類で決まるものは web/frame-settings.mjs に書く */
-  tabVisible?: (tab: string) => boolean;
+  /** タブを出すか（中身が無いときに消すもの）。scope はページで選んでいる範囲（ページの一覧を作るときは渡らない）。画面とホストの種類で決まるものは web/frame-settings.mjs に書く */
+  tabVisible?: (tab: string, scope?: SettingScope) => boolean;
   /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;

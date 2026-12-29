@@ -75,6 +75,10 @@ export function useScopeFolders(source?: SettingsScopeSource) {
 /** 選んだ範囲。folderId はフォルダーの絶対パス */
 export type ScopeChoice = { scope?: SettingScope; folderId?: string };
 
+/** 選んだ範囲（choice）のうち、このページで効くもの。無い範囲なら「この PC」（無ければ先頭） */
+export const scopeOfPage = (scopes: readonly SettingScope[], choice: ScopeChoice): SettingScope =>
+  choice.scope && scopes.includes(choice.scope) ? choice.scope : scopes.includes('host') ? 'host' : scopes[0];
+
 /**
  * 範囲を持つページ。範囲の切り替え（ScopeHeaderBar）を 1 つだけ作って head に渡し、本文へ選んだ範囲を渡す。
  * 選んだ範囲（choice）は設定の画面に 1 つで、ページやタブを替えても保つ。そのページに無い範囲なら「この PC」（無ければ先頭）
@@ -97,7 +101,7 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
   const latest = useRef(choose);
   latest.current = choose;
   const group = scopes.join(',');
-  const scope: SettingScope = chosen.scope && scopes.includes(chosen.scope) ? chosen.scope : scopes.includes('host') ? 'host' : scopes[0];
+  const scope = scopeOfPage(scopes, chosen);
   const folder = scope === 'folder' ? (folders.folders.find(item => item.id === chosen.folderId) ?? folders.folders[0])?.path : undefined;
   const value = useMemo<SettingScopeValue>(() => {
     const where = scope === 'folder' ? { scope, folder } : { scope };

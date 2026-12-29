@@ -303,7 +303,7 @@ try {
       if (width === 360) await page.locator('#settingsOpener').click();
       await shot('settings', 'settings-agents');
       await page.locator('#generalTab').click();
-      await page.locator('#generalPanel .nf-section').first().waitFor();
+      await page.locator('#generalPanel .setting-section').first().waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.deepEqual(errors, []);
       console.log('OK workspace frame, editor, shared Markdown, database views, row, settings', width, theme);

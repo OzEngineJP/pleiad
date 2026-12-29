@@ -44,7 +44,7 @@
       "failed": "ログイン情報を入力できませんでした。"
     },
     "invalidTool": "pleiad_browser のツールの名前か引数が正しくありません。",
-    "off": "ブラウザーの操作は、ユーザーの設定で「使用しない」になっています。",
+    "off": "ブラウザーの操作は、ユーザーの設定で「使わない」になっています。",
     "closeWindow": { "description": "この会話の Chrome のウィンドウを閉じ、最後の画面を会話に残す。次に使うときは新しいウィンドウが開く。", "closed": "Chrome のウィンドウを閉じました。次に使うときは新しいウィンドウが開きます。", "none": "この会話に開いている Chrome のウィンドウはありません。", "failed": "Chrome のウィンドウを閉じられませんでした。", "busy": { "waiting": "人への依頼（hand_to_user）の答えを待っている間は、ウィンドウを閉じられません。答えが出てからもう一度呼んでください。", "human": "人が Chrome のウィンドウを引き継いでいる間は、ウィンドウを閉じられません。人が戻してからもう一度呼んでください。" } },
     "closeWindowTask": { "description": "task に直接委譲した子の taskId を指定すると、その子のウィンドウを閉じる。孫や別の会話の子は指定できない。", "argument": "この会話から直接委譲した子の taskId。省くとこの会話のウィンドウを閉じる。", "none": "指定した子に開いている Chrome のウィンドウはありません。",
       "refused": { "invalid": "task には委譲した子の taskId を文字列で指定してください。", "notChild": "指定したタスクは、この会話からこの PC で直接委譲した子ではありません。孫・別の会話の子・ほかのホストに任せた子のウィンドウは閉じられません。", "changed": "指定したタスクの持ち主が変わったため、ウィンドウを閉じませんでした。" } },
@@ -2758,7 +2758,7 @@
       "auto": "自動圧縮の入切（有効と、エージェントごとの有効）。数（閾値のトークン数・放置の分数・委譲した Claude の子の空き）はここでは変えられない（渡した古い値は無視する）。自動圧縮の線は会話・候補ごとに選べる（sessions.setTurnSettings の contextLimit。選んでいなければ今の値）。"
     },
     "contextRebuild": "会話の区切り（放置の後・エージェントの切り替え）で、要約の代わりに記録から組み立て直した引き継ぎを渡すか（true / false）。入れている間は放置の自動圧縮を止める。",
-    "browserAccess": "ブラウザーの操作の権限（always: 常に許可・ask: 確認する・off: 使用しない。既定は always）。ask は「許可したサイト」で常に許可したサイトのほかを開く前と、外部の読み込みの前に確認する。off は会話にブラウザーを渡さず、エージェントのブラウザーの道具も断る。緩める向き（off → ask・ask → always）はユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。前からの confirmAgentSites・confirmExternalLoads のどちらかがオンなら ask。",
+    "browserAccess": "ブラウザーの操作の権限（always: 常に許可・ask: 確認する・off: 使わない。既定は always）。ask は「許可したサイト」で常に許可したサイトのほかを開く前と、外部の読み込みの前に確認する。off は会話にブラウザーを渡さず、エージェントのブラウザーの道具も断る。緩める向き（off → ask・ask → always）はユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。前からの confirmAgentSites・confirmExternalLoads のどちらかがオンなら ask。",
     "browserSites": "許可したサイトの一覧（origin と mode の組。mode は always: 常に許可・ask: 確認する）。エージェントのサイトの許可と外部の読み込みの許可を origin ごとにまとめたもので、同じサイトがどこかで ask なら ask。常に許可を足す・確認するを外す向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。上限 500 件。",
     "chromeProfiles": "エージェントが使ってよい Chrome のプロフィール（browser・dir の一覧。null はすべて。既定は null）。一覧の外のプロフィールは選べず、開いているその窓も使えない。新しい会話のプロフィール（chromeNewProfile）を含める。空にはできない。足す・null に戻す向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。",
     "confirmAgentSites": "エージェントのブラウザーが新しいサイトを開く前に確認するか。",
@@ -2773,7 +2773,7 @@
     "chromeWindowReuse": "ボット・ルーティンの会話が、前の会話の Chrome のウィンドウとタブを引き継ぐ範囲（bot: 同じボットの会話どうし・routine: 同じルーティンの実行どうし・conversation: 引き継がず会話ごとに開く。既定は bot。null で既定に戻す）。前の会話がウィンドウを使い終えているときだけ引き継ぐ。Pleiad の画面で始めた会話は対象外。",
     "chromeWindowBackground": "新しく開いた会話の Chrome のウィンドウが前面を取ったら、それまで使っていたアプリに前面を戻すか（true / false。既定は true。null で既定に戻す）。macOS で効く。Windows ではウィンドウをいつも画面の外に隠して開く。",
     "launchAtLogin": "OS にサインインしたら Pleiad を起動するか（true / false。値は OS の登録を読み直した実際の状態）。起動はウィンドウを前面に出さない静かな起動。ホストとして受け付ける PC を再起動後も使えるようにする。インストールした Windows / macOS 版だけで、使えない構成ではオンにできない。",
-    "computerUse": "コンピューターの操作の設定（有効・全アプリの許可・常に許可のアプリ）。access は権限（always: 常に許可・ask: 確認する・off: 使用しない）で、enabled と allowAllApps から決まる（off = enabled: false、always = allowAllApps: true、それ以外は ask）。access を渡すと 2 つのスイッチをそれに合わせる。緩める向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。",
+    "computerUse": "コンピューターの操作の設定（有効・全アプリの許可・常に許可のアプリ）。access は権限（always: 常に許可・ask: 確認する・off: 使わない）で、enabled と allowAllApps から決まる（off = enabled: false、always = allowAllApps: true、それ以外は ask）。access を渡すと 2 つのスイッチをそれに合わせる。緩める向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。",
     "delegationRouting": "委譲先の自動選択の設定（種類ごとの自動選択・段・候補・段ごとの思考の強さ。キーは含まない）。",
     "plyInstructions": "Pleiad が会話に足す指示の項目。",
     "context": {

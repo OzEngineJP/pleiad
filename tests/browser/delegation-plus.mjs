@@ -161,6 +161,7 @@ try {
     ok('未ログイン: 一覧の一番上が「Pleiad Plus にログイン…」', items[0]?.text === 'Pleiad Plus にログイン…', JSON.stringify(items));
     ok('未ログイン: Plus そのものは選べない', !plusItem(items), JSON.stringify(items));
     ok('未ログイン: キーを登録する口がある', items.some(item => item.text === 'キーを登録…'), JSON.stringify(items));
+    ok('未ログイン: 選ぶ前から、何をどこへ送るかが出る', (await line(page)).includes('依頼文と作業の種類を OpenRouter に送ります'), await line(page));
     ok('未ログイン: 「使わない」を選んだ状態', items.find(item => item.text.startsWith('使わない'))?.checked === true && await chosen(page) === '使わない', await chosen(page));
     await shot(page, 'signed-out');
   }
@@ -196,7 +197,13 @@ try {
     await choose(page, /OpenRouter ·/);
     await until(async () => keyItem(await choices(page))?.checked, 'OpenRouter に印', 60_000);
     ok('OpenRouter を選ぶと plus の印が消える', !plusItem(await choices(page)).checked);
-    ok('行に選んだキーの名前と、送る先が出る', await chosen(page) !== 'Pleiad Plus' && (await line(page)).includes('OpenRouter に送'), `${await chosen(page)} / ${await line(page)}`);
+    const part = await line(page);
+    ok('行に選んだキーの名前と、送る先と「キーを管理」が出る', await chosen(page) !== 'Pleiad Plus' && ['OpenRouter に送', 'キーを管理'].every(text => part.includes(text)), `${await chosen(page)} / ${await line(page)}`);
+    // 「キーを管理」は、キーを置いてあるページを開く
+    await page.locator('#delegationPanel').getByRole('button', { name: 'キーを管理' }).click();
+    await until(async () => await page.locator('#settingsTitle').innerText() === '秘密情報と変数', '秘密情報と変数のページ', 15_000);
+    ok('「キーを管理」で、秘密情報と変数のページが開く', true);
+    await openDelegation(page);
     // もう一度 Plus を選ぶ → OpenRouter の印が消える
     await choose(page, /^Pleiad Plus/);
     await until(async () => plusItem(await choices(page))?.checked, 'plus に印', 60_000);
@@ -218,7 +225,7 @@ try {
   {
     if (await chosen(page) !== 'Pleiad Plus') await choose(page, /^Pleiad Plus/);
     await until(async () => await chosen(page) === 'Pleiad Plus', 'plus を選ぶ');
-    ok('上限: 選んでいる間は、行の下にも理由が出る', (await line(page)).includes('今月の上限に達しました'), await line(page));
+    ok('上限: 選んでいる間は、行の下にも理由と「アカウントを管理」が出る', /今月の上限に達しました[^]*アカウントを管理/.test(await line(page)), await line(page));
     await signOut();
     // 保存先が Plus のログアウトは、ログインの入口へ戻る（states.md「ログアウト（保存先が Plus）」）。
     // ［この PC に保存して始める］で画面が開き直るので、同じ設定を開き直して確かめる
@@ -231,7 +238,7 @@ try {
     const item = plusItem(await choices(page));
     ok('ログアウト: plus の印は残る・選び直せない', item?.checked && item.disabled && await chosen(page) === 'Pleiad Plus', JSON.stringify(item));
     ok('ログアウト: 行の下から、そのままログインできる', await row(page).getByRole('button', { name: 'ログイン', exact: true }).isVisible(), await line(page));
-    ok('ログアウト: 効き目の文は「キーが無い」と同じ（難しさを「中」と扱う）', (await page.locator('.settings-content .settings-page-head').innerText()).includes('キーが登録されていない'));
+    ok('ログアウト: 効き目の文は「キーが無い」と同じ（難しさを「中」と扱う）', (await page.locator('.settings-content .settings-page-head').innerText()).includes('難しさをいつも「中」として選びます'));
     await shot(page, 'plus-checked-signedout');
   }
 

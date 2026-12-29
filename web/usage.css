@@ -1,25 +1,8 @@
-.usage-card { background: var(--surface-1); border-radius: var(--r-m); padding: 20px; margin-block: 16px; }
-.usage-card h3 { margin: 0 0 16px; }
-.usage-card h4 { margin: 20px 0 8px; }
-.usage-window { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; margin-block: 16px; }
-.usage-window progress { grid-column: 1 / -1; width: 100%; height: 8px; border: none; border-radius: var(--r-pill); overflow: hidden; appearance: none; }
-.usage-window progress::-webkit-progress-bar { background: var(--surface-3); }
-.usage-window progress::-webkit-progress-value { background: var(--fill-primary); color: var(--on-fill); border-radius: var(--r-pill); }
-.usage-window progress::-moz-progress-bar { background: var(--fill-primary); color: var(--on-fill); border-radius: var(--r-pill); }
-.usage-window small { grid-column: 1 / -1; }
 .usage-note { color: var(--ink-weak); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 /* 短い間隔の上限で今止まっている枠（Issue #111）。日次・週次の枠が 0% でも使えないことを、枠の表より先に出す */
 .usage-held { margin-block: 12px; color: var(--ink-strong); }
 .usage-held p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .usage-held small { display: block; }
-.usage-table { width: 100%; font-size: 12px; border-collapse: collapse; }
-.usage-table th, .usage-table td { padding: 8px 4px; text-align: right; font-weight: normal; }
-.usage-table th:first-child { text-align: left; }
-@media (max-width: 600px) {
-  .usage-card { padding: 12px; }
-  .usage-window { grid-template-columns: 1fr; }
-  .usage-table { font-size: 11px; }
-}
 
 /* ==================== 使用量の札（入力欄の上の帯。web/header-usage.mjs） ====================
    枠の名前（弱い字）＋ 文脈のメーターと同じ 47×5 の棒（輪は読み込み中の回転に見えるので使わない）＋ 率 ＋ ▾。
@@ -116,11 +99,6 @@
 @media(prefers-reduced-motion:reduce){.usage-pop:not([hidden]){animation:none}.usage-chip .usage-mini i{transition:none}}
 
 .usage-other .usage-note{font-weight:400}
-.usage-provider small{font-weight:400;margin-left:4px}
-.usage-window progress:has(+ [role=status]){opacity:.55}
-
-.usage-screen-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.usage-screen-head h3{margin:0}
 
 /* Conversation menus and sheets share the quota bar, with no new surface inside the sheet. */
 .conversation-menu-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}

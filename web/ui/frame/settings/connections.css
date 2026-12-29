@@ -1,0 +1,673 @@
+/* 設定 › 接続先（エージェント・使用量）。1 行ずつ並べ、面は敷かない。エージェントの開いた中と知らせは、ロゴの分（32px）だけ下げる */
+
+/* ---- エージェントの行 ---- */
+.settings-lane .agent-list > .agent-card {
+  padding: 0;
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.agent-row > .row-be,
+.agent-row > .row-be :is(svg, img) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.agent-row-text,
+.agent-note-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-row-name {
+  display: block;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.agent-row-line,
+.agent-note-text > small {
+  display: block;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.agent-row-line .run {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.agent-row-line.flash {
+  border-radius: var(--r-s);
+  animation: agent-row-flash var(--dur-slow) var(--ease-organic);
+}
+
+.agent-strong,
+.agent-note-text > small.agent-strong {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.agent-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 14em;
+  vertical-align: bottom;
+  color: var(--ink-blue);
+}
+
+.agent-host .i {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.agent-host > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-row-actions > a.btn {
+  text-decoration: none;
+}
+
+/* 右端の丸いボタンは、絵の端を列の右端に揃える */
+.agent-row-actions > .btn-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.agent-row-actions > .btn-icon:last-child {
+  margin-right: -7px;
+}
+
+.agent-row-actions > .btn-icon .i {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-row-actions > .connect .i {
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.agent-row-actions > .connect[aria-expanded="true"] .i {
+  transform: rotate(90deg);
+}
+
+/* ---- 行のすぐ下の知らせ（閉じたままでも見える） ---- */
+.agent-notes,
+.agent-conn {
+  padding-left: 32px;
+}
+
+.agent-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding: 4px 0;
+}
+
+.agent-note-text > span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.agent-note > .btn {
+  flex: none;
+}
+
+.agent-meter {
+  display: block;
+  height: 6px;
+  margin: -2px 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.agent-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--fill-primary);
+  color: var(--on-fill);
+  transition: width var(--dur) var(--ease-out);
+}
+
+.agent-meter.ind > i {
+  animation: agent-row-ind var(--dur-glint) var(--ease-organic) infinite;
+}
+
+.agent-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 44px;
+}
+
+.agent-command > code {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.agent-command > .btn {
+  flex: none;
+  margin-right: -12px;
+}
+
+.agent-notes > .auth-note,
+.agent-conn > .auth-note {
+  display: block;
+  margin: 0;
+  padding: 2px 0 6px;
+}
+
+.agent-notes > .auth-links {
+  margin: 0 0 4px -8px;
+}
+
+.agent-notes > .auth-url {
+  padding-inline: 0;
+}
+
+.agent-notes > .auth-paste {
+  margin: 0 0 6px;
+}
+
+.agent-list .mp-confirm {
+  margin: 0 0 8px;
+}
+
+/* ---- 開いた中: 接続先の一覧 ---- */
+.agent-conn {
+  padding-bottom: 8px;
+}
+
+.agent-conn .conn-panel,
+.agent-conn .conn-sec .mp-panel {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.agent-conn .conn-panel .mp-list {
+  margin-top: 0;
+}
+
+.agent-conn .conn-panel .conn-env {
+  margin: 4px 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+
+.agent-conn .conn-panel :is(.mp-acct, .mp-fold-in > .mp-acct) {
+  margin: 0;
+  padding: 4px 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.agent-conn .mp-acct .mp-head {
+  align-items: center;
+  gap: 4px var(--sp-3);
+  min-height: 36px;
+}
+
+.agent-conn .mp-name {
+  min-height: 0;
+}
+
+.agent-conn .mp-acct:not(.is-edit) .mp-name-in {
+  height: 100%;
+}
+
+.agent-conn .mp-name > strong {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.agent-conn .mp-name > strong > .def {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  color: var(--ink-weak);
+}
+
+.agent-conn .mp-acct .mp-card-info > .mp-ln,
+.agent-conn .mp-acct .mp-sum > small {
+  margin: 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+
+.agent-conn .mp-acct .mp-sum > small.warn,
+.agent-conn .mp-acct .mp-ln > .warn {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.agent-conn .mp-panel .mp-confirm {
+  margin: 4px 0 8px;
+  background: var(--surface-1);
+}
+
+.agent-conn .conn-panel .conn-add {
+  margin-top: 4px;
+}
+
+.agent-conn .conn-add > .mp-link {
+  margin-left: -12px;
+}
+
+.agent-conn .conn-add > .mp-link .i {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- 開いた中: 実行ファイル ---- */
+.agent-path {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.agent-exe-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--sp-3);
+  padding-bottom: 8px;
+}
+
+.agent-exe-input {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.agent-exe-input > input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--hit);
+  padding: 4px 34px 4px 12px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface-1);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+
+.agent-exe-input > input:focus-visible {
+  outline: var(--ring-width) solid var(--line-focus);
+  outline-offset: var(--ring-inset);
+}
+
+.agent-exe-input > .run {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+}
+
+.agent-exe-path > small {
+  font-size: var(--fs-s);
+  color: var(--ink-weak);
+}
+
+.agent-exe-path > small.agent-strong {
+  color: var(--ink-strong);
+}
+
+/* ==================== 使用量 ==================== */
+.usage-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 30px;
+  font-size: var(--fs-s);
+  color: var(--ink-weak);
+}
+
+.usage-refresh > small {
+  font-size: inherit;
+}
+
+/* 絵の端を、行の右端の「›」に揃える */
+.usage-refresh > .btn-icon {
+  margin-right: -7px;
+}
+
+.usage-refresh .i {
+  width: 16px;
+  height: 16px;
+}
+
+/* 接続先 1 つ分。節の間は詰める */
+.usage-section + .usage-section {
+  margin-top: 20px;
+}
+
+.usage-section > h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 30px;
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.usage-section > h4 > small {
+  min-width: 0;
+  font-size: var(--fs-s);
+  font-weight: 400;
+  color: var(--ink-weak);
+}
+
+.usage-section > h4 .row-be,
+.usage-section > h4 .row-be :is(svg, img) {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.usage-say {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 34px;
+}
+
+.usage-say > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.usage-say > p.agent-strong {
+  color: var(--ink-strong);
+}
+
+.usage-say small {
+  display: block;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--ink-weak);
+}
+
+.usage-say > .btn {
+  flex: none;
+  text-decoration: none;
+}
+
+/* 文字だけのボタンは、文字の端を右端に揃える */
+.usage-say > .btn:not(.btn-quiet, .btn-primary) {
+  margin-right: -12px;
+}
+
+.usage-say > .btn .i {
+  width: 14px;
+  height: 14px;
+}
+
+/* 枠の名前・棒・率・戻る時刻。長い名前（モデルごとの枠）があれば、同じ接続先の中で列を広げて揃える */
+.usage-windows {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(60px, 1fr) 44px minmax(112px, max-content);
+  gap: 0 12px;
+}
+
+.usage-window {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 30px;
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-window > :first-child {
+  min-width: 72px;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+.usage-window > progress {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+  appearance: none;
+}
+
+.usage-window > progress::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+
+.usage-window > progress::-webkit-progress-value {
+  border-radius: var(--r-pill);
+  background: var(--fill-primary);
+  color: var(--on-fill);
+}
+
+.usage-window > progress::-moz-progress-bar {
+  border-radius: var(--r-pill);
+  background: var(--fill-primary);
+  color: var(--on-fill);
+}
+
+.usage-window > .usage-value {
+  text-align: right;
+}
+
+.usage-window > small {
+  font-size: inherit;
+  color: var(--ink-weak);
+  text-align: right;
+}
+
+/* ---- Pleiad での使用実績 ---- */
+.usage-local .seg {
+  display: inline-flex;
+  font-size: var(--fs-s);
+}
+
+.usage-local .seg > button {
+  flex: none;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+.usage-table {
+  width: 100%;
+  margin-top: 4px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-table :is(th, td) {
+  padding: 4px 0;
+  font-weight: 400;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* 「（一部）」は、狭い列でも途中で折らない */
+.usage-table td > span {
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
+.usage-table thead th {
+  font-size: var(--fs-s);
+  font-weight: 500;
+  color: var(--ink-weak);
+}
+
+.usage-table :is(th, td):not(:first-child) {
+  width: 104px;
+  padding-left: 8px;
+}
+
+@media (max-width: 700px) {
+  .agent-row,
+  .agent-note {
+    min-height: 52px;
+  }
+
+  .agent-row-name,
+  .agent-note-text > span {
+    font-size: var(--fs-target);
+  }
+
+  .agent-row-line,
+  .agent-note-text > small,
+  .agent-conn .mp-acct .mp-card-info > .mp-ln,
+  .agent-conn .mp-acct .mp-sum > small {
+    font-size: var(--fs-meta);
+  }
+
+  .agent-row-actions .btn,
+  .agent-note .btn,
+  .agent-command > .btn,
+  .agent-notes .auth-links > .btn,
+  .agent-conn .btn:not(.btn-icon),
+  .usage-local .seg > * {
+    min-height: 40px;
+  }
+
+  .agent-note[data-note="sdk"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--sp-3);
+  }
+
+  .agent-note[data-note="sdk"] > .agent-note-text {
+    flex: 1 1 100%;
+  }
+
+  .agent-row-actions > .btn-icon {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
+  .agent-row-actions > .btn-icon:last-child {
+    margin-right: -12px;
+  }
+
+  /* 文字のボタンが 2 つ以上並ぶ行だけ、操作を下の段へ回す */
+  .agent-row.agent-row-multi {
+    flex-wrap: wrap;
+    gap: 0 var(--sp-3);
+    padding: 6px 0;
+  }
+
+  .agent-row-multi > .agent-row-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .agent-notes,
+  .agent-conn {
+    padding-left: 12px;
+  }
+
+  .agent-conn .mp-name > strong {
+    font-size: var(--fs-target);
+  }
+
+  .usage-refresh,
+  .usage-section > h4,
+  .usage-section > h4 > small,
+  .usage-say > p,
+  .usage-window,
+  .usage-table thead th {
+    font-size: var(--fs-meta);
+  }
+
+  .usage-refresh > .btn-icon {
+    width: var(--hit);
+    height: var(--hit);
+    margin-right: -12px;
+  }
+
+  .usage-say > .btn {
+    min-height: 40px;
+  }
+
+  .usage-windows {
+    grid-template-columns: fit-content(40%) minmax(40px, 1fr) 44px;
+  }
+
+  .usage-window > :first-child {
+    min-width: 56px;
+  }
+
+  .usage-window > small {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
+    text-align: left;
+  }
+
+  .usage-table :is(th, td):not(:first-child) {
+    width: 58px;
+    padding-left: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-row-line.flash,
+  .agent-meter.ind > i {
+    animation: none;
+  }
+
+  .agent-row-actions > .connect .i,
+  .agent-meter > i {
+    transition: none;
+  }
+}

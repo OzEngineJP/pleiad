@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LazySettingBody } from './LazySettingBody';
-import { ScopedSection, useScopeFolders, type ScopeChoice, type SettingsScopeSource } from './settings-scope';
+import { ScopedSection, scopeOfPage, useScopeFolders, type ScopeChoice, type SettingsScopeSource } from './settings-scope';
 import { SettingsPageSlotsContext } from './settings-page-slots';
 import { showSettingField } from './settings-target';
 import { SettingsSectionJumpContext } from './PlusSettingsEntry';
@@ -79,10 +79,13 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
 
   if (!place || !page) return null;
   const { entry } = page;
+  // 選んだ範囲では中身が無いタブは出さない。開いていたタブが消えたら先頭のタブを出す（道筋は変えないので、範囲を戻せば元のタブに戻る）
+  const tabs = page.tabs.filter(item => entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false);
+  const tab = !tabs.length || tabs.some(item => item.id === place.tab) ? place.tab : tabs[0].id;
   const details: FrameSectionProps = {
     // 全部の節を並べる本文（古い Plus）は、道筋の先頭で節を受け取り、自分で送る
     ...(page.stacked && page.sectionId ? { path: [page.sectionId, ...place.rest] } : { path: place.rest, section: page.sectionId }),
-    tab: place.tab, active: true,
+    tab, active: true,
     closeList: () => { if (narrow) onListChange(false); },
     navigate: next => onNavigate({ area: 'settings', path: [...page.id.split('/'), ...next] }),
   };
@@ -93,7 +96,7 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
     if (page!.id === 'profile') return <PlusBrowserPage t={t} />;
     return page!.id === 'workspace' ? <PlusWorkspacePage t={t} /> : null;
   }
-  const tabbed = page.tabs.length > 1;
+  const tabbed = tabs.length > 1;
   const head = (bar?: ReactNode) => <div className="settings-page-head">
     <div className={bar ? 'settings-page-title scoped' : 'settings-page-title'}>
       <h3 id="settingsTitle" className="settings-heading" tabIndex={-1} ref={heading}>{page.title}</h3>
@@ -101,11 +104,11 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
       <div className="settings-page-actions" ref={setActions} />
     </div>
     <div className="settings-page-lead" ref={setLead} />
-    {tabbed && <Tabs className="settings-tabs" tabClassName="settings-tab" label={page.title} items={page.tabs} selected={place.tab ?? ''} panelId={page.panel}
+    {tabbed && <Tabs className="settings-tabs" tabClassName="settings-tab" label={page.title} items={tabs} selected={tab ?? ''} panelId={page.panel}
       onSelect={tab => onNavigate({ area: 'settings', path: [...page.id.split('/'), tab] })} />}
   </div>;
-  const main = <div className="settings-page-body" id={page.panel} ref={body} data-page={page.id} data-tab={place.tab}
-    {...(tabbed ? { role: 'tabpanel', 'aria-labelledby': `${page.panel}-tab-${place.tab}` } : { role: 'region', 'aria-labelledby': 'settingsTitle' })}>
+  const main = <div className="settings-page-body" id={page.panel} ref={body} data-page={page.id} data-tab={tab}
+    {...(tabbed ? { role: 'tabpanel', 'aria-labelledby': `${page.panel}-tab-${tab}` } : { role: 'region', 'aria-labelledby': 'settingsTitle' })}>
     {content()}
   </div>;
   return <PlusPageContext.Provider value={plusPage}>

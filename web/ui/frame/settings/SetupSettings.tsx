@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react';
 import { Button } from '../../components/Button';
+import { Glyph } from '../../components/Glyph';
+import { resendIcon as REFRESH } from '../../../icons.mjs';
+import { SettingsPageActions } from '../settings-page-slots';
 import type { Translate } from '../types';
 import { AgentConnections, type AgentConnectionsSource } from './AgentConnections';
 import type { ShellToolSource } from './ShellToolSettings';
@@ -37,9 +40,10 @@ export function SetupSettings({ options, agent, toUpdate, t }: { options: SetupS
     <div id="agentControls">
       <AgentConnections source={options.connections} agent={agent} toUpdate={toUpdate} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
-      <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>
-        {t('settings.agents.recheck')}
-      </Button>
+      <SettingsPageActions><div className="usage-refresh">
+        <Button className="btn btn-icon" id="refreshAgents" disabled={busy} title={t('settings.agents.recheck')} aria-label={t('settings.agents.recheck')}
+          onClick={() => void recheck()}><Glyph markup={REFRESH} /></Button>
+      </div></SettingsPageActions>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
   </div>;

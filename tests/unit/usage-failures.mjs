@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { lang, setLanguage, t as tr, fmt } from '../../web/i18n.mjs';
+import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
 import { currentLocale, setLocale, t as serverT } from '../../core/i18n.mjs';
 import { withUsageSettings } from '../lib/usage-settings-view.mjs';
+import { heldTime } from '../../web/usage.mjs';
 // 名前空間で読む（直す前の版で 1 つの名前が無くても、ほかの場面の判定を出す）
 import * as usage from '../../core/usage.mjs';
 import * as claudeUsage from '../../core/backends/claude-usage.mjs';
@@ -176,7 +177,7 @@ async function japaneseCases(t, tmp) {
   });
 
   await check(t, '取得に失敗しても前回値を残し、15 分を超えたらその値の時刻と失敗を表示する', async () => {
-    // 画面の「◯分前」は実際の時計で数えるので、前回の値は今の 5 分前に読んだことにする
+    // 画面は値の時刻を出すかどうかを実際の時計で決めるので、前回の値は今の 5 分前に読んだことにする
     let now = Date.now() - 5 * MIN;
     const store = usage.createQuotaStore({ now: () => now });
     const first = await store.refresh('codex', async () => ({ plan: 'plus', windows: [week(40)] }));
@@ -188,8 +189,8 @@ async function japaneseCases(t, tmp) {
     assert.equal(failed.reason, 'rate-limited');
     assert.equal(failed.staleSince, readAt, 'いつの値か');
     assert.equal(failed.checkedAt, readAt, '読んだ時刻は前回のまま（委譲の振り分けが新しい値と取り違えない）');
-    const note = tr('usage.staleValue', { when: fmt.relative(failed.staleSince) });
-    assert.match(note, /5分前/);
+    const note = tr('usage.staleValue', { when: heldTime(failed.staleSince) });
+    assert.match(note, /\d{1,2}:\d{2}/, '前回の値の時刻');
     // 設定の「使用量」に出る
     const showQuota = quota => withUsageSettings({ backend: 'codex', label: 'Codex',
       cmd: async () => ({ label: 'Codex', quota, local: { error: 'なし' } }) }, ({ cards }) => cards.textContent);
@@ -198,7 +199,7 @@ async function japaneseCases(t, tmp) {
     assert.ok(!shown.includes(note) && !shown.includes(failed.message), shown);
     const staleSince = Date.now() - 16 * MIN;
     const old = await showQuota({ ...failed, staleSince });
-    assert.ok(old.includes(tr('usage.staleValue', { when: fmt.relative(staleSince) })), old);
+    assert.ok(old.includes(tr('usage.staleValue', { when: heldTime(staleSince) })), old);
     assert.ok(old.includes(failed.message), old);
     // pleiad_usage にも理由と何分前か
     const compact = usage.compactQuota(failed, now);

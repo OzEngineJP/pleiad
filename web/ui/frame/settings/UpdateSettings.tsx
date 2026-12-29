@@ -5,7 +5,9 @@ import { updateProgress, updateStopsLabel, updateSwitchNotice, type createUpdate
 import { UpdateStops } from '../icons';
 import { Button } from '../../components/Button';
 import { useShownMotion } from '../../components/useShownMotion';
-import { Switch } from '../../components/Switch';
+import { SettingRow } from '../../patterns/SettingRow';
+import { SettingSection } from '../../patterns/SettingSection';
+import { ExternalMark } from './plus-page';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
@@ -56,7 +58,9 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const phase = state?.phase ?? 'idle';
   const { applying, downloading, progressing, progress, stage } = updateProgress(state ?? { phase }, installing, t);
   const confirming = confirm && phase === 'downloaded' && !applying;
-  const lastChecked = state?.lastChecked ? t('updates.lastChecked', { when: fmt.dateTime(state.lastChecked) }) : '';
+  const checked = state?.lastChecked;
+  const lastChecked = checked ? t('updates.lastChecked', { when: new Date(checked).toDateString() === new Date().toDateString()
+    ? fmt.time(checked) : fmt.dateTime(checked) }) : '';
   const error = source.remote || state?.store ? '' : failure || state?.error || '';
   const pending = source.remote || state?.store ? null : updateSwitchNotice(state?.serverSwitch, t);
   let status = '', note = '', strong = false, showLast = false, alert = false, refused = false, switchShown = false;
@@ -65,9 +69,11 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   else if (state.store) { status = t('updates.store.status'); note = t('updates.store.hint'); }
   else if (applying) { status = stage; note = t('updates.hint.applying'); }
   else if (confirming) { status = t('settings.updates.confirmTitle'); strong = true; note = t('settings.updates.confirmBody'); }
-  else if (downloading) status = stage;
+  else if (downloading) status = state.target ? t('updates.stage.downloadingTarget', { target: state.target }) + (progress === null ? '…' : ` · ${progress}%`) : stage;
   else if (error) {
-    status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install';
+    status = error; strong = alert = true; refused = Boolean(failure) && failedAction === 'install';
+    // 確かめられなかったときは、前に確かめた時刻を同じ行に続ける。更新を断られたときの時刻は、断りの文とは別のことなので補足の行に置く
+    if (refused) note = lastChecked; else showLast = Boolean(lastChecked);
     // 更新の確認などが失敗していても、サーバーの切り替えの待ち（理由・会話・「今すぐ切り替える」）は消さずに、補足の行へ出し続ける
     if (pending) { switchShown = true; note = [pending.status, pending.note].filter(Boolean).join(' '); }
   }
@@ -96,7 +102,6 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   useShownMotion<HTMLButtonElement>(phase === 'downloaded' && !confirming && !applying, { kind: 'fast', ref: installButton });
   const confirmRow = useShownMotion<HTMLSpanElement>(confirming, { kind: 'fast' });
   const prefsRow = useShownMotion<HTMLDivElement>(Boolean(state?.enabled));
-  const experimentalRow = useShownMotion<HTMLDivElement>(Boolean(state?.enabled));
   useLayoutEffect(() => {
     if (focus.current === 'confirm' && confirm) confirmButton.current?.focus();
     if (focus.current === 'install' && !confirm) installButton.current?.focus();
@@ -107,75 +112,66 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const blockers = refused ? (state?.blockers ?? []).filter(blocker => blocker?.sessionId) : switchShown ? pending?.blockers ?? [] : [];
   const switchButton = useShownMotion<HTMLButtonElement>(switchShown && Boolean(pending?.retryable), { kind: 'fast' });
   const channel = state?.channel === 'alpha' || state?.channel === 'beta' ? state.channel : 'stable';
-  // α は先行版も受け取る上に立つ（α のときは「ベータ」も選ばれた形）。正式版へ戻すと α も外れる
-  const early = channel !== 'stable';
-  function pickChannel(next: 'stable' | 'beta') {
-    if (working || (next === 'beta') === early) return;
-    void source.action('preferences', { channel: next });
-  }
-  // オンは確かめてから（閉じたら何も変えない）。オフは確かめず、先行版は受け取り続ける
-  function toggleAlpha() {
-    if (working) return;
-    if (channel === 'alpha') void source.action('preferences', { channel: 'beta' });
-    else setAskAlpha(true);
+  function pickChannel(next: 'stable' | 'beta' | 'alpha') {
+    if (working || next === channel) return;
+    if (next === 'alpha') setAskAlpha(true);
+    else void source.action('preferences', { channel: next });
   }
 
   return <>
-    <div className="t-head"><div className="t-id">
-      <p className="t-ver">Pleiad {state?.version || info?.version || ''}</p>
-      <p className={strong ? 't-status strong' : 't-status'} ref={statusLine} role={alert ? 'alert' : 'status'} aria-live={alert ? 'assertive' : 'polite'}>
-        <span>{status}</span><span className="t-last" ref={lastLine}>{showLast ? lastChecked : ''}</span>
-      </p>
-      <div className={applying || progress === null ? 't-bar ind' : 't-bar'} role="progressbar" ref={progressBar}
-        aria-label={downloading && !applying ? t('settings.updates.downloadProgress') : stage} aria-valuenow={downloading && !applying ? progress ?? undefined : undefined}>
-        <i style={{ width: downloading && !applying && progress !== null ? `${progress}%` : undefined }} />
-      </div>
-      <p className="t-note" ref={noteLine}>{note}</p>
+    <SettingSection>
+      <div className="t-head"><div className="t-id">
+        <p className="t-ver setting-row-label">Pleiad {state?.version || info?.version || ''}</p>
+        <p className={strong ? 't-status strong' : 't-status'} ref={statusLine} role={alert ? 'alert' : 'status'} aria-live={alert ? 'assertive' : 'polite'}>
+          <span>{status}</span><span className="t-last" ref={lastLine}>{showLast ? lastChecked : ''}</span>
+        </p>
+        <div className={applying || progress === null ? 't-bar ind' : 't-bar'} role="progressbar" ref={progressBar}
+          aria-label={downloading && !applying ? t('settings.updates.downloadProgress') : stage} aria-valuenow={downloading && !applying ? progress ?? undefined : undefined}>
+          <i style={{ width: downloading && !applying && progress !== null ? `${progress}%` : undefined }} />
+        </div>
+        <p className="t-note" ref={noteLine}>{note}</p>
+      </div><div className="t-acts">
+        {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md） */}
+        {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
+        <Button className={phase === 'downloaded' || switchShown ? 'btn' : 'btn btn-quiet'} disabled={working} ref={checkButton}
+          onClick={() => void source.action('check')}>{phase === 'error' || (alert && !refused) ? t('pending.retry') : t('settings.updates.check')}</Button>
+        <Button className="btn btn-primary" disabled={working} ref={switchButton}
+          onClick={() => void source.action('switch')}>{t('settings.updates.switchNow')}</Button>
+        <Button className="btn btn-primary" disabled={working} ref={downloadButton}
+          onClick={() => void source.action('download')}>{t('settings.updates.download')}</Button>
+        <Button className="btn btn-primary" ref={installButton} disabled={working}
+          onClick={() => { focus.current = 'confirm'; setConfirm(true); }}>{t('settings.updates.install')}</Button>
+        <span id="updateConfirm" ref={confirmRow}>
+          <Button className="btn btn-quiet" disabled={working} onClick={() => { focus.current = 'install'; setConfirm(false); }}>{t('settings.updates.later')}</Button>
+          <Button className="btn btn-primary" ref={confirmButton} disabled={working}
+            onClick={() => { setConfirm(false); void source.action('install'); }}>{t('settings.updates.confirmInstall')}</Button>
+        </span>
+      </div></div>
       {blockers.length > 0 && <div className="t-blockers" id="updateBlockers">
         <p className="t-blockers-label" id="updateBlockersLabel">{t('settings.updates.blockers')}</p>
         <ul aria-labelledby="updateBlockersLabel">{blockers.map(blocker => <li key={blocker.sessionId}>
-          <Button className="t-blocker" data-session={blocker.sessionId} title={blocker.title || undefined}
+          <Button className="t-blocker setting-row-label" data-session={blocker.sessionId} title={blocker.title || undefined}
             onClick={() => source.openConversation(blocker.sessionId)}>{blocker.title || t('settings.updates.blockerUntitled')}</Button>
         </li>)}</ul>
       </div>}
-    </div><div className="t-acts">
-      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md） */}
-      {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
-      <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working} ref={checkButton}
-        onClick={() => void source.action('check')}>{phase === 'error' ? t('updates.retry') : t('settings.updates.check')}</Button>
-      <Button className="btn btn-primary" disabled={working} ref={switchButton}
-        onClick={() => void source.action('switch')}>{t('settings.updates.switchNow')}</Button>
-      <Button className="btn btn-primary" disabled={working} ref={downloadButton}
-        onClick={() => void source.action('download')}>{t('settings.updates.download')}</Button>
-      <Button className="btn btn-primary" ref={installButton} disabled={working}
-        onClick={() => { focus.current = 'confirm'; setConfirm(true); }}>{t('settings.updates.install')}</Button>
-      <span id="updateConfirm" ref={confirmRow}>
-        <Button className="btn btn-quiet" disabled={working} onClick={() => { focus.current = 'install'; setConfirm(false); }}>{t('settings.updates.later')}</Button>
-        <Button className="btn btn-primary" ref={confirmButton} disabled={working}
-          onClick={() => { setConfirm(false); void source.action('install'); }}>{t('settings.updates.confirmInstall')}</Button>
-      </span>
-    </div></div>
-    <p className="t-docs"><a className="md-link" href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer">{t('settings.updates.docs')}</a></p>
-    <div className="t-prefs" ref={prefsRow}>
-      <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
-        <span className="rm-lbl">{t('settings.updates.channel')}</span>
-        <div className="seg" role="group" aria-label={t('settings.updates.channel')}>
-          {/* i18n-dynamic: settings.updates.channel */}
-          {(['stable', 'beta'] as const).map(value => <Button key={value} className={early === (value === 'beta') ? 'on' : undefined}
-            data-channel={value} aria-pressed={early === (value === 'beta')} aria-disabled={working}
-            onClick={() => pickChannel(value)}>{t(value === 'beta' ? 'settings.updates.channelBeta' : 'settings.updates.channelStable')}</Button>)}
-        </div>
+      <div className="t-prefs" ref={prefsRow}>
+        <SettingRow item="updates.autoStatus" className={working ? 'off' : undefined} wide label={t('settings.updates.channel')} help={t('settings.updates.channelHelp')}>
+          <div className="seg" role="group" aria-label={t('settings.updates.channel')}>
+            {(['stable', 'beta', 'alpha'] as const).map(value => <Button key={value} className={channel === value ? 'on' : undefined}
+              data-channel={value} aria-pressed={channel === value} aria-disabled={working}
+              onClick={() => pickChannel(value)}>{value === 'alpha' ? t('settings.updates.channelAlpha')
+                : value === 'beta' ? t('settings.updates.channelBeta') : t('settings.updates.channelStable')}</Button>)}
+          </div>
+        </SettingRow>
       </div>
-    </div>
-    <div className="t-sec t-exp" ref={experimentalRow}><h3>{t('settings.updates.experimental')}</h3>
-      <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
-        <span className="rm-lbl">{t('settings.updates.alpha')}</span>
-        <Switch aria-label={t('settings.updates.alpha')} aria-disabled={working} checked={channel === 'alpha'} onClick={toggleAlpha} />
-      </div>
-    </div>
-    <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>
+    </SettingSection>
+    <SettingSection className="t-sec" title={t('settings.updates.releaseNotes')}>
       <UpdateHistory source={source} info={info} state={state} notesRequest={notesRequest} />
-    </div>
+    </SettingSection>
+    <SettingSection className="t-docs">
+      <a href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer"><span className="setting-row-label">{t('settings.updates.docs')}</span><ExternalMark /></a>
+      <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer"><span className="setting-row-label">{t('settings.updates.license')}</span><ExternalMark /></a>
+    </SettingSection>
     {askAlpha && <ConfirmDialog id="alphaConfirm" className="t-alpha-dialog" title={t('settings.updates.alphaConfirm.title')}
       message={t('settings.updates.alphaConfirm.unstable')} confirmLabel={t('settings.updates.alphaConfirm.accept')} confirmDisabled={working}
       onClose={() => setAskAlpha(false)}

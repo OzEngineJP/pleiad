@@ -387,64 +387,7 @@ button.conn-lost:hover{color:var(--ink)}
 .key-hint{display:flex;flex-wrap:wrap;gap:3px 10px;padding:8px 14px 10px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .key-hint>span{white-space:nowrap}
 .key-hint kbd{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--surface-paper);border-radius:var(--r-pill);padding:0 6px;margin-right:3px;color:var(--ink)}
-/* 設定 › エージェント設定のエージェントのカード。名前・状態・操作を 1 枚にまとめ、薄いグレーの地の上に並べる。
-   「アカウントと接続先」はカードの中に地を敷かずに開く（アカウント → 接続先の順に縦。開け閉めは右上のボタンだけ）。
-   ログインを待っている間の開く・写す入口と、時間切れ・失敗の一文もカードの中 */
-.agent-list{display:flex;flex-direction:column;gap:8px;background:var(--surface-1);border-radius:var(--r-l);padding:10px}
-.agent-card{min-width:0;background:var(--surface-paper);border-radius:var(--r-m);padding:14px 16px}
-.agent-card.open .connect svg{transform:rotate(180deg)}
-.agent-meta{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 0 28px;font-size:var(--fs-s);min-width:0}
-.agent-meta .acct{overflow-wrap:anywhere}
-.agent-meta .sep{color:var(--ink-weak)}
-.agent-meta .path{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
-/* Codex の実行ファイル: 版はパスの行に出し、候補はその場で開く。待ちの字は置かず、弧・衛星の印で示す */
-.agent-meta .ver{color:var(--ink);font-variant-numeric:tabular-nums}
-.agent-meta .arr{color:var(--ink-weak)}
-.agent-meta .warn,.agent-meta .hint{color:var(--ink-strong)}
-.agent-meta .run{align-self:center}
-.agent-meta .tag{font-size:var(--fs-xs)}
-.agent-meta.flash{animation:agent-row-flash var(--dur-slow) var(--ease-organic)}
-.agent-meta .pi{display:inline-flex;align-items:baseline;gap:6px;min-width:0}
-.agent-meta .pi .bin-host{display:inline-flex;align-items:center;gap:4px;align-self:center;min-width:0;max-width:14em;color:var(--ink-blue)}
-.agent-meta .pi .bin-host svg{width:13px;height:13px;flex:none}
-.agent-meta .pi .bin-host span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:700px){
-  .agent-meta .pi{order:9;flex-basis:100%}
-  .agent-meta .pi>.sep{display:none}
-}
-.agent-meta .bin-more{font-size:var(--fs-s);padding:1px 8px;color:var(--ink-blue);margin-left:-2px}
-.agent-meta .bin-more[aria-expanded=true]{background:var(--surface-2)}
-.bin-fold{margin:4px 0 0 28px}
-.bin-pick{display:flex;flex-direction:column;gap:0;font-size:var(--fs-s);padding:2px 0 8px}
-.bin-pick label{display:flex;align-items:flex-start;gap:8px;min-width:0;cursor:pointer;overflow-wrap:anywhere;padding:5px 0;min-height:var(--hit)}
-.bin-pick input[type=radio]{margin:3px 0 0;accent-color:var(--ink-blue);flex:none;width:14px;height:14px;cursor:pointer}
-.bin-pick input[type=radio]:disabled{cursor:default}
-.bin-pick label:has(input:disabled){cursor:default;color:var(--ink-weak)}
-.bp-main{display:flex;flex-direction:column;min-width:0}
-.bp-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;color:var(--ink)}
-.bp-v{font-variant-numeric:tabular-nums}
-.bp-k{color:var(--ink-weak)}
-.bin-pick .cx-mono{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .tag{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .tag.pre{color:var(--ink-mark);font-weight:600}
-.bin-pick .tag.rec{color:var(--ink-blue);font-weight:600}
-.bin-pick .st{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-.bp-custom{margin:0 0 4px 22px;max-width:520px}
-.bp-res{display:flex;align-items:baseline;gap:8px;margin:4px 0 0 2px;font-size:var(--fs-s);color:var(--ink)}
-.bp-res.warn{color:var(--ink-strong)}
-.bp-act{margin:0 0 6px 22px;display:flex;flex-wrap:wrap;gap:4px}
-.bp-act .btn{font-size:var(--fs-s);padding:3px 12px}
-.bin-fold .mp-confirm{margin:6px 0 4px 22px}
-.bin-fold .mp-confirm .btn{font-size:var(--fs-s);padding:3px 12px}
-@media (max-width:700px){.bin-fold{margin-left:0}}
-/* 「アカウントと接続先」の節。管理の面（.mp-panel）を節ごとの枠に入れるので、面側の地と見出し・閉じる・冒頭の説明は脱ぐ */
-.agent-conn{margin:12px 0 2px;padding:4px 0 2px 28px}
-.conn-sec .mp-panel{margin-top:0;padding:0;background:transparent;border-radius:0}
-/* 「状態を再確認」は一覧の右端に寄せる */
-#refreshAgents{display:flex;width:fit-content;margin:14px 0 0 auto}
-.agent-card > .auth-note{margin:4px 0 0 28px;padding:0}
-.agent-card > .ar2-cmd{margin:6px 0 2px 28px}
+/* ログインの入口（リンク・コマンドの写し）と、失敗の一文。設定 › 接続先と初回の案内で使う */
 .auth-links{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0 0 22px}
 .auth-links .btn{font-size:var(--fs-s);padding:3px 8px;color:var(--ink-blue)}
 .auth-links code{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--surface-2);border-radius:6px;padding:2px 8px;margin-right:4px;overflow-wrap:anywhere}
@@ -481,8 +424,6 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
 .settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 0 48px;scrollbar-gutter:stable both-edges}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
 .settings-content p{line-height:1.8}
-/* 外観 › 言語の「今は 日本語 で表示しています」。選択肢の下に補足として小さく */
-.settings-content .locale-now{margin:6px 0 0;color:var(--ink-weak);font-size:var(--fs-s)}
 
 /* 一覧を畳むとアイコンの列が残る。列の中身の幅は開閉の途中も一定 */
 #openSidebar,#settingsOpener,#appAreaOpener{display:none}
@@ -2312,14 +2253,6 @@ main.dropping #log{background:var(--surface-1)}
   .row-meta{flex-wrap:wrap}
   .row-meta > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row-cwd{text-align:left}
-}
-@media (max-width:700px){
-  /* エージェントのカードは操作を名前行の下へ回し、ロゴの分だけ下げる */
-  .agent-card{padding:11px 12px}
-  .agent-card .ar2{grid-template-columns:18px minmax(0,1fr)}
-  .agent-card .ar2-a{grid-column:2;justify-content:flex-start;flex-wrap:wrap}
-  .agent-card .ar2-w{grid-column:2}
-  .agent-conn{padding:4px 0 2px 0}
 }
 /* 送った発言の吹き出しの下の一行（web/conversation-view.mjs・web/outbox.mjs）。
    送信中は弧と一言、送信待ち・保留・結果不明・送れなかったは本文の字に操作のボタン。入力欄の上には出さない */

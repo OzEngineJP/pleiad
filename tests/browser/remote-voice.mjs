@@ -101,7 +101,7 @@ try {
   const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const settingsWords = [UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language];
   async function voiceSettings(page) {
-    await page.locator('#voicePanel .nf-card').first().waitFor({ state: 'visible' });
+    await page.locator('#voicePanel .setting-row').first().waitFor({ state: 'visible' });
     return page.locator('#voicePanel').innerText();
   }
   async function openChat(page) {

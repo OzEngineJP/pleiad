@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { chevRightIcon } from '../../../icons.mjs';
 import { Button } from '../../components/Button';
+import { Glyph } from '../../components/Glyph';
+import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
 
 export type ChromeState = { state: string; reason?: string; enableReason?: string; product?: string; assist?: string; enable?: boolean };
@@ -14,7 +17,29 @@ const chromeTitle = (product?: string) => {
   return parts ? `${parts[1]} ${parts[2]}` : 'Chrome';
 };
 
-/** Chrome の接続・切断（旧「エージェントのブラウザー」の節。接続の状態を見て、つなぐ・切る・許可する） */
+/** 自分で Chrome のリモート デバッグをオンにする手順（アドレスのコピーつき） */
+function ManualSteps({ t }: { t: Translate }) {
+  const [copy, setCopy] = useState<'ready' | 'copied' | 'failed'>('ready');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return <>
+    <ol className="oa-steps">
+      <li><code className="oa-path">{chromeAddress}</code> <Button className="btn" onClick={async () => {
+        clearTimeout(timer.current);
+        try {
+          await navigator.clipboard.writeText(chromeAddress);
+          setCopy('copied');
+          timer.current = setTimeout(() => setCopy('ready'), 2000);
+        } catch { setCopy('failed'); }
+      }}>{t(K + (copy === 'copied' ? 'setup.copied' : 'setup.copy'))}</Button></li>
+      <li>{t(K + 'setup.step2')}</li>
+    </ol>
+    <p className="oa-lead">{t(K + 'setup.note')}</p>
+    {copy === 'failed' && <p className="oa-lead oa-strong" role="status">{t(K + 'setup.copyFailed')}</p>}
+  </>;
+}
+
+/** Chrome との接続の行（状態と、つなぐ・切る・許可する）。Chrome の準備が要るときは、下に手順を出す */
 export function ChromeConnection({ chrome, waiting, command, t }: {
   chrome: ChromeState;
   waiting: readonly string[];
@@ -22,23 +47,26 @@ export function ChromeConnection({ chrome, waiting, command, t }: {
   t: Translate;
 }) {
   const [error, setError] = useState('');
-  const [copy, setCopy] = useState<'ready' | 'copied' | 'failed'>('ready');
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const [manual, setManual] = useState(false);
+  const manualId = useId();
   const { state, reason } = chrome;
-  const note = (suffix: string) => <p className="browser-setting-note oa-conn-note">{t(K + suffix)}</p>;
-  const action = (suffix: string, name: ChromeAction, style = '') => <Button className={`btn ${style}`} onClick={() => {
+  const lead = (suffix: string, strong = false) => <p className={strong ? 'oa-lead oa-strong' : 'oa-lead'}>{t(K + suffix)}</p>;
+  const action = (suffix: string, name: ChromeAction, style = '') => <Button className={style ? `btn ${style}` : 'btn'} onClick={() => {
     setError('');
     void command(name).catch(err => setError(t(K + 'failed', { error: err.message })));
   }}>{t(K + suffix)}</Button>;
-  const giveUp = action('giveUp', 'chromeDisconnect', 'btn-quiet');
+  const giveUp = action('giveUp', 'chromeDisconnect');
   let status: string;
+  // 人の手が要る状態と、つながらない理由は強い字にする
+  let strong = true;
+  let help = t(K + 'help');
   let actions: ReactNode;
   let details: ReactNode;
   if (state === 'unsupported') {
     status = t(K + (reason === 'platform' ? 'unsupportedOs' : 'unsupportedEnv'));
   } else if (state === 'setup' && chrome.assist === 'enabling') {
     status = t(K + 'enable.working');
+    strong = false;
     actions = giveUp;
   } else if (state === 'setup') {
     const failed = chrome.assist === 'enable-failed';
@@ -49,62 +77,48 @@ export function ChromeConnection({ chrome, waiting, command, t }: {
       'chrome-data-permission': 'macChromeDataPermission',
     };
     const permission = permissionNotes[chrome.enableReason ?? ''];
-    const steps = <><ol className="browser-conn-steps">
-      <li><span className="n">1</span><span>{t(K + 'setup.step1')}</span><code>{chromeAddress}</code></li>
-      <li><span className="n">2</span><span>{t(K + 'setup.step2')}</span></li>
-    </ol>{note('setup.note')}</>;
     details = <>
-      {permission && note('enable.' + permission)}
-      {canEnable
-        ? <>{note('enable.note')}<details className="browser-conn-manual"><summary>{t(K + 'enable.manual')}</summary>{steps}</details></>
-        : <>{reason === 'unreachable' && note('setup.unreachableNote')}{steps}</>}
-      {copy === 'failed' && note('setup.copyFailed')}
+      {permission && lead('enable.' + permission, true)}
+      {canEnable ? <>
+        {lead('enable.note')}
+        <Button className="oa-toggle" aria-expanded={manual} aria-controls={manual ? manualId : undefined} onClick={() => setManual(!manual)}>
+          <Glyph markup={chevRightIcon} /><span>{t(K + 'enable.manual')}</span></Button>
+        {manual && <div id={manualId}><ManualSteps t={t} /></div>}
+      </> : <>{reason === 'unreachable' && lead('setup.unreachableNote')}<ManualSteps t={t} /></>}
     </>;
-    const copyButton = <Button className="btn btn-primary" onClick={async () => {
-      clearTimeout(timer.current);
-      try {
-        await navigator.clipboard.writeText(chromeAddress);
-        setCopy('copied');
-        timer.current = setTimeout(() => setCopy('ready'), 2000);
-      } catch { setCopy('failed'); }
-    }}>{t(K + (copy === 'copied' ? 'setup.copied' : 'setup.copy'))}</Button>;
-    actions = <>{canEnable ? action('enable.connect', 'chromeEnable', 'btn-primary') : <>
-      {chrome.enable && failed && action('denied.retry', 'chromeEnable', 'btn-primary')}{copyButton}
-    </>}{giveUp}</>;
+    actions = <>{giveUp}{canEnable ? action('enable.connect', 'chromeEnable', 'btn-primary')
+      : chrome.enable && failed && action('denied.retry', 'chromeEnable', 'btn-primary')}</>;
   } else if (state === 'consent') {
     status = t(K + 'consent.status');
-    actions = <>{action('consent.allow', 'chromeConsent', 'btn-primary')}{giveUp}</>;
+    actions = <>{giveUp}{action('consent.allow', 'chromeConsent', 'btn-primary')}</>;
   } else if (state === 'permission') {
     const allowing = chrome.assist === 'allowing';
     status = t(K + (allowing ? 'permission.allowing' : 'permission.status'));
-    actions = <>{!allowing && action('permission.raise', 'chromeRaiseDialog', 'btn-primary')}{giveUp}</>;
-    if (!allowing) details = note('permission.note');
+    strong = !allowing;
+    actions = <>{giveUp}{!allowing && action('permission.raise', 'chromeRaiseDialog', 'btn-primary')}</>;
+    if (!allowing) help = t(K + 'permission.note');
   } else if (state === 'denied') {
     status = t(K + 'denied.status');
-    actions = <>{action('denied.retry', 'chromeConnect', 'btn-primary')}{giveUp}</>;
+    actions = <>{giveUp}{action('denied.retry', 'chromeConnect', 'btn-primary')}</>;
   } else if (state === 'connected') {
     status = t(K + 'connected.status', { browser: chromeTitle(chrome.product) });
-    actions = action('connected.disconnect', 'chromeDisconnect');
-    details = note('connected.note');
+    strong = false;
+    actions = action('connected.disconnect', 'chromeDisconnect', 'btn-quiet');
   } else {
-    status = t(K + 'off.status');
-    actions = action('off.connect', 'chromeConnect', 'btn-primary');
     const reasons: Record<string, string> = { 'chrome-closed': 'chromeClosed', revoked: 'revoked', protocol: 'protocol' };
     const suffix = reasons[reason ?? ''];
-    if (suffix) details = note('off.' + suffix);
+    status = t(K + 'off.' + (suffix ?? 'status'));
+    strong = Boolean(suffix);
+    actions = action('off.connect', 'chromeConnect', 'btn-primary');
   }
   const isWaiting = waiting.length > 0 && ['setup', 'consent', 'permission', 'denied'].includes(state);
-  return <div className="oa-conn">
-    <div className="browser-conn-row">
-      <span className="browser-conn-mark" aria-hidden="true"><svg className="i" viewBox="0 0 16 16">
-        <circle cx={8} cy={8} r={6.5} /><circle cx={8} cy={8} r={2.6} />
-        <path d="M8 5.4h5.9M10.25 9.3l-2.98 5.16M5.75 9.3 2.77 4.14" />
-      </svg></span>
-      <span className="nm"><strong>{t(K + 'name')}</strong><small>{isWaiting
-        ? t(K + 'waiting', { title: waiting.join(' · ') }) : t(K + 'description')}</small></span>
-      <span className={state === 'connected' ? 'stt on' : 'stt'} role="status">{status}</span>{actions}
-    </div>
-    {details}
+  return <>
+    <SettingRow item="chromeProfiles" className="oa-conn" wide={state !== 'connected' && state !== 'off'}
+      label={t('settings.browser.agentBrowser.connection')} help={help} strong={strong}
+      description={<span role="status">{isWaiting && <><span>{t(K + 'waiting', { title: waiting.join(' · ') })}</span> · </>}<span>{status}</span></span>}>
+      {actions}
+    </SettingRow>
+    {details && <div className="oa-sub">{details}</div>}
     {error && <p className="oa-error" role="status">{error}</p>}
-  </div>;
+  </>;
 }
