@@ -60,7 +60,8 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-tab:hover{background:var(--surface-hover);color:var(--ink)}
 .settings-tab[aria-selected=true]{background:var(--surface-sel);color:var(--ink-blue);font-weight:600}
 .settings-tab:focus-visible{outline-offset:-2px}
-.settings-page-body{min-width:0}
+/* 見出しと本文の間。最初の節が持つ同じ余白とは重なって 1 つになる */
+.settings-page-body{min-width:0;margin-top:18px}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
 .settings-lane :is(.nf-card,.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
