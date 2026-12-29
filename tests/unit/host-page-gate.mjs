@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { DeviceProxy, PROXY_COOKIE } from '../../core/remote/device-proxy.mjs';
@@ -44,6 +45,18 @@ export default async function(t) {
     const shell = await ask(SHELL_PATH, { headers: FRAME });
     t.ok('外枠は資格なしで配り、主の窓だけが枠に入れられる。秘密は含まない', shell.status === 200 && / frame-ancestors http:\/\/127\.0\.0\.1:41000$/.test(shell.headers['content-security-policy'])
       && !shell.headers['set-cookie'] && !shell.text.includes(proxy.token) && heads.length === 0);
+    // Windows の配布版はファイルが CRLF になり、外枠にする関数の文字も CRLF になる。どちらでも、ブラウザーが改行を直した後の中身と CSP のハッシュが合う
+    const plain = Function.prototype.toString;
+    for (const [label, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      const gated = new HostPageGate({ hostId: HOST_A, port: 1 });
+      gated.allowParent(MAIN);
+      let policy = '', html = '';
+      const res = { writeHead(_status, headers) { policy = headers['content-security-policy']; }, end(text) { html = text; } };
+      Function.prototype.toString = function() { return plain.call(this).replace(/\r?\n/g, eol); };
+      try { await gated.handle({ method: 'GET', headers: FRAME }, res, SHELL_PATH); } finally { Function.prototype.toString = plain; }
+      const run = /<script>([\s\S]*)<\/script>/.exec(html)[1].replace(/\r\n?/g, '\n');
+      t.ok(`ファイルの改行が ${label} でも、外枠のスクリプトは CSP で止まらない`, policy.includes(`'sha256-${crypto.createHash('sha256').update(run).digest('base64')}'`), policy);
+    }
     t.ok('外枠は枠の中だけで開ける', (await ask(SHELL_PATH, { headers: { 'sec-fetch-dest': 'document' } })).status === 403);
     t.ok('資格の無いページの要求は断る（端末内プロキシの資格でも通さない）', (await ask(PAGE, { headers: INSIDE })).status === 401
       && (await ask(PAGE, { headers: { ...INSIDE, cookie: `${PROXY_COOKIE}=${proxy.token}; ${HOST_PAGE_COOKIE}=${proxy.token}` } })).status === 401

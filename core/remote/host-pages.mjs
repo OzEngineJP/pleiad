@@ -154,7 +154,8 @@ export class HostPageGate {
     if (!this.#parent) return refuse(403);
     if (pathname === SHELL_PATH) {
       if (req.method !== 'GET' || req.headers['sec-fetch-dest'] !== 'iframe') return refuse(403);
-      const script = `(${shell})(${JSON.stringify(this.#parent)}, ${JSON.stringify(TICKET_PATH)}, ${JSON.stringify(SHELL_CHANNELS)});`;
+      // Windows の配布版はこのファイルも CRLF になる。ブラウザーは HTML の改行を LF に直してからハッシュを比べるので、先に LF に揃える
+      const script = `(${shell})(${JSON.stringify(this.#parent)}, ${JSON.stringify(TICKET_PATH)}, ${JSON.stringify(SHELL_CHANNELS)});`.replace(/\r\n?/g, '\n');
       const hash = crypto.createHash('sha256').update(script).digest('base64');
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
