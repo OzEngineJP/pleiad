@@ -2784,8 +2784,9 @@ function remoteTaskEvent(row) {
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
     ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
-  // ページに分けて送る長い結果は、分ける前に伏せる（続きの位置も伏せた後の字数で数える。agent-tasks の view と同じ）
-  const result = String(row.result ?? ''), shown = result.length > RESULT_PAGE ? beforeCut(result) : result;
+  // view の先頭ページは伏せた全文の字数を持つ。完了通知の全文も同じ基準で数える。
+  const result = String(row.result ?? '');
+  const shown = beforeCut(result);
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
@@ -4889,7 +4890,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
     const read = (workspaceId) => async (opId, input) => {
       if (input.sessionId && !await readable(input.sessionId)) throw new Error('not readable');
       const result = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, opId, input,
-        { ...opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }), secretMask: secretMasker });
+        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }));
       if (!result.ok) throw new Error(result.code ?? 'failed');
       return result.result;
     };
@@ -12439,6 +12440,7 @@ const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unset
   .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
+  resultMasker: secretMasker,
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
   canStart: () => delegatedQueueReady && !updateGate.locked,
   dataDir: store.dataDir,

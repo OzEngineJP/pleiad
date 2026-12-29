@@ -19,6 +19,8 @@ import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { storePages } from '../../core/place/pages.mjs';
 import { createCallPagesSync } from '../../web/call/pages.mjs';
 import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 
 export const name = 'call-pages';
 export const title = '終わった通話をページに残す: 控えと終わりの行・ページを作る・組織が止めると作らない・投稿の直し/消しが行に写る・消したページ・設定 OFF・操作・画面の同期';
@@ -135,6 +137,27 @@ async function journalTests(t, dir) {
     t.ok('確定発言と依頼の状態から元スレッドにシステム投稿を一度だけ残す',
       generated === 1 && prompt.includes('Discuss Friday') && prompt.includes('Report channels:call.v2.task.status.done')
       && recaps.length === 1 && recaps[0].author.kind === 'system' && !recaps[0].mentions.length);
+    {
+      const TOKEN = 'MaskRecapXabcdefgh';
+      const HEAD = TOKEN.slice(0, 8);
+      const masker = createSecretMasker();
+      masker.set([TOKEN]);
+      setBeforeCut((text) => masker.json(text));
+      try {
+        let secretPrompt;
+        await postCallSummary({
+          channelId, threadId: startId, workspaceId: null,
+          rows: () => [{ author: { name: `Member ${TOKEN}` }, text: `決定 ${TOKEN}` }],
+        }, {
+          channels, policy: opts.policy, enabled: async () => true,
+          replyRoute: () => fakeCallRoute((input) => { secretPrompt = input; return 'recap'; }),
+        });
+        t.ok('終わった通話のまとめに載せる発言と名前の秘密の値を伏せる',
+          Boolean(secretPrompt) && !secretPrompt.includes(HEAD) && secretPrompt.includes('***'));
+      } finally {
+        setBeforeCut(null);
+      }
+    }
     const dm = { ...begin, callId: 'dm', room: { kind: 'dm', channelId: 'dm-channel' } };
     await j.begin(dm);
     j.remember({ callId: 'dm', uid: MEMBER, guest: true });

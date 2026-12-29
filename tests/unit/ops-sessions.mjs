@@ -6,6 +6,7 @@
 //   - delegation.*: 本文を載せない一覧・offset で読む結果
 import { registry, createRegistry, defineOp } from '../../core/ops/index.mjs';
 import { OpError } from '../../core/ops/registry.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 import { MESSAGE_BODY_MAX, LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
 import { settings } from '../../core/ops/settings.mjs';
 import { isAutomatedOrigin } from '../../core/external-origin.mjs';
@@ -279,10 +280,11 @@ export default async function (t) {
     && pending.messages[1].text === 'p'.repeat(499) + '*' && pending.messages[1].truncated);
   const instructions = await readAsAgent('delegation.instructions', { taskId: 't' });
   t.ok('委譲の指示は伏せた後の字数で返す', instructions.instructions[0].text === 'i'.repeat(990) + '***' && !instructions.instructions[0].truncated);
-  const voice = (id, args) => registry.invoke(human, id, args, { ...workDeps, secretMask: mask }).then(r => r.result);
-  t.ok('音声入力の会話と投稿は読み取り時に伏せる',
-    (await voice('sessions.read', { sessionId: 'a', maxChars: 100 })).messages[0].text === expected
-    && (await voice('channels.read', { channelId: 'c' })).posts[0].text === '***');
+  setBeforeCut(text => mask.json(text));
+  try {
+    const voice = await registry.invoke(human, 'sessions.read', { sessionId: 'a', maxChars: 100 }, workDeps);
+    t.ok('音声入力の会話は読み取り時に伏せる', voice.result.messages[0].text === expected);
+  } finally { setBeforeCut(null); }
 
   // ---- 設定
   const prefs = { chromeIdleCloseMinutes: 37, memoryLearnAt: '03:30', agentSitePermissions: [{ origin: 'https://a.example', mode: 'always', token: 'SECRET-X' }], mode: 'bypass' };

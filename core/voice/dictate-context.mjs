@@ -9,6 +9,7 @@
 // 読めない場所は null（文脈なしで整える）。中身はログに書かない。
 import { memoryForTerms } from '../memory/service.mjs';
 import { stripInjectedContext, stripMetaLeadingNotes } from '../system-messages.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 
 export const MAX_DICTATION_CONTEXT = 4000;
 /** 固有名詞の一覧の上限（語と字数）。直前の投稿の上限とは別に数える */
@@ -36,7 +37,7 @@ export function dictationMentions(raw) {
   return Array.isArray(raw) ? [...new Set(raw.filter((id) => typeof id === 'string' && ID.test(id)))].slice(0, NAMES) : [];
 }
 
-const folderName = (cwd) => (typeof cwd === 'string' ? cwd.split(/[\\/]/).filter(Boolean).pop() ?? '' : '');
+const folderName = (cwd) => (typeof cwd === 'string' ? beforeCut(cwd).split(/[\\/]/).filter(Boolean).pop() ?? '' : '');
 const unique = (list, max) => [...new Set(list.filter(Boolean))].slice(0, max);
 
 /** 新しい方から上限の字数まで残し、古い順に並べる */
@@ -113,7 +114,7 @@ export function dictationTerms(texts) {
 
 async function botMap(read) {
   const list = await read('bots.list', {}).catch(() => null);
-  return new Map((list?.bots ?? []).map((bot) => [bot.id, bot]));
+  return new Map((list?.bots ?? []).map((bot) => [bot.id, { ...bot, name: beforeCut(bot.name) }]));
 }
 
 /** bot の記憶の名前の一覧。見えない bot・読めない記憶は混ぜない */
@@ -121,7 +122,7 @@ async function memoryTerms(ids, { read, bots, cwds, channelCwd }) {
   const layers = await Promise.all(unique(ids.filter((id) => bots.has(id)), NAMES).map(async (id) => {
     const entries = await read('memory.list', { layer: id }).catch(() => []);
     const usable = await memoryForTerms(entries, { sessionCwd: cwds.get(id), channelCwd: channelCwd || bots.get(id).folders?.[0]?.path });
-    return usable.map((entry) => entry.text);
+    return usable.map((entry) => beforeCut(entry.text));
   }));
   return dictationTerms(layers.flat());
 }
@@ -132,7 +133,7 @@ async function channelContext({ channelId, threadId }, { read, mentions }) {
   const names = new Map([...bots].map(([id, bot]) => [id, bot.name]));
   if (!threadId) {
     return compact({
-      channel: channel.name,
+      channel: beforeCut(channel.name),
       bots: unique(mentions.map((id) => names.get(id)), NAMES),
       folders: unique([folderName(channel.cwd)], FOLDERS),
       terms: await memoryTerms(mentions, { read, bots, cwds: new Map(), channelCwd: channel.cwd }),
@@ -148,11 +149,11 @@ async function channelContext({ channelId, threadId }, { read, mentions }) {
   const cwds = new Map(await Promise.all(Object.entries(thread.sessions ?? {}).slice(0, NAMES)
     .map(async ([botId, sessionId]) => [botId, (await read('sessions.get', { sessionId }).catch(() => null))?.cwd])));
   return compact({
-    channel: channel.name,
-    thread: thread.title || thread.autoTitle,
+    channel: beforeCut(channel.name),
+    thread: beforeCut(thread.title || thread.autoTitle),
     bots: unique([...running, ...mentions].map((id) => names.get(id)), NAMES),
     folders: unique([...cwds.values(), ...Object.values(thread.placeChoice ?? {}).map((p) => p?.cwd), thread.initialCwd, channel.cwd].map(folderName), FOLDERS),
-    messages: recent(posts.map((p) => ({ from: speaker(p.author), text: p.text }))),
+    messages: recent(posts.map((p) => ({ from: speaker(p.author), text: beforeCut(p.text) }))),
     // 記憶は、このスレッドに会話を持つ bot と @ された bot の分だけ
     terms: await memoryTerms([...Object.keys(thread.sessions ?? {}), ...mentions], { read, bots, cwds, channelCwd: channel.cwd }),
   });
@@ -160,13 +161,17 @@ async function channelContext({ channelId, threadId }, { read, mentions }) {
 
 async function chatContext({ sessionId }, { read }) {
   const session = await read('sessions.get', { sessionId });
+  // sessions.read が全文を伏せてから発言ごとの上限で切る。
   const page = await read('sessions.read', { sessionId, before: MESSAGES, after: 0, maxChars: EACH }).catch(() => null);
   const messages = (page?.messages ?? [])
-    .map((m) => ({ from: m.role === 'user' ? 'person' : 'assistant', text: stripInjectedContext(stripMetaLeadingNotes(m.text)).trim() }))
+    .map((m) => ({
+      from: m.role === 'user' ? 'person' : 'assistant',
+      text: stripInjectedContext(stripMetaLeadingNotes(m.text)).trim(),
+    }))
     // Pleiad が添えた知らせ（<…> で始まる行）は発言ではない
     .filter((m) => m.text && !m.text.startsWith('<'));
   return compact({
-    title: session.title === '(no title)' ? '' : session.title,
+    title: session.title === '(no title)' ? '' : beforeCut(session.title),
     folders: unique([folderName(session.cwd)], FOLDERS),
     messages: recent(messages),
   });

@@ -256,7 +256,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
             ...(typeof account === 'string' && account ? { account: account.slice(0, 64) } : {}),
             ...(typeof accountLabel === 'string' && accountLabel ? { accountLabel: accountLabel.slice(0, 60) } : {}),
             ...(reason === 'login_expired' ? { reason } : {}) })) } : {}) } : undefined,
-      ...(final ? { result: ev.result ?? '', resultLength: ev.resultLength ?? 0 } : {}),
+      ...(final ? { result: ev.result ?? '', resultLength: ev.resultLength ?? 0, hostUpdatedAt: ev.updatedAt } : {}),
       ...(!telemetry && !final ? { hostTelemetry: null, hostBackground: null, hostLockWaiting: null,
         lastActivityAt: null, lastOutputAt: null, activeCommands: null } : {}),
       ...(telemetry ? { hostTelemetry: true, lastActivityAt: telemetry.lastActivityAt,
@@ -274,14 +274,15 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   };
 
   /** 完了した結果が最初のページより長いとき、続きをホストから読んで行に写す（上限 RESULT_PAGE_MAX ページ） */
-  async function completeResult(host, row, ev, requester) {
-    let text = ev.result ?? '';
+  async function completeResult(host, ev, requester, signal) {
+    let text = tasks().mirroredResult(host.hostId, ev) ?? '';
     const total = ev.resultLength ?? text.length;
     let pages = 1;
     while (text.length < total && pages < RESULT_PAGE_MAX) {
       let page;
-      try { page = await bridge.request(host.hostId, 'status', { taskId: ev.taskId, offset: text.length }, requester, { timeoutMs: 20_000 }); }
-      catch { break; }
+      try { page = await bridge.request(host.hostId, 'status', { taskId: ev.taskId, offset: text.length }, requester, { signal, timeoutMs: 20_000 }); }
+      catch (error) { if (signal?.aborted) throw error; break; }
+      if ((page?.resultOffset ?? text.length) !== text.length || (page?.resultLength ?? total) !== total) break;
       const more = String(page?.result ?? '');
       if (!more) break;
       text += more;
@@ -306,7 +307,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (final) early.delete(ev.taskId);
     if (final && (ev.resultLength ?? 0) > (ev.result ?? '').length && usable(host)) {
       const requester = await requesterOf(row.parentSessionId, null, null).catch(() => null);
-      const full = await completeResult(host, row, ev, requester ?? { sessionId: row.parentSessionId });
+      const full = await completeResult(host, ev, requester ?? { sessionId: row.parentSessionId });
       patch = { ...patch, result: full, resultLength: ev.resultLength ?? full.length };
     }
     await t.mirror(ev.taskId, patch);
@@ -669,7 +670,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    */
   async function taskCall({ owner, turn, name, args, signal, lng }) {
     const t = tasks();
-    const row = t.get(String(args.taskId ?? ''));
+    const offset = name === 'pleiad_task_status' ? args.offset ?? 0 : 0;
+    const row = t.get(String(args.taskId ?? ''), offset);
     if (!row?.host || row.parentSessionId !== owner) throw new DelegationError(agentT(lng, 'tasks.notOwned'), 'NOT_OWNED');
     const host = hostById(row.host.hostId);
     const hostName = host?.name ?? row.host.name;
@@ -689,7 +691,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
         if (usable(hostById(row.host.hostId))) return taskCall({ owner, turn, name, args: { ...args, seconds: 1 }, signal, lng });
       }
       if (op === 'status' || op === 'wait') {
-        return { ...present(t.get(row.taskId) ?? row, hostName), hostOffline: true, note: agentT(lng, 'delegation.remote.statusOffline', { host: hostName }) };
+        return { ...present(t.get(row.taskId, offset) ?? row, hostName), hostOffline: true, note: agentT(lng, 'delegation.remote.statusOffline', { host: hostName }) };
       }
       // 止めるは、つながっていなくても約束する: 端末の写しを止めた状態にして「止める予定」を残し、つながり直したらホストへ送る（catchUp）
       if (op === 'cancel') {
@@ -703,7 +705,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       ? await requesterOf(owner, turn, lng, await childHostsOf(owner).catch(() => null))
       : await requesterOf(owner, turn, lng, undefined, hostName);
     const wire = {};
-    for (const k of ['taskId', 'offset', 'seconds', 'message']) if (args[k] !== undefined) wire[k] = args[k];
+    for (const k of ['taskId', 'seconds', 'message']) if (args[k] !== undefined) wire[k] = args[k];
     // 同じ ID の依頼をホストが知らない（ホストの台帳が消えた）などの失敗はそのまま返す
     let out;
     try { out = await bridge.request(host.hostId, op, wire, requester, { signal, timeoutMs: op === 'wait' ? ((args.seconds ?? 30) + 15) * 1000 : 60_000 }); }
@@ -711,10 +713,18 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       if (e?.code === 'OFFLINE' && (op === 'status' || op === 'wait')) return { ...present(row, hostName), hostOffline: true, note: agentT(lng, 'delegation.remote.statusOffline', { host: hostName }) };
       throw wrapped(e, host, lng);
     }
-    // ホストの答えの task（今の状態）を写しに反映する。結果は pleiad_task_status の戻りにそのまま載る
-    if (out?.task) await t.mirror(row.taskId, { ...patchOf(out.task), ...(FINAL.has(out.task.rawStatus ?? out.task.status) && typeof out.result === 'string' && (out.nextOffset ?? null) === null && !args.offset ? { result: out.result, resultLength: out.resultLength ?? out.result.length } : {}) });
-    const fresh = t.get(row.taskId) ?? row;
+    // ホストと端末では伏せる値が違う。ホストの位置で写しをつなぎ、端末の位置で読む。
+    if (out?.task) {
+      const patch = patchOf(out.task);
+      if (patch.result && patch.resultLength > patch.result.length) patch.result = await completeResult(host, out.task, requester, signal);
+      await t.mirror(row.taskId, patch);
+    }
+    const fresh = t.get(row.taskId, offset) ?? row;
     const { task: _task, parentSessionId: _p, sessionId: hostSession, ...rest } = out ?? {};
+    if (op === 'status' || op === 'wait') {
+      const { result, resultOffset, resultLength, nextOffset } = fresh;
+      Object.assign(rest, { result, resultOffset, resultLength, nextOffset });
+    }
     // 新しいホストは send の答えに受け付けた指示の記録を添える（view の読み出しを待たずに指示の行を出せるように。古いホストは添えない）
     if (op === 'send' && !FINAL.has(fresh.status) && out?.instruction && typeof out.instruction === 'object' && typeof out.instruction.id === 'string') {
       let list = early.get(row.taskId);
