@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
+import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings, QWEN_VOICES } from '../../core/voice/settings.mjs';
 import { VoiceSettings } from '../../web/ui/frame/settings/VoiceSettings';
 import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
@@ -54,6 +54,18 @@ test('voice settings name every field in words and link to the model license', a
   await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'F1' }));
   fireEvent.change(language, { target: { value: 'en' } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ language: 'en' }));
+});
+
+test('voice settings offer the cloud call voices and save them apart from the PC voice', async () => {
+  const save = vi.fn(async () => ({}));
+  const read = async () => ({ settings: normalizeVoiceSettings({ cloudVoice: 'sohee', ttsVoice: 'F2' }),
+    tts: { supported: false, phase: 'idle', preparing: false, cloud: true } });
+  render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  const voice = await screen.findByRole('combobox', { name: '声' }) as HTMLSelectElement;
+  expect(voice.value).toBe('sohee');
+  expect([...voice.options].map(option => option.value)).toEqual([...QWEN_VOICES]);
+  fireEvent.change(voice, { target: { value: 'aiden' } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ cloudVoice: 'aiden' }));
 });
 
 test('voice settings allow switching back to Supertonic when the GPU becomes unavailable', async () => {

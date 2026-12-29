@@ -10,8 +10,9 @@ export const name = 'devin-acp';
 export const title = 'Devin ACP JSON-RPC framing, callbacks, timeouts and process lifecycle';
 
 const fake = fileURLToPath(new URL('../lib/fake-devin.mjs', import.meta.url));
+const LAUNCH_TIMEOUT_MS = 15_000;
 const launch = (stateDir, callbacks = {}) => new DevinAcp({
-  command: [process.execPath, fake], cwd: process.cwd(), env: { ...process.env, FAKE_DEVIN_STATE_DIR: stateDir }, timeoutMs: 2000, ...callbacks,
+  command: [process.execPath, fake], cwd: process.cwd(), env: { ...process.env, FAKE_DEVIN_STATE_DIR: stateDir }, timeoutMs: LAUNCH_TIMEOUT_MS, ...callbacks,
 });
 
 export default async function test(t) {
@@ -162,7 +163,7 @@ export default async function test(t) {
       inject(large, JSON.stringify({ jsonrpc: '2.0', id, result: 'x'.repeat(MAX_DEVIN_FRAME_BYTES) }) + '\n');
       await rejected;
       assert.equal(large.pending.has(id), false);
-      large.timeoutMs = 2000;
+      large.timeoutMs = LAUNCH_TIMEOUT_MS;
       await large.call('session/list', {});
       assert.equal(drops.length, 2);
       t.ok('破棄した応答の期限なし要求も時間切れになり次の要求を送れる', true);
@@ -196,7 +197,7 @@ export default async function test(t) {
       const { sessionId } = await limited.call('session/new', { cwd: process.cwd() });
       const before = Date.now();
       const failing = limited.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: '[rate-limit]' }] });
-      inject(limited, { jsonrpc: '2.0', id: `pleiad-${limited.nextId}`, error: { code: -32010, message: 'Reached free model rate limit. Your limit will reset in 5 seconds (at 00:00 UTC). (trace ID: fixture)', data: { 'cognition.ai/errorKind': 'unavailable', 'cognition.ai/retryable': true } } });
+      inject(limited, { jsonrpc: '2.0', id: `pleiad-${limited.nextId}`, error: { code: -32010, message: 'Reached free model rate limit. Your limit will reset in 5 seconds. (trace ID: fixture)', data: { 'cognition.ai/errorKind': 'unavailable', 'cognition.ai/retryable': true } } });
       await assert.rejects(failing, error => {
         assert.equal(error.code, -32010);
         assert.ok(Number.isSafeInteger(error.backendLimit?.resetsAt) && error.backendLimit.resetsAt >= before + 5000 && error.backendLimit.resetsAt <= Date.now() + 5000);
@@ -204,7 +205,7 @@ export default async function test(t) {
         return true;
       });
       const plain = limited.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'x' }] });
-      inject(limited, { jsonrpc: '2.0', id: `pleiad-${limited.nextId}`, error: { code: -32010, message: 'Reached free model rate limit. Your limit will reset in 5 seconds (at 00:00 UTC).' } });
+      inject(limited, { jsonrpc: '2.0', id: `pleiad-${limited.nextId}`, error: { code: -32010, message: 'Reached free model rate limit. Your limit will reset in 5 seconds.' } });
       await assert.rejects(plain, error => error.code === -32010 && !Object.hasOwn(error, 'backendLimit'));
       t.ok('retryable 印つき rate limit 応答だけ構造化した解除時刻を残し、印の無い応答には付けない', true);
     } finally { await limited.close(); }

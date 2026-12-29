@@ -115,10 +115,22 @@ function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, danger,
   </Button>;
 }
 
-function LinkRow({ k, icon, text, onClick }: { k: string; icon?: ReactNode; text: string; onClick: () => void }) {
+function LinkRow({ k, icon, text, note, onClick }: { k: string; icon?: ReactNode; text: string; note?: string; onClick: () => void }) {
   return <Button type="button" className="prow link" data-key={k} onClick={onClick}>
-    <Icon>{icon}</Icon><span className="val"><span className="nm">{text}</span></span><EndMark kind="go" />
+    <Icon>{icon}</Icon><span className={`val${note ? ' two' : ''}`}><span className="nm">{text}</span>{note && <span className="nt">{note}</span>}</span><EndMark kind="go" />
   </Button>;
+}
+
+/** 選んでいるエージェントの CLI が古いときの、モデルの一覧の終わりの行。検索しても残す */
+function CliUpdateRow({ state }: { state: CardState }) {
+  const d = state.target, notice = d.cliUpdate;
+  if (!notice) return null;
+  const agent = d.backends?.find((b: Loose) => b.id === d.backend)?.label ?? d.backend;
+  return <PList rows={[notice.open
+    ? <LinkRow key="cli-update" k="cli-update" icon={<BackendMark id={d.backend} label={agent} />} text={t('composer.model.cliUpdate.title', { agent })}
+      note={notice.host ? t('composer.model.cliUpdate.noteOn', { host: notice.host }) : t('composer.model.cliUpdate.note')}
+      onClick={() => { state.hide(false); notice.open(); }} />
+    : <p key="cli-update" className="pnote">{t('composer.model.cliUpdate.elsewhere', { agent, host: notice.host })}</p>]} />;
 }
 
 type AgentOp = { label?: string; className?: string; act?: string; aria?: string; dataKey?: string; run?: () => void };
@@ -282,7 +294,8 @@ function ModelView({ state, render, back, pick }: { state: CardState; render: ()
         choose(exact ?? main.find(hits) ?? rest[0] ?? typed);
       }} />
       <PList rows={rows} label={t('composer.model.title')} />
-      {!main.filter(hits).length && !rest.length && <p className="pnote">{t('composer.model.notListed')}</p>}</div>;
+      {!main.filter(hits).length && !rest.length && <p className="pnote">{t('composer.model.notListed')}</p>}
+      <CliUpdateRow state={state} /></div>;
   }
   const main = ep.row.roles?.main ?? '', current = d.model || main;
   const candidates = modelCandidates(ep.row.models ?? [], ep.row.modelInfo ?? {}, [main, current]);

@@ -221,6 +221,29 @@
       "input": "d9721654ab73"
     },
     {
+      "id": "agents.updateCli",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "agents",
+            "update"
+          ],
+          "positional": [
+            "backend"
+          ]
+        }
+      },
+      "legacyCommand": "cliUpdate",
+      "input": "e9505f056ce6"
+    },
+    {
       "id": "apiKeys.check",
       "risk": "write",
       "riskOf": false,
@@ -7543,6 +7566,13 @@
       "id": "agents.modes",
       "path": "agents modes",
       "positional": []
+    },
+    {
+      "id": "agents.updateCli",
+      "path": "agents update",
+      "positional": [
+        "backend"
+      ]
     },
     {
       "id": "apiKeys.check",

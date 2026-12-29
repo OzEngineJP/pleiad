@@ -593,13 +593,18 @@ export function sameExecutablePath(a, b, platform = process.platform) {
   return aa === bb || normalizePath(a, platform) === normalizePath(b, platform);
 }
 
+/** 1 つの実行ファイルに引数を付けて、シェルを挟まずに起こす形。包みを解けなければ null */
+export function executableCommand(id, file, args, { platform = process.platform, node = process.execPath } = {}) {
+  return resolveCliArgv(file, args, { id, packageName: AGENTS[id]?.cli?.npmPackage, platform, node, fallback: false });
+}
+
 /** 1 つの実行ファイルの版だけを読む（手で入れたパスの確かめ。キャッシュには乗せない） */
 export function probeCliExecutable(id, file, { env = process.env, platform = process.platform, node = process.execPath, probeVersion = defaultVersionProbe } = {}) {
   const pick = pickAgentOf(id);
   if (!pick) return { path: file, exists: false, version: null, prerelease: false, unreadable: false };
   const resolved = executableFile(expandHome(file, homeOf(env, platform)), platform);
   if (!resolved) return { path: file, exists: false, version: null, prerelease: false, unreadable: false };
-  const argv = resolveCliArgv(resolved, ['--version'], { id, packageName: pick.agent.cli.npmPackage, platform, node, fallback: false });
+  const argv = executableCommand(id, resolved, ['--version'], { platform, node });
   if (!argv) return { path: resolved, exists: true, version: null, prerelease: false, unreadable: true, error: 'shim could not be resolved' };
   const raw = probeVersion(argv[0], argv.slice(1));
   const output = typeof raw === 'string' ? raw : raw?.output;
@@ -612,10 +617,10 @@ export function probeCliExecutable(id, file, { env = process.env, platform = pro
  * 設定画面が出す実行ファイルの状態。自動の選び方（selectCliExecutable）に、
  * 設定で選んだパス・環境変数・手で選んだパスが無いときの自動への退避を重ねる
  */
-export function inspectCliSelection(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, publishedVersion = null } = {}) {
+export function inspectCliSelection(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, publishedVersion = null, forceProbe = false } = {}) {
   const pick = pickAgentOf(id);
   if (!pick) return { mode: 'auto', selected: null, envCommand: null, missingSelected: false, unreadableSelected: false, automatic: null, effective: null, candidates: [], newerVersion: null, autoReason: 'not-selecting' };
-  const selection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
+  const selection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery, forceProbe });
   const candidates = [...selection.candidates].sort(compareCandidateRows);
   const automatic = selection.path
     ? candidates.find((row) => sameExecutablePath(row.path, selection.path, platform)) ?? { path: selection.path, version: selection.version, prerelease: Boolean(selection.version?.includes('-')) }

@@ -107,8 +107,8 @@ export const COMMAND_REFUSE = [
   'vizOnce',
   // ファイルのページの頼みの結果・テーマの知らせ・開く先の決定・隔離 URL の解決・見張りの解放（審査モードでは会話の Chrome を使わない）
   'pageResult', 'pageEnv', 'pageOpen', 'pageResolve', 'pageWatch',
-  // エージェントの実行ファイル: probe は渡したパスの実行ファイルを動かし、select・switchNow は設定を変える
-  'cliSelectionProbe', 'cliSelectionSelect', 'cliSelectionSwitchNow',
+  // エージェントの実行ファイル: probe は渡したパスの実行ファイルを動かし、select・switchNow は設定を変え、cliUpdate はホストの CLI を入れ替える
+  'cliSelectionProbe', 'cliSelectionSelect', 'cliSelectionSwitchNow', 'cliUpdate',
 ];
 
 /** 全命令 → 通すか。載っていない命令は undefined（断る） */

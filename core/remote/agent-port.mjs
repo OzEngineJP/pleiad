@@ -23,11 +23,10 @@ const idOk = v => typeof v === 'string' && v.length >= 1 && v.length <= 64 && !/
  * @param deps.tasksFor(deviceId, ids)  sync の答え。ids のタスクの今の公開の形（task の便りの形）の配列
  * @param deps.audit(entry)             記録（by・via・deviceId・種類）。失敗しても口は止めない
  */
-export function createAgentPort({ allowed = () => false, hostName = () => '', invoke, view = null, activeTasks = () => 0, wakes = () => false, tasksFor = () => [], audit = () => {}, log = () => {}, limits = {}, now = Date.now } = {}) {
+export function createAgentPort({ allowed = () => false, hostName = () => '', invoke, view = null, activeTasks = () => 0, wakes = () => false, tasksFor = () => [], audit = () => {}, log = () => {}, limits = {} } = {}) {
   const lim = { ...AGENT_LIMITS, ...limits };
   const conns = new Map();         // deviceId → Set<conn>
   const relays = new Map();        // relayId → { id, deviceId, taskId, requesterSessionId, receipt, payload, answer, answered }
-  const rate = new Map();          // deviceId → delegate・send の時刻の配列（1 分の窓）
   const reserved = new Map();      // deviceId → 確かめてから行ができるまでの間に取った枠の数（同時に確かめて全部通る競合を防ぐ）
   const gens = new Map();          // deviceId → 世代。許可を切る・取り消す・すべて止めるたびに増やし、作りかけの依頼が子を作らないよう invoke が見る
   const pendingOf = deviceId => { let n = 0; for (const c of connsOf(deviceId)) n += c.pending.size; return n; };
@@ -51,15 +50,6 @@ export function createAgentPort({ allowed = () => false, hostName = () => '', in
   const publicRelay = r => ({ id: r.id, taskId: r.taskId, requesterSessionId: r.requesterSessionId, receipt: r.receipt, askedAt: r.askedAt, ...r.payload });
   const relaysOf = deviceId => [...relays.values()].filter(r => r.deviceId === deviceId && !r.answered).map(publicRelay);
 
-  function rateOk(deviceId) {
-    const t = now();
-    const list = (rate.get(deviceId) ?? []).filter(x => t - x < 60_000);
-    if (list.length >= lim.perMinute) { rate.set(deviceId, list); return false; }
-    list.push(t);
-    rate.set(deviceId, list);
-    return true;
-  }
-
   async function onReq(conn, msg) {
     const reply = body => sendTo(conn, { t: 'res', id: msg.id, ...body });
     const device = conn.device;
@@ -69,9 +59,6 @@ export function createAgentPort({ allowed = () => false, hostName = () => '', in
     const args = msg.args && typeof msg.args === 'object' && !Array.isArray(msg.args) ? msg.args : {};
     if (conn.pending.size >= lim.pending || pendingOf(device.id) >= lim.pendingPerDevice) return reply({ ok: false, code: 'RATE_LIMITED', error: 'too many requests in flight' });
     const refuse = (code, error) => { audit({ by: 'agent', via: 'remote', deviceId: device.id, op: msg.op, refused: code }); return reply({ ok: false, code, error }); };
-    if (msg.op === 'delegate' || msg.op === 'send') {
-      if (!rateOk(device.id)) return refuse('RATE_LIMITED', `at most ${lim.perMinute} delegations or instructions per minute`);
-    }
     // 動いているタスクの上限。新しい子を作る・終わったタスクを起こし直すときだけ枠が要る。確かめと行の作成の間に同じ端末の依頼が入っても数えるよう、予約を先に取る
     const needsSlot = msg.op === 'delegate' || (msg.op === 'send' && wakes(device, requester, args));
     const gen = gens.get(device.id) ?? 0;
@@ -157,7 +144,7 @@ export function createAgentPort({ allowed = () => false, hostName = () => '', in
       case 'answer': onAnswer(conn, msg).catch(e => log(`remote agent: ${e?.message ?? e}`)); return;
       case 'view': if (idOk(msg.id)) onView(conn, msg).catch(e => log(`remote agent: ${e?.message ?? e}`)); return;
       case 'sync': {
-        const ids = Array.isArray(msg.taskIds) ? msg.taskIds.filter(x => typeof x === 'string' && x.length <= 100).slice(0, 100) : [];
+        const ids = Array.isArray(msg.taskIds) ? msg.taskIds.filter(x => typeof x === 'string' && x.length <= 100) : [];
         const known = new Set();
         if (allowed(conn.device.id)) for (const task of tasksFor(conn.device.id, ids)) { known.add(task.taskId); sendTo(conn, { t: 'task', task }); }
         // 知らない ID（ホストの台帳に無い）を知らせる。端末は、動いているつもりの写しを「ホストに記録が無い」として終わらせる
@@ -190,7 +177,7 @@ export function createAgentPort({ allowed = () => false, hostName = () => '', in
       stream.on('reset', drop);
       stream.accept().then(() => {
         const ok = allowed(device.id);
-        sendTo(conn, { t: 'ready', v: AGENT_PROTO, allowed: ok, hostName: hostName(), view: typeof view === 'function', features: { ...AGENT_FEATURES }, limits: { active: lim.active, perMinute: lim.perMinute } });
+        sendTo(conn, { t: 'ready', v: AGENT_PROTO, allowed: ok, hostName: hostName(), view: typeof view === 'function', features: { ...AGENT_FEATURES } });
         if (ok) sendTo(conn, { t: 'relays', relays: relaysOf(device.id) });
       }).catch(() => drop());
     },
