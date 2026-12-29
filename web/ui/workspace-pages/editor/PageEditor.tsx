@@ -167,6 +167,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const trash = useStore(store, state => state.trashed[id]);
   const host = client.pageHost;
   const frozen = host?.offline || host?.blocked;
+  const keepSpacing = frozen && access !== 'read' && !trash;
   const readOnly = client.readOnly || access === 'read' || Boolean(trash);
   const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
@@ -1169,7 +1170,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             const blockId = block.attrs?.blockId;
             if (!blockId || stale.has(blockId)) return null;
             const threads = comments.filter(thread => !thread.threadId && !thread.resolvedAt && thread.blockId === blockId);
-            return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
+            return <Fragment key={blockId}>{keepSpacing ? <div className="wp-block-gap" /> : !readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}
                 onDragOver={readOnly ? undefined : event => dragOver(event, dropBefore(blockId, event))}
@@ -1213,6 +1214,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
               onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
           </>}
+          {keepSpacing && <><div className="wp-block-gap" /><div className="wp-icon-button" /></>}
           <PeerCarets root={editor} peers={peers} version={doc.blocks} />
         </div>
         <Input hidden disabled={frozen} ref={upload} type="file" onChange={event => {

@@ -190,6 +190,30 @@ try {
   await page.getByRole('button', { name: '送信を待つ行を開く' }).waitFor();
   assert.equal(updates(), previousUpdates + 1);
 
+  // Compare every visible block or row before disconnection, while frozen and after resuming.
+  async function checkPositions(selector) {
+    const positions = async () => {
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return page.locator(selector).evaluateAll(nodes => nodes.map(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return [x, y, width, height];
+      }));
+    };
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const before = await positions();
+      assert.ok(before.length >= 2);
+      await proxy.whileDisconnected(remote.hostId, async () => {
+        await page.locator('.wp-top .wp-offline').waitFor();
+        assert.deepEqual(await positions(), before);
+      });
+      await page.locator('.wp-top .wp-offline').waitFor({ state: 'detached' });
+      assert.deepEqual(await positions(), before);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  await checkPositions('.workspace-db-main tr');
   const route = hash => page.evaluate(hash => { location.hash = hash; }, '#pleiad/' + hash);
   await route('pages/' + id);
   await titleIs('今週の予定');
@@ -317,6 +341,7 @@ try {
   await saved();
   assert.ok(JSON.stringify((await read(remote)).blocks).includes('駅の出口'));
 
+  await checkPositions('.wp-blocks > .wp-block');
   // Hold a save across a real socket disconnect, both before delivery and after the host committed it.
   async function interrupted(text, delivered, during) {
     const before = await read(remote);
