@@ -536,6 +536,12 @@
   overflow-wrap: anywhere;
 }
 
+/* 「（一部）」は、狭い列でも途中で折らない */
+.usage-table td > span {
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
 .usage-table thead th {
   font-size: var(--fs-s);
   font-weight: 500;

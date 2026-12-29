@@ -207,7 +207,7 @@ function LocalUsage({ rows, t }: { rows: { backend: Backend; local?: Local; fail
             return <td key={key} title={none ? t('usage.local.none') : [metric.value != null && exact(key, metric.value),
               t('usage.local.measured', { count: total.turns, measured: metric.measured })].filter(Boolean).join(' · ')}>
               {none ? '—' : metric.value == null ? t('usage.unknown') : amount(key, metric.value)}
-              {metric.measured > 0 && metric.measured < total.turns && t('usage.local.partial')}</td>;
+              {metric.measured > 0 && metric.measured < total.turns && <span>{t('usage.local.partial')}</span>}</td>;
           }) : <td colSpan={3}>{local?.error ?? (failed ? t('usage.refreshFailed') : t('usage.loading'))}</td>}</tr>;
       })}</tbody>
     </table>
