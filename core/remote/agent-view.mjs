@@ -5,6 +5,7 @@ import { RESEND, hostViewCursor } from '../../web/host-view.mjs';
 import { instructionView } from '../../web/task-instructions.mjs';
 import { AGENT_LIMITS } from './agent-protocol.mjs';
 import { maskOutput } from '../ops/registry.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 
 /** 運ぶ量の上限（提案値ではなく、決めた値。docs/specs/remote-relay.md）。答え全体を口の上限（AGENT_LIMITS.messageBytes）の内側に収める */
 export const VIEW_LIMITS = Object.freeze({
@@ -120,7 +121,7 @@ export const viewCursor = (base, list, sigs = null) => hostViewCursor({ base, me
 
 /** 追加の指示（端末が AI から受けた分の表示用）。表示契約の形（web/task-instructions.mjs の INSTRUCTION_FIELDS）で、本文を絞る */
 export const viewInstructions = (list) => (Array.isArray(list) ? list : []).slice(-VIEW_LIMITS.instructions)
-  .map(x => instructionView(x, s => clip(s, VIEW_LIMITS.instruction)));
+  .map(x => instructionView(x, s => clip(beforeCut(s), VIEW_LIMITS.instruction)));
 
 /**
  * 子孫の要約に載せる行を選ぶ。走っているもの、次に新しいもの（更新の新しい順）を優先して VIEW_LIMITS.descendants 件まで。

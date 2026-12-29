@@ -9,12 +9,16 @@ import { fmt } from '../../../i18n.mjs';
 import { openExternalLink } from '../../../link-open.mjs';
 import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
-import { Checkbox } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import { Input } from '../../components/Input';
+import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
-import { SettingRow } from '../../patterns/SettingRow';
+import { FoldMark, SettingRow } from '../../patterns/SettingRow';
+import { SettingSection } from '../../patterns/SettingSection';
 import { formatJaSpacing } from '../../patterns/jaSpacing';
+import { shortDate } from '../../patterns/shortDate';
+import { WarnMark } from '../../patterns/WarnMark';
+import { PlusIcon } from '../icons';
 import { DeviceIcon } from './DeviceIcon';
 import type { Translate } from '../types';
 import { isPersonalKind } from '../../../workspace-key.mjs';
@@ -45,6 +49,11 @@ function WaitLine({ children }: { children: ReactNode }) {
 
 const dateText = (when: string) => fmt.dateTime(when, { year: 'numeric', month: 'long', day: 'numeric' });
 
+/** つながらない・使えない理由（強い字と「!」の丸） */
+function Warn({ children }: { children: ReactNode }) {
+  return <span className="hs-warn"><WarnMark />{children}</span>;
+}
+
 /** 項目と値の表。値が空の行は出さない */
 function Details({ pairs }: { pairs: [string, string][] }) {
   return <dl className="hs-detail">
@@ -56,13 +65,9 @@ function Details({ pairs }: { pairs: [string, string][] }) {
 function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => body.current ? source.attachOtherPcs(body.current) : undefined, [source]);
-  return <div className="hs-sub" id="hs-other-pcs">
-    <div className="hs-sub-head">
-      <h4>{t('settings.remote.relays.otherTitle')}</h4>
-      <Button className="btn" data-fk="add" onClick={() => void source.openAddOtherPc()}>{t('settings.remote.addHost')}</Button>
-    </div>
-    <p className="hs-empty">{t('settings.remote.relays.otherHint')}</p>
+  return <div id="hs-other-pcs">
     <div ref={body} className="hs-other" />
+    <Button className="btn hs-add" data-fk="add" onClick={() => void source.openAddOtherPc()}><PlusIcon />{t('settings.remote.addHost')}</Button>
   </div>;
 }
 
@@ -89,7 +94,9 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
   const [removing, setRemoving] = useState<Removing | null>(null);
   /** 詳しい項目を開いている端末（device:<id> / revoked:<key>）。1 つだけ */
   const [detail, setDetail] = useState('');
-  const [workspacesOpen, setWorkspacesOpen] = useState(false);
+  const [revokedOpen, setRevokedOpen] = useState(false);
+  const [expanded, setWorkspacesOpen] = useState(false);
+  const workspacesOpen = tab === 'share' || expanded;
   useEffect(() => { void source.refresh(); }, [source]);
 
   const enabled = status?.enabled === true;
@@ -115,28 +122,28 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
   function plusSub() {
     const line = plusRemoteLine(plusStatus, status);
     if (line.kind === 'ok') return plusStatus?.account?.email ? t('settings.remote.relays.connected', { where: plusStatus.account.email }) : t('settings.remote.relays.connectedPlain');
-    if (line.kind === 'getPlus' && inMobileShell()) return <span className="hs-warn">{t('settings.remote.plus.account')}</span>;
-    return line.kind === 'text' || line.kind === 'settings' ? <span className="hs-warn">{line.text}</span> : line.text;
+    if (line.kind === 'getPlus' && inMobileShell()) return <Warn>{t('settings.remote.plus.account')}</Warn>;
+    return line.kind === 'text' || line.kind === 'settings' ? <Warn>{line.text}</Warn> : line.text;
   }
   function ownSub() {
-    if (connectionFailed(status)) return <span className="hs-warn">{t('settings.remote.failed')}</span>;
+    if (connectionFailed(status)) return <Warn>{t('settings.remote.failed')}</Warn>;
     if (status?.connection?.state === 'connected') return t('settings.remote.relays.ownConnected');
     if (status?.configured === false || !status?.relayUrl) return t('settings.remote.state.notSet');
     return t('settings.remote.plus.connecting');
   }
 
   const method = (via?: string) => via === 'plus' ? t('settings.remote.groups.plus') : t('settings.remote.groups.own');
-  const detailToggle = (key: string) => <Button className="btn" aria-expanded={detail === key} onClick={() => setDetail(detail === key ? '' : key)}>{t('settings.remote.relays.detail')}</Button>;
+  const foldOf = (key: string) => ({ open: detail === key, onToggle: () => setDetail(detail === key ? '' : key), title: t('settings.remote.relays.detail') });
 
   // 描き直しのたびに部品の型が変わると行が作り直され、押したボタンから焦点が外れる。関数として呼んで同じ型のまま描く
-  function renderDevice(device: Device) {
+  function renderDevice(device: Device, orphan = false) {
     const row = deviceRow(device, status);
     const key = `device:${device.id}`;
     const stateText = device.reapprove ? t('settings.remote.groups.reapprove')
+      : orphan ? t('settings.remote.relays.orphanState')
       : row.offline ? t('settings.remote.offline') : device.connected ? t('settings.remote.relays.online') : '';
     return <Fragment key={device.id}>
-      <SettingRow item="remote.connection" unlisted className="hs-device" icon={<DeviceIcon name={row.icon} />} label={row.name} description={stateText}>
-        {detailToggle(key)}
+      <SettingRow unlisted item="remote.connection" icon={<DeviceIcon name={row.icon} />} label={row.name} description={stateText} fold={foldOf(key)}>
         <Button className="btn" disabled={busy || reviewMode} onClick={() => setRemoving({ kind: 'device', id: device.id })}>{t('settings.remote.relays.detach')}</Button>
       </SettingRow>
       {detail === key && <Details pairs={[
@@ -149,25 +156,26 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
     </Fragment>;
   }
 
-  function renderRelay({ which, icon, name, sub, devices, extra, note, removable = true }: {
-    which: 'plus' | 'own'; icon: string; name: string; sub: ReactNode; devices: Device[]; extra?: ReactNode; note?: string; removable?: boolean;
+  function renderRelay({ which, icon, name, sub, extra, note, removable = true }: {
+    which: 'plus' | 'own'; icon: string; name: string; sub: ReactNode; extra?: ReactNode; note?: string; removable?: boolean;
   }) {
     return <div className="hs-relay-group" data-relay={which} key={which}>
-      <SettingRow item="remote.connection" unlisted className="hs-relay" icon={<DeviceIcon name={icon} />} label={name} description={sub}>
+      <SettingRow unlisted item="remote.connection" className="hs-relay" icon={<DeviceIcon name={icon} />} label={name} description={sub}>
         {extra}
         {editable && <>
           <Button className="btn" disabled={busy} onClick={() => setDeviceFor(which)}>{t('settings.remote.addDevice')}</Button>
+          {which === 'own' && <Button className="btn" disabled={busy} onClick={() => setOwnForm(true)}>{t('settings.remote.relay.edit')}</Button>}
           {removable && <Button className="btn" disabled={busy} onClick={() => setRemoving({ kind: 'relay', which })}>{t('settings.remote.relays.detach')}</Button>}
         </>}
       </SettingRow>
-      {note && <p className="hs-empty">{note}</p>}
-      {devices.length > 0 && <div className="hs-devices">{devices.map(renderDevice)}</div>}
+      {note && <p className="setting-note">{note}</p>}
     </div>;
   }
 
   const plusLine = plusRemoteLine(plusStatus, status);
   const noRelays = !plusAdded && !ownAdded;
   // 中継先を外したあとも、その中継で登録した端末は残る。つながっていない中継の端末として取り消せるようにする
+  const devices = [...(plusAdded ? plusDevices : []), ...(ownAdded ? ownDevices : [])];
   const orphans: Device[] = [...(plusAdded ? [] : plusDevices), ...(ownAdded ? [] : ownDevices)];
   const relayStored = Boolean((status?.relayUrl && !status.relayUrlFromEnv) || (status?.hasEnrollSecret && !status.enrollSecretFromEnv));
   const plusSettled = hostScreen && plusStatus?.signedIn && plusStatus.host?.state === 'registered' && plusStatus.host.hostId;
@@ -178,10 +186,13 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
   const pcBusy = pcEntry?.account === account && pcEntry.busy === true;
   const pcFailed = pcEntry?.account === account && pcEntry.error === true;
   const focusedFor = useRef('');
-  const focusBox = useRef<HTMLInputElement>(null);
+  const focusBox = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (workspacesOpen && thisPcId) void source.loadPcWorkspaces(thisPcId);
+  }, [source, thisPcId, workspacesOpen]);
   useEffect(() => {
     if (!focusWorkspace || !thisPcId || focusedFor.current === focusWorkspace) return;
-    if (!workspacesOpen) { setWorkspacesOpen(true); void source.loadPcWorkspaces(thisPcId); return; }
+    if (!workspacesOpen) { setWorkspacesOpen(true); return; }
     const box = focusBox.current;
     if (!box) return;
     focusedFor.current = focusWorkspace;
@@ -201,37 +212,42 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
 
   return <section className="hs-section">
     {on('allow') && <>
-    <SettingRow item="remote.connection" label={t('settings.remote.allow')}
-      toggle={{ checked: enabled, disabled: busy || !status || !hostScreen, onChange: () => void source.toggleAllow() }} />
-    {locked && <p className="mp-state" role="alert">{locked}</p>}
-    {!enabled && status && <p className="hs-gate-note">{t('settings.remote.relays.gated')}</p>}
+    <SettingSection>
+      <SettingRow item="remote.connection" label={t('settings.remote.allow')}
+        description={<>{t('settings.remote.accessNotice')}{!enabled && <span className="hs-warn">{t('settings.remote.relays.gated')}</span>}</>}
+        toggle={{ checked: enabled, disabled: busy || !status || !hostScreen, onChange: () => void source.toggleAllow() }} />
+      {locked && <p className="setting-error" role="alert">{locked}</p>}
+    </SettingSection>
     <div className={enabled ? 'hs-sub' : 'hs-sub hs-gated'} inert={!enabled}>
-      <div className="hs-sub-head">
-        <h4>{t('settings.remote.relays.title')}</h4>
-        {editable && <Button className="btn" disabled={busy} onClick={() => setAdding(true)}>{t('settings.remote.relays.add')}</Button>}
-      </div>
-      {noRelays && <p className="hs-empty">{t('settings.remote.relays.empty')}</p>}
-      {plusAdded && renderRelay({ which: 'plus', icon: 'plus', name: t('settings.remote.groups.plus'), sub: plusSub(), devices: plusDevices, extra: plusExtra() })}
-      {ownAdded && renderRelay({ which: 'own', icon: 'server', name: relayName('own'), sub: ownSub(), devices: ownDevices,
-        removable: relayStored, note: relayStored ? undefined : t('settings.remote.relays.removeRelayEnv', { name: relayName('own') }) })}
-      {paused?.until && <div className="hs-actions-row">
-        <p className="hs-warn">{t('settings.remote.plus.paused', { time: fmt.dateTime(paused.until, { hour: 'numeric', minute: '2-digit' }) })}</p>
-        {editable && <Button className="btn" disabled={busy} onClick={() => void source.resumePlus()}>{t('settings.remote.plus.resume')}</Button>}
-      </div>}
+      <SettingSection title={t('settings.remote.relays.title')} help={t('settings.remote.relays.help')}
+        actions={editable && <Button className="btn hs-add-small" disabled={busy} onClick={() => setAdding(true)}>{t('settings.remote.relays.add')}</Button>}>
+        {noRelays && <p className="setting-note">{t('settings.remote.relays.empty')}</p>}
+        {plusAdded && renderRelay({ which: 'plus', icon: 'plus', name: t('settings.remote.groups.plus'), sub: plusSub(), extra: plusExtra() })}
+        {ownAdded && renderRelay({ which: 'own', icon: 'server', name: relayName('own'), sub: ownSub(),
+          removable: relayStored, note: relayStored ? undefined : t('settings.remote.relays.removeRelayEnv', { name: relayName('own') }) })}
+        {paused?.until && <div className="hs-actions-row">
+          <p className="setting-error">{t('settings.remote.plus.paused', { time: fmt.dateTime(paused.until, { hour: 'numeric', minute: '2-digit' }) })}</p>
+          {editable && <Button className="btn" disabled={busy} onClick={() => void source.resumePlus()}>{t('settings.remote.plus.resume')}</Button>}
+        </div>}
+      </SettingSection>
+      {devices.length > 0 && <SettingSection title={t('settings.remote.relays.devices')}>
+        {devices.map(device => renderDevice(device))}
+      </SettingSection>}
     </div>
-    {orphans.length > 0 && <div className="hs-sub" data-orphans>
-      <div className="hs-sub-head"><h4>{t('settings.remote.relays.orphanTitle')}</h4></div>
-      <p className="hs-empty">{t('settings.remote.relays.orphanHint')}</p>
-      {orphans.map(renderDevice)}
+    {orphans.length > 0 && <div data-orphans>
+      <SettingSection title={t('settings.remote.relays.orphanTitle')} help={t('settings.remote.relays.orphanHint')}>
+        {orphans.map(device => renderDevice(device, true))}
+      </SettingSection>
     </div>}
-    {(status?.revoked ?? []).length > 0 && <div className="hs-sub">
-      <div className="hs-sub-head"><h4>{t('settings.remote.groups.revoked')}</h4></div>
-      {status.revoked.map((k: Revoked) => {
+    {(status?.revoked ?? []).length > 0 && <div className="hs-revoked">
+      <Button className="hs-revoked-toggle" aria-expanded={revokedOpen} onClick={() => setRevokedOpen(!revokedOpen)}>
+        {t('settings.remote.groups.revoked', { n: status.revoked.length })}<FoldMark />
+      </Button>
+      {revokedOpen && status.revoked.map((k: Revoked) => {
         const key = `revoked:${k.key}`;
         return <Fragment key={k.key}>
-          <SettingRow item="remote.connection" unlisted icon={<DeviceIcon name={deviceRow({ id: k.key, name: k.name, platform: k.platform }, status).icon} />} label={k.name || t('settings.remote.devices.unnamed')}
-            description={k.revokedAt ? dateText(k.revokedAt) : undefined}>
-            {detailToggle(key)}
+          <SettingRow unlisted item="remote.connection" icon={<DeviceIcon name={deviceRow({ id: k.key, name: k.name, platform: k.platform }, status).icon} />} label={k.name || t('settings.remote.devices.unnamed')}
+            description={k.revokedAt ? formatJaSpacing(t('settings.remote.detail.revokedOn', { date: shortDate(k.revokedAt) })) : undefined} fold={foldOf(key)}>
             <Button className="btn" disabled={busy || reviewMode} onClick={() => void source.hideRevoked(k.key)}>{t('settings.remote.detail.hideRevoked')}</Button>
           </SettingRow>
           {detail === key && <Details pairs={[
@@ -244,30 +260,32 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
       })}
     </div>}
     </>}
-    {message && !adding && !ownForm && !removing && !state.pendingRemoval && <p className="mp-state" role="alert">{message}</p>}
+    {message && !adding && !ownForm && !removing && !state.pendingRemoval && <p className="setting-error" role="alert">{message}</p>}
     {on('share') && hostScreen && (hostsOpenable || thisPcId) && <div className="hs-sub">
+      {thisPcId && <>
+        {tab === 'share' ? <SettingSection title={t('settings.remote.workspaces.title')} /> : <SettingRow item="remote.connection" label={t('settings.remote.workspaces.title')} description={status?.hostName || undefined}>
+          <Button className="btn" aria-expanded={workspacesOpen} aria-label={t('settings.remote.workspaces.button', { name: status?.hostName || t('settings.remote.detail.thisPc') })}
+            onClick={() => setWorkspacesOpen(!workspacesOpen)}>
+            {t('settings.remote.relays.detail')}
+          </Button>
+        </SettingRow>}
+        {workspacesOpen && <fieldset className="hs-workspaces" aria-busy={pcBusy} aria-label={t('settings.remote.workspaces.title')}>
+          {pcRows.map(w => {
+            const name = isPersonalKind(w.kind) ? t('settings.remote.workspaces.personal') : w.name;
+            return <SettingRow key={w.id} item="remote.connection" unlisted pressable strong label={name}
+              description={w.reason === 'pc_not_allowed' ? t('settings.remote.workspaces.pcNotAllowed') : undefined}>
+              <Switch aria-label={name} checked={w.enabled} disabled={pcBusy || w.reason !== null} data-workspace={w.id}
+                ref={w.id === focusWorkspace ? focusBox : undefined}
+                onClick={() => void source.requestPcWorkspace(thisPcId, w, !w.enabled)} />
+            </SettingRow>;
+          })}
+          {pcBusy && pcRows.length === 0 && <p className="setting-note" role="status">{t('settings.remote.workspaces.loading')}</p>}
+          {pcFailed && <p className="setting-error" role="alert">{t('settings.remote.workspaces.failed')}</p>}
+        </fieldset>}
+      </>}
       {hostsOpenable && <SettingRow item="remote.connection" label={t('settings.remote.relays.workspaceHost')}>
         <Button className="btn" onClick={() => source.workspaceHosts?.open()}>{t('settings.remote.relays.workspaceLink')}</Button>
       </SettingRow>}
-      {thisPcId && <>
-        <SettingRow item="remote.connection" label={t('settings.remote.workspaces.title')} description={status?.hostName || undefined}>
-          <Button className="btn" aria-expanded={workspacesOpen} aria-label={t('settings.remote.workspaces.button', { name: status?.hostName || t('settings.remote.detail.thisPc') })}
-            onClick={() => { if (!workspacesOpen) void source.loadPcWorkspaces(thisPcId); setWorkspacesOpen(!workspacesOpen); }}>
-            {t('settings.remote.relays.detail')}
-          </Button>
-        </SettingRow>
-        {workspacesOpen && <fieldset className="hs-workspaces" aria-busy={pcBusy} aria-label={t('settings.remote.workspaces.title')}>
-          {pcRows.map(w => <label key={w.id} className="hs-workspace">
-            <Checkbox checked={w.enabled} disabled={pcBusy || w.reason !== null} data-workspace={w.id}
-              ref={w.id === focusWorkspace ? focusBox : undefined}
-              onChange={event => void source.requestPcWorkspace(thisPcId, w, event.currentTarget.checked)} />
-            <span>{isPersonalKind(w.kind) ? t('settings.remote.workspaces.personal') : w.name}</span>
-            {w.reason === 'pc_not_allowed' && <small>{t('settings.remote.workspaces.pcNotAllowed')}</small>}
-          </label>)}
-          {pcBusy && pcRows.length === 0 && <p className="hs-empty" role="status">{t('settings.remote.workspaces.loading')}</p>}
-          {pcFailed && <p className="hs-empty hs-warn" role="alert">{t('settings.remote.workspaces.failed')}</p>}
-        </fieldset>}
-      </>}
     </div>}
     {on('hosts') && source.hasOtherPcs && <OtherPcs source={source} t={t} />}
     {on('hosts') && inMobileShell() && typeof remoteBridge(window)?.openPair === 'function' && (
@@ -278,7 +296,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
             {t('settings.remote.relays.addAction')}
           </Button>
         </div>
-        <p className="hs-empty">{t('settings.workspace.addOwnRelayHint')}</p>
+        <p className="setting-note">{t('settings.workspace.addOwnRelayHint')}</p>
       </div>
     )}
 
@@ -329,7 +347,7 @@ function AddRelay({ source, state, t, plusAdded, ownAdded, onOwn, onClose }: {
       <SettingRow item="remote.connection" unlisted icon={<DeviceIcon name="server" />} label={t('settings.remote.groups.own')} description={t('settings.remote.relays.ownHint')}>
         <Button className="btn" disabled={busy} onClick={onOwn}>{ownAdded ? t('settings.remote.relay.edit') : t('settings.remote.relays.addAction')}</Button>
       </SettingRow>
-      {message && <p className="mp-state" role="alert">{message}</p>}
+      {message && <p className="setting-error" role="alert">{message}</p>}
     </div>
   </Dialog>;
 }

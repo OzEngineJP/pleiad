@@ -27,7 +27,7 @@ const byFk = (root, fk) => root.querySelector(`[data-fk="${fk}"]`);
 const buttonTexts = root => [...root.querySelectorAll('button')].map(btn => btn.textContent);
 
 export default async function (t) {
-  const { PlusSettings, PlusWorkspaceSettings, PlusPageContext } = await loadReactView(new URL('../../web/ui/frame/settings/PlusSettings.tsx', import.meta.url));
+  const { PlusSettings, PlusDataSync, PlusWorkspaceSettings, PlusPageContext } = await loadReactView(new URL('../../web/ui/frame/settings/PlusSettings.tsx', import.meta.url));
 
   // ---- 1. アカウント画面（PlusSettings）: 状態ごとの表示とコマンド（使用量・請求・ストレージは出さない） ----
   {
@@ -37,13 +37,14 @@ export default async function (t) {
     const invoked = [];
     let prefs = {};
     let currentStatus = BASE;
-    let mounted;
+    let mounted, refused;
     try {
       const source = createPlusSettings({
         request: async (command, args) => {
           if (command === 'plusStatus') return currentStatus;
           if (command === 'invoke') { invoked.push([args.op, args.args]); return {}; }
           sent.push([command, args]);
+          if (command === refused) throw new Error('ログインを始められませんでした');
           return {};
         },
         getPrefs: () => prefs,
@@ -113,9 +114,9 @@ export default async function (t) {
 
       // plus ログイン中: アカウントには使用量・請求・ストレージを出さない
       setStatus({ ...BASE, signedIn: true, account: ACCOUNT });
-      t.ok('plus アカウント: メール・Google でログインが出て、今月の利用・プラン・ストレージは出さない',
+      t.ok('plus アカウント: メール・Google でログイン・プランが出て、今月の利用・ストレージは出さない',
         panel.textContent.includes('user@example.com') && panel.textContent.includes('Google でログイン')
-        && !panel.textContent.includes('今月の利用') && !panel.textContent.includes('プラン')
+        && !panel.textContent.includes('今月の利用') && panel.textContent.includes('プラン')
         && !panel.querySelector('[data-plus-entry="billing"]') && !panel.querySelector('[data-plus-entry="storage"]'),
         panel.textContent);
       byFk(panel, 'manage').click();
@@ -160,14 +161,30 @@ export default async function (t) {
         panel.textContent.includes('この PC の登録が外れていたので、登録し直しました') && !byFk(panel, 'hostReregister'));
 
       // 同期のまとまり・容量上限（リセットのボタンは出さない）
+      t.ok('プロフィールに同期は出さない', !panel.querySelector('#plusSyncSection'));
+      flushSync(() => root.render(createElement(PlusDataSync, { source })));
+      setStatus({ ...BASE, login: { phase: 'waiting' } });
+      t.ok('同期からの再ログインをその場で中止できる', Boolean(byFk(panel, 'cancel')));
+      setStatus({ ...BASE, login: { phase: 'failed' } });
+      t.ok('同期からの再ログインをその場でやり直せる', Boolean(byFk(panel, 'retry')));
       setStatus({ ...BASE, signedIn: true, account: { ...ACCOUNT, status: 'free', plan: null } });
       t.ok('free: 同期は出さない', !panel.querySelector('#plusSyncSection'));
       setStatus({ ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'registered' } });
-      t.ok('plus: 同期のまとまりがアカウントのページに出る', panel.querySelector('#plusSyncSection')?.textContent.includes('設定と Pleiad の skill を同期する'), panel.textContent);
+      t.ok('plus: 同期のまとまりがデータの保存先に出る', panel.querySelector('#plusSyncSection')?.textContent.includes('設定と Skill を同期する'), panel.textContent);
       flushSync(() => source.event({ type: 'plusSyncStatus', status: { state: 'quota', totalBytes: 2000, limitBytes: 2000 } }));
       t.ok('容量上限でも同期のリセットのボタン・確かめは出さない',
         !byFk(panel, 'syncReset') && !byFk(panel, 'syncResetYes') && panel.textContent.includes('同期の容量の上限に達しました'), panel.textContent);
       t.ok('同期のリセットは送らない', !invoked.some(([op]) => op === 'plus.syncReset'));
+      flushSync(() => source.event({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'preparing', relogin: true } } }));
+      refused = 'plusLogin';
+      byFk(panel, 'syncRelogin').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('同期からのログインを始められなかったら、その理由を同じページに出す',
+        panel.querySelector('[role="alert"]')?.textContent === 'ログインを始められませんでした', panel.textContent);
+      refused = undefined;
+      await source.send('plusLogin');
+      flushSync(() => root.render(createElement(PlusPageContext.Provider, { value: pageValue },
+        createElement(PlusSettings, { source, t: translate, openExternal: url => opened.push(url) }))));
 
       // ログインで委譲と通話に plus が自動で選ばれた案内（文字の「閉じる」ではなくアイコンの閉じるボタン）
       flushSync(() => source.event({ type: 'apiKeysChanged', autoPlus: true }));
@@ -295,7 +312,7 @@ export default async function (t) {
         t.ok('組織のワークスペース › 使用量: 組織の使用状況と請求の入口だけを出し、組織の設定を開く',
           orgUsageText.includes('組織の使用状況と請求'), orgUsageText);
         opened.length = 0;
-        const orgBilling = [...orgUsage.querySelectorAll('button')].find(button => button.textContent.includes('組織の使用状況と請求'));
+        const orgBilling = orgUsage.querySelector('button[aria-label="組織の使用状況と請求"]');
         orgBilling?.click();
         t.ok('組織の使用状況と請求の入口は、個人の請求ではなく組織の設定を開く',
           opened.length === 1 && opened[0].endsWith('/settings/organization'), JSON.stringify(opened));
@@ -381,7 +398,7 @@ export default async function (t) {
       dispose = mountPlusApproval(createRoot(document.createDocumentFragment()), source);
       const panel = document.body.appendChild(document.createElement('section'));
       const root = createRoot(panel);
-      flushSync(() => root.render(createElement(PlusSettings, { source, t: translate, openExternal: () => {} })));
+      flushSync(() => root.render(createElement(PlusDataSync, { source })));
       unmount = () => { root.unmount(); };
       const emit = detail => flushSync(() => source.event(detail));
       await new Promise(resolve => setImmediate(resolve));

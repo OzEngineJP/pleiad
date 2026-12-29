@@ -1,6 +1,9 @@
 /* データの保存先（設定の節・窓・隅の知らせ）。行・窓・ボタン・知らせの見た目は共通の部品のまま使い、ここは並べ方だけを持つ */
 .dl-nowrap { white-space: nowrap; }
 #onboardingPlace { margin-top: 16px; }
+/* 以前の保存先の操作。幅が足りる画面は行に並べ（字の右端をほかの行とそろえる）、狭い画面は ⋮ にまとめる */
+.dl-previous-acts { display: inline-flex; gap: var(--sp-1); margin-inline-end: -12px; }
+.setting-row-actions > .dl-previous-menu { display: none; }
 #onboardingPlace .onboarding-cwd-path { font-family: inherit; }
 
 /* 読み込み中の骨組み。本物の行の、絵と字の位置に置く */
@@ -47,6 +50,8 @@
 .dl-notice-line { padding-inline-end: var(--hit); }
 
 @media (max-width: 700px) {
+  .dl-previous-acts { display: none; }
+  .setting-row-actions > .dl-previous-menu { display: inline-flex; }
   .dl-window.wp-move-dialog { width: 100%; max-width: none; }
   .dl-columns, .dl-columns-even { grid-template-columns: minmax(0, 1fr); }
   .dl-columns .wp-move-line { min-height: 32px; }

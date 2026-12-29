@@ -1,14 +1,15 @@
 import { remoteBridge } from '../../../../shell-bridge.mjs';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { joinLockReasons, lockReasonText } from '../../../../lock-tip.mjs';
 import {
-  AgentChip, AgentMark, AgentOwn, AgentStrip, ChangedMark, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus,
-  type PluginsSource, type SwitchNext, type SwitchState,
+  AddButton, AgentChip, AgentMark, AgentOwn, AgentStrip, AskBox, ChangedMark, CloseButton, CONFIRM_MS, Fold, LoadState, NoFolder, PluginRow, WholeSwitch,
+  baseName, inheritedFrom, parentNote, useBrands, useLoad, usePluginPlace, useStatus, type PluginsSource, type SwitchNext, type SwitchState,
 } from './shared';
 import { Button } from '../../../components/Button';
-import { scopedReset } from '../../../patterns/SettingRow';
+import { SettingRow, scopedReset } from '../../../patterns/SettingRow';
+import { SettingSection } from '../../../patterns/SettingSection';
 import { Input } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { ConnectorAccounts, type ConnectorAccount } from './ConnectorAccounts';
@@ -30,14 +31,18 @@ type Registration = {
   name: string; transport: string; url?: string; auth?: string; headerNames?: string[]; envKeys?: string[];
   authStatus?: { state?: string; expiresAt?: number; needsScope?: boolean; message?: string }; pending?: unknown[];
 };
-type Registry = { servers: Registration[]; storage?: { encrypted?: boolean }; revision?: unknown };
+type Registry = { servers: Registration[]; storage?: { encrypted?: boolean }; revision?: unknown; settings?: { clientMetadataUrl?: string | null } };
 type PlaceView = { path?: string; current?: boolean; kinds?: { mcp?: { rows?: Record<string, string | null> } } };
 type View = { places?: PlaceView[] };
-type Loaded = { matrix: Matrix | null; registry: Registry | null; view: View | null };
+type Loaded = { matrix: Matrix | null; registry: Registry | null; registryError: Error | null; view: View | null };
 type Note = { text: string; url?: string };
 
 const pathKey = (p: string | null | undefined) => String(p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 const remoteWindow = () => Boolean(remoteBridge(globalThis.window));
+/** 直すまで使えないログインの状態。行の下の文を強く出す */
+const LOGIN_TROUBLE = ['signed-out', 'expired', 'locked', 'error'];
+/** 行に直接「ログイン」を出す状態（ほかの状態のログインは、開いた中にある） */
+const LOGIN_NEEDED = ['signed-out', 'expired'];
 
 function stateText(state: string | undefined): string {
   switch (state) {
@@ -96,13 +101,14 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   useBrands(source);
   const status = useStatus();
   const { data, error, reload } = useLoad<Loaded>(source, async () => {
+    let registryError: Error | null = null;
     const [matrix, registry, view] = await Promise.all([
       source.request('mcpMatrix', { ...(place.cwd ? { cwd: place.cwd } : {}), place: place.place, refresh: false }),
-      source.request('listPlyMcp', {}).catch(() => null),
+      source.request('listPlyMcp', {}).catch((e: Error) => { registryError = e; return null; }),
       place.folder ? source.request('contextSettings', { cwd: place.folder }).catch(() => null) : Promise.resolve(null),
     ]);
     rememberAgentNames(matrix?.labels);
-    return { matrix, registry, view };
+    return { matrix, registry, registryError, view };
   }, [place.place, place.scope], !place.noFolder && place.scope !== 'account');
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [notes, setNotes] = useState<Record<string, Note>>({});
@@ -122,10 +128,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     else if (event.phase === 'error') note(event.name, { text: event.message ? t('mcp.loginFlow.failedWith', { error: event.message }) : t('mcp.loginFlow.failed') });
   }), [source]);
   if (place.noFolder) return <NoFolder />;
-  if (place.scope === 'account') return <p className="cx-empty">{t('settings.plugins.accountUnsupported')}</p>;
+  if (place.scope === 'account') return <SettingSection><p className="cx-empty">{t('settings.plugins.accountUnsupportedMcp')}</p></SettingSection>;
   if (!data?.matrix) return <LoadState error={error} loading={!error} />;
 
-  const { matrix, registry, view } = data;
+  const { matrix, registry, registryError, view } = data;
   const host = !place.isFolder;
   const rows = matrix.rows.filter(row => row.group === 'ply');
   const current = view?.places?.find(p => p.current)?.kinds?.mcp?.rows ?? {};
@@ -134,6 +140,12 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const saved = async () => { await reload(); return t('context.saved'); };
   const toggleRow = (row: Row) => {
     if (row.rowLocked || (!row.rowChangeableOn && row.rowRestore === null)) return;
+    // 列のどれも持っていない名前を行のスイッチで初めてつなぐとき（クラウドのホストの、ほかのエージェントの設定の定義）は、マスと同じように確かめる
+    const unowned = row.group === 'agent' && row.kind === 'config' && !(row.origins ?? []).some(a => matrix.agents.includes(a));
+    if (unowned && !row.rowChangeableOn && row.rowRestore === 'default' && !confirmed.current.has(row.key)) {
+      setAsk({ key: row.key, agent: matrix.agents[0] });
+      return;
+    }
     return status.run(async () => {
       await source.request('setMcpRow', { name: row.key, on: !row.rowChangeableOn, ...where });
       return saved();
@@ -268,29 +280,31 @@ export function McpSettings({ source }: { source: PluginsSource }) {
         ].filter(Boolean);
         const parentFrom = changedHere ? parentOf(row.key) : null;
         const isOpen = opened.has(row.name);
+        const authState = reg?.auth === 'oauth' ? reg.authStatus?.state ?? '' : '';
+        // ログインが要る行は、開かなくてもここから始められる。フォルダーの範囲では、開いた中のボタンを使う
+        const loginHere = host && browserLogin && !remoteWindow() && LOGIN_NEEDED.includes(authState);
+        const line = [
+          row.kind === 'plugin' ? t('mcp.matrix.pluginNote', { plugin: row.plugin }) : '',
+          row.kind === 'connector' && row.needsAuth ? t('mcp.state.signedOut') : '',
+          ...authLine,
+          place.isFolder && !changedHere ? parentNote(at) : '',
+        ].filter(Boolean).join(' · ');
         return <div key={row.key}>
-          <div className={`cx-row ag${on || locks ? '' : ' off'}`} data-key={row.key}>
-            <span className="cx-open">
-              <KindIcon row={row} />
-              <span className="t">
-                <span className="nl">
-                  {own
-                    ? <span className="nm">{row.name}</span>
-                    : <Button className="cx-tog nm" aria-expanded={isOpen} onClick={() => toggleOpen(row.name)}>{row.name}</Button>}
-                  {own && <OriginMarks row={row} />}
-                  {changedHere && <ChangedMark reset={scopedReset({
-                    changed: true, scope: place.scope, scopes: place.scopes, name: row.name,
-                    parentName: parentFrom ? baseName(parentFrom) : undefined, onReset: () => revert(row),
-                  })} />}
-                </span>
-                {row.kind === 'plugin' && <span className="p">{t('mcp.matrix.pluginNote', { plugin: row.plugin })}</span>}
-                {row.kind === 'connector' && row.needsAuth && <span className="p"><span className="cx-strong">{t('mcp.state.signedOut')}</span></span>}
-                {(authLine.length > 0 || (place.isFolder && !changedHere)) && <span className="p">
-                  {[...authLine, ...(place.isFolder && !changedHere ? [inheritedFrom(at)] : [])].join(' · ')}
-                  {notes[row.name]?.url && <> <a className="cx-link" href={notes[row.name].url} target="_blank" rel="noreferrer">{t('mcp.loginFlow.link')}</a></>}
-                </span>}
-              </span>
-            </span>
+          <PluginRow className="ag" data-key={row.key} name={row.name} off={!(on || locks)} icon={<KindIcon row={row} />}
+            open={own ? undefined : isOpen} onToggle={own ? undefined : () => toggleOpen(row.name)}
+            strong={LOGIN_TROUBLE.includes(authState) || (row.kind === 'connector' && Boolean(row.needsAuth))}
+            sub={line && <>{line}
+              {notes[row.name]?.url && <> <a className="cx-link" href={notes[row.name].url} target="_blank" rel="noreferrer">{t('mcp.loginFlow.link')}</a></>}
+            </>}
+            marks={<>
+              {own && <OriginMarks row={row} />}
+              {changedHere && <ChangedMark reset={scopedReset({
+                changed: true, scope: place.scope, scopes: place.scopes, name: row.name,
+                parentName: parentFrom ? baseName(parentFrom) : undefined, onReset: () => revert(row),
+              })} />}
+            </>}>
+            {loginHere && <Button className="btn btn-primary plg-login" onClick={() => void login(row.name)}>
+              {authState === 'signed-out' ? t('mcp.login') : t('mcp.loginAgain')}</Button>}
             <WholeSwitch state={state} next={next} name={called} fixed={Boolean(row.rowFixed) && !changeable}
               fixedReason={joinLockReasons(fixedReasons)} disabledReason={disabledReason} onToggle={() => toggleRow(row)} />
             <AgentStrip name={called} solo={row.kind !== 'config'}>
@@ -304,12 +318,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
                   onToggle={() => toggleCell(row, a)} />;
               })}
             </AgentStrip>
-          </div>
-          {ask?.key === row.key && <div className="cx-ask" role="group" aria-label={t('mcp.matrix.askAria', { name: row.name, to: agentName(ask.agent) })}>
-            <span className="q">{t('mcp.matrix.ask', { from: agentName(row.origins?.[0] ?? ''), name: row.name, to: agentName(ask.agent) })}</span>
-            <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => setAsk(null)}>×</Button>
-            <Button className="btn btn-primary" autoFocus onClick={() => confirmSpread(row)}>{t('mcp.matrix.confirm')}</Button>
-          </div>}
+          </PluginRow>
+          {ask?.key === row.key && <AskBox label={t('mcp.matrix.askAria', { name: row.name, to: agentName(ask.agent) })}
+            question={t('mcp.matrix.ask', { from: agentName(row.origins?.[0] ?? ''), name: row.name, to: agentName(ask.agent) })}
+            confirm={t('mcp.matrix.confirm')} autoFocus onCancel={() => setAsk(null)} onConfirm={() => confirmSpread(row)} />}
           {isOpen && reg && <div className="cx-peek">
             <div className="fm facts">
               <span className="k">{t('mcp.fact.transport')}</span>
@@ -330,12 +342,12 @@ export function McpSettings({ source }: { source: PluginsSource }) {
                 onChange={e => setRenaming({ name: row.name, to: e.target.value })}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); rename(); } }} />
               <Button className="btn btn-quiet" onClick={rename}>{t('mcp.change')}</Button>
-              <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => setRenaming(null)}>×</Button>
+              <CloseButton onClick={() => setRenaming(null)} />
             </div>}
             <div className="acts">
-              {host && <Button className="btn" onClick={() => edit(row.name)}>{t('mcp.edit')}</Button>}
+              {host && <Button className="btn btn-quiet" onClick={() => edit(row.name)}>{t('mcp.edit')}</Button>}
               {host && <Button className="btn" onClick={() => setRenaming({ name: row.name, to: row.name })}>{t('mcp.rename')}</Button>}
-              {browserLogin && reg.auth === 'oauth' && !remoteWindow() && <Button className="btn" onClick={() => void login(row.name)}>
+              {browserLogin && reg.auth === 'oauth' && !remoteWindow() && !loginHere && <Button className="btn" onClick={() => void login(row.name)}>
                 {reg.authStatus?.state === 'signed-in' ? t('mcp.loginAgain') : t('mcp.login')}</Button>}
               {browserLogin && reg.auth === 'oauth' && reg.authStatus?.state === 'signed-in' && <Button className="btn" onClick={() => void logout(row.name)}>{t('mcp.logout')}</Button>}
               <Button className="btn" onClick={() => void check(row.name)}>{t('mcp.check')}</Button>
@@ -356,31 +368,64 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     if (cell?.mode !== 'toggle') return false;
     return (row.origins ?? []).includes(a) ? cell.state === 'off' : cell.state === 'on';
   });
-  return <div className="cx-block">
-    {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
-    <div className="cx-list" role="group" aria-label={t('settings.tab.mcp')}>
-      {rows.map(renderRow)}
-      {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}
-      {host && (draft
-        ? <McpForm draft={draft} encrypted={registry?.storage?.encrypted !== false} onChange={setDraft} onSubmit={submit} />
-        : <Button className="cx-add" onClick={() => setDraft(newDraft(browserLogin ? 'oauth' : 'token'))}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('mcp.add')}
-        </Button>)}
-    </div>
-    {(agentRows.length > 0 || matrix.connectors === 'reading' || accounts.length > 0) && <AgentOwn note={t('settings.plugins.agentOwn.noteMcp')}
-      count={agentRows.length} autoOpen={agentRows.some(touched) || agentRows.some(row => current[row.key])}>
-      <div className="cx-list" role="group" aria-label={t('settings.plugins.agentOwn.title', { n: agentRows.length })}>
-        {agentRows.map(renderRow)}
-        {matrix.connectors === 'reading' && <div className="cx-row wait">
-          <span className="cx-ic" data-kind="connector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.connector} /></svg></span>
-          <span className="t"><span className="p">{t('mcp.matrix.searching')}</span></span>
-        </div>}
-        {!agentRows.length && matrix.connectors !== 'reading' && <p className="cx-empty">{t('context.scope.sec.nothing')}</p>}
+  // 上の一覧はファイルやコネクターの数、下はアカウントの数。たたみの見出しには両方を足して出す
+  const ownCount = agentRows.length + accounts.length;
+  return <>
+    <SettingSection title={t('settings.plugins.mcpTitle')} help={t('settings.plugins.help.mcp')}>
+      {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
+      <div className="cx-list" role="group" aria-label={t('settings.tab.mcp')}>
+        {rows.map(renderRow)}
+        {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}
+        {host && (draft
+          ? <McpForm draft={draft} encrypted={registry?.storage?.encrypted !== false} onChange={setDraft} onSubmit={submit} />
+          : <AddButton label={t('mcp.add')} onClick={() => setDraft(newDraft(browserLogin ? 'oauth' : 'token'))} />)}
       </div>
-      {accounts.length > 0 && <ConnectorAccounts accounts={accounts} source={source} cwd={place.cwd} reload={reload} run={status.run} />}
-    </AgentOwn>}
+    </SettingSection>
+    {(agentRows.length > 0 || matrix.connectors === 'reading' || accounts.length > 0) && <SettingSection>
+      <AgentOwn note={t('settings.plugins.agentOwn.noteMcp')}
+        count={ownCount} autoOpen={agentRows.some(touched) || agentRows.some(row => current[row.key])}>
+        <div className="cx-list" role="group" aria-label={t('settings.plugins.agentOwn.title', { n: ownCount })}>
+          {agentRows.map(renderRow)}
+          {matrix.connectors === 'reading' && <div className="cx-row wait">
+            <span className="cx-ic" data-kind="connector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.connector} /></svg></span>
+            <span className="t"><span className="p">{t('mcp.matrix.searching')}</span></span>
+          </div>}
+          {!agentRows.length && !accounts.length && matrix.connectors !== 'reading' && <p className="cx-empty">{t('context.scope.sec.nothing')}</p>}
+        </div>
+        {accounts.length > 0 && <ConnectorAccounts accounts={accounts} source={source} cwd={place.cwd} reload={reload} run={status.run} />}
+      </AgentOwn>
+    </SettingSection>}
+    {host && <LoginDetails source={source} url={registry?.settings?.clientMetadataUrl ?? ''} error={registryError} run={status.run} />}
     {status.node}
-  </div>;
+  </>;
+}
+
+/** ログインの詳細設定（クライアント ID の文書の URL）。入れてあれば、初めから開いておく */
+function LoginDetails({ source, url, error, run }: {
+  source: PluginsSource; url: string; error: Error | null; run: (action: () => Promise<string | void>) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [value, setValue] = useState<string | null>(null);
+  const current = value ?? url;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await source.request('setPlyMcpSettings', { clientMetadataUrl: current.trim() || null });
+      return t('context.saved');
+    });
+  };
+  return <SettingSection item="mcp.browserLogin">
+    <Fold title={t('mcp.advanced.summary')} open={open ?? Boolean(url)} onToggle={setOpen}>
+      {error ? <LoadState error={error} loading={false} />
+        : <SettingRow item="mcp.browserLogin" label={t('mcp.advanced.aria')} help={t('mcp.advanced.desc')} wide>
+          <form className="plg-inline" onSubmit={submit}>
+            <Input value={current} placeholder="https://" aria-label={t('mcp.advanced.aria')}
+              autoComplete="off" spellCheck={false} onChange={event => setValue(event.target.value)} />
+            <Button className="btn btn-quiet" type="submit">{t('mcp.save')}</Button>
+          </form>
+        </SettingRow>}
+    </Fold>
+  </SettingSection>;
 }
 
 function PairsField({ label, keyLabel, addLabel, pairs, onChange }: {
@@ -422,7 +467,7 @@ function McpForm({ draft, encrypted, onChange, onSubmit }: {
   return <form className="cx-card mcp-form" aria-label={title} onSubmit={go}>
     <div className="cx-khead">
       <h5>{title}</h5>
-      <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => onChange(null)}>×</Button>
+      <CloseButton onClick={() => onChange(null)} />
     </div>
     <label className="mcp-field">{t('mcp.sheet.name')}
       <Input className="mono" value={draft.name} placeholder="github" readOnly={draft.existing} autoComplete="off" onChange={e => patch({ name: e.target.value })} />

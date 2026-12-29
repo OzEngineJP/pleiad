@@ -191,9 +191,13 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
    */
   function open(value, { listed = false, ...options } = {}) {
     if (!value || disposed) return Promise.resolve(false);
+    // 通知のクリックはホストを第 2 引数に、通知からの起動は sessionId と一緒に渡す。
     let target = typeof value === 'string'
-      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
+      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : { sessionId: value }
       : value;
+    const hostId = target.hostId ?? options.hostId;
+    if (!target.channelId && target.sessionId) target = channelNoticeAddress(target.sessionId) ?? target;
+    if (hostId && !target.hostId && !target.settings) target = { ...target, hostId };
     if (!target.settings && !target.channelId && target.sessionId && !isOtherHost(target.hostId)) {
       const place = resolveSession(target.sessionId);
       const asking = !place && !listed ? ensureSession(target.sessionId) : null;
@@ -372,10 +376,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › プロフィールを開く（前の版が残した 'plus' の行も同じページへ）
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › データの保存先を開く（前の版が残した 'plus' の行も同じページへ）
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('profile');
+      void ports.settingsConnection.openSettings('data');
       return;
     }
     // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く

@@ -155,6 +155,11 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-plain { font-weight:400; color:var(--ink); }
 .rm-nm { color:var(--ink); overflow-wrap:anywhere; }
 .rm-sub { font-size:var(--fs-s); color:var(--ink-weak); line-height:1.4; }
+/* 名前の左の ›（設定の行の .setting-row-fold と同じ形）。行を押すと詳しい画面が開く */
+.rm-lead-nm { display:inline-flex; align-items:center; gap:4px; align-self:flex-start; max-width:100%; min-width:0; min-height:24px; margin-left:-4px; padding-right:4px; border-radius:var(--r-s); }
+.rm-lead-nm > svg.i { flex:none; width:12px; height:12px; stroke-width:1.8; color:var(--ink-weak); }
+.rm-lead-nm > .rm-nm { min-width:0; }
+.rm-row.rm-off .rm-nm { color:var(--ink-weak); }
 .rm-end { display:flex; color:var(--ink-weak); }
 .rm-end.rm-ok { color:var(--ink-blue); }
 .settings-content .rm-warn { margin:0; padding:2px 8px 6px; font-weight:600; color:var(--ink-strong); line-height:var(--lh); }
@@ -180,21 +185,29 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-ext { display:inline-flex; align-items:center; gap:4px; color:var(--ink-blue); text-decoration:none; }
 .rm-ext:hover { text-decoration:underline; }
 .rm-ext svg.i { width:13px; height:13px; }
-/* 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs） */
-/* スイッチの行の中の状態の 1 行（同期済み・同期しています・ほかの PC の許可を待っています・準備しています） */
-.sync-row { min-height:56px; padding:6px 8px; }
-.sync-st { display:flex; align-items:center; gap:6px; margin-top:2px; font-size:var(--fs-s); font-weight:400; color:var(--ink-weak); line-height:1.4; overflow-wrap:anywhere; }
+#plusAccountRow { padding:4px 0; }
+#plusAccountRow .rm-sub { line-height:1.5; overflow-wrap:anywhere; }
+#plusThisPc + .setting-section { margin-top:28px; }
+/* 設定 › プロフィール・ワークスペースの文・表・ボタンを、行と同じ左の端にそろえる */
+.plus-page { display:contents; }
+#plusAccount > .setting-error { margin-bottom:var(--sp-2); }
+.plus-page .rm-gh { padding-inline:0; }
+.plus-page :is(.rm-kv, .rm-acts, .rm-weak, .rm-confirm) { margin-inline:0; }
+.plus-page #plusThisPc .rm-confirm { margin:4px 0 12px; }
+/* データの保存先で同期の許可を待つ間、照合する番号を案内の下に置く */
+.sync-live:has(.sync-code) { padding:12px 14px; border-radius:var(--r-l); background:var(--surface-1); text-align:center; }
+.sync-live:has(.sync-code) > .setting-note { margin:0; }
+.sync-st { display:flex; align-items:flex-start; gap:6px; margin-top:2px; font-size:var(--fs-s); font-weight:400; color:var(--ink-weak); line-height:1.4; overflow-wrap:anywhere; }
 .sync-st > span { min-width:0; }
-.sync-st.is-wait { color:var(--ink-strong); font-weight:600; }
-.sync-what { margin:0 8px; font-size:var(--fs-s); color:var(--ink-weak); }
-.sync-what > summary { cursor:pointer; padding:2px 0; }
-.sync-what-body { padding:4px 0 8px; }
-.sync-what-list { margin:0; padding-left:18px; }
-.sync-what-list li { line-height:1.5; }
+.sync-st:is(.is-wait, .is-fail) { color:var(--ink-strong); font-weight:600; }
+/* 印は 1 行目の字の高さに。折り返しても動かさない */
+.sync-st > .rm-dot { margin-top:5px; }
+.sync-st > :is(.rm-spin, .warn-mark) { flex:none; margin:2px 0 0; }
 /* 許可を待つ PC の確認コード（ほかの PC の許可の窓と同じ数字） */
-.sync-code { margin:8px 8px 0; }
+.sync-live .sync-code { margin:12px 0 0; font-size:24px; }
 /* 状態の行の下の補足（失敗の詳細・更新の案内・渡した PC など）: ほかの行と同じ左の端にそろえる */
-.sync-live > p.rm-sub { margin:4px 8px 0; }
+.settings-content .sync-live > p.rm-warn { padding-inline:0; }
+#plusSyncSection > .rm-acts { margin-inline:-12px 0; }
 /* 消す操作の確定（設定 › 委譲のレベル・作業の種類の削除）。メニューの .li.danger（style.css）と同じ赤 */
 .btn.danger { color:var(--ink-danger); font-weight:600; }
 .rm-strong { color:var(--ink-strong); font-weight:600; }
@@ -325,23 +338,14 @@ button.rm-row:hover { background:var(--surface-hover); }
 #claudeAccountsPanel [data-slot]{display:flow-root;box-sizing:border-box;min-width:0;padding:4px;margin:-4px}
 #claudeAccountsPanel [data-slot][tabindex="-1"],.mp-body[tabindex="-1"]{outline:none}
 .mp-list{margin-top:10px}
-/* 接続先の一覧: エージェントのカード（白）の中の 1 枚の灰色の面に、CLI のログイン → アカウント → 互換の接続先の白いカードを並べる。
-   狭い幅では、エージェントのカードの余白へ 6px ずつ広げる */
-.conn-panel{padding:2px 14px 14px;background:var(--surface-1);border-radius:var(--r-l)}
-@media (max-width:700px){.conn-panel{margin-inline:-6px;padding:2px 6px 8px}}
-.conn-panel .mp-acct,.conn-panel .mp-fold-in>.mp-acct{margin:10px 0 0}
-.conn-panel .conn-env{margin:10px 0 0}
-.conn-panel .conn-add{margin-top:10px}
-.conn-panel .conn-add>.mp-link{min-height:var(--hit)}
+/* 接続先の一覧（設定 › 接続先 › エージェントの開いた中）。行の並びの見た目は web/ui/frame/settings/connections.css */
 .conn-kind-h{margin:10px 0 4px;font-size:var(--fs-s);color:var(--ink-weak)}
 .conn-kinds .mp-preset{background:var(--surface-1);min-height:var(--hit)}
 .mp-preset:hover{background:var(--surface-sel)}
 .conn-kinds .mp-preset>span{font-weight:600}
 .conn-kinds .mp-preset small{white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .conn-panel .mp-state{margin:10px 0 0}
-.mp-name>strong .def{font-weight:400;font-size:var(--fs-s);color:var(--ink-weak)}
 .mp-acct.cc .mp-sum>small{font-size:12px;color:var(--ink-weak)}
-.mp-acct.cc small.warn{color:var(--ink-strong)}
 .mp-acct.cc>.mp-confirm,.mp-acct.cc>.mp-note{margin:8px 0 0}
 /* 外せないエージェント（OpenCode）の CLI のログインのカード: 状態の行の下の 1 文と、端末のコマンド + ［コピー］。.auth-links は初期値で左に 22px 空くので、カードの中では文の左端に揃える */
 .mp-acct.cc>.conn-guide .auth-links{margin:6px 0 0}
@@ -366,7 +370,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 /* 確かめの間は見えない操作の組が、折り返した行の高さ（狭い幅で 70px ほど）を残さないよう流れから外す */
 .mp-acct .mp-head{position:relative}
 .mp-acct:is(.has-fix,.cc) .mp-head>.mp-card-actions.away{position:absolute;right:0;top:0}
-@media (max-width:520px){.mp-acct .mp-head>.mp-card-actions .btn{padding-inline:8px}}
+@media (max-width:520px){.mp-acct .mp-head>.mp-card-actions{max-width:calc(100% + 8px);margin-right:-8px}.mp-acct .mp-head>.mp-card-actions .btn{padding-inline:8px}}
 .mp-name{display:grid;align-items:center;min-height:var(--hit);min-width:0}
 .mp-name>*{grid-area:1/1;min-width:0}
 .mp-name>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;transition:opacity var(--dur) var(--ease-out),visibility 0s}

@@ -223,8 +223,8 @@ export function createClientSettings(dependencies) {
     refreshRowsNotice();
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
-    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、プロフィールのページを開いているときだけ）
-    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('profile') }).then(status => {
+    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、データの保存先のページを開いているときだけ）
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('data') }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
       paintSideFoot();
     });
@@ -491,7 +491,23 @@ export function createClientSettings(dependencies) {
       agents: () => state.backends.filter((b) => b.id !== 'fake').map((b) => ({ id: b.id, label: b.label })),
       loadVocab: (id) => loadVocab(id, '', state.cwd || ''),
       loadEfforts: ({ backend, model }) => requestHost('efforts', { backend, account: '', model, cwd: state.cwd || undefined }),
-      showMenu, subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+      subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+      // 接続先の候補は入力欄の選択と同じ一覧。この PC の既定は、接続先の［既定にする］と同じ口で読み書きする
+      connections: {
+        load: (id) => dependencies.connChoices.load(id),
+        choices(id, account) {
+          const { accounts, endpointView } = dependencies.connChoices;
+          const [cli, ...endpoints] = endpointView(id, '')?.options ?? [];
+          const [, ...registered] = accounts(id, account) ?? [];
+          return [
+            { kind: 'cli', id: '', label: cli?.label ?? state.backends.find((b) => b.id === id)?.defaultConnectionLabel ?? t('conn.cliLogin'), note: state.auth.get(id)?.account || undefined },
+            ...registered.map((row) => ({ kind: 'account', id: row.value, label: row.label, note: row.gone ? row.hint : row.warn ? t('settings.agents.loggedOut') : undefined })),
+            ...endpoints.map((row) => ({ kind: 'endpoint', id: row.value, label: row.label, note: row.sub })),
+          ];
+        },
+        defaultOf: (id) => agentConnections.connDefaultOf(id),
+        setDefault: (id, target) => agentConnections.setConnDefault(id, target),
+      },
     };
     registerDesktopSettings({
       chatDefaults,

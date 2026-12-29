@@ -385,7 +385,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
-      let { postId: ignored, ...view } = target ?? {};
+      // 別ホストへの直接の移動は行き先に、URL を通る移動は第 2 引数に投稿の ID を持つ。表示履歴には残さない。
+      let { postId: targetPostId, ...view } = target ?? {};
+      postId ??= targetPostId ?? null;
       if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
         // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
         const revision = ++displayRevision;

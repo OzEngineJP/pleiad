@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
-import { Input } from '../../../components/Input';
-import { LoadState, useLoad, useStatus, type PluginsSource } from './shared';
+import { CopyGlyph } from '../../../components/CopyGlyph';
+import { SettingRow } from '../../../patterns/SettingRow';
+import { SettingSection } from '../../../patterns/SettingSection';
+import { LoadState, useLoad, type PluginsSource } from './shared';
 
 /** コピーしたと知らせておく時間 */
 const COPIED_MS = 1800;
@@ -12,17 +14,15 @@ type CopyAction = 'json' | 'claudeCommand';
 
 /** 外の AI から使う: 外の AI から Pleiad を使うときの設定のコピー */
 export function ExternalCli({ source }: { source: PluginsSource }) {
-  const [setup, setSetup] = useState<CliSetup | null>(null);
+  const { data: setup, error } = useLoad<CliSetup>(source, () => source.request('invoke', { op: 'app.cliSetup', args: {} }), []);
   const [result, setResult] = useState<{ action: CopyAction; ok: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
-    let closed = false;
-    source.request('invoke', { op: 'app.cliSetup', args: {} }).then((value: CliSetup) => { if (!closed) setSetup(value); }, () => {});
-    return () => { closed = true; active.current = false; clearTimeout(timer.current); };
-  }, [source]);
-  if (!setup) return null;
+    return () => { active.current = false; clearTimeout(timer.current); };
+  }, []);
+  if (!setup) return <LoadState error={error} loading />;
   async function copy(action: CopyAction, text: string | undefined) {
     let ok = false;
     try {
@@ -35,41 +35,22 @@ export function ExternalCli({ source }: { source: PluginsSource }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setResult(null), COPIED_MS);
   }
-  const label = (action: CopyAction, text: string) => result?.action === action
-    ? (result.ok ? t('settings.updates.copied') : t('settings.updates.copyFailed'))
-    : text;
-  return <section className="cx-card" id="cliSetup" aria-labelledby="cliSetupTitle">
-    <div className="cx-khead"><h4 id="cliSetupTitle">{t('settings.updates.mcpTitle')}</h4></div>
-    <p className="cx-sub">{t('settings.updates.mcpMigration')}</p>
-    <div className="acts">
-      <Button className="btn btn-quiet" id="copyMcpJson" onClick={() => void copy('json', setup.json)}>{label('json', t('settings.updates.copyMcpJson'))}</Button>
-      <Button className="btn btn-quiet" id="copyMcpClaude" onClick={() => void copy('claudeCommand', setup.claude)}>{label('claudeCommand', t('settings.updates.copyMcpClaude'))}</Button>
-    </div>
-  </section>;
-}
-
-/** 外部 MCP の下に置く、ログインするときの共通の設定（クライアント ID メタデータの URL） */
-export function LoginSetting({ source }: { source: PluginsSource }) {
-  const status = useStatus();
-  const { data, error } = useLoad<{ settings?: { clientMetadataUrl?: string | null } }>(source, () => source.request('listPlyMcp', {}), []);
-  const [value, setValue] = useState<string | null>(null);
-  if (!data) return <LoadState error={error} loading />;
-  const current = value ?? data.settings?.clientMetadataUrl ?? '';
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void status.run(async () => {
-      await source.request('setPlyMcpSettings', { clientMetadataUrl: current.trim() || null });
-      return t('context.saved');
-    });
+  const button = (action: CopyAction, id: string, name: string, text: string | undefined) => {
+    const done = result?.action === action ? result : null;
+    return <Button className="btn btn-quiet plg-copy" id={id} aria-label={done ? undefined : name} onClick={() => void copy(action, text)}>
+      <CopyGlyph className="i" copied={done?.ok} />
+      <span aria-live="polite">{done ? (done.ok ? t('settings.updates.copied') : t('settings.updates.copyFailed')) : t('settings.plugins.outside.copy')}</span>
+    </Button>;
   };
-  return <section className="cx-card">
-    <div className="cx-khead"><h4>{t('mcp.advanced.summary')}</h4></div>
-    <p className="cx-sub">{t('mcp.advanced.desc')}</p>
-    <form className="cx-inline" onSubmit={submit}>
-      <Input value={current} placeholder="https://…/client.json" aria-label={t('mcp.advanced.aria')}
-        autoComplete="off" spellCheck={false} onChange={event => setValue(event.target.value)} />
-      <Button className="btn btn-quiet" type="submit">{t('mcp.save')}</Button>
-    </form>
-    {status.node}
-  </section>;
+  return <SettingSection>
+    <div id="cliSetup">
+      <SettingRow item="page.plugins/outside" label={t('settings.plugins.outside.json')}>
+        {button('json', 'copyMcpJson', t('settings.updates.copyMcpJson'), setup.json)}
+      </SettingRow>
+      <SettingRow item="page.plugins/outside" label={t('settings.plugins.outside.claude')}>
+        {button('claudeCommand', 'copyMcpClaude', t('settings.updates.copyMcpClaude'), setup.claude)}
+      </SettingRow>
+      <p className="cx-sub">{t('settings.updates.mcpMigration')}</p>
+    </div>
+  </SettingSection>;
 }

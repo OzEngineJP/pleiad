@@ -199,6 +199,9 @@ export default withReactHistory(async function (t) {
     assert.equal((await client.cmd('openPath', { path:'./escape/secret.html', sessionId:'fixture' })).path, await real(path.join(outside, 'secret.html')));
     const opened = await client.cmd('openPath', { path:'page.html', sessionId:'fixture' });
     assert.equal(path.resolve(opened.cwd), path.resolve(work), '作業ディレクトリも返す');
+    assert.equal(opened.path, await real(path.join(work, 'page.html')), '写しでなく元のパスを返す');
+    const wrapped = await Promise.all((await fs.readdir(path.join(data, 'external-html'))).map(dir => fs.readFile(path.join(data, 'external-html', dir, 'page.html'), 'utf8').catch(() => '')));
+    assert.equal(wrapped.filter(html => html.startsWith('<!doctype html>') && html.includes('<img src="proof.svg">')).length, 1, '断片は包んだ写しを作って開く');
     const resolved = await client.cmd('resolvePath', { path: './page.html', sessionId: 'fixture' });
     assert.deepEqual(resolved, { path: await real(path.join(work, 'page.html')), cwd: work, kind: 'file', defaultAppAllowed: false });
     assert.equal((await client.cmd('resolvePath', { path: path.join(work, 'escape', 'secret.html') })).path, await real(path.join(outside, 'secret.html')));

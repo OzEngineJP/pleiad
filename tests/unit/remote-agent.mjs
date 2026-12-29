@@ -20,7 +20,7 @@ import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale
 import { injectTaskInstructions, instructionView, INSTRUCTION_FIELDS } from '../../web/task-instructions.mjs';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { createCardRoll } from '../../web/card-roll.mjs';
-import { AGENT_OPS, AGENT_LIMITS, REMOTE_TASK_FIELDS, remoteOwnerId, parseRemoteOwner, normalizeRequester, normalizeRequesterBilling, relayReceipt } from '../../core/remote/agent-protocol.mjs';
+import { AGENT_OPS, AGENT_LIMITS, REMOTE_TASK_FIELDS, remoteOwnerId, parseRemoteOwner, normalizeRequester, normalizeRequesterBilling, relayReceipt, RESULT_PAGE } from '../../core/remote/agent-protocol.mjs';
 import { openRaw, dbPath, conversationTable } from '../../core/db.mjs';
 
 export const name = 'remote-agent';
@@ -472,6 +472,44 @@ export default async function (t) {
     const gv = await a0.view(grand.taskId);
     t.ok('孫の経過も、同じ口・同じ範囲（この端末が任せた木の中）で読める', gv.ok && gv.result.messages.some(m => m.role === 'assistant' && /GRANDCHILD/.test(m.text)), JSON.stringify(gv).slice(0, 300));
     t.ok('孫の読み出しの task は孫自身の要約（親・状態。端末の一覧の孫の行を置き換える）', gv.result.task.taskId === grand.taskId && gv.result.task.parentTaskId === midId && gv.result.task.rawStatus === 'completed' && gv.result.task.title === '孫の作業', JSON.stringify(gv.result.task));
+
+    // ---- 秘密の値: 端末へ出る便りは伏せる。切ってから送る所（題・指示・ツールの入力・結果のページ）でも前半を残さない（値は架空）
+    {
+      const TOKEN = 'tok-remote-' + 'Q'.repeat(28);
+      await cmd('invoke', { op: 'secrets.save', args: { kind: 'secret', label: 'REMOTE_TOKEN', value: TOKEN, env: { name: 'REMOTE_TOKEN', scope: 'all' } } });
+      // 切る所（max 字目）の 10 字手前から値を始める
+      const straddle = (max, fill) => `${fill.repeat(max - 10)}${TOKEN} end`;
+      const a = aCh;   // ペアリングは回数の上限があるので、つないである口を使う
+      const req = requesterOf('conv-SEC');
+      const steps = [
+        { tool: 'Bash', input: { command: straddle(VIEW_LIMITS.field, 'c') }, result: `got ${TOKEN}`, ms: 1 },
+        { tool: 'Write', input: { path: 'a.txt', content: `key=${TOKEN}` }, ask: true, result: 'ok', ms: 1 },
+        { text: straddle(RESULT_PAGE, 'r') },
+      ];
+      const made = await a.call('delegate', { kind: 'mechanical', backend: 'fake', title: straddle(40, 't'), task: `steps:${JSON.stringify({ steps })}` }, req);
+      const id = made.result.task.taskId;
+      const relay = (await a.next(e => e.t === 'relay' && e.relay.taskId === id, 15_000, '秘密の値を含む承認の中継')).relay;
+      await a.send({ t: 'answer', id: relay.id, receipt: relay.receipt, allow: true });
+      const answered = await a.next(e => e.t === 'answered' && e.id === relay.id, 10_000, '答えの受領');
+      t.ok('伏せた形で中継した承認にも答えられる（照合は元の中身）', relay.input.content === 'key=***' && answered.ok === true, JSON.stringify([relay.input, answered]));
+      await a.next(e => e.t === 'task' && e.task.taskId === id && e.task.status === 'completed', 90_000, '秘密の値を扱う子の完了');   // 偽のエージェントは 16,000 字を少しずつ流す
+      const pages = [await a.call('status', { taskId: id }, req)];
+      while (pages.at(-1).result?.nextOffset != null && pages.length < 4) pages.push(await a.call('status', { taskId: id, offset: pages.at(-1).result.nextOffset }, req));
+      const sent = await a.call('send', { taskId: id, message: `echo:${straddle(VIEW_LIMITS.instruction - 'echo:'.length, 'i')}` }, req);
+      await a.next(e => e.t === 'task' && e.task.taskId === id && e.task.status === 'completed' && e.task.result.startsWith('iii'), 60_000, '追加の指示の完了');
+      const s1 = await a.view(id);
+      const cursor = viewCursor(s1.result.from, s1.result.messages);
+      const s2 = await a.view(id, cursor);
+      const wire = { made, events: a.events, pages, sent, s1, s2 };
+      const leaked = Object.entries(wire).filter(([, v]) => { const s = JSON.stringify(v); return s.includes(TOKEN.slice(0, 8)) || s.includes(TOKEN.slice(-8)); }).map(([k, v]) => {
+        const s = JSON.stringify(v), at = Math.max(s.indexOf(TOKEN.slice(0, 8)), s.indexOf(TOKEN.slice(-8)));
+        return `${k}: ${s.slice(Math.max(0, at - 30), at + 30)}`;
+      });
+      t.ok('任せた子のツールの入力と結果・本文・結果の報告・追加の指示・題に秘密の値があっても、端末へ届く便りに値も切れ目の前半も出ない',
+        JSON.stringify(wire).includes('***') && leaked.length === 0, leaked.join(' / '));
+      t.ok('伏せた発言が照合の位置に来ても、2 回目の読み出しは続きだけ', s1.ok && s2.ok && cursor && JSON.stringify(s1.result.messages[cursor.from - 1 - s1.result.from]).includes('***') && s2.result.full === false,
+        JSON.stringify([cursor, s1.result?.messages?.length, s2.result?.full, s2.result?.from]));
+    }
 
     // ---- 読み取り・計画モードの依頼元・引き上げ
     const ro = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, requesterOf('conv-RO', { scope: 'readonly' }));

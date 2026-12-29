@@ -6,6 +6,12 @@ import { prepareMessages } from './history.mjs';
 import { applyRewindMark } from './rewind.mjs';
 import { classifySystemMessages } from './system-messages.mjs';
 import { readSearchTranscript } from './backends/search-transcript.mjs';
+import { createSecretMasker } from './secret-mask.mjs';
+import { setBeforeCut } from '../web/before-cut.mjs';
+
+// 抜粋を切る前に秘密の値を伏せる。値は本体（session-search-host.mjs）が渡す
+const masker = createSecretMasker();
+setBeforeCut(text => masker.json(text));
 
 let sequence = 0;
 const requests = new Map();
@@ -95,6 +101,7 @@ parentPort.on('message', async ({ id, method, args, deadline, hostReply, value, 
     else pending?.resolve(value);
     return;
   }
+  if (method === 'secrets') { masker.set(args[0]); return; }
   if (deadline && Date.now() >= deadline) return;
   try {
     const result = await methods[method](...args);

@@ -106,6 +106,24 @@ function clean(raw) {
 }
 
 /**
+ * 台帳と値を読むだけの口（createSecrets の apiKeys に渡す list・keyValue）。移行も書き直しもしない。
+ * 止まっているクラウドの読み取り（core/stopped-read/secret-mask.mjs）が、伏せる値を集めるのに使う
+ */
+export function readOnlyApiKeys({ dataDir, secrets, readFile }) {
+  const file = path.join(dataDir, 'api-keys.json');
+  return {
+    async list() {
+      try { return { keys: clean(JSON.parse(await readFile(file))).keys.filter(k => k.id !== PLUS_KEY_ID) }; }
+      catch (e) {
+        if (e.code === 'ENOENT') return { keys: [] };
+        throw new ApiKeyError('FILE_BROKEN');
+      }
+    },
+    async keyValue(id) { return (await secrets.get(SECRET_PREFIX + id))?.key ?? null; },
+  };
+}
+
+/**
  * @param {object} o
  * @param {string} o.dataDir
  * @param {ReturnType<import('./secret-store.mjs').createSecretStore>} o.secrets  api-key-secrets.json

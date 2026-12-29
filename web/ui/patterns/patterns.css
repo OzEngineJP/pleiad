@@ -47,6 +47,39 @@
   overflow-wrap: anywhere;
 }
 
+/* 名前の左の ›。押すと下の段が開き、› は下を向く */
+.setting-row-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 24px;
+  margin-left: -4px;
+  padding: 0 4px 0 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.setting-row-fold > .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+  color: var(--ink-weak);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.setting-row-fold[aria-expanded="true"] > .i {
+  transform: rotate(90deg);
+}
+
+.setting-row-clickable:hover .setting-row-fold {
+  background: var(--surface-hover);
+}
+
 .setting-row-desc {
   display: block;
   font-size: var(--fs-s);
@@ -118,6 +151,10 @@
     font-size: var(--fs-target);
   }
 
+  .setting-row-fold {
+    min-height: 32px;
+  }
+
   .setting-row-desc {
     font-size: var(--fs-meta);
   }
@@ -146,6 +183,20 @@
   .setting-row-wide > .setting-row-actions > .seg > * {
     flex: 1;
     padding-inline: 4px;
+  }
+
+  .setting-row-wide > .setting-row-actions > .cx-ags {
+    flex: 1;
+    grid-auto-columns: minmax(0, 40px);
+  }
+
+  .setting-row-wide > .setting-row-actions > .cx-ags > .cx-ag {
+    width: 100%;
+  }
+
+  .setting-row-actions > :is(.btn:not(.btn-icon), .ak-selbtn),
+  .setting-row-actions > .seg > * {
+    min-height: 40px;
   }
 
   .setting-row-reset.btn-icon {
@@ -200,6 +251,26 @@
   }
 }
 
+/* ---- WarnMark ---- */
+.warn-mark {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.warn-mark circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.warn-mark path {
+  fill: none;
+  stroke: var(--surface-paper);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
 /* ---- SettingSection ---- */
 .setting-section {
   margin-top: 18px;
@@ -217,7 +288,13 @@
   min-width: 0;
 }
 
-.setting-section-head > h4 {
+/* 節の中の小さな節（1 つのワークスペースの作業フォルダー・秘密情報）。字下げで親を示す */
+.setting-section.setting-section-sub {
+  margin-top: 0;
+  padding-left: 20px;
+}
+
+.setting-section-head > :is(h4, h5) {
   min-width: 0;
   margin: 0;
   font-size: var(--fs-s);
@@ -239,10 +316,44 @@
   font-size: var(--fs-s);
 }
 
+/* 節の中の一行の補足（行の無いときの文・出典など） */
+.setting-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+/* 見出しのすぐ下に出す理由は、下の行ではなく見出しに付ける */
+.setting-section-head + .setting-error {
+  margin-top: 8px;
+}
+
 @media (max-width: 700px) {
-  .setting-section-head > h4 {
+  .setting-section-head > :is(h4, h5),
+  .setting-note,
+  .setting-section > .setting-error {
     font-size: var(--fs-meta);
   }
+
+  .setting-section-actions > .btn:where(:not(.btn-icon)) {
+    min-height: 40px;
+  }
+}
+
+/* 節の中の設定の保存に失敗したときの一行 */
+.setting-error {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-error:empty {
+  display: none;
 }
 
 /* ---- AiChoiceRow ---- */

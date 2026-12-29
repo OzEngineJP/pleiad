@@ -83,9 +83,14 @@ export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.ag
   </Button>;
 }
 
-/** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける */
-export function AgentStrip({ name, children, solo }: { name: string; children: ReactNode; solo?: boolean }) {
+/**
+ * 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける。読み上げ名は name から作る（文をそのまま出すときは label）。
+ * 列が 1 つの表（クラウドのホストの Pleiad Agent だけ）は、狭い画面ではマスを出さない（行のスイッチが同じことをする）。
+ * split（マスと行のスイッチが食い違う行）と label（行のスイッチが無い、マスだけの行）は、1 つでも狭い画面に出す
+ */
+export function AgentStrip({ name = '', label, children, solo, split }: { name?: string; label?: string; children: ReactNode; solo?: boolean; split?: boolean }) {
   const empty = Children.toArray(children).every(child => isValidElement<{ cell?: unknown }>(child) && child.props.cell === null);
-  return <div className={`cx-ags${empty ? ' empty' : ''}${solo ? ' solo' : ''}`} role="group"
-    aria-label={t('context.matrix.agentsAria', { name })}>{children}</div>;
+  const one = Children.count(children) === 1;
+  return <div className={`cx-ags${empty ? ' empty' : ''}${one ? ' one' : ''}${solo || (one && !split && !label) ? ' solo' : ''}`} role="group"
+    aria-label={label ?? t('context.matrix.agentsAria', { name })}>{children}</div>;
 }

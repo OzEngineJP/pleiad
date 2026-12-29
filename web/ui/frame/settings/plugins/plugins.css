@@ -1,0 +1,648 @@
+/* 設定 › プラグイン。行の中身（.cx-*）は会話の右パネルと同じ部品（web/context.css）を使い、
+   設定の本文（.settings-lane）の中だけ、並びと余白を設定のほかのページの節・行にそろえる。 */
+
+/* ---- 節 ---- */
+.plg-none {
+  display: none;
+}
+
+/* 見出しの右端の 1 行（トークンの合計・ほかの PC にも届くこと） */
+.plg-note {
+  font-size: var(--fs-s);
+  color: var(--ink-weak);
+  text-align: end;
+}
+
+/* 使っている候補の「設定で選んだもの」「先に見つかった方」 */
+.plg-by {
+  flex: none;
+  color: var(--ink-weak);
+}
+
+.setting-section-head:has(.plg-note) > h4 {
+  flex: none;
+}
+
+.plg-sub {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.settings-lane .setting-section :is(.cx-sub, .cx-note, .cx-empty) {
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: var(--fs-s);
+  line-height: 1.6;
+  color: var(--ink-weak);
+}
+
+/* ---- 一覧と行 ---- */
+.settings-lane .setting-section .cx-list {
+  gap: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+.settings-lane .setting-section .cx-item {
+  gap: 0;
+}
+
+.settings-lane .setting-section .cx-row {
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 4px 0;
+  border-radius: 0;
+}
+
+.settings-lane .setting-section .cx-row:hover {
+  background: transparent;
+}
+
+.settings-lane .setting-section .cx-row .cx-open {
+  gap: 12px;
+  cursor: default;
+}
+
+.settings-lane .setting-section .cx-row.opens .cx-open {
+  cursor: pointer;
+}
+
+.settings-lane .setting-section .cx-row .nl {
+  gap: 0 8px;
+}
+
+.settings-lane .setting-section .cx-row .p {
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+
+.settings-lane .setting-section .cx-row .p.cx-strong {
+  color: var(--ink-strong);
+}
+
+.settings-lane .setting-section .cx-row.opens .p {
+  padding-left: 12px;
+}
+
+.settings-lane .cx-row .plg-line {
+  display: block;
+}
+
+/* 名前。左の › は開くと下を向く */
+.settings-lane .cx-row .cx-tog {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  margin-left: -4px;
+  padding: 0 4px 0 0;
+  border-radius: var(--r-s);
+}
+
+.settings-lane .cx-row.opens .cx-open:hover .cx-tog {
+  background: var(--surface-hover);
+}
+
+.settings-lane .cx-tog .i {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+  color: var(--ink-weak);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.settings-lane .cx-tog[aria-expanded="true"] .i {
+  transform: rotate(90deg);
+}
+
+.settings-lane .cx-row .cbadge {
+  margin-left: 0;
+  padding: 0 8px;
+  font-family: var(--font);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+}
+
+.settings-lane .cx-row .nl .setting-row-reset.btn-icon {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-left: -6px;
+}
+
+.settings-lane .cx-row .cx-tok {
+  margin-right: 4px;
+}
+
+/* 左の印: つなぎ方（線のアイコン）と、エージェントのロゴ */
+.settings-lane .setting-section .cx-ic {
+  width: 16px;
+  height: 16px;
+  background: transparent;
+}
+
+.settings-lane .setting-section .cx-ic svg {
+  width: 16px;
+  height: 16px;
+}
+
+.plg-logo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-weak);
+}
+
+.plg-logo .i {
+  width: 20px;
+  height: 20px;
+}
+
+.plg-logo .mk {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  color: var(--ink);
+}
+
+:is(.plg-logo, .plg-agent):is(.be-codex, .be-devin, .be-grok) .mk {
+  color: var(--ink-brand);
+}
+
+:is(.plg-logo, .plg-agent).be-antigravity .mk {
+  color: var(--ink-antigravity);
+}
+
+/* 並べ替え */
+.settings-lane .cx-row .tmove {
+  flex: none;
+  display: inline-flex;
+  gap: 0;
+}
+
+.settings-lane .cx-row .tmove .tbtn {
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: var(--ink-weak);
+}
+
+.settings-lane .cx-row .tmove .tbtn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.settings-lane .cx-row .tmove .tbtn:disabled {
+  opacity: .3;
+}
+
+.settings-lane .cx-row .tmove .i {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+}
+
+/* 行の右の操作。面の無いボタンは、字の右端を見出しの右端にそろえる */
+.settings-lane .setting-section .cx-row > .btn {
+  padding: 5px 12px;
+  font-size: inherit;
+}
+
+.settings-lane .setting-section .cx-row > .btn:last-child:not(.btn-quiet, .btn-primary) {
+  margin-right: -12px;
+}
+
+/* 受け継いだだけの範囲（変えられない一覧） */
+.settings-lane .setting-section .cx-list.ro :is(.cx-sw, .cx-ag) {
+  opacity: .55;
+}
+
+.settings-lane .setting-section .cx-list.ro .cx-ag .lk {
+  display: none;
+}
+
+/* 「追加」 */
+.settings-lane .setting-section .cx-add {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 6px;
+  width: auto;
+  margin: 4px 0 0 -12px;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  color: var(--ink-blue);
+}
+
+.settings-lane .setting-section .cx-add:hover {
+  background: var(--surface-2);
+}
+
+.settings-lane .setting-section .cx-add .i {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+
+/* ---- 絞り込み ---- */
+.settings-lane .setting-section .cx-find {
+  min-height: 32px;
+  margin: 2px 0 6px;
+  padding: 4px 12px;
+  background: var(--surface-1);
+}
+
+/* ---- 開いた中身・確認・同じ名前の選び方 ---- */
+.settings-lane .setting-section :is(.cx-peek, .hk-details) {
+  gap: 0;
+  margin: 0 0 8px 12px;
+  padding: 10px 14px;
+}
+
+.settings-lane .setting-section .hk-details .cx-peek {
+  margin: 0;
+  padding: 0;
+}
+
+.settings-lane .setting-section .hk-details .cx-peek + .cx-peek {
+  margin-top: 12px;
+}
+
+.settings-lane .setting-section .cx-peek > :is(.fm, .msg, .cx-sub, .cx-fold, .hk-toggle, .remote-login-note, .cx-inline) {
+  margin: 0;
+}
+
+.settings-lane .setting-section .cx-peek > * + :is(.fm, .msg, .cx-sub, .cx-fold, .hk-toggle, .remote-login-note, .cx-inline) {
+  margin-top: 8px;
+}
+
+.settings-lane .setting-section .cx-peek .fm {
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 0;
+  background: transparent;
+  line-height: 1.7;
+}
+
+.settings-lane .setting-section .cx-peek .body {
+  line-height: 1.7;
+}
+
+.settings-lane .setting-section .cx-peek .row-line {
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.settings-lane .setting-section .cx-peek .row-line .cx-path {
+  flex: 0 1 auto;
+}
+
+.settings-lane .setting-section .cx-peek .acts {
+  margin-top: 8px;
+}
+
+.settings-lane .setting-section .cx-peek .acts .btn {
+  padding: 5px 12px;
+}
+
+.settings-lane .setting-section .cx-ask {
+  gap: 4px;
+  margin: 0 0 6px 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--r-m);
+}
+
+.settings-lane .setting-section .cx-ask .q {
+  padding: 0;
+}
+
+.settings-lane .setting-section .cx-ask .q .help-tip {
+  margin-block: -6px;
+  vertical-align: middle;
+}
+
+.settings-lane .setting-section .cx-ask :is(.btn, .tbtn) {
+  min-height: 30px;
+  padding: 5px 12px;
+  font-size: var(--fs-s);
+}
+
+.settings-lane .setting-section .cx-choice {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 2px 14px;
+  margin: 0 0 8px 12px;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-weak);
+}
+
+.settings-lane .setting-section .cx-choice label {
+  align-items: center;
+  min-height: 28px;
+  padding: 0 4px;
+  color: var(--ink);
+}
+
+.settings-lane .setting-section .cx-choice input {
+  accent-color: var(--fill-primary);
+  margin: 0;
+}
+
+.settings-lane .setting-section .cx-choice .cx-mono {
+  color: var(--ink);
+}
+
+/* ---- 折りたたみ。見出しは 1 行の高さで、題の右に › ---- */
+.settings-lane .setting-section .cx-fold {
+  margin-top: 0;
+}
+
+.settings-lane .setting-section .cx-list > .cx-fold {
+  margin-top: 4px;
+}
+
+.settings-lane .setting-section > .cx-fold > summary,
+.settings-lane .setting-section .cx-list > .cx-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  min-height: 44px;
+  padding: 4px 0;
+  font-size: inherit;
+  color: var(--ink);
+}
+
+.settings-lane .setting-section > .cx-fold > summary::before,
+.settings-lane .setting-section .cx-list > .cx-fold > summary::before {
+  content: none;
+}
+
+.settings-lane .setting-section .cx-fold > summary > .i {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-weak);
+  stroke-width: 1.8;
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.settings-lane .setting-section .cx-fold[open] > summary > .i {
+  transform: rotate(90deg);
+}
+
+.settings-lane .setting-section > .cx-fold > .cx-block,
+.settings-lane .setting-section .cx-list > .cx-fold > .cx-block {
+  gap: 0;
+  margin-top: 0;
+  padding-left: 20px;
+}
+
+.settings-lane .setting-section .cx-acct-block {
+  gap: 0;
+  margin-top: 0;
+}
+
+/* ---- 追加・編集の欄 ---- */
+.settings-lane .setting-section .cx-card {
+  gap: 12px;
+  margin: 6px 0 10px;
+  padding: 12px 14px 14px;
+  background: var(--surface-1);
+  border-radius: var(--r-l);
+  font-size: var(--fs-s);
+}
+
+.settings-lane .setting-section .cx-khead {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-lane .setting-section .cx-khead h5 {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+
+.plg-x.tbtn {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--ink-weak);
+}
+
+.settings-lane .cx-khead .plg-x {
+  margin: -4px -6px -4px 0;
+}
+
+.settings-lane .setting-section .cx-card :is(.mcp-field > input, .mcp-field textarea, .mcp-pair input, .cx-fold input) {
+  background: var(--surface-paper);
+}
+
+.settings-lane .setting-section .cx-card .mcp-field > input {
+  border-radius: var(--r-s);
+}
+
+.settings-lane .setting-section .cx-card .mcp-field textarea {
+  border-radius: var(--r-s);
+  line-height: 1.7;
+}
+
+.settings-lane .setting-section .cx-card .mcp-field textarea:focus,
+.settings-lane .setting-section .cx-card .mcp-field > input:focus {
+  background: var(--surface-paper);
+}
+
+.settings-lane .setting-section .cx-card :is(.cx-seg, .plg-seg) {
+  background: var(--surface-2);
+}
+
+.settings-lane .setting-section .cx-card .cx-chip {
+  background: var(--surface-paper);
+}
+
+.plg-seg {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.plg-seg button {
+  flex: none;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+.plg-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 12px 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-paper);
+  color: var(--ink-weak);
+  cursor: pointer;
+}
+
+.plg-agent[aria-pressed="true"] {
+  background: var(--surface-sel);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.plg-agent .mk {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.plg-agent[aria-pressed="false"] .mk {
+  opacity: .4;
+  filter: grayscale(1);
+}
+
+/* 値の欄と保存 */
+.plg-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plg-inline input {
+  flex: 1 1 200px;
+  width: 240px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: var(--r-s);
+  background: var(--surface-1);
+  color: var(--ink);
+}
+
+.plg-inline input:is(:hover, :focus) {
+  background: var(--surface-2);
+}
+
+/* ---- 保存の知らせ・失敗の理由。長い一覧のどこを押しても見えるよう、本文の下の端に置く ---- */
+.settings-lane .cx-status {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px auto 0;
+  padding: 8px 16px;
+  border-radius: var(--r-l);
+  background: var(--surface-paper);
+  box-shadow: 0 8px 28px var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+/* ---- フォルダーの範囲の状態（範囲の帯の下） ---- */
+.cx-place > .btn {
+  min-height: 0;
+  padding: 3px 10px;
+  font-size: var(--fs-s);
+}
+
+@media (max-width: 700px) {
+  .settings-lane .setting-section :is(.cx-sub, .cx-note, .cx-empty),
+  .settings-lane .setting-section .cx-row .p,
+  .settings-lane .setting-section :is(.cx-peek, .hk-details, .cx-ask, .cx-choice, .cx-card),
+  .plg-note,
+  .plg-sub {
+    font-size: var(--fs-meta);
+  }
+
+  .settings-lane .setting-section .cx-row {
+    min-height: 52px;
+    padding: 6px 0;
+  }
+
+  .settings-lane .setting-section .cx-row .nl {
+    font-size: var(--fs-target);
+  }
+
+  /* 札が名前の下に落ちたら、名前の左端（› の右）にそろえる */
+  .settings-lane .cx-row.opens .nl > .cbadge {
+    margin-left: 12px;
+  }
+
+  /* 1 段目に名前とスイッチ、2 段目にエージェント */
+  .settings-lane .setting-section .cx-row > .cx-open {
+    flex: 1 1 0;
+  }
+
+  .settings-lane .cx-row .cx-tog {
+    min-height: 32px;
+  }
+
+  .settings-lane .cx-row .nl .setting-row-reset.btn-icon {
+    width: 36px;
+    height: 32px;
+  }
+
+  .settings-lane .cx-row .tmove .tbtn {
+    width: 36px;
+    height: 40px;
+  }
+
+  .settings-lane .setting-section :is(.cx-row > .btn, .cx-add, .cx-ask .btn, .cx-ask .tbtn, .acts .btn, .plg-inline .btn) {
+    min-height: 40px;
+    font-size: var(--fs-ui);
+  }
+
+  .settings-lane .setting-section :is(.cx-peek, .hk-details, .cx-ask, .cx-choice) {
+    margin-left: 0;
+  }
+
+  .settings-lane .setting-section .cx-peek .fm {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+
+  .settings-lane .setting-section .cx-choice label,
+  .plg-agent {
+    min-height: 40px;
+  }
+
+  .plg-seg {
+    align-self: stretch;
+    overflow-x: auto;
+  }
+
+  .plg-seg button {
+    flex: 1 0 auto;
+    min-height: 36px;
+  }
+
+  .plg-x.tbtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .settings-lane .setting-section > .cx-fold > summary,
+  .settings-lane .setting-section .cx-list > .cx-fold > summary {
+    min-height: 52px;
+    font-size: var(--fs-target);
+  }
+
+  .plg-inline {
+    flex: 1;
+  }
+
+  .plg-inline input {
+    min-height: 40px;
+  }
+}

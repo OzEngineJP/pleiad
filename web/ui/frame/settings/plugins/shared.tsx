@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { ensureLockTips, joinLockReasons, lockAriaLabel, spokenLockReason } from '../../../../lock-tip.mjs';
 import { useSettingScope } from '../../settings-scope';
 import type { SettingScope } from '../../../patterns/ScopeHeaderBar';
 import { LockGlyph, usePendingToggle } from '../../../patterns/AgentStrip';
 import { SettingResetButton, type SettingReset } from '../../../patterns/SettingRow';
+import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { TriSwitch } from './controls';
+import './plugins.css';
 
 /** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
 export interface PluginsSource {
@@ -16,6 +18,20 @@ export interface PluginsSource {
   /** Claude のアカウントの面を、そのアカウント（usageLogin）の行から開く */
   openAccount?: (options: { usageLogin: string }) => void;
   subscribeBrands?: (listener: () => void) => () => void;
+}
+
+/** 読み込み中の別の走査が終わるのを待つ回数と間隔 */
+const BUSY_RETRIES = 15; // wait: 別の走査が終わるまでの再試行の回数
+const BUSY_WAIT_MS = 200; // wait: 別の走査が終わるのを待つ 1 回の間隔
+
+/** フォルダーを走査する読み取り（サーバーは接続ごとに 1 つずつ）。ほかの走査と重なって断られたら、終わるのを待って読み直す */
+export async function requestScan(source: PluginsSource, command: string, args: Record<string, unknown>) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await source.request(command, args); } catch (e) {
+      if ((e as { code?: string }).code !== 'SCAN_BUSY' || attempt >= BUSY_RETRIES) throw e;
+      await new Promise(resolve => setTimeout(resolve, BUSY_WAIT_MS));
+    }
+  }
 }
 
 /** 保存の知らせを出しておく時間 */
@@ -173,17 +189,98 @@ export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledRea
   </TriSwitch>;
 }
 
+const GLYPH = {
+  open: 'M9 5l7 7-7 7',
+  up: 'm6 15 6-6 6 6',
+  down: 'm6 9 6 6 6-6',
+  add: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  key: 'M14.5 9.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zM13.5 12.5 21 20m-3-3 2-2',
+} as const;
+
+/** プラグインと秘密情報の、行と節の線のアイコン */
+export function RowGlyph({ name }: { name: keyof typeof GLYPH }) {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH[name]} /></svg>;
+}
+
+/**
+ * プラグインの一覧の 1 行。名前（押すと中身が開く）と印、名前の下の 1 行、その右に操作・スイッチ・使うエージェントのアイコン（children）。
+ * 名前の下の行や空いた所を押しても開く。開く中身が無い行（onToggle なし）は、名前だけを出す
+ */
+export function PluginRow({ name, open, onToggle, off, icon, marks, sub, strong, className, children, ...data }: {
+  name: string; open?: boolean; onToggle?: () => void; off?: boolean; icon?: ReactNode;
+  /** 名前のすぐ右に置く札・出どころのロゴ・「変更」と ↺ */
+  marks?: ReactNode;
+  sub?: ReactNode;
+  /** 名前の下の 1 行を強い字で出す（ログインが必要など、直すことがあるとき） */
+  strong?: boolean;
+  className?: string;
+  children?: ReactNode;
+  'data-id'?: string; 'data-key'?: string; 'data-source'?: string; 'data-acct'?: string;
+}) {
+  const press = onToggle && ((event: MouseEvent) => {
+    if (!(event.target instanceof Element && event.target.closest('button, a'))) onToggle();
+  });
+  return <div {...data} className={['cx-row', onToggle ? 'opens' : '', off ? 'off' : '', className ?? ''].filter(Boolean).join(' ')}>
+    <span className="cx-open" onClick={press || undefined}>
+      {icon}
+      <span className="t">
+        <span className="nl">
+          {onToggle
+            ? <Button className="cx-tog nm" aria-expanded={open} onClick={onToggle}><RowGlyph name="open" /><span>{name}</span></Button>
+            : <span className="nm">{name}</span>}
+          {marks}
+        </span>
+        {sub && <span className={strong ? 'p cx-strong' : 'p'}>{sub}</span>}
+      </span>
+    </span>
+    {children}
+  </div>;
+}
+
+/** 開いた欄の右上の × */
+export function CloseButton({ onClick }: { onClick: () => void }) {
+  return <Button className="tbtn plg-x" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={onClick}><RowGlyph name="close" /></Button>;
+}
+
+/** 行の下にその場で出す確認（別のエージェントへ広げるとき・まとめて止まるとき） */
+export function AskBox({ label, question, warnings, cancel, confirm, autoFocus, onCancel, onConfirm }: {
+  label: string; question: ReactNode; warnings?: ReactNode; cancel?: string; confirm: string; autoFocus?: boolean; onCancel: () => void; onConfirm: () => void;
+}) {
+  return <div className={warnings ? 'cx-ask has-warns' : 'cx-ask'} role="group" aria-label={label}>
+    <span className="q">{question}</span>
+    {warnings}
+    <Button className="tbtn weak" onClick={onCancel}>{cancel ?? t('mcp.cancel')}</Button>
+    <Button className="btn btn-primary" autoFocus={autoFocus} onClick={onConfirm}>{confirm}</Button>
+  </div>;
+}
+
+/** 一覧の下の「追加」 */
+export function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return <Button className="btn cx-add" onClick={onClick}><RowGlyph name="add" />{label}</Button>;
+}
+
+/** 節の中の折りたたみ（行と同じ高さの見出しを押すと、下に字下げで開く） */
+export function Fold({ title, className, open, onToggle, children }: {
+  title: string; className?: string; open: boolean; onToggle: (open: boolean) => void; children: ReactNode;
+}) {
+  return <details className={className ? `cx-fold ${className}` : 'cx-fold'} open={open} onToggle={e => onToggle(e.currentTarget.open)}>
+    <summary>{title}<RowGlyph name="open" /></summary>
+    <div className="cx-block">{children}</div>
+  </details>;
+}
+
 /**
  * エージェント自身の設定の折りたたみ。各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるもの。
  * ここで変えた入り切りは Pleiad の設定に残るので、変えたものが 1 つでもあれば、初めから開いておく（見えないまま効き続けない）
  */
 export function AgentOwn({ note, count, autoOpen, children }: { note: string; count: number; autoOpen: boolean; children: ReactNode }) {
   const [open, setOpen] = useState<boolean | null>(null);
-  return <details className="cx-fold cx-agent-own" open={open ?? autoOpen} onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>{t('settings.plugins.agentOwn.title', { n: count })}</summary>
+  return <Fold className="cx-agent-own" title={t('settings.plugins.agentOwn.title', { n: count })} open={open ?? autoOpen} onToggle={setOpen}>
     <p className="cx-sub">{note}</p>
-    <div className="cx-block">{children}</div>
-  </details>;
+    {children}
+  </Fold>;
 }
 
 /**
@@ -197,10 +294,13 @@ export function ChangedMark({ reset }: { reset?: SettingReset }) {
   </>;
 }
 
-/** 行の下の段に出す「どこから受け継いだか」 */
+/** 受け継ぎ元の名前（戻した後の知らせ） */
 export function inheritedFrom(from: string | null | undefined): string {
   return from ? t('context.scope.fromParent', { name: baseName(from) }) : t('settings.plugins.fromHost');
 }
+
+/** 行の下の段に出す受け継ぎ元。親のフォルダーから受け継いだときだけ出す（この PC からの分は、一覧の上の「この PC の設定」の 1 行で分かる） */
+export const parentNote = (from: string | null | undefined): string => (from ? inheritedFrom(from) : '');
 
 export const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 

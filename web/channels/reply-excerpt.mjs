@@ -1,4 +1,5 @@
 import { ATTACHMENT_LINE } from '../timeline.mjs';
+import { beforeCut } from '../before-cut.mjs';
 
 /**
  * 返事のない失敗か（bot のターンの投稿が failed で終わり、本文が無い）。返事の場所には本文でなく「✕ 失敗 · 理由」を出す。
@@ -23,6 +24,8 @@ export function firstLineExcerpt(post, max = 72) {
 
 function cutExcerpt(post, text, max = 72) {
   const image = !text && Boolean(post.attachments?.length) && post.attachments.every((file) => file.kind === 'image');
-  const chars = [...(text || (image ? '' : post.attachments?.[0]?.name ?? ''))];
+  const whole = text || (image ? '' : post.attachments?.[0]?.name ?? '');
+  let chars = [...whole];
+  if (chars.length > max) chars = [...beforeCut(whole)];
   return { text: chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''), image };
 }

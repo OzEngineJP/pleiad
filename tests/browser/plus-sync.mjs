@@ -105,7 +105,7 @@ try {
   ok('起動直後: 出来事を起こさなくてもプロフィールが出る', true);
   const openPlus = () => openSettingsPage(page, 'profile');
   // 未ログイン: 「同期」のまとまりは無い
-  await openPlus();
+  await openSettingsPage(page, 'data');
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
   await openPlus();
 
@@ -128,7 +128,7 @@ try {
   await openSettingsPage(page, 'workspace');
   await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
   await ext.close();
-  await openPlus();
+  await openSettingsPage(page, 'data');
   ok('free: 同期は出さない', !(await page.locator('#plusSyncSection').count()), '');
   await openPlus();
 
@@ -148,9 +148,9 @@ try {
       await new Promise(r => setTimeout(r, 50));
     }
   }
-  await openPlus();
+  await openSettingsPage(page, 'data');
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
-  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Pleiad の skill を同期する'));
+  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Skill を同期する'));
   const waitTx = await waitText('#plusSyncSection', 'ほかの PC の許可を待っています', 60_000);
   ok('前の api の許可待ち: PC の名前を案内し、リセットの操作は出さない',
     waitTx.includes('other-pc で Pleiad を開いてください') && !waitTx.includes('同期をリセット'), waitTx);
@@ -222,7 +222,7 @@ try {
   plus.state.syncFail.push({ method: 'GET', path: /^\/v1\/sync\/items/, status: 503, code: 'unavailable', count: 200 });
   await touchSkill('skill-b');
   const errTx = await waitText('#plusSyncSection', '一時的に止まっています', 60_000);
-  ok('503: 「Pleiad Plus が一時的に止まっています（再開を待っています）」と「今すぐ同期」、「同期できませんでした」は出さない', errTx.includes('再開したら自動で同期します') && errTx.includes('今すぐ同期') && !errTx.includes('同期できませんでした'), errTx);
+  ok('503: 「Pleiad Plus が一時的に止まっています（再開を待っています）」と「もう一度」、「同期できませんでした」は出さない', errTx.includes('再開したら自動で同期します') && errTx.includes('もう一度') && !errTx.includes('同期できませんでした'), errTx);
   await shots(page, 'error');
   plus.state.syncFail.length = 0;
 
@@ -280,14 +280,14 @@ try {
         if (!done) await new Promise(r => setTimeout(r, 500));
       }
       if (!done) throw new Error('open-external のページを開けない');
-      await openSettingsPage(page2, 'profile');
+      await openSettingsPage(page2, 'data');
       await page2.waitForSelector('#plusSyncSection', { timeout: 30_000 });
     } catch (e) {
       console.log(`  page2 の失敗（loads=${loads}）: ${pageErrs.join(' | ') || '画面のエラーなし'}`);
       throw e;
     }
     const tx2 = await page2.locator('#plusSyncSection').innerText();
-    ok('en: 見出し Sync とスイッチの文言', tx2.includes('Sync') && tx2.includes('Sync settings and Pleiad skills'), tx2.slice(0, 200));
+    ok('en: 同期の行の文言', tx2.includes('Sync settings and skills') && tx2.includes('Synced'), tx2.slice(0, 200));
     await shots(page2, 'en');
     await ctx2.close();
   }
