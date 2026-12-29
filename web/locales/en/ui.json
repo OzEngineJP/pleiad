@@ -6713,6 +6713,7 @@
       "claude-local": "Claude local",
       "winget": "WinGet",
       "homebrew": "Homebrew",
+      "install-dir": "Standard location",
       "usr-local-bin": "/usr/local/bin",
       "other": "Other"
     },

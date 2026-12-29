@@ -6586,6 +6586,7 @@
       "claude-local": "Claude のローカル",
       "winget": "WinGet",
       "homebrew": "Homebrew",
+      "install-dir": "標準の置き場",
       "usr-local-bin": "/usr/local/bin",
       "other": "ほか"
     },
