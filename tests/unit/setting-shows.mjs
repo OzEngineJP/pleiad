@@ -20,7 +20,7 @@ export default async function (t) {
   const pc = { screen: 'desktop', host: 'pc' };
   for (const [item, command] of [['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
     ['remote.manage', 'setRemoteSettings'], ['remote.pair', 'remotePairingStart'], ['remote.connection', 'remoteRevoke'],
-    ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke'], ['secrets.list', 'setApiKey'], ['page.plugins/mcp', 'savePlyMcp'],
+    ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke'], ['secrets.list', 'setApiKey'], ['page.plugins/mcp', 'savePlyMcp'], ['sharing', 'sharedHostPolicySet'],
     ['page.plugins/instructions', 'setPlyInstructions'], ['page.plugins/outside', 'invoke']]) {
     t.ok(item + ' の遠隔操作はサーバーの許可と一致する', shows(item, pc) &&
       shows(item, { ...pc, remote: true }) === !HOST_ONLY_COMMANDS.has(command)
@@ -39,7 +39,9 @@ export default async function (t) {
       && settingsDestination(page, 'account', hostId, 'a').id === 'a');
   }
   for (const tab of ['allow', 'hosts', 'share']) {
-    t.ok('リモート接続 ' + tab, settingsDestination('remote', 'host', hostId, 'a', tab).id === (tab === 'allow' ? hostId : 'a'));
+    const { position, id } = settingsDestination('remote', 'host', hostId, 'a', tab);
+    t.ok('リモート接続 ' + tab + ' は、選ぶ欄を出すなら選んだ PC、出さないなら手元を扱う',
+      tab === 'hosts' ? !position && id === 'a' : Boolean(position) && id === hostId);
   }
   for (const item of ['mcp.browserLogin', 'agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']) {
     t.ok(item + ' はその PC でだけ操作できる', shows(item, pc) && !shows(item, { ...pc, remote: true }));

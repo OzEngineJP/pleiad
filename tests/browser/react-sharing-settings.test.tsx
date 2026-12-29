@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { HostView } from '../../web/ui/frame/SettingsHost';
+import { SelectedHostKind } from '../../web/ui/patterns/useShows';
 import { settingsPageList } from '../../web/settings-pages.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { createSharingSettings } from '../../web/sharing-settings-source.mjs';
@@ -85,7 +86,9 @@ test('with another PC selected there is no consent switch, and the consent of th
   const source = createSharingSettings({ request });
   await source.refresh();
   const Body = await remoteEntry(source).loadBody!();
-  render(<HostView.Provider value={{ away: true, name: 'PC-B' }}><Body {...section} /></HostView.Provider>);
+  render(<HostView.Provider value={{ remote: true, name: 'PC-B', sources: {} }}>
+    <SelectedHostKind.Provider value="pc"><Body {...section} /></SelectedHostKind.Provider>
+  </HostView.Provider>);
   expect(screen.queryByRole('switch')).toBeNull();
   expect(screen.getByText('settingsHost.sharing:PC-B')).toBeTruthy();
   expect(request.mock.calls.some(([command]) => command === 'sharedHostPolicySet')).toBe(false);

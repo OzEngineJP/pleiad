@@ -190,6 +190,11 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
                 (key === 'local' ? calls.local : calls.remote).push(call);
                 const result = answer?.(key, { command: frame.command, args: frame.args });
                 if (result === 'drop-reply') return;
+                // 命令をホストへ通さず断る（画面の操作を、設定を変えずに動かす試験）
+                if (result === 'reject') {
+                  browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: false, error: 'rejected by the test' }));
+                  return;
+                }
                 if (result !== undefined) {
                   browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: true, result }));
                   return;
