@@ -177,8 +177,7 @@ try {
   await scenario('26 スマホの幅の頭の ⋯ に、B でも同じ項目が出る', async () => {
     const a = await headerMenu(A); await shot('26-a'); await page.keyboard.press('Escape');
     const b = await headerMenu(B); await shot('26-b');
-    // 使用量は手元の PC の登録と枠なので、ほかのホストの会話には出さない
-    assert.deepEqual(b, a.filter(text => text !== '使用量'));
+    assert.deepEqual(b, a);
   });
 
   await scenario('27 コンテキストの自動圧縮をこの会話だけ切ると、その会話のホストへ送り、失敗と出ない', async () => {

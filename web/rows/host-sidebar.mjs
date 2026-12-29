@@ -1,7 +1,7 @@
 // ほかのホストの会話の行に、手元と同じ右クリックのメニュー（web/sidebar-menus.mjs）と移動・削除（web/sidebar-writes.mjs）を当てる。
 // 部品は手元と同じもので、ここが替えるのは読み書きの先だけ（行・操作・語彙を、その会話のホストにする）。ホストごとに 1 組を、使うときに作る。
-// 接続先（次のターン）は出さない。アカウントと互換の接続先の登録は手元のもので、入力欄もほかのホストの会話には出さない（web/composer/main-controls.mjs）。
-import { createSidebarActions } from '../ui/data/sidebar-actions.mjs';
+import { createRowConnectionMenu } from '../sidebar-menus.mjs';
+import { endpointOf } from '../agent-connections.mjs';
 import { pickMode } from '../mode-defaults.mjs';
 import { placeKey } from '../host-ref.mjs';
 
@@ -17,7 +17,7 @@ import { placeKey } from '../host-ref.mjs';
  * @param {(id: string, hostId: string) => unknown} o.open
  * @param {(id: string) => unknown} o.closeDeleted 開いていた会話を消したときの片付け
  */
-export function createHostSidebars({ mount, otherRows, requestHost, getAgents, currentHostId, currentId, openRemote, open, closeDeleted,
+export function createHostSidebars({ mount, otherRows, requestHost, getAgents, getAccounts, createSidebarActions, currentHostId, currentId, openRemote, open, closeDeleted,
   loadVocab, effortsLoader, labelOf, sideNote, t }) {
   const hosts = new Map();
 
@@ -43,14 +43,16 @@ export function createHostSidebars({ mount, otherRows, requestHost, getAgents, c
         if (isCurrent(id)) closeDeleted(id);
       }
     };
+    const actions = createSidebarActions(invoke, () => hostId);
+    const refresh = async () => {
+      if (currentHostId() === hostId && currentId()) await openRemote()?.refresh(currentId(), hostId);
+    };
     return mount({
-      actions: createSidebarActions(invoke, () => hostId),
+      actions,
       sessions: rows,
       patch,
       publishStatuses: () => {},   // 見出しの一覧は手元のもの。行の状態の見出しは、行から出る
-      refresh: async () => {
-        if (currentHostId() === hostId && currentId()) await openRemote()?.refresh(currentId(), hostId);
-      },
+      refresh,
       // 脇の行を id で引く演出は、手元の行だけ（web/side.mjs の data-session）
       clearDraft: () => {},
       animateDelete: async () => {},
@@ -70,7 +72,17 @@ export function createHostSidebars({ mount, otherRows, requestHost, getAgents, c
       },
       loadVocab: (backend, account, cwd) => loadVocab(backend, account, cwd, hostId),
       effortsLoader: { load: args => effortsLoader.load({ ...args, hostId }) },
-      rowConnItems: async () => [],
+      rowConnItems: async s => {
+        const source = getAccounts?.(hostId);
+        if (!source) return [];
+        const menu = createRowConnectionMenu({ ...source, endpointOf, sidebarActions: actions, sideNote, refresh });
+        const row = isCurrent(s.id) ? openRemote()?.peek(s.id) ?? s : s;
+        const items = await menu.rowConnItems(row);
+        const bid = row.nextSettings?.backend ?? row.backend;
+        const caps = source.capsOf(bid);
+        return source.allowed() && (!caps.accounts || source.hasAccounts(bid))
+          && (!caps.compatEndpoints || source.hasEndpoints()) ? items : [];
+      },
     });
   }
 
