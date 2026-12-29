@@ -568,10 +568,11 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-peek-item .st{flex-basis:100%;padding-left:16px}
 }
 
-/* 設定 › プラグイン: 帯の右の「フォルダーの範囲の状態」、読み込み元の一覧、エージェント自身の設定の畳み */
+/* 設定 › プラグイン: 見出しの下の「フォルダーの範囲の状態」、読み込み元の一覧、エージェント自身の設定の畳み */
 .cx-place{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:var(--fs-s);color:var(--ink-weak)}
 .cx-place-gone{color:var(--ink-danger)}
-.cx-place .cx-ask{margin:0;flex:1 1 240px}
+.cx-place .cx-ask{margin:6px 0 0;flex:1 1 240px}
+.cx-place .cx-ask .q{padding:0}
 .cx-agent-own{margin-top:12px}
 .cx-agent-own>.cx-sub{margin-top:6px}
 @media (max-width:700px){
