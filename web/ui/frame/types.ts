@@ -129,9 +129,11 @@ export interface PlusSettingsNavigation {
  * Plus の組織・請求・ストレージの画面を開く（ブラウザー版は Plus が配る別の画面へ移る）。
  * payment は請求の画面の支払いのタブ（分かれていない古い Plus では請求と同じ画面）。
  * tenantId は、画面が今開いているワークスペース（ストレージのように、開く先をその場の所に合わせたいときに渡す）。
+ * tab は、organization で開く節（その節を知らない古い Plus では、組織の設定の先頭が開く）。
  */
 export type PlusSectionOpen = (section: 'organization' | 'billing' | 'payment' | 'storage', kind: 'personal' | 'organization' | undefined,
-  tenantId?: string) => Promise<unknown>;
+  tenantId?: string, tab?: OrganizationTab) => Promise<unknown>;
+export type OrganizationTab = 'members' | 'hosts' | 'policy';
 
 /**
  * アイコンの列のいちばん下の丸（アカウントのメニュー）の「ログイン」「ログアウト」。

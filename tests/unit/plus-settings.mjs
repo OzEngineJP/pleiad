@@ -287,11 +287,11 @@ export default async function (t) {
         flushSync(() => source.event({ type: 'plusStatus', status }));
       };
 
-      // 個人のワークスペース: メンバー・管理を隠す
+      // 個人のワークスペース: メンバー・共有ポリシー・管理を隠す
       setStatus({ ...BASE, signedIn: true, account: ACCOUNT });
       const personalGroups = [...panel.querySelectorAll('[data-workspace-group]')].map(el => el.dataset.workspaceGroup);
-      t.ok('個人のワークスペース: メンバーと管理を隠し、基本情報・ホストと連携・共有ポリシー・使用量・ストレージを出す',
-        personalGroups.join(',') === 'overview,hosts,policy,usage,storage', personalGroups.join(','));
+      t.ok('個人のワークスペース: メンバー・共有ポリシー・管理を隠し、基本情報・ホストと連携・使用量・ストレージを出す',
+        personalGroups.join(',') === 'overview,hosts,usage,storage', personalGroups.join(','));
       t.ok('ワークスペース › 使用量: プランと今月の利用が出る',
         panel.textContent.includes('Pleiad Plus') && panel.textContent.includes('今月の利用: 120 / 500 クレジット（11月1日 に戻ります）'),
         panel.textContent);
