@@ -25,21 +25,21 @@ export default async function (t) {
     && approvalChange({ ...payload, rows: [{ path: "a", before: 1, after: "x" }] }).rows[0].before === null);
   t.ok("通知の見出しは設定画面での名前", changeNotice(c) === "Claude が設定「エージェントがサイトを使う前に確認」の変更の許可を待っています", changeNotice(c));
 
-  t.ok("項目は設定画面の名前・節・値の言い方（オン/オフ）。キーは出さない", c.rows[0].name === "エージェントがサイトを使う前に確認" && c.rows[0].section === "ブラウザー" && c.rows[0].before === "オン" && c.rows[0].after === "オフ" && !c.rows[0].mono);
+  t.ok("項目は設定画面の名前・節・値の言い方（オン/オフ）。キーは出さない", c.rows[0].name === "エージェントがサイトを使う前に確認" && c.rows[0].section === "操作の権限 › ブラウザー" && c.rows[0].before === "オン" && c.rows[0].after === "オフ" && !c.rows[0].mono);
   t.ok("辞書に無い項目は名前の代わりにキーを等幅で出す。節は分かれば出す", approvalChange({ ...payload, rows: [{ path: "zzz", before: "1", after: "2" }] }).rows[0].mono === true
     && approvalChange({ ...payload, rows: [{ path: "delegationRouting.mode", before: "1", after: "2" }] }).rows[0].section === "委譲");
 
-  // プラグインの設定は 4 つの画面に分かれている。path に種類が入っていればその画面、無ければ指示の画面
+  // プラグインの設定は 5 つのタブに分かれている。path に種類が入っていればそのタブ、無ければ指示のタブ
   const sec = (path) => labelOf(path).section;
-  t.ok("プラグインの設定の節: 種類が path にあればその画面（Skills・MCP・Hooks）、無ければ指示",
-    sec("context.default") === "指示" && sec("context.skill.x") === "Skills" && sec("context.mcp.off") === "外部 MCP"
-    && sec("mcp.servers") === "外部 MCP" && sec("hooks.rows") === "Hooks" && sec("plyInstructions") === "指示",
+  t.ok("プラグインの設定の節: 種類が path にあればそのタブ（Skills・MCP・Hooks）、無ければ指示",
+    sec("context.default") === "プラグイン › 指示" && sec("context.skill.x") === "プラグイン › Skills" && sec("context.mcp.off") === "プラグイン › 外部 MCP"
+    && sec("mcp.servers") === "プラグイン › 外部 MCP" && sec("hooks.rows") === "プラグイン › Hooks" && sec("plyInstructions") === "プラグイン › 指示",
     [sec("context.default"), sec("context.skill.x"), sec("context.mcp.off"), sec("mcp.servers"), sec("hooks.rows")].join(" / "));
   t.ok("プラグインの設定でも辞書に無ければキーを等幅で出す", labelOf("context.skill.x").mono === true && labelOf("plyInstructions").mono === false);
 
   const view = settingApprovalPresentation(c);
   const row0 = view.rows[0];
-  t.ok("中身: ラベル・節（1 度）・名前・前後・理由・⚠", view.label === "設定" && view.section === "設定 › ブラウザー" && row0.section === ""
+  t.ok("中身: ラベル・節（1 度）・名前・前後・理由・⚠", view.label === "設定" && view.section === "設定 › 操作の権限 › ブラウザー" && row0.section === ""
     && row0.name === "エージェントがサイトを使う前に確認" && !row0.mono && row0.before === "オン" && row0.after === "オフ"
     && view.reason === "理由: 確認が多すぎるため" && view.warning === "⚠ 確認なしでできることが増える変更です。");
   t.ok("キー名と内部の語（関所）は出さない", !JSON.stringify(view).includes("confirmAgentSites") && !JSON.stringify(view).includes("関所") && row0.label === "エージェントがサイトを使う前に確認: オン → オフ");
@@ -53,7 +53,7 @@ export default async function (t) {
     { path: "computerUse.alwaysAllowed", before: "[]", after: '[{"id":"exe:a","name":"メモ帳"},{"id":"exe:b","name":"電卓"}]' },
   ] });
   const manyView = settingApprovalPresentation(many);
-  t.ok("項目が複数でも節は 1 度。項目ごとに名前と前後・一覧は追加を言う", manyView.section === "設定 › コンピューターの操作" && manyView.rows.length === 3 && manyView.rows.every(r => r.section === "")
+  t.ok("項目が複数でも節は 1 度。項目ごとに名前と前後・一覧は追加を言う", manyView.section === "設定 › 操作の権限 › コンピューター" && manyView.rows.length === 3 && manyView.rows.every(r => r.section === "")
     && manyView.rows[0].name === "エージェントに PC のアプリを操作させる" && manyView.rows[2].changes.map(x => x.tag + x.value).join() === "追加メモ帳、電卓", JSON.stringify(manyView));
   const sites = approvalChange({ ...payload, key: "agentSitePermissions", rows: [{ path: "agentSitePermissions", before: '[{"origin":"https://a.example","mode":"always"}]',
     after: '[{"origin":"https://a.example","mode":"always"},{"origin":"https://b.example","mode":"ask"}]' }] });

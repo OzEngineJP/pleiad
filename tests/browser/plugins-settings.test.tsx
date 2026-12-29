@@ -8,7 +8,7 @@ import { InstructionsSettings } from '../../web/ui/frame/settings/plugins/Instru
 import { SkillsSettings } from '../../web/ui/frame/settings/plugins/SkillsSettings';
 import { McpSettings } from '../../web/ui/frame/settings/plugins/McpSettings';
 import { HooksSettings } from '../../web/ui/frame/settings/plugins/HooksSettings';
-import { ServicesSettings } from '../../web/ui/frame/settings/plugins/ServicesSettings';
+import { ExternalCli, LoginSetting } from '../../web/ui/frame/settings/plugins/ServicesSettings';
 import { buildValue, joinCommand, splitCommand } from '../../web/ui/frame/settings/plugins/mcpValue';
 import type { PluginsSource } from '../../web/ui/frame/settings/plugins/shared';
 
@@ -51,16 +51,12 @@ const docRow = (key: string, extra: Record<string, unknown> = {}) => ({
 const docGrid = (rows: unknown[]) => ({ agents: ['claude'], rows });
 const plyState = { items: [{ id: 'a', name: '共通の決まり', body: '本文', target: 'all', on: true, tag: 'custom', agents: ['claude'] }], agents: [{ id: 'claude', label: 'Claude' }], routing: true, total: 10 };
 
-test('desktopSettingsEntries: 範囲を持つのは指示・Skills・外部 MCP・Hooks の 4 つで、外部サービスは範囲を持たない', () => {
+test('desktopSettingsEntries: プラグインは 1 つのページで、アカウント・この PC・フォルダーの範囲を持つ', () => {
   const { source } = makeSource({});
   const entries = desktopSettingsEntries({ context: source }, key => key);
-  const ids = entries.map(e => e.id);
-  expect(ids).toEqual(['instructions', 'skills', 'mcp', 'hooks', 'services']);
-  for (const e of entries) {
-    if (e.id === 'services') expect(e.scopes).toBeUndefined();
-    else expect(e.scopes).toEqual(['account', 'host', 'folder']);
-  }
-  expect(desktopSettingsEntries({}, key => key).some(e => ['instructions', 'skills', 'mcp', 'hooks', 'services'].includes(e.id))).toBe(false);
+  expect(entries.map(e => e.id)).toEqual(['plugins']);
+  expect(entries[0].scopes).toEqual(['account', 'host', 'folder']);
+  expect(desktopSettingsEntries({}, key => key).some(e => e.id === 'plugins')).toBe(false);
 });
 
 test('Skills: Pleiad に登録する欄に「Skill を追加」を出し、エージェントの Skill が無い案内も出す', async () => {
@@ -601,14 +597,14 @@ test('指示: PC 全体の指示はフォルダーの範囲では読み取りだ
   expect(host.request).toHaveBeenCalledWith('docMatrix', { kind: 'instruction', place: 'default' });
 });
 
-test('外部サービス: ログインの設定は今までの保存先（setPlyMcpSettings）へ書く', async () => {
+test('外部 MCP: ログインの設定は今までの保存先（setPlyMcpSettings）へ書く', async () => {
   band.current = null;
   const { source, request } = makeSource({
     invoke: () => ({ json: '{}', claude: 'pleiad mcp' }),
     listPlyMcp: () => ({ servers: [], settings: { clientMetadataUrl: null } }),
     setPlyMcpSettings: () => ({}),
   });
-  const { container } = render(<ServicesSettings source={source} />);
+  const { container } = render(<LoginSetting source={source} />);
   await waitFor(() => expect(container.querySelector('input')).not.toBeNull());
   const input = container.querySelector('input') as HTMLInputElement;
   fireEvent.change(input, { target: { value: 'https://example.invalid/meta.json' } });
@@ -640,7 +636,7 @@ test('ゲートは変わらない: 画面が使うのは今までの命令だけ
     return {};
   });
   const source: PluginsSource = { request };
-  const { container } = render(<><InstructionsSettings source={source} /><SkillsSettings source={source} /><McpSettings source={source} /><HooksSettings source={source} /><ServicesSettings source={source} /></>);
+  const { container } = render(<><InstructionsSettings source={source} /><SkillsSettings source={source} /><McpSettings source={source} /><HooksSettings source={source} /><LoginSetting source={source} /><ExternalCli source={source} /></>);
   await waitFor(() => expect(used.has('hooksMatrix') && used.has('mcpMatrix') && used.has('plyInstructions') && used.has('docMatrix')).toBe(true));
   for (const command of used) expect(allowed.has(command), command).toBe(true);
   expect(container.querySelector('[data-approval], .approval-card')).toBeNull();
@@ -672,5 +668,5 @@ test('文面: 辞書の日本語・英語に「外の定義を読み込む」と
   }
   const ja = JSON.parse(readFileSync(resolve(process.cwd(), 'web/locales/ja/ui.json'), 'utf8'));
   expect(ja.settings.plugins.skillsEmpty).toBe('渡している Skill はありません');
-  expect(ja.settings.nav).toMatchObject({ instructions: '指示', skills: 'Skills', mcp: '外部 MCP', hooks: 'Hooks', services: '外部サービス' });
+  expect(ja.settings.tab).toMatchObject({ instructions: '指示', skills: 'Skills', mcp: '外部 MCP', hooks: 'Hooks', outside: '外の AI から使う' });
 });

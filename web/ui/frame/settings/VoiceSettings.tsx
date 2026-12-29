@@ -9,7 +9,7 @@ import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseCont
 import { SettingRow } from '../../patterns/SettingRow';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
-import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
+import { CallAiSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 
 const PROGRESS_MS = 1000;
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
@@ -57,6 +57,9 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
   const settings: Settings | undefined = status?.settings;
   const selected = settings?.ttsModel === LOCAL_QWEN;
   const useQwen = selected && tts?.supported;
+  // クラウドのホストの通話は Qwen3-TTS で読む。候補は Qwen の話者で、値は PC の声と別の欄（cloudVoice）
+  const cloud = !!tts?.cloud;
+  const voiceKey = cloud ? 'cloudVoice' : selected && !useQwen ? 'supertonicVoice' : 'ttsVoice';
   const failed = selected && tts && (!tts.supported || tts.phase === 'failed');
   const reason = !tts?.supported ? t('voice.settings.models.unavailable')
     : tts.reason === 'space' ? t('voice.settings.models.space')
@@ -138,9 +141,9 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           </Button>
         </div>}
         <SettingRow item="voice" className="nf-row" label={t('voice.settings.models.voice')}>
-          <Select aria-label={t('voice.settings.models.voice')} value={selected && !useQwen ? settings.supertonicVoice : settings.ttsVoice}
-            onChange={event => void save(selected && !useQwen ? { supertonicVoice: event.currentTarget.value } : { ttsVoice: event.currentTarget.value })}>
-            {(useQwen ? QWEN_VOICES : TTS_VOICES).map(voice => <option key={voice} value={voice}>{voice}</option>)}
+          <Select aria-label={t('voice.settings.models.voice')} value={settings[voiceKey]}
+            onChange={event => void save({ [voiceKey]: event.currentTarget.value })}>
+            {(cloud || useQwen ? QWEN_VOICES : TTS_VOICES).map(voice => <option key={voice} value={voice}>{voice}</option>)}
           </Select>
         </SettingRow>
         {localModels && useQwen && <p className="mp-note">
@@ -165,7 +168,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
           style={focusReply || replyFocused ? { outline: 'var(--ring-width) solid var(--line-focus)', outlineOffset: 'var(--ring-inset)', borderRadius: 'var(--r-m)' } : undefined}>
           <section className="nf-section"><div className="nf-card">
-            <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
+            <CallAiSettings source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
           </div></section>
         </div>
       </>}

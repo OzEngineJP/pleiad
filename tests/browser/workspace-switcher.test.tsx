@@ -722,7 +722,7 @@ test('Plus wanting a payment first says so, and the one button then opens the pe
   expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.createWorkspaceNeedsPayment');
   expect(buttons(dialog)).toEqual(['dialog.close', 'app.frame.openPayments']);
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
-  expect(plusSections).toHaveBeenCalledWith('billing', 'personal', undefined);
+  expect(plusSections).toHaveBeenCalledWith('payment', 'personal', undefined);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -733,7 +733,7 @@ test('an organization Plus made but will not open until it is paid is named, and
   const dialog = await ask();
   expect(within(dialog).getByRole('alert').textContent).toBe('app.frame.workspaceNeedsPayment Seamth');
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.openPayments' })); });
-  expect(plusSections).toHaveBeenCalledWith('billing', 'organization', 'made-1');
+  expect(plusSections).toHaveBeenCalledWith('payment', 'organization', 'made-1');
   expect(store.getState().current).toBe('me');
 });
 

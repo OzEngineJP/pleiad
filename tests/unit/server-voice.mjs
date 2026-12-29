@@ -39,7 +39,8 @@ async function voiceSocket({ port, token, headers = {}, query = '' }) {
 }
 
 async function cloudCalls(t, dataDir, creditTest = false) {
-  let requests = 0, speech = false;
+  let requests = 0, speech = false, prefs = {};
+  const voices = [];   // Plus へ送った合成の要求の声
   const tickets = [], rows = [];
   const room = { kind: 'channel', channelId: 'dm' };
   const actor = { uid: 'u', workspaceId: 'org', authenticated: true, connId: 'screen', name: 'Member' };
@@ -66,11 +67,12 @@ async function cloudCalls(t, dataDir, creditTest = false) {
   generate.prepare = async () => { prepared++; };
   const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off' },
     callTranscript: transcript, cloud: creditTest ? () => plus : null,
-    fetch: async () => {
+    fetch: async (_url, options) => {
       requests++;
+      voices.push(JSON.parse(options.body).voice);
       if (speech) return new Response(new Uint8Array(4800).fill(12), { headers: { 'content-type': 'audio/pcm' } });
       return Response.json({ error: { code: 'credit_exhausted' } }, { status: 429 });
-    }, getPrefs: async () => ({}),
+    }, getPrefs: async () => prefs,
     uiLang: () => 'ja', t: key => key, resolveThread: async () => null,
     clients: { generate, stt: { transcribe: async () => ({ text: 'hello' }), begin: ({ onStatus }) => onStatus({ status: 'ready' }) } } });
   const turns = createCallBots({ t: i18n.getFixedT('ja'), rooms, transcript, channels, bots, voice: host.callVoice,
@@ -178,6 +180,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       t.ok('通話者の券で Plus が最初の挨拶を合成する', heard && greeting?.speaker.kind === 'bot' && greeting.text.includes(bot.name)
         && tickets.length === 2 &&
         tickets.at(-1).actorUid === 'u' && tickets.at(-1).purpose === 'voice' && !generated);
+      t.ok('声を選んでいなければ ono_anna で読む', voices.length > 0 && voices.every(voice => voice === 'ono_anna'), voices.join());
       speech = false;
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
@@ -211,6 +214,8 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       const stranger = await channelCall(outsider, 'x');
       t.ok('チャンネルに入っていない人の声は断る', stranger.json[0]?.code === 'CALL_NOT_JOINED');
       speech = true;
+      prefs = { voice: { cloudVoice: 'sohee', ttsVoice: 'F2' } };
+      const voicesBefore = voices.length;
       const ticketsBefore = tickets.length;
       const memberCall = await channelCall(memberActor, 'm');
       t.ok('持ち主でないメンバーの声を組織クラウドでも受ける', memberCall.json[0]?.t === 'ready');
@@ -220,6 +225,8 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       t.ok('チャンネルの bot は追加した人の券で Plus が読む',
         await waitFor(() => memberCall.audio.length && memberCall.json.some(m => m.t === 'seg.end')) &&
         tickets.length > ticketsBefore && tickets.slice(ticketsBefore).every(who => who.actorUid === 'm' && who.purpose === 'voice'));
+      t.ok('設定で替えた声が次の読み上げから効く', voices.length > voicesBefore && voices.slice(voicesBefore).every(voice => voice === 'sohee'), voices.join());
+      t.ok('クラウドの通話の状態は、声の候補を分ける印を持つ', (await host.status()).tts.cloud === true);
       memberCall.frames(true, 8);
       memberCall.send({ t: 'mute', on: true });
       t.ok('持ち主でないメンバーの発言を書き起こす',

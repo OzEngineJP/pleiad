@@ -193,7 +193,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
 
   function plusExtra(): ReactNode {
     if (plusLine.kind === 'login') return <Button className="btn" onClick={() => void source.loginPlus()}>{t('settings.remote.plus.loginButton')}</Button>;
-    if (plusLine.kind === 'settings') return <Button className="btn" onClick={() => source.openPage('plus')}>{t('settings.remote.relays.openPlusSettings')}</Button>;
+    if (plusLine.kind === 'settings') return <Button className="btn" onClick={() => source.openPage('profile')}>{t('settings.remote.relays.openPlusSettings')}</Button>;
     if (plusLine.kind !== 'getPlus') return null;
     if (inMobileShell()) {
       return plusStatus?.urls?.profile ? <Button className="btn" onClick={() => openExternalLink(plusStatus.urls.profile)}>{t('settings.remote.relays.manageAccount')}</Button> : null;
@@ -331,9 +331,9 @@ function AddRelay({ source, state, t, plusAdded, ownAdded, onOwn, onClose }: {
   return <Dialog className="confirm-dialog hs-add-dialog" label={t('settings.remote.relays.addTitle')} labelledBy={titleId} onClose={onClose}>
     <header className="hs-dialog-head"><h2 id={titleId}>{t('settings.remote.relays.addTitle')}</h2><DialogClose onClose={onClose} /></header>
     <div className="hs-dialog-body">
-      {plusRemoteShown(plusStatus, status) && <SettingRow item="remote.connection" icon={<DeviceIcon name="plus" />} label={t('settings.remote.groups.plus')}
+      {plusRemoteShown(plusStatus, status) && <SettingRow item="remote.connection" unlisted icon={<DeviceIcon name="plus" />} label={t('settings.remote.groups.plus')}
         description={t('settings.remote.relays.plusHint')}>{plusAction}</SettingRow>}
-      <SettingRow item="remote.connection" icon={<DeviceIcon name="server" />} label={t('settings.remote.groups.own')} description={t('settings.remote.relays.ownHint')}>
+      <SettingRow item="remote.connection" unlisted icon={<DeviceIcon name="server" />} label={t('settings.remote.groups.own')} description={t('settings.remote.relays.ownHint')}>
         <Button className="btn" disabled={busy} onClick={onOwn}>{ownAdded ? t('settings.remote.relay.edit') : t('settings.remote.relays.addAction')}</Button>
       </SettingRow>
       {message && <p className="mp-state" role="alert">{message}</p>}

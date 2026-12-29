@@ -25,7 +25,7 @@ On the browser version, the open tab's token has expired. Reopen Pleiad from the
 ## Agent installation
 
 **Still "Not installed" after installing**
-Press "Recheck status" under Settings › "Agents". If it still is not found, quit and relaunch Pleiad (a freshly installed CLI's location may not reach an app that is already running).
+Press "Recheck status" under Settings › "Connections". If it still is not found, quit and relaunch Pleiad (a freshly installed CLI's location may not reach an app that is already running).
 
 **"(agent) was not found. Install it, then check again"**
 The agent's CLI is not installed. Open the install guide from [Agents](./agents/), install it, then press "Recheck status".
@@ -56,7 +56,7 @@ Sign in on the PC where Pleiad runs (the host). Open agent settings on the host'
 ## In conversations
 
 **Replies mention "Authentication failed" / "Couldn't sign in"**
-The agent's sign-in was lost. Sign in again under Settings › "Agents".
+The agent's sign-in was lost. Sign in again under Settings › "Connections".
 
 **"This version of Claude Code cannot stop background commands. Update it with `claude update`"**
 Run `claude update` in a terminal, then press "Recheck status".
@@ -82,13 +82,13 @@ Re-attach and send again, or remove the attachment.
 ## Updates
 
 **"Could not get the update"**
-Check your network connection, then press the check button under Settings › "About & updates" after a while. You can keep using the current version.
+Check your network connection, then press the check button under Settings › "About" after a while. You can keep using the current version.
 
 **"The update was not applied because its files could not be verified"**
 Check again later. You can keep using the current version.
 
 **"The new version could not start, so Pleiad is running the previous version"**
-Restart Pleiad. If it keeps happening, check for the update again under Settings › "About & updates".
+Restart Pleiad. If it keeps happening, check for the update again under Settings › "About".
 
 **"Some work didn't stop within 30 seconds. The update stays ready"**
 Running work did not stop. Update again once it finishes or you stop it.
@@ -130,4 +130,4 @@ Running work did not stop. Update again once it finishes or you stop it.
 
 ## If nothing helps
 
-You can see the version under Settings › "About & updates". Report the text you saw and what you did just before on [GitHub Issues](https://github.com/OzEngineJP/pleiad/issues).
+You can see the version under Settings › "About". Report the text you saw and what you did just before on [GitHub Issues](https://github.com/OzEngineJP/pleiad/issues).

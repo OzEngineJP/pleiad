@@ -66,13 +66,13 @@ try {
     await page.evaluate(() => document.getElementById('settings').click());
     await page.waitForFunction(() => document.body.classList.contains('settings'));
     await page.waitForTimeout(300);
-    for (const tab of ['setupTab', 'delegationTab', 'instructionsTab', 'inputTab', 'updatesTab']) {
+    for (const tab of ['connectionsTab', 'delegationTab', 'pluginsTab', 'generalTab', 'aboutTab']) {
       await page.evaluate(id => document.getElementById(id).click(), tab);
       await page.waitForTimeout(200);
       s = await take(page);
       check(!s.shown && !s.onTop, `${name}: 設定（${tab}）では候補のボタンを出さない`, s);
     }
-    await page.evaluate(() => document.getElementById('setupTab').click());
+    await page.evaluate(() => document.getElementById('connectionsTab').click());
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(scratch, `${name}-settings.png`) });
 

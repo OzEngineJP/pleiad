@@ -56,6 +56,7 @@ export const COMMANDS = new Set([
   'resolveApiKeyGuide', // { keep: id|null } -> { merged }。移行の案内への答え（まとめる / このままにする）
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
   'cliSelectionStatus', 'cliSelectionProbe', 'cliSelectionSelect', 'cliSelectionSwitchNow', // エージェントの実行ファイルの選択（設定 › エージェント設定。backend を渡す）
+  'cliUpdate',           // { backend } -> cliSelectionStatus と同じ形。今使っている実行ファイルを更新し、終わってから返る（途中の状態は cliSelection イベント）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
   'claudeAccounts',      // {} -> { accounts: [{ id, name, usageLogin, usageExpired, connectors? }] }
   'saveClaudeAccount',   // { id, name } -> 名前の変更（追加は claudeLoginStart の name とログイン）
@@ -76,7 +77,7 @@ export const COMMANDS = new Set([
   // Pleiad Plus（core/plus/）。状態は plusStatus イベントで全接続へ。トークンは返さない
   'plusStatus',           // { refresh? } -> PlusStatus（{ available, state, needsUpdate, signedIn, login, account, email, reachable, error, urls, host, checkedAt }）。操作 plus.status と同じ
   'plusBillingRefresh',   // { reconcile } -> PlusStatus。購入確認またはブラウザーからの復帰。
-  'plusSettingsLink',     // { section, kind, theme, tenantId? } -> { url }（section は organization・billing・storage）、または section: 'navigation' で設定一覧の表示情報を取得。
+  'plusSettingsLink',     // { section, kind, theme, tenantId? } -> { url }（section は organization・billing・payment・storage）、または section: 'navigation' で設定一覧の表示情報を取得。
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ

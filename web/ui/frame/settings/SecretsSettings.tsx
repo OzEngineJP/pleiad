@@ -18,7 +18,7 @@ import { ImportDialog, ItemDialog } from './SecretsDialogs';
 import './secrets-settings.css';
 import {
   FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
-  scopeText, useEffectText, useLabel, useNav,
+  scopeText, useEffectText, useLabel, usePage,
   type ApiKeyInfo, type ApiUse, type Draft, type Layer, type Row, type Scope, type ShownRow,
 } from './secrets-view';
 
@@ -298,7 +298,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
   const openUse = (use: ApiUse) => {
     if (use.kind === 'endpoint') openEndpoints?.(use.agent ?? '');
-    else openPage?.(use.kind === 'call' ? 'voice' : use.kind === 'computer' ? 'browser' : 'delegation');
+    else openPage?.(usePage(use, t).path);
   };
 
   // ---- 行
@@ -310,8 +310,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const list = fold && !open ? uses.slice(0, FOLD_SHOWN) : uses;
     return <span className="secrets-uses" role="list" aria-label={t('apiKeys.uses.aria', { name: titleOf(row) })}>
       {list.map((use, index) => <span role="listitem" key={`${use.kind}:${use.id ?? index}`}>
-        {/* i18n-dynamic: settings.nav. */}
-        <Button className="secrets-link" title={t('apiKeys.uses.open', { page: t(`settings.nav.${useNav(use)}`) })}
+        <Button className="secrets-link" title={t('apiKeys.uses.open', { page: usePage(use, t).name })}
           onClick={() => openUse(use)}>{useLabel(use, t)}</Button>
       </span>)}
       {fold && <span role="listitem"><Button className="secrets-link" aria-expanded={open}
@@ -365,7 +364,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const editable = !dim && !(row.layer === 'account' && layer === 'host');
     const release = state === 'own' && row.layer === 'host' && row.overrides?.length
       ? rows.find(other => other.id === row.overrides![0]) : undefined;
-    return <SettingRow item="secrets.list" key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
+    return <SettingRow item="secrets.list" unlisted key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
       description={<>{subLine(item)}{row.kind === 'apiKey' && usesList(row)}</>}
       locked={!editable}
       reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account') } : undefined}>

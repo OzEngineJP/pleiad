@@ -25,6 +25,10 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.model.noList': '一覧がありません',
     'composer.model.cloudStopped': 'クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます',
     'composer.model.cloudStoppedChip': 'クラウド停止',
+    'composer.model.cliUpdate.title': '{{agent}} の更新があります',
+    'composer.model.cliUpdate.note': '更新すると、最新のモデルが選べます',
+    'composer.model.cliUpdate.noteOn': '{{host}} で更新すると、最新のモデルが選べます',
+    'composer.model.cliUpdate.elsewhere': '{{host}} の Pleiad で {{agent}} を更新すると、最新のモデルが選べます。',
     'composer.usage': '使用量',
     'composer.endpoint.manage': '接続先を管理…',
     'settings.agents.claudeSdk.terms': '利用規約',
@@ -249,4 +253,34 @@ test('agentHint makes the agent row openable and runs its cloud action', () => {
   fireEvent.click(pop.querySelector<HTMLElement>('[data-key="agent:hint"]')!);
   expect(hide).toHaveBeenCalledWith(false);
   expect(run).toHaveBeenCalledOnce();
+});
+
+test('an outdated CLI adds one row after the model list, which search does not hide', () => {
+  const open = vi.fn();
+  const { pop, card } = mount(target({ cliUpdate: { host: '', open } }));
+  card.render();
+  fireEvent.click(pop.querySelector('[data-key="nav:model"]')!);
+  const row = () => pop.querySelector('[data-key="cli-update"]') as HTMLElement;
+  expect(row().querySelector('.nm')?.textContent).toBe('Claude の更新があります');
+  expect(row().querySelector('.nt')?.textContent).toBe('更新すると、最新のモデルが選べます');
+  expect(row().closest('[role="listbox"]')).toBeNull();
+  fireEvent.input(pop.querySelector('[data-key="model-q"]')!, { target: { value: 'no such model' } });
+  expect(pop.querySelector('[data-key="model:opus"]')).toBeNull();
+  expect(row()).toBeTruthy();
+  fireEvent.click(row());
+  expect(open).toHaveBeenCalledOnce();
+});
+
+test('the outdated CLI row names the connected PC, cannot be pressed for a conversation on another host, and is absent when current', () => {
+  const { pop, card } = mount(target({ cliUpdate: { host: 'Study PC', open: vi.fn() } }));
+  card.render();
+  fireEvent.click(pop.querySelector('[data-key="nav:model"]')!);
+  expect(pop.querySelector('[data-key="cli-update"] .nt')?.textContent).toBe('Study PC で更新すると、最新のモデルが選べます');
+  card.paint(target({ cliUpdate: { host: 'Study PC', open: null } }));
+  card.render();
+  expect(pop.querySelector('[data-key="cli-update"]')).toBeNull();
+  expect(pop.textContent).toContain('Study PC の Pleiad で Claude を更新すると、最新のモデルが選べます。');
+  card.paint(target({ cliUpdate: null }));
+  card.render();
+  expect(pop.textContent).not.toContain('最新のモデル');
 });

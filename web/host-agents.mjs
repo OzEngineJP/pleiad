@@ -142,6 +142,20 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     prefsOn: (hostId) => { const host = remoteOf(hostId); return (host && ensure(host)?.prefs) || {}; },
     capsOn: (hostId, id) => listOn(hostId)?.find(b => b.id === id)?.capabilities ?? {},
     authOn: (hostId, id) => { const host = remoteOf(hostId); return host ? entries.get(host)?.auth.get(id) : undefined; },
+    /** そのホストの CLI の状態を裏で読む（モデルの面を開いたとき）。読めなければ前の値のまま（命令を知らない古い Pleiad のホストでは、ずっと無い） */
+    readCli(hostId, id) {
+      const host = remoteOf(hostId), entry = host && entries.get(host);
+      if (!entry) return;
+      request('cliSelectionStatus', { backend: id, hostId: host }).then((status) => {
+        const outdated = Boolean(status?.newerVersion);
+        if (entries.get(host) !== entry || Boolean(entry.outdated?.has(id)) === outdated) return;
+        entry.outdated = new Set(entry.outdated);
+        if (outdated) entry.outdated.add(id); else entry.outdated.delete(id);
+        onChange(host);
+      }).catch(() => {});
+    },
+    /** そのホストの CLI が古いか。readCli で読めているまでは false */
+    cliOutdatedOn: (hostId, id) => { const host = remoteOf(hostId); return Boolean(host && entries.get(host)?.outdated?.has(id)); },
     /** そのホストのエージェントの行の部品。ログインはそのホストの PC でする（行に押し先を出さない） */
     rowsOn(hostId) {
       const host = remoteOf(hostId);

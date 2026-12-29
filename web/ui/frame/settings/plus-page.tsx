@@ -192,8 +192,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
         onClose={() => setAddOpen(false)}>
         <header className="hs-dialog-head"><h2 id={addTitleId}>{t('settings.workspace.addHost')}</h2><DialogClose onClose={() => setAddOpen(false)} /></header>
         <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={t('settings.remote.plusHosts.addHint')} />
-          <SettingRow item="plus.relays" label={t('settings.workspace.addOwnRelay')} description={t('settings.workspace.addOwnRelayHint')}>
+          <SettingRow item="plus.relays" unlisted label={t('settings.remote.groups.plus')} description={t('settings.remote.plusHosts.addHint')} />
+          <SettingRow item="plus.relays" unlisted label={t('settings.workspace.addOwnRelay')} description={t('settings.workspace.addOwnRelayHint')}>
             <Button className="btn btn-primary" data-fk="addOwnRelay" onClick={() => { setAddOpen(false); mobilePair(); }}>
               {t('settings.remote.relays.addAction')}
             </Button>

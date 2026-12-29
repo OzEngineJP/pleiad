@@ -211,7 +211,7 @@ test('the Plus row opens the Plus settings when this PC was taken, and the sign-
   open(taken, true, { plusStatus: plusOn, open: openPage });
   const link = await screen.findByRole('button', { name: 'settings.remote.relays.openPlusSettings' });
   fireEvent.click(link);
-  expect(openPage).toHaveBeenCalledWith('plus');
+  expect(openPage).toHaveBeenCalledWith('profile');
   cleanup();
   open(plusBase, true, { plusStatus: { ...plusOn, signedIn: false } });
   expect(await screen.findByRole('button', { name: 'settings.remote.plus.loginButton' })).toBeDefined();

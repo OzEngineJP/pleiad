@@ -55,7 +55,7 @@ function CurrentRow({ location, state, view }: { location: DataLocation; state: 
       {browser ? null : view.down ? <CheckButton location={location} state={state} />
         : <Button className="btn btn-quiet" onClick={() => location.show({ type: 'choose', choice: choiceOf(current.kind), go: false })}>{t('dataLocation.action.change')}</Button>}
     </SettingRow>
-    {view.reconnect && <SettingRow item="dataLocation" icon={<Glyph markup={undoIcon} />} label={t('dataLocation.row.rebuilt')} description={t('dataLocation.row.rebuiltHint')}>
+    {view.reconnect && <SettingRow item="dataLocation" unlisted icon={<Glyph markup={undoIcon} />} label={t('dataLocation.row.rebuilt')} description={t('dataLocation.row.rebuiltHint')}>
       <Button className="btn" onClick={() => location.show({ type: 'reconnect', go: false })}>{t('dataLocation.action.reconnect')}</Button>
     </SettingRow>}
   </>;

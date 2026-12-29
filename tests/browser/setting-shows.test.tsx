@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setSettingContext, settingContext, showsRule, ITEM_SHOWS } from '../../web/setting-shows.mjs';
 import { SETTING_SHOWS } from '../../web/setting-shows.generated.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
+import { settingsPageList } from '../../web/settings-pages.mjs';
 import { SettingsNavigation } from '../../web/ui/frame/SettingsNavigation';
 import { SettingRow } from '../../web/ui/patterns/SettingRow';
+import { useShows } from '../../web/ui/patterns/useShows';
 import { McpSettings } from '../../web/ui/frame/settings/plugins/McpSettings';
 import { NotificationSettings } from '../../web/ui/frame/settings/NotificationSettings';
 import type { PluginsSource } from '../../web/ui/frame/settings/plugins/shared';
@@ -38,26 +40,37 @@ function shownPages() {
 }
 
 function renderNavigation() {
-  // ブラウザー版にも登録がある「ブラウザー」は、登録が無いと固定の行を出さない
-  const settings = [{ id: 'browser', label: 'browser', group: 'application' }] as unknown as SettingsEntry[];
-  render(<SettingsNavigation route={{ area: 'settings', path: ['setup'] }} settings={settings}
-    plus={{ available: true, connected: true, email: '', operator: false }} translate={key => key} onNavigate={vi.fn()} />);
+  // 操作の権限・連携は、中身の登録が無いと行を出さない
+  const settings = ['access', 'links'].map(id => ({ id, label: id, group: 'application' })) as unknown as SettingsEntry[];
+  const t = (key: string) => key;
+  const Navigation = () => {
+    useShows();
+    return <SettingsNavigation pages={settingsPageList({ settings, plus: { available: true, connected: true, email: '', operator: false }, t })}
+      current="connections" translate={t} onOpen={vi.fn()} />;
+  };
+  render(<Navigation />);
 }
+/** 出しているタブ（'ページ/タブ'） */
+const shownTabs = () => settingsPageList({ settings: [], plus: { available: true, connected: true, email: '', operator: false }, t: key => key })
+  .flatMap(page => page.tabs.map(tab => `${page.id}/${tab.id}`));
 
 test('クラウドにつないだブラウザー版の左の列は、欄から導いたページと同じ', () => {
   setSettingContext({ screen: 'browser', host: 'cloud' });
   renderNavigation();
   expect(shownPages()).toEqual(pageIds());
-  expect(shownPages()).not.toContain('services');
   expect(shownPages()).not.toContain('remote');
+  expect(shownTabs()).toContain('plugins/mcp');
+  expect(shownTabs()).not.toContain('plugins/outside');
 });
 
 test('左の列は、ホストの種類が後から分かっても描き直す', async () => {
-  setSettingContext({ screen: 'browser', host: 'pc' });
+  setSettingContext({ screen: 'desktop', host: 'pc' });
   renderNavigation();
-  await waitFor(() => expect(shownPages()).toContain('services'));
-  act(() => setSettingContext({ host: 'cloud' }));
-  await waitFor(() => expect(shownPages()).not.toContain('services'));
+  await waitFor(() => expect(shownPages()).toContain('remote'));
+  expect(shownTabs()).toContain('plugins/outside');
+  act(() => setSettingContext({ screen: 'browser', host: 'cloud' }));
+  await waitFor(() => expect(shownPages()).not.toContain('remote'));
+  expect(shownTabs()).not.toContain('plugins/outside');
 });
 
 test('行は、指した名前の欄で出る・出ない（4 通り）。この PC のアプリで PC を見る画面では、クラウド向け以外の全部が出る', () => {

@@ -71,7 +71,7 @@ object DefaultTexts : ProxyTexts {
         "paused" -> "Pleiad Plus is temporarily unavailable. The connection will resume when it is available."
         "signed-out" -> "Sign in to Pleiad Plus to connect to this host."
         "update" -> "This version of Pleiad can't use the official relay. Please update Pleiad."
-        "removed" -> "On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again."
+        "removed" -> "On that PC, select \"Register this PC again\" under Settings › Profile to connect again."
         else -> "Can't reach the relay. Check your network. This page opens automatically once connected."
     }
     override fun title(state: String, cloud: Boolean) = when {

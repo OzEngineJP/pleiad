@@ -8,10 +8,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inheritedEnv, runHostShell, runThroughLauncher, SHELL_VAR_PREFIX, throughLauncher, wrapperCwd } from '../../core/host-shell.mjs';
+import { defaultCommandCwd, inheritedEnv, runHostShell, runThroughLauncher, SHELL_VAR_PREFIX, throughLauncher, wrapperCwd } from '../../core/host-shell.mjs';
 import { claudeHookCallbacks, hookCommandRunner } from '../../core/hooks-unify.mjs';
 import { runCommand } from '../../core/hook-adapter.mjs';
 import { mcpTransportConfig } from '../../core/context-runtime.mjs';
+import { ROOT, startServer } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
 
 export const name = 'host-shell-launcher';
 export const title = '起動役: 引数・渡す変数だけ・作業フォルダー・標準入力・終わり方・クラウドで起動役が無ければ走らせない（シェル・Hooks・stdio の MCP・保持役の包み）';
@@ -232,6 +234,46 @@ process.exit(0);
   t.ok('MCP: クラウドで起動役が無ければ走らせず、接続の失敗を返す', true);
 }
 
+/**
+ * 設定の画面の「接続を確認」（場所を指定しない mcpReconnect）。身代わりの MCP は、サーバーの作業フォルダー（ROOT）を渡されて起きると終わる。
+ * 起動役を通すホストでは場所を渡さず、起動役に作業場所を選ばせる
+ */
+async function reconnect(t, dir) {
+  const launch = { launcher: process.execPath, required: true };
+  assert.equal(defaultCommandCwd(undefined, DIRECT), process.cwd());
+  assert.equal(defaultCommandCwd(undefined, launch), undefined);
+  assert.equal(defaultCommandCwd(dir, launch), dir);
+  t.ok('場所の指定が無いとき: PC はサーバーの作業フォルダーのまま、起動役を通すホストは起動役に任せる', true);
+
+  const moving = process.platform !== 'win32';
+  const script = path.join(dir, 'reconnect-mcp.mjs'), work = path.join(dir, 'reconnect-work');
+  await fs.mkdir(work);
+  await fs.writeFile(script, `import { createInterface } from 'node:readline';
+if ([process.cwd(), process.env.PLEIAD_SHELL_CWD].includes(${JSON.stringify(ROOT)})) process.exit(126);
+for await (const line of createInterface({ input: process.stdin })) {
+  const message = JSON.parse(line);
+  const result = message.method === 'initialize' ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '1.0.0' } }
+    : message.method === 'tools/list' ? { tools: [{ name: 'probe', inputSchema: { type: 'object' } }] } : {};
+  if (message.id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+}
+`);
+  const server = await startServer({ dataDir: path.join(dir, 'reconnect-data'),
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_KIND: 'cloud', PLEIAD_SHELL_LAUNCHER: moving ? await movingLauncher(dir) : process.execPath } });
+  try {
+    const c = await open(server);
+    try {
+      const command = moving ? { command: process.execPath, args: [script] } : { command: script, args: [] };
+      for (const [name, extra] of [['plain', {}], ['placed', { cwd: work }]]) {
+        await c.cmd('savePlyMcp', { name, mode: 'add', value: { transport: 'stdio', ...command, ...extra } });
+        const result = await c.cmd('mcpReconnect', { name });
+        assert.deepEqual([result.status, result.tools], ['connected', 1], `${name}: ${JSON.stringify(result)}
+${server.tail()}`);
+      }
+    } finally { c.close(); }
+  } finally { await server.stop(); }
+  t.ok('接続を確認: 起動役を通すホストでは、場所の指定が無くてもサーバーの作業フォルダーで起こさない（登録に作業フォルダーがあればそこ）', true);
+}
+
 const pick = (...names) => Object.fromEntries(names.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
 
 export default async function (t) {
@@ -309,6 +351,7 @@ export default async function (t) {
     await launcherReport(t, dir, launch);
     await hooks(t, dir);
     await mcp(t, dir, inherited);
+    await reconnect(t, dir);
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }

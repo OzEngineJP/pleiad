@@ -12,14 +12,14 @@ Get the build for your OS from [Download](https://pleiad.dev/download/).
 - **Linux**: there is no desktop app. There is a [browser version you run from source](https://github.com/OzEngineJP/pleiad#run-from-source).
 - **Android** (13 or later): an app (APK) that connects to Pleiad running on your PC. It needs a relay server.
 
-The desktop app notifies you about updates automatically. You can also check manually under Settings › "About & updates". You can also ask in a conversation, for example "update Pleiad" or "restart Pleiad": the agent checks for, downloads and applies the update, or restarts on the same version, and confirms the result after reconnecting (applying and restarting follow the conversation's approval settings).
+The desktop app notifies you about updates automatically. You can also check manually under Settings › "About". You can also ask in a conversation, for example "update Pleiad" or "restart Pleiad": the agent checks for, downloads and applies the update, or restarts on the same version, and confirms the result after reconnecting (applying and restarting follow the conversation's approval settings).
 
 ## Connect an agent
 
 Pleiad is a host for AI agents. Each agent you use needs its own CLI installed and its own sign-in. Pricing and terms belong to each agent's provider.
 
-1. Install the agent's CLI (each agent's guide explains how — the "Install" button under Settings › "Agents" opens it too).
-2. In Pleiad, open Settings › "Agents" and press "Recheck status" so Pleiad finds the installed CLI. While you wait after pressing "Install", Pleiad notices the install by itself and the row switches without a press.
+1. Install the agent's CLI (each agent's guide explains how — the "Install" button under Settings › "Connections" opens it too).
+2. In Pleiad, open Settings › "Connections" and press "Recheck status" so Pleiad finds the installed CLI. While you wait after pressing "Install", Pleiad notices the install by itself and the row switches without a press.
 3. Open "Connections" on the agent's row and press "Sign in" on the "CLI login" card.
 4. When the row shows "Signed in", the agent is ready to use.
 
@@ -58,9 +58,9 @@ This screen cannot be closed (and "Start conversation" stays disabled) until at 
 
 If you send a message and the agent can't be found, the send line shows "Resend" and "Cancel". Install or sign in right there, then press "Resend" to carry on.
 
-You can change the agent and working directory in the conversation at any time. You can also add agents and sign in later under Settings › "Agents".
+You can change the agent and working directory in the conversation at any time. You can also add agents and sign in later under Settings › "Connections".
 
-Conversation to-dos prompt the agent to read the list before work, add tasks for work with several steps, and record starts, completions, and outputs. An item that cannot start until earlier items are done gets that link even when the steps form a single line. Finished items stay, marked done. This is on by default for all agents, including delegated conversations. To turn it off, open "Instructions" in Settings, then "Pleiad instructions", and switch off "Conversation to-dos".
+Conversation to-dos prompt the agent to read the list before work, add tasks for work with several steps, and record starts, completions, and outputs. An item that cannot start until earlier items are done gets that link even when the steps form a single line. Finished items stay, marked done. This is on by default for all agents, including delegated conversations. To turn it off, open Settings › "Plugins" › "Instructions", then "Pleiad instructions", and switch off "Conversation to-dos".
 
 ## Open visualizations and files in the side panel
 
@@ -105,9 +105,9 @@ The first message fixes the host for a chat or thread. Every bot you call in a t
 
 To start a thread in a team channel or DM, choose a PC shared with the team or an organization cloud host. A regular member’s host can start threads only in channels and DMs that member belongs to. An owner’s or administrator’s shared host can start threads in any channel.
 
-To start new threads on a shared PC, turn on “Let members use this PC” in Settings › “Sharing” and register a working folder.
+To start new threads on a shared PC, turn on “Let members use this PC” in Settings › “Remote access” › “Share with organization” and register a working folder.
 
-A chat in an organization workspace runs only on PCs connected to that organization (and the organization's cloud PCs). In the input's host list, a PC that isn't connected shows as an unavailable row, "Not connected to this workspace". Press "Connect" on the row to open Settings › "Hosts and devices" › "Connection to this PC" › "Workspaces this PC uses", with that organization's checkbox focused.
+A chat in an organization workspace runs only on PCs connected to that organization (and the organization's cloud PCs). In the input's host list, a PC that isn't connected shows as an unavailable row, "Not connected to this workspace". Press "Connect" on the row to open Settings › "Remote access" › "Share with organization" › "Workspaces this PC uses", with that organization's checkbox focused.
 
 - When no host is usable, the host chip reads "Choose a host" and shows "No usable host" with "Connect this PC". The button is not shown for organizations that don't allow personal PCs.
 - If the PC of an earlier conversation isn't connected to the organization, sending shows "This conversation's PC is not connected to <organization>". A conversation can't be moved to another host.

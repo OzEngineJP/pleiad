@@ -65,10 +65,10 @@ export function createAgentAuthentication(dependencies) {
   const { connIsDefault, setConnDefault, askConnLists, connCounts, askLogout,
     revealAgentConns, closeAgentConns, toggleAgentConn } = agentConnections;
 
-  /** 設定のそのエージェントの「接続先」の一覧を開く（入力欄の「接続先を管理…」・API キーのページなど） */
+  /** 設定 › 接続先のそのエージェントを開く（入力欄の「接続先を管理…」・秘密情報と変数のページなど） */
   function openAgentConns(bid) {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
-    return dependencies.settingsConnection.openSettings('setup', bid ? [bid] : []);
+    return dependencies.settingsConnection.openSettings('connections', bid ? ['agents', bid] : ['agents']);
   }
 
   /** ［やめる］を押して、ログインの終わりを待っているエージェント（描き直しても押せないままにする） */
@@ -468,9 +468,9 @@ export function createConnectionChoices(dependencies) {
 
   // Claude のアカウントの設定（web/ui/data/connections/claude-accounts-store.mjs）。入力欄のチップが候補を引くので、controls より先に作る
   const openSettings = () => {
-    if (dependencies.onboarding.isOpen() && $('setupTab').getAttribute('aria-pressed') === 'true') return;
+    if (dependencies.frame?.settingsPageOpen('connections/agents')) return;
     if ($('onboardingDialog').open) $('onboardingDialog').close();
-    dependencies.onboarding.open();
+    dependencies.onboarding.open('connections/agents');
   };
   const claudeAccounts = createClaudeAccountsStore({ cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
     onChange: () => { forgetVocab(claudeAccounts.agent); agentConnections.invalidate(); renderAuth(); },
