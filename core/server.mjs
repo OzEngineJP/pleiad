@@ -90,7 +90,7 @@ import * as P from "./protocol.mjs";
 import { registry as opsRegistry } from './ops/index.mjs';
 import { OpError, approvalWords, targetText as settingTarget } from './ops/registry.mjs';
 import { FAILED } from './ops/host.mjs';
-import { HOST_ONLY_COMMANDS } from './ops/policy.mjs';
+import { HOST_ONLY_COMMANDS, isForAnotherHost } from './ops/policy.mjs';
 import { createControlBridge, CONTROL_MCP_PATH, controlInstructions } from './ops/surfaces/control.mjs';
 import { createOpsHttp, OPS_PATH } from './ops/surfaces/http.mjs';
 import { writeControlFile, removeControlFile } from './control-file.mjs';
@@ -15815,6 +15815,8 @@ wss.on("connection", (ws, req) => {
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
   const windowOwner = screenOwner();
+  // この接続で名乗る id。リモートを初めて有効にした・鍵を作り直した後も、画面はつなぎ直すまでこれを宛先にする
+  const announcedHostId = ownHostIdNow();
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
@@ -15828,7 +15830,7 @@ wss.on("connection", (ws, req) => {
     build: BUILD,
     hostInstance,
     // このホスト自身の ID。画面は 'local' のような別名を持たず、これを自分のホストの宛先にする
-    ...(ownHostIdNow() ? { hostId: ownHostIdNow() } : {}),
+    ...(announcedHostId ? { hostId: announcedHostId } : {}),
     homeDir: os.homedir(),
     resumedTurn: (!browserScope || browserRemote) && resumed,
     // Plus のブラウザーの接続だけ。画面は 'conversation' のとき、ホストが答えない確かめ（git・worktree）をしない
@@ -15964,6 +15966,8 @@ wss.on("connection", (ws, req) => {
     if (isReviewMode() && !commandAllowed(msg.command)) return reply(false, t('review.commandRefused'), 'REVIEW_MODE');
     // ホストの PC の画面だけでできる操作。中継越しの端末から来たものは断る
     if (!local && HOST_ONLY_COMMANDS.has(msg.command)) return reply(false, t('remote.hostOnly'), 'host_only');
+    // 共有・許可の操作は、画面が見ている PC あてのときだけ受ける。この PC の id は、今の物とこの接続で名乗った物
+    if (isForAnotherHost(msg.command, msg.args, [ownHostIdNow(), announcedHostId])) return reply(false, t('remote.wrongHost'), 'wrong_host');
 
     // 画面のコマンドは、操作の一覧（core/ops/）の同じ操作を人（画面）として呼ぶだけの外側。返り値は人に返す形（uiHandler）のまま。
     // viaOp(id)                  msg.args をそのまま渡す。then（成功の返り値を画面の形に直す）は第 2 引数に関数で渡せる

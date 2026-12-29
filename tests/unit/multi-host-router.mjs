@@ -1488,12 +1488,12 @@ export default async function (t) {
       await remoteSettings.loadPcWorkspaces(HOST_B);
       await remoteSettings.setPcWorkspace(HOST_B, '11111111-1111-4111-8111-111111111111', true);
       remoteSettings.dispose();
-      t.ok('remotePcWorkspaces はルーターを通しても手元へ届き、pcHostId を保って hostId を混ぜない',
+      t.ok('remotePcWorkspaces はルーターを通しても手元へ届き、pcHostId を保ち、宛先の hostId は手元の id のまま',
         remoteCalls.length === 0
         && localCalls.length === 2
-        && localCalls[0].command === 'remotePcWorkspaces' && localCalls[0].args.pcHostId === HOST_B && !('hostId' in localCalls[0].args)
+        && localCalls[0].command === 'remotePcWorkspaces' && localCalls[0].args.pcHostId === HOST_B && localCalls[0].args.hostId === OWN
         && localCalls[1].command === 'remotePcWorkspaces' && localCalls[1].args.pcHostId === HOST_B
-        && localCalls[1].args.tenantId === '11111111-1111-4111-8111-111111111111' && localCalls[1].args.enabled === true && !('hostId' in localCalls[1].args),
+        && localCalls[1].args.tenantId === '11111111-1111-4111-8111-111111111111' && localCalls[1].args.enabled === true && localCalls[1].args.hostId === OWN,
         JSON.stringify({ localCalls, remoteCalls }));
     }
 

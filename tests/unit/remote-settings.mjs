@@ -8,7 +8,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { t as translate } from '../../core/i18n.mjs';
 import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote-state.mjs';
 import { hostLine, agentLine, setupRemoteHosts } from '../../web/remote-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
@@ -409,6 +408,8 @@ export default async function (t) {
 
   // ---- remotePcWorkspaces（createRemoteSettings -> createHostRouter -> server -> Plus）
   const pcDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-pc-workspaces-')));
+  // 下のルーターが手元の id として付ける物を、このサーバーの id にする（サーバーは自分あての操作だけを受ける）
+  await fs.writeFile(path.join(pcDir, 'own-host-id'), 'hostlocalzzzzzzzzzzuqtvcue');
   const capture = path.join(pcDir, 'external.log');
   const plus = await startFakePlus();
   const teamId = '11111111-1111-4111-8111-111111111111';
@@ -482,7 +483,7 @@ export default async function (t) {
       JSON.stringify({ snap, plusReqs }));
     const error = await pcClient.cmd('remotePcWorkspaces', { hostId: pcHostId }).then(() => null, e => e);
     t.ok('通信の宛先 hostId を設定対象の PC として扱わず、Plus にも送らない',
-      error?.message === translate('remote.pcWorkspacesInvalid') && plusReqs.length === 2, error?.message);
+      error?.code === 'wrong_host' && plusReqs.length === 2, error?.message);
   } finally {
     pcClient.close?.();
     await pcServer.stop?.();

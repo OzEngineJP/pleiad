@@ -112,15 +112,23 @@ const REQUIRED = {
 
 const TABLE = { command: COMMANDS, op: OPS };
 
+// 止める・取り消す操作。宛先が無くても送るが、付いていれば受けた PC が自分あてかを確かめる
+const NARROWING = {
+  command: new Set(names(`remoteRevoke remotePairingCancel remotePairingDeny`)),
+  op: new Set(names(`plus.syncDeny`)),
+};
+
 /**
  * @param {'command'|'op'} type
  * @param {string} name
- * @returns {{ kind: 'host'|'screen'|'id'|null, required: boolean }} kind が null は表に無い名前（新しいホストの操作など）
+ * @returns {{ kind: 'host'|'screen'|'id'|null, required: boolean, addressed: boolean }} kind が null は表に無い名前（新しいホストの操作など）。
+ *   addressed は hostId を付けたまま送るもの（受けた PC が自分あてかを確かめる。core/ops/policy.mjs の HOST_TARGET と同じ中身）
  */
 export function destinationOf(type, name) {
   const table = TABLE[type];
   const kind = /** @type {const} */ (['host', 'screen', 'id']).find((k) => table[k].includes(name)) ?? null;
-  return { kind, required: REQUIRED[type].has(name) };
+  const required = REQUIRED[type].has(name);
+  return { kind, required, addressed: (kind === 'screen' && required) || NARROWING[type].has(name) };
 }
 
 /** 表の中身（試験が命令・op の全体と突き合わせる） */
