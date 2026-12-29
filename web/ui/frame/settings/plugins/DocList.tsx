@@ -72,9 +72,11 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
 }) {
   useBrands(source);
   const { data, error, reload } = useLoad<DocGrid>(source, async () => {
-    const grid = await loadGrid(source, kind, place);
-    onGrid?.(grid);
-    return grid;
+    try {
+      const grid = await loadGrid(source, kind, place);
+      onGrid?.(grid);
+      return grid;
+    } catch (e) { onGrid?.(null); throw e; }
   }, [kind, place.docPlace], !place.noFolder);
   const confirmed = useRef(new Set<string>());
   const [ask, setAsk] = useState<{ key: string; agent: string; from: string } | null>(null);
@@ -208,10 +210,14 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
           confirm={t('context.matrix.confirm')} onCancel={() => setAsk(null)} onConfirm={() => void toggleCell(row, asking.agent, true)} />}
         {choices && <div className="cx-choice" role="radiogroup" aria-label={t('mcp.choice.aria', { name: row.name })}>
           <span>{t('mcp.choice.lead', { n: choices.length })}</span>
-          {choices.map(item => <label key={item.path}>
-            <Radio name={`skill-choice-${row.key}`} checked={pathKey(item.path) === pathKey(path)} onChange={() => choose(row, item.path)} />
-            <span className="cx-mono">{shortPath(parent(parent(item.path)))}</span>
-          </label>)}
+          {choices.map(item => {
+            const used = pathKey(item.path) === pathKey(path);
+            return <label key={item.path}>
+              <Radio name={`skill-choice-${row.key}`} checked={used} onChange={() => choose(row, item.path)} />
+              <span className="cx-mono">{shortPath(parent(parent(item.path)))}</span>
+              {used && <span className="plg-by">{pathKey(data.prefer?.[row.name]) === pathKey(path) ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst')}</span>}
+            </label>;
+          })}
         </div>}
         {open && path && <DocPeek kind={row.kind ?? kind} path={path} content={row.content} />}
       </div>;

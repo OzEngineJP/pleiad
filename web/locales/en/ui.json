@@ -5453,6 +5453,7 @@
       "askStopAria": "Confirm that changing {{name}} stops Devin's imports",
       "confirm": "Run",
       "repaired": "Fixed.",
+      "adopted": "Hook choices you haven't saved yet are shown as they work now. Your first press saves them as shown.",
       "orphans": "{{n}} choices point to definitions that can no longer be found (the definition changed or was removed). They take effect again if the same definition comes back.",
       "tip": {
         "managed": "Set for {{agent}} by an administrator",

@@ -42,7 +42,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
-  // ファイルの指示の行の数（読み終わるまでは null）とトークンの合計
+  // ファイルの指示の行の数（読み終わるまで・読めなかったときは null）とトークンの合計
   const [fileRows, setFileRows] = useState<number | null>(null);
   const [fileTokens, setFileTokens] = useState(0);
   // 層のあいだで移している行（押した所の中で印が回る。移しているあいだは押せない）と、移したあとに入ってくる行
@@ -235,7 +235,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
       className={fileRows === 0 ? 'plg-none' : undefined}
       actions={fileTokens > 0 && <span className="plg-note">{t('settings.plugins.tokens', { n: fmt.number(fileTokens) })}</span>}>
       <DocList source={source} kind="instruction" place={place} empty="" run={status.run}
-        onGrid={(grid: DocGrid | null) => { setFileRows(grid?.rows.length ?? 0); setFileTokens(docTokenTotal(grid)); }} />
+        onGrid={(grid: DocGrid | null) => { setFileRows(grid ? grid.rows.length : null); setFileTokens(docTokenTotal(grid)); }} />
     </SettingSection>}
     {place.scope === 'host' && <PinnedSources source={source} />}
     {status.node}

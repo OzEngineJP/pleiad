@@ -13,6 +13,12 @@
   text-align: end;
 }
 
+/* 使っている候補の「設定で選んだもの」「先に見つかった方」 */
+.plg-by {
+  flex: none;
+  color: var(--ink-weak);
+}
+
 .setting-section-head:has(.plg-note) > h4 {
   flex: none;
 }

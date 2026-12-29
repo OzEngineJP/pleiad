@@ -194,6 +194,7 @@ test('外れた登録・読めなかったファイル・全部オフを一覧�
   });
   const { container } = await open(source, 'a');
   const notes = Array.from(container.querySelectorAll('.cx-note')).map(n => n.textContent ?? '');
+  expect(notes.some(n => n.includes('hooks.matrix.adopted'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.matrix.orphans'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.error') && n.includes('bad json') && n.includes('~/.claude/settings.json'))).toBe(true);
   expect(notes.some(n => n.includes('hooks.file.partial'))).toBe(true);

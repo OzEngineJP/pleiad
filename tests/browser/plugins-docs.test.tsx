@@ -10,7 +10,7 @@ import { ChoiceButton, TriSwitch } from '../../web/ui/frame/settings/plugins/con
 import type { PluginsSource } from '../../web/ui/frame/settings/plugins/shared';
 
 // この環境では辞書ファイルを読めず、文は訳のキーのまま出る（plugins-settings.test.tsx と同じ）
-const band = vi.hoisted(() => ({ current: null as null | { scope: 'host' | 'folder'; folder?: string } }));
+const band = vi.hoisted(() => ({ current: null as null | { scope: 'account' | 'host' | 'folder'; folder?: string } }));
 vi.mock('../../web/ui/frame/settings-scope', () => ({ useSettingScope: () => band.current }));
 
 const FOLDER = 'D:/demo/app';
@@ -227,11 +227,47 @@ test('同じ名前の Skill が別の実体で複数あるときは、どれを�
   const radios =container.querySelectorAll('.cx-choice input[type="radio"]');
   expect(radios).toHaveLength(2);
   expect((radios[0] as HTMLInputElement).checked).toBe(true);
+  // まだ選んでいないので、使っている方は「先に見つかった方」
+  expect([...container.querySelectorAll('.cx-choice label')].map(l => l.querySelector('.plg-by')?.textContent)).toEqual(['sessionContext.mcp.byFirst', undefined]);
   fireEvent.click(radios[1]);
   await waitFor(() => expect(calls('setContextSettings')).toHaveLength(1));
   expect(calls('setContextSettings')[0]).toEqual({
     place: null, kind: 'skill', value: { owner: 'x', prefer: { other: 'C:/z', lint: second } },
   });
+});
+
+test('同じ名前の Skill を設定で選んであるときは、使っている方に「設定で選んだもの」と出す', async () => {
+  band.current = HOST;
+  const first = 'C:/a/skills/lint/SKILL.md';
+  const second = 'C:/b/skills/lint/SKILL.md';
+  const row = docRow('lint', { kind: 'skill', path: second, duplicates: [{ path: first }, { path: second }] });
+  const { source } = makeSource({ docMatrix: () => ({ ...grid([row]), prefer: { lint: second } }) });
+  const { container } = render(<SkillsSettings source={source} />);
+  await waitFor(() => expect(container.querySelector('.cx-choice')).not.toBeNull());
+  expect([...container.querySelectorAll('.cx-choice label')].map(l => l.querySelector('.plg-by')?.textContent)).toEqual([undefined, 'sessionContext.mcp.byPrefer']);
+});
+
+test('ファイルの指示が 0 件の範囲から移って読めなかったときも、理由と「直す」を隠さない', async () => {
+  band.current = HOST;
+  const { source } = makeSource({
+    plyInstructions: () => ({ items: [], agents: [], total: 0 }),
+    docMatrix: ({ cwd }) => {
+      if (cwd) throw Object.assign(new Error('unreadable'), { code: 'DOC_AGENTS_UNREADABLE' });
+      return grid([]);
+    },
+    contextSettings: () => ({}),
+  });
+  const view = render(<InstructionsSettings source={source} />);
+  await waitFor(() => expect(view.container.querySelector('.plg-none')).not.toBeNull());
+  // アカウントの範囲には節が無い。そこを通ってフォルダーへ移る
+  band.current = { scope: 'account' };
+  view.rerender(<InstructionsSettings source={source} />);
+  await waitFor(() => expect(view.container.querySelector('.plg-none')).toBeNull());
+  band.current = IN_FOLDER;
+  view.rerender(<InstructionsSettings source={source} />);
+  const repair = await screen.findByText('context.repairDocAgents');
+  await waitFor(() => expect(repair.closest('.plg-none')).toBeNull());
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('context.loadFailed');
 });
 
 test('実体が同じ重複は選ばせない（選択肢は実体が 2 つ以上のときだけ）', async () => {

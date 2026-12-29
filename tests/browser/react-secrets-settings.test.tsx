@@ -386,6 +386,19 @@ test('the list shows the display name and the variable name when they differ', a
   expect(rowOf('example.test').textContent).toContain('secrets.row.envName:LOGIN_PASS');
 });
 
+test('the last use shows the year when it is not this year, and the site when it differs from the only registered one', async () => {
+  const one = { ...login, sites: ['example.test'] };
+  const { request } = host(undefined, [...rowsOf(),
+    { ...one, id: 'h-old', label: 'old.test', lastUse: { at: '2001-06-15T03:04:05Z', site: 'www.example.test' } },
+    { ...one, id: 'h-now', label: 'now.test', lastUse: { at: new Date().toISOString(), site: 'example.test' } },
+  ]);
+  mount(request);
+  await ready();
+  expect(rowOf('old.test').textContent).toMatch(/secrets\.uses\.lastUseAt:[^|]*2001[^|]*\|www\.example\.test/);
+  expect(rowOf('now.test').textContent).toContain('secrets.uses.lastUse:');
+  expect(rowOf('now.test').textContent).not.toContain(String(new Date().getFullYear()));
+});
+
 test('a login item shows the last use and keeps extra sites when only the note changes', async () => {
   const { request, calls } = host(undefined, [...rowsOf(), login]);
   mount(request);

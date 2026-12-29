@@ -364,9 +364,10 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     if (row.env) parts.push(scopeText(row.env.scope, t));
     else if (row.kind === 'secret' || row.kind === 'var') parts.push(t('secrets.row.noEnv'));
     if (row.lastUse?.at) {
-      const when = whenText(row.lastUse.at);
-      // どのサイトで使ったかは、サイトが 1 つなら左に出ている
-      parts.push(row.lastUse.site && row.sites?.length !== 1
+      const when = new Date(row.lastUse.at).getFullYear() === new Date().getFullYear() ? whenText(row.lastUse.at)
+        : fmt.dateTime(row.lastUse.at, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      // どのサイトで使ったかは、登録したサイトが同じ 1 つなら左に出ている
+      parts.push(row.lastUse.site && !(row.sites?.length === 1 && row.sites[0] === row.lastUse.site)
         ? t('secrets.uses.lastUseAt', { when, site: row.lastUse.site }) : t('secrets.uses.lastUse', { when }));
     }
     if (row.note) parts.push(row.note);
