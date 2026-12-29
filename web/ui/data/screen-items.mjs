@@ -78,7 +78,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
     entry = null;
   }
 
-  async function sync() {
+  async function sync(retry = false) {
     if (closed) return;
     const run = ++generation, workspace = workspaceId(), user = account?.(), host = hostId();
     if (entry && (entry.workspace !== workspace || entry.account !== user || entry.host !== host)) {
@@ -111,7 +111,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
       if (current && (all.last?.identity !== identity || all.last?.current?.id !== current.id) || Object.keys(keep).length !== Object.keys(all).length) save(keep);
     }
     if (!switching) {
-      if (entry && mobile && !entry.mirror.online) void entry.mirror.connect(source.place);
+      if (entry && (mobile || retry) && !entry.mirror.online) void entry.mirror.connect(source.place);
       if (first) notify();
       return;
     }
@@ -157,6 +157,7 @@ export function createScreenItems({ places, status, hostId = () => null, account
   return {
     /** 保存先を調べ直す。起動と、ホスト・ログイン・ワークスペースが変わった時に呼ぶ */
     sync: () => sync().catch(onError),
+    retry: () => sync(true).catch(onError),
     accountChanged(next) {
       if (account || uid === next && next !== undefined) return;
       // サインインしていない人には、同じ値で何度も届く。人が替わらなければ、出ている物は残して調べ直すだけにする

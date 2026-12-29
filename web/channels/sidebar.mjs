@@ -22,7 +22,7 @@ import { getRoutineStore, reloadWorkspaceRoutines, routineHostUnavailable } from
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
-import { storedDefinition, storedDirectory } from '../items/screen.mjs';
+import { storedDefinition, storedDirectory, storedRoutines } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../current-workspace.mjs';
@@ -577,8 +577,12 @@ export function createSidebar(host, getTabs, renderError = loadErrorRow) {
     const stores = [...routineStores.values()].map(({ store }) => store);
     const live = stores.filter(store => store.loaded && !store.fromPlace);
     const sources = live.length ? live : stores.filter(store => store.fromPlace).slice(0, 1);
-    const all = sortForSide(sources.flatMap(store =>
-      store.list().map(r => ({ ...r, hostId: store.hostId }))));
+    // ホストのない組織では、書き込みが一度もなく写しが有効にならない場合も読み終えたら 0 件。
+    const placeOnly = !stores.length && Boolean(currentWorkspaceId());
+    const pending = placeOnly && host.items?.pending?.();
+    const all = sortForSide(placeOnly
+      ? storedRoutines(host.items, null) ?? []
+      : sources.flatMap(store => store.list().map(r => ({ ...r, hostId: store.hostId }))));
     const target = routineTarget();
     const open = S.routinesOpen;
     const unavailableReason = target ? routineHostUnavailable(host, target) : t('channels:side.loading');
@@ -608,7 +612,7 @@ export function createSidebar(host, getTabs, renderError = loadErrorRow) {
     const nodes = all.map((r) => {
       const at = r.hostId;
       const detail = isOwnHost(at) ? {} : { hostId: at };
-      const unavailableReason = routineHostUnavailable(host, at);
+      const unavailableReason = placeOnly ? t('channels:bot.hostUnavailable') : routineHostUnavailable(host, at);
       const unavailable = Boolean(unavailableReason);
       const where = cached(at, r.channelId)?.name;
       const working = r.last?.state === 'working';
@@ -644,15 +648,19 @@ export function createSidebar(host, getTabs, renderError = loadErrorRow) {
       return row;
     });
     if (!nodes.length) {
-      if (stores.some(store => store.failed) && !sources.length) {
+      if (pending === 'down' || (stores.some(store => store.failed) && !sources.length)) {
         nodes.push(renderError({
           className: 'empty cs-empty',
           message: t('ui:settings.plus.loadFailed'),
           retryLabel: t('channels:feed.retry'),
-          retry: () => { for (const store of stores) if (store.failed) void store.refresh(); },
+          retry: () => {
+            if (placeOnly) return host.items.retry();
+            for (const store of stores) if (store.failed) void store.refresh();
+          },
         }));
       } else {
-        nodes.push(el('div', 'empty cs-empty', sources.length ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
+        const loaded = placeOnly ? !pending && host.items?.settled?.() !== false : sources.length;
+        nodes.push(el('div', 'empty cs-empty', loaded ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
       }
     }
     const addRow = sideAddRow('routine', t('channels:side.addRoutine'), newRoutine);

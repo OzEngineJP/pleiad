@@ -250,18 +250,18 @@ export default async function (t) {
       t.ok("--also lint だけなら、desktop-main・snapshot の suite は足さない（lint の suite か、元の shard の suite だけ）",
         lintOnly.code === 0 && lintNames.every((n) => lintOnly.doc.suites.some((x) => x.name === n))
           && lintOnly.doc.suites.every((y) => plain[0].doc.suites.some((x) => x.name === y.name) || lintNames.includes(y.name)));
-      for (const group of ["ui", "pr"]) {
-        const covered = ["react-ui-lint", "react-stage1-sync"];
-        if (group === "pr") covered.push("wait-text-lint", "data-writes");
-        const result = await list(["--shard", "1/3", "--covered-by", group]);
-        t.ok(`--covered-by ${group} は分割後に別手順の試験だけを外す`,
+      {
+        const covered = ["react-ui-lint", "react-stage1-sync", "wait-text-lint", "data-writes"];
+        const result = await list(["--shard", "1/3", "--covered-by", "pr"]);
+        t.ok("--covered-by pr は分割後に別手順の試験だけを外す",
           result.code === 0 && same(result.doc.suites.map(s => s.name), parts[0].filter(n => !covered.includes(n))));
-        const full = await list(["--shard", "1/1", "--covered-by", group]);
-        t.ok(`--covered-by ${group} は全件でも過不足なく外す`,
+        const full = await list(["--shard", "1/1", "--covered-by", "pr"]);
+        t.ok("--covered-by pr は全件でも過不足なく外す",
           full.code === 0 && covered.every(n => names.includes(n)) && same(full.doc.suites.map(s => s.name).sort(), names.filter(n => !covered.includes(n)).sort()));
       }
-      t.ok("--covered-by は分割指定が必要で未知の値を断る",
-        throws(() => parseArgs(["--covered-by", "ui"])) instanceof ArgError
+      t.ok("--covered-by は分割指定が必要で、pr 以外の値を断る",
+        throws(() => parseArgs(["--covered-by", "pr"])) instanceof ArgError
+        && throws(() => parseArgs(["--shard", "1/2", "--covered-by", "ui"])) instanceof ArgError
         && throws(() => parseArgs(["--shard", "1/2", "--covered-by", "other"])) instanceof ArgError);
       const unknownAlso = await spawnNode([RUN, "--list", "--also", "no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("--also に知らない性質を渡すと 2", unknownAlso.code === 2, String(unknownAlso.code));
