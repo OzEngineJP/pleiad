@@ -548,20 +548,22 @@ export function createMainControls(ports) {
         // 一覧の cwd は末尾の名前だけ。チップの表示に限り、ファイルの探索やフォルダー選択には渡さない。
         if (waitingForFolder) placeView.defaultFolder = ports.otherRows?.find(host, ports.current)?.cwd;
         paintedSingleLocal = placeView.singleLocal;
-        const hostConn = host ? connections.hostConnection(host) : null;
+        // ブラウザー版で自分のクラウドを選ぶと choice.hostId は空になる。起動先は選択中のホストで決める。
+        const mainId = place.mainHostId;
+        const hostConn = mainId ? connections.hostConnection(mainId) : null;
         const cloudStopped = hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
           // 写しにモデルがあれば普段の欄を使う。未取得・空のときだけ停止中の案内に切り替える。
           ...(cloudStopped && (!modelsReady || !Object.keys(ports.models).length) ? { cloudStopped: true } : {}),
           // 起動中も接続の状態が cloud-stopped のままのことがある。
-          ...(cloudStopped && !startingClouds.has(host) ? { async startCloud() {
-            if (place.mainHostId !== host || hostConn.state !== 'cloud-stopped' || startingClouds.has(host)) return;
-            startingClouds.add(host);
+          ...(cloudStopped && !startingClouds.has(mainId) ? { async startCloud() {
+            if (place.mainHostId !== mainId || hostConn.state !== 'cloud-stopped' || startingClouds.has(mainId)) return;
+            startingClouds.add(mainId);
             try {
               controls.paint();
               if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
             } finally {
-              startingClouds.delete(host);
+              startingClouds.delete(mainId);
               controls.paint();
             }
           } } : {}),
