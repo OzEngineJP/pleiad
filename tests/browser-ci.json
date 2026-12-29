@@ -69,6 +69,7 @@
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
   "host-parity-account.mjs": 20,
   "host-parity-current.mjs": 35,
+  "host-parity-rows-load.mjs": 45,
   "host-task-offline.mjs": 14,
   "html-paper.mjs": 13,
   "interrupt-line.mjs": {"seconds": 3, "agentBrowser": true},

@@ -116,7 +116,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
-  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口は、そのホストの行の控え（web/host-rows.mjs）を読む
+  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口は、そのホストの行（web/rows/other-rows.mjs の hostRows）を読む
   const ensureListRowsBase = host.ensureListRows;
   if (typeof ensureListRowsBase === 'function') {
     host.ensureListRows = (ids) => {
@@ -124,7 +124,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       if (!at) return ensureListRowsBase(ids);
       const missing = (ids ?? []).filter(id => !host.hostRows?.find(at, id));
       if (!missing.length) return Promise.resolve(false);
-      return Promise.resolve(host.hostRows?.ensure(at)).then(() => {
+      return Promise.resolve(host.hostRows?.ensure(at, missing)).then(() => {
         const added = missing.some(id => host.hostRows?.find(at, id));
         if (added) each('sessionRowsLoaded');   // 手元の sessionsRefreshed と違い、届いた知らせの値は捨てずに描き直すだけ
         return added;
@@ -863,7 +863,7 @@ export function mountClientChannels(ports) {
           const at = remoteHost();
           if (at) {
             // そのホストの行で bot のスレッドの会話かを見る（手元の一覧は引かない）
-            await ports.hostRows?.ensure(at);
+            await ports.hostRows?.ensure(at, [sessionId]);
             const remoteBot = ports.hostRows?.find(at, sessionId)?.bot;
             return nativeNavigation.open(remoteBot?.channelId
               ? { channelId: remoteBot.channelId, hostId: at, ...(remoteBot.threadId ? { threadId: remoteBot.threadId } : {}) }
@@ -875,7 +875,7 @@ export function mountClientChannels(ports) {
         },
         waitMark: sessionId => todoWaitShown(activityForHost(remoteHost(), state, hostActivity, ownHostIdOrNull()), sessionId),
         sessionTitle: (sessionId) => originTitle(remoteHost() ? { sessions: ports.hostRows?.rows(remoteHost()) } : state, sessionId),
-        ensureRows: (ids) => (remoteHost() ? Promise.resolve(ports.hostRows?.ensure(remoteHost())).then(() => false) : ensureListRows(ids)),
+        ensureRows: (ids) => (remoteHost() ? Promise.resolve(ports.hostRows?.ensure(remoteHost(), ids)).then(() => false) : ensureListRows(ids)),
         ...o,
         invoke: (op, args, options) => o.invokeOn(remoteHost(), op, args, {}, options),
         login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),

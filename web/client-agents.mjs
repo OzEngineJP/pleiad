@@ -138,8 +138,7 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     }
   }
 
-  /** 最近使った作業ディレクトリ。いつ使ったかを添える */
-  /** 最近の作業場所。rows は、ほかのホストに作る・書くときのそのホストの会話の行（別の PC のパスを混ぜない） */
+  /** 最近の作業場所（いつ使ったかを添える）。rows は、ほかのホストに作る・書くときのそのホストの会話の行（別の PC のパスを混ぜない） */
   function cwdOptions(rows = sessions()) {
     const seen = new Map();
     for (const s of rows) {

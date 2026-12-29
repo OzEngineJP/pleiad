@@ -1,13 +1,11 @@
-// 会話の行の取り口（web/conversation-rows.mjs）・ほかのホストの行の控え（web/host-rows.mjs）と、同じ会話を自分のホスト（A）と
+// 会話の行の取り口（web/conversation-rows.mjs）・同じ会話を自分のホスト（A）と
 // ほかのホスト（B）に置いたときに同じ結果になること。画面の通しは tests/browser/host-parity-current.mjs。
 // 一覧を id で直に探す所が増えていないことは scripts/lint-host-ref.mjs が見る。
 import { createConversationRows } from '../../web/conversation-rows.mjs';
-import { createHostRows } from '../../web/host-rows.mjs';
 import { createResumeStrip } from '../../web/interrupt.mjs';
 import { createHistoryTitle } from '../../web/history/title.mjs';
 import { createChatShell } from '../../web/composer/chat-shell.mjs';
 import { createClientAgents } from '../../web/client-agents.mjs';
-import { childRoute } from '../../web/child-route.mjs';
 import { createNotificationNavigation } from '../../web/notifications.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createAgentAuthentication } from '../../web/agent-connections.mjs';
@@ -24,7 +22,6 @@ export default async function (t) {
   setOwnHostSource(() => OWN);
   try {
     accessor(t);
-    await hostRowsCache(t);
     await resumeStrip(t);
     contextParity(t);
     shellParity(t);
@@ -54,32 +51,6 @@ function accessor(t) {
   t.ok('手元を指せば手元の行', rows.find('same', '') === local && rows.find('same', OWN) === local);
   current = OWN;
   t.ok('自分のホストの会話は手元の一覧の行', rows.current() === local && rows.hostOf('same') === '');
-}
-
-async function hostRowsCache(t) {
-  const asked = [];
-  let ready = false;
-  const cache = createHostRows({ isReady: () => ready, request: async (command, args) => {
-    asked.push({ command, args });
-    return [{ id: 'a', title: '前', interrupted: { reason: 'update', at: 10 } }];
-  } });
-  await cache.ensure(OTHER);
-  t.ok('つながっていないホストには聞かない（開くだけでは起こさない）', asked.length === 0);
-  ready = true;
-  await cache.ensure(OTHER);
-  await cache.ensure(OTHER);
-  t.ok('そのホストの sessions.list を hostId を付けて 1 回だけ読む', asked.length === 1 && asked[0].command === 'invoke'
-    && asked[0].args.op === 'sessions.list' && asked[0].args.hostId === OTHER, JSON.stringify(asked));
-  cache.receive(OTHER, { type: 'turnEnd', sessionId: 'a', interrupted: null });
-  t.ok('ターンの終わりで中断の記録を直す', cache.find(OTHER, 'a').interrupted === null);
-  cache.receive(OTHER, { type: 'turnEnd', sessionId: 'a', interrupted: { reason: 'restart', at: 20 } });
-  cache.receive(OTHER, { type: 'running', turns: [{ sessionId: 'a' }] });
-  t.ok('走り出した会話は中断ではない', cache.find(OTHER, 'a').interrupted === null);
-  cache.receive(OTHER, { type: 'title', sessionId: 'a', title: '後' });
-  cache.receive(OTHER, { type: 'sessionsChanged', sessionId: 'b', session: { id: 'b', title: '子' } });
-  t.ok('題と、増えた会話を足す', cache.find(OTHER, 'a').title === '後' && cache.rows(OTHER).length === 2);
-  cache.drop(OTHER);
-  t.ok('切れたホストの行は持たない', cache.rows(OTHER).length === 0 && cache.loaded().length === 0);
 }
 
 async function resumeStrip(t) {
@@ -159,12 +130,6 @@ function agentParity(t) {
 }
 
 async function childParity(t) {
-  const family = [{ id: 'root' }, { id: 'kid', delegation: { parentSessionId: 'root', taskId: 't1' } }];
-  const cache = createHostRows({ request: async () => family });
-  await cache.ensure(OTHER);
-  t.ok('子の会話の行き先（根の会話とタスク）は、A と B で同じ',
-    JSON.stringify(childRoute('kid', family)) === JSON.stringify(childRoute('kid', cache.rows(OTHER))));
-
   const opened = [];
   const bot = { channelId: 'ch', threadId: 'th' };
   const nav = createNotificationNavigation({ openSession: async id => { opened.push({ id }); return true; }, openChannel: async target => { opened.push(target); return true; },

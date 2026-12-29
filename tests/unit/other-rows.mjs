@@ -60,6 +60,7 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
     onState(listener) { states.add(listener); return () => states.delete(listener); },
     become(next) { at.state = next; for (const listener of states) listener(next); },
     changed(type = 'rowsChanged') { at.seq++; for (const listener of frames) listener({ kind: 'event', event: { type } }); },
+    emit(event) { for (const listener of frames) listener({ kind: 'event', event }); },
   });
 }
 
@@ -90,42 +91,88 @@ export default async function (t) {
       calls.push({ cmd, args });
       if (calls.length === 1) throw new Error('retry');
       return { full: true, seq: String(calls.length), rows: [{ id: 'open', cwd: '/demo' }],
-        next: calls.length === 5 ? 'next-page' : null };
+        next: calls.length === 6 ? 'next-page' : null };
     };
     const { other } = openSide({ stores: [['server:s', shelf([row(A, 'open')])]], links: { [A]: conn },
       options: { visible: () => visible, createList: createSessionListSync, prepare: id => prepared.push(id),
         keep: id => id === A && current ? [current] : [] } });
     await other.sync();
-    t.ok('一覧を閉じている間は会話の詳細もエージェントも読まない', !calls.length && !prepared.length);
+    await tick();
+    t.ok('一覧を閉じている間は小さい一覧だけを読み、エージェントは読まない', calls.length === 1 && calls[0].cmd === 'listSessions'
+      && calls[0].args.recentOnly && calls[0].args.window === 1 && calls[0].args.keep.join() === 'open' && !prepared.length);
+    await other.hostRows.ensure(A);
+    t.ok('失敗した読みは、次の通知を待たずに読み直す', calls.length === 2 && calls[1].args.recentOnly && other.detail(A, 'open')?.cwd === '/demo');
+    await other.hostRows.ensure(A, []);
+    t.ok('読めていれば読み直さない', calls.length === 2);
     visible = true;
     other.show();
     await tick();
-    t.ok('表示時に一覧用の行と開いた家族を頼む', calls[0]?.cmd === 'listSessions' && calls[0].args.listed
-      && calls[0].args.keep.join() === 'open' && prepared[0] === A);
-    await other.retry(A, 'open');
-    t.ok('失敗後は次の通知を待たずに再取得', calls.length === 2 && other.detail(A, 'open')?.cwd === '/demo');
+    t.ok('表示時に一覧用の行と開いた家族を頼む', calls.length === 3 && calls[2].args.listed && !calls[2].args.recentOnly
+      && calls[2].args.window === 500 && calls[2].args.keep.join() === 'open' && prepared[0] === A);
     for (let i = 0; i < 20; i++) conn.changed('sessionsChanged');
     await wait(300);
-    t.ok('連続した更新を差分 1 回にまとめる', calls.length === 3 && calls[2].args.since === '2');
+    t.ok('連続した更新を差分 1 回にまとめる', calls.length === 4 && calls[3].args.since === '3');
     visible = false;
     conn.changed('sessionsChanged');
     await wait(300);
-    t.ok('非表示中の通知では読まない', calls.length === 3);
+    t.ok('非表示中の通知も、差分で読む', calls.length === 5 && calls[4].args.since === '4');
     visible = true;
     other.show();
     await tick();
-    t.ok('再表示時に追いつく', calls.length === 4);
+    t.ok('読んである一覧は、再表示では読み直さない', calls.length === 5);
     current = null;
     other.show();
-    t.ok('開いた会話が別のホストへ移れば家族を外す', calls.length === 5 && !calls[4].args.keep.length);
+    t.ok('開いた会話が別のホストへ移れば家族を外す', calls.length === 6 && !calls[5].args.keep.length);
     await tick();
     t.ok('詳細の続きがある', other.hasOlder());
     await other.more();
-    t.ok('次の位置を指定して読み足す', calls[5]?.args.cursor === 'next-page' && !other.hasOlder());
-    await other.retry(A, 'outside');
-    t.ok('範囲外の会話は個別に指定する', calls[6]?.args.keep.join() === 'outside');
+    t.ok('次の位置を指定して読み足す', calls[6]?.args.cursor === 'next-page' && !other.hasOlder());
+    await other.hostRows.ensure(A, ['open']);
+    t.ok('行がもうある会話を開く時は読まない', calls.length === 7);
+    await other.hostRows.ensure(A, ['outside']);
+    t.ok('範囲の外の会話は、keep に足して 1 回読む', calls.length === 8 && calls[7].args.keep.includes('outside'));
+    await other.hostRows.ensure(A, ['outside']);
+    t.ok('返事に無かった会話は、繰り返し読まない', calls.length === 8);
     t.ok('初回・再試行・差分・再表示・読み足しに上限がある', calls.every(({ args }) =>
       args.paged && args.listed && Number.isInteger(args.window) && args.window > 0));
+    other.dispose();
+  }
+  {
+    // 行を引く口: 知らせの反映と、切れた時
+    const conn = link([], { state: 'offline' }), calls = [], told = [];
+    conn.ready = { startedAt: 500 };
+    conn.command = async (cmd, args) => {
+      calls.push(args);
+      return { full: true, seq: String(calls.length), rows: [{ id: 'a', title: '前', interrupted: { reason: 'update', at: 10 } },
+        { id: 'kid', delegation: { parentSessionId: 'a', taskId: 't1' } }] };
+    };
+    const { other } = openSide({ links: { [A]: conn }, options: { visible: () => false, createList: createSessionListSync } });
+    const rows = other.hostRows;
+    rows.subscribe(hostId => told.push(hostId));
+    await other.sync();
+    await rows.ensure(A, ['a']);
+    t.ok('つながっていないホストには聞かない（開くだけでは起こさない）', !calls.length && !rows.loaded().length);
+    conn.state = 'ready';
+    await rows.ensure(A, ['a']);
+    t.ok('保存先の読み元が無くても、そのホストの行を読む', calls.length === 1 && rows.find(A, 'a')?.title === '前' && told.includes(A));
+    t.ok('委譲の親子と起動時刻を持つ', rows.rows(A).find(r => r.id === 'kid')?.delegation.parentSessionId === 'a'
+      && rows.loaded()[0].hostId === A && rows.loaded()[0].startedAt === 500);
+    conn.emit({ type: 'turnEnd', sessionId: 'a', interrupted: null });
+    t.ok('ターンの終わりで中断の記録を直す', rows.find(A, 'a').interrupted === null);
+    conn.emit({ type: 'turnEnd', sessionId: 'a', interrupted: { reason: 'restart', at: 20 } });
+    conn.emit({ type: 'running', turns: [{ sessionId: 'a' }] });
+    t.ok('走り出した会話は中断ではない', rows.find(A, 'a').interrupted === null);
+    conn.emit({ type: 'title', sessionId: 'a', title: '後' });
+    conn.emit({ type: 'sessionsChanged', sessionId: 'b', session: { id: 'b', title: '子' } });
+    t.ok('題と、増えた会話は、読み直しを待たずに足す', rows.find(A, 'a').title === '後' && rows.find(A, 'b')?.title === '子');
+    conn.state = 'connecting';
+    rows.disconnected(A);
+    t.ok('切れたホストの行は持たない', !rows.rows(A).length && !rows.loaded().length);
+    const before = calls.length;
+    conn.state = 'ready';
+    rows.connected();
+    await tick();
+    t.ok('つなぎ直すと、差分の印を持たずに小さい一覧から読む', calls.length === before + 1 && calls.at(-1).recentOnly && !calls.at(-1).since);
     other.dispose();
   }
   {

@@ -23,7 +23,8 @@ export function createChildComposer(ports) {
     efforts: workEfforts,
     reserve: (patch, id) => ports.reserveSettings(patch, id),
     setMode: ports.writeMode,
-    recent: ports.cwdOptions,
+    // 最近の作業場所は、子を持つホスト（開いている会話のホスト）の会話から（web/composer/main-controls.mjs の recentOn と同じ決まり）
+    recent: () => ports.cwdOptions(ports.hostAgents?.isRemote(ports.mainHostId?.()) ? ports.hostRows?.rows(ports.mainHostId()) ?? [] : undefined),
     worktreeNote: (branch) => t('worktree.childLocked', { branch }),
     // 子のアカウント・接続先の候補（メインの入力欄と同じ部品。選んでいる値だけ子のもの。connChoices）
     loadChoices: ports.connChoices.load,

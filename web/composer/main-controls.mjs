@@ -79,7 +79,7 @@ export function createMainControls(ports) {
   const capsOn = (host, id) => (host ? ports.hostAgents.capsOn(host, id) : ports.capsOf(id));
   const prefsOn = (host) => (host ? ports.hostAgents.prefsOn(host) : ports.prefs);
   const prefsOfBackend = (prefs, bid) => (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
-  // 最近の作業場所は、そのホストの会話から（ほかのホストは web/host-rows.mjs の行。手元のパスを混ぜない）
+  // 最近の作業場所は、そのホストの会話から（ほかのホストは web/rows/other-rows.mjs の hostRows の行。手元のパスを混ぜない）
   const recentOn = (hostId) => ports.cwdOptions(ports.hostAgents?.isRemote(hostId) ? ports.hostRows?.rows(hostId) ?? [] : undefined);
 
   /**

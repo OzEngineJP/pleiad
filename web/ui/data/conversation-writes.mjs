@@ -520,7 +520,7 @@ export function createMainConversationSelection(ports) {
     // 行はつながっているホストからだけ読む（止まっているクラウドは、開くだけでは起こさず、子だけを開く）
     const remoteHost = localHost ? '' : resolvedHost;
     if (remoteHost) {
-      await ports.hostRows?.ensure(remoteHost);
+      await ports.hostRows?.ensure(remoteHost, [id]);
       if (ticket.stale()) return false;
     }
     const listedRows = remoteHost ? ports.hostRows?.rows(remoteHost) ?? [] : state.sessions;
