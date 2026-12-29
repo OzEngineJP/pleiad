@@ -313,20 +313,6 @@
   display: none;
 }
 
-/* 節の中の設定の保存に失敗したときの一行 */
-.setting-error {
-  margin: 0;
-  font-size: var(--fs-s);
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--ink-strong);
-  overflow-wrap: anywhere;
-}
-
-.setting-error:empty {
-  display: none;
-}
-
 /* ---- AiChoiceRow ---- */
 .ai-choice-btn {
   justify-content: space-between;
