@@ -495,6 +495,74 @@ async function shellPlace(t) {
   });
 }
 
+// ボードのほかのホストのカード: 印は稼働状況だけが動いても描き直す（行の口の行が変わらなくても）。
+// 投稿を読んでいないカードは、そのホストの channels.threads の行（sessions）から印を出す
+// saved: ボードを保存した表示から直接開く（流れの投稿を読まないので、どのカードも投稿を読んでいない）
+async function boardMarks(t, saved) {
+  await withPage(async (ui) => {
+    if (saved) localStorage.setItem('pleiad-channel-view', JSON.stringify({ view: 'board' }));
+    const how = saved ? '（ボードから開く）' : '（投稿を見てから）';
+    let rows = [row('M', 150), row('OLD', 50)];
+    const asked = [];
+    const sessions = { M: { owl: 'sm' }, OLD: { owl: 'so' } };
+    const invokeOn = async (hostId, op, args) => {
+      if (op === 'channels.get') return { id: 'c1', kind: 'channel', name: 'daily', threadStatuses: [], members: [] };
+      if (op === 'bots.list') return { bots: [] };
+      if (op === 'channels.threads') {
+        if (hostId !== MAC) return { threads: [], statusTotals: { c1: {} }, nextOffset: null };
+        asked.push(args.rootIds);
+        return { threads: args.rootIds.map((id) => ({ threadId: id, channelId: 'c1', sessions: sessions[id], statusId: '', state: 'idle' })) };
+      }
+      if (op === 'channels.read') return hostId !== MAC ? { posts: [], summaries: {}, threads: [], rows: [], nextBefore: null }
+        : { posts: [human('M', 150)], summaries: {}, threads: [{ threadId: 'M', sessions: sessions.M, state: 'idle' }],
+          rows: [{ threadId: 'M', sessions: sessions.M, statusId: '' }], nextBefore: null };
+      return {};
+    };
+    const activity = createHostActivity();
+    const mac = activity.forHost(MAC);
+    const feed = createFeed({
+      state: { sessions: [], backends: [] }, hostActivity: activity, renderOutbox, schedules: () => [],
+      activityForHost: (id) => (id === MAC ? mac : {}),
+      watchSession: async () => ({}), loadModes: async () => ({}), loadSkills: async () => [],
+      createChannelPosts: ui.createChannelPosts, createComposerNotices: ui.createComposerNotices,
+      renderAssistantMarkdown: (text) => text, createTocRowsPresentation: ui.createTocRowsPresentation,
+      createThreadComposer: (opts) => ui.createThreadComposer(opts),
+      invoke: (op, args) => invokeOn(null, op, args), invokeOn,
+      side: { rowHost: () => null },
+      otherRows: () => ({ channel: () => [{ hostId: MAC, offline: false, rows }], offline: () => false }),
+      remoteHosts: () => ({ [MAC]: { name: 'MacBook Pro', online: true } }), plusHosts: () => [],
+      listFolders: async () => ({ folders: [] }), openThread() {}, showChannelMenu() {},
+    });
+    document.body.classList.add('channels');
+    await feed.show({ kind: 'channel', id: 'c1' });
+    const circles = (id) => document.querySelector(`.bd-card[data-thread="${id}"]`)?.querySelectorAll('.run.sat circle').length ?? null;
+    const paint = async () => { feed.workChanged(); await wait(40); };
+    await wait(80);
+    if (!saved) document.querySelector('.ch-view-seg [data-view=board]').click();
+    await wait(80);
+    await paint();
+    t.ok('投稿を読んでいないスレッドもカードになり、印は無い' + how, circles('OLD') === 0 && circles('M') === 0, `${circles('OLD')} ${circles('M')}`);
+    mac.bgWaiting = new Map([['sm', 1]]);
+    await paint();
+    t.ok('読み込んだカード: 裏の仕事が始まれば衛星が出る（行の口の行は変わらない）' + how, circles('M') === 1, String(circles('M')));
+    mac.bgWaiting = new Map([['sm', 2]]);
+    await paint();
+    t.ok('読み込んだカード: 数が増えれば印も増える' + how, circles('M') === 2, String(circles('M')));
+    mac.bgWaiting = new Map([['so', 1]]);
+    await paint();
+    t.ok('投稿を読んでいないカード: そのホストの稼働状況から衛星を出し、終わったカードは消す' + how, circles('OLD') === 1 && circles('M') === 0, `${circles('OLD')} ${circles('M')}`);
+    const before = asked.length;
+    await paint();
+    await paint();
+    t.ok('行が変わらない放送では、ほかのホストの行を読み直さない' + how, asked.length === before && before === 1 && asked[0].join() === (saved ? 'M,OLD' : 'OLD'), JSON.stringify(asked));
+    rows = [row('M', 150), row('OLD', 50, { title: '変えた題' })];
+    await paint();
+    await wait(40);
+    t.ok('投稿を読んでいないカードの題が変われば描き直す' + how, document.querySelector('.bd-card[data-thread="OLD"] .bd-t')?.textContent === '変えた題');
+    feed.hide();
+  });
+}
+
 export default async function (t) {
   starting(t);
   await withChannel(async ({ calls, composers }) => {
@@ -511,5 +579,7 @@ export default async function (t) {
   await heldReply(t);
   await shellPlace(t);
   await paging(t);
+  await boardMarks(t, false);
+  await boardMarks(t, true);
   await screen(t);
 }

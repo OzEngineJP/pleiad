@@ -11,7 +11,7 @@ export const UNDO_MS = 12_000;
 /**
  * スレッドの状態・アーカイブ・題の書き込み（流れ・スレッドの面・ボードが同じものを使う）
  * @param {object} o
- * @param {(op: string, args: object) => Promise<any>} o.invoke
+ * @param {(op: string, args: object, threadId?: string) => Promise<any>} o.invoke threadId は、args に無いが宛先がそのスレッドのホストの書き込み（状態を作る）
  * @param {() => string} o.channelId
  * @param {(key: string, params?: object) => string} o.t
  * @param {(text: string, action?: object|null, opts?: object) => void} o.notify
@@ -20,7 +20,7 @@ export const UNDO_MS = 12_000;
  * @param {(channel: object) => void} [o.statuses] 状態を作った後のチャンネル（threadStatuses 付き）
  */
 export function threadWrites({ invoke, channelId, t, notify, statusOf = () => '', local = () => {}, statuses = () => {} }) {
-  const organize = (args) => invoke('channels.organizeThreads', { channelId: channelId(), ...args });
+  const organize = (args, threadId) => invoke('channels.organizeThreads', { channelId: channelId(), ...args }, threadId);
   const error = (err) => err?.message ?? String(err);
   const failed = (err) => notify(t('channels:feed.statusFailed', { error: error(err) }));
   async function move(threadId, statusId) {
@@ -32,7 +32,8 @@ export function threadWrites({ invoke, channelId, t, notify, statusOf = () => ''
   }
   async function create(threadId, name) {
     try {
-      const got = await organize({ action: 'createStatus', name });
+      // 作ってすぐそこへ動かすので、動かすスレッドのホストに作る（別のホストに作ると、そのホストに届く前の動かしが断られる）
+      const got = await organize({ action: 'createStatus', name }, threadId);
       if (Array.isArray(got?.threadStatuses)) statuses(got);
       if (got?.changed?.status?.id && threadId) await move(threadId, got.changed.status.id);
       return got?.changed?.status ?? null;

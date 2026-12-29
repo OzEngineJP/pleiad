@@ -1,4 +1,5 @@
 {
+  "host-parity-board.mjs": 30,
   "visible-pages.mjs": 100,
   "abort-confirm.mjs": 25,
   "agent-conn-panel.mjs": 98,

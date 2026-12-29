@@ -2,10 +2,14 @@
 // 投稿の文はつながっている各ホストの channels.read から読む。止まっているホストと、まだ読めていないホストの分は、
 // 行だけから作った投稿（away: 題・返信の数・日時）にする。
 // 投稿は hostId を持ち、id はホストが違っても重ならない。DOM を持たない（試験は tests/unit/feed-others.mjs）。
+// ボードは投稿を読んでいないスレッドもカードにする。そのスレッドのホストは行の口の行から分かり、
+// 印とメニューに要る欄（sessions・live・cwd）は、そのホストの channels.threads の行で足す（index。手元のカードと同じ行）。
 
 const REFRESH_MS = 400;
 // 開いた時に、ほかのホストの文を待つ時間。過ぎたら行だけの形で先に出し、届いたら差し替える
 const FIRST_READ_MS = 800;
+// channels.threads の rootIds に 1 回で渡せる数（core/channels/service.mjs の LIMITS.readMax）
+const INDEX_MAX = 100;
 
 /** 未読か（行の新しい動きが、読んだ所より後） */
 export const rowUnread = (row) => Boolean(row.newsAt && row.newsAt > (row.readAt ?? 0));
@@ -30,7 +34,9 @@ function awayEntry({ hostId, offline }, row) {
  */
 export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
   let channelId = null, base = null, turn = 0, reading = false;
-  const parts = new Map();   // ホスト → { hostId, offline, rows, page, entries, sig, request, timer }
+  const parts = new Map();   // ホスト → { hostId, offline, rows, byId, indexed, page, entries, sig, request, timer }
+  const setRows = (part, list) => { part.rows = list; part.byId = new Map(list.map((row) => [row.id, row])); };
+  const partOf = (id) => { for (const part of parts.values()) if (part.entries.has(id) || part.byId.has(id)) return part; return null; };
 
   const oldest = (part) => part.page?.posts[0]?.at ?? Infinity;
   const live = (part) => Boolean(part.page) && !part.offline;
@@ -99,15 +105,17 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
       if (hostId === base) continue;
       seen.add(hostId);
       let part = parts.get(hostId);
-      if (!part) parts.set(hostId, part = { hostId, offline, rows: [], page: null, entries: new Map(), sigs: new Map(), sig: null, request: 0, timer: null });
+      if (!part) parts.set(hostId, part = { hostId, offline, rows: [], byId: new Map(), indexed: new Map(), page: null, entries: new Map(), sigs: new Map(), sig: null, request: 0, timer: null });
       const sig = JSON.stringify(list), moved = part.sig !== null && part.sig !== sig, back = part.offline && !offline;
-      Object.assign(part, { offline, rows: list, sig });
+      Object.assign(part, { offline, sig });
+      setRows(part, list);
+      if (back) part.indexed.clear();
       if (offline) { part.request++; part.page = null; clearTimeout(part.timer); }
       else if (reading && (!part.page || back) && (part.request === 0 || back || moved || part.failed)) started.push(read(part));
       else if (reading && moved) readSoon(part);
     }
     const gone = [...parts.values()].filter((part) => !seen.has(part.hostId));
-    for (const part of gone) { clearTimeout(part.timer); Object.assign(part, { offline: true, rows: [], page: null }); part.request++; }
+    for (const part of gone) { clearTimeout(part.timer); Object.assign(part, { offline: true, page: null }); setRows(part, []); part.request++; }
     rebuild([...parts.values()]);
     for (const part of gone) parts.delete(part.hostId);
     return started;
@@ -122,6 +130,42 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
   }
 
   const entryOf = (id) => { for (const part of parts.values()) { const entry = part.entries.get(id); if (entry) return entry; } return null; };
+
+  /** スレッドの 1 行（本文を読んでいなくてもある）。状態・題・未読はカードと同じく行の口から、ほかは index で読んだ行から */
+  function rowOfThread(id) {
+    const part = partOf(id);
+    if (!part) return undefined;
+    const entry = part.entries.get(id);
+    if (entry && (part.offline || !entry.post.away)) return entry.row;
+    const listed = part.byId.get(id), indexed = part.indexed.get(id)?.row;
+    if (!listed || !indexed) return entry?.row ?? (listed && awayEntry(part, listed).row);
+    const { statusId, ...rest } = indexed;   // 状態はカードの列と同じく、行の口の状態の名前から決める
+    return { ...rest, threadId: id, title: listed.title, unread: rowUnread(listed), statusName: listed.status };
+  }
+
+  /** 本文を読んでいないスレッドの行を読む。行の口の行が変わっていなければ読み直さない */
+  async function indexPart(part, wanted) {
+    const mine = turn;
+    for (const { id, sig } of wanted) part.indexed.set(id, { sig, row: part.indexed.get(id)?.row ?? null });
+    let got;
+    try {
+      got = await invokeOn(part.hostId, 'channels.threads', { channelId, everyRoot: true, rootIds: wanted.map((w) => w.id) });
+    } catch {
+      // 読めなければ行の口の欄だけで出す。次にボードを描くときに読み直す
+      if (mine === turn) for (const { id, sig } of wanted) { const at = part.indexed.get(id); if (at?.sig === sig) at.sig = null; }
+      return;
+    }
+    if (mine !== turn || part.offline) return;
+    const found = new Map((got?.threads ?? []).map((row) => [row.threadId, row]));
+    const changed = new Set();
+    for (const { id, sig } of wanted) {
+      const at = part.indexed.get(id), row = found.get(id) ?? null;
+      if (at?.sig !== sig || JSON.stringify(at.row) === JSON.stringify(row)) continue;
+      at.row = row;
+      changed.add(id);
+    }
+    if (changed.size) onChange(changed);
+  }
 
   return {
     /** チャンネルを開く。baseHostId は流れの読み元のホスト（ここには混ぜない） */
@@ -138,6 +182,26 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
     touched(hostId) { const part = parts.get(hostId); if (part && !part.offline && (part.page || part.failed)) readSoon(part); },
     find: entryOf,
     get(id) { return entryOf(id)?.post ?? null; },
+    /** そのスレッドのホスト（本文を読んでいなくても、行があれば分かる）。ほかのホストの物でなければ null */
+    hostId: (id) => partOf(id)?.hostId ?? null,
+    row: rowOfThread,
+    /** ボードを描くときに呼ぶ。本文を読んでいないスレッドの行を、つながっているホストから読む（読めたら onChange） */
+    index() {
+      if (!channelId) return;
+      for (const part of parts.values()) {
+        if (part.offline) continue;   // 止まっている・切れているホストは読みに行かない（起こさない）
+        const wanted = [];
+        for (const row of part.rows) {
+          const entry = part.entries.get(row.id);
+          if (entry && !entry.post.away) continue;
+          const sig = JSON.stringify(row);
+          if (part.indexed.get(row.id)?.sig !== sig) wanted.push({ id: row.id, sig });
+        }
+        for (let i = 0; i < wanted.length; i += INDEX_MAX) void indexPart(part, wanted.slice(i, i + INDEX_MAX));
+      }
+    },
+    /** 行の口が持つ内容の印。本文を読んでいないカードの題・状態・返信の数が変わったかを見る */
+    sig: () => [...parts.values()].map((part) => `${part.hostId}:${part.offline}:${part.sig}`).join('\n'),
     more: () => [...parts.values()].some(older),
     /** 読んである所の印。続きを読んで進んだかを見る */
     mark: () => [...parts.values()].map((part) => part.page?.nextBefore ?? '').join('\n'),
@@ -164,7 +228,7 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
     /** ほかのホストの行（ボードのカード） */
     rows: () => [...parts.values()].flatMap((part) => part.rows),
     /** そのスレッドのホストがつながっていないか（題と状態を変えられない） */
-    offline: (id) => [...parts.values()].some((part) => part.offline && part.entries.has(id)),
+    offline: (id) => Boolean(partOf(id)?.offline),
     /** そのホストで始めたばかりのスレッドの投稿を足す（出来事で届くのを待たない） */
     add(hostId, post) {
       const part = parts.get(hostId);
@@ -174,9 +238,9 @@ export function createFeedOthers({ rows, invokeOn, limit, keep, onChange }) {
     },
     /** 状態を先に動かして見せる。次に届く行と読み直しが正す */
     setStatus(id, statusId, name) {
-      const part = [...parts.values()].find((p) => p.entries.has(id));
+      const part = partOf(id);
       if (!part) return;
-      part.rows = part.rows.map((row) => (row.id === id ? { ...row, status: name } : row));
+      setRows(part, part.rows.map((row) => (row.id === id ? { ...row, status: name } : row)));
       if (part.page) {
         if (part.page.threads[id]) part.page.threads[id] = { ...part.page.threads[id], statusId };
         if (part.page.rows[id]) part.page.rows[id] = { ...part.page.rows[id], statusId };
