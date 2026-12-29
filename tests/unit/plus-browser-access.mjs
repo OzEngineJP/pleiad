@@ -155,7 +155,7 @@ export default async function (t) {
     t.ok(role + ' の権限を受けた画面で会話専用の制限が一致する', runtime.conversationOnly === (role === 'member'));
   }
 
-  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）
+  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・スマホのアプリ・ブラウザーの個人と組織）
   {
     const desktop = createClientRuntime({ isConnected: () => true });
     desktop.receiveClock({ now: Date.now() });

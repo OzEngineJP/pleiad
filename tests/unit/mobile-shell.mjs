@@ -259,7 +259,7 @@ export default async function (t) {
   t.ok('Android の殻は OS の印（platform）を付けない', !script.includes('platform:') && info.platform === '');
   t.ok('モバイルの殻は OS を問わず inMobileShell が true。デスクトップの窓・plyRemote の無い画面では false',
     inMobileShell({ hostId: 'h', shell: 'mobile' }) && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'android' })
-    && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'ios' }) && !inMobileShell({ hostId: 'h', shell: 'desktop' })
+    && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'ios' })
     && !inMobileShell({ shell: 'mobile' }) && !inMobileShell(undefined));
   t.ok('殻の状態の名前はバッジの状態と同じ（revoked）', badgeView(info, { state: 'revoked' }).state === 'revoked');
   // 通話（2026-12-09）: 殻のプロキシは /voice-ws も通す（前は /ws 以外の WebSocket を 404 にして、スマホから通話が始まらなかった）。
@@ -267,12 +267,12 @@ export default async function (t) {
   t.ok('Android が通話とカメラに対応する印', /voice: true,/.test(script) && /call: 2,/.test(script));
   t.ok('shellPassesVoice: voice の無い古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
     !shellPassesVoice({ hostId: 'h', shell: 'mobile' }) && shellPassesVoice({ hostId: 'h', shell: 'mobile', voice: true })
-      && shellPassesVoice({ hostId: 'h', shell: 'desktop' }) && shellPassesVoice(undefined));
+      && shellPassesVoice(undefined));
   t.ok('shellAllowsCallCamera: call が 2 未満・無い・数でない古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
     !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', voice: true }) && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 1 })
       && !shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: '2' })
       && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 2 }) && shellAllowsCallCamera({ hostId: 'h', shell: 'mobile', call: 3 })
-      && shellAllowsCallCamera({ hostId: 'h', shell: 'desktop' }) && shellAllowsCallCamera(undefined));
+      && shellAllowsCallCamera(undefined));
 
   // ---- 平文はループバックだけ・バックアップしない
   const network = xml(read(APP + '/res/xml/network_security_config.xml'));

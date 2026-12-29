@@ -878,8 +878,6 @@
         "hostConnecting": "相手の PC につないでいます…"
       },
       "hosts": {
-        "open": "開く",
-        "opening": "開いています…",
         "rename": "名前を変える",
         "renameLabel": "PC の名前",
         "renameSave": "変更",
@@ -2378,7 +2376,8 @@
       "answeredByHost": "{{host}} で{{what}} · {{time}}",
       "answeredByDevice": "{{device}} で{{what}} · {{time}}",
       "hostOnly": "この承認はホストの画面で答えます。ホストの画面で答えてください。",
-      "hostOnlyDesktop": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
+      "hostOnlyBrowser": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
+      "hostOnlyDesktop": "「詳細を見る」から子の会話を開いて、この承認に答えてください。",
       "answered": "答えた",
       "hostOffline": "ホストがオフライン",
       "viewDetail": "詳細を見る",

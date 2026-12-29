@@ -8,7 +8,7 @@ export const title = '別ホストのページの行き先: 接続の記録か�
 const A = 'a'.repeat(26), B = 'b'.repeat(26);
 
 function setup() {
-  const opened = new Set([A]), proxies = new Map(), stale = [], sessions = new Map(), windows = new Map();
+  const opened = new Set([A]), proxies = new Map(), stale = [], sessions = new Map();
   const proxy = (port, { state = 'connected', via = 'own' } = {}) => ({ port, isolatedPort: port + 1, token: 'secret-' + port, status: { state }, link: { via } });
   proxies.set(A, proxy(4100));
   proxies.set(B, proxy(4200));
@@ -17,8 +17,8 @@ function setup() {
     return sessions.get(name);
   };
   const pages = createHostPages({ session: { fromPartition }, partitionFor: id => `persist:remote-${id}`, device: async () => ({ proxy: async id => proxies.get(id) ?? null }),
-    opened: id => opened.has(id), windowOf: id => windows.get(id) ?? null, onStale: id => stale.push(id) });
-  return { pages, opened, proxies, proxy, stale, sessions, windows };
+    opened: id => opened.has(id), onStale: id => stale.push(id) });
+  return { pages, opened, proxies, proxy, stale, sessions };
 }
 
 export default async function(t) {
@@ -76,11 +76,7 @@ export default async function(t) {
     assert.equal(ask('clipboard-sanitized-write', 'http://127.0.0.1:4100/x', { isMainFrame: false }), false);
     assert.equal(ask('clipboard-sanitized-write', 'http://v1.localhost:4101/x'), false, '隔離のページには渡さない');
     for (const permission of ['geolocation', 'notifications', 'clipboard-read', 'fullscreen']) assert.equal(ask(permission, 'http://127.0.0.1:4100/x'), false, permission);
-    assert.equal(ask('media', 'http://127.0.0.1:4100/x', { mediaTypes: ['audio'] }), false, 'マイクはリモートの窓の本体だけ');
-    s.windows.set(A, { origin: 'http://127.0.0.1:4100', contents: 'window' });
-    assert.equal(ask('media', 'http://127.0.0.1:4100/x', { contents: 'window', mediaTypes: ['audio'] }), true);
-    assert.equal(ask('media', 'http://127.0.0.1:4100/x', { contents: 'window', mediaTypes: ['audio', 'video'] }), false);
-    assert.equal(ask('media', 'http://127.0.0.1:4100/x', { contents: 'view', mediaTypes: ['audio'] }), false);
+    assert.equal(ask('media', 'http://127.0.0.1:4100/x', { mediaTypes: ['audio'] }), false, 'ページにマイクを許可しない');
     t.ok('partition の権限は、コピーのボタンのほかは断る（主の窓の権限を渡さない）', true);
   }
 }

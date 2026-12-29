@@ -23,9 +23,7 @@ app.whenReady().then(async () => {
   const trust = createWindowTrust();
   let opens = 0;
   const device = { open: async () => { opens++; return proxy; }, proxy: async () => proxy, close: async () => {}, closeAll: async () => {} };
-  let busy = false;
-  const remote = createRemoteHosts({ app, session, WebContentsView, ipcMain, trust, createDevice: () => device,
-    remoteWindows: { hasHostHold: id => id === host && busy } });
+  const remote = createRemoteHosts({ app, session, WebContentsView, ipcMain, trust, createDevice: () => device });
   remote.attach();
   ipcMain.on('pleiad:window-front-get', event => { event.returnValue = true; });
   // 主の窓とページのタブを別の session に置く。プロキシの認証前の応答は静的な text/plain。
@@ -48,9 +46,6 @@ app.whenReady().then(async () => {
   trust.update(main, { kind: 'remote' });
   check('untrusted', await ask(owner).then(() => false, () => true));
   trust.update(main, { kind: 'local' });
-  busy = true;
-  check('busy', await ask(owner) === null);
-  busy = false;
   check('unknown', await ask(null) === null);
   let requests = 0;
   proxy.server.on('request', () => requests++);

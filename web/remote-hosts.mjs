@@ -1,11 +1,11 @@
-// 設定 › リモート › ほかの PC へ（docs/specs/remote-relay.md）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
+// 設定 › リモート › ほかの PC へ（docs/specs/remote-relay.md）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-hosts.cjs）。
 //
 // - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
-//   - Plus の「開く」を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
+//   - まだ許可されていない（もう一度の許可が要る）PC は、
 //     確認コードを出して相手の PC の画面の承認を待つ（QR のときと同じ待ちの画面。やめるで中断）
 //   - まだ許可されていない PC の行を押すと詳しい画面（主のボタンは「許可を依頼」）。行の右の「許可を依頼」からは 1 回で始まる
 //   - 取り消された PC の行を押すと詳しい画面（「もう一度許可を依頼する」・削除）。許可は相手の PC の画面の確認で、ここでは省かない
-//   - 自分の中継の行を押すと詳しい画面（つなぎ方・中継サーバー・最後の接続・開く・名前を変える・削除）
+//   - 自分の中継の行を押すと詳しい画面（つなぎ方・中継サーバー・最後の接続・名前を変える・削除）
 // - ＋ の流れ（PC を追加）: アプリを入れる › つなぎ方（Plus / 自分の中継）› つなぐ（待つ/コード貼り付け）› 完了
 //
 // ホストの一覧と資格情報は desktop 側が持つ（サーバーの設定・AI の操作の一覧には置かない）。見え方は web/manage-panel.css の .rm-*。
@@ -20,7 +20,7 @@ import {
 const STATES = ['connected', 'connecting', 'offline', 'host-offline', 'revoked', 'reapprove', 'unpaired', 'closed', 'stopped', 'blocked', 'limit', 'paused', 'readmit', 'update', 'removed'];
 
 /**
- * 一覧の 1 行に出すもの。host は desktop/remote-windows.cjs の hostRow。
+ * 一覧の 1 行に出すもの。host は desktop/remote-hosts.cjs の hostRow。
  * 2 行目は、つながらない（中継かホストがオフライン）ときの「オフライン」と、取り消されたとき、Plus の拒否/制限理由
  */
 export function hostLine(host, { plusState = null } = {}) {
@@ -58,9 +58,8 @@ export function hostLine(host, { plusState = null } = {}) {
   return {
     name: host?.name || host?.hostId || '',
     sub,
-    canOpen: !revoked && state !== 'blocked' && state !== 'limit' && state !== 'update' && state !== 'removed',
     revoked,
-    /** 開く前に相手の PC の承認が要る（Plus のまだ許可されていない・もう一度の許可が要る PC。クラウドは開く側が自動で許可を済ませる） */
+    /** つなぐ前に相手の PC の承認が要る（Plus のまだ許可されていない・もう一度の許可が要る PC。クラウドは接続する側が自動で許可を済ませる） */
     needsApproval: isPlus && host?.cloud !== true && (state === 'unpaired' || state === 'reapprove'),
   };
 }
@@ -94,9 +93,8 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     hosts: [],
     cloud: { visible: false },
   };
-  /** 詳しい画面のホスト・名前を変えている・削除の確かめ中・操作中（開く）・失敗 */
+  /** 詳しい画面のホスト・名前を変えている・削除の確かめ中・失敗 */
   let detailId = '', renaming = false, removing = false, message = '';
-  const busy = new Set();
   let pollTimer = null;
 
   const stopChange = bridge?.onChange(data => {
@@ -163,18 +161,10 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   }
 
   function sig() {
-    return JSON.stringify([hosts, loadError, detailId, renaming, removing, message, [...busy], plus]);
+    return JSON.stringify([hosts, loadError, detailId, renaming, removing, message, plus]);
   }
 
   // ---- 描く
-  function openButton(host, key, style) {
-    const opening = busy.has(host.hostId);
-    const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via, cloud: host.cloud === true }), style);
-    open.dataset.fk = key;
-    open.disabled = opening;
-    return open;
-  }
-
   function hostRow(host) {
     const line = hostLine(host, { plusState: plus.state });
     const key = `host-${host.hostId}`;
@@ -190,7 +180,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       const ask = button(t('settings.remote.hosts.ask'), () => startPlusPair(host), 'btn btn-quiet');
       ask.dataset.fk = `ask-${host.hostId}`;
       box.append(ask);
-    } else if (line.canOpen) box.append(openButton(host, `open-${host.hostId}`, 'btn btn-quiet'));
+    }
     const remove = removalButton(host, line.name);
     if (remove) box.append(remove);
     return host.via === 'plus' && pcWorkspaces ? pcWorkspaces.row(box, host.hostId, line.name) : box;
@@ -219,7 +209,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     if (loadError) out.push(errorLine(loadError));
     if (message) out.push(errorLine(message));
 
-    // ---- まとまり 1: Pleiad Plus（この面はデスクトップのローカルの窓だけ。リモートの窓・モバイルの殻には出ない）
+    // ---- まとまり 1: Pleiad Plus（この面はデスクトップのローカルの窓だけ。モバイルの殻には出ない）
     if (plus.needsUpdate) {
       out.push(el('p', 'rm-warn', t('settings.remote.groups.plusNeedsUpdate')));
     } else if (plus.available !== false) {
@@ -334,8 +324,6 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
         const ask = button(t('settings.remote.hosts.ask'), () => startPlusPair(host), 'btn btn-primary');
         ask.dataset.fk = 'ask';
         acts.append(ask);
-      } else if (line.canOpen) {
-        acts.append(openButton(host, 'open', 'btn btn-primary'));
       } else if (plusRevoked) {
         const ask = button(t('settings.remote.hosts.requestApproval'), () => startPlusPair(host), 'btn btn-primary');
         ask.dataset.fk = 'requestApproval';
@@ -398,19 +386,11 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     return box;
   }
 
-  async function openHost(hostId, opts = {}) {
-    busy.add(hostId); onChange();
-    const r = await bridge.open(hostId, opts);
-    busy.delete(hostId);
-    message = r.ok ? '' : r.message;
-    await refresh();
-  }
-
   // ---- ＋ の流れ（ほかの PC へ: PC を追加）
   let wz = null;
   let wizard = null;
 
-  /** 一覧の Plus の PC から直に: 確認コードを出して相手の PC の承認を待ち、許可されたら窓を開く */
+  /** 一覧の Plus の PC から直に: 確認コードを出して相手の PC の承認を待つ */
   function startPlusPair(h) {
     if (!bridge || wz) return;
     wz = { step: 2, method: 'plus', direct: true, initialHostIds: new Set(), foundHost: h, pollTimer: null, admitting: false, pairing: false, code: '', error: '', doneName: '' };
@@ -649,7 +629,6 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     startPolling, stopPolling,
     detach,
     dispose() { detach(); stopChange?.(); stopCode?.(); },
-    onOpen: fn => bridge?.onOpen?.(fn),
     get inDetail() { return Boolean(detailId); },
   };
 }

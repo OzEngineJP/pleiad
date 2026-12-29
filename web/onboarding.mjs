@@ -224,7 +224,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   const browse = folderBrowser?.({ listFolders, box: browseBox, err: cwdError, onChoose: useCwd, closed: () => !welcome.open });
   $('onboardingCwdChoose').onclick = async () => {
     cwdError.textContent = '';
-    // デスクトップ版は OS のダイアログ。ブラウザー版（リモートの窓も）は簡易ブラウザーを案内の中に開く。開いていれば閉じる
+    // デスクトップ版は OS のダイアログ。ブラウザー版は簡易ブラウザーを案内の中に開く。開いていれば閉じる
     if (desktopBridge(globalThis.window)?.chooseFolder) {
       const picked = await desktopBridge(window).chooseFolder().catch(() => null);
       const path = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];

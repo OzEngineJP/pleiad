@@ -34,7 +34,7 @@ try {
   ws.close();
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
-  async function withPage(width, { desktop = false, remote = false, csp = null, ...options }, fn) {
+  async function withPage(width, { desktop = false, csp = null, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
     const page = await context.newPage();
     if (csp) await page.addInitScript(policy => {
@@ -48,10 +48,9 @@ try {
       apply();
       new MutationObserver(apply).observe(document, { childList: true, subtree: true });
     }, csp);
-    if (desktop) await page.addInitScript(({ platform, remote }) => {
+    if (desktop) await page.addInitScript(({ platform }) => {
       window.plyDesktop = { platform, setTitleBar: colors => { window.titleBarColors = colors; } };
-      if (remote) window.plyRemote = { hostId: 'test-host', shell: 'desktop', status: () => ({ state: 'connected' }) };
-    }, { platform: desktop === true ? 'win32' : desktop, remote });
+    }, { platform: desktop === true ? 'win32' : desktop });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));

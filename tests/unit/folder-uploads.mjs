@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createFolderUploads, normalizeRelPath, normalizeFiles, CHUNK_BYTES } from '../../core/folder-uploads.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
-import { excludeMatcher, summarize, formatBytes, entriesFromFileList, createFolderUpload, canSendFolders, progressLine } from '../../web/folder-upload.mjs';
+import { excludeMatcher, summarize, formatBytes, entriesFromFileList, createFolderUpload, progressLine } from '../../web/folder-upload.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 export const name = 'folder-uploads';
@@ -180,8 +180,6 @@ export default async function (t) {
   }
 
   // ---- 画面の側（web/folder-upload.mjs）
-  t.ok('フォルダーを送れるのはデスクトップ版のリモートの窓だけ',
-    canSendFolders({ hostId: 'h', shell: 'desktop' }) && !canSendFolders({ hostId: 'h', shell: 'mobile' }) && !canSendFolders(undefined) && !canSendFolders({}));
   const m = (p) => excludeMatcher(p);
   t.ok('除外: 名前はどの階層にも当たり、* が使え、/ を含めば先頭から',
     m('node_modules').test('node_modules/x.js') && m('node_modules').test('a/node_modules/b') && !m('node_modules').test('node_modules2/x')

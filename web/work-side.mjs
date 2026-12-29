@@ -1,4 +1,4 @@
-import { remoteBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { notify } from "./file-actions.mjs";
 import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
@@ -618,7 +618,7 @@ export function createClientWorkSupport(dependencies) {
       elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
       backLabel: t('dialog.work.backToList'),
       back: () => { bg.narrowDetail = false; renderBackground(); },
-      entries: workDetailEntries, remote: canOpenHost ? { label: t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
+      entries: workDetailEntries, remote: canOpenHost ? { label: desktopBridge(window) ? t('timeline.delegate.openChild') : t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
     });
   }
 

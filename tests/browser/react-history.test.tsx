@@ -10,7 +10,7 @@ import { CompactionBoundaryContents, CompactionControls, ContextStripStatus, Con
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitContents } from '../../web/ui/history/BrowserHandoffCard';
-import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/PermissionCard';
+import { ComputerApprovalBody, HostApprovalNotice, PermissionCard } from '../../web/ui/history/PermissionCard';
 import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
@@ -892,6 +892,20 @@ test('remote Chrome wait has the old body, disables skip offline and forwards sk
   view.rerender(<ChromeWaitContents wait={wait} host="desk" online now={0} skip={skip} />);
   fireEvent.click(view.getByRole('button'));
   expect(skip).toHaveBeenCalledTimes(1);
+});
+
+test('host approval points to the child conversation only on desktop with a details button', () => {
+  const props = { title: 'Approval', host: 'PC', openDetail: vi.fn() };
+  const view = render(<HostApprovalNotice {...props} client="desktop" />);
+  expect(view.getByText(/子の会話を開いて/)).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: '詳細を見る' }));
+  expect(props.openDetail).toHaveBeenCalledOnce();
+  view.rerender(<HostApprovalNotice {...props} client="desktop" openDetail={undefined} />);
+  expect(view.queryByText(/詳細を見る/)).toBeNull();
+  view.rerender(<HostApprovalNotice {...props} client="browser" />);
+  expect(view.getByText(/ホストで開く/)).toBeTruthy();
+  view.rerender(<HostApprovalNotice {...props} client="mobile" />);
+  expect(view.getByText(t('chat.approval.relay.hostOnly'))).toBeTruthy();
 });
 
 test('approval sends edited input and opens the settled input by keyboard', () => {

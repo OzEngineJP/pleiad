@@ -54,7 +54,7 @@ test('without a logo the row takes the nologo form; without desc the description
   expect(row('claude').textContent).not.toContain('Claude の説明');
 });
 
-test('an agent waiting for install shows the command with a copy button; a remote window does not', () => {
+test('an agent waiting for install shows the command with a copy button; the mobile app does not', () => {
   const noinst = { supported: true, installed: false };
   const first = kitOf({ claude: noinst });
   first.kit.on.install(claude);   // 開いて待つ → waiting-install

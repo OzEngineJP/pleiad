@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { bootDesktop } from '../lib/desktop-boot.mjs';
 // デスクトップ版の本体の窓が外へ出す URL（desktop/main.cjs の external）: http も https も既定のブラウザーで開く。
 // 会話のリンク（md-link）は web/link-open.mjs が先に受けるが、設定・認証・PR の target=_blank の素のリンクは main の窓の開き口へ来る
-// 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意・HTML のファイル）は
+// 既定のブラウザーで開く全部の経路（本体の窓・画面のリンク（pleiad:open-external）・OAuth の同意・HTML のファイル）は
 // main.cjs の external / frontVisibleBrowser に集まる。隠した Chrome の窓に URL が入らないよう、開く前に見える窓を前面にする
 import { EventEmitter } from 'node:events';
 import { mock } from 'node:test';
@@ -29,7 +29,7 @@ async function calls(t) {
     webContents: sender, isDestroyed: () => false, isVisible: () => true, isMinimized: () => true,
     restore() {}, show() {}, focus() { focused++; }, flashFrame(on) { flashing = on; },
   });
-  trust.register(win, { kind: 'remote', origin, hostId: 'host' });
+  trust.register(win, { kind: 'local', origin });
   class Notification extends EventEmitter {
     static isSupported() { return true; }
     constructor(options) { super(); Object.assign(this, options); }
@@ -64,9 +64,9 @@ async function calls(t) {
   const { app } = main;
   const open = url => app.emit('open-url', { preventDefault() {} }, url);
   const second = url => app.emit('second-instance', {}, ['app', url]);
-  callToasts.update(event, 'other', data);
+  callToasts.update({ sender: {}, senderFrame: event.senderFrame }, 'other', data);
   callToasts.update({ sender, senderFrame: { url: origin } }, 'host', data);
-  t.ok('登録外のホスト・別のフレームは通知できない', !notices.length);
+  t.ok('登録外の画面・別のフレームは通知できない', !notices.length);
   const [decline, accept] = show();
   const xml = notices[0].toastXml;
   t.ok('Windows は通話の着信として通知する', xml.startsWith('<toast scenario="incomingCall">'));
@@ -144,7 +144,7 @@ export default async function (t) {
   t.ok('空白を含む mailto は渡さない', main.actions.length === 0);
   main.raised = { reason: 'hidden' };
   for (const trigger of [
-    open, main.remote.external, main.auth.openExternal,
+    open, main.auth.openExternal,
     target => t.ok('新規の窓を断る', main.open({ url: target }).action === 'deny'),
     target => {
       let prevented = false;

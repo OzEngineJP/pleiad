@@ -469,7 +469,7 @@ export default async function(t) {
         screen = await open(server);
         const { sessionId:parent } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
         const { sessionId:other } = await screen.cmd('newSession', { backend:'fake', cwd:ROOT });
-        // つなぎ先の画面と同じ、範囲の絞られていないブラウザー接続でも同じ再現を確かめる。windows の枠を宣言できれば、
+        // 範囲の絞られていないブラウザー接続でも同じ再現を確かめる。windows の枠を宣言できれば、
         // その接続が別の会話へ移った後でも前の会話の窓のタブから開ける
         const remoteScreen = await open({ port:server.port, token:server.token,
           headers:{ [BROWSER_SCOPE_HEADER]: await fs.readFile(browserHandleFile, 'utf8') } });
@@ -485,7 +485,7 @@ export default async function(t) {
           const remoteMainStill = await openAs(remoteScreen, other);
           await remoteScreen.cmd('watchSession', { slot:'windows', sessionIds:[] }).catch(() => {});
           const remoteCleared = await openAs(remoteScreen, parent);
-          t.ok('実サーバー: 範囲 remote のブラウザー接続（つなぎ先の画面）も windows の枠を宣言でき、会話を移った後の窓のタブが開ける',
+          t.ok('実サーバー: 範囲 remote のブラウザー接続も windows の枠を宣言でき、会話を移った後の窓のタブが開ける',
             remoteScreen.ready.browserAccess === 'remote' && remoteMoved === 'INVALID' && remoteDeclared === 'ok' && remoteViaWindows === 'ok' && remoteMainStill === 'ok' && remoteCleared === 'INVALID',
             JSON.stringify({ access:remoteScreen.ready.browserAccess, remoteMoved, remoteDeclared, remoteViaWindows, remoteMainStill, remoteCleared }));
         } finally { remoteScreen.close(); }

@@ -1,7 +1,7 @@
 // ノートテイカーの録音: マイク（自分）と PC の音（相手）を別の 2 本のまま、16kHz s16le のフレームにする。
 // 取り込みの作りは通話（web/voice/capture.mjs）に揃える（Worklet を Blob の文字列で登録・元レートで測ってから箱平均で 16kHz・出力を gain 0 で destination へ）。
 // 違うのは入力が 2 つあること: 2 本を同じ刻みで送る（片方が黙っていれば無音で埋める）ので、サーバーの区切りが 2 本で揃う。
-// PC の音は、デスクトップのこの PC の窓（plyDesktop.systemAudio。Windows と macOS）でだけ取る。ほか（Linux・ブラウザー・リモートの窓）はマイクだけ。
+// PC の音は、デスクトップのこの PC の窓（plyDesktop.systemAudio。Windows と macOS）でだけ取る。ほか（Linux・ブラウザー・スマホのアプリ）はマイクだけ。
 import { desktopBridge, remoteBridge } from '../../../shell-bridge.mjs';
 import { downsample, floatTo16BitPcm, rms } from '../../../voice/pcm.mjs';
 import { CaptureError, captureErrorReason, UPLINK_RATE } from '../../../voice/capture.mjs';
@@ -43,13 +43,13 @@ class NotesCapture extends AudioWorkletProcessor {
 registerProcessor('pleiad-notes-capture', NotesCapture);
 `;
 
-/** PC の音を取れる窓か（デスクトップのこの PC の窓だけ。リモートの窓・ブラウザーは取らない） */
+/** PC の音を取れる窓か（デスクトップのこの PC の窓だけ。ブラウザーは取らない） */
 export function systemAudioAvailable() {
   const w = /** @type {any} */ (globalThis);
   return Boolean(desktopBridge(w)?.systemAudio?.supported && !remoteBridge(w));
 }
 
-/** PC の音を取れない理由（画面が伝える）。取れる窓なら null。remote = リモートの窓、linux = Linux のデスクトップ版（Issue #738）、browser = ブラウザー版（Issue #739） */
+/** PC の音を取れない理由（画面が伝える）。取れる窓なら null。remote = スマホのアプリ、linux = Linux のデスクトップ版（Issue #738）、browser = ブラウザー版（Issue #739） */
 export function systemAudioReason() {
   const w = /** @type {any} */ (globalThis);
   if (systemAudioAvailable()) return null;
