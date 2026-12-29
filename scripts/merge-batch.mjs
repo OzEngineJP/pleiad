@@ -10,7 +10,7 @@ import { loadRegistry } from '../tests/lib/runner-plan.mjs';
 import { pick } from '../tests/lib/harness.mjs';
 import { failedSuitesFromLog } from './comment-merge-group-failure.mjs';
 import { github, monitor } from './merge-batch-queue.mjs';
-import { batchNumbers, resolveRepo } from './pr-wait.mjs';
+import { batchNumbers, DEFAULT_INTERVAL_SECONDS, resolveRepo, retryRead } from './pr-wait.mjs';
 import { removeWorktreeSafely } from './worktree-remove.mjs';
 
 const LIMIT = 10;
@@ -225,7 +225,7 @@ export async function prepare(api, args, git, gh, repo, makeGit = dir => command
   }
 }
 
-async function finish(api, git, batch) {
+async function finish(api, git, batch, resume) {
   const branch = batch.headRefName;
   const numbers = batchNumbers(branch);
   if (!numbers.length || batch.isCrossRepository || batch.baseRefName !== 'main') throw Error('対象外のまとめです');
@@ -247,7 +247,7 @@ async function finish(api, git, batch) {
       }
     },
   };
-  await monitor(checked, batch, numbers);
+  await monitor(checked, batch, numbers, { resume });
   git('fetch', '--no-tags', 'origin', 'main');
   git('merge-base', '--is-ancestor', batch.headRefOid, main);
   const missing = [];
@@ -267,8 +267,9 @@ async function run() {
   const git = command(process.cwd(), 'git');
   const gh = command(process.cwd(), 'gh');
   const api = github(repo, gh);
-  const batch = args.resume ? api.read(args.numbers[0]) : await prepare(api, args, git, gh, repo);
-  if (batch) await finish(api, git, batch);
+  const batch = args.resume ? await retryRead(() => api.read(args.numbers[0]), DEFAULT_INTERVAL_SECONDS * 1000)
+    : await prepare(api, args, git, gh, repo);
+  if (batch) await finish(api, git, batch, args.resume);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

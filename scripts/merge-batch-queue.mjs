@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { waitForPr, DEFAULT_INTERVAL_SECONDS, DEFAULT_TIMEOUT_MINUTES } from './pr-wait.mjs';
+import { latestRemoval, retryRead, waitForPr, DEFAULT_INTERVAL_SECONDS, DEFAULT_TIMEOUT_MINUTES } from './pr-wait.mjs';
 import { failedSuitesFromLog, ghGraphql, ghTextArgs, parsePrFromRef } from './comment-merge-group-failure.mjs';
 
 const intervalMs = DEFAULT_INTERVAL_SECONDS * 1000;
@@ -66,24 +66,42 @@ export function github(repo, gh, graphql = ghGraphql) {
   };
 }
 
-// 登録を確認できた後だけ元の列を動かす。復旧対象はこの実行で外せたものに限る。
-export async function monitor(api, batch, numbers, pause = sleep, now = Date.now) {
-  const removed = [];
+// 再開時は、まとめがすでに列から外れた場合も先に復旧対象を拾う。
+export async function monitor(api, batch, numbers, { pause = sleep, now = Date.now, resume = false } = {}) {
+  const removed = new Map();
+  const read = number => retryRead(() => api.read(number), intervalMs, pause);
   try {
-    await waitForBatch(api, batch, pause, now, () => {
+    if (resume && batch.state !== 'MERGED') {
       for (const number of numbers) {
-        const p = api.read(number);
+        const p = await read(number);
+        if (p.state === 'OPEN' && !p.mergeQueueEntry && latestRemoval(p)?.reason === 'manual') removed.set(number, p);
+      }
+    }
+    await waitForBatch(api, batch, pause, now, async () => {
+      for (const number of numbers) {
+        const p = await read(number);
         if (p.state !== 'OPEN' || p.mergeQueueEntry?.state !== 'QUEUED') continue;
         if (api.includesHead && !api.includesHead(p)) throw Error('#' + number + ' の先端が変わりました');
         api.dequeue(p.id);
-        removed.push(p);
+        removed.set(number, p);
         console.log('列から外しました #' + number);
       }
     });
   } catch (error) {
-    for (const original of removed) {
+    if (!removed.size) throw error;
+    const restore = numbers.filter(n => removed.has(n));
+    // 読み取りの打ち切りや時間切れだけでは、列から外れたとは限らない。
+    let current;
+    try { current = await api.read(batch.number); } catch { /* 確認できなければ再開に任せる */ }
+    if (!(current?.state === 'CLOSED' || (current?.state === 'OPEN' && current.mergeQueueEntry === null))) {
+      console.error('列から外したまま', restore.map(n => '#' + n).join(' '),
+        '再開: node scripts/merge-batch.mjs --resume ' + batch.number);
+      throw error;
+    }
+    for (const number of restore) {
+      const original = removed.get(number);
       try {
-        const p = api.read(original.number);
+        const p = await read(number);
         if (p.state !== 'OPEN' || p.mergeQueueEntry) continue;
         if (p.headRefOid !== original.headRefOid || p.baseRefName !== 'main') throw Error('先端または取り込み先が変わりました');
         api.enqueue(original.id, original.headRefOid);
@@ -98,22 +116,22 @@ export async function monitor(api, batch, numbers, pause = sleep, now = Date.now
 
 async function waitForBatch(api, batch, pause, now, replaceQueued) {
   const deadline = now() + timeoutMs;
-  const read = () => {
-    const p = api.read(batch.number);
+  const read = () => api.read(batch.number);
+  const validate = p => {
     if (p.headRefOid !== batch.headRefOid || p.baseRefName !== 'main' || p.isDraft || p.id !== batch.id)
       throw Error('まとめの PR が変わりました');
-    return p;
   };
   let first;
   for (;;) {
-    const p = read();
+    const p = await retryRead(read, intervalMs, pause);
+    validate(p);
     if (p.state !== 'OPEN' || p.mergeQueueEntry || p.timelineItems.nodes.length) {
       if (p.state === 'OPEN' && p.mergeQueueEntry) api.beforeEnqueue?.();
       first = p;
       break;
     }
     if (p.mergeable === 'CONFLICTING') throw Error('まとめの PR が競合しています');
-    const { pending, failed } = api.checks(p.number);
+    const { pending, failed } = await retryRead(() => api.checks(p.number), intervalMs, pause);
     if (failed?.length) throw Error('必須検査の失敗 ' + failed.join(', '));
     if (!pending && p.mergeable === 'MERGEABLE') {
       api.beforeEnqueue?.();
@@ -125,12 +143,13 @@ async function waitForBatch(api, batch, pause, now, replaceQueued) {
     if (now() >= deadline) throw Error('登録待ちが時間切れです');
     await pause(intervalMs);
   }
-  if (first.state === 'OPEN' && first.mergeQueueEntry) replaceQueued();
+  if (first.state === 'OPEN' && first.mergeQueueEntry) await replaceQueued();
   let sha;
   // 再開時には過去の除外も数え、二度目の再登録をしない。
   const result = await waitForPr({
-    read() {
-      const p = first ?? read();
+    validate,
+    async read() {
+      const p = first ?? await read();
       first = null;
       sha = p.mergeQueueEntry?.headCommit?.oid ?? sha;
       return { pullRequest: p };

@@ -35,7 +35,36 @@ export default async function (t) {
       timeoutMs: 5000, intervalMs: 1000, ...c, onStatus: s => seen.push(s.status ?? s.result),
     });
     t.ok('手動の除外は該当するまとめを待ち、閉じたら removed になる',
-      seen.join() === 'batch #88,removed' && result.result === 'removed' && c.now() === 1000);
+      seen.join() === 'batch #88,removed' && result.result === 'removed' && c.now() === 2000);
+    const next = clock();
+    const after = await waitForPr({
+      read: () => repoOf(next.now() === 2000 ? { ...PR, state: 'MERGED' }
+        : { ...PR, timelineItems: { nodes: [removal('manual')] } }),
+      batches: () => next.now() === 0 ? [{ number: 88, branch }] : [],
+      timeoutMs: 5000, intervalMs: 1000, ...next,
+    });
+    t.ok('まとめが消えた次の間隔で取り込みが反映されれば merged', after.result === 'merged' && next.now() === 2000);
+  }
+  {
+    const c = clock();
+    let reads = 0;
+    const result = await waitForPr({
+      read() {
+        reads++;
+        if (reads === 5) return repoOf({ ...PR, mergeQueueEntry: entry });
+        if (reads === 10) return repoOf({ ...PR, state: 'MERGED' });
+        throw Error('502');
+      },
+      timeoutMs: 20000, intervalMs: 1000, ...c,
+    });
+    t.ok('4回失敗して復帰すると次の4回も待てる', result.result === 'merged' && reads === 10 && c.now() === 9000);
+    const limit = clock();
+    let failures = 0;
+    let stopped = false;
+    try {
+      await waitForPr({ read() { failures++; throw Error('502'); }, timeoutMs: 20000, intervalMs: 1000, ...limit });
+    } catch (err) { stopped = err.message === '502'; }
+    t.ok('6回連続で失敗したら元の例外を返す', stopped && failures === 6 && limit.now() === 5000);
   }
   const queued = classifyPr({ ...PR, mergeQueueEntry: entry });
   t.ok('queue entry があればその state（AWAITING_CHECKS）で待つ', queued.done === false && queued.status === 'AWAITING_CHECKS' && queued.entry.position === 2, JSON.stringify(queued));

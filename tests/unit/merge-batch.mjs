@@ -49,6 +49,22 @@ export default async function (t) {
     && !canContinue({ ...merged, headRefOid: 'changed' }) && !canContinue({ ...merged, state: 'CLOSED' }));
 
   const batch = { ...pr(55), mergeQueueEntry: null };
+  const clock = { pause: async () => {}, now: () => 1 };
+  let lookups = 0;
+  let checks = 0;
+  let registrations = 0;
+  await monitor({
+    read() {
+      if (++lookups <= 4) throw Error('502');
+      return registrations ? { ...batch, state: 'MERGED' } : batch;
+    },
+    checks() {
+      if (++checks <= 5) throw Error('rate limit');
+      return { pending: false };
+    },
+    enqueue() { registrations++; },
+  }, batch, [], clock);
+  t.ok('登録前の状態と検査の読み取りが復帰しても登録は1回', lookups === 6 && checks === 6 && registrations === 1);
   const removed = id => ({ ...batch, timelineItems: { nodes: [{ __typename: 'RemovedFromMergeQueueEvent', id, reason: 'invalid_merge_commit' }] } });
   const reads = [batch, removed('one'), removed('one'), pr(55), removed('two')];
   const calls = [];
@@ -60,12 +76,12 @@ export default async function (t) {
   let failed = false;
   try {
     await monitor({ ...fake, read: () => reads.shift(), checks: () => ({}),
-      report() { reports++; } }, batch, [], async () => {}, () => 1);
+      report() { reports++; } }, batch, [], clock);
   } catch (err) { failed = err.message.includes('invalid_merge_commit'); }
   t.ok('登録直後の除外も末尾に一度だけ戻す', failed && reports === 1 && calls.length === 2
     && calls.every(([q, v]) => !q.includes('jump') && q.includes('expectedHeadOid') && v.head === 'head'));
   const resumed = [pr(55), { ...batch, state: 'MERGED' }];
-  await monitor({ ...fake, read: () => resumed.shift() }, batch, [], async () => {});
+  await monitor({ ...fake, read: () => resumed.shift() }, batch, [], clock);
   t.ok('列にいるまとめは再登録せずに待つ', calls.length === 2);
 
   async function simulate(reject) {
@@ -73,7 +89,7 @@ export default async function (t) {
     const originals = [pr(1), pr(2), pr(3), pr(4)];
     originals[1].mergeQueueEntry.state = 'AWAITING_CHECKS';
     originals[2].mergeQueueEntry = null;
-    const states = [batch, removed('first'), removed('first'), removed('last')];
+    const states = [batch, removed('first'), removed('first'), removed('last'), removed('last')];
     const service = {
       read: n => n === 55 ? states.shift() : originals[n - 1],
       checks: () => ({}),
@@ -88,7 +104,7 @@ export default async function (t) {
       report() {},
     };
     try {
-      await monitor(service, batch, [4, 2, 3, 1], async () => {}, () => 1);
+      await monitor(service, batch, [4, 2, 3, 1], clock);
     } catch (err) {
       if (!err.message.includes(reject ? 'registration' : 'invalid_merge_commit')) throw err;
     }
@@ -99,6 +115,41 @@ export default async function (t) {
   t.ok('まとめの再登録後も失敗したら外した順に先端を指定して戻す',
     events.join() === '+p55/head,-p4,-p1,+p55/head,+p4/head,+p1/head');
   t.ok('登録失敗時は誰も外さない', (await simulate(true)).join() === '+p55/head');
+
+  async function interrupted(last) {
+    let count = 0;
+    const original = pr(1);
+    const restored = [];
+    const service = {
+      read(n) {
+        if (n === 1) return original;
+        if (++count === 1) return pr(55);
+        if (count === 8 && last) return last;
+        throw Error('502');
+      },
+      dequeue() { original.mergeQueueEntry = null; },
+      enqueue(id) { restored.push(id); },
+    };
+    try { await monitor(service, batch, [1], clock); }
+    catch (err) { if (err.message !== '502') throw err; }
+    return count === 8 ? restored.join() : 'unexpected reads';
+  }
+  t.ok('読み取り失敗後もまとめが列にいれば戻さない', await interrupted(pr(55)) === '');
+  t.ok('読み取り失敗後に列の外と確認できたら戻す', await interrupted(batch) === 'p1');
+  t.ok('取り込み済みか読み直せなければ戻さない', await interrupted({ ...batch, state: 'MERGED' }) === ''
+    && await interrupted(null) === '');
+
+  const restored = [];
+  const outside = (n, reason) => ({ ...pr(n), mergeQueueEntry: null,
+    timelineItems: { nodes: [{ __typename: 'RemovedFromMergeQueueEvent', reason }] } });
+  const failedBatch = outside(55, 'failed_checks');
+  try {
+    await monitor({
+      read: n => n === 55 ? failedBatch : outside(n, n === 1 ? 'manual' : 'failed_checks'),
+      report() {}, enqueue(id) { restored.push(id); },
+    }, failedBatch, [1, 2], { ...clock, resume: true });
+  } catch (err) { if (!err.message.includes('failed_checks')) throw err; }
+  t.ok('再開時は最後に手動で外された元の PR だけを戻す', restored.join() === 'p1');
 
   // 二つの枝が独立に互いの先端を取り込むと、どちらも共通の祖先になる。
   const dir = mkdtempSync(path.join(tmpdir(), 'merge-batch-test-'));
