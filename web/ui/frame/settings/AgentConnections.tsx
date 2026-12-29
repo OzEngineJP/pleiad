@@ -280,7 +280,7 @@ function CliSelectionSection({ st, cli, backend, toUpdate, t }: { st: Auth; cli:
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [custom, setCustom] = useState('');
-  const [probe, setProbe] = useState<{ path: string; state: 'checking' | 'ok' | 'missing' | 'unreadable'; row: (CliExecutable & { exists?: boolean }) | null } | null>(null);
+  const [inputProbe, setProbe] = useState<{ path: string; state: 'checking' | 'ok' | 'missing' | 'unreadable'; row: (CliExecutable & { exists?: boolean }) | null } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [flash, setFlash] = useState(false);
   const probeSeq = useRef(0);
@@ -329,10 +329,16 @@ function CliSelectionSection({ st, cli, backend, toUpdate, t }: { st: Auth; cli:
   const pendingMatches = (key: string) => pendingKey !== null && (key === 'auto' ? pendingKey === 'auto' : sameExePath(pendingKey, key));
   const running = status?.runningConversations ?? 0;
 
+  // 選択済みのパスはサーバーの最新の版を使う。入れ替え中に再検査・再選択しない。
+  const selectedCustom = checked === 'custom' && sameExePath(custom.trim(), status?.selected);
+  const probe = selectedCustom ? {
+    state: status?.missingSelected ? 'missing' : status?.unreadableSelected ? 'unreadable' : 'ok',
+    row: status?.effective,
+  } : inputProbe;
   useEffect(() => {
-    if (checked !== 'custom' || !custom.trim()) { setProbe(null); return; }
-    const value = custom.trim();
     const seq = ++probeSeq.current;
+    if (selectedCustom || checked !== 'custom' || !custom.trim()) { setProbe(null); return; }
+    const value = custom.trim();
     setProbe({ path: value, state: 'checking', row: null });
     const timer = setTimeout(() => {
       void cli.probe(value).then(async row => {
@@ -344,7 +350,7 @@ function CliSelectionSection({ st, cli, backend, toUpdate, t }: { st: Auth; cli:
       }).catch(() => { if (probeSeq.current === seq) setProbe({ path: value, state: 'missing', row: null }); });
     }, CUSTOM_PROBE_MS);
     return () => clearTimeout(timer);
-  }, [custom, checked, cli]);
+  }, [custom, checked, cli, selectedCustom]);
 
   async function choose(key: string) {
     if (disabled) return;
@@ -363,7 +369,7 @@ function CliSelectionSection({ st, cli, backend, toUpdate, t }: { st: Auth; cli:
   const runningDiff = Boolean(runningExe && eff && (runningExe.version && eff.version ? runningExe.version !== eff.version : !sameExePath(runningExe.path, eff.path)));
   const shownExe = runningExe ?? eff;
   const displayPath = shownExe?.pathDisplay || shownExe?.path || st.cliPath || '';
-  const version = shownExe?.version || st.cliVersion || '';
+  const version = shownExe?.version || (sameExePath(shownExe?.path, eff?.path) && eff?.version) || st.cliVersion || '';
   const warnMissing = status?.missingSelected === true;
   const showNewer = Boolean(status?.newerVersion && eff?.version && status.newerVersion !== eff.version);
   const more = candidates.length;

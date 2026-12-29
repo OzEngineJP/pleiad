@@ -30,7 +30,7 @@ import { createComputerLock } from './computer-use/lock.mjs';
 import { createShots as createComputerShots } from './computer-use/shots.mjs';
 import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mjs';
 import { normalizeComputerUse } from './computer-use/policy.mjs';
-import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates, filterRoutingCandidates } from './delegation-routing.mjs';
@@ -715,7 +715,7 @@ try {
 const contextBases = createContextBases({ file: path.join(store.dataDir, 'context-bases.json') });
 await contextBases.load();
 
-import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
+import { installation, cliCommand, claudeExecutable, cliReplacement, trackCliUpdate } from "./cli-installation.mjs";
 import { ensurePublishedCliVersion, readPublishedCliVersion } from './cli-published-versions.mjs';
 import { cliUpdateHelp, cliUpdatePlan, updateCli } from './cli-update.mjs';
 import { createClaudeLogin } from './claude-login.mjs';
@@ -6050,7 +6050,7 @@ async function cliSelectionStatus(backendId) {
   const state = cliSelectionState(backend.id);
   const publishedVersion = readPublishedCliVersion(backend.id);
   refreshPublishedCli(backend.id);
-  const info = await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
+  const info = state.beforeUpdate?.info ?? await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
   const running = runningCliConversations(backend.id).length;
   return fillCliExecutableState(backend, info, {
     mode: info.mode,
@@ -6083,7 +6083,7 @@ async function fillCliExecutableState(backend, info, status) {
 
 /** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置いて（暇ならすぐ切り替えて）true を返す。busy で残った保留も、実行ファイルが消えたら待つ理由が無くなるので確かめ直す */
 async function maybePlanCliUpdate(backend) {
-  if (!backend?.cliSelection?.updateCheck) return;
+  if (!backend?.cliSelection?.updateCheck || cliReplacement(backend.id)) return;
   const id = backend.id;
   const state = cliSelectionState(id);
   if (state.switching || (state.pending && state.pending.upgrade !== true)) return;
@@ -6231,7 +6231,11 @@ async function updateCliNow(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend) throw new Error(t('agents.unknown'));
   const state = cliSelectionState(backend.id);
-  state.updating ??= runCliUpdate(backend, state).finally(() => { state.updating = null; });
+  state.updating ??= runCliUpdate(backend, state).finally(() => {
+    state.beforeUpdate = null;
+    state.lastAuth = null;
+    state.updating = null;
+  });
   await state.updating;
   return emitCliStatus(backend.id);
 }
@@ -6242,8 +6246,12 @@ async function runCliUpdate(backend, state) {
   const info = inspect();
   if (!info.newerVersion || info.mode === 'env' || !cliUpdatePlan(backend.id, info.effective)?.runnable) return;
   state.updateFailure = null;
-  // 更新中の印（state.updating）が置かれてから流す
+  // npm が実行ファイルを外している間も、画面には更新直前の状態を返す。更新の成否の判定は実物を読む。
+  const installed = installation(backend.id);
+  // 認証をここで取り直すと、入れ替える直前に Codex のプロセスを起動してしまう。
+  state.beforeUpdate = { info, installed, auth: state.lastAuth ?? { supported: true, ...installed } };
   await Promise.resolve();
+  trackCliUpdate(backend.id, info.effective.path, state.updating);
   await emitCliStatus(backend.id);
   const result = await updateCli(backend.id, { inspect }).catch(() => ({ ok: false, reason: 'failed' }));
   if (!result.ok) {
@@ -8677,6 +8685,8 @@ const opsAgents = {
   // 認証はエージェントごとに持ち方が違う。持たないものは supported:false を返す（web はボタンごと隠す）
   authStatus: async (id, probe = false) => {
     const backend = await pickBackend(null, id);
+    const before = cliSelections.get(backend.id)?.beforeUpdate;
+    if (before) return { backend: backend.id, status: before.auth };
     const installed = installation(backend.id, { forceProbe: probe });
     // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない）。CLI の有無・ログインと別に出す
     const sdk = backend.sdk ? { sdk: backend.sdk.status() } : {};
@@ -8690,7 +8700,9 @@ const opsAgents = {
     const expired = auth.loggedIn && authExpired.has(backend.id) ? { expired: true } : {};
     // Pleiad に登録したアカウント（トークン・資格情報）で会話が走る人は、CLI のログインが無くても使えるかもしれない（画面は「使えるかもしれない」に数える）
     const accountReady = !auth.loggedIn && (await accountRows(backend).catch(() => [])).some(a => a.ready) ? { accountReady: true } : {};
-    return { backend: backend.id, status: { supported: true, ...installed, ...auth, ...where, ...expired, ...accountReady, ...sdk } };
+    const status = { supported: true, ...installed, ...auth, ...where, ...expired, ...accountReady, ...sdk };
+    if (backend.cliSelection) cliSelectionState(backend.id).lastAuth = status;
+    return { backend: backend.id, status };
   },
 };
 
@@ -14176,6 +14188,32 @@ function hostInvokeFor(agentLocale) {
 async function launchTurn(ctx, dispatch = null) {
   // ここで git は走らせない（遅いファイルシステムでターンの始まりを待たせない）
   const { turn, backend, hooks, runArgs } = ctx;
+  const replacing = cliReplacement(backend.id);
+  if (replacing) {
+    // 送信待ちのままなら取り消せる。中断も更新そのものは止めない。
+    const { signal } = turn.ac;
+    const { sessionId, args } = ctx;
+    await new Promise(resolve => {
+      const done = () => {
+        signal.removeEventListener('abort', done);
+        unwatch?.();
+        resolve();
+      };
+      const unwatch = dispatch && args.messageId ? watchOutbox(sessionId, messages => {
+        if (!messages.some(m => m.id === args.messageId && m.status === 'queued')) done();
+      }) : null;
+      signal.addEventListener('abort', done, { once: true });
+      replacing.job.then(done, done);
+      if (signal.aborted) done();
+    });
+    if (signal.aborted) {
+      ctx.emit({ type: 'turnResult', outcome: 'aborted' });
+      return;
+    }
+    if (hooks.canInvoke && !hooks.canInvoke()) return { requeue: true, beforeInvoke: true };
+    // 更新に失敗して指定先が戻らなければ、自動選択の別の版には渡さない。
+    if (!existsSync(replacing.file) && cliCommand(backend.id)) throw Object.assign(new Error(t('cli.installAgent')), { undelivered: true });
+  }
   await hooks.beforeDelivery?.();
   if (dispatch) {
     if (await dispatch() === false) return { requeue: true, beforeInvoke: true };
@@ -15599,25 +15637,31 @@ async function abortSessions({ sessionId = null, reason, internal = false, turn:
   return { aborted: targets.length, reason: why, tasks: taskCount, pausedMessages };
 }
 
+function watchOutbox(sessionId, check) {
+  let set = outboxWatchers.get(sessionId);
+  if (!set) outboxWatchers.set(sessionId, set = new Set());
+  set.add(check);
+  outbox.list(sessionId).then(check, () => check([]));
+  return () => {
+    set.delete(check);
+    if (!set.size && outboxWatchers.get(sessionId) === set) outboxWatchers.delete(sessionId);
+  };
+}
+
 /** 送信待ちの ids がどれも queued / sending でなくなるまで待つ（始まった・失敗した・取り消した）。ms で諦める */
 function outboxSettled(sessionId, ids, ms = 120000) {
   const wanted = new Set(ids);
   return new Promise(resolve => {
-    let set = outboxWatchers.get(sessionId);
-    if (!set) outboxWatchers.set(sessionId, set = new Set());
     const done = () => {
       clearTimeout(timer);
-      set.delete(check);
-      if (!set.size && outboxWatchers.get(sessionId) === set) outboxWatchers.delete(sessionId);
+      unwatch();
       resolve();
     };
-    const check = messages => {
+    const unwatch = watchOutbox(sessionId, messages => {
       if (!messages.some(m => wanted.has(m.id) && (m.status === 'queued' || m.status === 'sending'))) done();
-    };
+    });
     const timer = setTimeout(done, ms);
     timer.unref?.();
-    set.add(check);
-    outbox.list(sessionId).then(check, done);
   });
 }
 
@@ -17144,7 +17188,7 @@ wss.on("connection", (ws, req) => {
         case "onboardingStatus":
           return reply(true, {
             homeDir: os.homedir(),
-            agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...installation(b.id) })),
+            agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...(cliSelections.get(b.id)?.beforeUpdate?.installed ?? installation(b.id)) })),
             ...(await readOnboarding()),
             ...(BOOT_ENV.PLEIAD_KIND === 'cloud' && { skipOnboarding: true }),
           });

@@ -67,10 +67,11 @@ export default async function (t) {
   t.ok('正式版と β が並ぶときは semver の新しいほうを選ぶ。α だけなら null', latestReleaseVersion(['v0.2.0-beta.3', 'v0.2.0']) === '0.2.0' && latestReleaseVersion(['alpha-v1.0.1-alpha.1']) === null);
   t.ok('版 = base-beta.(起点の番号 + 進んだ commit 数)', betaVersion({ base: '0.49.1', number: 48 }, 1) === '0.49.1-beta.49' && betaVersion({ base: '0.50.0', number: 0 }, 7) === '0.50.0-beta.7');
   t.ok('進んだ commit が 0 以下・小数なら版を作らない', [0, -1, 1.5, NaN].every((n) => throws(() => betaVersion({ base: '1.0.0', number: 0 }, n)) !== null));
-  t.ok('正式版の次の起点は X.Y.(Z+1)・起点のタグは正式版・番号は 0', JSON.stringify(betaBaseAfterStable('0.50.3')) === JSON.stringify({ base: '0.50.4', anchor: 'v0.50.3', number: 0 }) && throws(() => betaBaseAfterStable('0.50.3-beta.1')) !== null);
+  const previous = { anchor: 'v0.49.4', number: 5 };
+  t.ok('正式版の次は X.Y.(Z+1) で main 上の起点を保つ', betaBaseText(betaBaseAfterStable('0.50.3', previous)) === betaBaseText({ base: '0.50.4', ...previous }) && throws(() => betaBaseAfterStable('0.50.3-beta.1', previous)) !== null);
   const stable = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const repoBase = readBetaBase(ROOT);
-  t.ok('先行版の起点はリポジトリの正式版と一致する', betaBaseText(repoBase) === betaBaseText(betaBaseAfterStable(stable)), JSON.stringify(repoBase));
+  if (!stable.includes('-')) t.ok('先行版の番号は正式版の次', repoBase.base === betaBaseAfterStable(stable, repoBase).base, JSON.stringify(repoBase));
 
   // ---- 出荷物の範囲 ----
   t.ok('出荷物: core・web・desktop・mobile・relay・bin・packages・skills・配布の設定は対象', ['core/a.mjs', 'web/a.mjs', 'desktop/a.cjs', 'mobile/a.ts', 'relay/a.mjs', 'bin/pleiad.mjs', 'packages/design-tokens/tokens.json', 'skills/visualize/SKILL.md', 'electron-builder.yml', 'package.json'].every(isShippingPath));
