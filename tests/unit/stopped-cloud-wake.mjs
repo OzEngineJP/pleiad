@@ -7,6 +7,10 @@
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { createSidebarWrites } from '../../web/sidebar-writes.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
+import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
 import { STOPPED_MESSAGE_KEYS, treatmentOf } from '../../web/stopped-when.mjs';
 import { WAKING_QUERIES } from '../../web/stopped-ops.generated.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -151,6 +155,14 @@ export default async function (t) {
     s.hosts.closeAll();
   }
 
+  for (const command of ['deleteUnsentSession', 'setTitle', 'setStatus', 'setGrouped', 'createStatus', 'renameStatus', 'setStatusIcon',
+    'compactConversation', 'setConversationAutoCompaction', 'setTurnSettings', 'setMode']) {
+    const s = setup({ wakes: true });
+    const error = await fail(s.router.requestHost(command, { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', sessionId: 's1' }));
+    t.ok(`${command}: 一覧の書き込みは起こして届ける`, !error && s.woke === 1 && s.sent.some(x => x.command === command), error?.message);
+    s.hosts.closeAll();
+  }
+
   // ---- 起こす扱いの読むだけの op: つなぎ直し中に出たもの・人が何もしていない時のものは起こさない
   {
     const host = 'cloudzzzzzzzzzzzzzzsuqzjlw';
@@ -222,7 +234,11 @@ export default async function (t) {
       const hosts = createHostConnections({ local: plus, plus, localHostId: 'mine'.padEnd(26, 'z'), stoppedRead: createStoppedCloudAccess({ read: stoppedLists.read }) });
       const delivered = [];
       const router = createHostRouter({ localHostId: () => 'mine'.padEnd(26, 'z'), hostConnections: hosts, wakeReadyLimitMs: 50,
-        localRequestHost: async (command, payload) => { delivered.push({ command, payload }); return { ok: true }; } });
+        localRequestHost: async (command, payload) => {
+          delivered.push({ command, payload });
+          if (!plus.connected) throw new Error('offline');
+          return { ok: true };
+        } });
       return { plus, hosts, router, delivered };
     };
     const own = make({ wakes: true });
@@ -233,6 +249,39 @@ export default async function (t) {
     const searched = await fail(stuck.router.requestHost('invoke', { op: 'sessions.search', args: { query: 'a' } }));
     t.ok('自分のクラウド: 検索は起こさず、文言の鍵つきで失敗する', searched?.code === 'stopped-unavailable' && searched.messageKey === 'stopped.unavailable' && stuck.plus.woke === 0 && stuck.delivered.length === 0, String(searched?.code));
     stuck.hosts.closeAll();
+
+    // 一覧の削除は invoke ではなく、従来の命令で画面を配ったホストへ送る。
+    for (const wakes of [true, false]) {
+      const { plus, hosts, router, delivered } = make({ wakes });
+      setOwnHostSource(() => plus.status.host.id);
+      const row = { id: 's1' };
+      let rows = [row];
+      let failure;
+      const writes = createSidebarWrites({
+        actions: createSidebarActions(router.requestHost), createSaveOperation, sessions: () => rows,
+        patch: ({ removed }) => { rows = rows.filter(s => !removed.includes(s.id)); },
+        refresh: async () => {}, paint() {}, clearDraft() {}, animateDelete() {}, bounce() {},
+        enqueuePaint: () => 1, cancelPaint() {},
+        t: key => key, showUndo: (key, retry, options) => { failure = { key, retry, options }; },
+      });
+      try {
+        await writes.deleteSessionRow(row, 'deleteSession');
+        const visible = writes.visibleSessionRows();
+        if (wakes) {
+          t.ok('一覧から削除するとクラウドを起こし、接続後に一度だけ削除して行を消す',
+            plus.woke === 1 && delivered.length === 1 && delivered[0].command === 'deleteSession'
+            && delivered[0].payload.sessionId === row.id && !failure && !visible.length);
+        } else {
+          t.ok('起こせなければ削除を送らず、一覧に行を残して再試行できる失敗を出す',
+            plus.woke === 1 && !delivered.length && visible[0]?.id === row.id && !writes.pendingRows.has(row.id)
+            && failure?.key === 'pending.failed' && failure.options?.retry && typeof failure.retry === 'function');
+        }
+      } finally {
+        writes.dispose();
+        setOwnHostSource(null);
+        hosts.closeAll();
+      }
+    }
   }
 
   // ---- 起動待ちの画像の取り込みを取りやめたら、起きても送らない
