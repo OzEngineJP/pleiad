@@ -83,7 +83,9 @@ export default async function(t) {
         const smoke = steps.findIndex(s => s.name === 'Packaged UI startup smoke');
         const upload = steps.findIndex(s => s.uses?.startsWith('actions/upload-artifact@'));
         assert.ok(smoke >= 0 && upload > smoke, `${file}/${jobName} must gate artifact upload on UI startup`);
-        assert.ok(!steps[smoke]['continue-on-error'] && !steps[smoke].if);
+        assert.ok(!steps[smoke]['continue-on-error']);
+        // Evaluation release の mac は両 CPU 版を Intel で組むので、その場で起動できる x64 だけをここで確かめる。arm64 は下の実機の確認が受け持つ
+        assert.equal(steps[smoke].if, file === 'evaluation-release.yml' && jobName === 'mac' ? "matrix.arch == 'x64'" : undefined);
         if (jobName !== 'windows') {
           // stapler（公証 ticket の lookup）と spctl（Gatekeeper の照合）は Apple のサーバーへ出るので、
           // 一時的な失敗だけを試し直す形（verify_apple）に固定する。裸で呼ぶ形に戻ったらここで落とす
@@ -112,6 +114,15 @@ export default async function(t) {
     assert.equal(evaluation.jobs.mac['timeout-minutes'], 45);
     assert.ok(evaluation.jobs.mac.steps.some(s => s.uses?.startsWith('actions/checkout@') && s.with?.path === 'release-prep' && s.with['sparse-checkout'] === 'scripts'));
     assert.ok(!/run: npm run desktop:dist .*--mac/.test(evaluationText), 'mac build must not call desktop:dist directly');
+    // arm64 版の画面の起動は Apple シリコンの実機で確かめる。正式版は、同じ commit で通るまで公開しない
+    const native = parse(await fs.readFile(new URL('.github/workflows/arm64-smoke.yml', root), 'utf8')).jobs.smoke;
+    const nativeSmoke = native.steps.find(s => s.name === 'Packaged UI startup smoke');
+    assert.ok(nativeSmoke?.run === 'node scripts/release-ui-smoke.mjs' && !nativeSmoke['continue-on-error'] && !nativeSmoke.if && !native['continue-on-error'],
+      'the arm64 app must start on Apple Silicon');
+    assert.equal(evaluation.jobs.arm64.uses, './.github/workflows/arm64-smoke.yml');
+    assert.ok(evaluation.jobs.publish.needs.includes('arm64')
+      && evaluation.jobs.publish.if.includes("(contains(needs.source.outputs.tag, '-') || (needs.arm64.result == 'success' && needs.arm64.outputs.verified_sha == needs.source.outputs.sha))"),
+      'a stable release must wait for the arm64 startup check');
     t.ok('Every release packaging job must pass the real UI startup gate before upload', true);
   } finally { await fs.rm(scratch, { recursive: true, force: true }); }
 }
