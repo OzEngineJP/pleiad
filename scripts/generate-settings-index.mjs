@@ -1,6 +1,6 @@
 // web/settings-index.generated.mjs（設定の検索が探す欄の名前と、その欄があるページ・タブ）を、画面のソースから作る。
 // 生成ファイルは編集元と同じコミットに含める。
-// 使い方: node scripts/generate-settings-index.mjs（--check は古ければ失敗する。tests/lint-settings-index.mjs が同じ確認をする）
+// 使い方: node scripts/generate-settings-index.mjs（--check は古ければ失敗する。画面のソースとの一致は tests/unit/react-ui-lint.mjs が確かめる）
 //
 // 拾い方: 設定の登録（web/ui/frame/desktopSettings.tsx の page('<ページ>', …)）から、描く部品を順にたどる。
 // `tab === '<タブ>'` の条件で、その部品がどのタブのものかを決める（条件の無い所は、全部のタブに共通のもの）。
@@ -253,6 +253,30 @@ export function unreachedFields(index, files) {
       ts.forEachChild(node, visit);
     };
     visit(module.tree);
+  }
+  return problems;
+}
+
+const textAt = (dictionary, key) => key.split('.').reduce((node, name) => node?.[name], dictionary);
+
+/** 一覧の名前と言い換えの表が、辞書・ページの表にあるか */
+export function checkNames({ fields, words, dictionary, pages }) {
+  const problems = [];
+  const known = new Set(pages.flatMap(([id, , , , , tabs = []]) => [`page.${id}`, ...tabs.map(([tab]) => `page.${id}/${tab}`)]));
+  for (const { at, label } of fields) {
+    const text = textAt(dictionary, label);
+    if (typeof text !== 'string') problems.push({ rule: 'settings-index-key', message: `${at}: ${label} が辞書（web/locales/ja/ui.json）に無い` });
+    else if (text.includes('{{')) problems.push({ rule: 'settings-index-params', message: `${at}: ${label} は名前に差し込みがある。データで決まる名前なら、行に unlisted を付ける` });
+  }
+  for (const [key, name] of Object.entries(words)) {
+    if (key.startsWith('page.') ? !known.has(key) : typeof textAt(dictionary, key) !== 'string') {
+      problems.push({ rule: 'settings-search-words', message: `SEARCH_WORDS の ${key} が、ページの表にも辞書にも無い` });
+    }
+    if (typeof textAt(dictionary, `settings.searchWords.${name}`) !== 'string') problems.push({ rule: 'settings-search-words', message: `settings.searchWords.${name} が辞書に無い` });
+  }
+  const used = new Set(Object.values(words));
+  for (const name of Object.keys(textAt(dictionary, 'settings.searchWords') ?? {})) {
+    if (!used.has(name)) problems.push({ rule: 'settings-search-words', message: `settings.searchWords.${name} は、SEARCH_WORDS のどこからも使われていない` });
   }
   return problems;
 }

@@ -1,6 +1,6 @@
 /* ==================== 設定の検索 ====================
    左の列の検索が探す名前: ページ・タブ・欄。欄の名前は、画面のソースから作った一覧（web/settings-index.generated.mjs。
-   作るのは scripts/generate-settings-index.mjs、書き忘れ・古い一覧は tests/lint-settings-index.mjs が落とす）と、Plus の設定の契約の fields。
+   作るのは scripts/generate-settings-index.mjs、書き忘れ・古い一覧は tests/unit/react-ui-lint.mjs が落とす）と、Plus の設定の契約の fields。
    前の名前・言い換えは、下の SEARCH_WORDS で辞書の settings.searchWords の行につなぐ。 */
 // i18n-dynamic: settings.searchWords.
 import { SETTINGS_INDEX } from './settings-index.generated.mjs';
