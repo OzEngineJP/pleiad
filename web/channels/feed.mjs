@@ -1020,7 +1020,8 @@ export function createFeed(services) {
     const ids = ['', ...statusSet().map((s) => s.id), ARCHIVE_STATUS];
     const paging = Object.fromEntries(ids.map((id) => [id, { hasMore: boardHasMore(id), page: boardPages.get(id)?.version ?? 0 }]));
     // ほかのホストのスレッドは、行の口が全部持っているので読み足さない
-    const away = others.rows().map((r) => ({ threadId: r.id, channelId: S.id, title: r.title, count: r.replyCount, unread: rowUnread(r),
+    const otherRows = others.rows();
+    const away = otherRows.map((r) => ({ threadId: r.id, channelId: S.id, title: r.title, count: r.replyCount, unread: rowUnread(r),
       rootAt: r.createdAt, lastAt: r.activityAt, activeAt: r.activityAt, statusId: statusIdNamed(r.status) }));
     const totals = boardTotals && away.length ? { ...boardTotals } : boardTotals;
     if (totals !== boardTotals) for (const r of away) totals[r.statusId] = (totals[r.statusId] ?? 0) + 1;
@@ -1035,7 +1036,8 @@ export function createFeed(services) {
       groups,
       layout: layoutNow(), narrow: narrow(), selected: S.viewThread ?? null, fold: viewPref.fold, writable: organizable(),
       when: (at) => whenText(at),
-      onOpen: (threadId) => hostOf(others.get(threadId)).openThread(S.id, threadId),
+      // アーカイブや古いスレッドは流れに本文が無い。カードを作った一覧の行からホストを取る。
+      onOpen: (threadId) => hostOf(otherRows.find(row => row.id === threadId)).openThread(S.id, threadId),
       onCardMenu: cardMenu,
       onGroupMenu: groupMenu,
       onIcon: pickStatusIcon,

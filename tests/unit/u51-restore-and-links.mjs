@@ -347,10 +347,10 @@ export default async function (t) {
     t.ok('#pleiad/chats/<hostId>/<sessionId> も (hostId, sessionId) に解決する',
       a2?.hostId === HOST_B && a2?.sessionId === 'sess-2');
 
-    const navSeen = [];
+    const navSeen = [], channels = [];
     const nav = createNotificationNavigation({
       openSession: async (id, opts) => { navSeen.push([id, opts]); return true; },
-      openChannel: async () => true,
+      openChannel: async target => { channels.push(target); return true; },
       openSettings: () => {},
       closeDrawer: () => {},
       resolveSession: () => ({ bot: true }),
@@ -358,6 +358,13 @@ export default async function (t) {
     await nav.open({ sessionId: 'sess-remote', hostId: HOST_A });
     t.ok('通知からのリンク解決はリモート hostId をそのまま openSession へ渡す',
       navSeen.length === 1 && navSeen[0][0] === 'sess-remote' && navSeen[0][1]?.hostId === HOST_A);
+
+    const notice = 'channel:c1:t1:p1';
+    await nav.open(notice, { hostId: HOST_A });
+    await nav.open({ sessionId: notice, hostId: HOST_A });
+    await nav.open({ channelId: 'c1', threadId: 't1', postId: 'p1', hostId: HOST_A });
+    t.ok('通知を押した時・通知から起動した時・受信トレイから同じホストの投稿へ移る',
+      channels.length === 3 && channels.every(row => row.hostId === HOST_A && row.channelId === 'c1' && row.threadId === 't1' && row.postId === 'p1'));
 
     // wanted に { sessionId, hostId } を渡した起動で、ローカル一覧待ちせずに openNotification へ流す
     const wantedCalls = [];
