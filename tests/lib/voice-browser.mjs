@@ -87,7 +87,7 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
   resetTranscript();
   const api = await startFakeOpenRouter({ speechStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150, chat });
   const server = await startServer({
-    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
+    env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_STT_CALL_LOG: path.join(scratch, 'stt-calls.log'), PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
     dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
   });
   const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -129,7 +129,81 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
     voice.lastPage = page;
     page.on('pageerror', (e) => { throw e; });
     if (process.env.VOICE_DEBUG_DOM) page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('console:', m.text()); });
-    await page.addInitScript(() => { try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {} });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {}
+      const probe = window.__voiceCaptureProbe = { gum: [], audio: [], sockets: [] };
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = (constraints) => {
+        const row = { startAt: performance.now() };
+        probe.gum.push(row);
+        const audio = constraints?.audio;
+        const unprocessed = audio && typeof audio === 'object'
+          ? { ...constraints, audio: { ...audio, echoCancellation: false, noiseSuppression: false, autoGainControl: false } }
+          : constraints;
+        return getUserMedia(unprocessed).then((stream) => {
+          row.resolvedAt = performance.now();
+          const track = stream.getAudioTracks()[0];
+          if (track) row.track = { muted: track.muted, readyState: track.readyState, settings: track.getSettings() };
+          return stream;
+        }, (error) => {
+          row.errorAt = performance.now();
+          row.error = String(error && `${error.name}: ${error.message}` || error);
+          throw error;
+        });
+      };
+      const NativeAudioContext = window.AudioContext;
+      if (NativeAudioContext) {
+        window.AudioContext = function AudioContext() {
+          const context = new NativeAudioContext();
+          const row = { createdAt: performance.now(), state: context.state, sampleRate: context.sampleRate };
+          probe.audio.push(row);
+          const resume = context.resume.bind(context);
+          context.resume = () => {
+            row.resumeStartAt = performance.now();
+            return resume().then((value) => { row.resumedAt = performance.now(); row.resumedState = context.state; return value; }, (error) => { row.resumeError = String(error); throw error; });
+          };
+          if (context.audioWorklet) {
+            const addModule = context.audioWorklet.addModule.bind(context.audioWorklet);
+            context.audioWorklet.addModule = (...args) => {
+              row.moduleStartAt = performance.now();
+              return addModule(...args).then((value) => { row.moduleAt = performance.now(); return value; }, (error) => { row.moduleError = String(error); throw error; });
+            };
+          }
+          return context;
+        };
+        window.AudioContext.prototype = NativeAudioContext.prototype;
+      }
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        try {
+          if (typeof data === 'string' && data.startsWith('{"t":"hello"') && data.includes('"polish"')) {
+            const row = { helloAt: performance.now(), frames: 0, bytes: 0, voiced: 0, firstFrameAt: null, firstVoiceAt: null, lastVoiceAt: null, maxRms: 0 };
+            probe.sockets.push(row);
+            this.__voiceCaptureProbe = row;
+          } else if (this.__voiceCaptureProbe && typeof data !== 'string') {
+            const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            let sum = 0;
+            for (let at = 0; at + 1 < bytes.byteLength; at += 2) {
+              const v = view.getInt16(at, true) / 32768;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / Math.max(1, Math.floor(bytes.byteLength / 2)));
+            const row = this.__voiceCaptureProbe, at = performance.now();
+            row.frames++;
+            row.bytes += bytes.byteLength;
+            row.maxRms = Math.max(row.maxRms, rms);
+            if (row.firstFrameAt === null) row.firstFrameAt = at - row.helloAt;
+            if (rms >= 0.012) {
+              row.voiced++;
+              if (row.firstVoiceAt === null) row.firstVoiceAt = at - row.helloAt;
+              row.lastVoiceAt = at - row.helloAt;
+            }
+          }
+        } catch {}
+        return send.call(this, data);
+      };
+    });
     await page.goto(URL_);
     await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForFunction(() => document.getElementById('send') && document.querySelector('.vc-call'));
@@ -148,6 +222,14 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
     } catch (e) {
       console.error('失敗:', e.message);
       if (voice.lastPage && process.env.VOICE_DEBUG_DOM) console.error(await voice.lastPage.evaluate(() => [...document.querySelector('#thread')?.children ?? []].map((n) => `${n.tagName}.${n.className}`).join('\n')).catch(() => ''));
+      if (voice.lastPage) console.error('capture probe:', JSON.stringify(await voice.lastPage.evaluate(() => window.__voiceCaptureProbe ?? null).catch(() => null)));
+      const sttLog = path.join(scratch, 'stt-calls.log');
+      if (fs.existsSync(sttLog)) {
+        const lines = fs.readFileSync(sttLog, 'utf8').trim().split('\n').filter(Boolean);
+        const counts = {};
+        for (const line of lines) counts[line] = (counts[line] ?? 0) + 1;
+        console.error('stt calls:', JSON.stringify({ counts, last: lines.slice(-20) }));
+      }
       console.error(server.tail(40));
       process.exitCode = 1;
     } finally {
