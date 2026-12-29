@@ -365,7 +365,7 @@ export const delegationOps = [
 
   // 委譲先の自動選択の今の状態（設定・使える候補・警告）。自動選択に使うキーは持たない（登録の有無だけ）。設定を変えるのは settings.set の delegationRouting
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'delegation.routing',
     summary: 'agent:ops.delegation.routing.summary',
     risk: 'read',

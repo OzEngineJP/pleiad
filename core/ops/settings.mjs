@@ -680,7 +680,7 @@ async function prepareReset(ctx, { key, backend, scope, folder, item }) {
 
 export const settingOps = [
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Settings declared by the application' },
     id: 'settings.list',
     summary: 'agent:ops.settings.list.summary',
@@ -706,7 +706,7 @@ export const settingOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One setting and its choices' },
     id: 'settings.get',
     summary: 'agent:ops.settings.get.summary',
@@ -724,7 +724,7 @@ export const settingOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Schema of the built-in settings registry' },
     id: 'settings.schema',
     summary: 'agent:ops.settings.schema.summary',
