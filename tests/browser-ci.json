@@ -72,6 +72,7 @@
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
   "host-page-origin.mjs": 8,
   "host-parity-settings.mjs": 30,
+  "settings-one-target.mjs": 150,
   "host-parity-account.mjs": 20,
   "host-parity-login.mjs": 20,
   "host-parity-browser.mjs": 25,

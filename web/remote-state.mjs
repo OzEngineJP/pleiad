@@ -116,9 +116,12 @@ export function chainedDevices(id, devices = []) {
   return out;
 }
 
-/** 「許可した端末」「取り消した端末」の値。この PC・ほかの端末の名前・分からなければ空（行を出さない） */
-export function approverName(approvedBy, approvedByName) {
-  if (approvedBy === 'host') return t('settings.remote.detail.thisPc');
+/**
+ * 「許可した端末」「取り消した端末」の値。その一覧を持つ PC・ほかの端末の名前・分からなければ空（行を出さない）
+ * @param {string} [hostName] 別の PC の一覧を見ているときの、その PC の名前
+ */
+export function approverName(approvedBy, approvedByName, hostName = undefined) {
+  if (approvedBy === 'host') return hostName ?? t('settings.remote.detail.thisPc');
   if (!approvedBy) return '';
   return approvedByName || t('settings.remote.devices.unnamed');
 }
