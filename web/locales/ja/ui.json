@@ -3,7 +3,7 @@
     "login": "Pleiad Plus へのログインは、{{name}} で行います",
     "cloud": "クラウド",
     "missing": "登録のないホスト",
-    "count": "変更 {{n}} 件を保存しています",
+    "count": "{{name}} の{{message}}",
     "denied": "この PC は、{{name}} で取り消されました",
     "approve": "もう一度許可を依頼する",
     "offline": "{{name}} はオフラインです",
@@ -12,7 +12,7 @@
     "update": "{{name}} の Pleiad を更新すると使えます",
     "checked": "停止中 · 最後に確認した日時 {{date}}",
     "wake": "起動する",
-    "saving": "{{name}} の変更を保存しています（{{n}} 件）",
+    "saving": "変更 {{n}} 件を保存しています",
     "saveFailed": "{{name}} の変更を保存できませんでした（{{n}} 件）",
     "view": "見る",
     "addPhone": "スマホの追加は、{{name}} で行います"

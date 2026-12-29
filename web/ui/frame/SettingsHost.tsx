@@ -38,7 +38,7 @@ function HostButton({ watch, rows, row, remote, choose, scope, onScope }: {
       onClick={event => {
         if (!selected) return onScope?.();
         const rect = event.currentTarget.getBoundingClientRect();
-        show(anchor ? undefined : { x: Math.max(8, rect.right - 270), y: rect.bottom + 5 });
+        show(anchor ? undefined : { x: Math.max(8, rect.right - 312), y: rect.bottom + 5 });
       }}>
       {!scope && <HostIcon cloud={row.cloud} />}<span>{row.name}</span>
       {selected && <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" /></svg>}
@@ -72,7 +72,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   const rows = (hosts?.list() ?? []).map(row => ({ ...row, cloud: !!row.cloud, permitted: true, available: true, tip: undefined,
     status: [row.ownerName, row.cloud && row.state === 'connecting' ? t('sessionContext.mcp.starting') : row.status,
       row.state === 'offline' && row.last ? t('settingsHost.last', { date: date(row.last) }) : '',
-      counts[row.id] ? t('settingsHost.count', { n: counts[row.id] }) : ''].filter(Boolean).join(' · '),
+      counts[row.id] ? t('settingsHost.saving', { n: counts[row.id] }) : ''].filter(Boolean).join(' · '),
     ownerName: undefined }));
   const found = rows.find(row => row.id === selected);
   const row: Row = found ?? { id: selected ?? '', name: t('settingsHost.missing'), status: '' };
@@ -129,7 +129,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     const values = { name: rows.find(r => r.id === other)?.name ?? t('settingsHost.missing'), n };
     return <div key={other} className="settings-host-state" role="status">
       {!jobs.some(job => job.error) && <RemoteSpinner />}
-      {jobs.some(job => job.error) ? t('settingsHost.saveFailed', values) : t('settingsHost.saving', values)}
+      {jobs.some(job => job.error) ? t('settingsHost.saveFailed', values) : t('settingsHost.count', { name: values.name, message: t('settingsHost.saving', { n }) })}
       <Button className="btn" onClick={() => select(other, [destination])}>{t('settingsHost.view')}</Button>
     </div>;
   });

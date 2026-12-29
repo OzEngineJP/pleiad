@@ -202,7 +202,13 @@ try {
     await lane.getByText('見る', { exact: true }).waitFor();
     {
       await button.click();
-      await menu.getByText('起動しています · 変更 1 件を保存しています').waitFor();
+      const saving = menu.getByText('起動しています · 変更 1 件を保存しています');
+      await saving.waitFor();
+      assert.equal(await saving.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      }), 1);
       await shot('14-別のホスト');
       await page.keyboard.press('Escape');
     }

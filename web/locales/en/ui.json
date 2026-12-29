@@ -3,7 +3,7 @@
     "login": "Sign in to Pleiad Plus on {{name}}",
     "cloud": "Cloud",
     "missing": "Unregistered host",
-    "count": "Saving changes ({{n}})",
+    "count": "{{name}} · {{message}}",
     "denied": "This PC was removed from {{name}}",
     "approve": "Request access again",
     "offline": "{{name}} is offline",
@@ -12,7 +12,7 @@
     "update": "Update Pleiad on {{name}} to use this feature",
     "checked": "Stopped · Last checked {{date}}",
     "wake": "Start",
-    "saving": "Saving changes on {{name}} ({{n}})",
+    "saving": "Saving changes ({{n}})",
     "saveFailed": "Could not save changes on {{name}} ({{n}})",
     "view": "View",
     "addPhone": "Add a phone on {{name}}"
