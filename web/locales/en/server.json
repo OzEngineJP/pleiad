@@ -12,7 +12,7 @@
     }
   },
   "claudeSdk": {
-    "missing": "Claude needs Anthropic's Claude Agent SDK ({{version}}). Download it from the Claude row in Settings → Agents. The SDK comes from the npm registry, and Anthropic's terms apply.",
+    "missing": "Claude needs Anthropic's Claude Agent SDK ({{version}}). Download it from the Claude row in Settings › Connections. The SDK comes from the npm registry, and Anthropic's terms apply.",
     "errors": {
       "offline": "Couldn't download the Claude Agent SDK (no network connection): {{detail}}",
       "proxy": "Couldn't download the Claude Agent SDK (the proxy refused the request): {{detail}}",
@@ -22,7 +22,7 @@
       "extract": "Couldn't unpack the downloaded Claude Agent SDK: {{detail}}",
       "disk": "Couldn't save the Claude Agent SDK: {{detail}}",
       "aborted": "Downloading the Claude Agent SDK was interrupted: {{detail}}",
-      "consent": "You haven't agreed to download the Claude Agent SDK yet. Download it from the Claude row in Settings → Agents."
+      "consent": "You haven't agreed to download the Claude Agent SDK yet. Download it from the Claude row in Settings › Connections."
     }
   },
   "errors": {
@@ -405,7 +405,7 @@
     "resolve": {
       "deleted": "This conversation's connection has been deleted. Choose another connection from the model panel in the input area.",
       "wrongAgent": "This conversation's connection \"{{name}}\" is for {{agent}}. Choose another connection.",
-      "failed": "The last check of the connection \"{{name}}\" failed. Check it again under Connections in Settings › Agent settings, or choose another connection.",
+      "failed": "The last check of the connection \"{{name}}\" failed. Check it again under Settings › Connections, or choose another connection.",
       "keyMissing": "No key is selected for the connection \"{{name}}\". Register one in Settings › Secrets and variables and choose it when editing the connection.",
       "keyUnreadable": "Can't read the key for connection \"{{name}}\"."
     }
@@ -588,7 +588,7 @@
     },
     "usage": {
       "timeout": "Timed out while getting usage.",
-      "needsLogin": "To show usage, press \"Sign in\" on the connection in Settings › Agent settings.",
+      "needsLogin": "To show usage, press \"Sign in\" on the connection in Settings › Connections.",
       "loginAccount": "CLI login",
       "failed": "Could not get usage: {{message}}",
       "failedReauth": "Could not get usage: {{message}}. If this keeps happening, press \"Sign in again\".",
@@ -637,14 +637,14 @@
       "deleted": "The connection selected for this conversation was deleted. Choose another connection."
     },
     "connectors": {
-      "ownDirLogin": "Connection “{{name}}” isn't signed in to claude.ai, or the sign-in has expired. Sign in from Connections in Settings › Agent settings.",
+      "ownDirLogin": "Connection “{{name}}” isn't signed in to claude.ai, or the sign-in has expired. Sign in from Settings › Connections.",
       "keychain": "Can't open the Mac keychain that holds the sign-in for “{{name}}”. Unlock the screen, then send again.",
       "keychainAuth": "The sign-in for connection “{{name}}” was refused. Unlock the Mac keychain, then send again. If it keeps happening after unlocking, sign in again.",
       "ssh": "Connection “{{name}}” can't be used from a login without a screen, such as ssh. Start Pleiad from the Mac's screen.",
       "ownDirLinks": "Couldn't prepare links from the dedicated config folder for “{{name}}” to the shared config folder. Check the folders' contents and permissions.",
       "ownDirLinksWindows": "Couldn't create links in the dedicated config folder for “{{name}}”. Check Windows Developer Mode or permission to create symbolic links, and check folder access.",
       "ownDirProfile": "Couldn't apply connector settings to the dedicated config folder for “{{name}}”.",
-      "login": "The claude.ai sign-in for connection \"{{name}}\" is missing or unreadable. Sign in again from Connections in Settings › Agent settings.",
+      "login": "The claude.ai sign-in for connection \"{{name}}\" is missing or unreadable. Sign in again from Settings › Connections.",
       "version": "Update Claude Code. Registered connections require CLI 2.1.322 or later and the SDK pinned by Pleiad (current: CLI {{cli}} / SDK {{sdk}}, baseline: {{verified}}). Update Pleiad if the SDK differs.",
       "platform": "Connection \"{{name}}\" is not available on this OS ({{platform}}) yet.",
       "env": "Connection \"{{name}}\" cannot be used while another authentication or endpoint is specified ({{names}}, in the environment or settings.json).",
@@ -968,7 +968,7 @@
       "notice": "Notice from Pleiad: {{body}}"
     },
     "auth": {
-      "notLoggedInTurn": "You are not signed in to Antigravity. Sign in with Sign in under Settings › Agents.",
+      "notLoggedInTurn": "You are not signed in to Antigravity. Sign in with Sign in under Settings › Connections.",
       "account": "Google account",
       "detail": "Antigravity (uses your subscription)",
       "notLoggedIn": "Not signed in to Antigravity (use Sign in).",
@@ -986,7 +986,7 @@
       "unknownDefault": "Default (agy settings)",
       "unknownDefaultNote": "Uses your agy settings as is (Pleiad cannot read them).",
       "effortReason": "The agy default model is unknown, so choose a model to pick an effort.",
-      "checkNeeded": "Antigravity's model list has not been verified yet, so the saved effort cannot be applied. In Settings > Agents, recheck Antigravity's status, then send again."
+      "checkNeeded": "Antigravity's model list has not been verified yet, so the saved effort cannot be applied. In Settings › Connections, recheck Antigravity's status, then send again."
     },
     "usage": {
       "badResponse": "The usage response has an invalid format.",
@@ -1066,8 +1066,8 @@
       "docPlaceUndoFailed": "The instructions and Skills table was saved, but registering the place failed ({{error}}) and the table change couldn't be undone ({{undo}}). Only the table change remains. Press the same cell again to retry registering the place",
       "docRemoveAfterLegacy": "The place's settings were cleared, but its settings in the instructions and Skills table couldn't be removed ({{error}}). The table settings remain, so this place still follows the table. Press \"Reset to the global settings\" again",
       "legacyAfterTouch": {
-        "instruction": "Instructions at {{place}} are decided by the instructions and Skills table in Settings > Plugins. Changing the old settings (owner, sources, exclusions) would not change what reaches which agent, so nothing was saved. Switch the cells in the table instead. To stop using the table and go back to the old settings, clear the place's settings (\"Reset to the global settings\" in a conversation's right panel)",
-        "skill": "Skills at {{place}} are decided by the instructions and Skills table in Settings > Plugins. Changing the old settings (owner, sources, exclusions) would not change what reaches which agent, so nothing was saved. Switch the cells in the table instead. To stop using the table and go back to the old settings, clear the place's settings (\"Reset to the global settings\" in a conversation's right panel)"
+        "instruction": "Instructions at {{place}} are decided by the instructions and Skills table in Settings › Plugins. Changing the old settings (owner, sources, exclusions) would not change what reaches which agent, so nothing was saved. Switch the cells in the table instead. To stop using the table and go back to the old settings, clear the place's settings (\"Reset to the global settings\" in a conversation's right panel)",
+        "skill": "Skills at {{place}} are decided by the instructions and Skills table in Settings › Plugins. Changing the old settings (owner, sources, exclusions) would not change what reaches which agent, so nothing was saved. Switch the cells in the table instead. To stop using the table and go back to the old settings, clear the place's settings (\"Reset to the global settings\" in a conversation's right panel)"
       },
       "connectorsUnread": "Couldn't read the list of claude.ai connectors. Wait a moment and try again",
       "kindInvalid": "The plugin settings are malformed.",
@@ -1377,7 +1377,7 @@
         "hostOffline": "It connects by itself once you open Pleiad on the PC.",
         "offline": "Can't reach the relay. Check your network. This page opens automatically once connected.",
         "reapprove": "Select this PC in the \"Other PCs\" list and get it allowed on the host's screen.",
-        "removed": "On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again."
+        "removed": "On that PC, select \"Register this PC again\" under Settings › Profile to connect again."
       },
       "reapprove": "This device needs to be allowed again on the host"
     },
@@ -1406,9 +1406,9 @@
     "hostOnly": "This can only be done on the host's own screen",
     "pcWorkspacesInvalid": "Invalid PC workspace selection",
     "workspaceHostRequired": "This host is not connected to the organization workspace.",
-    "hostConsentRequired": "This PC can't start new team threads yet. In Settings › Sharing, turn on \"Let members use this PC\" and register the working folders to use.",
+    "hostConsentRequired": "This PC can't start new team threads yet. In Settings › Remote access › Share with organization, turn on \"Let members use this PC\" and register the working folders to use.",
     "channelHostRequired": "This host's owner is not in this channel, so you can't start here. Choose another host.",
-    "workspaceFolderNotAllowed": "This working folder isn't registered for this workspace. Register it in Settings › Sharing on the host.",
+    "workspaceFolderNotAllowed": "This working folder isn't registered for this workspace. Register it in Settings › Remote access › Share with organization on the host.",
     "sharedHostPolicyInvalid": "Invalid sharing settings"
   },
   "upload": {
@@ -1550,9 +1550,9 @@
     "unreadable": "Cannot read Pleiad's hook registrations (hooks.json). The file was left unchanged",
     "notFound": "That registration was not found (it may have been removed in another window)",
     "tooMany": "You can register up to 200 hooks",
-    "brokenSave": "hooks.json has broken parts, so it was not saved (to avoid deleting them). Fix it with \"Remove the broken parts and save again\" in Settings › Context › Hooks",
-    "ownerUnknown": "The hooks owner for this location cannot be read from hooks.json, so the message was not sent (hooks that should be off might run). Fix it in Settings › Context › Hooks",
-    "brokenEntries": "Hooks are managed by Pleiad here, but hooks.json has registrations that cannot be read, so the message was not sent (a Pleiad guard might be missing). Fix it in Settings › Context › Hooks",
+    "brokenSave": "hooks.json has broken parts, so it was not saved (to avoid deleting them). Fix it with \"Remove the broken parts and save again\" in Settings › Plugins › Hooks",
+    "ownerUnknown": "The hooks owner for this location cannot be read from hooks.json, so the message was not sent (hooks that should be off might run). Fix it in Settings › Plugins › Hooks",
+    "brokenEntries": "Hooks are managed by Pleiad here, but hooks.json has registrations that cannot be read, so the message was not sent (a Pleiad guard might be missing). Fix it in Settings › Plugins › Hooks",
     "changedSinceReview": "The hook registrations or owner changed after the review. Open the review again"
   },
   "hooksAgents": {

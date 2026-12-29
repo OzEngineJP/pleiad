@@ -16,6 +16,7 @@ import { SettingSection } from '../../patterns/SettingSection';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
 import { useSettingScope } from '../settings-scope';
+import { SettingsPageLead } from '../settings-page-slots';
 import './delegation-settings.css';
 
 type LevelOptions = RoutingLevelsProps;
@@ -84,7 +85,7 @@ function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }
     deferred={deferred ? { inUse: info.via === 'key' && Boolean(info.hasKey) } : null}
     none={{ note: t('routing.settings.effective.noAi') }}
     onChoose={id => change(() => operations.chooseKey(id))} onRegister={key => change(() => operations.registerKey(key))}
-    onLogin={() => void operations.login().catch(() => {})} openKeys={() => source.openPage('apiKeys')} buttonRef={selectControl} />;
+    onLogin={() => void operations.login().catch(() => {})} openKeys={() => source.openPage('secrets')} buttonRef={selectControl} />;
 }
 
 function RoutingLevels({ source, data, root, save, refresh, modelsRevision, levelReset }: {
@@ -403,17 +404,19 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   const show = (name: DelegationTab) => !tab || tab === name;
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} className="rt-page" aria-busy={!settings && !error}>
-    <SettingRow item="delegationRouting" label={t('routing.settings.enable')} help={t('routing.settings.enableHelp')} reset={enableReset}
-      toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
-      status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
-    {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
-      onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
-    {settings?.enabled && (lacksKey || lacksCandidates) && <div className="rt-eff" role="status">
-      {lacksKey && <p><span>{t('routing.settings.effective.noKey')}</span>
-        <Button className="btn" onClick={() => reveal('detail')}>{t('apiKeys.delegation.selectKey')}</Button></p>}
-      {lacksCandidates && <p><span>{t('routing.settings.effective.noCandidates')}</span>
-        <Button className="btn" onClick={() => reveal('candidates')}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
-    </div>}
+    <SettingsPageLead>
+      <SettingRow item="delegationRouting" label={t('routing.settings.enable')} help={t('routing.settings.enableHelp')} reset={enableReset}
+        toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
+        status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
+      {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
+        onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
+      {settings?.enabled && (lacksKey || lacksCandidates) && <div className="rt-eff" role="status">
+        {lacksKey && <p><span>{t('routing.settings.effective.noKey')}</span>
+          <Button className="btn" onClick={() => reveal('detail')}>{t('apiKeys.delegation.selectKey')}</Button></p>}
+        {lacksCandidates && <p><span>{t('routing.settings.effective.noCandidates')}</span>
+          <Button className="btn" onClick={() => reveal('candidates')}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
+      </div>}
+    </SettingsPageLead>
     {settings && <>
       {show('candidates') && <div className="rt-candidates" ref={candidatesArea} tabIndex={-1} data-setting-label={t('routing.settings.levelsTitle')}>
         <div className="rt-usage-at">{usageUnread

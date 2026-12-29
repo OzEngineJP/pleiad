@@ -41,13 +41,12 @@ try {
   for (let i = 0; i < 100; i++) {
     const shown = await page.evaluate(() => {
       document.getElementById('delegationTab')?.click();
-      return Boolean(document.querySelector('.rt-page .rt-stack'));
+      return Boolean(document.querySelector('#delegationPanel .rt-cand-row'));
     });
     if (shown) break;
     await wait(100);
   }
-  await page.waitForSelector('.rt-page .rt-stack', { state: 'attached' });
-  await page.locator('.rt-page .rt-cand-row').first().waitFor();
+  await page.locator('#delegationPanel .rt-cand-row').first().waitFor();
   await page.waitForTimeout(800);
 
   const order = () => page.evaluate(() => [...document.querySelectorAll('.rt-page .rt-cand-list')].map(l => [...l.children].map(r => r.dataset.candidate ?? r.className)));

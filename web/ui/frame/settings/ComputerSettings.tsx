@@ -12,7 +12,7 @@ import { SettingRow } from '../../patterns/SettingRow';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
-import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
+import { ScreenAiSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 import './operation-access.css';
 
 const DEFAULT_COMPUTER_ACCESS = computerAccessOf(DEFAULT_COMPUTER_USE);
@@ -128,7 +128,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
             })}
           </div>
         </div>}
-        <OpenRouterSettings source={source} t={t} keys={keys ?? null} refresh={refresh} />
+        <ScreenAiSettings source={source} t={t} keys={keys ?? null} refresh={refresh} />
       </>}
     </SettingSection>
     {addAppOpen && <ConfirmDialog

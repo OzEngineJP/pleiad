@@ -79,8 +79,7 @@ try {
     return document.body.classList.contains('settings') && !document.querySelector('dialog[open]');
   }), '設定を開く');
   await page.evaluate(() => document.getElementById('delegationTab')?.click());
-  await page.waitForSelector('.rt-page .rt-stack', { state: 'attached' });
-  const row = c => page.locator(`.rt-page .rt-cand-row[data-candidate="${c}"]`);
+  const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
   await row(candF).locator('.rt-recheck').waitFor();
   // ---- 1. 候補の行 ----

@@ -296,7 +296,7 @@
   {"ja": "つなぎ方", "en": "connection", "context": "端末やホストがどの道でつながるか。「method」「route」は使わない"},
   {"ja": "オフライン", "en": "Offline", "context": "許可しているのに今つながっていない"},
   {"ja": "窓", "en": "window", "context": "OS のウィンドウ"},
-  {"ja": "常駐", "en": "keep running (in the tray)", "context": "窓を閉じても動かし続ける。設定 › 全般"},
+  {"ja": "常駐", "en": "keep running (in the tray)", "context": "窓を閉じても動かし続ける。設定 › 一般"},
   {"ja": "フォルダーを送る", "en": "Send a folder", "check": true},
   {"ja": "作業フォルダー", "en": "working directory"},
   {"ja": "種類", "en": "kind", "context": "委譲の仕事の種類 kind"},
@@ -375,5 +375,5 @@
   {"ja": "関数", "en": "Function", "context": "データベースの数式"},
   {"ja": "引数", "en": "Argument", "context": "データベースの数式で関数に渡す値"},
   {"ja": "通話の記録", "en": "Call records", "context": "この PC のページ。終わったチャンネルの通話を写したページの親", "check": true},
-  {"ja": "終わった通話をページに残す", "en": "Keep ended calls as pages", "context": "設定 › 通話", "check": true}
+  {"ja": "終わった通話をページに残す", "en": "Keep ended calls as pages", "context": "設定 › 音声", "check": true}
 ]

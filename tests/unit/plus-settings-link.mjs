@@ -98,6 +98,35 @@ export default async function (t) {
   t.ok('請求では個人のワークスペースを選べる', billing.pathname === '/settings/billing' &&
     billing.searchParams.get('tenant') === personal && !billing.searchParams.has('theme'));
   t.ok('ブラウザーへの復帰先はアプリの入口', billing.searchParams.get('return') === '/');
+  // 支払い: 請求のページを支払いのタブ（tab=pay）で頼む。tab を知らない Plus は 400 で断るので、付けずに頼み直す
+  const asked = [];
+  const paying = refuse => ({ request: (method, endpoint, options) => {
+    if (method === 'POST') {
+      asked.push(new URL(options.body.path, origin).searchParams.get('tab'));
+      if (refuse && asked.at(-1)) return Promise.reject(Object.assign(new Error('refused'), { status: refuse }));
+    }
+    return client(tenants).request(method, endpoint, options);
+  } });
+  const payment = new URL(await plusSettingsLink(paying(), { section: 'payment', kind: 'organization' }));
+  assert.equal(payment.pathname, '/settings/billing');
+  assert.equal(payment.searchParams.get('tenant'), team);
+  assert.equal(payment.searchParams.get('tab'), 'pay');
+  assert.deepEqual(asked.splice(0), ['pay']);
+  const paymentOld = new URL(await plusSettingsLink(paying(400), { section: 'payment', kind: 'organization' }));
+  assert.equal(paymentOld.pathname, '/settings/billing');
+  assert.equal(paymentOld.searchParams.has('tab'), false);
+  assert.deepEqual(asked.splice(0), ['pay', null]);
+  await assert.rejects(plusSettingsLink(paying(403), { section: 'payment', kind: 'organization' }), /refused/);
+  assert.deepEqual(asked, ['pay']);
+  const paymentPage = new URL(await plusSettingsDestination({ loadSession: async () => session }, 'payment', { origin, kind: 'organization',
+    fetch: async request => {
+      const path = new URL(new URL(request, origin).searchParams.get('path'), origin);
+      assert.equal(path.searchParams.has('tab'), false);
+      return Response.json({ section: 'billing', tenantId: team, returnTo: path.searchParams.get('return') });
+    } }));
+  assert.equal(paymentPage.pathname, '/settings/billing');
+  assert.equal(paymentPage.searchParams.get('tab'), 'pay');
+  t.ok('支払いは請求のページを支払いのタブで開き、タブを知らない Plus では請求のページを開く', true);
   await assert.rejects(plusSettingsLink(client(tenants.slice(0, 2)), { section: 'organization' }), /unavailable/);
   t.ok('管理できる組織が無いときはリンクを要求しない', true);
   await assert.rejects(plusSettingsLink(client(tenants, url => {
