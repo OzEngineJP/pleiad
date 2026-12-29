@@ -2,7 +2,7 @@
 // 試験のサーバーは PLEIAD_STT_RUNNER にこのファイルを渡す（core/voice/host.mjs）。
 // 返す文字は、環境変数 PLEIAD_STT_REPLY_FILE（子へ渡る）の指すファイルがあればその中身。読むたびに見るので、試験の途中で替えられる。
 // 中身が JSON のときだけ特別: { "fail": true } は読みを失敗にする（聞き取れなかった場面）。{ "byFreq": [[Hz, 文字], ...] } は、渡された音で一番強い高さの文字を返す
-// （偽のマイクの声の高さで発話を見分ける試験用）。
+// （偽のマイクの声の高さで発話を見分ける試験用）。{ "delayMs": ミリ秒 } を添えると、読みの返事をその分だけ遅らせる（確定の読みに時間がかかる PC の代わり）。
 // PLEIAD_STT_OPEN_DELAY_MS があれば、open（モデルの読み込み）の返事をその分だけ遅らせる。
 import { appendFileSync, readFileSync } from 'node:fs';
 const DEFAULT_REPLY = '署名の鍵はどこにありますか';
@@ -28,6 +28,7 @@ function reply(pcm) {
   if (Array.isArray(plan.byFreq) && pcm) return plan.byFreq.map(([hz, said]) => ({ said, power: energy(pcm, hz) })).sort((a, b) => b.power - a.power)[0].said;
   return DEFAULT_REPLY;
 }
+const delay = () => { try { return Number(JSON.parse(raw()).delayMs) || 0; } catch { return 0; } };
 const send = message => process.send?.(message);
 process.on('disconnect', () => process.exit(0));
 // PLEIAD_STT_CALL_LOG の指すファイルへ、受けた頼みごとの種類を 1 行ずつ足す（推論まで進んだかを試験が数える）
@@ -42,8 +43,9 @@ process.on('message', (message) => {
       else setTimeout(() => send({ t: 'ok', id }), Number(process.env.PLEIAD_STT_OPEN_DELAY_MS) || 0);   // wait: 読み込みに時間がかかる PC の代わり（環境変数で遅らせる）
       break;
     case 'transcribe': {
-      const text = reply(message.pcm);
-      send(text === null ? { t: 'failed', id, error: 'fake stt failure' } : { t: 'ok', id, text, inferMs: 1, cpuMs: 1 });
+      const text = reply(message.pcm), wait = delay();
+      const answer = () => send(text === null ? { t: 'failed', id, error: 'fake stt failure' } : { t: 'ok', id, text, inferMs: 1, cpuMs: 1 });
+      if (wait) setTimeout(answer, wait); else answer();
       break;
     }
     case 'shutdown': send({ t: 'ok', id }); setTimeout(() => process.exit(0), 10).unref?.(); break;

@@ -3009,7 +3009,8 @@
       "cancel": "キャンセル",
       "largeImage": "{{name}}（{{size}}）を添付しました。エージェントは画像をパスから読みます。5MB を超える画像は、エージェントによっては画像として読めないことがあります。そのときは小さくしてから添付してください。",
       "deviceFolder": "この端末",
-      "already": "このファイルはすでに添付されています"
+      "already": "このファイルはすでに添付されています",
+      "noPlace": "コマンド（!）の入力中は添付できない"
     },
     "fork": {
       "noId": "分岐先の id が返らなかった",
@@ -5499,7 +5500,9 @@
         "codex": "会話の設定（thread の config）で渡す",
         "antigravity": "一時の置き場の hooks.json で渡す",
         "opencode": "Pleiad のプラグインとコールバックで、Claude Code と同じ形で渡す",
-        "grok": "このターンだけのプラグインの hooks.json で、Claude Code と同じ形で渡す"
+        "grok": "このターンだけのプラグインの hooks.json で、Claude Code と同じ形で渡す",
+        "devin": "このターンだけの設定で、Claude Code と同じ形で渡す",
+        "pleiad-agent": "コールバックで、Claude Code と同じ形で渡す"
       },
       "viaAdapter": "{{via}} · 入出力のアダプター越し",
       "pluginName": "プラグイン {{name}}",

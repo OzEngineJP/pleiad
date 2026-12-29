@@ -68,7 +68,13 @@ function mountThreadComposer(overrides: Loose = {}) {
   const form = document.createElement('form');
   const cbox = document.createElement('div');
   const prompt = document.createElement('textarea') as HTMLTextAreaElement & Loose;
-  prompt.editor = { snapshotEditing: () => null, restoreDraft: (text: string) => { prompt.value = text; } };
+  // holdDraft: 欄を空にして預かり、restore で打ち足しの前に戻す（本物は tests/browser/md-editor-hold.test.mjs）
+  prompt.editor = { snapshotEditing: () => null, restoreDraft: (text: string) => { prompt.value = text; },
+    holdDraft: () => {
+      const held = prompt.value;
+      prompt.value = '';
+      return { restore: () => { prompt.value = [held, prompt.value].filter((part) => part.trim()).join('\n\n'); } };
+    } };
   const settingsError = document.createElement('span');
   const send = document.createElement('button');
   const attach = document.createElement('button');
@@ -160,6 +166,7 @@ function mountThreadComposer(overrides: Loose = {}) {
 
   return {
     composer,
+    drafts,
     host,
     form,
     prompt,
@@ -254,6 +261,45 @@ test('@Bot /compact compacts the mentioned bot session, keeps non-bot/extra text
   m.composer.destroy();
 });
 
+test('送信を押した時点で欄を空にして取り、待ちの間に打った字は次の下書きに残る', async () => {
+  let release: ((value: boolean) => void) | null = null;
+  const m = mountThreadComposer();
+  Object.assign(m.host, { viewHostId: () => 'studio',
+    botEnablementOn: () => createBotEnablement(() => new Promise((resolve) => { release = (value) => resolve({ value }); })) });
+  m.prompt.value = '次は東京です';
+  const pending = m.submit();
+  await vi.waitFor(() => expect(release).not.toBeNull());
+  expect(m.prompt.value).toBe('');
+  m.prompt.value = '次は大阪です';
+  release!(true);
+  await pending;
+  expect(m.sentPosts.map((p) => p.text)).toEqual(['次は東京です']);
+  expect(m.prompt.value).toBe('次は大阪です');
+  m.composer.destroy();
+});
+
+test('bot の許可を取りやめたら、取った分を打ち足しの前に戻す', async () => {
+  let release: (() => void) | null = null;
+  const m = mountThreadComposer();
+  Object.assign(m.host, { viewHostId: () => 'studio', botEnablementOn: () => ({
+    request: () => new Promise<boolean>((resolve) => { release = () => resolve(false); }),
+  }) });
+  const cancel = async (typed: string) => {
+    release = null;
+    m.prompt.value = '@Fox 送る文';
+    const pending = m.submit();
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    m.prompt.value = typed;
+    release!();
+    await pending;
+    return m.prompt.value;
+  };
+  expect(await cancel('')).toBe('@Fox 送る文');
+  expect(await cancel('打ち足し')).toBe('@Fox 送る文\n\n打ち足し');
+  expect(m.sentPosts).toEqual([]);
+  m.composer.destroy();
+});
+
 test('posting wakes the channel cloud and waits for its connection before reading bot settings', async () => {
   const events: string[] = [];
   const connection = {
@@ -281,6 +327,79 @@ test('posting wakes the channel cloud and waits for its connection before readin
   await m.submit();
   expect(events).toEqual(['wake', 'studio/bots.enabled/ready', 'post']);
   expect(m.prompt.value).toBe('');
+  m.composer.destroy();
+});
+
+test.each([true, false])('許可待ちの再読み込みでも端末とホストに下書きが残る（許可 %s）', async allowed => {
+  const server = fakeDraftServer();
+  const m = mountThreadComposer({ invoke: server.invoke });
+  const key = 'th:c1:p1';
+  m.composer.setDraftKey(key);
+  const file = { path: 'note.txt' };
+  const att = m.composer.attach;
+  att.items = [file];
+  att.clear = () => { att.items = []; };
+  att.restore = (items: Loose[]) => { att.items = items; };
+  const text = '送る文\n[添付] note.txt';
+  m.prompt.value = text;
+  let release!: (ok: boolean) => void;
+  Object.assign(m.host, { viewHostId: () => 'studio', botEnablementOn: () => ({
+    request: () => new Promise<boolean>(resolve => { release = resolve; }),
+  }) });
+  const pending = m.submit();
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(m.prompt.value).toBe('');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)).toMatchObject({ text, attached: [file] });
+  expect(server.store.get(key)).toBe(text);
+  m.prompt.value = '続き';
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)?.text).toBe(text + '\n\n続き');
+  expect(server.store.get(key)).toBe(text + '\n\n続き');
+  m.prompt.value = '';
+  release(allowed);
+  await pending;
+  window.dispatchEvent(new Event('pagehide'));
+  expect(m.drafts.get(key)?.text).toBe(allowed ? undefined : text);
+  expect(m.drafts.get(key)?.attached).toEqual(allowed ? undefined : [file]);
+  expect(server.store.get(key)).toBe(allowed ? undefined : text);
+  m.composer.destroy();
+});
+
+test('許可待ちでスレッドを替えたら、元のスレッドだけに下書きを戻す', async () => {
+  const m = mountThreadComposer();
+  m.composer.setDraftKey('th:c1:p1');
+  Object.assign(m.host, { viewHostId: () => 'studio', botEnablementOn: () => ({
+    request: async () => {
+      m.prompt.value = '打ち足し';
+      m.composer.setDraftKey('th:c1:p2');
+      m.prompt.value = '別の下書き';
+      return true;
+    },
+  }) });
+  m.prompt.value = '元の文';
+  await m.submit();
+  expect(m.sentPosts).toEqual([]);
+  expect(m.prompt.value).toBe('別の下書き');
+  m.composer.setDraftKey('th:c1:p1');
+  expect(m.prompt.value).toBe('元の文\n\n打ち足し');
+  m.composer.destroy();
+});
+
+test('添付を宛先へ渡せなければ、送る前に取った添付と本文を戻す', async () => {
+  const m = mountThreadComposer();
+  const file = { path: 'note.txt', uploadHost: 'other' };
+  const att = m.composer.attach;
+  att.items = [file];
+  att.compose = (text: string) => ({ text, attachments: [{ path: file.path }] });
+  att.clear = () => { att.items = []; };
+  att.forHost = vi.fn(async () => { throw new Error('転送失敗'); });
+  m.prompt.value = '添付つき';
+  await m.submit();
+  expect(att.forHost.mock.calls[0][3]).toEqual([file]);
+  expect(att.restore.mock.calls.at(-1)[0]).toEqual([file]);
+  expect(m.sentPosts).toEqual([]);
+  expect(m.prompt.value).toBe('添付つき');
   m.composer.destroy();
 });
 

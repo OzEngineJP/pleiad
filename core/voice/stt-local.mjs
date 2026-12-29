@@ -78,6 +78,7 @@ function startRunner({ runner, onExit }) {
  */
 export function createLocalStt({ dir, download = true, model = STT_MODEL, threads = STT_THREADS, idleMs = STT_IDLE_MS, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, log = () => {}, now = Date.now }) {
   const modelDir = path.join(dir, model.dirName ?? model.id);
+  let downloading = null;
   let child = null, preparing = null, failedAt = 0, failure = null, idleTimer = null, tail = Promise.resolve(), closed = false;
 
   const markFailed = (code, error) => { failure = code; failedAt = now(); log('voice.stt.unavailable', { code, error: String(error?.message ?? error).slice(0, 200) }); };
@@ -103,7 +104,10 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
       let loading = false;
       try {
         await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
-        const files = await ensureModelFiles({ dir: modelDir, download, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
+        const files = await ensureModelFiles({ dir: modelDir, download, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => {
+          downloading = { status: 'downloading', percent };
+          report?.(downloading);
+        } });
         const opening = now();
         loading = true;
         await made.call('open', { dir: files, language, threads }, { limitMs: LOAD_LIMIT_MS });
@@ -117,7 +121,7 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
         markFailed(error?.code ?? 'load', error);
         throw error;
       }
-    })().finally(() => { preparing = null; });
+    })().finally(() => { preparing = null; downloading = null; });
     child = await preparing;
     failure = null;
     report?.({ status: 'ready' });
@@ -157,6 +161,16 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
     begin({ language, onStatus } = {}) {
       failure = null; failedAt = 0;
       if (closed || !language) return;
+      // 取り込みに途中から加わる録音は、先に並んだ推論を待たず、同じ準備の完了・失敗を受け取る。
+      const unavailable = (error) => {
+        if (!closed && error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
+      };
+      if (downloading) {
+        const pending = preparing;
+        onStatus?.(downloading);
+        pending.then(() => { if (!closed) onStatus?.({ status: 'ready' }); }, unavailable);
+        return;
+      }
       const lang = language === 'auto' ? 'ja' : language;
       const warmed = tail.then(async () => {
         if (closed) return;
@@ -165,7 +179,7 @@ export function createLocalStt({ dir, download = true, model = STT_MODEL, thread
           else await prepare(lang, onStatus);
           idle();   // 話さないまま終わる通話でも、子とモデルは使わなくなって一定時間で放す
         } catch (error) {
-          if (error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });
+          unavailable(error);
         }
       });
       tail = warmed.catch(() => {});

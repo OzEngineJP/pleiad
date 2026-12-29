@@ -3070,7 +3070,8 @@
       "cancel": "Cancel",
       "largeImage": "Attached {{name}} ({{size}}). Agents read images from the path. Some agents can't read images over 5 MB as images; if that happens, shrink the image and attach it again.",
       "deviceFolder": "this device",
-      "already": "This file is already attached"
+      "already": "This file is already attached",
+      "noPlace": "attachments aren't available while you type a command (!)"
     },
     "fork": {
       "noId": "The new branch's id wasn't returned",
@@ -5625,7 +5626,9 @@
         "codex": "Passed in the conversation's settings (thread config)",
         "antigravity": "Passed in hooks.json in a temporary folder",
         "opencode": "Passed through Pleiad's plugin and callbacks, in the Claude Code form",
-        "grok": "Passed in hooks.json of a plugin for this turn only, in the Claude Code form"
+        "grok": "Passed in hooks.json of a plugin for this turn only, in the Claude Code form",
+        "devin": "Passed in the settings for this turn only, in the Claude Code form",
+        "pleiad-agent": "Passed as a callback, in the Claude Code form"
       },
       "viaAdapter": "{{via}} · through the input/output adapter",
       "pluginName": "Plugin {{name}}",

@@ -277,8 +277,12 @@ const scenarios = {
     check(s, '古い版が無い PC に新しい版が入った', rc1 === 0 && exists(path.join(NEW.perUserDir, NEW.exe)) && hasKeys(NEW, 'HKCU').uninstall, `rc=${rc1}`);
     const marker = path.join(NEW.perUserDir, 'resources', 'update-marker.txt');
     fs.writeFileSync(marker, 'left by the first install\n');
+    makeLink(menuLink(), path.join(NEW.perUserDir, 'removed copy', NEW.exe));
+    fs.rmSync(desktopLink(), { force: true });
     const rc2 = install('new', { update: true });
     check(s, '本番の更新と同じ引数（--updated /S --force-run）で入れ直して成功', rc2 === 0 && exists(path.join(NEW.perUserDir, NEW.exe)), `rc=${rc2}`);
+    check(s, 'スタートメニューのリンク先が今の exe に直った', same(linkTarget(menuLink()), path.join(NEW.perUserDir, NEW.exe)));
+    check(s, '消したデスクトップのショートカットは作り直さない', !exists(desktopLink()));
     check(s, '前の版のアンインストーラーが走り、入れ先が入れ直された（目印が消えた）', !exists(marker));
     const entries = uninstallEntries();
     check(s, 'アンインストールの項目は 1 つ（新しい版）', entries.length === 1 && entries[0] === entry('HKCU', NEW), entries.join(', '));
