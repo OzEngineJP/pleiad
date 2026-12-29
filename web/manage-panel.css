@@ -364,23 +364,14 @@ button.rm-row:hover { background:var(--surface-hover); }
 #claudeAccountsPanel [data-slot]{display:flow-root;box-sizing:border-box;min-width:0;padding:4px;margin:-4px}
 #claudeAccountsPanel [data-slot][tabindex="-1"],.mp-body[tabindex="-1"]{outline:none}
 .mp-list{margin-top:10px}
-/* 接続先の一覧: エージェントのカード（白）の中の 1 枚の灰色の面に、CLI のログイン → アカウント → 互換の接続先の白いカードを並べる。
-   狭い幅では、エージェントのカードの余白へ 6px ずつ広げる */
-.conn-panel{padding:2px 14px 14px;background:var(--surface-1);border-radius:var(--r-l)}
-@media (max-width:700px){.conn-panel{margin-inline:-6px;padding:2px 6px 8px}}
-.conn-panel .mp-acct,.conn-panel .mp-fold-in>.mp-acct{margin:10px 0 0}
-.conn-panel .conn-env{margin:10px 0 0}
-.conn-panel .conn-add{margin-top:10px}
-.conn-panel .conn-add>.mp-link{min-height:var(--hit)}
+/* 接続先の一覧（設定 › 接続先 › エージェントの開いた中）。行の並びの見た目は web/ui/frame/settings/connections.css */
 .conn-kind-h{margin:10px 0 4px;font-size:var(--fs-s);color:var(--ink-weak)}
 .conn-kinds .mp-preset{background:var(--surface-1);min-height:var(--hit)}
 .mp-preset:hover{background:var(--surface-sel)}
 .conn-kinds .mp-preset>span{font-weight:600}
 .conn-kinds .mp-preset small{white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .conn-panel .mp-state{margin:10px 0 0}
-.mp-name>strong .def{font-weight:400;font-size:var(--fs-s);color:var(--ink-weak)}
 .mp-acct.cc .mp-sum>small{font-size:12px;color:var(--ink-weak)}
-.mp-acct.cc small.warn{color:var(--ink-strong)}
 .mp-acct.cc>.mp-confirm,.mp-acct.cc>.mp-note{margin:8px 0 0}
 /* 外せないエージェント（OpenCode）の CLI のログインのカード: 状態の行の下の 1 文と、端末のコマンド + ［コピー］。.auth-links は初期値で左に 22px 空くので、カードの中では文の左端に揃える */
 .mp-acct.cc>.conn-guide .auth-links{margin:6px 0 0}

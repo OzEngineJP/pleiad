@@ -379,15 +379,15 @@
     },
     "chatDefaults": {
       "pickFolder": "Pick a folder to set the defaults for chats opened in it",
-      "agentAndModel": "Agent and model",
       "agent": "Agent",
       "connection": "Connection",
-      "connectionDefault": "Default connection",
       "model": "Model",
       "effort": "Reasoning effort",
       "mode": "Mode",
       "useDefault": "Agent default",
-      "saveFailed": "Could not save: {{error}}"
+      "saveFailed": "Could not save: {{error}}",
+      "title": "New chats",
+      "hostEndpoint": "This PC defaults to “{{name}}”, which is used first. Choose This PC to change it"
     },
     "input": {
       "historyRecall": {
@@ -404,7 +404,9 @@
       "saveFailed": "Couldn't save: {{error}}"
     },
     "usage": {
-      "refresh": "Refresh"
+      "refresh": "Refresh usage",
+      "fetched": "Fetched {{when}}",
+      "unavailable": "Usage can't be shown here"
     },
     "memory": {
       "botEnabled": "Turn on bots",
@@ -488,7 +490,9 @@
       "row": {
         "sdkNone": "Not fetched",
         "sdkReady": "Fetched",
-        "openInstall": "Open the official install guide"
+        "openInstall": "Open the official install guide",
+        "missing": "Not installed",
+        "waitingInstall": "Waiting for installation"
       },
       "claudeSdk": {
         "terms": "Anthropic's terms apply to the SDK",
@@ -499,7 +503,9 @@
         "progressLabel": "Claude Agent SDK download progress",
         "failed": "Couldn't download",
         "failedWith": "Couldn't download: {{error}}"
-      }
+      },
+      "recheckOne": "Check status again",
+      "recheckOf": "Check {{agent}} status again"
     },
     "updates": {
       "loading": "Loading…",
@@ -1132,7 +1138,7 @@
     "bgSpoken": "Background: {{items}}. Open the list",
     "bgEndedSpoken": "Background: {{n}} completed. Open the list"
   },
-  "conn": {"toggle": "Connections", "count": "Connections {{n}}", "needFix": "⚠ Connections needing attention {{n}}", "cliLogin": "CLI login", "isDefault": "· Default for new chats", "makeDefault": "Make default", "login": "Sign in", "relogin": "Sign in again", "logout": "Sign out", "logoutGuide": "To sign out, run this command in a terminal", "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)", "check": "Check connection", "edit": "Edit", "delete": "Delete", "cancel": "Cancel", "official": "Official", "officialAs": "Official · {{email}}", "signedIn": "Official · Signed in", "signedOut": "Official · ⚠ Not signed in", "expired": "Official · ⚠ Sign-in has expired", "pending": "Official · Waiting for sign-in", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "+ Add connection", "kindTitle": "Connection type", "kindOfficial": "Official", "kindCompat": "Compatible ({{kind}})", "officialPreset": "Official account", "officialHint": "Sign in to {{agent}} and add", "envKey": "⚠ The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key.", "logoutConfirm": {"antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."}, "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.", "keyAlsoDeleted": "The saved key is deleted too.", "loggedInNote": "Signed in. You can pick this connection in the composer.", "defaultFailed": "Couldn't make it the default: {{error}}", "subSignedOut": "⚠ Not signed in", "subFailed": "{{kind}} · ⚠ Check failed", "endpointDefault": "Connection default"},
+  "conn": {"toggle": "{{agent}} connections", "count": "Connections {{n}}", "needFix": "Connections needing attention {{n}}", "cliLogin": "CLI login", "isDefault": "Default", "makeDefault": "Make default", "login": "Sign in", "relogin": "Sign in again", "logout": "Sign out", "logoutGuide": "To sign out, run this command in a terminal", "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)", "check": "Check connection", "edit": "Edit", "delete": "Delete", "cancel": "Cancel", "official": "Official", "officialAs": "Official · {{email}}", "signedIn": "Signed in", "signedOut": "Not signed in", "expired": "Sign-in has expired", "pending": "Waiting for sign-in", "add": "Add connection", "kindTitle": "Connection type", "kindOfficial": "Official", "kindCompat": "Compatible ({{kind}})", "officialPreset": "Official account", "officialHint": "Sign in to {{agent}} and add", "envKey": "The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key", "logoutConfirm": {"antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."}, "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.", "keyAlsoDeleted": "The saved key is deleted too.", "loggedInNote": "Signed in. You can pick this connection in the composer.", "defaultFailed": "Couldn't make it the default: {{error}}", "subSignedOut": "⚠ Not signed in", "subFailed": "{{kind}} · ⚠ Check failed", "endpointDefault": "Connection default"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic-compatible",
@@ -1191,8 +1197,8 @@
     "loading": "Loading…",
     "check": {
       "never": "Not checked",
-      "ok": "✓ Checked ({{when}})",
-      "failed": "⚠ Check failed: {{error}} ({{when}})"
+      "ok": "Checked ({{when}})",
+      "failed": "Check failed: {{error}} ({{when}})"
     },
     "action": {
       "cancel": "Cancel"
@@ -4080,9 +4086,9 @@
       "expired": "Your sign-in has expired",
       "notSubscribed": "Not subscribed",
       "failed": "Could not retrieve usage",
-      "retry": "Retry",
+      "retry": "Try again",
       "loginHelp": "View sign-in instructions",
-      "goLink": "View Go ↗",
+      "goLink": "View Go",
       "stale": "Value from {{when}}",
       "others": "Other connections {{count}}"
     },
@@ -4092,11 +4098,10 @@
     "retryWait": "Waiting to retry",
     "percentUnknown": "Usage and remaining: unknown",
     "percent": "{{used}}% used · {{remaining}}% left",
-    "plan": "Plan: {{plan}}",
     "meter": "{{label}} usage",
-    "resetsAt": "Resets: {{when}}",
+    "resetsAt": "Resets {{when}}",
     "resetsUnknown": "Reset time: unknown",
-        "staleValue": "Couldn't read it, so this shows the value from {{when}}.",
+        "staleValue": "Couldn't fetch. Showing the value from {{when}}",
     "held": {
       "until": "{{slot}}: stopped by a short-term rate limit. Expected to reset at {{time}}",
       "unknown": "{{slot}}: stopped by a usage limit. The reset time is unknown, so automatic delegation routing will not pick it until {{time}}",
@@ -4116,31 +4121,30 @@
         "seven_day_overage_included": "weekly (including extra usage)",
         "overage": "extra usage"
       },
-      "note": "Even if daily and weekly usage is low, automatic delegation routing will not pick it during this time."
+      "note": "Until then, automatic delegation won't pick it"
     },
     "local": {
       "title": "Usage in Pleiad",
       "period": "Period",
-      "input": "Input tokens",
-      "output": "Output tokens",
+      "input": "Input",
+      "output": "Output",
       "cost": "Est. cost",
-      "fiveHour": "Last 5 hours",
-      "sevenDay": "Last 7 days",
+      "fiveHour": "5 hours",
+      "sevenDay": "7 days",
       "none": "No records",
       "partial": " (partial)",
       "measured_one": "Measured {{measured}} of {{count}} completed run",
       "measured_other": "Measured {{measured}} of {{count}} completed runs",
-      "noteSince": "Recorded since {{when}}. Only runs completed in Pleiad after this feature was added. Input includes cache. Estimated cost is the agent's estimate, not your subscription bill.",
-      "noteEmpty": "No usage yet. Only runs completed in Pleiad after this feature was added. Input includes cache. Estimated cost is the agent's estimate, not your subscription bill."
+      "noteSince": "Totals for runs completed in Pleiad since {{when}}; input includes cache. Estimated cost is not your bill, and it isn't reliable for compatible endpoints.",
+      "noteEmpty": "Totals for runs completed in Pleiad; input includes cache. Estimated cost is not your bill, and it isn't reliable for compatible endpoints.",
+      "agent": "Agent"
     },
-    "endpoint": "Connection {{name}}",
-    "endpointLocal": "Usage can't be shown (local).",
-    "endpointRemote": "Usage can't be shown. Check your balance in the {{name}} dashboard.",
-    "endpointCost": "Estimated costs for compatible endpoints aren't reliable (unit prices are unknown).",
+    "endpointLocal": "Usage can't be shown here (it runs on this PC)",
+    "endpointRemote": "Usage can't be shown here. Check the {{host}} dashboard",
     "waiting": "Waiting for agents to connect. Refresh after they connect.",
     "loading": "Loading…",
     "checkedAt": "Last fetched: {{when}}",
-    "failed": "Couldn't fetch. Check the connection and refresh.",
+    "failed": "Couldn't fetch. Check the connection",
     "header": {
       "close": "Close",
       "otherAgents": "Other agents",
@@ -5314,23 +5318,19 @@
     "agentManaged": "{{agent}} compacts automatically when needed",
     "agentAutoManaged": "Managed automatically by {{agent}}",
     "agentEnabled": "{{agent}} auto compaction",
-    "ruleExcludedTitle": "Excluded",
-    "ruleExcluded": "Delegated child conversations (they are rarely resumed after returning their result), active turns, pending approval, and failed or interrupted turns",
-    "ruleSkipTitle": "Skipped",
-    "ruleSkip": "If more than 8 minutes late, the reservation is dropped without compacting",
-    "ruleOnceTitle": "Frequency",
-    "ruleOnce": "Once after each successful turn (your messages and turns that receive a delegated result). The next message, manual compaction, deleting an unsent conversation, changing its backend, making it ineligible in settings, or Cancel clears the reservation",
     "settingFailed": "Could not save auto compaction settings: {{error}}",
     "otherConversationFailed": "Could not complete compaction for “{{title}}”: {{error}}",
-    "autoEnabled": "Automatically compact idle conversations",
-    "perAgent": "Auto compaction by agent",
-    "fixedValues": "The auto-compaction line (Context) can be chosen per conversation or candidate under Context in the model picker. If you have not chosen one, the current value (150k tokens) still applies. The room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
-    "saveFailed": "Could not save auto compaction settings: {{error}}"
+    "autoEnabled": "Compact automatically",
+    "saveFailed": "Could not save auto compaction settings: {{error}}",
+    "section": "Long conversations",
+    "autoHelp": "Summarizes conversations you haven't used for a while, so continuing them uses less.",
+    "whileRebuild": "Not used while “Rebuild from records” below is on",
+    "agents": "Agents to compact"
   },
   "contextRebuild": {
-    "name": "Rebuild context from records at conversation boundaries, without summarizing",
-    "hostOnly": "This setting belongs to this PC. Choose This PC to change it.",
-    "description": "Applies to every conversation. Instead of a summary, hands over your messages, an index, and recent exchanges. While it is on, idle conversations are not compacted automatically. The change applies from the next boundary",
+    "name": "Rebuild from records instead of summarizing",
+    "hostOnly": "Change this under This PC",
+    "description": "Hands over your messages and recent exchanges instead of a summary. While it's on, conversations aren't compacted automatically.",
     "done": "Rebuilt context from records",
     "recovered": "The previous Claude conversation was no longer available, so the record was carried into a new conversation",
     "failed": "Could not rebuild, so resumed from the previous context",
@@ -6682,15 +6682,12 @@
   "cliSelection": {
     "aria": "{{agent}} executable",
     "pathAria": "{{agent}} executable path",
-    "auto": "Auto (newest stable version)",
-    "custom": "Choose a path",
-    "change": "Change",
-    "others": "{{count}} more",
-    "inUse": "In use",
+    "auto": "Auto",
+    "custom": "Choose a path…",
     "pendingBadge": "Switch pending",
-    "missingRow": "⚠ Executable not found",
-    "missing": "⚠ Not found",
-    "unreadable": "⚠ Version unreadable",
+    "missingRow": "Executable not found",
+    "missing": "Not found",
+    "unreadable": "Version unreadable",
     "newer": "Newer version {{version}} is available",
     "update": "Update",
     "updating": "Updating…",
@@ -6702,7 +6699,7 @@
     "confirm": "Interrupt {{count}} running conversations and switch?",
     "cancel": "Cancel",
     "confirmGo": "Switch",
-    "envOverride": "{{env}} takes precedence. It cannot be changed here",
+    "envOverride": "Set by {{env}}, so it cannot be changed here",
     "checkingAria": "Checking the path",
     "switchingAria": "Switching",
     "pendingAria": "It will switch when the running conversations finish",
@@ -6722,7 +6719,14 @@
     "alpha": "alpha",
     "beta": "beta",
     "pre": "prerelease",
-    "rec": "Recommended"
+    "executable": "Executable",
+    "autoVersion": "Auto · {{version}}",
+    "autoNote": "Recommended. Picks the newest stable version",
+    "customPath": "Chosen path",
+    "reselect": "Choose again",
+    "missingPath": "{{path}} was not found",
+    "pendingTitle": "Waiting to switch to {{version}}",
+    "pendingNote": "Switches when {{count}} running conversations finish"
   },
   "preview": {
     "headOnly": "Showing only the beginning.",

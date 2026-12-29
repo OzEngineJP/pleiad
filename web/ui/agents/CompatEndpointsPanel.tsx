@@ -276,7 +276,7 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
   }
 
   // ---------------------------------------------------------------- 一覧（互換のカードだけ。公式・見出し・［＋ 追加］は接続先の一覧の面が持つ）
-  // 1 枚 = 名前（· 新しい会話の既定）・「種類 · ホスト · 確認」の 1 行 |［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
+  // 1 行 = 名前（既定の札）・「種類 · ホスト · 確認」（失敗は理由が先）|［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
   const shown = (state.endpoints as any[]).filter(x => x.agent === agent);
   const cards = shown.map(e => {
     const asking = state.confirming === e.id, c = checkText(e);
@@ -288,9 +288,10 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
       { label: t('conn.edit'), onClick: () => store.startForm(e) },
       { label: t('conn.delete'), onClick: () => store.confirm(e.id) },
     ];
+    const where = `${(KIND_LABEL as Record<string, string>)[e.kind ?? (KIND as Record<string, string>)[agent]] ?? ''} · ${hostOf(e.baseUrl)}`;
     return <ConnCard key={e.id} name={e.name} isDefault={e.isDefault} warn={c.warn} data={{ endpoint: e.id }} confirming={asking}
       className={mine ? 'is-open' : ''}
-      status={t('conn.compatLine', { kind: (KIND_LABEL as Record<string, string>)[e.kind ?? (KIND as Record<string, string>)[agent]] ?? '', host: hostOf(e.baseUrl), check: c.text })}
+      status={c.warn ? c.text : where} detail={c.warn ? where : c.text}
       actions={actions}
       extra={mine ? formBody() : asking ? <ConnConfirm name={e.name} withKey={e.hasKey && !e.keyRef} onNo={() => store.unconfirm()} onYes={() => store.remove(e)} /> : null} />;
   });

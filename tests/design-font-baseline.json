@@ -33,7 +33,6 @@
   "web/manage-panel.css | .rm-inp.rm-mono | font-family: var(--font-mono)",
   "web/routines.css | .routine-sheet .fin.mono | font-family: var(--font-mono)",
   "web/style.css | #lightbox .lb-path-text | font: var(--fs-xs)/1.6 var(--font-mono)",
-  "web/style.css | .agent-meta .path | font-family: var(--font-mono)",
   "web/style.css | .at-host | font-family: var(--font-mono)",
   "web/style.css | .att-list-path | font: var(--fs-xs)/1.5 var(--font-mono)",
   "web/style.css | .auth-links code | font-family: var(--font-mono)",
@@ -75,5 +74,8 @@
   "web/tools.css | .tc-errline | font-family: var(--font-mono)",
   "web/tools.css | .tc-files .tc-main | font-family: var(--font-mono)",
   "web/tools.css | .tc-files | font: var(--fs-s)/1.7 var(--font-mono)",
-  "web/tools.css | .tc-kv .v | font-family: var(--font-mono)"
+  "web/tools.css | .tc-kv .v | font-family: var(--font-mono)",
+  "web/ui/frame/settings/connections.css | .agent-command>code | font-family: var(--font-mono)",
+  "web/ui/frame/settings/connections.css | .agent-exe-input>input | font-family: var(--font-mono)",
+  "web/ui/frame/settings/connections.css | .agent-path | font-family: var(--font-mono)"
 ]

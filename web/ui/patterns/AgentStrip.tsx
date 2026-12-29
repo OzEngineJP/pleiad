@@ -83,9 +83,9 @@ export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.ag
   </Button>;
 }
 
-/** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける */
-export function AgentStrip({ name, children, solo }: { name: string; children: ReactNode; solo?: boolean }) {
+/** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける。読み上げ名は name から作る（文をそのまま出すときは label） */
+export function AgentStrip({ name = '', label, children, solo }: { name?: string; label?: string; children: ReactNode; solo?: boolean }) {
   const empty = Children.toArray(children).every(child => isValidElement<{ cell?: unknown }>(child) && child.props.cell === null);
   return <div className={`cx-ags${empty ? ' empty' : ''}${solo ? ' solo' : ''}`} role="group"
-    aria-label={t('context.matrix.agentsAria', { name })}>{children}</div>;
+    aria-label={label ?? t('context.matrix.agentsAria', { name })}>{children}</div>;
 }
