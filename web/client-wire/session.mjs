@@ -197,6 +197,7 @@ export function wireSession() {
   };
 
   app.sessionSidebar = mountSessionSidebar({
+    $: app.$,
     requestHost: app.requestHost, uiStore: app.uiStore, state: app.state, sideNote: app.sideNote, frame: app.frame,
     readCompletions: app.readCompletions, backendLabels: app.backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
